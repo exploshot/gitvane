@@ -155,6 +155,9 @@ mod local_pull_request;
 #[path = "../local_pull_request_merge.rs"]
 mod local_pull_request_merge;
 #[cfg(unix)]
+#[path = "../merge_cleanup_no_git.rs"]
+mod merge_cleanup_no_git;
+#[cfg(unix)]
 #[path = "../merge_operations_twin.rs"]
 mod merge_operations_twin;
 #[path = "../merge_recovery.rs"]

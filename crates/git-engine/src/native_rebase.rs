@@ -226,19 +226,16 @@ fn run_native_rebase_with_autostash(
         None => vec![upstream_oid],
     };
     match run_with_policy(&mut repo, &arguments, mode, environment, policy) {
-        Err(left @ (Error::RebaseConflict { .. } | Error::OperationTimedOut { .. })) => {
-            return Err(left);
+        Err(error) if native_rebase_state(&repo) => {
+            return Err(error);
         }
         Err(error) => {
-            if native_rebase_state(&repo) {
-                abort_native_rebase(repo_path, environment)?;
-            }
             if let Some(staged) = staged
                 && !unmerged_index(&repo)?
             {
                 restore_staged_entries(&repo, staged, environment)?;
             }
-            return Err(rebase_error(error.to_string()));
+            return Err(error);
         }
         Ok(()) => {}
     }

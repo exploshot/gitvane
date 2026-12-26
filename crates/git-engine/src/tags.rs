@@ -144,7 +144,13 @@ pub fn create_tag(
     ensure_tag_absent(&repo, &request.tag_name)?;
     let annotation_message = match &request.annotation {
         Some(annotation) => Some(validated_tag_message(&annotation.message)?.to_owned()),
-        None if sign && environment == GitEnvironmentPolicy::HonourCaller => {
+        None if request.sign => {
+            return Err(Error::Validation { reason: SIGNED_TAG_REQUIRES_MESSAGE.to_owned() });
+        }
+        None if sign
+            && environment == GitEnvironmentPolicy::HonourCaller
+            && interactive_terminal() =>
+        {
             Some(edited_tag_message(&repo, environment, &config, &request.tag_name)?)
         }
         None if sign => {
@@ -152,14 +158,21 @@ pub fn create_tag(
         }
         None => None,
     };
+    let annotated = annotation_message.is_some();
     let oid = match annotation_message {
         None => target_object.id(),
         Some(message) => {
-            let message = crate::commit_message::clean_message(
-                message.as_bytes(),
-                crate::commit_writer::CleanUp::Strip,
-                &crate::commit_writer::comment_string(&config, message.as_bytes())?,
-            );
+            let cleaned;
+            let message: &[u8] = if sign || environment == GitEnvironmentPolicy::HonourCaller {
+                cleaned = crate::commit_message::clean_message(
+                    message.as_bytes(),
+                    crate::commit_writer::CleanUp::Strip,
+                    &crate::commit_writer::comment_string(&config, message.as_bytes())?,
+                );
+                &cleaned
+            } else {
+                message.as_bytes()
+            };
             let tagger = crate::commit_writer::identity(&repo, environment, false, None)?;
             crate::tag_writer::write_tag_object(
                 &repo,
@@ -167,7 +180,7 @@ pub fn create_tag(
                 &request.tag_name,
                 target_object.id(),
                 &tagger,
-                &message,
+                message,
                 sign,
             )?
         }
@@ -188,7 +201,7 @@ pub fn create_tag(
         tag_name: request.tag_name.clone(),
         tag_oid: oid.to_string(),
         target_oid: target_object.id().to_string(),
-        annotated: request.annotation.is_some(),
+        annotated,
     })
 }
 
@@ -233,6 +246,11 @@ fn validated_tag_message(message: &str) -> Result<&str, Error> {
     Ok(message)
 }
 
+fn interactive_terminal() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+}
+
 fn edited_tag_message(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
@@ -241,8 +259,9 @@ fn edited_tag_message(
 ) -> Result<String, Error> {
     let failed = |detail: String| Error::Git { operation: CREATE_TAG, detail };
     let path = repo.path().join(TAG_EDIT_MESSAGE_FILE);
+    let comment = crate::commit_writer::comment_string(config, &[])?;
     let template = format!(
-        "\n#\n# Write a message for tag:\n#   {tag_name}\n# Lines starting with '#' will be ignored.\n"
+        "\n{comment}\n{comment} Write a message for tag:\n{comment}   {tag_name}\n{comment} Lines starting with '{comment}' will be ignored.\n"
     );
     std::fs::write(&path, &template).map_err(|error| failed(error.to_string()))?;
     let editor = resolve_editor(config, environment)?;
@@ -250,17 +269,20 @@ fn edited_tag_message(
     script.push(b' ');
     script.extend(crate::operation_state::quote_shell(path.as_os_str().as_encoded_bytes()));
     let script = String::from_utf8_lossy(&script).into_owned();
+    let directory = match repo.workdir() {
+        Some(workdir) => workdir,
+        None => repo.path(),
+    };
     let status = shared_types::child_environment::command(EDITOR_SHELL)
         .arg(EDITOR_SHELL_FLAG)
         .arg(&script)
-        .current_dir(repo.path())
+        .current_dir(directory)
         .status()
         .map_err(|error| failed(error.to_string()))?;
     if !status.success() {
         return Err(Error::Validation { reason: EDITOR_FAILED.to_owned() });
     }
     let edited = std::fs::read(&path).map_err(|error| failed(error.to_string()))?;
-    let comment = crate::commit_writer::comment_string(config, &edited)?;
     let message = crate::commit_message::clean_message(
         &edited,
         crate::commit_writer::CleanUp::Strip,
@@ -272,6 +294,7 @@ fn edited_tag_message(
     let message = String::from_utf8(message)
         .map_err(|_| Error::Validation { reason: INVALID_TAG_MESSAGE.to_owned() })?;
     validated_tag_message(&message)?;
+    let _ = std::fs::remove_file(&path);
     Ok(message)
 }
 

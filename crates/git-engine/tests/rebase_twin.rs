@@ -73,6 +73,7 @@ const CASES: &[&str] = &[
     "update-refs",
     "alone",
     "encoding",
+    "encoding-unset",
     "autostash-staged",
     "autostash-sparse",
     "empty-message",
@@ -102,6 +103,10 @@ fn fixture(path: &Path, case: &str) {
     } else if case == "encoding" {
         real_git(path, &["config", "i18n.commitEncoding", "ISO-8859-1"]);
         commit_file(path, "file", "topic\n", "caf\u{e9} au lait");
+    } else if case == "encoding-unset" {
+        real_git(path, &["config", "i18n.commitEncoding", "ISO-8859-1"]);
+        commit_file(path, "file", "topic\n", "caf\u{e9} au lait");
+        real_git(path, &["config", "--unset", "i18n.commitEncoding"]);
     } else if case == "autostash-sparse" {
         commit_file(path, "file", "topic\n", "topic");
         commit_file(path, "sparse-file", "sparse content\n", "add sparse-file");
@@ -349,7 +354,7 @@ fn interactive_todos_started_by_git_continue_without_git() {
     if matches!(command.as_str(), "edit" | "break") {
         assert!(twin.gitvane.path().join("rebase-merge").is_dir());
         assert!(control.status.success());
-        let _ = result;
+        result.unwrap();
         real_git(&twin.git_path, &["rebase", "--continue"]);
         continue_native_rebase(
             path,
@@ -484,4 +489,72 @@ fn continue_refuses_when_an_unrelated_file_is_left_unstaged() {
     );
     assert!(result.is_err());
     assert_eq!(fs::read_to_string(path.join("other")).unwrap(), "unstaged edit\n");
+}
+
+fn cousin_fixture(path: &Path, onto: bool, rebase_cousins: bool) {
+    prepare_repository(path);
+    commit_file(path, "a", "a\n", "A");
+    real_git(path, &["branch", "cousin"]);
+    if onto {
+        real_git(path, &["checkout", "-qb", "newbase"]);
+        commit_file(path, "n", "n\n", "N");
+        real_git(path, &["checkout", "-q", "main"]);
+    }
+    commit_file(path, "b", "b\n", "B");
+    real_git(path, &["branch", "upstream"]);
+    real_git(path, &["checkout", "-qb", "topic"]);
+    commit_file(path, "c", "c\n", "C");
+    commit_file(path, "d", "d\n", "D");
+    real_git(path, &["checkout", "-q", "cousin"]);
+    commit_file(path, "x", "x\n", "X");
+    real_git(path, &["checkout", "-q", "topic"]);
+    real_git(path, &["merge", "-q", "--no-ff", "-m", "M merges cousin", "cousin"]);
+    commit_file(path, "e", "e\n", "E");
+    let value = if rebase_cousins { "rebase-cousins" } else { "true" };
+    real_git(path, &["config", "rebase.rebaseMerges", value]);
+}
+
+#[test]
+fn rebase_merges_keeps_a_cousin_parent_unless_rebase_cousins_is_set() {
+    for onto in [false, true] {
+        for rebase_cousins in [false, true] {
+            let label = format!(
+                "cousin-{}-{}",
+                if onto { "onto" } else { "plain" },
+                if rebase_cousins { "rebase-cousins" } else { "no-rebase-cousins" }
+            );
+            let twin = TwinRepos::init(&label);
+            for path in [&twin.gitvane_path, &twin.git_path] {
+                cousin_fixture(path, onto, rebase_cousins);
+            }
+            let upstream = real_git(&twin.git_path, &["rev-parse", "upstream"]);
+            let old = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
+            let result = if onto {
+                let newbase = real_git(&twin.git_path, &["rev-parse", "newbase"]);
+                let control =
+                    real_git_output(&twin.git_path, &["rebase", "--onto", &newbase, &upstream]);
+                assert!(control.status.success(), "{}", String::from_utf8_lossy(&control.stderr));
+                run_native_rebase_onto(
+                    twin.gitvane_path.to_str().expect("utf-8 path"),
+                    &upstream,
+                    &newbase,
+                    &old,
+                    GitEnvironmentPolicy::HonourCaller,
+                    StructuralPolicy::Disabled,
+                )
+            } else {
+                let control = real_git_output(&twin.git_path, &["rebase", &upstream]);
+                assert!(control.status.success(), "{}", String::from_utf8_lossy(&control.stderr));
+                run_native_rebase(
+                    twin.gitvane_path.to_str().expect("utf-8 path"),
+                    &upstream,
+                    &old,
+                    GitEnvironmentPolicy::HonourCaller,
+                    StructuralPolicy::Disabled,
+                )
+            };
+            assert!(result.is_ok(), "{label}: {result:?}");
+            assert_complete_snapshot(&twin);
+        }
+    }
 }

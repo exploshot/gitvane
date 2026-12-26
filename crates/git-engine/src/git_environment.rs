@@ -70,6 +70,17 @@ pub(crate) fn select_repository_location(
     Ok(())
 }
 
+const GIT_REFLOG_ACTION_ENV: &str = "GIT_REFLOG_ACTION";
+
+pub(crate) fn scrub_repository_location_for_exec(
+    command: &mut Command,
+    environment: GitEnvironmentPolicy,
+) {
+    remove_repository_location(command);
+    apply_environment_policy(command, environment);
+    command.env_remove(GIT_REFLOG_ACTION_ENV);
+}
+
 pub(crate) fn select_repository_location_with_optional_worktree(
     command: &mut Command,
     repository: &Repository,

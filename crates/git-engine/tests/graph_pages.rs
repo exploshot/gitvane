@@ -1421,3 +1421,29 @@ fn frontier_over_the_cursor_budget_replays_to_completion() {
     ));
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn log_needs_no_git_program() {
+    const NO_GIT_CHILD: &str = "GITVANE_GRAPH_PAGE_WITHOUT_GIT";
+    if let Some(root) = std::env::var_os(NO_GIT_CHILD) {
+        assert_eq!(
+            std::process::Command::new("git").output().unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        let path = root.to_str().unwrap();
+        let mut store = GraphPageStore::new(test_limits()).unwrap();
+        let page = store.page(path, &graph_request(None, 10)).unwrap();
+        assert_eq!(page_shas(&page).len(), 3);
+        return;
+    }
+    let fixture = Fixture::new();
+    fixture.chain(3);
+    let programs = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink("/bin/sh", programs.path().join("sh")).unwrap();
+    let output = test_support::test_process(&test_support::this_test())
+        .env(NO_GIT_CHILD, fixture.path())
+        .env("PATH", programs.path())
+        .output()
+        .unwrap();
+    test_support::assert_one_test_ran(&output);
+}

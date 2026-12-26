@@ -253,7 +253,7 @@ pub(crate) fn run_step(
         let mut message = step_message(&commit, &options.action)?;
         let comment = conflict_comment_char(repo, &message)?;
         message.extend(conflict_comment(&paths, &comment));
-        write_merge_message(repo, &message)?;
+        write_merge_message(repo, &messages::encode_for_commit(repo, message)?)?;
         return Ok(StepResult::Conflict { oid, paths });
     }
     if merged.tree == head_commit.tree_id() {
@@ -445,7 +445,12 @@ fn mainline_parent<'repo>(commit: &Commit<'repo>, mainline: u32) -> Result<Commi
 
 fn step_message(commit: &Commit<'_>, action: &StepAction) -> Result<Vec<u8>, Error> {
     match action {
-        StepAction::Pick { .. } => Ok(commit.message_bytes().to_vec()),
+        StepAction::Pick { .. } => {
+            let encoding = commit.message_encoding().map_err(|error| git_err(OPERATION, error))?;
+            Ok(crate::log_text::decode_bytes(commit.message_bytes(), encoding)
+                .into_owned()
+                .into_bytes())
+        }
         StepAction::Revert { mainline } => {
             let parent = if commit.parent_count() > 1 {
                 Some(mainline_parent(commit, *mainline)?)
@@ -485,7 +490,7 @@ fn sequenced_message(
         message.extend(&identity.email);
         message.extend(b">\n");
     }
-    Ok(message)
+    messages::encode_for_commit(repo, message)
 }
 
 fn step_commit_draft<'a>(

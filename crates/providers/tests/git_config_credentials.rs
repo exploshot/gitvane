@@ -21,7 +21,7 @@ const SSH_URL_WITHOUT_USER: &str = "ssh://git.corp.test/repository.git";
 const ISOLATED_TEST_PROCESS: &str = "GV_CREDENTIAL_ISOLATED_TEST";
 const NULL_GIT_CONFIG: &str = "/dev/null";
 
-fn isolated_test(directory: &Path) -> bool {
+pub(crate) fn isolated_test(directory: &Path) -> bool {
     let name = test_support::this_test();
     if std::env::var(ISOLATED_TEST_PROCESS).as_deref() == Ok(name.as_str()) {
         return true;
@@ -56,7 +56,7 @@ fn request() -> CredentialRequest {
     request_for(REMOTE_URL)
 }
 
-fn request_for(url: &str) -> CredentialRequest {
+pub(crate) fn request_for(url: &str) -> CredentialRequest {
     CredentialRequest::for_remote_url(
         url,
         None,

@@ -1,7 +1,7 @@
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -12,11 +12,13 @@ use crate::hidden_terminal::HiddenTerminal;
 pub(crate) const CONTROLLING_TERMINAL: &str = "/dev/tty";
 const SHELL: &str = "/bin/sh";
 const SHELL_COMMAND_FLAG: &str = "-c";
+const PRINT_WORDS: &str =
+    r#"p() { a=$1; shift; printf '%s\0' "$@"; w=; for w; do :; done; [ "$w" = "$a" ]; }; p"#;
 const FOUND_PROGRAM: &str = "\"$0\"";
-pub(crate) const SHELL_HELPER_PREFIX: char = '!';
+const SHELL_HELPER_PREFIX: char = '!';
 const SHELL_HELPER_NAME: &str = "shell command from the Git configuration";
 const PROGRAM_PREFIX: &str = "git-credential-";
-pub(crate) const PATH_SEPARATOR: char = '/';
+const PATH_SEPARATOR: char = '/';
 const PATH_VARIABLE: &str = "PATH";
 const EXEC_PATH_VARIABLE: &str = "GIT_EXEC_PATH";
 const HELPER_DIRECTORIES_NEAR_PROGRAMS: [&str; 2] = ["libexec/git-core", "lib/git-core"];
@@ -47,23 +49,34 @@ pub(crate) fn helper_name(helper: &str) -> String {
 }
 
 pub(crate) fn helper_command(helper: &str, action: &str) -> Option<Command> {
-    let mut command = shared_types::child_environment::command(SHELL);
-    command.arg(SHELL_COMMAND_FLAG);
     if let Some(line) = helper.strip_prefix(SHELL_HELPER_PREFIX) {
-        command.arg(format!("{line} {action}"));
-    } else if helper.starts_with(PATH_SEPARATOR) {
-        command.arg(format!("{helper} {action}"));
-    } else {
-        let mut words = helper.splitn(2, char::is_whitespace);
-        let program = find_program(words.next()?)?;
-        let mut line = FOUND_PROGRAM.to_owned();
-        for word in words.chain([action]) {
-            line.push(' ');
-            line.push_str(word);
-        }
-        command.arg(line).arg(program);
+        return Some(shell(&format!("{line} {action}")));
     }
+    if helper.starts_with(PATH_SEPARATOR) {
+        return Some(shell(&format!("{helper} {action}")));
+    }
+    let mut words = helper.splitn(2, char::is_whitespace);
+    let program = find_program(words.next()?)?;
+    let mut line = FOUND_PROGRAM.to_owned();
+    for word in words.chain([action]) {
+        line.push(' ');
+        line.push_str(word);
+    }
+    let mut command = shell(&line);
+    command.arg(program);
     Some(command)
+}
+
+pub(crate) fn split_command(options: &str, action: &str) -> Command {
+    let mut command = shell(&format!("{PRINT_WORDS} {action} {options} {action}"));
+    command.stdout(Stdio::piped());
+    command
+}
+
+fn shell(line: &str) -> Command {
+    let mut command = shared_types::child_environment::command(SHELL);
+    command.arg(SHELL_COMMAND_FLAG).arg(line);
+    command
 }
 
 fn find_program(name: &str) -> Option<PathBuf> {

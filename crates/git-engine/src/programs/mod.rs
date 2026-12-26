@@ -59,6 +59,7 @@ pub(crate) struct Program<'a> {
     pub(crate) environment: Vec<(&'static str, OsString)>,
     pub(crate) input: Option<&'a [u8]>,
     pub(crate) limits: ProgramLimits,
+    pub(crate) force_index_file: bool,
 }
 
 thread_local! {
@@ -126,6 +127,7 @@ struct PreparedSpawn {
 
 struct SpawnConfig<'a> {
     role: ProgramRole,
+    force_index_file: bool,
     directory: &'a Path,
     environment: &'a [(&'static str, OsString)],
     has_input: bool,
@@ -145,12 +147,16 @@ fn prepare_command(
         operation: PROGRAM_RUN_OPERATION,
         detail: error.to_string(),
     };
-    select_repository_location_with_optional_worktree(
-        &mut command,
-        repo,
-        policy,
-        matches!(config.role, ProgramRole::Hook),
-    )?;
+    if matches!(config.role, ProgramRole::RebaseExec) {
+        crate::git_environment::scrub_repository_location_for_exec(&mut command, policy);
+    } else {
+        select_repository_location_with_optional_worktree(
+            &mut command,
+            repo,
+            policy,
+            config.force_index_file,
+        )?;
+    }
     command.envs(config.environment.iter().map(|(key, value)| (*key, value.as_os_str())));
     command.current_dir(config.directory);
     let (stdout, stdout_stdio, stderr, stderr_stdio) = if config.merge_stdout_into_stderr {
@@ -182,8 +188,16 @@ pub(crate) fn run(
     program: Program<'_>,
     checkpoint: Option<&dyn Fn() -> Result<(), Error>>,
 ) -> Result<ProgramOutput, Error> {
-    let Program { role, configured_by, invocation, directory, environment, input, limits } =
-        program;
+    let Program {
+        role,
+        configured_by,
+        invocation,
+        directory,
+        environment,
+        input,
+        limits,
+        force_index_file,
+    } = program;
     let deadline_limit = limits.time.or_else(|| PROCESS_LIMIT.get());
     let isolate = checkpoint.is_some() || deadline_limit.is_some();
     let failed = |error: std::io::Error| Error::Git {
@@ -197,6 +211,7 @@ pub(crate) fn run(
     let (executable, words) = invocation.words();
     let config = SpawnConfig {
         role,
+        force_index_file,
         directory,
         environment: &environment,
         has_input: input.is_some(),

@@ -112,8 +112,7 @@ fn continue_with_resolution_commit(
             post_commit: true,
         },
         allow_empty: false,
-        // NGG-4248: git itself refuses an empty continue message too.
-        allow_empty_message: false,
+        allow_empty_message: sequencer_options.allow_empty_message,
         reflog: Vec::new(),
         extra_headers: Vec::new(),
     };

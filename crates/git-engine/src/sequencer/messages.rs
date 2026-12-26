@@ -1,4 +1,4 @@
-use git2::Commit;
+use git2::{Commit, ErrorCode, Repository};
 use shared_errors::Error;
 
 use crate::repository::git_err;
@@ -10,6 +10,8 @@ const QUOTE_CLOSE: &str = "\"";
 const REVERTS_PREFIX: &str = "This reverts commit ";
 const REVERSING_PREFIX: &str = ", reversing\nchanges made to ";
 const SHORT_LEN: usize = 7;
+const ENCODING_KEY: &str = "i18n.commitEncoding";
+const ENCODING_MISMATCH: &str = "commit message does not fit i18n.commitEncoding";
 
 pub(crate) fn short_oid(oid: git2::Oid) -> String {
     oid.to_string().chars().take(SHORT_LEN).collect()
@@ -63,4 +65,25 @@ pub(crate) fn revert_message(
     }
     body.push('\n');
     Ok(body.into_bytes())
+}
+
+pub(super) fn target_commit_encoding(repo: &Repository) -> Result<Option<String>, Error> {
+    let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
+    let label = match config.get_string(ENCODING_KEY) {
+        Ok(value) => Some(value),
+        Err(error) if error.code() == ErrorCode::NotFound => None,
+        Err(error) => return Err(git_err(OPERATION, error)),
+    };
+    Ok(label.filter(|label| {
+        !label.eq_ignore_ascii_case("utf-8") && !label.eq_ignore_ascii_case("utf8")
+    }))
+}
+
+pub(super) fn encode_for_commit(repo: &Repository, decoded: Vec<u8>) -> Result<Vec<u8>, Error> {
+    match target_commit_encoding(repo)? {
+        Some(label) => crate::worktree_encoding::encode(&label, &decoded).ok_or_else(|| {
+            Error::Git { operation: OPERATION, detail: ENCODING_MISMATCH.to_owned() }
+        }),
+        None => Ok(decoded),
+    }
 }

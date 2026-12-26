@@ -167,6 +167,7 @@ impl Signer {
                             stderr: OUTPUT_LIMIT_BYTES,
                             time: None,
                         },
+                        force_index_file: false,
                     },
                     checkpoint,
                 )?;
@@ -217,6 +218,7 @@ impl Signer {
                     stderr: OUTPUT_LIMIT_BYTES,
                     time: None,
                 },
+                force_index_file: false,
             },
             checkpoint,
         )?;
@@ -292,6 +294,7 @@ impl Signer {
                     stderr: OUTPUT_LIMIT_BYTES,
                     time: None,
                 },
+                force_index_file: false,
             },
             checkpoint,
         )?;

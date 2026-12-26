@@ -74,6 +74,17 @@ impl HookName {
         )
     }
 
+    fn sees_the_index(self) -> bool {
+        matches!(
+            self,
+            Self::PreCommit
+                | Self::PrepareCommitMsg
+                | Self::CommitMsg
+                | Self::PostCommit
+                | Self::PreMergeCommit
+        )
+    }
+
     pub(crate) fn file_name(self) -> &'static str {
         match self {
             Self::PreCommit => "pre-commit",
@@ -334,6 +345,7 @@ fn start_hook(
                 stderr: HOOK_OUTPUT_LIMIT_BYTES,
                 time: None,
             },
+            force_index_file: call.name.sees_the_index(),
         },
         checkpoint,
     )

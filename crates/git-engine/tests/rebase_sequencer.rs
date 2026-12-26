@@ -289,6 +289,80 @@ fn execute_rebase_plan_pauses_for_edit_then_continues_from_its_durable_session()
 }
 
 #[test]
+fn rebase_exec_runs_with_no_repository_location_and_cannot_reach_the_outer_repository() {
+    let fixture = linear_fixture("exec-isolation");
+    let mut plan = git_engine::build_rebase_plan(
+        fixture_path(&fixture),
+        &fixture.base.to_string(),
+        &fixture.head.to_string(),
+    )
+    .expect("exec plan must build");
+    plan.steps[FIRST_STEP_POSITION].action = RebaseAction::Edit;
+
+    let paused = git_engine::execute_rebase_plan(
+        fixture_path(&fixture),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("edit action must pause the rebase");
+    let pause = paused.pause.expect("edit action must return a continuation pause");
+
+    let sequencer =
+        Repository::open(&pause.sequencer_path).expect("sequencer must remain openable");
+    let sequencer_workdir =
+        sequencer.workdir().expect("sequencer must have a workdir").to_path_buf();
+    let outer_git_dir = fixture.repository.path().to_path_buf();
+    let check_directory = scratch_repo_path("exec-isolation-check");
+    fs::create_dir_all(&check_directory).expect("check directory must be creatable");
+
+    let todo_path = sequencer.path().join("rebase-merge").join("git-rebase-todo");
+    let remaining = fs::read_to_string(&todo_path).expect("todo file must exist after pause");
+    let exec_line = format!(
+        "exec mkdir -p nested && (cd nested && git init -q && git rev-parse --absolute-git-dir) > {check}/gitdir.txt && pwd > {check}/cwd.txt && printf 'GIT_DIR=%s\\nGIT_WORK_TREE=%s\\nGIT_INDEX_FILE=%s\\n' \"${{GIT_DIR-unset}}\" \"${{GIT_WORK_TREE-unset}}\" \"${{GIT_INDEX_FILE-unset}}\" > {check}/env.txt\n",
+        check = check_directory.display()
+    );
+    fs::write(&todo_path, format!("{exec_line}{remaining}"))
+        .expect("todo file must accept the injected exec step");
+
+    let completed = git_engine::continue_rebase_plan(
+        fixture_path(&fixture),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("continuation must run the injected exec step and the remaining picks");
+    assert!(completed.pause.is_none(), "completed continuation must not retain a pause");
+
+    let cwd = fs::read_to_string(check_directory.join("cwd.txt")).expect("cwd must be captured");
+    assert_eq!(
+        cwd.trim(),
+        sequencer_workdir.to_str().expect("sequencer workdir must be utf8"),
+        "exec must run with its cwd at the top of the sequencer worktree"
+    );
+    let env = fs::read_to_string(check_directory.join("env.txt")).expect("env must be captured");
+    for unset_line in ["GIT_DIR=unset", "GIT_WORK_TREE=unset", "GIT_INDEX_FILE=unset"] {
+        assert!(env.contains(unset_line), "exec must not see {unset_line}: {env}");
+    }
+    let gitdir =
+        fs::read_to_string(check_directory.join("gitdir.txt")).expect("gitdir must be captured");
+    let nested_git_dir = fs::canonicalize(sequencer_workdir.join("nested").join(".git"))
+        .expect("the exec's git init must have created its own nested repository");
+    assert_eq!(
+        fs::canonicalize(gitdir.trim()).expect("captured git dir must resolve"),
+        nested_git_dir,
+        "exec's git init must target its own nested repository"
+    );
+    assert_ne!(
+        nested_git_dir,
+        fs::canonicalize(&outer_git_dir).expect("outer git dir must resolve"),
+        "exec's git init must never resolve to the outer repository"
+    );
+
+    let _ = fs::remove_dir_all(&check_directory);
+}
+
+#[test]
 fn execute_rebase_plan_retains_a_conflict_sequencer_until_explicit_cleanup() {
     let fixture = linear_fixture("conflict-state");
     let mut plan = git_engine::build_rebase_plan(

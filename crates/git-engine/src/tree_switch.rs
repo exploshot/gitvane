@@ -272,6 +272,20 @@ pub(crate) fn require_index_matches(repo: &Repository, tree: Oid) -> Result<(), 
     Ok(())
 }
 
+// A tree lookup error other than NotFound (a corrupt or unreadable object)
+// must propagate, never collapse into "path absent"; see NGG-4248 (review
+// B/D old L2).
+fn optional_tree_entry(
+    tree: &Tree<'_>,
+    path: &Path,
+) -> Result<Option<git2::TreeEntry<'static>>, Error> {
+    match tree.get_path(path) {
+        Ok(entry) => Ok(Some(entry)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(OPERATION, error)),
+    }
+}
+
 fn find_tree(repo: &Repository, oid: Oid) -> Result<Tree<'_>, Error> {
     match repo.find_object(oid, None).and_then(|object| object.peel_to_tree()) {
         Ok(tree) => Ok(tree),
@@ -334,8 +348,8 @@ fn merge_touched_paths(target: &Tree<'_>, index: &Index) -> Result<(PathSet, Pat
             conflicts.insert(entry.path.clone());
             continue;
         }
-        match target.get_path(Path::new(OsStr::from_bytes(&entry.path))) {
-            Ok(found) if found.id() == entry.id && found.filemode() as u32 == entry.mode => {}
+        match optional_tree_entry(target, Path::new(OsStr::from_bytes(&entry.path)))? {
+            Some(found) if found.id() == entry.id && found.filemode() as u32 == entry.mode => {}
             _ => {
                 changed.insert(entry.path.clone());
             }
@@ -416,13 +430,13 @@ fn refuse_untracked_collisions(
         if tracked.contains(path) {
             continue;
         }
-        if target.get_path(Path::new(OsStr::from_bytes(path))).is_err() {
+        if optional_tree_entry(target, Path::new(OsStr::from_bytes(path)))?.is_none() {
             continue;
         }
         let on_disk = workdir.join(OsStr::from_bytes(path));
         let collides = matches!(
-            std::fs::symlink_metadata(&on_disk),
-            Ok(metadata) if metadata.is_file() || metadata.is_symlink()
+            present(&on_disk)?,
+            Some(metadata) if metadata.is_file() || metadata.is_symlink()
         );
         if collides {
             offenders.push(path.clone());
@@ -450,10 +464,14 @@ fn refuse_index_divergence(
         if &current_entry.path != path {
             continue;
         }
-        let matches_from = from.and_then(|tree| tree.get_path(native).ok()).is_some_and(|entry| {
+        let from_entry = match from {
+            Some(tree) => optional_tree_entry(tree, native)?,
+            None => None,
+        };
+        let matches_from = from_entry.is_some_and(|entry| {
             entry.id() == current_entry.id && entry.filemode() as u32 == current_entry.mode
         });
-        let matches_to = to.get_path(native).is_ok_and(|entry| {
+        let matches_to = optional_tree_entry(to, native)?.is_some_and(|entry| {
             entry.id() == current_entry.id && entry.filemode() as u32 == current_entry.mode
         });
         if !matches_from && !matches_to {
@@ -492,8 +510,9 @@ fn refuse_ignored_collisions(
             continue;
         }
         let path = entry.path_bytes();
-        if to.get_path(Path::new(OsStr::from_bytes(path))).is_ok()
-            && std::fs::symlink_metadata(workdir.join(OsStr::from_bytes(path))).is_ok()
+        let native = Path::new(OsStr::from_bytes(path));
+        if optional_tree_entry(to, native)?.is_some()
+            && present(&workdir.join(OsStr::from_bytes(path)))?.is_some()
         {
             offenders.push(path.to_vec());
         }
@@ -685,18 +704,21 @@ fn remove_case_folded_survivors(
     let Some(workdir) = repo.workdir() else {
         return Ok(());
     };
-    let kept_identities: Vec<(u64, u64)> = paths
-        .iter()
-        .filter(|path| target.get_path(Path::new(OsStr::from_bytes(path))).is_ok())
-        .filter_map(|path| std::fs::symlink_metadata(workdir.join(OsStr::from_bytes(path))).ok())
-        .map(|metadata| (metadata.dev(), metadata.ino()))
-        .collect();
+    let mut kept_identities: Vec<(u64, u64)> = Vec::new();
     for path in paths {
-        if target.get_path(Path::new(OsStr::from_bytes(path))).is_ok() {
+        if optional_tree_entry(target, Path::new(OsStr::from_bytes(path)))?.is_none() {
+            continue;
+        }
+        if let Some(metadata) = present(&workdir.join(OsStr::from_bytes(path)))? {
+            kept_identities.push((metadata.dev(), metadata.ino()));
+        }
+    }
+    for path in paths {
+        if optional_tree_entry(target, Path::new(OsStr::from_bytes(path)))?.is_some() {
             continue;
         }
         let on_disk = workdir.join(OsStr::from_bytes(path));
-        let Ok(metadata) = std::fs::symlink_metadata(&on_disk) else {
+        let Some(metadata) = present(&on_disk)? else {
             continue;
         };
         if !metadata.is_file() {
@@ -743,7 +765,11 @@ pub(crate) fn sparse_split(
                     excluded.push((path.clone(), found.id(), found.filemode() as u32));
                 }
             }
-            Ok(_) => {}
+            // A path that is a file or symlink on one side and a directory
+            // in target must still reach checkout so it clears the stale
+            // entry; dropping it leaves a file in the way of the new
+            // directory's own paths. See NGG-4248 (review B/D new Low 2).
+            Ok(_) => included.push(path.clone()),
             Err(error) if error.code() == ErrorCode::NotFound => included.push(path.clone()),
             Err(error) => return Err(git_err(OPERATION, error)),
         }

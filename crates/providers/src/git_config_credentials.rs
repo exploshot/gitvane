@@ -1,7 +1,7 @@
 use agents::{ChildCaptureError, ChildCaptureOptions, capture_child};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,18 +24,20 @@ use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use shared_errors::{CredentialHelperFailure, Error, Result};
 
 use crate::credential_helper::{
-    CONTROLLING_TERMINAL, ask_terminal, first_line, helper_command, helper_name,
+    CONTROLLING_TERMINAL, ask_terminal, first_line, helper_command, helper_name, split_command,
 };
+use crate::native_credential_helper::{self, Native};
 
-const FILL_ACTION: &str = "get";
-const APPROVE_ACTION: &str = "store";
-const REJECT_ACTION: &str = "erase";
+pub(crate) const FILL_ACTION: &str = "get";
+pub(crate) const APPROVE_ACTION: &str = "store";
+pub(crate) const REJECT_ACTION: &str = "erase";
 const HTTPS_PROTOCOL: &str = "https";
 const MAX_HELPER_OUTPUT_BYTES: u64 = 64 * 1024;
 const HTTPS_DEFAULT_PORT: u16 = 443;
 const STORE_TIMEOUT: Duration = Duration::from_secs(5);
 const NONINTERACTIVE_FILL_TIMEOUT: Duration = Duration::from_secs(120);
 const UNATTENDED_FILL_TIMEOUT: Duration = Duration::from_secs(15);
+const SHELL_NOT_STARTED: [i32; 2] = [126, 127];
 const HELPER_OUTPUT_WAIT: Duration = Duration::from_millis(100);
 const HELPER_INVALID: &str = "git credential helper returned an invalid credential";
 const HELPER_OUTPUT_LIMIT: &str = "git credential helper output exceeded the limit";
@@ -47,14 +49,15 @@ const TERMINAL_PROMPT_DISABLED: &str = "0";
 const DISABLED_VALUES: [&str; 5] = [TERMINAL_PROMPT_DISABLED, "false", "no", "off", ""];
 const ASK_PROGRAM_VARIABLE: &str = "GIT_ASKPASS";
 const FALLBACK_ASK_PROGRAM_VARIABLE: &str = "SSH_ASKPASS";
-const USERNAME_KEY: &str = "username";
-const PASSWORD_KEY: &str = "password";
-const HOST_KEY: &str = "host";
-const PROTOCOL_KEY: &str = "protocol";
+pub(crate) const USERNAME_KEY: &str = "username";
+pub(crate) const PASSWORD_KEY: &str = "password";
+pub(crate) const HOST_KEY: &str = "host";
+pub(crate) const PROTOCOL_KEY: &str = "protocol";
+const ATTRIBUTE_MARKS_LENGTH: usize = b"=\n".len();
 const URL_KEY: &str = "url";
-const PATH_KEY: &str = "path";
-const EXPIRY_KEY: &str = "password_expiry_utc";
-const REFRESH_TOKEN_KEY: &str = "oauth_refresh_token";
+pub(crate) const PATH_KEY: &str = "path";
+pub(crate) const EXPIRY_KEY: &str = "password_expiry_utc";
+pub(crate) const REFRESH_TOKEN_KEY: &str = "oauth_refresh_token";
 const QUIT_KEY: &str = "quit";
 const QUIT_VALUES: [&str; 2] = ["1", "true"];
 const SCHEME_SEPARATOR: &str = "://";
@@ -119,8 +122,7 @@ impl Login {
     }
 
     fn attributes(&self) -> Vec<u8> {
-        let mut input = Vec::new();
-        for (key, value) in [
+        attribute_lines(&[
             (PROTOCOL_KEY, Some(HTTPS_PROTOCOL.as_bytes())),
             (HOST_KEY, Some(self.host.as_bytes())),
             (PATH_KEY, self.path.as_deref().map(str::as_bytes)),
@@ -128,15 +130,7 @@ impl Login {
             (PASSWORD_KEY, self.password.as_deref()),
             (EXPIRY_KEY, self.expiry.as_deref().map(str::as_bytes)),
             (REFRESH_TOKEN_KEY, self.refresh_token.as_deref()),
-        ] {
-            if let Some(value) = value {
-                input.extend_from_slice(key.as_bytes());
-                input.push(b'=');
-                input.extend_from_slice(value);
-                input.push(b'\n');
-            }
-        }
-        input
+        ])
     }
 
     fn read(&mut self, output: &[u8], request: &CredentialRequest) -> Result<()> {
@@ -183,6 +177,22 @@ impl Login {
         }
         Ok(())
     }
+}
+
+pub(crate) fn attribute_lines(attributes: &[(&str, Option<&[u8]>)]) -> Vec<u8> {
+    let length = |(key, value): &(&str, Option<&[u8]>)| {
+        value.map_or(0, |value| key.len() + value.len() + ATTRIBUTE_MARKS_LENGTH)
+    };
+    let mut lines = Vec::with_capacity(attributes.iter().map(length).sum());
+    for (key, value) in attributes {
+        if let Some(value) = value {
+            lines.extend_from_slice(key.as_bytes());
+            lines.push(b'=');
+            lines.extend_from_slice(value);
+            lines.push(b'\n');
+        }
+    }
+    lines
 }
 
 fn address(request: &CredentialRequest) -> Result<(&str, Option<&str>)> {
@@ -334,9 +344,59 @@ impl GitConfigCredentialSource {
         input: &[u8],
         timeout: Option<Duration>,
     ) -> Result<HelperOutput> {
-        if let Some(native) = crate::native_credential_helper::resolve(helper) {
-            return crate::native_credential_helper::run(&native, action, input);
+        let Some((native, options)) = native_credential_helper::recognised(helper) else {
+            return self.run_configured(helper, action, input, timeout);
+        };
+        if native == Native::Store {
+            return self.run_native(native, options, action, input, timeout);
         }
+        let answer = self.run_configured(helper, action, input, timeout)?;
+        let is_final = match (action, &answer) {
+            (REJECT_ACTION, _) => false,
+            (_, Err(failure)) => *failure == CredentialHelperFailure::TimedOut,
+            (_, Ok(output)) => action == APPROVE_ACTION || !output.is_empty(),
+        };
+        if is_final {
+            return Ok(answer);
+        }
+        let remembered = self.run_native(native, options, action, input, timeout)?;
+        let is_empty = remembered.as_ref().is_ok_and(Vec::is_empty);
+        let failed = matches!(
+            answer,
+            Err(CredentialHelperFailure::Failed | CredentialHelperFailure::TimedOut)
+        );
+        Ok(if failed && is_empty { answer } else { remembered })
+    }
+
+    fn run_native(
+        &self,
+        native: Native,
+        options: &str,
+        action: &str,
+        input: &[u8],
+        timeout: Option<Duration>,
+    ) -> Result<HelperOutput> {
+        let words = match self.run_program(&mut split_command(options, action), &[], timeout)? {
+            Ok(words) => words,
+            Err(failure) => return Ok(Err(failure)),
+        };
+        match native.run(&words, &self.repository, action, input, timeout, &self.cancelled) {
+            Ok(output) => Ok(Ok(output)),
+            Err(_) if self.cancelled.load(Ordering::Acquire) => Err(cancelled()),
+            Err(error) if error.kind() == ErrorKind::TimedOut => {
+                Ok(Err(CredentialHelperFailure::TimedOut))
+            }
+            Err(_) => Ok(Err(CredentialHelperFailure::Failed)),
+        }
+    }
+
+    fn run_configured(
+        &self,
+        helper: &str,
+        action: &str,
+        input: &[u8],
+        timeout: Option<Duration>,
+    ) -> Result<HelperOutput> {
         let Some(mut command) = helper_command(helper, action) else {
             return Ok(Err(CredentialHelperFailure::NotFound));
         };
@@ -392,9 +452,7 @@ impl GitConfigCredentialSource {
             Err(error) => {
                 terminate(&mut child, isolated_group)?;
                 return match error {
-                    ChildCaptureError::Cancelled => {
-                        Err(Error::Validation { reason: HELPER_CANCELLED.to_owned() })
-                    }
+                    ChildCaptureError::Cancelled => Err(cancelled()),
                     ChildCaptureError::TimedOut => Ok(Err(CredentialHelperFailure::TimedOut)),
                     ChildCaptureError::OutputLimit => {
                         Err(Error::Validation { reason: HELPER_OUTPUT_LIMIT.to_owned() })
@@ -408,7 +466,12 @@ impl GitConfigCredentialSource {
         let mut output = std::mem::take(&mut capture.stdout.bytes);
         if !capture.status.success() {
             output.fill(0);
-            return Ok(Err(CredentialHelperFailure::Failed));
+            return Ok(Err(match capture.status.code() {
+                Some(code) if SHELL_NOT_STARTED.contains(&code) => {
+                    CredentialHelperFailure::NotStarted
+                }
+                _ => CredentialHelperFailure::Failed,
+            }));
         }
         Ok(Ok(output))
     }
@@ -692,6 +755,10 @@ pub(crate) fn missing(request: &CredentialRequest) -> Error {
 
 fn invalid() -> Error {
     Error::Validation { reason: HELPER_INVALID.to_owned() }
+}
+
+fn cancelled() -> Error {
+    Error::Validation { reason: HELPER_CANCELLED.to_owned() }
 }
 
 fn helper_io() -> Error {

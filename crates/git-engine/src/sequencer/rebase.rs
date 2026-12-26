@@ -36,6 +36,7 @@ use crate::{
     validation::repository_zero_oid,
 };
 
+use super::messages;
 use super::todo::{self, Command, Line};
 
 const OPERATION: &str = "native_rebase";
@@ -88,14 +89,15 @@ pub(crate) fn start(
     let upstream_patches = upstream_patches(repo, original, request.upstream)?;
     commits.retain(|oid| !upstream_patches.contains(oid));
     let update_refs = !request.alone && config_bool(repo, "rebase.updateRefs", false)?;
-    let preserve_merges =
+    let (preserve_merges, rebase_cousins) =
         match repo.config().and_then(|config| config.get_string("rebase.rebaseMerges")) {
             Ok(value) => match value.as_str() {
-                "true" | "rebase-cousins" | "no-rebase-cousins" => true,
-                "false" => false,
+                "true" | "no-rebase-cousins" => (true, false),
+                "rebase-cousins" => (true, true),
+                "false" => (false, false),
                 _ => return Err(failure("invalid rebase.rebaseMerges setting")),
             },
-            Err(error) if error.code() == ErrorCode::NotFound => false,
+            Err(error) if error.code() == ErrorCode::NotFound => (false, false),
             Err(error) => return Err(git_failure(error)),
         };
     let mut lines = String::new();
@@ -114,14 +116,14 @@ pub(crate) fn start(
                 Some(commit.parent_id(0).map_err(git_failure)?)
             };
             let parent_label = match parent {
-                Some(parent) => merge_parent_label(repo, parent, &population, &request)?,
+                Some(parent) => merge_parent_label(parent, &population, rebase_cousins)?,
                 None => "onto".to_owned(),
             };
             lines.push_str(&format!("reset {parent_label}\n"));
             if commit.parent_count() > 1 {
                 lines.push_str(&format!("merge -C {oid}"));
                 for parent in commit.parent_ids().skip(1) {
-                    let label = merge_parent_label(repo, parent, &population, &request)?;
+                    let label = merge_parent_label(parent, &population, rebase_cousins)?;
                     lines.push_str(&format!(" {label}"));
                 }
                 lines.push('\n');
@@ -395,17 +397,7 @@ fn drive(repo: &mut Repository, policy: GitEnvironmentPolicy, action: &str) -> R
         if pause {
             session.files.remove_file(HEAD_BEFORE)?;
             change.complete();
-            let (command, commit_oid) = match &line.command {
-                Some(Command::Edit(revision)) => ("edit", Some(revision.clone())),
-                _ => ("break", None),
-            };
-            let workdir =
-                session.repo.workdir().ok_or_else(|| failure("rebase needs a worktree"))?;
-            return Err(Error::RebasePaused {
-                command: command.to_owned(),
-                commit_oid,
-                sequencer_path: workdir.to_path_buf(),
-            });
+            return Ok(());
         }
         change.complete();
     }
@@ -538,7 +530,7 @@ impl Session<'_> {
         let original = self.repo.find_commit(oid).map_err(git_failure)?;
         if matches!(self.rebase_strategy()?, RebaseStrategy::Ours) {
             let new = self.commit(
-                replay_message(&original)?,
+                replay_message(self.repo, &original)?,
                 Some(RawIdentity::from_signature(&original.author())),
                 vec![current],
                 "pick",
@@ -598,7 +590,7 @@ impl Session<'_> {
                     == Some(current);
             let parents = if root { Vec::new() } else { vec![current] };
             let new = self.commit(
-                replay_message(&original)?,
+                replay_message(self.repo, &original)?,
                 Some(RawIdentity::from_signature(&original.author())),
                 parents,
                 "pick",
@@ -611,7 +603,7 @@ impl Session<'_> {
             && original.tree_id() == original.parent(0).map_err(git_failure)?.tree_id();
         if empty {
             let new = self.commit(
-                replay_message(&original)?,
+                replay_message(self.repo, &original)?,
                 Some(RawIdentity::from_signature(&original.author())),
                 vec![current],
                 "pick",
@@ -648,7 +640,7 @@ impl Session<'_> {
         remove_worktree_ref(self.repo, self.policy, WorktreeRef::CherryPickHead)?;
         if root && !matches!(result, StepResult::Conflict { .. }) {
             let new = self.commit(
-                replay_message(&original)?,
+                replay_message(self.repo, &original)?,
                 Some(RawIdentity::from_signature(&original.author())),
                 Vec::new(),
                 "pick",
@@ -661,7 +653,7 @@ impl Session<'_> {
             StepResult::Committed(new) => self.rewritten(oid, new)?,
             StepResult::Skipped => {
                 let new = self.commit(
-                    replay_message(&original)?,
+                    replay_message(self.repo, &original)?,
                     Some(RawIdentity::from_signature(&original.author())),
                     vec![current],
                     "pick",
@@ -674,7 +666,7 @@ impl Session<'_> {
                 if commit.parent_count() == 0
                     || commit.tree_id() == commit.parent(0).map_err(git_failure)?.tree_id()
                 {
-                    let message = replay_message(&commit)?;
+                    let message = replay_message(self.repo, &commit)?;
                     let author = RawIdentity::from_signature(&commit.author());
                     let new = self.commit(message, Some(author), vec![current], "pick", true)?;
                     self.rewritten(oid, new)?;
@@ -700,7 +692,7 @@ impl Session<'_> {
         self.files.write(HEAD_BEFORE, format!("{}\n", head(self.repo)?).as_bytes())?;
         let commit = self.repo.find_commit(oid).map_err(git_failure)?;
         self.files.write("stopped-sha", format!("{oid}\n").as_bytes())?;
-        self.files.write("message", &ensure_blank_line(&replay_message(&commit)?))?;
+        self.files.write("message", &ensure_blank_line(&replay_message(self.repo, &commit)?))?;
         let tree = commit.tree().map_err(git_failure)?;
         let parent = if commit.parent_count() == 0 {
             None
@@ -873,13 +865,13 @@ impl Session<'_> {
         let current = head(self.repo)?;
         let previous = self.repo.find_commit(current).map_err(git_failure)?;
         let commit = self.repo.find_commit(oid).map_err(git_failure)?;
-        let mut message = replay_message(&previous)?;
+        let mut message = replay_message(self.repo, &previous)?;
         if squash {
             message.extend_from_slice(b"\n");
-            message.extend_from_slice(&replay_message(&commit)?);
+            message.extend_from_slice(&replay_message(self.repo, &commit)?);
         }
         if replace_message {
-            message = replay_message(&commit)?;
+            message = replay_message(self.repo, &commit)?;
         }
         self.prepare_stop(oid)?;
         self.write_author(&RawIdentity::from_signature(&previous.author()))?;
@@ -998,7 +990,7 @@ impl Session<'_> {
             self.repo,
             self.policy,
             Program {
-                role: ProgramRole::Hook,
+                role: ProgramRole::RebaseExec,
                 configured_by: TODO.to_owned(),
                 invocation: Invocation::Direct {
                     program: std::ffi::OsStr::new("sh"),
@@ -1008,6 +1000,7 @@ impl Session<'_> {
                 environment: vec![("GIT_EDITOR", "true".into())],
                 input: None,
                 limits: ProgramLimits { stdout: OUTPUT_LIMIT, stderr: OUTPUT_LIMIT, time: None },
+                force_index_file: false,
             },
             None,
         )?;
@@ -1077,7 +1070,10 @@ impl Session<'_> {
         let (message, author) = match original {
             Some(oid) => {
                 let commit = self.repo.find_commit(oid).map_err(git_failure)?;
-                (replay_message(&commit)?, Some(RawIdentity::from_signature(&commit.author())))
+                (
+                    replay_message(self.repo, &commit)?,
+                    Some(RawIdentity::from_signature(&commit.author())),
+                )
             }
             None => (format!("Merge {}\n", labels.join(" ")).into_bytes(), None),
         };
@@ -1408,18 +1404,14 @@ fn patch_id(repo: &Repository, oid: Oid) -> Result<Option<Oid>, Error> {
 }
 
 fn merge_parent_label(
-    repo: &Repository,
     parent: Oid,
     population: &BTreeSet<Oid>,
-    request: &Start<'_>,
+    rebase_cousins: bool,
 ) -> Result<String, Error> {
     if population.contains(&parent) {
         return Ok(format!("commit-{parent}"));
     }
-    if request.onto == request.upstream
-        || parent == request.upstream
-        || repo.graph_descendant_of(request.upstream, parent).map_err(git_failure)?
-    {
+    if rebase_cousins {
         return Ok("onto".to_owned());
     }
     Ok(parent.to_string())
@@ -1487,9 +1479,10 @@ fn required(files: &StateDirectory, name: &str) -> Result<Vec<u8>, Error> {
     files.read(name)?.ok_or_else(|| failure(&format!("missing rebase state: {name}")))
 }
 
-fn replay_message(commit: &git2::Commit<'_>) -> Result<Vec<u8>, Error> {
-    let encoding = commit.message_encoding().map_err(git_failure)?;
-    Ok(crate::log_text::decode_bytes(commit.message_bytes(), encoding).into_owned().into_bytes())
+fn replay_message(repo: &Repository, commit: &git2::Commit<'_>) -> Result<Vec<u8>, Error> {
+    let source = commit.message_encoding().map_err(git_failure)?;
+    let decoded = crate::log_text::decode_bytes(commit.message_bytes(), source).into_owned();
+    messages::encode_for_commit(repo, decoded.into_bytes())
 }
 
 fn resolve_rewritten_chain(bytes: &[u8]) -> Result<Vec<u8>, Error> {

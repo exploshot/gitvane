@@ -545,6 +545,7 @@ pub(crate) fn commit_index_at(
     }
     if let Some(pre) = request.hooks.pre {
         hooks.run(pre, Vec::new(), None, true)?;
+        index.read(true).map_err(|error| git_err(OPERATION, error))?;
     }
     let tree = crate::commit::staged_tree(repo, |error| git_err(OPERATION, error))?;
     let unchanged = match request.parents.first() {
@@ -985,9 +986,7 @@ fn rewrite_note(
     let draft = CommitDraft {
         tree,
         parents: vec![tip],
-        author: RawIdentity::from_commit_author_utf8(
-            &repo.find_commit(change.0).map_err(|error| git_err(OPERATION, error))?,
-        )?,
+        author: who.clone(),
         committer: who.clone(),
         message: b"Notes added by 'git commit --amend'\n".to_vec(),
         encoding: None,

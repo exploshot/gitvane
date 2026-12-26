@@ -332,16 +332,17 @@ fn structurally_resolved_desktop_merge_respects_rejecting_commit_hook() {
 #[test]
 fn merge_hooks_see_the_merged_files_and_the_configuration_stays() {
     const HOOK: &str = "#!/bin/sh\ngit add -u && cat fixture.txt >> \"$(dirname \"$0\")/seen\"\n";
-    for (strategy, name) in [
-        (LocalMergeStrategy::Merge, "pre-merge-commit"),
-        (LocalMergeStrategy::Squash, "pre-commit"),
-    ] {
+    // Both strategies run the pre-commit hook, not pre-merge-commit: see
+    // the HookPolicy comment in local_pull_request_merge.rs (NGG-4248 review B M2).
+    for (strategy, name) in
+        [(LocalMergeStrategy::Merge, "merge"), (LocalMergeStrategy::Squash, "squash")]
+    {
         let fixture = Fixture::linear();
         let target = fixture.linked_target_worktree();
         let hooks = target.join("hooks");
         fs::create_dir(&hooks).expect("hooks directory");
         fs::write(fixture.repository.path().join("info/exclude"), "hooks\n").expect("exclude");
-        common::script_fixture::write_executable(&hooks.join(name), HOOK);
+        common::script_fixture::write_executable(&hooks.join("pre-commit"), HOOK);
         fixture
             .repository
             .config()

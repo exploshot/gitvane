@@ -73,16 +73,22 @@ impl Blockers {
     }
 }
 
-fn blockers(repo: &Repository, from: Option<Oid>, to: Oid) -> Result<Blockers, Error> {
+fn blockers(
+    repo: &Repository,
+    from: Option<Oid>,
+    diff_base: Option<Oid>,
+    to: Oid,
+) -> Result<Blockers, Error> {
     let tree = |oid| {
         repo.find_commit(oid)
             .and_then(|commit| commit.tree())
             .map_err(|error| git_err(SWITCH, error))
     };
     let from_tree = from.map(tree).transpose()?;
+    let diff_base_tree = diff_base.map(tree).transpose()?;
     let to_tree = tree(to)?;
     let diff = repo
-        .diff_tree_to_tree(from_tree.as_ref(), Some(&to_tree), None)
+        .diff_tree_to_tree(diff_base_tree.as_ref(), Some(&to_tree), None)
         .map_err(|error| git_err(SWITCH, error))?;
     let mut changed = BTreeSet::new();
     for delta in diff.deltas() {
@@ -547,12 +553,22 @@ fn integration_blockers(
             }
             None => true,
         };
-    // Using HEAD (not the merge base) as the comparison point means a path
-    // both sides changed identically is not flagged at all: the merge needs
-    // no update there, so a dirty copy is never touched. See NGG-4248
-    // (review B new H1 scenario C), proof in exp-fixB2/merge_scn4.
     let from = before.0;
-    let mut found = blockers(repo, from, to)?;
+    // A path the incoming side never touched relative to the merge base is
+    // never written by the merge, however far ours has diverged there, so a
+    // dirty or ignored copy of it must not block; diffing against HEAD
+    // instead over-approximates and flags it anyway. See NGG-4248 (review B
+    // new H1 scenario C and the join follow-up), proof in
+    // exp-fixB2/merge_scn4 and r3/jg.txt.
+    let diff_base = match (from, mode) {
+        (Some(from), IntegrationChangesMode::Merge { .. }) => match repo.merge_base(from, to) {
+            Ok(base) => Some(base),
+            Err(error) if error.code() == ErrorCode::NotFound => Some(from),
+            Err(error) => return Err(git_err(SWITCH, error)),
+        },
+        _ => from,
+    };
+    let mut found = blockers(repo, from, diff_base, to)?;
     let mut options = StatusOptions::new();
     options.update_index(false);
     let statuses = with_clean_filters(repo, crate::GitEnvironmentPolicy::ScrubInherited, || {
@@ -652,7 +668,7 @@ pub(crate) fn check_rebase_changes(repo: &Repository, to: Oid) -> Result<(), Err
         .transpose()
         .map_err(|error| git_err(SWITCH, error))?;
     let index = repo.index().map_err(|error| git_err(SWITCH, error))?;
-    if blockers(repo, base, to)?.is_empty()
+    if blockers(repo, base, base, to)?.is_empty()
         && crate::discard::marked_changes(repo, &index)?.is_empty()
     {
         return Ok(());

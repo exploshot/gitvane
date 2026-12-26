@@ -159,6 +159,7 @@ pub(crate) fn run_driver(
             stderr: DRIVER_OUTPUT_LIMIT_BYTES,
             time: None,
         },
+        force_index_file: false,
     };
     let failed = |detail: String| Error::MergeDriverFailed {
         driver: name.to_owned(),

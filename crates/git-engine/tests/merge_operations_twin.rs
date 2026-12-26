@@ -264,9 +264,80 @@ fn merge_conflict_both_ways_match_stock_git() {
     assert_complete(&twin);
 }
 
+const MODE_CONTENT_CHILD: &str = "GITVANE_MERGE_MODE_CONTENT_TWIN_CASE";
+const MODE_CONTENT_TEST: &str = "merge_operations_twin::merge_mode_and_content_change_cleanly";
+const MODE_CONTENT_CASES: &[&str] = &["text", "driver"];
+
+fn mode_content_fixture(path: &Path, case: &str) {
+    use std::os::unix::fs::PermissionsExt;
+
+    prepare_repository(path);
+    commit_file(path, "file", "line one\nline two\nline three\n", "base");
+    if case == "driver" {
+        fs::write(path.join(".gitattributes"), "file merge=fixture\n").expect("attributes");
+        real_git(path, &["add", "--", ".gitattributes"]);
+        real_git(path, &["commit", "-qm", "attributes"]);
+        real_git(path, &["config", "merge.fixture.driver", "cat %O %B >> %A"]);
+    }
+    real_git(path, &["branch", "topic"]);
+    // theirs: mode only, content byte-identical to base.
+    real_git(path, &["checkout", "-q", "topic"]);
+    let mut permissions = fs::metadata(path.join("file")).expect("file metadata").permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(path.join("file"), permissions).expect("chmod theirs file");
+    real_git(path, &["commit", "-qam", "theirs: executable bit"]);
+    real_git(path, &["checkout", "-q", "main"]);
+    // ours: content only, mode unchanged from base.
+    fs::write(path.join("file"), "line one changed\nline two\nline three\n")
+        .expect("ours content edit");
+    real_git(path, &["commit", "-qam", "ours: content change"]);
+}
+
+#[test]
+fn merge_mode_and_content_change_cleanly() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let Ok(case) = std::env::var(MODE_CONTENT_CHILD) else {
+        assert_all_cases_succeed(MODE_CONTENT_CHILD, MODE_CONTENT_CASES, MODE_CONTENT_TEST);
+        return;
+    };
+    assert!(MODE_CONTENT_CASES.contains(&case.as_str()));
+    let twin = TwinRepos::init(&format!("merge-mode-content-{case}"));
+    mode_content_fixture(&twin.gitvane_path, &case);
+    mode_content_fixture(&twin.git_path, &case);
+    let control = real_git_output(&twin.git_path, &["merge", "topic"]);
+    assert!(control.status.success(), "control merge: {control:?}");
+    let path = twin.gitvane_path.to_str().expect("utf8 path");
+    let outcome = start_merge(
+        path,
+        "topic",
+        false,
+        None,
+        GitEnvironmentPolicy::HonourCaller,
+        StructuralPolicy::Disabled,
+    )
+    .expect("mode and content merge cleanly");
+    assert!(matches!(outcome.status, MergeStatus::Merged), "{case}");
+    let git_head = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
+    assert_eq!(outcome.head_oid, git_head, "{case}");
+    assert_commits_match(
+        &twin,
+        git2::Oid::from_str(&outcome.head_oid).expect("parse gitvane head"),
+        git2::Oid::from_str(&git_head).expect("parse git head"),
+    );
+    assert_complete(&twin);
+    let mode = fs::metadata(twin.gitvane_path.join("file"))
+        .expect("merged file metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o755, "{case}: merge must keep theirs' executable bit");
+}
+
 const PICK_CHILD: &str = "GITVANE_PICK_TWIN_CASE";
 const PICK_TEST: &str = "merge_operations_twin::cherry_pick_lifecycle_matches_stock_git";
-const PICK_CASES: &[&str] = &["one", "three", "empty-stops", "author-kept"];
+const PICK_CASES: &[&str] =
+    &["one", "three", "empty-stops", "author-kept", "encoding", "encoding-unset"];
 
 fn pick_fixture(path: &Path, case: &str) {
     prepare_repository(path);
@@ -294,6 +365,15 @@ fn pick_fixture(path: &Path, case: &str) {
                 .env("GIT_AUTHOR_EMAIL", "someone-else@example.test")
                 .output()
                 .expect("authored commit");
+        }
+        "encoding" => {
+            real_git(path, &["config", "i18n.commitEncoding", "ISO-8859-1"]);
+            commit_file(path, "enc", "enc\n", "caf\u{e9} pick");
+        }
+        "encoding-unset" => {
+            real_git(path, &["config", "i18n.commitEncoding", "ISO-8859-1"]);
+            commit_file(path, "enc", "enc\n", "caf\u{e9} pick");
+            real_git(path, &["config", "--unset", "i18n.commitEncoding"]);
         }
         _ => commit_file(path, "one", "one\n", "one"),
     }
@@ -483,7 +563,7 @@ fn cherry_pick_git_started_sequence_matches_stock_git() {
 
 const REVERT_CHILD: &str = "GITVANE_REVERT_TWIN_CASE";
 const REVERT_TEST: &str = "merge_operations_twin::revert_lifecycle_matches_stock_git";
-const REVERT_CASES: &[&str] = &["one", "merge-with-mainline"];
+const REVERT_CASES: &[&str] = &["one", "merge-with-mainline", "encoding", "encoding-unset"];
 
 fn revert_fixture(path: &Path, case: &str) {
     prepare_repository(path);
@@ -494,6 +574,13 @@ fn revert_fixture(path: &Path, case: &str) {
         commit_file(path, "side", "side\n", "side change");
         real_git(path, &["checkout", "-q", "main"]);
         real_git(path, &["merge", "--no-ff", "-m", "Merge branch 'side'", "side"]);
+    } else if case == "encoding" {
+        real_git(path, &["config", "i18n.commitEncoding", "ISO-8859-1"]);
+        commit_file(path, "file", "one\n", "caf\u{e9} one");
+    } else if case == "encoding-unset" {
+        real_git(path, &["config", "i18n.commitEncoding", "ISO-8859-1"]);
+        commit_file(path, "file", "one\n", "caf\u{e9} one");
+        real_git(path, &["config", "--unset", "i18n.commitEncoding"]);
     } else {
         commit_file(path, "file", "one\n", "one");
     }

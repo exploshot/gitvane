@@ -164,7 +164,6 @@ const REMOVE_COMMAND: &str = "remove";
 const RENAME_COMMAND: &str = "rename";
 const REMOTE_MISSING_EXIT: u8 = 2;
 const CONFIG_VALUES_PATTERN: &str = ".*";
-const NEVER_MATCHES_PATTERN: &str = "$^";
 
 const MAX_REMOTE_SHOW_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 const REMOTE_SHOW_TIMEOUT: Duration = Duration::from_secs(30);
@@ -504,6 +503,22 @@ fn edit_remote_config(path: &std::path::Path, old: &str, new: Option<&str>) -> R
     } else {
         BTreeSet::new()
     };
+    let fetch_destination_updates = match new {
+        Some(new) => {
+            let key = format!("remote.{old}.fetch");
+            let old_destination = format!(":refs/remotes/{old}/");
+            let new_destination = format!(":refs/remotes/{new}/");
+            config_values(&config, &key)?
+                .into_iter()
+                .filter(|value| value.contains(&old_destination))
+                .map(|value| {
+                    let replacement = value.replace(&old_destination, &new_destination);
+                    (value, replacement)
+                })
+                .collect::<Vec<_>>()
+        }
+        None => Vec::new(),
+    };
     drop(config);
     let text =
         std::fs::read_to_string(path).map_err(|error| remote_mutation_error(&error.to_string()))?;
@@ -534,7 +549,11 @@ fn edit_remote_config(path: &std::path::Path, old: &str, new: Option<&str>) -> R
                 let header_end = remote_section_header_end(block)?;
                 let escaped = new.replace('\\', "\\\\").replace('"', "\\\"");
                 result.extend_from_slice(format!("[remote \"{escaped}\"]").as_bytes());
-                result.extend_from_slice(&block.as_bytes()[header_end..]);
+                let mut body = block[header_end..].to_owned();
+                for (old_value, new_value) in &fetch_destination_updates {
+                    body = body.replace(old_value.as_str(), new_value.as_str());
+                }
+                result.extend_from_slice(body.as_bytes());
             }
             copied = *end;
         } else if empty_branch_sections.contains(section) {
@@ -547,22 +566,6 @@ fn edit_remote_config(path: &std::path::Path, old: &str, new: Option<&str>) -> R
     }
     result.extend_from_slice(&text.as_bytes()[copied..]);
     std::fs::write(path, result).map_err(|error| remote_mutation_error(&error.to_string()))?;
-    if let Some(new) = new {
-        let mut config = git2::Config::open(path).map_err(remote_mutation_fault)?;
-        let key = format!("remote.{new}.fetch");
-        let old_destination = format!(":refs/remotes/{old}/");
-        let new_destination = format!(":refs/remotes/{new}/");
-        for value in config_values(&config, &key)? {
-            if value.contains(&old_destination) {
-                let pattern = format!("^{}$", regex::escape(&value));
-                config.remove_multivar(&key, &pattern).map_err(remote_mutation_fault)?;
-                let replacement = value.replace(&old_destination, &new_destination);
-                config
-                    .set_multivar(&key, NEVER_MATCHES_PATTERN, &replacement)
-                    .map_err(remote_mutation_fault)?;
-            }
-        }
-    }
     Ok(())
 }
 
@@ -1415,7 +1418,7 @@ pub(crate) fn fetch_promised_objects(
     let mut remote = match named {
         Some(remote) if fetch_url(&remote)? == url => remote,
         _ => quarantine
-            .remote_anonymous(&url)
+            .remote_anonymous_effective(&url)
             .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?,
     };
     remote.set_omit_blobs(true).map_err(|error| git_err(OP_FETCH, error))?;

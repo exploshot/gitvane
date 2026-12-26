@@ -166,6 +166,89 @@ fn annotated_request(fixture: &Fixture, tag_name: &str) -> TagCreateRequest {
     }
 }
 
+const CLEANUP_TWIN_TEXTS: [&str; 5] = [
+    "\n\n  leading blank lines above  \n# a comment line\nmiddle text with trailing spaces   \n\n\ntrailing blank lines",
+    "line with trailing spaces   \nsecond line\t\t",
+    "kept line\n# comment line\nanother kept",
+    "no newline at all",
+    "kept\n   # indented, not a comment\nend",
+];
+
+#[test]
+fn annotated_tag_message_matches_git_cleanup_when_signed_or_honouring_caller() {
+    for (index, text) in CLEANUP_TWIN_TEXTS.iter().enumerate() {
+        let fixture = Fixture::new(&format!("tag-cleanup-twin-{index}"));
+        let git_name = format!("stock-{index}");
+        let status = test_support::isolated_git_command(&fixture.directory)
+            .args(["tag", "-a", "-m", text, &git_name])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let expected = fixture
+            .repo
+            .find_reference(&format!("refs/tags/{git_name}"))
+            .unwrap()
+            .peel_to_tag()
+            .unwrap()
+            .message_bytes()
+            .unwrap()
+            .to_vec();
+
+        let mut request = annotated_request(&fixture, &format!("product-{index}"));
+        request.annotation = Some(TagAnnotation { message: (*text).to_string() });
+        create_tag(fixture.path(), &request, GitEnvironmentPolicy::HonourCaller).unwrap();
+        let produced = fixture
+            .repo
+            .find_reference(&format!("refs/tags/product-{index}"))
+            .unwrap()
+            .peel_to_tag()
+            .unwrap()
+            .message_bytes()
+            .unwrap()
+            .to_vec();
+        assert_eq!(produced, expected, "text index {index}");
+    }
+}
+
+#[test]
+fn unsigned_tag_message_is_kept_byte_for_byte_without_honouring_caller() {
+    let fixture = Fixture::new("tag-cleanup-verbatim");
+    let text = CLEANUP_TWIN_TEXTS[0];
+    let mut request = annotated_request(&fixture, "verbatim-tag");
+    request.annotation = Some(TagAnnotation { message: text.to_string() });
+    create_tag(fixture.path(), &request, GitEnvironmentPolicy::ScrubInherited).unwrap();
+    let produced = fixture
+        .repo
+        .find_reference("refs/tags/verbatim-tag")
+        .unwrap()
+        .peel_to_tag()
+        .unwrap()
+        .message_bytes()
+        .unwrap()
+        .to_vec();
+    assert_eq!(produced, text.as_bytes());
+}
+
+#[test]
+fn signing_requested_without_a_message_is_refused_without_a_terminal() {
+    let fixture = Fixture::new("tag-sign-no-message-refused");
+    let mut request = lightweight_request(&fixture, "sign-no-message");
+    request.sign = true;
+    let error =
+        create_tag(fixture.path(), &request, GitEnvironmentPolicy::HonourCaller).unwrap_err();
+    assert!(matches!(error, Error::Validation { .. }));
+}
+
+#[test]
+fn config_only_signing_without_a_message_is_refused_without_a_terminal() {
+    let fixture = Fixture::new("tag-sign-config-no-message-refused");
+    fixture.repo.config().unwrap().set_bool("tag.gpgSign", true).unwrap();
+    let request = lightweight_request(&fixture, "sign-config-no-message");
+    let error =
+        create_tag(fixture.path(), &request, GitEnvironmentPolicy::HonourCaller).unwrap_err();
+    assert!(matches!(error, Error::Validation { .. }));
+}
+
 #[test]
 fn lightweight_tag_points_directly_at_target_and_is_read_back_as_such() {
     let fixture = Fixture::new("tag-create-lightweight");

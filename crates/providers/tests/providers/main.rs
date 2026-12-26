@@ -46,6 +46,8 @@ mod lfs;
 mod model_keys;
 #[path = "../model_provider_status.rs"]
 mod model_provider_status;
+#[path = "../native_credential_helper.rs"]
+mod native_credential_helper;
 #[path = "../oauth_sessions.rs"]
 mod oauth_sessions;
 #[path = "../oauth_sign_in.rs"]

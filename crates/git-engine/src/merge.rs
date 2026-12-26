@@ -335,9 +335,8 @@ fn true_merge(
         }
     }
     let still_conflicted = had_conflicts && !merged.conflicts.is_empty();
-    let merge_tag = resolve_merge_tag(repo, revision)?
-        .map(|tag_oid| read_tag_bytes(repo, tag_oid))
-        .transpose()?;
+    let merge_tag_oid = resolve_merge_tag(repo, revision)?;
+    let merge_tag = merge_tag_oid.map(|tag_oid| read_tag_bytes(repo, tag_oid)).transpose()?;
     let full_message = full_merge_message(repo, revision, message, merge_tag.as_deref())?;
     // A late refusal inside the worktree update (a local change the merge
     // would overwrite) must leave no MERGE_HEAD behind, so the worktree
@@ -350,8 +349,12 @@ fn true_merge(
         &merged,
         IgnoredFiles::Overwrite,
     )?;
+    // git keeps MERGE_HEAD as the tag's own oid for a merge of an annotated
+    // tag, not the commit it peels to; `merge --continue` re-derives the
+    // mergetag header and the commit parent from that entry. See NGG-4248
+    // (review B new follow-up), proof in exp-fixB3/repo2.
     MergeState {
-        heads: vec![target],
+        heads: vec![merge_tag_oid.unwrap_or(target)],
         mode: no_ff.then_some(NO_FF_MODE),
         message: full_message.clone(),
     }
@@ -540,7 +543,13 @@ pub fn continue_merge(
         .map(|commit| commit.id())
         .map_err(|error| git_err(MERGE, error))?;
     let mut parents = vec![head];
-    parents.extend(state.heads);
+    let mut mergetag_headers = Vec::new();
+    for &state_head in &state.heads {
+        parents.push(peeled_merge_parent(&repo, state_head)?);
+        if let Some(header) = mergetag_header(&repo, state_head)? {
+            mergetag_headers.push(header);
+        }
+    }
     let final_message = match message {
         Some(text) => text.as_bytes().to_vec(),
         None => state.message,
@@ -576,10 +585,7 @@ pub fn continue_merge(
         allow_empty: true,
         allow_empty_message: false,
         reflog: Vec::new(),
-        // continue_merge has no record of whether the original `merge` was
-        // of a signed tag (MergeState does not persist the revision string
-        // or a tag oid); mergetag there is left for a follow-up. NGG-4248.
-        extra_headers: Vec::new(),
+        extra_headers: mergetag_headers,
     };
     let written = match commit_index(&repo, environment, draft) {
         Ok(written) => written,
@@ -802,6 +808,34 @@ fn read_tag_bytes(repo: &Repository, tag_oid: Oid) -> Result<Vec<u8>, Error> {
     Ok(object.data().to_vec())
 }
 
+// A MERGE_HEAD entry left by true_merge is the tag's own oid when the
+// original merge was of an annotated tag; `merge --continue` must still
+// parent the commit off the tag's peeled commit. See NGG-4248.
+fn peeled_merge_parent(repo: &Repository, head: Oid) -> Result<Oid, Error> {
+    match repo.find_object(head, None).and_then(|object| object.peel_to_commit()) {
+        Ok(commit) => Ok(commit.id()),
+        Err(error) => Err(crate::promisor::object_lookup_error(repo, head, MERGE, error)?),
+    }
+}
+
+// Re-derives the mergetag header on `merge --continue` from the same
+// MERGE_HEAD entry, for a signed tag only, matching true_merge's own rule.
+// See NGG-4248 (review B new follow-up), proof in exp-fixB3/repo2.
+fn mergetag_header(repo: &Repository, head: Oid) -> Result<Option<(String, Vec<u8>)>, Error> {
+    match repo.find_tag(head) {
+        Ok(_) => {
+            let raw = read_tag_bytes(repo, head)?;
+            if tag_is_signed(&raw) {
+                Ok(Some((MERGETAG_HEADER.to_owned(), indent_continuation_lines(&raw))))
+            } else {
+                Ok(None)
+            }
+        }
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(MERGE, error)),
+    }
+}
+
 const MERGETAG_HEADER: &str = "mergetag";
 const PGP_SIGNATURE_MARKER: &[u8] = b"-----BEGIN PGP SIGNATURE-----";
 const SSH_SIGNATURE_MARKER: &[u8] = b"-----BEGIN SSH SIGNATURE-----";
@@ -868,23 +902,7 @@ const FULL_REF_SUBJECT_PREFIXES: [(&str, &str); 3] =
     [("refs/heads/", "branch"), ("refs/remotes/", "remote-tracking branch"), ("refs/tags/", "tag")];
 
 fn default_merge_message(repo: &Repository, revision: &str) -> Result<Vec<u8>, Error> {
-    let subject = match full_ref_subject(repo, revision) {
-        Some(subject) => subject,
-        // A caller may pass a full ref (`refs/heads/<name>`) rather than a
-        // short name; `find_branch`/`find_reference` below expect the short
-        // form, so this is the fallback path for that case. See NGG-4248
-        // (review B new M6), proof in exp-fixB2/mergemsg2.
-        None if repo.find_branch(revision, BranchType::Local).is_ok() => {
-            format!("branch '{revision}'")
-        }
-        None if repo.find_reference(&format!("refs/remotes/{revision}")).is_ok() => {
-            format!("remote-tracking branch '{revision}'")
-        }
-        None if repo.find_reference(&format!("refs/tags/{revision}")).is_ok() => {
-            format!("tag '{revision}'")
-        }
-        None => format!("commit '{revision}'"),
-    };
+    let subject = merge_subject(repo, revision);
     let mut text = format!("Merge {subject}");
     if let Some(branch) = current_branch_shorthand(repo)?
         && !suppressed_destination(repo, &branch)?
@@ -901,6 +919,64 @@ fn full_ref_subject(repo: &Repository, revision: &str) -> Option<String> {
         (revision.starts_with(prefix) && repo.find_reference(revision).is_ok())
             .then(|| format!("{label} '{revision}'"))
     })
+}
+
+// A caller may pass a full ref (`refs/heads/<name>`) rather than a short
+// name; `find_branch`/`find_reference` expect the short form, so this is
+// the fallback for that case. See NGG-4248 (review B new M6), proof in
+// exp-fixB2/mergemsg2.
+fn exact_ref_kind_subject(repo: &Repository, revision: &str) -> Option<String> {
+    if repo.find_branch(revision, BranchType::Local).is_ok() {
+        return Some(format!("branch '{revision}'"));
+    }
+    if repo.find_reference(&format!("refs/remotes/{revision}")).is_ok() {
+        return Some(format!("remote-tracking branch '{revision}'"));
+    }
+    if repo.find_reference(&format!("refs/tags/{revision}")).is_ok() {
+        return Some(format!("tag '{revision}'"));
+    }
+    None
+}
+
+fn merge_subject(repo: &Repository, revision: &str) -> String {
+    full_ref_subject(repo, revision)
+        .or_else(|| exact_ref_kind_subject(repo, revision))
+        .or_else(|| early_part_branch_subject(repo, revision))
+        .unwrap_or_else(|| format!("commit '{revision}'"))
+}
+
+// git substitutes the branch name for a `<branch>~<n>`/`<branch>^<n>`
+// revision whose prefix names a real local branch, labeling it "(early
+// part)" unless the offset is exactly zero; a tag, a remote-tracking ref, a
+// double suffix (`main~1~1`) or reflog syntax (`main@{0}`) all fall back to
+// the literal revision text instead. See NGG-4248 (review B M6 rest), proof
+// in exp-fixB3/repo5 (main~2, main^, main~0, origin/main~1, reltag~1,
+// main~1~1, main@{0}).
+fn early_part_branch_subject(repo: &Repository, revision: &str) -> Option<String> {
+    let (name, nonzero_offset) = split_ancestor_suffix(revision)?;
+    repo.find_branch(name, BranchType::Local).ok()?;
+    Some(if nonzero_offset {
+        format!("branch '{name}' (early part)")
+    } else {
+        format!("branch '{name}'")
+    })
+}
+
+fn split_ancestor_suffix(revision: &str) -> Option<(&str, bool)> {
+    let index = revision.rfind(['~', '^'])?;
+    let name = &revision[..index];
+    let suffix = &revision[index + 1..];
+    if name.is_empty() {
+        return None;
+    }
+    let digits_only = !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit());
+    let nonzero = match revision.as_bytes()[index] {
+        b'~' if digits_only => suffix != "0",
+        b'^' if suffix.is_empty() => true,
+        b'^' if digits_only => suffix != "0",
+        _ => return None,
+    };
+    Some((name, nonzero))
 }
 
 fn current_branch_shorthand(repo: &Repository) -> Result<Option<String>, Error> {

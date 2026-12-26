@@ -38,7 +38,6 @@ const NOT_CHECKED_OUT: &str =
 const CHECKED_OUT_ELSEWHERE: &str = "branch is checked out in another worktree; pass --expected-oid <current tip> to reset it there";
 const AMBIGUOUS_HOLDER: &str = "branch is checked out in more than one worktree";
 const LOCKED_HOLDER: &str = "worktree holding the branch is locked";
-const STALE_TIP: &str = "branch tip is no longer the expected commit";
 const MISSING_DELTA_PATH: &str = "diff delta carries neither an old nor a new path";
 const NO_WORKDIR: &str = "repository has no working directory";
 const PUSHED_COMMIT: &str = "reset would drop a commit already on a remote-tracking ref";
@@ -188,11 +187,14 @@ fn require_expected_tip_and_clean_tree(
         .peel_to_commit()
         .map_err(|err| git_err(RESET, err))?;
     if tip.id() != expected {
-        return Err(refused(
-            &request.branch_name,
-            &request.target_oid,
-            format!("{STALE_TIP}: {tip_id}", tip_id = tip.id()),
-        ));
+        // The same CAS semantics as tree_switch::reset_to's own late check,
+        // not ResetRefused/STALE_TIP; a caller handling one mismatch type
+        // handles both. See NGG-4248 (review B/D new Low 6).
+        return Err(Error::RefOldValueMismatch {
+            ref_name: format!("refs/heads/{}", request.branch_name),
+            expected: expected.to_string(),
+            actual: Some(tip.id().to_string()),
+        });
     }
     if let Some((paths, omitted)) = blocking_dirty_paths(repo_path, DirtyScope::Any)? {
         return Err(Error::BranchIntegration {

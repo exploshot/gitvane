@@ -762,8 +762,6 @@ pub fn restore_stack_backup(
     let repository = RestackRepository::open(repo_path, environment)?;
     let plan = restore_plan(&repository, validated, operation)?;
     let moves = restore_moves(&plan);
-    // Only the branches this restore actually moves must be
-    // clean; a sibling node's local edits are none of its business.
     let moving = checked_out_branches(repo_path, &move_names(&moves))?;
     require_clean_checkouts(&moving, &moves)?;
     let stale_tips = stale_restore_tips(&plan);

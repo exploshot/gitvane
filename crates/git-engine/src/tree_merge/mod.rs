@@ -88,6 +88,13 @@ struct PathEntries {
     theirs: Option<(Oid, i32)>,
 }
 
+// Groups the two content sides so content_merge_and_record stays under
+// clippy's argument-count lint once it also takes the merged mode.
+struct ContentBytes<'a> {
+    ours: &'a [u8],
+    theirs: &'a [u8],
+}
+
 struct MergeAccumulator<'a> {
     result: &'a mut FlatEntries,
     conflicts: &'a mut Vec<ConflictStages>,
@@ -208,6 +215,12 @@ pub(crate) fn apply_merge_worktree(
     let conflicted: BTreeSet<Vec<u8>> =
         merge.conflicts.iter().map(|conflict| conflict.path.clone()).collect();
     tree_switch::switch_tree_forcing(repo, policy, Some(head), merge.tree, ignored, &conflicted)?;
+    if merge.conflicts.is_empty() {
+        return Ok(());
+    }
+    // git writes AUTO_MERGE for a conflicted ort-strategy merge only, never a
+    // clean one; see NGG-4248 (review B/D new Low 3), proof in
+    // exp-fixB3/repo6 (clean merge leaves no AUTO_MERGE file).
     crate::operation_state::write_worktree_ref(
         repo,
         policy,
@@ -612,8 +625,7 @@ fn handle_conflict(
         entries,
         favor,
         merged_mode,
-        &ours_bytes,
-        &theirs_bytes,
+        ContentBytes { ours: &ours_bytes, theirs: &theirs_bytes },
         acc,
     )
 }
@@ -732,25 +744,25 @@ fn handle_driver_conflict(
     path: &[u8],
     entries: PathEntries,
     driver_name: &str,
+    merged_mode: i32,
     acc: &mut MergeAccumulator<'_>,
 ) -> Result<(), Error> {
-    let (Some((ours_oid, ours_mode)), Some((theirs_oid, _))) = (entries.ours, entries.theirs)
-    else {
+    let (Some((ours_oid, _)), Some((theirs_oid, _))) = (entries.ours, entries.theirs) else {
         return Ok(());
     };
     let Some(command) = driver_command(ctx.repo, driver_name)? else {
         let ours_bytes = renormalized_blob(ctx, path, ours_oid)?;
         let theirs_bytes = renormalized_blob(ctx, path, theirs_oid)?;
         if is_binary(&ours_bytes) || is_binary(&theirs_bytes) {
-            return handle_binary_conflict(ctx, path, entries, ours_oid, ours_mode, acc);
+            return handle_binary_conflict(ctx, path, entries, ours_oid, merged_mode, acc);
         }
         return content_merge_and_record(
             ctx,
             path,
             entries,
             ctx.options.file_favor,
-            &ours_bytes,
-            &theirs_bytes,
+            merged_mode,
+            ContentBytes { ours: &ours_bytes, theirs: &theirs_bytes },
             acc,
         );
     };
@@ -776,17 +788,17 @@ fn handle_driver_conflict(
     match outcome {
         DriverOutcome::Clean(content) => {
             let blob_oid = ctx.repo.blob(&content).map_err(|error| git_err(OPERATION, error))?;
-            record_clean(ctx, path, (blob_oid, ours_mode), acc);
+            record_clean(ctx, path, (blob_oid, merged_mode), acc);
             Ok(())
         }
         DriverOutcome::Conflict(content) => {
             let blob_oid = ctx.repo.blob(&content).map_err(|error| git_err(OPERATION, error))?;
             if !ctx.recording() {
-                acc.result.insert(path.to_vec(), (blob_oid, ours_mode));
+                acc.result.insert(path.to_vec(), (blob_oid, merged_mode));
                 return Ok(());
             }
             let message = format!("CONFLICT (content): Merge conflict in {}", path_text(path));
-            record_conflict(ctx, path, entries, Some((blob_oid, ours_mode)), message, acc);
+            record_conflict(ctx, path, entries, Some((blob_oid, merged_mode)), message, acc);
             Ok(())
         }
     }
@@ -814,11 +826,11 @@ fn content_merge_and_record(
     path: &[u8],
     entries: PathEntries,
     favor: FileFavor,
-    ours_bytes: &[u8],
-    theirs_bytes: &[u8],
+    merged_mode: i32,
+    bytes: ContentBytes<'_>,
     acc: &mut MergeAccumulator<'_>,
 ) -> Result<(), Error> {
-    let (Some((_, ours_mode)), Some(_)) = (entries.ours, entries.theirs) else {
+    let (Some(_), Some(_)) = (entries.ours, entries.theirs) else {
         return Ok(());
     };
     let base_bytes = match entries.base {
@@ -829,8 +841,8 @@ fn content_merge_and_record(
     let merged = merge_blob_content(&ContentMergeRequest {
         path,
         base: ContentSide { bytes: base_bytes.as_deref(), label: ctx.base_label },
-        ours: ContentSide { bytes: Some(ours_bytes), label: ctx.our_label },
-        theirs: ContentSide { bytes: Some(theirs_bytes), label: ctx.their_label },
+        ours: ContentSide { bytes: Some(bytes.ours), label: ctx.our_label },
+        theirs: ContentSide { bytes: Some(bytes.theirs), label: ctx.their_label },
         style: ctx.style,
         marker_size,
         favor,
@@ -839,14 +851,14 @@ fn content_merge_and_record(
     })?;
     let blob_oid = ctx.repo.blob(&merged.content).map_err(|error| git_err(OPERATION, error))?;
     if merged.clean {
-        record_clean(ctx, path, (blob_oid, ours_mode), acc);
+        record_clean(ctx, path, (blob_oid, merged_mode), acc);
     } else if !ctx.recording() {
-        acc.result.insert(path.to_vec(), (blob_oid, ours_mode));
+        acc.result.insert(path.to_vec(), (blob_oid, merged_mode));
     } else {
         let base_absent = entries.base.is_none();
         let tag = if base_absent { "add/add" } else { "content" };
         let message = format!("CONFLICT ({tag}): Merge conflict in {}", path_text(path));
-        record_conflict(ctx, path, entries, Some((blob_oid, ours_mode)), message, acc);
+        record_conflict(ctx, path, entries, Some((blob_oid, merged_mode)), message, acc);
     }
     Ok(())
 }

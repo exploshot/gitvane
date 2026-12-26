@@ -156,22 +156,19 @@ impl ReleaseHost for LocalReleaseHost {
     fn fetch(&self, remote: String) -> ReleaseFuture<'_, u32> {
         Box::pin(async move {
             let name = remote.clone();
-            self.blocking(move |host| {
-                let refspecs =
-                    git_engine::configured_fetch_refspecs(&host.path, &name, ENVIRONMENT)?;
-                if git_engine::fetch_preserves_local_branches(&refspecs)? {
-                    return Ok(());
-                }
-                let reason = ReleaseRejection::UnsafeFetch { remote: name };
-                Err(Error::Release { reason })
-            })
-            .await?;
-            let request = FetchRequest {
-                remote_name: remote,
-                refspecs: Vec::new(),
-                prune: false,
-                download_tags: true,
-            };
+            let refspecs = self
+                .blocking(move |host| {
+                    let refspecs =
+                        git_engine::configured_fetch_refspecs(&host.path, &name, ENVIRONMENT)?;
+                    if git_engine::fetch_preserves_local_branches(&refspecs)? {
+                        return Ok(refspecs);
+                    }
+                    let reason = ReleaseRejection::UnsafeFetch { remote: name };
+                    Err(Error::Release { reason })
+                })
+                .await?;
+            let request =
+                FetchRequest { remote_name: remote, refspecs, prune: false, download_tags: true };
             let outcome =
                 self.transport(TransportOperation::Fetch { request }).await?.into_fetch_remote()?;
             u32::try_from(outcome.updates.len())

@@ -834,6 +834,7 @@ pub const EXPLAIN_MODAL_SELECTOR: &str = "explain-modal";
 pub const EXPLAIN_COPY_ID: &str = "explain-copy";
 pub const EXPLAIN_ASK_AGAIN_ID: &str = "explain-ask-again";
 pub const EXPLAIN_CLOSE_ID: &str = "explain-close";
+pub const EXPLAIN_TARGET_ID: &str = "explain-target";
 pub const EXPLAIN_FACTS_ID: &str = "explain-facts";
 pub const EXPLAIN_ANSWER_ID: &str = "explain-answer";
 pub const DISCARD_CONFIRM_SELECTOR: &str = "discard-confirmation";

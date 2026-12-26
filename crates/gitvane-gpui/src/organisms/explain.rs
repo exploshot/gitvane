@@ -19,7 +19,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     EXPLAIN_ANSWER_ID, EXPLAIN_ASK_AGAIN_ID, EXPLAIN_CLOSE_ID, EXPLAIN_COPY_ID, EXPLAIN_FACTS_ID,
-    EXPLAIN_MODAL_SELECTOR,
+    EXPLAIN_MODAL_SELECTOR, EXPLAIN_TARGET_ID,
 };
 use crate::model::{ExplainModel, ExplainPhase, ExplainTarget, explain_span_sha};
 use crate::theme;
@@ -101,6 +101,7 @@ fn answer_facts(answer: Option<&StoredExplainAnswer>) -> Div {
 
 pub fn explain_answer_modal(
     model: &ExplainModel,
+    target_label: String,
     focus: &FocusHandle,
     on_navigate: &ExplainNavigate,
     on_action: &ActionHandler<ExplainModalAction>,
@@ -122,7 +123,12 @@ pub fn explain_answer_modal(
         ModalSections {
             header: modal_title_bar(
                 copy::EXPLAIN_MODAL_TITLE,
-                None::<Div>,
+                [div().min_w_0().child(
+                    muted_text(target_label.clone())
+                        .truncate()
+                        .id(EXPLAIN_TARGET_ID)
+                        .hint(target_label),
+                )],
                 EXPLAIN_CLOSE_ID,
                 copy::EXPLAIN_CLOSE,
                 action_press(on_action, ExplainModalAction::Close),

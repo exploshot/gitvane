@@ -5,6 +5,7 @@ pub enum DiscardOperation {
     Hunk,
     ResetHard,
     Merge,
+    Rebase,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

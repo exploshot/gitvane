@@ -400,6 +400,15 @@ pub(crate) fn reset_merge(
     policy: GitEnvironmentPolicy,
     tree: Oid,
 ) -> Result<(), Error> {
+    reset_merge_over(repo, policy, tree, &BTreeSet::new())
+}
+
+pub(crate) fn reset_merge_over(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    tree: Oid,
+    saved: &BTreeSet<Vec<u8>>,
+) -> Result<(), Error> {
     attach(repo, policy)?;
     let target_tree = find_tree(repo, tree)?;
     prepare_checkout(repo, policy, &target_tree)?;
@@ -411,7 +420,7 @@ pub(crate) fn reset_merge(
     };
     let skip_worktree_changed = with_exact_names(repo, || {
         with_locked_index(repo, |index| {
-            write_merge_reset(repo, policy, index, &target_tree, fetches.take())
+            write_merge_reset(repo, policy, index, &target_tree, fetches.take(), saved)
         })
     })?;
     notify_index_changed(repo, policy, true, skip_worktree_changed)?;
@@ -427,12 +436,15 @@ fn write_merge_reset(
     index: &mut Index,
     target: &Tree<'_>,
     fetches: Option<crate::lfs_fetch::LfsFetches>,
+    saved: &BTreeSet<Vec<u8>>,
 ) -> Result<bool, Error> {
     index_of_present_files(repo)?;
     let (conflicts, changed) = merge_touched_paths(target, index)?;
     let touched: BTreeSet<Vec<u8>> = conflicts.union(&changed).cloned().collect();
     require_valid_paths(repo, touched.iter())?;
-    refuse_unstaged_edit_within(repo, policy, &changed)?;
+    let checked = changed.difference(saved).cloned().collect();
+    refuse_unstaged_edit_within(repo, policy, &checked)?;
+    let forced = conflicts.union(saved).cloned().collect();
     let sparse = SparsePatterns::read(repo, index)?;
     let (included, excluded) = sparse_split(&sparse, target, &touched, &conflicts)?;
     // git's own `reset --merge` refuses an untracked file in the way of a
@@ -444,7 +456,7 @@ fn write_merge_reset(
         // an unconflicted path outside the cone stays unwritten. NGG-4248
         // (F1).
         return crate::worktree_update::force_write_paths(
-            repo, policy, target, index, &touched, &conflicts, fetches,
+            repo, policy, target, index, &touched, &forced, fetches,
         );
     }
     let tracked = tracked_paths(index, &touched);

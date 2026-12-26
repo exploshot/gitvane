@@ -161,6 +161,9 @@ pub(super) fn replay_plan(
             .map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
         let mut index =
             repository.index().map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
+        if let Err(error) = structural_replay::record_stop_files(repository, environment, &index) {
+            tracing::warn!(%error, "the files of the stopped step were not recorded");
+        }
         if index.has_conflicts()
             && policy.is_enabled()
             && let Err(error) = structural_replay::resolve_merge_conflicts(repository, &mut index)

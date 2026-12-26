@@ -91,7 +91,7 @@ pub(crate) fn discard_merge(
     Ok(outcome)
 }
 
-fn untouched_merge_paths(
+pub(crate) fn untouched_merge_paths(
     repo: &mut Repository,
     environment: GitEnvironmentPolicy,
 ) -> Result<PathSet, Error> {

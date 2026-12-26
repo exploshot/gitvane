@@ -90,6 +90,7 @@ fn merge_recovery_mutations_round_trip_the_expected_session() {
         discard: false,
         confirm_without_backup: false,
         confirmed_unsaved_paths: Vec::new(),
+        keep_changes: false,
     };
     let abort_json = serde_json::to_value(&abort).unwrap();
     let abort: MutationOperation = serde_json::from_value(abort_json.clone()).unwrap();
@@ -99,6 +100,7 @@ fn merge_recovery_mutations_round_trip_the_expected_session() {
         discard,
         confirm_without_backup,
         confirmed_unsaved_paths,
+        keep_changes,
     } = &abort
     else {
         panic!("merge abort expected")
@@ -107,6 +109,7 @@ fn merge_recovery_mutations_round_trip_the_expected_session() {
     assert!(!*discard);
     assert!(!*confirm_without_backup);
     assert!(confirmed_unsaved_paths.is_empty());
+    assert!(!*keep_changes);
     let aborted = MutationResult::AbortMerge(outcome(MergeStatus::Aborted));
     let decoded: MutationResult =
         serde_json::from_value(serde_json::to_value(&aborted).unwrap()).unwrap();

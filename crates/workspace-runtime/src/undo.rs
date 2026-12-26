@@ -202,7 +202,7 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
         }),
         MutationOperation::ContinueNativeRebase {}
         | MutationOperation::SkipNativeRebase {}
-        | MutationOperation::AbortNativeRebase {}
+        | MutationOperation::AbortNativeRebase { .. }
         | MutationOperation::AbortRebase { .. }
         | MutationOperation::ResolveConflicts { .. } => Some(continuation_scope()),
         MutationOperation::Checkout { request } => {

@@ -1,15 +1,23 @@
 use crate::checkout_filters::require_unfiltered_checkout;
-use git2::{Index, IndexEntry, Oid, Repository, build::CheckoutBuilder};
+use git2::{
+    DiffOptions, ErrorCode, Index, IndexEntry, Oid, Repository, Tree, build::CheckoutBuilder,
+};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
+use std::path::Path;
 
+use crate::GitEnvironmentPolicy;
+use crate::conflict_leftovers::marker_lines;
+use crate::operation_state::{WorktreeRef, worktree_ref_target, write_worktree_ref};
 use crate::repository::git_err;
 use crate::structural_helper::{StructuralBlobs, StructuralResolution, resolve_structurally};
 use crate::structural_identity::{EntityKey, RegionIndex, index_triplet};
 use crate::structural_parse::{StructuralParseOutcome, parse_structural_triplet_with_cancel};
 
+const OPENING_MARKER: &[u8] = b"<";
 const OPERATION: &str = "stack_restack_structural";
 const INDEX_STAGE_MASK: u16 = 0x3000;
+const NO_WORKTREE: &str = "structural conflicts need a worktree";
 const NON_UTF8_PATH: &str = "structural conflict path is not valid UTF-8";
 const STRUCTURAL_FILE_TOO_LARGE: &str = "structural result exceeds index entry size";
 const STRUCTURAL_INDEX_INCOMPLETE: &str = "structural result left unresolved index entries";
@@ -23,20 +31,66 @@ pub(crate) fn resolve_merge_conflicts(
     repository: &Repository,
     index: &mut Index,
 ) -> Result<Vec<String>> {
-    resolve_merge_conflicts_with_checkout(repository, index, true)
+    resolve_merge_conflicts_with_checkout(repository, index, true, None)
+}
+
+pub(crate) fn resolve_untouched_merge_conflicts(
+    repository: &Repository,
+    index: &mut Index,
+) -> Result<Vec<String>> {
+    let Some(written) = worktree_ref_target(repository, WorktreeRef::AutoMerge)? else {
+        return Ok(Vec::new());
+    };
+    let written = repository.find_tree(written).map_err(|error| git_err(OPERATION, error))?;
+    resolve_merge_conflicts_with_checkout(repository, index, true, Some(&written))
+}
+
+pub(crate) fn record_stop_files(
+    repository: &Repository,
+    policy: GitEnvironmentPolicy,
+    index: &Index,
+) -> Result<()> {
+    if !index.has_conflicts() {
+        return Ok(());
+    }
+    let workdir =
+        repository.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKTREE.to_owned() })?;
+    let mut written =
+        Index::new_ext(repository.object_format()).map_err(|error| git_err(OPERATION, error))?;
+    for entry in index.iter().filter(|entry| entry.flags & INDEX_STAGE_MASK == 0) {
+        written.add(&entry).map_err(|error| git_err(OPERATION, error))?;
+    }
+    for conflict in index.conflicts().map_err(|error| git_err(OPERATION, error))? {
+        let Some(mut entry) = conflict.map_err(|error| git_err(OPERATION, error))?.our else {
+            continue;
+        };
+        let Ok(path) = std::str::from_utf8(&entry.path) else {
+            continue;
+        };
+        let file = workdir.join(path);
+        if !safe_path(path) || !file.is_file() || file.is_symlink() {
+            continue;
+        }
+        entry.id = repository.blob_path(&file).map_err(|error| git_err(OPERATION, error))?;
+        entry.flags &= !INDEX_STAGE_MASK;
+        written.add(&entry).map_err(|error| git_err(OPERATION, error))?;
+    }
+    let tree = written.write_tree_to(repository).map_err(|error| git_err(OPERATION, error))?;
+    write_worktree_ref(repository, policy, WorktreeRef::AutoMerge, tree)
 }
 
 pub(crate) fn resolve_merge_conflicts_in_memory(
     repository: &Repository,
     index: &mut Index,
 ) -> Result<Vec<String>> {
-    resolve_merge_conflicts_with_checkout(repository, index, false)
+    resolve_merge_conflicts_with_checkout(repository, index, false, None)
 }
 
 fn resolve_merge_conflicts_with_checkout(
     repository: &Repository,
     index: &mut Index,
     checkout_resolutions: bool,
+    written: Option<&Tree<'_>>,
 ) -> Result<Vec<String>> {
     let mut resolutions = Vec::new();
     let mut source_bytes = 0usize;
@@ -60,6 +114,11 @@ fn resolve_merge_conflicts_with_checkout(
             continue;
         };
         if !safe_path(path) {
+            continue;
+        }
+        if let Some(written) = written
+            && differs_from(repository, written, path)?
+        {
             continue;
         }
         let base = repository.find_blob(ancestor.id).map_err(|error| git_err(OPERATION, error))?;
@@ -126,6 +185,27 @@ fn resolve_merge_conflicts_with_checkout(
         index.write().map_err(|error| git_err(OPERATION, error))?;
     }
     Ok(paths)
+}
+
+// A recorded text without conflict markers is a resolution rerere replayed.
+fn differs_from(repository: &Repository, tree: &Tree<'_>, path: &str) -> Result<bool> {
+    let entry = match tree.get_path(Path::new(path)) {
+        Ok(entry) => entry,
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(true),
+        Err(error) => return Err(git_err(OPERATION, error)),
+    };
+    let recorded = repository.find_blob(entry.id()).map_err(|error| git_err(OPERATION, error))?;
+    let marked = marker_lines(OPENING_MARKER, recorded.content())
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    if marked.is_empty() {
+        return Ok(true);
+    }
+    let mut options = DiffOptions::new();
+    options.pathspec(path).disable_pathspec_match(true);
+    let changes = repository
+        .diff_tree_to_workdir(Some(tree), Some(&mut options))
+        .map_err(|error| git_err(OPERATION, error))?;
+    Ok(changes.deltas().len() > 0)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

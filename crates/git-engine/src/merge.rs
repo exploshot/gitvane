@@ -2,6 +2,7 @@ use git2::{BranchType, ErrorCode, Oid, Repository, RepositoryState};
 use shared_errors::Error;
 use shared_types::{DiscardCaptureOutcome, SwitchReturnOutcome, SwitchReturnStatus};
 pub use shared_types::{MergeCleanup, MergeOutcome, MergeStatus};
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 
@@ -387,6 +388,14 @@ fn true_merge(
         write_merge_msg(repo, &with_comment)?;
     }
     crate::tree_merge::reuse_recorded_resolutions(repo, environment, &merged)?;
+    if had_conflicts && !still_conflicted {
+        crate::operation_state::write_worktree_ref(
+            repo,
+            environment,
+            crate::operation_state::WorktreeRef::AutoMerge,
+            merged.tree,
+        )?;
+    }
     if had_conflicts {
         write_structural_merge_record(repo, &before.to_string(), &structurally_resolved_paths)?;
         let status = if still_conflicted { MergeStatus::Conflicted } else { MergeStatus::Paused };
@@ -479,7 +488,9 @@ pub(crate) fn tree_merge_from_index(
     let marked = repo.find_tree(tree).map_err(|error| git_err(MERGE, error))?;
     for entry in index.iter().filter(|entry| entry.flags & INDEX_STAGE_MASK != 0) {
         let path = std::path::Path::new(std::ffi::OsStr::from_bytes(&entry.path));
-        if let Some(found) = crate::tree_switch::optional_tree_entry(&marked, path)? {
+        if let Some(found) = crate::tree_switch::optional_tree_entry(&marked, path)?
+            && found.kind() != Some(git2::ObjectType::Tree)
+        {
             let entry = index_entry(entry.path.clone(), found.id(), found.filemode() as u32);
             clean.add(&entry).map_err(|error| git_err(MERGE, error))?;
         }
@@ -532,11 +543,14 @@ pub fn continue_merge(
     index.read(true).map_err(|error| git_err(MERGE, error))?;
     if index.has_conflicts() {
         let resolved = if policy.is_enabled() {
-            structural_replay::resolve_merge_conflicts(&repo, &mut index)?
+            structural_replay::resolve_untouched_merge_conflicts(&repo, &mut index)?
         } else {
             Vec::new()
         };
         write_structural_merge_record(&repo, &head_oid(&repo)?, &resolved)?;
+        let automatic: Vec<Vec<u8>> =
+            resolved.iter().map(|path| path.clone().into_bytes()).collect();
+        crate::sequence_state::record_automatic_resolutions(&repo, environment, &automatic);
         let status =
             if index.has_conflicts() { MergeStatus::Conflicted } else { MergeStatus::Paused };
         let outcome = MergeOutcome {
@@ -649,6 +663,14 @@ pub fn abort_merge(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<MergeOutcome, Error> {
+    abort_merge_over(repo_path, environment, &BTreeSet::new())
+}
+
+pub(crate) fn abort_merge_over(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+    saved: &BTreeSet<Vec<u8>>,
+) -> Result<MergeOutcome, Error> {
     let change = OpenChange::begin(MERGE)?;
     // Every entry point opens through caller_config::open (test isolation,
     // GIT_CONFIG_GLOBAL); abort must match. NGG-4248 (review B L4).
@@ -663,6 +685,9 @@ pub fn abort_merge(
         .map_err(|error| git_err(MERGE, error))?;
     // git records "reset: moving to HEAD" (the literal word) for this abort,
     // unlike cherry-pick/revert abort which log the oid; see NGG-4248.
+    if !saved.is_empty() {
+        crate::tree_switch::reset_merge_over(&repo, environment, pre_abort_head, saved)?;
+    }
     crate::tree_switch::reset_to(
         &repo,
         environment,

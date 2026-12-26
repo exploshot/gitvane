@@ -11,6 +11,8 @@ use shared_types::{
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
+const KEEP_CHANGES_HELP: &str =
+    "Abort although changes made by hand are lost, and keep them with the discarded changes";
 const START_COMMAND: &str = "merge.start";
 const CONTINUE_COMMAND: &str = "merge.continue";
 const ABORT_COMMAND: &str = "merge.abort";
@@ -69,8 +71,10 @@ pub enum MergeCommand {
         session_json: Option<String>,
         #[arg(long, help = DISCARD_HELP)]
         discard: bool,
-        #[arg(long, requires = "discard", help = CONFIRM_WITHOUT_BACKUP_HELP)]
+        #[arg(long, help = CONFIRM_WITHOUT_BACKUP_HELP)]
         confirm_without_backup: bool,
+        #[arg(long, conflicts_with = "discard", help = KEEP_CHANGES_HELP)]
+        keep_changes: bool,
     },
 }
 
@@ -113,7 +117,7 @@ pub async fn run(target: &Target, command: MergeCommand) -> Result<Output, Failu
                 CONTINUE_COMMAND,
             )
         }
-        MergeCommand::Abort { session_json, discard, confirm_without_backup } => {
+        MergeCommand::Abort { session_json, discard, confirm_without_backup, keep_changes } => {
             let expected = expected_session(target, session_json).await?;
             (
                 MutationOperation::AbortMerge {
@@ -121,6 +125,7 @@ pub async fn run(target: &Target, command: MergeCommand) -> Result<Output, Failu
                     discard,
                     confirm_without_backup,
                     confirmed_unsaved_paths: Vec::new(),
+                    keep_changes,
                 },
                 ABORT_COMMAND,
             )

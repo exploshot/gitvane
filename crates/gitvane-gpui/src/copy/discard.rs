@@ -46,6 +46,10 @@ pub fn discard_not_saved_detail(reason: DiscardNotSavedReason) -> &'static str {
 pub const DISCARD_SAVE_REQUIRED_TITLE: &str = "Some changes cannot be saved";
 pub const DISCARD_SAVE_REQUIRED_WARNING: &str = "Continuing discards these paths without a way to bring them back. Saved changes can be brought back in a checkout at the same commit. Ignored files are not saved.";
 pub const DISCARD_WITHOUT_BACKUP: &str = "Discard without backup";
+pub const ABORT_CHANGES_TITLE: &str = "Abort and discard your changes?";
+pub const ABORT_CHANGES_WARNING: &str = "These files hold changes made by hand. They are kept with the discarded changes for 14 days and can be restored there.";
+pub const ABORT_CHANGES_SUBJECT: &str = "Changed by hand";
+pub const ABORT_CHANGES_CONFIRM: &str = "Abort and keep them";
 pub const DISCARD_PROMPT_STALE: &str =
     "That checkout is no longer shown; nothing was discarded. Try again from here.";
 
@@ -72,6 +76,7 @@ pub fn discard_operation_label(operation: DiscardOperation) -> &'static str {
         DiscardOperation::Hunk => "Hunk",
         DiscardOperation::ResetHard => "Hard reset",
         DiscardOperation::Merge => "Merge",
+        DiscardOperation::Rebase => "Rebase",
     }
 }
 

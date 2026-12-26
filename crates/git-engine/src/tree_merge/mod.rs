@@ -344,8 +344,9 @@ pub(crate) fn reuse_recorded_resolutions(
     if merge.conflicts.is_empty() {
         return Ok(());
     }
-    match tree_switch::with_exact_names(repo, || rerere::run(repo, policy)) {
-        Ok(messages) => {
+    match tree_switch::with_exact_names(repo, || rerere::run_resolving(repo, policy)) {
+        Ok((messages, resolved)) => {
+            crate::sequence_state::record_automatic_resolutions(repo, policy, &resolved);
             for message in messages {
                 tracing::info!(%message, "rerere");
             }

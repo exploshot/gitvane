@@ -5,9 +5,10 @@ use std::{
 };
 
 use git2::{Delta, ErrorCode, FileMode, Oid, Repository, RepositoryState};
-use shared_errors::{CommitCause, Error, RebaseCause, RebasedLeft};
-use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
+use shared_errors::{CommitCause, Error, RebaseCause, RebasedLeft, render_conflict_location};
+use shared_types::{CommitOutcome, DiscardOperation, RebaseExecution, RebaseRecoveryEntry};
 
+use crate::sequence_state::{AbortChoice, abort_keeping, changed_by_hand};
 use crate::{
     StructuralPolicy, caller_config,
     conflicts::{ConflictPathsError, conflicted_index_paths},
@@ -25,6 +26,9 @@ use crate::{
 
 const OPERATION: &str = "native_rebase";
 const ONTO_FLAG: &str = "--onto";
+const NOT_KEPT: &str = "the changes were not kept";
+const MERGE_ORIG_HEAD: &str = "rebase-merge/orig-head";
+const APPLY_ORIG_HEAD: &str = "rebase-apply/orig-head";
 const IGNORE_CASE_CONFIG: &str = "core.ignorecase";
 const COLLISION_STEP: &str = "checkout";
 const COLLISION_DETAIL: &str = "a file that is not tracked would be overwritten";
@@ -556,6 +560,47 @@ pub fn abort_native_rebase(
     Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
 }
 
+pub fn abort_native_rebase_keeping(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+    choice: &AbortChoice,
+) -> Result<CommitOutcome, Error> {
+    let mut repo = caller_config::open(repo_path, environment)?;
+    crate::promisor::attach(&repo, environment)?;
+    require_native_rebase(&repo)?;
+    let changed = changed_by_hand(&mut repo, environment, true)?;
+    let start = crate::sequence_state::sequence_file_start(&repo, MERGE_ORIG_HEAD)?;
+    let start = match start {
+        Some(start) => Some(start),
+        None => crate::sequence_state::sequence_file_start(&repo, APPLY_ORIG_HEAD)?,
+    };
+    let failed = |error| git_err(OPERATION, error);
+    let target = match start {
+        Some(start) => {
+            let start = validated_oid(start.trim())?;
+            repo.find_commit(start).and_then(|commit| commit.tree()).map_err(failed)?
+        }
+        None => repo.head().and_then(|head| head.peel_to_tree()).map_err(failed)?,
+    };
+    let (mut outcome, discard) = abort_keeping(
+        &repo,
+        environment,
+        choice,
+        DiscardOperation::Rebase,
+        &changed,
+        &target,
+        || abort_native_rebase(repo_path, environment),
+    )?;
+    let lost = match discard.not_saved {
+        Some(_) => changed.iter().map(|path| String::from_utf8_lossy(path).into_owned()).collect(),
+        None => discard.unsaved_paths,
+    };
+    if !lost.is_empty() {
+        outcome.stderr = Some(format!("{NOT_KEPT}{}", render_conflict_location(&lost)));
+    }
+    Ok(outcome)
+}
+
 fn require_native_rebase(repo: &Repository) -> Result<(), Error> {
     if !native_rebase_state(repo) {
         return Err(Error::Validation { reason: NO_ACTIVE_REBASE.to_owned() });
@@ -631,7 +676,12 @@ fn run_with_policy(
             {
                 let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
                 let change = OpenChange::begin(OPERATION)?;
-                structural_replay::resolve_merge_conflicts(repo, &mut index)?;
+                let resolved: Vec<Vec<u8>> =
+                    structural_replay::resolve_untouched_merge_conflicts(repo, &mut index)?
+                        .into_iter()
+                        .map(String::into_bytes)
+                        .collect();
+                crate::sequence_state::record_automatic_resolutions(repo, environment, &resolved);
                 change.complete();
                 if index.has_conflicts() {
                     return Err(Error::RebaseConflict {

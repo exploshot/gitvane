@@ -241,7 +241,11 @@ fn in_progress_actions_map_to_the_matching_operation() {
             ) | (
                 OperationKind::Rebase,
                 OperationAction::Abort,
-                MutationOperation::AbortNativeRebase {},
+                MutationOperation::AbortNativeRebase {
+                    keep_changes: false,
+                    confirm_without_backup: false,
+                    confirmed_unsaved_paths: Vec::new(),
+                },
             ) | (
                 OperationKind::CherryPick,
                 OperationAction::Continue,
@@ -844,6 +848,7 @@ fn only_finishing_the_shown_conflict_target_closes_it() {
         discard: false,
         confirm_without_backup: false,
         confirmed_unsaved_paths: Vec::new(),
+        keep_changes: false,
     };
     assert!(!ends_conflicts(&merge, repository, repository, &scope));
     assert!(ends_conflicts(&merge, repository, repository, &ConflictScope::Repository));

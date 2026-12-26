@@ -422,24 +422,66 @@ async fn a_restart_counts_a_run_as_stopped_only_when_its_whole_group_is_gone() {
                     RepositoryLeaseFence::new(1).expect("fence"),
                 )
                 .await
-                .expect("recovery check")
-                .is_some()
+                .map(|proof| proof.is_some())
         }
     };
     let group = rustix::process::Pid::from_raw(leader_pid.try_into().expect("pid")).expect("pid");
-    assert!(!recover(leader_pid, 0).await, "a child of the run is still working");
+    assert!(recover(leader_pid, 0).await.is_err(), "an unproven group is only reported");
     rustix::process::test_kill_process_group(group).expect("the check signals nothing");
     rustix::process::kill_process_group(group, rustix::process::Signal::KILL).expect("group ends");
     let mut stopped = false;
     for _ in 0..100 {
-        stopped = recover(leader_pid, 0).await;
+        stopped = matches!(recover(leader_pid, 0).await, Ok(true));
         if stopped {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(stopped, "an empty group is a stopped run");
-    assert!(recover(std::process::id(), 1).await, "a reused number is not the run");
+    assert!(
+        matches!(recover(std::process::id(), 1).await, Ok(true)),
+        "a reused number is not the run"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_restart_ends_the_processes_a_run_left_behind() {
+    let run_id = AgentRunId::generate().expect("run id");
+    let mut leader = std::process::Command::new("/bin/sh")
+        .args(["-c", "/bin/sh -c 'echo; while :; do sleep 1; done' & exit 0"])
+        .env("GITVANE_HOST_RUN", run_id.to_hex())
+        .stdout(std::process::Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .expect("leader");
+    let mut ready = [0_u8];
+    let mut output = leader.stdout.take().expect("leader output");
+    std::io::Read::read_exact(&mut output, &mut ready).expect("child ready");
+    let mut identity: serde_json::Value =
+        serde_json::from_str(&agents::current_process_identity_json().expect("process identity"))
+            .expect("identity json");
+    identity["pid"] = leader.id().into();
+    leader.wait().expect("leader reaped");
+    let identity_json = identity.to_string();
+    let runner = HostRunner::new(
+        Arc::new(|| Ok(TEST_OUTPUT_BYTES)),
+        Arc::new(move |_run_id| {
+            Ok(Some(PersistedHostProcessIdentity {
+                attempt: RunAttempt::new(0),
+                fence: 1,
+                identity_json: Some(identity_json.clone()),
+            }))
+        }),
+        Arc::new(|_run_id, _identity| Ok(())),
+    );
+
+    let proof = runner
+        .recover_lost(run_id, RunAttempt::new(0), RepositoryLeaseFence::new(1).expect("fence"))
+        .await
+        .expect("recovery check");
+
+    assert!(proof.is_some_and(agents::RunnerStopProof::ended_leftovers));
 }
 
 #[tokio::test]

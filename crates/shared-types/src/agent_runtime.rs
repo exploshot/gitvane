@@ -477,6 +477,7 @@ pub enum RunFailure {
     },
     RunnerLost,
     AppClosed,
+    AppClosedLeftoversEnded,
     RunnerHostRejected {
         cause: Box<shared_errors::HostFailureCause>,
     },

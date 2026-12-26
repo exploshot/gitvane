@@ -243,6 +243,7 @@ pub struct RunnerStopProof {
     run_id: AgentRunId,
     attempt: RunAttempt,
     fence: RepositoryLeaseFence,
+    ended_leftovers: bool,
 }
 
 impl RunnerStopProof {
@@ -251,7 +252,16 @@ impl RunnerStopProof {
         attempt: RunAttempt,
         fence: RepositoryLeaseFence,
     ) -> Self {
-        Self { run_id, attempt, fence }
+        Self { run_id, attempt, fence, ended_leftovers: false }
+    }
+
+    pub(crate) fn having_ended_leftovers(mut self, ended_leftovers: bool) -> Self {
+        self.ended_leftovers = ended_leftovers;
+        self
+    }
+
+    pub fn ended_leftovers(self) -> bool {
+        self.ended_leftovers
     }
 
     pub fn confirms_fenced_attempt(

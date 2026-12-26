@@ -235,6 +235,8 @@ impl RunServices {
                                 .filter(|failure| is_inbox_recoverable_failure(failure))
                             {
                                 RunTransition::Failed(failure.clone())
+                            } else if stop.is_some_and(RunnerStopProof::ended_leftovers) {
+                                RunTransition::Failed(RunFailure::AppClosedLeftoversEnded)
                             } else if record.run.state == RunState::RecoveryBlocked {
                                 RunTransition::Failed(RunFailure::RunnerLost)
                             } else {

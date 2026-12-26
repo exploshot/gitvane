@@ -88,7 +88,7 @@ pub fn preview_drop_commit(
         loss: None,
         branches_above: Vec::new(),
         landed: Vec::new(),
-        signatures_lost: 0,
+        signatures: Default::default(),
     })
 }
 

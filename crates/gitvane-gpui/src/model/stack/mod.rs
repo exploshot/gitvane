@@ -1684,6 +1684,7 @@ fn preview_scope(preview: &StackPreview, stack: &Stack) -> BTreeSet<String> {
 fn scoped_preview(preview: &StackPreview, stack: &Stack) -> StackPreview {
     let scope = preview_scope(preview, stack);
     StackPreview {
+        signatures: preview.signatures,
         nodes: preview
             .nodes
             .iter()
@@ -1879,6 +1880,7 @@ fn preview_graphs(preview: &StackPreview) -> Vec<StackPreviewGraph> {
 fn preview_summary(preview: &StackPreview) -> Vec<StackChip> {
     let moving = preview.affected_refs.iter().filter(|reference| moved_oid(reference).is_some());
     let mut chips = vec![chip(copy::stack_preview_moving(moving.count()), BadgeTone::Neutral)];
+    chips.extend(preview.signatures.sentence().map(|line| chip(line, BadgeTone::Warning)));
     chips.extend(PREVIEW_VERDICTS.iter().filter_map(|verdict| {
         let count = preview.nodes.iter().filter(|node| node.verdict == *verdict).count();
         (count > 0).then(|| {

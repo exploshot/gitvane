@@ -690,6 +690,8 @@ stack_type!(record StackPreview {
     pub after_edges: Vec<StackPreviewEdge>,
     #[serde(default)]
     pub leaving_branches: Vec<String>,
+    #[serde(default, skip_serializing_if = "crate::SignatureLoss::is_none")]
+    pub signatures: crate::SignatureLoss,
 });
 
 stack_type!(record StackProjectedChain {

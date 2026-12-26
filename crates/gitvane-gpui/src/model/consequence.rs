@@ -155,7 +155,7 @@ fn consequence_lines(consequence: &OperationConsequence) -> Vec<SharedString> {
         .map(|warning| warning.warning_text(current_fetch_note(warning).as_deref()))
         .into_iter()
         .filter(|line| !line.is_empty())
-        .chain(consequence.signature_sentence())
+        .chain(consequence.signatures.sentence())
         .chain(consequence.loss_sentences())
         .chain(branches_above_sentence(&consequence.branches_above))
         .chain(sections.into_iter().filter(|(_, entries)| !entries.is_empty()).flat_map(
@@ -199,7 +199,7 @@ impl RemoteRewriteNote {
                         .then(|| (amend_summary(warning, fetch_note.as_deref()), full))
                 });
                 let above = branches_above_sentence(&consequence.branches_above);
-                let lines = consequence.signature_sentence().into_iter().chain(above);
+                let lines = consequence.signatures.sentence().into_iter().chain(above);
                 let (summary, full): (Vec<_>, Vec<_>) =
                     published.into_iter().chain(lines.map(|line| (line.clone(), line))).unzip();
                 (!full.is_empty()).then(|| Self {

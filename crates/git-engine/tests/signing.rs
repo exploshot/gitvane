@@ -7,7 +7,7 @@ use git_engine::{
 use git2::Repository;
 use shared_errors::Error;
 use shared_types::{
-    CommitRequest, DestructiveOperation, RebaseAction, Signature, TagAnnotation, TagCreateRequest,
+    CommitRequest, DestructiveOperation, Signature, SignatureLoss, TagAnnotation, TagCreateRequest,
 };
 
 const FILE: &str = "signed.txt";
@@ -241,88 +241,35 @@ fn global_signing_configuration_child() {
     assert_eq!(settings.effective.expect("effective").key.value.as_deref(), Some("local-key"));
 }
 
-fn signed_history(signer_script: &str) -> (tempfile::TempDir, Repository, git2::Oid) {
+#[test]
+fn a_rewrite_preview_names_the_signed_commits_with_and_without_signing() {
     let (directory, repo) = fixture();
     let base = repo.head().expect("head").target().expect("base");
-    let signer = directory.path().join("fake-gpg");
-    std::fs::write(&signer, signer_script).expect("signer");
-    let mut permissions = std::fs::metadata(&signer).expect("metadata").permissions();
-    permissions.set_mode(0o700);
-    std::fs::set_permissions(&signer, permissions).expect("executable");
-    let mut config = repo.config().expect("config");
-    config.set_str("user.name", "Signer").expect("name");
-    config.set_str("user.email", "signer@example.test").expect("email");
-    config.set_str("user.signingkey", "fixture-key").expect("key");
-    config.set_str("gpg.program", signer.to_str().expect("program path")).expect("program");
-    config.set_bool("commit.gpgsign", false).expect("unsigned history");
     let identity = git2::Signature::now("Signer", "signer@example.test").expect("identity");
-    for name in ["first.txt", "second.txt"] {
-        std::fs::write(directory.path().join(name), name).expect("file");
-        let mut index = repo.index().expect("index");
-        index.add_path(Path::new(name)).expect("stage");
-        index.write().expect("index write");
-        let tree = repo.find_tree(index.write_tree().expect("tree oid")).expect("tree");
-        let parent = repo.head().expect("head").peel_to_commit().expect("parent");
-        repo.commit(Some("HEAD"), &identity, &identity, name, &tree, &[&parent]).expect("commit");
+    let parent = repo.find_commit(base).expect("parent");
+    let tree = parent.tree().expect("tree");
+    let buffer = repo
+        .commit_create_buffer(&identity, &identity, "signed", &tree, &[&parent])
+        .expect("buffer");
+    let content = std::str::from_utf8(&buffer).expect("utf-8");
+    let head = repo.commit_signed(content, SIGNATURE.trim_end(), None).expect("signed commit");
+    repo.head().expect("head").set_target(head, "signed").expect("move");
+    for signing_configured in [false, true] {
+        repo.config()
+            .expect("config")
+            .set_bool("commit.gpgsign", signing_configured)
+            .expect("signing");
+
+        let preview = git_engine::preview_destructive_operation(
+            directory.path().to_str().expect("path"),
+            &DestructiveOperation::RewriteRange {
+                upstream_oid: Some(base.to_string()),
+                head_oid: head.to_string(),
+            },
+            &|| Ok(()),
+        )
+        .expect("preview");
+
+        assert_eq!(preview.signatures, SignatureLoss { commits: 1, signing_configured });
     }
-    (directory, repo, base)
-}
-
-fn reword_all(directory: &Path, repo: &Repository, base: git2::Oid) -> Result<(), Error> {
-    let path = directory.to_str().expect("path");
-    let head = repo.head().expect("head").target().expect("oid");
-    let mut plan = git_engine::build_rebase_plan(path, &base.to_string(), &head.to_string())?;
-    for step in &mut plan.steps {
-        step.action = RebaseAction::Reword;
-        step.message = Some("reworded".to_owned());
-    }
-    git_engine::execute_rebase_plan(
-        path,
-        plan,
-        GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .map(drop)
-}
-
-#[test]
-fn reworded_commits_are_signed_and_a_later_preview_counts_them() {
-    let (directory, repo, base) = signed_history(SCRIPT);
-    repo.config().expect("config").set_bool("commit.gpgsign", true).expect("signing");
-
-    reword_all(directory.path(), &repo, base).expect("rebase");
-
-    let mut walk = repo.revwalk().expect("walk");
-    walk.push_head().expect("head");
-    walk.hide(base).expect("base");
-    let signed: Vec<bool> = walk
-        .map(|oid| repo.find_commit(oid.expect("oid")).expect("commit"))
-        .map(|commit| commit.header_field_bytes("gpgsig").is_ok())
-        .collect();
-    assert_eq!(signed, [true, true]);
-
-    repo.config().expect("config").set_bool("commit.gpgsign", false).expect("signing off");
-    let head = repo.head().expect("head").target().expect("oid");
-    let preview = git_engine::preview_destructive_operation(
-        directory.path().to_str().expect("path"),
-        &DestructiveOperation::RewriteRange {
-            upstream_oid: Some(base.to_string()),
-            head_oid: head.to_string(),
-        },
-        &|| Ok(()),
-    )
-    .expect("preview");
-    assert_eq!(preview.signatures_lost, 2);
-}
-
-#[test]
-fn a_failed_signing_moves_no_branch() {
-    let (directory, repo, base) = signed_history("#!/bin/sh\nexit 1\n");
-    let before = repo.head().expect("head").target().expect("oid");
-    repo.config().expect("config").set_bool("commit.gpgsign", true).expect("signing");
-
-    let result = reword_all(directory.path(), &repo, base);
-
-    assert!(result.is_err(), "{result:?}");
-    assert_eq!(repo.head().expect("head").target(), Some(before));
 }

@@ -1497,7 +1497,11 @@ pub async fn follow_recorded_head(
     if record.head_oid != draft.head_oid {
         let observed_at = clock.unix_seconds()?;
         store
-            .advance_pull_request_head(draft.pull_request_id, record.head_oid, observed_at)
+            .advance_pull_request_head(
+                draft.pull_request_id.clone(),
+                record.head_oid.clone(),
+                observed_at,
+            )
             .await?;
     }
     let Some(base) = record.base_oid.filter(|base| *base != draft.base_oid) else {

@@ -1020,18 +1020,27 @@ fn detached_abort_discards_a_dirty_tree_before_any_pick(twin: &TwinRepos) {
 // commit the reset lands on.
 fn reset_keeps_assume_unchanged_edit(twin: &TwinRepos) {
     both(twin, |path| {
-        merged_history(path, false);
-        real_git(path, &["update-index", "--assume-unchanged", "shared"]);
-        fs::write(path.join("shared"), "hidden edit\n").expect("hide a local edit");
+        prepare_repository(path);
+        commit_file(path, "marked", "committed\n", "base");
+        real_git(path, &["branch", "upstream"]);
+        real_git(path, &["checkout", "-qb", "side"]);
+        commit_file(path, "side", "side\n", "side");
+        real_git(path, &["checkout", "-q", "main"]);
+        commit_file(path, "main", "main\n", "main change");
+        real_git(path, &["merge", "-q", "--no-ff", "-m", "Merge branch 'side'", "side"]);
+        on_upstream(path, |path| commit_file(path, "elsewhere", "upstream\n", "upstream"));
+        real_git(path, &["config", "rebase.rebaseMerges", "true"]);
+        real_git(path, &["update-index", "--assume-unchanged", "marked"]);
+        fs::write(path.join("marked"), "hidden edit\n").expect("hide a local edit");
     });
     assert!(git_rebase(&twin.git_path, &["--rebase-merges"]), "a clean merge replay");
     let result = start(&twin.gitvane_path);
     assert!(result.is_ok(), "{result:?}");
     assert!(!rebase_in_progress(&twin.gitvane_path));
-    let expected = fs::read_to_string(twin.git_path.join("shared")).expect("git's shared contents");
+    let expected = fs::read_to_string(twin.git_path.join("marked")).expect("git's marked contents");
     assert_eq!(expected, "hidden edit\n");
     assert_eq!(
-        fs::read_to_string(twin.gitvane_path.join("shared")).expect("GitVane shared contents"),
+        fs::read_to_string(twin.gitvane_path.join("marked")).expect("GitVane's marked contents"),
         expected
     );
 }

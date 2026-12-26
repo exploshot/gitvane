@@ -20,7 +20,9 @@ fn start_checkout_failure_leaves_no_rebase_state() {
     configure_identity(&repository, COMMITTER_NAME, COMMITTER_EMAIL);
     let author = signature(COMMITTER_NAME, COMMITTER_EMAIL);
     let base = commit_path(&repository, FILE, b"base\n", "base", &author);
-    repository.branch("upstream", &repository.find_commit(base).unwrap(), false).unwrap();
+    let upstream = commit_path(&repository, "upstream.txt", b"upstream\n", "upstream", &author);
+    let base = repository.find_object(base, None).unwrap();
+    repository.reset(&base, git2::ResetType::Hard, None).unwrap();
     let topic = commit_path(&repository, FILE, b"topic\n", "topic", &author);
     let path = directory.path().to_str().unwrap();
 
@@ -29,7 +31,7 @@ fn start_checkout_failure_leaves_no_rebase_state() {
 
     let result = run_native_rebase(
         path,
-        &base.to_string(),
+        &upstream.to_string(),
         &topic.to_string(),
         GitEnvironmentPolicy::HonourCaller,
         StructuralPolicy::Disabled,

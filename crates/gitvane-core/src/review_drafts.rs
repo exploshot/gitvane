@@ -597,22 +597,10 @@ pub async fn submit_review_draft_on_file(
     provider: &impl ReviewDraftProvider,
     clock: &dyn Clock,
     request: SubmitReviewDraftRequest,
+    revision: Option<String>,
     on_file: &[String],
 ) -> Result<SubmitReviewDraftReceipt, Error> {
     let timeout = SUBMIT_REVIEW_PROVIDER_TIMEOUT;
-    submit_held_review_draft(store, provider, clock, request, None, on_file, timeout).await
-}
-
-pub(crate) async fn submit_review_draft_at_revision(
-    store: &store::SqlStore,
-    provider: &impl ReviewDraftProvider,
-    clock: &dyn Clock,
-    request: SubmitReviewDraftRequest,
-    revision: String,
-    on_file: &[String],
-) -> Result<SubmitReviewDraftReceipt, Error> {
-    let timeout = SUBMIT_REVIEW_PROVIDER_TIMEOUT;
-    let revision = Some(revision);
     submit_held_review_draft(store, provider, clock, request, revision, on_file, timeout).await
 }
 

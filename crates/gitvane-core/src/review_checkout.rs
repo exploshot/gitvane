@@ -36,7 +36,7 @@ use crate::provider_commands::{
 };
 use crate::provider_service::ProviderService;
 use crate::review_drafts::{
-    review_draft_request, save_review_draft_impl, submit_review_draft_at_revision,
+    review_draft_request, save_review_draft_impl, submit_review_draft_on_file,
 };
 use crate::stack_journal::block_on;
 use crate::stack_submission_session::session_credentials;
@@ -386,12 +386,12 @@ pub async fn submit_review_draft_for_checkout(
             block_on(async {
                 require_draft_for_checkout_impl(&store, &common, &request.review_draft_id).await?;
                 admit()?;
-                let receipt = submit_review_draft_at_revision(
+                let receipt = submit_review_draft_on_file(
                     &store,
                     &*provider,
                     &SystemClock,
                     request,
-                    saved.revision,
+                    Some(saved.revision),
                     &on_file,
                 )
                 .await?;

@@ -692,7 +692,7 @@ async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unask
         .filter(|comment| comment.anchor_state == AnchorStateDto::Stale)
         .map(|comment| comment.id.clone())
         .collect();
-    submit_review_draft_on_file(&sql, &provider, &SystemClock, request.clone(), &stale)
+    submit_review_draft_on_file(&sql, &provider, &SystemClock, request.clone(), None, &stale)
         .await
         .expect_err("the answer is lost");
     let sent = provider.submission.lock().expect("submission lock").take().expect("provider call");

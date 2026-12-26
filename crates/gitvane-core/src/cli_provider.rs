@@ -492,6 +492,7 @@ impl LinkedAccount {
         sql: &SqlStore,
         common_git_dir: &Path,
         request: SubmitReviewDraftRequest,
+        revision: String,
         on_file: &[String],
     ) -> Result<SubmitReviewDraftReceipt> {
         let cached = self.cached_repository(sql).await?;
@@ -503,7 +504,8 @@ impl LinkedAccount {
         require_draft_for_checkout_impl(sql, common_git_dir, &request.review_draft_id).await?;
         connection.adapter.verify_connection().await?;
         follow_recorded_head(sql, &SystemClock, &request.review_draft_id).await?;
-        submit_review_draft_on_file(sql, connection, &SystemClock, request, on_file).await
+        let revision = Some(revision);
+        submit_review_draft_on_file(sql, connection, &SystemClock, request, revision, on_file).await
     }
 
     pub async fn reconcile_draft(

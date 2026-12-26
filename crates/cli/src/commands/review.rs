@@ -4,6 +4,9 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
+use gitvane_core::cli_provider::require_draft_for_checkout_impl;
+use gitvane_core::review_drafts::follow_recorded_head;
+use providers::contract::time::SystemClock;
 use providers::transport::SpendCaller;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass, LocalReviewRefusal};
@@ -25,7 +28,9 @@ use crate::commands::review_analysis::{self, AnalysisCommand};
 use crate::commands::review_auto::{self, AutoCommand};
 use crate::commands::review_lifecycle::{self, DraftLifecycleCommand};
 use crate::commands::review_mark::{self, ReviewMarkCommand};
-use crate::commands::review_provider::{self, ProviderReviewCommand};
+use crate::commands::review_provider::{
+    self, ProviderReviewCommand, confirmation_token, require_confirmation,
+};
 use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
@@ -35,9 +40,11 @@ use crate::views;
 const DRAFT_COMMAND: &str = "review.draft";
 const SUBMIT_COMMAND: &str = "review.submit";
 const DRAFT_ABOUT: &str = "Save a review draft from a JSON payload";
-const SUBMIT_ABOUT: &str = "Submit a saved review draft from a JSON payload";
+const SUBMIT_ABOUT: &str = "List the comments of a saved review draft, then send it with --confirm";
+const SUBMIT_PREVIEW_COMMAND: &str = "review.submit-preview";
 const ON_FILE_HELP: &str =
     "Stale comment to send on its file, with the quoted old lines; repeat for each";
+const CONFIRM_HELP: &str = "Confirmation token from the preview";
 const INVALID_DRAFT: &str = "review draft payload is invalid";
 const DRAFT_INPUT_REQUIRED: &str = "review draft requires --payload or a lifecycle command";
 const DRAFT_INPUT_CONFLICT: &str =
@@ -78,6 +85,55 @@ const LINE_HELP: &str = "Line to anchor a new thread to; requires --file";
 const OLD_HELP: &str = "Anchor the new thread to the old side of the diff";
 const LOCAL_ABOUT: &str = "Manage local review quality gates";
 const AUTO_ABOUT: &str = "Manage automatic reviews of pull requests";
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ListedDraftComment {
+    id: String,
+    path: String,
+    line: i32,
+    text: String,
+    stale: bool,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SubmitPreview {
+    request: SubmitReviewDraftRequest,
+    comments: Vec<ListedDraftComment>,
+    confirmation_token: String,
+}
+
+pub fn submit_preview(
+    request: SubmitReviewDraftRequest,
+    revision: String,
+    comments: Vec<store::StoredDraftComment>,
+) -> Result<Output, Failure> {
+    let comments: Vec<_> = comments
+        .into_iter()
+        .map(|stored| ListedDraftComment {
+            id: stored.comment.id.as_str().to_owned(),
+            path: stored.comment.path.as_str().to_owned(),
+            line: stored.comment.line_start,
+            text: stored.comment.body.lines().take(1).collect(),
+            stale: stored.anchor_state == store::AnchorState::Stale,
+        })
+        .collect();
+    let mut text = format!("#{}\n", request.number);
+    for comment in &comments {
+        let path = views::sanitize(&comment.path);
+        let line = views::sanitize(&comment.text);
+        text.push_str(&format!("{path}:{}\t{line}", comment.line));
+        if comment.stale {
+            text.push_str(&format!("\tstale ({})", views::sanitize(&comment.id)));
+        }
+        text.push('\n');
+    }
+    let confirmation_token = confirmation_token(&(request.clone(), revision))?;
+    text.push_str(&format!("confirm\t{confirmation_token}\n"));
+    let preview = SubmitPreview { request, comments, confirmation_token };
+    Output::new(SUBMIT_PREVIEW_COMMAND, &preview, text)
+}
 
 pub fn submit_review_output(result: SubmitReviewDraftReceipt) -> Result<Output, Failure> {
     if result.confirmed {
@@ -334,6 +390,8 @@ pub enum ReviewCommand {
         payload: String,
         #[arg(help = ON_FILE_HELP, long, value_name = "COMMENT_ID", value_parser = crate::parse_text)]
         on_file: Vec<String>,
+        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
+        confirm: Option<String>,
         #[command(flatten)]
         token: TokenArgs,
     },
@@ -584,15 +642,23 @@ pub async fn run(
         ReviewCommand::Draft { payload: Some(_), command: Some(_) } => {
             Err(Error::Validation { reason: DRAFT_INPUT_CONFLICT.to_owned() }.into())
         }
-        ReviewCommand::Submit { payload, on_file, token } => {
+        ReviewCommand::Submit { payload, on_file, confirm, token } => {
             let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
             let request: SubmitReviewDraftRequest = parse_payload(&payload, INVALID_SUBMISSION)?;
             let linked = linked_account(&sql, local).await?;
+            let common = local.admission()?.common().to_path_buf();
+            let draft_id = &request.review_draft_id;
+            super::review_lifecycle::fetch_base(&sql, local, draft_id, &on_file).await?;
+            follow_recorded_head(&sql, &SystemClock, draft_id).await?;
+            let draft = require_draft_for_checkout_impl(&sql, &common, draft_id).await?;
+            let comments = sql.list_draft_comments(draft.id.clone()).await?;
+            let revision = store::review_draft_revision(&draft, &comments)?;
+            let Some(confirm) = confirm else {
+                return submit_preview(request, revision, comments);
+            };
+            require_confirmation(&confirm, &(request.clone(), revision.clone()))?;
             let connection =
                 linked.connect(&sql, token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
-            let common = local.admission()?.common().to_path_buf();
-            let draft = &request.review_draft_id;
-            super::review_lifecycle::fetch_base(&sql, local, draft, &on_file).await?;
             let sql = Arc::clone(&sql);
             interrupted::reaching(interrupted::PROVIDER);
             let result = local
@@ -603,6 +669,7 @@ pub async fn run(
                         &sql,
                         &common,
                         request,
+                        revision,
                         &on_file,
                     ))
                 })

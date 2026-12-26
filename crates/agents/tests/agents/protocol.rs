@@ -8,7 +8,8 @@ use agents::microvm::protocol::{
 };
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
 
-const CHANNEL_COUNT: usize = 6;
+const CHANNEL_COUNT: usize = 7;
+const GUEST_SHELL: &str = include_str!("../../../../nix/guest-shell.h");
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 const OTHER_SESSION_ID: &str = "fedcba9876543210fedcba9876543210";
 
@@ -77,6 +78,7 @@ fn every_channel_round_trips_with_exact_payload() {
         GuestChannel::Control,
         GuestChannel::Mcp,
         GuestChannel::Egress,
+        GuestChannel::Shell,
     ];
     assert!(channels.len() >= 4);
     assert_eq!(channels.len(), CHANNEL_COUNT);
@@ -234,6 +236,26 @@ fn frames_bind_session_nonce_and_strictly_increasing_sequence() {
     )
     .expect("frame");
     assert!(validator.accept(&second).is_ok());
+}
+
+#[test]
+fn guest_shell_service_reads_the_shell_channel_byte() {
+    let bytes =
+        frame(GuestChannel::Shell, &[0, 24, 0, 80]).encode(FrameLimits::default()).expect("encode");
+    let channel = bytes[FRAME_LENGTH_PREFIX_BYTES + 1];
+    let define = format!("#define SHELL_FRAME_CHANNEL {channel}");
+    assert_eq!(GUEST_SHELL.lines().filter(|line| *line == define).count(), 1);
+    assert_eq!(bytes.len(), FRAME_LENGTH_PREFIX_BYTES + FRAME_METADATA_BYTES + 4);
+}
+
+#[test]
+fn shell_frames_are_fenced_like_every_other_channel() {
+    let session = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session");
+    let mut validator = GuestFrameValidator::new(session, [0x5a; HOST_NONCE_BYTES]);
+    let first = frame(GuestChannel::Shell, b"shell");
+    assert!(validator.accept(&first).is_ok());
+    assert_stream_refusal(validator.accept(&first).map(|()| first.clone()));
+    assert!(validator.accept(&frame(GuestChannel::Egress, b"other")).is_ok());
 }
 
 struct Fragmented<'a> {

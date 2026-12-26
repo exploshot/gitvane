@@ -10,6 +10,7 @@ use shared_types::ci_runs::{
 use workspace_runtime::ci_workflow::job_columns;
 
 use crate::copy;
+use crate::model::times::{stored_age, stored_notice};
 use crate::model::{Rect, Scene, SceneEdge};
 use crate::theme;
 
@@ -206,6 +207,9 @@ pub struct CiRunsModel {
     pub sending: bool,
     pub list_failing: bool,
     pub run_failing: bool,
+    list_stored: Option<i64>,
+    run_stored: Option<i64>,
+    sign_in: bool,
     generation: u64,
 }
 
@@ -239,7 +243,74 @@ impl CiRunsModel {
         self.next_page = None;
         self.validator = None;
         self.selected = None;
+        self.list_stored = None;
+        self.run_stored = None;
+        self.sign_in = false;
         self.phase = CiListPhase::Loading;
+    }
+
+    pub fn apply_stored_page(&mut self, generation: u64, page: CiRunPage, fetched: i64) {
+        if generation != self.generation
+            || self.phase == CiListPhase::Loaded
+            || !self.runs.is_empty()
+        {
+            return;
+        }
+        self.runs = page.runs;
+        self.list_stored = Some(fetched);
+        self.phase = CiListPhase::Loaded;
+    }
+
+    pub fn apply_stored_run(&mut self, generation: u64, detail: CiRunDetail, fetched: i64) {
+        if generation != self.generation {
+            return;
+        }
+        let Some(selected) = self.selected.as_mut().filter(|selected| {
+            selected.id == detail.run.id && selected.snapshot.is_none() && !selected.gone
+        }) else {
+            return;
+        };
+        selected.scene = job_scene(&detail.jobs);
+        selected.snapshot = Some(Box::new(CiRunSnapshot {
+            detail,
+            run_validator: None,
+            jobs_validator: None,
+            bridges_validator: None,
+        }));
+        self.run_stored = Some(fetched);
+    }
+
+    pub fn settled(&self) -> bool {
+        let Some(selected) = self.selected.as_ref().filter(|s| s.awaiting.is_none()) else {
+            return false;
+        };
+        let Some(detail) = selected.detail() else {
+            return false;
+        };
+        detail.run.state.finished()
+            && detail.jobs_offered
+            && detail.problem.is_none()
+            && self.runs.iter().any(|listed| {
+                listed.id == selected.id
+                    && (listed.state, listed.attempt) == (detail.run.state, detail.run.attempt)
+            })
+    }
+
+    pub fn require_sign_in(&mut self, generation: u64) {
+        if generation == self.generation {
+            self.sign_in = true;
+        }
+    }
+
+    pub fn fail_connect(&mut self, generation: u64) {
+        if generation == self.generation && self.runs.is_empty() {
+            self.phase = CiListPhase::Failed;
+        }
+    }
+
+    pub fn stored_notice(&self, now_seconds: i64) -> Option<String> {
+        let shown = self.selected.as_ref().and(self.run_stored).or(self.list_stored);
+        stored_notice(self.sign_in, shown.map(|fetched| stored_age(fetched, now_seconds)))
     }
 
     pub fn disconnect(&mut self) {
@@ -264,6 +335,7 @@ impl CiRunsModel {
         }
         self.phase = CiListPhase::Loaded;
         self.list_failing = false;
+        self.sign_in = false;
         let ConditionalFetch::Fresh { value, validator, .. } = fetched else {
             return true;
         };
@@ -289,7 +361,23 @@ impl CiRunsModel {
         }
         self.runs = value.runs;
         self.runs.extend(older);
+        self.list_stored = None;
+        self.await_moved_run();
         true
+    }
+
+    fn await_moved_run(&mut self) {
+        let Some(selected) = &mut self.selected else { return };
+        let moved = selected.detail().is_some_and(|detail| {
+            detail.run.state.finished()
+                && self.runs.iter().any(|listed| {
+                    listed.id == selected.id
+                        && (listed.state, listed.attempt) != (detail.run.state, detail.run.attempt)
+                })
+        });
+        if moved {
+            selected.await_change();
+        }
     }
 
     pub fn fail_page(&mut self, generation: u64) -> bool {
@@ -301,6 +389,7 @@ impl CiRunsModel {
     }
 
     pub fn select(&mut self, id: String) {
+        self.run_stored = None;
         self.selected = Some(CiSelection { id, ..CiSelection::default() });
     }
 
@@ -312,6 +401,8 @@ impl CiRunsModel {
             return false;
         };
         self.run_failing = false;
+        self.run_stored = None;
+        self.sign_in = false;
         match read {
             CiRunRead::Unchanged => {}
             CiRunRead::Gone => {
@@ -332,6 +423,7 @@ impl CiRunsModel {
                 if let Some(listed) = self.runs.iter_mut().find(|listed| listed.id == id) {
                     listed.state = run.state;
                     listed.finished_at = run.finished_at;
+                    listed.attempt = run.attempt;
                 }
                 if selected.awaiting.is_some_and(|a| a.was != (run.state, run.attempt)) {
                     selected.awaiting = None;

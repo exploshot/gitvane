@@ -120,6 +120,7 @@ pub mod stack_submission;
 pub mod stack_submission_recovery;
 pub mod stack_submission_session;
 pub mod stack_submission_sources;
+pub mod stored_reads;
 pub mod team_document_endpoint;
 pub mod team_thread_post_back;
 pub mod user_layers;

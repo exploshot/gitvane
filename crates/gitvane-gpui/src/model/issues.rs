@@ -25,6 +25,7 @@ use workspace_runtime::mutations::MutationOperation;
 use super::flow_workspace::RunDraft;
 use super::{CardMove, LoadGate, cursor_target};
 use crate::copy;
+use crate::model::times::{stored_age, stored_notice};
 
 const BRANCH_START_POINT: &str = "HEAD";
 const HOVER_KEY_SEPARATOR: char = '\u{1f}';
@@ -530,6 +531,9 @@ pub struct IssuesModel {
     description: Description,
     description_loads: LoadGate,
     provider_detail_loads: LoadGate,
+    provider_stored: Option<i64>,
+    detail_stored: Option<(u64, i64)>,
+    sign_in: bool,
     failures_reported:
         HashSet<(String, std::result::Result<Discriminant<TrackerIssueListFailure>, String>)>,
     provider_origin: Option<IssueOrigin>,
@@ -868,8 +872,11 @@ impl IssuesModel {
         index: usize,
     ) -> Option<(u64, ProviderRepository, u64)> {
         let issue = *self.visible().get(index)?;
-        if details_complete(issue) && !self.provider_entry(issue)?.outdated {
-            return None;
+        if details_complete(issue) {
+            let entry = self.provider_entry(issue)?;
+            if !entry.outdated && !self.detail_stored.is_some_and(|(at, _)| at == entry.number) {
+                return None;
+            }
         }
         let (repository, number) = self.provider_target(index)?;
         Some((self.provider_detail_loads.begin(), repository, number))
@@ -888,6 +895,61 @@ impl IssuesModel {
         if let Some(repository) = self.provider_repository() {
             self.include_provider_reference(repository, issue);
         }
+        self.sign_in = false;
+        if self.detail_stored.is_some_and(|(number, _)| number == issue.number) {
+            self.detail_stored = None;
+        }
+    }
+
+    pub fn apply_stored_detail(&mut self, generation: u64, issue: &ProviderIssue, fetched: i64) {
+        if !self.provider_detail_loads.admits(generation) {
+            return;
+        }
+        let ProviderListing::Linked(linked) = &mut self.provider else { return };
+        let stored = ProviderEntry::new(&linked.repository, issue);
+        let Some(entry) = linked.entries.iter_mut().find(|entry| entry.number == issue.number)
+        else {
+            return;
+        };
+        if details_complete(&entry.preview) {
+            return;
+        }
+        entry.preview.details = stored.preview.details;
+        self.detail_stored = Some((issue.number, fetched));
+        self.stale();
+    }
+
+    pub fn seed_provider_age(&mut self, fetched: Option<i64>) {
+        if self.cached_provider {
+            self.provider_stored = fetched;
+        }
+    }
+
+    pub fn require_sign_in(&mut self, generation: u64) {
+        if self.provider_current(generation) {
+            self.sign_in = true;
+        }
+    }
+
+    pub fn require_detail_sign_in(&mut self, generation: u64) {
+        if self.provider_detail_loads.admits(generation) {
+            self.sign_in = true;
+        }
+    }
+
+    pub fn stored_notice(&self, now_seconds: i64) -> Option<String> {
+        let selected = self
+            .selected_index()
+            .and_then(|index| self.provider_entry(self.visible().get(index)?))
+            .map(|entry| entry.number);
+        let detail = self
+            .detail_stored
+            .filter(|(number, _)| selected == Some(*number))
+            .map(|(_, fetched)| fetched);
+        let age = detail.or(self.provider_stored).map(|fetched| stored_age(fetched, now_seconds));
+        let local =
+            (self.cached_provider || self.cached_tracker).then(|| copy::ISSUES_CACHED.to_owned());
+        stored_notice(self.sign_in, age.or(local))
     }
 
     pub fn apply_provider_comment_page(&mut self, generation: u64, issue: &ProviderIssue) {
@@ -1119,6 +1181,8 @@ impl IssuesModel {
             return false;
         }
         self.cached_provider = false;
+        self.provider_stored = None;
+        self.sign_in = false;
         self.provider_paging.busy = false;
         self.provider_failure_reported = false;
         let Some((repository, page)) = outcome else {

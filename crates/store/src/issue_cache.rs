@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderIssuePage, ProviderIssueState};
 use shared_types::{TrackerConnection, TrackerIssueListOutcome};
@@ -20,6 +20,7 @@ const STALE: &str = "issue tracker connection changed";
 const TRACKER: &str = issue_cache_store::TRACKER_SCOPE;
 const FORGE: &str = "forge";
 const FORGE_PAGE_FORMAT: u8 = 1;
+const READ: &str = "read";
 
 #[derive(Debug, Clone)]
 pub enum MarkScope {
@@ -73,6 +74,63 @@ impl IssuePage for ProviderIssuePage {
             CacheKey::Tracker { .. } => Err(invalid()),
         }
     }
+}
+
+fn account_scope(account: &str) -> Vec<u8> {
+    scope(&[FORGE, account])
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Stored<T> {
+    pub fetched_at_millis: i64,
+    pub value: T,
+}
+
+fn read_key(account: &str, remote_id: &str, item: &str) -> Vec<u8> {
+    cache_key(&[READ, account, remote_id, item].map(str::as_bytes))
+}
+
+async fn blocking<T: Send + 'static>(
+    store: &SqlStore,
+    work: impl FnOnce(&StoreHandle) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let cache = store.issue_cache()?;
+    tokio::task::spawn_blocking(move || work(&cache))
+        .await
+        .map_err(store_err(OPERATION, SUBJECT))?
+}
+
+pub async fn load_read<T: DeserializeOwned + Send + 'static>(
+    store: &SqlStore,
+    account: &str,
+    remote_id: &str,
+    item: &str,
+) -> Result<Option<Stored<T>>> {
+    let key = read_key(account, remote_id, item);
+    blocking(store, move |cache| {
+        issue_cache_store::get(cache, &key)?
+            .map(|bytes| issue_cache_store::decode(&bytes))
+            .transpose()
+    })
+    .await
+}
+
+pub async fn save_read<T: Serialize>(
+    store: &SqlStore,
+    account: &str,
+    remote_id: &str,
+    item: &str,
+    stored: &Stored<T>,
+) -> Result<()> {
+    let value = issue_cache_store::encode(stored)?;
+    let key = read_key(account, remote_id, item);
+    let scope = account_scope(account);
+    blocking(store, move |cache| issue_cache_store::put(cache, &scope, None, &key, &value)).await
+}
+
+pub async fn forget_account(store: &SqlStore, account: &str) -> Result<()> {
+    let scope = account_scope(account);
+    blocking(store, move |cache| issue_cache_store::remove(cache, &scope, &[])).await
 }
 
 fn tracker_prefix(id: &str) -> RecordKey {
@@ -147,7 +205,7 @@ impl CacheKey {
     fn cache_scope(&self) -> Vec<u8> {
         match self {
             Self::Tracker { connection, .. } => scope(&[TRACKER, &connection.connection_id]),
-            Self::Forge { account, remote_id, .. } => scope(&[FORGE, account, remote_id]),
+            Self::Forge { account, .. } => account_scope(account),
         }
     }
 

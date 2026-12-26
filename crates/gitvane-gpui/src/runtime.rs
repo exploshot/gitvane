@@ -17,6 +17,7 @@ pub mod dashboard_startup;
 pub mod index_ready;
 
 pub use automatic_reviews::{load_review_settings, save_review_settings};
+pub use ci_runs::CiLogRequest;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
@@ -115,6 +116,7 @@ use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::{
     CredentialWarningSink, account_clone_credentials, clone_credentials, session_credentials,
 };
+use gitvane_core::stored_reads::{self, Stored, StoredItem};
 use gpui::SvgRenderer;
 use providers::advisory::{FirstRequestAnnouncer, ReqwestAdvisoryTransport};
 use providers::contract::capability::CapabilityOutcome;

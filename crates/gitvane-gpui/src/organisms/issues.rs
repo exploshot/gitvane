@@ -77,7 +77,7 @@ pub struct IssuesPanel<'a> {
     pub sort: IssueSort,
     pub hide_reviewed: bool,
     pub status_menu: bool,
-    pub cached: bool,
+    pub notice: Option<String>,
     pub review: Option<bool>,
     pub scope: IssueFilter,
     pub input: Div,
@@ -434,7 +434,7 @@ fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler)
                 action_click(on_action, IssuesAction::Review(!done)),
             )
         }))
-        .when(props.cached, |row| row.child(muted_text(copy::ISSUES_CACHED)))
+        .children(props.notice.clone().map(muted_text))
         .child(div().ml_auto().child(refresh_button(
             ISSUES_REFRESH_ID,
             action_click(on_action, IssuesAction::Refresh),

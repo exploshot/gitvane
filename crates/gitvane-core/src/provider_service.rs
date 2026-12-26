@@ -1319,6 +1319,12 @@ impl ProviderService {
             }
             return Err(error);
         }
+        if let Some(account_id) = &provider_account_id {
+            match store::issue_cache::forget_account(&self.sql, account_id).await {
+                Ok(()) | Err(Error::IssueCacheUnavailable) => {}
+                Err(error) => return Err(error),
+            }
+        }
         let database = Arc::clone(&self.database);
         let credentials = Arc::clone(&self.credentials);
         let oauth = Arc::clone(&self.sessions.oauth_credentials);

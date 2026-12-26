@@ -65,6 +65,7 @@ pub struct CiWorkflows {
 
 pub struct CiSession {
     connection: Arc<Connection>,
+    source: ProviderRepository,
     repository: identity::RepositoryIdentity,
     support: CiActionSupport,
     lacking: AtomicBool,
@@ -130,6 +131,7 @@ pub async fn open_ci_session(
     );
     Ok(CiSession {
         connection,
+        source: repository.clone(),
         repository: identity,
         support,
         lacking: AtomicBool::new(false),
@@ -164,6 +166,10 @@ fn checked_filter(kind: identity::ProviderKind, filter: &CiRunFilter) -> Result<
 }
 
 impl CiSession {
+    pub fn source(&self) -> &ProviderRepository {
+        &self.source
+    }
+
     pub fn kind(&self) -> identity::ProviderKind {
         self.connection.adapter.scope().instance().kind()
     }

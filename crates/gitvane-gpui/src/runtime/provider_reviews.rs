@@ -207,13 +207,45 @@ impl RepositoryRuntime {
         path: PathBuf,
         cursor: Option<String>,
         state: ProviderIssueState,
-    ) -> RuntimeFuture<Option<(ProviderRepository, ProviderIssuePage, ProviderKind)>> {
+    ) -> RuntimeFuture<Option<(ProviderRepository, ProviderIssuePage, ProviderKind, Option<i64>)>>
+    {
         let providers = self.providers.clone();
         run_on(&self.handle, async move {
             let Some(providers) = providers.filter(|_| !is_remote_path(&path)) else {
                 return Ok(None);
             };
-            cached_provider_issue_page(&providers.environment, path, cursor, state).await
+            let environment = &providers.environment;
+            let Some((repository, page, kind)) =
+                cached_provider_issue_page(environment, path, cursor, state).await?
+            else {
+                return Ok(None);
+            };
+            let stamp = stored_reads::load::<()>(
+                environment.store(),
+                environment.provider(),
+                &repository,
+                &StoredItem::IssueList(state),
+            )
+            .await?;
+            let fetched = stamp.map(|stamp| stamp.fetched_at_millis);
+            Ok(Some((repository, page, kind, fetched)))
+        })
+    }
+
+    pub fn stored_provider_issue(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> RuntimeFuture<Option<Stored<ProviderIssue>>> {
+        self.on_providers(move |providers| async move {
+            let environment = providers?.environment;
+            stored_reads::load(
+                environment.store(),
+                environment.provider(),
+                &repository,
+                &StoredItem::Issue(number),
+            )
+            .await
         })
     }
 
@@ -234,11 +266,23 @@ impl RepositoryRuntime {
         number: u64,
         pages: mpsc::UnboundedSender<ProviderIssue>,
     ) -> RuntimeFuture<ProviderIssue> {
-        self.on_provider(move |provider| async move {
-            get_provider_issue_impl(provider.as_ref(), repository, number, &move |issue| {
+        self.on_providers(move |providers| async move {
+            let environment = providers?.environment;
+            let provider = environment.provider();
+            let source = repository.clone();
+            let issue = get_provider_issue_impl(provider.as_ref(), source, number, &move |issue| {
                 pages.send(issue).map_err(|_| comment_pages_closed())
             })
-            .await
+            .await?;
+            stored_reads::keep(
+                environment.store(),
+                provider,
+                &repository,
+                &StoredItem::Issue(number),
+                &issue,
+            )
+            .await?;
+            Ok(issue)
         })
     }
 

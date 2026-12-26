@@ -470,7 +470,7 @@ fn jira_page_output(
     offset: u32,
     has_more: bool,
 ) -> Result<Output, Failure> {
-    let mut text = issues.iter().map(issue_line).collect::<Vec<_>>().join("");
+    let mut text = issues.iter().map(issue_line).collect::<String>();
     if has_more
         && let Some(next_offset) = offset.checked_add(providers::jira::JIRA_PAGE_SIZE)
         && next_offset <= providers::issue_tracker::ISSUE_MAX_OFFSET
@@ -719,7 +719,7 @@ fn source_text(result: &TrackerIssueOutcome) -> String {
 fn issue_list_text(result: &TrackerIssueListOutcome) -> String {
     match result {
         TrackerIssueListOutcome::Fresh { issues, .. } => {
-            issues.iter().map(issue_line).collect::<Vec<_>>().join("")
+            issues.iter().map(issue_line).collect::<String>()
         }
         TrackerIssueListOutcome::Stale { issues, reason, .. } => {
             let mut text = format!("Cached issues; refresh failed: {reason:?}\n");
@@ -841,8 +841,7 @@ async fn run_tracker(command: TrackerCommand, global: &GlobalArgs) -> Result<Out
                         connection.connection_id, connection.label, connection.base_url
                     )
                 })
-                .collect::<Vec<_>>()
-                .join("");
+                .collect::<String>();
             Output::new("issue.tracker.connections", &connections, text)
         }
         TrackerCommand::Connect { connection_id, base_url, label, token_env } => {
@@ -1030,8 +1029,7 @@ async fn run_sourced_tracker(
                 .map(|binding| {
                     format!("{}  {}\n", binding.connection_id, binding.prefixes.join(", "))
                 })
-                .collect::<Vec<_>>()
-                .join("");
+                .collect::<String>();
             Output::new("issue.tracker.bindings", &result, text)
         }
         TrackerCommand::Preview { connection_id, issue_id } => {
@@ -1322,8 +1320,7 @@ where
         .items
         .iter()
         .map(|issue| format!("#{}  {:?}  {}\n", issue.number, issue.state, issue.title))
-        .collect::<Vec<_>>()
-        .join("");
+        .collect::<String>();
     Output::new("issue.provider.list", &result, text)
 }
 

@@ -478,6 +478,18 @@ async fn a_program_works_only_after_its_identity_is_stored() {
 }
 
 #[cfg(target_os = "linux")]
+const STAT_FIELDS_BETWEEN_STATE_AND_START_TIME: usize = 18;
+
+#[cfg(target_os = "linux")]
+fn running_since(pid: &str) -> Option<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let mut fields = stat.rsplit_once(')').expect("stat").1.split_whitespace();
+    let state = fields.next().expect("process state");
+    let started = fields.nth(STAT_FIELDS_BETWEEN_STATE_AND_START_TIME).expect("start time");
+    (!matches!(state, "Z" | "X")).then(|| started.to_owned())
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn host_run_outlives_its_starting_thread_and_ends_with_the_program() {
     const DIRECTORY: &str = "GITVANE_HOST_RUN_PARENT_TEST";
@@ -508,10 +520,6 @@ fn host_run_outlives_its_starting_thread_and_ends_with_the_program() {
         .env(DIRECTORY, &directory)
         .spawn()
         .expect("program that owns the run");
-    let live = |pid: &str| {
-        std::fs::read_to_string(format!("/proc/{pid}/stat"))
-            .is_ok_and(|stat| !stat.rsplit_once(')').expect("stat").1.trim_start().starts_with('Z'))
-    };
     let wait = |done: &dyn Fn() -> bool| {
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while !done() && std::time::Instant::now() < deadline {
@@ -523,10 +531,14 @@ fn host_run_outlives_its_starting_thread_and_ends_with_the_program() {
     let started = wait(&|| pid_file.exists());
     std::thread::sleep(Duration::from_millis(500));
     let pid = std::fs::read_to_string(&pid_file);
-    let outlived = pid.as_ref().is_ok_and(|pid| live(pid.trim()));
+    let run = pid.as_ref().ok().and_then(|pid| running_since(pid.trim()));
     program.kill().expect("program killed");
     program.wait().expect("program reaped");
-    assert!(started && outlived, "the run ended with the thread that started it");
+    assert!(started && run.is_some(), "the run ended with the thread that started it");
     let pid = pid.expect("run pid");
-    assert!(wait(&|| !live(pid.trim())), "the run survived the program");
+    assert!(
+        wait(&|| running_since(pid.trim()) != run),
+        "the run survived the program: {:?}",
+        std::fs::read_to_string(format!("/proc/{}/status", pid.trim()))
+    );
 }

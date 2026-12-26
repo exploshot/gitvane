@@ -215,7 +215,11 @@ fn branches_that_went_apart_can_show_only_the_changes_since_they_split() {
             basis,
         );
         let summary = tokio.block_on(compared).expect("comparison");
-        summary.files.into_iter().filter_map(|file| file.new_path).collect::<Vec<_>>()
+        summary
+            .files
+            .into_iter()
+            .filter_map(|file| file.new_path.or(file.old_path))
+            .collect::<Vec<_>>()
     };
     assert_eq!(paths(CompareBasis::SinceSplit), ["theirs.rs"]);
     assert_eq!(paths(CompareBasis::Direct).len(), 2);

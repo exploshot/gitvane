@@ -226,7 +226,9 @@ pub use commit_graph::{
     get_commit_graph_from_snapshot, get_commit_graph_from_snapshot_with_cache,
     get_initial_commit_graph_from_snapshot_with_cache,
 };
-pub use conflict_leftovers::{refuse_marked_conflicts, refuse_staged_markers};
+pub use conflict_leftovers::{
+    refuse_marked_conflicts, refuse_sequencer_markers, refuse_staged_markers,
+};
 pub use conflicts::{
     MAX_CONFLICT_RESOLUTIONS, MAX_MERGED_CONFLICT_BATCH_BYTES, MAX_MERGED_CONFLICT_CONTENT_BYTES,
     compose_conflict_both, get_merge_conflicts, resolve_merge_conflicts,

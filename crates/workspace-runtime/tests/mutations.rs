@@ -1043,48 +1043,56 @@ async fn staging_a_file_with_conflict_markers_asks_first() {
 #[tokio::test]
 async fn continuing_an_integration_rebase_checks_the_sequencer_checkout() {
     let (_root, path, scope, scheduler) = fixture();
-    let text = path.to_str().unwrap().to_owned();
     let repository = git2::Repository::open(&path).unwrap();
-    let base = repository.head().unwrap().target().unwrap();
-    subtree_commit(&repository, "file.txt", "first\n");
-    let head = repository.head().unwrap().target().unwrap();
-    let mut plan =
-        git_engine::build_rebase_plan(&text, &base.to_string(), &head.to_string()).unwrap();
-    plan.steps[0].action = shared_types::RebaseAction::Edit;
-    let pause = execute_mutation(
-        scope.clone(),
-        &scheduler,
-        path.clone(),
-        MutationOperation::ExecuteRebase { plan },
-        None,
-    )
-    .await
-    .unwrap()
-    .into_execute_rebase_plan()
-    .unwrap()
-    .pause
-    .unwrap();
-    let sequencer = git2::Repository::open(&pause.sequencer_path).unwrap();
-    std::fs::write(sequencer.workdir().unwrap().join("file.txt"), "<<<<<<< ours\n").unwrap();
-    let mut index = sequencer.index().unwrap();
-    index.add_path(std::path::Path::new("file.txt")).unwrap();
-    index.write().unwrap();
-    let oid = "0123456789abcdef0123456789abcdef01234567";
-    let operation = MutationOperation::ContinueBranchIntegrationRebase {
-        source_worktree_path: path.to_str().unwrap().to_owned(),
-        request: shared_types::BranchIntegrationRequest {
-            source_ref: "refs/heads/feature".to_owned(),
-            target_ref: "refs/heads/main".to_owned(),
-            expected_source_oid: oid.to_owned(),
-            expected_target_oid: oid.to_owned(),
-            operation: shared_types::BranchIntegrationOperation::Rebase,
-        },
-        pause,
+    let target_ref = repository.head().unwrap().name().unwrap().to_owned();
+    let base = repository.head().unwrap().peel_to_commit().unwrap();
+    subtree_commit(&repository, "file.txt", "source\n");
+    let source = repository.head().unwrap().peel_to_commit().unwrap();
+    repository.branch("feature", &source, false).unwrap();
+    repository.reset(base.as_object(), git2::ResetType::Hard, None).unwrap();
+    subtree_commit(&repository, "file.txt", "target\n");
+    let request = shared_types::BranchIntegrationRequest {
+        source_ref: "refs/heads/feature".to_owned(),
+        target_ref,
+        expected_source_oid: source.id().to_string(),
+        expected_target_oid: repository.head().unwrap().target().unwrap().to_string(),
+        operation: shared_types::BranchIntegrationOperation::Rebase,
     };
+    let integrate = MutationOperation::IntegrateBranches { request: request.clone() };
+    let paused = execute_mutation(scope.clone(), &scheduler, path.clone(), integrate, None)
+        .await
+        .unwrap()
+        .into_integrate_branches()
+        .unwrap();
+    let shared_types::BranchIntegrationOutcome::Conflicted {
+        source_worktree_path: Some(source_worktree_path),
+        pause: Some(pause),
+        ..
+    } = paused
+    else {
+        panic!("{paused:?}");
+    };
+    let sequencer = git2::Repository::open(&pause.sequencer_path).unwrap();
+    let stage = |content: &str| {
+        std::fs::write(sequencer.workdir().unwrap().join("file.txt"), content).unwrap();
+        let mut index = sequencer.index().unwrap();
+        index.add_path(std::path::Path::new("file.txt")).unwrap();
+        index.write().unwrap();
+    };
+    let operation =
+        MutationOperation::ContinueBranchIntegrationRebase { source_worktree_path, request, pause };
 
-    let refused = execute_mutation(scope, &scheduler, path, operation, None).await;
-
+    stage("<<<<<<< ours\n");
+    let refused =
+        execute_mutation(scope.clone(), &scheduler, path.clone(), operation.clone(), None).await;
     assert!(matches!(refused, Err(Error::ConflictMarkers { .. })), "{refused:?}");
+
+    stage("resolved\n");
+    let applied = execute_mutation(scope, &scheduler, path, operation, None).await.unwrap();
+    assert!(matches!(
+        applied.into_continue_branch_integration_rebase(),
+        Ok(shared_types::BranchIntegrationOutcome::Applied { .. })
+    ));
 }
 
 #[tokio::test]

@@ -1,8 +1,13 @@
 use super::*;
 
 impl AppShell {
-    pub(super) fn keeps_open_work(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
-        self.keeps_guarded_work(index, cx)
+    pub(super) fn keeps_open_work(
+        &mut self,
+        index: usize,
+        given_up: &[EntityId],
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.keeps_guarded_work(index, given_up, cx)
             || self
                 .tabs
                 .get(index)
@@ -11,20 +16,38 @@ impl AppShell {
                 .is_some_and(|view| !view.update(cx, RepositoryView::guard_unsent_text))
     }
 
-    fn keeps_guarded_work(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
-        let refused =
-            self.tabs.get(index).and_then(OpenRepository::view).cloned().is_some_and(|view| {
-                !view.update(cx, RepositoryView::guard_conflicts_before_leaving)
-            }) || self
-                .tabs
-                .get(index)
-                .and_then(OpenRepository::review)
-                .cloned()
-                .is_some_and(|view| !view.update(cx, ReviewView::guard_unsent_text));
+    fn keeps_guarded_work(
+        &mut self,
+        index: usize,
+        given_up: &[EntityId],
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let view = self.tabs.get(index).and_then(OpenRepository::view).cloned();
+        let review = self.tabs.get(index).and_then(OpenRepository::review).cloned();
+        let refused = view.is_some_and(|view| {
+            let agreed = given_up.contains(&view.entity_id());
+            !view.update(cx, |view, cx| view.guard_conflicts_before_leaving(agreed, cx))
+        }) || review.is_some_and(|review| {
+            let agreed = given_up.contains(&review.entity_id());
+            !review.update(cx, |review, cx| review.guard_unsent_text(agreed, cx))
+        });
         if refused {
             self.select_tab(index, cx);
         }
         refused
+    }
+
+    fn drop_given_up_work(&mut self, given_up: &[EntityId], cx: &mut Context<Self>) {
+        for open in self.tabs.tabs() {
+            if let Some(view) = open.view().filter(|view| given_up.contains(&view.entity_id())) {
+                view.update(cx, |view, _| view.close_given_up_conflicts());
+            }
+            if let Some(review) =
+                open.review().filter(|review| given_up.contains(&review.entity_id()))
+            {
+                review.update(cx, |review, cx| review.drop_given_up_text(cx));
+            }
+        }
     }
 
     fn unsent_before_quit(&self, cx: &App) -> UnsavedWork {
@@ -57,23 +80,11 @@ impl AppShell {
                 Box::new(cx.listener(|shell, _: &ClickEvent, _, cx| shell.discard_and_quit(cx))),
                 Box::new(cx.listener(|shell, _: &ClickEvent, _, cx| {
                     shell.asking_before_quit = false;
-                    shell.keep_everything(cx);
+                    shell.leaving = None;
+                    cx.notify();
                 })),
             )
         })
-    }
-
-    pub(super) fn keep_everything(&mut self, cx: &mut Context<Self>) {
-        self.leaving = None;
-        for open in self.tabs.tabs() {
-            if let Some(view) = open.view() {
-                view.update(cx, |view, _| view.forget_accepted_discard());
-            }
-            if let Some(review) = open.review() {
-                review.update(cx, |review, _| review.forget_accepted_discard());
-            }
-        }
-        cx.notify();
     }
 
     fn discard_and_quit(&mut self, cx: &mut Context<Self>) {
@@ -94,13 +105,13 @@ impl AppShell {
         if let Some(agents) = self.agents.clone() {
             agents.update(cx, |agents, _| agents.discard_task_text());
         }
-        self.resume_leaving(cx);
+        self.resume_leaving(None, cx);
         cx.notify();
     }
 
-    fn quit_refused(&mut self, cx: &mut Context<Self>) -> bool {
+    fn quit_refused(&mut self, given_up: Vec<EntityId>, cx: &mut Context<Self>) -> bool {
         let open = self.tabs.tabs().len();
-        let mut refused = (0..open).any(|index| self.keeps_guarded_work(index, cx));
+        let mut refused = (0..open).any(|index| self.keeps_guarded_work(index, &given_up, cx));
         if !refused {
             self.asking_before_quit =
                 !self.unsent_before_quit(cx).is_empty() || self.terminal_busy();
@@ -111,31 +122,42 @@ impl AppShell {
             cx.notify();
         }
         if refused {
-            self.leaving = Some(Leaving::Quit);
+            self.leaving = Some(PendingLeave { target: Leaving::Quit, given_up });
+        } else {
+            self.drop_given_up_work(&given_up, cx);
         }
         refused
     }
 
     pub(super) fn quit_or_ask(&mut self, cx: &mut Context<Self>) {
-        if self.quit_refused(cx) {
+        if self.quit_refused(Vec::new(), cx) {
             return;
         }
         cx.propagate();
     }
 
-    pub(super) fn resume_leaving(&mut self, cx: &mut Context<Self>) {
-        match self.leaving.take() {
-            Some(Leaving::Tab(key)) => self.close_tab_for(&key, cx),
-            Some(Leaving::Review(key)) => self.close_review(&key, cx),
-            Some(Leaving::Step(from, target)) => self.step_review(&from, *target, cx),
-            Some(Leaving::Quit) if !self.quit_refused(cx) => {
-                cx.defer(|cx| cx.dispatch_action(&quit::QuitApplication));
+    pub(super) fn resume_leaving(&mut self, yes: Option<EntityId>, cx: &mut Context<Self>) {
+        let Some(PendingLeave { target, mut given_up }) = self.leaving.take() else {
+            return;
+        };
+        given_up.extend(yes);
+        match target {
+            Leaving::Tab(key) => self.close_tab_for(&key, given_up, cx),
+            Leaving::Review(key) => self.close_review_leaving(&key, given_up, cx),
+            Leaving::Step(from, target) => self.step_review_leaving(&from, *target, given_up, cx),
+            Leaving::Quit => {
+                if !self.quit_refused(given_up, cx) {
+                    cx.defer(|cx| cx.dispatch_action(&quit::QuitApplication));
+                }
             }
-            Some(Leaving::Quit) | None => {}
         }
     }
 
     pub(super) fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.close_tab_leaving(index, Vec::new(), cx);
+    }
+
+    fn close_tab_leaving(&mut self, index: usize, given_up: Vec<EntityId>, cx: &mut Context<Self>) {
         let busy_path = self
             .tabs
             .get(index)
@@ -143,11 +165,14 @@ impl AppShell {
             .filter(|path| self.repository_terminals_busy(path))
             .map(Path::to_path_buf);
         let refused = match busy_path {
-            Some(_) => self.keeps_guarded_work(index, cx),
-            None => self.keeps_open_work(index, cx),
+            Some(_) => self.keeps_guarded_work(index, &given_up, cx),
+            None => self.keeps_open_work(index, &given_up, cx),
         };
         if refused {
-            self.leaving = self.tabs.get(index).map(|open| Leaving::Tab(open.key()));
+            self.leaving = self
+                .tabs
+                .get(index)
+                .map(|open| PendingLeave { target: Leaving::Tab(open.key()), given_up });
             return;
         }
         if let Some(path) = busy_path
@@ -207,7 +232,7 @@ impl AppShell {
                 move |cx| {
                     if let Some(shell) = shell.upgrade() {
                         shell.update(cx, |shell, cx| {
-                            shell.close_tab_for(&TabKey::Repository(path), cx)
+                            shell.close_tab_for(&TabKey::Repository(path), Vec::new(), cx)
                         });
                     }
                 },
@@ -216,9 +241,14 @@ impl AppShell {
         });
     }
 
-    pub(super) fn close_tab_for(&mut self, key: &TabKey, cx: &mut Context<Self>) {
+    pub(super) fn close_tab_for(
+        &mut self,
+        key: &TabKey,
+        given_up: Vec<EntityId>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(index) = self.tabs.index_of(key) {
-            self.close_tab(index, cx);
+            self.close_tab_leaving(index, given_up, cx);
         }
     }
 

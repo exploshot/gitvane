@@ -595,11 +595,9 @@ impl AppShell {
                     self.execute_busy_action(action, cx);
                 }
             }
-            TerminalPanelAction::CancelCloseTab => {
-                self.terminal.question = None;
-                self.keep_everything(cx);
+            TerminalPanelAction::CancelCloseTab | TerminalPanelAction::CancelPaste => {
+                self.terminal.question = None
             }
-            TerminalPanelAction::CancelPaste => self.terminal.question = None,
             TerminalPanelAction::RestartTab(id) => {
                 if !self.request_busy_confirmation(TerminalBusyAction::RestartTab(id), &[id], cx) {
                     self.restart_terminal_tab(id, cx);

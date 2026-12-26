@@ -286,6 +286,7 @@ pub enum RepositoryEvent {
     Pushed(PushedRef),
     Cleared,
     Kept,
+    Discarded,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -488,7 +489,6 @@ pub struct RepositoryView {
     conflicts_focus: FocusHandle,
     conflicts_leave: ModalFocus,
     conflicts_leave_resumes: bool,
-    conflicts_discard_accepted: bool,
     confirming_discard: bool,
     working: WorkingTreeModel,
     inspected: Option<InspectedWorktree>,
@@ -794,7 +794,6 @@ impl RepositoryView {
             conflicts_focus: cx.focus_handle(),
             conflicts_leave: ModalFocus::new(cx),
             conflicts_leave_resumes: false,
-            conflicts_discard_accepted: false,
             confirming_discard: false,
             working: WorkingTreeModel::default(),
             inspected: None,
@@ -982,16 +981,20 @@ impl RepositoryView {
         !dirty
     }
 
-    pub fn guard_conflicts_before_leaving(&mut self, cx: &mut Context<Self>) -> bool {
-        let clear = self.conflicts_discard_accepted || self.guard_conflicts_choices(cx);
+    pub fn guard_conflicts_before_leaving(
+        &mut self,
+        given_up: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let clear = given_up || self.guard_conflicts_choices(cx);
         if !clear {
             self.conflicts_leave_resumes = true;
         }
         clear
     }
 
-    pub fn forget_accepted_discard(&mut self) {
-        self.conflicts_discard_accepted = false;
+    pub fn close_given_up_conflicts(&mut self) {
+        self.operations.close_conflicts();
     }
 
     pub fn bar_unsent_text(&self) -> Vec<&'static str> {

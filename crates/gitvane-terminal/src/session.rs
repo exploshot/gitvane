@@ -619,6 +619,7 @@ impl Session {
         let mode = self.shared.screen.lock().mode();
         if let ScrollBy::Lines(lines) = amount
             && mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL)
+            && self.ensure_running().is_ok()
         {
             return self.scroll_with_arrows(lines, &mode);
         }
@@ -633,7 +634,6 @@ impl Session {
         let Some(bytes) = keys::encode_key(&arrow, mode) else {
             return Ok(());
         };
-        self.ensure_running()?;
         let count = lines.unsigned_abs().min(MAX_ALTERNATE_SCROLL_LINES);
         write_raw(&self.shared, &bytes.repeat(count as usize))
     }

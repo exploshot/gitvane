@@ -21,7 +21,11 @@ const REPOSITORY_TAB_INDEX: usize = 0;
 const BUSY_POLL_BUDGET: Duration = Duration::from_secs(5);
 
 fn make_busy(session: &Session) {
-    session.send_text("sleep 60", true).expect("text is accepted as input");
+    run_until_busy(session, "sleep 60");
+}
+
+pub(crate) fn run_until_busy(session: &Session, command: &str) {
+    session.send_text(command, true).expect("text is accepted as input");
     session
         .send_key(KeyPress { code: KeyCode::Enter, modifiers: KeyModifiers::default() })
         .expect("enter is accepted as input");

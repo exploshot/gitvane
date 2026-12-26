@@ -135,6 +135,11 @@ enum Leaving {
     Quit,
 }
 
+struct PendingLeave {
+    target: Leaving,
+    given_up: Vec<EntityId>,
+}
+
 enum TabContent {
     Open(Entity<RepositoryView>),
     Deferred,
@@ -261,7 +266,7 @@ pub struct AppShell {
     foreign_active: Option<String>,
     last_repository: Option<PathBuf>,
     review_origins: HashMap<TabKey, ReviewOrigin>,
-    leaving: Option<Leaving>,
+    leaving: Option<PendingLeave>,
     asking_before_quit: bool,
     clone_address: String,
     review_panes: Entity<ReviewPanes>,
@@ -935,11 +940,22 @@ impl AppShell {
     }
 
     fn close_review(&mut self, key: &TabKey, cx: &mut Context<Self>) {
+        self.close_review_leaving(key, Vec::new(), cx);
+    }
+
+    fn close_review_leaving(
+        &mut self,
+        key: &TabKey,
+        given_up: Vec<EntityId>,
+        cx: &mut Context<Self>,
+    ) {
         let origin = self.review_origins.remove(key);
-        self.close_tab_for(key, cx);
+        self.close_tab_for(key, given_up, cx);
         if self.tabs.index_of(key).is_some() {
             self.review_origins.extend(origin.map(|origin| (key.clone(), origin)));
-            self.leaving = Some(Leaving::Review(key.clone()));
+            if let Some(pending) = &mut self.leaving {
+                pending.target = Leaving::Review(key.clone());
+            }
             return;
         }
         match origin {
@@ -1247,8 +1263,9 @@ impl AppShell {
         let event_key = key.clone();
         cx.subscribe(&view, move |this, review, event: &ReviewEvent, cx| match event {
             ReviewEvent::Closed => this.close_review(&event_key, cx),
-            ReviewEvent::Cleared => this.resume_leaving(cx),
-            ReviewEvent::Kept => this.keep_everything(cx),
+            ReviewEvent::Cleared => this.resume_leaving(None, cx),
+            ReviewEvent::Discarded => this.resume_leaving(Some(review.entity_id()), cx),
+            ReviewEvent::Kept => this.leaving = None,
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
             ReviewEvent::ShowRepository(repository) => this.show_repository(repository, cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
@@ -1308,10 +1325,21 @@ impl AppShell {
     }
 
     fn step_review(&mut self, from: &TabKey, target: ReviewTarget, cx: &mut Context<Self>) {
+        self.step_review_leaving(from, target, Vec::new(), cx);
+    }
+
+    fn step_review_leaving(
+        &mut self,
+        from: &TabKey,
+        target: ReviewTarget,
+        given_up: Vec<EntityId>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(index) = self.tabs.index_of(from)
-            && self.keeps_open_work(index, cx)
+            && self.keeps_open_work(index, &given_up, cx)
         {
-            self.leaving = Some(Leaving::Step(from.clone(), Box::new(target)));
+            let target = Leaving::Step(from.clone(), Box::new(target));
+            self.leaving = Some(PendingLeave { target, given_up });
             return;
         }
         let next = TabKey::Review(target.key());
@@ -1331,7 +1359,7 @@ impl AppShell {
         if let Some(origin) = self.review_origins.remove(from) {
             self.review_origins.insert(next, origin);
         }
-        self.close_tab_for(from, cx);
+        self.close_tab_for(from, given_up, cx);
     }
 
     fn preview_review(
@@ -1853,8 +1881,9 @@ impl AppShell {
                 this.dashboard.read(cx).refresh_path(watched.display().to_string())
             }
             RepositoryEvent::Pushed(pushed) => this.follow_push(pushed.clone(), cx),
-            RepositoryEvent::Cleared => this.resume_leaving(cx),
-            RepositoryEvent::Kept => this.keep_everything(cx),
+            RepositoryEvent::Cleared => this.resume_leaving(None, cx),
+            RepositoryEvent::Discarded => this.resume_leaving(Some(view.entity_id()), cx),
+            RepositoryEvent::Kept => this.leaving = None,
         })
         .detach();
         view

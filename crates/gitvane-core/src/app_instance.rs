@@ -35,10 +35,12 @@ pub fn claim<T>(data_dir: &Path, mut open: impl FnMut() -> Result<T>) -> Result<
         if left.is_zero() {
             return Err(busy);
         }
-        match std::os::unix::net::UnixStream::connect(data_dir.join(SOCKET_NAME)) {
-            Ok(stream) if answered(stream, left) => return Ok(None),
-            _ => std::thread::sleep(RETRY.min(left)),
+        if std::os::unix::net::UnixStream::connect(data_dir.join(SOCKET_NAME))
+            .is_ok_and(|stream| answered(stream, left))
+        {
+            return Ok(None);
         }
+        std::thread::sleep(RETRY.min(left));
     }
 }
 

@@ -720,7 +720,7 @@ pub(super) fn operation_in_progress(path: &str) -> Result<bool> {
 }
 
 pub(super) fn changed_files(path: &str) -> Result<Vec<String>> {
-    let status = git_engine::get_repository_status(path)?;
+    let status = workspace_runtime::status_cache::current_status(path)?;
     let mut changed: Vec<String> = status
         .entries
         .iter()

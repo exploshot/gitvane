@@ -1,11 +1,14 @@
 use std::cell::Cell;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
+use std::time::Duration;
 use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
-use workspace_runtime::status_cache::{StatusLookup, read_status};
+use workspace_runtime::status_cache::{StatusLookup, read_pause, read_status};
 
 const UNTRACKED_FILE: &str = "untracked.txt";
 const TRACKED_FILE: &str = "tracked.txt";
+const SLOW_READ: Duration = Duration::from_millis(200);
 
 fn read(path: &Path, lookup: StatusLookup, reads: &Cell<usize>) -> shared_types::RepositoryStatus {
     let path = path.to_str().expect("utf8 path");
@@ -59,6 +62,40 @@ fn quiet_reads_are_served_from_cache_and_untracked_files_invalidate() {
     assert_eq!(dirty.entries.len(), 1);
     assert!(reads.get() >= baseline + 3);
     service.shutdown().expect("shutdown");
+}
+
+#[test]
+fn reads_of_one_checkout_never_overlap_and_a_slow_one_earns_a_longer_pause() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repository = repository_with_tracked_file(directory.path());
+    let root = repository.canonicalize().expect("root");
+    let path = repository.to_str().expect("utf8 path");
+    let (reads, running, peak) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+    let (started, first_started) = mpsc::channel();
+    let slow_read = |started: Option<mpsc::Sender<()>>| {
+        read_status(path, StatusLookup::Bypass, || {
+            reads.fetch_add(1, Ordering::SeqCst);
+            peak.fetch_max(running.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            if let Some(started) = started {
+                started.send(()).expect("signal");
+            }
+            std::thread::sleep(SLOW_READ);
+            running.fetch_sub(1, Ordering::SeqCst);
+            git_engine::get_repository_status(path)
+        })
+        .expect("status")
+    };
+
+    std::thread::scope(|scope| {
+        scope.spawn(|| slow_read(Some(started)));
+        first_started.recv().expect("first read");
+        assert!(read_pause(&root).expect("pause").is_some());
+        slow_read(None);
+    });
+
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
+    assert_eq!(peak.load(Ordering::SeqCst), 1);
+    assert!(read_pause(&root).expect("pause").is_some_and(|left| left > SLOW_READ));
 }
 
 fn repository_with_tracked_file(directory: &Path) -> std::path::PathBuf {

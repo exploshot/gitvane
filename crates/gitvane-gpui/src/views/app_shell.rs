@@ -1811,6 +1811,11 @@ impl AppShell {
             settings.update(cx, |settings, cx| settings.leave(cx));
         }
         self.sync_dashboard_refresh(cx);
+        let active = self.repository_view().map(|view| view.entity_id());
+        for view in self.open_repository_views() {
+            let background = Some(view.entity_id()) != active;
+            view.update(cx, |view, cx| view.set_background(background, cx));
+        }
         self.focus_settings = self.navigation.page() == ShellPage::Settings;
         self.focus_agents = self.navigation.page() == ShellPage::Agents;
         if let Some(agents) = &self.agents {

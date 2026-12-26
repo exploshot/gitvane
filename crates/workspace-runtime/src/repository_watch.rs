@@ -540,7 +540,13 @@ impl RepositoryWatchService {
                     _ if !crate::status_cache::event_invalidates(&result) => {
                         Ok(RepositoryWatchImpact::default())
                     }
-                    Ok(event) if !halted && !event.need_rescan() => relevance.impact(&event.paths),
+                    Ok(event) if !halted => relevance.impact(&event.paths).map(|impact| {
+                        if event.need_rescan() && !impact.is_none() {
+                            RepositoryWatchImpact::everything()
+                        } else {
+                            impact
+                        }
+                    }),
                     _ => Ok(RepositoryWatchImpact::everything()),
                 };
                 let (impact, relevant) = match impact {
@@ -689,7 +695,9 @@ impl RepositoryWatchService {
         };
         let exit_event = event_template.clone();
         let policy = self.profile.policy();
+        let root = crate::status_cache::canonical_root(repo_path)?;
         let worker_context = RecoveryWorker {
+            root,
             policy,
             watcher,
             relevance: worker_relevance,
@@ -1015,6 +1023,7 @@ fn ignored_git_metadata(relative: &std::path::Path) -> bool {
 }
 
 struct RecoveryWorker {
+    root: PathBuf,
     policy: CoalescePolicy,
     watcher: RecommendedWatcher,
     relevance: Option<git_engine::RepositoryWatchRelevance>,
@@ -1143,17 +1152,8 @@ fn run_events(
         return Ok(());
     }
     while !stop.load(Ordering::Acquire) {
-        if availability_checked.elapsed() >= REPOSITORY_AVAILABILITY_CHECK_INTERVAL {
-            availability_checked = std::time::Instant::now();
-            if repository_unavailable(&mut event)? {
-                event.sequence = event
-                    .sequence
-                    .checked_add(1)
-                    .ok_or_else(|| invalid("repository watcher event sequence exhausted"))?;
-                emit(event.clone())?;
-                stop.store(true, Ordering::Release);
-                return Ok(());
-            }
+        if ended_unavailable(&mut availability_checked, &mut event, &emit, &stop)? {
+            return Ok(());
         }
         match receiver.recv_timeout(worker.policy.max_window) {
             Ok(()) => {
@@ -1177,13 +1177,26 @@ fn run_events(
                 while let Some(wait) = emit_gap_remaining(
                     last_emit.map(|emitted| emitted.elapsed()),
                     worker.policy.min_emit_gap,
-                ) {
-                    if stop.load(Ordering::Acquire) {
+                )
+                .max(status_pause(&worker, &topology_changed)?)
+                {
+                    if stop.load(Ordering::Acquire)
+                        || ended_unavailable(&mut availability_checked, &mut event, &emit, &stop)?
+                    {
                         return Ok(());
                     }
-                    match receiver.recv_timeout(wait) {
-                        Ok(()) => {}
-                        Err(mpsc::RecvTimeoutError::Timeout) => break,
+                    match receiver.recv_timeout(wait.min(worker.policy.max_window)) {
+                        Ok(()) => {
+                            register_new_directories(&mut worker, &emit, &mut event, &stop)?;
+                            reconcile_or_terminal(
+                                &mut worker,
+                                &topology_changed,
+                                &emit,
+                                &mut event,
+                                &stop,
+                            )?;
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
                         Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
                     }
                 }
@@ -1233,6 +1246,47 @@ fn run_events(
         }
     }
     Ok(())
+}
+
+fn ended_unavailable(
+    checked: &mut std::time::Instant,
+    event: &mut RepositoryWatchEvent,
+    emit: &EmitInvalidation,
+    stop: &AtomicBool,
+) -> Result<bool, Error> {
+    if checked.elapsed() < REPOSITORY_AVAILABILITY_CHECK_INTERVAL {
+        return Ok(false);
+    }
+    *checked = std::time::Instant::now();
+    if !repository_unavailable(event)? {
+        return Ok(false);
+    }
+    event.sequence = event
+        .sequence
+        .checked_add(1)
+        .ok_or_else(|| invalid("repository watcher event sequence exhausted"))?;
+    emit(event.clone())?;
+    stop.store(true, Ordering::Release);
+    Ok(true)
+}
+
+fn status_pause(
+    worker: &RecoveryWorker,
+    topology_changed: &AtomicBool,
+) -> Result<Option<Duration>, Error> {
+    let (repository, touched) = {
+        let pending = lock(&worker.pending_impact)?;
+        (pending.repository, pending.checkouts.clone())
+    };
+    if repository || topology_changed.load(Ordering::Acquire) {
+        return Ok(None);
+    }
+    if touched.is_empty() {
+        return crate::status_cache::read_pause(&worker.root);
+    }
+    touched
+        .iter()
+        .try_fold(None, |longest, root| Ok(longest.max(crate::status_cache::read_pause(root)?)))
 }
 
 fn watch_relevance(

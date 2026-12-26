@@ -6,6 +6,8 @@ mod revert_file;
 pub use revert_file::RevertFileRefusal;
 mod undo;
 pub use undo::{UNDO_MAX_STEPS, UNDO_RETENTION_DAYS, UndoRejection, undo_limits};
+
+pub const CONFLICT_MARKERS_CODE: &str = "conflict_markers";
 mod bisect;
 pub use bisect::BisectRejection;
 mod merge_cleanup;
@@ -479,6 +481,23 @@ const CONFIGURATION_ACCESS_STEP: &str =
     "allow GitVane to read it in System Settings > Privacy & Security, then try again";
 #[cfg(not(target_os = "macos"))]
 const CONFIGURATION_ACCESS_STEP: &str = "check that your user may read it, then try again";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkedFile {
+    pub path: String,
+    pub lines: Vec<u32>,
+}
+
+impl std::fmt::Display for MarkedFile {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let lines: Vec<String> = self.lines.iter().map(u32::to_string).collect();
+        write!(formatter, "{} (line {})", self.path, lines.join(", "))
+    }
+}
+
+fn render_marked_files(files: &[MarkedFile]) -> String {
+    files.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")
+}
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
@@ -985,6 +1004,9 @@ pub enum Error {
 
     #[error("stack restack {operation_id} paused on conflicts in branches {branches:?}")]
     StackRestackConflict { operation_id: String, branches: Vec<String> },
+
+    #[error("conflict markers are left in {}", render_marked_files(files))]
+    ConflictMarkers { files: Vec<MarkedFile> },
 
     #[error("conflict resolution failed for {path}: {detail}")]
     Conflict { path: PathBuf, detail: String },

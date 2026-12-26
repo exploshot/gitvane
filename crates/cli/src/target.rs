@@ -175,6 +175,7 @@ pub struct Local {
     gate: Arc<dyn MutationAdmission>,
     credential_source: Arc<GitConfigCredentialSource>,
     _credential_guard: CredentialOperationGuard,
+    keep_markers: bool,
 }
 
 pub struct Remote {
@@ -185,6 +186,7 @@ pub struct Remote {
     grant: RemoteGrantId,
     repository_path: String,
     origin: Origin,
+    keep_markers: bool,
 }
 
 enum Origin {
@@ -343,9 +345,12 @@ impl Target {
             (Some(_), Some(_), Some(_)) => {
                 Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into())
             }
-            (Some(runtime), Some(label), None) => Ok(Self::Remote(Box::new(
-                Box::pin(Remote::open(runtime, label, global.ssh_host.as_deref())).await?,
-            ))),
+            (Some(runtime), Some(label), None) => {
+                let mut remote =
+                    Box::pin(Remote::open(runtime, label, global.ssh_host.as_deref())).await?;
+                remote.keep_markers = global.keep_markers;
+                Ok(Self::Remote(Box::new(remote)))
+            }
             (_, _, lease) => {
                 let (repository, invocation_directory, display_directory) =
                     repository_directory(global)?;
@@ -358,6 +363,7 @@ impl Target {
                     lease,
                 )?;
                 local.owner_runtime = global.daemon.clone();
+                local.keep_markers = global.keep_markers;
                 Ok(Self::Local(Box::new(local)))
             }
         }
@@ -930,7 +936,15 @@ impl Target {
         }
     }
 
+    fn keeps_markers(&self) -> bool {
+        match self {
+            Self::Local(local) => local.keep_markers,
+            Self::Remote(remote) => remote.keep_markers,
+        }
+    }
+
     pub async fn mutate(&self, operation: MutationOperation) -> Result<MutationResult, Failure> {
+        let operation = if self.keeps_markers() { operation.keeping_markers() } else { operation };
         match self {
             Self::Local(local) => local.mutate(operation).await,
             Self::Remote(remote) => {
@@ -1379,6 +1393,7 @@ impl Local {
             gate,
             credential_source,
             _credential_guard: credential_guard,
+            keep_markers: false,
         })
     }
 
@@ -2149,6 +2164,7 @@ impl Remote {
             grant,
             repository_path,
             origin: Origin::ThisComputer,
+            keep_markers: false,
         })
     }
 

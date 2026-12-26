@@ -221,6 +221,7 @@ define_error_codes! {
     Error::RelaySpace { reason: RelaySpaceError::Busy } => "relay_space_busy", Busy,
     Error::RelaySpace { .. } => "relay_space", Refused,
     Error::PasswordManager { .. } => "password_manager", Refused,
+    Error::ConflictMarkers { .. } => "conflict_markers", Refused,
     Error::Discard { reason: DiscardRejection::EntryNotFound { .. } } => "discard_not_found", NotFound,
     Error::Discard { reason: DiscardRejection::SaveRequired { .. } } => "discard_save_required", Refused,
     Error::Discard { .. } => "discard", Refused,

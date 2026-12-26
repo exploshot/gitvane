@@ -734,7 +734,8 @@ pub(super) fn remove_unlinked_partial_add(admin: &Path, target: &Path) -> Result
 }
 
 fn disk_full_refusal(path: &Path, error: Error) -> Error {
-    if error.to_string().contains(DISK_FULL_DETAIL) {
+    let text = error.to_string();
+    if DISK_FULL_DETAILS.iter().any(|detail| text.contains(detail)) {
         add_refused(path, WorktreeAddRefusal::DiskFull)
     } else {
         error

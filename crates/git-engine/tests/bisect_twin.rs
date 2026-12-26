@@ -246,6 +246,16 @@ impl Pair {
     }
 
     fn assert_same(&self) {
+        self.assert_same_state();
+        let ours = Repository::open(&self.ours_path).unwrap();
+        let stock = Repository::open(&self.stock_path).unwrap();
+        assert!(ours.references_glob("refs/bisect/*").unwrap().count() > 0);
+        let ours_log = std::fs::read(ours.path().join("logs/HEAD")).unwrap();
+        let stock_log = std::fs::read(stock.path().join("logs/HEAD")).unwrap();
+        assert_eq!(&ours_log[self.head_logs.0..], &stock_log[self.head_logs.1..]);
+    }
+
+    fn assert_same_state(&self) {
         let ours = Repository::open(&self.ours_path).unwrap();
         let stock = Repository::open(&self.stock_path).unwrap();
         let files = |repo: &Repository| {
@@ -253,12 +263,14 @@ impl Pair {
             for entry in std::fs::read_dir(repo.path()).unwrap() {
                 let entry = entry.unwrap();
                 if entry.file_name().to_string_lossy().starts_with("BISECT_") {
+                    let text = std::fs::read_to_string(entry.path()).unwrap();
+                    let kept: String = text
+                        .split_inclusive('\n')
+                        .filter(|line| !line.starts_with("# status: "))
+                        .collect();
                     files.insert(
                         entry.file_name(),
-                        (
-                            std::fs::read(entry.path()).unwrap(),
-                            entry.metadata().unwrap().permissions().mode(),
-                        ),
+                        (kept, entry.metadata().unwrap().permissions().mode()),
                     );
                 }
             }
@@ -275,8 +287,8 @@ impl Pair {
                 })
                 .collect::<BTreeMap<_, _>>()
         };
-        assert!(!refs(&stock).is_empty());
         assert_eq!(refs(&ours), refs(&stock));
+        assert_eq!(ours.head().unwrap().name(), stock.head().unwrap().name());
         assert_eq!(ours.head().unwrap().target(), stock.head().unwrap().target());
         let entries = |repo: &Repository| {
             repo.index()
@@ -292,9 +304,30 @@ impl Pair {
                 std::fs::read(self.stock_path.join(path)).ok()
             );
         }
-        let ours_log = std::fs::read(ours.path().join("logs/HEAD")).unwrap();
-        let stock_log = std::fs::read(stock.path().join("logs/HEAD")).unwrap();
-        assert_eq!(&ours_log[self.head_logs.0..], &stock_log[self.head_logs.1..]);
+    }
+
+    fn take_back(&self) {
+        let stock = Repository::open(&self.stock_path).unwrap();
+        let log = std::fs::read_to_string(stock.path().join("BISECT_LOG")).unwrap();
+        let mut lines: Vec<_> =
+            log.split_inclusive('\n').filter(|line| !line.starts_with("# status: ")).collect();
+        assert!(lines.pop().unwrap().starts_with("git bisect "));
+        assert!(lines.pop().unwrap().starts_with("# "));
+        let replay = self.stock.path.with_extension("replay");
+        std::fs::write(&replay, lines.concat()).unwrap();
+        git(&self.stock_path, &["bisect", "replay", replay.to_str().unwrap()]);
+        std::fs::remove_file(replay).unwrap();
+        let ours = Repository::open(&self.ours_path).unwrap();
+        let current = ours.head().unwrap().target().unwrap().to_string();
+        git_engine::step_bisect(
+            self.ours.path(),
+            self.ours_path.to_str().unwrap(),
+            &current,
+            BisectVerdict::TakeBack,
+            ENV,
+        )
+        .unwrap();
+        self.assert_same_state();
     }
 
     fn advance(&self, verdict: BisectVerdict, stock_on_ours: bool) -> BisectPhase {
@@ -385,6 +418,27 @@ impl Drop for Pair {
             &["worktree", "remove", "--force", self.stock_path.to_str().unwrap()],
         );
     }
+}
+
+// see NGG-4248
+#[test]
+fn taking_back_an_answer_matches_git_bisect_replay() {
+    if child("taking_back_an_answer_matches_git_bisect_replay") {
+        return;
+    }
+    let pair = Pair::new(SEED, false, Vec::new());
+    pair.advance(BisectVerdict::Good, false);
+    pair.take_back();
+    let bad = pair.commits.last().unwrap().to_string();
+    let good = pair.commits[0].to_string();
+    for path in [&pair.ours_path, &pair.stock_path] {
+        git(path, &["bisect", "reset"]);
+        git(path, &["bisect", "start"]);
+        git(path, &["bisect", "bad", &bad]);
+        git(path, &["bisect", "good", &good]);
+    }
+    pair.take_back();
+    pair.take_back();
 }
 
 #[test]

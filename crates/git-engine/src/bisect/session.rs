@@ -109,7 +109,7 @@ pub(super) fn step(
         BisectVerdict::Next | BisectVerdict::TakeBack => None,
     };
     if matches!(verdict, BisectVerdict::TakeBack) {
-        return take_back(repo, &terms, oid, environment);
+        return take_back(repo, &terms, environment);
     }
     if let Some(term) = term {
         repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
@@ -136,26 +136,49 @@ pub(super) fn step(
 fn take_back(
     repo: &Repository,
     terms: &BisectTerms,
-    current: Oid,
     environment: GitEnvironmentPolicy,
 ) -> Result<SessionEnd, Error> {
-    let log = read::log_without_last_answer(repo, terms)?;
+    let (mut log, kept) = read::log_without_last_answer(repo, terms)?;
+    let recorded = log.len();
     for name in bisect_refs(repo, OPERATION)? {
         remove_ref(repo, &name, environment)?;
     }
-    for (label, oid) in log.split(|&byte| byte == b'\n').filter_map(read::logged_mark) {
+    let mut named = false;
+    for (label, oid) in log[..kept].split(|&byte| byte == b'\n').filter_map(read::logged_mark) {
+        named |= label == terms.bad || label == terms.good;
         if label == terms.bad || label == terms.good || label == SKIP {
             set_ref(repo, &mark_ref(terms, label, oid), oid, environment)?;
         }
     }
-    write(repo, LOG, &log)?;
     remove_file(repo, ANCESTORS)?;
     remove_ref(repo, EXPECTED, environment)?;
     let marks = read::read_current_marks(repo, terms)?;
-    if marks.bad.is_none() || marks.good.is_empty() {
-        return Ok(SessionEnd::Next(current));
+    let end = if marks.bad.is_none() || marks.good.is_empty() {
+        if !named && *terms == BisectTerms::default() {
+            remove_file(repo, TERMS)?;
+        }
+        SessionEnd::Next(leave_tested_commit(repo, environment)?)
+    } else {
+        next(repo, environment)?
+    };
+    // Written last, so a repeat after a kill takes back the same answer.
+    let now = read::read_bounded_bisect_file(repo, LOG, read::BISECT_LOG_MAX_BYTES)?;
+    log.truncate(kept);
+    log.extend(now.into_iter().flatten().skip(recorded));
+    write(repo, LOG, &log)?;
+    Ok(end)
+}
+
+fn leave_tested_commit(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<Oid, Error> {
+    let without_checkout = read::bisect_without_checkout(repo)?;
+    if !without_checkout && let Some(start) = read_text(repo, START)? {
+        return_to(repo, start.trim(), OPERATION, environment)?;
     }
-    next(repo, environment)
+    let head = repo.refname_to_id("HEAD").map_err(|error| git_err(OPERATION, error))?;
+    if without_checkout {
+        set_ref(repo, BISECT_HEAD, head, environment)?;
+    }
+    Ok(head)
 }
 
 fn mark_ref(terms: &BisectTerms, term: &str, oid: Oid) -> String {
@@ -391,31 +414,7 @@ pub(super) fn reset(
     if !read::bisect_without_checkout(repo)? {
         let target = if target_head { Some("HEAD".to_owned()) } else { read_text(repo, START)? };
         if let Some(target) = target {
-            let target = target.trim();
-            let name = format!("{BRANCH_PREFIX}{target}");
-            // NGG-4248 Medium 3: branch before tag, matching git checkout.
-            let (oid, branch) = if target != "HEAD" {
-                match repo.find_reference(&name) {
-                    Ok(reference) => {
-                        let oid = reference
-                            .peel_to_commit()
-                            .map_err(|error| git_err(operation, error))?
-                            .id();
-                        (oid, Some(name.clone()))
-                    }
-                    Err(error) if error.code() == ErrorCode::NotFound => {
-                        let oid =
-                            crate::revision::revparse_peeled(repo, target, ObjectType::Commit)?
-                                .id();
-                        (oid, None)
-                    }
-                    Err(error) => return Err(git_err(operation, error)),
-                }
-            } else {
-                let oid = crate::revision::revparse_peeled(repo, target, ObjectType::Commit)?.id();
-                (oid, None)
-            };
-            switch_head(repo, oid, branch.as_deref(), target, environment)?;
+            return_to(repo, target.trim(), operation, environment)?;
         }
     }
     let mut names = bisect_refs(repo, operation)?;
@@ -427,6 +426,34 @@ pub(super) fn reset(
         remove_file(repo, name)?;
     }
     Ok(())
+}
+
+fn return_to(
+    repo: &Repository,
+    target: &str,
+    operation: &'static str,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let name = format!("{BRANCH_PREFIX}{target}");
+    // NGG-4248 Medium 3: branch before tag, matching git checkout.
+    let (oid, branch) = if target != "HEAD" {
+        match repo.find_reference(&name) {
+            Ok(reference) => {
+                let oid =
+                    reference.peel_to_commit().map_err(|error| git_err(operation, error))?.id();
+                (oid, Some(name.clone()))
+            }
+            Err(error) if error.code() == ErrorCode::NotFound => {
+                let oid = crate::revision::revparse_peeled(repo, target, ObjectType::Commit)?.id();
+                (oid, None)
+            }
+            Err(error) => return Err(git_err(operation, error)),
+        }
+    } else {
+        let oid = crate::revision::revparse_peeled(repo, target, ObjectType::Commit)?.id();
+        (oid, None)
+    };
+    switch_head(repo, oid, branch.as_deref(), target, environment)
 }
 
 fn set_ref(

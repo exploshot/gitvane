@@ -532,20 +532,23 @@ pub(crate) async fn warn_rewrite(
     operation: DestructiveOperation,
     yes: bool,
 ) -> Result<(), Failure> {
-    warn_rewrite_of(target, operation, None, yes).await
+    warn_rewrite_of(target, operation, None, false, yes).await
 }
 
 pub(crate) async fn warn_rewrite_of(
     target: &Target,
     operation: DestructiveOperation,
     moved_ref: Option<&str>,
+    signs: bool,
     yes: bool,
 ) -> Result<(), Failure> {
     let warning = match target.read(ReadOperation::DestructivePreview { operation }).await {
         Ok(result) => {
             expect_read!(result, DestructivePreview(preview), HISTORY_PREVIEW);
             let above = branches_above_note(&preview, moved_ref);
-            for note in preview.signatures.sentence().into_iter().chain(above) {
+            let resigned = signs && preview.signatures.signing_configured;
+            let lost = preview.signatures.sentence().filter(|_| !resigned);
+            for note in lost.into_iter().chain(above) {
                 eprintln!("{}", views::sanitize(&note));
             }
             remote_warning(&preview)?

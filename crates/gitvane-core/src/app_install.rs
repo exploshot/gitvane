@@ -229,10 +229,24 @@ pub struct UpdateRequest {
     pub installed_tag: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct StagedUpdate {
     pub request: UpdateRequest,
     pub staged: PathBuf,
+    exchanged: bool,
+}
+
+impl Drop for StagedUpdate {
+    fn drop(&mut self) {
+        if self.exchanged {
+            return;
+        }
+        let removed =
+            lock_install(&self.request.app).and_then(|_alone| remove_if_present(&self.staged));
+        if let Err(error) = removed {
+            tracing::warn!(%error, "the next install removes the staged app");
+        }
+    }
 }
 
 impl UpdateRequest {
@@ -473,6 +487,14 @@ fn require_bundle(tools: &dyn BundleTools, app: &Path, request: &UpdateRequest) 
 }
 
 pub fn stage_update(tools: &dyn BundleTools, request: UpdateRequest) -> Result<StagedUpdate> {
+    let copied = copy_from_image(tools, &request);
+    remove_if_present(&request.work.join(DISK_IMAGE))?;
+    let staged = sibling(&request.app, STAGED_APP)?;
+    let update = StagedUpdate { request, staged, exchanged: false };
+    copied.map(|()| update)
+}
+
+fn copy_from_image(tools: &dyn BundleTools, request: &UpdateRequest) -> Result<()> {
     request.require_newer()?;
     require_checksum(&request.work)?;
     let _alone = lock_install(&request.app)?;
@@ -484,23 +506,12 @@ pub fn stage_update(tools: &dyn BundleTools, request: UpdateRequest) -> Result<S
     fs::create_dir_all(&mount).map_err(files)?;
     tools.attach(&request.work.join(DISK_IMAGE), &mount)?;
     let image_app = mount.join(IMAGE_APP);
-    let copied = require_bundle(tools, &image_app, &request)
+    let copied = require_bundle(tools, &image_app, request)
         .and_then(|()| remove_if_present(&staged))
         .and_then(|()| tools.copy(&image_app, &staged))
-        .and_then(|()| require_bundle(tools, &staged, &request));
+        .and_then(|()| require_bundle(tools, &staged, request));
     let detached = tools.detach(&mount);
-    remove_if_present(&request.work.join(DISK_IMAGE))?;
-    if let Err(error) = copied {
-        remove_if_present(&staged)?;
-        return Err(error);
-    }
-    detached?;
-    Ok(StagedUpdate { request, staged })
-}
-
-pub fn discard_staged(update: &StagedUpdate) -> Result<()> {
-    let _alone = lock_install(&update.request.app)?;
-    remove_if_present(&update.staged)
+    copied.and(detached)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -543,7 +554,7 @@ fn exchange(one: &Path, other: &Path) -> Result<()> {
 pub fn swap_update(
     tools: &dyn BundleTools,
     data: &Path,
-    update: &StagedUpdate,
+    mut update: StagedUpdate,
     process: u32,
 ) -> Result<()> {
     let UpdateRequest { work, app, version, .. } = &update.request;
@@ -555,17 +566,17 @@ pub fn swap_update(
     let previous = sibling(app, PREVIOUS_APP)?;
     let store_copy = work.join(STORE_COPY);
     remove_if_present(&store_copy)?;
-    if let Err(error) = copy_durable_store(data, &store_copy) {
+    let record = UpdateRecord { app: app.clone(), version: version.clone(), process, starts: 0 };
+    let exchanged = copy_durable_store(data, &store_copy)
+        .and_then(|()| remove_if_present(&previous))
+        .and_then(|()| write_json(work, RECORD_FILE, &record))
+        .and_then(|()| exchange(&update.staged, app));
+    if let Err(error) = exchanged {
+        remove_if_present(&work.join(RECORD_FILE))?;
         remove_if_present(&store_copy)?;
         return Err(error);
     }
-    remove_if_present(&previous)?;
-    let record = UpdateRecord { app: app.clone(), version: version.clone(), process, starts: 0 };
-    write_json(work, RECORD_FILE, &record)?;
-    if let Err(error) = exchange(&update.staged, app) {
-        remove_if_present(&work.join(RECORD_FILE))?;
-        return Err(error);
-    }
+    update.exchanged = true;
     if let Err(error) = fs::rename(&update.staged, previous) {
         tracing::warn!(%error, "the next start moves the previous app aside");
     }

@@ -66,6 +66,10 @@ impl UpdateRecovery {
         Self { data, app, tag, offer, refusal: None, working: false }
     }
 
+    pub fn is_working(&self) -> bool {
+        self.working
+    }
+
     fn restart_after(
         &mut self,
         change: impl FnOnce(&Starting<'_>) -> Result<()> + Send + 'static,
@@ -160,8 +164,10 @@ impl Render for UpdateRecovery {
                 choice(ButtonKind::Primary, UPDATE_RETRY_ID, copy::UPDATE_RETRY, cx, |view, cx| {
                     view.restart_after(|_| Ok(()), cx)
                 }),
-                choice(ButtonKind::Secondary, UPDATE_QUIT_ID, copy::UPDATE_QUIT, cx, |_, cx| {
-                    App::quit(cx)
+                choice(ButtonKind::Secondary, UPDATE_QUIT_ID, copy::UPDATE_QUIT, cx, |view, cx| {
+                    if !view.working {
+                        App::quit(cx)
+                    }
                 }),
             ],
         };

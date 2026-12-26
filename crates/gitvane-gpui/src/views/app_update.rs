@@ -6,8 +6,8 @@ use std::time::SystemTime;
 
 use gitvane_core::app_install::{
     BundleTools, InstallBlock, MacTools, StagedUpdate, UPDATES_DIRECTORY, UpdateNotice,
-    UpdateRequest, discard_staged, download_update, install_place, keep_notice,
-    require_no_other_program, require_no_runs, stage_update, swap_update, take_notice,
+    UpdateRequest, download_update, install_place, keep_notice, require_no_other_program,
+    require_no_runs, stage_update, swap_update, take_notice,
 };
 use gitvane_core::app_update::{
     AvailableUpdate, UpdateCheck, automatic_check, awaits_stable, change_update_preferences,
@@ -237,7 +237,8 @@ impl AppUpdates {
 
     fn install(&mut self, cx: &mut Context<Self>) {
         let version = self.fitting().map(|update| update.version.clone());
-        let (Ok(app), Some(version), false) = (self.place.clone(), version, self.installing) else {
+        let busy = self.installing || cx.has_global::<PendingInstall>();
+        let (Ok(app), Some(version), false) = (self.place.clone(), version, busy) else {
             return;
         };
         let data = match app_data_dir() {
@@ -272,14 +273,15 @@ impl AppUpdates {
             staging,
             cx,
             move |updates, staged, cx| match stopped.load(Ordering::SeqCst) {
-                true => updates.stop_install(cx),
+                true => updates.stop_install(staged, cx),
                 false => updates.restart_into(staged, data, window, cx),
             },
         );
         cx.notify();
     }
 
-    fn stop_install(&mut self, cx: &mut Context<Self>) {
+    fn stop_install(&mut self, staged: Result<StagedUpdate>, cx: &mut Context<Self>) {
+        self.handle.spawn_blocking(move || drop(staged));
         self.installing = false;
         cx.notify();
     }
@@ -443,13 +445,7 @@ impl Global for PendingInstall {}
 pub fn withdraw_install(cx: &mut App) {
     if cx.has_global::<PendingInstall>() {
         let PendingInstall { update, handle, .. } = cx.remove_global::<PendingInstall>();
-        handle.spawn_blocking(move || discard_update(&update));
-    }
-}
-
-fn discard_update(update: &StagedUpdate) {
-    if let Err(error) = discard_staged(update) {
-        tracing::warn!(%error, "the next install removes the staged app");
+        handle.spawn_blocking(move || drop(update));
     }
 }
 
@@ -458,19 +454,19 @@ pub fn pending_install_work(cx: &mut App) -> Option<RuntimeFuture<()>> {
         return None;
     }
     let PendingInstall { update, data, handle } = cx.remove_global::<PendingInstall>();
-    let install = run_blocking("app_update_swap", move || swap_and_relaunch(&data, &update));
+    let install = run_blocking("app_update_swap", move || swap_and_relaunch(&data, update));
     Some(run_on(&handle, install))
 }
 
-fn swap_and_relaunch(data: &Path, update: &StagedUpdate) -> Result<()> {
+fn swap_and_relaunch(data: &Path, update: StagedUpdate) -> Result<()> {
+    let app = update.request.app.clone();
     if let Err(error) = swap_update(&MacTools, data, update, std::process::id()) {
         let notice = UpdateNotice::NotInstalled { detail: error.to_string() };
         if let Err(lost) = keep_notice(data, &notice) {
             tracing::error!(%error, %lost, "the failed update could not be recorded");
         }
-        discard_update(update);
     }
-    MacTools.launch(&update.request.app)
+    MacTools.launch(&app)
 }
 
 pub fn report_install_outcome(data_dir: &Path, messages: &Entity<MessageCentre>, cx: &mut App) {

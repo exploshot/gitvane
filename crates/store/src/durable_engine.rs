@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
     fs::{self, File},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, OnceLock, Weak},
 };
@@ -18,6 +19,7 @@ use crate::sql::subjects::STORE_SUBJECT;
 pub const DURABLE_ENGINE_FILE_NAME: &str = "durable.engine.redb";
 const RESTORING_SUFFIX: &str = ".restoring";
 const NOT_RESTORED: &str = "store copy not restored";
+const LATER_BACKUP: &str = "later";
 
 fn durable_path(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join(DURABLE_ENGINE_FILE_NAME)
@@ -40,8 +42,12 @@ pub fn restore_durable_store(app_data_dir: &Path, copy: &Path, backup: &Path) ->
     staging.push(RESTORING_SUFFIX);
     fs::copy(copy, &staging).map_err(failed)?;
     File::open(&staging).and_then(|file| file.sync_all()).map_err(failed)?;
-    fs::create_dir_all(backup).map_err(failed)?;
-    let kept = durable_path(backup);
+    let mut folder = backup.to_path_buf();
+    while holds_another_store(&durable_path(&folder), &current).map_err(failed)? {
+        folder.push(LATER_BACKUP);
+    }
+    fs::create_dir_all(&folder).map_err(failed)?;
+    let kept = durable_path(&folder);
     if !kept.try_exists().map_err(failed)? {
         fs::hard_link(&current, &kept).map_err(failed)?;
     }
@@ -50,6 +56,14 @@ pub fn restore_durable_store(app_data_dir: &Path, copy: &Path, backup: &Path) ->
     }
     fs::rename(&staging, &current).map_err(failed)?;
     File::open(app_data_dir).and_then(|folder| folder.sync_all()).map_err(failed)
+}
+
+fn holds_another_store(kept: &Path, current: &Path) -> std::io::Result<bool> {
+    if !kept.try_exists()? {
+        return Ok(false);
+    }
+    let (kept, current) = (fs::metadata(kept)?, fs::metadata(current)?);
+    Ok((kept.dev(), kept.ino()) != (current.dev(), current.ino()))
 }
 
 type EngineRegistry = HashMap<PathBuf, Weak<Engine>>;

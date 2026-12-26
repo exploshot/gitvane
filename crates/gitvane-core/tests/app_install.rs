@@ -8,9 +8,8 @@ use std::sync::atomic::AtomicBool;
 use agents::{LeaseService, SystemLeaseClock};
 use gitvane_core::app_install::{
     BundleInfo, BundleTools, MAX_IMAGE_BYTES, Starting, Startup, UpdateNotice, UpdateRequest,
-    confirm_update, discard_staged, download_update, go_back_to_copy, recover_update,
-    set_aside_folder, stage_update, start_failed, store_opened, swap_update, take_notice,
-    try_update_again,
+    confirm_update, download_update, go_back_to_copy, recover_update, set_aside_folder,
+    stage_update, start_failed, store_opened, swap_update, take_notice, try_update_again,
 };
 use providers::app_releases::ReleaseSource;
 use sha2::{Digest, Sha256};
@@ -119,7 +118,7 @@ fn only_a_matching_newer_gitvane_is_staged() -> Outcome {
     assert!(!folder.path().join("updates/GitVane.dmg").exists());
     let ready = stage_update(&GOOD, request(folder.path(), "v0.1.0")?)?;
     assert!(staged.exists());
-    discard_staged(&ready)?;
+    drop(ready);
     assert!(!staged.exists());
     Ok(())
 }
@@ -270,6 +269,7 @@ fn going_back_keeps_both_stores_and_the_new_version_stays_available() -> Outcome
     try_update_again(&old)?;
     try_update_again(&old)?;
     assert_eq!(installed.content()?, "new");
+    let record_before = fs::read(data.join("updates/record.json"))?;
     let set_aside = set_aside_folder(data)?;
     fs::create_dir_all(&set_aside)?;
     let cut_off = set_aside.join("durable.engine.redb");
@@ -279,6 +279,13 @@ fn going_back_keeps_both_stores_and_the_new_version_stays_available() -> Outcome
     assert_eq!(fs::read_to_string(set_aside.join("durable.engine.redb"))?, "new store");
     assert_eq!(installed.content()?, "old");
     assert!(!installed.has(RECORD));
+    fs::write(data.join("updates/store-before-update.redb"), "old store")?;
+    fs::write(data.join("updates/record.json"), record_before)?;
+    fs::write(data.join("durable.engine.redb"), "migrated store")?;
+    go_back_to_copy(&old, &set_aside)?;
+    let later = set_aside.join("later/durable.engine.redb");
+    assert_eq!(fs::read_to_string(later)?, "migrated store");
+    assert_eq!(fs::read_to_string(set_aside.join("durable.engine.redb"))?, "new store");
     Ok(())
 }
 
@@ -407,12 +414,27 @@ fn a_run_holds_the_update_only_while_its_worker_lives() -> Outcome {
         1,
     ))?;
     drop(store);
-    let held = swap_update(&GOOD, &data, &staged, std::process::id());
+    let held = swap_update(&GOOD, &data, staged, std::process::id());
     let named = format!("fix-login in {repository_id}");
     assert!(matches!(held, Err(Error::Validation { reason }) if reason.contains(&named)));
     assert!(!data.join(".GitVane.previous.app").exists());
     drop(worker);
-    swap_update(&GOOD, &data, &staged, std::process::id())?;
+    let staged = stage_update(&GOOD, request(&data, "v0.1.0")?)?;
+    swap_update(&GOOD, &data, staged, std::process::id())?;
+    Ok(())
+}
+
+#[test]
+fn a_refused_exchange_leaves_no_staged_app_and_no_store_copy() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    let data = folder.path().join("data");
+    fs::create_dir_all(&data)?;
+    drop(open_app_sql_store(&data)?);
+    let staged = stage_update(&GOOD, request(&data, "v0.1.0")?)?;
+    assert!(swap_update(&GOOD, &data, staged, std::process::id()).is_err());
+    assert!(!data.join(".GitVane.update.app").exists());
+    assert!(!data.join("updates/store-before-update.redb").exists());
+    assert!(!data.join("updates/record.json").exists());
     Ok(())
 }
 
@@ -549,7 +571,7 @@ async fn the_next_release_installs_over_this_one_and_starts() -> Outcome {
     download_update(&source, &request, &AtomicBool::new(false)).await?;
     let asked = server.join().map_err(|_| "server thread failed")??;
     let staged = stage_update(&ReleaseTools, request)?;
-    swap_update(&ReleaseTools, &data, &staged, std::process::id())?;
+    swap_update(&ReleaseTools, &data, staged, std::process::id())?;
 
     assert_eq!(asked, [format!("/{NEXT_TAG}/SHA256SUMS"), format!("/{NEXT_TAG}/GitVane.dmg")]);
     let previous = applications.join(".GitVane.previous.app");

@@ -7,7 +7,7 @@ use std::{
 
 use git2::{
     Config, ConfigLevel, DiffFormat, DiffOptions, ErrorCode, Index, Oid, Reference, Repository,
-    Sort,
+    Signature, Sort,
 };
 use shared_errors::{Error, ProgramRole, RebasedLeft};
 
@@ -42,6 +42,7 @@ use crate::{
 };
 
 use super::cherry::{ChangeId, commit_change_id};
+use super::pick::append_signoff;
 use super::todo::{self, Command, Line};
 use super::{messages, plan};
 
@@ -71,7 +72,13 @@ const STOP_FILES: [&str; 9] = [
     "current-fixups",
     HEAD_BEFORE,
 ];
-const UNSUPPORTED_OPTIONS: [&str; 3] = ["signoff", "cdate_is_adate", "ignore_date"];
+const SIGNOFF: &str = "signoff";
+const COMMITTER_DATE_IS_AUTHOR_DATE: &str = "cdate_is_adate";
+const IGNORE_DATE: &str = "ignore_date";
+const FORCING_OPTIONS: [&str; 3] = [SIGNOFF, COMMITTER_DATE_IS_AUTHOR_DATE, IGNORE_DATE];
+const CLOCK_ONLY: &str = "clock";
+const APPLY_OPTIONS: &str = "apply-opt";
+const APPLY_SIGN: &str = "sign";
 const UNSUPPORTED: &str =
     "this rebase was started by git with an option GitVane cannot apply; finish it with git";
 const NEEDS_EDITOR: &str =
@@ -247,7 +254,6 @@ pub(crate) fn resume(
     }
     {
         let session = Session { repo, policy, files, action: action.to_owned() };
-        session.refuse_unsupported_options()?;
         session.recover_checkout()?;
         if skip {
             reset_hard(repo, policy, head(repo)?, tree_switch::AssumedUnchanged::Restore)?;
@@ -338,13 +344,12 @@ fn import_apply_session(repo: &Repository, policy: GitEnvironmentPolicy) -> Resu
     if source.read("rebasing")?.is_none() {
         return Err(failure("the active mail application is not a rebase"));
     }
-    for (file, neutral) in [("sign", "f"), ("apply-opt", "")] {
-        if let Some(value) = source.read(file)?
-            && value.trim_ascii() != neutral.as_bytes()
-        {
-            return Err(unsupported(file));
-        }
+    if let Some(value) = source.read(APPLY_OPTIONS)?
+        && !value.trim_ascii().is_empty()
+    {
+        return Err(unsupported(APPLY_OPTIONS));
     }
+    let signoff = source.read(APPLY_SIGN)?.is_some_and(|value| value.trim_ascii() == b"t");
     let next: usize =
         read_text(&source, "next")?.parse().map_err(|_| failure("invalid apply step"))?;
     let last: usize =
@@ -406,6 +411,9 @@ fn import_apply_session(repo: &Repository, policy: GitEnvironmentPolicy) -> Resu
         if let Some(value) = source.read(from)? {
             target.write(to, &value)?;
         }
+    }
+    if signoff {
+        target.write(SIGNOFF, b"--signoff\n")?;
     }
     target.write(APPLY_ORIGIN, b"")?;
     write_worktree_ref(repo, policy, WorktreeRef::RebaseHead, current)?;
@@ -522,13 +530,24 @@ impl Session<'_> {
         outcome
     }
 
-    fn refuse_unsupported_options(&self) -> Result<(), Error> {
-        for option in UNSUPPORTED_OPTIONS {
-            if self.files.read(option)?.is_some() {
-                return Err(unsupported(option));
+    fn has_option(&self, name: &str) -> Result<bool, Error> {
+        Ok(self.files.read(name)?.is_some())
+    }
+
+    fn rewrites_every_commit(&self) -> Result<bool, Error> {
+        for name in FORCING_OPTIONS {
+            if self.has_option(name)? {
+                return Ok(true);
             }
         }
-        Ok(())
+        Ok(false)
+    }
+
+    fn signed_off(&self, message: Vec<u8>) -> Result<Vec<u8>, Error> {
+        if !self.has_option(SIGNOFF)? {
+            return Ok(message);
+        }
+        append_signoff(self.repo, self.policy, message)
     }
 
     fn recover_checkout(&self) -> Result<(), Error> {
@@ -611,7 +630,8 @@ impl Session<'_> {
         }
         let fast_forward = original.parent_count() == 1
             && original.parent_id(0).map_err(git_failure)? == current
-            && self.files.read("gpg_sign_opt")?.is_none();
+            && self.files.read("gpg_sign_opt")?.is_none()
+            && !self.rewrites_every_commit()?;
         if fast_forward {
             return self.fast_forward(current, oid);
         }
@@ -659,7 +679,7 @@ impl Session<'_> {
                 allow_empty: false,
                 allow_fast_forward: true,
                 record_origin: false,
-                signoff: false,
+                signoff: self.has_option(SIGNOFF)?,
                 reflog: &reflog,
                 merge_options: self.merge_options()?,
                 gpg_sign: None,
@@ -708,7 +728,7 @@ impl Session<'_> {
     fn recreate(&self, original: &git2::Commit<'_>) -> Result<(), Error> {
         let new = self.commit_step(
             original.id(),
-            replay_message(self.repo, original)?,
+            self.signed_off(replay_message(self.repo, original)?)?,
             Some(messages::replay_author(self.repo, original)?),
             self.parents_on(head(self.repo)?)?,
             "pick",
@@ -734,7 +754,8 @@ impl Session<'_> {
         self.files.write(HEAD_BEFORE, format!("{}\n", head(self.repo)?).as_bytes())?;
         let commit = self.repo.find_commit(oid).map_err(git_failure)?;
         self.files.write("stopped-sha", format!("{oid}\n").as_bytes())?;
-        self.files.write("message", &ensure_blank_line(&replay_message(self.repo, &commit)?))?;
+        let message = self.signed_off(replay_message(self.repo, &commit)?)?;
+        self.files.write("message", &ensure_blank_line(&message))?;
         let tree = commit.tree().map_err(git_failure)?;
         let parent = if commit.parent_count() == 0 {
             None
@@ -1026,6 +1047,23 @@ impl Session<'_> {
     ) -> Result<Oid, Error> {
         let mut reflog = format!("{} ({step}): ", self.action).into_bytes();
         reflog.extend_from_slice(&crate::commit_message::reflog_subject(&message));
+        let ignore_date = self.has_option(IGNORE_DATE)?;
+        let dated_alike = self.has_option(COMMITTER_DATE_IS_AUTHOR_DATE)?;
+        let mut author = match author {
+            None if ignore_date || dated_alike => {
+                Some(identity(self.repo, self.policy, true, None)?)
+            }
+            author => author,
+        };
+        if ignore_date && let Some(author) = author.as_mut() {
+            let clock = Signature::now(CLOCK_ONLY, CLOCK_ONLY).map_err(git_failure)?;
+            let now = RawIdentity::from_signature(&clock);
+            author.seconds = now.seconds;
+            author.offset = now.offset;
+        }
+        let committer_date = author.as_ref().filter(|_| dated_alike).map(|author| {
+            format!("@{} {}", author.seconds, String::from_utf8_lossy(&author.offset))
+        });
         let result = commit_index(
             self.repo,
             self.policy,
@@ -1034,7 +1072,7 @@ impl Session<'_> {
                 parents,
                 author,
                 committer: None,
-                committer_date: None,
+                committer_date: committer_date.as_deref(),
                 message,
                 clean_up,
                 hooks: HookPolicy {
@@ -1178,6 +1216,7 @@ impl Session<'_> {
         parents.extend(&others);
         if let Some(oid) = original
             && self.files.read("gpg_sign_opt")?.is_none()
+            && !self.rewrites_every_commit()?
             && self
                 .repo
                 .find_commit(oid)

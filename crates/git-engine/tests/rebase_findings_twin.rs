@@ -47,11 +47,13 @@ const CASES: &[Case] = &[
     ("hook-refuses-git-continues", |twin| hook_refuses(twin, "topic", true)),
     ("hook-refuses-merge", |twin| hook_refuses(twin, "Merge", false)),
     ("stale-fixup-messages", stale_fixup_messages),
-    ("signoff", signoff_is_refused),
+    ("signoff", signoff_is_applied),
+    ("committer-date", committer_date_follows_author_date),
+    ("ignore-date", author_date_is_the_present),
     ("empty-kept", empty_commit_is_kept),
     ("update-refs-linear", update_refs_linear),
     ("apply-rewritten", apply_rewritten),
-    ("apply-signoff", apply_signoff_is_refused),
+    ("apply-signoff", apply_signoff_is_applied),
     ("notes-every-ref", |twin| notes_follow(twin, &[("notes.rewriteRef", "refs/notes/*")], 4, 4)),
     ("notes-one-ref", |twin| {
         notes_follow(twin, &[("notes.rewriteRef", "refs/notes/commits")], 4, 2)
@@ -466,18 +468,32 @@ fn stale_fixup_messages(twin: &TwinRepos) {
     assert_results_match(twin);
 }
 
-fn signoff_is_refused(twin: &TwinRepos) {
+fn continued_with_option(twin: &TwinRepos, options: &[&str]) {
     both(twin, |path| {
         conflicting_history(path);
-        assert!(!git_rebase(path, &["--signoff"]));
+        assert!(!git_rebase(path, options));
         resolve(path, "file");
     });
-    let error = resume(&twin.gitvane_path).expect_err("signoff is not supported").to_string();
-    assert!(error.contains("signoff"), "{error}");
-    both(twin, |path| {
-        real_git(path, &["rebase", "--continue"]);
-    });
-    assert_complete_snapshot(twin);
+    resume(&twin.gitvane_path).expect("continue a rebase git started with this option");
+    real_git(&twin.git_path, &["rebase", "--continue"]);
+}
+
+fn signoff_is_applied(twin: &TwinRepos) {
+    continued_with_option(twin, &["--signoff"]);
+    assert_results_match(twin);
+}
+
+fn committer_date_follows_author_date(twin: &TwinRepos) {
+    continued_with_option(twin, &["--committer-date-is-author-date"]);
+    assert_results_match(twin);
+}
+
+fn author_date_is_the_present(twin: &TwinRepos) {
+    continued_with_option(twin, &["--ignore-date"]);
+    let dates = |revision| real_git(&twin.gitvane_path, &["log", "-1", "--format=%at", revision]);
+    for (new, old) in [("HEAD", "ORIG_HEAD"), ("HEAD~1", "ORIG_HEAD~1")] {
+        assert_ne!(dates(new), dates(old));
+    }
 }
 
 fn empty_commit_is_kept(twin: &TwinRepos) {
@@ -541,19 +557,9 @@ fn apply_rewritten(twin: &TwinRepos) {
     assert_eq!(record(&twin.gitvane_path), record(&twin.git_path));
 }
 
-fn apply_signoff_is_refused(twin: &TwinRepos) {
-    both(twin, |path| {
-        conflicting_history(path);
-        assert!(!git_rebase(path, &["--apply", "--signoff"]));
-        resolve(path, "file");
-    });
-    assert!(resume(&twin.gitvane_path).is_err());
-    assert!(twin.gitvane_path.join(".git/rebase-apply").is_dir());
-    assert!(!twin.gitvane_path.join(".git/rebase-merge").exists());
-    both(twin, |path| {
-        real_git(path, &["rebase", "--continue"]);
-    });
-    assert_complete_snapshot(twin);
+fn apply_signoff_is_applied(twin: &TwinRepos) {
+    continued_with_option(twin, &["--apply", "--signoff"]);
+    assert_results_match(twin);
 }
 
 fn assert_notes_match(twin: &TwinRepos, commits: usize, other: usize) {

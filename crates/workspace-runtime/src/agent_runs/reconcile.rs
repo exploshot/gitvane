@@ -433,7 +433,7 @@ impl RunServices {
 
     pub(super) async fn drain_queue(&self) -> Result<(bool, bool)> {
         let _dispatch = self.dispatch_lock.lock().await;
-        if Arc::strong_count(&self.queue_lifetime) == 1 {
+        if Arc::strong_count(&self.queue_lifetime) == 1 || self.finishing.load(Ordering::Acquire) {
             return Ok((false, false));
         }
         Box::pin(self.drain_queue_locked(None)).await

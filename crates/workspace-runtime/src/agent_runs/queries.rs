@@ -8,6 +8,7 @@ const MAX_PHONE_FINGERPRINT_BYTES: usize = 64;
 
 impl RunServices {
     pub async fn has_running_work(&self, finishing: bool) -> Result<bool> {
+        self.finishing.fetch_or(finishing, Ordering::AcqRel);
         let Ok(_dispatch) = self.dispatch_lock.try_lock() else {
             return Ok(true);
         };

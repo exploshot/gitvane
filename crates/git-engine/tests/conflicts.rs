@@ -990,3 +990,98 @@ fn a_conflict_file_edited_while_the_filter_runs_keeps_the_edit() {
     index.read(true).expect("index must reload");
     assert!(index.has_conflicts());
 }
+
+const LARGE_LINE: &str = "0123456789abcdef\n";
+const LARGE_LINES: usize = 600_000;
+const SUBMODULE_PATH: &str = "vendor";
+
+#[test]
+fn a_large_conflicted_file_is_listed_with_its_size_and_resolved_by_a_side() {
+    let large = |first: &str| format!("{first}\n{}", LARGE_LINE.repeat(LARGE_LINES));
+    let fixture = build_fixture_with_contents(
+        "large",
+        CONFLICT_FILE,
+        &large("base"),
+        &large("ours"),
+        &large("theirs"),
+    );
+
+    let conflict = single_conflict(&fixture);
+    assert!(
+        matches!(conflict.sides_only, Some(shared_types::ConflictSidesOnly::Large { .. })),
+        "{:?}",
+        conflict.sides_only
+    );
+    git_engine::resolve_merge_conflicts(
+        repo_path(&fixture),
+        &[ConflictResolution {
+            path: conflict.path,
+            workdir_oid: conflict.workdir_oid,
+            choice: ConflictResolutionChoice::Theirs,
+        }],
+    )
+    .expect("a large conflict must resolve");
+
+    assert_resolved(&fixture, large("theirs").as_bytes());
+}
+
+#[test]
+fn a_submodule_conflict_offers_the_commit_of_either_side() {
+    let fixture = build_fixture("submodule");
+    let commits = [1u8, 2, 3].map(|byte| Oid::from_bytes(&[byte; 20]).expect("object id"));
+    let mut index = fixture.repo.index().expect("index must be readable");
+    let population = index.conflicts().expect("conflicts").count();
+    assert!(population >= 1, "the fixture must be conflicted");
+    let template = index
+        .conflicts()
+        .expect("conflicts")
+        .next()
+        .and_then(|conflict| conflict.expect("conflict").our)
+        .expect("our stage");
+    index.remove_path(Path::new(CONFLICT_FILE)).expect("conflict must be removable");
+    for (position, id) in commits.iter().enumerate() {
+        let stage = u16::try_from(position + 1).expect("stage");
+        index
+            .add(&git2::IndexEntry {
+                ctime: template.ctime,
+                mtime: template.mtime,
+                dev: 0,
+                ino: 0,
+                mode: 0o160000,
+                uid: 0,
+                gid: 0,
+                file_size: 0,
+                id: *id,
+                flags: stage << 12,
+                flags_extended: 0,
+                path: SUBMODULE_PATH.as_bytes().to_vec(),
+            })
+            .expect("gitlink stage");
+    }
+    index.write().expect("index must be writable");
+    std::fs::create_dir_all(fixture.path.join(SUBMODULE_PATH)).expect("submodule directory");
+
+    let conflicts =
+        git_engine::get_merge_conflicts(repo_path(&fixture)).expect("conflicts must enumerate");
+    let [conflict] = conflicts.as_slice() else {
+        panic!("expected the submodule conflict, got {conflicts:?}");
+    };
+    assert!(
+        matches!(conflict.sides_only, Some(shared_types::ConflictSidesOnly::Submodule { .. })),
+        "{conflict:?}"
+    );
+    git_engine::resolve_merge_conflicts(
+        repo_path(&fixture),
+        &[ConflictResolution {
+            path: conflict.path.clone(),
+            workdir_oid: conflict.workdir_oid.clone(),
+            choice: ConflictResolutionChoice::Theirs,
+        }],
+    )
+    .expect("a submodule conflict must resolve");
+
+    let mut index = fixture.repo.index().expect("index must be readable");
+    index.read(true).expect("index must reload");
+    let entry = index.get_path(Path::new(SUBMODULE_PATH), 0).expect("resolved gitlink");
+    assert_eq!(entry.id, commits[2]);
+}

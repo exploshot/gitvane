@@ -150,9 +150,9 @@ impl RepositoryView {
             let confirm = entity.clone();
             let cancel = entity;
             let text = ManagementConfirmation {
-                title: copy::DISCARD_SAVE_REQUIRED_TITLE,
-                warning: copy::DISCARD_SAVE_REQUIRED_WARNING,
-                confirm: copy::DISCARD_WITHOUT_BACKUP,
+                title: prompt.text.title,
+                warning: prompt.text.warning,
+                confirm: prompt.text.confirm,
                 subject: prompt.reason.clone(),
             };
             let consequence = ConsequenceView {

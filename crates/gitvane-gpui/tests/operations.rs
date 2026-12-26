@@ -96,6 +96,7 @@ fn conflict(path: &str, ours: Option<ConflictBlob>, theirs: Option<ConflictBlob>
             theirs_label: String::new(),
         }],
         editor: None,
+        sides_only: None,
     }
 }
 
@@ -130,6 +131,7 @@ fn editable_conflict() -> MergeConflict {
             ours_provenance: Vec::new(),
             theirs_provenance: Vec::new(),
         }),
+        sides_only: None,
     }
 }
 

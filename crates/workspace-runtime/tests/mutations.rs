@@ -958,3 +958,39 @@ fn mutation_wire_refuses_unknown_parameters_and_wrong_result() {
         Err(Error::Validation { .. })
     ));
 }
+
+#[tokio::test]
+async fn staging_a_file_with_conflict_markers_asks_first() {
+    let (_root, path, scope, scheduler) = fixture();
+    let repository = git2::Repository::open(&path).unwrap();
+    let base = repository.head().unwrap().peel_to_commit().unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let side = |content: &str| {
+        let blob = repository.blob(content.as_bytes()).unwrap();
+        let mut builder = repository.treebuilder(Some(&base.tree().unwrap())).unwrap();
+        builder.insert("file.txt", blob, 0o100644).unwrap();
+        let tree = repository.find_tree(builder.write().unwrap()).unwrap();
+        repository.commit(None, &signature, &signature, content, &tree, &[&base]).unwrap()
+    };
+    let (ours, theirs) = (side("ours\n"), side("theirs\n"));
+    repository.reference("refs/heads/main", ours, true, "ours").unwrap();
+    repository.checkout_head(Some(git2::build::CheckoutBuilder::new().force())).unwrap();
+    let incoming = repository.find_annotated_commit(theirs).unwrap();
+    repository.merge(&[&incoming], None, None).unwrap();
+    let stage = MutationOperation::StageFile { path: "file.txt".into() };
+
+    let refused =
+        execute_mutation(Arc::clone(&scope), &scheduler, path.clone(), stage.clone(), None).await;
+    assert!(
+        matches!(
+            &refused,
+            Err(Error::ConflictMarkers { files })
+                if files.len() == 1 && files[0].path == "file.txt" && !files[0].lines.is_empty()
+        ),
+        "{refused:?}"
+    );
+
+    let kept = MutationOperation::KeepConflictMarkers { operation: Box::new(stage) };
+    let staged = execute_mutation(scope, &scheduler, path, kept, None).await.unwrap();
+    assert!(matches!(staged, MutationResult::StageFile(())));
+}

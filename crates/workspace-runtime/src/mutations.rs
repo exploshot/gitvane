@@ -445,6 +445,9 @@ pub enum MutationOperation {
         request: SwitchWithChangesRequest,
         operation: Box<MutationOperation>,
     },
+    KeepConflictMarkers {
+        operation: Box<MutationOperation>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -567,8 +570,16 @@ pub(crate) enum MutationLeaseScope {
 }
 
 impl MutationOperation {
+    pub fn guarded(&self) -> &Self {
+        match self {
+            Self::KeepConflictMarkers { operation } => operation,
+            operation => operation,
+        }
+    }
+
     pub(crate) fn lease_scope(&self) -> MutationLeaseScope {
         match self {
+            Self::KeepConflictMarkers { operation } => operation.lease_scope(),
             Self::Undo { .. } | Self::Redo { .. } => MutationLeaseScope::Repository,
             Self::SaveWorkingFile { .. }
             | Self::ApplySuggestion { .. }
@@ -702,6 +713,7 @@ impl MutationOperation {
             Self::MergeLocalPullRequest { .. } => "merge_local_pull_request",
             Self::SwitchWithChanges { .. } => "switch_with_changes",
             Self::MergeWithChanges { .. } => "merge_with_changes",
+            Self::KeepConflictMarkers { operation } => operation.command_name(),
         }
     }
 }
@@ -825,6 +837,7 @@ impl MutationResult {
     );
 
     pub fn matches(&self, operation: &MutationOperation) -> bool {
+        let operation = operation.guarded();
         if let MutationOperation::MergeWithChanges { operation, .. } = operation {
             return matches!(operation.as_ref(), MutationOperation::StartMerge { .. })
                 && self.matches(operation);
@@ -1269,6 +1282,35 @@ fn stopped_empty(path: &str) -> Result<bool, Error> {
     }))
 }
 
+fn refuse_conflict_leftovers(
+    path: &str,
+    operation: &MutationOperation,
+    markers: git_engine::ConflictMarkers,
+) -> Result<(), Error> {
+    use git_engine::StagedSelection;
+    let staged = |selection| match markers {
+        git_engine::ConflictMarkers::Keep => Ok(()),
+        git_engine::ConflictMarkers::Refuse => git_engine::refuse_marked_conflicts(path, selection),
+    };
+    let continued = |target: &str| git_engine::refuse_conflict_leftovers(target, markers);
+    match operation {
+        MutationOperation::StageFile { path: file } => staged(StagedSelection::File(file)),
+        MutationOperation::StagePathspec { paths, .. } => staged(StagedSelection::Pathspecs(paths)),
+        MutationOperation::ContinueMerge { .. }
+        | MutationOperation::ContinueCherryPick {}
+        | MutationOperation::ContinueRevert {}
+        | MutationOperation::ContinueNativeRebase {} => continued(path),
+        MutationOperation::ContinueRebase { pause } => continued(&pause.sequencer_path),
+        MutationOperation::ContinueBranchIntegrationMerge { worktree_path, .. } => {
+            continued(worktree_path)
+        }
+        MutationOperation::ContinueBranchIntegrationRebase { source_worktree_path, .. } => {
+            continued(source_worktree_path)
+        }
+        _ => Ok(()),
+    }
+}
+
 fn dispatch_mutation(
     path: &str,
     operation: MutationOperation,
@@ -1280,7 +1322,17 @@ fn dispatch_mutation(
 ) -> Result<MutationResult, Error> {
     let MutationSettings { environment, submodule_source, data_dir } = settings;
     checkpoint()?;
+    let (operation, markers) = match operation {
+        MutationOperation::KeepConflictMarkers { operation } => {
+            (*operation, git_engine::ConflictMarkers::Keep)
+        }
+        operation => (operation, git_engine::ConflictMarkers::Refuse),
+    };
+    refuse_conflict_leftovers(path, &operation, markers)?;
     match operation {
+        MutationOperation::KeepConflictMarkers { .. } => {
+            Err(Error::Validation { reason: RESULT_MISMATCH.to_owned() })
+        }
         MutationOperation::Undo { request } => {
             git_engine::apply_undo(path, &request, environment).map(MutationResult::Undo)
         }

@@ -410,7 +410,7 @@ pub use diff_syntax::{
 pub use diff_threads::{ThreadBlock, ThreadColumn, card_thread_block};
 pub use discard::{
     DiscardMutationSummary, DiscardRetry, DiscardRow, DiscardSaveRequired, DiscardsModalAction,
-    DiscardsModalModel, DiscardsStatus, discard_capture, discard_rows, discard_summary,
+    DiscardsModalModel, DiscardsStatus, PromptText, discard_capture, discard_rows, discard_summary,
     save_required_mutation, save_required_plan,
 };
 pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};

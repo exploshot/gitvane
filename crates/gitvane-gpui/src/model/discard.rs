@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use shared_errors::{DiscardRejection, Error, Result};
+use shared_errors::{DiscardRejection, Error, MarkedFile, Result};
 use shared_types::{
     DiscardCaptureOutcome, DiscardListing, DiscardOperation, DiscardSummary, HunkLineSelection,
     ResetOutcome, ResetRequest,
@@ -86,8 +86,79 @@ pub enum DiscardRetry {
     Mutation(WorkingMutation),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PromptText {
+    pub title: &'static str,
+    pub warning: &'static str,
+    pub confirm: &'static str,
+}
+
+const SAVE_REQUIRED_TEXT: PromptText = PromptText {
+    title: copy::DISCARD_SAVE_REQUIRED_TITLE,
+    warning: copy::DISCARD_SAVE_REQUIRED_WARNING,
+    confirm: copy::DISCARD_WITHOUT_BACKUP,
+};
+
+const CONFLICT_MARKERS_TEXT: PromptText = PromptText {
+    title: copy::CONFLICT_MARKERS_TITLE,
+    warning: copy::CONFLICT_MARKERS_WARNING,
+    confirm: copy::CONFLICT_MARKERS_CONFIRM,
+};
+
+struct Refused {
+    text: PromptText,
+    paths: Vec<String>,
+    reason: String,
+    operations: Vec<MutationOperation>,
+}
+
+fn refused(error: &Error, operations: &[MutationOperation]) -> Option<Refused> {
+    if let Error::ConflictMarkers { files } = error {
+        return Some(Refused {
+            text: CONFLICT_MARKERS_TEXT,
+            paths: files.iter().map(ToString::to_string).collect(),
+            reason: copy::CONFLICT_MARKERS_SUBJECT.to_owned(),
+            operations: keeping_markers(operations, files),
+        });
+    }
+    let (paths, reason) = save_required(error)?;
+    let operations = retry_without_backup(operations, &paths);
+    Some(Refused { text: SAVE_REQUIRED_TEXT, paths, reason, operations })
+}
+
+fn keeping_markers(
+    operations: &[MutationOperation],
+    files: &[MarkedFile],
+) -> Vec<MutationOperation> {
+    operations
+        .iter()
+        .filter(|operation| !matches!(operation, MutationOperation::ResolveConflicts { .. }))
+        .cloned()
+        .map(|operation| match operation {
+            MutationOperation::StageFile { ref path }
+                if !files.iter().any(|file| &file.path == path) =>
+            {
+                operation
+            }
+            operation @ (MutationOperation::StageFile { .. }
+            | MutationOperation::StagePathspec { .. }
+            | MutationOperation::ContinueMerge { .. }
+            | MutationOperation::ContinueCherryPick {}
+            | MutationOperation::ContinueRevert {}
+            | MutationOperation::ContinueNativeRebase {}
+            | MutationOperation::ContinueRebase { .. }
+            | MutationOperation::ContinueBranchIntegrationMerge { .. }
+            | MutationOperation::ContinueBranchIntegrationRebase { .. }) => {
+                MutationOperation::KeepConflictMarkers { operation: Box::new(operation) }
+            }
+            operation => operation,
+        })
+        .collect()
+}
+
 #[derive(Debug)]
 pub struct DiscardSaveRequired {
+    pub text: PromptText,
     pub paths: Vec<String>,
     pub reason: String,
     pub path: PathBuf,
@@ -101,10 +172,9 @@ pub fn save_required_plan(
     operations: &[MutationOperation],
     path: PathBuf,
 ) -> Option<DiscardSaveRequired> {
-    let (paths, reason) = save_required(error)?;
-    let retry =
-        OperationPlan { operations: retry_without_backup(operations, &paths), job, failure };
-    Some(DiscardSaveRequired { paths, reason, path, retry: DiscardRetry::Plan(retry) })
+    let Refused { text, paths, reason, operations } = refused(error, operations)?;
+    let retry = DiscardRetry::Plan(OperationPlan { operations, job, failure });
+    Some(DiscardSaveRequired { text, paths, reason, path, retry })
 }
 
 pub fn save_required_mutation(
@@ -119,14 +189,9 @@ pub fn save_required_mutation(
     {
         return None;
     }
-    let (paths, reason) = save_required(error)?;
-    let retry = WorkingMutation {
-        job,
-        failure,
-        operations: retry_without_backup(operations, &paths),
-        follow,
-    };
-    Some(DiscardSaveRequired { paths, reason, path, retry: DiscardRetry::Mutation(retry) })
+    let Refused { text, paths, reason, operations } = refused(error, operations)?;
+    let retry = DiscardRetry::Mutation(WorkingMutation { job, failure, operations, follow });
+    Some(DiscardSaveRequired { text, paths, reason, path, retry })
 }
 
 pub fn discard_capture(results: &[MutationResult]) -> Option<DiscardCaptureOutcome> {

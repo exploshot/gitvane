@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use shared_types::{
     BranchIntegrationOperation, BranchIntegrationSession, ConflictBlob, ConflictHunk,
-    ConflictResolution, ConflictResolutionChoice, DiffLineOrigin, MergeConflict,
+    ConflictResolution, ConflictResolutionChoice, ConflictSidesOnly, DiffLineOrigin, MergeConflict,
 };
 
 use super::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, text_emphases};
@@ -704,6 +704,34 @@ fn content(blob: &Option<ConflictBlob>) -> Option<&[u8]> {
     blob.as_ref().map(|blob| blob.content.as_slice())
 }
 
+fn note(text: String) -> PaneText {
+    PaneText::Lines(vec![PaneLine {
+        number: None,
+        origin: DiffLineOrigin::Context,
+        text,
+        emphasis: Emphasis::default(),
+    }])
+}
+
+fn side_note(sides: &ConflictSidesOnly, side: ConflictSide) -> String {
+    match sides {
+        ConflictSidesOnly::Large { bytes } => copy::conflict_large_file(*bytes),
+        ConflictSidesOnly::Submodule { ours, theirs } => {
+            let commit = match side {
+                ConflictSide::Ours => ours,
+                ConflictSide::Theirs => theirs,
+            };
+            match commit {
+                Some(commit) => copy::conflict_submodule(
+                    &commit.commit,
+                    commit.subject.as_deref().map(shared_types::text_safety::sanitize),
+                ),
+                None => copy::CONFLICT_ABSENT.to_owned(),
+            }
+        }
+    }
+}
+
 fn file(conflict: &MergeConflict) -> ConflictFile {
     let language = syntax_language(&conflict.path);
     let editor = ResultEditor::new(conflict);
@@ -718,6 +746,20 @@ fn file(conflict: &MergeConflict) -> ConflictFile {
     let ancestor = pane(language, content(&conflict.ancestor), &[], DiffLineOrigin::Context);
     let ours = pane(language, content(&conflict.ours), &ours, DiffLineOrigin::Deletion);
     let theirs = pane(language, content(&conflict.theirs), &theirs, DiffLineOrigin::Addition);
+    let [ancestor, ours, theirs] = match &conflict.sides_only {
+        Some(sides) => {
+            let shown = |blob: &Option<ConflictBlob>, side| match blob {
+                Some(_) => note(side_note(sides, side)),
+                None => PaneText::Absent,
+            };
+            [
+                PaneText::Absent,
+                shown(&conflict.ours, ConflictSide::Ours),
+                shown(&conflict.theirs, ConflictSide::Theirs),
+            ]
+        }
+        None => [ancestor, ours, theirs],
+    };
     let hunk_panes = verified
         .iter()
         .map(|hunk| HunkPanes {

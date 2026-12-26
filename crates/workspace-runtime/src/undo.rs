@@ -230,6 +230,7 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
         MutationOperation::ApplyStash { .. } => Some(stash_scope(UndoKind::StashApply, NO_LABEL)),
         MutationOperation::PopStash { .. } => Some(stash_scope(UndoKind::StashPop, NO_LABEL)),
         MutationOperation::DropStash { .. } => Some(stash_scope(UndoKind::StashDrop, NO_LABEL)),
+        MutationOperation::KeepConflictMarkers { operation } => try_undo_scope(path, operation)?,
         MutationOperation::MergeWithChanges { operation, .. } => {
             try_undo_scope(path, operation)?.map(|scope| UndoScope { stash: true, ..scope })
         }

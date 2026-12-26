@@ -9,6 +9,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use git2::{
@@ -24,7 +25,7 @@ use shared_errors::{ConflictAgentRefusal, Error};
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
     ConflictBlob, ConflictEditor, ConflictEditorHunk, ConflictHunk, ConflictOutsideLine,
-    ConflictResolution, ConflictResolutionChoice, MergeConflict,
+    ConflictResolution, ConflictResolutionChoice, ConflictSidesOnly, MergeConflict, SubmoduleSide,
 };
 
 use crate::{
@@ -122,6 +123,8 @@ const INDEX_ENTRY_STAGE_MASK: u16 = 0x3000;
 const CONFLICT_DIRECTORY_MODE: RawMode = 0o777;
 const CONFLICT_CHECKOUT_PREFIX: &str = ".gitvane-conflict-";
 const SYMLINK_MODE: u32 = 0o120000;
+const GITLINK_MODE: u32 = 0o160000;
+const SUBMODULE_GIT_DIR: &str = ".git";
 const REGULAR_MODE: u32 = 0o100644;
 const EXECUTABLE_MODE: u32 = 0o100755;
 const REGULAR_PERMISSIONS: RawMode = 0o644;
@@ -134,8 +137,9 @@ const OP_CONFLICT_SYMLINKS: &str = "core_symlinks";
 pub const MAX_CONFLICT_RESOLUTIONS: usize = 256;
 pub const MAX_MERGED_CONFLICT_CONTENT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_MERGED_CONFLICT_BATCH_BYTES: usize = 64 * 1024 * 1024;
-const CONFLICT_WORKDIR_TOO_LARGE: &str = "conflict worktree file exceeds the size limit";
-const CONFLICT_CHANGED_ON_DISK: &str = "the conflicted file changed on disk since it was listed; list the conflicts again before resolving";
+const CONFLICT_SIDES_ONLY: &str = "only ours or theirs can be chosen for this conflict";
+const CONFLICT_CHANGED_ON_DISK: &str =
+    "the conflicted file changed on disk since it was listed; list it again and check your choice";
 const CONFLICT_CHANGED_IN_INDEX: &str = "the conflict changed in the index during the resolution";
 const CONFLICT_NOT_EDITABLE: &str = "conflict has no plain-text markers to compose both sides from";
 const CONFLICT_MARKERS_LEFT: &str = "the merged text still contains conflict markers";
@@ -169,7 +173,8 @@ pub fn seal_conflict_agent_bundle(
 ) -> Result<ConflictAgentBundle, Error> {
     let expected: BTreeSet<&str> = expected_paths.iter().map(String::as_str).collect();
     let actual: BTreeSet<&str> = conflicts.iter().map(|conflict| conflict.path.as_str()).collect();
-    if expected.len() != expected_paths.len()
+    if conflicts.iter().any(|conflict| conflict.sides_only.is_some())
+        || expected.len() != expected_paths.len()
         || actual.len() != conflicts.len()
         || expected != actual
     {
@@ -230,7 +235,6 @@ fn resolve_merge_conflicts_bound(
         let pinned = pin
             .metadata()
             .map_err(|error| conflict_io_err(repo_path, "inspect_conflict_root", error))?;
-        use std::os::unix::fs::MetadataExt;
         if current.dev() != pinned.dev() || current.ino() != pinned.ino() {
             return Err(Error::Validation {
                 reason: "repository worktree changed during conflict resolution".to_owned(),
@@ -254,6 +258,7 @@ fn resolve_merge_conflicts_bound(
     let conflicts_by_path = conflicts_by_path(&index)?;
 
     let mut prepared = Vec::with_capacity(resolutions.len());
+    let mut whole = Vec::new();
 
     for resolution in resolutions {
         let conflict = conflicts_by_path
@@ -261,7 +266,10 @@ fn resolve_merge_conflicts_bound(
             .ok_or_else(|| conflict_error(&resolution.path, "no conflict at path"))?;
         validate_conflict_paths(conflict, &resolution.path)?;
         verify_unchanged_conflict(&repo, resolution, worktree_pin)?;
-        prepared.push(prepare_resolution(&repo, conflict, resolution)?);
+        match chosen_whole_side(&repo, conflict, resolution, worktree_pin)? {
+            Some(entry) => whole.push((resolution.path.clone(), entry)),
+            None => prepared.push(prepare_resolution(&repo, conflict, resolution)?),
+        }
     }
     let prepared = filtered_resolutions(&repo, prepared)?;
 
@@ -289,20 +297,19 @@ fn resolve_merge_conflicts_bound(
         guard.verify()?;
     }
 
-    if prepared.iter().any(|resolution| resolution.content.is_some()) {
-        let root = guard.checkout_path()?;
+    for (path, entry) in &whole {
         guard.verify()?;
-        let checkout_directory = tempfile::Builder::new()
-            .prefix(CONFLICT_CHECKOUT_PREFIX)
-            .tempdir_in(&root)
-            .map_err(|err| conflict_io_err(repo_path, "create_conflict_checkout", err))?;
-        let checkout_root = open(
-            checkout_directory.path(),
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(|err| conflict_io_err(repo_path, "open_conflict_checkout", err.into()))?;
-        guard.confirm_checkout_path(&root)?;
+        index
+            .remove_path(Path::new(path))
+            .map_err(|err| conflict_err(path, "index_remove_path", err.message()))?;
+        if let Some(entry) = entry {
+            index.add(entry).map_err(|err| conflict_err(path, "index_add", err.message()))?;
+        }
+        guard.verify()?;
+    }
+
+    if prepared.iter().any(|resolution| resolution.content.is_some()) {
+        let (_checkout_directory, checkout_root) = checkout_staging(&guard, repo_path)?;
         for resolution in &prepared {
             if let Some(file) = &resolution.content {
                 guard.verify()?;
@@ -334,6 +341,21 @@ fn resolve_merge_conflicts_bound(
             remove_conflict_path(&repo, &resolution.path, worktree_pin)?;
             guard.verify()?;
         }
+    }
+
+    for (path, entry) in &whole {
+        guard.verify()?;
+        match entry {
+            Some(entry) if entry.mode == GITLINK_MODE => {}
+            Some(entry) => publish_whole_side(&repo, &guard, path, entry)?,
+            None => {
+                let current = conflict_workdir_content(&repo, path, worktree_pin)?;
+                if !matches!(current, Some(WorkdirContent::Directory)) {
+                    remove_conflict_path(&repo, path, worktree_pin)?;
+                }
+            }
+        }
+        guard.verify()?;
     }
 
     guard.verify()?;
@@ -374,8 +396,10 @@ fn workdir_content_oid(
     path: &str,
     content: Option<&WorkdirContent>,
 ) -> Result<Option<String>, Error> {
-    let Some(WorkdirContent::File(bytes) | WorkdirContent::Symlink(bytes)) = content else {
-        return Ok(None);
+    let bytes = match content {
+        Some(WorkdirContent::File(bytes) | WorkdirContent::Symlink(bytes)) => bytes,
+        Some(WorkdirContent::Large { stamp, .. }) => return Ok(Some(stamp.clone())),
+        Some(WorkdirContent::Directory) | None => return Ok(None),
     };
     Oid::hash_object_ext(ObjectType::Blob, bytes, repo.object_format())
         .map(|oid| Some(oid.to_string()))
@@ -548,11 +572,25 @@ fn conflict_file(
 ) -> Result<MergeConflict, Error> {
     let path = conflict_path(&conflict)?;
     validate_conflict_paths(&conflict, &path)?;
+    if is_submodule_conflict(&conflict) {
+        let sides = ConflictSidesOnly::Submodule {
+            ours: submodule_side(repo, &path, conflict.our.as_ref())?,
+            theirs: submodule_side(repo, &path, conflict.their.as_ref())?,
+        };
+        return Ok(sides_only_conflict(path, &conflict, None, sides));
+    }
     let content = conflict_workdir_content(repo, &path, None)?;
+    if matches!(content, Some(WorkdirContent::Directory)) {
+        return Err(not_a_conflict_file(&path));
+    }
     let workdir_oid = workdir_content_oid(repo, &path, content.as_ref())?;
+    if let Some(bytes) = oversize(repo, &conflict, &path, content.as_ref(), *content_bytes)? {
+        let sides = ConflictSidesOnly::Large { bytes };
+        return Ok(sides_only_conflict(path, &conflict, workdir_oid, sides));
+    }
     let editor = match &content {
         Some(WorkdirContent::File(bytes)) => parse_conflict_hunks(bytes),
-        Some(WorkdirContent::Symlink(_)) | None => None,
+        _ => None,
     };
     let mut hunks = editor.as_ref().map_or_else(Vec::new, |(_, hunks, _)| hunks.clone());
     let hunk_bytes = hunks
@@ -631,7 +669,168 @@ fn conflict_file(
         theirs,
         hunks,
         editor,
+        sides_only: None,
     })
+}
+
+fn stage_entries(conflict: &IndexConflict) -> impl Iterator<Item = &IndexEntry> {
+    [&conflict.ancestor, &conflict.our, &conflict.their].into_iter().flatten()
+}
+
+fn is_submodule_conflict(conflict: &IndexConflict) -> bool {
+    stage_entries(conflict).any(|entry| entry.mode == GITLINK_MODE)
+}
+
+fn blob_sizes(repo: &Repository, conflict: &IndexConflict, path: &str) -> Result<Vec<u64>, Error> {
+    let database = repo.odb().map_err(|err| git_err("conflict_blob_odb", err))?;
+    stage_entries(conflict)
+        .map(|entry| {
+            database
+                .read_header(entry.id)
+                .map(|(size, _)| size as u64)
+                .map_err(|err| conflict_err(path, "conflict_blob_header", err.message()))
+        })
+        .collect()
+}
+
+fn oversize(
+    repo: &Repository,
+    conflict: &IndexConflict,
+    path: &str,
+    content: Option<&WorkdirContent>,
+    listed_bytes: usize,
+) -> Result<Option<u64>, Error> {
+    let worktree = match content {
+        Some(WorkdirContent::File(bytes) | WorkdirContent::Symlink(bytes)) => bytes.len() as u64,
+        Some(WorkdirContent::Large { bytes, .. }) => *bytes,
+        Some(WorkdirContent::Directory) | None => 0,
+    };
+    let sizes = blob_sizes(repo, conflict, path)?;
+    let largest = sizes.iter().copied().fold(worktree, u64::max);
+    let needed = sizes.iter().copied().fold(listed_bytes as u64, u64::saturating_add);
+    let needed = needed.saturating_add(worktree.saturating_mul(2));
+    let fits = largest <= MAX_CONFLICT_WORKDIR_BYTES && needed <= MAX_CONFLICT_CONTENT_BYTES as u64;
+    Ok((!fits).then_some(largest))
+}
+
+fn sides_only_conflict(
+    path: String,
+    conflict: &IndexConflict,
+    workdir_oid: Option<String>,
+    sides_only: ConflictSidesOnly,
+) -> MergeConflict {
+    let side = |entry: &Option<IndexEntry>| {
+        entry.as_ref().map(|entry| ConflictBlob {
+            oid: entry.id.to_string(),
+            mode: entry.mode,
+            content: Vec::new(),
+        })
+    };
+    MergeConflict {
+        path,
+        side_labels: [None, None],
+        workdir_oid,
+        ancestor: side(&conflict.ancestor),
+        ours: side(&conflict.our),
+        theirs: side(&conflict.their),
+        hunks: Vec::new(),
+        editor: None,
+        sides_only: Some(sides_only),
+    }
+}
+
+fn submodule_side(
+    repo: &Repository,
+    path: &str,
+    entry: Option<&IndexEntry>,
+) -> Result<Option<SubmoduleSide>, Error> {
+    let Some(entry) = entry.filter(|entry| entry.mode == GITLINK_MODE) else {
+        return Ok(None);
+    };
+    let commit = entry.id.to_string().chars().take(CONFLICT_REVISION_LEN).collect();
+    let checkout = repo.workdir().map(|workdir| workdir.join(path));
+    let subject = match checkout.filter(|checkout| checkout.join(SUBMODULE_GIT_DIR).exists()) {
+        Some(checkout) => {
+            let checkout = checkout
+                .to_str()
+                .ok_or_else(|| conflict_error(path, "submodule path is not valid UTF-8"))?;
+            let submodule = open_repository(checkout)?;
+            match submodule.find_commit(entry.id) {
+                Ok(found) => found
+                    .summary()
+                    .map_err(|err| conflict_err(path, "submodule_subject", err.message()))?
+                    .map(str::to_owned),
+                Err(err) if err.code() == ErrorCode::NotFound => None,
+                Err(err) => {
+                    return Err(conflict_err(path, "submodule_commit", err.message()));
+                }
+            }
+        }
+        None => None,
+    };
+    Ok(Some(SubmoduleSide { commit, subject }))
+}
+
+fn chosen_whole_side(
+    repo: &Repository,
+    conflict: &IndexConflict,
+    resolution: &ConflictResolution,
+    worktree_pin: Option<&std::fs::File>,
+) -> Result<Option<Option<IndexEntry>>, Error> {
+    let path = &resolution.path;
+    let whole = is_submodule_conflict(conflict)
+        || matches!(
+            conflict_workdir_content(repo, path, worktree_pin)?,
+            Some(WorkdirContent::Large { .. })
+        )
+        || blob_sizes(repo, conflict, path)?.iter().any(|size| *size > MAX_CONFLICT_WORKDIR_BYTES);
+    if !whole {
+        return Ok(None);
+    }
+    if matches!(resolution.choice, ConflictResolutionChoice::Merged { .. }) {
+        return Err(conflict_error(path, CONFLICT_SIDES_ONLY));
+    }
+    let entry = selected_entry(conflict, &resolution.choice, path)?;
+    Ok(Some(entry.map(owned_index_entry)))
+}
+
+fn checkout_staging(
+    guard: &LinkedWorktreeWriteGuard,
+    repo_path: &str,
+) -> Result<(tempfile::TempDir, OwnedFd), Error> {
+    let root = guard.checkout_path()?;
+    guard.verify()?;
+    let directory = tempfile::Builder::new()
+        .prefix(CONFLICT_CHECKOUT_PREFIX)
+        .tempdir_in(&root)
+        .map_err(|err| conflict_io_err(repo_path, "create_conflict_checkout", err))?;
+    let descriptor = open(
+        directory.path(),
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|err| conflict_io_err(repo_path, "open_conflict_checkout", err.into()))?;
+    guard.confirm_checkout_path(&root)?;
+    Ok((directory, descriptor))
+}
+
+fn publish_whole_side(
+    repo: &Repository,
+    guard: &LinkedWorktreeWriteGuard,
+    path: &str,
+    entry: &IndexEntry,
+) -> Result<(), Error> {
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let stored = blob_content(repo, entry, path)?;
+    let worktree = with_filters(repo, environment, FilterUse::Checkout, &|| Ok(()), || {
+        worktree_blob_content(repo, path, entry, &stored)
+    })?;
+    drop(stored);
+    let (_directory, checkout_root) = checkout_staging(guard, path)?;
+    stage_worktree_content(repo, &checkout_root, path, entry.mode, &worktree)?;
+    guard.verify()?;
+    publish_conflict_path(repo, &checkout_root, path, Some(guard.workdir_pin()))?;
+    guard.verify()
 }
 
 fn line_offsets(content: &[u8]) -> Vec<usize> {
@@ -946,22 +1145,38 @@ fn blob_content(repo: &Repository, entry: &IndexEntry, path: &str) -> Result<Vec
 enum WorkdirContent {
     File(Vec<u8>),
     Symlink(Vec<u8>),
+    Large { bytes: u64, stamp: String },
+    Directory,
 }
 
-fn read_bounded_workdir_file(path: &str, file: std::fs::File) -> Result<Vec<u8>, Error> {
-    if file.metadata().map_err(|err| conflict_io_err(path, "inspect_conflict", err))?.len()
-        > MAX_CONFLICT_WORKDIR_BYTES
-    {
-        return Err(conflict_error(path, CONFLICT_WORKDIR_TOO_LARGE));
+fn not_a_conflict_file(path: &str) -> Error {
+    Error::Validation {
+        reason: format!("path '{path}' is not a regular conflict file or index symlink"),
+    }
+}
+
+fn read_bounded_workdir_file(path: &str, file: std::fs::File) -> Result<WorkdirContent, Error> {
+    let metadata = file.metadata().map_err(|err| conflict_io_err(path, "inspect_conflict", err))?;
+    let large = |bytes| WorkdirContent::Large {
+        bytes,
+        stamp: format!(
+            "large:{bytes}:{}:{}:{}",
+            metadata.mtime(),
+            metadata.mtime_nsec(),
+            metadata.ino()
+        ),
+    };
+    if metadata.len() > MAX_CONFLICT_WORKDIR_BYTES {
+        return Ok(large(metadata.len()));
     }
     let mut content = Vec::new();
     file.take(MAX_CONFLICT_WORKDIR_BYTES + 1)
         .read_to_end(&mut content)
         .map_err(|err| conflict_io_err(path, "read_conflict", err))?;
     if content.len() as u64 > MAX_CONFLICT_WORKDIR_BYTES {
-        return Err(conflict_error(path, CONFLICT_WORKDIR_TOO_LARGE));
+        return Ok(large(content.len() as u64));
     }
-    Ok(content)
+    Ok(WorkdirContent::File(content))
 }
 
 fn conflict_workdir_content(
@@ -983,10 +1198,11 @@ fn conflict_workdir_content(
             .map_err(|err| conflict_io_err(path, "read_conflict_symlink", err.into()))?;
         return Ok(Some(WorkdirContent::Symlink(target.into_bytes())));
     }
+    if kind == FileType::Directory {
+        return Ok(Some(WorkdirContent::Directory));
+    }
     if kind != FileType::RegularFile {
-        return Err(Error::Validation {
-            reason: format!("path '{path}' is not a regular conflict file or index symlink"),
-        });
+        return Err(not_a_conflict_file(path));
     }
     let descriptor = openat(
         &parent,
@@ -1001,7 +1217,7 @@ fn conflict_workdir_content(
             reason: format!("path '{path}' is not a regular conflict file"),
         });
     }
-    read_bounded_workdir_file(path, file).map(|bytes| Some(WorkdirContent::File(bytes)))
+    read_bounded_workdir_file(path, file).map(Some)
 }
 
 pub(crate) fn worktree_blob_content(

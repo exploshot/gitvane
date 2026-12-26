@@ -34,6 +34,7 @@ mod bundle_file;
 mod caller_config;
 mod capped_output;
 mod code_index;
+mod conflict_leftovers;
 mod conflicts;
 mod consequences;
 mod credential_config;
@@ -219,6 +220,9 @@ pub use commit_graph::{
     capture_commit_graph_refs_filtered, capture_commit_graph_refs_for_log, get_commit_graph,
     get_commit_graph_from_snapshot, get_commit_graph_from_snapshot_with_cache,
     get_initial_commit_graph_from_snapshot_with_cache,
+};
+pub use conflict_leftovers::{
+    ConflictMarkers, StagedSelection, refuse_conflict_leftovers, refuse_marked_conflicts,
 };
 pub use conflicts::{
     MAX_CONFLICT_RESOLUTIONS, MAX_MERGED_CONFLICT_BATCH_BYTES, MAX_MERGED_CONFLICT_CONTENT_BYTES,

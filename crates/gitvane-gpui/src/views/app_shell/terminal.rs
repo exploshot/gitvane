@@ -852,17 +852,8 @@ impl AppShell {
                         .flex_col()
                         .flex_1()
                         .min_h_0()
-                        .child(div().relative().flex_1().min_h_0().child(body).children(
-                            search_bar.map(|bar| {
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .left_0()
-                                    .right_0()
-                                    .child(bar)
-                                    .into_any_element()
-                            }),
-                        ))
+                        .children(search_bar)
+                        .child(div().flex_1().min_h_0().child(body))
                         .children(active_tab_end_message),
                 )
                 .into_any_element(),

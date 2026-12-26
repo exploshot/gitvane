@@ -201,7 +201,6 @@ pub fn terminal_search_bar(
             }
         })
         .h(px(theme::TERMINAL_SEARCH_BAR_HEIGHT_PX))
-        .bg(rgb(theme::palette().surface_raised))
         .child(
             div().w(px(theme::CHECK_LOG_FIND_WIDTH_PX)).flex_none().child(
                 text_input(

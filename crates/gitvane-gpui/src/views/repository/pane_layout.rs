@@ -377,8 +377,8 @@ impl RepositoryView {
     }
 
     pub fn right_controls_width_px(&self) -> f32 {
-        if self.management.tab().is_some() {
-            theme::MANAGEMENT_OVERLAY_WIDTH_PX
+        if let Some(tab) = self.management.tab() {
+            tab.overlay_width_px()
         } else if self.subview == RepositorySubview::History && self.shows_working_column() {
             self.inspector.rendered_width()
         } else {
@@ -835,8 +835,7 @@ impl RepositoryView {
         } else {
             DiffDock::Docked(self.diff_height)
         };
-        let docked = self.management_docked();
-        let inspector_handle = (!docked && !self.inspector.is_collapsed())
+        let inspector_handle = (!self.inspector.is_collapsed())
             .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
         let sidebar = self
             .history_scopes
@@ -848,9 +847,8 @@ impl RepositoryView {
         } else {
             self.history_scopes.detail.clone().map(Into::into)
         };
-        let detail = detail
-            .filter(|_| !docked)
-            .map(|view| view.cached(Self::pane_style(self.inspector.rendered_width())));
+        let detail =
+            detail.map(|view| view.cached(Self::pane_style(self.inspector.rendered_width())));
         let layout = div().flex().flex_1().min_h_0().children(sidebar).child(split_gutter(handle));
         match &self.shown_stash {
             Some(preview) => layout.child(self.stash_centre(preview, cx)),
@@ -1166,10 +1164,12 @@ impl RepositoryView {
         };
         let content = match self.management_overlay(cx) {
             Some(overlay) => div()
+                .relative()
                 .flex()
+                .flex_col()
                 .flex_1()
                 .min_h_0()
-                .child(v_flex().flex_1().min_w_0().min_h_0().child(content))
+                .child(content)
                 .child(overlay)
                 .into_any_element(),
             None => content,

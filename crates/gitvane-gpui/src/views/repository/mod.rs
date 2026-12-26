@@ -1238,15 +1238,10 @@ impl RepositoryView {
             || self.bisect.stop_stage.is_some()
     }
 
-    fn management_docked(&self) -> bool {
-        self.management.tab().is_some()
-            && !self.worktrees_modal_open()
-            && !self.submodule_modal_open()
-            && !self.discards_modal_open()
-    }
-
     fn management_overlay(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if !self.management_docked() {
+        let width = self.management.tab()?.overlay_width_px();
+        if self.worktrees_modal_open() || self.submodule_modal_open() || self.discards_modal_open()
+        {
             return None;
         }
         let panel = self.management_panel(cx)?;
@@ -1254,9 +1249,11 @@ impl RepositoryView {
             div()
                 .id(MANAGEMENT_OVERLAY_ID)
                 .debug_selector(|| MANAGEMENT_OVERLAY_ID.to_owned())
-                .flex_none()
-                .min_h_0()
-                .w(px(theme::MANAGEMENT_OVERLAY_WIDTH_PX))
+                .absolute()
+                .top_0()
+                .right_0()
+                .bottom_0()
+                .w(px(width))
                 .occlude()
                 .border_l_1()
                 .border_color(rgb(theme::palette().border))

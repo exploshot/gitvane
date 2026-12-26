@@ -28,6 +28,7 @@ use super::repository::stash_row_label;
 use super::submodule_history::{SubmoduleHistory, SubmodulePage};
 use crate::copy;
 use crate::element_ids;
+use crate::theme;
 
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 
@@ -66,6 +67,13 @@ super::enum_metadata! {
 }
 
 impl ManagementTab {
+    pub fn overlay_width_px(self) -> f32 {
+        match self {
+            Self::Subtrees => theme::SUBTREES_OVERLAY_WIDTH_PX,
+            _ => theme::MANAGEMENT_OVERLAY_WIDTH_PX,
+        }
+    }
+
     pub const ALL: [Self; 7] = [
         Self::Worktrees,
         Self::Stashes,

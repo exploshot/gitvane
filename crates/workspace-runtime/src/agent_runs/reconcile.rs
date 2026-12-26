@@ -586,7 +586,15 @@ impl RunServices {
             let run_id = record.run.run_id;
             let dispatched =
                 Box::pin(self.try_dispatch_locked(record.run, launch, &in_flight_admissions)).await;
+            let mut held_too_long = false;
             match &dispatched {
+                Err(Error::StoreHeldByOtherVersion { holders }) => {
+                    held_too_long = self.dispatch_backoff.lock().await.record_held(
+                        run_id,
+                        tokio::time::Instant::now(),
+                        holders,
+                    );
+                }
                 Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { owner, .. } })
                     if *owner != format!("{RUN_OWNER_PREFIX}{run_id}") =>
                 {
@@ -627,6 +635,17 @@ impl RunServices {
                 ) => {
                     pending = true;
                     continue;
+                }
+                Err(error @ Error::StoreHeldByOtherVersion { .. }) => {
+                    if !held_too_long {
+                        pending = true;
+                        continue;
+                    }
+                    let failure = RunFailure::Validation { reason: error.to_string() };
+                    self.fail_queued(run_id, failure).await?;
+                    if submitted_run == Some(run_id) {
+                        return Err(error);
+                    }
                 }
                 Err(
                     error @ Error::AgentRun {
@@ -782,9 +801,6 @@ fn queued_failure(error: &Error) -> Option<RunFailure> {
         Error::AgentRun { reason: AgentRunError::OutputUnread { .. } } => RunFailure::OutputUnread,
         Error::MicroVmRefused { reason: MicroVmRefusal::GuestTaskInputTooLarge { .. }, .. } => {
             RunFailure::InvalidRequestAt(InvalidRequestSite::GuestTaskInputTooLarge)
-        }
-        Error::StoreHeldByOtherVersion { .. } => {
-            RunFailure::Validation { reason: error.to_string() }
         }
         _ => RunFailure::Validation { reason: error.validation_reason()?.to_owned() },
     })

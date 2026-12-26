@@ -6,11 +6,13 @@ use tokio::time::Instant;
 
 pub const DISPATCH_BACKOFF_INITIAL: Duration = Duration::from_millis(250);
 pub const DISPATCH_BACKOFF_MAX: Duration = Duration::from_secs(30);
+pub const HELD_FAILS_AFTER: Duration = Duration::from_secs(60);
 const DISPATCH_BACKOFF_FACTOR: u32 = 2;
 
 struct BackoffEntry {
     delay: Duration,
     retry_at: Instant,
+    held: Option<(String, Instant)>,
 }
 
 #[derive(Default)]
@@ -24,10 +26,23 @@ impl DispatchBackoff {
     }
 
     pub fn record_conflict(&mut self, run_id: AgentRunId, now: Instant) {
+        self.record(run_id, now, None);
+    }
+
+    pub fn record_held(&mut self, run_id: AgentRunId, now: Instant, holders: &str) -> bool {
+        let since = match self.entries.get(&run_id).and_then(|entry| entry.held.as_ref()) {
+            Some((held, since)) if held == holders => *since,
+            Some(_) | None => now,
+        };
+        self.record(run_id, now, Some((holders.to_owned(), since)));
+        now.duration_since(since) >= HELD_FAILS_AFTER
+    }
+
+    fn record(&mut self, run_id: AgentRunId, now: Instant, held: Option<(String, Instant)>) {
         let delay = self.entries.get(&run_id).map_or(DISPATCH_BACKOFF_INITIAL, |entry| {
             entry.delay.saturating_mul(DISPATCH_BACKOFF_FACTOR).min(DISPATCH_BACKOFF_MAX)
         });
-        self.entries.insert(run_id, BackoffEntry { delay, retry_at: now + delay });
+        self.entries.insert(run_id, BackoffEntry { delay, retry_at: now + delay, held });
     }
 
     pub fn delay(&self, run_id: AgentRunId) -> Option<Duration> {

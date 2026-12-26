@@ -870,6 +870,9 @@ fn launch_error_transition(error: &Error) -> RunTransition {
         Error::AgentRun { reason: AgentRunError::ForkConfirmationRequired { .. } } => {
             RunTransition::Failed(RunFailure::ForkConfirmationRequired)
         }
+        Error::StoreHeldByOtherVersion { .. } => {
+            RunTransition::Failed(RunFailure::Validation { reason: error.to_string() })
+        }
         _ => RunTransition::Failed(RunFailure::RunnerLost),
     }
 }

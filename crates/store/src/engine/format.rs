@@ -47,6 +47,7 @@ pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 const BACKUP_SUFFIX: &str = ".bak";
 const BACKUP_STAGING_SUFFIX: &str = ".backup.partial";
 const FORMAT_MARKER_SUFFIX: &str = ".format";
+const HOLDERS_UNKNOWN: &str = "who holds the store could not be read";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MigrationBackup {
@@ -226,7 +227,7 @@ pub(super) fn migrate(
 ) -> Result<Database, Error> {
     database.close().map_err(store_err("close", ENGINE_SUBJECT))?;
     let exclusive = match open_database(path, ConcurrencyMode::ExclusiveWriter) {
-        Err(busy @ Error::StoreBusy { .. }) => return Err(held_or_busy(path, target, busy)?),
+        Err(busy @ Error::StoreBusy { .. }) => return Err(held_or_busy(path, target, busy)),
         opened => opened?,
     };
     if let Some(from) = stored_format(&exclusive)?.filter(|stored| *stored < target) {
@@ -256,14 +257,21 @@ pub(super) fn migrate(
     open_database(path, ConcurrencyMode::MultiWriter)
 }
 
-fn held_or_busy(path: &Path, target: u32, busy: Error) -> Result<Error, Error> {
+fn held_or_busy(path: &Path, target: u32, busy: Error) -> Error {
+    match older_holders(path, target) {
+        Ok(Some(holders)) => Error::StoreHeldByOtherVersion { holders },
+        Ok(None) => busy,
+        Err(error) => {
+            eprintln!("{HOLDERS_UNKNOWN}: {error}");
+            busy
+        }
+    }
+}
+
+fn older_holders(path: &Path, target: u32) -> Result<Option<String>, Error> {
     let others = PeerDirectory::beside(path).other_programs()?;
     let outdated = probe_engine_format(path)?.is_some_and(|found| found < target);
-    Ok(if outdated && !others.is_empty() {
-        Error::StoreHeldByOtherVersion { holders: others.join(", ") }
-    } else {
-        busy
-    })
+    Ok((outdated && !others.is_empty()).then(|| others.join(", ")))
 }
 
 pub(super) fn sync_containing_directory(path: &Path, operation: &'static str) -> Result<(), Error> {

@@ -5,7 +5,6 @@ pub enum WorktreeAddRefusal {
     PermissionDenied,
     DiskFull,
     ReadOnly,
-    VolumeUnavailable,
     Failed(String),
 }
 
@@ -26,9 +25,6 @@ pub(crate) fn worktree_add_message(reason: &WorktreeAddRefusal, path: &str) -> S
         }
         WorktreeAddRefusal::ReadOnly => {
             format!("The disk is read-only, so {path} could not be created.")
-        }
-        WorktreeAddRefusal::VolumeUnavailable => {
-            format!("The disk that should hold {path} is not connected.")
         }
         WorktreeAddRefusal::Failed(detail) => {
             format!("Git could not create a working tree at {path}: {detail}")

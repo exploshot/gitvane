@@ -55,7 +55,7 @@ use crate::model::{
     TabRect, TabStatus, TaskBase, TerminalEndReason, TerminalOpenRequest, TerminalPanelAction,
     TerminalTab, TerminalTabId, TerminalTabStatus, TerminalTabs, UnsavedWork, WizardStep,
     default_clone_folder, is_browsable, local_listing_error, repository_display,
-    terminal_palette_colors, unavailable_detail, unavailable_reason, without_credentials,
+    terminal_palette_colors, unavailable_line, unavailable_reason, without_credentials,
 };
 use crate::molecules::{
     DialogFocus, FocusTrap, IssueClick, WindowControlHandler, backdrop, dismissable_overlay,
@@ -2289,7 +2289,7 @@ impl AppShell {
             Some(RecoveryNotice {
                 line: copy::TAB_UNAVAILABLE_BODY,
                 detail: failure
-                    .or_else(|| unavailable.map(|reason| unavailable_detail(reason, path).into())),
+                    .or_else(|| unavailable.map(|reason| unavailable_line(reason).into())),
             }),
             TAB_UNAVAILABLE_BODY_ID,
             RecoveryHandlers {

@@ -23,8 +23,8 @@ use crate::element_ids::{
     worktrees_filter_id, worktrees_header_id, worktrees_row_id,
 };
 use crate::model::{
-    ConsequenceView, ManagementAction, ManagementConfirmation, WorktreeEntry, WorktreeGroup,
-    WorktreeListRow, WorktreeModalAction, WorktreeModalModel, middle_ellipsis,
+    ConsequenceView, ManagementAction, ManagementConfirmation, WorktreeCreateNotice, WorktreeEntry,
+    WorktreeGroup, WorktreeListRow, WorktreeModalAction, WorktreeModalModel, middle_ellipsis,
 };
 use crate::molecules::{fixed_column, toggle_chip, worktree_overlap_mark};
 use crate::organisms::{
@@ -45,6 +45,7 @@ pub struct WorktreesModal<'a> {
     pub confirmation: Option<ManagementConfirmation>,
     pub consequence: &'a ConsequenceView,
     pub derived_path: Option<String>,
+    pub holder: Option<WorktreeCreateNotice>,
     pub focus: &'a FocusHandle,
     pub scroll: &'a ScrollHandle,
 }
@@ -241,7 +242,7 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
             WORKTREES_CREATE_SUBMIT_ID,
             copy::WORKTREES_CREATE_SUBMIT,
             press_if(
-                !branch.trim().is_empty() && !props.model.create_blocked(),
+                !branch.trim().is_empty() && !props.model.adding() && props.holder.is_none(),
                 action_click(on_action, WorktreeModalAction::SubmitCreate),
             ),
         ))
@@ -254,8 +255,10 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
 }
 
 fn create_notice(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Option<Div> {
-    let notice = props.model.create().and(props.model.notice())?;
-    let open = notice.open.map(|index| {
+    props.model.create()?;
+    let held = props.holder.as_ref();
+    let line = held.map(|notice| notice.line.as_str()).or_else(|| props.model.refusal())?;
+    let open = held.and_then(|notice| notice.open).map(|index| {
         button(
             ButtonKind::Secondary,
             WORKTREES_CREATE_OPEN_ID,
@@ -266,11 +269,11 @@ fn create_notice(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Op
             )),
         )
     });
-    let line = layout::flexible()
+    let sentence = layout::flexible()
         .type_secondary()
         .text_color(rgb(theme::palette().danger))
-        .child(notice.line.clone());
-    Some(modal_bar().child(line).children(open))
+        .child(line.to_owned());
+    Some(modal_bar().child(sentence).children(open))
 }
 
 fn body(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {

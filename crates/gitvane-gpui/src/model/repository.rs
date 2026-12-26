@@ -33,9 +33,6 @@ const STASH_ID_PREFIX: &str = "stash:";
 const WORKTREE_ID_PREFIX: &str = "worktree:";
 const SUBMODULE_ID_PREFIX: &str = "submodule:";
 const SUBTREE_ID_PREFIX: &str = "subtree:";
-const GIT_LINK_FILE: &str = ".git";
-const GIT_LINK_PREFIX: &str = "gitdir:";
-const LINKED_WORKTREE_SEGMENT: &str = "/worktrees/";
 const SAVED_VIEW_ID_PREFIX: &str = "saved-pr-view:";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1406,14 +1403,6 @@ pub fn watch_start_effect(error: &Error) -> WatchStartEffect {
             Some(error.to_string())
         },
     }
-}
-
-pub fn unavailable_detail(reason: RepositoryUnavailableReason, path: &Path) -> &'static str {
-    let orphaned = reason == RepositoryUnavailableReason::Missing
-        && std::fs::read_to_string(path.join(GIT_LINK_FILE)).is_ok_and(|link| {
-            link.starts_with(GIT_LINK_PREFIX) && link.contains(LINKED_WORKTREE_SEGMENT)
-        });
-    if orphaned { copy::MAIN_REPOSITORY_MISSING } else { unavailable_line(reason) }
 }
 
 pub fn unavailable_line(reason: RepositoryUnavailableReason) -> &'static str {

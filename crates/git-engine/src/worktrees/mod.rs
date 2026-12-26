@@ -210,8 +210,7 @@ const MALFORMED_WORKTREE_HEAD: &str = "worktree HEAD does not name a reference o
 const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
 const SYMBOLIC_REF_PREFIX: &str = "ref: ";
 const WORKTREE_ADMIN_DIR: &str = "worktrees";
-const MOUNT_ROOTS: [(&str, usize); 4] =
-    [("/Volumes", 1), ("/media", 2), ("/mnt", 1), ("/run/media", 2)];
+const DISK_FULL_DETAIL: &str = "No space left on device";
 const INVALID_WORKTREE_NAME: &str = "worktree name is invalid";
 const INVALID_WORKTREE_COMMON_DIRECTORY: &str = "worktree common directory is invalid";
 const INVALID_WORKTREE_COMMON_DIRECTORY_LOCATION: &str =

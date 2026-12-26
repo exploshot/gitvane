@@ -651,9 +651,9 @@ pub use repository::{
     RepositorySubview, RepositorySurface, RepositorySurfaces, SectionStates, StashDropStep,
     StashRowAction, StickySection, WatchStartEffect, local_branch_row_id,
     mutation_unavailable_reason, names_remote, remote_branch_row_id, remote_name_row_id,
-    saved_view_id, sidebar_sections, stash_index, sticky_section, unavailable_detail,
-    unavailable_line, unavailable_reason, watch_start_effect, with_saved_views,
-    with_worktree_overlaps, with_worktree_readouts,
+    saved_view_id, sidebar_sections, stash_index, sticky_section, unavailable_line,
+    unavailable_reason, watch_start_effect, with_saved_views, with_worktree_overlaps,
+    with_worktree_readouts,
 };
 pub use repository::{TrackerIndex, tracker_index};
 pub use repository_commands::{
@@ -774,8 +774,8 @@ pub use working_tree::{
 pub use workspace_runtime::repository_insights::period_start;
 pub use worktree_health::{WorktreeFailure, WorktreeHealth};
 pub use worktree_modal::{
-    WorktreeCreateDraft, WorktreeEntry, WorktreeGroup, WorktreeListRow, WorktreeModalAction,
-    WorktreeModalModel, worktree_entries, worktree_list_rows,
+    WorktreeCreateDraft, WorktreeCreateNotice, WorktreeEntry, WorktreeGroup, WorktreeListRow,
+    WorktreeModalAction, WorktreeModalModel, worktree_entries, worktree_list_rows,
 };
 pub use worktree_overlap::worktree_overlap_hints;
 

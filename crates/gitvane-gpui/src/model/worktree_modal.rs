@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use shared_errors::{Error, WorktreeAddRefusal};
 use shared_types::{AgentWorktreeLease, Worktree};
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
@@ -47,11 +46,6 @@ impl WorktreeGroup {
             Self::Stale => palette.danger,
         }
     }
-}
-
-fn folder_in_use(path: &str) -> bool {
-    Path::new(path).is_file()
-        || std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,7 +164,6 @@ pub struct WorktreeCreateDraft {
 pub struct WorktreeCreateNotice {
     pub line: String,
     pub open: Option<usize>,
-    blocks: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,7 +188,7 @@ pub struct WorktreeModalModel {
     filter: Option<WorktreeGroup>,
     create: Option<WorktreeCreateDraft>,
     dismissed: Option<WorktreeCreateDraft>,
-    notice: Option<WorktreeCreateNotice>,
+    refusal: Option<String>,
     adding: bool,
     selected: Option<String>,
 }
@@ -268,51 +261,34 @@ impl WorktreeModalModel {
 
     pub fn close_create(&mut self) {
         self.create = None;
-        self.notice = None;
+        self.refusal = None;
     }
 
-    pub fn notice(&self) -> Option<&WorktreeCreateNotice> {
-        self.notice.as_ref()
+    pub fn refusal(&self) -> Option<&str> {
+        self.refusal.as_deref()
     }
 
-    pub fn create_blocked(&self) -> bool {
-        self.adding || self.notice.as_ref().is_some_and(|notice| notice.blocks)
+    pub fn adding(&self) -> bool {
+        self.adding
     }
 
-    pub fn check_create(&mut self, repository: &Path, local: bool, worktrees: Option<&[Worktree]>) {
-        self.notice = self.create_notice(repository, local, worktrees);
-    }
-
-    fn create_notice(
-        &self,
-        repository: &Path,
-        local: bool,
-        worktrees: Option<&[Worktree]>,
-    ) -> Option<WorktreeCreateNotice> {
+    pub fn branch_holder(&self, worktrees: Option<&[Worktree]>) -> Option<WorktreeCreateNotice> {
         let branch = self.create.as_ref()?.branch.trim();
-        if branch.is_empty() {
-            return None;
-        }
-        let holder = worktrees
+        let (index, worktree) = worktrees
             .into_iter()
             .flatten()
             .enumerate()
-            .find(|(_, worktree)| worktree.branch_name.as_deref() == Some(branch));
-        if let Some((index, worktree)) = holder {
-            let stale = registration_only(worktree);
-            let line = if stale {
-                copy::worktree_branch_held_by_missing(&worktree.path)
-            } else if worktree.is_current {
-                copy::WORKTREE_BRANCH_HELD_HERE.to_owned()
-            } else {
-                copy::blocker_checked_out_elsewhere(&worktree.path)
-            };
-            let open = (!stale && !worktree.is_current).then_some(index);
-            return Some(WorktreeCreateNotice { line, open, blocks: true });
-        }
-        let path = self.derived_path(repository).filter(|path| local && folder_in_use(path))?;
-        let refusal = Error::WorktreeAddRefused { path, reason: WorktreeAddRefusal::FolderInUse };
-        Some(WorktreeCreateNotice { line: refusal.to_string(), open: None, blocks: true })
+            .find(|(_, worktree)| worktree.branch_name.as_deref() == Some(branch))?;
+        let stale = registration_only(worktree);
+        let line = if stale {
+            copy::worktree_branch_held_by_missing(&worktree.path)
+        } else if worktree.is_current {
+            copy::WORKTREE_BRANCH_HELD_HERE.to_owned()
+        } else {
+            copy::blocker_checked_out_elsewhere(&worktree.path)
+        };
+        let open = (!stale && !worktree.is_current).then_some(index);
+        Some(WorktreeCreateNotice { line, open })
     }
 
     pub fn begin_add(&mut self) {
@@ -323,14 +299,11 @@ impl WorktreeModalModel {
         if !std::mem::take(&mut self.adding) {
             return;
         }
-        match refusal {
-            Some(line) => {
-                self.notice = Some(WorktreeCreateNotice { line, open: None, blocks: false });
-            }
-            None => {
-                self.close_create();
-                self.dismissed = None;
-            }
+        if refusal.is_some() {
+            self.refusal = refusal;
+        } else {
+            self.close_create();
+            self.dismissed = None;
         }
     }
 
@@ -341,6 +314,7 @@ impl WorktreeModalModel {
     pub fn edit_create(&mut self, edit: impl FnOnce(&mut WorktreeCreateDraft)) {
         if let Some(draft) = self.create.as_mut() {
             edit(draft);
+            self.refusal = None;
         }
     }
 

@@ -52,23 +52,17 @@ impl RepositoryView {
                     if self.worktrees_modal.model.filter() == filter { None } else { filter };
                 self.worktrees_modal.model.set_filter(next);
             }
-            WorktreeModalAction::OpenCreate => {
-                self.worktrees_modal.model.open_create();
-                self.check_worktree_create();
-            }
+            WorktreeModalAction::OpenCreate => self.worktrees_modal.model.open_create(),
             WorktreeModalAction::CloseCreate => self.worktrees_modal.model.close_create(),
             WorktreeModalAction::DismissCreate => self.worktrees_modal.model.dismiss_create(),
             WorktreeModalAction::CreateExisting(existing) => {
-                self.worktrees_modal.model.edit_create(|draft| draft.existing = existing);
-                self.check_worktree_create();
+                self.worktrees_modal.model.edit_create(|draft| draft.existing = existing)
             }
             WorktreeModalAction::CreateBranch(branch) => {
-                self.worktrees_modal.model.edit_create(|draft| draft.branch = branch);
-                self.check_worktree_create();
+                self.worktrees_modal.model.edit_create(|draft| draft.branch = branch)
             }
             WorktreeModalAction::CreateFrom(from) => {
-                self.worktrees_modal.model.edit_create(|draft| draft.from = from);
-                self.check_worktree_create();
+                self.worktrees_modal.model.edit_create(|draft| draft.from = from)
             }
             WorktreeModalAction::SubmitCreate => self.submit_worktree_create(cx),
             WorktreeModalAction::OpenSelected => self.open_selected_worktree(cx),
@@ -79,11 +73,7 @@ impl RepositoryView {
     }
 
     fn submit_worktree_create(&mut self, cx: &mut Context<Self>) {
-        if self.worktrees_modal.model.create_blocked() {
-            return;
-        }
-        self.check_worktree_create();
-        if self.worktrees_modal.model.create_blocked() {
+        if self.worktrees_modal.model.adding() {
             return;
         }
         let planned = self.worktrees_modal.model.create_plan(&self.path);
@@ -91,12 +81,6 @@ impl RepositoryView {
             self.worktrees_modal.model.begin_add();
         }
         self.spawn_or_refuse(planned, cx);
-    }
-
-    fn check_worktree_create(&mut self) {
-        let local = self.remote_host.is_none();
-        let worktrees = self.management.worktree_listing();
-        self.worktrees_modal.model.check_create(&self.path, local, worktrees);
     }
 
     fn reveal_worktree(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -243,6 +227,7 @@ impl RepositoryView {
                 confirmation: self.management.confirmation(stashes),
                 consequence: &self.management.consequence_view(),
                 derived_path: model.derived_path(&self.path),
+                holder: model.branch_holder(self.management.worktree_listing()),
                 focus: &self.worktrees_modal.modal.focus,
                 scroll: &self.worktrees_modal.modal.scroll,
             },

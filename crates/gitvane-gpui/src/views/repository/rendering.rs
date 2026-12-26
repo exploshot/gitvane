@@ -50,7 +50,7 @@ impl Render for RepositoryView {
             RepositoryState::Unavailable(reason) => self.recovery_body(
                 Some(RecoveryNotice {
                     line: copy::REPOSITORY_UNAVAILABLE,
-                    detail: Some(unavailable_line(*reason).into()),
+                    detail: Some(unavailable_detail(*reason, &self.path).into()),
                 }),
                 REPOSITORY_UNAVAILABLE_SELECTOR,
                 cx,

@@ -25,6 +25,10 @@ impl WorktreesModalState {
         Self { model: WorktreeModalModel::default(), modal: ModalFocus::new(cx) }
     }
 
+    pub(super) fn finish_add(&mut self, refusal: Option<String>) {
+        self.model.finish_add(refusal);
+    }
+
     pub(super) fn open(&mut self) {
         self.model.reset();
         self.modal.open();
@@ -48,30 +52,51 @@ impl RepositoryView {
                     if self.worktrees_modal.model.filter() == filter { None } else { filter };
                 self.worktrees_modal.model.set_filter(next);
             }
-            WorktreeModalAction::OpenCreate => self.worktrees_modal.model.open_create(),
+            WorktreeModalAction::OpenCreate => {
+                self.worktrees_modal.model.open_create();
+                self.check_worktree_create();
+            }
             WorktreeModalAction::CloseCreate => self.worktrees_modal.model.close_create(),
             WorktreeModalAction::DismissCreate => self.worktrees_modal.model.dismiss_create(),
             WorktreeModalAction::CreateExisting(existing) => {
-                self.worktrees_modal.model.edit_create(|draft| draft.existing = existing)
+                self.worktrees_modal.model.edit_create(|draft| draft.existing = existing);
+                self.check_worktree_create();
             }
             WorktreeModalAction::CreateBranch(branch) => {
-                self.worktrees_modal.model.edit_create(|draft| draft.branch = branch)
+                self.worktrees_modal.model.edit_create(|draft| draft.branch = branch);
+                self.check_worktree_create();
             }
             WorktreeModalAction::CreateFrom(from) => {
-                self.worktrees_modal.model.edit_create(|draft| draft.from = from)
+                self.worktrees_modal.model.edit_create(|draft| draft.from = from);
+                self.check_worktree_create();
             }
-            WorktreeModalAction::SubmitCreate => {
-                let planned = self.worktrees_modal.model.create_plan(&self.path);
-                if planned.is_ok() {
-                    self.worktrees_modal.model.close_create();
-                }
-                self.spawn_or_refuse(planned, cx);
-            }
+            WorktreeModalAction::SubmitCreate => self.submit_worktree_create(cx),
             WorktreeModalAction::OpenSelected => self.open_selected_worktree(cx),
             WorktreeModalAction::Reveal(index) => self.reveal_worktree(index, cx),
             WorktreeModalAction::Manage(action) => self.management_action(action, cx),
         }
         cx.notify();
+    }
+
+    fn submit_worktree_create(&mut self, cx: &mut Context<Self>) {
+        if self.worktrees_modal.model.create_blocked() {
+            return;
+        }
+        self.check_worktree_create();
+        if self.worktrees_modal.model.create_blocked() {
+            return;
+        }
+        let planned = self.worktrees_modal.model.create_plan(&self.path);
+        if planned.is_ok() {
+            self.worktrees_modal.model.begin_add();
+        }
+        self.spawn_or_refuse(planned, cx);
+    }
+
+    fn check_worktree_create(&mut self) {
+        let local = self.remote_host.is_none();
+        let worktrees = self.management.worktree_listing();
+        self.worktrees_modal.model.check_create(&self.path, local, worktrees);
     }
 
     fn reveal_worktree(&mut self, index: usize, cx: &mut Context<Self>) {

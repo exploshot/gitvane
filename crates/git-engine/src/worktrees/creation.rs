@@ -62,15 +62,12 @@ fn add_worktree_with_placement_internal(
     let parent = target_path
         .parent()
         .ok_or_else(|| invalid_worktree(ADD_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?;
-    if let Err(error) = std::fs::create_dir_all(parent) {
-        let original = worktree_err(ADD_OPERATION, &error.to_string());
-        return Err(with_rollback(original, rollback_directories(&created_parents)));
-    }
     let existed = target_path.is_dir();
-    if target_path.is_dir()
-        && let Err(error) = std::fs::remove_dir(&target_path)
-    {
-        let original = worktree_err(ADD_OPERATION, &error.to_string());
+    let prepared = std::fs::create_dir_all(parent)
+        .and_then(|()| if existed { Ok(()) } else { std::fs::create_dir(&target_path) })
+        .and_then(|()| std::fs::remove_dir(&target_path));
+    if let Err(error) = prepared {
+        let original = add_refused(&target_path, add_refusal(&error, &created_parents));
         return Err(with_rollback(original, rollback_directories(&created_parents)));
     }
     let mut rollback = AddRollback {
@@ -128,7 +125,12 @@ fn add_worktree_with_placement_internal(
         Ok(worktree) => worktree,
         Err(err) => {
             let preserve_paths = err.code() == ErrorCode::Exists;
-            let original = git_err(ADD_OPERATION, err);
+            let original = if preserve_paths {
+                git_err(ADD_OPERATION, err)
+            } else {
+                let reason = WorktreeAddRefusal::Failed(err.message().to_owned());
+                add_refused(&target_path, reason)
+            };
             return Err(with_rollback(original, rollback_add(&repo, &rollback, preserve_paths)));
         }
     };
@@ -723,18 +725,21 @@ fn remove_created_directory(path: &Path) -> Result<(), Error> {
     std::fs::remove_dir_all(path).map_err(prune_error)
 }
 
-fn remove_unlinked_partial_add(admin: &Path, target: &Path) -> Result<(), Error> {
+pub(super) fn remove_unlinked_partial_add(admin: &Path, target: &Path) -> Result<(), Error> {
     if directory_missing(admin, PRUNE_OPERATION)? {
         return Ok(());
     }
-    let target_link = read_worktree_link(&target.join(GITLINK_FILE))?;
-    if target_link.is_some() {
+    let gitlink = target.join(GITLINK_FILE);
+    let ours =
+        |link: &str| link.strip_prefix(GITDIR_PREFIX).is_some_and(|path| Path::new(path) == admin);
+    let admin_link = read_worktree_link(&admin.join(GITDIR_FILE))?;
+    if admin_link.is_some_and(|link| Path::new(&link) != gitlink) {
         return Ok(());
     }
-    let mut entries = std::fs::read_dir(admin).map_err(prune_error)?;
-    if let Some(entry) = entries.next() {
-        entry.map_err(prune_error)?;
-        return Ok(());
+    match read_worktree_link(&gitlink)? {
+        Some(link) if !ours(&link) => return Ok(()),
+        Some(_) => std::fs::remove_file(&gitlink).map_err(prune_error)?,
+        None => {}
     }
     let target_exists =
         present(std::fs::symlink_metadata(target))?.is_some_and(|metadata| metadata.is_dir());
@@ -745,7 +750,31 @@ fn remove_unlinked_partial_add(admin: &Path, target: &Path) -> Result<(), Error>
             Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
         }
     }
-    std::fs::remove_dir(admin).map_err(prune_error)
+    std::fs::remove_dir_all(admin).map_err(prune_error)
+}
+
+fn add_refused(path: &Path, reason: WorktreeAddRefusal) -> Error {
+    Error::WorktreeAddRefused { path: path.display().to_string(), reason }
+}
+
+fn add_refusal(error: &std::io::Error, missing: &[PathBuf]) -> WorktreeAddRefusal {
+    use std::io::ErrorKind;
+    let on_missing_volume = missing.iter().any(|directory| {
+        MOUNT_ROOTS.iter().any(|(root, depth)| {
+            directory.strip_prefix(root).is_ok_and(|rest| rest.components().count() <= *depth)
+        })
+    });
+    match error.kind() {
+        _ if on_missing_volume => WorktreeAddRefusal::VolumeUnavailable,
+        ErrorKind::DirectoryNotEmpty => WorktreeAddRefusal::FolderInUse,
+        ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::AlreadyExists => {
+            WorktreeAddRefusal::ParentUnavailable
+        }
+        ErrorKind::PermissionDenied => WorktreeAddRefusal::PermissionDenied,
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => WorktreeAddRefusal::DiskFull,
+        ErrorKind::ReadOnlyFilesystem => WorktreeAddRefusal::ReadOnly,
+        _ => WorktreeAddRefusal::Failed(error.to_string()),
+    }
 }
 
 fn delete_created_branch(
@@ -936,12 +965,12 @@ fn resolve_add_worktree_path(
     }
     match std::fs::symlink_metadata(&target) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-            Err(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_NOT_EMPTY_DIRECTORY))
+            Err(add_refused(&target, WorktreeAddRefusal::FolderInUse))
         }
         Ok(_) => {
             let mut entries = std::fs::read_dir(&target).map_err(add_error)?;
             if entries.next().is_some() {
-                return Err(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_NOT_EMPTY_DIRECTORY));
+                return Err(add_refused(&target, WorktreeAddRefusal::FolderInUse));
             }
             Ok(target)
         }
@@ -1088,6 +1117,9 @@ fn canonicalize_missing_target_or_absent(
                 ancestor = ancestor
                     .parent()
                     .ok_or_else(|| invalid_worktree(operation, WORKTREE_PATH_HAS_NO_PARENT))?;
+            }
+            Err(error) if operation == ADD_OPERATION => {
+                return Err(add_refused(candidate, add_refusal(&error, &[])));
             }
             Err(error) => return Err(worktree_err(operation, &error.to_string())),
         }

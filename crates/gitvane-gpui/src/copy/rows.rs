@@ -17,6 +17,7 @@ pub const REMOTE_REPOSITORY_UNSUPPORTED: &str =
     "This is not available for remote repositories yet.";
 pub const MISSING_PATH: &str =
     "This folder no longer exists. Remove it from recents or choose it again.";
+pub const MAIN_REPOSITORY_MISSING: &str = "This folder is a worktree whose main repository is missing, was moved or no longer lists it. Open the main repository, or remove this folder from recents.";
 pub const INVALID_REPOSITORY: &str = "This folder is no longer a Git repository.";
 #[cfg(target_os = "macos")]
 pub const PERMISSION_DENIED: &str = "macOS blocked access to this folder. Allow GitVane under System Settings > Privacy & Security > Files and Folders, then open it again.";

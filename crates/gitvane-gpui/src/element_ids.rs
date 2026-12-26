@@ -1289,6 +1289,7 @@ pub const WORKTREES_CREATE_BRANCH_ID: &str = "worktrees-create-branch";
 pub const WORKTREES_CREATE_FROM_ID: &str = "worktrees-create-from";
 pub const WORKTREES_CREATE_SUBMIT_ID: &str = "worktrees-create-submit";
 pub const WORKTREES_CREATE_CANCEL_ID: &str = "worktrees-create-cancel";
+pub const WORKTREES_CREATE_OPEN_ID: &str = "worktrees-create-open";
 pub const WORKTREES_ROW_PREFIX: &str = "worktrees-row-";
 pub const WORKTREE_CELL_PATH: &str = "path";
 pub const WORKTREE_ACTION_OPEN: &str = "open";

@@ -56,3 +56,19 @@ fn branch_worktree_add_waits_for_checkout_reservation() {
     operation.join().expect("add thread");
     assert_eq!(repository.worktrees().expect("registered worktrees").len(), 1);
 }
+
+#[test]
+fn a_half_made_add_leaves_neither_folder_nor_registration() {
+    let (directory, repository) = reservation_fixture();
+    let admin = repository.commondir().join("worktrees").join("half");
+    let target = directory.path().join("half-target");
+    std::fs::create_dir_all(&admin).expect("admin directory");
+    std::fs::create_dir(&target).expect("target directory");
+    std::fs::write(admin.join("commondir"), "../..\n").expect("common directory link");
+    std::fs::write(admin.join("HEAD"), "ref: refs/heads/half\n").expect("admin head");
+
+    super::creation::remove_unlinked_partial_add(&admin, &target).expect("cleanup");
+
+    assert!(!admin.exists());
+    assert!(!target.exists());
+}

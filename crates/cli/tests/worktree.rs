@@ -136,8 +136,8 @@ fn worktree_add_detached_refuses_an_occupied_path_and_duplicate_name() {
         &fixture.path,
         ["worktree", "add-detached", occupied.to_str().unwrap(), &oid, "--name", "detached-admin"],
     );
-    assert_eq!(exit, common::INTERNAL_EXIT, "{reply}");
-    assert_failure(&reply, "worktree", "internal");
+    assert_eq!(exit, common::REFUSED_EXIT, "{reply}");
+    assert_failure(&reply, "worktree_add_refused", "refused");
     assert!(reply["message"].as_str().unwrap().contains("not an empty directory"));
     assert_eq!(std::fs::read_to_string(occupied.join("existing")).unwrap(), "keep");
     assert_eq!(fixture.repo.worktrees().unwrap().len(), 0);

@@ -103,7 +103,9 @@ use git2::{
 use rustix::{fs::Access, io::Errno};
 #[cfg(unix)]
 use shared_errors::MergeCleanupCheck;
-use shared_errors::{Error, NestedReason, StagedDeletionCause, WorktreePathState};
+use shared_errors::{
+    Error, NestedReason, StagedDeletionCause, WorktreeAddRefusal, WorktreePathState,
+};
 use shared_types::{
     AgentRunId, BranchDeleteRequest, ConsequenceBlocker, DestructiveOperation,
     OperationConsequence, RepositoryStatus, StatusEntry, WorkingTreeStatus, Worktree,
@@ -208,6 +210,8 @@ const MALFORMED_WORKTREE_HEAD: &str = "worktree HEAD does not name a reference o
 const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
 const SYMBOLIC_REF_PREFIX: &str = "ref: ";
 const WORKTREE_ADMIN_DIR: &str = "worktrees";
+const MOUNT_ROOTS: [(&str, usize); 4] =
+    [("/Volumes", 1), ("/media", 2), ("/mnt", 1), ("/run/media", 2)];
 const INVALID_WORKTREE_NAME: &str = "worktree name is invalid";
 const INVALID_WORKTREE_COMMON_DIRECTORY: &str = "worktree common directory is invalid";
 const INVALID_WORKTREE_COMMON_DIRECTORY_LOCATION: &str =
@@ -227,7 +231,6 @@ const WORKTREE_PATH_INSIDE_REPOSITORY: &str = "worktree path must be outside the
 const WORKTREE_PATH_INSIDE_LINKED_WORKTREE: &str =
     "worktree path must be outside existing linked worktrees";
 const WORKTREE_PATH_TRAVERSAL: &str = "worktree path must not contain parent components";
-const WORKTREE_PATH_NOT_EMPTY_DIRECTORY: &str = "worktree path is not an empty directory";
 const WORKTREE_PATH_NOT_UTF8: &str = "worktree path is not UTF-8";
 const CHECKOUT_DEFAULT_REMOTE_KEY: &str = "checkout.defaultRemote";
 pub(crate) const POST_CHECKOUT_HOOK: &str = "post-checkout";

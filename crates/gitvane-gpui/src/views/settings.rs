@@ -50,11 +50,12 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction, failure_detail,
 };
 use crate::model::{
-    DeliveryState, EffectCard, EffectInputs, EngineOutcome, LayerForm, ManagedCommand, ManagedPage,
-    ManagedRow, ManagedState, ManagementConfirmation, ModelBusy, RepositoryTarget,
-    ReviewSettingsForm, SavedSession, SettingsDestination, SettingsModel, SettingsPage,
-    SettingsState, SyntaxKind, SyntaxLanguage, agent_status_loading_rows, agent_status_rows,
-    appearance_draft, category_group, delivery_rows, live_effect, page_group, snapshot_usage_rows,
+    ConsequenceView, DeliveryState, EffectCard, EffectInputs, EngineOutcome, LayerForm,
+    ManagedCommand, ManagedPage, ManagedRow, ManagedState, ManagementConfirmation, ModelBusy,
+    RepositoryTarget, ReviewSettingsForm, SavedSession, SettingsDestination, SettingsModel,
+    SettingsPage, SettingsState, SyntaxKind, SyntaxLanguage, agent_status_loading_rows,
+    agent_status_rows, appearance_draft, category_group, delivery_rows, live_effect, page_group,
+    snapshot_usage_rows,
 };
 use crate::molecules::{
     DialogFocus, FocusTrap, ShortcutCommand, ShortcutHandler, SyntaxEditorHandlers,
@@ -63,9 +64,9 @@ use crate::molecules::{
 };
 use crate::organisms::{
     BeginEditHandler, HoverPreviewHandler, SettingRowHandlers, SettingRowHost, SettingRowState,
-    SettingsPageHeader, SettingsTreeHead, TypedEditHandler, scrim_modal, setting_row,
-    setting_sections, settings_live_effect, settings_page, settings_shell, settings_tree,
-    signing_effective_group, signing_row, skeleton_rows,
+    SettingsPageHeader, SettingsTreeHead, TypedEditHandler, confirmation_card, scrim_modal,
+    setting_row, setting_sections, settings_live_effect, settings_page, settings_shell,
+    settings_tree, signing_effective_group, signing_row, skeleton_rows,
 };
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry, TAB_OWNER_CONTEXT};
@@ -161,6 +162,16 @@ pub struct ForgeWizardRequested;
 
 impl EventEmitter<ForgeWizardRequested> for SettingsView {}
 
+pub struct SettingsRepairAsked;
+
+impl EventEmitter<SettingsRepairAsked> for SettingsView {}
+
+struct SettingsRepair {
+    path: PathBuf,
+    scope: SettingScope,
+    aside: PathBuf,
+}
+
 pub struct SettingsClosed;
 
 impl EventEmitter<SettingsClosed> for SettingsView {}
@@ -202,6 +213,7 @@ pub struct SettingsView {
     account_signing: bool,
     gitvane_focus: DialogFocus,
     question_focus: DialogFocus,
+    repair: Option<SettingsRepair>,
     companion_focus: DialogFocus,
     companion: companion::CompanionState,
     model_focus: DialogFocus,
@@ -265,6 +277,7 @@ impl SettingsView {
             account_signing: false,
             gitvane_focus: DialogFocus::new(cx),
             question_focus: DialogFocus::new(cx),
+            repair: None,
             companion_focus: DialogFocus::new(cx),
             companion: companion::CompanionState::default(),
             model_focus: DialogFocus::new(cx),
@@ -388,6 +401,7 @@ impl SettingsView {
     }
 
     fn clear_question(&mut self) {
+        self.repair = None;
         self.accounts.clear_tracker_removal();
         self.engine.clear_revoke();
     }
@@ -402,11 +416,13 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let question = match self.managed_page() {
-            Some(ManagedPage::GitAccounts) => self.tracker_removal_question(cx),
-            Some(ManagedPage::EngineRemotes | ManagedPage::Companion | ManagedPage::AiHelp) => {
-                self.revoke_question(cx)
-            }
+        let question = match (&self.repair, self.managed_page()) {
+            (Some(repair), _) => Some(self.repair_question(repair, cx)),
+            (None, Some(ManagedPage::GitAccounts)) => self.tracker_removal_question(cx),
+            (
+                None,
+                Some(ManagedPage::EngineRemotes | ManagedPage::Companion | ManagedPage::AiHelp),
+            ) => self.revoke_question(cx),
             _ => None,
         };
         self.question_focus.follow_inside(question.is_some(), window, cx);
@@ -1057,7 +1073,9 @@ impl SettingsView {
                 self.settings_applied(cx);
             }
             SettingsEvent::Invalid { path, line, reason } => {
-                let detail = copy::settings_invalid_detail(path.display(), line, &reason);
+                let file = copy::home_relative(&path);
+                let note = shared_errors::settings_file_sentence(&file, line);
+                let detail = format!("{file}: {reason}");
                 let scope = match self.scope_of(&path) {
                     Ok(Some(scope)) => scope,
                     Ok(None) => {
@@ -1086,11 +1104,67 @@ impl SettingsView {
                     kind: MessageKind::SettingsInvalid,
                     code: Some(path.display().to_string()),
                 };
+                let action = self.repair_actions(path, scope, cx);
                 self.messages.update(cx, |messages, cx| {
-                    messages.push_keyed(key, copy::SETTINGS_INVALID, Some(detail), cx)
+                    let summary = copy::SETTINGS_INVALID;
+                    messages.push_keyed_noted(key, summary, &note, &detail, action, cx)
                 });
             }
         }
+    }
+
+    fn repair_actions(
+        &self,
+        path: PathBuf,
+        scope: SettingScope,
+        cx: &Context<Self>,
+    ) -> ToastAction {
+        let shown = path.clone();
+        let show = ToastAction::new(copy::SETTINGS_SHOW_FILE, move |_, cx| cx.reveal_path(&shown));
+        let view = cx.weak_entity();
+        let messages = self.messages.clone();
+        let start = ToastAction::new(copy::SETTINGS_START_DEFAULTS, move |_, cx| {
+            let path = path.clone();
+            if view.update(cx, |view, cx| view.ask_default_settings(path, scope, cx)).is_err() {
+                messages.update(cx, |messages, cx| {
+                    messages.push(copy::SETTINGS_WRITE_FAILED, None, cx)
+                });
+            }
+        });
+        show.beside(start)
+    }
+
+    fn ask_default_settings(&mut self, path: PathBuf, scope: SettingScope, cx: &mut Context<Self>) {
+        let aside = store::settings_aside_path(&path);
+        self.repair = Some(SettingsRepair { path, scope, aside });
+        cx.emit(SettingsRepairAsked);
+        cx.notify();
+    }
+
+    fn start_default_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(SettingsRepair { path, scope, aside }) = self.repair.take() else {
+            return;
+        };
+        match store::start_default_settings(&path, scope, &aside) {
+            Ok(()) => self.apply_event(SettingsEvent::Changed(scope), cx),
+            Err(error) => {
+                let code = Some(path.display().to_string());
+                self.report(code, copy::SETTINGS_WRITE_FAILED, error.to_string(), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn repair_question(&self, repair: &SettingsRepair, cx: &mut Context<Self>) -> Div {
+        let (confirm_entity, cancel_entity) = (cx.entity(), cx.entity());
+        confirmation_card(
+            &ManagementConfirmation::start_default_settings(copy::settings_kept_as(&repair.aside)),
+            &ConsequenceView::none(),
+            Box::new(move |_, _, cx| {
+                confirm_entity.update(cx, |view, cx| view.start_default_settings(cx))
+            }),
+            Box::new(move |_, _, cx| cancel_entity.update(cx, |view, cx| view.cancel_question(cx))),
+        )
     }
 
     fn scope_of(&self, path: &Path) -> Result<Option<SettingScope>> {

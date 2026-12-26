@@ -155,14 +155,14 @@ fn invalid_file_event_reports_once_and_clears_when_the_file_becomes_valid(cx: &m
             .filter(|entry| {
                 entry.key.as_ref().is_some_and(|key| key.kind == MessageKind::SettingsInvalid)
             })
-            .map(|entry| (entry.summary.to_string(), entry.detail.clone()))
+            .map(|entry| (entry.summary.to_string(), entry.detail.clone(), entry.action.is_some()))
             .collect::<Vec<_>>()
     });
     assert_eq!(reported.len(), 1);
     assert_eq!(reported[0].0, copy::SETTINGS_INVALID);
     let detail = reported[0].1.as_ref().expect("detail").to_string();
-    assert!(detail.contains(&format!(":{INVALID_LINE}")));
     assert!(detail.contains(INVALID_REASON));
+    assert!(reported[0].2, "the file can be shown or set aside");
     view.update(window_cx, |view, cx| {
         view.apply_event(SettingsEvent::Changed(SettingScope::Global), cx)
     });

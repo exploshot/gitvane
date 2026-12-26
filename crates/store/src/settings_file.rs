@@ -46,6 +46,8 @@ const NON_CANONICAL_IDENTITY: &str =
     "repository identity must be an absolute path without relative components";
 const NEWER_FILE_VERSION: &str = "settings file was written by a newer version";
 const STAGING_SUFFIX: &str = "staging";
+const ASIDE_STAMP: &str = "%Y%m%d-%H%M%S";
+const STILL_READABLE: &str = "the file can be read, so nothing was changed";
 const READ_OPERATION: &str = "settings_read";
 const WRITE_OPERATION: &str = "settings_write";
 const SERIALIZE_OPERATION: &str = "settings_serialize";
@@ -430,10 +432,8 @@ where
 }
 
 fn write_locked<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    let body = toml::to_string(value).map_err(store_err(SERIALIZE_OPERATION, SETTINGS_SUBJECT))?;
-    let fresh_text = format!("{VERSION_KEY} = {SETTINGS_FILE_VERSION}\n{body}");
     let fresh: DocumentMut =
-        fresh_text.parse().map_err(store_err(SERIALIZE_OPERATION, SETTINGS_SUBJECT))?;
+        fresh_text(value)?.parse().map_err(store_err(SERIALIZE_OPERATION, SETTINGS_SUBJECT))?;
     let merged = match read_text(path)? {
         Some(text) => {
             let mut existing: DocumentMut =
@@ -449,8 +449,47 @@ fn write_locked<T: Serialize>(path: &Path, value: &T) -> Result<()> {
         }
         None => fresh,
     };
+    replace(path, merged.to_string().as_bytes())
+}
+
+pub fn aside_path(path: &Path) -> PathBuf {
+    let stamp = jiff::Zoned::now().strftime(ASIDE_STAMP);
+    path.with_extension(format!("damaged-{stamp}.toml"))
+}
+
+pub fn start_default_settings(path: &Path, scope: SettingScope, aside: &Path) -> Result<()> {
+    let _guard = lock(path)?;
+    match scope {
+        SettingScope::Global => set_aside::<shared_types::AppSettings>(path, scope, aside),
+        SettingScope::Repository => {
+            set_aside::<shared_types::RepositorySettings>(path, scope, aside)
+        }
+    }
+}
+
+fn set_aside<T: Default + Serialize + DeserializeOwned>(
+    path: &Path,
+    scope: SettingScope,
+    aside: &Path,
+) -> Result<()> {
+    if read::<T>(path, scope).is_ok() {
+        return Err(rejection(path, "", None, STILL_READABLE.to_owned()));
+    }
+    let damaged = fs::read(path).map_err(store_err(READ_OPERATION, SETTINGS_SUBJECT))?;
+    let mut kept = create_private_staging_file(aside)?;
+    kept.file_mut().write_all(&damaged).map_err(store_err(WRITE_OPERATION, SETTINGS_SUBJECT))?;
+    kept.file_mut().sync_all().map_err(store_err(WRITE_OPERATION, SETTINGS_SUBJECT))?;
+    replace(path, fresh_text(&T::default())?.as_bytes())
+}
+
+fn fresh_text<T: Serialize>(value: &T) -> Result<String> {
+    let body = toml::to_string(value).map_err(store_err(SERIALIZE_OPERATION, SETTINGS_SUBJECT))?;
+    Ok(format!("{VERSION_KEY} = {SETTINGS_FILE_VERSION}\n{body}"))
+}
+
+fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
     let staging = path.with_extension(format!("toml.{}.{STAGING_SUFFIX}", std::process::id()));
-    let outcome = publish(&staging, path, merged.to_string().as_bytes());
+    let outcome = publish(&staging, path, bytes);
     let Err(failure) = outcome else { return Ok(()) };
     match fs::remove_file(&staging) {
         Err(cleanup) if cleanup.kind() != ErrorKind::NotFound => Err(store_failure(

@@ -67,14 +67,3 @@ pub fn model_disabled_running(running: usize) -> String {
         super::model_count(running, super::MODEL_RUNNING)
     )
 }
-
-pub fn settings_invalid_detail(
-    path: impl std::fmt::Display,
-    line: Option<u32>,
-    reason: &str,
-) -> String {
-    match line {
-        Some(line) => format!("{path}:{line}: {reason}"),
-        None => format!("{path}: {reason}"),
-    }
-}

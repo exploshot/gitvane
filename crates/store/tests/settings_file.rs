@@ -2,6 +2,7 @@ use crate::raw_records::{read_blob, write_blob};
 
 use crate::sql_support::put_repository_settings;
 use shared_errors::Error;
+use shared_types::settings_schema::SettingScope;
 use shared_types::{AppSettings, GeneralSettings, RepositorySettings};
 use std::path::{Path, PathBuf};
 use store::engine::{
@@ -10,7 +11,7 @@ use store::engine::{
 use store::{
     APP_SETTINGS_CURRENT_KEY, DURABLE_RECORD_ENCODING_VERSION, SETTINGS_FILE_NAME, SqlStore,
     durable_engine_path, get_app_settings, get_repository_settings, open_app_sql_store,
-    put_app_settings,
+    put_app_settings, settings_aside_path, start_default_settings,
 };
 
 const REPOSITORY_SETTINGS_FILE: &str = "gitvane/settings.toml";
@@ -210,6 +211,22 @@ fn invalid_settings_files_are_rejected_with_the_offending_line() {
             other => panic!("{name}: expected a located settings error, got {other:?}"),
         }
     }
+}
+
+#[test]
+fn starting_with_defaults_keeps_the_damaged_file_byte_for_byte() {
+    let root = tempfile::tempdir().expect("root");
+    let store = open_app_sql_store(root.path()).expect("open");
+    let path = root.path().join(SETTINGS_FILE_NAME);
+    let damaged = b"version = 4\n[general\n\xff".to_vec();
+    std::fs::write(&path, &damaged).expect("write file");
+    let aside = settings_aside_path(&path);
+
+    start_default_settings(&path, SettingScope::Global, &aside).expect("start with defaults");
+
+    assert_eq!(std::fs::read(&aside).expect("kept file"), damaged);
+    assert_eq!(get_app_settings(&store).expect("readable"), Some(AppSettings::default()));
+    assert!(start_default_settings(&path, SettingScope::Global, &aside).is_err());
 }
 
 #[test]

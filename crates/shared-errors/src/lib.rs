@@ -129,6 +129,14 @@ pub use switch::{SwitchMutationContext, SwitchMutationRefusal};
 
 use std::path::PathBuf;
 
+pub fn settings_file_sentence(path: impl std::fmt::Display, line: Option<u32>) -> String {
+    let place = match line {
+        Some(line) => format!("line {line} of {path}"),
+        None => path.to_string(),
+    };
+    format!("GitVane cannot read {place}. Your settings stay unchanged until the file is repaired.")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CheckoutFilterRefusal {
     #[error(
@@ -1217,7 +1225,7 @@ pub enum Error {
     #[error("setting '{key}' refused: {reason}")]
     SettingsEdit { key: &'static str, reason: SettingsEditRejection },
 
-    #[error("settings file '{}' is invalid: {reason}", path.display())]
+    #[error("{} Cause: {reason}", settings_file_sentence(path.display(), *line))]
     SettingsFile { path: PathBuf, line: Option<u32>, reason: String },
 
     #[error("provider response field '{field_path}' is invalid")]

@@ -346,6 +346,15 @@ impl ManagementConfirmation {
         }
     }
 
+    pub fn start_default_settings(kept: String) -> Self {
+        Self {
+            title: copy::SETTINGS_START_DEFAULTS_TITLE,
+            warning: copy::SETTINGS_START_DEFAULTS_WARNING,
+            confirm: copy::SETTINGS_START_DEFAULTS,
+            subject: kept,
+        }
+    }
+
     pub fn stop_active_agent_runs(count: usize) -> Self {
         Self {
             title: copy::AGENT_ACCESS_STOP_ACTIVE_RUNS_TITLE,

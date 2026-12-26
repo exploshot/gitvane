@@ -240,7 +240,10 @@ fn ai_help_answer_counts(facts: &AiHelpAnswerFacts) -> Vec<String> {
     ]
     .into_iter()
     .filter(|(count, _)| *count > 0)
-    .map(|(count, what)| format!("{count} {what}"))
+    .map(|(count, what)| {
+        let files = if count == 1 { "file" } else { "files" };
+        format!("{count} {files} {what}")
+    })
     .collect()
 }
 

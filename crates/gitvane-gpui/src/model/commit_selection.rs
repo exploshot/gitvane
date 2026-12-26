@@ -28,6 +28,7 @@ impl SelectionGesture {
 pub enum RangeKey {
     Extend(CardMove),
     ExtendPage(CardMove),
+    Page(CardMove),
     Toggle,
     Menu,
 }
@@ -48,6 +49,8 @@ impl RangeKey {
             (KEY_END, true, false) => Some(Self::Extend(CardMove::Last)),
             (KEY_PAGE_UP, true, false) => Some(Self::ExtendPage(CardMove::Previous)),
             (KEY_PAGE_DOWN, true, false) => Some(Self::ExtendPage(CardMove::Next)),
+            (KEY_PAGE_UP, false, false) => Some(Self::Page(CardMove::Previous)),
+            (KEY_PAGE_DOWN, false, false) => Some(Self::Page(CardMove::Next)),
             _ => None,
         }
     }

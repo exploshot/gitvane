@@ -35,6 +35,8 @@ fn a_commit_range_is_chosen_from_the_keyboard() {
     assert!(!comparing_after(window, "escape"));
     assert!(comparing_after(window, "shift-home"));
     assert!(!comparing_after(window, "escape"));
+    assert!(!comparing_after(window, "pagedown"));
+    assert!(!comparing_after(window, "pageup"));
     assert!(!comparing_after(window, "down"));
     assert!(comparing_after(window, "ctrl-space"));
     assert!(!comparing_after(window, "ctrl-space"));

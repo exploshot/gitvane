@@ -179,11 +179,11 @@ impl RepositoryView {
     fn move_row_cursor(
         &mut self,
         movement: CardMove,
+        steps: usize,
         current: Option<usize>,
         cx: &mut Context<Self>,
     ) {
-        let total = self.graph.display_len();
-        let Some(target) = cursor_target(movement, current, total) else {
+        let Some(target) = self.row_target(movement, steps, current) else {
             return;
         };
         let Some(key) = self.graph.row_at(target) else {
@@ -223,9 +223,24 @@ impl RepositoryView {
             (CardKey::Select, Some(GraphRowKey::Worktree(path))) => {
                 self.select_worktree(&path, cx);
             }
-            (CardKey::Move(movement), _) => self.move_row_cursor(movement, current, cx),
+            (CardKey::Move(movement), _) => self.move_row_cursor(movement, 1, current, cx),
             (CardKey::Open | CardKey::Select, _) => {}
         }
+    }
+
+    fn row_target(
+        &self,
+        movement: CardMove,
+        steps: usize,
+        current: Option<usize>,
+    ) -> Option<usize> {
+        let total = self.graph.display_len();
+        (0..steps).fold(current, |row, _| cursor_target(movement, row, total))
+    }
+
+    fn page_rows(&self) -> usize {
+        let shown = f32::from(self.graph_scroll.bounds().size.height);
+        ((shown / theme::COMMIT_ROW_HEIGHT_PX) as usize).max(1)
     }
 
     fn choose_row(&mut self, sha: &str, gesture: SelectionGesture, cx: &mut Context<Self>) {
@@ -255,9 +270,10 @@ impl RepositoryView {
         match key {
             RangeKey::Extend(movement) => self.extend_selection(movement, 1, current, cx),
             RangeKey::ExtendPage(movement) => {
-                let shown = f32::from(self.graph_scroll.bounds().size.height);
-                let rows = (shown / theme::COMMIT_ROW_HEIGHT_PX) as usize;
-                self.extend_selection(movement, rows.max(1), current, cx)
+                self.extend_selection(movement, self.page_rows(), current, cx)
+            }
+            RangeKey::Page(movement) => {
+                self.move_row_cursor(movement, self.page_rows(), current, cx)
             }
             RangeKey::Toggle => {
                 if let Some(sha) = self.commit_at(current) {
@@ -287,10 +303,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let total = self.graph.display_len();
-        let mut target = current;
-        for _ in 0..steps {
-            target = cursor_target(movement, target, total);
-        }
+        let mut target = self.row_target(movement, steps, current);
         let inward = match movement {
             CardMove::First | CardMove::Next => CardMove::Next,
             CardMove::Last | CardMove::Previous => CardMove::Previous,

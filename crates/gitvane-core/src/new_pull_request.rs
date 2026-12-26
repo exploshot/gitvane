@@ -45,6 +45,18 @@ const GITHUB_TEMPLATES: &[&str] = &[
     "docs/pull_request_template.md",
     "docs/PULL_REQUEST_TEMPLATE.md",
 ];
+const GITHUB_TEMPLATE_DIRECTORIES: &[&str] = &[
+    ".github/PULL_REQUEST_TEMPLATE",
+    ".github/pull_request_template",
+    "PULL_REQUEST_TEMPLATE",
+    "pull_request_template",
+    "docs/PULL_REQUEST_TEMPLATE",
+    "docs/pull_request_template",
+];
+const GITLAB_TEMPLATE_DIRECTORIES: &[&str] = &[".gitlab/merge_request_templates"];
+const TEMPLATE_EXTENSION: &str = ".md";
+const MAX_TEMPLATE_CHOICES: usize = 20;
+const UNKNOWN_TEMPLATE: &str = "the repository has no template of this name";
 const GITLAB_TEMPLATES: &[&str] =
     &[".gitlab/merge_request_templates/Default.md", ".gitlab/merge_request_templates/default.md"];
 const FORGEJO_TEMPLATES: &[&str] = &[
@@ -75,6 +87,13 @@ pub struct PullRequestOffer {
     pub body: String,
     pub labels: std::result::Result<Vec<String>, String>,
     pub template_failure: Option<String>,
+    pub templates: Vec<PullRequestTemplate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestTemplate {
+    pub name: String,
+    pub body: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +122,7 @@ pub(crate) struct Text {
     bases: Vec<String>,
     head_state: HeadState,
     template_failure: Option<Error>,
+    templates: Vec<PullRequestTemplate>,
 }
 
 impl Text {
@@ -110,6 +130,17 @@ impl Text {
         match self.template_failure {
             Some(failure) => Err(failure),
             None => Ok(self.body),
+        }
+    }
+
+    pub(crate) fn named_description(self, name: &str) -> Result<String> {
+        if let Some(failure) = self.template_failure {
+            return Err(failure);
+        }
+        let known: Vec<&str> = self.templates.iter().map(|found| found.name.as_str()).collect();
+        match self.templates.iter().find(|found| found.name == name) {
+            Some(found) => Ok(found.body.clone()),
+            None => Err(invalid(&format!("{UNKNOWN_TEMPLATE}; found: {}", known.join(", ")))),
         }
     }
 }
@@ -289,6 +320,7 @@ pub async fn offer_pull_request(
         body: text.body,
         labels,
         template_failure: text.template_failure.map(|failure| failure.to_string()),
+        templates: text.templates,
     }))
 }
 
@@ -353,18 +385,21 @@ pub(crate) fn offered_text(
     let Some(base_oid) = base.and_then(|base| tip(&bases_published, base)) else {
         let title = branch_title(head);
         let body = String::new();
-        return Ok(Text { title, body, bases, head_state, template_failure: None });
+        let templates = Vec::new();
+        return Ok(Text { title, body, bases, head_state, template_failure: None, templates });
     };
     let messages = match walker.merge_base(&base_oid, &head_oid)? {
         Some(common) => commit_messages(path, &common, &head_oid)?,
         None => Vec::new(),
     };
-    let (template, template_failure) = match pull_request_template(path, &base_oid, kind) {
-        Ok(template) => (template, None),
-        Err(failure) => (None, Some(failure)),
+    let read = pull_request_template(path, &base_oid, kind)
+        .and_then(|template| Ok((template, pull_request_template_choices(path, &base_oid, kind)?)));
+    let (template, templates, template_failure) = match read {
+        Ok((template, templates)) => (template, templates, None),
+        Err(failure) => (None, Vec::new(), Some(failure)),
     };
     let (title, body) = pull_request_text(head, &messages, template);
-    Ok(Text { title, body, bases, head_state, template_failure })
+    Ok(Text { title, body, bases, head_state, template_failure, templates })
 }
 
 fn published_on<'a>(refs: &'a [BranchRef], remote: &str) -> Vec<(&'a str, &'a str)> {
@@ -413,6 +448,43 @@ pub fn pull_request_template(
         }
     }
     Ok(None)
+}
+
+pub fn pull_request_template_choices(
+    repository_path: &str,
+    base_oid: &str,
+    kind: ProviderKind,
+) -> Result<Vec<PullRequestTemplate>> {
+    let directories = match kind {
+        ProviderKind::GitHub => GITHUB_TEMPLATE_DIRECTORIES,
+        ProviderKind::GitLab => GITLAB_TEMPLATE_DIRECTORIES,
+        ProviderKind::Forgejo => &[],
+    };
+    let source = RevisionBlobSource::open(repository_path)?;
+    let commit = source.revision(base_oid)?;
+    let mut choices: Vec<PullRequestTemplate> = Vec::new();
+    for directory in directories {
+        for file in commit.blob_names_in(directory)? {
+            let Some(name) = file.strip_suffix(TEMPLATE_EXTENSION).map(plain_text) else {
+                continue;
+            };
+            if choices.len() == MAX_TEMPLATE_CHOICES
+                || choices.iter().any(|choice| choice.name == name)
+            {
+                continue;
+            }
+            let path = format!("{directory}/{file}");
+            match commit.read_blob_text_bounded(&path, MAX_PULL_REQUEST_BODY_BYTES) {
+                Ok(Some(text)) => {
+                    choices.push(PullRequestTemplate { name, body: plain_text(&text) });
+                }
+                Ok(None)
+                | Err(Error::CodeIndexSkipped { reason: CodeIndexSkip::Oversize { .. } }) => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    Ok(choices)
 }
 
 pub fn pull_request_text(

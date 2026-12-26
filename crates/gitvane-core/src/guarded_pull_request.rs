@@ -224,14 +224,22 @@ impl PreparedPullRequest {
         })
     }
 
-    pub async fn describe_from_repository(&mut self, checkout: &Path) -> Result<()> {
+    pub async fn describe_from_repository(
+        &mut self,
+        checkout: &Path,
+        template: Option<String>,
+    ) -> Result<()> {
         let checkout = checkout.to_path_buf();
         let remote = self.remote_name.clone();
         let head = self.creation.head_branch.clone();
         let base = self.creation.base_branch.clone();
         let kind = self.linked.profile.account.kind;
         self.creation.body = run_blocking(DESCRIPTION_OPERATION, move || {
-            offered_text(&checkout, (&remote, &remote), &head, Some(&base), kind)?.description()
+            let text = offered_text(&checkout, (&remote, &remote), &head, Some(&base), kind)?;
+            match &template {
+                Some(name) => text.named_description(name),
+                None => text.description(),
+            }
         })
         .await?;
         Ok(())

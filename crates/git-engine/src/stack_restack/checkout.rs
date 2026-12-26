@@ -22,9 +22,13 @@ const CHECKOUT_DIRECTORY_BLOCKED: &str = "checkout target directory contains unt
 const CHECKOUT_DIRECTORY_MODE: Mode = Mode::RWXU.union(Mode::RWXG).union(Mode::RWXO);
 const GITLINK_MODE: u32 = 0o160000;
 
+// included restricts the staged checkout to the sparse cone; an entry
+// left out of it is never staged, so it is never renamed into place.
+// NGG-4426.
 pub(super) fn checkout_head(
     repository: &Repository,
     guard: &LinkedWorktreeWriteGuard,
+    included: &[Vec<u8>],
 ) -> Result<(), Error> {
     repository
         .workdir()
@@ -49,7 +53,10 @@ pub(super) fn checkout_head(
         })
         .collect::<Result<Vec<_>, Error>>()?;
     let mut builder = CheckoutBuilder::new();
-    builder.force().target_dir(staging.path());
+    builder.force().target_dir(staging.path()).disable_pathspec_match(true);
+    for path in included {
+        builder.path(path.as_slice()).map_err(|error| git_err(OPERATION, error))?;
+    }
     guard.verify()?;
     let checked_out = require_unfiltered_checkout(repository, None, None, &builder)?
         .checkout_head(Some(&mut builder));

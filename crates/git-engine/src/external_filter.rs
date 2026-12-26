@@ -142,6 +142,7 @@ pub(crate) type Checkpoint<'a> = &'a dyn Fn() -> Result<(), Error>;
 thread_local! {
     static CANCELLATION: RefCell<Option<Cancellation>> = const { RefCell::new(None) };
     static FINISHING: Cell<bool> = const { Cell::new(false) };
+    static REQUIRED_FILTER_FAILED: Cell<bool> = const { Cell::new(false) };
 }
 
 pub type Cancellation = Rc<dyn Fn() -> Result<(), Error>>;
@@ -251,6 +252,21 @@ pub(crate) fn worktree_differs(
     })
 }
 
+// A missing or failing required filter must never pass a file off as
+// clean: a preview counts it as edited instead of failing outright, and
+// a would-be-overwrite stays refused since "edited" never clears to run.
+// NGG-4426.
+pub(crate) fn required_filter_failed() -> bool {
+    REQUIRED_FILTER_FAILED.get()
+}
+
+pub(crate) fn edited_despite_filter_failure(result: Result<bool, Error>) -> Result<bool, Error> {
+    match result {
+        Err(_) if required_filter_failed() => Ok(true),
+        other => other,
+    }
+}
+
 pub(crate) fn with_filters<T>(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
@@ -268,6 +284,7 @@ pub(crate) fn with_filter_session<T>(
     checkpoint: Checkpoint<'_>,
     run: impl FnOnce(&FilterSession<'_>) -> Result<T, Error>,
 ) -> Result<T, Error> {
+    REQUIRED_FILTER_FAILED.set(false);
     let config = crate::git_environment::readable_repo_config(repo, OPERATION)?;
     let limits = Limits {
         checkpoint,
@@ -473,11 +490,14 @@ impl Driver {
         match filtered {
             Ok(content) => Ok(Some(content)),
             Err(Failure::Filter(_)) if !self.required => Ok(None),
-            Err(failure) => Err(git2::Error::from_str(&format!(
-                "{action} filter '{}' failed: {}",
-                self.name,
-                failure.reason()
-            ))),
+            Err(failure) => {
+                REQUIRED_FILTER_FAILED.set(true);
+                Err(git2::Error::from_str(&format!(
+                    "{action} filter '{}' failed: {}",
+                    self.name,
+                    failure.reason()
+                )))
+            }
         }
     }
 }

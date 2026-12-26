@@ -535,7 +535,7 @@ pub(crate) fn workdir_path(repo: &Repository) -> Result<String, Error> {
         .ok_or_else(|| Error::Validation { reason: NO_WORKDIR.to_owned() })
 }
 
-fn tree_diff_paths(
+pub(crate) fn tree_diff_paths(
     repo: &Repository,
     from: Option<&Tree<'_>>,
     to: &Tree<'_>,
@@ -545,7 +545,7 @@ fn tree_diff_paths(
     Ok(collect_delta_paths(&diff))
 }
 
-fn index_diff_paths(
+pub(crate) fn index_diff_paths(
     repo: &Repository,
     tree: &Tree<'_>,
     index: &Index,
@@ -1138,7 +1138,7 @@ fn present(path: &Path) -> Result<Option<std::fs::Metadata>, Error> {
     }
 }
 
-fn restore_sparse_flags(index: &mut Index, sparse: &SparsePatterns) -> Result<(), Error> {
+pub(crate) fn restore_sparse_flags(index: &mut Index, sparse: &SparsePatterns) -> Result<(), Error> {
     let entries: Vec<_> = index.iter().collect();
     for mut entry in entries {
         let skip = !sparse.contains(&entry.path);

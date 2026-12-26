@@ -101,7 +101,8 @@ pub fn reset_branch(
         .and_then(|commit| commit.tree())
         .map_err(|err| git_err(RESET, err))?;
     let target_tree = target.tree().map_err(|err| git_err(RESET, err))?;
-    let (workdir_paths, staged_paths) = reset_hard_affected_paths(&repo, &head_tree, &target_tree)?;
+    let (workdir_paths, staged_paths) =
+        reset_hard_affected_paths(&repo, environment, &head_tree, &target_tree)?;
     let mut after = Files::new();
     for path in workdir_paths.union(&staged_paths) {
         match target_tree.get_path(Path::new(OsStr::from_bytes(path))) {
@@ -251,6 +252,7 @@ pub(crate) type PathSet = BTreeSet<Vec<u8>>;
 
 pub(crate) fn reset_hard_affected_paths(
     repo: &Repository,
+    environment: GitEnvironmentPolicy,
     head_tree: &Tree<'_>,
     target_tree: &Tree<'_>,
 ) -> Result<(PathSet, PathSet), Error> {
@@ -264,11 +266,14 @@ pub(crate) fn reset_hard_affected_paths(
     // and writes the on-disk index stat cache here. See NGG-4248.
     let mut no_write = DiffOptions::new();
     no_write.update_index(false);
-    let mut dirty = diff_paths(
-        &repo
-            .diff_tree_to_workdir_with_index(Some(head_tree), Some(&mut no_write))
-            .map_err(|err| git_err(RESET, err))?,
-    );
+    let mut dirty = diff_paths(&crate::external_filter::with_clean_filters(
+        repo,
+        environment,
+        || {
+            repo.diff_tree_to_workdir_with_index(Some(head_tree), Some(&mut no_write))
+                .map_err(|err| git_err(RESET, err))
+        },
+    )?);
     dirty.extend(staged.iter().cloned());
     dirty.extend(resized_paths(repo, &index)?);
     dirty.extend(marked_changes(repo, &index)?);

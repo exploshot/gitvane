@@ -8,6 +8,7 @@ use shared_types::{
 use crate::{
     commit_graph::commit_node,
     consequences::MAX_CONSEQUENCE_ENTRIES,
+    external_filter::edited_despite_filter_failure,
     rebase::{
         MERGE_PARENT_THRESHOLD, build_rebase_plan, execute_rebase_plan, source_has_pending_changes,
     },
@@ -70,7 +71,9 @@ pub fn preview_drop_commit(
             }
         }
     }
-    if source_has_pending_changes(&repository)? || repository_operation_in_progress(&repository)? {
+    if edited_despite_filter_failure(source_has_pending_changes(&repository))?
+        || repository_operation_in_progress(&repository)?
+    {
         blockers.push(ConsequenceBlocker::DirtyWorktree);
     }
     Ok(OperationConsequence {

@@ -1,8 +1,12 @@
 use super::*;
 
-use crate::external_filter::{filtered_statuses, worktree_differs};
+use crate::external_filter::{
+    edited_despite_filter_failure, filtered_statuses, with_clean_filters, worktree_differs,
+};
 use crate::notes_rewrite::{NotesRewrite, rewrite_notes};
 use crate::programs::hooks::{HookCall, HookName, HookOutcome, run_hook};
+use crate::status::SparsePatterns;
+use crate::tree_switch::{index_diff_paths, sparse_split, tree_diff_paths};
 
 const DETACHED_HEAD_DETAIL: &str = "rebasing detached HEAD is unsupported";
 const DIRTY_SOURCE_DETAIL: &str = "the source index or worktree has local changes";
@@ -143,13 +147,13 @@ fn checkout_matches(repository: &Repository, tree: &git2::Tree<'_>) -> Result<bo
     let index_diff = repository
         .diff_tree_to_index(Some(tree), None, None)
         .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
-    let edited = worktree_differs(
+    let edited = edited_despite_filter_failure(worktree_differs(
         repository,
         GitEnvironmentPolicy::ScrubInherited,
         REBASE_CHECKOUT_STEP,
         None,
         &mut options,
-    )?;
+    ))?;
     Ok(index_diff.deltas().len() == 0 && !edited)
 }
 
@@ -425,6 +429,11 @@ pub(super) fn preflight_rebase_checkout(
     checkout_rebase_tree(source, &tree, None, session.publication_only, true)
 }
 
+// A plain comparison never sees a filtered file as unchanged, so safe
+// checkout took an untouched LFS file for a conflict; run it through the
+// same clean-filter session statuses and diffs already use. Restricting
+// to the sparse cone keeps a sparse checkout from gaining every
+// out-of-cone path the target tree carries. NGG-4426.
 pub(crate) fn checkout_rebase_tree(
     source: &Repository,
     tree: &git2::Tree<'_>,
@@ -434,7 +443,7 @@ pub(crate) fn checkout_rebase_tree(
 ) -> Result<(), Error> {
     let mut conflicting_paths = Vec::new();
     let mut checkout = git2::build::CheckoutBuilder::new();
-    checkout.safe().notify_on(git2::CheckoutNotificationType::CONFLICT);
+    checkout.safe().notify_on(git2::CheckoutNotificationType::CONFLICT).disable_pathspec_match(true);
     if let Some(baseline) = baseline {
         checkout.baseline(baseline);
     }
@@ -450,8 +459,19 @@ pub(crate) fn checkout_rebase_tree(
         }
         true
     });
-    let result = require_unfiltered_checkout(source, Some(tree.as_object()), None, &checkout)?
-        .checkout_tree(tree.as_object(), Some(&mut checkout));
+    if let Some(included) = sparse_cone_paths(source, tree, baseline)? {
+        for path in &included {
+            checkout
+                .path(path.as_slice())
+                .map_err(|error| rebase_git_error(REBASE_CHECKOUT_STEP, error))?;
+        }
+    }
+    let session_result: Result<Result<(), git2::Error>, Error> =
+        with_clean_filters(source, GitEnvironmentPolicy::ScrubInherited, || {
+            let repo = require_unfiltered_checkout(source, Some(tree.as_object()), None, &checkout)?;
+            Ok(repo.checkout_tree(tree.as_object(), Some(&mut checkout)))
+        });
+    let result = session_result?;
     drop(checkout);
     result.map_err(|error| {
         if conflicting_paths.is_empty() {
@@ -463,6 +483,24 @@ pub(crate) fn checkout_rebase_tree(
             )
         }
     })
+}
+
+fn sparse_cone_paths(
+    source: &Repository,
+    tree: &git2::Tree<'_>,
+    baseline: Option<&git2::Tree<'_>>,
+) -> Result<Option<Vec<Vec<u8>>>, Error> {
+    let index = source.index().map_err(|error| rebase_git_error(REBASE_CHECKOUT_STEP, error))?;
+    let sparse = SparsePatterns::read(source, &index)?;
+    if !sparse.restricts_worktree() {
+        return Ok(None);
+    }
+    let touched = match baseline {
+        Some(baseline) => tree_diff_paths(source, Some(baseline), tree)?,
+        None => index_diff_paths(source, tree, &index)?,
+    };
+    let (included, _) = sparse_split(&sparse, tree, &touched, &std::collections::BTreeSet::new())?;
+    Ok(Some(included))
 }
 
 fn persist_commit(

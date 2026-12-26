@@ -193,7 +193,11 @@ fn files(
         }
         options.pathspec(spec).map_err(failed)?;
     }
-    let diff = repo.diff_index_to_workdir(None, Some(&mut options)).map_err(failed)?;
+    let diff = crate::external_filter::with_clean_filters(
+        repo,
+        crate::git_environment::GitEnvironmentPolicy::ScrubInherited,
+        || repo.diff_index_to_workdir(None, Some(&mut options)).map_err(failed),
+    )?;
     let changed = diff_paths(&diff);
     let mut bytes = 0_u64;
     for raw in changed.iter().take(MAX_CONSEQUENCE_ENTRIES) {

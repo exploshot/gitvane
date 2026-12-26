@@ -550,9 +550,10 @@ pub fn restore_paths(
 fn changed_against_index(repo: &Repository, index: &Index) -> Result<BTreeSet<Vec<u8>>, Error> {
     let mut options = DiffOptions::new();
     options.include_untracked(false).show_binary(true).update_index(false);
-    let diff = repo
-        .diff_index_to_workdir(Some(index), Some(&mut options))
-        .map_err(|err| staging_err("restore_paths_diff", err))?;
+    let diff = with_clean_filters(repo, GitEnvironmentPolicy::ScrubInherited, || {
+        repo.diff_index_to_workdir(Some(index), Some(&mut options))
+            .map_err(|err| staging_err("restore_paths_diff", err))
+    })?;
     Ok(diff_paths(&diff))
 }
 

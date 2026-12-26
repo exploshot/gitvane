@@ -17,6 +17,8 @@ use crate::path_identity::encode;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{LinkedWorktreeWriteGuard, git_err};
 use crate::stack_graph::rejected;
+use crate::status::SparsePatterns;
+use crate::tree_switch::{index_diff_paths, restore_sparse_flags, sparse_split};
 use crate::validation::canonical_input_path;
 use crate::worktrees::{directory_missing, list_worktrees};
 
@@ -680,32 +682,44 @@ pub(super) fn refresh_stale_checkouts(
     Ok(())
 }
 
+// A full force checkout of HEAD writes every path, clearing the sparse
+// marks a read_tree() wipes; restrict to the tree/index diff and restore
+// the marks afterward so a sparse checkout stays sparse. NGG-4426.
 fn force_checkout_head(
     repository: &Repository,
     guard: &LinkedWorktreeWriteGuard,
 ) -> Result<(), Error> {
     guard.verify()?;
     guard.attach_index(repository)?;
-    #[cfg(target_os = "macos")]
-    super::checkout::checkout_head(repository, guard)?;
-    #[cfg(not(target_os = "macos"))]
-    {
-        let mut builder = CheckoutBuilder::new();
-        let checkout_path = guard.checkout_path()?;
-        builder.force().target_dir(&checkout_path);
-        guard.verify()?;
-        require_unfiltered_checkout(repository, None, None, &builder)?
-            .checkout_head(Some(&mut builder))
-            .map_err(|err| git_err(OPERATION, err))?;
-        guard.confirm_checkout_path(&checkout_path)?;
-    }
-    guard.verify()?;
     let head_tree = repository
         .head()
         .and_then(|head| head.peel_to_tree())
         .map_err(|err| git_err(OPERATION, err))?;
     let mut index = repository.index().map_err(|err| git_err(OPERATION, err))?;
+    let sparse = SparsePatterns::read(repository, &index)?;
+    let touched = index_diff_paths(repository, &head_tree, &index)?;
+    let (included, _) = sparse_split(&sparse, &head_tree, &touched, &BTreeSet::new())?;
+    if !included.is_empty() {
+        #[cfg(target_os = "macos")]
+        super::checkout::checkout_head(repository, guard, &included)?;
+        #[cfg(not(target_os = "macos"))]
+        {
+            let checkout_path = guard.checkout_path()?;
+            let mut builder = CheckoutBuilder::new();
+            builder.force().target_dir(&checkout_path).disable_pathspec_match(true);
+            for path in &included {
+                builder.path(path.as_slice()).map_err(|err| git_err(OPERATION, err))?;
+            }
+            guard.verify()?;
+            require_unfiltered_checkout(repository, Some(head_tree.as_object()), None, &builder)?
+                .checkout_tree(head_tree.as_object(), Some(&mut builder))
+                .map_err(|err| git_err(OPERATION, err))?;
+            guard.confirm_checkout_path(&checkout_path)?;
+        }
+    }
+    guard.verify()?;
     index.read_tree(&head_tree).map_err(|err| git_err(OPERATION, err))?;
+    restore_sparse_flags(&mut index, &sparse)?;
     guard.verify()?;
     index.write().map_err(|err| git_err(OPERATION, err))?;
     guard.verify()

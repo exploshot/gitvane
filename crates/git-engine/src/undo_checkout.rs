@@ -11,6 +11,7 @@ use git2::{
 use shared_errors::{Error, UndoRejection};
 
 use super::{git_error, object_error, rejected, unsupported};
+use crate::external_filter::filtered_statuses;
 
 const INDEX_NAME: &str = "index";
 const INDEX_LOCK: &str = "index.lock";
@@ -104,7 +105,7 @@ fn local_changes(
         .recurse_ignored_dirs(true)
         .update_index(false);
     let index = repo.index().map_err(git_error)?;
-    let statuses = repo.statuses(Some(&mut options)).map_err(git_error)?;
+    let statuses = filtered_statuses(repo, super::OPERATION, &mut options)?;
     let mut blocked = BTreeSet::new();
     for entry in statuses.iter() {
         let staged = entry.status().intersects(TRACKED_STAGES);

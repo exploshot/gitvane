@@ -1546,8 +1546,8 @@ impl GitlabAdapter {
         let standing =
             if methods.is_empty() { ProviderMergeMode::Blocked } else { merge_mode(&current)? };
         let trains = flag_on(&project, GITLAB_TRAINS_FIELD)?;
-        let admin_direct =
-            trains && standing == ProviderMergeMode::Direct && may_skip_train(&project)?;
+        let past_train = trains && may_skip_train(&project)?;
+        let admin_direct = past_train && standing == ProviderMergeMode::Direct;
         let mode = match standing {
             ProviderMergeMode::Direct | ProviderMergeMode::EnableAuto if trains => {
                 ProviderMergeMode::Enqueue
@@ -1556,7 +1556,14 @@ impl GitlabAdapter {
         };
         let fast_forward =
             project.get("merge_method").and_then(Value::as_str) == Some(GITLAB_FAST_FORWARD_METHOD);
-        Ok(ProviderMergeOptions { mode, methods, fast_forward, admin_direct, read_only: false })
+        Ok(ProviderMergeOptions {
+            mode,
+            methods,
+            fast_forward,
+            admin_direct,
+            past_train,
+            read_only: false,
+        })
     }
 
     pub async fn head_pipeline(

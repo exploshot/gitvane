@@ -1014,6 +1014,7 @@ pub struct ProviderMergeOptions {
     pub mode: ProviderMergeMode,
     pub methods: Vec<ProviderMergeMethod>,
     pub admin_direct: bool,
+    pub past_train: bool,
     pub fast_forward: bool,
     pub read_only: bool,
 }

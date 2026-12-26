@@ -2,7 +2,7 @@
 
 ## Report a problem or an idea
 
-Open a GitHub issue, or choose **Send feedback** in the app, which reaches our help desk and can attach a screenshot and logs. Logs are redacted and previewed before sending. Use the help desk when the report holds something you do not want to be public. For a security problem follow [`SECURITY.md`](SECURITY.md).
+Open a [GitHub issue](https://github.com/exploshot/gitvane/issues), or choose **Send feedback** in the app, which reaches our help desk and can attach a screenshot and logs. Logs are redacted and previewed before sending. Use the help desk when the report holds something you do not want to be public. For a security problem follow [`SECURITY.md`](SECURITY.md).
 
 For a larger change, open an issue before you write code.
 
@@ -13,7 +13,7 @@ For a larger change, open an issue before you write code.
 3. Run `make verify-fast`. It checks format and lints and runs the tests of the crates you touched. The [README](README.md#getting-started) explains the setup.
 4. Sign off every commit with `git commit -s` and open a pull request against `main`.
 
-A secret-free check with lints and tests runs on GitHub's own runners after a maintainer approves it. It can take up to 90 minutes and is not the real verification. That runs on our own machines: a maintainer reads the change and then starts it for the exact commit; after a new push this begins again. If a sign-off is missing, you get a comment that says which commits. Changes to `.github/`, `ci/`, `tools/`, `nix/`, `flake.nix`, `Makefile`, a `build.rs` or a `Cargo.toml` take longer to review, so keep them out of a change that does not need them.
+A check with lints and tests, without any secret, runs on GitHub's runners after the owner approves it. It can take up to 90 minutes and is not the final verification. That one runs on our own machines: a maintainer reads the change and then starts it for the exact commit, and again after every new push. It stops at a commit without a sign-off and says in a comment which one. Changes to `.github/`, `ci/`, `tools/`, `nix/`, `flake.nix`, `Makefile`, a `build.rs` or a `Cargo.toml` take longer to review, so keep them out of a change that does not need them.
 
 ## Rules for the code
 

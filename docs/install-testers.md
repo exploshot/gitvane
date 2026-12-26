@@ -15,14 +15,10 @@ Each output directory includes `SHA256SUMS` and `source-revision.txt`. Verify
 checksums from that directory with `sha256sum -c SHA256SUMS` on Linux or
 `shasum -a 256 -c SHA256SUMS` on macOS.
 
-The desktop workflow in `.github/workflows/desktop-bundles.yml` builds both
-packages on `v*` tags or manual dispatch and stores them in the configured
-registry. A manual dispatch on a tag with `publish` enabled can create a draft
-GitHub release. The tag has to name the version in `Cargo.toml`. A tag like
-`v0.1.0-beta.1` or `v0.1.0-rc.1` makes a pre-release, whose macOS app may come
-without Apple's paid signature. A tag like `v0.1.0` requires a notarized macOS
-bundle. This describes the workflow, not the availability of a published release. AppImage packaging is not
-implemented.
+Released packages are on the
+[releases page](https://github.com/exploshot/gitvane/releases); how they are
+made is in [`maintaining.md`](maintaining.md#releases-and-backports). There is
+no AppImage. GitVane needs the `git` program on the computer it runs on.
 
 ### Linux
 
@@ -30,7 +26,7 @@ The package is built and its installation checked in Ubuntu 24.04. Install the
 local `.deb` with your package manager, for example from its output directory:
 
 ```sh
-sudo apt install ./gitvane_*_amd64.deb
+sudo apt install git ./gitvane_*_amd64.deb
 ```
 
 All test versions of `0.1.0` carry the package version `0.1.0`. If `apt` says that
@@ -62,10 +58,11 @@ Without signing secrets the bundle is ad-hoc signed. `APPLE_CERTIFICATE` and
 `APPLE_APP_STORE_CONNECT_API_KEY` additionally enables notarization and stapling.
 See [`tools/ci/desktop-bundles.md`](../tools/ci/desktop-bundles.md) for the formats.
 
-macOS 15 and later block an app without a notarization at its first start. Compare the checksum
+macOS 15 and later block an app without a notarization. Compare the checksum
 of the download first. Try to start the app once, then choose **Open Anyway** in
-System Settings > Privacy & Security. Only do this for a download from our own
-releases. Test versions may ask for the keychain again after an update.
+System Settings > Privacy & Security; macOS asks for this again after every
+update. Only do this for a download from our own releases. Test versions may ask
+for the keychain again after an update.
 
 Gatekeeper and keychain prompts must be checked on the target Mac. The workflow
 does not launch the macOS app.

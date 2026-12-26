@@ -1935,6 +1935,7 @@ pub const REVIEW_UNSENT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     selector: "review-unsent-confirmation",
 };
 pub const REVIEW_SUBMIT_DRAFTS_ID: &str = "review-submit-drafts";
+pub const REVIEW_SUBMIT_DRAFTS_FRAME_ID: &str = "review-submit-drafts-frame";
 pub const REVIEW_CHECK_RERUN_CONFIRM_ID: &str = "review-check-rerun-confirm";
 pub const REVIEW_CHECK_RERUN_CANCEL_ID: &str = "review-check-rerun-cancel";
 pub const REVIEW_CHECK_RERUN_CONFIRM_SELECTOR: &str = "review-check-rerun-confirmation";
@@ -2106,6 +2107,11 @@ prefixed_id!(review_pending_edit_id, REVIEW_PENDING_EDIT_PREFIX = "review-pendin
 prefixed_id!(
     review_pending_delete_id,
     REVIEW_PENDING_DELETE_PREFIX = "review-pending-delete-",
+    usize
+);
+prefixed_id!(
+    review_pending_on_file_id,
+    REVIEW_PENDING_ON_FILE_PREFIX = "review-pending-on-file-",
     usize
 );
 prefixed_id!(review_pending_field_id, REVIEW_PENDING_FIELD_PREFIX = "review-pending-field-", usize);

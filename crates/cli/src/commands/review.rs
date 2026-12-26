@@ -35,6 +35,8 @@ const DRAFT_COMMAND: &str = "review.draft";
 const SUBMIT_COMMAND: &str = "review.submit";
 const DRAFT_ABOUT: &str = "Save a review draft from a JSON payload";
 const SUBMIT_ABOUT: &str = "Submit a saved review draft from a JSON payload";
+const ON_FILE_HELP: &str =
+    "Stale comment to send on its file, with the quoted old lines; repeat for each";
 const INVALID_DRAFT: &str = "review draft payload is invalid";
 const DRAFT_INPUT_REQUIRED: &str = "review draft requires --payload or a lifecycle command";
 const DRAFT_INPUT_CONFLICT: &str =
@@ -253,6 +255,8 @@ pub enum ReviewCommand {
     Submit {
         #[arg(help = "JSON review submission request", long, value_name = "JSON", value_parser = crate::parse_text)]
         payload: String,
+        #[arg(help = ON_FILE_HELP, long, value_name = "COMMENT_ID", value_parser = crate::parse_text)]
+        on_file: Vec<String>,
         #[command(flatten)]
         token: TokenArgs,
     },
@@ -489,13 +493,14 @@ pub async fn run(
         ReviewCommand::Draft { payload: Some(_), command: Some(_) } => {
             Err(Error::Validation { reason: DRAFT_INPUT_CONFLICT.to_owned() }.into())
         }
-        ReviewCommand::Submit { payload, token } => {
+        ReviewCommand::Submit { payload, on_file, token } => {
             let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
             let request: SubmitReviewDraftRequest = parse_payload(&payload, INVALID_SUBMISSION)?;
             let linked = linked_account(&sql, local).await?;
             let connection =
                 linked.connect(&sql, token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
             let common = local.admission()?.common().to_path_buf();
+            super::review_lifecycle::fetch_base(&sql, local, &request.review_draft_id).await?;
             let sql = Arc::clone(&sql);
             let result = local
                 .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
@@ -505,6 +510,7 @@ pub async fn run(
                         &sql,
                         &common,
                         request,
+                        &on_file,
                     ))
                 })
                 .await?;

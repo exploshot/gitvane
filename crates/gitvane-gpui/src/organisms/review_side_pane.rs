@@ -29,8 +29,8 @@ use crate::element_ids::{
     review_check_id, review_group_file_id, review_group_id, review_group_notes_id,
     review_group_section_id, review_pending_body_id, review_pending_cancel_id,
     review_pending_delete_id, review_pending_edit_id, review_pending_field_id,
-    review_pending_recovery_id, review_pending_save_id, review_stack_layer_id,
-    review_thread_filter_id, review_thread_id,
+    review_pending_on_file_id, review_pending_recovery_id, review_pending_save_id,
+    review_stack_layer_id, review_thread_filter_id, review_thread_id,
 };
 use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
@@ -876,8 +876,26 @@ fn pending_editor(
     )
 }
 
-fn pending_actions(index: usize, enabled: bool, on_action: &ReviewHandler) -> Div {
+fn pending_actions(
+    index: usize,
+    row: &PendingRow,
+    enabled: bool,
+    on_action: &ReviewHandler,
+) -> Div {
+    let on_file = row.stale.then(|| {
+        let label = match row.on_file {
+            true => copy::REVIEW_PENDING_NOT_ON_FILE,
+            false => copy::REVIEW_PENDING_SEND_ON_FILE,
+        };
+        button(
+            ButtonKind::Secondary,
+            review_pending_on_file_id(index),
+            label,
+            action_press_if(enabled, on_action, ReviewAction::ToggleDraftOnFile(index)),
+        )
+    });
     layout::row(layout::NORMAL)
+        .children(on_file)
         .child(button(
             ButtonKind::Secondary,
             review_pending_edit_id(index),
@@ -892,11 +910,20 @@ fn pending_actions(index: usize, enabled: bool, on_action: &ReviewHandler) -> Di
         ))
 }
 
+pub(super) fn pending_badge(row: &PendingRow) -> Option<impl IntoElement> {
+    let (label, tone) = match (row.stale, row.on_file) {
+        (false, _) => return None,
+        (true, false) => (copy::REVIEW_PENDING_STALE, BadgeTone::Warning),
+        (true, true) => (copy::REVIEW_PENDING_ON_FILE, BadgeTone::Info),
+    };
+    Some(badge(label, tone))
+}
+
 fn pending_heading(row: &PendingRow) -> Div {
     side_card().gap_2().p_2().child(
         layout::inline(layout::NORMAL)
             .child(layout::flexible().truncate().child(row.location.clone()))
-            .children(row.stale.then(|| badge(copy::REVIEW_PENDING_STALE, BadgeTone::Warning))),
+            .children(pending_badge(row)),
     )
 }
 
@@ -919,7 +946,7 @@ fn pending_card(
         Some(edit) => {
             card.child(pending_editor(index, edit, props.pending_controls.busy, on_action))
         }
-        None => pending_preview(index, row).child(pending_actions(index, enabled, on_action)),
+        None => pending_preview(index, row).child(pending_actions(index, row, enabled, on_action)),
     }
 }
 
@@ -989,9 +1016,6 @@ fn recovery_panel(controls: &PendingControls, on_action: &ReviewHandler) -> Opti
             copy::REVIEW_PENDING_INTERRUPTED,
             &[DraftRecoveryAction::Reconcile, DraftRecoveryAction::Discard],
         ),
-        DraftRecovery::HeadMoved => {
-            (copy::REVIEW_PENDING_HEAD_MOVED, &[DraftRecoveryAction::Discard])
-        }
     };
     Some(
         layout::column(layout::NORMAL).child(div().type_primary().child(notice)).child(

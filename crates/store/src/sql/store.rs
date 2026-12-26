@@ -71,8 +71,9 @@ use crate::sql::pull_request_sync::{
     self, PullRequestSyncScope, PullRequestSyncState, ReviewAnalysisEffect,
 };
 use crate::sql::records::{
-    DraftCommentRecord, ProviderRepositoryRecord, PullRequestRecord, RepositoryProviderLinkOutcome,
-    RepositoryProviderLinkRecord, RepositoryRecord, ReviewDraftRecord, StoredDraftComment,
+    CommentPlacement, DraftCommentRecord, ProviderRepositoryRecord, PullRequestRecord,
+    RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord, RepositoryRecord,
+    ReviewDraftRecord, StoredDraftComment,
 };
 use crate::sql::repositories::draft_comment;
 use crate::sql::repositories::pr_query::{self, SavedPrViewMatchCount, SavedPrViewMatches};
@@ -544,6 +545,8 @@ pub(crate) fn save_review_draft(
         comment.validated_for(draft)?;
     }
     engine.update(|snapshot, writes| {
+        let base_moved = review_draft::find(snapshot, &draft.id)?
+            .is_some_and(|stored| stored.base_oid != draft.base_oid);
         let saved = review_draft::stage_save_metadata(snapshot, writes, draft)?;
         review_draft::require_revision(snapshot, draft, expected_revision)?;
         let held = draft_comment::stage_replace_for_draft(
@@ -551,6 +554,7 @@ pub(crate) fn save_review_draft(
             writes,
             &draft.id,
             &draft.head_oid,
+            base_moved,
             comments,
         )?;
         Ok((held.len(), review_draft::review_draft_revision(&saved, &held)?))
@@ -661,14 +665,24 @@ pub(crate) fn reopen_unconfirmed_review_draft(
     )
 }
 
+pub(crate) fn follow_review_draft_base(
+    engine: &DurableEngine,
+    id: &RecordId,
+    base_oid: &CommitOid,
+    stale_old_side: bool,
+    updated_at: i64,
+) -> Result<()> {
+    engine.update(|snapshot, writes| {
+        let stale = stale_old_side;
+        review_draft::stage_follow_base(snapshot, writes, id, base_oid, stale, updated_at)
+    })
+}
+
 pub(crate) fn relocate_draft_comment_if_current(
     engine: &DurableEngine,
     expected_draft: &ReviewDraftRecord,
     expected_comment: &StoredDraftComment,
-    line_start: i32,
-    line_end: i32,
-    anchor_head_oid: &CommitOid,
-    relocated_at: i64,
+    placement: &CommentPlacement,
 ) -> Result<bool> {
     engine.update(|snapshot, writes| {
         draft_comment::stage_relocate_if_current(
@@ -676,12 +690,7 @@ pub(crate) fn relocate_draft_comment_if_current(
             writes,
             expected_draft,
             expected_comment,
-            draft_comment::CommentPlacement {
-                line_start,
-                line_end,
-                anchor_head_oid,
-                updated_at: relocated_at,
-            },
+            placement,
         )
     })
 }

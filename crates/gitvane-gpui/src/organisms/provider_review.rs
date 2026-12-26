@@ -115,6 +115,7 @@ pub enum ReviewAction {
     CancelDraftEdit,
     DismissDraftEdit,
     DeleteDraftComment(usize),
+    ToggleDraftOnFile(usize),
     RecoverDraft(DraftRecoveryAction),
     ToggleNode,
     Zoom(isize),

@@ -19,7 +19,7 @@ use shared_types::review_draft_ipc::{
     AnchorStateDto, DraftCommentDto, ReviewDraftDto, ReviewDraftVerdictDto,
 };
 use shared_types::text_safety::bounded_passage;
-use store::{OutboxState, RecordId, StoredProviderKind};
+use store::{OutboxState, RecordId};
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::pull_request_snapshot::{
     complete_file_at_head, complete_files_at_head, refresh_pull_request_threads,
@@ -43,7 +43,7 @@ use crate::pull_request_snapshots::ProviderSnapshotSources;
 use crate::repository_pull_requests::{RepositorySource, cached_repository};
 use crate::review_analysis::admitted_linked_review_repository;
 use crate::review_checkout::{
-    DraftSubmission, ensure_pull_request_head, submit_review_draft_for_checkout,
+    DraftSubmission, ensure_pull_request_head, provider_kind_of, submit_review_draft_for_checkout,
 };
 use crate::review_drafts::{
     AnchorBase, DraftChange, DraftLines, DraftPlace, REVIEW_DRAFT_CHANGED,
@@ -117,14 +117,6 @@ pub(super) fn required(body: &str) -> Result<String> {
         return Err(rejected(CompanionRejection::MalformedRequest));
     }
     Ok(body)
-}
-
-fn provider_kind_of(kind: StoredProviderKind) -> ProviderKind {
-    match kind {
-        StoredProviderKind::GitHub => ProviderKind::GitHub,
-        StoredProviderKind::GitLab => ProviderKind::GitLab,
-        StoredProviderKind::Forgejo => ProviderKind::Forgejo,
-    }
 }
 
 fn editable(draft: &ReviewDraftDto) -> Result<()> {
@@ -737,6 +729,7 @@ impl CompanionHost {
                         body,
                         repository,
                         number,
+                        on_file: Vec::new(),
                     };
                     submit_review_draft_for_checkout(
                         &session,

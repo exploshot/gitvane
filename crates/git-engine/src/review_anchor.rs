@@ -102,6 +102,19 @@ pub fn build_anchor(
 pub fn reconcile_anchor(
     request: &AnchorReconciliationRequest<'_>,
 ) -> Result<AnchorResolution, Error> {
+    reconcile_with(request, select_candidate)
+}
+
+pub fn carry_anchor(request: &AnchorReconciliationRequest<'_>) -> Result<AnchorResolution, Error> {
+    reconcile_with(request, |next, window, span, start_index| {
+        select_unchanged(request.previous, next, window, span, start_index)
+    })
+}
+
+fn reconcile_with(
+    request: &AnchorReconciliationRequest<'_>,
+    select: impl FnOnce(&RevisionText, &AnchorWindow<'_>, usize, usize) -> Result<Candidate, Error>,
+) -> Result<AnchorResolution, Error> {
     let anchor = request.anchor;
     let transition = request.transition;
     validate_anchor(anchor)?;
@@ -119,7 +132,7 @@ pub fn reconcile_anchor(
         return Ok(orphaned(anchor, AnchorOrphanReason::FileRemoved, snippet));
     };
 
-    match select_candidate(next, &previous_window, span, start_index)? {
+    match select(next, &previous_window, span, start_index)? {
         Candidate::Chosen { start_index: next_index, confidence } => {
             let next_window = window_at(next, next_index, span)?;
             let relocated =
@@ -182,6 +195,49 @@ fn select_candidate(
         return Ok(Candidate::Absent);
     }
     Ok(Candidate::Ambiguous)
+}
+
+fn select_unchanged(
+    previous: &RevisionText,
+    next: &RevisionText,
+    previous_window: &AnchorWindow<'_>,
+    span: usize,
+    previous_index: usize,
+) -> Result<Candidate, Error> {
+    let text = |revision: &RevisionText| {
+        revision.lines().iter().flat_map(|line| [line.as_str(), "\n"]).collect::<String>()
+    };
+    let (old, new) = (text(previous), text(next));
+    let failed = |error| crate::repository::git_err("anchor_line_mapping", error);
+    let mut options = git2::DiffOptions::new();
+    options.context_lines(0).force_text(true);
+    let (old, new) = (old.as_bytes(), new.as_bytes());
+    let patch =
+        git2::Patch::from_buffers(old, None, new, None, Some(&mut options)).map_err(failed)?;
+    let (first, last) = (previous_index + 1, previous_index + span);
+    let mut start = previous_index;
+    for index in 0..patch.num_hunks() {
+        let (hunk, _) = patch.hunk(index).map_err(failed)?;
+        let at = hunk.old_start() as usize;
+        let (removed, added) = (hunk.old_lines() as usize, hunk.new_lines() as usize);
+        let (before, after) = match removed {
+            0 => (at < first, at >= last),
+            _ => (at + removed <= first, at > last),
+        };
+        if before {
+            start = start + added - removed;
+        } else if !after {
+            return Ok(Candidate::Absent);
+        }
+    }
+    let carried = window_at(next, start, span)?;
+    let same_context =
+        carried.leading == previous_window.leading && carried.trailing == previous_window.trailing;
+    let confidence = match same_context {
+        true => AnchorConfidence::ContextExact,
+        false => AnchorConfidence::ContextDrifted,
+    };
+    Ok(Candidate::Chosen { start_index: start, confidence })
 }
 
 fn matching_starts(revision: &RevisionText, target: &[String]) -> Vec<usize> {

@@ -15,6 +15,13 @@ pub const REVIEW_PENDING_DELETE: &str = "Remove";
 pub const REVIEW_PENDING_EDIT_SAVE: &str = "Save";
 pub const REVIEW_PENDING_EDIT_PLACEHOLDER: &str = "Edit the pending comment";
 pub const REVIEW_PENDING_STALE: &str = "Stale";
+pub const REVIEW_PENDING_ON_FILE: &str = "Goes on the file";
+pub const REVIEW_PENDING_SEND_ON_FILE: &str = "Send on the file";
+pub const REVIEW_PENDING_NOT_ON_FILE: &str = "Do not send on the file";
+pub const REVIEW_DRAFT_PLACE_FAILED: &str =
+    "Could not place the pending comments on the new commits";
+pub const REVIEW_DRAFT_EDIT_DROPPED: &str = "A pending comment was removed while you edited it";
+pub const REVIEW_DRAFT_EDIT_GONE: &str = "Your unsaved text";
 pub const REVIEW_DRAFT_KEPT: &str =
     "Saved as a draft comment. It is not sent until you submit your review.";
 pub const REVIEW_UNSENT_TITLE: &str = "Discard the unfinished text?";
@@ -25,7 +32,7 @@ pub const REVIEW_UNSENT_COMMENT: &str = "Draft comment";
 pub const REVIEW_UNSENT_WARNING: &str = "This text is not saved. It is lost if you close.";
 pub const REVIEW_UNSENT_DISCARD: &str = "Discard and close";
 pub const REVIEW_UNSENT_KEEP: &str = "Keep editing";
-pub const REVIEW_SUBMIT_DRAFTS_HEADING: &str = "Draft comments sent with this review";
+pub const REVIEW_DRAFT_COMMIT_MISSING: &str = "A commit of this review is no longer available, most likely after a force-push. Reload the review and try again";
 pub const REVIEW_DRAFTS_CHANGED_UNSENT: &str =
     "The review was not sent because its draft comments changed.";
 pub const REVIEW_DRAFTS_COUNT_FAILED: &str = "The draft comments could not be counted";
@@ -37,7 +44,8 @@ pub const REVIEW_DRAFT_SAVING: &str = "Saving\u{2026}";
 pub const REVIEW_DRAFT_PLACEHOLDER: &str = "Write the comment";
 pub const REVIEW_DRAFT_BODY_REQUIRED: &str = "Write a comment before saving";
 pub use gitvane_core::review_drafts::{
-    REVIEW_DRAFT_HEAD_MOVED, REVIEW_DRAFT_LINE_INVALID, REVIEW_DRAFT_LOCKED,
+    REVIEW_DRAFT_APPROVAL_ON_FILE, REVIEW_DRAFT_BASE_UNFETCHED, REVIEW_DRAFT_HEAD_MOVED,
+    REVIEW_DRAFT_LINE_INVALID, REVIEW_DRAFT_LOCKED, REVIEW_DRAFT_STALE_UNDECIDED,
 };
 pub fn review_pending_count(count: usize) -> String {
     super::plural(count, "pending comment", "pending comments")

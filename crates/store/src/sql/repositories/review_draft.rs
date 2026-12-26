@@ -9,7 +9,7 @@ use crate::sql::limits::REVIEW_DRAFT_LIST_LIMIT;
 use crate::sql::records::{ReviewDraftRecord, StoredDraftComment};
 use crate::sql::repositories::draft_comment;
 use crate::sql::repositories::pull_request as pull_request_store;
-use crate::sql::types::{AnchorState, CommitOid, OutboxState, RecordId};
+use crate::sql::types::{AnchorState, CommitOid, DiffSide, OutboxState, RecordId};
 
 const LIST_OPERATION: &str = "review_draft_list";
 const HEAD_CONFLICT: &str =
@@ -122,6 +122,36 @@ pub(crate) fn stage_put(
         )?;
     }
     Ok(())
+}
+
+pub(crate) fn stage_follow_base(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    id: &RecordId,
+    base_oid: &CommitOid,
+    stale_old_side: bool,
+    updated_at: i64,
+) -> Result<()> {
+    let Some(stored) = find_stored(snapshot, id)? else {
+        return Ok(());
+    };
+    if stored.record.state != OutboxState::Queued || stored.record.base_oid == *base_oid {
+        return Ok(());
+    }
+    for mut comment in draft_comment::stored_for_draft(snapshot, id)? {
+        if stale_old_side
+            && comment.comment.side == DiffSide::Original
+            && comment.anchor_state == AnchorState::Fresh
+        {
+            comment.anchor_state = AnchorState::Stale;
+            comment.comment.updated_at = updated_at;
+            draft_comment::stage_put(writes, &comment, false)?;
+        }
+    }
+    let record = ReviewDraftRecord { base_oid: base_oid.clone(), updated_at, ..stored.record };
+    let followed =
+        StoredReviewDraft { record, submission_started_at: stored.submission_started_at };
+    stage_put(writes, &followed, false)
 }
 
 pub(crate) fn stage_save_metadata(

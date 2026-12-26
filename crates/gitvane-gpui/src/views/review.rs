@@ -193,6 +193,7 @@ pub struct ReviewView {
     leaving: bool,
     threads_writing: HashSet<WriteKey>,
     scroll: ScrollHandle,
+    submit_scroll: ScrollHandle,
     pending_jump: Option<PendingJump>,
     tree_scroll: ScrollHandle,
     side_list: ListState,
@@ -334,6 +335,7 @@ impl ReviewView {
             leaving: false,
             threads_writing: HashSet::new(),
             scroll: ScrollHandle::new(),
+            submit_scroll: ScrollHandle::new(),
             pending_jump: None,
             tree_scroll: ScrollHandle::new(),
             side_list: ListState::new(0, ListAlignment::Top, px(theme::LIST_OVERDRAW_PX))
@@ -1830,11 +1832,17 @@ impl ReviewView {
                 {
                     self.keep_draft_composer(cx);
                     self.model.form_mut().open(verdict);
+                    self.load_drafts(cx);
                 }
             }
             ReviewAction::SubmitReview => {
                 if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx) {
+                    let behind =
+                        self.current_head().is_some_and(|head| self.drafts.needs_placing(&head));
                     self.submit(cx);
+                    if behind {
+                        self.refresh(cx);
+                    }
                 }
             }
             ReviewAction::CancelSubmit => self.model.form_mut().close(),
@@ -1918,6 +1926,7 @@ impl ReviewView {
             ReviewAction::TypeDraftEdit(buffer) => self.drafts.set_inline_buffer(buffer),
             ReviewAction::CancelDraftEdit => self.drafts.cancel_inline_edit(),
             ReviewAction::DeleteDraftComment(index) => self.delete_draft_comment(index, cx),
+            ReviewAction::ToggleDraftOnFile(index) => self.drafts.toggle_on_file(index),
             ReviewAction::RecoverDraft(action) => self.recover_draft(action, cx),
             ReviewAction::ToggleNode => {
                 if let Some(unit) = self.constellation.selected() {

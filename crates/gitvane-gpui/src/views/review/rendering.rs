@@ -317,6 +317,7 @@ impl Render for ReviewView {
             review_submit_dialog(
                 &props,
                 listed,
+                &self.submit_scroll,
                 &self.submit_focus,
                 cx.listener(|this, event: &KeyDownEvent, _, cx| this.submit_key(event, cx)),
                 &on_action,
@@ -454,7 +455,7 @@ impl Render for ReviewView {
             ),
             None => pull_request_detail_loading(),
         };
-        let pending_controls = self.drafts.controls(self.current_head().as_deref());
+        let pending_controls = self.drafts.controls();
         let canvas_size = self.canvas_bounds.get();
         self.constellation.settle((canvas_size.width, canvas_size.height));
         let on_canvas: CanvasHandler = {

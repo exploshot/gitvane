@@ -98,5 +98,3 @@ pub fn update_busy(holders: &str) -> String {
 pub const ALREADY_RUNNING_TITLE: &str = "GitVane is already running";
 pub const ALREADY_RUNNING_TEXT: &str = "The running GitVane does not answer.";
 pub const SECOND_START_UNHEARD: &str = "Starting GitVane again will not reach this window";
-pub const HANDED_OVER_REFUSED: &str = "GitVane could not open what it was started with";
-pub const HANDED_LINK_NOT_SHOWN: &str = "No open repository shows this link";

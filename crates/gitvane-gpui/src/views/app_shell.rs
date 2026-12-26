@@ -1,5 +1,4 @@
 mod rendering;
-mod second_start;
 mod source_dialog;
 mod tabs;
 mod terminal;
@@ -2229,18 +2228,6 @@ impl AppShell {
     }
 
     pub fn open_markdown_link(&mut self, url: &str, cx: &mut Context<Self>) {
-        if !self.show_linked(url, cx) {
-            super::open_external(
-                Ok(Some(url.to_owned())),
-                copy::MARKDOWN_LINK_OPEN_FAILED,
-                &self.messages,
-                None,
-                cx,
-            )
-        }
-    }
-
-    fn show_linked(&mut self, url: &str, cx: &mut Context<Self>) -> bool {
         let active = self.tabs.active_index();
         let resolved = active
             .into_iter()
@@ -2250,15 +2237,22 @@ impl AppShell {
                 let target = view.read(cx).markdown_link_target(url)?;
                 Some((index, view.clone(), target))
             });
-        let Some((index, view, target)) = resolved else {
-            return false;
-        };
-        view.update(cx, |view, cx| {
-            let click = crate::molecules::IssueClick::OpenCard(target);
-            view.open_issue("", click, Default::default(), cx)
-        });
-        self.select_tab(index, cx);
-        true
+        match resolved {
+            Some((index, view, target)) => {
+                view.update(cx, |view, cx| {
+                    let click = crate::molecules::IssueClick::OpenCard(target);
+                    view.open_issue("", click, Default::default(), cx)
+                });
+                self.select_tab(index, cx);
+            }
+            None => super::open_external(
+                Ok(Some(url.to_owned())),
+                copy::MARKDOWN_LINK_OPEN_FAILED,
+                &self.messages,
+                None,
+                cx,
+            ),
+        }
     }
 
     fn shown_repository_view(&self) -> Option<&Entity<RepositoryView>> {

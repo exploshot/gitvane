@@ -9,7 +9,7 @@ use gitvane_core::app_install::{
     BundleTools, MacTools, Starting, Startup, confirm_update, install_place, recover_update,
     set_aside_folder, start_failed, store_holders, store_opened,
 };
-use gitvane_core::app_instance::{ANSWER_BUDGET, HandOver, hand_over, listen};
+use gitvane_core::app_instance::{claim, listen};
 use gitvane_core::app_update::RELEASE_TAG;
 use gitvane_core::lfs_checkout::{
     LfsReports, install_lfs_checkout, left_pointer_lines, split_questions,
@@ -133,7 +133,14 @@ fn store_failed(data_dir: PathBuf, error: Error) {
         }
         Ok(Startup::Continue | Startup::AlreadyStarting) => {
             if matches!(error, Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) {
-                return second_start(&data_dir);
+                let options = |cx: &mut App| {
+                    let extent = size(px(theme::NOTICE_WIDTH_PX), px(theme::NOTICE_HEIGHT_PX));
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::centered(extent, cx)),
+                        ..Default::default()
+                    }
+                };
+                return notice_window(options, || AlreadyRunning);
             }
         }
         Err(lost) => tracing::error!(%lost, "the previous version could not be restored"),
@@ -148,22 +155,6 @@ fn blocked_offer(data_dir: &Path, copied: Option<SystemTime>) -> RecoveryOffer {
     match set_aside_folder(data_dir) {
         Ok(set_aside) => RecoveryOffer::Blocked(Some((copied, set_aside))),
         Err(error) => fail(STAGE_WINDOW, error),
-    }
-}
-
-fn second_start(data_dir: &Path) {
-    let handed = HandOver::from_arguments(std::env::args_os().skip(1))
-        .and_then(|request| hand_over(data_dir, &request, ANSWER_BUDGET));
-    if let Err(error) = handed {
-        tracing::warn!(%error);
-        let options = |cx: &mut App| {
-            let extent = size(px(theme::NOTICE_WIDTH_PX), px(theme::NOTICE_HEIGHT_PX));
-            WindowOptions {
-                window_bounds: Some(WindowBounds::centered(extent, cx)),
-                ..Default::default()
-            }
-        };
-        notice_window(options, || AlreadyRunning);
     }
 }
 
@@ -248,8 +239,9 @@ fn main() {
         Err(error) => Some(error),
     };
     let update_data_dir = data_dir.clone();
-    let store = match open_app_sql_store(&data_dir) {
-        Ok(store) => Arc::new(store),
+    let store = match claim(&data_dir, || open_app_sql_store(&data_dir)) {
+        Ok(Some(store)) => Arc::new(store),
+        Ok(None) => return,
         Err(error) => return store_failed(data_dir, error),
     };
     let second_starts = listen(&data_dir);

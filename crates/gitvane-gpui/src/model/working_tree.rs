@@ -201,6 +201,7 @@ pub struct WorkingChoice {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StashSelection {
     pub paths: Vec<String>,
+    pub files: usize,
     pub untracked: bool,
 }
 
@@ -847,6 +848,7 @@ impl WorkingTreeModel {
 
     pub fn stash_selection(&self, index: usize) -> StashSelection {
         let chosen = self.chosen(index);
+        let files = chosen.iter().map(|row| &row.path).collect::<BTreeSet<_>>().len();
         let mut paths = BTreeSet::new();
         let mut untracked = false;
         for row in chosen {
@@ -854,7 +856,7 @@ impl WorkingTreeModel {
             paths.extend(row.orig_path.clone());
             untracked = untracked || row.group == WorkingGroup::Untracked;
         }
-        StashSelection { paths: paths.into_iter().collect(), untracked }
+        StashSelection { paths: paths.into_iter().collect(), files, untracked }
     }
 
     pub fn move_target(&self, movement: CardMove) -> Option<usize> {

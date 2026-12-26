@@ -7,6 +7,7 @@ pub const UNDO_LOADING: &str = "Loading undo steps.";
 pub const UNDO_UNAVAILABLE: &str = "Undo steps are unavailable.";
 pub const UNDO_OPERATION_IN_PROGRESS: &str = "Finish the current Git operation first.";
 pub const UNDO_BUSY: &str = "Wait for the current operation to finish.";
+pub const UNDO_WAITS_FOR_COMMIT: &str = "Undo waits for the commit still running its hooks or signer. Cancel it in Background jobs if it waits for input.";
 pub const UNDO_JOB: &str = "Undoing Git step";
 pub const REDO_JOB: &str = "Redoing Git step";
 pub const UNDO_FAILED: &str = "Could not undo the Git step.";

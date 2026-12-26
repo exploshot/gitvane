@@ -884,7 +884,12 @@ pub(crate) fn safe_checkout(
             .map_err(|err| git_err(CHECKOUT, err))?;
         let touched = crate::reset::diff_paths(&diff);
         if !crate::tree_switch::governs_attributes_outside_cone(&sparse, &touched) {
-            crate::tree_switch::refuse_dirty_sparse_exclusions(repo, &sparse, &touched)?;
+            crate::tree_switch::refuse_dirty_sparse_exclusions(
+                repo,
+                environment,
+                &sparse,
+                &touched,
+            )?;
             return sparse_safe_checkout(repo, &sparse, &tree);
         }
     }

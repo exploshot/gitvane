@@ -5,6 +5,7 @@ use crate::checkout_filters::{
 use crate::external_filter::finishing;
 use crate::open_change::OpenChange;
 use std::{
+    collections::BTreeSet,
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -755,13 +756,22 @@ fn restore_checkout(
         Err(Error::CheckoutFilterUnavailable {
             reason: CheckoutFilterRefusal::Libgit2Checkout,
             ..
-        }) => return materialize_from(repo, Some(&applied), &tree, environment, &[]),
+        }) => {
+            return materialize_from(
+                repo,
+                Some(&applied),
+                &tree,
+                environment,
+                &[],
+                &BTreeSet::new(),
+            );
+        }
         gated => gated?,
     }
     .checkout_tree(&object, Some(&mut checkout));
     drop(checkout);
     if result.is_err() && conflicts_are_unmodified(repo, &paths)? {
-        return materialize_from(repo, Some(&applied), &tree, environment, &[]);
+        return materialize_from(repo, Some(&applied), &tree, environment, &[], &BTreeSet::new());
     }
     result.map_err(|error| git_err(OPERATION, error))
 }

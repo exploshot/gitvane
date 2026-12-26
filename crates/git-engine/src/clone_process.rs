@@ -355,7 +355,7 @@ impl CloneProcess {
         let head = repository.head().map_err(failed)?;
         let tree = head.peel_to_tree().map_err(failed)?;
         with_unattended_processes(CHECKOUT_PROGRAM_LIMIT, &self.cancel.0, || {
-            materialize_from(repository, None, &tree, environment, &[])
+            materialize_from(repository, None, &tree, environment, &[], &BTreeSet::new())
         })
     }
 

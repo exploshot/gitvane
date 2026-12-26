@@ -6,7 +6,7 @@ mod metadata;
 mod safe_read;
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -921,7 +921,14 @@ fn check_out_recorded(submodule: &Submodule<'_>, isolated: bool) -> Result<(), E
         check_out_without_filters(&child, &commit)?;
     } else if child.index().map_err(failed)?.is_empty() {
         let tree = commit.tree().map_err(failed)?;
-        crate::checkout_filters::materialize_from(&child, None, &tree, environment, &[])?;
+        crate::checkout_filters::materialize_from(
+            &child,
+            None,
+            &tree,
+            environment,
+            &[],
+            &BTreeSet::new(),
+        )?;
     } else {
         crate::checkout::safe_checkout(
             &child,

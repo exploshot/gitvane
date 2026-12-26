@@ -98,10 +98,11 @@ fn write_switched_tree(
         to_tree.as_object(),
         &to.to_string(),
     )?;
-    if let Some(from) = from
-        && let Some(path) = crate::native_rebase::added_path_collision(repo, from, &[to])?
-    {
-        refuse_or_clear_added_path_occupants(repo, to_tree, &path, ignored)?;
+    let mut removable_occupants = BTreeSet::new();
+    if let Some(from) = from {
+        for leaf in crate::native_rebase::added_path_collisions(repo, from, &[to])? {
+            removable_occupants.extend(scan_added_path_occupants(repo, to_tree, &leaf, ignored)?);
+        }
     }
     let from_tree = from.map(|oid| find_tree(repo, oid)).transpose()?;
     let touched = tree_diff_paths(repo, from_tree.as_ref(), to_tree)?;
@@ -112,7 +113,16 @@ fn write_switched_tree(
     {
         refuse_index_divergence(repo, from_tree.as_ref(), to_tree, &touched)?;
         refuse_ignored_collisions(repo, to_tree, &touched, ignored)?;
-        materialize_from(repo, from_tree.as_ref(), to_tree, policy, conflicts)?;
+        // Deletion is update_worktree's job, after its own refusals and
+        // under its lock; see F4(b) (NGG-4248).
+        materialize_from(
+            repo,
+            from_tree.as_ref(),
+            to_tree,
+            policy,
+            conflicts,
+            &removable_occupants,
+        )?;
         return Ok(false);
     }
     if touched.is_empty() && conflicts.is_empty() {
@@ -121,7 +131,12 @@ fn write_switched_tree(
     with_locked_index(repo, |index| {
         refuse_index_divergence(repo, from_tree.as_ref(), to_tree, &touched)?;
         index_of_present_files(repo)?;
-        refuse_dirty_sparse_exclusions(repo, &sparse, &touched)?;
+        refuse_dirty_sparse_exclusions(repo, policy, &sparse, &touched)?;
+        // Deletion happens under the lock, after the last refusal and with
+        // the LFS/attribute state this closure already reads; a refusal
+        // that surfaces here must never find the occupant already gone.
+        // NGG-4248 (F4b).
+        remove_occupant_files(repo, &removable_occupants)?;
         let mut force_included = conflicted_index_paths(index);
         force_included.extend(conflicts.iter().map(|conflict| conflict.path.clone()));
         let (included, excluded) = sparse_split(&sparse, to_tree, &touched, &force_included)?;
@@ -134,18 +149,19 @@ fn write_switched_tree(
 
 // Every occupant under the path the target tree turns into a file must be
 // checked, not only the first one a directory listing happens to return;
-// an ignored occupant never hides a real one behind it. NGG-4248 (M M2).
-fn refuse_or_clear_added_path_occupants(
+// an ignored occupant never hides a real one behind it. Deletion is left to
+// the caller, after the last refusal and under the lock. NGG-4248 (M M2, F4).
+fn scan_added_path_occupants(
     repo: &Repository,
     to_tree: &Tree<'_>,
     leaf: &Path,
     ignored: IgnoredFiles,
-) -> Result<(), Error> {
+) -> Result<BTreeSet<Vec<u8>>, Error> {
     let root = added_path_root(to_tree, leaf)?;
     let occupants = crate::discard::standing(repo, root.as_os_str().as_bytes())?;
     let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
     let mut blocking = Vec::new();
-    let mut removable = Vec::new();
+    let mut removable = BTreeSet::new();
     for occupant in occupants {
         let native = Path::new(OsStr::from_bytes(&occupant));
         // A tracked occupant is the ordinary checkout's own job to remove;
@@ -156,16 +172,13 @@ fn refuse_or_clear_added_path_occupants(
         let is_ignored =
             repo.status_should_ignore(native).map_err(|error| git_err(OPERATION, error))?;
         if is_ignored && ignored == IgnoredFiles::Overwrite {
-            removable.push(occupant);
+            removable.insert(occupant);
         } else {
             blocking.push(occupant);
         }
     }
     refuse_if_any(blocking)?;
-    // git removes an ignored occupant itself when a directory becomes a
-    // file; libgit2's checkout otherwise fails mid-way, already having
-    // removed the tracked files it meant to replace. NGG-4248 (M M2).
-    remove_occupant_files(repo, &removable)
+    Ok(removable)
 }
 
 fn added_path_root(to_tree: &Tree<'_>, leaf: &Path) -> Result<PathBuf, Error> {
@@ -183,7 +196,10 @@ fn added_path_root(to_tree: &Tree<'_>, leaf: &Path) -> Result<PathBuf, Error> {
     }
 }
 
-fn remove_occupant_files(repo: &Repository, paths: &[Vec<u8>]) -> Result<(), Error> {
+pub(crate) fn remove_occupant_files(
+    repo: &Repository,
+    paths: &BTreeSet<Vec<u8>>,
+) -> Result<(), Error> {
     let Some(workdir) = repo.workdir() else { return Ok(()) };
     for path in paths {
         let on_disk = workdir.join(OsStr::from_bytes(path));
@@ -333,9 +349,34 @@ pub(crate) fn reset_worktree_to(
     let target_tree = find_tree(repo, tree)?;
     prepare_checkout(repo, policy, &target_tree)?;
     let change = OpenChange::begin(OPERATION)?;
+    // A filtered write goes through the same checkout-filter session a
+    // plain switch uses, LFS fetched before the index lock; see F1
+    // (NGG-4248). Only the LFS fetch runs ahead of the lock: the touched
+    // set itself depends on live index/workdir state and is recomputed
+    // once the lock is held, same as the unfiltered path below.
+    let mut fetches = if requires_filters(repo, target_tree.as_object())? {
+        Some(crate::worktree_update::fetch_missing_lfs_objects(repo, policy, &[&target_tree])?)
+    } else {
+        None
+    };
     let reset = |index: &mut Index| -> Result<bool, Error> {
         index_of_present_files(repo)?;
-        let touched = hard_reset_touched_paths(repo, &target_tree, index, assumed)?;
+        let touched = hard_reset_touched_paths(repo, policy, &target_tree, index, assumed)?;
+        if let Some(fetches) = fetches.take() {
+            // A hard reset forces only a path that is, or was, conflicted;
+            // every other touched path outside the cone stays unwritten,
+            // the same as the unfiltered branch below. NGG-4248 (F1).
+            let forced = conflicted_index_paths(index);
+            return crate::worktree_update::force_write_paths(
+                repo,
+                policy,
+                &target_tree,
+                index,
+                &touched,
+                &forced,
+                fetches,
+            );
+        }
         require_valid_paths(repo, touched.iter())?;
         let sparse = SparsePatterns::read(repo, index)?;
         let (included, excluded) = sparse_split(&sparse, &target_tree, &touched, &BTreeSet::new())?;
@@ -358,8 +399,15 @@ pub(crate) fn reset_merge(
     let target_tree = find_tree(repo, tree)?;
     prepare_checkout(repo, policy, &target_tree)?;
     let change = OpenChange::begin(OPERATION)?;
+    let mut fetches = if requires_filters(repo, target_tree.as_object())? {
+        Some(crate::worktree_update::fetch_missing_lfs_objects(repo, policy, &[&target_tree])?)
+    } else {
+        None
+    };
     let skip_worktree_changed = with_exact_names(repo, || {
-        with_locked_index(repo, |index| write_merge_reset(repo, index, &target_tree))
+        with_locked_index(repo, |index| {
+            write_merge_reset(repo, policy, index, &target_tree, fetches.take())
+        })
     })?;
     notify_index_changed(repo, policy, true, skip_worktree_changed)?;
     // reset_to, the only caller, clears rerere once after every reset kind
@@ -370,20 +418,30 @@ pub(crate) fn reset_merge(
 
 fn write_merge_reset(
     repo: &Repository,
+    policy: GitEnvironmentPolicy,
     index: &mut Index,
     target: &Tree<'_>,
+    fetches: Option<crate::lfs_fetch::LfsFetches>,
 ) -> Result<bool, Error> {
     index_of_present_files(repo)?;
     let (conflicts, changed) = merge_touched_paths(target, index)?;
     let touched: BTreeSet<Vec<u8>> = conflicts.union(&changed).cloned().collect();
     require_valid_paths(repo, touched.iter())?;
-    refuse_unstaged_edit_within(repo, &changed)?;
+    refuse_unstaged_edit_within(repo, policy, &changed)?;
     let sparse = SparsePatterns::read(repo, index)?;
     let (included, excluded) = sparse_split(&sparse, target, &touched, &conflicts)?;
     // git's own `reset --merge` refuses an untracked file in the way of a
     // path it must write and overwrites an ignored one; see NGG-4248
     // (review D new L2), proof in exp-fixB2/reset_merge_untracked.
     refuse_untracked_collisions(repo, index, target, &included)?;
+    if let Some(fetches) = fetches {
+        // A merge abort forces only conflicts, same as sparse_split above;
+        // an unconflicted path outside the cone stays unwritten. NGG-4248
+        // (F1).
+        return crate::worktree_update::force_write_paths(
+            repo, policy, target, index, &touched, &conflicts, fetches,
+        );
+    }
     run_forced_checkout(repo, target, &included)?;
     for path in &touched {
         remove_every_stage(index, path)?;
@@ -576,6 +634,7 @@ pub(crate) enum AssumedUnchanged {
 
 fn hard_reset_touched_paths(
     repo: &Repository,
+    environment: GitEnvironmentPolicy,
     target: &Tree<'_>,
     index: &Index,
     assumed: AssumedUnchanged,
@@ -583,9 +642,13 @@ fn hard_reset_touched_paths(
     let mut touched = index_diff_paths(repo, target, index)?;
     let mut options = git2::DiffOptions::new();
     options.update_index(false);
-    let dirty = repo
-        .diff_index_to_workdir(Some(index), Some(&mut options))
-        .map_err(|error| git_err(OPERATION, error))?;
+    // A workdir diff runs inside a clean-filter session so a touched LFS
+    // file compares its pointer, not its smudged content, same as
+    // discard::changed_from already does. See F10 (NGG-4248).
+    let dirty = crate::external_filter::with_clean_filters(repo, environment, || {
+        repo.diff_index_to_workdir(Some(index), Some(&mut options))
+            .map_err(|error| git_err(OPERATION, error))
+    })?;
     touched.extend(collect_delta_paths(&dirty));
     touched.extend(crate::reset::resized_paths(repo, index)?);
     for entry in index.iter() {
@@ -623,6 +686,7 @@ fn keep_hidden_edits(
 
 fn refuse_unstaged_edit_within(
     repo: &Repository,
+    environment: GitEnvironmentPolicy,
     touched: &BTreeSet<Vec<u8>>,
 ) -> Result<(), Error> {
     if touched.is_empty() {
@@ -634,10 +698,15 @@ fn refuse_unstaged_edit_within(
     for path in touched {
         options.pathspec(path.as_slice()).map_err(|error| git_err(OPERATION, error))?;
     }
-    let diff = repo
-        .diff_index_to_workdir(Some(&index), Some(&mut options))
-        .map_err(|error| git_err(OPERATION, error))?;
-    let dirty = collect_delta_paths(&diff);
+    // See F10 (NGG-4248): without a clean-filter session a touched LFS
+    // file's smudged content never matches the index's pointer oid, a
+    // false "unstaged changes" refusal libgit2's own diff cannot avoid.
+    let dirty = crate::external_filter::with_clean_filters(repo, environment, || {
+        let diff = repo
+            .diff_index_to_workdir(Some(&index), Some(&mut options))
+            .map_err(|error| git_err(OPERATION, error))?;
+        Ok(collect_delta_paths(&diff))
+    })?;
     let matching: Vec<Vec<u8>> =
         touched.iter().filter(|path| dirty.contains(path.as_slice())).cloned().collect();
     refuse_if_any(matching)
@@ -903,7 +972,7 @@ fn is_attributes_path(path: &[u8]) -> bool {
     path == b".gitattributes" || path.ends_with(b"/.gitattributes")
 }
 
-fn conflicted_index_paths(index: &Index) -> BTreeSet<Vec<u8>> {
+pub(crate) fn conflicted_index_paths(index: &Index) -> BTreeSet<Vec<u8>> {
     index
         .iter()
         .filter(|entry| entry.flags & INDEX_STAGE_MASK != 0)
@@ -955,26 +1024,48 @@ fn exclude_sparse_entries(
     Ok(())
 }
 
-pub(crate) fn write_outside_cone(repo: &Repository, from: Oid, to: Oid) -> Result<(), Error> {
-    let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
-    let sparse = SparsePatterns::read(repo, &index)?;
+pub(crate) fn write_outside_cone(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    from: Oid,
+    to: Oid,
+) -> Result<(), Error> {
     let (from_tree, target) = (find_tree(repo, from)?, find_tree(repo, to)?);
-    let touched = tree_diff_paths(repo, Some(&from_tree), &target)?;
-    let (_, excluded) = sparse_split(&sparse, &target, &touched, &BTreeSet::new())?;
-    let workdir = workdir_path(repo)?;
-    let mut paths = Vec::new();
-    let mut occupied = Vec::new();
-    for (path, _, _) in excluded {
-        match present(&Path::new(&workdir).join(OsStr::from_bytes(&path)))? {
-            Some(_) => occupied.push(path),
-            None => paths.push(path),
+    let mut fetches = if requires_filters(repo, target.as_object())? {
+        Some(crate::worktree_update::fetch_missing_lfs_objects(repo, policy, &[&target])?)
+    } else {
+        None
+    };
+    with_locked_index(repo, |index| {
+        let sparse = SparsePatterns::read(repo, index)?;
+        let touched = tree_diff_paths(repo, Some(&from_tree), &target)?;
+        let (_, excluded) = sparse_split(&sparse, &target, &touched, &BTreeSet::new())?;
+        let workdir = workdir_path(repo)?;
+        let mut paths = BTreeSet::new();
+        let mut occupied = Vec::new();
+        for (path, _, _) in excluded {
+            match present(&Path::new(&workdir).join(OsStr::from_bytes(&path)))? {
+                Some(_) => occupied.push(path),
+                None => {
+                    paths.insert(path);
+                }
+            }
         }
-    }
-    refuse_if_any(occupied)?;
-    run_forced_checkout(repo, &target, &paths)
+        refuse_if_any(occupied)?;
+        if let Some(fetches) = fetches.take() {
+            // Every absent outside-cone path here is being materialized on
+            // purpose (an autostashed edit outside the cone); unlike reset,
+            // none of it stays unwritten. NGG-4248 (F1).
+            crate::worktree_update::force_write_paths(
+                repo, policy, &target, index, &paths, &paths, fetches,
+            )?;
+            return Ok(());
+        }
+        run_forced_checkout(repo, &target, &paths.into_iter().collect::<Vec<_>>())
+    })
 }
 
-fn is_below_symlink(workdir: &Path, relative: &Path) -> Result<bool, Error> {
+pub(crate) fn is_below_symlink(workdir: &Path, relative: &Path) -> Result<bool, Error> {
     for parent in relative.ancestors().skip(1).filter(|parent| !parent.as_os_str().is_empty()) {
         if present(&workdir.join(parent))?.is_some_and(|metadata| metadata.is_symlink()) {
             return Ok(true);
@@ -985,6 +1076,7 @@ fn is_below_symlink(workdir: &Path, relative: &Path) -> Result<bool, Error> {
 
 pub(crate) fn refuse_dirty_sparse_exclusions(
     repo: &Repository,
+    environment: GitEnvironmentPolicy,
     sparse: &SparsePatterns,
     touched: &BTreeSet<Vec<u8>>,
 ) -> Result<(), Error> {
@@ -1009,7 +1101,7 @@ pub(crate) fn refuse_dirty_sparse_exclusions(
         }
     }
     refuse_if_any(offenders)?;
-    refuse_unstaged_edit_within(repo, &tracked)
+    refuse_unstaged_edit_within(repo, environment, &tracked)
 }
 
 const SKIP_WORKTREE_FLAG: u16 = 0x4000;
@@ -1024,8 +1116,14 @@ pub(crate) fn index_of_present_files(repo: &Repository) -> Result<Index, Error> 
         return Ok(index);
     }
     let repo_path = workdir_path(repo)?;
+    let workdir = Path::new(&repo_path);
     for mut entry in marked {
-        if present(&Path::new(&repo_path).join(OsStr::from_bytes(&entry.path)))?.is_some() {
+        let relative = Path::new(OsStr::from_bytes(&entry.path));
+        let present = present(&workdir.join(relative))?.is_some();
+        // A path reached only through an untracked symlink outside the cone
+        // is not present for sparse purposes; git keeps its skip-worktree
+        // mark and never follows the symlink. See NGG-4248 (F1 review).
+        if present && !is_below_symlink(workdir, relative)? {
             entry.flags_extended &= !SKIP_WORKTREE_FLAG;
             index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
         }

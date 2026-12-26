@@ -37,16 +37,17 @@ const EDITED: &str = "the path has changes that are not staged";
 const UNTRACKED: &str = "an untracked path is in the way";
 const INDEX_STAGES: [i32; 4] = [0, 1, 2, 3];
 const CONFLICT_STAGES: [i32; 3] = [1, 2, 3];
+const OCCUPANT_KEPT_PREFIX: &str = "gitvane-occupant-";
 
-type Version = (Oid, u32);
+pub(crate) type Version = (Oid, u32);
 
 #[derive(Clone, Copy)]
-struct Change {
-    old: Option<Version>,
-    new: Option<Version>,
+pub(crate) struct Change {
+    pub(crate) old: Option<Version>,
+    pub(crate) new: Option<Version>,
 }
 
-type Changes = BTreeMap<Vec<u8>, Change>;
+pub(crate) type Changes = BTreeMap<Vec<u8>, Change>;
 
 impl Change {
     fn is_written(&self, path: &[u8], sparse: &SparsePatterns) -> bool {
@@ -60,20 +61,115 @@ pub(crate) fn update_worktree(
     tree: &Tree<'_>,
     environment: GitEnvironmentPolicy,
     conflicts: &[crate::tree_merge::ConflictStages],
+    occupants: &BTreeSet<Vec<u8>>,
 ) -> Result<(), Error> {
     prepare_checkout(repo, environment, tree)?;
     let diff = repo.diff_tree_to_tree(previous, Some(tree), None).map_err(failed)?;
-    let fetches = fetch_before_lock(repo, &diff, tree, environment)?;
+    let fetches = fetch_before_lock(repo, &diff, tree, environment, conflicts, occupants)?;
     let (mut index, lock) = IndexLock::take(repo, OPERATION)?;
     let mut changes = changes(&diff)?;
     require_valid_paths(repo, changes.keys())?;
     retain_unapplied(&index, &mut changes)?;
     let sparse = SparsePatterns::read(repo, &index)?;
-    refuse_lost_work(repo, &changes, &sparse)?;
+    refuse_lost_work(repo, &changes, &sparse, occupants)?;
+    let forced: BTreeSet<Vec<u8>> = conflicts
+        .iter()
+        .map(|conflict| conflict.path.clone())
+        .chain(crate::tree_switch::conflicted_index_paths(&index))
+        .collect();
     let update = Update { repo, previous, tree, changes: &changes, sparse: &sparse };
-    restoring_on_failure(repo, &diff, environment, &[], || {
-        update.apply(&mut index, lock, environment, fetches, conflicts)
+    // An ignored occupant is removed only after refuse_lost_work passes,
+    // under the lock, directly before the write, and put back if the
+    // write itself then fails. NGG-4248 (F4b).
+    with_occupants_removed(repo, occupants, || {
+        restoring_on_failure(repo, &changes, environment, &[], || {
+            update.apply(&mut index, environment, fetches, &forced, conflicts)
+        })
+    })?;
+    commit_index(repo, environment, lock)
+}
+
+fn with_occupants_removed<T>(
+    repo: &Repository,
+    occupants: &BTreeSet<Vec<u8>>,
+    write: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    let Some(workdir) = repo.workdir().map(Path::to_path_buf) else { return write() };
+    if occupants.is_empty() {
+        return write();
+    }
+    let backup =
+        tempfile::Builder::new().prefix(OCCUPANT_KEPT_PREFIX).tempdir_in(repo.path()).map_err(
+            |error| Error::Repo { operation: OPERATION, path: None, detail: error.to_string() },
+        )?;
+    let mut saved = Vec::new();
+    let result =
+        set_occupants_aside(&workdir, occupants, backup.path(), &mut saved).and_then(|()| write());
+    result.map_err(|error| restore_occupants(saved, backup, error))
+}
+
+fn set_occupants_aside(
+    workdir: &Path,
+    occupants: &BTreeSet<Vec<u8>>,
+    backup: &Path,
+    saved: &mut Vec<(PathBuf, PathBuf)>,
+) -> Result<(), Error> {
+    for (position, path) in occupants.iter().enumerate() {
+        let native = workdir.join(OsStr::from_bytes(path));
+        let kept = backup.join(position.to_string());
+        match fs::rename(&native, &kept) {
+            Ok(()) => saved.push((native, kept)),
+            Err(error) if is_absent(&error) => {}
+            Err(error) => return Err(file_failed(&native, &error)),
+        }
+    }
+    Ok(())
+}
+
+fn restore_occupants(
+    saved: Vec<(PathBuf, PathBuf)>,
+    backup: tempfile::TempDir,
+    mut error: Error,
+) -> Error {
+    let mut all_restored = true;
+    for (native, kept) in saved {
+        let restored = match native.parent() {
+            Some(parent) => fs::create_dir_all(parent),
+            None => Ok(()),
+        }
+        .and_then(|()| fs::rename(&kept, &native));
+        if let Err(cause) = restored {
+            all_restored = false;
+            error = error.with_cleanup(file_failed(&kept, &cause));
+        }
+    }
+    if !all_restored {
+        let _ = backup.keep();
+    }
+    error
+}
+
+fn fetch_targets(
+    repo: &Repository,
+    tree: &Tree<'_>,
+    targets: &[(PathBuf, Oid)],
+    environment: GitEnvironmentPolicy,
+    revalidate: impl FnOnce() -> Result<(), Error>,
+) -> Result<LfsFetches, Error> {
+    let (fetches, missing) =
+        with_filter_session(repo, environment, FilterUse::Checkout, &|| Ok(()), |session| {
+            session.missing_ahead(tree, targets)
+        })
+        .map_err(filter_failure)?;
+    if missing.is_empty() {
+        return Ok(fetches);
+    }
+    revalidate()?;
+    with_filter_session(repo, environment, FilterUse::Checkout, &|| Ok(()), |session| {
+        session.resume(fetches);
+        session.fetch_all(missing)
     })
+    .map_err(filter_failure)
 }
 
 fn fetch_before_lock(
@@ -81,27 +177,97 @@ fn fetch_before_lock(
     diff: &Diff<'_>,
     tree: &Tree<'_>,
     environment: GitEnvironmentPolicy,
+    conflicts: &[crate::tree_merge::ConflictStages],
+    occupants: &BTreeSet<Vec<u8>>,
 ) -> Result<LfsFetches, Error> {
     let mut index = repo.index().map_err(failed)?;
     index.read(false).map_err(failed)?;
     let mut changes = changes(diff)?;
     let sparse = SparsePatterns::read(repo, &index)?;
-    let targets = filtered_files(written(&changes, &sparse).iter());
-    let (fetches, missing) =
-        with_filter_session(repo, environment, FilterUse::Checkout, &|| Ok(()), |session| {
-            session.missing_ahead(tree, &targets)
-        })
-        .map_err(filter_failure)?;
-    if missing.is_empty() {
-        return Ok(fetches);
-    }
-    retain_unapplied(&index, &mut changes)?;
-    refuse_lost_work(repo, &changes, &sparse)?;
-    with_filter_session(repo, environment, FilterUse::Checkout, &|| Ok(()), |session| {
-        session.resume(fetches);
-        session.fetch_all(missing)
+    let forced: BTreeSet<Vec<u8>> = conflicts
+        .iter()
+        .map(|conflict| conflict.path.clone())
+        .chain(crate::tree_switch::conflicted_index_paths(&index))
+        .collect();
+    let targets = filtered_files(written(&changes, &sparse, &forced).iter());
+    fetch_targets(repo, tree, &targets, environment, || {
+        retain_unapplied(&index, &mut changes)?;
+        refuse_lost_work(repo, &changes, &sparse, occupants)
     })
-    .map_err(filter_failure)
+}
+
+// Forced the filtered way a plain switch writes, overwrite not refuse.
+// The caller supplies forced: each one needs a different set outside the
+// cone, and computing it here would force the wrong one. NGG-4248 (F1).
+pub(crate) fn force_write_paths(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    tree: &Tree<'_>,
+    index: &mut Index,
+    touched: &BTreeSet<Vec<u8>>,
+    forced: &BTreeSet<Vec<u8>>,
+    fetches: LfsFetches,
+) -> Result<bool, Error> {
+    let changes = changes_for_touched(repo, tree, touched)?;
+    require_valid_paths(repo, changes.keys())?;
+    let sparse = SparsePatterns::read(repo, index)?;
+    let update = Update { repo, previous: None, tree, changes: &changes, sparse: &sparse };
+    restoring_on_failure(repo, &changes, environment, &[], || {
+        update.apply(index, environment, fetches, forced, &[])
+    })?;
+    remove_stray_sparse_files(repo, &changes, &sparse, forced)?;
+    Ok(sparse.is_configured()
+        && changes.iter().any(|(path, change)| {
+            change.new.is_some() && !sparse.contains(path) && !forced.contains(path)
+        }))
+}
+
+fn changes_for_touched(
+    repo: &Repository,
+    tree: &Tree<'_>,
+    touched: &BTreeSet<Vec<u8>>,
+) -> Result<Changes, Error> {
+    let index = repo.index().map_err(failed)?;
+    let mut changes = Changes::new();
+    for path in touched {
+        let native = bytes_path(path);
+        let old = index.get_path(native, 0).map(|entry| (entry.id, entry.mode));
+        let new = crate::tree_switch::optional_tree_entry(tree, native)?
+            .map(|entry| (entry.id(), entry.filemode() as u32));
+        changes.insert(path.clone(), Change { old, new });
+    }
+    Ok(changes)
+}
+
+fn remove_stray_sparse_files(
+    repo: &Repository,
+    changes: &Changes,
+    sparse: &SparsePatterns,
+    forced: &BTreeSet<Vec<u8>>,
+) -> Result<(), Error> {
+    if !sparse.is_configured() {
+        return Ok(());
+    }
+    let root = worktree(repo)?;
+    for (path, change) in changes {
+        if change.new.is_none() || sparse.contains(path) || forced.contains(path) {
+            continue;
+        }
+        let relative = bytes_path(path);
+        if crate::tree_switch::is_below_symlink(root, relative)? {
+            continue;
+        }
+        let target = root.join(relative);
+        match fs::symlink_metadata(&target) {
+            Ok(metadata) if !metadata.is_dir() => match fs::remove_file(&target) {
+                Ok(()) => {}
+                Err(error) if is_absent(&error) => {}
+                Err(error) => return Err(file_failed(&target, &error)),
+            },
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn fetch_missing_lfs_objects(
@@ -142,10 +308,14 @@ pub(crate) fn fetch_missing_lfs_objects(
     .map_err(filter_failure)
 }
 
-fn written<'a>(changes: &'a Changes, sparse: &SparsePatterns) -> Vec<(&'a Path, &'a Change)> {
+fn written<'a>(
+    changes: &'a Changes,
+    sparse: &SparsePatterns,
+    forced: &BTreeSet<Vec<u8>>,
+) -> Vec<(&'a Path, &'a Change)> {
     changes
         .iter()
-        .filter(|(path, change)| change.is_written(path, sparse))
+        .filter(|(path, change)| change.is_written(path, sparse) || forced.contains(*path))
         .map(|(path, change)| (bytes_path(path), change))
         .collect()
 }
@@ -174,13 +344,15 @@ pub(crate) fn fill_new_worktree(
     let changes = changes(&diff)?;
     require_valid_paths(repo, changes.keys())?;
     let sparse = SparsePatterns::read(repo, &index)?;
+    let forced = crate::tree_switch::conflicted_index_paths(&index);
     Update { repo, previous: None, tree: &tree, changes: &changes, sparse: &sparse }.apply(
         &mut index,
-        lock,
         environment,
         fetches,
+        &forced,
         &[],
-    )
+    )?;
+    commit_index(repo, environment, lock)
 }
 
 struct Update<'a> {
@@ -192,16 +364,19 @@ struct Update<'a> {
 }
 
 impl Update<'_> {
+    // forced carries the paths that are written although the sparse cone
+    // excludes them (a conflict, in the filtered switch; the caller's own
+    // policy, in a forced reset). NGG-4248 (F9, F1).
     fn apply(
         &self,
         index: &mut Index,
-        lock: IndexLock,
         environment: GitEnvironmentPolicy,
         fetches: LfsFetches,
+        forced: &BTreeSet<Vec<u8>>,
         conflicts: &[crate::tree_merge::ConflictStages],
     ) -> Result<(), Error> {
         let Self { repo, previous, tree, changes, sparse } = *self;
-        let written = written(changes, sparse);
+        let written = written(changes, sparse, forced);
         clear_replaced(repo, &written)?;
         with_filter_session(repo, environment, FilterUse::Checkout, &|| Ok(()), |session| {
             session.resume(fetches);
@@ -210,27 +385,32 @@ impl Update<'_> {
                 .filter(|(_, change)| !is_gitlink(change.new.or(change.old)))
                 .partition(|(path, _)| path.ends_with(ATTRIBUTES_FILE));
             write_files(repo, previous, tree, &attributes)?;
-            record(index, &unwritten_attributes(changes, sparse), sparse)?;
+            record(index, &unwritten_attributes(changes, sparse, forced), sparse, forced)?;
             session.request_early(repo, &filtered_files(files.iter().copied()))?;
             write_files(repo, previous, tree, &files)
         })
         .map_err(filter_failure)?;
         create_gitlinks(repo, &written)?;
-        record(index, changes, sparse)?;
+        record(index, changes, sparse, forced)?;
         // Stages the same index write that materialized the worktree, so a
         // crash between them never leaves conflict markers at stage 0 with
         // no MERGE_HEAD to resume them. NGG-4248 (review M L5).
         crate::tree_merge::stage_conflicts(index, conflicts)?;
-        commit_index(repo, environment, lock)
+        Ok(())
     }
 }
 
-fn unwritten_attributes(changes: &Changes, sparse: &SparsePatterns) -> Changes {
+fn unwritten_attributes(
+    changes: &Changes,
+    sparse: &SparsePatterns,
+    forced: &BTreeSet<Vec<u8>>,
+) -> Changes {
     changes
         .iter()
         .filter(|(path, change)| {
             bytes_path(path).ends_with(ATTRIBUTES_FILE)
-                && (change.new.is_none() || !change.is_written(path, sparse))
+                && (change.new.is_none()
+                    || (!change.is_written(path, sparse) && !forced.contains(*path)))
         })
         .map(|(path, change)| (path.clone(), *change))
         .collect()
@@ -258,11 +438,11 @@ fn refused(path: &[u8], reason: &str) -> Error {
     }
 }
 
-fn bytes_path(path: &[u8]) -> &Path {
+pub(crate) fn bytes_path(path: &[u8]) -> &Path {
     Path::new(OsStr::from_bytes(path))
 }
 
-fn is_gitlink(version: Option<Version>) -> bool {
+pub(crate) fn is_gitlink(version: Option<Version>) -> bool {
     version.is_some_and(|(_, mode)| mode == GITLINK_MODE)
 }
 
@@ -270,7 +450,7 @@ fn worktree(repo: &Repository) -> Result<&Path, Error> {
     repo.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKTREE.to_owned() })
 }
 
-fn changes(diff: &Diff<'_>) -> Result<Changes, Error> {
+pub(crate) fn changes(diff: &Diff<'_>) -> Result<Changes, Error> {
     let mut changes = Changes::new();
     for delta in diff.deltas() {
         let version = |file: &git2::DiffFile<'_>| (file.id(), u32::from(file.mode()));
@@ -321,6 +501,7 @@ fn refuse_lost_work(
     repo: &Repository,
     changes: &Changes,
     sparse: &SparsePatterns,
+    occupants: &BTreeSet<Vec<u8>>,
 ) -> Result<(), Error> {
     let root = worktree(repo)?;
     let removed: BTreeSet<&[u8]> = changes
@@ -345,8 +526,12 @@ fn refuse_lost_work(
     } else {
         BTreeSet::new()
     };
+    // An occupant this call is about to remove on the caller's behalf is
+    // not untracked work to protect; see F4(b) (NGG-4248).
     let is_removed = |path: &[u8]| {
-        removed.contains(path) || (ignore_case && folded.contains(&path.to_ascii_lowercase()))
+        removed.contains(path)
+            || occupants.iter().any(|occupant| occupant.as_slice() == path)
+            || (ignore_case && folded.contains(&path.to_ascii_lowercase()))
     };
     let mut parents = HashSet::new();
     for (path, change) in changes {
@@ -468,7 +653,12 @@ fn create_gitlinks(repo: &Repository, written: &[(&Path, &Change)]) -> Result<()
     Ok(())
 }
 
-fn record(index: &mut Index, changes: &Changes, sparse: &SparsePatterns) -> Result<(), Error> {
+fn record(
+    index: &mut Index,
+    changes: &Changes,
+    sparse: &SparsePatterns,
+    forced: &BTreeSet<Vec<u8>>,
+) -> Result<(), Error> {
     for (path, _) in changes.iter().filter(|(_, change)| change.new.is_none()) {
         for stage in INDEX_STAGES {
             if index.get_path(bytes_path(path), stage).is_some() {
@@ -489,7 +679,10 @@ fn record(index: &mut Index, changes: &Changes, sparse: &SparsePatterns) -> Resu
         entry.flags &= !IndexEntryFlag::VALID.bits();
         entry.flags_extended &=
             !(IndexEntryExtendedFlag::SKIP_WORKTREE | IndexEntryExtendedFlag::INTENT_TO_ADD).bits();
-        if !sparse.contains(path) {
+        // A conflicted path is force-included although it sits outside the
+        // sparse cone; see the forced set this shares with written() and
+        // unwritten_attributes(). NGG-4248 (F9).
+        if !sparse.contains(path) && !forced.contains(path) {
             entry.flags_extended |= IndexEntryExtendedFlag::SKIP_WORKTREE.bits();
         }
         index.add(&entry).map_err(failed)?;

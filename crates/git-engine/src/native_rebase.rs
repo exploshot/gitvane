@@ -318,6 +318,18 @@ pub(crate) fn added_path_collision(
     head: Oid,
     targets: &[Oid],
 ) -> Result<Option<PathBuf>, Error> {
+    Ok(added_path_collisions(repo, head, targets)?.into_iter().next())
+}
+
+// Every directory the target turns into a file is a separate collision
+// root; checking only the first leaves a later one to reach libgit2's own
+// checkout mid-way through, which gives a half-changed worktree. NGG-4248
+// (F4a).
+pub(crate) fn added_path_collisions(
+    repo: &Repository,
+    head: Oid,
+    targets: &[Oid],
+) -> Result<Vec<PathBuf>, Error> {
     let failed = |error: git2::Error| git_err(OPERATION, error);
     let tree = |oid| match repo.find_object(oid, None).and_then(|object| object.peel_to_tree()) {
         Ok(tree) => Ok(tree),
@@ -327,6 +339,7 @@ pub(crate) fn added_path_collision(
     let tracked = TrackedPaths::read(repo)?;
     let current = tree(head)?;
     let mut checked = BTreeSet::new();
+    let mut collisions = Vec::new();
     for target in targets {
         let diff =
             repo.diff_tree_to_tree(Some(&current), Some(&tree(*target)?), None).map_err(failed)?;
@@ -342,11 +355,11 @@ pub(crate) fn added_path_collision(
             if let Some(path) =
                 occupant(workdir, added, submodule, &|path: &Path| Ok(tracked.contains(path)))?
             {
-                return Ok(Some(path));
+                collisions.push(path);
             }
         }
     }
-    Ok(None)
+    Ok(collisions)
 }
 
 struct TrackedPaths {

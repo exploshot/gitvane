@@ -124,6 +124,9 @@ mod discard;
 mod file_inspection;
 #[path = "../first_parent_history.rs"]
 mod first_parent_history;
+#[cfg(unix)]
+#[path = "../forced_write_filters.rs"]
+mod forced_write_filters;
 #[path = "../git_subprocess_binding.rs"]
 mod git_subprocess_binding;
 #[path = "../gitmodules_safe_write.rs"]

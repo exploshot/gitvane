@@ -12,8 +12,8 @@ use std::{
 };
 
 use git2::{
-    AttrCheckFlags, CheckoutNotificationType, Diff, Index, Object, ObjectType, Oid, Repository,
-    Tree, build::CheckoutBuilder,
+    AttrCheckFlags, CheckoutNotificationType, Index, Object, ObjectType, Oid, Repository, Tree,
+    build::CheckoutBuilder,
 };
 use shared_errors::{CheckoutFilterRefusal, Error};
 
@@ -26,7 +26,9 @@ use crate::{
     path_identity::{decode, encode},
     repository::{git_err, open_repository_path},
     status::edited_paths,
-    worktree_update::{read_stat, update_worktree},
+    worktree_update::{
+        Change, Changes, Version, bytes_path, is_gitlink, read_stat, update_worktree,
+    },
 };
 
 const OPERATION: &str = "checkout_filters";
@@ -194,7 +196,7 @@ pub(crate) fn materialize(
         Err(error) if NO_HEAD_ERRORS.contains(&error.code()) => None,
         Err(error) => return Err(git_err(OPERATION, error)),
     };
-    update_worktree(repo, previous.as_ref(), &tree, environment, &[])
+    update_worktree(repo, previous.as_ref(), &tree, environment, &[], &BTreeSet::new())
 }
 
 pub(crate) fn materialize_from(
@@ -203,8 +205,9 @@ pub(crate) fn materialize_from(
     tree: &Tree<'_>,
     environment: GitEnvironmentPolicy,
     conflicts: &[crate::tree_merge::ConflictStages],
+    occupants: &BTreeSet<Vec<u8>>,
 ) -> Result<(), Error> {
-    update_worktree(repo, previous, tree, environment, conflicts)
+    update_worktree(repo, previous, tree, environment, conflicts, occupants)
 }
 
 pub(crate) fn write_filtered<'a>(
@@ -246,9 +249,20 @@ enum Before {
 
 type Backup = BTreeMap<String, Before>;
 
+fn is_gitlink_or_absent(version: Option<Version>) -> bool {
+    version.is_none() || is_gitlink(version)
+}
+
+// A path backs up only when at least one side is a real file; a path that
+// is a gitlink on every side it has (or absent on the other) is a
+// submodule boundary, not plain file content to restore. See NGG-4248 (F1).
+fn touches_content(change: &Change) -> bool {
+    !(is_gitlink_or_absent(change.old) && is_gitlink_or_absent(change.new))
+}
+
 pub(crate) fn restoring_on_failure(
     repo: &Repository,
-    diff: &Diff<'_>,
+    changes: &Changes,
     environment: GitEnvironmentPolicy,
     also_written: &[(PathBuf, Oid)],
     write: impl FnOnce() -> Result<(), Error>,
@@ -258,55 +272,51 @@ pub(crate) fn restoring_on_failure(
         tempfile::Builder::new().prefix(KEPT_PREFIX).tempdir_in(repo.path()).map_err(io_error)?;
     let mut backup = Backup::new();
     let mut files = HashMap::new();
-    for delta in diff.deltas() {
+    for (path, change) in changes {
         cancellation()?;
-        for file in [delta.old_file(), delta.new_file()] {
-            if file.mode() == git2::FileMode::Commit {
-                continue;
-            }
-            if let Some(path) = file.path() {
-                let relative = encode(path.as_os_str().as_bytes());
-                if backup.contains_key(&relative) {
-                    continue;
+        if !touches_content(change) {
+            continue;
+        }
+        let relative = encode(path);
+        if backup.contains_key(&relative) {
+            continue;
+        }
+        let path = crate::validation::validated_diff_index_entry_path(repo, &relative)?;
+        let saved = directory.path().join(backup.len().to_string());
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_file() || metadata.is_symlink() => {
+                let known = files.entry((metadata.dev(), metadata.ino()));
+                if let Entry::Occupied(known) = &known {
+                    let known: &String = known.get();
+                    if !is_name_on_disk(repo, &relative)? {
+                        backup.insert(relative, Before::OtherName);
+                        continue;
+                    }
+                    if !is_name_on_disk(repo, known)? {
+                        backup.insert(known.clone(), Before::OtherName);
+                    }
                 }
-                let path = crate::validation::validated_diff_index_entry_path(repo, &relative)?;
-                let saved = directory.path().join(backup.len().to_string());
-                match fs::symlink_metadata(&path) {
-                    Ok(metadata) if metadata.is_file() || metadata.is_symlink() => {
-                        let known = files.entry((metadata.dev(), metadata.ino()));
-                        if let Entry::Occupied(known) = &known {
-                            let known: &String = known.get();
-                            if !is_name_on_disk(repo, &relative)? {
-                                backup.insert(relative, Before::OtherName);
-                                continue;
-                            }
-                            if !is_name_on_disk(repo, known)? {
-                                backup.insert(known.clone(), Before::OtherName);
-                            }
-                        }
-                        known.insert_entry(relative.clone());
-                        copy_entry(&path, &saved).map_err(io_error)?;
-                        backup.insert(relative, Before::Saved(saved));
-                    }
-                    Ok(metadata) if metadata.is_dir() => {
-                        backup.insert(relative, Before::Directory);
-                    }
-                    Ok(_) => {}
-                    Err(error) if ABSENT_PATH_KINDS.contains(&error.kind()) => {
-                        backup.insert(relative, Before::Absent);
-                    }
-                    Err(error) => return Err(io_error(error)),
-                }
+                known.insert_entry(relative.clone());
+                copy_entry(&path, &saved).map_err(io_error)?;
+                backup.insert(relative, Before::Saved(saved));
             }
+            Ok(metadata) if metadata.is_dir() => {
+                backup.insert(relative, Before::Directory);
+            }
+            Ok(_) => {}
+            Err(error) if ABSENT_PATH_KINDS.contains(&error.kind()) => {
+                backup.insert(relative, Before::Absent);
+            }
+            Err(error) => return Err(io_error(error)),
         }
     }
-    let staged = staged_ids(repo, diff)?;
+    let staged = staged_ids(repo, changes)?;
     if let Err(error) = write() {
-        if staged_ids(repo, diff)? != staged {
+        if staged_ids(repo, changes)? != staged {
             return Err(error);
         }
         let ignores_case = ignores_case(repo)?;
-        let written = written_ids(diff, also_written, ignores_case);
+        let written = written_ids(changes, also_written, ignores_case);
         let (failures, set_aside) =
             put_back(repo, &backup, &written, environment, ignores_case, directory.path());
         if !failures.is_empty() {
@@ -359,12 +369,12 @@ pub(crate) fn ignores_case(repo: &Repository) -> Result<bool, Error> {
     }
 }
 
-fn written_ids(diff: &Diff<'_>, also_written: &[(PathBuf, Oid)], ignores_case: bool) -> Written {
-    let targets = diff
-        .deltas()
-        .filter_map(|delta| {
-            let file = delta.new_file();
-            Some((file.path()?.to_path_buf(), file.id()))
+fn written_ids(changes: &Changes, also_written: &[(PathBuf, Oid)], ignores_case: bool) -> Written {
+    let targets = changes
+        .iter()
+        .filter_map(|(path, change)| {
+            let (id, _mode) = change.new?;
+            Some((bytes_path(path).to_path_buf(), id))
         })
         .chain(also_written.iter().cloned());
     let mut written = Written::new();
@@ -678,13 +688,12 @@ fn remove_entry(path: &Path) -> std::io::Result<()> {
     }
 }
 
-fn staged_ids(repo: &Repository, diff: &Diff<'_>) -> Result<Vec<Option<Oid>>, Error> {
+fn staged_ids(repo: &Repository, changes: &Changes) -> Result<Vec<Option<Oid>>, Error> {
     let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
     index.read(true).map_err(|error| git_err(OPERATION, error))?;
-    Ok(diff
-        .deltas()
-        .filter_map(|delta| delta.new_file().path().or_else(|| delta.old_file().path()))
-        .map(|path| index.get_path(path, 0).map(|entry| entry.id))
+    Ok(changes
+        .keys()
+        .map(|path| index.get_path(bytes_path(path), 0).map(|entry| entry.id))
         .collect())
 }
 

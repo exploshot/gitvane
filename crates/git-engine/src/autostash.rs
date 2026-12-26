@@ -132,15 +132,40 @@ pub(crate) fn create_autostash(
     let stash = write_commit_object(repo, policy, &draft, None)?;
     atomic_write::publish(&to.path(repo), format!("{stash}\n").as_bytes(), true)
         .map_err(|error| failure(&error.to_string()))?;
-    tree_switch::reset_worktree_to(
-        repo,
-        policy,
-        head.tree_id(),
-        tree_switch::AssumedUnchanged::Keep,
-    )?;
-    tree_switch::reset_index_to(repo, policy, head.tree_id())?;
+    if let Err(error) = reset_worktree_and_index(repo, policy, head.tree_id()) {
+        return Err(recover_or_discard_autostash(repo, policy, to, stash, error));
+    }
     change.complete();
     Ok(Some(stash))
+}
+
+fn reset_worktree_and_index(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    target: Oid,
+) -> Result<(), Error> {
+    tree_switch::reset_worktree_to(repo, policy, target, tree_switch::AssumedUnchanged::Keep)?;
+    tree_switch::reset_index_to(repo, policy, target)
+}
+
+// A failed reset's progress cannot be told reliably, so the stash is kept
+// reachable on refs/stash before the state file is removed. NGG-4248 (F3).
+fn recover_or_discard_autostash(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    to: AutostashFile,
+    stash: Oid,
+    error: Error,
+) -> Error {
+    if let Err(cleanup) = keep_in_stash(repo, policy, stash) {
+        return error.with_cleanup(cleanup);
+    }
+    match to.remove(repo) {
+        Ok(()) => error.with_cleanup(failure("the changes were kept on refs/stash")),
+        Err(cleanup) => {
+            error.with_cleanup(failure("the changes were kept on refs/stash")).with_cleanup(cleanup)
+        }
+    }
 }
 
 pub(crate) fn apply_autostash(
@@ -177,11 +202,14 @@ pub(crate) fn apply_autostash(
     let applied =
         apply_merge(repo, policy, head.id(), &merged, IgnoredFiles::Keep).and_then(|()| {
             if merged.conflicts.is_empty() {
-                tree_switch::write_outside_cone(repo, head.tree_id(), merged.tree)?;
+                tree_switch::write_outside_cone(repo, policy, head.tree_id(), merged.tree)?;
             }
             Ok(())
         });
     if let Err(error) = applied {
+        // An outside-cone edit lives only in the stash until this write
+        // succeeds; a duplicate stash entry is fine, losing it is not.
+        // NGG-4248 (F11).
         tracing::warn!(%error, "autostash reapply failed; keeping the changes in the stash");
         return end_kept_in_stash(repo, policy, from, stash, change);
     }

@@ -35,6 +35,13 @@ pub struct UnverifiedComment {
     pub note: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalReviewOutbound {
+    pub message: Option<String>,
+    pub not_included: Vec<String>,
+}
+
 struct OpenNote {
     key: CommentKey,
     author: LocalReviewAuthor,
@@ -91,12 +98,18 @@ pub fn read_local_review_message(
     repository: &Path,
     store: &SqlStore,
     id: &LocalPullRequestId,
-) -> Result<Option<String>> {
+) -> Result<LocalReviewOutbound> {
     match read_snapshot(repository, store, id)? {
         LocalReviewSnapshotRead::Found {
             threads: LocalReviewThreadListOutcome::Listed { result },
             ..
-        } => Ok(local_review_message(id.as_str(), &result.threads, &BTreeSet::new())),
+        } => Ok(LocalReviewOutbound {
+            message: local_review_message(id.as_str(), &result.threads, &BTreeSet::new()),
+            not_included: unverified_comments(&result.threads)
+                .into_iter()
+                .map(|comment| comment.note)
+                .collect(),
+        }),
         LocalReviewSnapshotRead::Found {
             threads: LocalReviewThreadListOutcome::Refused { reason },
             ..

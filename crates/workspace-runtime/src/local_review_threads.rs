@@ -1,9 +1,11 @@
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{
     CreateLocalReviewThreadRequest, ListLocalReviewThreadsRequest, LocalPullRequestRevisionOid,
-    LocalReviewAnchorOutcome, LocalReviewComment, LocalReviewThread, LocalReviewThreadListOutcome,
-    LocalReviewThreadListing, LocalReviewThreadMutation, LocalReviewThreadMutationOutcome,
-    LocalReviewThreadRefusal, ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest,
+    LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewComment, LocalReviewThread,
+    LocalReviewThreadListOutcome, LocalReviewThreadListing, LocalReviewThreadMutation,
+    LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal, ReplyLocalReviewThreadRequest,
+    ResolveLocalReviewThreadRequest,
 };
 use store::SqlStore;
 use team_docs::{
@@ -11,13 +13,20 @@ use team_docs::{
     ReviewThreadDocument, ThreadAnchor,
 };
 
-use crate::branch_review::{ReviewScope, persist_scoped};
+use crate::branch_review::{ReviewScope, persist_scoped, scoped_name};
 use crate::local_review_import::{
     author_name, comment_meta, import, malformed_record, migrated_revision_oid, migration_failure,
-    read_author,
 };
 
 const NO_CURRENT_ANCHOR: &str = "no anchor for the current head";
+
+// Kept on this computer only: a shared document can claim any author.
+fn own_digest(scope: &ReviewScope, thread_id: &str, comment_id: &str, body: &str) -> String {
+    let parts = [&scoped_name::<Threads>(scope), thread_id, comment_id, body];
+    let digest =
+        parts.iter().fold(Sha256::new(), |hash, part| hash.chain_update(part).chain_update([0]));
+    format!("{:x}", digest.finalize())
+}
 
 fn document_refusal(reason: &TeamDocumentRejection) -> Option<LocalReviewThreadRefusal> {
     match reason {
@@ -41,7 +50,11 @@ fn refused(reason: LocalReviewThreadRefusal) -> LocalReviewThreadMutationOutcome
     LocalReviewThreadMutationOutcome::Refused { reason }
 }
 
-pub(crate) fn shared_thread(thread: ReviewThread, head: &str) -> Result<LocalReviewThread> {
+fn shared_thread(
+    thread: ReviewThread,
+    head: &str,
+    is_own: impl Fn(&str, &str, &str) -> Result<bool>,
+) -> Result<LocalReviewThread> {
     let (anchor, anchor_outcome) =
         match thread.anchors.iter().find(|candidate| candidate.anchor.head_oid == head) {
             Some(placed) => (placed.anchor.clone(), placed.outcome.clone()),
@@ -58,8 +71,14 @@ pub(crate) fn shared_thread(thread: ReviewThread, head: &str) -> Result<LocalRev
         .into_iter()
         .map(|comment| {
             let meta = comment.meta.ok_or_else(malformed_record)?;
+            let author = match meta.kind {
+                LocalReviewAuthor::Human if !is_own(&thread.id, &comment.id, &comment.body)? => {
+                    LocalReviewAuthor::Unverified
+                }
+                known => known,
+            };
             Ok(LocalReviewComment {
-                author: read_author(&comment.author, meta.kind),
+                author,
                 id: comment.id,
                 body: comment.body,
                 created_at: meta.created_at,
@@ -110,11 +129,7 @@ impl<'a> ReviewThreads<'a> {
     }
 
     pub fn threads(&self) -> Result<Vec<LocalReviewThread>> {
-        self.document
-            .threads()?
-            .into_iter()
-            .map(|thread| shared_thread(thread, &self.record.head_oid))
-            .collect()
+        self.document.threads()?.into_iter().map(|thread| self.read(thread)).collect()
     }
 
     pub fn listing(
@@ -155,6 +170,8 @@ impl<'a> ReviewThreads<'a> {
                 max_bytes: MAX_COMMENT_BODY_BYTES as u64,
             }));
         }
+        let ids = (&request.thread_id, &request.comment_id);
+        self.remember(ids, &request.body, &request.author)?;
         self.apply(&request.thread_id, |document| {
             document.open_thread(&request.thread_id, &ThreadAnchor::kept(anchor))?;
             document.add_comment(
@@ -174,6 +191,8 @@ impl<'a> ReviewThreads<'a> {
         if let Some(reason) = self.closed(&request.expected_revision_oid, true) {
             return Ok(refused(reason));
         }
+        let ids = (&request.thread_id, &request.comment_id);
+        self.remember(ids, &request.body, &request.author)?;
         self.apply(&request.thread_id, |document| {
             document.add_comment(
                 &request.thread_id,
@@ -197,6 +216,26 @@ impl<'a> ReviewThreads<'a> {
         }
         self.apply(&request.thread_id, |document| {
             document.set_resolved(&request.thread_id, request.resolved)
+        })
+    }
+
+    fn remember(
+        &self,
+        (thread_id, comment_id): (&str, &str),
+        body: &str,
+        author: &LocalReviewAuthor,
+    ) -> Result<()> {
+        if *author != LocalReviewAuthor::Human {
+            return Ok(());
+        }
+        let digest = own_digest(&self.scope, thread_id, comment_id, body);
+        store::record_own_review_comment(self.store, &digest)
+    }
+
+    fn read(&self, thread: ReviewThread) -> Result<LocalReviewThread> {
+        shared_thread(thread, &self.record.head_oid, |thread_id, comment_id, body| {
+            let digest = own_digest(&self.scope, thread_id, comment_id, body);
+            store::is_own_review_comment(self.store, &digest)
         })
     }
 
@@ -249,7 +288,7 @@ impl<'a> ReviewThreads<'a> {
         Ok(LocalReviewThreadMutationOutcome::Updated {
             result: Box::new(LocalReviewThreadMutation {
                 revision_oid: LocalPullRequestRevisionOid::new(revision_oid),
-                thread: shared_thread(thread, &self.record.head_oid)?,
+                thread: self.read(thread)?,
                 projection_failure,
             }),
         })

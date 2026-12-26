@@ -300,9 +300,10 @@ pub use durable::{
     DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, get_app_settings,
     get_app_update_preferences, get_password_vault, get_pull_request_panes, get_review_panes,
     get_scheduled_advisory_corpus_snapshot, get_terminal_panel_height, get_window_bounds,
-    get_workspace_session, put_app_settings, put_app_update_preferences, put_password_vault,
-    put_pull_request_panes, put_review_panes, put_terminal_panel_height, put_window_bounds,
-    put_workspace_session, store_identity, update_app_settings,
+    get_workspace_session, is_own_review_comment, put_app_settings, put_app_update_preferences,
+    put_password_vault, put_pull_request_panes, put_review_panes, put_terminal_panel_height,
+    put_window_bounds, put_workspace_session, record_own_review_comment, store_identity,
+    update_app_settings,
 };
 pub use explain_cache::{
     EXPLAIN_ANSWERS_PER_REPOSITORY_BUDGET, ExplainAnswerKey, forget_explain_answers,

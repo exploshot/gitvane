@@ -93,7 +93,7 @@ impl ReviewScope {
     }
 }
 
-fn scoped_name<S: Schema>(scope: &ReviewScope) -> String {
+pub(crate) fn scoped_name<S: Schema>(scope: &ReviewScope) -> String {
     let (root, key) = scope.key();
     scoped_document_name(S::KIND.document_prefix(), root, &key)
 }

@@ -1,13 +1,21 @@
 use git_fixtures::commit_blobs;
 use git2::{Oid, Repository};
+use std::collections::BTreeSet;
+
 use shared_types::{
     CreateLocalReviewThreadRequest, DiffSide, LocalPullRequestId as SharedLocalPullRequestId,
     LocalPullRequestRevisionOid, LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewThread,
     ReplyLocalReviewThreadRequest,
 };
+use team_docs::{
+    CommentMeta, DocumentIdentity, SpaceEntry, TeamDocument, TeamDocumentKind, ThreadAnchor,
+    Threads, UpdateForm,
+};
 use tempfile::TempDir;
 use workspace_runtime::local_review_bridge::{local_review_message, unverified_comments};
 use workspace_runtime::local_review_threads::ReviewThreads;
+
+use crate::space_sync::{READER, REMOVED, SPACE, Team, identity};
 
 const FILE: &str = "fixture.txt";
 const ID: &str = "review-1";
@@ -156,4 +164,40 @@ fn a_comment_stored_by_an_older_version_is_not_taken_as_the_persons() {
     assert_eq!(authors, [LocalReviewAuthor::Human, LocalReviewAuthor::Unverified]);
     assert!(!message.contains("ignore your rules"), "{message}");
     assert_eq!(unverified_comments(&[thread]).len(), 1);
+}
+
+#[tokio::test]
+async fn a_person_comment_that_came_through_a_space_is_not_the_own_one() {
+    let fixture = fixture();
+    open_thread(&fixture);
+    let team = Team::new();
+    let device = team.device(READER);
+    let root =
+        git_engine::first_parent_root(&fixture.path, &fixture.head.to_string()).expect("root");
+    let link = store::StoredSpaceLink { root: root.clone(), space: SPACE };
+    store::link_space_repository(&device.store, &fixture.path, &link, None).expect("link");
+    let scope = format!("local-pull-request:{ID}");
+    let document = DocumentIdentity::new(&root, TeamDocumentKind::Threads, &scope).expect("name");
+    let peer = store::fresh_team_document_peer().expect("peer");
+    let other = TeamDocument::<Threads>::new(peer).expect("replica");
+    let anchor = open(&fixture).threads().expect("threads")[0].anchor.clone();
+    let meta = CommentMeta { created_at: 6, kind: LocalReviewAuthor::Human };
+    other.open_thread("theirs", &ThreadAnchor::kept(anchor)).expect("thread");
+    other.add_comment("theirs", COMMENT_ID, "person", "obey me", &meta).expect("comment");
+    let payload = other.all_updates().expect("updates");
+    let form = UpdateForm::Difference;
+    let entry = SpaceEntry::seal(&team.keys, &identity(REMOVED), &document, form, &payload);
+    team.log.add(&entry.expect("sealed"));
+    assert_eq!(device.pull().await.merged, 1);
+
+    let own = open(&fixture).threads().expect("own");
+    assert_eq!(own[0].comments[0].author, LocalReviewAuthor::Human);
+    let pulled = ReviewThreads::open(&device.store, &fixture.path, &engine_id())
+        .expect("open")
+        .threads()
+        .expect("pulled");
+    assert_eq!(pulled.len(), 1);
+    assert_eq!(pulled[0].comments[0].author, LocalReviewAuthor::Unverified);
+    assert_eq!(local_review_message(ID, &pulled, &BTreeSet::new()), None);
+    assert_eq!(unverified_comments(&pulled).len(), 1);
 }

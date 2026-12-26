@@ -6,7 +6,8 @@ use serde::de::DeserializeOwned;
 use shared_errors::{AgentBusRejection, AgentRunError, Error};
 use shared_types::agent_bus::{
     BusConversationPage, BusDelivery, BusDeliveryId, BusMailbox, BusMessage, BusPage,
-    BusPageRequest, BusPrincipalId, BusReceipt, MailboxMode, SendBusMessageRequest,
+    BusPageRequest, BusPrincipalId, BusReceipt, BusReviewBridge, MailboxMode,
+    SendBusMessageRequest,
 };
 use shared_types::agent_runtime::AgentRunId;
 use std::path::Path;
@@ -55,6 +56,7 @@ const REPOSITORY_REQUIRED: &str = "bridge-local needs a repository";
 const LOCAL_ID_HELP: &str = "Local pull request id";
 const SEND_NOW_HELP: &str = "Send the printed message; without it nothing is sent";
 const NO_OPEN_COMMENTS: &str = "no open comments of yours on this local review";
+const NOT_INCLUDED_HEADING: &str = "Not included, not written on this computer:";
 const BRIDGE_LOCAL_COMMAND: &str = "agent.bus.bridge-local";
 const BODY_HELP: &str = "Review comment body";
 const JSON_VALUE: &str = "JSON";
@@ -299,15 +301,38 @@ async fn bridge_local(
     send: bool,
 ) -> Result<Output, Failure> {
     let local_id = shared_types::LocalPullRequestId::new(id);
-    let message = read_local_review_message(Path::new(&repository), store, &local_id)?
-        .ok_or_else(|| Error::Validation { reason: NO_OPEN_COMMENTS.to_owned() })?;
+    let outbound = read_local_review_message(Path::new(&repository), store, &local_id)?;
+    let apart = listed_apart(&outbound.not_included);
+    let Some(message) = outbound.message.clone() else {
+        if send || apart.is_empty() {
+            let reason = format!("{NO_OPEN_COMMENTS}{apart}");
+            return Err(Error::Validation { reason }.into());
+        }
+        return Output::new(BRIDGE_LOCAL_COMMAND, &outbound, apart);
+    };
     if !send {
-        return Output::new(BRIDGE_LOCAL_COMMAND, &message, message.clone());
+        return Output::new(BRIDGE_LOCAL_COMMAND, &outbound, format!("{message}{apart}"));
     }
     let run = receiving_run(service, store, repository.clone(), id).await?;
     let bridge = bridge_local_review(service, store, repository, id, message, run).await?;
-    let text = views::review_bridge(&bridge);
-    Output::new(BRIDGE_LOCAL_COMMAND, &bridge, text)
+    let text = format!("{}{apart}", views::review_bridge(&bridge));
+    let sent = SentReview { bridge, not_included: outbound.not_included };
+    Output::new(BRIDGE_LOCAL_COMMAND, &sent, text)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SentReview {
+    #[serde(flatten)]
+    bridge: BusReviewBridge,
+    not_included: Vec<String>,
+}
+
+fn listed_apart(notes: &[String]) -> String {
+    if notes.is_empty() {
+        return String::new();
+    }
+    format!("\n\n{NOT_INCLUDED_HEADING}\n\n{}", notes.join("\n\n"))
 }
 
 pub async fn run_with_service(

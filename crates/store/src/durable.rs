@@ -35,6 +35,7 @@ const TERMINAL_PANEL_HEIGHT_KEY: &str = "terminal_panel_height";
 const PASSWORD_VAULT_KEY_PREFIX: &str = "password_vault/";
 const WINDOW_BOUNDS_KEY: &str = "window_bounds";
 const APP_UPDATES_KEY: &str = "app_updates";
+const OWN_REVIEW_COMMENT_KEY_PREFIX: &str = "own_review_comment/";
 const WINDOW_BOUNDS_OPERATION: &str = "window_bounds_validate";
 const WINDOW_BOUNDS_UNUSABLE: &str = "saved window size is not positive and finite";
 
@@ -179,6 +180,15 @@ pub fn store_identity(database: &StoreHandle, store: &SqlStore) -> Result<StoreI
         app_settings_rows: u64::from(get_app_settings(store)?.is_some()),
         workspace_session_rows: count_records(store, &WORKSPACE_SESSION)?,
     })
+}
+
+pub fn record_own_review_comment(store: &SqlStore, digest: &str) -> Result<(), Error> {
+    write_record(store, &APP_SETTINGS, &format!("{OWN_REVIEW_COMMENT_KEY_PREFIX}{digest}"), &true)
+}
+
+pub fn is_own_review_comment(store: &SqlStore, digest: &str) -> Result<bool, Error> {
+    let key = format!("{OWN_REVIEW_COMMENT_KEY_PREFIX}{digest}");
+    Ok(read_record::<bool>(store, &APP_SETTINGS, &key)? == Some(true))
 }
 
 fn read_record<T: DeserializeOwned + Send + 'static>(

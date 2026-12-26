@@ -62,15 +62,12 @@ fn add_worktree_with_placement_internal(
     let parent = target_path
         .parent()
         .ok_or_else(|| invalid_worktree(ADD_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?;
-    if let Err(error) = std::fs::create_dir_all(parent) {
-        let original = worktree_err(ADD_OPERATION, &error.to_string());
-        return Err(with_rollback(original, rollback_directories(&created_parents)));
-    }
     let existed = target_path.is_dir();
-    if target_path.is_dir()
-        && let Err(error) = std::fs::remove_dir(&target_path)
-    {
-        let original = worktree_err(ADD_OPERATION, &error.to_string());
+    let prepared = std::fs::create_dir_all(parent)
+        .and_then(|()| if existed { Ok(()) } else { std::fs::create_dir(&target_path) })
+        .and_then(|()| std::fs::remove_dir(&target_path));
+    if let Err(error) = prepared {
+        let original = add_refused(&target_path, add_refusal(&error));
         return Err(with_rollback(original, rollback_directories(&created_parents)));
     }
     let mut rollback = AddRollback {
@@ -128,7 +125,12 @@ fn add_worktree_with_placement_internal(
         Ok(worktree) => worktree,
         Err(err) => {
             let preserve_paths = err.code() == ErrorCode::Exists;
-            let original = git_err(ADD_OPERATION, err);
+            let original = if preserve_paths {
+                git_err(ADD_OPERATION, err)
+            } else {
+                let reason = WorktreeAddRefusal::Failed(err.message().to_owned());
+                disk_full_refusal(&target_path, add_refused(&target_path, reason))
+            };
             return Err(with_rollback(original, rollback_add(&repo, &rollback, preserve_paths)));
         }
     };
@@ -136,6 +138,7 @@ fn add_worktree_with_placement_internal(
     if !matches!(placement, AddPlacement::Agent(_))
         && let Err(original) = check_out_new_worktree(&git_dir, environment)
     {
+        let original = disk_full_refusal(&target_path, original);
         return Err(with_rollback(original, rollback_add(&repo, &rollback, false)));
     }
     if run_hook {
@@ -723,18 +726,23 @@ fn remove_created_directory(path: &Path) -> Result<(), Error> {
     std::fs::remove_dir_all(path).map_err(prune_error)
 }
 
-fn remove_unlinked_partial_add(admin: &Path, target: &Path) -> Result<(), Error> {
+pub(super) fn remove_unlinked_partial_add(admin: &Path, target: &Path) -> Result<(), Error> {
     if directory_missing(admin, PRUNE_OPERATION)? {
         return Ok(());
     }
-    let target_link = read_worktree_link(&target.join(GITLINK_FILE))?;
-    if target_link.is_some() {
+    let gitlink = target.join(GITLINK_FILE);
+    let ours =
+        |link: &str| link.strip_prefix(GITDIR_PREFIX).is_some_and(|path| Path::new(path) == admin);
+    let admin_link = read_worktree_link(&admin.join(GITDIR_FILE))?;
+    if admin_link.as_ref().is_some_and(|link| !link.is_empty() && Path::new(link) != gitlink) {
         return Ok(());
     }
-    let mut entries = std::fs::read_dir(admin).map_err(prune_error)?;
-    if let Some(entry) = entries.next() {
-        entry.map_err(prune_error)?;
+    let target_link = read_worktree_link(&gitlink)?;
+    if target_link.as_ref().is_some_and(|link| !link.is_empty() && !ours(link)) {
         return Ok(());
+    }
+    if target_link.is_some() {
+        std::fs::remove_file(&gitlink).map_err(prune_error)?;
     }
     let target_exists =
         present(std::fs::symlink_metadata(target))?.is_some_and(|metadata| metadata.is_dir());
@@ -745,7 +753,40 @@ fn remove_unlinked_partial_add(admin: &Path, target: &Path) -> Result<(), Error>
             Err(error) => return Err(worktree_err(PRUNE_OPERATION, &error.to_string())),
         }
     }
-    std::fs::remove_dir(admin).map_err(prune_error)
+    let proven = admin_link.is_some() || target_link.is_some();
+    let removed = if proven { std::fs::remove_dir_all(admin) } else { std::fs::remove_dir(admin) };
+    match removed {
+        Err(error) if error.kind() != std::io::ErrorKind::DirectoryNotEmpty => {
+            Err(prune_error(error))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn disk_full_refusal(path: &Path, error: Error) -> Error {
+    if error.to_string().contains(DISK_FULL_DETAIL) {
+        add_refused(path, WorktreeAddRefusal::DiskFull)
+    } else {
+        error
+    }
+}
+
+fn add_refused(path: &Path, reason: WorktreeAddRefusal) -> Error {
+    Error::WorktreeAddRefused { path: path.display().to_string(), reason }
+}
+
+fn add_refusal(error: &std::io::Error) -> WorktreeAddRefusal {
+    use std::io::ErrorKind;
+    match error.kind() {
+        ErrorKind::DirectoryNotEmpty => WorktreeAddRefusal::FolderInUse,
+        ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::AlreadyExists => {
+            WorktreeAddRefusal::ParentUnavailable
+        }
+        ErrorKind::PermissionDenied => WorktreeAddRefusal::PermissionDenied,
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => WorktreeAddRefusal::DiskFull,
+        ErrorKind::ReadOnlyFilesystem => WorktreeAddRefusal::ReadOnly,
+        _ => WorktreeAddRefusal::Failed(error.to_string()),
+    }
 }
 
 fn delete_created_branch(
@@ -936,12 +977,12 @@ fn resolve_add_worktree_path(
     }
     match std::fs::symlink_metadata(&target) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-            Err(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_NOT_EMPTY_DIRECTORY))
+            Err(add_refused(&target, WorktreeAddRefusal::FolderInUse))
         }
         Ok(_) => {
             let mut entries = std::fs::read_dir(&target).map_err(add_error)?;
             if entries.next().is_some() {
-                return Err(invalid_worktree(ADD_OPERATION, WORKTREE_PATH_NOT_EMPTY_DIRECTORY));
+                return Err(add_refused(&target, WorktreeAddRefusal::FolderInUse));
             }
             Ok(target)
         }
@@ -1088,6 +1129,9 @@ fn canonicalize_missing_target_or_absent(
                 ancestor = ancestor
                     .parent()
                     .ok_or_else(|| invalid_worktree(operation, WORKTREE_PATH_HAS_NO_PARENT))?;
+            }
+            Err(error) if operation == ADD_OPERATION => {
+                return Err(add_refused(candidate, add_refusal(&error)));
             }
             Err(error) => return Err(worktree_err(operation, &error.to_string())),
         }

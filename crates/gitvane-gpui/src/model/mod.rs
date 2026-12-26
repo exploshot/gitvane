@@ -774,8 +774,8 @@ pub use working_tree::{
 pub use workspace_runtime::repository_insights::period_start;
 pub use worktree_health::{WorktreeFailure, WorktreeHealth};
 pub use worktree_modal::{
-    WorktreeCreateDraft, WorktreeEntry, WorktreeGroup, WorktreeListRow, WorktreeModalAction,
-    WorktreeModalModel, worktree_entries, worktree_list_rows,
+    WorktreeCreateDraft, WorktreeCreateNotice, WorktreeEntry, WorktreeGroup, WorktreeListRow,
+    WorktreeModalAction, WorktreeModalModel, worktree_entries, worktree_list_rows,
 };
 pub use worktree_overlap::worktree_overlap_hints;
 

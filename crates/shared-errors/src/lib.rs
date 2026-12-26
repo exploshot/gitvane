@@ -18,8 +18,11 @@ mod copy;
 mod oauth_session;
 pub use oauth_session::OAuthSessionStartFailure;
 mod nested_reason;
+mod worktree_add;
 mod worktree_path;
 pub use nested_reason::NestedReason;
+pub use worktree_add::WorktreeAddRefusal;
+use worktree_add::worktree_add_message;
 pub use worktree_path::WorktreePathState;
 use worktree_path::registered_worktree_message;
 mod merge_recovery;
@@ -983,6 +986,9 @@ pub enum Error {
         check: Box<Error>,
         cleanup: Box<Error>,
     },
+
+    #[error("{}", worktree_add_message(reason, path))]
+    WorktreeAddRefused { path: String, reason: WorktreeAddRefusal },
 
     #[error("worktree index remains locked after bounded retries: {worktree_path}")]
     WorktreeLockedByAgent { worktree_path: String },

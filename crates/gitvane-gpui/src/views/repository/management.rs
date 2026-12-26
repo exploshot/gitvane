@@ -14,7 +14,7 @@ use super::lfs_push::LfsResend;
 use super::{LEASES_MESSAGE_GROUP, LoadKind, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::ActionHandler;
 use crate::copy;
-use crate::messages::{MessageKind, MessageSeverity};
+use crate::messages::{MessageKind, MessageSeverity, failure_detail};
 use crate::model::{
     BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing, ManagementAction,
     ManagementBatch, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
@@ -644,6 +644,13 @@ impl RepositoryView {
         let removes_submodule = operations
             .iter()
             .any(|operation| matches!(operation, MutationOperation::RemoveSubmodule { .. }));
+        let adds_worktree = operations.iter().any(|operation| {
+            matches!(
+                operation,
+                MutationOperation::AddWorktree { .. }
+                    | MutationOperation::AddWorktreeFromStart { .. }
+            )
+        });
         let retry_operations = operations.clone();
         let retry_path = self.path.clone();
         let working = self.runtime.mutate_each(self.path.clone(), operations);
@@ -672,6 +679,9 @@ impl RepositoryView {
                     }),
                     None => {
                         failed = true;
+                        if adds_worktree {
+                            view.worktrees_modal.finish_add(Some(failure_detail(error)));
+                        }
                         let prompt = retry_operations.get(index).and_then(|operation| {
                             crate::model::save_required_plan(
                                 error,
@@ -720,6 +730,9 @@ impl RepositoryView {
                     );
                 }
                 view.management.clear_drafts();
+                if adds_worktree {
+                    view.worktrees_modal.finish_add(None);
+                }
                 if removes_submodule {
                     view.management.close_inspection();
                 }

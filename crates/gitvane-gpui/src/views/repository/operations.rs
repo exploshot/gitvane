@@ -934,6 +934,7 @@ impl RepositoryView {
                             _ => {
                                 view.report_operation_error(failure, &error, cx);
                                 if !matches!(view.state, RepositoryState::Unavailable(_)) {
+                                    view.load_recoverable(cx);
                                     view.reload(cx);
                                     view.reread_conflicts(cx);
                                 }

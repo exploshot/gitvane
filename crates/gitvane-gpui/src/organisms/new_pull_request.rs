@@ -5,18 +5,19 @@ use gpui::{AnyElement, App, Div, FocusHandle, ScrollHandle, SharedString, div, p
 
 use super::modal_overlay::{ModalSections, ModalShell, modal_bar, modal_shell};
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, action_press_if, button,
-    edit_action, icon_button, muted_text, offline_markdown, press_if, reveal_on_focus,
-    scrollbar_frame, section_title, text_input, toggle,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, action_click,
+    action_press_if, button, edit_action, icon_button, muted_text, offline_markdown, press_if,
+    section_title, steady_scrollbar_frame, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    NEW_PR_BASE_ID, NEW_PR_BODY_FIELD_ID, NEW_PR_BODY_ID, NEW_PR_CANCEL_ID, NEW_PR_CREATE_ID,
-    NEW_PR_DRAFT_ID, NEW_PR_FORM_SELECTOR, NEW_PR_LABEL_REMOVE_PREFIX, NEW_PR_LABEL_SUGGESTIONS_ID,
-    NEW_PR_LABELS_ID, NEW_PR_OPEN_EXISTING_ID, NEW_PR_PEOPLE_ID, NEW_PR_PREVIEW_ID, NEW_PR_PUSH_ID,
+    NEW_PR_BASE_ID, NEW_PR_BODY_ID, NEW_PR_CANCEL_ID, NEW_PR_CREATE_ID, NEW_PR_DRAFT_ID,
+    NEW_PR_FORM_SELECTOR, NEW_PR_LABEL_CHIPS_ID, NEW_PR_LABEL_REMOVE_PREFIX,
+    NEW_PR_LABEL_SUGGESTIONS_ID, NEW_PR_LABELS_ID, NEW_PR_OPEN_EXISTING_ID, NEW_PR_PEOPLE_ID,
+    NEW_PR_PREVIEW_ID, NEW_PR_PREVIEW_SCROLL_ID, NEW_PR_PUSH_ID, NEW_PR_REVIEWER_CHIPS_ID,
     NEW_PR_REVIEWER_REMOVE_PREFIX, NEW_PR_REVIEWER_SUGGESTIONS_ID, NEW_PR_REVIEWERS_ID,
-    NEW_PR_SCROLL_ID, NEW_PR_TARGET_ID, NEW_PR_TITLE_FIELD_ID, NEW_PR_TITLE_ID,
-    PR_TEXT_TAKE_SERVER_ID, new_pr_label_suggestion_id, new_pr_reviewer_suggestion_id, verdict_id,
+    NEW_PR_SCROLL_ID, NEW_PR_TARGET_ID, NEW_PR_TITLE_ID, PR_TEXT_TAKE_SERVER_ID,
+    new_pr_label_suggestion_id, new_pr_reviewer_suggestion_id, verdict_id,
 };
 use gitvane_core::new_pull_request::{HeadState, PullRequestOffer};
 
@@ -86,21 +87,21 @@ pub fn new_pull_request_modal(
         .map(|source| muted_text(copy::base_names_from(&offer.repository.full_path, source)));
     let fields = layout::column(layout::NORMAL)
         .children(already_open)
-        .child(target)
-        .child(base)
+        .child(
+            layout::row(layout::NORMAL)
+                .items_start()
+                .child(layout::flexible().child(target))
+                .child(layout::flexible().child(base)),
+        )
         .children(borrowed_names)
-        .child(reveal_on_focus(NEW_PR_TITLE_FIELD_ID, scroll, title))
-        .child(reveal_on_focus(
-            NEW_PR_BODY_FIELD_ID,
-            scroll,
-            description(
-                (form.body(), form.preview()),
-                NewPullRequestAction::Body,
-                NewPullRequestAction::TogglePreview,
-                on_action,
-            ),
+        .child(title)
+        .child(description(
+            (form.body(), form.preview()),
+            NewPullRequestAction::Body,
+            NewPullRequestAction::TogglePreview,
+            on_action,
         ))
-        .child(reveal_on_focus(NEW_PR_PEOPLE_ID, scroll, people(offer, form, on_action)));
+        .child(people(offer, form, on_action).debug_selector(|| NEW_PR_PEOPLE_ID.to_owned()));
     let publish = match offer.head_state {
         HeadState::Published => None,
         HeadState::Ahead => Some(copy::NEW_PR_PUSH),
@@ -200,7 +201,7 @@ fn reviewers(form: &NewPullRequestForm, on_action: &ActionHandler<NewPullRequest
         on_action,
     );
     chosen(
-        (copy::NEW_PR_REVIEWERS_FIELD, NEW_PR_REVIEWER_REMOVE_PREFIX),
+        (copy::NEW_PR_REVIEWERS_FIELD, NEW_PR_REVIEWER_REMOVE_PREFIX, NEW_PR_REVIEWER_CHIPS_ID),
         form.reviewers(),
         NewPullRequestAction::RemoveReviewer,
         on_action,
@@ -232,7 +233,7 @@ fn labels(form: &NewPullRequestForm, on_action: &ActionHandler<NewPullRequestAct
         on_action,
     );
     chosen(
-        (copy::NEW_PR_LABELS_FIELD, NEW_PR_LABEL_REMOVE_PREFIX),
+        (copy::NEW_PR_LABELS_FIELD, NEW_PR_LABEL_REMOVE_PREFIX, NEW_PR_LABEL_CHIPS_ID),
         form.labels(),
         NewPullRequestAction::RemoveLabel,
         on_action,
@@ -241,21 +242,25 @@ fn labels(form: &NewPullRequestForm, on_action: &ActionHandler<NewPullRequestAct
 }
 
 fn chosen(
-    (title, remove_prefix): (&'static str, &'static str),
+    (title, remove_prefix, chips_id): (&'static str, &'static str, &'static str),
     names: &[String],
     remove: fn(String) -> NewPullRequestAction,
     on_action: &ActionHandler<NewPullRequestAction>,
 ) -> Div {
-    layout::column(layout::COMPACT).child(section_title(title)).child(
-        layout::wrap(layout::NORMAL).children(names.iter().map(|name| {
-            layout::inline(layout::COMPACT).child(muted_text(name.clone())).child(icon_button(
-                verdict_id(remove_prefix, name),
-                IconName::Minus,
-                copy::NEW_PR_REMOVE,
-                IconButtonKind::Compact,
-                action_press_if(true, on_action, remove(name.clone())),
-            ))
-        })),
+    let chips = layout::wrap(layout::NORMAL).children(names.iter().map(|name| {
+        layout::inline(layout::COMPACT).child(muted_text(name.clone())).child(icon_button(
+            verdict_id(remove_prefix, name),
+            IconName::Minus,
+            copy::NEW_PR_REMOVE,
+            IconButtonKind::Compact,
+            action_press_if(true, on_action, remove(name.clone())),
+        ))
+    }));
+    layout::column(layout::COMPACT).child(
+        layout::inline(layout::NORMAL)
+            .h(px(theme::CONTROL_H_SM_PX))
+            .child(section_title(title))
+            .child(layout::flexible().h_full().child(chips).scroll_y(chips_id)),
     )
 }
 
@@ -279,16 +284,12 @@ pub fn pull_request_text_modal(
         .autofocus(true),
     );
     let fields = layout::column(layout::NORMAL)
-        .child(reveal_on_focus(NEW_PR_TITLE_FIELD_ID, scroll, title))
-        .child(reveal_on_focus(
-            NEW_PR_BODY_FIELD_ID,
-            scroll,
-            description(
-                (body, form.preview()),
-                PullRequestTextAction::Body,
-                PullRequestTextAction::TogglePreview,
-                on_action,
-            ),
+        .child(title)
+        .child(description(
+            (body, form.preview()),
+            PullRequestTextAction::Body,
+            PullRequestTextAction::TogglePreview,
+            on_action,
         ))
         .children(changed.then(|| muted_text(copy::PR_TEXT_CHANGED_QUESTION)));
     let footer = modal_bar()
@@ -340,7 +341,7 @@ fn form_modal(
         ModalSections {
             header,
             toolbar: div(),
-            body: div().flex().flex_1().min_h_0().p_3().child(scrollbar_frame(
+            body: div().flex().flex_1().min_h_0().p_3().child(steady_scrollbar_frame(
                 NEW_PR_SCROLL_ID,
                 scroll,
                 fields.id(NEW_PR_SCROLL_ID).debug_selector(|| NEW_PR_SCROLL_ID.to_owned()),
@@ -364,9 +365,12 @@ fn description<A: Clone + 'static>(
         press_if(true, action_click(on_action, toggle_preview)),
     );
     let text = if preview {
-        div()
-            .min_h(px(theme::NEW_PR_BODY_HEIGHT_PX))
-            .child(offline_markdown(NEW_PR_BODY_ID, body.to_owned()))
+        div().child(
+            div()
+                .h(px(theme::NEW_PR_BODY_HEIGHT_PX))
+                .child(offline_markdown(NEW_PR_BODY_ID, body.to_owned()))
+                .scroll_y(NEW_PR_PREVIEW_SCROLL_ID),
+        )
     } else {
         div().child(
             text_input(

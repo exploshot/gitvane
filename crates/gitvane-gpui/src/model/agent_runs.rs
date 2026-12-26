@@ -557,6 +557,7 @@ pub struct AgentRunsModel {
     flow: Option<(AgentRunId, FlowExecution)>,
     model_pool: Option<(AgentRunId, ModelPoolObservability)>,
     mode: AgentsMode,
+    earlier_runs: HashMap<AgentRunId, AgentRunId>,
     runs: Vec<AgentRun>,
     selected: Option<AgentRunId>,
     pinned: Option<AgentRunId>,
@@ -588,6 +589,7 @@ impl Default for AgentRunsModel {
             flow: None,
             model_pool: None,
             mode: AgentsMode::default(),
+            earlier_runs: HashMap::new(),
             runs: Vec::new(),
             selected: None,
             pinned: None,
@@ -673,6 +675,19 @@ fn tokens_label(tokens: RunTokenUsage) -> String {
         RunTokenUsage::NotReported => None,
     };
     copy::or_not_reported(total, copy::agent_runs_tokens)
+}
+
+pub(super) fn cost_label<'a>(
+    cost: Option<u64>,
+    rows: impl IntoIterator<Item = &'a AgentTypeRunStats>,
+) -> Option<String> {
+    let mut rows = rows.into_iter().peekable();
+    let included =
+        rows.peek().is_some() && rows.all(|row| row.subscription_run_count == row.run_count);
+    match cost {
+        Some(micros) => Some(copy::agent_runs_cost_usd(micros)),
+        None => included.then(|| copy::AGENT_RUNS_COST_INCLUDED.to_owned()),
+    }
 }
 
 pub(super) fn usage_totals(rows: &[AgentTypeRunStats]) -> (Option<u64>, Option<u64>) {
@@ -1117,6 +1132,20 @@ impl AgentRunsModel {
         held.next_artifact_id = page.next_artifact_id;
     }
 
+    pub fn note_rerun(&mut self, run_id: AgentRunId, earlier: AgentRunId) {
+        let closed = self
+            .runs
+            .iter()
+            .any(|run| run.run_id == earlier && run.failure == Some(RunFailure::AppClosed));
+        if closed {
+            self.earlier_runs.insert(run_id, earlier);
+        }
+    }
+
+    pub fn earlier_run(&self) -> Option<AgentRunId> {
+        self.earlier_runs.get(&self.selected?).copied()
+    }
+
     pub fn openable_worktree(&self) -> Option<PathBuf> {
         let detail = self.selected_detail()?;
         (detail.worktree_availability == AgentHistoryWorktreeAvailability::Available)
@@ -1384,13 +1413,26 @@ impl AgentRunsModel {
             .selected_detail()
             .and_then(|detail| detail.repository_conflict_run_id)
             .map(|other| (copy::AGENT_RUN_FACT_CONFLICT, short_id(other)));
-        let reason =
-            run.failure.is_some().then(|| (copy::AGENT_RUN_FACT_REASON, state_reason(run)));
+        let reason = run.failure.as_ref().map(|failure| {
+            let reason = state_reason(run);
+            let spent = (*failure == RunFailure::LimitAttemptsExhausted)
+                .then(|| tokens_label(self.tokens_of(run.run_id)));
+            let reason = match spent {
+                Some(tokens) => copy::agent_runs_spent(&reason, &tokens),
+                None => reason,
+            };
+            (copy::AGENT_RUN_FACT_REASON, reason)
+        });
+        let earlier = self.earlier_run().map(|earlier| {
+            let text = copy::agent_runs_earlier_changes(&short_id(earlier));
+            (copy::AGENT_RUN_FACT_EARLIER, text)
+        });
         [id, kind, repository]
             .into_iter()
             .chain(flow)
             .chain(conflict)
             .chain(reason)
+            .chain(earlier)
             .chain(trailing)
             .collect()
     }
@@ -1442,7 +1484,7 @@ impl AgentRunsModel {
         let parts: Vec<String> = tokens
             .map(copy::agent_runs_tokens)
             .into_iter()
-            .chain(cost.map(copy::agent_runs_cost_usd))
+            .chain(cost_label(cost, &stats.by_agent_type))
             .collect();
         (!parts.is_empty()).then(|| parts.join(copy::DOT_SEPARATOR))
     }

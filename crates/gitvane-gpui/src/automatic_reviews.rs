@@ -7,7 +7,9 @@ use gitvane_core::automatic_reviews::{AutomaticReviews, ReviewOutcome, review_da
 use gitvane_core::notifications::PullRequestFact;
 use gpui::{App, AppContext, AsyncApp, Entity};
 use shared_errors::Result;
-use shared_types::automatic_review::{AutomaticReviewState, ReviewPass, StoredAutomaticReview};
+use shared_types::automatic_review::{
+    AutomaticReviewState, REVIEW_RUNS, ReviewPass, StoredAutomaticReview,
+};
 use tokio::sync::Mutex;
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -17,8 +19,6 @@ use crate::messages::{MessageCentre, deliver_from_task};
 use crate::model::{NoticeScope, ReviewFeed, SharedReviewFeed, review_notice};
 use crate::runtime::RepositoryRuntime;
 use crate::theme;
-
-const PASSES: u32 = 2;
 
 #[derive(Clone)]
 struct Surfaces {
@@ -162,8 +162,9 @@ fn follow_pass(
         ReviewPass::Find => 0,
         ReviewPass::Disprove => 1,
     };
-    let reported =
-        surfaces.jobs.update(cx, |jobs, cx| jobs.report(*id, completed, Some(PASSES), cx));
+    let reported = surfaces
+        .jobs
+        .update(cx, |jobs, cx| jobs.report(*id, completed, Some(u32::from(REVIEW_RUNS)), cx));
     if let Err(error) = reported {
         deliver_from_task(&surfaces.messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
     }

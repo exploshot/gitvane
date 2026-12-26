@@ -1,10 +1,22 @@
 use std::path::{Path, PathBuf};
 
 use shared_errors::{AgentRunError, Error};
-use shared_types::account_registry::{AccountId, KeyAccountUse};
+use shared_types::account_registry::KeyAccountUse;
 use shared_types::{AgentRunId, RepositoryAgentChoice};
 
 use super::agent_task_draft::TaskSubmission;
+use super::run_account::RunAccount;
+use crate::copy;
+
+pub fn account_preference_body(question: &AccountPreferenceQuestion) -> String {
+    let prompt = if question.has_subscription {
+        copy::ACCOUNT_PREFERENCE_BOTH_BODY
+    } else {
+        copy::ACCOUNT_PREFERENCE_SOLO_BODY
+    };
+    let limits = copy::account_run_limits(question.key_accounts.iter());
+    format!("{prompt} {limits} {}", copy::ACCOUNT_PREFERENCE_NO_TOTAL_LIMIT)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingAgentStart {
@@ -23,7 +35,7 @@ impl PendingAgentStart {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountPreferenceQuestion {
-    pub key_accounts: Vec<AccountId>,
+    pub key_accounts: Vec<RunAccount>,
     pub has_subscription: bool,
 }
 

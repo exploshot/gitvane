@@ -105,6 +105,7 @@ async fn runs_by_agent(
     store: &store::SqlStore,
     repository_id: &str,
     runs: &[AgentRun],
+    kinds: &mut [AgentTypeRunStats],
 ) -> Result<Vec<AgentToolRunStats>> {
     let mut tools = store.list_agent_run_tools(repository_id.to_owned()).await?;
     let deliveries = store.list_agent_run_deliveries(repository_id.to_owned()).await?;
@@ -115,6 +116,11 @@ async fn runs_by_agent(
         let Some(mut tool) = tools.remove(&run.run_id) else {
             continue;
         };
+        if tool.subscription {
+            for kind in kinds.iter_mut().filter(|stats| stats.kind == run.kind) {
+                add(&mut kind.subscription_run_count, 1)?;
+            }
+        }
         let implied = tool.cli.map(|cli| subscription_provider(cli).to_owned());
         tool.provider = tool.provider.or(implied);
         let delivery = deliveries.get(run.run_id.to_hex().as_str()).copied();
@@ -149,6 +155,7 @@ impl StatsAccumulator {
             measured_usage_count: 0,
             cost_micros_usd: None,
             measured_cost_count: 0,
+            subscription_run_count: 0,
         });
         Self { repository_id, by_agent_type }
     }
@@ -279,7 +286,13 @@ pub async fn repository_agent_run_stats(
     }
     match services.admit_path(&repository_path) {
         Ok(current_repository_id) if current_repository_id == stats.repository_id => {
-            let by_agent = runs_by_agent(&services.store, &stats.repository_id, &runs).await?;
+            let by_agent = runs_by_agent(
+                &services.store,
+                &stats.repository_id,
+                &runs,
+                &mut stats.by_agent_type,
+            )
+            .await?;
             Ok(RepositoryAgentRunStatsOutcome::Ready(stats.finish(by_agent)))
         }
         Ok(_) => Ok(RepositoryAgentRunStatsOutcome::RepositoryUnavailable),

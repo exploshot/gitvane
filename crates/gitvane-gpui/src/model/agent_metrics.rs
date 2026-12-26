@@ -11,7 +11,8 @@ use shared_types::repository_insights::{
 use shared_types::{AgentCli, AgentRun, RunStepState};
 
 use super::agent_runs::{
-    AgentRunsModel, run_kind_label, run_state_label, run_title, sum_reported, usage_totals,
+    AgentRunsModel, cost_label, run_kind_label, run_state_label, run_title, sum_reported,
+    usage_totals,
 };
 use super::flow_runs::{MILLIS_PER_SECOND, elapsed_label};
 use super::insights::{StatTile, StatTone, group_thousands};
@@ -102,8 +103,11 @@ fn tokens_text(tokens: Option<u64>) -> String {
     copy::or_not_reported(tokens, group_thousands)
 }
 
-fn cost_text(micros: Option<u64>) -> String {
-    copy::or_not_reported(micros, copy::agent_runs_cost_usd)
+fn cost_text<'a>(
+    micros: Option<u64>,
+    rows: impl IntoIterator<Item = &'a AgentTypeRunStats>,
+) -> String {
+    copy::or_not_reported(cost_label(micros, rows), |label| label)
 }
 
 fn kind_row(stats: &AgentTypeRunStats) -> StatsRow {
@@ -113,7 +117,7 @@ fn kind_row(stats: &AgentTypeRunStats) -> StatsRow {
         success_text(stats.completed_count, finished(stats)),
         duration_text(stats.total_duration_ms, stats.measured_duration_count),
         tokens_text(sum_reported([stats.input_tokens, stats.output_tokens].into_iter())),
-        cost_text(stats.cost_micros_usd),
+        cost_text(stats.cost_micros_usd, [stats]),
     ]
 }
 
@@ -286,7 +290,7 @@ pub fn metrics_view(model: &AgentRunsModel) -> MetricsView {
                 runs.to_string(),
                 success_text(completed, finished_runs),
                 tokens_text(tokens),
-                cost_text(cost),
+                cost_text(cost, rows),
             ];
             MetricsView::Ready(MetricsReady {
                 selected: inspection(model),

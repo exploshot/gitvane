@@ -11,6 +11,11 @@ pub const REVIEW_PREPARE_REQUESTED_HELP: &str =
 pub const REVIEW_CHECK_OWN: &str = "Check my own pull requests";
 pub const REVIEW_CHECK_OWN_HELP: &str =
     "After opening and after each push, drafts included, private notes are prepared.";
+pub fn review_cost_line(runs: u32, limits: &str) -> String {
+    let most = format!("At most {runs} agent runs a day for each repository.");
+    format!("{most} {limits}").trim_end().to_owned()
+}
+
 pub const REVIEW_STRICTNESS: &str = "How strict";
 pub const REVIEW_STRICTNESS_HELP: &str = "What is worth a note.";
 pub const REVIEW_ACCOUNT: &str = "Account";

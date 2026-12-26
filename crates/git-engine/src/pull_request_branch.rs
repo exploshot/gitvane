@@ -31,7 +31,8 @@ pub fn prepare_pull_request_branch(
 ) -> Result<PullRequestBranch, Error> {
     let failure = |error| git_err(OPERATION, error);
     let repo = open_repository(path)?;
-    let head = crate::validation::parse_repository_oid(&repo, &request.head_oid).map_err(failure)?;
+    let head =
+        crate::validation::parse_repository_oid(&repo, &request.head_oid).map_err(failure)?;
     let tracked = match &request.head {
         PullRequestHeadSource::Tracked { remote, branch } => Some((remote.clone(), branch)),
         PullRequestHeadSource::Fork { base_remote, base_path, path: fork, url, branch } => {
@@ -94,9 +95,7 @@ pub fn prepare_pull_request_branch(
 }
 
 fn holds(config: &Config, name: &str, tracked: &Option<(String, &String)>) -> bool {
-    let is = |key: &str, value: &str| {
-        matches!(config.get_string(&format!("branch.{name}.{key}")), Ok(held) if held == value)
-    };
+    let is = |key: &str, value: &str| matches!(config.get_string(&format!("branch.{name}.{key}")), Ok(held) if held == value);
     match tracked {
         Some((remote, branch)) => {
             is("remote", remote) && is("merge", &format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"))
@@ -172,8 +171,8 @@ fn fork_remote(
             let ours = optional_config(config.get_bool(&key(PULL_REQUEST_REMOTE_KEY)), OPERATION)?;
             let remote = repo.find_remote(&name).map_err(failure)?;
             let held = fetch_url(&remote)?;
-            let same = held == url
-                || (wanted.is_some() && normalized_remote_identity(held) == wanted);
+            let same =
+                held == url || (wanted.is_some() && normalized_remote_identity(held) == wanted);
             if ours != Some(true) || !same {
                 continue;
             }
@@ -187,9 +186,8 @@ fn fork_remote(
             config.set_bool(&key("skipFetchAll"), true).map_err(failure)?;
             config.set_bool(&key(PULL_REQUEST_REMOTE_KEY), true).map_err(failure)?;
         }
-        let refspec = format!(
-            "+{LOCAL_BRANCH_REF_PREFIX}{branch}:{REMOTE_BRANCH_REF_PREFIX}{name}/{branch}"
-        );
+        let refspec =
+            format!("+{LOCAL_BRANCH_REF_PREFIX}{branch}:{REMOTE_BRANCH_REF_PREFIX}{name}/{branch}");
         let mut config = local_config(repo)?;
         if !config_values(&config, &key("fetch"))?.contains(&refspec) {
             config.set_multivar(&key("fetch"), APPEND_ONLY, &refspec).map_err(failure)?;

@@ -94,7 +94,11 @@ fn cases() -> Vec<Case> {
 }
 
 fn remote(url: &str) -> RemoteEntry {
-    RemoteEntry { name: "origin".to_owned(), sanitized_url: url.to_owned(), for_pull_request: false }
+    RemoteEntry {
+        name: "origin".to_owned(),
+        sanitized_url: url.to_owned(),
+        for_pull_request: false,
+    }
 }
 
 #[test]

@@ -17,7 +17,11 @@ const OTHER_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
 const BRANCH: &str = "main";
 
 fn remote(name: &str) -> RemoteEntry {
-    RemoteEntry { name: name.to_owned(), sanitized_url: format!("https://example.com/{name}.git"), for_pull_request: false }
+    RemoteEntry {
+        name: name.to_owned(),
+        sanitized_url: format!("https://example.com/{name}.git"),
+        for_pull_request: false,
+    }
 }
 
 fn remotes() -> Vec<RemoteEntry> {

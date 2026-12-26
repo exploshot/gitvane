@@ -878,18 +878,13 @@ fn remotes_in_config(config: &git2::Config) -> Result<RemoteUrlViews, Error> {
         let rewritten =
             if url.is_empty() { String::new() } else { rewrite_remote_url(&rewrites, &url) };
         let marker = format!("{REMOTE_CONFIG_PREFIX}{name}.{PULL_REQUEST_REMOTE_KEY}");
-        let for_pull_request =
-            optional_config(config.get_bool(&marker), OP_REMOTES)? == Some(true);
+        let for_pull_request = optional_config(config.get_bool(&marker), OP_REMOTES)? == Some(true);
         effective.push(RemoteEntry {
             name: name.clone(),
             sanitized_url: displayed_url(&rewritten),
             for_pull_request,
         });
-        configured.push(RemoteEntry {
-            name,
-            sanitized_url: displayed_url(&url),
-            for_pull_request,
-        });
+        configured.push(RemoteEntry { name, sanitized_url: displayed_url(&url), for_pull_request });
     }
     Ok(RemoteUrlViews { effective, configured })
 }

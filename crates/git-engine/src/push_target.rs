@@ -3,9 +3,14 @@ use shared_errors::Error;
 use shared_types::{PushRefspecRequest, branch_push_ref};
 
 use crate::{
-    GitEnvironmentPolicy, credentials::RemoteIntent, git_environment::optional_config,
-    pull::branch_upstream_config, ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
-    remotes::effective_remote_url, repository::git_err,
+    GitEnvironmentPolicy,
+    credentials::RemoteIntent,
+    git_environment::optional_config,
+    pull::branch_upstream_config,
+    pull_request_branch::{NO_PUSH_REMOTE, PULL_REQUEST_REMOTE_KEY},
+    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
+    remotes::effective_remote_url,
+    repository::git_err,
 };
 
 const PUSH: &str = "push";
@@ -27,6 +32,8 @@ const DETACHED_HEAD: &str = "push needs a branch: HEAD is detached";
 const INVALID_BRANCH_NAME: &str = "push branch name is not a valid local branch";
 const UNBORN_HEAD: &str = "there is nothing to push yet: make the first commit";
 pub(crate) const DEFAULT_REMOTE: &str = "origin";
+const NO_PUSH_SOURCE: &str = "GitVane cannot tell where the source branch of this pull request is, \
+     so it does not push it; name a remote to push it elsewhere";
 const NO_PUBLISH_REMOTE: &str =
     "no remote to push this branch to: add a remote, or name one for this branch";
 
@@ -130,15 +137,11 @@ fn default_remote(repo: &Repository, remembered: Option<&str>) -> Result<String,
     let config = repo.config().map_err(|err| git_err(PUSH, err))?;
     let mut own = Vec::new();
     for name in remotes.iter_bytes() {
-        let marker = [
-            REMOTE_CONFIG_PREFIX.as_bytes(),
-            name,
-            b".",
-            PULL_REQUEST_REMOTE_KEY.as_bytes(),
-        ]
-        .concat();
-        let marker = String::from_utf8(marker)
-            .map_err(|_| validation(INVALID_BRANCH_NAME.to_owned()))?;
+        let marker =
+            [REMOTE_CONFIG_PREFIX.as_bytes(), name, b".", PULL_REQUEST_REMOTE_KEY.as_bytes()]
+                .concat();
+        let marker =
+            String::from_utf8(marker).map_err(|_| validation(INVALID_BRANCH_NAME.to_owned()))?;
         if optional_config(config.get_bool(&marker), PUSH)? != Some(true) {
             own.push(name);
         }
@@ -290,6 +293,9 @@ fn push_remote(
 ) -> Result<Option<String>, Error> {
     let branch_key = format!("{BRANCH_CONFIG_PREFIX}{branch}{PUSH_REMOTE_CONFIG_SUFFIX}");
     if let Some(remote) = optional_config(config.get_string(&branch_key), PUSH)? {
+        if remote == NO_PUSH_REMOTE {
+            return Err(validation(NO_PUSH_SOURCE.to_owned()));
+        }
         return Ok(Some(remote));
     }
     match optional_config(config.get_string(PUSH_DEFAULT_REMOTE_CONFIG), PUSH)? {

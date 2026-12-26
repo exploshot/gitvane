@@ -1000,7 +1000,10 @@ impl MutationResult {
                 | (Self::DeleteBranch(_), MutationOperation::DeleteBranch { .. })
                 | (Self::RenameBranch(_), MutationOperation::RenameBranch { .. })
                 | (Self::SetBranchUpstream(_), MutationOperation::SetBranchUpstream { .. })
-                | (Self::PreparePullRequestBranch(_), MutationOperation::PreparePullRequestBranch { .. })
+                | (
+                    Self::PreparePullRequestBranch(_),
+                    MutationOperation::PreparePullRequestBranch { .. }
+                )
                 | (Self::FastForwardBranch(_), MutationOperation::FastForwardBranch { .. })
                 | (Self::AddRemote(_), MutationOperation::AddRemote { .. })
                 | (Self::RemoveRemote(_), MutationOperation::RemoveRemote { .. })

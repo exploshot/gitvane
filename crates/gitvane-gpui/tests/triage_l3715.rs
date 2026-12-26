@@ -27,7 +27,9 @@ fn starting_another_pull_clears_success_even_when_it_never_completes() {
     let mut commands = commands_with_success();
     let remotes = vec![RemoteEntry {
         name: "origin".into(),
-        sanitized_url: "https://example.test/repo.git".into(), for_pull_request: false }];
+        sanitized_url: "https://example.test/repo.git".into(),
+        for_pull_request: false,
+    }];
     commands.run(CommandKind::Pull, &remotes, Some(BRANCH)).unwrap();
     assert_eq!(commands.running(), Some(CommandKind::Pull));
     assert!(commands.pull_outcome_for(Some(BRANCH)).is_empty());

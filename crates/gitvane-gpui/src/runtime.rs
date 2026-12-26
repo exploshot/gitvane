@@ -2042,7 +2042,9 @@ impl RepositoryRuntime {
             let policy = policy.await;
             let remote = shared_types::RemoteEntry {
                 name: remote_name,
-                sanitized_url: report.remote_url.clone(), for_pull_request: false };
+                sanitized_url: report.remote_url.clone(),
+                for_pull_request: false,
+            };
             let protection = branch_protection(providers, remote, &report.branch_name).await;
             Ok((report, protection, policy))
         })

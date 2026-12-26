@@ -254,7 +254,6 @@ pub use external_filter::{Cancellation, with_cancellation};
 pub use file_inspection::{
     file_at_revision, file_blame, file_history, file_history_with_index, list_files,
 };
-pub use pull_request_branch::prepare_pull_request_branch;
 pub use git_environment::{GitEnvironmentPolicy, remove_repository_location, with_process_limit};
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
@@ -359,6 +358,7 @@ pub use pull::{
     pull_branch, pull_branch_aborting_conflicts_with_checkpoint, pull_branch_with_changes,
     pull_branch_with_checkpoint, pull_remote_name, range_has_merge,
 };
+pub use pull_request_branch::prepare_pull_request_branch;
 pub use push_target::{
     branch_push_target, configured_push_target, publish_push_target, push_address_digest,
     reject_push_mapped_remote,

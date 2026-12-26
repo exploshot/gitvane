@@ -357,7 +357,11 @@ fn preview() -> StackImportPreview {
 }
 
 fn remote(name: &str, host: &str, path: &str) -> RemoteEntry {
-    RemoteEntry { name: name.to_string(), sanitized_url: format!("https://{host}/{path}.git"), for_pull_request: false }
+    RemoteEntry {
+        name: name.to_string(),
+        sanitized_url: format!("https://{host}/{path}.git"),
+        for_pull_request: false,
+    }
 }
 
 #[tokio::test]
@@ -370,7 +374,9 @@ async fn observations_select_account_by_remote_port() {
         name: "origin".to_string(),
         sanitized_url: format!(
             "https://{GITHUB_HOST}:{NON_DEFAULT_HTTPS_PORT}/{REPOSITORY_PATH}.git"
-        ), for_pull_request: false }];
+        ),
+        for_pull_request: false,
+    }];
     let result =
         import_provider_observations(&source, &remotes, ForeignStackTool::GhStack, &preview())
             .await

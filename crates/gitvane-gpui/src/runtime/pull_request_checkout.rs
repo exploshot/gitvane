@@ -38,10 +38,7 @@ impl PullRequestCheckoutHost for SessionCheckoutHost {
         resolve_revision(&self.session, self.path.clone(), revision).await
     }
 
-    async fn prepare_branch(
-        &self,
-        request: PullRequestBranchRequest,
-    ) -> Result<PullRequestBranch> {
+    async fn prepare_branch(&self, request: PullRequestBranchRequest) -> Result<PullRequestBranch> {
         self.session
             .mutate(self.path.clone(), MutationOperation::PreparePullRequestBranch { request })
             .await?

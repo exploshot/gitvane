@@ -57,9 +57,8 @@ impl PullRequestCheckedOut {
             ));
         }
         if self.local_commits {
-            sentences.push(
-                "The branch has commits of its own, so it was left where it is.".to_owned(),
-            );
+            sentences
+                .push("The branch has commits of its own, so it was left where it is.".to_owned());
         }
         match &self.head {
             PullRequestHeadSource::Tracked { .. } => {}
@@ -194,8 +193,7 @@ pub async fn run_pull_request_checkout<H: PullRequestCheckoutHost>(
         })
         .await?;
     host.checkout(CheckoutRequest { target: prepared.branch_name.clone() }).await?;
-    let taken_name =
-        (prepared.branch_name != plan.branch_name).then(|| plan.branch_name.clone());
+    let taken_name = (prepared.branch_name != plan.branch_name).then(|| plan.branch_name.clone());
     Ok(PullRequestCheckedOut {
         branch_name: prepared.branch_name,
         taken_name,

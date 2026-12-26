@@ -122,22 +122,21 @@ pub async fn plan_pull_request_for_checkout(
     let identity = repository_identity(connection.scope(), &repository)?;
     let request = connection.request(&identity, number).await?;
     let branch = request.source.branch_name().map(str::to_owned);
-    let base = remote_name
-        .or_else(|| base_remote(remotes, &repository.web_url).map(str::to_owned));
-    let fork_path = match (request.from_fork, request.source.full_path, request.source.repository_id)
-    {
-        (true, Some(path), _) => Some(path),
-        (true, None, Some(id)) => match connection.repository_by_remote_id(&id).await {
-            Ok(summary) => Some(summary.full_path),
-            Err(Error::ProviderResponse { status_code, .. })
-                if HIDDEN_REPOSITORY_STATUS.contains(&status_code) =>
-            {
-                None
-            }
-            Err(error) => return Err(error),
-        },
-        _ => None,
-    };
+    let base = remote_name.or_else(|| base_remote(remotes, &repository.web_url).map(str::to_owned));
+    let fork_path =
+        match (request.from_fork, request.source.full_path, request.source.repository_id) {
+            (true, Some(path), _) => Some(path),
+            (true, None, Some(id)) => match connection.repository_by_remote_id(&id).await {
+                Ok(summary) => Some(summary.full_path),
+                Err(Error::ProviderResponse { status_code, .. })
+                    if HIDDEN_REPOSITORY_STATUS.contains(&status_code) =>
+                {
+                    None
+                }
+                Err(error) => return Err(error),
+            },
+            _ => None,
+        };
     let head = match (request.from_fork, fork_path, &branch, &base) {
         (false, _, Some(branch), Some(remote)) => {
             PullRequestHeadSource::Tracked { remote: remote.clone(), branch: branch.clone() }

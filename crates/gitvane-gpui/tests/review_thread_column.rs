@@ -273,7 +273,7 @@ fn resolved_lfs_lines_have_no_anchors_marks_or_inline_threads() {
         assert!(model.range_lines(LineAnchor { file: 0, hunk: 0, index: 2 }).is_none());
         assert!(model.revert_operation(&DiffTarget::WorkdirToIndex, 0, 0).is_none());
         assert!(model.new_side_lines("a.rs", 2, 2).is_none());
-        let jump = model.reveal_new_line("a.rs", 2).unwrap();
+        let jump = model.reveal_line("a.rs", DiffSide::New, 2).unwrap();
         assert!(matches!(model.visible(jump..jump + 1), [DiffRow::File(_)]));
     }
 }

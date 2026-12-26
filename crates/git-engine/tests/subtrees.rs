@@ -473,6 +473,20 @@ fn push_subtree_after_pull_keeps_local_edits_under_the_prefix() {
     }
 }
 
+#[test]
+fn pull_subtree_accepts_an_only_smudged_lfs_file_under_the_prefix() {
+    let remote = Fixture::new();
+    let main = vendored_lib_fixture(&remote);
+    crate::common::lfs_smudged::commit_smudged(&main.repository, "vendor/lib/data.bin");
+    remote.add_root_file("lib.txt", "lib v2\n");
+    remote.commit_with_message("remote lib commit v2");
+
+    main.pull("vendor/lib", &remote.path_argument(), "HEAD", false, &|| Ok(())).unwrap();
+
+    let pulled = std::fs::read_to_string(main.directory.path().join("vendor/lib/lib.txt")).unwrap();
+    assert_eq!(pulled, "lib v2\n");
+}
+
 fn vendored_lib_fixture(remote: &Fixture) -> Fixture {
     remote.add_root_file("lib.txt", "lib v1\n");
     remote.commit_with_message("remote lib commit v1");

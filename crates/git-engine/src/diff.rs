@@ -16,6 +16,8 @@ use shared_types::{
     DiffTarget, EMPTY_TREE_SHA, WorkingBlob,
 };
 
+use crate::external_filter::comparing_edits;
+use crate::git_environment::GitEnvironmentPolicy;
 use crate::{
     repository::{git_err, open_repository, with_read_repository},
     staging::head_commit,
@@ -1325,8 +1327,10 @@ fn pathspec_diff<'repo>(
                 .include_untracked(true)
                 .recurse_untracked_dirs(true)
                 .show_untracked_content(true);
-            repo.diff_index_to_workdir(None, Some(&mut options))
-                .map_err(|err| git_err("diff_index_to_workdir", err))?
+            comparing_edits(repo, GitEnvironmentPolicy::ScrubInherited, || {
+                repo.diff_index_to_workdir(None, Some(&mut options))
+                    .map_err(|err| git_err("diff_index_to_workdir", err))
+            })?
         }
         DiffTarget::IndexToHead => {
             let tree = head_tree(repo)?;
@@ -1346,8 +1350,10 @@ fn pathspec_diff<'repo>(
         }
         DiffTarget::TreeToWorkdir { sha } => {
             let tree = resolve_tree(repo, sha)?;
-            repo.diff_tree_to_workdir_with_index(Some(&tree), Some(&mut options))
-                .map_err(|err| git_err(TREE_TO_WORKDIR_OPERATION, err))?
+            comparing_edits(repo, GitEnvironmentPolicy::ScrubInherited, || {
+                repo.diff_tree_to_workdir_with_index(Some(&tree), Some(&mut options))
+                    .map_err(|err| git_err(TREE_TO_WORKDIR_OPERATION, err))
+            })?
         }
         DiffTarget::TreeToIndex { old_sha } => {
             let tree = resolve_tree(repo, old_sha)?;

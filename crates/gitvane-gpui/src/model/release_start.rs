@@ -1,3 +1,5 @@
+use shared_errors::ReleaseRejection;
+use shared_types::TAG_REF_PREFIX;
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::branch_integration::BranchIntegrationRequest;
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowExecutionState};
@@ -161,7 +163,7 @@ impl ReleaseStartModel {
             .map(|notice| notice.reason.to_string())
             .collect();
         if !lines.is_empty() {
-            let hint = if self.moves_tag() {
+            let hint = if self.tags_server_commit() {
                 copy::RELEASE_REPLACED_HINT
             } else {
                 copy::RELEASE_REPLACED_KEPT_HINT
@@ -171,10 +173,19 @@ impl ReleaseStartModel {
         lines
     }
 
-    fn moves_tag(&self) -> bool {
-        self.preview.iter().flat_map(|(preview, _)| &preview.plan.steps).any(|step| {
-            matches!(&step.action, ReleaseAction::Push { refs, .. }
-                if refs.iter().any(|pushed| pushed.replaces.is_some()))
+    fn tags_server_commit(&self) -> bool {
+        self.preview.iter().any(|(preview, _)| {
+            let on_server = |after: &ReleaseObject| {
+                preview.notices.iter().any(|notice| {
+                    matches!(&notice.reason, ReleaseRejection::TargetReplaced { found, .. }
+                        if matches!(after, ReleaseObject::Known(oid) if oid == found))
+                })
+            };
+            preview.plan.steps.iter().any(|step| {
+                matches!(&step.action, ReleaseAction::Push { refs, .. }
+                if refs.iter().any(|pushed| pushed.ref_name.starts_with(TAG_REF_PREFIX)
+                    && (pushed.replaces.is_some() || on_server(&pushed.after))))
+            })
         })
     }
 

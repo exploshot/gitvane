@@ -406,7 +406,7 @@ pub const STACK_PLAN_DRAFTS: Keyspace<StackPlanDraft> =
 pub const STACK_PLAN_TITLES: Keyspace<String> =
     Keyspace::new("durable.stack_plan_titles", &[0x3B, 0x0C], 1, DurabilityClass::Synced);
 
-pub const STACK_LANDINGS: Keyspace<(String, String)> =
+pub const STACK_LANDINGS: Keyspace<String> =
     Keyspace::new("durable.stack_landings", &[0x3B, 0x0D], 1, DurabilityClass::Synced);
 
 pub const RECENT_REPOSITORIES: Keyspace<StoredRecentRepository> =

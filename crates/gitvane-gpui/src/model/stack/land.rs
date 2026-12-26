@@ -19,6 +19,12 @@ pub struct StackLandDialog {
 }
 
 #[derive(Debug)]
+pub(super) enum LandingMemory {
+    Kept(Option<StackLandReceipt>),
+    Gone,
+}
+
+#[derive(Debug)]
 pub(super) struct Landing {
     stack_id: StackId,
     numbers: Vec<u64>,
@@ -135,11 +141,21 @@ impl StackModel {
         Some(Ok(StackPlan::Land(Box::new(offer), stop)))
     }
 
-    pub fn set_recalled(&mut self, landings: &[RememberedLanding]) {
-        self.recalled = landings
-            .iter()
-            .map(|landing| (landing.stack_id.clone(), landing.state.clone().ok()))
-            .collect();
+    pub fn set_recalled(&mut self, mut landings: Vec<RememberedLanding>) -> Vec<RememberedLanding> {
+        landings.retain(|landing| !self.landings.contains_key(&landing.stack_id));
+        for landing in &landings {
+            let memory = LandingMemory::Kept(landing.state.clone().ok());
+            self.landings.insert(landing.stack_id.clone(), memory);
+        }
+        landings
+    }
+
+    pub(super) fn drop_recalled_receipts(&mut self) {
+        for memory in self.landings.values_mut() {
+            if let LandingMemory::Kept(receipt) = memory {
+                *receipt = None;
+            }
+        }
     }
 
     pub fn forget_landing(&mut self) -> Option<StackPlan> {
@@ -147,7 +163,7 @@ impl StackModel {
         if self.can_stop_landing(&stack_id) {
             self.stop_landing();
         }
-        self.recalled.retain(|(id, _)| *id != stack_id);
+        self.landings.insert(stack_id.clone(), LandingMemory::Gone);
         if self.landed.as_ref().is_some_and(|receipt| receipt.stack_id == stack_id) {
             self.landed = None;
         }
@@ -155,15 +171,25 @@ impl StackModel {
     }
 
     pub(super) fn remembers(&self, stack_id: &StackId) -> bool {
-        self.recalled.iter().any(|(id, _)| id == stack_id)
+        matches!(self.landings.get(stack_id), Some(LandingMemory::Kept(_)))
     }
 
     pub fn set_landed(&mut self, stop: &StackLandStop, run: StackLandRun) {
         let current = self.landing.as_ref().map(|landing| landing.stop == *stop);
-        if current == Some(false) {
+        let forgotten = current.is_none()
+            && matches!(self.landings.get(&run.receipt.stack_id), Some(LandingMemory::Gone));
+        if current == Some(false) || forgotten {
             return;
         }
-        self.recalled.retain(|(id, _)| *id != run.receipt.stack_id);
+        let finished = run.receipt.failure.is_none()
+            && run.receipt.results_bottom_to_top.iter().all(|result| {
+                matches!(result.state, StackLandState::Merged | StackLandState::Closed)
+            });
+        let memory = match finished {
+            true => LandingMemory::Gone,
+            false => LandingMemory::Kept(None),
+        };
+        self.landings.insert(run.receipt.stack_id.clone(), memory);
         self.landed = Some(run.receipt.clone());
         if current == Some(true) {
             self.landing = landing_after(run, stop);
@@ -172,8 +198,14 @@ impl StackModel {
 
     pub fn fail_landing(&mut self, stop: &StackLandStop) {
         if self.landing.as_ref().is_some_and(|landing| landing.stop == *stop) {
-            self.landing = None;
+            self.keep_landing();
         }
+    }
+
+    fn keep_landing(&mut self) -> Option<Landing> {
+        let landing = self.landing.take()?;
+        self.landings.insert(landing.stack_id.clone(), LandingMemory::Kept(None));
+        Some(landing)
     }
 
     pub fn awaits_landing(&self) -> bool {
@@ -181,7 +213,7 @@ impl StackModel {
     }
 
     pub fn stop_landing(&mut self) {
-        if let Some(landing) = self.landing.take() {
+        if let Some(landing) = self.keep_landing() {
             landing.stop.stop();
         }
     }
@@ -275,9 +307,9 @@ impl StackModel {
     }
 
     pub(super) fn land_state_chip(&self, stack_id: &StackId, branch: &str) -> Option<StackChip> {
-        let recalled = || {
-            let (_, receipt) = self.recalled.iter().find(|(id, _)| id == stack_id)?;
-            receipt.as_ref()
+        let recalled = || match self.landings.get(stack_id)? {
+            LandingMemory::Kept(receipt) => receipt.as_ref(),
+            LandingMemory::Gone => None,
         };
         self.landed
             .as_ref()

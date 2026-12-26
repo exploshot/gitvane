@@ -1234,10 +1234,20 @@ pub fn remembered_stack_landings(
             store::forget_stack_landing(store, &identity, &stack_id)?;
             continue;
         }
-        let approval = serde_json::from_str(&landing).map_err(|error| error.to_string());
+        let approval = landing
+            .map_err(|error| error.to_string())
+            .and_then(|landing| serde_json::from_str(&landing).map_err(|error| error.to_string()));
         landings.push((StackId::new(stack_id), approval));
     }
     Ok(landings)
+}
+
+pub fn stack_landing_remembered_impl(
+    store: &store::SqlStore,
+    canonical: &Path,
+    stack_id: &str,
+) -> Result<bool> {
+    store::stack_landing_remembered(store, &path_string(canonical)?, stack_id)
 }
 
 pub fn forget_stack_landing_impl(

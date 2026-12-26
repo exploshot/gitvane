@@ -355,8 +355,7 @@ impl RepositoryView {
                 view.warn_stack(copy::STACK_CREDENTIAL_WARNING, drain_warnings(warnings), cx);
                 match outcome {
                     Ok(landings) => {
-                        view.stack.set_recalled(&landings);
-                        for landing in landings {
+                        for landing in view.stack.set_recalled(landings) {
                             view.announce_remembered_landing(landing, cx);
                         }
                     }

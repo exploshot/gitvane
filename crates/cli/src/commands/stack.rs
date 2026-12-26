@@ -1631,9 +1631,8 @@ async fn land_preview(
             Path::new(&repo_path),
             &preview,
         )?;
-        let remembered = gitvane_core::stack_land::remembered_stack_landings(&store, &canonical)?
-            .iter()
-            .any(|(id, _)| id.as_str() == stack_id);
+        let remembered =
+            gitvane_core::stack_land::stack_landing_remembered_impl(&store, &canonical, &stack_id)?;
         Ok((preview, rehearsal, remembered))
     })
     .await?;

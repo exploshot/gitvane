@@ -57,9 +57,7 @@ impl StackModel {
         let shown = self.data.as_ref().and_then(|data| data.selected.as_ref());
         if shown.is_some() && layers(shown) != layers(data.selected.as_ref()) {
             self.landed = None;
-            for (_, receipt) in &mut self.recalled {
-                *receipt = None;
-            }
+            self.drop_recalled_receipts();
         }
         self.trim_disclosures(&data);
         if data.operations.is_empty() && data.recoverable_operations.is_empty() {

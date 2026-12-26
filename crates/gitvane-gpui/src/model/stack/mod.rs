@@ -537,7 +537,7 @@ pub struct StackModel {
     land_offer: Option<(StackLandOffer, String)>,
     landed: Option<StackLandReceipt>,
     landing: Option<land::Landing>,
-    recalled: Vec<(StackId, Option<StackLandReceipt>)>,
+    landings: BTreeMap<StackId, land::LandingMemory>,
     preview_target: Option<(String, StackFollowUp)>,
     upstream: Option<StackUpstreamMergeCheck>,
     upstream_review: bool,

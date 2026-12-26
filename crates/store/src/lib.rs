@@ -160,7 +160,10 @@ pub use review_marks::{
     MAX_REVIEW_MARK_NODE_ID_BYTES, MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS,
     StoredReviewMark, StoredReviewMarkHead,
 };
-pub use stack_landings::{forget_stack_landing, remember_stack_landing, remembered_stack_landings};
+pub use stack_landings::{
+    forget_stack_landing, remember_stack_landing, remembered_stack_landings,
+    stack_landing_remembered,
+};
 pub use stack_resolution::{load_stack_resolution, record_stack_resolution};
 #[cfg(unix)]
 mod sidecar_lock;

@@ -269,6 +269,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "stack.submit-recover",
     "stack.land",
     "stack.land-recover",
+    "stack.land-forget",
     "stack.bind-provider",
     "lfs.download",
     "lfs.pull",

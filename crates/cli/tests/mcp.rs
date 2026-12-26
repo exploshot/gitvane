@@ -1310,6 +1310,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "stack.submit-recover",
         "stack.land",
         "stack.land-recover",
+        "stack.land-forget",
         "stack.bind-provider",
         "account.set-aside-sign-ins",
         "repo.recent.set",

@@ -114,8 +114,6 @@ pub const TERMINAL_VM_RUN_ENDED: &str = "The run ended";
 pub const TERMINAL_VM_BUSY: &str = "This run already has a terminal";
 pub const TERMINAL_VM_SHELL_FAILED: &str = "The virtual machine could not start a shell";
 pub const TERMINAL_VM_NONE: &str = "This run has no virtual machine";
-pub const TERMINAL_VM_NOT_OWN_ACCOUNT: &str =
-    "A terminal can only be opened in a run on your own account";
 pub const TERMINAL_VM_OTHER_PROCESS: &str =
     "This run's virtual machine belongs to another GitVane process";
 
@@ -140,7 +138,6 @@ pub fn terminal_error_message(error: &Error) -> &'static str {
         TerminalError::ShellBusy => TERMINAL_VM_BUSY,
         TerminalError::GuestShellFailed => TERMINAL_VM_SHELL_FAILED,
         TerminalError::NoMicroVm => TERMINAL_VM_NONE,
-        TerminalError::NotOwnAccount => TERMINAL_VM_NOT_OWN_ACCOUNT,
         TerminalError::NotThisProcess => TERMINAL_VM_OTHER_PROCESS,
     }
 }

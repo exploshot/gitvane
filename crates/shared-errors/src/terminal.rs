@@ -34,8 +34,6 @@ pub enum TerminalError {
     GuestShellFailed,
     #[error("the run has no virtual machine")]
     NoMicroVm,
-    #[error("the run uses an account of another person")]
-    NotOwnAccount,
     #[error("another process owns the run's virtual machine")]
     NotThisProcess,
 }

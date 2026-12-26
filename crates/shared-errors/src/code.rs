@@ -994,7 +994,6 @@ define_error_codes! {
     Error::Terminal { reason: TerminalError::ShellBusy } => "terminal_shell_busy", Busy,
     Error::Terminal { reason: TerminalError::GuestShellFailed } => "terminal_guest_shell_failed", Unavailable,
     Error::Terminal { reason: TerminalError::NoMicroVm } => "terminal_no_micro_vm", Refused,
-    Error::Terminal { reason: TerminalError::NotOwnAccount } => "terminal_not_own_account", Refused,
     Error::Terminal { reason: TerminalError::NotThisProcess } => "terminal_not_this_process", Refused,
     Error::AiHelp { reason: crate::AiHelpRefusal::WrongKey } => "ai_help_wrong_key", Credential,
     Error::AiHelp { reason: crate::AiHelpRefusal::ServiceNotRunning } => "ai_help_service_not_running", Transport,

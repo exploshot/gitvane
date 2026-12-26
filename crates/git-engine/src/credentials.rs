@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicBool;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use shared_errors::{AccessRefusal, Error, Result};
+use shared_types::automatic_fetch::AutomaticFetchChoice;
 
 const ERASED_SECRET_BYTE: u8 = 0;
 pub(crate) const SCHEME_SEPARATOR: &str = "://";
@@ -279,6 +280,10 @@ impl CredentialRequest {
 pub trait CredentialSource: Send + Sync {
     fn unattended(&self) -> bool {
         false
+    }
+
+    fn automatic_fetch_choice(&self, _remote_name: &str) -> Option<AutomaticFetchChoice> {
+        None
     }
 
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential>;

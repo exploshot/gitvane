@@ -45,6 +45,7 @@ const INBOX_STATE_TABLE: &str = "pull_request_inbox_state";
 const DERIVE_INBOX_STATE_OPERATION: &str = "derive_pr_inbox_account_state";
 const FAILED_STATE_WITHOUT_REASON: &str = "failed inbox state missing failure reason";
 const UNLISTED_INBOX_ACCOUNT: &str = "inbox row belongs to an account that was not requested";
+pub(crate) const INVALID_PAGE_CODE: &str = "invalid_page";
 const MISSING_NEXT_CHECKPOINT: &str = "pull request inbox next cursor carries no checkpoint";
 const POLL_INTERVAL_UNREPRESENTABLE: &str = "provider poll interval is unrepresentable as u32";
 const POLL_SCHEDULE_UNREPRESENTABLE: &str = "provider poll schedule is unrepresentable";
@@ -131,6 +132,15 @@ struct AccountPoll {
     rate_limit_reset: Option<i64>,
 }
 
+fn inbox_failure(error: &Error) -> store::PullRequestSyncFailure {
+    match classify_error_to_sync_failure(error) {
+        store::PullRequestSyncFailure::InvalidPage => {
+            store::PullRequestSyncFailure::provider(INVALID_PAGE_CODE, None, &error.to_string())
+        }
+        failure => failure,
+    }
+}
+
 fn settled(status: store::PullRequestInboxStatus) -> bool {
     matches!(
         status,
@@ -180,7 +190,7 @@ impl<S: PullRequestInboxSource> InboxPageSource for InboxSweepSource<'_, S> {
         Box::pin(async move {
             match self.0.fetch_page(bucket, cursor).await? {
                 CapabilityOutcome::Available(page) => {
-                    let row_failure = page.row_error().map(classify_error_to_sync_failure);
+                    let row_failure = page.row_error().map(inbox_failure);
                     let (items, next, _) = page.into_parts();
                     let observations =
                         items.into_iter().map(observation).collect::<Result<_, _>>()?;
@@ -206,7 +216,7 @@ impl<S: PullRequestInboxSource> InboxPageSource for InboxSweepSource<'_, S> {
     }
 
     fn classify_failure(&self, error: &Error) -> store::PullRequestSyncFailure {
-        classify_error_to_sync_failure(error)
+        inbox_failure(error)
     }
 
     fn refresh_membership<'a>(
@@ -251,7 +261,7 @@ async fn record_account_failure(
     pull_request_inbox_sweep::record_account_failure(
         store,
         &account.provider_account_id,
-        classify_error_to_sync_failure(error),
+        inbox_failure(error),
         &|| clock.unix_seconds(),
     )
     .await
@@ -449,7 +459,7 @@ async fn sweep_keeping_cached_pages<S: PullRequestInboxSource>(
         gate,
         &adapted,
         &|| clock.unix_seconds(),
-        classify_error_to_sync_failure,
+        inbox_failure,
     )
     .await?;
     let connected: Vec<InboxAccountId> =
@@ -521,7 +531,7 @@ async fn poll_account<S: PullRequestInboxSource>(
                 changed: false,
                 poll_interval: None,
                 changed_remote_ids: Vec::new(),
-                rate_limit_reset: failure_rate_limit_reset(&classify_error_to_sync_failure(&error)),
+                rate_limit_reset: failure_rate_limit_reset(&inbox_failure(&error)),
             });
         }
     };
@@ -637,10 +647,7 @@ pub async fn poll_pull_request_inbox_with<S: PullRequestInboxSource, K: PrInboxC
             }
             Err(error) => {
                 record_account_failure(store, &account.id, error, clock).await?;
-                (
-                    MIN_PR_INBOX_POLL_SECONDS,
-                    failure_rate_limit_reset(&classify_error_to_sync_failure(error)),
-                )
+                (MIN_PR_INBOX_POLL_SECONDS, failure_rate_limit_reset(&inbox_failure(error)))
             }
         };
         let scheduled_at = clock.unix_seconds()?;

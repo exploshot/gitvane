@@ -412,7 +412,7 @@ pub use remotes::{
     PushOutcome, PushRefspecRequest, PushRequest, REMOTE_SHOW_CREDENTIALS_REQUIRED, RefUpdate,
     RemoteEntry, RemoteMutationOutcome, RemotePushUrl, RemoteShowOutcome, RemoteTrackingSnapshot,
     RemoteTrackingSnapshotOutcome, RemoteUrlViews, ReviewCommitFetch, TransportCheckpointPhase,
-    add_remote, automatic_fetch_status, capture_remote_tracking_snapshot,
+    add_remote, automatic_fetch_question, automatic_fetch_status, capture_remote_tracking_snapshot,
     checkout_of_git_directory, configured_fetch_refspecs, configured_remote_credential_identity,
     delete_remote_branch, delete_remote_branch_with_checkpoint, fetch_missing_review_commits,
     fetch_preserves_local_branches, fetch_remote, fetch_remote_with_checkpoint,

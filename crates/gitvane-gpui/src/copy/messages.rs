@@ -1,3 +1,4 @@
+use shared_errors::AutomaticFetchQuestion;
 pub const MESSAGES_TITLE: &str = "Messages";
 pub const MESSAGES_EMPTY: &str = "No messages";
 pub const TOAST_DISMISS: &str = "Dismiss notification";
@@ -59,6 +60,38 @@ pub fn automatic_fetch_paused(repository: &str, remote: &str) -> String {
     format!(
         "Automatic fetch paused for {repository} / {remote}. Fetch this remote by hand to continue."
     )
+}
+
+pub const FETCH_AUTOMATICALLY: &str = "Fetch automatically";
+pub const FETCH_ONLY_BY_HAND: &str = "Only by hand";
+pub const AUTOMATIC_FETCH_NOT_SAVED: &str = "Your choice for automatic fetch was not saved.";
+pub const AUTOMATIC_FETCH_NOT_READ: &str = "Your choices for automatic fetch could not be read.";
+const PASSWORD_MANAGER_MARKER: &str = "1password";
+
+pub fn automatic_fetch_question(repository: &str, remote: &str) -> String {
+    format!("Fetch {repository} / {remote} automatically?")
+}
+
+pub fn automatic_fetch_question_detail(question: &AutomaticFetchQuestion) -> String {
+    let mut lines = vec![question.address.clone()];
+    if let Some(agent) = &question.agent {
+        lines.push(if agent.to_ascii_lowercase().contains(PASSWORD_MANAGER_MARKER) {
+            "1Password may ask you to approve the key.".to_owned()
+        } else {
+            format!("Your SSH agent may ask you to approve the key: {agent}")
+        });
+    }
+    if let Some(command) = &question.command {
+        lines.push(format!("This remote runs its own command: {command}"));
+    }
+    if let Some(route) = &question.route {
+        lines.push(format!("Your SSH settings reach it through: {route}"));
+    }
+    lines.join("\n")
+}
+
+pub fn remote_fetched_by_hand(address: &str) -> String {
+    format!("{address} (fetched only by hand)")
 }
 
 pub fn automatic_fetch_refused(repository: &str, remote: &str) -> String {

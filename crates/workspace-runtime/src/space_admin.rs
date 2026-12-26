@@ -297,7 +297,9 @@ pub async fn notices(replica: &mut SpaceReplica) -> Result<Notices> {
     replica
         .run(|open| {
             let seen = RecordId::from_bytes(stored(open)?.seen);
-            let changes = open.keys.changes_since(seen);
+            let mut changes = open.keys.changes_since(seen);
+            let own = open.identity.device_id();
+            changes.retain(|change| change.signer != own);
             Ok(Notices {
                 changes,
                 replace_recovery_code: open.keys.recovery_spent(),

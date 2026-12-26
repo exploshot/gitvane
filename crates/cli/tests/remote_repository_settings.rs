@@ -70,6 +70,7 @@ pub(crate) async fn fixture() -> Fixture {
     .with_transport_credentials(Arc::new(
         providers::git_config_credentials::GitConfigCredentialSource::unattended(
             repository.path.clone(),
+            Default::default(),
         ),
     ))
     .with_preview_mapping_opener({

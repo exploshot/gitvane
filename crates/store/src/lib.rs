@@ -40,6 +40,7 @@ pub use ai_help_settings::{
 };
 mod agent_run_process_identity;
 mod authorized_repository;
+mod automatic_fetch_choice;
 mod automatic_review;
 mod branch_health_cache;
 mod issue_cache_store;
@@ -346,6 +347,7 @@ pub use provider_profiles::{
     remove_provider_profile, validate_provider_profile,
 };
 
+pub use automatic_fetch_choice::{automatic_fetch_choices, set_automatic_fetch_choice};
 pub use confirmed_lfs_address::{
     ConfirmedLfsAddress, confirm_lfs_address, confirmed_lfs_address, forget_lfs_address,
 };

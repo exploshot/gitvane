@@ -174,6 +174,7 @@ pub enum ManagementAction {
     RebindTeamDocument,
     RenameRemote(usize),
     RemoveRemote(usize),
+    ToggleFetchByHand(usize),
     RemoveWorktree(usize),
     ForceRemoveWorktree(usize),
     RemoveWorktreeWithBranch(usize),
@@ -528,6 +529,7 @@ pub struct ManagementModel {
     hygiene: Option<BranchHygieneReport>,
     health: HealthControls,
     remotes: Vec<RemoteEntry>,
+    fetch_by_hand: Option<BTreeSet<String>>,
     pending: Option<Pending>,
     pending_subject: Option<String>,
     consequence: Option<TrackedConsequence>,
@@ -586,6 +588,14 @@ impl ManagementModel {
 
     pub fn set_remotes(&mut self, remotes: Vec<RemoteEntry>) {
         self.remotes = remotes;
+    }
+
+    pub fn set_fetch_by_hand(&mut self, by_hand: Option<BTreeSet<String>>) {
+        self.fetch_by_hand = by_hand;
+    }
+
+    pub fn remote_name(&self, index: usize) -> Option<String> {
+        self.remotes.get(index).map(|remote| remote.name.clone())
     }
 
     pub fn drafts(&self) -> &[String] {
@@ -1981,7 +1991,9 @@ impl ManagementModel {
                 }
             },
             Some(ManagementTab::Remotes) => {
-                rows_or(self.remotes.iter().enumerate().map(remote_row), copy::REMOTES_EMPTY)
+                let rows = self.remotes.iter().enumerate();
+                let by_hand = self.fetch_by_hand.as_ref();
+                rows_or(rows.map(|row| remote_row(row, by_hand)), copy::REMOTES_EMPTY)
             }
             Some(ManagementTab::TeamDocuments) => ManagementBody::Notice(copy::TEAM_DOCUMENTS_HINT),
             Some(ManagementTab::BranchHealth) => match &self.hygiene {
@@ -2090,15 +2102,25 @@ fn remove_remote_plan(remote: &RemoteEntry) -> ManagementPlan {
     }
 }
 
-fn remote_row((index, remote): (usize, &RemoteEntry)) -> ManagementRow {
-    ManagementRow {
-        label: remote.name.clone(),
-        detail: remote.sanitized_url.clone(),
-        actions: vec![
-            (ManagementAction::RenameRemote(index), copy::REMOTE_RENAME),
-            (ManagementAction::RemoveRemote(index), copy::ACTION_REMOVE),
-        ],
+fn remote_row(
+    (index, remote): (usize, &RemoteEntry),
+    fetch_by_hand: Option<&BTreeSet<String>>,
+) -> ManagementRow {
+    let mut actions = vec![
+        (ManagementAction::RenameRemote(index), copy::REMOTE_RENAME),
+        (ManagementAction::RemoveRemote(index), copy::ACTION_REMOVE),
+    ];
+    let mut detail = remote.sanitized_url.clone();
+    if let Some(by_hand) = fetch_by_hand {
+        let toggle = if by_hand.contains(&remote.name) {
+            detail = copy::remote_fetched_by_hand(&detail);
+            copy::FETCH_AUTOMATICALLY
+        } else {
+            copy::FETCH_ONLY_BY_HAND
+        };
+        actions.push((ManagementAction::ToggleFetchByHand(index), toggle));
     }
+    ManagementRow { label: remote.name.clone(), detail, actions }
 }
 
 pub fn apply_stash_plan(stash: &StashEntry) -> ManagementPlan {

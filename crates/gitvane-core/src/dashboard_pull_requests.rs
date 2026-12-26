@@ -21,7 +21,7 @@ use crate::provider_environment::ProviderEnvironment;
 use crate::provider_restore::ProviderRestoreOutcome;
 use crate::provider_service::ProviderService;
 use crate::pull_request_inbox::{
-    list_pull_request_inbox_service, poll_pull_request_inbox_refreshing_facts,
+    INVALID_PAGE_CODE, list_pull_request_inbox_service, poll_pull_request_inbox_refreshing_facts,
     revalidate_pull_request_inbox_refreshing_facts, sweep_pull_request_inbox_refreshing_facts,
 };
 use crate::pull_request_inbox_watch::PrInboxWatchSink;
@@ -73,6 +73,9 @@ impl From<&PrInboxStaleReason> for DashboardInboxFailure {
             PrInboxStaleReason::Offline => Self::Offline,
             PrInboxStaleReason::RefreshStalled => Self::RefreshStalled,
             PrInboxStaleReason::InvalidPage => Self::InvalidPage,
+            PrInboxStaleReason::Provider(failure) if failure.code == INVALID_PAGE_CODE => {
+                Self::InvalidPage
+            }
             PrInboxStaleReason::PageCap => Self::PageLimitReached,
             PrInboxStaleReason::RateLimited { .. } | PrInboxStaleReason::Provider(_) => {
                 Self::Provider
@@ -131,6 +134,7 @@ pub struct DashboardAccountNotice {
     pub connection_id: String,
     pub login: Option<String>,
     pub notice: DashboardPullRequestNotice,
+    pub cause: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -644,6 +648,12 @@ fn build_group(
                 connection_id: status.connection_id.clone(),
                 login: directory.login(&status.connection_id),
                 notice,
+                cause: match &status.state {
+                    PrInboxAccountState::Failed { reason: PrInboxStaleReason::Provider(cause) } => {
+                        Some(cause.message.clone())
+                    }
+                    _ => None,
+                },
             })
         })
         .collect();

@@ -12,10 +12,14 @@ use git2::{
     RemoteUpdateFlags, Repository, TreeWalkMode,
 };
 use shared_errors::{
-    AccessRefusal, AutomaticFetchRefusal, DispatchPhase, Error, PushRejection, StackRejection,
+    AccessRefusal, AutomaticFetchQuestion, AutomaticFetchRefusal, DispatchPhase, Error,
+    PushRejection, StackRejection,
 };
 use shared_types::remote_clone::CloneUrl;
-use shared_types::{automatic_fetch::AutomaticFetchStatus, branch_push_ref};
+use shared_types::{
+    automatic_fetch::{AutomaticFetchChoice, AutomaticFetchStatus},
+    branch_push_ref,
+};
 
 use crate::partial_history::complete_from_local;
 use crate::promisor::{PushContents, fetch_for_push, is_partial};
@@ -128,11 +132,12 @@ const INVALID_PUSH_DESTINATION_REF: &str =
 const MAX_PUSH_DESTINATION_REF_LENGTH: usize = 1024;
 const REFSPEC_REQUIRED: &str = "fetch requires at least one explicit refspec";
 const FETCH_HEAD_FILE: &str = "FETCH_HEAD";
-const UNTRUSTED_CORE_KEYS: [&str; 3] = ["core.sshcommand", "core.askpass", "core.gitproxy"];
+const CORE_SSH_COMMAND_KEY: &str = "core.sshcommand";
+const CORE_ASKPASS_KEY: &str = "core.askpass";
+const CORE_GIT_PROXY_KEY: &str = "core.gitproxy";
 const CREDENTIAL_HELPER_PREFIX: &str = "credential.";
 const CREDENTIAL_HELPER_SUFFIX: &str = ".helper";
 const PROTOCOL_EXT_PREFIX: &str = "protocol.ext.";
-const REMOTE_UPLOADPACK_SUFFIX: &str = ".uploadpack";
 const REMOTE_PROXY_SUFFIX: &str = ".proxy";
 const SKIP_FETCH_SUFFIXES: [&str; 2] = [".skipFetchAll", ".skipDefaultUpdate"];
 const OP_AUTOMATIC_FETCH_STATUS: &str = "automatic_fetch_status";
@@ -1746,18 +1751,49 @@ fn unattended_fetch_refusal(
         }
         let key = entry.name().map_err(|error| git_err(OP_FETCH, error))?;
         let name = key.to_ascii_lowercase();
-        let risky = UNTRUSTED_CORE_KEYS.contains(&name.as_str())
-            || (name.starts_with(CREDENTIAL_HELPER_PREFIX)
-                && name.ends_with(CREDENTIAL_HELPER_SUFFIX))
-            || name.starts_with(PROTOCOL_EXT_PREFIX)
-            || (is_remote_key(key, remote_name)
-                && (name.ends_with(REMOTE_UPLOADPACK_SUFFIX)
-                    || name.ends_with(REMOTE_PROXY_SUFFIX)));
-        if risky {
-            return Ok(Some(AutomaticFetchRefusal::UntrustedConfig));
+        let refusal = match name.as_str() {
+            CORE_SSH_COMMAND_KEY => Some(AutomaticFetchRefusal::RepositorySshCommand),
+            CORE_ASKPASS_KEY => Some(AutomaticFetchRefusal::RepositoryAskpass),
+            CORE_GIT_PROXY_KEY => Some(AutomaticFetchRefusal::RepositoryProxy),
+            _ if name.starts_with(CREDENTIAL_HELPER_PREFIX)
+                && name.ends_with(CREDENTIAL_HELPER_SUFFIX) =>
+            {
+                Some(AutomaticFetchRefusal::RepositoryCredentialHelper)
+            }
+            _ if name.starts_with(PROTOCOL_EXT_PREFIX) => {
+                Some(AutomaticFetchRefusal::RepositoryExtProtocol)
+            }
+            _ if is_remote_key(key, remote_name) && name.ends_with(REMOTE_PROXY_SUFFIX) => {
+                Some(AutomaticFetchRefusal::RepositoryProxy)
+            }
+            _ => None,
+        };
+        if refusal.is_some() {
+            return Ok(refusal);
         }
     }
     Ok(None)
+}
+
+pub fn automatic_fetch_question(
+    repo_path: &str,
+    remote_name: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<Option<Box<AutomaticFetchQuestion>>, Error> {
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    let remote_name = validated_remote_name(remote_name)?;
+    let config = repo.config().map_err(|error| git_err(OP_FETCH, error))?;
+    let url =
+        effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Fetch)?;
+    if let Some(reason) = unattended_fetch_refusal(&config, &remote_name, &url)? {
+        return Err(Error::AutomaticFetchRefused { remote_name, reason });
+    }
+    if !is_ssh(&url)? {
+        return Ok(None);
+    }
+    let context =
+        SshContext { remote_name: Some(&remote_name), ..SshContext::new(&repo, environment) };
+    ssh_session::unattended_question(&url, context)
 }
 
 pub fn fetch_remote(
@@ -1834,6 +1870,14 @@ fn fetch_remote_inner(
         validated_remote_name(&request.remote_name)?
     };
     let refspecs = validated_fetch_refspecs(&request.refspecs)?;
+    if source.unattended()
+        && source.automatic_fetch_choice(&remote_name) == Some(AutomaticFetchChoice::ByHand)
+    {
+        return Err(Error::AutomaticFetchRefused {
+            remote_name,
+            reason: AutomaticFetchRefusal::OnlyByHand,
+        });
+    }
     if source.unattended() && !fetch_preserves_local_branches(&refspecs)? {
         return Err(Error::AutomaticFetchRefused {
             remote_name,

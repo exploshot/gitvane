@@ -411,23 +411,45 @@ impl std::fmt::Display for TransportCause {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutomaticFetchRefusal {
-    UntrustedConfig,
     UnsafeRefspec,
     UnsupportedAddress,
     SshMayAsk,
+    OnlyByHand,
+    RepositorySshCommand,
+    RepositoryAskpass,
+    RepositoryCredentialHelper,
+    RepositoryExtProtocol,
+    RepositoryProxy,
 }
 
 impl std::fmt::Display for AutomaticFetchRefusal {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
-            Self::UntrustedConfig => "its configuration is not trusted for an unattended fetch",
             Self::UnsafeRefspec => "its fetch refspec would move a local branch",
             Self::UnsupportedAddress => "its address is not an HTTPS or SSH address",
             Self::SshMayAsk => {
-                "its SSH settings use a jump host, a proxy command or options that may ask for input"
+                "its SSH settings may ask for input that cannot be shown, for example a security key"
             }
+            Self::OnlyByHand => "you chose to fetch it only by hand",
+            Self::RepositorySshCommand => {
+                "this repository sets its own SSH command (core.sshCommand)"
+            }
+            Self::RepositoryAskpass => "this repository sets its own password program",
+            Self::RepositoryCredentialHelper => "this repository sets its own credential helper",
+            Self::RepositoryExtProtocol => "this repository allows ext:: remote commands",
+            Self::RepositoryProxy => "this repository sets its own proxy",
         })
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomaticFetchQuestion {
+    pub address: String,
+    pub command: Option<String>,
+    pub route: Option<String>,
+    pub agent: Option<String>,
+    pub digest: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1324,6 +1346,9 @@ pub enum Error {
 
     #[error("automatic fetch refused for '{remote_name}': {reason}")]
     AutomaticFetchRefused { remote_name: String, reason: AutomaticFetchRefusal },
+
+    #[error("automatic fetch of '{remote_name}' waits for your answer")]
+    AutomaticFetchAsks { remote_name: String, question: Box<AutomaticFetchQuestion> },
 
     #[error("credential store unavailable: {reason}")]
     CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason },

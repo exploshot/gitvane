@@ -35,6 +35,7 @@ use crate::theme;
 
 const CLIPBOARD_GROUP: &str = "clipboard";
 const TOAST_GROUP: &str = "toast";
+const AUTOMATIC_FETCH_GROUP: &str = "automatic-fetch";
 pub const KEYCHAIN_GROUP: &str = "keychain";
 pub const MESSAGES_TARGET: &str = "gitvane::messages";
 pub const PR_SWEEP_GROUP: &str = "pull-request-sweep";
@@ -262,6 +263,14 @@ pub fn command_failure(summary: &str, remote: Option<&str>, error: &Error) -> Co
     }
 }
 
+pub fn automatic_fetch_key(common: &Path, remote: &str) -> MessageKey {
+    MessageKey {
+        group: format!("{AUTOMATIC_FETCH_GROUP}:{}", common.display()),
+        kind: MessageKind::AutomaticFetch,
+        code: Some(remote.to_owned()),
+    }
+}
+
 pub fn deliver_from_task(
     messages: &Entity<MessageCentre>,
     summary: impl Into<SharedString>,
@@ -367,6 +376,7 @@ pub enum MessageKind {
     LfsDownloadFailed,
     TerminalInputRejected,
     KeychainUnavailable,
+    AutomaticFetch,
 }
 
 impl MessageKind {
@@ -1020,6 +1030,21 @@ impl MessageCentre {
         let detail = detail.into().map(|detail| escape_control(&detail));
         let origin = MessageOrigin::keyed(key, None);
         self.publish(origin, MessageSeverity::Error, summary.into(), detail, Some(action), cx);
+    }
+
+    pub fn ask(
+        &mut self,
+        key: MessageKey,
+        summary: String,
+        detail: &str,
+        answers: ToastAction,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_key(&key, cx);
+        let lines: Vec<String> = detail.lines().map(escape_control).collect();
+        let origin = MessageOrigin::keyed(key, None);
+        let detail = Some(lines.join("\n"));
+        self.publish(origin, MessageSeverity::Warning, summary.into(), detail, Some(answers), cx);
     }
 
     pub fn push_keyed_noted(

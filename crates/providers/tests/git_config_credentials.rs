@@ -435,10 +435,11 @@ fn automatic_fetch_leaves_the_credential_store_untouched() {
     let repository_path = temp.path().join("repository");
     git2::Repository::init(&repository_path).unwrap();
 
-    let accepted = GitConfigCredentialSource::unattended(repository_path.clone());
+    let accepted =
+        GitConfigCredentialSource::unattended(repository_path.clone(), Default::default());
     accepted.credential(&request()).unwrap();
     accepted.authenticated();
-    let refused = GitConfigCredentialSource::unattended(repository_path);
+    let refused = GitConfigCredentialSource::unattended(repository_path, Default::default());
     refused.credential(&request()).unwrap();
     assert!(matches!(refused.credential(&request()), Err(Error::Authentication { .. })));
     refused.rejected();
@@ -463,7 +464,7 @@ fn automatic_fetch_never_runs_a_repository_local_credential_helper() {
         config.set_str("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*").unwrap();
         config.set_str("credential.helper", script.to_str().unwrap()).unwrap();
     }
-    let source = GitConfigCredentialSource::unattended(repository_path.clone());
+    let source = GitConfigCredentialSource::unattended(repository_path.clone(), Default::default());
     let request = FetchRequest {
         remote_name: "origin".to_owned(),
         refspecs: vec!["+refs/heads/*:refs/remotes/origin/*".to_owned()],
@@ -479,7 +480,7 @@ fn automatic_fetch_never_runs_a_repository_local_credential_helper() {
     assert!(matches!(
         outcome,
         Err(Error::AutomaticFetchRefused {
-            reason: AutomaticFetchRefusal::UntrustedConfig,
+            reason: AutomaticFetchRefusal::RepositoryCredentialHelper,
             ref remote_name,
         }) if remote_name == "origin"
     ));

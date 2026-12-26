@@ -22,8 +22,8 @@ use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 use workspace_runtime::space_admin::{
-    AccessCut, Removal, SpaceAccount, admit, confirm, create, drop_removed_trust, join, paste,
-    recover, recovery_key, remove, removed_trusted, resume, set_recovery, unlock,
+    AccessCut, Removal, SpaceAccount, admit, confirm, create, drop_removed_trust, join, notices,
+    paste, recover, recovery_key, remove, removed_trusted, resume, set_recovery, unlock,
 };
 use workspace_runtime::space_link::link;
 use workspace_runtime::space_replica::SpaceReplica;
@@ -180,6 +180,23 @@ async fn manual_trust_is_dropped_only_for_a_removed_device() {
     drop_removed_trust(&mut replica, gone).await.expect("dropped");
     let trusted = store::list_trusted_devices(&reader.store, REPOSITORY).expect("trusted");
     assert_eq!(trusted, [kept.to_hex()]);
+}
+
+#[tokio::test]
+async fn a_change_to_the_device_list_is_news_on_other_devices_only() {
+    let team = Team::new();
+    let (owner, reader) = (team.device(OWNER), team.device(READER));
+    let mut log = team.log.clone();
+    let mut account = Account::new(&team.log);
+    let mut replica = owner.connect().await;
+    let gone = Removal::Device(identity(REMOVED).device_id());
+    remove(&mut replica, &mut account, &mut log, gone).await.expect("removed");
+    reader.pull().await;
+
+    let own = notices(&mut owner.connect().await).await.expect("own notices");
+    assert!(own.changes.is_empty());
+    let other = notices(&mut reader.connect().await).await.expect("other notices");
+    assert!(!other.changes.is_empty());
 }
 
 #[tokio::test]

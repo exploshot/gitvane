@@ -11,6 +11,7 @@ use providers::token_credentials::{
 };
 use providers::transport::SpendCaller;
 use shared_errors::{Error, Result};
+use shared_types::automatic_fetch::AutomaticFetchChoice;
 use shared_types::provider::{
     ProviderAccountListing, ProviderAccountView, ProviderProfile, ProviderTokenKind,
 };
@@ -311,6 +312,10 @@ impl git_engine::CredentialSource for ProviderFirstSource {
         self.helper.unattended()
     }
 
+    fn automatic_fetch_choice(&self, remote_name: &str) -> Option<AutomaticFetchChoice> {
+        self.helper.automatic_fetch_choice(remote_name)
+    }
+
     fn interactive_credentials(&self) -> bool {
         self.helper.interactive_credentials()
     }
@@ -436,20 +441,18 @@ pub fn session_credentials(
     path: &Path,
     unattended: bool,
 ) -> Result<Arc<dyn git_engine::CredentialSource>> {
+    if crate::remote_routing::is_remote(&crate::stack_commands::path_to_utf8_owned(path)?)? {
+        return Ok(git_config_source(path));
+    }
+    let store = session.store();
+    let common = session.granted_common(path)?;
     let helper: Arc<dyn git_engine::CredentialSource> = if unattended {
-        Arc::new(GitConfigCredentialSource::unattended(path.to_path_buf()))
+        let choices = store::automatic_fetch_choices(&store, &common)?;
+        Arc::new(GitConfigCredentialSource::unattended(path.to_path_buf(), choices))
     } else {
         git_config_source(path)
     };
-    if crate::remote_routing::is_remote(&crate::stack_commands::path_to_utf8_owned(path)?)? {
-        return Ok(helper);
-    }
-    let store = session.store();
-    Ok(linked_repository_source(
-        Box::new(move || Ok(Arc::clone(&store))),
-        session.granted_common(path)?,
-        helper,
-    ))
+    Ok(linked_repository_source(Box::new(move || Ok(Arc::clone(&store))), common, helper))
 }
 
 pub(crate) fn provider_first_credentials_for_account(

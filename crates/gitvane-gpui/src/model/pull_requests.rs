@@ -186,11 +186,18 @@ pub struct PullRequestNotice {
     pub text: String,
     pub login: Option<String>,
     pub reason: Option<&'static str>,
+    pub cause: Option<String>,
 }
 
 impl PullRequestNotice {
     pub fn detail(&self) -> Option<String> {
-        let parts: Vec<&str> = self.login.as_deref().into_iter().chain(self.reason).collect();
+        let parts: Vec<&str> = self
+            .login
+            .as_deref()
+            .into_iter()
+            .chain(self.reason)
+            .chain(self.cause.as_deref())
+            .collect();
         (!parts.is_empty()).then(|| parts.join(copy::PR_NOTICE_DETAIL_SEPARATOR))
     }
 
@@ -209,17 +216,17 @@ fn collect_notices<'a>(
 ) -> Vec<PullRequestNotice> {
     let mut notices = Vec::new();
     for group in groups {
-        let account_notices: Vec<(DashboardPullRequestNotice, Option<String>)> = group
+        let account_notices: Vec<_> = group
             .account_notices
             .iter()
-            .map(|account| (account.notice, account.login.clone()))
+            .map(|account| (account.notice, account.login.clone(), account.cause.clone()))
             .collect();
         let group_notice = group
             .notice
-            .filter(|notice| !account_notices.iter().any(|(existing, _)| existing == notice))
-            .map(|notice| (notice, None));
-        for (notice, login) in
-            group_notice.into_iter().chain(account_notices).filter(|(notice, _)| {
+            .filter(|notice| !account_notices.iter().any(|(existing, ..)| existing == notice))
+            .map(|notice| (notice, None, None));
+        for (notice, login, cause) in
+            group_notice.into_iter().chain(account_notices).filter(|(notice, ..)| {
                 announced(*notice)
                     && !(group.has_more && *notice == DashboardPullRequestNotice::Truncated)
             })
@@ -228,6 +235,7 @@ fn collect_notices<'a>(
                 text: notice_text(notice, now),
                 login,
                 reason: notice_reason(notice),
+                cause,
             };
             if !notices.contains(&notice) {
                 notices.push(notice);

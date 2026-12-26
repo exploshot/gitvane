@@ -1,3 +1,4 @@
+use crate::new_pull_request::offered_text;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -861,12 +862,20 @@ pub fn submission_run_action(
                 .find(|layer| layer.branch_name == *branch_name)
                 .ok_or_else(step_mismatch)?;
             let title = (context.layer_title)(branch_name)?;
+            let body = offered_text(
+                Path::new(context.repo_path),
+                context.remote_name,
+                branch_name,
+                Some(target_branch),
+                bound.connection.adapter().scope().instance().kind(),
+            )?
+            .body;
             let outcome = block_on(bound.connection.adapter().create_change_request(
                 &bound.identity,
                 branch_name,
                 target_branch,
                 &title,
-                "",
+                &body,
                 false,
             ));
             match outcome {

@@ -64,9 +64,9 @@ pub enum PullRequestSubmission {
     Unsure,
 }
 
-struct Text {
+pub(crate) struct Text {
     title: String,
-    body: String,
+    pub(crate) body: String,
     bases: Vec<String>,
     push_needed: bool,
 }
@@ -134,7 +134,7 @@ fn remote_of(linked: &LinkedAccount, discovery: &RepositoryLinkDiscovery) -> Res
     linked_remote_name(discovery, repository, None)
 }
 
-fn offered_text(
+pub(crate) fn offered_text(
     checkout: &Path,
     remote: &str,
     head: &str,

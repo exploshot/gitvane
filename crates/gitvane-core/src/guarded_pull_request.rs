@@ -16,6 +16,7 @@ use workspace_runtime::multiplan_actions::link_pull_request;
 use crate::cli_provider::{
     CreatedPullRequest, HeadlessConnection, LinkedAccount, PullRequestCreation,
 };
+use crate::new_pull_request::offered_text;
 use crate::repository_provider_links::{
     ORIGIN_REMOTE_NAME, RemoteBranchReviewSnapshotOutcome, RepositoryLinkDiscovery,
     provider_origin_port, remote_matches_repository, repository_link_discovery,
@@ -27,6 +28,7 @@ pub const REPOSITORY_MISMATCH: &str =
     "provider review repository does not match the linked checkout";
 const REMOTE_REF_PREFIX: &str = "refs/remotes";
 const DISCOVERY_OPERATION: &str = "pull_request_remote_discovery";
+const DESCRIPTION_OPERATION: &str = "pull_request_description";
 const SNAPSHOT_OPERATION: &str = "pull_request_remote_branch_snapshot";
 
 pub type GuardedOperation<T> = Box<dyn FnOnce(PathBuf, JobContext) -> Result<T> + Send>;
@@ -88,6 +90,7 @@ pub struct PreparedPullRequest {
     connection: HeadlessConnection,
     creation: PullRequestCreation,
     canonical_git_dir: PathBuf,
+    remote_name: String,
     plan_link: Option<PlanLink>,
 }
 
@@ -215,7 +218,20 @@ impl PreparedPullRequest {
             body: proposal.body,
             draft: proposal.draft,
         };
-        Ok(Self { linked, connection, creation, canonical_git_dir, plan_link: None })
+        Ok(Self { linked, connection, creation, canonical_git_dir, remote_name, plan_link: None })
+    }
+
+    pub async fn describe_from_repository(&mut self, checkout: &Path) -> Result<()> {
+        let checkout = checkout.to_path_buf();
+        let remote = self.remote_name.clone();
+        let head = self.creation.head_branch.clone();
+        let base = self.creation.base_branch.clone();
+        let kind = self.linked.profile.account.kind;
+        self.creation.body = run_blocking(DESCRIPTION_OPERATION, move || {
+            offered_text(&checkout, &remote, &head, Some(&base), kind).map(|text| text.body)
+        })
+        .await?;
+        Ok(())
     }
 
     pub fn with_plan_link(mut self, plan_link: PlanLink) -> Self {

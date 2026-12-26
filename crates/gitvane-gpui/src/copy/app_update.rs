@@ -86,6 +86,12 @@ pub const UPDATE_BUSY_TITLE: &str = "Your GitVane data is in use";
 pub const UPDATE_RETRY: &str = "Try again";
 pub const UPDATE_QUIT: &str = "Quit";
 
+pub const UPDATE_BUSY_OTHER: &str = "another program";
+
 pub fn update_busy(holders: &str) -> String {
+    let holders = match holders.is_empty() {
+        true => UPDATE_BUSY_OTHER,
+        false => holders,
+    };
     format!("Close these and try again: {holders}")
 }

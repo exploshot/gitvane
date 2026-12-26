@@ -146,7 +146,8 @@ impl RepositoryView {
             BisectBarAction::Good
             | BisectBarAction::Bad
             | BisectBarAction::Skip
-            | BisectBarAction::Next => {
+            | BisectBarAction::Next
+            | BisectBarAction::TakeBack => {
                 let Some(expected_commit_oid) = current else {
                     return;
                 };
@@ -154,6 +155,7 @@ impl RepositoryView {
                     BisectBarAction::Good => BisectVerdict::Good,
                     BisectBarAction::Bad => BisectVerdict::Bad,
                     BisectBarAction::Skip => BisectVerdict::Skip,
+                    BisectBarAction::TakeBack => BisectVerdict::TakeBack,
                     _ => BisectVerdict::Next,
                 };
                 self.step_bisect(worktree_path, expected_commit_oid, verdict, cx);

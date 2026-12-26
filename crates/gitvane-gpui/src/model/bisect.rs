@@ -63,7 +63,7 @@ pub fn bisect_marks(state: &BisectState, possible: Arc<HashSet<String>>) -> Bise
             BisectVerdict::Good => BisectMarkKind::Good,
             BisectVerdict::Bad => BisectMarkKind::Bad,
             BisectVerdict::Skip => BisectMarkKind::Skipped,
-            BisectVerdict::Next => continue,
+            BisectVerdict::Next | BisectVerdict::TakeBack => continue,
         };
         other.insert(mark.commit_oid.clone(), kind);
     }
@@ -184,6 +184,7 @@ pub fn bisect_verdict_label(verdict: BisectVerdict) -> &'static str {
         BisectVerdict::Bad => copy::BISECT_BAD,
         BisectVerdict::Skip => copy::BISECT_SKIP,
         BisectVerdict::Next => copy::BISECT_BAR_TESTING,
+        BisectVerdict::TakeBack => copy::BISECT_TAKE_BACK,
     }
 }
 
@@ -201,6 +202,7 @@ pub enum BisectBarAction {
     Bad,
     Skip,
     Next,
+    TakeBack,
     Reveal,
     OpenWorktree,
     ViewResult,
@@ -255,6 +257,7 @@ const TESTING_ACTIONS: &[BisectBarAction] = &[
     BisectBarAction::Good,
     BisectBarAction::Bad,
     BisectBarAction::Skip,
+    BisectBarAction::TakeBack,
     BisectBarAction::OpenWorktree,
     BisectBarAction::Stop,
 ];
@@ -262,6 +265,7 @@ const OWN_TESTING_ACTIONS: &[BisectBarAction] = &[
     BisectBarAction::Good,
     BisectBarAction::Bad,
     BisectBarAction::Skip,
+    BisectBarAction::TakeBack,
     BisectBarAction::OpenWorktree,
     BisectBarAction::Automatic,
     BisectBarAction::Stop,
@@ -271,7 +275,8 @@ const OFF_COMMIT_ACTIONS: &[BisectBarAction] =
 const OPEN_ONLY_ACTIONS: &[BisectBarAction] =
     &[BisectBarAction::OpenWorktree, BisectBarAction::Stop];
 const STOP_ONLY_ACTIONS: &[BisectBarAction] = &[BisectBarAction::Stop];
-const RESULT_ACTIONS: &[BisectBarAction] = &[BisectBarAction::ViewResult, BisectBarAction::Stop];
+const RESULT_ACTIONS: &[BisectBarAction] =
+    &[BisectBarAction::ViewResult, BisectBarAction::TakeBack, BisectBarAction::Stop];
 
 pub fn bisect_bar<'a>(
     state: &'a BisectState,

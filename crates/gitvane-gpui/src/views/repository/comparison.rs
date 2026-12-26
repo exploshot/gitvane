@@ -26,7 +26,32 @@ impl RepositoryView {
         };
         let path = self.compare_form.path_limit();
         let subject = copy::compare_subject(&old, &new, path.as_deref());
-        self.open_compare(subject, old, new, path, cx);
+        let basis = self.default_basis(&old, &new);
+        self.open_compare(subject, old, new, path, basis, cx);
+    }
+
+    fn default_basis(&self, old: &str, new: &str) -> CompareBasis {
+        let RepositoryState::Ready(data) = &self.state else {
+            return CompareBasis::Direct;
+        };
+        let branch = |name: &str| {
+            data.branches.iter().any(|branch| branch.name == name || branch.full_name == name)
+        };
+        match branch(old) || branch(new) {
+            true => CompareBasis::SinceSplit,
+            false => CompareBasis::Direct,
+        }
+    }
+
+    pub(super) fn switch_compare_basis(&mut self, cx: &mut Context<Self>) {
+        let (Some((old, new, path)), Some(basis)) =
+            (self.compare_asked.clone(), self.compare_files.basis())
+        else {
+            return;
+        };
+        let subject = self.compare_files.subject().to_owned();
+        self.load_compare(subject, old, new, path, basis.other(), cx);
+        cx.notify();
     }
 
     pub(super) fn edit_compare_field(
@@ -219,7 +244,7 @@ impl RepositoryView {
 
     pub(super) fn compare_commits(&mut self, old: String, new: String, cx: &mut Context<Self>) {
         let subject = copy::compare_subject(&short_oid(&old), &short_oid(&new), None);
-        self.open_compare(subject, old, new, None, cx);
+        self.open_compare(subject, old, new, None, CompareBasis::Direct, cx);
     }
 
     fn open_compare(
@@ -228,16 +253,17 @@ impl RepositoryView {
         old: String,
         new: String,
         path: Option<String>,
+        basis: CompareBasis,
         cx: &mut Context<Self>,
     ) {
-        self.load_compare(subject, old, new, path, cx);
+        self.load_compare(subject, old, new, path, basis, cx);
         self.open_diff(cx);
         cx.notify();
     }
 
     fn load_short_compare(&mut self, old: String, new: String, cx: &mut Context<Self>) {
         let subject = copy::compare_subject(&short_oid(&old), &short_oid(&new), None);
-        self.load_compare(subject, old, new, None, cx);
+        self.load_compare(subject, old, new, None, CompareBasis::Direct, cx);
     }
 
     fn load_compare(
@@ -246,15 +272,17 @@ impl RepositoryView {
         old: String,
         new: String,
         path: Option<String>,
+        basis: CompareBasis,
         cx: &mut Context<Self>,
     ) {
+        self.compare_asked = Some((old.clone(), new.clone(), path.clone()));
         self.dependencies_mut(DiffSlot::History).set_commit(&new, std::slice::from_ref(&old));
         self.compare_files_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         self.compare_file = None;
         let generation = self.compare_files.begin(&subject, path.is_some());
         self.diff.begin(&subject);
         self.shown_compare = Some(ShownCompare { subject, workdir: None });
-        let loading = self.runtime.compare_files(self.path.clone(), old, new, path);
+        let loading = self.runtime.compare_files(self.path.clone(), old, new, path, basis);
         self.spawn_single_flight(
             LoadKind::Diff { review: false },
             copy::JOB_LOADING_DIFF,
@@ -270,7 +298,14 @@ impl RepositoryView {
         outcome: Result<RangeSummary>,
         cx: &mut Context<Self>,
     ) {
-        match self.compare_files.apply(generation, outcome) {
+        let applied = self.compare_files.apply(generation, outcome);
+        if let (Some(CompareBasis::SinceSplit), Some(DiffTarget::TreeToTree { old_sha, new_sha })) =
+            (self.compare_files.basis(), self.compare_files.target().cloned())
+        {
+            self.dependencies_mut(DiffSlot::History)
+                .set_commit(&new_sha, std::slice::from_ref(&old_sha));
+        }
+        match applied {
             Some(Ok(())) if self.compare_files.entries().is_empty() => {
                 let generation = self.diff.generation();
                 self.diff.apply(generation, Ok(Vec::<DiffFile>::new()));

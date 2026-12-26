@@ -225,6 +225,7 @@ impl RepositoryView {
         let on_mode: ModeAction = Self::bind(&entity, Self::set_diff_mode);
         let on_history = Self::view_action(&entity, Self::toggle_history);
         let on_blame = Self::view_action(&entity, Self::toggle_blame);
+        let on_switch_basis = Self::view_action(&entity, Self::switch_compare_basis);
         let on_blame_hover = Self::blame_hover_action(&entity);
         let picture_of = |email: &str| self.graph.picture_of(email);
         let blame_card = self.blame_card_host(cx);
@@ -311,10 +312,13 @@ impl RepositoryView {
             relation: self
                 .range_files()
                 .filter(|_| self.shown_slot() == DiffSlot::History)
-                .and_then(CompareFiles::old_is_ancestor)
-                .map(|ancestor| match ancestor {
-                    true => copy::COMPARE_OLD_IS_ANCESTOR,
-                    false => copy::COMPARE_OLD_NOT_ANCESTOR,
+                .and_then(|range| Some((range.old_is_ancestor()?, range.basis()?)))
+                .map(|(ancestor, basis)| match ancestor {
+                    true => Relation { label: copy::COMPARE_OLD_IS_ANCESTOR, switch: None },
+                    false => Relation {
+                        label: basis.label(),
+                        switch: Some((basis.other().label(), &on_switch_basis)),
+                    },
                 }),
             on_lfs_download: &on_lfs_download,
         };
@@ -707,6 +711,9 @@ impl RepositoryView {
                 Some(FindKey::Step(forward)) => {
                     cx.stop_propagation();
                     match this.code_search.scope() {
+                        FindScope::Commits if log_filter(this.find.query()).is_some() => {
+                            this.select_find_scope(FindScope::History, cx)
+                        }
                         FindScope::Commits => this.step_find(forward, cx),
                         FindScope::Files => this.submit_file_search(cx),
                         FindScope::History => this.run_code_search(cx),
@@ -781,6 +788,24 @@ impl RepositoryView {
                 },
             )
         };
+        let pick = entity.clone();
+        let dismiss = entity.clone();
+        let find_panel = filter_suggestion_host(
+            find_panel,
+            &self.find.suggestions(),
+            move |prefix, cx| {
+                pick.update(cx, |view, cx| {
+                    view.find.set_query(accept_suggestion(view.find.query(), prefix));
+                    view.focus_search(GRAPH_FIND_ID, cx);
+                })
+            },
+            move |cx| {
+                dismiss.update(cx, |view, cx| {
+                    view.find.dismiss_suggestions();
+                    cx.notify();
+                })
+            },
+        );
         let code_reveal: CodeSearchReveal = {
             let entity = entity.clone();
             Rc::new(move |sha: &str, cx: &mut App| {

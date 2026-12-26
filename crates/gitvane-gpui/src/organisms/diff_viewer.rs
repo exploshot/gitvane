@@ -19,15 +19,15 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    DIFF_BLAME_ID, DIFF_BLAME_UNAVAILABLE_ID, DIFF_BLOCK_ID, DIFF_CLOSE_ID, DIFF_EDIT_ID,
-    DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_FOLD_ALL_ID, DIFF_HEADER_SELECTOR, DIFF_HISTORY_ID,
-    DIFF_HUNK_SELECTOR, DIFF_LAYOUT_SPLIT_ID, DIFF_LAYOUT_UNIFIED_ID, DIFF_LESS_ALL_ID,
-    DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_MODE_FILE_ID, DIFF_MORE_ID, DIFF_NEXT_HUNK_ID,
-    DIFF_PATH_ID, DIFF_PINNED_SELECTOR, DIFF_PREVIOUS_HUNK_ID, DIFF_WHITESPACE_ID, DIFF_WRAP_ID,
-    FILE_VIEW_ID, FILE_VIEW_INPUT_SELECTOR, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR,
-    KEY_ESCAPE, REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_context_id, diff_line_id,
-    diff_line_selector, diff_more_selected, diff_note_marker_id, diff_ticket_id, file_revert_id,
-    hunk_revert_id, lfs_download_id,
+    COMPARE_BASIS_ID, DIFF_BLAME_ID, DIFF_BLAME_UNAVAILABLE_ID, DIFF_BLOCK_ID, DIFF_CLOSE_ID,
+    DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_FOLD_ALL_ID, DIFF_HEADER_SELECTOR,
+    DIFF_HISTORY_ID, DIFF_HUNK_SELECTOR, DIFF_LAYOUT_SPLIT_ID, DIFF_LAYOUT_UNIFIED_ID,
+    DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_MODE_FILE_ID, DIFF_MORE_ID,
+    DIFF_NEXT_HUNK_ID, DIFF_PATH_ID, DIFF_PINNED_SELECTOR, DIFF_PREVIOUS_HUNK_ID,
+    DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID, FILE_VIEW_INPUT_SELECTOR, INSPECTION_LIST_ID,
+    INSPECTION_LIST_SELECTOR, KEY_ESCAPE, REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id,
+    diff_context_id, diff_line_id, diff_line_selector, diff_more_selected, diff_note_marker_id,
+    diff_ticket_id, file_revert_id, hunk_revert_id, lfs_download_id,
 };
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, CodeNotesModel, ContextIntent,
@@ -147,6 +147,11 @@ pub struct DiffTools<'a> {
     pub on_whitespace: &'a FocusAction,
 }
 
+pub struct Relation<'a> {
+    pub label: &'static str,
+    pub switch: Option<(&'static str, &'a FocusAction)>,
+}
+
 pub struct DiffViewer<'a> {
     pub model: &'a DiffModel,
     pub scroll: &'a ScrollHandle,
@@ -171,7 +176,7 @@ pub struct DiffViewer<'a> {
     pub on_thread: Option<&'a ThreadAction>,
     pub tickets: Option<TicketLinks<'a>>,
     pub review_mark: Option<ReviewMarkControl<'a>>,
-    pub relation: Option<&'static str>,
+    pub relation: Option<Relation<'a>>,
     pub on_lfs_download: &'a LfsDownloadAction,
 }
 
@@ -1016,14 +1021,20 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
         .border_color(rgb(theme::palette().border))
         .child(measure_layer(model.header_bounds()))
         .child(div().flex().flex_1().min_w_0().children(path))
-        .children(props.relation.map(|relation| {
+        .children(props.relation.as_ref().map(|relation| {
             div()
                 .min_w_0()
                 .truncate()
                 .type_secondary()
                 .text_color(rgb(theme::palette().text_muted))
-                .child(relation)
+                .child(relation.label)
         }))
+        .children(props.relation.as_ref().and_then(|relation| relation.switch).map(
+            |(label, switch)| {
+                let switch = Rc::clone(switch);
+                secondary_button(COMPARE_BASIS_ID, label, move |_, _, cx| switch(cx)).flex_none()
+            },
+        ))
         .children(model.file_stats_at(top).map(stat_cells))
         .children(props.on_edit.filter(|_| !compact).map(|edit| {
             let edit = Rc::clone(edit);

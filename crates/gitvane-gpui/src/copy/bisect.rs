@@ -52,6 +52,7 @@ pub const BISECT_BAR_FIXED_SINCE: &str =
 pub const BISECT_GOOD: &str = "Good";
 pub const BISECT_BAD: &str = "Bad";
 pub const BISECT_SKIP: &str = "Skip";
+pub const BISECT_TAKE_BACK: &str = "Take back the last answer";
 pub const BISECT_NEXT: &str = "Go to the commit to test";
 pub const BISECT_OPEN: &str = "Open";
 pub const BISECT_VIEW_RESULT: &str = "View result";

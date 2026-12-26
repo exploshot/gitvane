@@ -1,4 +1,9 @@
 use super::*;
+use crate::model::{CompareBasis, log_filter};
+use git_engine::LogFilter;
+use shared_types::SigningSettings;
+
+const SIGNING_OPERATION: &str = "read_signing_settings";
 
 fn remote_workspace<'a>(
     session: &Arc<DashboardSession>,
@@ -302,12 +307,23 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn signing_settings(&self, path: PathBuf) -> RuntimeFuture<SigningSettings> {
+        self.blocking(SIGNING_OPERATION, move || {
+            local_path(&path)?;
+            git_engine::get_signing_settings(
+                Some(path_text(&path)?),
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+            )
+        })
+    }
+
     pub fn compare_files(
         &self,
         path: PathBuf,
         old_sha: String,
         new_sha: String,
         limit: Option<String>,
+        basis: CompareBasis,
     ) -> RuntimeFuture<RangeSummary> {
         self.on_session(move |session| async move {
             let old_sha = resolve_revision(&session, &path, old_sha).await?;
@@ -315,6 +331,16 @@ impl RepositoryRuntime {
             let ancestry = ReadOperation::IsAncestor {
                 ancestor_sha: old_sha.clone(),
                 descendant_sha: new_sha.clone(),
+            };
+            let old_sha = match basis {
+                CompareBasis::Direct => old_sha,
+                CompareBasis::SinceSplit => {
+                    let split = ReadOperation::ResolveMergeBase {
+                        base_sha: old_sha,
+                        head_sha: new_sha.clone(),
+                    };
+                    session.load(path.clone(), split).await?.into_resolve_merge_base()?
+                }
             };
             let target = DiffTarget::TreeToTree { old_sha, new_sha };
             let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
@@ -327,7 +353,7 @@ impl RepositoryRuntime {
                     diff_path_matches(file.old_path.as_deref(), file.new_path.as_deref(), &limit)
                 });
             }
-            Ok(RangeSummary { target, files, old_is_ancestor })
+            Ok(RangeSummary { basis, target, files, old_is_ancestor })
         })
     }
 
@@ -353,7 +379,11 @@ impl RepositoryRuntime {
             if let Some((base, head)) = commit_range(&request.pattern) {
                 let base = resolve_revision(&session, &path, base.to_owned()).await?;
                 let head = resolve_revision(&session, &path, head.to_owned()).await?;
-                return history_range(&session, path, base, head).await;
+                return history_log(&session, path, vec![base], head, LogFilter::default()).await;
+            }
+            if let Some(filter) = log_filter(&request.pattern) {
+                let head = resolve_revision(&session, &path, HEAD_REVISION.to_owned()).await?;
+                return history_log(&session, path, Vec::new(), head, filter).await;
             }
             session
                 .load(path, ReadOperation::HistorySearch { request })

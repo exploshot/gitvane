@@ -312,7 +312,8 @@ pub use code_notes::{
     NoteTarget, NotesDialog,
 };
 pub use code_search::{
-    CodeFileMatch, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, FindScope, commit_range,
+    CodeFileMatch, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, FindScope,
+    accept_suggestion, commit_range, filter_suggestions, log_filter,
 };
 pub use command_palette::{
     CommandPalette, FileListing, PALETTE_RESULT_LIMIT, PaletteAction, PaletteEntry, PaletteNeed,
@@ -331,7 +332,7 @@ pub use companion::{
     CompanionReadout, CompanionRowKind, companion_action_line, companion_identity,
     companion_row_kind, companion_rows,
 };
-pub use compare_files::{CompareFiles, RangeSummary};
+pub use compare_files::{CompareBasis, CompareFiles, RangeSummary};
 pub use compare_form::{CompareField, CompareForm};
 pub use composer::{
     AmendState, CommitDrafts, CommitMoment, ComposerAction, ComposerField, ComposerModel,

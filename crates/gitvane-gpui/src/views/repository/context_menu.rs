@@ -13,7 +13,7 @@ use workspace_runtime::workdir_files::WorkdirFileAction;
 use shared_errors::Error;
 use shared_types::{
     BranchDeleteRequest, DeleteRemoteBranchRequest, DestructiveOperation, DiffFile, DiffTarget,
-    StashEntry,
+    PushRefspecRequest, StashEntry,
 };
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
@@ -24,7 +24,7 @@ use super::{
 };
 use crate::atoms::{name_input_field, text_input};
 use crate::copy;
-use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
+use crate::element_ids::{CONTEXT_PROMPT_ID, CONTEXT_SIGN_TAG_ID, KEY_ENTER};
 use crate::jobs::{JobOutcome, track, track_classified};
 use crate::messages::MessageSeverity;
 use crate::model::{
@@ -34,6 +34,7 @@ use crate::model::{
     items as context_items, mutation_unavailable_reason, names_folder, names_remote,
     push_warning_lines, saved_view_id, short_oid,
 };
+use crate::molecules::mode_pill;
 use crate::organisms::{
     ContextHandler, DetailIntent, confirmation_modal, context_menu, reword_modal,
 };
@@ -42,6 +43,8 @@ use crate::runtime::RuntimeFuture;
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
 use crate::views::open_external;
+use gpui::ClickEvent;
+use gpui_base::v_flex;
 
 impl RepositoryView {
     pub(super) fn open_ref_menu(
@@ -76,6 +79,9 @@ impl RepositoryView {
         let opened = target.is_ok();
         self.open_context_menu(target, position, cx);
         if opened {
+            if let Some((remotes, _)) = self.command_context() {
+                self.context.set_push_remote(self.commands.push_remote(&remotes));
+            }
             self.inspect_ref_target(cx);
             self.inspect_folder_target(cx);
             self.sync_context_review(cx);
@@ -392,7 +398,7 @@ impl RepositoryView {
             .map(|request| MutationOperation::DeleteBranch { request })
             .collect();
         let deleting = self.runtime.mutate_each(self.path.clone(), operations);
-        self.delete_each(
+        self.settle_each(
             copy::JOB_CONTEXT_DELETE,
             copy::DELETE_FAILED,
             names,
@@ -435,7 +441,7 @@ impl RepositoryView {
             }
             Ok(settled)
         };
-        self.delete_each(
+        self.settle_each(
             copy::JOB_DELETING_REMOTE_BRANCH,
             copy::REMOTE_DELETE_FAILED,
             names,
@@ -460,7 +466,7 @@ impl RepositoryView {
         );
     }
 
-    fn delete_each<T: 'static>(
+    fn settle_each<T: 'static>(
         &mut self,
         job: &'static str,
         failure: &'static str,
@@ -668,6 +674,7 @@ impl RepositoryView {
                 self.context.step_highlight(step, &enabled);
             }
             ContextAction::Cancel => self.context.cancel_prompt(),
+            ContextAction::ToggleSign => self.context.toggle_sign(),
             ContextAction::Activate(command) => {
                 let head = self.context_head();
                 match self.context.activate(command, head.as_ref()) {
@@ -675,6 +682,9 @@ impl RepositoryView {
                     Ok(None) => {
                         self.context.focus_pending = self.context.awaiting_input();
                         self.preview_confirmation(cx);
+                        if command == ContextCommand::CreateAnnotatedTag {
+                            self.offer_tag_signing(cx);
+                        }
                     }
                     Err(refusal) => self.refuse_operation(refusal, cx),
                 }
@@ -731,6 +741,56 @@ impl RepositoryView {
             view.context.set_consequence(generation, read);
             cx.notify();
         });
+    }
+
+    fn offer_tag_signing(&mut self, cx: &mut Context<Self>) {
+        let generation = self.context.generation();
+        let reading = self.runtime.signing_settings(self.path.clone());
+        self.spawn_tracked(copy::JOB_READING_SIGNING, reading, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(settings) => view.context.offer_signing(generation, &settings),
+                Err(error) => {
+                    view.report_operation_error(copy::TAG_FAILED, &error, cx);
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn push_tag(&mut self, tag: String, request: PushRefspecRequest, cx: &mut Context<Self>) {
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let names = vec![tag.clone()];
+        let pushing = async move {
+            let pushed = async {
+                let operation = TransportOperation::PushRefspec { request };
+                match runtime.transport(path, operation, None).await?.result? {
+                    TransportResult::PushRefspec(outcome) => Ok(outcome),
+                    _ => {
+                        Err(Error::Validation { reason: copy::COMMAND_OUTCOME_INVALID.to_owned() })
+                    }
+                }
+            };
+            Ok(vec![pushed.await])
+        };
+        self.settle_each(
+            copy::JOB_PUSHING,
+            copy::PUSH_FAILED,
+            names,
+            pushing,
+            move |view, outcome, cx| {
+                let severity = if outcome.warnings.is_empty() {
+                    MessageSeverity::Info
+                } else {
+                    MessageSeverity::Warning
+                };
+                let lines = push_warning_lines(&outcome.warnings);
+                view.messages.update(cx, |messages, cx| {
+                    messages.push_lines(severity, copy::tag_pushed(&tag), &lines, cx)
+                });
+            },
+            cx,
+        );
     }
 
     fn context_enabled(&self) -> Vec<bool> {
@@ -815,6 +875,7 @@ impl RepositoryView {
             ContextEffect::DeleteRemoteBranches(requests) => {
                 self.delete_remote_branches(requests, cx)
             }
+            ContextEffect::PushTag { tag, request } => self.push_tag(tag, request, cx),
             ContextEffect::SetFolders { keys, collapsed } => {
                 for key in keys {
                     if collapsed {
@@ -991,6 +1052,16 @@ impl RepositoryView {
                 .into_any_element(),
             )
         });
+        let field = match (field, self.context.signing()) {
+            (Some(field), Some(sign)) => {
+                let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.context_action(ContextAction::ToggleSign, cx)
+                });
+                let pill = mode_pill(CONTEXT_SIGN_TAG_ID, copy::SIGN_TAG, sign, toggle);
+                Some(v_flex().child(field).child(pill).into_any_element())
+            }
+            (field, _) => field,
+        };
         match field {
             Some(field) if multiline => Some(reword_modal(
                 label?,

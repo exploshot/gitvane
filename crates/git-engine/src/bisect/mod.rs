@@ -35,6 +35,8 @@ const MAX_BISECT_STDERR_BYTES: usize = 64 * 1024;
 const MAX_ERROR_CHARS: usize = 4096;
 const BISECT_SHORT_OID_CHARS: usize = 12;
 const BISECT_SUBCOMMAND: &str = "bisect";
+const REPLAY_TERM: &str = "replay";
+const NON_UTF8_REPLAY_PATH: &str = "bisect replay path is not valid UTF-8";
 const SKIP_TERM: &str = "skip";
 const STOP_FORCE_DIRTY: u8 = 1;
 const STOP_FORCE_LOCKED: u8 = 2;
@@ -373,13 +375,30 @@ pub fn step_bisect(
     let good_term = terms.good.as_str();
     let bad_term = terms.bad.as_str();
     let expected_arg = expected_text.as_str();
+    let replay = match verdict {
+        BisectVerdict::TakeBack => Some(read::write_replay_without_last_answer(&linked)?),
+        _ => None,
+    };
+    let replay_text = match &replay {
+        Some(path) => Some(
+            path.to_str()
+                .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPLAY_PATH.to_owned() })?,
+        ),
+        None => None,
+    };
     let args: Vec<&str> = match verdict {
         BisectVerdict::Good => vec![good_term, expected_arg],
         BisectVerdict::Bad => vec![bad_term, expected_arg],
         BisectVerdict::Skip => vec![SKIP_TERM, expected_arg],
         BisectVerdict::Next => vec!["next"],
+        BisectVerdict::TakeBack => [REPLAY_TERM].into_iter().chain(replay_text).collect(),
     };
-    let output = git_bisect_output(&linked, environment, &args, STEP_OPERATION)?;
+    let output = git_bisect_output(&linked, environment, &args, STEP_OPERATION);
+    if let Some(path) = &replay {
+        std::fs::remove_file(path)
+            .map_err(|error| Error::Git { operation: STEP_OPERATION, detail: error.to_string() })?;
+    }
+    let output = output?;
     let exit_ok =
         output.status.code().is_some_and(|code| ACCEPTABLE_BISECT_STEP_EXIT_CODES.contains(&code));
     if !exit_ok {

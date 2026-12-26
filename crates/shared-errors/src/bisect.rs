@@ -16,6 +16,8 @@ pub enum BisectRejection {
     NotRunning,
     #[error("the commit moved since it was shown")]
     CommitMoved,
+    #[error("there is no answer to take back")]
+    NothingToTakeBack,
     #[error(
         "local changes in {total} files would be overwritten: {}; commit or stash them first",
         render_conflict_paths(paths)

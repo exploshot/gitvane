@@ -313,3 +313,20 @@ pub const SIDEBAR_LAYOUT_LOAD_FAILED: &str = "Could not restore the sidebar sect
 pub const SIDEBAR_LAYOUT_SAVE_FAILED: &str = "Could not save the sidebar section layout";
 pub const MENU_REASON_LAST_SECTION: &str = "At least one section stays visible";
 pub const MENU_CHECK_MARK: &str = "\u{2713}";
+
+pub const MENU_PUSH_TAG: &str = "Push tag";
+pub const CONFIRM_WARNING_PUSH_TAG: &str = "The tag is published on the remote for everyone.";
+pub const SIGN_TAG: &str = "Sign";
+pub const JOB_READING_SIGNING: &str = "Reading signing settings";
+
+pub fn menu_push_tag(remote: &str) -> String {
+    format!("Push tag to {remote}")
+}
+
+pub fn push_tag_subject(tag: &str, remote: &str) -> String {
+    format!("{tag} to {remote}")
+}
+
+pub fn tag_pushed(tag: &str) -> String {
+    format!("Pushed tag {tag}")
+}

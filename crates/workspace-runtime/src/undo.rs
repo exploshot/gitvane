@@ -285,6 +285,7 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
         | MutationOperation::SaveWorkingFile { .. }
         | MutationOperation::ApplySuggestion { .. }
         | MutationOperation::IgnoreFile { .. }
+        | MutationOperation::IgnorePaths { .. }
         | MutationOperation::WriteProjectConfig { .. }
         | MutationOperation::WriteDependencyBump { .. }
         | MutationOperation::DiscardHunk { .. }

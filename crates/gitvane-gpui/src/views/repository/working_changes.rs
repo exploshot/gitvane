@@ -1,6 +1,8 @@
 use shared_types::commit_suggestion::CommitSuggestionHintKind;
 
 use super::*;
+use crate::element_ids::{KEY_A, KEY_C};
+use crate::model::{RangeKey, WorkingRow};
 
 impl RepositoryView {
     pub(super) fn load_identity(&mut self, cx: &mut Context<Self>) {
@@ -103,10 +105,23 @@ impl RepositoryView {
     }
 
     pub(super) fn select_working(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.show_working(index, WorkingTreeModel::select, cx);
+    }
+
+    fn extend_working(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.show_working(index, WorkingTreeModel::extend, cx);
+    }
+
+    fn show_working(
+        &mut self,
+        index: usize,
+        choose: fn(&mut WorkingTreeModel, usize) -> Option<&WorkingRow>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.release_source(cx) {
             return;
         }
-        let Some(row) = self.shown_mut().select(index) else {
+        let Some(row) = choose(self.shown_mut(), index) else {
             return;
         };
         let side = row.group;
@@ -120,18 +135,55 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn reveal_working(&mut self, index: usize) {
+        if self.shown().is_selected(index)
+            && let Some(position) = self.shown().list_position(index)
+        {
+            reveal_row(&self.working_scroll, position, theme::COMMIT_ROW_HEIGHT_PX);
+        }
+    }
+
+    fn working_selection_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        if let Some(RangeKey::Extend(movement)) = RangeKey::of(keystroke) {
+            if let Some(index) = self.shown().move_target(movement) {
+                self.extend_working(index, cx);
+                self.reveal_working(index);
+            }
+            return true;
+        }
+        let modifiers = &keystroke.modifiers;
+        if !modifiers.secondary(cx) || modifiers.shift || modifiers.alt {
+            return false;
+        }
+        match keystroke.key.as_str() {
+            KEY_A => {
+                self.shown_mut().mark_all();
+                self.history_scopes.working.update(cx, |_, working| working.notify());
+                cx.notify();
+            }
+            KEY_C => {
+                let paths = self.shown().selection_paths().join("\n");
+                if !paths.is_empty() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(paths));
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
     pub(super) fn working_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if self.working_selection_key(&event.keystroke, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let Some(PullRequestKey::Move(movement)) = self.working_keys.resolve(&event.keystroke)
         else {
             return;
         };
         if let Some(index) = self.shown().move_target(movement) {
             self.select_working(index, cx);
-            if self.shown().is_selected(index)
-                && let Some(position) = self.shown().list_position(index)
-            {
-                reveal_row(&self.working_scroll, position, theme::COMMIT_ROW_HEIGHT_PX);
-            }
+            self.reveal_working(index);
             cx.stop_propagation();
         }
     }
@@ -675,6 +727,7 @@ impl RepositoryView {
         let on_select: WorkingRowAction = Self::bind(&entity, Self::select_working);
         let on_toggle: WorkingRowAction = Self::bind(&entity, Self::toggle_working);
         let on_mark: WorkingRowAction = Self::bind(&entity, Self::mark_working);
+        let on_extend: WorkingRowAction = Self::bind(&entity, Self::extend_working);
         let on_row_context: WorkingRowContext = {
             let entity = entity.clone();
             Rc::new(move |index: usize, position: Point<Pixels>, cx: &mut App| {
@@ -744,6 +797,7 @@ impl RepositoryView {
                 select: on_select,
                 toggle: on_toggle,
                 mark: on_mark,
+                extend: on_extend,
                 collapse: on_collapse,
                 context: on_row_context,
                 hover: on_hover,

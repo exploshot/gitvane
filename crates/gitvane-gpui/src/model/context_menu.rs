@@ -19,7 +19,7 @@ use super::operations::{OperationPlan, OperationRefusal, cherry_pick_plan};
 use super::provider_review::{ReviewLookup, ReviewTarget};
 use super::rebase::short_oid;
 use super::repository_commands::CommandKind;
-use super::working_tree::{StashSelection, WorkingGroup};
+use super::working_tree::{StashSelection, WorkingChoice, WorkingGroup};
 use super::{
     ARRANGEABLE_SECTIONS, IssueTarget, IssuesAction, RELEASE_MINIMUM_TAGS, RefSectionKind,
     RepositorySurface, SavedAction, SavedKind, SavedRow, SidebarLayout, ViewMove,
@@ -245,6 +245,7 @@ pub enum ContextTarget {
     WorkingFile {
         path: String,
         group: WorkingGroup,
+        chosen: WorkingChoice,
         stash: StashSelection,
         checkout: PathBuf,
     },
@@ -543,6 +544,7 @@ impl ContextItem {
         match (self.command, self.count) {
             (C::FileNotes, Some(count)) if count > 0 => copy::menu_file_notes(count),
             (C::DeleteFolderBranches, Some(count)) => copy::menu_delete_folder_branches(count),
+            (C::RestoreFile, Some(count)) if count > 1 => copy::menu_discard_files(count),
             (C::DeleteFolderRemoteBranches, Some(count)) => {
                 copy::menu_delete_folder_remote_branches(count)
             }
@@ -959,6 +961,15 @@ fn blocked(
     }
 }
 
+fn restored_count(target: &ContextTarget, command: ContextCommand) -> Option<usize> {
+    match (target, command) {
+        (ContextTarget::WorkingFile { chosen, .. }, C::RestoreFile) => {
+            Some(chosen.restorable.len())
+        }
+        _ => None,
+    }
+}
+
 pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextItem> {
     layout(target)
         .iter()
@@ -975,7 +986,8 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
                         reason,
                         separated: false,
                         count: folder_deletion(target, *command)
-                            .map(|deletion| deletion.branches.len()),
+                            .map(|deletion| deletion.branches.len())
+                            .or_else(|| restored_count(target, *command)),
                         checked: section_checked(target, *command),
                     }
                 })
@@ -1080,10 +1092,10 @@ fn effect_on_mainline(
             ContextEffect::Issue(target.clone(), IssuesAction::StartWork)
         }
         (ContextTarget::Issue(target), C::CopyKey) => ContextEffect::Copy(target.issue_id.clone()),
-        (
-            ContextTarget::File { path, .. } | ContextTarget::WorkingFile { path, .. },
-            C::CopyPath,
-        ) => ContextEffect::Copy(path.clone()),
+        (ContextTarget::File { path, .. }, C::CopyPath) => ContextEffect::Copy(path.clone()),
+        (ContextTarget::WorkingFile { chosen, .. }, C::CopyPath) => {
+            ContextEffect::Copy(chosen.all.join(PATH_LINES))
+        }
         (
             ContextTarget::File { path, .. } | ContextTarget::WorkingFile { path, .. },
             C::OpenDefault,
@@ -1181,10 +1193,10 @@ fn effect_on_mainline(
         (ContextTarget::WorkingFile { path, group, .. }, C::StageFile | C::UnstageFile) => {
             ContextEffect::ToggleWorkingFile { path: path.clone(), group: *group }
         }
-        (ContextTarget::WorkingFile { path, checkout, .. }, C::RestoreFile) => plan(
+        (ContextTarget::WorkingFile { chosen, checkout, .. }, C::RestoreFile) => plan(
             command,
             MutationOperation::RestorePaths {
-                paths: vec![path.clone()],
+                paths: chosen.restorable.clone(),
                 confirm_without_backup: false,
                 confirmed_unsaved_paths: Vec::new(),
             },
@@ -1564,6 +1576,8 @@ fn is_merge(target: &ContextTarget) -> bool {
     tip(target).is_some_and(|tip| tip.parent_labels.len() > MERGE_PARENT_COUNT)
 }
 
+const PATH_LINES: &str = "\n";
+
 fn subject(target: &ContextTarget) -> Option<String> {
     Some(match target {
         ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _) => branch.name.clone(),
@@ -1571,6 +1585,9 @@ fn subject(target: &ContextTarget) -> Option<String> {
         ContextTarget::Stash(entry) => entry.message.clone(),
         ContextTarget::Commit { sha, summary, .. } => {
             copy::confirm_commit_subject(&short_oid(sha), summary)
+        }
+        ContextTarget::WorkingFile { chosen, .. } if chosen.restorable.len() > 1 => {
+            copy::selected_files(chosen.restorable.len())
         }
         ContextTarget::WorkingFile { path, .. }
         | ContextTarget::File { path, .. }
@@ -1801,8 +1818,8 @@ impl ContextMenu {
                 _ => return None,
             },
             C::RestoreFile => match &open.target {
-                ContextTarget::WorkingFile { path, .. } => {
-                    DestructiveOperation::DiscardFiles { paths: vec![path.clone()] }
+                ContextTarget::WorkingFile { chosen, .. } => {
+                    DestructiveOperation::DiscardFiles { paths: chosen.restorable.clone() }
                 }
                 _ => return None,
             },

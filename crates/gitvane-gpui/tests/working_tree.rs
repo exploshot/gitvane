@@ -409,6 +409,7 @@ fn a_conflicted_row_offers_only_the_ignore_pattern_mutation_without_enabling_sou
     let target = ContextTarget::WorkingFile {
         path: "conflict.rs".to_owned(),
         group: WorkingGroup::Conflicted,
+        chosen: Default::default(),
         stash: Default::default(),
         checkout: Default::default(),
     };
@@ -476,4 +477,34 @@ fn a_kept_address_carries_no_user_password_or_token() {
     ] {
         assert_eq!(without_credentials(typed), kept, "{typed}");
     }
+}
+
+#[test]
+fn a_selection_spans_rows_and_survives_a_refresh() {
+    let mut model = mixed();
+    model.select(index_of(&model, WorkingGroup::Staged, "b.rs"));
+    model.extend(index_of(&model, WorkingGroup::Untracked, "c.rs"));
+    assert_eq!(model.selection_paths(), ["b.rs", "a.rs", "c.rs"]);
+    let generation = model.begin();
+    let refreshed = status(vec![
+        entry("a.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
+        entry("c.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Untracked),
+    ]);
+    assert!(matches!(model.apply(generation, Ok(refreshed)), WorkingEffect::Applied));
+    assert_eq!(model.selection_paths(), ["a.rs", "c.rs"]);
+}
+
+#[test]
+fn three_selected_files_are_staged_in_one_operation() {
+    let mut model = loaded(
+        ["a.rs", "b.rs", "c[1].rs"]
+            .map(|path| entry(path, WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified))
+            .into(),
+    );
+    model.mark_all();
+    let plan = model.move_selected(WorkingGroup::Unstaged).expect("plan");
+    assert_eq!(
+        paths(&plan),
+        [(true, ":(literal)a.rs,:(literal)b.rs,:(literal)c[1].rs".to_owned())]
+    );
 }

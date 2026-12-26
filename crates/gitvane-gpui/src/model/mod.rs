@@ -763,8 +763,8 @@ pub use thread_ui::{
 pub use tooltip::{TooltipCard, TooltipRow};
 pub use unsaved_work::UnsavedWork;
 pub use working_tree::{
-    ChangeCounts, HunkAction, StashSelection, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingRow, WorkingSection, WorkingSelection, WorkingStatus, WorkingTreeModel,
+    ChangeCounts, HunkAction, StashSelection, WorkingChoice, WorkingEffect, WorkingGroup,
+    WorkingMutation, WorkingRow, WorkingSection, WorkingSelection, WorkingStatus, WorkingTreeModel,
 };
 pub use workspace_runtime::repository_insights::period_start;
 pub use worktree_health::{WorktreeFailure, WorktreeHealth};

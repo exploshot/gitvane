@@ -113,6 +113,7 @@ pub const UPDATE_CHECK_ROW_SELECTOR: &str = "settings-update-check-row";
 pub const TOOLBAR_COMPACT_COMMANDS_ID: &str = "toolbar-compact-commands";
 pub const HOVERCARD_BRIDGE_ID: &str = "hovercard-bridge";
 pub const KEY_ENTER: &str = "enter";
+pub const KEY_A: &str = "a";
 pub const KEY_SPACE: &str = "space";
 
 pub fn is_destructive_dialog_cancel_key(key: &str) -> bool {

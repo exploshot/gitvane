@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::SharedString;
@@ -65,6 +65,8 @@ super::enum_metadata! {
     counterpart: Self = 5;
     action_label: &'static str = 6;
 }
+
+const LITERAL_PATHSPEC: &str = ":(literal)";
 
 const SECTION_COUNT: usize = 3;
 const SECTIONS: [WorkingGroup; SECTION_COUNT] =
@@ -133,6 +135,12 @@ pub struct WorkingRow {
     pub entry: FileEntry,
 }
 
+impl WorkingRow {
+    fn key(&self) -> WorkingSelection {
+        (self.group, self.path.clone())
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkingSection {
     pub group: WorkingGroup,
@@ -164,6 +172,28 @@ fn distinct_paths(rows: &[Rc<WorkingRow>]) -> usize {
 }
 
 pub type WorkingSelection = (WorkingGroup, String);
+
+fn literal_pathspec(path: String) -> String {
+    if matches!(git_engine::is_raw_path_identity(&path), Ok(true)) {
+        path
+    } else {
+        format!("{LITERAL_PATHSPEC}{path}")
+    }
+}
+
+fn paths_of<'a>(rows: impl IntoIterator<Item = &'a Rc<WorkingRow>>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    rows.into_iter()
+        .filter(|row| seen.insert(row.path.as_str()))
+        .map(|row| row.path.clone())
+        .collect()
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkingChoice {
+    pub restorable: Vec<String>,
+    pub all: Vec<String>,
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StashSelection {
@@ -236,7 +266,8 @@ pub struct WorkingTreeModel {
     collapsed: Vec<WorkingGroup>,
     head_sha: Option<String>,
     selected: Option<WorkingSelection>,
-    marked: BTreeSet<String>,
+    anchor: Option<WorkingSelection>,
+    marked: HashSet<WorkingSelection>,
     hovered: Option<usize>,
     mutating: bool,
     committing: bool,
@@ -471,6 +502,7 @@ impl WorkingTreeModel {
         self.sections = sections_of(&[], false, &[]);
         self.head_sha = None;
         self.selected = None;
+        self.anchor = None;
         self.marked.clear();
         self.hovered = None;
     }
@@ -483,7 +515,8 @@ impl WorkingTreeModel {
             .filter(|row| matches_query(&row.path, self.filter.trim()))
             .map(Rc::clone)
             .collect();
-        self.marked.retain(|path| self.rows.iter().any(|row| row.path == *path));
+        let shown: HashSet<WorkingSelection> = self.rows.iter().map(|row| row.key()).collect();
+        self.marked.retain(|key| shown.contains(key));
         self.sections = sections_of(&self.rows, filtered, &self.collapsed);
         self.hovered = self.hovered.filter(|index| *index < self.rows.len());
     }
@@ -563,34 +596,78 @@ impl WorkingTreeModel {
                 copy::UNSTAGE_FAILED,
                 vec![MutationOperation::UnstagePaths { paths }],
             ),
-            WorkingGroup::Unstaged | WorkingGroup::Conflicted | WorkingGroup::Untracked => (
-                copy::JOB_STAGING,
-                copy::STAGE_FAILED,
-                paths.into_iter().map(|path| MutationOperation::StageFile { path }).collect(),
-            ),
+            WorkingGroup::Unstaged | WorkingGroup::Conflicted | WorkingGroup::Untracked => {
+                let operation = match <[String; 1]>::try_from(paths) {
+                    Ok([path]) => MutationOperation::StageFile { path },
+                    Err(paths) => MutationOperation::StagePathspec {
+                        paths: paths.into_iter().map(literal_pathspec).collect(),
+                        force: false,
+                    },
+                };
+                (copy::JOB_STAGING, copy::STAGE_FAILED, vec![operation])
+            }
         };
         Some(WorkingMutation { job, failure, operations, follow })
     }
 
-    fn destination(&self, group: WorkingGroup, path: &str) -> Option<WorkingSelection> {
-        let selected = self.selected.as_ref()?;
-        (selected.0 == group && selected.1 == path).then(|| (group.counterpart(), path.to_owned()))
+    fn followed(&self, staged: bool, paths: &[String]) -> Option<WorkingSelection> {
+        self.selected
+            .as_ref()
+            .filter(|(group, path)| {
+                (*group == WorkingGroup::Staged) == staged && paths.contains(path)
+            })
+            .map(|(group, path)| (group.counterpart(), path.clone()))
+    }
+
+    fn move_rows(&self, rows: Vec<&Rc<WorkingRow>>, staged: bool) -> Option<WorkingMutation> {
+        let rows: Vec<_> =
+            rows.into_iter().filter(|row| (row.group == WorkingGroup::Staged) == staged).collect();
+        let group = rows.first()?.group;
+        let paths = paths_of(rows);
+        let follow = self.followed(staged, &paths);
+        Self::move_plan(group, paths, follow)
+    }
+
+    fn chosen(&self, index: usize) -> Vec<&Rc<WorkingRow>> {
+        let Some(target) = self.rows.get(index) else {
+            return Vec::new();
+        };
+        if self.marked.contains(&target.key()) {
+            self.rows.iter().filter(|row| self.marked.contains(&row.key())).collect()
+        } else {
+            vec![target]
+        }
+    }
+
+    pub fn selection(&self) -> Vec<&Rc<WorkingRow>> {
+        if self.marked.is_empty() {
+            (0..self.rows.len())
+                .filter(|index| self.is_selected(*index))
+                .filter_map(|index| self.rows.get(index))
+                .collect()
+        } else {
+            self.rows.iter().filter(|row| self.marked.contains(&row.key())).collect()
+        }
+    }
+
+    pub fn selection_paths(&self) -> Vec<String> {
+        paths_of(self.selection())
+    }
+
+    pub fn choice(&self, index: usize) -> WorkingChoice {
+        let chosen = self.chosen(index);
+        let restorable =
+            paths_of(chosen.iter().copied().filter(|row| row.group == WorkingGroup::Unstaged));
+        WorkingChoice { restorable, all: paths_of(chosen) }
     }
 
     pub fn toggle(&self, index: usize) -> Option<WorkingMutation> {
-        let row = self.rows.get(index)?;
-        let follow = self.destination(row.group, &row.path);
-        Self::move_plan(row.group, vec![row.path.clone()], follow)
+        let staged = self.rows.get(index)?.group == WorkingGroup::Staged;
+        self.move_rows(self.chosen(index), staged)
     }
 
     pub fn move_selected(&self, from: WorkingGroup) -> Option<WorkingMutation> {
-        let index = (0..self.rows.len()).find(|index| self.is_selected(*index))?;
-        let row = self.rows.get(index)?;
-        if (row.group == WorkingGroup::Staged) == (from == WorkingGroup::Staged) {
-            self.toggle(index)
-        } else {
-            None
-        }
+        self.move_rows(self.selection(), from == WorkingGroup::Staged)
     }
 
     fn bulk_rows(&self, group: WorkingGroup) -> impl Iterator<Item = &Rc<WorkingRow>> {
@@ -604,9 +681,7 @@ impl WorkingTreeModel {
 
     pub fn bulk(&self, group: WorkingGroup) -> Option<WorkingMutation> {
         let paths: Vec<String> = self.bulk_rows(group).map(|row| row.path.clone()).collect();
-        let follow = self.selected.as_ref().and_then(|(selected, path)| {
-            paths.contains(path).then(|| self.destination(*selected, path)).flatten()
-        });
+        let follow = self.followed(group == WorkingGroup::Staged, &paths);
         let stage_all =
             group != WorkingGroup::Staged && !paths.is_empty() && self.filter.trim().is_empty();
         if stage_all {
@@ -624,11 +699,16 @@ impl WorkingTreeModel {
     }
 
     pub fn ignore(&self, index: usize) -> Option<WorkingMutation> {
-        let row = self.rows.get(index)?;
-        row.group.can_ignore().then(|| WorkingMutation {
+        self.rows.get(index).filter(|row| row.group.can_ignore())?;
+        let paths = paths_of(self.chosen(index).into_iter().filter(|row| row.group.can_ignore()));
+        let operation = match <[String; 1]>::try_from(paths) {
+            Ok([file]) => MutationOperation::IgnoreFile { file },
+            Err(paths) => MutationOperation::IgnorePaths { paths },
+        };
+        Some(WorkingMutation {
             job: copy::JOB_IGNORING,
             failure: copy::IGNORE_FAILED,
-            operations: vec![MutationOperation::IgnoreFile { file: row.path.clone() }],
+            operations: vec![operation],
             follow: None,
         })
     }
@@ -679,36 +759,63 @@ impl WorkingTreeModel {
 
     pub fn select(&mut self, index: usize) -> Option<&WorkingRow> {
         let row = self.rows.get(index)?;
-        self.selected = Some((row.group, row.path.clone()));
+        self.selected = Some(row.key());
+        self.anchor = self.selected.clone();
         self.marked.clear();
         Some(row.as_ref())
     }
 
     pub fn mark(&mut self, index: usize) {
-        let Some(row) = self.rows.get(index) else {
+        let Some(key) = self.rows.get(index).map(|row| row.key()) else {
             return;
         };
         if self.marked.is_empty() {
-            self.marked.extend(self.selected.iter().map(|(_, path)| path.clone()));
+            self.marked.extend(self.selected.clone());
         }
-        if !self.marked.remove(&row.path) {
-            self.marked.insert(row.path.clone());
+        if !self.marked.remove(&key) {
+            self.marked.insert(key.clone());
         }
+        self.anchor = Some(key);
     }
 
-    pub fn is_marked(&self, index: usize) -> bool {
-        self.rows.get(index).is_some_and(|row| self.marked.contains(&row.path))
+    pub fn extend(&mut self, index: usize) -> Option<&WorkingRow> {
+        let visible = self.visible_files().map(|(index, _)| *index).collect::<Vec<_>>();
+        let position = |key: &Option<WorkingSelection>| {
+            let key = key.as_ref()?;
+            visible
+                .iter()
+                .position(|index| self.rows.get(*index).is_some_and(|row| row.key() == *key))
+        };
+        let start = position(&self.anchor).or_else(|| position(&self.selected));
+        let end = visible.iter().position(|visible| *visible == index)?;
+        let Some(start) = start else {
+            return self.select(index);
+        };
+        self.marked = visible[start.min(end)..=start.max(end)]
+            .iter()
+            .filter_map(|index| self.rows.get(*index))
+            .map(|row| row.key())
+            .collect();
+        let row = self.rows.get(index)?;
+        self.selected = Some(row.key());
+        Some(row.as_ref())
+    }
+
+    pub fn mark_all(&mut self) {
+        let all: HashSet<WorkingSelection> =
+            self.visible_files().map(|(_, row)| row.key()).collect();
+        self.marked = all;
+    }
+
+    pub fn is_highlighted(&self, index: usize) -> bool {
+        if self.marked.is_empty() {
+            return self.is_selected(index);
+        }
+        self.rows.get(index).is_some_and(|row| self.marked.contains(&row.key()))
     }
 
     pub fn stash_selection(&self, index: usize) -> StashSelection {
-        let Some(target) = self.rows.get(index) else {
-            return StashSelection::default();
-        };
-        let marked = self.marked.contains(&target.path);
-        let chosen = self.rows.iter().filter(|row| match marked {
-            true => self.marked.contains(&row.path),
-            false => row.path == target.path,
-        });
+        let chosen = self.chosen(index);
         let mut paths = BTreeSet::new();
         let mut untracked = false;
         for row in chosen {

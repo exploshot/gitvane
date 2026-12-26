@@ -39,6 +39,7 @@ pub struct WorkingTree<'a> {
 pub struct WorkingActions {
     pub select: WorkingRowAction,
     pub mark: WorkingRowAction,
+    pub extend: WorkingRowAction,
     pub toggle: WorkingRowAction,
     pub collapse: WorkingGroupAction,
     pub context: WorkingRowContext,
@@ -145,6 +146,7 @@ fn file_row(
 ) -> AnyElement {
     let select = Rc::clone(&actions.select);
     let mark = Rc::clone(&actions.mark);
+    let extend = Rc::clone(&actions.extend);
     let context = Rc::clone(&actions.context);
     let hover = Rc::clone(&actions.hover);
     let reveal = RowReveal {
@@ -165,11 +167,17 @@ fn file_row(
             row.entry.title.clone(),
             0,
             &row.entry,
-            model.is_selected(index) || model.is_marked(index),
+            model.is_highlighted(index),
             Some(reveal),
-            move |event, _, cx| match event.modifiers().secondary(cx) {
-                true => mark(index, cx),
-                false => select(index, cx),
+            move |event, _, cx| {
+                let modifiers = event.modifiers();
+                if modifiers.secondary(cx) {
+                    mark(index, cx)
+                } else if modifiers.shift {
+                    extend(index, cx)
+                } else {
+                    select(index, cx)
+                }
             },
         )))
         .into_any_element()

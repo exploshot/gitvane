@@ -1281,6 +1281,7 @@ impl PullRequestPanel {
             .runtime
             .repositories()
             .and_then(|runtime| pull_request_command_work(runtime, None, command.clone()));
+        let draft_key = command.comment_draft_key();
         match work {
             Ok(work) => spawn_pull_request_command(
                 &command,
@@ -1288,8 +1289,8 @@ impl PullRequestPanel {
                 self.jobs.clone(),
                 self.messages.clone(),
                 |_: &mut Self, _: &Error, _: &mut Context<Self>| false,
-                |panel: &mut Self, delivered, cx| {
-                    let posted = panel.bar.finish(delivered);
+                move |panel: &mut Self, delivered, cx| {
+                    let posted = panel.bar.finish(delivered, draft_key.as_deref());
                     panel.refresh_merge_options(true, cx);
                     if delivered {
                         panel.sweep(cx);
@@ -1301,7 +1302,7 @@ impl PullRequestPanel {
                 cx,
             ),
             Err(error) => {
-                self.bar.finish(false);
+                self.bar.finish(false, command.comment_draft_key().as_deref());
                 self.messages.update(cx, |messages, cx| {
                     messages.push_error(command.failure_summary(), &error, cx)
                 });

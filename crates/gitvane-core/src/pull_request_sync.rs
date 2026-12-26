@@ -11,6 +11,8 @@ use providers::contract::{
     time::Clock,
 };
 use shared_errors::{Error, Result};
+
+use crate::pr_fact_refresh::UNAUTHORIZED_STATUS;
 pub use shared_errors::{PROVIDER_FAILURE_CODE, PROVIDER_RESPONSE_FAILURE_CODE};
 use store::{
     CommitOid, PULL_REQUEST_SYNC_STATE_TABLE, PullRequestObservation, PullRequestPage,
@@ -173,6 +175,9 @@ pub fn classify_error_to_sync_failure(err: &Error) -> PullRequestSyncFailure {
         | Error::ProviderAccountNotConnected => PullRequestSyncFailure::InvalidPage,
         Error::RateLimited { reset_at, .. } => {
             PullRequestSyncFailure::RateLimited { reset_at: *reset_at }
+        }
+        Error::ProviderResponse { status_code: UNAUTHORIZED_STATUS, .. } => {
+            PullRequestSyncFailure::Authentication
         }
         Error::ProviderResponse { status_code, .. } => {
             provider_failure(err, PROVIDER_RESPONSE_FAILURE_CODE, Some(*status_code))

@@ -25,7 +25,7 @@ pub fn pull_request_command_work(
             let receipt = runtime.pull_request_action(request);
             Ok(Box::pin(async move { receipt.await.map(PullRequestCommandOutcome::from) }))
         }
-        PullRequestCommand::Comment(request) => {
+        PullRequestCommand::Comment { request, .. } => {
             let receipt =
                 runtime.write_provider_review_comment(ProviderCommentWrite::IssueComment(request));
             Ok(Box::pin(async move {
@@ -80,6 +80,14 @@ pub fn pull_request_command_work(
     }
 }
 
+fn unreachable_host(error: &Error) -> Option<&str> {
+    match error {
+        Error::Dispatch { source, .. } => unreachable_host(source),
+        Error::Transport { host, .. } => Some(host),
+        _ => None,
+    }
+}
+
 pub fn spawn_pull_request_command<V: 'static>(
     command: &PullRequestCommand,
     work: RuntimeFuture<PullRequestCommandOutcome>,
@@ -91,7 +99,7 @@ pub fn spawn_pull_request_command<V: 'static>(
 ) {
     let job_label = command.job_label();
     let failure_summary = command.failure_summary();
-    let confirmation_required = matches!(command, PullRequestCommand::Comment(_));
+    let confirmation_required = matches!(command, PullRequestCommand::Comment { .. });
     cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
         let outcome = track(&jobs, &messages, job_label, work, cx).await;
         let delivered = outcome.is_ok()
@@ -117,7 +125,13 @@ pub fn spawn_pull_request_command<V: 'static>(
                     None,
                     cx,
                 ),
-                Err(error) => messages.push_error(failure_summary, &error, cx),
+                Err(error) => match unreachable_host(&error) {
+                    Some(host) => {
+                        let detail = copy::pr_provider_unreachable(host);
+                        messages.push(failure_summary, Some(detail), cx)
+                    }
+                    None => messages.push_error(failure_summary, &error, cx),
+                },
             });
         }
     })
@@ -175,9 +189,10 @@ pub fn spawn_merge_options<V: 'static>(
         let loaded = async { work?.await }.await;
         if let Some(view) = this.upgrade() {
             view.update(cx, |view, cx| {
+                let provider = bar(view).merge_provider();
                 if let Some(error) = bar(view).finish_merge_options(revision, loaded) {
                     messages.update(cx, |messages, cx| {
-                        messages.push_error(copy::PR_MERGE_OPTIONS_FAILED, &error, cx)
+                        messages.push_error(copy::pr_merge_options_failed(provider), &error, cx)
                     });
                 }
                 cx.notify();

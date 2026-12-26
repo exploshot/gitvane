@@ -322,9 +322,7 @@ pub use comment_body::{BodySegment, anchor_segments, body_segments, suggestion_b
 pub use commit_card::{
     CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, near_end, reveal_span,
 };
-pub use commit_selection::{
-    CommitSelection, PickCommit, PickProgress, Picks, RangeKey, SelectionGesture,
-};
+pub use commit_selection::{CommitSelection, PickCommit, Picks, RangeKey, SelectionGesture};
 pub use commit_suggestion::{
     CommitSuggestionAvailability, CommitSuggestionModel, CommitSuggestionOutcome,
     commit_suggestion_availability,

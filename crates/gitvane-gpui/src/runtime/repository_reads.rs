@@ -663,27 +663,6 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn already_on_head(
-        &self,
-        path: PathBuf,
-        revisions: Vec<String>,
-    ) -> RuntimeFuture<Vec<String>> {
-        self.on_session(move |session| async move {
-            let head = resolve_revision(&session, &path, HEAD_REVISION.to_owned()).await?;
-            let mut present = Vec::new();
-            for revision in revisions {
-                let read = ReadOperation::IsAncestor {
-                    ancestor_sha: revision.clone(),
-                    descendant_sha: head.clone(),
-                };
-                if session.load(path.clone(), read).await?.into_is_ancestor()? {
-                    present.push(revision);
-                }
-            }
-            Ok(present)
-        })
-    }
-
     pub fn head_oid(&self, path: PathBuf) -> RuntimeFuture<String> {
         self.revision_oid(path, HEAD_REVISION.to_owned())
     }

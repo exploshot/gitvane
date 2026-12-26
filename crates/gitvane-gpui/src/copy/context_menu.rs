@@ -156,38 +156,14 @@ pub fn pick_heading(count: usize, target: &str) -> String {
     format!("Cherry-pick {count} commits onto {target}")
 }
 
-pub fn pick_first(summary: &str) -> String {
-    format!("First: {summary}")
-}
-
-pub fn pick_last(summary: &str) -> String {
-    format!("Last: {summary}")
-}
-
 pub fn pick_merges(names: &str) -> String {
     format!("Merge commits cannot be cherry-picked: {names}")
 }
 
-pub fn pick_already_on(target: &str, names: &str) -> String {
-    format!("Already on {target}: {names}")
-}
-
-pub fn pick_checking(target: &str) -> String {
-    format!("Checking which commits are already on {target}")
-}
-
-pub fn pick_unchecked(target: &str) -> String {
-    format!("Could not check which commits are already on {target}")
-}
-
-pub fn pick_step(at: usize, total: usize) -> String {
-    format!("{at} of {total}")
-}
-
-pub fn named_picks(names: &[String], limit: usize) -> String {
-    let shown = names.iter().take(limit).cloned().collect::<Vec<_>>().join(", ");
+pub fn named_picks(names: &[String], limit: usize, separator: &str) -> String {
+    let shown = names.iter().take(limit).cloned().collect::<Vec<_>>().join(separator);
     match names.len().checked_sub(limit).filter(|rest| *rest > 0) {
-        Some(rest) => format!("{shown} and {rest} more"),
+        Some(rest) => format!("{shown}{separator}and {rest} more"),
         None => shown,
     }
 }

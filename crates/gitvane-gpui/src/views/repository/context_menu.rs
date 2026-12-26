@@ -132,7 +132,6 @@ impl RepositoryView {
             _ => false,
         };
         let picks = self.picks_at(sha);
-        let checked = picks.as_ref().ok().filter(|picks| picks.several()).map(Picks::revisions);
         let target =
             self.graph.detail(sha).ok_or(copy::REFUSAL_COMMIT_UNKNOWN).and_then(|(node, _)| {
                 Ok(ContextTarget::Commit {
@@ -151,31 +150,26 @@ impl RepositoryView {
         self.open_context_menu(target, position, cx);
         if opened {
             self.inspect_commit_target(sha.to_owned(), cx);
-            if let Some(revisions) = checked {
-                let reading = self.runtime.already_on_head(self.path.clone(), revisions);
-                self.await_inspection(
-                    reading,
-                    copy::CONTEXT_INSPECT_FAILED,
-                    ContextMenu::resolve_picks,
-                    cx,
-                );
-            }
         }
     }
 
-    fn picks_at(&self, sha: &str) -> Result<Picks, &'static str> {
+    fn picks_at(&self, sha: &str) -> Result<Option<Picks>, &'static str> {
+        let RepositoryState::Ready(data) = &self.state else {
+            return Ok(None);
+        };
         if self.graph_members.len() <= 1 || !self.graph_members.contains(sha) {
-            return Ok(Picks::default());
+            return Ok(None);
         }
         let commits = self
             .graph
             .oldest_first(self.graph_members.members())
             .ok_or(copy::REFUSAL_COMMIT_UNKNOWN)?;
-        let target = match self.context_head() {
-            Some(branch) => branch.name,
+        let branch = data.head_branch().map(|branch| branch.name.clone());
+        let target = match &branch {
+            Some(name) => name.clone(),
             None => copy::PICK_DETACHED_TARGET.to_owned(),
         };
-        Ok(Picks { commits, target, ..Picks::default() })
+        Ok(Some(Picks { commits, target, head: (data.head_oid(&self.path), branch) }))
     }
 
     fn inspect_commit_target(&mut self, sha: String, cx: &mut Context<Self>) {

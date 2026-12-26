@@ -105,7 +105,10 @@ impl Fixture {
 async fn admitted_conflict_resolution_and_continue_preserve_the_cherry_pick_sequence() {
     let fixture = Fixture::new(true);
     let outcome = fixture
-        .mutate(MutationOperation::CherryPickCommits { revisions: vec![fixture.pick.to_string()] })
+        .mutate(MutationOperation::CherryPickCommits {
+            revisions: vec![fixture.pick.to_string()],
+            expected_head: None,
+        })
         .await
         .unwrap()
         .into_cherry_pick_commits()
@@ -148,7 +151,10 @@ async fn cherry_pick_requires_repository_admission_before_applying_any_commit() 
         Arc::new(RepositoryScope::default()),
         &fixture.scheduler,
         fixture.path.clone(),
-        MutationOperation::CherryPickCommits { revisions: vec![fixture.pick.to_string()] },
+        MutationOperation::CherryPickCommits {
+            revisions: vec![fixture.pick.to_string()],
+            expected_head: None,
+        },
         None,
     )
     .await;

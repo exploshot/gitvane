@@ -9,9 +9,8 @@ use shared_types::{
     CommitOutcome, IntegrationLeftover, MergeRecoveryToken, MergeStatus, RebaseAction,
     RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase,
 };
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::mutations::{HeadState, MutationOperation, MutationResult};
 
-use super::commit_selection::PickProgress;
 use super::conflicts::{ConflictScope, ConflictSide, ConflictsModel, HunkPick};
 use super::rebase::{BoundsField, PageMove, RebaseDraft, StepMove};
 use super::repository::{OperationKind, RepositoryData};
@@ -155,9 +154,9 @@ pub struct IntegrationRefs<'a> {
     pub target: &'a str,
 }
 
-pub fn cherry_pick_plan(revisions: Vec<String>) -> OperationPlan {
+pub fn cherry_pick_plan(revisions: Vec<String>, expected_head: Option<HeadState>) -> OperationPlan {
     OperationPlan {
-        operations: vec![MutationOperation::CherryPickCommits { revisions }],
+        operations: vec![MutationOperation::CherryPickCommits { revisions, expected_head }],
         job: copy::JOB_CHERRY_PICKING,
         failure: copy::CHERRY_PICK_FAILED,
     }
@@ -198,7 +197,7 @@ impl<'a> OperationContext<'a> {
 
     pub fn cherry_pick(&self) -> Result<OperationPlan, OperationRefusal> {
         let commit = self.selected_commit.ok_or(OperationRefusal::NoCommit)?;
-        Ok(cherry_pick_plan(vec![commit.to_owned()]))
+        Ok(cherry_pick_plan(vec![commit.to_owned()], None))
     }
 
     pub fn rebase_bounds(&self) -> Result<(String, String), OperationRefusal> {
@@ -787,8 +786,7 @@ pub struct OperationsModel {
     pub build_epoch: u32,
     conflicts_epoch: u64,
     lost_choices: Vec<String>,
-    pub job: Option<(u64, OperationKind, Option<OpenSequence>)>,
-    pub picking: PickProgress,
+    pub job: Option<(u64, OperationKind, Option<OpenSequence>, bool)>,
 }
 
 impl OperationsModel {

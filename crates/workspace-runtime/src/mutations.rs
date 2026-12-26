@@ -8,6 +8,7 @@ pub use git_engine::WorktreePlacement;
 use git_engine::{GitEnvironmentPolicy, StagePathspecOutcome, WorktreePruneResult};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
+use shared_types::WorkingTreeStatus;
 use shared_types::history_purge::{PurgeFinalized, PurgeReport, PurgeRequest};
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchFastForwardOutcome, BranchFastForwardRequest,
@@ -42,6 +43,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
+const HEAD_MOVED_SINCE_ASKED: &str =
+    "HEAD or the current branch moved since the question; nothing was cherry-picked";
+const PICK_ALREADY_THERE: &str =
+    "this change is already on the branch: skip this commit or abort the cherry-pick";
 const KEPT_BRANCHES_NEED_A_PLAIN_REBASE: &str =
     "only a rebase without a new base can leave other branches in place";
 const DELETE_WORKTREE_FILES: &str = "delete_worktree_files";
@@ -51,6 +56,8 @@ const PURGE_PROGRESS_OVERFLOW: &str = "history purge progress exceeds supported 
 const MERGE_MODES_CONFLICT: &str = "no_ff and ff_only cannot both be set";
 const MERGE_AWAITS_RESOLUTION: &str = "merge awaits resolution";
 const REVERT_TARGET_UNSUPPORTED: &str = "changes can be reverted only from a commit diff";
+
+pub type HeadState = (Option<String>, Option<String>);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
@@ -316,6 +323,8 @@ pub enum MutationOperation {
     AbortRevert {},
     CherryPickCommits {
         revisions: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_head: Option<HeadState>,
     },
     ContinueCherryPick {},
     AbortCherryPick {},
@@ -1222,6 +1231,44 @@ struct MutationSettings<'a> {
     data_dir: &'a Path,
 }
 
+fn require_head(path: &str, expected: Option<HeadState>) -> Result<(), Error> {
+    match expected {
+        Some(expected) if git_engine::resolve_head_state(path)? != expected => {
+            Err(Error::Validation { reason: HEAD_MOVED_SINCE_ASKED.to_owned() })
+        }
+        _ => Ok(()),
+    }
+}
+
+fn explain_empty_pick(
+    path: &str,
+    outcome: Result<CherryPickOutcome, Error>,
+) -> Result<CherryPickOutcome, Error> {
+    match outcome {
+        Err(Error::Git { .. }) if stopped_empty(path)? => {
+            Err(Error::Validation { reason: PICK_ALREADY_THERE.to_owned() })
+        }
+        outcome => outcome,
+    }
+}
+
+fn stopped_empty(path: &str) -> Result<bool, Error> {
+    let progress = git_engine::in_progress_operations(path)?;
+    if !progress.cherry_picking || progress.open_sequence.is_some() {
+        return Ok(false);
+    }
+    let status = git_engine::get_repository_status(path)?;
+    Ok(status.entries.iter().all(|entry| {
+        !entry.is_conflicted()
+            && matches!(
+                entry.index_status,
+                WorkingTreeStatus::Unmodified
+                    | WorkingTreeStatus::Untracked
+                    | WorkingTreeStatus::Ignored
+            )
+    }))
+}
+
 fn dispatch_mutation(
     path: &str,
     operation: MutationOperation,
@@ -1747,19 +1794,21 @@ fn dispatch_mutation(
         MutationOperation::AbortRevert {} => {
             git_engine::abort_revert(path, environment).map(MutationResult::AbortRevert)
         }
-        MutationOperation::CherryPickCommits { revisions } => {
-            git_engine::cherry_pick_commits(path, &revisions, environment)
+        MutationOperation::CherryPickCommits { revisions, expected_head } => {
+            require_head(path, expected_head)?;
+            explain_empty_pick(path, git_engine::cherry_pick_commits(path, &revisions, environment))
                 .map(MutationResult::CherryPickCommits)
         }
         MutationOperation::ContinueCherryPick {} => {
-            git_engine::continue_cherry_pick(path, environment)
+            explain_empty_pick(path, git_engine::continue_cherry_pick(path, environment))
                 .map(MutationResult::ContinueCherryPick)
         }
         MutationOperation::AbortCherryPick {} => {
             git_engine::abort_cherry_pick(path, environment).map(MutationResult::AbortCherryPick)
         }
         MutationOperation::SkipCherryPick {} => {
-            git_engine::skip_cherry_pick(path, environment).map(MutationResult::SkipCherryPick)
+            explain_empty_pick(path, git_engine::skip_cherry_pick(path, environment))
+                .map(MutationResult::SkipCherryPick)
         }
         MutationOperation::ForgetSequence {} => {
             git_engine::forget_sequence(path, environment).map(MutationResult::ForgetSequence)

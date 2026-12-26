@@ -75,7 +75,7 @@ pub fn sequence_abort(kind: OperationKind, on_action: &ActionHandler<OperationAc
 
 pub fn operations_toolbar(
     data: &RepositoryData,
-    step: Option<(usize, usize)>,
+    change_there: bool,
     on_action: &ActionHandler<OperationAction>,
 ) -> Div {
     div()
@@ -84,19 +84,21 @@ pub fn operations_toolbar(
         .items_center()
         .gap_1()
         .children(
-            step.map(|(at, total)| muted_text(SharedString::from(copy::pick_step(at, total)))),
+            ACTIVE_BUTTONS
+                .into_iter()
+                .filter(|(_, _, action)| {
+                    data.offers(*action) && !(change_there && *action == OperationAction::Continue)
+                })
+                .map(|(slug, label, action)| {
+                    div().debug_selector(|| operation_button_id(slug).to_string()).child(
+                        secondary_button(
+                            operation_button_id(slug),
+                            label,
+                            action_click(on_action, action),
+                        ),
+                    )
+                }),
         )
-        .children(ACTIVE_BUTTONS.into_iter().filter(|(_, _, action)| data.offers(*action)).map(
-            |(slug, label, action)| {
-                div().debug_selector(|| operation_button_id(slug).to_string()).child(
-                    secondary_button(
-                        operation_button_id(slug),
-                        label,
-                        action_click(on_action, action),
-                    ),
-                )
-            },
-        ))
 }
 
 pub fn integration_dialog(

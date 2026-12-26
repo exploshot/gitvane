@@ -556,6 +556,8 @@ impl RepositoryView {
                 }
                 if target == WorkingTarget::Inspected {
                     self.select_first_inspected(cx);
+                } else {
+                    self.sync_operation_job(cx);
                 }
                 self.dismiss_worktree_messages(&[path_text], cx);
                 self.load_working_stats(generation, target, cx);

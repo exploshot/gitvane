@@ -251,7 +251,7 @@ pub enum ContextTarget {
         has_remote: bool,
         primary: Option<PrimaryRef>,
         inspection: Inspection<ContextTargetState>,
-        picks: Picks,
+        picks: Option<Picks>,
     },
     WorkingFile {
         path: String,
@@ -944,7 +944,7 @@ fn blocked(
                 C::EditMessage => rewritable(head, inspection).or(inspection
                     .check(|state| needs(state.has_parent, copy::MENU_REASON_ROOT_COMMIT))),
                 C::CherryPick => needs(
-                    several_picks(target).is_some() || parents <= SINGLE_PARENT_COUNT,
+                    picks_of(target).is_some() || parents <= SINGLE_PARENT_COUNT,
                     copy::MENU_REASON_MERGE_COMMIT,
                 ),
                 C::Revert => needs(parents > ROOT_PARENT_COUNT, copy::MENU_REASON_ROOT_COMMIT),
@@ -979,16 +979,16 @@ fn blocked(
     }
 }
 
-fn several_picks(target: &ContextTarget) -> Option<&Picks> {
+fn picks_of(target: &ContextTarget) -> Option<&Picks> {
     match target {
-        ContextTarget::Commit { picks, .. } if picks.several() => Some(picks),
+        ContextTarget::Commit { picks, .. } => picks.as_ref(),
         _ => None,
     }
 }
 
 fn acted_count(target: &ContextTarget, command: ContextCommand) -> Option<usize> {
     if command == C::CherryPick {
-        return several_picks(target).map(|picks| picks.commits.len());
+        return picks_of(target).map(|picks| picks.commits.len());
     }
     let ContextTarget::WorkingFile { chosen, .. } = target else {
         return None;
@@ -1365,14 +1365,14 @@ fn effect_on_mainline(
             ContextEffect::Rebase { upstream: sha.clone(), head: head.target_sha.clone() }
         }
         (ContextTarget::Commit { sha, parent_labels, picks, .. }, C::CherryPick) => {
-            let (revisions, merge) = match several_picks(target) {
-                Some(_) => (picks.revisions(), picks.has_merge()),
-                None => (vec![sha.clone()], parent_labels.len() > SINGLE_PARENT_COUNT),
+            let (revisions, merge, expected) = match picks {
+                Some(picks) => (picks.revisions(), picks.has_merge(), Some(picks.head.clone())),
+                None => (vec![sha.clone()], parent_labels.len() > SINGLE_PARENT_COUNT, None),
             };
             if merge {
                 return Err(OperationRefusal::ActionUnsupported);
             }
-            ContextEffect::Plan(cherry_pick_plan(revisions))
+            ContextEffect::Plan(cherry_pick_plan(revisions, expected))
         }
         (_, C::DropCommit) => {
             let tip = tip(target).ok_or(OperationRefusal::ActionUnsupported)?;
@@ -1820,7 +1820,7 @@ impl ContextMenu {
                 ContextTarget::WorkingFile { chosen, .. } => discard_subject(chosen),
                 _ => subject(&open.target)?,
             },
-            (ContextCommand::CherryPick, _, _) => several_picks(&open.target)?.question()?,
+            (ContextCommand::CherryPick, _, _) => picks_of(&open.target)?.question(),
             (ContextCommand::Revert, true, Some(commit)) => {
                 copy::confirm_mainline_subject(&commit, confirm.mainline)
             }
@@ -1931,18 +1931,12 @@ impl ContextMenu {
         }
     }
 
-    pub fn resolve_picks(&mut self, generation: u64, resolved: Inspection<Vec<String>>) {
-        if let Some(ContextTarget::Commit { picks, .. }) = self.live_target(generation) {
-            picks.on_target = resolved;
-        }
-    }
-
     pub fn consequence_view(&self) -> ConsequenceView {
-        let unready = self.open.as_ref().is_some_and(|open| {
+        let refused = self.open.as_ref().is_some_and(|open| {
             open.confirm.is_some_and(|confirm| confirm.command == C::CherryPick)
-                && several_picks(&open.target).is_some_and(|picks| !picks.startable())
+                && picks_of(&open.target).is_some_and(Picks::has_merge)
         });
-        if unready {
+        if refused {
             return ConsequenceView::unconfirmed();
         }
         let preview = self.open.as_ref().and_then(|open| open.preview.as_ref());
@@ -2034,7 +2028,7 @@ impl ContextMenu {
             return Ok(None);
         }
         if command.destructive()
-            || (command == C::CherryPick && several_picks(&open.target).is_some())
+            || (command == C::CherryPick && picks_of(&open.target).is_some())
             || (matches!(command, C::MoveUp | C::MoveDown) && !move_target_is_local(&open.target))
         {
             open.confirm = Some(Confirmation { command, mainline: FIRST_MAINLINE_PARENT });

@@ -614,6 +614,7 @@ fn gitvane_branch_push_apis_do_not_export_local_pull_request_refs_or_metadata() 
         },
         &StackSubmissionRemoteTip::Absent,
         &RefusingCredentials,
+        &[],
     )
     .unwrap();
     assert!(matches!(outcome, git_engine::SubmissionLeasePushOutcome::Pushed));

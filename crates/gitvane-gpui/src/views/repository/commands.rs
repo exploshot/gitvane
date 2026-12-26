@@ -10,6 +10,7 @@ use shared_types::{FetchRequest, JobId, PullStatus, RemoteEntry, RepositoryComma
 use workspace_runtime::jobs::{named_job_for_request, named_job_for_scope};
 use workspace_runtime::transport::TransportResult;
 
+use super::lfs_push::LfsResend;
 use super::operations::push_note;
 use super::{LoadKind, PushedRef, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::copy;
@@ -470,7 +471,13 @@ impl RepositoryView {
                 true
             }
             Err(error) => {
-                if plan.kind == CommandKind::Push && self.ask_about_lfs_push(&error, path, plan, cx)
+                if plan.kind == CommandKind::Push
+                    && self.ask_about_lfs_push(
+                        &error,
+                        path,
+                        LfsResend::Command(Box::new(plan.clone())),
+                        cx,
+                    )
                 {
                     return false;
                 }

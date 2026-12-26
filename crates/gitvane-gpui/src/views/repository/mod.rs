@@ -555,7 +555,7 @@ pub struct RepositoryView {
     collapsed_folders: HashSet<String>,
     confirming_stash: Option<StashDropPrompt>,
     lfs_consent: Option<crate::organisms::LfsConsent>,
-    lfs_push_consent: Option<crate::organisms::LfsConsent<(PathBuf, CommandPlan)>>,
+    lfs_push_consent: Option<crate::organisms::LfsConsent<(PathBuf, lfs_push::LfsResend)>>,
     inspector: SplitLayout,
     pull_request_detail: SplitLayout,
     review_panes: ReviewPanes,

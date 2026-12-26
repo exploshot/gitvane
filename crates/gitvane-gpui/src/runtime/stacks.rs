@@ -139,9 +139,9 @@ impl RepositoryRuntime {
                     .await?;
                     return Ok(StackOutcome::SubmissionPreviewed(Box::new(preview)));
                 }
-                StackPlan::Submit(preview) => {
+                StackPlan::Submit(submission) => {
                     let receipt =
-                        stack_panel::confirm_submission(&session, path, *preview, sink).await?;
+                        stack_panel::confirm_submission(&session, path, *submission, sink).await?;
                     return Ok(StackOutcome::Submitted(Box::new(receipt)));
                 }
                 StackPlan::PreviewLand(stack_id) => {

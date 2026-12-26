@@ -11,9 +11,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use git_engine::{
-    GitEnvironmentPolicy, LfsFile, LfsObject, LfsPermission, MissingCredentialSource,
-    TransportCheckpointPhase, checkout_commit, fill_lfs_pointers, push_refspec_with_checkpoint,
-    push_subtree_with_remote,
+    CredentialRequest, CredentialSource, GitCredential, GitEnvironmentPolicy, LfsFile, LfsObject,
+    LfsPermission, MissingCredentialSource, SshTransport, TransportCheckpointPhase,
+    checkout_commit, fill_lfs_pointers, lease_push_submission_layer, push_refspec_with_checkpoint,
+    push_subtree_with_remote, upload_submission_content,
 };
 use git2::{FileMode, Oid, Repository, Signature};
 use gitvane_core::lfs_checkout::{
@@ -31,7 +32,10 @@ use openssl::x509::{X509, X509NameBuilder};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shared_errors::Result;
-use shared_types::{LfsAllowance, PushRefspecRequest, SubtreePushRequest};
+use shared_types::{
+    LfsAllowance, PushRefspecRequest, StackSubmissionAction, StackSubmissionLayer,
+    StackSubmissionRemoteTip, SubtreePushRequest,
+};
 
 const ATTRIBUTES: &[u8] = b"*.bin filter=lfs\n";
 const CONTENT: &[u8] = b"the large content\n";
@@ -1882,16 +1886,7 @@ fn an_own_transfer_program_leaves_the_upload_to_the_pre_push_hook() {
 #[test]
 fn a_subtree_push_with_missing_content_is_refused() {
     let published = Published::new();
-    let repository = &published.fixture.repository;
-    let mut inner = repository.treebuilder(None).unwrap();
-    let blob = repository.blob(&pointer_to(CONTENT)).unwrap();
-    inner.insert("a.bin", blob, FileMode::Blob.into()).unwrap();
-    let mut outer = repository.treebuilder(None).unwrap();
-    outer.insert("lib", inner.write().unwrap(), FileMode::Tree.into()).unwrap();
-    let tree = repository.find_tree(outer.write().unwrap()).unwrap();
-    let signature = Signature::now("LFS", "lfs@example.test").unwrap();
-    repository.commit(Some(BRANCH), &signature, &signature, "lib", &tree, &[]).unwrap();
-    repository.set_head(BRANCH).unwrap();
+    commit_subtree(&published.fixture.repository);
     let request = SubtreePushRequest {
         prefix: "lib".to_owned(),
         remote_url: published.remote.path().to_str().unwrap().to_owned(),
@@ -1912,4 +1907,201 @@ fn a_subtree_push_with_missing_content_is_refused() {
 
     assert!(refused.contains("a.bin in commit "), "{refused}");
     assert!(!published.has_branch());
+}
+
+fn commit_subtree(repository: &Repository) {
+    let mut inner = repository.treebuilder(None).unwrap();
+    let blob = repository.blob(&pointer_to(CONTENT)).unwrap();
+    inner.insert("a.bin", blob, FileMode::Blob.into()).unwrap();
+    let mut outer = repository.treebuilder(None).unwrap();
+    outer.insert("lib", inner.write().unwrap(), FileMode::Tree.into()).unwrap();
+    let tree = repository.find_tree(outer.write().unwrap()).unwrap();
+    let signature = Signature::now("LFS", "lfs@example.test").unwrap();
+    repository.commit(Some(BRANCH), &signature, &signature, "lib", &tree, &[]).unwrap();
+    repository.set_head(BRANCH).unwrap();
+}
+
+#[test]
+fn a_subtree_push_to_a_url_checks_the_content_before_it_is_sent() {
+    let published = Published::new();
+    commit_subtree(&published.fixture.repository);
+    let base = format!("http://127.0.0.1:{}", published.forge.port);
+    let storage = format!("{base}/objects");
+    published.forge.serve(move |request| {
+        if request.target.contains("/info/refs") {
+            return receive_pack_advertisement();
+        }
+        if request.target.ends_with(LOCKS_TARGET) {
+            return Reply::status(404);
+        }
+        upload_answer(request, &storage, None)
+    });
+    let request = SubtreePushRequest {
+        prefix: "lib".to_owned(),
+        remote_url: format!("{base}/repo.git"),
+        git_ref: "main".to_owned(),
+        lfs_allowed: Vec::new(),
+        configured_remote: None,
+    };
+
+    let refused = push_subtree_with_remote(
+        published.fixture.root().to_str().unwrap(),
+        &request,
+        &MissingCredentialSource,
+        GitEnvironmentPolicy::ScrubInherited,
+        &|_| Ok(()),
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert!(refused.contains("a.bin in commit "), "{refused}");
+    let requests = published.forge.requests();
+    assert!(requests.iter().any(|request| request.target.ends_with("/objects/batch")));
+    assert!(!requests.iter().any(|request| request.target.ends_with("/git-receive-pack")));
+}
+
+fn receive_pack_advertisement() -> Reply {
+    let packet = |line: String| format!("{:04x}{line}", line.len() + 4);
+    let service = packet("# service=git-receive-pack\n".to_owned());
+    let capabilities = packet(format!("{} capabilities^{{}}\0report-status\n", Oid::ZERO_SHA1));
+    Reply {
+        status: 200,
+        headers: vec![("content-type", "application/x-git-receive-pack-advertisement".to_owned())],
+        body: format!("{service}0000{capabilities}0000").into_bytes(),
+    }
+}
+
+fn layer_push(branch_name: &str, tip: Oid) -> StackSubmissionAction {
+    StackSubmissionAction::LeasePush {
+        layer: StackSubmissionLayer {
+            branch_name: branch_name.to_owned(),
+            tip_oid: tip.to_string(),
+            provider_binding: None,
+        },
+        lease_fence: StackSubmissionRemoteTip::Absent,
+    }
+}
+
+#[test]
+fn a_stack_push_moves_no_branch_when_a_higher_layer_lacks_content() {
+    let published = Published::new();
+    published.name_server_in_config();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+    let repository = &published.fixture.repository;
+    let lower = repository.refname_to_id(BRANCH).unwrap();
+    repository.branch("second", &repository.find_commit(lower).unwrap(), false).unwrap();
+    let parent = repository.find_commit(lower).unwrap();
+    let mut builder = repository.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+    let blob = repository.blob(&pointer_to(b"never stored")).unwrap();
+    builder.insert("b.bin", blob, FileMode::Blob.into()).unwrap();
+    let tree = repository.find_tree(builder.write().unwrap()).unwrap();
+    let signature = Signature::now("LFS", "lfs@example.test").unwrap();
+    let upper = repository
+        .commit(Some("refs/heads/second"), &signature, &signature, "b", &tree, &[&parent])
+        .unwrap();
+    published.serve_uploads(true, 200);
+    let actions = [layer_push("main", lower), layer_push("second", upper)];
+
+    let refused = upload_submission_content(
+        published.fixture.root().to_str().unwrap(),
+        "origin",
+        &actions,
+        &[],
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert!(refused.contains("b.bin in commit "), "{refused}");
+    assert!(!published.has_branch());
+}
+
+#[test]
+fn a_stack_layer_is_uploaded_before_its_branch_is_pushed() {
+    let published = Published::new();
+    published.name_server_in_config();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+    published.serve_uploads(true, 200);
+    let tip = published.fixture.repository.refname_to_id(BRANCH).unwrap();
+    let StackSubmissionAction::LeasePush { layer, lease_fence } = layer_push("main", tip) else {
+        return;
+    };
+
+    lease_push_submission_layer(
+        published.fixture.root().to_str().unwrap(),
+        "origin",
+        &layer,
+        &lease_fence,
+        &MissingCredentialSource,
+        &[],
+    )
+    .unwrap();
+
+    assert!(published.has_branch());
+    assert!(published.forge.requests().iter().any(|request| request.body == CONTENT));
+}
+
+struct UserSsh;
+
+impl CredentialSource for UserSsh {
+    fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
+        MissingCredentialSource.credential(request)
+    }
+
+    fn ssh_transport(&self, _: &CredentialRequest) -> Result<SshTransport> {
+        Ok(SshTransport::UserConfig)
+    }
+}
+
+#[test]
+fn an_ssh_push_uploads_with_the_access_ssh_grants_for_uploads() {
+    let published = Published::new();
+    let forge = published.fixture.secure_server();
+    let base = format!("https://127.0.0.1:{}", forge.port);
+    published.fixture.repository.remote_set_url("origin", "git@127.0.0.1:team/files.git").unwrap();
+    let calls = published.fixture.grant_over_ssh(&base);
+    let script = calls.with_file_name("ssh.sh");
+    let answered = std::fs::read_to_string(&script).unwrap();
+    let receiving = format!(
+        "case \"$*\" in *git-receive-pack*) exec git-receive-pack '{}' ;; esac\n{answered}",
+        published.remote.path().display()
+    );
+    std::fs::write(&script, receiving).unwrap();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+    let storage = format!("{base}/objects");
+    forge.serve(move |request| {
+        if request.target.ends_with(LOCKS_TARGET) {
+            return Reply::status(404);
+        }
+        if request.target.ends_with("/objects/batch") {
+            return upload_answer(request, &storage, None);
+        }
+        Reply::status(200)
+    });
+    let request = PushRefspecRequest {
+        skip_lfs_push: false,
+        expected_local_oid: None,
+        remote_name: "origin".to_owned(),
+        source_branch: "main".to_owned(),
+        destination_branch: BRANCH.to_owned(),
+        expected_remote_oid: None,
+        no_verify: false,
+        lfs_allowed: Vec::new(),
+    };
+
+    push_refspec_with_checkpoint(
+        published.fixture.root().to_str().unwrap(),
+        &request,
+        &UserSsh,
+        &|_| Ok(()),
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert!(published.has_branch());
+    let called = std::fs::read_to_string(&calls).unwrap();
+    assert!(called.contains("git-lfs-authenticate team/files.git upload"), "{called}");
+    assert!(forge.requests().iter().any(|request| request.body == CONTENT));
 }

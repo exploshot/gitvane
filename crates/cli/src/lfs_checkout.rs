@@ -197,7 +197,8 @@ async fn fill_remote_files(
 ) -> Result<Vec<LeftPointer>, Failure> {
     let endpoint = target.remote_workspace()?;
     let workspace = workspace(target, &endpoint)?;
-    announce(files.len(), files.iter().map(|file| file.object.size()).fold(0, u64::saturating_add));
+    let bytes = files.iter().map(|file| file.object.size()).fold(0, u64::saturating_add);
+    announce(false, files.len(), bytes);
     Ok(workspace.fill_pointers(&LfsDownloads::new(), files, permission, &SilentProgress).await?)
 }
 

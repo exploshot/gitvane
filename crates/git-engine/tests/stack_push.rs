@@ -566,6 +566,7 @@ fn push(
         &layer(branch, oid),
         &fence,
         &RefusingCredentialSource,
+        &[],
     )
 }
 
@@ -724,7 +725,8 @@ fn malformed_lease_requests_are_refused_before_any_transport() {
                 ORIGIN,
                 &candidate,
                 &fence,
-                &RefusingCredentialSource
+                &RefusingCredentialSource,
+                &[]
             ),
             Err(Error::Dispatch { phase: DispatchPhase::PreSend, .. })
         ));

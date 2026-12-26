@@ -2441,14 +2441,20 @@ pub(crate) enum AdvertisedPush {
     Refused { rejections: Vec<PushRejection>, observed_oid: Option<Oid> },
 }
 
+pub(crate) struct LeasedRef<'a> {
+    pub(crate) branch_ref: &'a str,
+    pub(crate) source_oid: Oid,
+    pub(crate) lfs_allowed: &'a [LfsAllowance],
+}
+
 pub(crate) fn force_push_ref_under_lease(
     repo: &Repository,
     remote: &mut Remote<'_>,
     source: &dyn CredentialSource,
-    branch_ref: &str,
-    source_oid: Oid,
+    leased: &LeasedRef<'_>,
     decide: impl FnOnce(Option<Oid>) -> Result<PushDecision, Error>,
 ) -> Result<AdvertisedPush, Error> {
+    let &LeasedRef { branch_ref, source_oid, lfs_allowed } = leased;
     validated_push_refspec(&format!("{FORCE_REFSPEC_PREFIX}{branch_ref}:{branch_ref}"))
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     let refspec = format!("{FORCE_REFSPEC_PREFIX}{source_oid}:{branch_ref}");
@@ -2466,7 +2472,7 @@ pub(crate) fn force_push_ref_under_lease(
         destination_ref: branch_ref,
         tip: source_oid,
         advertised: None,
-        allowed: &[],
+        allowed: lfs_allowed,
         environment: GitEnvironmentPolicy::ScrubInherited,
     };
     lfs_push::upload_or_refuse(repo, &content, &|| Ok(()))

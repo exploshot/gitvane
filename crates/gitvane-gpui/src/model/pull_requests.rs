@@ -1263,10 +1263,9 @@ pub fn provider_failure_detail(error: &Error, now: i64) -> Option<String> {
             provider_failure_detail(source, now)
         }
         Error::RateLimited { reset_at, .. } => Some(sync_reason(error.code(), *reset_at, now)),
-        Error::ProviderRefused { detail, .. } => Some(copy::pr_refused_by_provider(
-            sync_failure_reason(error.code()),
-            &refusal_excerpt(detail),
-        )),
+        Error::ProviderRefused { detail, .. } => {
+            Some(copy::pr_refused_by_provider(&refusal_excerpt(detail)))
+        }
         Error::Provider { .. }
         | Error::ProviderResponse { .. }
         | Error::ProviderResponseField { .. }

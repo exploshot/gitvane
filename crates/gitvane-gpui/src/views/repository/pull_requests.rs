@@ -1368,7 +1368,7 @@ impl RepositoryView {
         {
             self.announce(copy::STACK_LANDING_STOPPED_BY_DEQUEUE, cx);
         }
-        let draft_key = command.comment_draft_key();
+        let posted_comment = command.posted_comment();
         match pull_request_command_work(&self.runtime, Some(&self.path), command.clone()) {
             Ok(work) => spawn_pull_request_command(
                 &command,
@@ -1381,7 +1381,7 @@ impl RepositoryView {
                 },
                 move |view: &mut Self, delivered, cx| {
                     let bar = view.repository_pull_requests.bar_mut();
-                    let posted = bar.finish(delivered, draft_key.as_deref());
+                    let posted = bar.finish(delivered, posted_comment.as_ref());
                     view.refresh_merge_options(true, cx);
                     if delivered {
                         view.reload_repository_pull_requests(cx);
@@ -1393,8 +1393,8 @@ impl RepositoryView {
                 cx,
             ),
             Err(error) => {
-                let draft_key = command.comment_draft_key();
-                self.repository_pull_requests.bar_mut().finish(false, draft_key.as_deref());
+                let posted_comment = command.posted_comment();
+                self.repository_pull_requests.bar_mut().finish(false, posted_comment.as_ref());
                 push_failure(&self.messages, command.failure_summary(), &error, cx);
             }
         }

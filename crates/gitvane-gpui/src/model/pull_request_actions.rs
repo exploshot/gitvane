@@ -137,12 +137,35 @@ pub struct PullRequestCheckoutTarget {
     pub expected_head: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CommentDraftKey {
+    connection_id: String,
+    repository_remote_id: String,
+    number: u64,
+}
+
+impl CommentDraftKey {
+    pub fn of(row: &PullRequestRowView) -> Self {
+        Self {
+            connection_id: row.connection_id.clone(),
+            repository_remote_id: row.repository_remote_id.clone(),
+            number: row.number,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostedComment {
+    pub key: CommentDraftKey,
+    pub body: String,
+}
+
 #[derive(Debug, Clone)]
 pub enum PullRequestCommand {
     Action(ProviderPullRequestActionRequest),
     Checkout(PullRequestCheckoutTarget),
     Review(Box<ReviewCommand>),
-    Comment { draft_key: String, request: ProviderIssueCommentRequest },
+    Comment { draft_key: CommentDraftKey, request: ProviderIssueCommentRequest },
 }
 
 #[derive(Debug, Clone)]
@@ -154,9 +177,11 @@ pub struct ReviewCommand {
 }
 
 impl PullRequestCommand {
-    pub fn comment_draft_key(&self) -> Option<String> {
+    pub fn posted_comment(&self) -> Option<PostedComment> {
         match self {
-            Self::Comment { draft_key, .. } => Some(draft_key.clone()),
+            Self::Comment { draft_key, request } => {
+                Some(PostedComment { key: draft_key.clone(), body: request.body.clone() })
+            }
             Self::Action(_) | Self::Checkout(_) | Self::Review(_) => None,
         }
     }
@@ -460,8 +485,8 @@ pub struct PullRequestBarState {
     reviewer_draft: String,
     label_draft: String,
     adding_label: bool,
-    comment_drafts: HashMap<String, String>,
-    posting_comments: HashSet<String>,
+    comment_drafts: HashMap<CommentDraftKey, String>,
+    posting_comments: HashSet<CommentDraftKey>,
     reviewer_pool: ReviewerPool,
     reviewer_provider: Vec<ProviderReviewerCandidate>,
     reviewer_open: bool,
@@ -527,7 +552,7 @@ impl PullRequestBarState {
         true
     }
 
-    pub fn finish(&mut self, delivered: bool, posted_to: Option<&str>) -> bool {
+    pub fn finish(&mut self, delivered: bool, posted: Option<&PostedComment>) -> bool {
         self.busy = false;
         if delivered {
             self.target = None;
@@ -539,15 +564,19 @@ impl PullRequestBarState {
         if delivered && self.adding_label {
             self.label_draft.clear();
         }
-        if let Some(key) = posted_to {
-            self.posting_comments.remove(key);
-            if delivered {
-                self.comment_drafts.remove(key);
+        if let Some(comment) = posted {
+            self.posting_comments.remove(&comment.key);
+            let unchanged = self
+                .comment_drafts
+                .get(&comment.key)
+                .is_some_and(|draft| draft.trim() == comment.body);
+            if delivered && unchanged {
+                self.comment_drafts.remove(&comment.key);
             }
         }
         self.adding_reviewer = false;
         self.adding_label = false;
-        delivered && posted_to.is_some()
+        delivered && posted.is_some()
     }
 
     pub fn confirmation(&self, row: &PullRequestRowView) -> Option<ManagementConfirmation> {
@@ -742,7 +771,7 @@ impl PullRequestBarState {
                 &view,
             ),
             PullRequestBarAction::EditCommentDraft(text) => {
-                self.comment_drafts.insert(row.key.clone(), text);
+                self.comment_drafts.insert(CommentDraftKey::of(row), text);
                 PullRequestBarEffect::None
             }
             PullRequestBarAction::PostComment => {
@@ -752,9 +781,9 @@ impl PullRequestBarState {
                 match ReviewTarget::from_row(row).repository() {
                     Ok(repository) => {
                         self.busy = true;
-                        self.posting_comments.insert(row.key.clone());
+                        self.posting_comments.insert(CommentDraftKey::of(row));
                         PullRequestBarEffect::Run(PullRequestCommand::Comment {
-                            draft_key: row.key.clone(),
+                            draft_key: CommentDraftKey::of(row),
                             request: ProviderIssueCommentRequest {
                                 repository,
                                 number: row.number,
@@ -1201,10 +1230,11 @@ impl PullRequestBarState {
 
     pub fn view_for(&self, row: &PullRequestRowView, local: bool) -> PullRequestBarView {
         let mut view = self.view(local);
-        if let Some(draft) = self.comment_drafts.get(&row.key) {
+        let comment_key = CommentDraftKey::of(row);
+        if let Some(draft) = self.comment_drafts.get(&comment_key) {
             view.comment_draft.clone_from(draft);
         }
-        view.busy |= self.posting_comments.contains(&row.key);
+        view.busy |= self.posting_comments.contains(&comment_key);
         if row.provider_kind == Some(ProviderKind::GitLab) {
             return view;
         }

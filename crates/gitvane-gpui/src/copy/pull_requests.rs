@@ -21,8 +21,8 @@ pub const PR_SYNC_REASON_TRANSPORT: &str =
 pub const PR_SYNC_REASON_REFUSED: &str =
     "the provider refused the request; check the account permissions";
 pub const PR_SYNC_REASON_ACCESS_DENIED: &str = "the account or token lacks the right for this, such as write access to the repository or a token scope; check it under Settings, Accounts";
-pub fn pr_refused_by_provider(reason: &str, provider_words: &str) -> String {
-    format!("{reason}. The provider says: \"{provider_words}\"")
+pub fn pr_refused_by_provider(provider_words: &str) -> String {
+    format!("The provider refused the request and says: \"{provider_words}\"")
 }
 
 pub fn pr_provider_unreachable(host: &str) -> String {

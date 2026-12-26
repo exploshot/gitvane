@@ -451,6 +451,9 @@ pub enum MutationOperation {
     SaveStash {
         request: StashSaveRequest,
     },
+    ClearIndexMarks {
+        paths: Vec<String>,
+    },
     ApplyStash {
         request: StashApplyRequest,
     },
@@ -581,6 +584,7 @@ pub enum MutationResult {
     CheckoutSubmoduleCommit(()),
 
     SaveStash(StashEntry),
+    ClearIndexMarks(()),
     ApplyStash(StashListing),
     PopStash(StashListing),
     DropStash(StashListing),
@@ -780,6 +784,7 @@ impl MutationOperation {
             Self::RemoveSubmodule { .. } => "remove_submodule",
             Self::CheckoutSubmoduleCommit { .. } => "checkout_submodule_commit",
             Self::SaveStash { .. } => "save_stash",
+            Self::ClearIndexMarks { .. } => "clear_index_marks",
             Self::ApplyStash { .. } => "apply_stash",
             Self::PopStash { .. } => "pop_stash",
             Self::DropStash { .. } => "drop_stash",
@@ -907,6 +912,7 @@ impl MutationResult {
         into_remove_submodule => RemoveSubmodule: (),
         into_checkout_submodule_commit => CheckoutSubmoduleCommit: (),
         into_save_stash => SaveStash: StashEntry,
+        into_clear_index_marks => ClearIndexMarks: (),
         into_apply_stash => ApplyStash: StashListing,
         into_pop_stash => PopStash: StashListing,
         into_drop_stash => DropStash: StashListing,
@@ -1054,6 +1060,7 @@ impl MutationResult {
                     MutationOperation::CheckoutSubmoduleCommit { .. },
                 )
                 | (Self::SaveStash(_), MutationOperation::SaveStash { .. })
+                | (Self::ClearIndexMarks(_), MutationOperation::ClearIndexMarks { .. })
                 | (Self::ApplyStash(_), MutationOperation::ApplyStash { .. })
                 | (Self::PopStash(_), MutationOperation::PopStash { .. })
                 | (Self::DropStash(_), MutationOperation::DropStash { .. })
@@ -2162,6 +2169,9 @@ fn dispatch_mutation(
         }
         MutationOperation::SaveStash { request } => {
             git_engine::save_stash(path, &request).map(MutationResult::SaveStash)
+        }
+        MutationOperation::ClearIndexMarks { paths } => {
+            git_engine::clear_index_marks(path, &paths).map(MutationResult::ClearIndexMarks)
         }
         MutationOperation::ApplyStash { request } => {
             git_engine::apply_stash(path, &request).map(MutationResult::ApplyStash)

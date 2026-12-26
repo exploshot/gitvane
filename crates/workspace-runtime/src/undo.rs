@@ -367,7 +367,8 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
         | MutationOperation::SetSubmoduleUrl { .. }
         | MutationOperation::UpdateSubmoduleToRecordedCommit { .. }
         | MutationOperation::RemoveSubmodule { .. }
-        | MutationOperation::CheckoutSubmoduleCommit { .. } => None,
+        | MutationOperation::CheckoutSubmoduleCommit { .. }
+        | MutationOperation::ClearIndexMarks { .. } => None,
     })
 }
 

@@ -469,8 +469,8 @@ pub use staging::{
     unstage_hunk,
 };
 pub use stash::{
-    StashShowConfig, apply_stash, drop_stash, list_stashes, pop_stash, save_stash,
-    stash_apply_would_conflict, stash_show_config, stash_show_patch,
+    StashShowConfig, apply_stash, clear_index_marks, drop_stash, list_stashes, pop_stash,
+    save_stash, stash_apply_would_conflict, stash_show_config, stash_show_patch,
 };
 pub use status::{
     InProgressOperations, MAX_STATUS_SNAPSHOT_HASH_BYTES, MAX_STATUS_SNAPSHOT_PATHS, OpenSequence,

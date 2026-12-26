@@ -1300,3 +1300,49 @@ fn keeping_markers_does_not_resolve_an_integration_a_second_time() {
         plan.operations
     );
 }
+
+#[test]
+fn a_stash_stopped_by_a_marked_file_offers_to_clear_the_mark_and_repeat() {
+    let operations = [MutationOperation::SaveStash {
+        request: shared_types::StashSaveRequest {
+            message: None,
+            include_untracked: false,
+            keep_index: false,
+            paths: Vec::new(),
+        },
+    }];
+    let refusal = |mark| Error::StashMutationRefused {
+        operation: "save_stash",
+        reason: shared_errors::StashMutationRefusal::MarkedFilesChanged {
+            mark,
+            paths: vec!["a.txt".to_owned()],
+        },
+    };
+    let asked = |mark| {
+        gitvane_gpui::model::save_required_plan(
+            &refusal(mark),
+            "job",
+            "failure",
+            &operations,
+            "/repository".into(),
+        )
+    };
+
+    let prompt = asked(shared_errors::IndexMark::AssumeUnchanged).expect("an offer");
+
+    let gitvane_gpui::model::DiscardRetry::Plan(plan) = prompt.retry else {
+        panic!("a plan must be retried");
+    };
+    assert!(
+        matches!(
+            plan.operations.as_slice(),
+            [
+                MutationOperation::ClearIndexMarks { paths },
+                MutationOperation::SaveStash { .. },
+            ] if paths == &["a.txt".to_owned()]
+        ),
+        "{:?}",
+        plan.operations
+    );
+    assert!(asked(shared_errors::IndexMark::SparseCheckout).is_none());
+}

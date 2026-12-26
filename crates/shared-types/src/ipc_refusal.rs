@@ -651,6 +651,7 @@ ipc_refusal!(
         PrefixComponentIsSymlink,
         WorkingTreeUnavailable,
         UrlRejected,
+        UrlCredentials,
         UrlUnsupportedForm,
         RefInvalid,
         UnbornHead,

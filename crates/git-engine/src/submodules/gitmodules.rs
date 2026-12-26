@@ -3,7 +3,9 @@ use std::path::Path;
 use shared_errors::Error;
 use shared_types::{SubmoduleIssue, SubmoduleIssueReason, SubmoduleUrl, SubmoduleUrlScheme};
 
-use crate::remote_guard::{is_scp_like_remote_url, url_without_userinfo};
+use crate::remote_guard::{
+    is_scp_like_remote_url, scp_hides_password, url_with_plain_ssh_login, url_without_userinfo,
+};
 use crate::submodules::limits::{
     MAX_GITMODULES_BYTES, MAX_GITMODULES_LINES, MAX_GITMODULES_STANZAS, MAX_SUBMODULE_NAME_BYTES,
     MAX_URL_BYTES,
@@ -255,7 +257,14 @@ pub(crate) fn sanitized_url(raw: &str) -> Result<SubmoduleUrl, SubmoduleIssueRea
         return Err(SubmoduleIssueReason::UrlRejected);
     }
     let scheme = url_scheme(trimmed).ok_or(SubmoduleIssueReason::UrlUnsupportedForm)?;
-    let display = url_without_userinfo(trimmed);
+    if scp_hides_password(trimmed) {
+        return Err(SubmoduleIssueReason::UrlRejected);
+    }
+    let display = if url_with_plain_ssh_login(trimmed) {
+        trimmed.to_owned()
+    } else {
+        url_without_userinfo(trimmed)
+    };
     if display.is_empty() {
         return Err(SubmoduleIssueReason::UrlRejected);
     }

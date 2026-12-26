@@ -1956,7 +1956,7 @@ fn a_subtree_push_to_a_url_checks_the_content_before_it_is_sent() {
     });
     let request = SubtreePushRequest {
         prefix: "lib".to_owned(),
-        remote_url: "127.0.0.1:team/files.git".to_owned(),
+        remote_url: "git@127.0.0.1:team/files.git".to_owned(),
         git_ref: "main".to_owned(),
         lfs_allowed: Vec::new(),
         configured_remote: None,

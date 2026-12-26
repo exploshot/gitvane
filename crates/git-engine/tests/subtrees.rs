@@ -343,7 +343,7 @@ fn subtree_fetch_refuses_userinfo_in_a_configured_remote() {
     let error = main.add("vendor/lib", "origin", "main", true, &|| Ok(())).unwrap_err();
     assert!(matches!(
         error,
-        Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::UrlRejected, .. }
+        Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::UrlCredentials, .. }
     ));
     assert!(!error.to_string().contains("subtree-secret"));
     assert!(
@@ -999,4 +999,80 @@ fn the_token_of_a_subtree_push_belongs_to_the_address_it_goes_to() {
         .remote_set_pushurl("origin", Some("https://push.example.test/lib.git"))
         .unwrap();
     assert_eq!(host(), "push.example.test");
+}
+
+fn push_to(main: &Fixture, address: &str) -> Result<Option<git_engine::RemoteIdentity>, Error> {
+    let request = shared_types::SubtreePushRequest {
+        prefix: "vendor/lib".to_owned(),
+        remote_url: address.to_owned(),
+        git_ref: "main".to_owned(),
+        lfs_allowed: Vec::new(),
+        configured_remote: None,
+    };
+    git_engine::subtree_push_credential_identity(
+        &main.path_argument(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+}
+
+#[test]
+fn a_plain_ssh_user_name_is_part_of_an_accepted_address() {
+    let main = Fixture::main();
+
+    for address in [
+        "git@forge.example.test:team/lib.git",
+        "ssh://git@forge.example.test/team/lib.git",
+        "ssh://git@forge.example.test:2222/team/lib.git",
+    ] {
+        let identity = push_to(&main, address).unwrap();
+        assert!(identity.is_some(), "{address}");
+    }
+}
+
+#[test]
+fn an_address_with_credentials_is_refused_without_repeating_them() {
+    let main = Fixture::main();
+
+    for address in [
+        "ssh://git:subtree-secret@forge.example.test/team/lib.git",
+        "git:subtree-secret@forge.example.test:team/lib.git",
+        "https://subtree-secret@forge.example.test/team/lib.git",
+        "https://git:subtree-secret@forge.example.test/team/lib.git",
+    ] {
+        let error = push_to(&main, address).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                Error::SubtreeMutationRefused {
+                    reason: SubtreeMutationRefusal::UrlCredentials,
+                    ..
+                }
+            ),
+            "{address}: {error:?}"
+        );
+        assert!(!error.to_string().contains("subtree-secret"), "{address}");
+    }
+}
+
+#[test]
+fn an_address_that_smuggles_an_option_or_a_control_character_stays_refused() {
+    let main = Fixture::main();
+
+    for address in [
+        "ssh://-oProxyCommand=x@forge.example.test/team/lib.git",
+        "-oProxyCommand=x@forge.example.test:team/lib.git",
+        "git@-oProxyCommand=x:team/lib.git",
+        "-oProxyCommand=x:team/lib.git",
+        "git@forge.example.test:team/lib\n.git",
+    ] {
+        let error = push_to(&main, address).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::UrlRejected, .. }
+            ),
+            "{address}: {error:?}"
+        );
+    }
 }

@@ -2271,6 +2271,7 @@ fn dispatch_read(
                 oid: object.oid().to_owned(),
                 size: object.size(),
                 endpoint_url: endpoint.url().to_owned(),
+                named_by_repository: endpoint.is_foreign(),
             }))
         }
         ReadOperation::ImageBlob { oid } => {

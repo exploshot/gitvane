@@ -5,7 +5,7 @@ use std::sync::Arc;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use git_engine::{
     CredentialRequest, GitCredential, LeftPointer, LfsEndpointSource, LfsFile, LfsObject,
-    LfsPermission, RemoteIntent,
+    LfsPermission, RemoteIntent, lfs_origin,
 };
 use providers::lfs::{LfsEndpoint, LfsProgress, Reach};
 use shared_errors::{Error, LfsDownloadRefusal, Result};
@@ -51,8 +51,14 @@ pub fn named_files(files: Vec<LeftLfsFile>) -> Result<NamedFiles> {
     Ok(NamedFiles { missing, lines: named_lines(refused) })
 }
 
+#[derive(PartialEq, Eq)]
+struct Named {
+    url: String,
+    by_repository: bool,
+}
+
 struct Server {
-    named: String,
+    named: Named,
     endpoint: LfsEndpoint,
     sign_in: Option<GitCredential>,
 }
@@ -114,6 +120,24 @@ fn confirm(
     Ok(Access::Remembered)
 }
 
+fn accept_named_by_repository(url: &str, reach: Reach, request: &LfsDownloadRequest) -> Result<()> {
+    let url = url::Url::parse(url).map_err(|_| Error::LfsDownload {
+        host: None,
+        reason: LfsDownloadRefusal::EndpointInvalid,
+    })?;
+    let origin = lfs_origin(&url);
+    let is_named = |allowed: &Option<String>| allowed.as_deref() == Some(origin.as_str());
+    let is_inside = reach == Reach::Inside;
+    if is_named(&request.allow_server) && (!is_inside || is_named(&request.allow_storage)) {
+        return Ok(());
+    }
+    let reason = match reach {
+        Reach::Outside => LfsDownloadRefusal::RepositoryNamesOtherServer,
+        Reach::Inside => LfsDownloadRefusal::RepositoryServerInside,
+    };
+    Err(Error::LfsDownload { host: Some(origin), reason })
+}
+
 fn sign_in(store: Arc<SqlStore>, address: &str) -> Result<Option<GitCredential>> {
     let request = CredentialRequest::for_remote_url(
         address,
@@ -139,24 +163,29 @@ impl<Host: LfsHost> RemoteWorkspace<'_, Host> {
 
     async fn server(
         &self,
-        named: String,
+        named: Named,
         request: &LfsDownloadRequest,
         progress: &dyn LfsProgress,
     ) -> Result<Server> {
-        let source = LfsEndpointSource::from_remote_workspace(&named)?;
+        let source = LfsEndpointSource::from_remote_workspace(&named.url)?;
         let endpoint = LfsEndpoint::new(&source, request.allow_storage.as_deref())?;
         let reach = racing_cancel(progress, &request.blob_oid, endpoint.reach()).await?;
-        let (store, request) = (Arc::clone(&self.store), request.clone());
-        let (workspace, address) = (self.endpoint.to_owned(), source.url().to_owned());
-        let (access, sign_in) = run_blocking(move || {
-            let access = confirm(&store, &workspace, &address, reach, &request)?;
-            let sign_in = match access {
-                Access::Remembered => sign_in(store, &address)?,
-                Access::OnceUnsigned => None,
-            };
-            Ok((access, sign_in))
-        })
-        .await?;
+        let (access, sign_in) = if named.by_repository {
+            accept_named_by_repository(source.url(), reach, request)?;
+            (Access::OnceUnsigned, None)
+        } else {
+            let (store, request) = (Arc::clone(&self.store), request.clone());
+            let (workspace, address) = (self.endpoint.to_owned(), source.url().to_owned());
+            run_blocking(move || {
+                let access = confirm(&store, &workspace, &address, reach, &request)?;
+                let sign_in = match access {
+                    Access::Remembered => sign_in(store, &address)?,
+                    Access::OnceUnsigned => None,
+                };
+                Ok((access, sign_in))
+            })
+            .await?
+        };
         let endpoint = endpoint.confirmed(reach, access == Access::Remembered);
         Ok(Server { named, endpoint, sign_in })
     }
@@ -185,7 +214,7 @@ impl<Host: LfsHost> RemoteWorkspace<'_, Host> {
     async fn obtain(
         &self,
         object: &LfsObject,
-        named: String,
+        named: Named,
         request: &LfsDownloadRequest,
         progress: &dyn LfsProgress,
         known: &mut Option<Server>,
@@ -225,7 +254,8 @@ impl<Host: LfsHost> RemoteWorkspace<'_, Host> {
                 already_present: true,
             });
         }
-        let delivered = self.obtain(&object, info.endpoint_url, request, progress, known).await;
+        let named = Named { url: info.endpoint_url, by_repository: info.named_by_repository };
+        let delivered = self.obtain(&object, named, request, progress, known).await;
         if delivered.is_err()
             && let Err(error) = self.send(&request.blob_oid, None).await
         {
@@ -263,9 +293,11 @@ impl<Host: LfsHost> RemoteWorkspace<'_, Host> {
                 (Some(address.clone()), storage, Some(remembered.clone()))
             }
             Some(LfsPermission::Storage(host)) => (None, Some(host.clone()), None),
-            Some(LfsPermission::Server(_) | LfsPermission::ServerInside(_)) | None => {
-                (None, None, None)
+            Some(LfsPermission::Server(origin)) => (Some(origin.clone()), None, None),
+            Some(LfsPermission::ServerInside(origin)) => {
+                (Some(origin.clone()), Some(origin.clone()), None)
             }
+            None => (None, None, None),
         };
         let mut waiting: BTreeMap<String, Vec<LfsFile>> = BTreeMap::new();
         for file in files {

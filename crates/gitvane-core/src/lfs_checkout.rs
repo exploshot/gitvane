@@ -641,7 +641,14 @@ async fn run_agent(
 }
 
 fn is_left_to_the_app(error: &Error) -> bool {
-    matches!(error, Error::LfsDownload { reason: LfsDownloadRefusal::RemoteWorkspace, .. })
+    matches!(
+        error,
+        Error::LfsDownload { reason: LfsDownloadRefusal::RemoteWorkspace, .. }
+            | Error::LfsDownload {
+                host: Some(_),
+                reason: LfsDownloadRefusal::RepositoryNamesOtherServer,
+            }
+    )
 }
 
 fn is_sign_in_refusal(error: &Error) -> bool {

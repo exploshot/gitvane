@@ -1,12 +1,14 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use git_engine::{LfsFile, LfsPermission};
+use git_engine::{LeftPointer, LfsFile, LfsPermission};
 use gitvane_core::lfs_checkout::{left_pointer_lines, split_questions};
 use gitvane_core::remote_lfs::{NamedFiles, named_files};
 use gpui::{App, Context};
+use shared_errors::{Error, LfsDownloadRefusal};
 use shared_types::LeftLfsFile;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -17,6 +19,32 @@ use crate::organisms::{CheckoutQuestion, LfsConsent};
 use crate::runtime::is_remote_path;
 
 use super::AppShell;
+
+const MAX_WAITING_REMOTE_LFS_FILES: usize = 64 * 1024;
+
+pub(super) type WaitingRemoteLfs = BTreeMap<Option<LfsPermission>, BTreeMap<PathBuf, LfsFile>>;
+
+fn keep_waiting(
+    waiting: &mut WaitingRemoteLfs,
+    permission: Option<LfsPermission>,
+    files: Vec<LfsFile>,
+) -> Vec<LfsFile> {
+    let queued: usize = waiting.values().map(BTreeMap::len).sum();
+    let mut room = MAX_WAITING_REMOTE_LFS_FILES.saturating_sub(queued);
+    let known = waiting.entry(permission).or_default();
+    let mut refused = Vec::new();
+    for file in files {
+        if let Some(held) = known.get_mut(&file.path) {
+            *held = file;
+        } else if room > 0 {
+            room -= 1;
+            known.insert(file.path.clone(), file);
+        } else {
+            refused.push(file);
+        }
+    }
+    refused
+}
 
 impl AppShell {
     pub fn follow_lfs_questions(
@@ -92,7 +120,42 @@ impl AppShell {
     }
 
     fn fill_remote_lfs(
-        &self,
+        &mut self,
+        repository: PathBuf,
+        files: Vec<LfsFile>,
+        permission: Option<LfsPermission>,
+        cx: &mut Context<Self>,
+    ) {
+        match self.remote_lfs_fills.get_mut(&repository) {
+            Some(waiting) => {
+                let reason =
+                    Error::LfsDownload { host: None, reason: LfsDownloadRefusal::TooManyWaiting };
+                let refused: Vec<_> = keep_waiting(waiting, permission, files)
+                    .into_iter()
+                    .map(|file| LeftPointer { file, reason: reason.clone() })
+                    .collect();
+                self.name_left_files(&left_pointer_lines(&refused), cx);
+            }
+            None => self.run_remote_lfs(repository, files, permission, cx),
+        }
+    }
+
+    fn fill_waiting_remote_lfs(&mut self, repository: PathBuf, cx: &mut Context<Self>) {
+        let next = self.remote_lfs_fills.remove(&repository).and_then(|mut waiting| {
+            let (permission, files) = waiting.pop_last()?;
+            Some((permission, files, waiting))
+        });
+        if let Some((permission, files, waiting)) = next {
+            let files = files.into_values().collect();
+            self.run_remote_lfs(repository.clone(), files, permission, cx);
+            if let Some(running) = self.remote_lfs_fills.get_mut(&repository) {
+                *running = waiting;
+            }
+        }
+    }
+
+    fn run_remote_lfs(
+        &mut self,
         repository: PathBuf,
         files: Vec<LfsFile>,
         permission: Option<LfsPermission>,
@@ -113,6 +176,7 @@ impl AppShell {
             Rc::new(move |_: u64, _: &mut App| cancelled.store(true, Ordering::SeqCst));
         let jobs = self.dashboard.read(cx).jobs().clone();
         let messages = self.messages.clone();
+        self.remote_lfs_fills.insert(repository.clone(), WaitingRemoteLfs::new());
         cx.spawn(async move |this, cx| {
             let progress = (bytes, expected);
             let filled =
@@ -128,11 +192,17 @@ impl AppShell {
                         let repository = repository.clone();
                         shell.ask_about_lfs(CheckoutQuestion { repository, question }, cx);
                     }
+                    shell.fill_waiting_remote_lfs(repository, cx);
                 }
-                Err(error) if is_cancelled(&error) => {}
-                Err(error) => shell.messages.update(cx, |messages, cx| {
-                    messages.push_error(copy::LFS_CHECKOUT_FAILED, &error, cx)
-                }),
+                Err(error) if is_cancelled(&error) => {
+                    shell.remote_lfs_fills.remove(&repository);
+                }
+                Err(error) => {
+                    shell.messages.update(cx, |messages, cx| {
+                        messages.push_error(copy::LFS_CHECKOUT_FAILED, &error, cx)
+                    });
+                    shell.fill_waiting_remote_lfs(repository, cx);
+                }
             });
         })
         .detach();
@@ -186,6 +256,9 @@ impl AppShell {
 
     pub(super) fn drop_lfs_questions(&mut self, repository: &Path, cx: &mut Context<Self>) {
         self.lfs_questions.retain(|waiting| waiting.repository != repository);
+        if let Some(waiting) = self.remote_lfs_fills.get_mut(repository) {
+            waiting.clear();
+        }
         if self.lfs_consent.as_ref().is_some_and(|asked| asked.repository() == repository) {
             self.lfs_consent = None;
             self.show_lfs_question(cx);

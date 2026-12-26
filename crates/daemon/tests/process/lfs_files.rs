@@ -20,6 +20,7 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const LARGE_FILE: &str = "large.bin";
+const LFSCONFIG_SERVER: &str = "https://lfs.example.test/team/files";
 const CONTENT: &[u8] = b"123456789";
 const OTHER_CONTENT: &[u8] = b"987654321";
 const GRANT: &str = "Fixture repository";
@@ -177,4 +178,44 @@ async fn the_remote_computer_names_its_lfs_files_and_takes_only_checked_bytes() 
     assert!(left_files(&client, false).await.is_empty());
     assert_eq!(forge.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
     assert!(!asked.exists());
+}
+
+#[tokio::test]
+async fn a_server_named_by_lfsconfig_is_left_to_the_app_and_told_apart() {
+    let root = setup();
+    let repository = Repository::open(root.path().join("repository")).unwrap();
+    repository.remote("origin", "https://forge.example.test/team/files.git").unwrap();
+    let mut config = repository.config().unwrap();
+    config.set_str("filter.lfs.process", "git-lfs filter-process").unwrap();
+    config.set_bool("filter.lfs.required", true).unwrap();
+    let pointer = pointer_to(CONTENT);
+    let settings = format!("[lfs]\n\turl = {LFSCONFIG_SERVER}\n");
+    let files = [
+        (".gitattributes", "*.bin filter=lfs\n"),
+        (".lfsconfig", settings.as_str()),
+        (LARGE_FILE, pointer.as_str()),
+    ];
+    let base = repository.head().unwrap().target();
+    let target = test_support::commit_blobs(&repository, None, base, &files, "Large file");
+
+    let _daemon = start_daemon(root.path()).await;
+    let commit = target.to_string();
+    let reply = Box::pin(gv_remote(root.path(), &["checkout", "--commit", &commit])).await;
+    assert_eq!(reply["status"], REPLY_SUCCESS, "{reply}");
+
+    let client = connect(root.path()).await;
+    let named = left_files(&client, false).await;
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert_eq!((named[0].path.as_str(), &named[0].reason), (LARGE_FILE, &None));
+    let operation = ReadOperation::LfsDownloadInfo {
+        blob_oid: named[0].blob_oid.clone(),
+        preview: None,
+        remote_name: None,
+    };
+    let RepositoryResult::Read(ReadResult::LfsDownloadInfo(info)) =
+        ask(&client, RepositoryOperation::Read(operation)).await.unwrap()
+    else {
+        panic!("wrong result for the download info");
+    };
+    assert_eq!((info.endpoint_url.as_str(), info.named_by_repository), (LFSCONFIG_SERVER, true));
 }

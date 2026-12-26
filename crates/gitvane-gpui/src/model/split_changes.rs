@@ -126,10 +126,11 @@ impl Suggested {
     // The arrangement from before the suggestion, with everything the
     // person changed since then kept.
     fn without(&self, now: &[SplitCard], blocks: &[SplitBlock]) -> Vec<SplitCard> {
-        let mut cards = self.before.clone();
-        cards.retain(|held| {
-            card(&self.applied, held.key).is_none() || card(now, held.key).is_some()
-        });
+        let (mut cards, dropped): (Vec<_>, Vec<_>) =
+            self.before.iter().cloned().partition(|held| {
+                card(&self.applied, held.key).is_none() || card(now, held.key).is_some()
+            });
+        let orphaned: BTreeSet<u32> = dropped.into_iter().flat_map(|held| held.blocks).collect();
         for current in now {
             let Some(base) = card(&self.applied, current.key) else {
                 if card(&cards, current.key).is_none() {
@@ -153,7 +154,7 @@ impl Suggested {
         }
         for block in blocks.iter().map(|block| block.number) {
             let held = holder(now, block);
-            if held == holder(&self.applied, block) {
+            if held == holder(&self.applied, block) && !orphaned.contains(&block) {
                 continue;
             }
             for kept in &mut cards {

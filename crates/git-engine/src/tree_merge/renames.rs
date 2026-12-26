@@ -63,17 +63,12 @@ fn renames_enabled(
         RenameMode::Unspecified => {}
     }
     let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
-    match config.get_bool("merge.renames") {
-        Ok(value) => Ok(value),
-        Err(error) if error.code() == ErrorCode::NotFound => {
-            match config.get_bool("diff.renames") {
-                Ok(value) => Ok(value),
-                Err(error) if error.code() == ErrorCode::NotFound => Ok(true),
-                Err(error) => Err(git_err(OPERATION, error)),
-            }
+    for key in ["merge.renames", "diff.renames"] {
+        if let Some(setting) = crate::diff::rename_setting(&config, key)? {
+            return Ok(setting.enabled());
         }
-        Err(error) => Err(git_err(OPERATION, error)),
     }
+    Ok(true)
 }
 
 fn similarity_threshold(options: &crate::merge_options::MergeOptions) -> f32 {
@@ -119,14 +114,18 @@ enum DirectoryRenamePolicy {
     Disabled,
 }
 
+// merge.directoryRenames is a tri-state, not a plain bool: "conflict" plus
+// any git boolean spelling (yes/no/on/off/1/0), not only "true"/"false".
+// NGG-4248 (review M L2).
 fn directory_rename_policy(repo: &Repository) -> Result<DirectoryRenamePolicy, Error> {
     let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
     match config.get_string("merge.directoryRenames") {
-        Ok(value) => Ok(match value.as_str() {
-            "true" => DirectoryRenamePolicy::Apply,
-            "false" => DirectoryRenamePolicy::Disabled,
-            _ => DirectoryRenamePolicy::Conflict,
-        }),
+        Ok(value) if value.eq_ignore_ascii_case("conflict") => Ok(DirectoryRenamePolicy::Conflict),
+        Ok(value) => git2::Config::parse_bool(&value)
+            .map(|enabled| {
+                if enabled { DirectoryRenamePolicy::Apply } else { DirectoryRenamePolicy::Disabled }
+            })
+            .map_err(|error| git_err(OPERATION, error)),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(DirectoryRenamePolicy::Conflict),
         Err(error) => Err(git_err(OPERATION, error)),
     }

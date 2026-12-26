@@ -243,22 +243,14 @@ fn detect_similar(
     options.by_config();
     if include_untracked {
         let config = repo.config().map_err(|err| git_err("diff_rename_config", err))?;
-        match config_identity_value(&config, RENAME_CONFIG_KEY)?.as_deref() {
-            Some(value)
-                if value.eq_ignore_ascii_case("copy") || value.eq_ignore_ascii_case("copies") =>
-            {
+        match rename_setting(&config, RENAME_CONFIG_KEY)? {
+            Some(RenameSetting::RenamesAndCopies) => {
                 options.renames(true).copies(true).for_untracked(true);
             }
-            Some(value) => {
-                if git2::Config::parse_bool(value)
-                    .map_err(|err| git_err("diff_rename_config", err))?
-                {
-                    options.renames(true).for_untracked(true);
-                }
-            }
-            None => {
+            Some(RenameSetting::Renames) | None => {
                 options.renames(true).for_untracked(true);
             }
+            Some(RenameSetting::Disabled) => {}
         }
     }
     diff.find_similar(Some(&mut options)).map_err(|err| git_err("diff_find_similar", err))
@@ -961,6 +953,36 @@ fn diff_attribute_identity(repo: &Repository, path: &std::path::Path) -> Result<
         }
     }
     Ok(format!("{attributes:?}:{settings:?}"))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RenameSetting {
+    Disabled,
+    Renames,
+    RenamesAndCopies,
+}
+
+impl RenameSetting {
+    pub(crate) fn enabled(self) -> bool {
+        self != RenameSetting::Disabled
+    }
+}
+
+// diff.renames/merge.renames accept "copy"/"copies" alongside a git bool;
+// git2's get_bool rejects those words outright. NGG-4248 (review M M1).
+pub(crate) fn rename_setting(
+    config: &git2::Config,
+    key: &str,
+) -> Result<Option<RenameSetting>, Error> {
+    let Some(value) = config_identity_value(config, key)? else {
+        return Ok(None);
+    };
+    if value.eq_ignore_ascii_case("copy") || value.eq_ignore_ascii_case("copies") {
+        return Ok(Some(RenameSetting::RenamesAndCopies));
+    }
+    let enabled =
+        git2::Config::parse_bool(&value).map_err(|error| git_err("rename_config", error))?;
+    Ok(Some(if enabled { RenameSetting::Renames } else { RenameSetting::Disabled }))
 }
 
 fn config_identity_value(config: &git2::Config, key: &str) -> Result<Option<String>, Error> {

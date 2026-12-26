@@ -12,8 +12,8 @@ use git2::{ErrorCode, FileFavor, Index, ObjectType, Oid, Repository, Tree, TreeW
 use shared_errors::Error;
 
 use content::{
-    ConflictStyle, ContentMergeRequest, ContentSide, MODE_BLOB, MODE_COMMIT, MODE_EXECUTABLE,
-    MODE_TREE, MergeAttribute, blob_bytes, conflict_style_from_config, driver_command, is_binary,
+    ConflictStyle, ContentMergeRequest, ContentSide, MODE_BLOB, MODE_COMMIT, MODE_TREE,
+    MergeAttribute, blob_bytes, conflict_style_from_config, driver_command, is_binary,
     marker_size_for, merge_attribute_for, merge_blob_content,
 };
 
@@ -33,6 +33,8 @@ const MARKER_SIZE_DEPTH_STEP: u16 = 2;
 const FILE_TYPE_MASK: i32 = 0o170000;
 const MAX_VIRTUAL_BASE_DEPTH: u16 = 64;
 const VIRTUAL_BASE_DEPTH_EXCEEDED: &str = "merge base recursion exceeded the depth limit";
+const MAX_OVERLAY_DEPTH: u16 = 1000;
+const OVERLAY_DEPTH_EXCEEDED: &str = "a tree path is nested deeper than the directory limit";
 
 pub(crate) struct MergeSide {
     pub(crate) tree: Oid,
@@ -245,14 +247,19 @@ fn merge_trees_at_depth(
     let mut acc = MergeAccumulator::default();
     let trees = if use_overlay { [Some(&ours_tree), Some(&theirs_tree)] } else { [None, None] };
     let mut renamed = renames::detect(&ctx, &base_entries, &ours_entries, &theirs_entries)?;
-    renames::relocate(
-        &ctx,
-        &mut renamed,
-        &base_entries,
-        [&mut ours_entries, &mut theirs_entries],
-        trees,
-        &mut acc,
-    )?;
+    // git only infers a directory rename for the merge itself, never while
+    // recursively synthesizing a virtual base out of criss-cross merge
+    // bases. NGG-4248 (review M L1).
+    if ctx.recording() {
+        renames::relocate(
+            &ctx,
+            &mut renamed,
+            &base_entries,
+            [&mut ours_entries, &mut theirs_entries],
+            trees,
+            &mut acc,
+        )?;
+    }
     let handled =
         renames::apply(&ctx, &renamed, &base_entries, [&ours_entries, &theirs_entries], &mut acc)?;
     let paths: BTreeSet<&Vec<u8>> =
@@ -539,15 +546,13 @@ fn collect_delta(repo: &Repository, old: &Tree<'_>, new: &Tree<'_>) -> Result<De
         let Some(path) = new_file.path_bytes().or_else(|| old_file.path_bytes()) else {
             continue;
         };
-        let old_value = if old_file.exists() {
-            Some((old_file.id(), i32::from(old_file.mode())))
-        } else {
-            None
+        let old_value = match old_file.exists() {
+            true => tree_entry_mode(old, path)?.map(|mode| (old_file.id(), mode)),
+            false => None,
         };
-        let new_value = if new_file.exists() {
-            Some((new_file.id(), i32::from(new_file.mode())))
-        } else {
-            None
+        let new_value = match new_file.exists() {
+            true => tree_entry_mode(new, path)?.map(|mode| (new_file.id(), mode)),
+            false => None,
         };
         // A type change arrives as a delete and an add of one path.
         let (old_side, new_side) = deltas.entry(path.to_vec()).or_insert((None, None));
@@ -561,6 +566,18 @@ fn collect_delta(repo: &Repository, old: &Tree<'_>, new: &Tree<'_>) -> Result<De
     Ok(deltas)
 }
 
+// A delta's own mode is git2's DiffFile::mode, which panics on any raw
+// mode outside its known set; git normalises a regular file's mode (a
+// repository can still hold literal 100664/100600/100775) and never
+// rejects it. Reading the tree entry instead matches git. NGG-4248 (M M3).
+fn tree_entry_mode(tree: &Tree<'_>, path: &[u8]) -> Result<Option<i32>, Error> {
+    match tree.get_path(Path::new(OsStr::from_bytes(path))) {
+        Ok(entry) => Ok(Some(entry.filemode())),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(OPERATION, error)),
+    }
+}
+
 // Builds only the directories a touched path runs through; a sibling
 // subtree keeps its baseline oid without being read. NGG-4248.
 fn build_overlay_tree(
@@ -570,17 +587,23 @@ fn build_overlay_tree(
 ) -> Result<Oid, Error> {
     let flat: Vec<OverlayEntry> =
         overlay.iter().map(|(path, value)| (path.clone(), *value)).collect();
-    match overlay_level(repo, Some(baseline), &flat)? {
+    match overlay_level(repo, Some(baseline), &flat, 0)? {
         Some(oid) => Ok(oid),
         None => write_empty_tree(repo),
     }
 }
 
+// A hostile tree can nest a path thousands of directories deep; recursing
+// once per level without a cap can exhaust the stack. NGG-4248 (M L3).
 fn overlay_level(
     repo: &Repository,
     baseline: Option<&Tree<'_>>,
     entries: &[OverlayEntry],
+    depth: u16,
 ) -> Result<Option<Oid>, Error> {
+    if depth > MAX_OVERLAY_DEPTH {
+        return Err(Error::Validation { reason: OVERLAY_DEPTH_EXCEEDED.to_owned() });
+    }
     let mut builder = repo.treebuilder(baseline).map_err(|error| git_err(OPERATION, error))?;
     let mut index = 0;
     while index < entries.len() {
@@ -612,7 +635,7 @@ fn overlay_level(
                     }
                     _ => None,
                 };
-                match overlay_level(repo, child_baseline.as_ref(), &children)? {
+                match overlay_level(repo, child_baseline.as_ref(), &children, depth + 1)? {
                     Some(subtree) => {
                         builder
                             .insert(segment, subtree, MODE_TREE)
@@ -1112,8 +1135,11 @@ fn stage_entry(entry: Option<(Oid, i32)>) -> Option<(u32, Oid)> {
     entry.map(|(oid, mode)| (mode as u32, oid))
 }
 
+// A regular file's raw mode can carry any permission bits a filesystem or
+// an old repository wrote (100664, 100600, ...); git treats every one of
+// them as a blob, never only the two canonical values. NGG-4248 (M M3).
 fn is_regular_mode(mode: i32) -> bool {
-    mode == MODE_BLOB || mode == MODE_EXECUTABLE
+    mode & FILE_TYPE_MASK == MODE_BLOB & FILE_TYPE_MASK
 }
 
 fn path_text(path: &[u8]) -> String {

@@ -1586,7 +1586,7 @@ fn newer_entries_do_not_block_recording_superseding_or_other_undo() {
         .find_commit(git2::Oid::from_str(&undone.step.expected_entry_oid).unwrap())
         .unwrap();
     let mut message: serde_json::Value = serde_json::from_str(source.message().unwrap()).unwrap();
-    message["version"] = serde_json::json!(2);
+    message["version"] = serde_json::json!(3);
     let signature = test_support::test_signature();
     let newer = scratch
         .repo
@@ -1626,7 +1626,7 @@ fn newer_entries_do_not_block_recording_superseding_or_other_undo() {
     assert!(matches!(
         git_engine::apply_undo(scratch.path(), &request, environment),
         Err(shared_errors::Error::Undo {
-            reason: shared_errors::UndoRejection::UnsupportedFormat { version: 2 }
+            reason: shared_errors::UndoRejection::UnsupportedFormat { version: 3 }
         })
     ));
 }

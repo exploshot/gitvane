@@ -41,6 +41,11 @@ impl RepositoryView {
         ExplainTarget::Commit(sha.to_owned())
     }
 
+    fn explain_target_label(&self, target: &ExplainTarget) -> String {
+        let commit = self.graph.detail(target.primary_sha());
+        copy::explain_target_label(target, commit.map(|(node, _)| node.summary.as_str()))
+    }
+
     pub(super) fn explain_file_history_entry(
         &mut self,
         sha: String,
@@ -83,6 +88,7 @@ impl RepositoryView {
             return;
         };
         let run = self.explain.start(target.clone());
+        let label = copy::job_explaining(&self.explain_target_label(&target));
         let runtime = self.runtime.clone();
         let path = self.shown_path();
         let collected_from = backend.repository_clone(path.clone());
@@ -111,16 +117,15 @@ impl RepositoryView {
                 };
                 Ok::<_, Error>(GatheredExplain { basis, prepared, saved })
             };
-            let label = copy::JOB_EXPLAINING;
             let gathered =
-                track_cancellable(&jobs, &messages, label, canceller, gathering, cx).await;
+                track_cancellable(&jobs, &messages, label.clone(), canceller, gathering, cx).await;
             let Some(view) = this.upgrade() else {
                 return;
             };
             let released =
                 view.update(cx, |view, cx| view.apply_gathered_explain(run, gathered, cx));
             if let Some(prepared) = released {
-                Self::send_explain(&this, run, backend, prepared, receiver, cx).await;
+                Self::send_explain(&this, run, label, backend, prepared, receiver, cx).await;
             }
         })
         .detach();
@@ -241,6 +246,7 @@ impl RepositoryView {
             return;
         }
         cx.notify();
+        let label = copy::job_explaining(&self.explain_target_label(&target));
         let now = self.explain_basis_now(target);
         let (sender, receiver) = watch::channel(false);
         self.explain_cancel = Some(sender);
@@ -260,7 +266,8 @@ impl RepositoryView {
             if !proceed {
                 return;
             }
-            Self::send_explain(&this, run, backend, prepared.size_shown(), receiver, cx).await;
+            Self::send_explain(&this, run, label, backend, prepared.size_shown(), receiver, cx)
+                .await;
         })
         .detach();
     }
@@ -277,6 +284,7 @@ impl RepositoryView {
     async fn send_explain(
         this: &WeakEntity<Self>,
         run: AskRun,
+        label: String,
         backend: ManagedBackend,
         prepared: PreparedExplainRequest,
         receiver: watch::Receiver<bool>,
@@ -294,7 +302,6 @@ impl RepositoryView {
             }
             backend.explain_send(prepared.clone(), receiver).await
         };
-        let label = copy::JOB_EXPLAINING;
         let sent = track_cancellable(&jobs, &messages, label, canceller, sending, cx).await;
         view.update(cx, |view, cx| {
             let (answer, response) = match sent {
@@ -357,6 +364,7 @@ impl RepositoryView {
             let sha = sha.to_owned();
             entity.update(cx, |view, cx| view.detail_intent(DetailIntent::Navigate(sha), cx));
         });
-        explain_answer_modal(&self.explain, &self.explain_focus, &on_navigate, &on_action)
+        let label = self.explain_target_label(self.explain.target()?);
+        explain_answer_modal(&self.explain, label, &self.explain_focus, &on_navigate, &on_action)
     }
 }

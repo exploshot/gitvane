@@ -573,7 +573,7 @@ pub async fn track_classified<T>(
 pub async fn track_cancellable<T>(
     jobs: &Entity<BackgroundJobs>,
     messages: &Entity<MessageCentre>,
-    label: &'static str,
+    label: impl Into<SharedString>,
     canceller: JobCanceller,
     work: impl Future<Output = Result<T>>,
     cx: &mut AsyncApp,
@@ -593,7 +593,7 @@ pub async fn track_cancellable<T>(
 pub async fn track_cancellable_classified<T>(
     jobs: &Entity<BackgroundJobs>,
     messages: &Entity<MessageCentre>,
-    label: &'static str,
+    label: impl Into<SharedString>,
     canceller: JobCanceller,
     classify: fn(&T) -> JobOutcome,
     work: impl Future<Output = Result<T>>,

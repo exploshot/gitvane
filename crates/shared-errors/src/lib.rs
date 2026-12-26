@@ -292,6 +292,13 @@ fn schema_update_guidance(found: &u32, expected: &u32) -> &'static str {
     }
 }
 
+pub(crate) fn held_by_other_version(holders: &str) -> String {
+    format!(
+        "another version of GitVane has this open: {holders}. Closing it, or starting its new \
+         version, is enough; then try again"
+    )
+}
+
 const REJECTION_SEPARATOR: &str = "; ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1086,6 +1093,9 @@ pub enum Error {
 
     #[error("store operation '{operation}' on table '{table}' is busy")]
     StoreBusy { operation: &'static str, table: String },
+
+    #[error("{}", held_by_other_version(holders))]
+    StoreHeldByOtherVersion { holders: String },
 
     #[error(
         "the same data was changed elsewhere at the same time, so nothing was saved; try again"

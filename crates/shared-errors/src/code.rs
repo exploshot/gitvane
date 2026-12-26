@@ -791,6 +791,7 @@ define_error_codes! {
     Error::WorktreeLockedByAgent { .. } => "worktree_locked_by_agent", Busy,
     Error::Store { .. } => "store", Internal,
     Error::StoreBusy { .. } => "store_busy", Busy,
+    Error::StoreHeldByOtherVersion { .. } => "store_held_by_other_version", Refused,
     Error::StoreWriteConflict { .. } => "store_write_conflict", Conflict,
     Error::PullRequestSyncRevisionFenced { .. } => "pull_request_sync_revision_fenced", Conflict,
     Error::PullRequestSyncSuperseded { .. } => "pull_request_sync_superseded", Conflict,

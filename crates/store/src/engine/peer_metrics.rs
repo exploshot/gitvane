@@ -26,6 +26,7 @@ const PEER_DIRECTORY_MODE: u32 = 0o700;
 const PEER_SUBJECT: &str = "engine_peer_metrics";
 const MAX_SELF_LOCK_ATTEMPTS: u32 = 16;
 const SELF_LOCK_CONTENDED: &str = "peer lock path kept changing under this process";
+const PROCESS_WORD: &str = "process";
 
 static PUBLISHING: Mutex<()> = Mutex::new(());
 
@@ -108,6 +109,15 @@ impl PeerDirectory {
         self.sweep()?.iter().filter_map(|path| read_peer(path).transpose()).collect()
     }
 
+    pub(crate) fn processes(&self) -> Result<Vec<u32>, Error> {
+        self.sweep()?.iter().map(|path| process_of(path)).collect()
+    }
+
+    pub(super) fn other_programs(&self) -> Result<Vec<String>, Error> {
+        let others = self.processes()?.into_iter().filter(|other| *other != std::process::id());
+        Ok(others.map(described).collect())
+    }
+
     fn sweep(&self) -> Result<Vec<PathBuf>, Error> {
         let entries = match fs::read_dir(&self.0) {
             Ok(entries) => entries,
@@ -162,14 +172,43 @@ fn is_live(peer_file: &Path) -> Result<bool, Error> {
     }
 }
 
-fn read_peer(path: &Path) -> Result<Option<PeerMetrics>, Error> {
-    let process_id = path
-        .file_stem()
+fn described(process: u32) -> String {
+    match program_name(process) {
+        Some(name) => format!("{name} ({PROCESS_WORD} {process})"),
+        None => format!("{PROCESS_WORD} {process}"),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn program_name(process: u32) -> Option<String> {
+    let name = fs::read_to_string(format!("/proc/{process}/comm")).ok()?;
+    printable(&name)
+}
+
+#[cfg(target_os = "macos")]
+fn program_name(process: u32) -> Option<String> {
+    let process = libc::pid_t::try_from(process).ok()?;
+    let mut buffer = [0_u8; libc::MAXCOMLEN * 2];
+    let length = u32::try_from(buffer.len()).ok()?;
+    let written = unsafe { libc::proc_name(process, buffer.as_mut_ptr().cast(), length) };
+    let name = buffer.get(..usize::try_from(written).ok()?)?;
+    printable(&String::from_utf8_lossy(name))
+}
+
+fn printable(name: &str) -> Option<String> {
+    let name: String = name.trim().chars().filter(|character| !character.is_control()).collect();
+    (!name.is_empty()).then_some(name)
+}
+
+fn process_of(path: &Path) -> Result<u32, Error> {
+    path.file_stem()
         .and_then(|stem| stem.to_str())
         .and_then(|stem| stem.parse::<u32>().ok())
-        .ok_or_else(|| {
-            store_failure("decode_peer_name", PEER_SUBJECT, &path.display().to_string())
-        })?;
+        .ok_or_else(|| store_failure("decode_peer_name", PEER_SUBJECT, &path.display().to_string()))
+}
+
+fn read_peer(path: &Path) -> Result<Option<PeerMetrics>, Error> {
+    let process_id = process_of(path)?;
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),

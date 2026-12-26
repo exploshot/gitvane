@@ -6,6 +6,8 @@ pub enum LeaseError {
     Storage { detail: String },
     #[error("lease ledger is busy")]
     LedgerBusy,
+    #[error("{}", crate::held_by_other_version(holders))]
+    HeldByOtherVersion { holders: String },
     #[error("worktree authority refused the operation")]
     AuthorityRefused,
     #[error("lease owner belongs to a different runtime")]

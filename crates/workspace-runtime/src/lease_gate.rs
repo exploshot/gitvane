@@ -839,6 +839,7 @@ pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError
         }
         LeaseError::StateUnavailable => Error::RepositoryLeaseStateUnavailable,
         LeaseError::Storage { detail } => ledger_storage_failure(detail),
+        LeaseError::HeldByOtherVersion { holders } => Error::StoreHeldByOtherVersion { holders },
         LeaseError::RepositoryLeaseClosed { lease_id, fence } => {
             Error::RepositoryLeaseClosed { lease_id, fence }
         }

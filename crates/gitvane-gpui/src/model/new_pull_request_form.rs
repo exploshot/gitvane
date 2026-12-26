@@ -39,13 +39,14 @@ pub enum NewPullRequestAction {
     Escape,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 struct Typed {
     title: Option<String>,
     body: Option<String>,
     reviewers: Vec<String>,
     labels: Vec<String>,
     draft: bool,
+    preview: bool,
 }
 
 impl Typed {
@@ -66,7 +67,6 @@ pub struct NewPullRequestForm {
     typed: Typed,
     kept: BTreeMap<(Vec<String>, String), Typed>,
     already_open: Option<(u64, String)>,
-    preview: bool,
     base_menu: bool,
     target_menu: bool,
     reviewer_draft: String,
@@ -108,7 +108,7 @@ impl NewPullRequestForm {
     }
 
     pub fn preview(&self) -> bool {
-        self.preview
+        self.typed.preview
     }
 
     pub fn base_menu(&self) -> bool {
@@ -190,7 +190,7 @@ impl NewPullRequestForm {
             held => {
                 let typed = std::mem::take(&mut self.typed);
                 if let Some(held) = held
-                    && typed.holds_text()
+                    && typed != Typed::default()
                 {
                     self.kept.insert(self::target(held), typed);
                 }
@@ -219,7 +219,7 @@ impl NewPullRequestForm {
             Action::SetTargetMenu(open) => self.target_menu = *open,
             Action::OpenExisting => self.open = false,
             Action::ToggleDraft => self.typed.draft = !self.typed.draft,
-            Action::TogglePreview => self.preview = !self.preview,
+            Action::TogglePreview => self.typed.preview = !self.typed.preview,
             Action::EditReviewer(draft) => {
                 self.reviewer_draft.clone_from(draft);
                 self.reviewer_found.clear();

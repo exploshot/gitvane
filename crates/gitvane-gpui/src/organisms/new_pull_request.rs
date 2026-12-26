@@ -6,17 +6,17 @@ use gpui::{AnyElement, App, Div, FocusHandle, ScrollHandle, SharedString, div, p
 use super::modal_overlay::{ModalSections, ModalShell, modal_bar, modal_shell};
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, action_press_if, button,
-    edit_action, icon_button, muted_text, offline_markdown, press_if, scrollbar_frame,
-    section_title, text_input, toggle,
+    edit_action, icon_button, muted_text, offline_markdown, press_if, reveal_on_focus,
+    scrollbar_frame, section_title, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    NEW_PR_BASE_ID, NEW_PR_BODY_ID, NEW_PR_CANCEL_ID, NEW_PR_CREATE_ID, NEW_PR_DRAFT_ID,
-    NEW_PR_FORM_SELECTOR, NEW_PR_LABEL_REMOVE_PREFIX, NEW_PR_LABEL_SUGGESTIONS_ID,
-    NEW_PR_LABELS_ID, NEW_PR_OPEN_EXISTING_ID, NEW_PR_PREVIEW_ID, NEW_PR_PUSH_ID,
+    NEW_PR_BASE_ID, NEW_PR_BODY_FIELD_ID, NEW_PR_BODY_ID, NEW_PR_CANCEL_ID, NEW_PR_CREATE_ID,
+    NEW_PR_DRAFT_ID, NEW_PR_FORM_SELECTOR, NEW_PR_LABEL_REMOVE_PREFIX, NEW_PR_LABEL_SUGGESTIONS_ID,
+    NEW_PR_LABELS_ID, NEW_PR_OPEN_EXISTING_ID, NEW_PR_PEOPLE_ID, NEW_PR_PREVIEW_ID, NEW_PR_PUSH_ID,
     NEW_PR_REVIEWER_REMOVE_PREFIX, NEW_PR_REVIEWER_SUGGESTIONS_ID, NEW_PR_REVIEWERS_ID,
-    NEW_PR_SCROLL_ID, NEW_PR_TARGET_ID, NEW_PR_TITLE_ID, PR_TEXT_TAKE_SERVER_ID,
-    new_pr_label_suggestion_id, new_pr_reviewer_suggestion_id, verdict_id,
+    NEW_PR_SCROLL_ID, NEW_PR_TARGET_ID, NEW_PR_TITLE_FIELD_ID, NEW_PR_TITLE_ID,
+    PR_TEXT_TAKE_SERVER_ID, new_pr_label_suggestion_id, new_pr_reviewer_suggestion_id, verdict_id,
 };
 use gitvane_core::new_pull_request::{HeadState, PullRequestOffer};
 
@@ -89,14 +89,18 @@ pub fn new_pull_request_modal(
         .child(target)
         .child(base)
         .children(borrowed_names)
-        .child(title)
-        .child(description(
-            (form.body(), form.preview()),
-            NewPullRequestAction::Body,
-            NewPullRequestAction::TogglePreview,
-            on_action,
+        .child(reveal_on_focus(NEW_PR_TITLE_FIELD_ID, scroll, title))
+        .child(reveal_on_focus(
+            NEW_PR_BODY_FIELD_ID,
+            scroll,
+            description(
+                (form.body(), form.preview()),
+                NewPullRequestAction::Body,
+                NewPullRequestAction::TogglePreview,
+                on_action,
+            ),
         ))
-        .child(people(offer, form, on_action));
+        .child(reveal_on_focus(NEW_PR_PEOPLE_ID, scroll, people(offer, form, on_action)));
     let publish = match offer.head_state {
         HeadState::Published => None,
         HeadState::Ahead => Some(copy::NEW_PR_PUSH),
@@ -275,12 +279,16 @@ pub fn pull_request_text_modal(
         .autofocus(true),
     );
     let fields = layout::column(layout::NORMAL)
-        .child(title)
-        .child(description(
-            (body, form.preview()),
-            PullRequestTextAction::Body,
-            PullRequestTextAction::TogglePreview,
-            on_action,
+        .child(reveal_on_focus(NEW_PR_TITLE_FIELD_ID, scroll, title))
+        .child(reveal_on_focus(
+            NEW_PR_BODY_FIELD_ID,
+            scroll,
+            description(
+                (body, form.preview()),
+                PullRequestTextAction::Body,
+                PullRequestTextAction::TogglePreview,
+                on_action,
+            ),
         ))
         .children(changed.then(|| muted_text(copy::PR_TEXT_CHANGED_QUESTION)));
     let footer = modal_bar()
@@ -335,7 +343,7 @@ fn form_modal(
             body: div().flex().flex_1().min_h_0().p_3().child(scrollbar_frame(
                 NEW_PR_SCROLL_ID,
                 scroll,
-                div().id(NEW_PR_SCROLL_ID).child(fields),
+                fields.id(NEW_PR_SCROLL_ID).debug_selector(|| NEW_PR_SCROLL_ID.to_owned()),
             )),
             footer,
         },

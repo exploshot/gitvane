@@ -1,7 +1,10 @@
 use crate::element_ids::{SCROLLBAR_OVERLAY_SELECTOR, SCROLLBAR_SUFFIX};
 use crate::theme;
 use gpui::prelude::*;
-use gpui::{Div, ElementId, ScrollHandle, Stateful, div, px};
+use gpui::{
+    AnyElement, App, Bounds, Div, ElementId, Pixels, ScrollHandle, Stateful, Window, canvas, div,
+    point, px,
+};
 use gpui_base::{Scrollbar, ScrollbarHandle, ScrollbarMode, v_flex};
 use gpui_component::scroll::{Scrollable, ScrollableElement};
 
@@ -23,6 +26,62 @@ impl<T: ScrollableElement> ScrollRegion for T {}
 
 pub fn scroll_column(id: impl Into<ElementId>) -> Scrollable<Div> {
     v_flex().flex_1().min_h_0().scroll_y(id)
+}
+
+#[derive(IntoElement)]
+pub struct RevealOnFocus {
+    id: &'static str,
+    handle: ScrollHandle,
+    child: AnyElement,
+}
+
+pub fn reveal_on_focus(
+    id: &'static str,
+    handle: &ScrollHandle,
+    child: impl IntoElement,
+) -> RevealOnFocus {
+    RevealOnFocus { id, handle: handle.clone(), child: child.into_any_element() }
+}
+
+impl RenderOnce for RevealOnFocus {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(self.id, cx, |_, cx| (cx.focus_handle(), false));
+        let focus = state.read(cx).0.clone();
+        let (tracked, handle, id) = (focus.clone(), self.handle, self.id);
+        let watch = canvas(
+            move |bounds, window, cx| {
+                let focused = tracked.contains_focused(window, cx);
+                let had = state.update(cx, |state, _| std::mem::replace(&mut state.1, focused));
+                if focused && !had {
+                    reveal(&handle, bounds, window);
+                }
+            },
+            |_, _, _, _| {},
+        );
+        div()
+            .relative()
+            .flex_none()
+            .track_focus(&focus)
+            .debug_selector(move || id.to_owned())
+            .child(self.child)
+            .child(watch.absolute().size_full())
+    }
+}
+
+fn reveal(handle: &ScrollHandle, field: Bounds<Pixels>, window: &mut Window) {
+    let view = handle.bounds();
+    let above = view.top() - field.top();
+    let below = field.bottom() - view.bottom();
+    let shift = if above > px(0.) {
+        above
+    } else if below > px(0.) {
+        -below.min(-above)
+    } else {
+        return;
+    };
+    let offset = handle.offset();
+    handle.set_offset(point(offset.x, offset.y + shift));
+    window.request_animation_frame();
 }
 
 pub fn scrollbar_frame(

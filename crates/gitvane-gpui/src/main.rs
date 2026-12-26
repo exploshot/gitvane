@@ -9,6 +9,7 @@ use gitvane_core::app_install::{
     BundleTools, MacTools, Starting, Startup, confirm_update, install_place, recover_update,
     set_aside_folder, start_failed, store_holders, store_opened,
 };
+use gitvane_core::app_instance::{ANSWER_BUDGET, HandOver, hand_over, listen};
 use gitvane_core::app_update::RELEASE_TAG;
 use gitvane_core::lfs_checkout::{
     LfsReports, install_lfs_checkout, left_pointer_lines, split_questions,
@@ -40,13 +41,16 @@ use gitvane_gpui::runtime::dashboard_startup::open_dashboard_session;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime, RuntimeFuture};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry, capture_component_bindings};
 use gitvane_gpui::theme::{self, TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
+use gitvane_gpui::views::{AlreadyRunning, RecoveryOffer, UpdateRecovery, report_install_outcome};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
-use gitvane_gpui::views::{RecoveryOffer, UpdateRecovery, report_install_outcome};
 use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement, restore_rect};
-use gpui::{App, AppContext, AsyncApp, TitlebarOptions, WindowOptions, point, px, size};
+use gpui::{
+    App, AppContext, AsyncApp, Render, TitlebarOptions, WindowBounds, WindowOptions, point, px,
+    size,
+};
 use gpui_platform::application;
 use providers::transport::SpendCaller;
-use shared_errors::{Error, Result};
+use shared_errors::{AgentBusRejection, Error, Result};
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::{APP_IDENTIFIER, open_app_sql_store};
 use workspace_runtime::agent_bus::{BUS_RETENTION_SWEEP_INTERVAL, BusReconcileReport, BusService};
@@ -127,7 +131,11 @@ fn store_failed(data_dir: PathBuf, error: Error) {
                 tracing::error!(%lost, "the previous version could not be started");
             }
         }
-        Ok(Startup::Continue | Startup::AlreadyStarting) => {}
+        Ok(Startup::Continue | Startup::AlreadyStarting) => {
+            if matches!(error, Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) {
+                return second_start(&data_dir);
+            }
+        }
         Err(lost) => tracing::error!(%lost, "the previous version could not be restored"),
     }
     fail(STAGE_STORE, error)
@@ -143,22 +151,48 @@ fn blocked_offer(data_dir: &Path, copied: Option<SystemTime>) -> RecoveryOffer {
     }
 }
 
+fn second_start(data_dir: &Path) {
+    let handed = HandOver::from_arguments(std::env::args_os().skip(1))
+        .and_then(|request| hand_over(data_dir, &request, ANSWER_BUDGET));
+    if let Err(error) = handed {
+        tracing::warn!(%error);
+        let options = |cx: &mut App| {
+            let extent = size(px(theme::NOTICE_WIDTH_PX), px(theme::NOTICE_HEIGHT_PX));
+            WindowOptions {
+                window_bounds: Some(WindowBounds::centered(extent, cx)),
+                ..Default::default()
+            }
+        };
+        notice_window(options, || AlreadyRunning);
+    }
+}
+
 fn offer_update_recovery(data_dir: PathBuf, offer: RecoveryOffer) {
-    let bundle = match started_bundle() {
+    let (app, tag) = match started_bundle() {
         Ok(Some(bundle)) => bundle,
         Ok(None) => return,
         Err(error) => fail(STAGE_WINDOW, error),
     };
+    notice_window(
+        |_| WindowOptions::default(),
+        move || UpdateRecovery::new(data_dir, app, tag, offer),
+    );
+}
+
+fn notice_window<V: Render>(
+    options: impl FnOnce(&mut App) -> WindowOptions + 'static,
+    view: impl FnOnce() -> V + 'static,
+) {
     application().with_assets(IconAssets).run(move |cx: &mut App| {
         gpui_component::init(cx);
         theme::apply(&Default::default(), cx);
-        let (app, tag) = bundle;
-        let opened = cx.open_window(WindowOptions::default(), |window, cx| {
+        let options = options(cx);
+        let opened = cx.open_window(options, |window, cx| {
             window.on_window_should_close(cx, |_, cx| {
                 cx.quit();
                 true
             });
-            cx.new(|_| UpdateRecovery::new(data_dir, app, tag, offer))
+            cx.new(|_| view())
         });
         match opened {
             Ok(_window) => cx.activate(true),
@@ -218,6 +252,7 @@ fn main() {
         Ok(store) => Arc::new(store),
         Err(error) => return store_failed(data_dir, error),
     };
+    let second_starts = listen(&data_dir);
     let opened_update =
         update_startup(&data_dir, |start| store_opened(start).map(|()| Startup::Continue));
     let update_failure = update_failure.or(opened_update.err());
@@ -648,6 +683,7 @@ fn main() {
                         settings.general.ask_before_multiline_paste,
                     );
                 shell.restore_tabs(cx);
+                shell.follow_second_starts(second_starts, window, cx);
                 shell.watch_profile_writer(cx);
                 shell.watch_updates(cx);
                 shell.follow_lfs_questions(lfs_question_inbox, cx);

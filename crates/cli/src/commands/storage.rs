@@ -25,6 +25,7 @@ const EXPORT_COMMAND: &str = "store.export";
 const IMPORT_COMMAND: &str = "store.import";
 const ENGINE_MISSING: &str = "no storage engine exists in the data directory";
 const NO_FINDINGS: &str = "Engine verified: no findings.\n";
+const APP_OPEN: &str = "GitVane is open. Close it and run the command again.";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum StoreCommand {
@@ -66,6 +67,17 @@ struct VerifyReport<'a> {
 }
 
 pub fn run(command: StoreCommand) -> Result<Output, Failure> {
+    run_on_store(command).map_err(|failure| match failure {
+        Failure::Local(error @ Error::StoreBusy { .. }) => Failure::Remote {
+            code: error.code(),
+            class: error.class(),
+            message: APP_OPEN.to_owned(),
+        },
+        other => other,
+    })
+}
+
+fn run_on_store(command: StoreCommand) -> Result<Output, Failure> {
     let data_dir = data_dir::app_data_dir()?;
     match command {
         StoreCommand::Inspect { keyspace, samples, code_index } => {

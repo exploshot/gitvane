@@ -201,6 +201,9 @@ pub struct ReviewThread {
     pub resolved: bool,
     pub anchor: Option<CommentAnchor>,
     pub comments: Vec<ReviewComment>,
+    pub resolvable: bool,
+    pub replyable: bool,
+    pub viewer_authored: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

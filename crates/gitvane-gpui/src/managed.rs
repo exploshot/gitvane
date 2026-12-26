@@ -35,6 +35,7 @@ use shared_types::explain::StoredExplainAnswer;
 use shared_types::gitvane_account::GitVaneAccountStatus;
 use shared_types::provider::{
     ProviderConnectRequest, ProviderKind, ProviderScopeProfile, ProviderSignInStatus,
+    ProviderTokenKind,
 };
 use shared_types::settings_schema::SettingScope;
 use shared_types::user_guest_layer::UserLayerBuildRequest;
@@ -64,12 +65,14 @@ use crate::model::{
     AccountRequest, CommandKind, CommandReport, CommandsModel, DetectedTrackerBindings,
     EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ModelLogin, TrackerRequest, about_rows,
     companion_rows, consent_rows, fetch_outcome_rows, git_account_rows, guest_layer_rows,
-    layer_rows, model_provider_rows, push_outcome_rows, repository_engine_rows, tracker_rows,
+    layer_rows, model_provider_rows, note_token_expiry, note_token_expiry_unread,
+    push_outcome_rows, repository_engine_rows, tracker_rows,
 };
 use crate::remote::RemoteRuntime;
 use crate::runtime::companion::CompanionRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 use crate::space_backend::SpaceBackend;
+use crate::theme::PROVIDER_REFERENCE_TIMEOUT;
 
 pub(crate) const BUILD_ACCOUNT_RELAY_URL: Option<&str> =
     option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");
@@ -881,10 +884,27 @@ impl ManagedBackend {
         run_on(&self.handle, async move {
             match page {
                 ManagedPage::GitAccounts => {
-                    blocking(move || {
-                        provider_accounts::list(&store).map(|listing| git_account_rows(&listing))
-                    })
-                    .await
+                    let listed = Arc::clone(&store);
+                    let listing = blocking(move || provider_accounts::list(&listed)).await?;
+                    let mut rows = git_account_rows(&listing);
+                    let today = chrono::Local::now().date_naive();
+                    for saved in listing.accounts.iter().filter(|saved| {
+                        saved.account.kind == ProviderKind::GitLab
+                            && saved.token_kind == ProviderTokenKind::PersonalAccess
+                    }) {
+                        let id = &saved.account.connection_id;
+                        let read = tokio::time::timeout(PROVIDER_REFERENCE_TIMEOUT, async {
+                            let session =
+                                provider_accounts::Session::open(Arc::clone(&store), id, None);
+                            session.await?.token_expiry().await
+                        });
+                        match read.await {
+                            Ok(Ok(Some(day))) => note_token_expiry(&mut rows, id, &day, today)?,
+                            Ok(Ok(None)) => {}
+                            Ok(Err(_)) | Err(_) => note_token_expiry_unread(&mut rows, id),
+                        }
+                    }
+                    Ok(rows)
                 }
                 ManagedPage::TeamSpace => Ok(Vec::new()),
                 ManagedPage::AiHelp => Ok(Vec::new()),

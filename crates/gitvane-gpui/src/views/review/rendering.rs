@@ -1,6 +1,7 @@
 use super::*;
 use crate::model::TextTarget;
 use crate::views::pull_request_text::{edit_text_click, pull_request_text_view};
+use shared_types::provider::ProviderKind;
 
 impl Render for ReviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -349,9 +350,11 @@ impl Render for ReviewView {
         });
         let preview_card = self.preview_card_host(cx);
         let check_log_dialog = self.check_log.detail.0.as_ref().map(|(check, log)| {
+            let mut subject = LogSubject::from(check);
+            subject.rerunnable &= self.model.target().provider_kind != Some(ProviderKind::Forgejo);
             check_log_modal(
                 &CheckLogModal {
-                    subject: &LogSubject::from(check),
+                    subject: &subject,
                     log: log.as_ref(),
                     rerun: RerunUi {
                         in_flight: check

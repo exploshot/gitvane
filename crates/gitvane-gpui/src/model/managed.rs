@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
+use chrono::NaiveDate;
 use gitvane_core::antigravity::{
     ANTIGRAVITY_ACCESS_URL, ANTIGRAVITY_TERMS_URL, AntigravityAvailability,
 };
@@ -36,6 +37,7 @@ use crate::model::{CommandKind, CommandReport, KeyText};
 use crate::system_notifications::Availability;
 use crate::theme;
 
+const TOKEN_EXPIRY_WARNING_DAYS: i64 = 7;
 const TRACKER_ROW_PREFIX: &str = "tracker:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -349,6 +351,40 @@ fn unavailable_detail(entry: &SavedAccountUnavailable) -> String {
     match entry.credential_store_reason {
         Some(reason) => copy::credential_note(reason).to_owned(),
         None => entry.detail.clone(),
+    }
+}
+
+fn append_detail(row: &mut ManagedRow, note: &str) {
+    if let ManagedDetail::Text(detail) = &mut row.detail {
+        detail.push_str(copy::ACCOUNT_DETAIL_SEPARATOR);
+        detail.push_str(note);
+    }
+}
+
+pub fn note_token_expiry(
+    rows: &mut [ManagedRow],
+    connection_id: &str,
+    day: &str,
+    today: NaiveDate,
+) -> Result<()> {
+    let expires = day.parse::<NaiveDate>().map_err(|error| Error::Validation {
+        reason: format!("{}: {error}", copy::TOKEN_EXPIRY_INVALID),
+    })?;
+    let left = (expires - today).num_days();
+    for row in rows.iter_mut().filter(|row| row.id == connection_id) {
+        append_detail(row, &copy::token_expires(day));
+        row.badge = match left {
+            ..=0 => Some((copy::TOKEN_EXPIRED, BadgeTone::Danger)),
+            1..=TOKEN_EXPIRY_WARNING_DAYS => Some((copy::TOKEN_EXPIRES_SOON, BadgeTone::Warning)),
+            _ => None,
+        };
+    }
+    Ok(())
+}
+
+pub fn note_token_expiry_unread(rows: &mut [ManagedRow], connection_id: &str) {
+    for row in rows.iter_mut().filter(|row| row.id == connection_id) {
+        append_detail(row, copy::TOKEN_EXPIRY_UNREAD);
     }
 }
 

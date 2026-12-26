@@ -106,6 +106,7 @@ const GITLAB_SERVER_DATE_FIELD: &str = "Date";
 
 const GITLAB_WRITE_SCOPE: &str = "api";
 const TOKEN_SELF_PATH: [&str; 2] = ["personal_access_tokens", "self"];
+const TOKEN_EXPIRY_FIELD: &str = "expires_at";
 const TOKEN_SCOPES_FIELD: &str = "scopes";
 const TOKEN_INTROSPECTION_ABSENT_STATUS: u16 = PROVIDER_NOT_FOUND_STATUS;
 
@@ -180,6 +181,29 @@ pub struct AuthenticatedUser {
 pub struct ReviewHeadReading {
     pub tip: String,
     pub diff_refs_head: String,
+}
+
+fn note_body(body: &str) -> Result<&str> {
+    ReviewDraft {
+        body: body.into(),
+        verdict: ReviewVerdict::Commented,
+        commit_oid: None,
+        comments: Vec::new(),
+    }
+    .validated()?;
+    Ok(body)
+}
+
+fn note_id(id: &str) -> Result<String> {
+    positive_number(id.parse().map_err(|_| wire::rejected("note id"))?)
+}
+
+fn discussion_id(id: &str) -> Result<&str> {
+    if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        Ok(id)
+    } else {
+        Err(wire::rejected("discussion id"))
+    }
 }
 
 pub struct GitlabDraftNote {
@@ -349,6 +373,12 @@ pub fn gitlab_capabilities() -> CapabilitySet {
         Capability::ForkRelationship,
         Capability::DraftChangeRequest,
         Capability::ReviewThreads,
+        Capability::ReviewThreadCreate,
+        Capability::ReviewThreadResolve,
+        Capability::ReviewCommentReply,
+        Capability::ReviewCommentEdit,
+        Capability::ReviewCommentDelete,
+        Capability::IssueCommentCreate,
         Capability::ReviewSubmission,
         Capability::InlineComment,
         Capability::Approvals,
@@ -507,6 +537,24 @@ impl GitlabAdapter {
         };
         *known = Some(access);
         Ok(access)
+    }
+
+    pub async fn token_expiry(&self) -> Result<Option<String>> {
+        if self.client.session().is_some() {
+            return Ok(None);
+        }
+        let value = match self.client.get(&TOKEN_SELF_PATH).await {
+            Ok(value) => value,
+            Err(Error::ProviderResponse {
+                status_code: TOKEN_INTROSPECTION_ABSENT_STATUS, ..
+            }) => return Ok(None),
+            Err(other) => return Err(other),
+        };
+        let day = wire::optional_text(&value, TOKEN_EXPIRY_FIELD)?;
+        if day.as_deref().is_some_and(|day| day.parse::<chrono::NaiveDate>().is_err()) {
+            return Err(wire::rejected(TOKEN_EXPIRY_FIELD));
+        }
+        Ok(day)
     }
 
     fn access_from_scopes<'a>(scopes: impl IntoIterator<Item = &'a str>) -> TokenWriteAccess {
@@ -864,14 +912,16 @@ impl GitlabAdapter {
         repository: &RepositoryIdentity,
         number: u64,
         expected_head: &str,
-        expected_base: &str,
+        expected_base: Option<&str>,
     ) -> Result<DiffVersion> {
         let expected_head = wire::commit_oid(expected_head, "expected_head")?;
         let value = self.verified_review_head(repository, number, &expected_head).await?;
         let refs = wire::object(&value, "diff_refs")?;
         let base_oid = wire::commit_oid(&wire::text(refs, "base_sha")?, "base_sha")?;
         let start_oid = wire::commit_oid(&wire::text(refs, "start_sha")?, "start_sha")?;
-        if base_oid != wire::commit_oid(expected_base, "expected_base")? {
+        if let Some(expected_base) = expected_base
+            && base_oid != wire::commit_oid(expected_base, "expected_base")?
+        {
             return Err(wire::rejected("review diff base changed"));
         }
         Ok(DiffVersion {
@@ -1202,10 +1252,24 @@ impl GitlabAdapter {
         cursor: PageCursor,
     ) -> Result<Page<ReviewThread>> {
         let path = self.discussions_path(repository, number)?;
-        map_page(
-            self.client.page(&borrow_path(&path), &page_query(), cursor).await?,
-            parse_discussion,
-        )
+        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, |value| {
+            self.viewed_discussion(value)
+        })
+    }
+
+    fn viewed_discussion(&self, value: &Value) -> Result<ReviewThread> {
+        let mut thread = parse_discussion(value)?;
+        let viewer = self.scope().account().as_str();
+        for note in wire::list(value, "notes")? {
+            let authored = match wire::optional_object(note, "author")? {
+                Some(author) => wire::count(author, "id").is_ok_and(|id| id.to_string() == viewer),
+                None => false,
+            };
+            if authored && !is_system_note(note) {
+                thread.viewer_authored.push(wire::count(note, "id")?.to_string());
+            }
+        }
+        Ok(thread)
     }
 
     pub async fn discussions_if_changed(
@@ -1219,7 +1283,7 @@ impl GitlabAdapter {
         self.client
             .conditional_page(&borrow_path(&path), &page_query(), cursor, validator)
             .await?
-            .try_map(|page| map_page(page, parse_discussion))
+            .try_map(|page| map_page(page, |value| self.viewed_discussion(value)))
     }
 
     pub async fn discussions_since(
@@ -1518,6 +1582,112 @@ impl GitlabAdapter {
             }
         }
     }
+    pub async fn create_discussion(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        note: GitlabDraftNote,
+    ) -> Result<WriteOutcome<String>> {
+        let body = note.payload["note"].as_str().ok_or_else(|| wire::rejected("note"))?;
+        let payload = json!({ "body": note_body(body)?, "position": note.payload["position"] });
+        let path = self.merge_request_path(repository, number, &["discussions"])?;
+        map_write(self.client.post(&borrow_path(&path), payload).await?, |value| {
+            Ok(parse_discussion(value)?.id)
+        })
+    }
+
+    pub async fn create_merge_request_note(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        body: &str,
+    ) -> Result<WriteOutcome<String>> {
+        let path = self.merge_request_path(repository, number, &["notes"])?;
+        self.post_note(&path, body).await
+    }
+
+    pub async fn reply_to_discussion(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        discussion: &str,
+        body: &str,
+    ) -> Result<WriteOutcome<String>> {
+        let discussion = discussion_id(discussion)?;
+        let path =
+            self.merge_request_path(repository, number, &["discussions", discussion, "notes"])?;
+        self.post_note(&path, body).await
+    }
+
+    async fn post_note(&self, path: &[String], body: &str) -> Result<WriteOutcome<String>> {
+        let payload = json!({ "body": note_body(body)? });
+        map_write(self.client.post(&borrow_path(path), payload).await?, |value| {
+            Ok(wire::count(value, "id")?.to_string())
+        })
+    }
+
+    pub async fn set_discussion_resolved(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        discussion: &str,
+        resolved: bool,
+    ) -> Result<WriteOutcome<String>> {
+        let id = discussion_id(discussion)?;
+        let path = self.merge_request_path(repository, number, &["discussions", id])?;
+        let payload = json!({ "resolved": resolved });
+        map_write(self.client.put(&borrow_path(&path), payload).await?, |value| {
+            let thread = parse_discussion(value)?;
+            if thread.id == id && thread.resolved == resolved {
+                Ok(thread.id)
+            } else {
+                Err(wire::rejected("discussion resolution"))
+            }
+        })
+    }
+
+    pub async fn edit_merge_request_note(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        note: &str,
+        body: &str,
+    ) -> Result<WriteOutcome<String>> {
+        let note = note_id(note)?;
+        let path = self.merge_request_path(repository, number, &["notes", &note])?;
+        let payload = json!({ "body": note_body(body)? });
+        map_write(self.client.put(&borrow_path(&path), payload).await?, |value| {
+            if wire::count(value, "id")?.to_string() == note {
+                Ok(note.clone())
+            } else {
+                Err(wire::rejected("note id"))
+            }
+        })
+    }
+
+    pub async fn delete_merge_request_note(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        note: &str,
+    ) -> Result<WriteOutcome<String>> {
+        let note = note_id(note)?;
+        let path = self.merge_request_path(repository, number, &["notes", &note])?;
+        map_write(self.client.delete(&borrow_path(&path)).await?, |_| Ok(note.clone()))
+    }
+
+    fn merge_request_path(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        tail: &[&str],
+    ) -> Result<Vec<String>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        path.extend(tail.iter().map(|segment| (*segment).to_owned()));
+        Ok(path)
+    }
+
     pub async fn approve(
         &self,
         repository: &RepositoryIdentity,
@@ -2318,7 +2488,14 @@ pub fn parse_discussion(value: &Value) -> Result<ReviewThread> {
         resolved: resolvable > 0 && unresolved == 0,
         anchor,
         comments,
+        resolvable: resolvable > 0,
+        replyable: notes.iter().all(|note| !is_system_note(note)),
+        viewer_authored: Vec::new(),
     })
+}
+
+fn is_system_note(note: &Value) -> bool {
+    matches!(wire::optional_flag(note, "system"), Ok(Some(true)) | Err(_))
 }
 pub fn parse_approvals(value: &Value) -> Result<ApprovalState> {
     let approvers = wire::list(value, "approved_by")?

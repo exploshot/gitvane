@@ -113,9 +113,11 @@ pub const MENU_REASON_NO_REF: &str = "Needs a branch or tag on this commit";
 pub const GRAPH_VIEW_LOAD_FAILED: &str = "Could not restore the graph pin and filter";
 pub const GRAPH_FILTER_SAVE_FAILED: &str = "Could not save the graph filter";
 pub const PINNED_REF_SAVE_FAILED: &str = "Could not save the pinned graph reference";
-pub const MENU_REASON_NO_UPSTREAM: &str = "Needs an upstream branch";
+pub const MENU_REASON_NO_UPSTREAM: &str =
+    "Push the branch first: a pull request needs an upstream branch";
 pub const MENU_REASON_PULL_REQUESTS_UNAVAILABLE: &str = "Pull requests are not loaded";
-pub const MENU_REASON_NO_REMOTE_BRANCH: &str = "Needs a remote branch on this commit";
+pub const MENU_REASON_NO_REMOTE_BRANCH: &str =
+    "Push first: a pull request needs a remote branch on this commit";
 pub const MENU_REASON_MERGE_IN_RANGE: &str =
     "A merge commit lies between here and the current branch";
 pub const MENU_REASON_MERGE_COMMIT: &str = "A merge commit cannot be cherry-picked";

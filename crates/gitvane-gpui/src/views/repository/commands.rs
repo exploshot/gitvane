@@ -272,7 +272,7 @@ impl RepositoryView {
         }
         if !is_superseded(error) {
             let detail = match remote {
-                Some(remote) => copy::remote_failure_detail(remote, error),
+                Some(remote) => copy::remote_failure_detail(remote, &failure_detail(error)),
                 None => failure_detail(error),
             };
             push_note(&self.messages, summary, Some(detail), cx);

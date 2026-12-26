@@ -11,7 +11,7 @@ use providers::transport::{
     origin::InstanceOrigin,
     pagination::{Page, PageCursor},
 };
-use shared_errors::Error;
+use shared_errors::{Error, MessageAudience};
 use shared_types::provider::*;
 use shared_types::{MappedProviderRepository, StaleRemoteUrl};
 
@@ -1282,7 +1282,7 @@ async fn review_status(
                         Err(error) => {
                             diagnostics.push(ProviderReviewDiagnostic {
                                 kind: ProviderReviewDiagnosticKind::Approvals,
-                                message: error.to_string(),
+                                message: error.user_message(MessageAudience::Remote),
                             });
                             vec![ProviderReviewAction::Comment]
                         }

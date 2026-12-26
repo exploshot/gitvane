@@ -340,13 +340,18 @@ pub enum ThreadComposeKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadCompose {
     kind: ThreadComposeKind,
+    opened: String,
     body: String,
     saving: bool,
 }
 
 impl ThreadCompose {
     pub fn new(kind: ThreadComposeKind, body: String) -> Self {
-        Self { kind, body, saving: false }
+        Self { kind, opened: body.clone(), body, saving: false }
+    }
+
+    pub fn unsaved(&self) -> bool {
+        self.body != self.opened && !self.body.trim().is_empty()
     }
 
     pub fn body(&self) -> &str {

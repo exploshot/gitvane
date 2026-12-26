@@ -431,6 +431,12 @@ pub const REVISION_INVALID_REASON: &str = "revision is invalid";
 pub const PROVIDER_RECONNECT_REASON: &str =
     "the stored provider authorization is no longer valid; reconnect the account";
 
+#[cfg(target_os = "macos")]
+const CONFIGURATION_ACCESS_STEP: &str =
+    "allow GitVane to read it in System Settings > Privacy & Security, then try again";
+#[cfg(not(target_os = "macos"))]
+const CONFIGURATION_ACCESS_STEP: &str = "check that your user may read it, then try again";
+
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
     #[error("{reason}")]
@@ -833,7 +839,7 @@ pub enum Error {
     #[error("git operation '{operation}' exited with status {exit_code}: {stderr}")]
     GitExit { operation: &'static str, exit_code: u8, stdout: String, stderr: String },
 
-    #[error("git configuration unreadable: {}; grant GitVane access in Privacy & Security", path.display())]
+    #[error("git configuration unreadable: {}; {CONFIGURATION_ACCESS_STEP}", path.display())]
     GitConfigurationUnreadable { path: PathBuf },
 
     #[error("structural merge helper at {path:?} is unavailable: {reason}")]

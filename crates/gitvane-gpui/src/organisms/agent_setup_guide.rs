@@ -21,14 +21,15 @@ fn step_row(number: usize, step: &SetupStep, on_action: &ActionHandler<AgentSetu
         SetupStepState::Done => (copy::AGENT_SETUP_STEP_DONE, BadgeTone::Success),
         SetupStepState::Missing => (copy::AGENT_SETUP_STEP_TODO, BadgeTone::Warning),
     };
-    let actions = step.pages.iter().fold(layout::row(layout::NORMAL), |row, (page, text, id)| {
-        row.child(button(
-            ButtonKind::Secondary,
-            *id,
-            *text,
-            action_press_if(true, on_action, AgentSetupAction::OpenSettings(*page)),
-        ))
-    });
+    let actions =
+        step.actions.iter().fold(layout::row(layout::NORMAL), |row, (action, text, id)| {
+            row.child(button(
+                ButtonKind::Secondary,
+                *id,
+                *text,
+                action_press_if(true, on_action, *action),
+            ))
+        });
     layout::column(layout::NORMAL)
         .child(
             layout::inline(layout::NORMAL)

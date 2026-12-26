@@ -2,9 +2,10 @@ use std::{fs, process::Command};
 
 use git_engine::GitEnvironmentPolicy;
 use git2::{ConfigLevel, Repository};
-use shared_types::CommitIdentity;
+use shared_types::{CommitIdentity, CommitRequest};
 
 const CHILD_CASE: &str = "GITVANE_COMMIT_IDENTITY_CASE";
+const TYPED_NAME: &str = "Typed Person";
 
 fn isolated_case(case: &str) {
     let output = test_support::test_process(&test_support::sibling_test("identity_fixture_child"))
@@ -46,6 +47,39 @@ fn daemon_identity_environment_is_ignored() {
 }
 
 #[test]
+fn typed_author_commits_and_amends_when_git_has_no_identity() {
+    isolated_case("typed");
+}
+
+#[test]
+fn configured_committer_stays_when_the_author_is_typed() {
+    isolated_case("typed_over_configured");
+}
+
+fn commit_as_typed(repo: &Repository, committer: &str) {
+    let path = repo.workdir().unwrap().to_str().unwrap();
+    let request = CommitRequest {
+        message: "typed".into(),
+        author: git_engine::current_author_signature(
+            TYPED_NAME.into(),
+            "typed@example.test".into(),
+        )
+        .unwrap(),
+        author_date: None,
+        committer_date: None,
+        no_verify: false,
+    };
+    test_support::write_and_stage(repo, "typed.txt", "typed\n");
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    for write in [git_engine::create_commit, git_engine::amend_commit] {
+        write(path, &request, environment).unwrap();
+        let head = repo.head().unwrap().peel_to_commit().unwrap();
+        assert_eq!(head.author().name().unwrap(), TYPED_NAME);
+        assert_eq!(head.committer().name().unwrap(), committer);
+    }
+}
+
+#[test]
 #[ignore = "isolated child fixture configures process-global libgit2 paths"]
 fn identity_fixture_child() {
     let case = std::env::var(CHILD_CASE).unwrap();
@@ -57,7 +91,7 @@ fn identity_fixture_child() {
             git2::opts::set_search_path(level, config_root.to_str().unwrap()).unwrap();
         }
     }
-    if case != "missing" {
+    if !matches!(case.as_str(), "missing" | "typed") {
         fs::write(
             config_root.join(".gitconfig"),
             "[user]\nname = Global Author\nemail = global@example.test\n",
@@ -76,6 +110,14 @@ fn identity_fixture_child() {
     let config_bytes = fs::read(repo.path().join("config")).unwrap();
     let head_bytes = fs::read(repo.path().join("HEAD")).unwrap();
     let path = repo.workdir().unwrap().to_str().unwrap();
+    if case.starts_with("typed") {
+        unsafe { std::env::set_var("HOME", &config_root) };
+        unsafe { std::env::set_var("XDG_CONFIG_HOME", &config_root) };
+        let committer = if case == "typed" { TYPED_NAME } else { "Global Author" };
+        commit_as_typed(&repo, committer);
+        assert_eq!(fs::read(repo.path().join("config")).unwrap(), config_bytes);
+        return;
+    }
     let result = match case.as_str() {
         "caller" | "scrub" => {
             unsafe { std::env::set_var("GIT_AUTHOR_NAME", "Caller Author") };

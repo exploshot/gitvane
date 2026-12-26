@@ -1,4 +1,4 @@
-use shared_types::remote_clone::CloneFailure;
+use shared_types::remote_clone::{CloneFailure, CloneTransport};
 
 pub const SOURCE_MENU: &str = "More ways to add a repository";
 pub const SOURCE_REMOTE: &str = "Remote";
@@ -104,8 +104,14 @@ pub fn clone_url_invalid(error: &impl std::fmt::Display) -> String {
 
 pub const CLONE_CHECKOUT_FAILED: &str = "The repository was cloned, but its files could not be checked out. Open it and retry the checkout.";
 
-pub fn clone_failure(failure: CloneFailure) -> &'static str {
+pub const CLONE_SSH_KEY_REJECTED: &str = "The SSH key is missing, or the host does not accept \
+    it. Add your key to the SSH agent and to your account on the host, then try again.";
+
+pub fn clone_failure(failure: CloneFailure, transport: CloneTransport) -> &'static str {
     match failure {
+        CloneFailure::AuthenticationRejected if transport == CloneTransport::Ssh => {
+            CLONE_SSH_KEY_REJECTED
+        }
         CloneFailure::DestinationRefused => "The destination path was refused.",
         CloneFailure::DestinationConflict => "Something already exists at that destination.",
         CloneFailure::AuthenticationRejected => {

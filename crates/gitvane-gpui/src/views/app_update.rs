@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use gitvane_core::app_update::{
-    AvailableUpdate, NIX_UPDATE_COMMAND, UpdateCheck, check_due, check_for_update, release_address,
+    AvailableUpdate, UpdateCheck, check_due, check_for_update, release_address,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -272,8 +272,8 @@ impl AppUpdates {
             UpdateAction::SetAutomatic(automatic) => self.write_automatic(automatic, cx),
             UpdateAction::CheckNow => self.check(CheckTrigger::Manual, cx),
             UpdateAction::Open(address) => self.open_address(&address, cx),
-            UpdateAction::CopyCommand => {
-                cx.write_to_clipboard(ClipboardItem::new_string(NIX_UPDATE_COMMAND.to_owned()))
+            UpdateAction::CopyCommand(command) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(command.to_owned()))
             }
             UpdateAction::Skip => self.skip(cx),
             UpdateAction::Close => self.close_dialog(cx),

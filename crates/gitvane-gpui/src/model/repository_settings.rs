@@ -250,20 +250,13 @@ pub fn agent_choice_label(choice: RepositoryAgentChoice) -> &'static str {
     }
 }
 
-fn provider_label(kind: ProviderKind) -> &'static str {
-    match kind {
-        ProviderKind::GitHub => copy::REPO_SETTINGS_PROVIDER_GITHUB,
-        ProviderKind::GitLab => copy::REPO_SETTINGS_PROVIDER_GITLAB,
-        ProviderKind::Forgejo => copy::REPO_SETTINGS_PROVIDER_FORGEJO,
-    }
-}
-
 fn integration_line(status: &RemoteIntegrationStatus) -> String {
     match status {
         RemoteIntegrationStatus::Unknown => copy::REPO_SETTINGS_PROVIDER_UNKNOWN.to_owned(),
-        RemoteIntegrationStatus::Unchecked(kind) => provider_label(*kind).to_owned(),
+        RemoteIntegrationStatus::Unchecked(kind) => copy::provider_label(*kind).to_owned(),
         RemoteIntegrationStatus::NotConnected(kind) => {
-            [provider_label(*kind), copy::REPO_SETTINGS_NOT_CONNECTED].join(copy::DETAIL_SEPARATOR)
+            [copy::provider_label(*kind), copy::REPO_SETTINGS_NOT_CONNECTED]
+                .join(copy::DETAIL_SEPARATOR)
         }
         RemoteIntegrationStatus::Connected { kind, logins } => {
             let connected = format!(
@@ -271,7 +264,7 @@ fn integration_line(status: &RemoteIntegrationStatus) -> String {
                 copy::REPO_SETTINGS_CONNECTED_AS,
                 logins.join(copy::LIST_SEPARATOR)
             );
-            [provider_label(*kind), connected.as_str()].join(copy::DETAIL_SEPARATOR)
+            [copy::provider_label(*kind), connected.as_str()].join(copy::DETAIL_SEPARATOR)
         }
     }
 }

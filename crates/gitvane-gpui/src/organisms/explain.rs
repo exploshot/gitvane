@@ -9,7 +9,9 @@ use gpui::{
 use shared_types::explain::StoredExplainAnswer;
 use shared_types::text_safety::sanitize;
 
-use super::modal_overlay::{ModalSections, ModalShell, modal_footer, modal_shell, modal_title_bar};
+use super::modal_overlay::{
+    ModalSections, ModalShell, modal_bar, modal_footer, modal_shell, modal_title_bar,
+};
 use crate::atoms::{
     ActionHandler, ButtonKind, TooltipExt as _, action_press, action_press_if, button, muted_text,
     scroll_column,
@@ -17,7 +19,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     EXPLAIN_ANSWER_ID, EXPLAIN_ASK_AGAIN_ID, EXPLAIN_CLOSE_ID, EXPLAIN_COPY_ID, EXPLAIN_FACTS_ID,
-    EXPLAIN_MODAL_SELECTOR,
+    EXPLAIN_MODAL_SELECTOR, EXPLAIN_TARGET_ID,
 };
 use crate::model::{ExplainModel, ExplainPhase, ExplainTarget, explain_span_sha};
 use crate::theme;
@@ -81,31 +83,31 @@ fn answer_body(
         .into_any_element()
 }
 
-fn waiting_body() -> AnyElement {
-    div().p_3().child(muted_text(copy::EXPLAIN_WAITING)).into_any_element()
-}
-
 fn answer_facts(answer: Option<&StoredExplainAnswer>) -> Div {
-    div().flex_1().min_w_0().children(answer.map(|answer| {
-        let written_by = copy::explain_written_by(&sanitize(&answer.model));
-        let (summary, full) = match copy::ai_help_answer_note(&answer.facts) {
-            Some((summary, full)) => {
-                (format!("{summary}. {written_by}"), format!("{full}\n{written_by}"))
+    let (summary, full) = match answer {
+        None => (copy::EXPLAIN_WAITING.to_owned(), copy::EXPLAIN_WAITING.to_owned()),
+        Some(answer) => {
+            let written_by = copy::explain_written_by(&sanitize(&answer.model));
+            match copy::ai_help_answer_note(&answer.facts) {
+                Some((summary, full)) => {
+                    (format!("{written_by}. {summary}"), format!("{written_by}\n{full}"))
+                }
+                None => (written_by.clone(), written_by),
             }
-            None => (written_by.clone(), written_by),
-        };
-        muted_text(summary).truncate().id(EXPLAIN_FACTS_ID).hint(full)
-    }))
+        }
+    };
+    div().flex_1().min_w_0().child(muted_text(summary).truncate().id(EXPLAIN_FACTS_ID).hint(full))
 }
 
 pub fn explain_answer_modal(
     model: &ExplainModel,
+    target_label: String,
     focus: &FocusHandle,
     on_navigate: &ExplainNavigate,
     on_action: &ActionHandler<ExplainModalAction>,
 ) -> Option<AnyElement> {
     let body = match model.phase() {
-        ExplainPhase::Preparing | ExplainPhase::Running => waiting_body(),
+        ExplainPhase::Preparing | ExplainPhase::Running => div().into_any_element(),
         ExplainPhase::Answered => answer_body(model.target()?, model.answer()?, on_navigate),
         ExplainPhase::Idle | ExplainPhase::Confirming => return None,
     };
@@ -121,15 +123,20 @@ pub fn explain_answer_modal(
         ModalSections {
             header: modal_title_bar(
                 copy::EXPLAIN_MODAL_TITLE,
-                None::<Div>,
+                [div().min_w_0().child(
+                    muted_text(target_label.clone())
+                        .truncate()
+                        .id(EXPLAIN_TARGET_ID)
+                        .hint(target_label),
+                )],
                 EXPLAIN_CLOSE_ID,
                 copy::EXPLAIN_CLOSE,
                 action_press(on_action, ExplainModalAction::Close),
             ),
-            toolbar: div(),
+            toolbar: modal_bar().child(answer_facts(model.answer())),
             body: div().flex_1().min_h_0().child(body),
             footer: modal_footer()
-                .child(answer_facts(model.answer()))
+                .child(div().flex_1())
                 .child(button(
                     ButtonKind::Secondary,
                     EXPLAIN_COPY_ID,

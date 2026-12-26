@@ -8,7 +8,8 @@ use super::diagnostics::{BodyExpectation, WriteDelivery};
 use super::graphql::{GRAPHQL_ERROR_FORBIDDEN, GRAPHQL_ERROR_NOT_FOUND};
 use super::{
     ApiClient, AttemptPlan, GRAPHQL_ERROR_RATE_LIMITED, confirmed_outcome, encode_request,
-    graphql_error_category, uncertain_decode_detail, validate_graphql_envelope, write_outcome_for,
+    graphql_error_category, refusal_text, uncertain_decode_detail, validate_graphql_envelope,
+    write_outcome_for,
 };
 use crate::contract::{
     dto::{UNCERTAIN_WRITE, WriteOutcome},
@@ -46,7 +47,10 @@ fn typed_mutation_error(error: &Value, provider: &str) -> Option<Error> {
         (_, Some(ERROR_TYPE_UNPROCESSABLE)) => Some(Error::ProviderRefused {
             provider: provider.to_owned(),
             status_code: UNPROCESSABLE_STATUS,
-            detail: MUTATION_UNPROCESSABLE.to_owned(),
+            detail: match refusal_text(error) {
+                Some(message) => message,
+                None => MUTATION_UNPROCESSABLE.to_owned(),
+            },
         }),
         _ => None,
     }

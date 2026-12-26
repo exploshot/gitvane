@@ -1,7 +1,7 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCommand,
-    PullRequestRowView,
+    CommentDraftKey, PostedComment, PullRequestBarAction, PullRequestBarEffect,
+    PullRequestBarState, PullRequestCommand, PullRequestRowView,
 };
 use pull_request_support::pull_request;
 use shared_types::provider::ProviderIssueCommentRequest;
@@ -21,10 +21,14 @@ fn listed_row() -> PullRequestRowView {
 fn posted(bar: &mut PullRequestBarState, row: &PullRequestRowView) -> ProviderIssueCommentRequest {
     bar.apply(PullRequestBarAction::EditCommentDraft(DRAFT.to_owned()), row, true);
     let effect = bar.apply(PullRequestBarAction::PostComment, row, true);
-    let PullRequestBarEffect::Run(PullRequestCommand::Comment(request)) = effect else {
+    let PullRequestBarEffect::Run(PullRequestCommand::Comment { request, .. }) = effect else {
         panic!("posting a comment runs a comment command");
     };
     request
+}
+
+fn sent(row: &PullRequestRowView) -> PostedComment {
+    PostedComment { key: CommentDraftKey::of(row), body: DRAFT.trim().to_owned() }
 }
 
 #[test]
@@ -32,7 +36,7 @@ fn an_unconfirmed_post_keeps_the_draft() {
     let row = listed_row();
     let mut bar = PullRequestBarState::default();
     posted(&mut bar, &row);
-    assert!(!bar.finish(false));
+    assert!(!bar.finish(false, Some(&sent(&row))));
     assert_eq!(bar.view_for(&row, true).comment_draft, DRAFT);
 }
 
@@ -49,4 +53,28 @@ fn the_draft_belongs_to_one_pull_request() {
         PullRequestBarEffect::Refused(reason) if reason == copy::PR_COMMENT_EMPTY
     ));
     assert_eq!(bar.view_for(&row, true).comment_draft, DRAFT);
+}
+
+#[test]
+fn a_draft_survives_switching_and_a_post_clears_only_what_it_sent() {
+    let row = listed_row();
+    let elsewhere =
+        PullRequestRowView { repository_remote_id: "elsewhere".to_owned(), ..row.clone() };
+    let mut bar = PullRequestBarState::default();
+    posted(&mut bar, &row);
+    bar.reset();
+    assert!(bar.view_for(&elsewhere, true).comment_draft.is_empty());
+    assert!(!bar.view_for(&elsewhere, true).busy);
+    bar.apply(PullRequestBarAction::EditCommentDraft(DRAFT.to_owned()), &elsewhere, true);
+    bar.reset();
+    assert_eq!(bar.view_for(&row, true).comment_draft, DRAFT);
+    assert!(bar.finish(true, Some(&sent(&row))));
+    assert!(bar.view_for(&row, true).comment_draft.is_empty());
+    assert_eq!(bar.view_for(&elsewhere, true).comment_draft, DRAFT);
+
+    posted(&mut bar, &row);
+    let longer = format!("{DRAFT} and more");
+    bar.apply(PullRequestBarAction::EditCommentDraft(longer.clone()), &row, true);
+    assert!(bar.finish(true, Some(&sent(&row))));
+    assert_eq!(bar.view_for(&row, true).comment_draft, longer);
 }

@@ -1,22 +1,35 @@
 use super::*;
 
 impl AppShell {
-    fn keeps_conflict_choices(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
-        let refused = self
-            .tabs
-            .get(index)
-            .and_then(OpenRepository::view)
-            .cloned()
-            .is_some_and(|view| !view.update(cx, RepositoryView::guard_conflicts_choices));
+    pub(super) fn keeps_open_work(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        let refused =
+            self.tabs.get(index).and_then(OpenRepository::view).cloned().is_some_and(|view| {
+                !view.update(cx, |view, cx| {
+                    view.guard_conflicts_choices(cx) && view.guard_unsent_text(cx)
+                })
+            }) || self
+                .tabs
+                .get(index)
+                .and_then(OpenRepository::review)
+                .cloned()
+                .is_some_and(|view| !view.update(cx, ReviewView::guard_unsent_text));
         if refused {
             self.select_tab(index, cx);
         }
         refused
     }
 
-    pub(super) fn quit_or_ask(&mut self, cx: &mut Context<Self>) {
+    fn quit_refused(&mut self, cx: &mut Context<Self>) -> bool {
         let open = self.tabs.tabs().len();
-        if (0..open).any(|index| self.keeps_conflict_choices(index, cx)) {
+        let refused = (0..open).any(|index| self.keeps_open_work(index, cx));
+        if refused {
+            self.leaving = Some(Leaving::Quit);
+        }
+        refused
+    }
+
+    pub(super) fn quit_or_ask(&mut self, cx: &mut Context<Self>) {
+        if self.quit_refused(cx) {
             return;
         }
         if self.terminal_busy() {
@@ -26,8 +39,21 @@ impl AppShell {
         cx.propagate();
     }
 
+    pub(super) fn resume_leaving(&mut self, cx: &mut Context<Self>) {
+        match self.leaving.take() {
+            Some(Leaving::Tab(key)) => self.close_tab_for(&key, cx),
+            Some(Leaving::Review(key)) => self.close_review(&key, cx),
+            Some(Leaving::Step(from, target)) => self.step_review(&from, *target, cx),
+            Some(Leaving::Quit) if !self.quit_refused(cx) => {
+                cx.defer(|cx| cx.dispatch_action(&quit::QuitApplication));
+            }
+            Some(Leaving::Quit) | None => {}
+        }
+    }
+
     pub(super) fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.keeps_conflict_choices(index, cx) {
+        if self.keeps_open_work(index, cx) {
+            self.leaving = self.tabs.get(index).map(|open| Leaving::Tab(open.key()));
             return;
         }
         if let Some(path) =

@@ -972,7 +972,10 @@ fn provider_message(body: &[u8]) -> Option<String> {
     if body.len() > MAX_RESPONSE_BYTES {
         return None;
     }
-    let value = serde_json::from_slice::<Value>(body).ok()?;
+    refusal_text(&serde_json::from_slice::<Value>(body).ok()?)
+}
+
+fn refusal_text(value: &Value) -> Option<String> {
     let field = value.get("message").or_else(|| value.get("error"))?;
     let text = match field.as_str() {
         Some(text) => text.to_owned(),

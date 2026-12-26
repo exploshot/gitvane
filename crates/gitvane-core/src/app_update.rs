@@ -7,7 +7,12 @@ use shared_errors::{Error, Result};
 use url::Url;
 
 pub const RELEASE_TAG: Option<&str> = option_env!("GITVANE_RELEASE_TAG");
-pub const NIX_UPDATE_COMMAND: &str = "nix flake update gitvane";
+pub const NIX_RUNNABLE_UPDATES: [(&str, &str); 2] = [
+    ("With nix run", "nix run --refresh github:exploshot/gitvane#gitvane-gpui"),
+    ("With nix profile", "nix profile upgrade gitvane-gpui"),
+];
+pub const NIX_FLAKE_INPUT_UPDATE: (&str, &str) =
+    ("As a flake input", "nix flake update <name of your GitVane input>");
 const TAG_PREFIX: char = 'v';
 const RELEASE_HOST: &str = "github.com";
 const RELEASE_PATH_PREFIX: &str = "/exploshot/gitvane/";

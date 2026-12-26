@@ -109,6 +109,7 @@ fn invalid_saved_location_fails_the_draft_without_a_retryable_composer() {
     drafts.compose(
         CommentTarget { path: "a.rs".into(), side: shared_types::DiffSide::New, first: 1, line: 2 },
         ComposerSurface::Diff,
+        "head".into(),
     );
     drafts.composer_mut().unwrap().set_body("keep me".into());
     drafts.begin_save(None, "head".into()).unwrap();
@@ -170,6 +171,7 @@ fn a_failed_save_keeps_the_composer_that_was_locked_while_saving() {
     drafts.compose(
         CommentTarget { path: "a.rs".into(), side: shared_types::DiffSide::New, first: 1, line: 2 },
         ComposerSurface::Diff,
+        "head".into(),
     );
     drafts.composer_mut().unwrap().set_body("keep me".into());
     drafts.begin_save(None, "head".into()).unwrap();
@@ -249,4 +251,115 @@ fn a_stale_draft_on_pointer_line_two_reconciles_with_local_lfs_objects() {
     assert_eq!((anchor.line_start, anchor.line_end), (2, 2));
     validate_review_draft_anchor_resolutions(fixture.path(), &base, &head, requests, resolutions)
         .expect("pointer line counts remain available during reconciliation");
+}
+
+#[test]
+fn typed_text_of_a_new_comment_or_an_edit_counts_as_unsent() {
+    use gitvane_gpui::model::{CommentTarget, ComposerSurface};
+    let mut drafts = ready();
+    drafts.finish_save(Ok(saved_draft(1))).unwrap();
+    assert!(!drafts.unsaved_text());
+    drafts.begin_inline_edit(0);
+    assert!(!drafts.unsaved_text());
+    drafts.set_inline_buffer("changed".into());
+    assert!(drafts.unsaved_text() && !drafts.unsent_comment());
+    drafts.drop_unsaved_text();
+    drafts.compose(
+        CommentTarget { path: "a.rs".into(), side: shared_types::DiffSide::New, first: 1, line: 2 },
+        ComposerSurface::Diff,
+        "head".into(),
+    );
+    assert!(!drafts.unsaved_text() && !drafts.unsent_comment());
+    drafts.composer_mut().unwrap().set_body("keep me".into());
+    assert!(drafts.unsaved_text() && drafts.unsent_comment());
+}
+
+#[test]
+fn a_reply_or_edit_is_unsent_only_after_it_was_typed_in() {
+    use gitvane_gpui::model::{ThreadCompose, ThreadComposeKind};
+    let mut compose = ThreadCompose::new(ThreadComposeKind::Conversation, "as posted".into());
+    assert!(!compose.unsaved());
+    compose.set_body("changed".into());
+    assert!(compose.unsaved());
+}
+
+#[test]
+fn saveable_text_is_stored_before_a_close_and_nothing_is_left_to_ask_about() {
+    use gitvane_gpui::model::{CommentTarget, ComposerSurface};
+    let mut drafts = ready();
+    drafts.compose(
+        CommentTarget { path: "a.rs".into(), side: shared_types::DiffSide::New, first: 1, line: 2 },
+        ComposerSurface::Diff,
+        "head".into(),
+    );
+    drafts.composer_mut().unwrap().set_body("keep me".into());
+    assert!(drafts.unsaved_text() && !drafts.unkeepable_text());
+    drafts.begin_save(None, "head".into()).unwrap();
+    drafts.finish_save(Ok(saved_draft(1))).unwrap();
+    assert!(!drafts.unsaved_text());
+    drafts.begin_inline_edit(0);
+    drafts.set_inline_buffer(String::new());
+    assert!(drafts.unsaved_text() && drafts.unkeepable_text());
+}
+
+#[test]
+fn a_quick_review_is_held_unless_exactly_the_shown_drafts_are_sent() {
+    let binding = DraftBinding {
+        pull_request_id: "pr".to_owned(),
+        local_repository_id: "repo".to_owned(),
+        repo_path: "/repo".to_owned(),
+    };
+    let mut draft = saved_draft(1);
+    let route = |draft: &shared_types::review_draft_ipc::ReviewDraftDto| {
+        gitvane_gpui::model::snapshot_route(
+            Some(&binding),
+            Some(draft),
+            &submission(),
+            ReviewVerdict::Approve,
+        )
+    };
+    let shown = route(&draft).sent_rows().unwrap();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(route(&draft).changed_drafts(&shown).unwrap(), None);
+    draft.comments[0].body = "rewritten elsewhere".into();
+    assert!(route(&draft).changed_drafts(&shown).unwrap().is_some());
+}
+
+#[test]
+fn a_typed_review_summary_and_pull_request_comment_count_as_unsent() {
+    use gitvane_gpui::model::{PullRequestBarState, ReviewForm, UnsavedWork};
+    let bar = PullRequestBarState::default();
+    let mut form = ReviewForm::default();
+    let work = |form: &ReviewForm| UnsavedWork::of_review(&ready(), true, None, form, &bar);
+    assert!(work(&form).is_empty());
+    form.open(ReviewVerdict::Comment);
+    form.set_body("half a summary".into());
+    assert_eq!(work(&form).names(), gitvane_gpui::copy::REVIEW_UNSENT_SUMMARY);
+}
+
+#[test]
+fn a_saveable_comment_is_saved_before_the_rest_is_asked_about() {
+    use gitvane_gpui::model::{
+        CommentTarget, ComposerSurface, PullRequestBarState, ReviewForm, ThreadCompose,
+        ThreadComposeKind, UnsavedWork,
+    };
+    let bar = PullRequestBarState::default();
+    let form = ReviewForm::default();
+    let mut reply = ThreadCompose::new(ThreadComposeKind::Conversation, String::new());
+    reply.set_body("unsent reply".into());
+    let mut drafts = ready();
+    drafts.compose(
+        CommentTarget { path: "a.rs".into(), side: shared_types::DiffSide::New, first: 1, line: 2 },
+        ComposerSurface::Diff,
+        "head".into(),
+    );
+    drafts.composer_mut().unwrap().set_body("keep me".into());
+    let work = UnsavedWork::of_review(&drafts, true, Some(&reply), &form, &bar);
+    assert!(work.saveable() && !work.is_empty());
+    let save = drafts.begin_save(None, "moved".into()).unwrap();
+    assert_eq!(save.head_oid, "head");
+    assert!(drafts.saving());
+    drafts.finish_save(Ok(saved_draft(1))).unwrap();
+    let work = UnsavedWork::of_review(&drafts, true, Some(&reply), &form, &bar);
+    assert!(!work.saveable() && !work.is_empty());
 }

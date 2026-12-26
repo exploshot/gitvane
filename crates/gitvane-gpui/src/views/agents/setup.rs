@@ -8,6 +8,7 @@ use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::model::{AgentSetupAction, Begin, SetupKey};
 use crate::organisms::agent_setup_guide;
+use crate::views::open_external;
 
 impl AgentsView {
     pub fn open_setup(&mut self, cx: &mut Context<Self>) {
@@ -78,6 +79,13 @@ impl AgentsView {
             }
             AgentSetupAction::Recheck => self.reload_repository_choice(cx),
             AgentSetupAction::OpenSettings(page) => cx.emit(AgentSetupSettingsRequested(page)),
+            AgentSetupAction::OpenInstallPage(url) => open_external(
+                Ok(Some(url.to_owned())),
+                copy::AGENT_SETUP_INSTALL_PAGE_FAILED,
+                &self.messages,
+                None,
+                cx,
+            ),
         }
         cx.notify();
     }

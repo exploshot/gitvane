@@ -4,6 +4,7 @@ use shared_types::pull_request_ipc::PrReviewDecision;
 use shared_types::review_draft_ipc::ReviewDraftVerdictDto;
 
 use crate::copy;
+use crate::model::PendingRow;
 
 pub const MAX_REVIEW_BODY_BYTES: usize = 65_536;
 
@@ -90,6 +91,7 @@ pub struct ReviewForm {
     body: String,
     summary_optional: bool,
     approval_without_body: bool,
+    sent_drafts: Vec<PendingRow>,
 }
 
 pub fn approval_rejects_body(kind: Option<ProviderKind>) -> bool {
@@ -104,6 +106,15 @@ impl ReviewForm {
     pub fn open(&mut self, verdict: ReviewVerdict) {
         self.verdict = Some(verdict);
         self.body.clear();
+        self.sent_drafts.clear();
+    }
+
+    pub fn sent_drafts(&self) -> &[PendingRow] {
+        &self.sent_drafts
+    }
+
+    pub fn show_sent_drafts(&mut self, rows: Vec<PendingRow>) {
+        self.sent_drafts = rows;
     }
 
     pub fn close(&mut self) {

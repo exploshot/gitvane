@@ -46,7 +46,7 @@ const GIT_EDITOR_VAR: &str = "GIT_EDITOR";
 const NONINTERACTIVE_EDITOR_VALUE: &str = "true";
 const GIT_COMMAND_REQUIRES_WORKTREE: &str = "git subprocess requires a repository worktree";
 const FSMONITOR_DISABLED_ARGS: [&str; 2] = ["-c", "core.fsmonitor=false"];
-const GIT_EXECUTABLE_MISSING: &str = "git executable not found on PATH";
+const GIT_EXECUTABLE_MISSING: &str = "Git is not installed or not on the PATH. Install Git with your package manager, then try again.";
 const FETCH_CONFIG_OPERATION: &str = "read_fetch_config";
 const PROCESS_STDOUT_UNAVAILABLE: &str = "Git subprocess stdout pipe is unavailable";
 const PROCESS_STDERR_UNAVAILABLE: &str = "Git subprocess stderr pipe is unavailable";

@@ -142,10 +142,10 @@ impl GuestLayerFetcher {
     }
 
     async fn readable_manifest(&self, manifest_url: &str) -> Result<(String, reqwest::Response)> {
-        let limited = match self.manifest_as(manifest_url, None).await {
+        let anonymous = match self.manifest_as(manifest_url, None).await {
             Ok(Some(access)) => return Ok(access),
             Ok(None) => None,
-            Err(error) if is_limited(&error) => Some(error),
+            Err(error) if is_limited(&error) || is_absent(&error) => Some(error),
             Err(error) => return Err(error),
         };
         let mut unusable = None;
@@ -168,6 +168,10 @@ impl GuestLayerFetcher {
                 tried.push(login);
             }
         }
+        let limited = match anonymous {
+            Some(absent) if is_absent(&absent) => return Err(absent),
+            other => other,
+        };
         if !tried.is_empty() {
             return Err(Error::GuestImageAccessDenied { accounts: tried.join(", ") });
         }
@@ -675,6 +679,18 @@ fn is_limited(error: &Error) -> bool {
             ),
             ..
         } if StatusCode::from_u16(*status).is_ok_and(limited_status)
+    )
+}
+
+fn is_absent(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::MicroVmRefused {
+            reason: MicroVmRefusal::GuestLayerFetchFailed(GuestFetchFailure::ManifestRefused {
+                status,
+            }),
+            ..
+        } if *status == StatusCode::NOT_FOUND.as_u16()
     )
 }
 

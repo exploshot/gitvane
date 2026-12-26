@@ -15,6 +15,9 @@ pub const MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED: &str = "Not downloaded yet";
 pub const MODEL_ANTIGRAVITY_STARTING: &str = "Starting the sign-in";
 pub const MODEL_ANTIGRAVITY_WAITING: &str = "Open the Google page, then paste the code it shows";
 pub const MODEL_ANTIGRAVITY_DOWNLOAD: &str = "Download Antigravity from Google (about 130 MB)";
+pub const MODEL_ANTIGRAVITY_LAUNCHER_REQUIRED: &str =
+    "Antigravity is downloaded; GitVane's guest part for it is missing";
+pub const MODEL_ANTIGRAVITY_DOWNLOAD_LAUNCHER: &str = "Download GitVane's guest part";
 pub const MODEL_ANTIGRAVITY_TERMS: &str = "Read Google's terms";
 pub const MODEL_ANTIGRAVITY_OPEN: &str = "Open the Google page";
 pub const MODEL_ANTIGRAVITY_ENTER_CODE: &str = "Paste code";

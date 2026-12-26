@@ -18,7 +18,7 @@ use store::antigravity::{AntigravityAccountDisk, antigravity_program, antigravit
 use tokio::sync::{mpsc, watch};
 use workspace_runtime::agent_run_microvm::{AccountSession, MicroVmBundle};
 use workspace_runtime::guest_layers::{
-    ANTIGRAVITY_LAYER_NAME, fetch, host_architecture, verified_layer_disk,
+    ANTIGRAVITY_LAYER_NAME, fetch, host_architecture, layer_installed, verified_layer_disk,
 };
 
 use crate::agent_run_egress::ProviderSessionGateway;
@@ -43,27 +43,34 @@ const SIGN_IN_CODE_INVALID: &str = "paste the code that Google shows after you s
 pub enum AntigravityAvailability {
     Ready,
     DownloadRequired,
+    LauncherRequired,
+}
+
+fn program_installed(data_dir: &Path) -> Result<bool> {
+    let version = antigravity_pin(host_architecture()?).version;
+    Ok(antigravity_program(data_dir, version)?.is_some())
 }
 
 pub fn availability(data_dir: &Path) -> Result<AntigravityAvailability> {
-    let architecture = host_architecture()?;
-    Ok(match antigravity_program(data_dir, antigravity_pin(architecture).version)? {
-        Some(_) => AntigravityAvailability::Ready,
-        None => AntigravityAvailability::DownloadRequired,
+    Ok(if !program_installed(data_dir)? {
+        AntigravityAvailability::DownloadRequired
+    } else if !layer_installed(data_dir, ANTIGRAVITY_LAYER_NAME)? {
+        AntigravityAvailability::LauncherRequired
+    } else {
+        AntigravityAvailability::Ready
     })
 }
 
 pub(crate) fn require_ready(data_dir: &Path) -> Result<()> {
-    let reason = match availability(data_dir)? {
-        AntigravityAvailability::Ready => return Ok(()),
-        AntigravityAvailability::DownloadRequired => MicroVmRefusal::AntigravityProgramMissing,
-    };
-    Err(refused(reason))
+    if program_installed(data_dir)? {
+        return Ok(());
+    }
+    Err(refused(MicroVmRefusal::AntigravityProgramMissing))
 }
 
 pub async fn download(store: Arc<SqlStore>, data_dir: &Path) -> Result<()> {
     let fetcher = crate::guest_layers::fetcher(store)?;
-    if availability(data_dir)? == AntigravityAvailability::DownloadRequired {
+    if !program_installed(data_dir)? {
         fetcher.download_antigravity(data_dir, antigravity_pin(host_architecture()?)).await?;
     }
     fetch(data_dir, ANTIGRAVITY_LAYER_NAME, &fetcher).await.map(drop)

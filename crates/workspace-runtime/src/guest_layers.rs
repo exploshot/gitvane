@@ -451,6 +451,19 @@ pub async fn fetch_all(
     Ok(result)
 }
 
+pub fn layer_installed(data_dir: &Path, name: &str) -> Result<bool> {
+    let architecture = host_architecture()?;
+    let pin = pinned_artifact(architecture, "base")?;
+    let cache = GuestLayerCache::new(data_dir)?;
+    let Some(manifest) = current_base_view(&cache, architecture, &pin)?.0 else {
+        return Ok(false);
+    };
+    let Some(layer) = manifest.layers().iter().find(|entry| entry.name() == name) else {
+        return Ok(false);
+    };
+    Ok(cache.verified_layer(name, layer.sha256(), layer.shipped_bytes())?.is_some())
+}
+
 pub async fn verified_layer_disk(
     data_dir: &Path,
     name: &str,

@@ -293,7 +293,7 @@ fn automatic_run_refuses_plain_git_bisect_in_main_checkout_before_execution() {
     assert_eq!(exit, 4, "{reply}");
     let message = reply["message"].as_str().unwrap();
     assert!(message.contains("gv bisect start"), "{reply}");
-    assert!(message.contains("git bisect run"), "{reply}");
+    assert!(message.contains("gv bisect good"), "{reply}");
     assert!(!fixture.path.join("bisect-run-marker").exists());
     assert_eq!(fs::read(&log_path).unwrap(), before);
 }

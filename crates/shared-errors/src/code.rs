@@ -495,6 +495,7 @@ define_error_codes! {
     Error::Companion { reason: CompanionRejection::SigningFailed } => "companion_signing_failed", Refused,
     Error::Companion { reason: CompanionRejection::SignInNeeded } => "companion_sign_in_needed", Refused,
     Error::Companion { reason: CompanionRejection::PushRefused } => "companion_push_refused", Conflict,
+    Error::Companion { reason: CompanionRejection::HistoryCut } => "companion_history_cut", Refused,
     Error::Companion { reason: CompanionRejection::BranchProtected } => "companion_branch_protected", Refused,
     Error::Companion { reason: CompanionRejection::PullDiverged } => "companion_pull_diverged", Conflict,
     Error::Companion { reason: CompanionRejection::LocalChangesInTheWay } => "companion_local_changes_in_the_way", Conflict,

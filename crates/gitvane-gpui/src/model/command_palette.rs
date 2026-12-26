@@ -253,6 +253,7 @@ pub enum PaletteAction {
     BranchForm,
     LaunchWorker,
     CodeSearch,
+    SplitChanges,
     Agents(AgentsMode),
     Surface(RepositorySurface),
 }
@@ -304,7 +305,13 @@ const fn action(
     ActionSpec { action, key, label, need }
 }
 
-const ACTIONS: [ActionSpec; 15] = [
+const ACTIONS: [ActionSpec; 16] = [
+    action(
+        PaletteAction::SplitChanges,
+        "action-split-changes",
+        copy::PALETTE_ACTION_SPLIT,
+        PaletteNeed::Repository,
+    ),
     action(
         PaletteAction::CodeSearch,
         "action-code-search",

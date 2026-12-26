@@ -1011,7 +1011,7 @@ fn each_worktree(repo: &Repository) -> Result<Vec<Repository>, Error> {
         for state in WORKTREE_STATE {
             if is_present(&entry.path().join(state))? {
                 return Err(refused(format!(
-                    "{} is a damaged worktree whose state cannot be read; repair it or run git worktree prune",
+                    "{} is a damaged worktree whose state cannot be read; repair it or prune the worktrees",
                     entry.path().display()
                 )));
             }

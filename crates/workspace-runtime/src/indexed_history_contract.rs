@@ -797,10 +797,14 @@ impl ReadResult {
                     && value.remote_oid.as_deref().is_none_or(sha)
                     && match &value.comparison {
                         shared_types::RemoteCommitLoss::Unknown => true,
+                        shared_types::RemoteCommitLoss::Cut { at_least } => {
+                            value.remote_oid.is_some()
+                                && *at_least <= git_engine::PUSH_LOSS_MAX_COMMITS + 1
+                        }
                         shared_types::RemoteCommitLoss::Known { commits, total, lost_total } => {
                             value.remote_oid.is_some()
                                 && commits.len() == (*total).min(*list_limit)
-                                && *total <= git_engine::PUSH_LOSS_MAX_COMMITS
+                                && *total <= git_engine::PUSH_LOSS_MAX_COMMITS + 1
                                 && lost_total <= total
                                 && commits.iter().all(|commit| {
                                     sha(&commit.oid)

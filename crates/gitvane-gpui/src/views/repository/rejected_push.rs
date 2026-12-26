@@ -1,5 +1,6 @@
 use std::{path::PathBuf, rc::Rc};
 
+use crate::model::lost_unlisted;
 use gpui::{AnyElement, App, Context, div, prelude::*, px};
 use gpui_base::{h_flex, v_flex};
 use shared_errors::{Error, Result};
@@ -208,7 +209,7 @@ impl RepositoryView {
         let TransportOperation::PushRefspec { request } = &pending.plan.operation else {
             return None;
         };
-        let summary;
+        let mut summary;
         let mut rows = Vec::new();
         let mut own = false;
         let mut default_branch = None;
@@ -238,8 +239,12 @@ impl RepositoryView {
                 own = *lost_total == 0;
                 has_comparison = true;
                 default_branch = *is_default_branch;
-                needs_expand =
-                    commits.iter().filter(|commit| commit.would_be_lost).count() != *lost_total;
+                needs_expand = lost_unlisted(commits, *lost_total);
+                if !needs_expand && *lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT {
+                    summary.push(' ');
+                    summary
+                        .push_str(&copy::rejected_push_limit(git_engine::PUSH_LOSS_EXPANDED_LIMIT));
+                }
                 rows = commits
                     .iter()
                     .map(|commit| {
@@ -255,7 +260,7 @@ impl RepositoryView {
                         button(
                             ButtonKind::Ghost,
                             "rejected-push-more",
-                            copy::rejected_push_more(total - commits.len()),
+                            copy::rejected_push_more(*total, commits.len()),
                             press_if(!self.rejected_push.pulling, move |_, _, cx| {
                                 expand.update(cx, |view, cx| {
                                     view.rejected_push.list_limit =
@@ -267,6 +272,13 @@ impl RepositoryView {
                         .into_any_element(),
                     );
                 }
+            }
+            Some(Ok(RejectedPush { comparison: RemoteCommitLoss::Cut { at_least }, .. })) => {
+                summary = copy::rejected_push_cut(
+                    &request.remote_name,
+                    &request.destination_branch,
+                    *at_least,
+                );
             }
             Some(Ok(_)) => summary = copy::REJECTED_PUSH_UNKNOWN.to_owned(),
             Some(Err(error)) => summary = error.to_string(),
@@ -356,11 +368,6 @@ impl RepositoryView {
             Some(reason.clone())
         } else if self.rejected_push.protection == Ok(true) {
             Some(copy::rejected_push_protected(&request.remote_name, &request.destination_branch))
-        } else if matches!(&self.rejected_push.report, Some(Ok(RejectedPush {
-            comparison: RemoteCommitLoss::Known { lost_total, .. }, ..
-        })) if *lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT)
-        {
-            Some(copy::rejected_push_limit(git_engine::PUSH_LOSS_EXPANDED_LIMIT))
         } else if has_comparison && default_branch == Some(true) {
             Some(copy::rejected_push_default_branch(
                 &request.remote_name,

@@ -1662,3 +1662,36 @@ fn a_local_fetch_brings_the_history_of_a_topic_older_than_the_cut() {
     let reopened = git2::Repository::open(path).unwrap();
     assert!([merge, topic, first].iter().all(|oid| reopened.find_commit(*oid).is_ok()));
 }
+
+#[test]
+fn a_shallow_clone_does_not_count_the_lost_commits_short() {
+    let fixture = BareRemoteFixture::new("overwrite-shallow");
+    let (_, tip) = fixture.diverge();
+    rejection_read(&fixture, &overwrite_request(tip));
+    std::fs::write(fixture.local.path().join("shallow"), format!("{tip}\n")).unwrap();
+    let read = rejection_read(&fixture, &overwrite_request(tip));
+    assert_eq!(read.comparison, RemoteCommitLoss::Cut { at_least: 1 });
+}
+
+#[test]
+fn counting_lost_commits_stops_one_past_the_limit() {
+    let fixture = BareRemoteFixture::new("overwrite-count-limit");
+    let base = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let signature = git2::Signature::now("Other", "other@example.test").unwrap();
+    let tree = fixture.remote.find_commit(base).unwrap().tree().unwrap();
+    let mut tip = base;
+    for _ in 0..git_engine::PUSH_LOSS_MAX_COMMITS + 2 {
+        let parent = fixture.remote.find_commit(tip).unwrap();
+        tip = fixture
+            .remote
+            .commit(None, &signature, &signature, "remote", &tree, &[&parent])
+            .unwrap();
+    }
+    fixture.remote.reference(MAIN_REF, tip, true, FIXTURE_REFLOG).unwrap();
+    let read = rejection_read(&fixture, &overwrite_request(tip));
+    let RemoteCommitLoss::Known { commits, total, lost_total } = read.comparison else {
+        panic!("unknown comparison")
+    };
+    let past = git_engine::PUSH_LOSS_MAX_COMMITS + 1;
+    assert_eq!((commits.len(), total, lost_total), (git_engine::PUSH_LOSS_LIST_LIMIT, past, past));
+}

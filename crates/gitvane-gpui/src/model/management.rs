@@ -2282,10 +2282,10 @@ fn submodule_row(index: usize, entry: &SubmoduleEntry) -> ManagementRow {
 }
 
 fn resolution_line(base: Option<&str>, resolved: shared_errors::Result<String>) -> String {
-    match resolved {
-        Ok(resolved) => resolved,
-        Err(_) if base.is_none() => copy::SUBMODULE_BASE_MISSING.to_owned(),
-        Err(_) => copy::SUBMODULE_ADDRESS_UNRESOLVED.to_owned(),
+    match (resolved, base) {
+        (Ok(resolved), _) => resolved,
+        (Err(_), None) => copy::SUBMODULE_BASE_MISSING.to_owned(),
+        (Err(_), Some(remote)) => copy::submodule_address_unresolved(remote),
     }
 }
 

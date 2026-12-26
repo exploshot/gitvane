@@ -1,5 +1,5 @@
 use gitvane_core::split_suggestion::{SplitSuggestion, SuggestedSplitCommit};
-use gitvane_gpui::model::{ComposerSnapshot, SplitAction, SplitBucket, SplitModel};
+use gitvane_gpui::model::{ComposerSnapshot, SplitAction, SplitBucket, SplitModel, SplitPlans};
 use shared_types::commit_suggestion::SuggestedCommitMessage;
 use shared_types::split_changes::{SplitBlock, SplitBlockKind, SplitBlocks, SplitCommit};
 
@@ -95,4 +95,18 @@ fn a_list_changed_meanwhile_refuses_the_suggestion() {
     assert!(model.require_listing(LISTED).is_err());
     assert!(model.suggest(LISTED, suggestion(&[("a", &[1, 2, 3])])).is_err());
     assert_eq!(commits(&model), held(&[("kept", &[1, 2, 3])]));
+}
+
+#[test]
+fn a_closed_plan_stays_until_the_listed_changes_differ() {
+    let worktree = std::path::Path::new("/work/tree");
+    let mut plans = SplitPlans::default();
+    let mut plan = model("mine");
+    plan.apply(SplitAction::Rename(0, "typed".to_owned()));
+    plans.keep(worktree, Some(plan));
+
+    let mut kept = plans.resume(worktree).expect("the closed plan");
+    assert!(!kept.relist(listing(LISTED)));
+    assert_eq!(commits(&kept), held(&[("typed", &[1, 2, 3])]));
+    assert!(kept.relist(listing("2222222222222222222222222222222222222222")));
 }

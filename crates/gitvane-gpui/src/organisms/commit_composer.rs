@@ -149,6 +149,7 @@ pub struct CommitComposer {
     pub unfinished: Option<SharedString>,
     pub identity_absent: bool,
     pub split_available: bool,
+    pub split_blocked: Option<&'static str>,
     pub amend_available: bool,
     pub author_editing: bool,
     pub identity: Option<SharedString>,
@@ -385,6 +386,7 @@ pub fn commit_composer(
                 )
                 .debug_selector(|| COMPOSER_SPLIT_ID.to_owned())
             }))
+            .children(props.split_blocked.map(muted_text))
     };
     surface(SurfaceVariant::Standard)
         .debug_selector(|| COMPOSER_SELECTOR.to_owned())

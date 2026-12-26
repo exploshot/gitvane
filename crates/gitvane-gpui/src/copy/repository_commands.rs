@@ -227,9 +227,28 @@ pub fn rejected_push_count(remote: &str, branch: &str, total: usize, lost: usize
     format!(
         "{remote}/{branch} has {} that you do not have. {} will be lost on the remote, \
          which cannot be undone here.",
-        super::plural(total, "commit", "commits"),
-        super::plural(lost, "commit", "commits")
+        remote_commit_count(total),
+        remote_commit_count(lost)
     )
+}
+
+pub fn rejected_push_cut(remote: &str, branch: &str, at_least: usize) -> String {
+    let loss = match at_least {
+        0 => format!("How much would be lost on {remote}/{branch} is not known."),
+        count => {
+            format!("At least {} will be lost on {remote}/{branch}.", remote_commit_count(count))
+        }
+    };
+    format!("{loss} Older commits are not here: fetch the full history first.")
+}
+
+fn remote_commit_count(count: usize) -> String {
+    let limit = git_engine::PUSH_LOSS_MAX_COMMITS;
+    if count > limit {
+        format!("more than {limit} commits")
+    } else {
+        super::plural(count, "commit", "commits")
+    }
 }
 
 pub fn rejected_push_commit(oid: &str, commit: &shared_types::RemoteOnlyCommit) -> String {
@@ -275,8 +294,13 @@ pub fn rejected_push_protection_unknown(reason: &str) -> String {
     format!("{REJECTED_PUSH_PROTECTION_UNKNOWN}: {reason}")
 }
 
-pub fn rejected_push_more(count: usize) -> String {
-    super::plural(count, "more commit", "more commits")
+pub fn rejected_push_more(total: usize, listed: usize) -> String {
+    let limit = git_engine::PUSH_LOSS_MAX_COMMITS;
+    if total > limit {
+        format!("more than {} more commits", limit - listed)
+    } else {
+        super::plural(total - listed, "more commit", "more commits")
+    }
 }
 
 pub const REJECTED_PUSH_UNSUPPORTED: &str =
@@ -296,7 +320,7 @@ pub fn rejected_push_policy(policy: &str) -> String {
 
 pub fn rejected_push_limit(limit: usize) -> String {
     format!(
-        "GitVane overwrites only when it can list every commit that would be lost. More than {limit} commits are too many; use Git on the command line."
+        "Only the first {limit} commits that would be lost are listed. Overwriting drops all of them."
     )
 }
 

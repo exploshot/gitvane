@@ -208,7 +208,6 @@ pub const SUBMODULE_DIRTY_UNKNOWN: &str = "Dirty state unknown";
 pub const SUBMODULE_AVAILABLE: &str = "Available";
 pub const SUBMODULE_FIELD_URL: &str = "URL";
 pub const SUBMODULE_FIELD_RESOLVED: &str = "Resolves to";
-pub const SUBMODULE_ADDRESS_UNRESOLVED: &str = "nothing yet";
 pub const SUBMODULE_BASE_MISSING: &str = "no remote to resolve it against";
 pub const SUBMODULE_FIELD_HEAD_PIN: &str = "HEAD pin";
 pub const SUBMODULE_FIELD_INDEX_PIN: &str = "Index pin";
@@ -564,4 +563,8 @@ pub fn submodules_left(behind: &[String], alone: &[String]) -> Option<String> {
     .map(|(lead, paths)| format!("{lead}: {}", paths.join(", ")))
     .collect();
     (!parts.is_empty()).then(|| parts.join(". "))
+}
+
+pub fn submodule_address_unresolved(remote: &str) -> String {
+    format!("could not be resolved against the remote {remote}")
 }

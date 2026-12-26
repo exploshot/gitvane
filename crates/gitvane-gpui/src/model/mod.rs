@@ -672,7 +672,7 @@ pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
     MenuAction, MenuChoice, MenuItem, PULL_POLICIES, PushName, PushQuestion, RepositoryShortcut,
     SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, command_unavailable,
-    default_remote_name, policy_hint, policy_label, push_warning_lines,
+    default_remote_name, lost_unlisted, policy_hint, policy_label, push_warning_lines,
 };
 pub use repository_pull_requests::{
     FreshnessView, LinkedView, LocalRowView, NO_COUNTS, OpenPullRequest, PrDensity,
@@ -739,7 +739,7 @@ pub use spaces::{
     SpaceAction, SpaceDialog, SpaceOverview, SpaceRow, SpaceSecret, SpaceState, SpaceStep,
     SpacesModel,
 };
-pub use split_changes::{SplitAction, SplitBucket, SplitCard, SplitModel, SplitRow};
+pub use split_changes::{SplitAction, SplitBucket, SplitCard, SplitModel, SplitPlans, SplitRow};
 pub use stack::{
     StackAction, StackBody, StackBranchRow, StackCandidateNumber, StackCandidateRow, StackCard,
     StackChip, StackCommitLine, StackEmpty, StackEntry, StackFold, StackGraphRow, StackGrid,

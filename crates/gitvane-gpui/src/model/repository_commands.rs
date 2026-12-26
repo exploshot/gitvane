@@ -417,8 +417,7 @@ impl CommandPlan {
         else {
             return None;
         };
-        if *lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT
-            || commits.iter().filter(|commit| commit.would_be_lost).count() != *lost_total
+        if lost_unlisted(commits, *lost_total)
             || protected
             || !valid_oid(&report.local_oid)
             || report.is_default_branch != Some(false)
@@ -974,4 +973,9 @@ fn build_plan(
             })
         }
     }
+}
+
+pub fn lost_unlisted(commits: &[shared_types::RemoteOnlyCommit], lost_total: usize) -> bool {
+    let listed = commits.iter().filter(|commit| commit.would_be_lost).count();
+    listed != lost_total.min(git_engine::PUSH_LOSS_EXPANDED_LIMIT)
 }

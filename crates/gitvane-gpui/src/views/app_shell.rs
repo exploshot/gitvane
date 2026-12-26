@@ -2323,6 +2323,12 @@ impl AppShell {
                     self.select_page(ShellPage::Workspace, cx);
                 }
             }
+            PaletteAction::SplitChanges => {
+                if let Some(view) = self.repository_view() {
+                    view.update(cx, |view, cx| view.open_split(cx));
+                    self.select_page(ShellPage::Workspace, cx);
+                }
+            }
             PaletteAction::CodeSearch => {
                 if let Some(view) = self.repository_view() {
                     view.update(cx, |view, cx| view.open_code_search(cx));

@@ -4,7 +4,7 @@ use shared_errors::Error;
 use shared_types::text_safety::bounded_line;
 use shared_types::{RemoteCommitLoss, RemoteOnlyCommit};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet},
     time::{Duration, Instant},
 };
 
@@ -25,7 +25,8 @@ pub(crate) fn remote_commit_loss(
 ) -> Result<RemoteCommitLoss, Error> {
     let odb = repo.odb().map_err(|error| git_err(OP, error))?;
     known.retain(|oid| odb.exists(*oid));
-    match compare(repo, &known, local, remote, list_limit) {
+    let boundaries = crate::purge_repack::shallow_boundaries(repo)?;
+    match compare(repo, &known, &boundaries, local, remote, list_limit) {
         Ok(Some(result)) => Ok(result),
         Ok(None) => Ok(RemoteCommitLoss::Unknown),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(RemoteCommitLoss::Unknown),
@@ -36,6 +37,7 @@ pub(crate) fn remote_commit_loss(
 fn compare(
     repo: &Repository,
     known: &[Oid],
+    boundaries: &HashSet<Oid>,
     local: Oid,
     remote: Oid,
     list_limit: usize,
@@ -46,6 +48,9 @@ fn compare(
     else {
         return Ok(None);
     };
+    if listed.iter().any(|oid| boundaries.contains(oid)) {
+        return Ok(Some(RemoteCommitLoss::Cut { at_least: listed.len() }));
+    }
     let lost = listed.iter().copied().collect::<BTreeSet<_>>();
     let total = remote_only.len();
     listed.extend(remote_only.into_iter().filter(|oid| !lost.contains(oid)));
@@ -88,7 +93,10 @@ fn reachable(
     }
     let mut commits = Vec::new();
     for oid in walk {
-        if commits.len() == PUSH_LOSS_MAX_COMMITS || started.elapsed() >= DEADLINE {
+        if commits.len() > PUSH_LOSS_MAX_COMMITS {
+            break;
+        }
+        if started.elapsed() >= DEADLINE {
             return Ok(None);
         }
         commits.push(oid?);

@@ -1907,6 +1907,7 @@ pub struct RejectedPush {
 #[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum RemoteCommitLoss {
     Unknown,
+    Cut { at_least: usize },
     Known { commits: Vec<RemoteOnlyCommit>, total: usize, lost_total: usize },
 }
 

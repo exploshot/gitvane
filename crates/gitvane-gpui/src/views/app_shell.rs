@@ -1193,6 +1193,7 @@ impl AppShell {
             Some(reason) => reason.to_owned(),
             None => error.to_string(),
         };
+        let summary = crate::messages::failure_headline(summary, &error);
         self.messages.update(cx, |messages, cx| messages.push(summary, Some(detail), cx));
     }
 

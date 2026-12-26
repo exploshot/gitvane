@@ -113,7 +113,7 @@ pub fn failure_detail(error: &Error) -> String {
         Error::PreviewSourceUnavailable {
             path,
             reason: PreviewSourceUnavailableReason::PermissionDenied,
-        } => return copy::permission_denied_at(&path.display()),
+        } => return copy::folder_denied(path),
         _ => {}
     }
     if let Some(detail) = crate::model::provider_failure_detail(
@@ -137,6 +137,16 @@ pub fn failure_detail(error: &Error) -> String {
         copy::switch_refusal_detail(reason)
     } else {
         error.to_string()
+    }
+}
+
+pub fn failure_headline(summary: impl Into<SharedString>, error: &Error) -> SharedString {
+    match root_cause(error) {
+        Error::PreviewSourceUnavailable {
+            path,
+            reason: PreviewSourceUnavailableReason::PermissionDenied,
+        } => copy::folder_unreadable(path).into(),
+        _ => summary.into(),
     }
 }
 
@@ -759,6 +769,7 @@ impl MessageCentre {
             self.push_keychain(*reason, cx);
         } else if !is_superseded(error) {
             let detail = failure_detail(error);
+            let summary = failure_headline(summary, error);
             self.push_noted(summary, &failure_note(error), &detail, action, cx);
         }
     }

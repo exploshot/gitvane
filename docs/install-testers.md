@@ -61,7 +61,7 @@ See [`tools/ci/desktop-bundles.md`](../tools/ci/desktop-bundles.md) for the form
 macOS 15 and later block an app without a notarization. Compare the checksum
 of the download first. Try to start the app once, then choose **Open Anyway** in
 System Settings > Privacy & Security; macOS asks for this again after every
-update. Only do this for a download from our own releases. Test versions may ask
+update you install by hand. Only do this for a download from our own releases. Test versions may ask
 for the keychain again after an update.
 
 Gatekeeper and keychain prompts must be checked on the target Mac. The workflow

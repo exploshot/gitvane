@@ -301,7 +301,7 @@ pub const AGENT_TOOLS_LOAD_FAILED: &str = "Could not load what agents may do";
 
 pub const AGENT_NOTES_LABEL: &str = "Add notes on code";
 pub const AGENT_NOTES_HELP: &str = "When on, an agent may add notes to files of this \
-    repository, once you have added one yourself. Through GitVane it changes and removes only the notes of its own run, and its \
+    repository, once you have added one yourself. Through GitVane it changes and removes only the notes of its own run. Only the computer that wrote a note can remove it. Its \
     notes are marked with its name. If the repository is linked to a space, members see them. \
     These limits hold for agents in a microVM. An agent that runs on this computer without one \
     can act as you, so it can write, change and remove notes even when this is off.";
@@ -420,8 +420,27 @@ pub const AGENT_RUNS_PUBLISH_PENDING: &str = "The pull request was updated, but 
      publishing. Check it before you publish again.";
 pub const AGENT_RUNS_PUBLISH_UNAVAILABLE: &str =
     "The committed agent result is no longer available.";
-pub const AGENT_RUNS_PUBLISH_REFUSED: &str =
-    "The committed agent result is unavailable or the pull request changed.";
+pub const AGENT_RUNS_PUBLISH_BUSY: &str = "The repository is busy. Try again.";
+pub const AGENT_RUNS_PUBLISH_CHANGED: &str = "The pull request changed since this run started. \
+    Start a revision run with Revise with agent on the pull request.";
+pub const AGENT_RUNS_PUBLISH_EXISTS: &str = "The pull request of this run exists already, with \
+    another result. Start a revision run with Revise with agent on that pull request.";
+pub const AGENT_RUNS_PUBLISH_MISSING: &str = "The pull request of this run no longer exists.";
+pub const AGENT_RUNS_PUBLISH_CORRUPT: &str =
+    "The stored pull request is closed or cannot be read, so it was not changed.";
+pub const AGENT_RUNS_PUBLISH_EXHAUSTED: &str = "The pull request takes no more revisions.";
+
+pub fn agent_runs_publish_uncommitted(files: &[String]) -> String {
+    let named: Vec<&str> = files.iter().take(AGENT_RUNS_NAMED_FILES).map(String::as_str).collect();
+    let more = files.len().saturating_sub(named.len());
+    let rest = if more == 0 { String::new() } else { format!(" and {more} more") };
+    format!(
+        "The committed result is there, but these files are not committed: {}{rest}. Commit or \
+         discard them in the run's worktree, then try again.",
+        named.join(", ")
+    )
+}
+const AGENT_RUNS_NAMED_FILES: usize = 5;
 
 pub const AGENT_RUN_FACT_EARLIER: &str = "Earlier run";
 

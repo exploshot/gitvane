@@ -467,6 +467,25 @@ pub fn committed_agent_worktree_head(
     if inspection.dirty || inspection.locked {
         return Err(invalid_request());
     }
+    committed_head(identity, base_oid)
+}
+
+pub fn uncommitted_agent_worktree_files(
+    repo_path: &str,
+    identity: &AgentWorktreeIdentity,
+    base_oid: &str,
+) -> Result<Option<Vec<String>>, Error> {
+    let inspection = inspect_agent_worktree(repo_path, identity)?;
+    if !inspection.dirty || inspection.locked {
+        return Ok(None);
+    }
+    committed_head(identity, base_oid)?;
+    let repo = open_admitted_linked_worktree(&identity.canonical_path, "uncommitted_agent_files")?;
+    let entries = crate::status::worktree_status_entries(&repo)?;
+    Ok(Some(entries.into_iter().map(|entry| entry.path).collect()))
+}
+
+fn committed_head(identity: &AgentWorktreeIdentity, base_oid: &str) -> Result<String, Error> {
     let repo =
         open_admitted_linked_worktree(&identity.canonical_path, "committed_agent_worktree_head")?;
     let base =

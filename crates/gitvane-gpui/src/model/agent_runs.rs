@@ -21,7 +21,9 @@ use shared_types::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, RepositoryAgentChoice,
     RunFailure, RunKind, RunState, RunStepKind, RunStepState,
 };
-use workspace_runtime::agent_author::AuthorPublishOutcome;
+use workspace_runtime::agent_author::{
+    AuthorArtifactUnavailableReason, AuthorPublishOutcome, AuthorPublishRefusal,
+};
 use workspace_runtime::agent_runs::{AgentRunsUnavailableReason, repository_unavailable_reason};
 
 use super::agent_start_question::StartAnswer;
@@ -512,21 +514,29 @@ fn keep_loaded(fresh: &mut AgentRunDetail, held: AgentRunDetail) {
 pub type ControlRequest = (AgentRunId, u64, RunControl);
 pub type HistoryRequest = (AgentRunId, Option<u64>, Option<String>);
 
-pub fn publish_notice(outcome: &AuthorPublishOutcome) -> (MessageSeverity, &'static str) {
-    match outcome {
+pub fn publish_notice(outcome: &AuthorPublishOutcome) -> (MessageSeverity, String) {
+    let text = match outcome {
         AuthorPublishOutcome::Published { .. } => {
-            (MessageSeverity::Info, copy::AGENT_RUNS_PUBLISHED)
+            return (MessageSeverity::Info, copy::AGENT_RUNS_PUBLISHED.to_owned());
         }
-        AuthorPublishOutcome::ProjectionPending { .. } => {
-            (MessageSeverity::Warning, copy::AGENT_RUNS_PUBLISH_PENDING)
+        AuthorPublishOutcome::ProjectionPending { .. } => copy::AGENT_RUNS_PUBLISH_PENDING,
+        AuthorPublishOutcome::Unavailable {
+            reason: AuthorArtifactUnavailableReason::Uncommitted { files },
+        } => {
+            let files: Vec<String> = files.iter().map(|file| escape_control(file)).collect();
+            return (MessageSeverity::Warning, copy::agent_runs_publish_uncommitted(&files));
         }
-        AuthorPublishOutcome::Unavailable { .. } => {
-            (MessageSeverity::Warning, copy::AGENT_RUNS_PUBLISH_UNAVAILABLE)
-        }
-        AuthorPublishOutcome::Refused { .. } => {
-            (MessageSeverity::Warning, copy::AGENT_RUNS_PUBLISH_REFUSED)
-        }
-    }
+        AuthorPublishOutcome::Unavailable { .. } => copy::AGENT_RUNS_PUBLISH_UNAVAILABLE,
+        AuthorPublishOutcome::Refused { reason } => match reason {
+            AuthorPublishRefusal::Busy => copy::AGENT_RUNS_PUBLISH_BUSY,
+            AuthorPublishRefusal::Changed => copy::AGENT_RUNS_PUBLISH_CHANGED,
+            AuthorPublishRefusal::AlreadyExists => copy::AGENT_RUNS_PUBLISH_EXISTS,
+            AuthorPublishRefusal::Missing => copy::AGENT_RUNS_PUBLISH_MISSING,
+            AuthorPublishRefusal::Corrupt => copy::AGENT_RUNS_PUBLISH_CORRUPT,
+            AuthorPublishRefusal::RevisionExhausted => copy::AGENT_RUNS_PUBLISH_EXHAUSTED,
+        },
+    };
+    (MessageSeverity::Warning, text.to_owned())
 }
 
 #[derive(Debug, Clone, PartialEq)]

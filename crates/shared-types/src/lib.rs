@@ -2316,6 +2316,8 @@ pub struct OperationConsequence {
     pub loss: Option<DeletionLoss>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub branches_above: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub landed: Vec<String>,
 }
 
 pub fn branches_above_sentence(branches: &[String]) -> Option<String> {
@@ -2342,15 +2344,16 @@ impl OperationConsequence {
             remote_rewrite: None,
             loss: None,
             branches_above: Vec::new(),
+            landed: Vec::new(),
         }
     }
 
     pub fn loss_sentences(&self) -> Vec<String> {
         let Some(loss) = &self.loss else {
-            return Vec::new();
+            return self.landed.clone();
         };
         let at_least = if self.truncated { "At least " } else { "" };
-        match loss {
+        let mut sentences = match loss {
             DeletionLoss::Branches { merged, published } => vec![
                 match self.discarded_commits.len() {
                     0 => "No commits are lost: another branch, tag or HEAD keeps them.".to_owned(),
@@ -2396,7 +2399,9 @@ impl OperationConsequence {
                     ),
                 },
             ],
-        }
+        };
+        sentences.extend(self.landed.iter().cloned());
+        sentences
     }
 }
 

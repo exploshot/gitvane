@@ -137,6 +137,9 @@ pub const AI_HELP_CONSENT: Keyspace<StoredAiHelpConsent> =
 pub const AI_HELP_PAID_USE: Keyspace<String> =
     Keyspace::new("durable.ai_help_paid_use", &[0x30, 0x09], 1, DurabilityClass::Synced);
 
+pub const CONFLICT_CHOICES: Keyspace<String> =
+    Keyspace::new("durable.conflict_choices", &[0x30, 0x0D], 1, DurabilityClass::Synced);
+
 pub const AUTOMATIC_REVIEW_DEFAULTS: Keyspace<AutomaticReviewSettings> =
     Keyspace::new("durable.automatic_review_defaults", &[0x30, 0x0A], 1, DurabilityClass::Synced);
 
@@ -887,6 +890,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         AI_HELP_SETTINGS.descriptor(),
         AI_HELP_CONSENT.descriptor(),
         AI_HELP_PAID_USE.descriptor(),
+        CONFLICT_CHOICES.descriptor(),
         AUTOMATIC_REVIEW_DEFAULTS.descriptor(),
         AUTOMATIC_REVIEW_REPOSITORIES.descriptor(),
         AUTOMATIC_REVIEWS.descriptor(),
@@ -1117,6 +1121,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     AI_HELP_SETTINGS.prefix(),
     AI_HELP_CONSENT.prefix(),
     AI_HELP_PAID_USE.prefix(),
+    CONFLICT_CHOICES.prefix(),
     AUTOMATIC_REVIEW_DEFAULTS.prefix(),
     AUTOMATIC_REVIEW_REPOSITORIES.prefix(),
     AUTOMATIC_REVIEWS.prefix(),

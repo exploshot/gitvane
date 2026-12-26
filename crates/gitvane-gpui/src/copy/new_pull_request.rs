@@ -33,6 +33,8 @@ pub fn pull_request_source(branch: &str) -> String {
 pub fn pull_request_people_need_write(repository: &str) -> String {
     format!("Reviewers and labels need write access to {repository}")
 }
+pub const NEW_PR_NO_LABELS: &str = "This repository has no labels";
+pub const NEW_PR_NO_REVIEWER_MATCH: &str = "No account matches";
 pub const NEW_PR_REVIEWERS_FIELD: &str = "Reviewers";
 pub const NEW_PR_LABELS_FIELD: &str = "Labels";
 pub const NEW_PR_TEMPLATE_UNREADABLE: &str =

@@ -564,6 +564,7 @@ impl RepositoryView {
                 self.load_working_stats(generation, target, cx);
                 if target == WorkingTarget::Current {
                     self.expect_head_move(previous_head, cx);
+                    self.forget_ended_conflicts(cx);
                     self.refresh_coupling(cx);
                     self.load_ownership_gaps(cx);
                     if let Some(summary) = summary_for_preview {

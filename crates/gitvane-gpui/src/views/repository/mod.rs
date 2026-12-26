@@ -589,6 +589,9 @@ pub struct RepositoryView {
     drag: Option<SplitDrag>,
     commands: CommandsModel,
     operations: OperationsModel,
+    conflict_pause: Option<Task<()>>,
+    conflict_write: Option<tokio::sync::watch::Receiver<()>>,
+    conflicts_may_be_kept: bool,
     undo: crate::model::UndoModel,
     undo_modal: modal_focus::ModalFocus,
     local_pull_request_modal: modal_focus::ModalFocus,
@@ -705,6 +708,7 @@ impl RepositoryView {
             )
         });
         cx.observe(&preview_host, |_, _, cx| cx.notify()).detach();
+        cx.on_app_quit(|view, _| view.finish_conflict_writes()).detach();
         let mut view = Self {
             history_scopes: HistoryScopes::new(&cx.entity(), &messages, cx),
             runtime,
@@ -907,6 +911,9 @@ impl RepositoryView {
             drag: None,
             commands: CommandsModel::default(),
             operations: OperationsModel::default(),
+            conflict_pause: None,
+            conflict_write: None,
+            conflicts_may_be_kept: true,
             undo: crate::model::UndoModel::default(),
             undo_modal: modal_focus::ModalFocus::new(cx),
             local_pull_request_modal: modal_focus::ModalFocus::new(cx),
@@ -1054,7 +1061,8 @@ impl RepositoryView {
         clear
     }
 
-    pub fn close_given_up_conflicts(&mut self) {
+    pub fn close_given_up_conflicts(&mut self, cx: &mut Context<Self>) {
+        self.forget_conflict_choices(cx);
         self.operations.close_conflicts();
     }
 

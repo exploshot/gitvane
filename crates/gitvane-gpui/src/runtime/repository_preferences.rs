@@ -21,6 +21,37 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { store::put_terminal_panel_height(&store, height) })
     }
 
+    pub fn conflict_choices(&self, path: PathBuf) -> RuntimeFuture<Option<String>> {
+        self.on_session(move |session| async move {
+            let (store, worktree) = (session.store(), path_text(&path)?.to_owned());
+            run_blocking(PANE_LAYOUT_OPERATION, move || {
+                store::get_conflict_choices(&store, &worktree)
+            })
+            .await
+        })
+    }
+
+    pub fn keep_conflict_choices(
+        &self,
+        path: PathBuf,
+        kept: Option<String>,
+        mut previous: Option<tokio::sync::watch::Receiver<()>>,
+    ) -> (RuntimeFuture<()>, tokio::sync::watch::Receiver<()>) {
+        let (done, finished) = tokio::sync::watch::channel(());
+        let writing = self.on_session(move |session| async move {
+            let _done = done;
+            while let Some(last) = &mut previous
+                && last.changed().await.is_ok()
+            {}
+            let (store, worktree) = (session.store(), path_text(&path)?.to_owned());
+            run_blocking(PANE_LAYOUT_OPERATION, move || {
+                store::put_conflict_choices(&store, &worktree, kept)
+            })
+            .await
+        });
+        (writing, finished)
+    }
+
     pub fn pane_layout(
         &self,
         path: PathBuf,

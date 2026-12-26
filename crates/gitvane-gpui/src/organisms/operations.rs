@@ -86,8 +86,12 @@ pub fn operations_toolbar(
         .children(
             ACTIVE_BUTTONS
                 .into_iter()
-                .filter(|(_, _, action)| {
-                    data.offers(*action) && !(change_there && *action == OperationAction::Continue)
+                .filter(|(_, _, action)| match data.operation() {
+                    None => *action == OperationAction::Conflicts,
+                    Some(_) => {
+                        data.offers(*action)
+                            && !(change_there && *action == OperationAction::Continue)
+                    }
                 })
                 .map(|(slug, label, action)| {
                     div().debug_selector(|| operation_button_id(slug).to_string()).child(

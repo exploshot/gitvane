@@ -41,7 +41,7 @@ impl AppShell {
     fn drop_given_up_work(&mut self, given_up: &[EntityId], cx: &mut Context<Self>) {
         for open in self.tabs.tabs() {
             if let Some(view) = open.view().filter(|view| given_up.contains(&view.entity_id())) {
-                view.update(cx, |view, _| view.close_given_up_conflicts());
+                view.update(cx, |view, cx| view.close_given_up_conflicts(cx));
             }
             if let Some(review) =
                 open.review().filter(|review| given_up.contains(&review.entity_id()))

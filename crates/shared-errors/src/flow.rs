@@ -2,6 +2,10 @@
 pub enum FlowRejection {
     #[error("flow schema version is unsupported")]
     Version,
+    #[error("release steps and agent steps cannot be in one flow")]
+    ReleaseMixed,
+    #[error("releases run only for a repository on this computer, from an approved list")]
+    ReleaseNotAvailableHere,
     #[error("flow id or name is invalid")]
     Identity,
     #[error("flow limits are outside supported bounds")]

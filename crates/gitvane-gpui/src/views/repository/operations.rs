@@ -1191,6 +1191,31 @@ impl RepositoryView {
         });
     }
 
+    pub(crate) fn open_release_conflict(
+        &mut self,
+        request: BranchIntegrationRequest,
+        cx: &mut Context<Self>,
+    ) {
+        let loading = self.runtime.read_operation(
+            self.path.clone(),
+            ReadOperation::BranchIntegrationSessions {},
+            ReadResult::into_branch_integration_sessions,
+        );
+        self.spawn_loading(copy::JOB_LOADING_SESSIONS, loading, cx, move |view, outcome, cx| {
+            let sessions = match outcome {
+                Ok(sessions) => sessions,
+                Err(error) => {
+                    return view.report_operation_error(copy::SESSIONS_LOAD_FAILED, &error, cx);
+                }
+            };
+            let found = sessions.iter().find(|session| session.request == request).cloned();
+            view.operations.sessions = sessions;
+            if let Some(session) = found {
+                view.replace_conflicts(ConflictScope::Session(Box::new(session)), cx);
+            }
+        });
+    }
+
     fn open_conflicts(&mut self, scope: ConflictScope, cx: &mut Context<Self>) {
         let epoch = self.operations.begin_conflicts_load();
         let loading = match &scope {

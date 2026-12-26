@@ -43,7 +43,7 @@ pub fn allowed_flow_decisions(execution: &FlowExecution) -> Vec<FlowDecision> {
     if state == FlowExecutionState::WaitingReview {
         decisions.extend([FlowDecision::Approve, FlowDecision::Reject]);
     }
-    if resumable(execution) {
+    if resumable(execution) && execution.release.is_none() {
         decisions.push(FlowDecision::Resume);
     }
     if !matches!(
@@ -358,6 +358,10 @@ impl FlowRunsModel {
 
     pub fn count(&self) -> usize {
         self.executions.len()
+    }
+
+    pub fn execution(&self, id: &str) -> Option<&FlowExecution> {
+        self.executions.iter().find(|execution| execution.id == id)
     }
 
     pub fn set_executions(&mut self, executions: Vec<FlowExecution>) {

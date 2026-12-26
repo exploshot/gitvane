@@ -955,6 +955,7 @@ fn build_plan(
                 kind,
                 operation: TransportOperation::PushRefspec {
                     request: PushRefspecRequest {
+                        expected_address_digest: None,
                         skip_lfs_push: false,
                         expected_local_oid: None,
                         remote_name: remote_name.clone(),

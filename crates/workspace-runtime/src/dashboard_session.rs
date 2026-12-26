@@ -49,6 +49,7 @@ use crate::reads::{
     LaneReadRequest, ReadOperation, ReadResult, ReadServices, execute_read, execute_read_in_lane,
 };
 use crate::recent_repositories::{self, LiveLocations, RemoteSessions};
+use crate::release_local::ReleaseJobs;
 use crate::repository_command_options;
 use crate::repository_scope::RestoredGrant;
 use crate::repository_scope::{
@@ -372,6 +373,19 @@ impl DashboardSession {
         self
     }
 
+    pub fn release_jobs(
+        &self,
+        vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
+    ) -> Result<ReleaseJobs> {
+        Ok(ReleaseJobs {
+            scope: Arc::clone(&self.scope),
+            scheduler: Arc::clone(&self.scheduler),
+            gate: Arc::clone(&self.gate),
+            vault,
+            data_dir: crate::app_data::app_data_dir()?,
+        })
+    }
+
     pub fn read_services(&self) -> ReadServices {
         self.services.clone()
     }
@@ -490,6 +504,11 @@ impl DashboardSession {
         job: Option<JobId>,
     ) -> Result<MutationResult> {
         if let Some(endpoint) = remote_endpoint(&path) {
+            if matches!(&operation, MutationOperation::PromoteBranch { .. }) {
+                return Err(Error::Flow {
+                    reason: shared_errors::FlowRejection::ReleaseNotAvailableHere,
+                });
+            }
             let outcome = self.reopen.mutate(endpoint.clone(), operation).await;
             if !matches!(outcome, Ok(MutationResult::StoreLfsObject(false))) {
                 let only_failed = matches!(outcome, Ok(MutationResult::StoreLfsObject(true)));
@@ -857,6 +876,11 @@ impl DashboardSession {
         job: Option<JobId>,
     ) -> Result<ReadResult> {
         if let Some(endpoint) = remote_endpoint(&path) {
+            if matches!(&operation, ReadOperation::ReleasePlan { .. }) {
+                return Err(Error::Flow {
+                    reason: shared_errors::FlowRejection::ReleaseNotAvailableHere,
+                });
+            }
             return self.reopen.read(endpoint, operation, JobLane::Interactive).await;
         }
         self.execute_local_read(path, operation, job, self.services.clone()).await
@@ -888,6 +912,11 @@ impl DashboardSession {
         credentials: Arc<dyn CredentialSource>,
     ) -> Result<ReadResult> {
         if let Some(endpoint) = remote_endpoint(&path) {
+            if matches!(&operation, ReadOperation::ReleasePlan { .. }) {
+                return Err(Error::Flow {
+                    reason: shared_errors::FlowRejection::ReleaseNotAvailableHere,
+                });
+            }
             return self.reopen.read(endpoint, operation, JobLane::Interactive).await;
         }
         let services =

@@ -12,6 +12,7 @@ use crate::commands::flow::{FlowCommand, FlowEditCommand, FlowRunCommand, saved_
 use crate::reply::Failure;
 use crate::{Command, GlobalArgs};
 
+const PERSON_MUST_RELEASE: &str = "a person has to approve a release";
 const ANTIGRAVITY_REFUSED: &str = "MCP tools cannot choose Antigravity for a run";
 
 fn antigravity_refused() -> Error {
@@ -62,7 +63,17 @@ async fn admit_run_resume(run_id: &str) -> Result<(), Error> {
     admit_resume(run_paid_by_key(&store, &record).await?)
 }
 
+async fn admit_flow_drive(id: &str) -> Result<(), Error> {
+    let store = store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?;
+    let execution = store.get_flow_execution(id.to_owned()).await?;
+    if execution.release.is_some() {
+        return Err(Error::Validation { reason: PERSON_MUST_RELEASE.to_owned() });
+    }
+    Ok(())
+}
+
 async fn admit_flow_resume(id: &str) -> Result<(), Error> {
+    admit_flow_drive(id).await?;
     let store = store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?;
     let execution = store.get_flow_execution(id.to_owned()).await?;
     let run_ids = execution.nodes.iter().flat_map(|node| node.run_ids()).cloned().collect();
@@ -75,6 +86,9 @@ pub(crate) async fn admit_model_accounts(
     global: &GlobalArgs,
 ) -> Result<(), Failure> {
     match command {
+        Command::Flow { command: FlowCommand::Run { command: FlowRunCommand::Release(_) } } => {
+            return Err(Error::Validation { reason: PERSON_MUST_RELEASE.to_owned() }.into());
+        }
         Command::Agent { command: AgentCommand::Run { command: RunCommand::Resume { .. } } }
         | Command::Flow { command: FlowCommand::Run { command: FlowRunCommand::Resume { .. } } }
             if global.remote.is_some() =>
@@ -82,6 +96,18 @@ pub(crate) async fn admit_model_accounts(
             let reason = ModelKeyRefusal::PersonMustResumeRemote;
             return Err(Error::ModelKeyRefused { reason }.into());
         }
+        Command::Flow {
+            command:
+                FlowCommand::Approve(driven)
+                | FlowCommand::Reject(driven)
+                | FlowCommand::Stop(driven)
+                | FlowCommand::Run {
+                    command:
+                        FlowRunCommand::Approve(driven)
+                        | FlowRunCommand::Reject(driven)
+                        | FlowRunCommand::Stop(driven),
+                },
+        } if global.remote.is_none() => admit_flow_drive(&driven.id).await?,
         Command::Agent {
             command: AgentCommand::Run { command: RunCommand::Resume { run_id, .. } },
         } => admit_run_resume(run_id).await?,

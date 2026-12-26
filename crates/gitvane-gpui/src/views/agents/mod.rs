@@ -45,8 +45,8 @@ use crate::molecules::DialogFocus;
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_metrics, agent_mode_header,
     agent_run_confirmation, agent_run_inspector, agent_run_list, agent_task_dialog,
-    flow_decision_confirmation, flow_rail, flow_run_dialog, flow_side_panel, flow_workspace,
-    sync_console,
+    flow_decision_confirmation, flow_rail, flow_run_dialog, flow_side_panel, flow_step_dialog,
+    flow_workspace, release_start_modal, sync_console,
 };
 use crate::picker::{file_options, picked_paths};
 use crate::runtime::RuntimeFuture;
@@ -61,6 +61,7 @@ use shared_types::flow::FlowRecord;
 mod channels;
 mod dispatch;
 mod environment;
+mod release;
 mod reload_state;
 mod setup;
 mod start_question;
@@ -69,6 +70,8 @@ mod surfaces;
 pub struct AgentSetupSettingsRequested(pub ManagedPage);
 
 impl EventEmitter<AgentSetupSettingsRequested> for AgentsView {}
+
+pub use release::ReleaseFollowUp;
 
 pub struct AgentWorktreeRequested(pub PathBuf);
 
@@ -91,6 +94,7 @@ pub struct AgentsView {
     task_focus: FocusHandle,
     start_question: AgentStartQuestionModel,
     question_focus: DialogFocus,
+    release_focus: DialogFocus,
     published_attention: Option<String>,
     run_owner: Option<Arc<RunOwner>>,
     calls_in_flight: bool,
@@ -147,6 +151,7 @@ impl AgentsView {
             task_focus: cx.focus_handle(),
             start_question: AgentStartQuestionModel::default(),
             question_focus: DialogFocus::new(cx),
+            release_focus: DialogFocus::new(cx),
             published_attention: None,
             run_owner: None,
             calls_in_flight: false,
@@ -1360,6 +1365,9 @@ impl AgentsView {
                 self.edit(cx, |model| model.add_node(kind, centre));
             }
             FlowAction::DeleteSelected => self.edit(cx, FlowLibraryModel::delete_selected),
+            FlowAction::TogglePromotionMode => {
+                self.edit(cx, FlowLibraryModel::toggle_promotion_mode)
+            }
             FlowAction::SaveDraft => self.save_draft(cx),
             FlowAction::SaveVersion => self.save_version(cx),
             FlowAction::Validate => self.validate(cx),
@@ -1416,7 +1424,16 @@ impl AgentsView {
             FlowAction::ToggleMore => self.model.toggle_more(),
             FlowAction::CloseMore => self.model.close_more(),
             FlowAction::ToggleSection(section) => self.model.toggle_section(section),
-            FlowAction::OpenRun => self.edit(cx, FlowLibraryModel::open_run),
+            FlowAction::OpenRun => match self.model.release_version() {
+                Some(subject) => {
+                    self.model.open_release(subject);
+                    self.preview_release(cx);
+                }
+                None => self.edit(cx, FlowLibraryModel::open_run),
+            },
+            FlowAction::Release(action) => self.release_action(action, cx),
+            FlowAction::EditStep => self.model.set_step_form(true),
+            FlowAction::CloseStep => self.model.set_step_form(false),
             FlowAction::CloseRun => self.model.discard_run(),
             FlowAction::TogglePlan => self.model.toggle_plan(),
             FlowAction::SelectRepository(index) => self.model.select_repository(index),
@@ -1653,6 +1670,8 @@ impl Render for AgentsView {
         let asking =
             self.runs.mode() == AgentsMode::Runs && self.start_question.question().is_some();
         self.question_focus.follow_inside(asking, window, cx);
+        let modal_open = self.model.release().is_open() || self.model.editing_step();
+        self.release_focus.follow_inside(modal_open, window, cx);
         let row = || div().flex().size_full();
         let pane = |row: Div| div().flex_1().min_h_0().child(row);
         let body = match self.runs.mode() {
@@ -1724,6 +1743,8 @@ impl Render for AgentsView {
                         ),
                 )
                 .children(flow_run_dialog(&self.model, &on_action))
+                .children(release_start_modal(&self.model, &self.release_focus.trap, &on_action))
+                .children(flow_step_dialog(&self.model, &self.release_focus.trap, &on_action))
                 .children(flow_decision_confirmation(&self.model, &on_action))
             }
         };

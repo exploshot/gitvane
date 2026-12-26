@@ -63,7 +63,10 @@ fn run_field(
     )
 }
 
-fn repository_choices(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
+pub(super) fn repository_choices(
+    model: &FlowLibraryModel,
+    on_action: &ActionHandler<FlowAction>,
+) -> Div {
     let selected = model.run().repository();
     let buttons = model.repositories().iter().enumerate().map(|(index, choice)| {
         let on_click = action_click(on_action, FlowAction::SelectRepository(index));

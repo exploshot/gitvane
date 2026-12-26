@@ -436,6 +436,7 @@ fn a_toolbar_push_takes_the_configured_target() {
         source_branch: format!("refs/heads/{source}"),
         destination_branch: "other".to_owned(),
         expected_remote_oid: None,
+        expected_address_digest: None,
         skip_lfs_push: false,
         no_verify: false,
         lfs_allowed: Vec::new(),

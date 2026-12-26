@@ -78,6 +78,21 @@ fn decode_execution(stored: &StoredFlowExecution) -> Result<FlowExecution> {
     Ok(execution)
 }
 
+fn release_extends(
+    before: Option<&shared_types::release_flow::ReleaseRun>,
+    after: Option<&shared_types::release_flow::ReleaseRun>,
+) -> bool {
+    match (before, after) {
+        (None, None) => true,
+        (Some(before), Some(after)) => {
+            before.tag_name == after.tag_name
+                && after.approvals.starts_with(&before.approvals)
+                && after.results.starts_with(&before.results)
+        }
+        _ => false,
+    }
+}
+
 fn runs_extend(before: &[FlowNodeRun], after: &[FlowNodeRun]) -> bool {
     after.len() >= before.len()
         && before.iter().zip(after).all(|(prior, next)| {
@@ -231,6 +246,7 @@ pub(crate) fn stage_update_execution(
         || prior.definition != execution.definition
         || prior.package != execution.package
         || prior.multiplan_build_local_pr_id != execution.multiplan_build_local_pr_id
+        || !release_extends(prior.release.as_deref(), execution.release.as_deref())
         || (!prior.plan.is_empty() && prior.plan != execution.plan)
         || prior.revision != expected_revision
         || execution.revision <= expected_revision

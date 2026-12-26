@@ -558,7 +558,11 @@ impl ContextItem {
             (C::FileNotes, Some(count)) if count > 0 => copy::menu_file_notes(count),
             (C::DeleteFolderBranches, Some(count)) => copy::menu_delete_folder_branches(count),
             (C::RestoreFile, Some(count)) if count > 1 => copy::menu_discard_files(count),
-            (C::StageFile | C::UnstageFile | C::IgnoreFile, Some(count)) if count > 1 => {
+            (C::CopyPath, Some(count)) if count > 1 => copy::menu_copy_paths(count),
+            (C::StashUntrackedFiles, Some(count)) if count > 1 => copy::menu_stash_untracked(count),
+            (C::StageFile | C::UnstageFile | C::IgnoreFile | C::StashFiles, Some(count))
+                if count > 1 =>
+            {
                 copy::menu_on_files(self.command.label(), count)
             }
             (C::DeleteFolderRemoteBranches, Some(count)) => {
@@ -990,10 +994,12 @@ fn acted_count(target: &ContextTarget, command: ContextCommand) -> Option<usize>
     if command == C::CherryPick {
         return picks_of(target).map(|picks| picks.commits.len());
     }
-    let ContextTarget::WorkingFile { chosen, .. } = target else {
+    let ContextTarget::WorkingFile { chosen, stash, .. } = target else {
         return None;
     };
     match command {
+        C::CopyPath => Some(chosen.all.len()),
+        C::StashFiles | C::StashUntrackedFiles => Some(stash.paths.len()),
         C::RestoreFile => Some(chosen.restorable.len()),
         C::StageFile | C::UnstageFile => Some(chosen.moving),
         C::IgnoreFile => Some(chosen.ignorable),
@@ -1828,7 +1834,10 @@ impl ContextMenu {
             _ => subject(&open.target)?,
         };
         Some(ManagementConfirmation {
-            title: confirm.command.label(),
+            title: match confirm.command {
+                C::RestoreFile => copy::DISCARD_CHANGES_TITLE,
+                command => command.label(),
+            },
             warning: match acted_count(&open.target, confirm.command) {
                 Some(count) if confirm.command == C::RestoreFile && count > 1 => {
                     copy::DISCARD_FILES_WARNING
@@ -1940,9 +1949,17 @@ impl ContextMenu {
             return ConsequenceView::unconfirmed();
         }
         let preview = self.open.as_ref().and_then(|open| open.preview.as_ref());
-        match preview.map(|preview| &preview.read) {
+        let view = match preview.map(|preview| &preview.read) {
             Some(read) => ConsequenceView::of(read),
             None => ConsequenceView::none(),
+        };
+        match self.open.as_ref().map(|open| (open.confirm, &open.target)) {
+            Some((Some(confirm), ContextTarget::WorkingFile { chosen, .. }))
+                if confirm.command == C::RestoreFile && chosen.restorable.len() > 1 =>
+            {
+                view.listing(&chosen.restorable)
+            }
+            _ => view,
         }
     }
 

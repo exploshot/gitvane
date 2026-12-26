@@ -21,10 +21,12 @@ impl Render for RepositoryView {
         if matches!(self.state, RepositoryState::Ready(_)) {
             self.keep_selection_in_view();
             self.graph_columns.set_lane_count(self.graph.lane_count());
+            let right = match self.management_docked() {
+                true => theme::MANAGEMENT_OVERLAY_WIDTH_PX,
+                false => self.inspector.rendered_width(),
+            };
             self.graph_columns.set_available(
-                crate::views::stage_width(window)
-                    - self.sidebar.rendered_width()
-                    - self.inspector.rendered_width(),
+                crate::views::stage_width(window) - self.sidebar.rendered_width() - right,
             );
             self.open_probe.mark(REPOSITORY_FIRST_RENDER_EVENT);
             if !self.graph.is_empty() {

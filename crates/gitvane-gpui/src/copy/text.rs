@@ -17,6 +17,11 @@ pub const MARKDOWN_REMOTE_IMAGE_BLOCKED: &str = "Pictures in release notes are n
 static HOME: LazyLock<Option<std::path::PathBuf>> =
     LazyLock::new(|| std::env::var_os(HOME_VARIABLE).map(std::path::PathBuf::from));
 
+pub fn as_sentence(text: &str) -> String {
+    let first = text.chars().next().into_iter().flat_map(char::to_uppercase);
+    first.chain(text.chars().skip(1)).chain(['.']).collect()
+}
+
 pub fn home_relative(path: impl AsRef<std::path::Path>) -> String {
     let path = path.as_ref();
     let below = HOME

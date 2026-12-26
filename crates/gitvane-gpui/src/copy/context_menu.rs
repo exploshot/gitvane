@@ -78,6 +78,16 @@ pub fn menu_discard_files(count: usize) -> String {
     format!("Discard {count} files")
 }
 
+pub const DISCARD_CHANGES_TITLE: &str = "Discard changes";
+
+pub fn menu_copy_paths(count: usize) -> String {
+    format!("Copy {count} paths")
+}
+
+pub fn menu_stash_untracked(count: usize) -> String {
+    format!("Stash {count} files, untracked included")
+}
+
 pub fn menu_on_files(verb: &str, count: usize) -> String {
     format!("{verb} {count} files")
 }

@@ -201,6 +201,7 @@ pub fn terminal_search_bar(
             }
         })
         .h(px(theme::TERMINAL_SEARCH_BAR_HEIGHT_PX))
+        .bg(rgb(theme::palette().surface_raised))
         .child(
             div().w(px(theme::CHECK_LOG_FIND_WIDTH_PX)).flex_none().child(
                 text_input(
@@ -294,6 +295,7 @@ fn program_confirmation(
         prefer_revert: false,
         rewrites_published: false,
         reserves_space: true,
+        listed: Vec::new(),
     };
     trapped_modal(
         labelled_confirmation(

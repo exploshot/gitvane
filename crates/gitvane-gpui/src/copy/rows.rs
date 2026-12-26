@@ -27,18 +27,21 @@ pub const PERMISSION_DENIED: &str =
 pub fn folder_denied(path: impl AsRef<std::path::Path>) -> String {
     format!(
         "macOS blocked access to {}. Allow GitVane under System Settings > Privacy & Security > Files and Folders, then open it again.",
-        super::home_relative(path)
+        super::home_relative(opened_folder(path.as_ref()))
     )
 }
 #[cfg(not(target_os = "macos"))]
 pub fn folder_denied(path: impl AsRef<std::path::Path>) -> String {
     format!(
         "GitVane cannot read {}. Check the folder's permissions, then open it again.",
-        super::home_relative(path)
+        super::home_relative(opened_folder(path.as_ref()))
     )
 }
-pub fn folder_unreadable(path: impl AsRef<std::path::Path>) -> String {
-    format!("GitVane cannot read {}: check the folder's permissions", super::home_relative(path))
+fn opened_folder(path: &std::path::Path) -> &std::path::Path {
+    match path.ancestors().find(|part| part.ends_with(".git")).and_then(std::path::Path::parent) {
+        Some(folder) => folder,
+        None => path,
+    }
 }
 pub const IDENTITY_CHANGED: &str = "This folder now holds a different repository.";
 pub const ACCESS_NEEDED: &str = "Access not granted. Reopen this repository to continue.";

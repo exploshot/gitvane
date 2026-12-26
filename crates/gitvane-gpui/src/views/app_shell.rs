@@ -1192,9 +1192,8 @@ impl AppShell {
     fn report(&self, summary: impl Into<SharedString>, error: Error, cx: &mut Context<Self>) {
         let detail = match error.validation_reason() {
             Some(reason) => reason.to_owned(),
-            None => error.to_string(),
+            None => crate::messages::failure_detail(&error),
         };
-        let summary = crate::messages::failure_headline(summary, &error);
         self.messages.update(cx, |messages, cx| messages.push(summary, Some(detail), cx));
     }
 

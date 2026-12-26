@@ -160,6 +160,13 @@ pub fn labelled_confirmation(
         .child(section_title(text.title))
         .child(muted_text(SharedString::from(text.subject.clone())))
         .child(muted_text(text.warning))
+        .children((!consequence.listed.is_empty()).then(|| {
+            layout::column(layout::NORMAL)
+                .h(px(theme::CONFIRMATION_LINES_MAX_HEIGHT_PX))
+                .flex_shrink_0()
+                .scroll_y(SharedString::from(format!("{}-listed", ids.selector)))
+                .children(consequence.listed.iter().cloned().map(muted_text))
+        }))
         .map(|panel| {
             let lines = consequence_text(consequence);
             if consequence.reserves_space {

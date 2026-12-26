@@ -141,16 +141,6 @@ pub fn failure_detail(error: &Error) -> String {
     }
 }
 
-pub fn failure_headline(summary: impl Into<SharedString>, error: &Error) -> SharedString {
-    match root_cause(error) {
-        Error::PreviewSourceUnavailable {
-            path,
-            reason: PreviewSourceUnavailableReason::PermissionDenied,
-        } => copy::folder_unreadable(path).into(),
-        _ => summary.into(),
-    }
-}
-
 pub fn failure_note(error: &Error) -> String {
     match root_cause(error) {
         Error::Commit { detail, .. } => output_note(copy::COMMIT_STOPPED, detail),
@@ -158,6 +148,9 @@ pub fn failure_note(error: &Error) -> String {
         Error::PushHookRejected { stderr, .. }
         | Error::ReferenceTransactionHookRejected { stderr } => {
             output_note(copy::HOOK_REFUSED, stderr)
+        }
+        Error::SubtreeMutationRefused { reason, .. } => {
+            plain_line(&copy::as_sentence(&reason.to_string()))
         }
         Error::Git { .. }
         | Error::Repo { .. }
@@ -770,7 +763,6 @@ impl MessageCentre {
             self.push_keychain(*reason, cx);
         } else if !is_superseded(error) {
             let detail = failure_detail(error);
-            let summary = failure_headline(summary, error);
             self.push_noted(summary, &failure_note(error), &detail, action, cx);
         }
     }

@@ -14,7 +14,7 @@ use shared_types::{
     CommitMoveDirection, DiscardCaptureOutcome, IntegrationLeftover,
 };
 
-use super::{RepositoryState, RepositoryView};
+use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::{ActionHandler, ScrollRegion, TextInput, text_input};
 use crate::copy;
 use crate::element_ids::{CONFLICT_RESULT_EDITOR_ID, KEY_DOWN, KEY_RIGHT, KEY_UP, KEY_Z};
@@ -226,6 +226,9 @@ impl RepositoryView {
             OperationAction::ConfirmCloseConflicts => {
                 self.operations.conflicts_leave_confirm = false;
                 self.operations.close_conflicts();
+                if std::mem::take(&mut self.conflicts_leave_resumes) {
+                    cx.emit(RepositoryEvent::Cleared);
+                }
             }
             OperationAction::CancelCloseConflicts => {
                 self.operations.conflicts_leave_confirm = false
@@ -927,6 +930,12 @@ impl RepositoryView {
                 Ok(conflicts) => {
                     if !view.operations.finish_conflicts_load(epoch, scope, &conflicts) {
                         return;
+                    }
+                    for path in view.operations.take_lost_choices() {
+                        let detail = copy::conflict_choices_lost(&path);
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push(copy::CONFLICT_CHOICES_LOST, Some(detail), cx)
+                        });
                     }
                     view.dismiss_commit_card(cx);
                     view.settle_hover(None, cx);

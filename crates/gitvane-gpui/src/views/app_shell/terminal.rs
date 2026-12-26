@@ -820,7 +820,7 @@ impl AppShell {
                 &self.terminal.question_focus.trap,
                 &self.terminal_action_handler(cx),
             )),
-            TerminalQuestion::Quit { programs } => Some(self.quit_question(programs, cx)),
+            TerminalQuestion::Quit { programs } => Some(self.programs_question(programs, cx)),
         }
     }
 
@@ -855,7 +855,7 @@ impl AppShell {
         ))
     }
 
-    fn quit_question(&self, programs: &[String], cx: &mut Context<Self>) -> AnyElement {
+    fn programs_question(&self, programs: &[String], cx: &mut Context<Self>) -> AnyElement {
         let confirm_shell = cx.entity();
         let cancel_shell = cx.entity();
         let text = ManagementConfirmation {

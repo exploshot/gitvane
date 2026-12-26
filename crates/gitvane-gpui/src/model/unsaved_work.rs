@@ -12,6 +12,14 @@ impl UnsavedWork {
         Self { saveable: false, lost: bar.unsent_text() }
     }
 
+    pub fn of_quit(composing: bool, mut lost: Vec<&'static str>) -> Self {
+        if composing {
+            lost.insert(0, copy::REVIEW_UNSENT_COMMIT_MESSAGE);
+        }
+        lost.dedup();
+        Self { saveable: false, lost }
+    }
+
     pub fn of_review(
         drafts: &ReviewDrafts,
         head_known: bool,

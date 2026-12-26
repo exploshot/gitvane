@@ -131,6 +131,7 @@ fn a_new_search_replaces_the_running_one_and_shows_only_its_own_hits() {
     let mut search = CodeSearchModel::default();
     let (first, _) = search.begin(true, "need").unwrap();
     search.add_hit(first, outcome(1, false).hits.remove(0));
+    assert!(search.begin(true, " need ").is_none());
     assert_eq!(search.hits().len(), 1);
     let (second, request) = search.begin(true, "needle").unwrap();
     assert_eq!(request.pattern, "needle");

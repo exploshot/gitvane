@@ -400,10 +400,13 @@ impl CodeSearchModel {
         history_ready: bool,
         pattern: &str,
     ) -> Option<(u64, HistorySearchRequest)> {
-        if !self.can_search(history_ready, pattern) {
+        let running = self.status == CodeSearchStatus::Searching
+            && self.answered.as_deref() == Some(pattern.trim());
+        if running || !self.can_search(history_ready, pattern) {
             return None;
         }
         self.status = CodeSearchStatus::Searching;
+        self.answered = Some(pattern.trim().to_owned());
         self.hits.clear();
         let request = HistorySearchRequest {
             mode: HistorySearchMode::Occurrences,

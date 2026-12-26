@@ -891,6 +891,7 @@ impl RepositoryView {
         impact: &RepositoryWatchImpact,
         cx: &mut Context<Self>,
     ) {
+        self.working_early &= !impact.touches_checkout();
         if self.background {
             self.held_impact.merge(impact.clone());
             return;

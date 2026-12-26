@@ -11,8 +11,8 @@ use alacritty_terminal::vte::ansi::{Processor as AnsiProcessor, Timeout};
 use crate::guard::{FilteredPiece, Guard};
 use crate::keys::{SelectionChange, SelectionKind};
 use crate::limits::{
-    MAX_COMBINING_MARKS, MAX_REPLY_BYTES, REPLY_QUEUE_BYTES, SCROLLBACK_HISTORY_CAPACITY,
-    SCROLLBACK_LINES, SCROLLBACK_TRIM_THRESHOLD,
+    MAX_COMBINING_MARKS, MAX_REPLY_BYTES, MAX_WRAPPED_LINK_ROWS, REPLY_QUEUE_BYTES,
+    SCROLLBACK_HISTORY_CAPACITY, SCROLLBACK_LINES, SCROLLBACK_TRIM_THRESHOLD,
 };
 use crate::links::{self, ColumnText, TerminalLink};
 use crate::session::GridSize;
@@ -453,7 +453,38 @@ impl Screen {
     }
 
     pub(crate) fn links_in_line(&self, line: i32) -> Vec<TerminalLink> {
-        links::find_links(&self.row_chars(line))
+        let first = self.wrapped_start(line);
+        let last = self.wrapped_end(line);
+        let columns = self.grid_size.columns;
+        let cells: Vec<char> = (first..=last).flat_map(|row| self.row_chars(row)).collect();
+        let row_start = (line - first).unsigned_abs().saturating_mul(u32::from(columns));
+        links::links_in_window(&cells, row_start, columns)
+    }
+
+    fn wraps(&self, line: i32) -> bool {
+        line >= self.topmost_line()
+            && line < self.bottommost_line()
+            && self.grid_size.columns.checked_sub(1).is_some_and(|last| {
+                self.term.grid()[Line(line)][Column(usize::from(last))]
+                    .flags
+                    .contains(alacritty_terminal::term::cell::Flags::WRAPLINE)
+            })
+    }
+
+    fn wrapped_start(&self, line: i32) -> i32 {
+        let mut first = line;
+        while line - first < MAX_WRAPPED_LINK_ROWS && self.wraps(first - 1) {
+            first -= 1;
+        }
+        first
+    }
+
+    fn wrapped_end(&self, line: i32) -> i32 {
+        let mut last = line;
+        while last - line < MAX_WRAPPED_LINK_ROWS && self.wraps(last) {
+            last += 1;
+        }
+        last
     }
 
     pub(crate) fn snapshot(&self, reuse: &mut ScreenSnapshot) {

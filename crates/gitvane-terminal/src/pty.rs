@@ -1,5 +1,5 @@
 use std::ffi::{CString, OsString};
-use std::os::fd::{BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
@@ -16,6 +16,8 @@ use crate::environment;
 use crate::session::GridSize;
 use crate::shell::ResolvedShell;
 
+#[cfg(target_os = "macos")]
+const MAX_DESCRIPTOR_SWEEP: libc::rlim_t = 65_536;
 const OPEN_CONTROL: &str = "open_control";
 const OPEN_USER: &str = "open_user";
 const RESIZE: &str = "resize";
@@ -101,6 +103,7 @@ fn close_other_descriptors(_ceiling: libc::rlim_t) -> std::io::Result<()> {
 
 #[cfg(target_os = "macos")]
 fn close_other_descriptors(ceiling: libc::rlim_t) -> std::io::Result<()> {
+    let ceiling = ceiling.min(MAX_DESCRIPTOR_SWEEP);
     let ceiling = libc::c_int::try_from(ceiling).map_err(|_| std::io::ErrorKind::InvalidInput)?;
     for descriptor in 3..ceiling {
         if unsafe { libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
@@ -149,6 +152,7 @@ pub(crate) fn spawn_child(
     directory: &Path,
     inherited: impl Iterator<Item = (OsString, OsString)>,
     descriptor_limit: Option<u64>,
+    size: GridSize,
 ) -> Result<Child, Error> {
     let environment = environment::build_environment(inherited);
     let mut limit = std::mem::MaybeUninit::<libc::rlimit>::uninit();
@@ -164,6 +168,7 @@ pub(crate) fn spawn_child(
     let stdin_fd = open_user_side(&pty.user_path)?;
     let stdout_fd = open_user_side(&pty.user_path)?;
     let stderr_fd = open_user_side(&pty.user_path)?;
+    resize_pty(pty.controller.as_fd(), size)?;
 
     let mut command = shared_types::child_environment::command(&shell.executable);
     command.arg0(&shell.arg0);

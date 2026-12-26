@@ -6,6 +6,9 @@ fn is_direction_or_invisible(character: char) -> bool {
         character,
         '\u{00AD}'
             | '\u{061C}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{2800}'
+            | '\u{FFF9}'..='\u{FFFB}'
             | '\u{180E}'
             | '\u{200B}'..='\u{200F}'
             | '\u{2028}'..='\u{202E}'

@@ -15,7 +15,8 @@ use crate::guard::FilteredPiece;
 use crate::keys::{self, KeyOutcome, KeyPress, MouseReport, ScrollBy, SelectionChange};
 use crate::limits::{
     ADVANCE_BYTES, INPUT_QUEUE_BYTES, LOCK_BUDGET, MAX_COLUMNS, MAX_ROWS, MAX_SEARCH_QUERY_CHARS,
-    MIN_COLUMNS, MIN_ROWS, READ_BYTES, RESIZE_INTERVAL, SEARCH_BATCH_LINES, TERMINAL_CLOSE_GRACE,
+    MIN_COLUMNS, MIN_ROWS, READ_BYTES, REDRAW_INTERVAL, RESIZE_INTERVAL, SEARCH_BATCH_LINES,
+    TERMINAL_CLOSE_GRACE,
 };
 use crate::links::TerminalLink;
 use crate::paste;
@@ -208,6 +209,7 @@ fn signal_groups(
         if group != own_group {
             match kill_process_group(group, signal) {
                 Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+                Err(rustix::io::Errno::PERM) if child.ended.is_some() => {}
                 Err(error) => {
                     first_error.get_or_insert_with(|| error.into());
                 }
@@ -262,6 +264,8 @@ fn reader_loop(lifetime: &mut IoLifetime) -> std::io::Result<()> {
     let mut close_deadline = None;
     let mut drain_deadline = None;
     let mut last_resize: Option<Instant> = None;
+    let mut last_redraw: Option<Instant> = None;
+    let mut redraw_pending = false;
     loop {
         if shared.closing.load(Ordering::Acquire) && close_deadline.is_none() {
             log_failure("signal", signal_groups(shared, &lifetime.controller, Signal::HUP));
@@ -306,14 +310,17 @@ fn reader_loop(lifetime: &mut IoLifetime) -> std::io::Result<()> {
                     if bell {
                         shared.pending_bell.store(true, Ordering::Release);
                     }
-                    if changed || bell {
-                        notify(shared);
-                    }
+                    redraw_pending |= changed || bell;
                 }
             }
             Err(rustix::io::Errno::AGAIN) if ended && close_deadline.is_none() => return Ok(()),
             Err(rustix::io::Errno::AGAIN) => {}
             Err(error) => return Err(error.into()),
+        }
+        if redraw_pending && last_redraw.is_none_or(|last| last.elapsed() >= REDRAW_INTERVAL) {
+            notify(shared);
+            last_redraw = Some(Instant::now());
+            redraw_pending = false;
         }
         if !ended && close_deadline.is_none() {
             shared.input.lock().write(controller)?;
@@ -334,7 +341,9 @@ fn reader_loop(lifetime: &mut IoLifetime) -> std::io::Result<()> {
             None
         };
         let sync_wait = shared.screen.lock().sync_wait();
-        let timeout = [close_deadline, drain_deadline, resize_deadline]
+        let redraw_deadline =
+            last_redraw.filter(|_| redraw_pending).map(|last| last + REDRAW_INTERVAL);
+        let timeout = [close_deadline, drain_deadline, resize_deadline, redraw_deadline]
             .into_iter()
             .flatten()
             .map(|deadline| deadline.saturating_duration_since(Instant::now()))
@@ -429,7 +438,6 @@ impl Session {
         let size = validate_grid_size(request.size)?;
         let directory = validate_directory(&request.directory)?;
         let pty_pair = pty::open_pty()?;
-        pty::resize_pty(pty_pair.controller.as_fd(), size)?;
         let flags = rustix::fs::fcntl_getfl(&pty_pair.controller)
             .map_err(|error| io_error("nonblocking", error.into()))?;
         rustix::fs::fcntl_setfl(&pty_pair.controller, flags | rustix::fs::OFlags::NONBLOCK)
@@ -441,6 +449,7 @@ impl Session {
             &directory,
             request.environment.into_iter(),
             request.descriptor_limit,
+            size,
         )?;
         let controller = Arc::new(pty_pair.controller);
         let child_pid = Pid::from_child(&child);

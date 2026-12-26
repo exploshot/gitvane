@@ -195,6 +195,25 @@ fn find_file_paths(source: &ColumnText, found: &mut Vec<TerminalLink>) {
     }
 }
 
+pub(crate) fn links_in_window(cells: &[char], start: u32, columns: u16) -> Vec<TerminalLink> {
+    let end = start.saturating_add(u32::from(columns));
+    find_links(cells)
+        .into_iter()
+        .filter_map(|link| {
+            let from = u32::from(link.start_column).max(start);
+            let to = u32::from(link.end_column).min(end);
+            if from >= to {
+                return None;
+            }
+            Some(TerminalLink {
+                start_column: u16::try_from(from - start).ok()?,
+                end_column: u16::try_from(to - start).ok()?,
+                kind: link.kind,
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn find_links(row: &[char]) -> Vec<TerminalLink> {
     let source = ColumnText::build(row);
     let mut found = Vec::new();

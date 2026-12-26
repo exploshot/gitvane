@@ -35,15 +35,22 @@ fn belongs_to_group(pid: Pid, group: Pid) -> Result<bool, Error> {
 }
 
 pub(crate) fn group_process_name(group: Pid) -> Result<Option<String>, Error> {
+    let mut unnamed_member = false;
     for pid in group_candidates(group)? {
         if !belongs_to_group(pid, group)? {
             continue;
         }
-        if let Some(name) = process_name(pid)
-            && belongs_to_group(pid, group)?
-        {
-            return Ok(Some(name));
+        let name = process_name(pid);
+        if !belongs_to_group(pid, group)? {
+            continue;
         }
+        match name {
+            Some(name) => return Ok(Some(name)),
+            None => unnamed_member = true,
+        }
+    }
+    if unnamed_member {
+        return Err(inspection_error("process_name", std::io::ErrorKind::PermissionDenied.into()));
     }
     Ok(None)
 }
@@ -71,38 +78,28 @@ fn group_candidates(_group: Pid) -> Result<Vec<Pid>, Error> {
 
 #[cfg(target_os = "macos")]
 fn group_candidates(group: Pid) -> Result<Vec<Pid>, Error> {
-    let pid_size = std::mem::size_of::<libc::pid_t>();
-    let size_bytes =
-        unsafe { libc::proc_listpgrppids(group.as_raw_pid(), std::ptr::null_mut(), 0) };
-    if size_bytes < 0 {
-        return Err(inspection_error("process_list", std::io::Error::last_os_error()));
-    }
-    if size_bytes == 0 {
+    let invalid = || inspection_error("process_list", std::io::ErrorKind::InvalidData.into());
+    let listed = |count: libc::c_int| {
+        usize::try_from(count)
+            .map_err(|_| inspection_error("process_list", std::io::Error::last_os_error()))
+    };
+    let expected =
+        listed(unsafe { libc::proc_listpgrppids(group.as_raw_pid(), std::ptr::null_mut(), 0) })?;
+    if expected == 0 {
         return Ok(Vec::new());
     }
-    let capacity = usize::try_from(size_bytes)
-        .ok()
-        .map(|bytes| bytes.div_ceil(pid_size))
-        .ok_or_else(|| inspection_error("process_list", std::io::ErrorKind::InvalidData.into()))?;
-    let buffer_size = capacity
-        .checked_mul(pid_size)
+    let buffer_size = expected
+        .checked_mul(std::mem::size_of::<libc::pid_t>())
         .and_then(|bytes| libc::c_int::try_from(bytes).ok())
-        .ok_or_else(|| inspection_error("process_list", std::io::ErrorKind::InvalidData.into()))?;
-    let mut pids = vec![0; capacity];
-    let written = unsafe {
+        .ok_or_else(invalid)?;
+    let mut pids = vec![0; expected];
+    let written = listed(unsafe {
         libc::proc_listpgrppids(group.as_raw_pid(), pids.as_mut_ptr().cast(), buffer_size)
-    };
-    if written < 0 {
-        return Err(inspection_error("process_list", std::io::Error::last_os_error()));
+    })?;
+    if written > pids.len() {
+        return Err(invalid());
     }
-    let written_pids = usize::try_from(written)
-        .ok()
-        .map(|bytes| bytes.div_ceil(pid_size))
-        .ok_or_else(|| inspection_error("process_list", std::io::ErrorKind::InvalidData.into()))?;
-    if written_pids > pids.len() {
-        return Err(inspection_error("process_list", std::io::ErrorKind::InvalidData.into()));
-    }
-    pids.truncate(written_pids);
+    pids.truncate(written);
     Ok(pids.into_iter().filter_map(Pid::from_raw).collect())
 }
 
@@ -133,7 +130,7 @@ pub(crate) fn process_working_directory(pid: Pid) -> Option<PathBuf> {
 #[cfg(target_os = "macos")]
 pub(crate) fn process_name(pid: Pid) -> Option<String> {
     let raw_pid = pid.as_raw_pid();
-    let mut buffer = [0_u8; libc::MAXCOMLEN as usize * 2];
+    let mut buffer = [0_u8; libc::MAXCOMLEN * 2];
     let written =
         unsafe { libc::proc_name(raw_pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
     if written <= 0 {

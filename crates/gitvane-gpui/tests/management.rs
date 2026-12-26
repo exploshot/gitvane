@@ -4,8 +4,8 @@ use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     ConsequenceRead, HealthTableRow, HistoryPurgeModel, Listing, ManagementAction, ManagementBody,
     ManagementModel, ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal, PurgeStep,
-    PurgeTarget, SubmodulePage, mutation_unavailable_reason, remove_worktree_plan, repository_name,
-    worktree_entries,
+    PurgeTarget, SubmodulePage, SubtreeMode, mutation_unavailable_reason, remove_worktree_plan,
+    repository_name, worktree_entries,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::history_purge::{

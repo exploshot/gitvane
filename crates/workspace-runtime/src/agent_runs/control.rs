@@ -190,7 +190,14 @@ impl RunServices {
             })?;
         let proof = runner
             .recover_lost(record.run.run_id, record.run.attempt, old_fence)
-            .await?
+            .await
+            .map_err(|error| match error {
+                Error::Agent { .. } => {
+                    tracing::warn!(%error, "a blocked run could not be proven stopped");
+                    run_error(AgentRunError::StopUnconfirmed { run_id: record.run.run_id.to_hex() })
+                }
+                other => other,
+            })?
             .ok_or_else(|| {
                 run_error(AgentRunError::StopUnconfirmed { run_id: record.run.run_id.to_hex() })
             })?;

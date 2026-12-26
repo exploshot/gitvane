@@ -36,7 +36,6 @@ const EVENT_KIND: &str = "Event";
 const TRACKER_NAME: &str = "YouTrack";
 const MAX_REFUSAL_CHARS: usize = 500;
 const STATE_VALUES_REJECTED: &str = "state values";
-const ISSUE_KEY_SEPARATOR: char = '-';
 const STATE_KIND: &str = "StateIssueCustomField";
 const ENUM_KIND: &str = "SingleEnumIssueCustomField";
 const USER_KIND: &str = "SingleUserIssueCustomField";

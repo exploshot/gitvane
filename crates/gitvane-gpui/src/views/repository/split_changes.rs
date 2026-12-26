@@ -10,7 +10,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 use super::modal_focus::ModalFocus;
 use super::working_changes::commit_moment;
 use super::*;
-use crate::model::{SplitAction, SplitModel};
+use crate::model::{DiscardRetry, DiscardSaveRequired, SplitAction, SplitModel};
 use crate::organisms::{SplitHandler, SplitModal, split_modal};
 
 pub(super) struct SplitDialog {
@@ -59,6 +59,19 @@ impl RepositoryView {
         self.split.modal.open();
         self.load_split(cx);
         cx.notify();
+    }
+
+    pub(super) fn reopen_split(&mut self, prompt: &DiscardSaveRequired) {
+        let DiscardRetry::Mutation(mutation) = &prompt.retry else {
+            return;
+        };
+        let asked_to_split = mutation.operations.iter().any(|operation| {
+            matches!(operation.guarded(), MutationOperation::CreateSplitCommits { .. })
+        });
+        if asked_to_split && self.split.model.is_some() {
+            self.split.open = true;
+            self.split.modal.open();
+        }
     }
 
     fn load_split(&mut self, cx: &mut Context<Self>) {

@@ -809,6 +809,23 @@ fn split_leaves_an_index_that_someone_else_changed() {
 }
 
 #[test]
+fn unstaging_everything_lets_a_split_with_a_left_index_be_undone() {
+    let fixture = Fixture::new(&numbered(3, false));
+    fixture.write(&numbered(3, true));
+    git_engine::stage_file(fixture.path(), "file").unwrap();
+    let index = fixture.index_content();
+    fixture.hook("pre-commit", "echo theirs > notes; git add -- notes; exit 1");
+    let outcome = fixture.create(&fixture.request(vec![vec![1], vec![2]])).unwrap();
+    assert!(outcome.commits.is_empty());
+    assert!(outcome.stopped.unwrap().detail.contains("unstage everything first"));
+    assert!(fixture.undo().is_err());
+    git(&fixture, &["reset", "-q"]);
+    fixture.undo().unwrap();
+    assert_eq!(fixture.head(), fixture.head);
+    assert_eq!(fixture.index_content(), index);
+}
+
+#[test]
 fn a_file_replacing_a_directory_needs_the_removal_first_or_together() {
     let fixture = Fixture::new(&numbered(1, false));
     std::fs::create_dir(fixture.root.path().join("a")).unwrap();

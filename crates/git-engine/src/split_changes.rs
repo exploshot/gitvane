@@ -32,7 +32,9 @@ const MEMORY_OBJECT_PRIORITY: i32 = 10;
 const MAX_CHANGED_PATHS: usize = MAX_SPLIT_BLOCKS * 2;
 const HEAD_REF: &str = "HEAD";
 const BISECT_START: &str = "BISECT_START";
-const INDEX_MOVED: &str = "the index changed while splitting; it was left as it is";
+const INDEX_MOVED: &str = "the index changed while splitting";
+const INDEX_LEFT: &str =
+    "The staged changes were left as they are. To undo the split, unstage everything first.";
 const FILE_DIRECTORY: &str =
     "a file replaces a directory or the reverse; commit the removal first or together";
 const INVALID_SIGNATURE: &str = "split commit signature is malformed";
@@ -125,7 +127,7 @@ pub fn create_split_commits(
     }
     let staged = crate::commit::staged_tree(&repo, failed)?.id();
     let mut trees = planned.clone();
-    trees.extend([snapshot.full, staged]);
+    trees.extend([snapshot.base, snapshot.full, staged]);
     let mut ledger = SplitLedger::begin(repo_path, environment, &trees)?;
     let recovery = ledger.id().to_owned();
     let run = Run { path: repo_path, repo: &repo, snapshot: &snapshot, environment, checkpoint };
@@ -292,6 +294,9 @@ fn run_commits(
                 detail: detail.to_owned(),
             }));
         }
+    }
+    if !published && let Some(stop) = &mut progress.outcome.stopped {
+        stop.detail = format!("{}. {INDEX_LEFT}", stop.detail);
     }
     progress.outcome.rest = snapshot
         .listing

@@ -58,6 +58,9 @@ impl SplitModel {
     }
 
     pub fn relist(&mut self, listing: SplitBlocks) {
+        if listing.fingerprint == self.listing.fingerprint {
+            return;
+        }
         for card in &mut self.commits {
             card.blocks.clear();
         }

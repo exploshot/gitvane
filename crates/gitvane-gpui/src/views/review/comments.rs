@@ -387,7 +387,6 @@ impl ReviewView {
         unsent: UnsentReview,
         cx: &mut Context<Self>,
     ) {
-        let number = request.number;
         let verdict = unsent.verdict;
         let queueing = self.runtime.queue_provider_review(request);
         self.spawn_tracked(None, queueing, cx, move |view, outcome, cx| match outcome {

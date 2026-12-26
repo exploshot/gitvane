@@ -17,6 +17,7 @@ use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
+use crate::views;
 
 const PIN_COMMAND: &str = "pr.cache.pin";
 const UNPIN_COMMAND: &str = "pr.cache.unpin";

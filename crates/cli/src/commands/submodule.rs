@@ -303,7 +303,10 @@ async fn update(target: &Target, path: String, token: &TokenArgs) -> Result<Outp
     )
 }
 
-async fn listing(target: &Target, command: &'static str) -> Result<SubmoduleListing, Failure> {
+async fn addressed_listing(
+    target: &Target,
+    command: &'static str,
+) -> Result<SubmoduleListing, Failure> {
     let result = target.read(ReadOperation::Submodules {}).await?;
     expect_read!(&result, Submodules(listing), command);
     Ok(listing.clone())
@@ -321,7 +324,7 @@ async fn announce_resolved(
     if !is_relative_address(written) {
         return Ok(None);
     }
-    let Some(base) = listing(target, command).await?.address_base else {
+    let Some(base) = addressed_listing(target, command).await?.address_base else {
         return Ok(None);
     };
     let resolved = String::from(resolve_address(Some(&base), written)?);
@@ -335,7 +338,7 @@ async fn announce_recorded(
     command: &'static str,
 ) -> Result<(), Failure> {
     let submodule_path = target.subproject_path_argument(path)?;
-    let listing = listing(target, command).await?;
+    let listing = addressed_listing(target, command).await?;
     let recorded = listing.entries.iter().find(|entry| entry.path == submodule_path);
     if let Some(base) = &listing.address_base
         && let Some(SubmoduleMetadata::Configured { url: Some(url), .. }) =

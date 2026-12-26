@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, FocusHandle, KeyDownEvent, SharedString, Window, div, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ScrollExt, action_click, button, edit_action, muted_text, press,
+    ActionHandler, ButtonKind, ScrollRegion, action_click, button, edit_action, muted_text, press,
     secondary_button, section_title, text_action, text_input,
 };
 use crate::copy;

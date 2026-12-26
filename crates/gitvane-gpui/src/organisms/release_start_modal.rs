@@ -3,7 +3,7 @@ use gpui::{AnyElement, Div, FocusHandle, div, px};
 use gpui_base::v_flex;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ScrollExt, action_click, action_press_if, button, edit_action,
+    ActionHandler, ButtonKind, ScrollRegion, action_click, action_press_if, button, edit_action,
     mono_text, muted_text, secondary_button, section_title, text_input,
 };
 use crate::copy;

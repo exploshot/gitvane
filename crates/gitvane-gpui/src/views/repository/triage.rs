@@ -70,6 +70,7 @@ pub(super) struct Triage {
     pub(super) inbox: Inbox,
     editor: Option<Editor>,
     limit_draft: Option<(Editor, String)>,
+    held_comments: std::collections::BTreeMap<String, String>,
     transitions: Vec<IssueTransition>,
     busy: bool,
     queue_busy: bool,
@@ -84,7 +85,33 @@ pub(super) struct Triage {
 
 impl Triage {
     pub(super) fn close(&mut self) {
-        *self = Self { generation: self.generation.wrapping_add(1), ..Self::default() };
+        self.hold_comment();
+        *self = Self {
+            generation: self.generation.wrapping_add(1),
+            held_comments: std::mem::take(&mut self.held_comments),
+            ..Self::default()
+        };
+    }
+
+    fn typed_comment(&self) -> Option<&str> {
+        let (key, field, _) = self.edit_target.as_ref()?;
+        let written = *field == JiraField::Comment && !self.input.trim().is_empty();
+        written.then_some(key.as_str())
+    }
+
+    fn hold_comment(&mut self) {
+        if let Some(key) = self.typed_comment().map(str::to_owned) {
+            self.held_comments.insert(key, self.input.clone());
+        }
+    }
+
+    pub(super) fn holds_comment(&self) -> bool {
+        !self.held_comments.is_empty() || self.typed_comment().is_some()
+    }
+
+    pub(super) fn discard_comments(&mut self) {
+        self.held_comments.clear();
+        self.edit_target = None;
     }
 
     pub(super) fn edit(&mut self, text: String) {
@@ -297,6 +324,7 @@ impl RepositoryView {
         {
             return;
         }
+        state.hold_comment();
         state.edit_target = None;
         state.limit_draft = None;
         state.input = match editor {
@@ -380,7 +408,13 @@ impl RepositoryView {
                     );
                     return;
                 }
-                String::new()
+                let mut typed = String::new();
+                if editor == Editor::Comment
+                    && let Some(held) = state.held_comments.remove(&issue.issue_id)
+                {
+                    typed = held;
+                }
+                typed
             }
         };
         state.editor = Some(editor);

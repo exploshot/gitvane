@@ -869,6 +869,7 @@ fn pending_editor(
             type_text: ReviewAction::TypeDraftEdit,
             save: ReviewAction::SaveDraftComment,
             cancel: ReviewAction::CancelDraftEdit,
+            dismiss: Some(ReviewAction::DismissDraftEdit),
             extra: None,
         },
         on_action,

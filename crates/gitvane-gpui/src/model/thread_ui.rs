@@ -345,6 +345,33 @@ pub struct ThreadCompose {
     saving: bool,
 }
 
+#[derive(Debug, Default)]
+pub struct HeldComposes(Vec<ThreadCompose>);
+
+impl HeldComposes {
+    pub fn keep(&mut self, compose: ThreadCompose) {
+        if compose.unsaved() {
+            self.0.retain(|held| held.kind != compose.kind);
+            self.0.push(compose);
+        }
+    }
+
+    pub fn resume(&mut self, kind: ThreadComposeKind, body: String) -> ThreadCompose {
+        match self.0.iter().position(|held| held.kind == kind) {
+            Some(index) => self.0.remove(index),
+            None => ThreadCompose::new(kind, body),
+        }
+    }
+
+    pub fn titles(&self) -> impl Iterator<Item = &'static str> {
+        self.0.iter().map(ThreadCompose::title)
+    }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
 impl ThreadCompose {
     pub fn new(kind: ThreadComposeKind, body: String) -> Self {
         Self { kind, opened: body.clone(), body, saving: false }

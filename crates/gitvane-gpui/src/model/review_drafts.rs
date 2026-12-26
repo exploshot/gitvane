@@ -209,6 +209,8 @@ pub struct ReviewDrafts {
     locations: Vec<CommentTarget>,
     composer: Option<DraftComposer>,
     inline: Option<InlineEdit>,
+    held_composers: Vec<(CommentTarget, String)>,
+    held_edits: Vec<InlineEdit>,
     busy: bool,
     loading: bool,
     reload_pending: bool,
@@ -405,6 +407,10 @@ impl ReviewDrafts {
 
     pub fn compose(&mut self, target: CommentTarget, surface: ComposerSurface, head: String) {
         if self.can_comment() && self.composer.is_none() && self.inline.is_none() {
+            let body = match self.held_composers.iter().position(|(held, _)| *held == target) {
+                Some(index) => self.held_composers.remove(index).1,
+                None => String::new(),
+            };
             self.composer = Some(DraftComposer {
                 surface,
                 title: copy::review_draft_composer_title(&copy::review_pending_location(
@@ -414,7 +420,7 @@ impl ReviewDrafts {
                 )),
                 target,
                 head,
-                body: String::new(),
+                body,
                 saving: false,
             });
         }
@@ -427,7 +433,35 @@ impl ReviewDrafts {
         let Some(comment) = self.draft.as_ref().and_then(|draft| draft.comments.get(index)) else {
             return;
         };
-        self.inline = Some(InlineEdit { id: comment.id.clone(), buffer: comment.body.clone() });
+        self.inline = Some(match self.held_edits.iter().position(|held| held.id == comment.id) {
+            Some(index) => self.held_edits.remove(index),
+            None => InlineEdit { id: comment.id.clone(), buffer: comment.body.clone() },
+        });
+    }
+
+    pub fn hold_composer(&mut self) {
+        if let Some(composer) = self.composer.as_ref()
+            && !composer.saving
+            && composer.written()
+        {
+            self.held_composers.retain(|(held, _)| *held != composer.target);
+            self.held_composers.push((composer.target.clone(), composer.body.clone()));
+        }
+        self.close_composer();
+    }
+
+    pub fn hold_inline_edit(&mut self) {
+        if !self.busy
+            && self.unsaved_text()
+            && let Some(edit) = self.inline.take()
+        {
+            self.held_edits.push(edit);
+        }
+        self.cancel_inline_edit();
+    }
+
+    pub fn held_text(&self) -> bool {
+        !self.held_composers.is_empty() || !self.held_edits.is_empty()
     }
 
     pub fn inline_edit(&self) -> Option<(usize, &str, Option<&'static str>)> {
@@ -480,6 +514,8 @@ impl ReviewDrafts {
     pub fn drop_unsaved_text(&mut self) {
         self.composer = None;
         self.inline = None;
+        self.held_composers.clear();
+        self.held_edits.clear();
     }
 
     pub fn composer(&self) -> Option<&DraftComposer> {
@@ -579,6 +615,7 @@ impl ReviewDrafts {
             .ok_or_else(|| refused(copy::REVIEW_DRAFT_COMMENT_MISSING))?
             .id
             .clone();
+        self.held_edits.retain(|held| held.id != id);
         self.start_mutation();
         Ok(id)
     }

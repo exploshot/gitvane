@@ -997,12 +997,15 @@ impl RepositoryView {
     }
 
     pub fn composer_holds_text(&self) -> bool {
-        self.composer.holds_text() || self.commit_suggestion.can_bring_back()
+        self.composer.holds_text()
+            || self.commit_suggestion.can_bring_back()
+            || self.triage.holds_comment()
     }
 
     pub fn discard_typed_text(&mut self) {
         self.composer = ComposerModel::default();
         self.commit_suggestion.committed();
+        self.triage.discard_comments();
         self.issues.discard_comment_drafts();
     }
 

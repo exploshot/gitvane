@@ -63,7 +63,7 @@ impl ReviewView {
         let target = target.filter(|_| self.drafts.can_comment());
         if let (Some(target), Some(head)) = (target, self.current_head()) {
             self.drafts.compose(target, surface, head);
-            self.model.form_mut().close();
+            self.model.form_mut().dismiss();
             self.drafts_changed();
         }
         cx.notify();
@@ -290,13 +290,15 @@ impl ReviewView {
     }
 
     pub(super) fn unsaved(&self) -> UnsavedWork {
-        UnsavedWork::of_review(
+        let mut work = UnsavedWork::of_review(
             &self.drafts,
             self.current_head().is_some(),
             self.thread_compose.as_ref(),
             self.model.form(),
             &self.bar,
-        )
+        );
+        work.hold(self.held_composes.titles());
+        work
     }
 
     pub(crate) fn guard_unsent_text(&mut self, cx: &mut Context<Self>) -> bool {
@@ -319,6 +321,7 @@ impl ReviewView {
     pub(super) fn discard_unsent_text(&mut self, cx: &mut Context<Self>) {
         self.confirming_discard = false;
         self.thread_compose = None;
+        self.held_composes.clear();
         self.model.form_mut().close();
         self.bar.discard_unsent_text();
         self.drafts.drop_unsaved_text();
@@ -448,12 +451,25 @@ impl ReviewView {
         {
             return;
         }
-        if self.thread_compose.is_some() {
-            self.cancel_thread_compose();
-        } else {
-            self.model.form_mut().close();
-        }
+        self.dismiss_review_dialog(cx);
         cx.notify();
+    }
+
+    pub(super) fn dismiss_review_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.thread_compose.is_some() {
+            if let Some(compose) = self.thread_compose.take_if(|compose| !compose.saving()) {
+                self.held_composes.keep(compose);
+            }
+        } else if self.drafts.dialog_composer().is_some() {
+            self.dismiss_draft_composer(cx);
+        } else {
+            self.model.form_mut().dismiss();
+        }
+    }
+
+    pub(super) fn dismiss_draft_composer(&mut self, cx: &mut Context<Self>) {
+        self.drafts.hold_composer();
+        self.cancel_draft_composer(cx);
     }
 
     pub(super) fn type_body(&mut self, body: String) {
@@ -518,7 +534,12 @@ impl ReviewView {
             return;
         }
         match target {
-            Ok((kind, body)) => self.thread_compose = Some(ThreadCompose::new(kind, body)),
+            Ok((kind, body)) => {
+                if let Some(previous) = self.thread_compose.take() {
+                    self.held_composes.keep(previous);
+                }
+                self.thread_compose = Some(self.held_composes.resume(kind, body));
+            }
             Err(error) => self.report(copy::THREAD_WRITE_FAILED, &error, cx),
         }
     }

@@ -129,6 +129,7 @@ fn comment_composer(
             cancel: RepositoryPullRequestsAction::bar(PullRequestBarAction::EditCommentDraft(
                 String::new(),
             )),
+            dismiss: None,
             extra: None,
         },
         on_action,
@@ -531,6 +532,7 @@ fn verdict_dialog(
             busy_label: copy::REVIEW_SUBMIT_CONFIRM,
             confirm: RepositoryPullRequestsAction::bar(PullRequestBarAction::SubmitVerdict),
             cancel: RepositoryPullRequestsAction::bar(PullRequestBarAction::CancelVerdict),
+            dismiss: RepositoryPullRequestsAction::bar(PullRequestBarAction::DismissVerdict),
             type_text: |text| {
                 RepositoryPullRequestsAction::bar(PullRequestBarAction::TypeVerdictBody(text))
             },

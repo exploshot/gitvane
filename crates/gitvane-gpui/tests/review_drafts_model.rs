@@ -363,3 +363,28 @@ fn a_saveable_comment_is_saved_before_the_rest_is_asked_about() {
     let work = UnsavedWork::of_review(&drafts, true, Some(&reply), &form, &bar);
     assert!(!work.saveable() && !work.is_empty());
 }
+
+#[test]
+fn a_comment_left_with_escape_comes_back_and_counts_as_unsent() {
+    use gitvane_gpui::model::{
+        CommentTarget, ComposerSurface, HeldComposes, ThreadCompose, ThreadComposeKind,
+    };
+    let mut held = HeldComposes::default();
+    let mut compose = ThreadCompose::new(ThreadComposeKind::Conversation, String::new());
+    compose.set_body("half a comment".into());
+    held.keep(compose);
+    assert_eq!(held.titles().count(), 1);
+    let resumed = held.resume(ThreadComposeKind::Conversation, String::new());
+    assert_eq!(resumed.body(), "half a comment");
+    assert!(resumed.unsaved());
+
+    let target =
+        CommentTarget { path: "a.rs".into(), side: shared_types::DiffSide::New, first: 1, line: 2 };
+    let mut drafts = ready();
+    drafts.compose(target.clone(), ComposerSurface::Diff, "head".into());
+    drafts.composer_mut().unwrap().set_body("half a line comment".into());
+    drafts.hold_composer();
+    assert!(drafts.composer().is_none() && drafts.held_text());
+    drafts.compose(target, ComposerSurface::Diff, "head".into());
+    assert_eq!(drafts.composer().unwrap().body(), "half a line comment");
+}

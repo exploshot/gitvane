@@ -41,7 +41,18 @@ impl UnsavedWork {
                 work.saveable = true;
             }
         }
+        if drafts.held_text() {
+            work.hold([copy::REVIEW_UNSENT_COMMENT]);
+        }
         work
+    }
+
+    pub fn hold(&mut self, names: impl IntoIterator<Item = &'static str>) {
+        for name in names {
+            if !self.lost.contains(&name) {
+                self.lost.push(name);
+            }
+        }
     }
 
     pub fn is_empty(&self) -> bool {

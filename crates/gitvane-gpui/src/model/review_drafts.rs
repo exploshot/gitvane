@@ -240,9 +240,9 @@ impl ReviewDrafts {
         generation == self.generation
     }
 
-    pub fn apply(&mut self, generation: u64, snapshot: DraftSnapshot) -> Result<()> {
+    pub fn apply(&mut self, generation: u64, snapshot: DraftSnapshot) -> Result<Option<String>> {
         if !self.admits(generation) {
-            return Ok(());
+            return Ok(None);
         }
         let locations = draft_locations(snapshot.draft.as_ref())?;
         self.loading = false;
@@ -258,10 +258,10 @@ impl ReviewDrafts {
                 draft.comments.iter().any(|comment| comment.id == *id && is_stale(comment))
             })
         });
-        self.inline.take_if(|edit| {
+        let gone = self.inline.take_if(|edit| {
             !draft.is_some_and(|draft| draft.comments.iter().any(|comment| comment.id == edit.id))
         });
-        Ok(())
+        Ok(gone.map(|edit| edit.buffer))
     }
 
     pub fn fail(&mut self, generation: u64) -> bool {
@@ -324,11 +324,11 @@ impl ReviewDrafts {
         }
     }
 
-    pub fn behind(&self, shown: &str) -> bool {
+    pub fn needs_placing(&self, shown: &str) -> bool {
         self.draft.as_ref().is_some_and(|draft| {
             draft.state == OutboxState::Queued
                 && !draft.comments.is_empty()
-                && draft.head_oid != shown
+                && (draft.head_oid != shown || draft.comments.iter().any(is_stale))
         })
     }
 

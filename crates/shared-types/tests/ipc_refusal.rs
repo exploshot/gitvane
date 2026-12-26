@@ -93,6 +93,7 @@ fn lfs_download_refusal_crosses_ipc_with_its_host_and_no_free_text() {
         LfsDownloadRefusal::AnswerInvalid,
         LfsDownloadRefusal::StorageAddressRefused,
         LfsDownloadRefusal::StorageNeedsConsent,
+        LfsDownloadRefusal::RepositoryServerInside,
         LfsDownloadRefusal::StorageHeadersRefused,
         LfsDownloadRefusal::StorageRefused,
         LfsDownloadRefusal::ContentMismatch,
@@ -103,7 +104,12 @@ fn lfs_download_refusal_crosses_ipc_with_its_host_and_no_free_text() {
         LfsDownloadRefusal::StoreUnsafe,
         LfsDownloadRefusal::StoreFull,
         LfsDownloadRefusal::RemoteNeedsConsent,
+        LfsDownloadRefusal::RemoteInsideNeedsConsent,
         LfsDownloadRefusal::RemoteWorkspace,
+        LfsDownloadRefusal::SettingsUnreadable,
+        LfsDownloadRefusal::TransferUnsupported,
+        LfsDownloadRefusal::AddressNotAllowed,
+        LfsDownloadRefusal::SignInUnsupported,
     ];
     assert!(reasons.len() >= 23);
     let mut carried = 0;

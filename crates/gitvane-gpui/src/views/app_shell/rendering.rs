@@ -109,6 +109,7 @@ impl Render for AppShell {
         let covered_width_px = self
             .shown_repository_view()
             .map_or(0.0, |repository| repository.read(cx).right_controls_width_px());
+        let lfs_consent = self.lfs_consent.as_mut().map(|question| question.render(window, cx));
         let footer = self.footer.read(cx);
         let modal = footer.shortcuts_filter().cloned().map(|filter| {
             let footer_entity = self.footer.clone();
@@ -457,6 +458,7 @@ impl Render for AppShell {
             .children(self.forge_clone.clone())
             .children(self.spaces.clone())
             .children(self.updates.clone())
+            .children(lfs_consent)
             .child(self.feedback.clone())
             .children(window_resize_edges(window))
     }

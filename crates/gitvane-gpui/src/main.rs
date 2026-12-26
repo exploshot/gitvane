@@ -2,6 +2,9 @@ use std::fmt::Display;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gitvane_core::lfs_checkout::{
+    LfsReports, install_lfs_checkout, left_pointer_lines, split_questions,
+};
 use gitvane_core::notifications::NightBuildTally;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::atoms::IconAssets;
@@ -9,16 +12,18 @@ use gitvane_gpui::automatic_reviews::follow_automatic_reviews;
 use gitvane_gpui::copy::{
     CACHE_ENGINE_UNAVAILABLE, COMPANION_RESUME_FAILED, DESCRIPTOR_LIMIT_RAISE_FAILED,
     ISSUE_CACHE_RECONCILE_FAILED, LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED,
-    RUN_HOST_FAILED, WINDOW_BOUNDS_RESTORE_FAILED,
+    LFS_FILES_LEFT_AS_POINTERS, RUN_HOST_FAILED, WINDOW_BOUNDS_RESTORE_FAILED,
 };
 use gitvane_gpui::copy::{REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED, WINDOW_TITLE};
 use gitvane_gpui::due_builds::follow_due_builds;
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
+use gitvane_gpui::jobs::follow_lfs_checkouts;
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::{
     MessageCentre, MessageSeverity, deliver_from_task, follow_companion_actions,
 };
 use gitvane_gpui::molecules::requested_decorations;
+use gitvane_gpui::organisms::CheckoutQuestion;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
 use gitvane_gpui::quit::{self, CacheSettler, QuitGate};
 use gitvane_gpui::remote::RemoteRuntime;
@@ -38,6 +43,7 @@ use workspace_runtime::agent_bus::{BUS_RETENTION_SWEEP_INTERVAL, BusReconcileRep
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::descriptor_limit::raise_descriptor_limit;
 use workspace_runtime::interrupt::Signals;
+use workspace_runtime::lfs_files::listen_for_remote_left_files;
 use workspace_runtime::operational_settings::app_settings;
 
 const EXIT_STARTUP_FAILURE: i32 = 1;
@@ -47,6 +53,7 @@ const STAGE_NETWORK: &str = "Git network timeout configuration failed";
 const STAGE_RUNTIME: &str = "tokio runtime failed";
 const STAGE_DATA_DIR: &str = "application data directory unavailable";
 const STAGE_STORE: &str = "application store failed";
+const STAGE_LFS: &str = "Git LFS downloads failed to start";
 const STAGE_CACHE: &str = "cache database failed";
 const STAGE_BUS: &str = "agent message bus failed";
 const STAGE_REMOTE: &str = "remote runtime failed";
@@ -98,6 +105,49 @@ fn main() {
         Ok(store) => Arc::new(store),
         Err(error) => fail(STAGE_STORE, error),
     };
+    let (left_pointers, mut left_pointer_inbox) = tokio::sync::mpsc::unbounded_channel();
+    let lfs_accounts = Arc::clone(&store);
+    let (lfs_questions, lfs_question_inbox) = tokio::sync::mpsc::unbounded_channel();
+    let (lfs_transfers, lfs_transfer_inbox) = tokio::sync::mpsc::unbounded_channel();
+    let name_left_files = move |lines: Vec<String>| {
+        if let Err(lost) = left_pointers.send(lines) {
+            tracing::warn!(files = ?lost.0, "Git LFS files stayed pointers");
+        }
+    };
+    let (remote_lfs_files, remote_lfs_inbox) = tokio::sync::mpsc::unbounded_channel();
+    let installed = install_lfs_checkout(
+        Box::new(move || Ok(Arc::clone(&lfs_accounts))),
+        false,
+        LfsReports {
+            started: Box::new(move |transfer| {
+                if lfs_transfers.send(transfer).is_err() {
+                    tracing::debug!("the window closed before a Git LFS download");
+                }
+            }),
+            left: Box::new(move |repository, files| {
+                let (questions, others) = split_questions(files);
+                for question in questions {
+                    let repository = repository.to_path_buf();
+                    if lfs_questions.send(CheckoutQuestion { repository, question }).is_err() {
+                        tracing::warn!("the window closed before a Git LFS question");
+                    }
+                }
+                if !others.is_empty() {
+                    name_left_files(left_pointer_lines(&others));
+                }
+            }),
+        },
+    )
+    .and_then(|()| {
+        listen_for_remote_left_files(Box::new(move |endpoint, files| {
+            if remote_lfs_files.send((endpoint, files)).is_err() {
+                tracing::debug!("the window closed before a host named its Git LFS files");
+            }
+        }))
+    });
+    if let Err(error) = installed {
+        fail(STAGE_LFS, error);
+    }
     let cache = match store::open_gui_cache_store(&data_dir) {
         Ok(cache) => Arc::new(cache),
         Err(error) => fail(STAGE_CACHE, error),
@@ -304,6 +354,20 @@ fn main() {
                 }
             })
             .detach();
+            let pointer_messages = messages.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                while let Some(lines) = left_pointer_inbox.recv().await {
+                    pointer_messages.update(cx, |messages, cx| {
+                        messages.push_lines(
+                            MessageSeverity::Warning,
+                            LFS_FILES_LEFT_AS_POINTERS,
+                            &lines,
+                            cx,
+                        )
+                    });
+                }
+            })
+            .detach();
             let companion = managed_backend.resume_companion();
             let companion_messages = messages.clone();
             if let Some(actions) = managed_backend.companion_actions() {
@@ -395,6 +459,7 @@ fn main() {
                     .with_remote(remote)
             });
             let jobs = dashboard.read(cx).jobs().clone();
+            follow_lfs_checkouts(lfs_transfer_inbox, jobs.clone(), messages.clone(), cx);
             let night_builds = cx.new(|_| NightBuildTally::default());
             follow_due_builds(due_builds, jobs.clone(), messages.clone(), night_builds.clone(), cx);
             follow_automatic_reviews(reviewing, jobs.clone(), messages.clone(), &data_dir, cx);
@@ -442,6 +507,8 @@ fn main() {
                 shell.restore_tabs(cx);
                 shell.watch_profile_writer(cx);
                 shell.watch_updates(cx);
+                shell.follow_lfs_questions(lfs_question_inbox, cx);
+                shell.follow_remote_lfs_files(remote_lfs_inbox, cx);
                 shell
             })
         });

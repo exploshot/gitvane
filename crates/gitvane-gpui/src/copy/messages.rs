@@ -35,6 +35,8 @@ pub const REMOTE_RECENT_READ_FAILED: &str = "Could not read the recent remote re
 pub const RESTORE_FAILED: &str = "Could not restore the repository to recents";
 pub const PICKER_FAILED: &str = "The folder picker failed";
 pub const RUNTIME_STOPPED: &str = "The repository runtime stopped responding";
+pub const LFS_FILES_LEFT_AS_POINTERS: &str =
+    "Some Git LFS files were not downloaded and stayed pointers";
 pub const REMOVED_WITHOUT_UNDO: &str =
     "Removed from recents; undo is unavailable because the dashboard closed";
 pub const MESSAGE_SOURCE_OPERATION: &str = "Operation";

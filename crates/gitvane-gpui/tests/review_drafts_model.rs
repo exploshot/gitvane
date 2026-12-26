@@ -374,6 +374,7 @@ fn a_stale_comment_is_not_sent_unless_it_was_chosen_for_the_file() {
     draft.comments[0].anchor_state = AnchorStateDto::Stale;
     drafts.finish_save(Ok(draft)).unwrap();
     assert!(drafts.rows()[0].stale && !drafts.rows()[0].on_file);
+    assert!(drafts.needs_placing("head"));
     assert!(matches!(
         drafts.begin_submit(&submission(), ReviewVerdict::Approve),
         SubmitRoute::Refused(_)
@@ -407,6 +408,6 @@ fn placing_drafts_on_a_newer_head_keeps_the_text_being_typed() {
     };
     let snapshot = DraftSnapshot { binding: Some(binding), draft: Some(moved), unsettled: None };
     drafts.apply(generation, snapshot).unwrap();
-    assert!(drafts.behind("head"));
+    assert!(drafts.needs_placing("head"));
     assert_eq!(drafts.composer().map(|composer| composer.body()), Some("half typed"));
 }

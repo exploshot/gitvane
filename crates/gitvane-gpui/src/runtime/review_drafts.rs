@@ -66,25 +66,23 @@ async fn settle_drafts(
     let Some(draft) = draft else {
         return Ok(None);
     };
-    let head = match shown_head {
-        Some(shown) if shown != draft.head_oid => shown,
-        _ if draft.comments.iter().any(|c| c.anchor_state == AnchorStateDto::Stale) => {
-            &draft.head_oid
-        }
-        _ => return Ok(None),
-    };
-    ensure_pull_request_head(
-        session,
-        PathBuf::from(&binding.repo_path),
-        PullRequestCheckoutTarget {
-            connection_id,
-            number,
-            head_branch: None,
-            expected_head: head.to_owned(),
-        },
-    )
-    .await
-    .map_err(commit_missing)?;
+    let stale = draft.comments.iter().any(|c| c.anchor_state == AnchorStateDto::Stale);
+    let needed = stale.then_some(draft.head_oid.as_str());
+    let shown = shown_head.filter(|shown| needed != Some(*shown));
+    for head in needed.into_iter().chain(shown) {
+        ensure_pull_request_head(
+            Arc::clone(&session),
+            PathBuf::from(&binding.repo_path),
+            PullRequestCheckoutTarget {
+                connection_id: connection_id.clone(),
+                number,
+                head_branch: None,
+                expected_head: head.to_owned(),
+            },
+        )
+        .await
+        .map_err(commit_missing)?;
+    }
     let DraftBinding { pull_request_id, repo_path, .. } = binding;
     settle_review_draft(store, &SystemClock, repo_path, pull_request_id, shown_head)
         .await

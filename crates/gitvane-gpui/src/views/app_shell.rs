@@ -3,6 +3,7 @@ mod source_dialog;
 mod tabs;
 
 mod account_watch;
+mod lfs_questions;
 mod notifications;
 mod palette;
 
@@ -55,9 +56,9 @@ use crate::molecules::{
 };
 use crate::organisms::unsent_confirmation;
 use crate::organisms::{
-    PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction, TabPressHandler,
-    TabScroll, TabStrip, command_palette, icon_rail, repository_recovery, shortcuts_modal,
-    source_dialog, tab_strip,
+    CheckoutQuestion, LfsConsent, PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab,
+    ReviewAction, TabPressHandler, TabScroll, TabStrip, command_palette, icon_rail,
+    repository_recovery, shortcuts_modal, source_dialog, tab_strip,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::pull_requests::blocked_credential;
@@ -299,6 +300,9 @@ pub struct AppShell {
     palette_ranking: Option<gpui::Task<()>>,
     palette_debounce: Option<gpui::Task<()>>,
     palette_watch: Vec<gpui::Subscription>,
+    lfs_questions: Vec<CheckoutQuestion>,
+    lfs_consent: Option<LfsConsent<CheckoutQuestion>>,
+    remote_lfs_fills: HashMap<PathBuf, lfs_questions::WaitingRemoteLfs>,
 }
 
 impl AppShell {
@@ -405,6 +409,9 @@ impl AppShell {
             palette_ranking: None,
             palette_debounce: None,
             palette_watch: Vec::new(),
+            lfs_questions: Vec::new(),
+            lfs_consent: None,
+            remote_lfs_fills: HashMap::new(),
         }
     }
 

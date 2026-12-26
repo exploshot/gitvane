@@ -3,6 +3,8 @@
 
 #[path = "../src/binding/authority.rs"]
 mod authority;
+#[path = "../src/binding/lfs_uploads.rs"]
+mod lfs_uploads;
 #[path = "../src/binding/protocol.rs"]
 mod protocol;
 #[path = "../src/watch_binding.rs"]

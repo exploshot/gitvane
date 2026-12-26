@@ -1300,6 +1300,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "multiplan.edit.remove-step",
         "multiplan.edit.undo",
         "lfs.download",
+        "lfs.pull",
         "push",
         "subtree.push",
         "stack.submit",

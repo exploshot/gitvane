@@ -84,6 +84,7 @@ pub(crate) fn unavailable_copy(reason: &UnavailableReason) -> &'static str {
 fn head_label(summary: &RepositorySummary) -> String {
     match (&summary.head, summary.detached) {
         (_, true) => copy::DETACHED_HEAD.to_owned(),
+        (Some(head), false) if summary.unborn => copy::unborn_branch_label(head),
         (Some(head), false) => head.clone(),
         (None, false) => copy::HISTORY_EMPTY.to_owned(),
     }

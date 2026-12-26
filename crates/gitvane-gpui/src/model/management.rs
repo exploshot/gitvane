@@ -935,7 +935,7 @@ impl ManagementModel {
         let worktree = self.worktrees.as_ref()?.listed()?.get(index)?;
         let operation = DestructiveOperation::RemoveWorktreeWithBranch {
             worktree_path: worktree.path.clone(),
-            branch_name: worktree.branch_name.clone()?,
+            branch_name: worktree.head_oid.as_ref().and(worktree.branch_name.clone())?,
         };
         let subject = worktree.path.clone();
         let read = ConsequenceRead::Pending { checks_remote: false };
@@ -1606,6 +1606,7 @@ impl ManagementModel {
                 remote_url: target.remote_url,
                 git_ref: target.git_ref,
                 configured_remote: None,
+                lfs_allowed: Vec::new(),
             },
             job: copy::JOB_PUSHING_SUBTREE,
             failure: copy::SUBTREE_PUSH_FAILED,

@@ -425,7 +425,11 @@ fn ssh_push_and_delete_succeed_with_repository_environment_removed() {
     let push_phases = Mutex::new(Vec::new());
     let push = push_branch_with_checkpoint(
         fixture_path(&fixture),
-        &PushRequest { remote_name: "origin".to_owned(), branch_name: "main".to_owned() },
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            lfs_allowed: Vec::new(),
+        },
         &NoCredential,
         &|phase| {
             push_phases.lock().unwrap().push(phase);
@@ -532,6 +536,7 @@ fn expected_oid_lease_refuses_a_remote_move_before_upload() {
             expected_remote_oid: Some(old.to_string()),
             skip_lfs_push: false,
             no_verify: false,
+            lfs_allowed: Vec::new(),
         },
         &NoCredential,
         &|phase| {
@@ -564,7 +569,11 @@ fn ssh_push_reports_remote_hook_rejection() {
     script(&fixture.remote.path().join("hooks/pre-receive"), "#!/bin/sh\nexit 1\n");
     let result = push_branch_with_checkpoint(
         fixture_path(&fixture),
-        &PushRequest { remote_name: "origin".to_owned(), branch_name: "main".to_owned() },
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            lfs_allowed: Vec::new(),
+        },
         &NoCredential,
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
@@ -589,7 +598,11 @@ fn user_hook_stderr_cannot_report_an_authentication_failure() {
     script(&hooks.join("pre-push"), "#!/bin/sh\nprintf 'permission denied\\n' >&2\nexit 1\n");
     let result = push_branch_with_checkpoint(
         fixture_path(&fixture),
-        &PushRequest { remote_name: "origin".to_owned(), branch_name: "main".to_owned() },
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            lfs_allowed: Vec::new(),
+        },
         &NoCredential,
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
@@ -976,7 +989,11 @@ fn multiple_push_urls_are_refused_before_any_upload() {
     assert!(add.success());
     let result = push_branch_with_checkpoint(
         path,
-        &PushRequest { remote_name: "origin".to_owned(), branch_name: "main".to_owned() },
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            lfs_allowed: Vec::new(),
+        },
         &NoCredential,
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
@@ -1014,7 +1031,11 @@ fn caller_remote_url_selects_ssh_for_fetch_push_and_delete() {
     advance_local(&fixture);
     let push = push_branch_with_checkpoint(
         fixture_path(&fixture),
-        &PushRequest { remote_name: "origin".to_owned(), branch_name: "main".to_owned() },
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            lfs_allowed: Vec::new(),
+        },
         &RefusingCredential,
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::HonourCaller,
@@ -1054,7 +1075,11 @@ fn push_authorizes_the_push_instead_of_url() {
     let source = SignallingCredential { authorized: Mutex::new(authorized) };
     let result = push_branch_with_checkpoint(
         fixture_path(&fixture),
-        &PushRequest { remote_name: "origin".to_owned(), branch_name: "main".to_owned() },
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            lfs_allowed: Vec::new(),
+        },
         &source,
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
@@ -1093,6 +1118,7 @@ fn ssh_no_verify_skips_the_user_hook_but_keeps_the_upload_fence() {
         expected_remote_oid: Some(old.to_string()),
         skip_lfs_push: false,
         no_verify: true,
+        lfs_allowed: Vec::new(),
     };
     let refused = push_refspec_with_checkpoint(
         fixture_path(&fixture),
@@ -1141,6 +1167,7 @@ fn ssh_tag_push_is_refused_when_the_remote_tag_differs_without_force() {
         expected_remote_oid: None,
         skip_lfs_push: false,
         no_verify: false,
+        lfs_allowed: Vec::new(),
     };
 
     let error = push_refspec_with_checkpoint(
@@ -1499,7 +1526,11 @@ fn ssh_push_runs_the_user_hook_once_with_the_update_and_stops_on_failure() {
     );
     let refused = push_branch_with_checkpoint(
         fixture_path(&fixture),
-        &PushRequest { remote_name: "origin".to_owned(), branch_name: "main".to_owned() },
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            lfs_allowed: Vec::new(),
+        },
         &NoCredential,
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
@@ -1723,7 +1754,7 @@ fn unattended_ssh_preserves_effective_algorithms_and_queries_the_fetch_command()
                     let arguments = std::fs::read_to_string(&log).unwrap();
                     assert!(
                         arguments.starts_with(&format!(
-                            "{}\n-l\ngit\n-G\nexample.test\n",
+                            "{}\n-G\ngit@example.test\n",
                             config_file.display()
                         )),
                         "{arguments}"

@@ -8,7 +8,7 @@ use std::{
         process::CommandExt,
     },
     path::{Path, PathBuf},
-    process::{Child, Stdio},
+    process::{Child, Command, Stdio},
 };
 
 use git2::{
@@ -733,7 +733,7 @@ fn tracked_changes(repo: &Repository, paths: &[PathBuf]) -> Result<bool, Error> 
     }))
 }
 
-fn refresh_index(
+pub(crate) fn refresh_index(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
     paths: &[String],
@@ -796,6 +796,14 @@ pub(crate) fn spawn_filter(
     environment: GitEnvironmentPolicy,
     script: &OsStr,
 ) -> Result<Child, Error> {
+    filter_command(repo, environment, script)?.stderr(Stdio::piped()).spawn().map_err(io_error)
+}
+
+pub(crate) fn filter_command(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    script: &OsStr,
+) -> Result<Command, Error> {
     let mut command = shared_types::child_environment::command(SHELL);
     select_repository_location(&mut command, repo, environment)?;
     command
@@ -808,8 +816,6 @@ pub(crate) fn spawn_filter(
         )
         .process_group(0)
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(io_error)
+        .stdout(Stdio::piped());
+    Ok(command)
 }

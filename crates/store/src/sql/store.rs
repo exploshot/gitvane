@@ -661,6 +661,17 @@ pub(crate) fn reopen_unconfirmed_review_draft(
     )
 }
 
+pub(crate) fn follow_review_draft_base(
+    engine: &DurableEngine,
+    id: &RecordId,
+    base_oid: &CommitOid,
+    updated_at: i64,
+) -> Result<()> {
+    engine.update(|snapshot, writes| {
+        review_draft::stage_follow_base(snapshot, writes, id, base_oid, updated_at)
+    })
+}
+
 pub(crate) fn relocate_draft_comment_if_current(
     engine: &DurableEngine,
     expected_draft: &ReviewDraftRecord,

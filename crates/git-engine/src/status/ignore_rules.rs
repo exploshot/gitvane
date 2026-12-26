@@ -101,6 +101,10 @@ pub(crate) struct SparsePatterns {
 }
 
 impl SparsePatterns {
+    pub(crate) fn from_patterns(patterns: &[u8], fold_case: bool) -> Self {
+        Self { patterns: Some(Rules::parse(patterns, 0)), hidden: HashSet::new(), fold_case }
+    }
+
     pub(crate) fn read(repo: &Repository, index: &Index) -> Result<Self, Error> {
         let config = repo
             .config()

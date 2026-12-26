@@ -104,6 +104,7 @@ impl Fixture {
                 remote_url: destination.to_string_lossy().to_string(),
                 git_ref: "split-target".to_owned(),
                 configured_remote: None,
+                lfs_allowed: Vec::new(),
             },
             &git_engine::MissingCredentialSource,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
@@ -917,6 +918,7 @@ fn local_subtree_push_refuses_upload_before_publishing() {
             remote_url: destination_directory.path().to_string_lossy().to_string(),
             git_ref: "split-target".to_string(),
             configured_remote: None,
+            lfs_allowed: Vec::new(),
         },
         &git_engine::MissingCredentialSource,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
@@ -942,6 +944,7 @@ fn push_to_origin(main: &Fixture) -> shared_types::SubtreePushRequest {
             name: "origin".to_owned(),
             url,
         }),
+        lfs_allowed: Vec::new(),
     }
 }
 

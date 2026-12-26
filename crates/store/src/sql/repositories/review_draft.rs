@@ -124,6 +124,25 @@ pub(crate) fn stage_put(
     Ok(())
 }
 
+pub(crate) fn stage_follow_base(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    id: &RecordId,
+    base_oid: &CommitOid,
+    updated_at: i64,
+) -> Result<()> {
+    let Some(stored) = find_stored(snapshot, id)? else {
+        return Ok(());
+    };
+    if stored.record.state != OutboxState::Queued || stored.record.base_oid == *base_oid {
+        return Ok(());
+    }
+    let record = ReviewDraftRecord { base_oid: base_oid.clone(), updated_at, ..stored.record };
+    let followed =
+        StoredReviewDraft { record, submission_started_at: stored.submission_started_at };
+    stage_put(writes, &followed, false)
+}
+
 pub(crate) fn stage_save_metadata(
     snapshot: &Snapshot,
     writes: &mut WriteSet,

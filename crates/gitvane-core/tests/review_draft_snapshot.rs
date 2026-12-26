@@ -13,15 +13,16 @@ use gitvane_core::provider_adapter::{ReviewPresence, ReviewSubmission};
 use gitvane_core::review_drafts::{
     AnchorBase, ConnectedAccountIdentity, DraftChange, DraftLines, DraftPlace,
     REVIEW_DRAFT_STALE_UNDECIDED, ReviewDraftProvider, ReviewProviderFuture,
-    change_review_draft_impl, load_review_draft_impl, save_review_draft_impl, settle_review_draft,
-    submit_review_draft_impl, submit_review_draft_on_file,
+    change_review_draft_impl, load_review_draft_impl, reconcile_review_draft_submission_impl,
+    save_review_draft_impl, settle_review_draft, submit_review_draft_impl,
+    submit_review_draft_on_file,
 };
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderRepository, ProviderReviewReceipt};
 use shared_types::review_draft_ipc::{
-    AnchorStateDto, DraftCommentDto, ReviewDraftVerdictDto, SaveReviewDraftRequest,
-    SubmitReviewDraftRequest,
+    AnchorStateDto, DraftCommentDto, ReviewDraftReconciliationStatus, ReviewDraftVerdictDto,
+    SaveReviewDraftRequest, SubmitReviewDraftRequest,
 };
 use store::{
     CommitOid, CredentialReference, DiffSide, DraftCommentRecord, LocalDirectoryPath, OutboxState,
@@ -91,6 +92,7 @@ impl Clock for SavingClock {
 }
 
 struct CapturingProvider {
+    holds_inline: Option<usize>,
     error: Option<Error>,
     submission: Mutex<Option<ReviewSubmission>>,
 }
@@ -140,10 +142,16 @@ impl ReviewDraftProvider for CapturingProvider {
     fn reconcile_review(
         &self,
         _repository: ProviderRepository,
-        _submission: ReviewSubmission,
+        submission: ReviewSubmission,
         _server_started_at: Option<i64>,
     ) -> ReviewProviderFuture<'_, ReviewPresence> {
-        Box::pin(async move { Ok(ReviewPresence::Undetermined { expected: 0 }) })
+        let expected = submission.comments.len();
+        let presence = match self.holds_inline {
+            Some(held) if held == expected => ReviewPresence::Posted { expected },
+            Some(_) => ReviewPresence::NotPosted { expected },
+            None => ReviewPresence::Undetermined { expected: 0 },
+        };
+        Box::pin(async move { Ok(presence) })
     }
 }
 
@@ -325,7 +333,11 @@ async fn submission_snapshot(error: Option<Error>) {
         },
         number: PULL_REQUEST_NUMBER,
     };
-    let provider = CapturingProvider { submission: Mutex::new(None), error: error.clone() };
+    let provider = CapturingProvider {
+        submission: Mutex::new(None),
+        error: error.clone(),
+        holds_inline: None,
+    };
     let result = submit_review_draft_impl(&sql, &provider, &clock, request).await;
     if let Some(error) = error {
         assert_eq!(result.unwrap_err().code(), error.code());
@@ -516,6 +528,9 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
     assert_eq!(kept.len(), before_comments.len());
 }
 
+const OTHER_PATH: &str = "src/other.rs";
+const OTHER_TEXT: &str = "same\n";
+const OTHER_CHANGED_TEXT: &str = "same\nmore\n";
 const BASE_TEXT: &str = "keep\ngone\nalso\n";
 const MOVED_BASE_TEXT: &str = "top\nkeep\ngone\nalso\n";
 const OLDER_TEXT: &str = "one\ntwo\nthree\nfour\nfive\nsix\n";
@@ -530,15 +545,21 @@ fn committed(repo: &git2::Repository, content: &str) -> String {
 async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unasked() {
     let fixture = test_support::init_repo("draft-take-over");
     std::fs::create_dir_all(Path::new(fixture.path()).join("src")).expect("source directory");
+    let other = |content: &str| {
+        test_support::commit_file_at(&fixture.repo, OTHER_PATH, content);
+    };
+    other(OTHER_TEXT);
     let base = committed(&fixture.repo, BASE_TEXT);
+    other(OTHER_CHANGED_TEXT);
     let older = committed(&fixture.repo, OLDER_TEXT);
+    other(OTHER_TEXT);
     let moved_base = committed(&fixture.repo, MOVED_BASE_TEXT);
     let newer = committed(&fixture.repo, NEWER_TEXT);
     let directory = tempfile::tempdir().expect("store directory");
     let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
     let (local_repository_id, pull_request_id) =
         seed_pull_request(&sql, Path::new(fixture.path()), &older, Some(&moved_base)).await;
-    let add = |side: shared_types::DiffSide, line: u32| {
+    let add_to = |path: &str, side: shared_types::DiffSide, line: u32| {
         let place = DraftPlace {
             pull_request_id: pull_request_id.as_str().to_owned(),
             local_repository_id: local_repository_id.as_str().to_owned(),
@@ -547,7 +568,7 @@ async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unask
             head_oid: older.clone(),
             anchor_base: AnchorBase::Draft,
         };
-        let lines = DraftLines { path: REVIEW_PATH.to_owned(), side, first: line, line };
+        let lines = DraftLines { path: path.to_owned(), side, first: line, line };
         change_review_draft_impl(
             &sql,
             &SystemClock,
@@ -555,7 +576,9 @@ async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unask
             DraftChange::Add(lines, INITIAL_COMMENT.to_owned()),
         )
     };
+    let add = |side: shared_types::DiffSide, line: u32| add_to(REVIEW_PATH, side, line);
     let (old, new) = (shared_types::DiffSide::Old, shared_types::DiffSide::New);
+    add_to(OTHER_PATH, new, 1).await.expect("comment on a file that leaves the request");
     add(old, 2).await.expect("comment on a removed line");
     add(new, 2).await.expect("comment on an unchanged line");
     add(new, 4).await.expect("comment on a line that changes");
@@ -590,15 +613,21 @@ async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unask
         .expect("draft read")
         .expect("draft kept");
     assert_eq!(draft.head_oid, newer);
+    assert_eq!(draft.base_oid, moved_base);
     let mut placed: Vec<_> = draft
         .comments
         .iter()
         .map(|comment| (comment.line_start, comment.anchor_state == AnchorStateDto::Stale))
         .collect();
     placed.sort_unstable();
-    assert_eq!(placed, [(3, false), (3, false), (4, true), (6, false)]);
+    assert_eq!(placed, [(1, true), (3, false), (3, false), (4, true), (6, false)]);
 
-    let provider = CapturingProvider { submission: Mutex::new(None), error: None };
+    let lost = Error::RecordNotFound { table: "review", detail: "answer lost".to_owned() };
+    let provider = CapturingProvider {
+        submission: Mutex::new(None),
+        error: Some(lost),
+        holds_inline: Some(draft.comments.len()),
+    };
     let request = SubmitReviewDraftRequest {
         review_draft_id: draft.id.clone(),
         repository: ProviderRepository {
@@ -623,11 +652,17 @@ async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unask
         .filter(|comment| comment.anchor_state == AnchorStateDto::Stale)
         .map(|comment| comment.id.clone())
         .collect();
-    submit_review_draft_on_file(&sql, &provider, &SystemClock, request, &stale)
+    submit_review_draft_on_file(&sql, &provider, &SystemClock, request.clone(), &stale)
         .await
-        .expect("sent with the changed comment on its file");
+        .expect_err("the answer is lost");
     let sent = provider.submission.lock().expect("submission lock").take().expect("provider call");
     assert_eq!(sent.comments.len(), draft.comments.len() - stale.len());
+    assert_eq!(sent.expected_base.as_deref(), Some(moved_base.as_str()));
     assert!(sent.body.contains(REVIEW_PATH) && sent.body.contains("    four"));
     assert!(sent.body.ends_with(INITIAL_COMMENT));
+
+    let checked = reconcile_review_draft_submission_impl(&sql, &provider, &SystemClock, request)
+        .await
+        .expect("checked with the provider");
+    assert_eq!(checked.status, ReviewDraftReconciliationStatus::Submitted);
 }

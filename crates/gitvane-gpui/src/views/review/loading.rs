@@ -141,13 +141,18 @@ impl ReviewView {
     }
 
     pub(crate) fn pull_requests_synced(&mut self, cx: &mut Context<Self>) {
-        if self.drafts.count() > 0 {
+        if self.drafts.count() > 0 && !self.drafts.inline_open() {
             self.load_drafts(cx);
         }
     }
 
+    fn report_lost_edit(&mut self, text: String, cx: &mut Context<Self>) {
+        let reason = format!("{}: {text}", copy::REVIEW_DRAFT_EDIT_GONE);
+        self.report(copy::REVIEW_DRAFT_EDIT_DROPPED, &Error::Validation { reason }, cx);
+    }
+
     fn settle_drafts_if_behind(&mut self, cx: &mut Context<Self>) {
-        if self.current_head().is_some_and(|head| self.drafts.behind(&head)) {
+        if self.current_head().is_some_and(|head| self.drafts.needs_placing(&head)) {
             self.load_drafts(cx);
         }
     }
@@ -168,7 +173,12 @@ impl ReviewView {
                         view.report(copy::REVIEW_DRAFT_PLACE_FAILED, &error, cx);
                     }
                     match view.drafts.apply(generation, snapshot) {
-                        Ok(()) => view.drafts_changed(),
+                        Ok(gone) => {
+                            if let Some(text) = gone {
+                                view.report_lost_edit(text, cx);
+                            }
+                            view.drafts_changed();
+                        }
                         Err(error) => {
                             view.drafts.fail(generation);
                             view.report(copy::REVIEW_DRAFT_MARKS_FAILED, &error, cx);

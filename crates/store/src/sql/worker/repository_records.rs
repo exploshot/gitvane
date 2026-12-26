@@ -665,6 +665,18 @@ impl SqlStore {
         .await
     }
 
+    pub async fn follow_review_draft_base(
+        &self,
+        id: RecordId,
+        base_oid: CommitOid,
+        updated_at: i64,
+    ) -> Result<()> {
+        self.write_durable(payload_bytes_of(&(&id, &base_oid))?, move |durable| {
+            store::follow_review_draft_base(durable, &id, &base_oid, updated_at)
+        })
+        .await
+    }
+
     pub async fn relocate_draft_comment_if_current(
         &self,
         expected_draft: ReviewDraftRecord,

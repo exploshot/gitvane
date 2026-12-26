@@ -20,6 +20,8 @@ pub const REVIEW_PENDING_SEND_ON_FILE: &str = "Send on the file";
 pub const REVIEW_PENDING_NOT_ON_FILE: &str = "Do not send on the file";
 pub const REVIEW_DRAFT_PLACE_FAILED: &str =
     "Could not place the pending comments on the new commits";
+pub const REVIEW_DRAFT_EDIT_DROPPED: &str = "A pending comment was removed while you edited it";
+pub const REVIEW_DRAFT_EDIT_GONE: &str = "Your unsaved text";
 pub const REVIEW_DRAFT_KEPT: &str =
     "Saved as a draft comment. It is not sent until you submit your review.";
 pub const REVIEW_UNSENT_TITLE: &str = "Discard the unfinished text?";
@@ -42,8 +44,8 @@ pub const REVIEW_DRAFT_SAVING: &str = "Saving\u{2026}";
 pub const REVIEW_DRAFT_PLACEHOLDER: &str = "Write the comment";
 pub const REVIEW_DRAFT_BODY_REQUIRED: &str = "Write a comment before saving";
 pub use gitvane_core::review_drafts::{
-    REVIEW_DRAFT_HEAD_MOVED, REVIEW_DRAFT_LINE_INVALID, REVIEW_DRAFT_LOCKED,
-    REVIEW_DRAFT_STALE_UNDECIDED,
+    REVIEW_DRAFT_APPROVAL_ON_FILE, REVIEW_DRAFT_HEAD_MOVED, REVIEW_DRAFT_LINE_INVALID,
+    REVIEW_DRAFT_LOCKED, REVIEW_DRAFT_STALE_UNDECIDED,
 };
 pub fn review_pending_count(count: usize) -> String {
     super::plural(count, "pending comment", "pending comments")

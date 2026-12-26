@@ -12,11 +12,12 @@ use providers::transport::pagination::PageCursor;
 use shared_errors::{DispatchPhase, Error, StackRejection};
 use shared_types::provider::ProviderRequestState;
 use shared_types::{
-    JobId, ProviderRepositoryKey, Stack, StackOperation, StackOperationId, StackOperationKind,
-    StackOperationState, StackOperationStep, StackProviderBinding, StackProviderSyncStep,
-    StackStepAction, StackStepState, StackSubmissionAction, StackSubmissionOutcome,
-    StackSubmissionPreview, StackSubmissionPreviewRequest, StackSubmissionReceipt,
-    StackSubmissionRejection, StackSubmissionRemoteTip, StackSubmissionUncertainDelivery,
+    JobId, LfsAllowance, ProviderRepositoryKey, Stack, StackOperation, StackOperationId,
+    StackOperationKind, StackOperationState, StackOperationStep, StackProviderBinding,
+    StackProviderSyncStep, StackStepAction, StackStepState, StackSubmissionAction,
+    StackSubmissionOutcome, StackSubmissionPreview, StackSubmissionPreviewRequest,
+    StackSubmissionReceipt, StackSubmissionRejection, StackSubmissionRemoteTip,
+    StackSubmissionUncertainDelivery,
 };
 
 use crate::provider_adapter::Adapter;
@@ -795,6 +796,7 @@ pub struct ActionExecutionContext<'a> {
     pub repositories: &'a BoundRepositories,
     pub credentials: &'a dyn git_engine::CredentialSource,
     pub report_warning: &'a dyn Fn(String),
+    pub lfs_allowed: &'a [LfsAllowance],
     pub record_created_binding:
         &'a dyn Fn(&str, &StackProviderBinding) -> shared_errors::Result<()>,
     pub layer_title: &'a dyn Fn(&str) -> shared_errors::Result<String>,
@@ -815,6 +817,7 @@ pub fn submission_run_action(
                     layer,
                     lease_fence,
                     context.credentials,
+                    context.lfs_allowed,
                 ),
             );
             if let Some(warning) = settlement.warning {
@@ -1019,15 +1022,22 @@ pub fn execute_submission_action(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmedSubmission {
+    pub preview: StackSubmissionPreview,
+    pub lfs_allowed: Vec<LfsAllowance>,
+}
+
 pub fn confirm_stack_submission_impl(
     canonical: &Path,
     store: Arc<store::SqlStore>,
     provider: Arc<dyn SubmissionProvider>,
     credentials: Arc<dyn git_engine::RepositoryCredentials>,
-    preview: StackSubmissionPreview,
+    submission: ConfirmedSubmission,
     job: JobId,
     context: &dyn StackJobContext,
 ) -> shared_errors::Result<StackSubmissionReceipt> {
+    let ConfirmedSubmission { preview, lfs_allowed } = submission;
     let repo_path = path_to_utf8_owned(canonical)?;
     let repository_credentials = credentials.for_repository(canonical, Arc::default());
     let identity = path_to_utf8_owned(&git_engine::repository_identity(&repo_path)?)?;
@@ -1055,6 +1065,12 @@ pub fn confirm_stack_submission_impl(
         creation.as_ref(),
     )?;
     git_engine::refuse_pushes_over_unseen_commits(&repo_path, &preview.planned_actions)?;
+    git_engine::upload_submission_content(
+        &repo_path,
+        &expected_remote,
+        &preview.planned_actions,
+        &lfs_allowed,
+    )?;
     block_on(crate::stack_submission_sources::persist_observed_sources(
         &store,
         &stack,
@@ -1119,6 +1135,7 @@ pub fn confirm_stack_submission_impl(
                 preview: &preview,
                 repositories: &repositories,
                 credentials: repository_credentials.as_ref(),
+                lfs_allowed: &lfs_allowed,
                 report_warning: &report_warning,
                 record_created_binding: &record_creation,
                 layer_title: &layer_title,

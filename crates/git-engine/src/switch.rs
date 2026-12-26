@@ -275,8 +275,12 @@ fn head_state(repo: &Repository) -> Result<(Option<Oid>, Option<String>), Error>
 
 pub fn unborn_branch(repo_path: &str) -> Result<Option<String>, Error> {
     let repo = open_repository(repo_path)?;
-    let head = repo.find_reference(HEAD).map_err(|error| git_err(SWITCH, error))?;
-    let target = head.symbolic_target().map_err(|error| git_err(SWITCH, error))?;
+    symbolic_head_branch(&repo).map_err(|error| git_err(SWITCH, error))
+}
+
+pub(crate) fn symbolic_head_branch(repo: &Repository) -> Result<Option<String>, git2::Error> {
+    let head = repo.find_reference(HEAD)?;
+    let target = head.symbolic_target()?;
     Ok(target.and_then(|name| name.strip_prefix(LOCAL_BRANCH_REF_PREFIX)).map(str::to_owned))
 }
 

@@ -1833,7 +1833,8 @@ impl ReviewView {
             }
             ReviewAction::SubmitReview => {
                 if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx) {
-                    let behind = self.current_head().is_some_and(|head| self.drafts.behind(&head));
+                    let behind =
+                        self.current_head().is_some_and(|head| self.drafts.needs_placing(&head));
                     self.submit(cx);
                     if behind {
                         self.refresh(cx);

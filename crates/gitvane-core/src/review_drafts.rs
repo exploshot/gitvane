@@ -20,6 +20,7 @@ use workspace_runtime::blocking::run_blocking;
 
 pub const REVIEW_DRAFT_HEAD_MOVED: &str = "The pull request has new commits since these comments were written. Check them once they are placed on the new commits, then send again";
 pub const REVIEW_DRAFT_STALE_UNDECIDED: &str = "The code of some pending comments has changed. For each comment marked Stale choose Send on the file (gv: --on-file), or delete it";
+pub const REVIEW_DRAFT_APPROVAL_ON_FILE: &str = "A GitLab approval cannot carry a comment placed on the file. Send the review as a comment and approve it afterwards, or delete the comments marked Stale";
 pub const REVIEW_DRAFT_CHANGED: &str = "the review draft changed since it was shown";
 pub const REVIEW_DRAFT_LOCKED: &str =
     "The pending comments are locked by an earlier submission. Resolve them in the Pending tab";
@@ -523,7 +524,7 @@ async fn ensure_submission_target_matches_draft(
     provider: &impl ReviewDraftProvider,
     draft: &store::ReviewDraftRecord,
     request: &SubmitReviewDraftRequest,
-) -> Result<String, Error> {
+) -> Result<(String, bool), Error> {
     let pull_request =
         store.find_pull_request(draft.pull_request_id.clone()).await?.ok_or_else(|| {
             missing_record(
@@ -565,7 +566,8 @@ async fn ensure_submission_target_matches_draft(
             reason: format!("{SUBMISSION_TARGET_MISMATCH}: draft {}", draft.id),
         });
     }
-    Ok(provider_repository.full_path)
+    let gitlab = requested_identity.provider_kind == store::StoredProviderKind::GitLab;
+    Ok((provider_repository.full_path, gitlab))
 }
 
 pub async fn submit_review_draft_impl(
@@ -633,7 +635,7 @@ async fn submit_held_review_draft(
             reason: format!("{SUBMISSION_REQUIRES_DRAFTING}: draft {}", draft.id),
         });
     }
-    let current_path =
+    let (current_path, gitlab) =
         ensure_submission_target_matches_draft(store, provider, &draft, &request).await?;
     let server_started_at = provider.server_clock_seconds(request.repository.clone()).await?;
     let (draft, stored_comments, _submission_guard) = store
@@ -646,7 +648,14 @@ async fn submit_held_review_draft(
         )
         .await?;
 
-    let prepared = match refuse_unchosen(&stored_comments, on_file) {
+    let approves_with_note =
+        gitlab && !on_file.is_empty() && draft.verdict == store::ReviewDraftVerdict::Approved;
+    let allowed =
+        refuse_unchosen(&stored_comments, on_file).and_then(|()| match approves_with_note {
+            true => Err(refused(REVIEW_DRAFT_APPROVAL_ON_FILE)),
+            false => Ok(()),
+        });
+    let prepared = match allowed {
         Ok(()) => outgoing(store, &draft, stored_comments).await,
         Err(refusal) => Err(refusal),
     };
@@ -841,11 +850,17 @@ pub async fn reconcile_review_draft_submission_impl(
     }
     ensure_submission_target_matches_draft(store, provider, &draft, &request).await?;
     let stored_comments = store.list_draft_comments(draft_id.clone()).await?;
+    let filed_any =
+        stored_comments.iter().any(|stored| stored.anchor_state == store::AnchorState::Stale);
+    let sent_inline = match filed_any {
+        true => Some(provider_comments(stored_comments.clone())?),
+        false => None,
+    };
     let (body, comments) = outgoing(store, &draft, stored_comments).await?;
     let server_started_at = store.find_review_draft_submission_started_at(draft_id.clone()).await?;
-    let presence = provider
+    let mut presence = provider
         .reconcile_review(
-            request.repository,
+            request.repository.clone(),
             ReviewSubmission {
                 number: request.number,
                 expected_head: draft.head_oid.as_str().to_string(),
@@ -857,6 +872,27 @@ pub async fn reconcile_review_draft_submission_impl(
             server_started_at,
         )
         .await?;
+    if matches!(presence, ReviewPresence::NotPosted { .. })
+        && let Some(comments) = sent_inline
+    {
+        let inline = provider
+            .reconcile_review(
+                request.repository,
+                ReviewSubmission {
+                    number: request.number,
+                    expected_head: draft.head_oid.as_str().to_string(),
+                    expected_base: Some(draft.base_oid.as_str().to_string()),
+                    verdict: provider_verdict(draft.verdict),
+                    body: draft.body.clone(),
+                    comments,
+                },
+                server_started_at,
+            )
+            .await?;
+        if !matches!(inline, ReviewPresence::NotPosted { .. }) {
+            presence = inline;
+        }
+    }
     match presence {
         ReviewPresence::Posted { expected } => {
             store.confirm_review_draft_submission(draft_id, clock.unix_seconds()?).await?;
@@ -983,10 +1019,14 @@ impl AnchorReconciliationPlan {
             return Ok(());
         }
         let history = CommentedHistory::open(workdir)?;
-        let next_base = match &self.base_tip {
-            Some(tip) => history.repository.merge_base(tip, self.draft.head_oid.as_str())?,
-            None => None,
-        };
+        let mut next_base = None;
+        let recorded = self.draft.base_oid.as_str();
+        for tip in self.base_tip.iter().map(String::as_str).chain([recorded]) {
+            if history.source.commit_time(tip)?.is_some() {
+                next_base = history.repository.merge_base(tip, self.draft.head_oid.as_str())?;
+                break;
+            }
+        }
         for planned in std::mem::take(&mut self.anchors) {
             match planned {
                 PlannedAnchor::Stale { request, .. } if !history.holds(&request)? => {}
@@ -1079,6 +1119,9 @@ impl CommentedHistory {
         let last = usize::try_from(request.line_end)
             .map_err(|_| invalid_line(UNREPRESENTABLE_LINE_END))?;
         for revision in merge_base.iter().map(String::as_str).chain([recorded_base]) {
+            if self.source.commit_time(revision)?.is_none() {
+                continue;
+            }
             let Some(text) = self.source.revision(revision)?.read_blob_text(&request.path)? else {
                 continue;
             };
@@ -1229,6 +1272,7 @@ pub async fn apply_review_draft_anchors(
             None => DraftCommentAnchorOutcome::Unchanged { comment_id },
         });
     }
+    follow_recorded_base(store, clock, expected_draft.id.as_str()).await?;
     Ok(ReconcileReviewDraftAnchorsResponse { outcomes })
 }
 
@@ -1281,63 +1325,74 @@ pub fn validate_review_draft_anchor_resolutions(
         return Err(Error::ReviewAnchor { reason: ReviewAnchorRejection::ResolutionMismatch });
     }
     for resolution in &resolutions {
-        if let shared_types::AnchorResolution::Relocated { anchor, .. } = resolution {
-            let target_diff = git_engine::checked_review_file_diff(
-                workdir,
-                base_oid,
-                head_oid,
-                &anchor.file_path,
-                None,
-                git_engine::ReviewDiffContent::Committed,
-                &|| Ok(()),
+        require_in_target_diff(workdir, base_oid, head_oid, resolution)?;
+    }
+    Ok(ValidatedAnchorResolutions { resolutions })
+}
+
+fn require_in_target_diff(
+    workdir: &str,
+    base_oid: &str,
+    head_oid: &str,
+    resolution: &shared_types::AnchorResolution,
+) -> Result<(), Error> {
+    if let shared_types::AnchorResolution::Relocated { anchor, .. }
+    | shared_types::AnchorResolution::Exact { anchor } = resolution
+    {
+        let target_diff = git_engine::checked_review_file_diff(
+            workdir,
+            base_oid,
+            head_oid,
+            &anchor.file_path,
+            None,
+            git_engine::ReviewDiffContent::Committed,
+            &|| Ok(()),
+        )?;
+        let line_count = target_diff
+            .and_then(|diff| diff.context)
+            .map(|context| match anchor.side {
+                shared_types::DiffSide::Old => context.old_line_count,
+                shared_types::DiffSide::New => context.new_line_count,
+            })
+            .ok_or(Error::ReviewAnchor {
+                reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
+            })?;
+        if anchor.line_start == 0
+            || anchor.line_start > anchor.line_end
+            || anchor.line_end > line_count
+        {
+            return Err(Error::ReviewAnchor {
+                reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
+            });
+        }
+        if anchor.side == shared_types::DiffSide::Old {
+            let source = git_engine::RevisionBlobSource::open(workdir)?;
+            let reader = source.revision(base_oid)?;
+            let text = reader.read_blob_text(&anchor.file_path)?.ok_or(Error::ReviewAnchor {
+                reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
+            })?;
+            let revision = git_engine::RevisionText::from_text(&text)?;
+            let base_anchor = git_engine::build_anchor(
+                &git_engine::AnchorRequest {
+                    file_path: &anchor.file_path,
+                    side: anchor.side,
+                    line_start: anchor.line_start,
+                    line_end: anchor.line_end,
+                    base_oid,
+                    head_oid,
+                },
+                &revision,
             )?;
-            let line_count = target_diff
-                .and_then(|diff| diff.context)
-                .map(|context| match anchor.side {
-                    shared_types::DiffSide::Old => context.old_line_count,
-                    shared_types::DiffSide::New => context.new_line_count,
-                })
-                .ok_or(Error::ReviewAnchor {
-                    reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
-                })?;
-            if anchor.line_start == 0
-                || anchor.line_start > anchor.line_end
-                || anchor.line_end > line_count
+            if base_anchor.target_hash != anchor.target_hash
+                || base_anchor.context_hash != anchor.context_hash
             {
                 return Err(Error::ReviewAnchor {
                     reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
                 });
             }
-            if anchor.side == shared_types::DiffSide::Old {
-                let source = git_engine::RevisionBlobSource::open(workdir)?;
-                let reader = source.revision(base_oid)?;
-                let text =
-                    reader.read_blob_text(&anchor.file_path)?.ok_or(Error::ReviewAnchor {
-                        reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
-                    })?;
-                let revision = git_engine::RevisionText::from_text(&text)?;
-                let base_anchor = git_engine::build_anchor(
-                    &git_engine::AnchorRequest {
-                        file_path: &anchor.file_path,
-                        side: anchor.side,
-                        line_start: anchor.line_start,
-                        line_end: anchor.line_end,
-                        base_oid,
-                        head_oid,
-                    },
-                    &revision,
-                )?;
-                if base_anchor.target_hash != anchor.target_hash
-                    || base_anchor.context_hash != anchor.context_hash
-                {
-                    return Err(Error::ReviewAnchor {
-                        reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
-                    });
-                }
-            }
         }
     }
-    Ok(ValidatedAnchorResolutions { resolutions })
+    Ok(())
 }
 
 pub fn resolve_planned_review_draft_anchors(
@@ -1345,16 +1400,47 @@ pub fn resolve_planned_review_draft_anchors(
     plan: &mut AnchorReconciliationPlan,
 ) -> Result<ValidatedAnchorResolutions, Error> {
     plan.place(workdir)?;
-    let requests = plan.stale_requests();
-    let base_oid = plan.base_oid();
-    let head_oid = plan.head_oid();
-    let resolutions = resolve_review_draft_anchors(
+    let base_oid = plan.base_oid().to_owned();
+    let head_oid = plan.head_oid().to_owned();
+    let mut resolutions = Vec::with_capacity(plan.anchors.len());
+    for planned in std::mem::take(&mut plan.anchors) {
+        let PlannedAnchor::Stale { request, .. } = &planned else {
+            plan.anchors.push(planned);
+            continue;
+        };
+        match resolve_in_target_diff(workdir, &base_oid, &head_oid, request) {
+            Ok(resolution) => {
+                resolutions.push(resolution);
+                plan.anchors.push(planned);
+            }
+            Err(
+                Error::ReviewAnchor { .. }
+                | Error::Validation { .. }
+                | Error::RevisionNotFound { .. }
+                | Error::Git { .. },
+            ) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(ValidatedAnchorResolutions { resolutions })
+}
+
+fn resolve_in_target_diff(
+    workdir: &str,
+    base_oid: &str,
+    head_oid: &str,
+    request: &StaleAnchorRequest,
+) -> Result<shared_types::AnchorResolution, Error> {
+    let resolution = resolve_review_draft_anchors(
         workdir.to_owned(),
         base_oid.to_owned(),
         head_oid.to_owned(),
-        requests.clone(),
-    )?;
-    validate_review_draft_anchor_resolutions(workdir, base_oid, head_oid, requests, resolutions)
+        vec![request.clone()],
+    )?
+    .pop()
+    .ok_or_else(|| refused(MISSING_ANCHOR_RESOLUTION))?;
+    require_in_target_diff(workdir, base_oid, head_oid, &resolution)?;
+    Ok(resolution)
 }
 
 pub async fn follow_recorded_head(
@@ -1379,6 +1465,52 @@ pub async fn follow_recorded_head(
     Ok(())
 }
 
+pub async fn follow_recorded_base(
+    store: &store::SqlStore,
+    clock: &dyn Clock,
+    review_draft_id: &str,
+) -> Result<(), Error> {
+    let id = store::RecordId::parse(review_draft_id)?;
+    let Some(draft) = store.find_review_draft(id).await? else {
+        return Ok(());
+    };
+    let record = store.find_pull_request(draft.pull_request_id).await?;
+    let base = record
+        .filter(|record| record.head_oid == draft.head_oid)
+        .and_then(|record| record.base_oid);
+    match base {
+        Some(base) if base != draft.base_oid => {
+            store.follow_review_draft_base(draft.id, base, clock.unix_seconds()?).await
+        }
+        _ => Ok(()),
+    }
+}
+
+async fn follow_shown_head(
+    store: &store::SqlStore,
+    clock: &dyn Clock,
+    workdir: &str,
+    pull_request_id: &str,
+    shown: &str,
+) -> Result<(), Error> {
+    let id = store::RecordId::parse(pull_request_id)?;
+    let Some(record) = store.find_pull_request(id.clone()).await? else {
+        return Ok(());
+    };
+    let recorded = record.head_oid.as_str();
+    if recorded == shown {
+        return Ok(());
+    }
+    let common =
+        git_engine::StackRepository::open(workdir, git_engine::STACK_ANCESTRY_MAX_COMMITS)?
+            .merge_base(recorded, shown)?;
+    if common.as_deref() == Some(recorded) {
+        let head = store::CommitOid::parse(shown)?;
+        store.advance_pull_request_head(id, head, clock.unix_seconds()?).await?;
+    }
+    Ok(())
+}
+
 pub async fn settle_review_draft(
     store: &store::SqlStore,
     clock: &dyn Clock,
@@ -1390,16 +1522,17 @@ pub async fn settle_review_draft(
     let Some(draft) = live.filter(|draft| draft.state == store::OutboxState::Queued) else {
         return Ok(());
     };
-    if let Some(shown) = shown_head.filter(|shown| *shown != draft.head_oid) {
+    if let Some(shown) = shown_head {
+        follow_shown_head(store, clock, workdir, pull_request_id, shown).await?;
         let id = store::RecordId::parse(pull_request_id)?;
         let record = store.find_pull_request(id).await?;
         if record.is_some_and(|record| record.head_oid.as_str() == shown) {
             follow_recorded_head(store, clock, &draft.id).await?;
         }
     }
-    let mut plan = plan_review_draft_anchors(store, draft.id).await?;
+    let mut plan = plan_review_draft_anchors(store, draft.id.clone()).await?;
     if plan.stale_requests().is_empty() {
-        return Ok(());
+        return follow_recorded_base(store, clock, &draft.id).await;
     }
     let workdir = workdir.to_owned();
     let (plan, validated) = run_blocking(SETTLE_OPERATION, move || {
@@ -1407,7 +1540,10 @@ pub async fn settle_review_draft(
         Ok((plan, validated))
     })
     .await?;
-    apply_review_draft_anchors(store, plan, validated, clock).await.map(drop)
+    match apply_review_draft_anchors(store, plan, validated, clock).await {
+        Err(Error::Validation { reason }) if reason.starts_with(STALE_ANCHOR_PLAN) => Ok(()),
+        applied => applied.map(drop),
+    }
 }
 
 fn file_notes(

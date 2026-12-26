@@ -212,6 +212,7 @@ mod insights;
 mod integrations;
 mod issue_pill;
 mod issues;
+mod lfs_push;
 mod local_review;
 mod management;
 pub(crate) mod modal_focus;
@@ -554,6 +555,7 @@ pub struct RepositoryView {
     collapsed_folders: HashSet<String>,
     confirming_stash: Option<StashDropPrompt>,
     lfs_consent: Option<crate::organisms::LfsConsent>,
+    lfs_push_consent: Option<crate::organisms::LfsConsent<(PathBuf, lfs_push::LfsResend)>>,
     inspector: SplitLayout,
     pull_request_detail: SplitLayout,
     review_panes: ReviewPanes,
@@ -859,6 +861,7 @@ impl RepositoryView {
             collapsed_folders: HashSet::new(),
             confirming_stash: None,
             lfs_consent: None,
+            lfs_push_consent: None,
             inspector: SplitLayout::new(SplitSide::Inspector),
             pull_request_detail: SplitLayout::new(SplitSide::PullRequest),
             review_panes: ReviewPanes::default(),
@@ -1139,6 +1142,7 @@ impl RepositoryView {
 
     fn surface_open(&self) -> bool {
         self.lfs_consent.is_some()
+            || self.lfs_push_consent.is_some()
             || self.graph_menu.is_some()
             || self.pill_card.pinned()
             || self.toolbar_menu.is_some()

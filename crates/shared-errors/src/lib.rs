@@ -793,8 +793,8 @@ pub enum Error {
     #[error("an issue cache is already attached to this store")]
     IssueCacheAlreadyAttached,
 
-    #[error("no explain answer cache is attached to this session")]
-    ExplainCacheUnavailable,
+    #[error("the change was saved, but the saved Explain answers were not deleted: {detail}")]
+    ExplainAnswersKept { detail: String },
 
     #[error("no git repository found at or above '{}'", path.display())]
     RepositoryNotFound { path: PathBuf },

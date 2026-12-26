@@ -22,6 +22,52 @@ pub enum AiHelpFunction {
 
 impl AiHelpFunction {
     pub const ALL: [Self; 3] = [Self::Message, Self::Explain, Self::Split];
+
+    pub fn consent_scope(self) -> AiHelpConsentScope {
+        match self {
+            Self::Message => AiHelpConsentScope::StagedChanges,
+            Self::Explain | Self::Split => AiHelpConsentScope::History,
+        }
+    }
+}
+
+// see NGG-4382
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AiHelpConsentScope {
+    StagedChanges,
+    History,
+}
+
+impl AiHelpConsentScope {
+    pub const ALL: [Self; 2] = [Self::StagedChanges, Self::History];
+
+    pub fn granted_with(self) -> &'static [Self] {
+        match self {
+            Self::StagedChanges => &[Self::StagedChanges],
+            Self::History => &Self::ALL,
+        }
+    }
+
+    pub fn asked(self) -> &'static str {
+        match self {
+            Self::StagedChanges => {
+                "This yes covers commit messages only: the staged changes, the commit being amended, the commit rules and earlier commit titles. Explain and Split ask again."
+            }
+            Self::History => {
+                "This yes covers commit messages, Explain and Split: staged and unstaged changes, and the messages and changes of any commit, range or file in the history."
+            }
+        }
+    }
+}
+
+impl fmt::Display for AiHelpConsentScope {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::StagedChanges => "commit messages from staged changes",
+            Self::History => "Explain and Split, with unstaged changes and the history",
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -63,13 +109,20 @@ impl AiHelpModelAssignment {
     }
 
     pub fn distinct_models(&self) -> Vec<&str> {
-        AiHelpFunction::ALL.into_iter().fold(Vec::new(), |mut models, function| {
-            let model = self.model_for(function);
-            if !models.contains(&model) {
-                models.push(model);
-            }
-            models
-        })
+        self.models_within(&AiHelpConsentScope::ALL)
+    }
+
+    pub fn models_within(&self, scopes: &[AiHelpConsentScope]) -> Vec<&str> {
+        AiHelpFunction::ALL
+            .into_iter()
+            .filter(|function| scopes.contains(&function.consent_scope()))
+            .fold(Vec::new(), |mut models, function| {
+                let model = self.model_for(function);
+                if !models.contains(&model) {
+                    models.push(model);
+                }
+                models
+            })
     }
 }
 
@@ -185,4 +238,13 @@ pub struct ShortenedMaterial {
     pub reason: MaterialShortenReason,
     pub kept_bytes: usize,
     pub original_bytes: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiHelpAnswerFacts {
+    pub cut_off: bool,
+    pub omitted: Vec<OmittedMaterial>,
+    pub shortened: Vec<ShortenedMaterial>,
+    pub named_only: Vec<String>,
 }

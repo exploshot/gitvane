@@ -722,7 +722,7 @@ define_error_codes! {
     Error::StoreClosed => "store_closed", Internal,
     Error::IssueCacheUnavailable => "issue_cache_unavailable", Internal,
     Error::IssueCacheAlreadyAttached => "issue_cache_already_attached", Internal,
-    Error::ExplainCacheUnavailable => "explain_cache_unavailable", Internal,
+    Error::ExplainAnswersKept { .. } => "explain_answers_kept", Internal,
     Error::RepositoryNotFound { .. } => REPOSITORY_NOT_FOUND_CODE, NotFound,
     Error::RepositoryAlreadyExists { .. } => "repository_already_exists", Refused,
     Error::MergeCleanupValidation { .. } => "merge_cleanup_validation", Refused,

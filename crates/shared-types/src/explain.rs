@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::ai_help::AiHelpAnswerFacts;
+
 pub const EXPLAIN_MAX_RANGE_COMMITS: usize = 40;
 pub const EXPLAIN_DEFAULT_LANGUAGE: &str = "en";
 
@@ -27,16 +29,10 @@ impl ExplainSpan {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ExplainAnswer {
-    pub spans: Vec<ExplainSpan>,
-    pub model: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StoredExplainAnswer {
     pub spans: Vec<ExplainSpan>,
     pub model: String,
     pub language: String,
     pub set_at_ms: i64,
+    pub facts: AiHelpAnswerFacts,
 }

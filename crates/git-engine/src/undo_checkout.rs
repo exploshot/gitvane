@@ -586,7 +586,6 @@ fn checkout_target(
     target: &git2::Object<'_>,
     checkout: &mut CheckoutBuilder<'_>,
 ) -> Result<(), Error> {
-    crate::checkout_filters::require_unfiltered_checkout(repo, Some(target), None, checkout)?
-        .checkout_tree(target, Some(checkout))
-        .map_err(git_error)
+    crate::checkout_filters::guarded_checkout(repo, Some(target), None, checkout)?
+        .run(|| repo.checkout_tree(target, Some(checkout)).map_err(git_error))
 }

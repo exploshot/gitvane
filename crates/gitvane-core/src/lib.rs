@@ -107,6 +107,7 @@ pub mod snapshot_quota;
 mod space_log;
 pub mod space_presence;
 pub mod space_service;
+pub mod split_suggestion;
 pub mod stack_commands;
 pub mod stack_convert;
 pub mod stack_import_binding;

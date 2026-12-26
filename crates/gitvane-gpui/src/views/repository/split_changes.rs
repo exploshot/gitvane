@@ -1,25 +1,30 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use gitvane_core::split_suggestion::PreparedSplitSuggestion;
 use gpui::{AnyElement, App, Context, Window};
 use shared_types::Signature;
 use shared_types::split_changes::{SplitCommitRequest, SplitOutcome};
+use tokio::sync::watch;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use super::modal_focus::ModalFocus;
 use super::working_changes::commit_moment;
 use super::*;
-use crate::model::{DiscardRetry, DiscardSaveRequired, SplitAction, SplitModel};
-use crate::organisms::{SplitHandler, SplitModal, split_modal};
+use crate::model::{AskFlow, AskPhase, DiscardRetry, DiscardSaveRequired, SplitAction, SplitModel};
+use crate::organisms::{SplitHandler, SplitModal, ai_help_consent_dialog, split_modal};
 
 pub(super) struct SplitDialog {
-    model: Option<SplitModel>,
+    pub(super) model: Option<SplitModel>,
     pub(super) modal: ModalFocus,
     open: bool,
     creating: bool,
-    path: PathBuf,
+    pub(super) path: PathBuf,
     sequence: u64,
+    pub(super) ask: AskFlow,
+    pub(super) prepared: Option<PreparedSplitSuggestion>,
+    pub(super) cancel: Option<watch::Sender<bool>>,
 }
 
 impl SplitDialog {
@@ -31,6 +36,9 @@ impl SplitDialog {
             creating: false,
             path: PathBuf::new(),
             sequence: 0,
+            ask: AskFlow::default(),
+            prepared: None,
+            cancel: None,
         }
     }
 
@@ -51,6 +59,7 @@ impl RepositoryView {
         if self.shown().mutating() {
             return push_note(&self.messages, copy::COMPOSER_BUSY, None, cx);
         }
+        self.cancel_split_suggestion();
         self.split.open = true;
         self.split.creating = false;
         self.split.model = None;
@@ -103,7 +112,13 @@ impl RepositoryView {
 
     fn split_action(&mut self, action: SplitAction, cx: &mut Context<Self>) {
         match action {
-            SplitAction::Close => self.split.open = self.split.creating,
+            SplitAction::Close => {
+                self.cancel_split_suggestion();
+                self.split.open = self.split.creating;
+            }
+            SplitAction::Suggest => self.start_split_suggestion(cx),
+            SplitAction::AllowSuggestion => self.allow_split_suggestion(cx),
+            SplitAction::CancelSuggestion => self.cancel_split_suggestion(),
             SplitAction::Create => self.create_split(cx),
             action => {
                 if let Some(model) = &mut self.split.model
@@ -136,6 +151,7 @@ impl RepositoryView {
             offset_minutes: moment.offset_minutes,
         };
         let no_verify = self.composer.skip_hooks();
+        self.cancel_split_suggestion();
         self.split.creating = true;
         let sequence = self.split.sequence;
         let operation = MutationOperation::CreateSplitCommits {
@@ -204,16 +220,32 @@ impl RepositoryView {
         }
     }
 
+    fn split_handler(&self, cx: &mut Context<Self>) -> SplitHandler {
+        let entity = cx.entity();
+        Rc::new(move |action, cx| entity.update(cx, |view, cx| view.split_action(action, cx)))
+    }
+
+    pub(super) fn split_consent_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let prepared = self.split.prepared.as_ref().filter(|_| self.split_modal_open())?;
+        Some(ai_help_consent_dialog(
+            prepared.request.details(),
+            &self.commit_suggestion_focus,
+            &self.commit_suggestion_file_scroll,
+            &self.split_handler(cx),
+            SplitAction::AllowSuggestion,
+            SplitAction::CancelSuggestion,
+        ))
+    }
+
     pub(super) fn split_changes_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.split_modal_open().then(|| {
-            let entity = cx.entity();
-            let handler: SplitHandler = Rc::new(move |action, cx| {
-                entity.update(cx, |view, cx| view.split_action(action, cx))
-            });
+            let handler = self.split_handler(cx);
             split_modal(
                 &SplitModal {
                     model: self.split.model.as_ref(),
                     creating: self.split.creating,
+                    suggesting: (self.ai_help_off == Some(false))
+                        .then(|| self.split.ask.phase() != AskPhase::Idle),
                     focus: &self.split.modal.focus,
                     scroll: &self.split.modal.scroll,
                 },

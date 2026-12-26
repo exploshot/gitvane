@@ -1,18 +1,26 @@
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
 use clap::Subcommand;
-use shared_errors::Error;
-use shared_types::split_changes::{SplitCommitRequest, SplitPlan};
+use gitvane_core::ai_help::repository_clone;
+use gitvane_core::split_suggestion::{prepare_split_suggestion, send_split_suggestion};
+use shared_errors::{CommitSuggestionRefusal, Error};
+use shared_types::endpoint::RepositoryEndpoint;
+use shared_types::split_changes::{SplitCommit, SplitCommitRequest, SplitPlan};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
+use super::ai;
+use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use crate::views::sanitize;
 
 const LIST: &str = "split.list";
 const CREATE: &str = "split.create";
+const SUGGEST: &str = "split.suggest";
+pub(crate) const SUGGEST_HELP: &str = "Ask the AI help to group the changes into commits; prints a plan and commits nothing. Never offered to agents";
 const PLAN_BYTES: usize = shared_types::remote_protocol::MAX_REQUEST_BYTES;
 const NO_IDENTITY: &str = "no commit identity is configured for this repository";
 const PLAN_UNREADABLE: &str = "cannot read the split plan";
@@ -31,7 +39,10 @@ pub enum SplitCommand {
     },
 }
 
-pub async fn run(command: SplitCommand, target: &Target) -> Result<Output, Failure> {
+pub async fn run(command: Option<SplitCommand>, target: &Target) -> Result<Output, Failure> {
+    let Some(command) = command else {
+        return suggest(target).await;
+    };
     match command {
         SplitCommand::List => {
             let listing =
@@ -56,6 +67,39 @@ pub async fn run(command: SplitCommand, target: &Target) -> Result<Output, Failu
         }
         SplitCommand::Create { plan, no_verify } => create(&plan, no_verify, target).await,
     }
+}
+
+async fn suggest(target: &Target) -> Result<Output, Failure> {
+    let Target::Local(local) = target else {
+        let reason = CommitSuggestionRefusal::RemoteWorkspaceUnsupported;
+        return Err(Error::CommitSuggestion { reason }.into());
+    };
+    let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
+    let endpoint = RepositoryEndpoint::Local { path: local.path().to_path_buf() };
+    let collected_from = repository_clone(endpoint).await?;
+    let mut prepared =
+        prepare_split_suggestion(Arc::clone(&store), collected_from, local.path().to_path_buf())
+            .await?;
+    prepared.request = ai::approve_request(prepared.request).await?;
+    let fingerprint = prepared.listing.fingerprint.clone();
+    let (_sender, cancel) = tokio::sync::watch::channel(false);
+    let (suggestion, response) = send_split_suggestion(store, prepared, cancel).await?;
+    ai::report_response(&response);
+    let plan = SplitPlan {
+        fingerprint,
+        commits: suggestion
+            .commits
+            .into_iter()
+            .map(|blocks| SplitCommit { message: String::new(), blocks })
+            .collect(),
+    };
+    let json = serde_json::to_string_pretty(&plan)
+        .map_err(|error| Error::Validation { reason: error.to_string() })?;
+    let text = format!(
+        "{json}\nBlocks left uncommitted: {:?}\nWrite a message for each commit, then run gv split create --plan FILE.\n",
+        suggestion.rest
+    );
+    Output::new(SUGGEST, &plan, text)
 }
 
 async fn create(source: &str, no_verify: bool, target: &Target) -> Result<Output, Failure> {

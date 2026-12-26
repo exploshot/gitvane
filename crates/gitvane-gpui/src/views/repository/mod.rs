@@ -235,6 +235,7 @@ mod settings;
 mod sidebar;
 mod sidebar_layout;
 mod split_changes;
+mod split_suggestion;
 mod stack;
 mod stack_plan;
 mod submodule_modal;

@@ -183,7 +183,7 @@ fn instruction(kind: CommitSuggestionHintKind) -> String {
     format!("{INSTRUCTION}{request}")
 }
 
-fn strip_fence(text: &str) -> &str {
+pub(crate) fn strip_fence(text: &str) -> &str {
     let trimmed = text.trim();
     let Some(after_open) = trimmed.strip_prefix(FENCE) else { return trimmed };
     let after_open =

@@ -2089,7 +2089,7 @@ fn split_create_is_hidden_and_refused_for_agents() {
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert!(!tools.is_empty());
     assert!(tools.iter().any(|tool| tool["name"] == "split.list"));
-    assert!(tools.iter().all(|tool| tool["name"] != "split.create"));
+    assert!(tools.iter().all(|tool| tool["name"] != "split.create" && tool["name"] != "split"));
     let refused = call_tool(&mut server, 43811, "split.create", json!({"plan": "-"}));
     assert_eq!(refused["error"]["code"], INVALID_PARAMS_CODE, "{refused}");
     assert_eq!(fixture.repo.refname_to_id("HEAD").unwrap(), fixture.head);

@@ -26,6 +26,7 @@ use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
 use gitvane_core::provider_accounts::{self, SavedAccounts};
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::snapshot_quota;
+use gitvane_core::split_suggestion::{self, PreparedSplitSuggestion};
 use gitvane_core::team_document_endpoint::local_key_vault;
 use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
 use shared_errors::{Error, Result};
@@ -40,6 +41,7 @@ use shared_types::provider::{
     ProviderSignInStatus, ProviderTokenKind,
 };
 use shared_types::settings_schema::SettingScope;
+use shared_types::split_changes::SplitSuggestion;
 use shared_types::user_guest_layer::UserLayerBuildRequest;
 use shared_types::{
     AgentSettingsStatus, RepositoryCommandOptions, RepositoryTrackerBinding, TrackerConnection,
@@ -492,6 +494,29 @@ impl ManagedBackend {
         run_on(
             &self.handle,
             commit_suggestion::send_commit_suggestion(Arc::clone(&self.store), prepared, cancel),
+        )
+    }
+
+    pub fn split_suggestion_prepare(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<PreparedSplitSuggestion> {
+        let store = Arc::clone(&self.store);
+        run_on(&self.handle, async move {
+            let endpoint = RepositoryEndpoint::Local { path: path.clone() };
+            let collected_from = ai_help::repository_clone(endpoint).await?;
+            split_suggestion::prepare_split_suggestion(store, collected_from, path).await
+        })
+    }
+
+    pub fn split_suggestion_send(
+        &self,
+        prepared: PreparedSplitSuggestion,
+        cancel: watch::Receiver<bool>,
+    ) -> RuntimeFuture<(SplitSuggestion, AiHelpAskResponse)> {
+        run_on(
+            &self.handle,
+            split_suggestion::send_split_suggestion(Arc::clone(&self.store), prepared, cancel),
         )
     }
 

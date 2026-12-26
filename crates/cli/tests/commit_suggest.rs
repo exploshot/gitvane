@@ -14,6 +14,10 @@ const MODEL_NAME: &str = "stand-in-model";
 const STAGED_FILE: &str = "gadget.txt";
 
 fn stand_in_service() -> (String, std::thread::JoinHandle<()>) {
+    stand_in_answering(format!("TITLE: {ANSWER_TITLE}"))
+}
+
+fn stand_in_answering(content: String) -> (String, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
     let address = format!("http://{}/v1", listener.local_addr().expect("address"));
     let server = std::thread::spawn(move || {
@@ -32,9 +36,11 @@ fn stand_in_service() -> (String, std::thread::JoinHandle<()>) {
                 break;
             }
         }
-        let answer = format!(
-            r#"{{"choices":[{{"message":{{"content":"TITLE: {ANSWER_TITLE}"}},"finish_reason":"stop"}}],"model":"{MODEL_NAME}"}}"#
-        );
+        let answer = serde_json::json!({
+            "choices": [{"message": {"content": content}, "finish_reason": "stop"}],
+            "model": MODEL_NAME,
+        })
+        .to_string();
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
             answer.len()
@@ -214,5 +220,27 @@ fn a_merge_in_progress_is_refused_before_any_network_call() {
     assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("merge is in progress"), "{stderr}");
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
+}
+
+#[test]
+fn split_suggest_prints_a_plan_and_commits_nothing() {
+    let fixture = common::repository();
+    common::configure_identity(&fixture.repo);
+    stage_a_change(&fixture);
+    let (address, server) = stand_in_answering(r#"{"commits":[[1]],"rest":[]}"#.to_owned());
+    configure_local_service(&fixture.path, &address);
+
+    let output = gv_command(&fixture.path, ["split", "--suggest"])
+        .env(GITVANE_DATA_DIR, isolated_data_dir(&fixture.path))
+        .stdin(Stdio::null())
+        .output()
+        .expect("gv split --suggest");
+    server.join().expect("server");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("\"fingerprint\"") && stdout.contains("\"blocks\""), "{stdout}");
     assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
 }

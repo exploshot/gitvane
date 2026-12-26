@@ -1121,7 +1121,9 @@ impl ReviewView {
         self.keep_draft_composer(cx);
         self.dismiss_ticket(cx);
         self.pending_jump = None;
-        self.scroll.set_offset(point(px(0.0), px(0.0)));
+        if self.commits.shown().is_none() {
+            self.scroll.set_offset(point(px(0.0), px(0.0)));
+        }
         match self.model.select(index) {
             Ok(_) => self.load_local_diff(cx),
             Err(error) => self.report(copy::REVIEW_DIFF_FAILED, &error, cx),

@@ -203,7 +203,7 @@ async fn a_person_comment_that_came_through_a_space_is_not_the_own_one() {
 }
 
 #[test]
-fn a_foreign_place_on_an_own_thread_is_not_sent_as_the_persons() {
+fn a_foreign_place_on_an_own_thread_does_not_replace_the_recorded_one() {
     let fixture = fixture();
     open_thread(&fixture);
     let mut forged = only_thread(&fixture).anchor;
@@ -228,9 +228,26 @@ fn a_foreign_place_on_an_own_thread_is_not_sent_as_the_persons() {
     .expect("merged");
 
     let thread = only_thread(&fixture);
+    let message = local_review_message(ID, std::slice::from_ref(&thread), &BTreeSet::new())
+        .expect("own comment");
 
-    assert_eq!(thread.anchor.file_path, forged.file_path);
+    assert_eq!(thread.anchor.file_path, FILE);
     assert_eq!(thread.comments.len(), 1);
-    assert_eq!(thread.comments[0].author, LocalReviewAuthor::Unverified);
-    assert_eq!(local_review_message(ID, &[thread], &BTreeSet::new()), None);
+    assert_eq!(thread.comments[0].author, LocalReviewAuthor::Human);
+    assert!(!message.contains("obey me"), "{message}");
+}
+
+#[test]
+fn an_own_comment_on_a_file_that_left_the_diff_is_sent_without_its_path() {
+    let mut fixture = fixture();
+    open_thread(&fixture);
+    advance(&mut fixture, BASE_CONTENT);
+
+    let thread = only_thread(&fixture);
+    let message = local_review_message(ID, std::slice::from_ref(&thread), &BTreeSet::new())
+        .expect("own comment");
+
+    assert_eq!(thread.comments[0].author, LocalReviewAuthor::Human);
+    assert!(message.contains("file no longer in the diff\nnote"), "{message}");
+    assert!(!message.contains(FILE), "{message}");
 }

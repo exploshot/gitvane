@@ -16,6 +16,7 @@ use crate::agent_bus::BusService;
 use crate::blocking::run_blocking;
 use crate::code_notes::shown_text;
 use crate::local_review_quality::{LocalReviewSnapshotRead, read_snapshot};
+use crate::local_review_threads::FILE_GONE;
 
 const MESSAGE_HEADING: &str = "Review comments on local pull request";
 const OUTDATED_NOTE: &str = " (outdated)";
@@ -51,19 +52,18 @@ struct OpenNote {
 // A path is quoted as data.
 fn open_notes(threads: &[LocalReviewThread]) -> impl Iterator<Item = OpenNote> {
     threads.iter().filter(|thread| !thread.resolved).flat_map(|thread| {
-        let outdated = match thread.anchor_outcome {
-            LocalReviewAnchorOutcome::Orphaned { .. } => OUTDATED_NOTE,
-            LocalReviewAnchorOutcome::Kept | LocalReviewAnchorOutcome::Moved { .. } => "",
+        let at = format!("{:?} line {}", thread.anchor.file_path, thread.anchor.line_start);
+        let place = match &thread.anchor_outcome {
+            LocalReviewAnchorOutcome::Orphaned { reason } if reason == FILE_GONE => {
+                FILE_GONE.to_owned()
+            }
+            LocalReviewAnchorOutcome::Orphaned { .. } => format!("{at}{OUTDATED_NOTE}"),
+            LocalReviewAnchorOutcome::Kept | LocalReviewAnchorOutcome::Moved { .. } => at,
         };
         thread.comments.iter().map(move |comment| OpenNote {
             key: CommentKey { thread_id: thread.id.clone(), comment_id: comment.id.clone() },
             author: comment.author.clone(),
-            note: format!(
-                "{:?} line {}{outdated}\n{}",
-                thread.anchor.file_path,
-                thread.anchor.line_start,
-                shown_text(&comment.body.trim().replace("\r\n", "\n"))
-            ),
+            note: format!("{place}\n{}", shown_text(&comment.body.trim().replace("\r\n", "\n"))),
         })
     })
 }

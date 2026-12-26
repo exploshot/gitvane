@@ -9,7 +9,7 @@ use team_docs::{
 
 use crate::branch_review::{ReviewScope, load_scoped, persist_scoped};
 use crate::local_review_quality::thread;
-use crate::local_review_threads::keep_own_at;
+use crate::local_review_threads::{keep_own_at, preferred_anchor};
 
 const PERSON_AUTHOR: &str = "person";
 const REVIEW_REF_TABLE: &str = "local_pull_request";
@@ -139,17 +139,27 @@ fn reanchor(
     let mut changed = false;
     let mut predecessor_heads: Option<Vec<String>> = None;
     for thread in document.threads()? {
-        if thread.anchors.iter().any(|placed| placed.anchor.head_oid == record.head_oid) {
+        let current =
+            thread.anchors.iter().filter(|placed| placed.anchor.head_oid == record.head_oid);
+        let current = preferred_anchor(store, scope, &thread, current)?;
+        if matches!(current, Some((_, true))) {
             continue;
         }
         let heads = match &predecessor_heads {
             Some(heads) => heads,
             None => predecessor_heads.insert(predecessor_head_oids(path, record)?),
         };
-        let source = heads
+        let earlier = heads
             .iter()
-            .find_map(|head| thread.anchors.iter().find(|placed| placed.anchor.head_oid == *head))
-            .ok_or_else(malformed_record)?;
+            .flat_map(|head| thread.anchors.iter().filter(move |it| it.anchor.head_oid == *head));
+        let (source, own) = match preferred_anchor(store, scope, &thread, earlier)? {
+            Some(found) => found,
+            None if current.is_some() => continue,
+            None => return Err(malformed_record()),
+        };
+        if current.is_some() && !own {
+            continue;
+        }
         let placed = match source.outcome {
             LocalReviewAnchorOutcome::Orphaned { .. } => orphaned_at_head(record, source),
             _ => reconciled(path, record, source)?,

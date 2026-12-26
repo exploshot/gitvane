@@ -135,6 +135,10 @@ impl PrCommits {
         Some((self.diff.begin(&file.path), file))
     }
 
+    pub fn head_moved(&self, head: Option<&str>) -> bool {
+        self.head.is_some() && self.head.as_deref() != head
+    }
+
     pub fn answered(&self) -> bool {
         self.head.is_some()
     }

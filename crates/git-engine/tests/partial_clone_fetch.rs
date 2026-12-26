@@ -14,6 +14,8 @@ use test_support::{git, git_command};
 
 use crate::common::script_fixture;
 
+type Operation = fn(&Path) -> Result<(), Error>;
+
 const FILTERS: [&str; 2] = ["blob:none", "tree:0"];
 const UNKNOWN_OID: &str = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
 const POLICY: GitEnvironmentPolicy = GitEnvironmentPolicy::ScrubInherited;
@@ -267,7 +269,7 @@ fn a_bundle_of_a_partial_clone_is_complete() {
 
 #[test]
 fn an_unreachable_remote_leaves_everything_unchanged() {
-    let operations: [(&str, fn(&Path) -> Result<(), Error>); 4] = [
+    let operations: [(&str, Operation); 4] = [
         ("switch", |path| switch(path, "feature")),
         ("merge", merge),
         ("rebase", rebase),

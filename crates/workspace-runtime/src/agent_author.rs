@@ -114,7 +114,11 @@ impl GitAuthor {
     ) -> AuthorArtifactUnavailableReason {
         match git_engine::uncommitted_agent_worktree_files(repo_path, identity, base) {
             Ok(Some(files)) => AuthorArtifactUnavailableReason::Uncommitted { files },
-            Ok(None) | Err(_) => AuthorArtifactUnavailableReason::WorktreeChanged,
+            Ok(None) => AuthorArtifactUnavailableReason::WorktreeChanged,
+            Err(error) => {
+                tracing::warn!(%error, "agent worktree could not be read");
+                AuthorArtifactUnavailableReason::WorktreeChanged
+            }
         }
     }
 

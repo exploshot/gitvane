@@ -19,7 +19,7 @@ pub(super) struct SplitDialog {
     pub(super) model: Option<SplitModel>,
     pub(super) modal: ModalFocus,
     open: bool,
-    creating: bool,
+    pub(super) creating: bool,
     pub(super) path: PathBuf,
     sequence: u64,
     pub(super) ask: AskFlow,

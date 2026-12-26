@@ -35,6 +35,7 @@ async fn split_runtime_round_trips_operations_and_undoes_all_commits_in_one_step
             graph_cache: None,
             graph_pages: None,
             history_index: None,
+            history_hits: None,
             review_store: None,
             code_index: None,
         },

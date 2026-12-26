@@ -421,7 +421,7 @@ struct SubtreeTarget {
     remote_url: String,
     git_ref: String,
     drafted: bool,
-    shown: bool,
+    typed: bool,
 }
 
 #[derive(Debug)]
@@ -457,11 +457,13 @@ enum Pending {
     CheckoutSubmoduleCommit,
     RemoveRemote,
     RebindTeamDocuments,
+    SubtreeAddress,
 }
 
 #[derive(Debug, Default)]
 pub struct ManagementModel {
     rebind: Option<RebindPlan>,
+    subtree_address: Option<(SubtreeFetchPlan, String)>,
     tab: Option<ManagementTab>,
     drafts: [String; MANAGEMENT_FIELD_COUNT],
     stash_message: String,
@@ -1034,6 +1036,48 @@ impl ManagementModel {
         self.rebind.take()
     }
 
+    pub fn request_subtree_address(
+        &mut self,
+        plan: SubtreeFetchPlan,
+    ) -> Result<Option<SubtreeFetchPlan>, ManagementRefusal> {
+        let TransportOperation::PullSubtree { request } = &plan.request else {
+            return Ok(Some(plan));
+        };
+        if request.address_confirmed {
+            return Ok(Some(plan));
+        }
+        let url = &request.remote_url;
+        let Some(server) = git_engine::remote_credential_identity(url)
+            .map_err(|_| ManagementRefusal::SubtreeSpec)?
+        else {
+            return Ok(Some(plan));
+        };
+        let subject = join(
+            [
+                Some(copy::subtree_address_host(server.host())),
+                git_engine::remote_login(url).map(copy::subtree_address_user),
+                Some(copy::subtree_address_line(url)),
+            ]
+            .into_iter()
+            .flatten(),
+        );
+        self.subtree_address = Some((plan, subject));
+        self.pending = Some(Pending::SubtreeAddress);
+        Ok(None)
+    }
+
+    pub fn take_subtree_address(&mut self) -> Option<SubtreeFetchPlan> {
+        if self.pending != Some(Pending::SubtreeAddress) {
+            return None;
+        }
+        self.pending = None;
+        let (mut plan, _) = self.subtree_address.take()?;
+        if let TransportOperation::PullSubtree { request } = &mut plan.request {
+            request.address_confirmed = true;
+        }
+        Some(plan)
+    }
+
     pub fn pending_blocked(&self) -> bool {
         self.pending.is_some_and(|pending| self.blocked(pending))
     }
@@ -1056,7 +1100,8 @@ impl ManagementModel {
             Pending::RemoveSubmodule
             | Pending::CheckoutSubmoduleCommit
             | Pending::RemoveRemote
-            | Pending::RebindTeamDocuments => false,
+            | Pending::RebindTeamDocuments
+            | Pending::SubtreeAddress => false,
         }
     }
 
@@ -1180,6 +1225,7 @@ impl ManagementModel {
     pub fn cancel(&mut self) {
         self.pending = None;
         self.pending_subject = None;
+        self.subtree_address = None;
         self.consequence = None;
     }
 
@@ -1277,6 +1323,15 @@ impl ManagementModel {
                         &plan.unreachable,
                         &plan.repository,
                     ),
+                )
+            }
+            Pending::SubtreeAddress => {
+                let (_, subject) = self.subtree_address.as_ref()?;
+                (
+                    copy::SUBTREE_ADDRESS_TITLE,
+                    copy::SUBTREE_ADDRESS_WARNING,
+                    copy::SUBTREE_ADDRESS_CONFIRM,
+                    subject.clone(),
                 )
             }
             Pending::RemoveBranch => {
@@ -1515,6 +1570,7 @@ impl ManagementModel {
         let drafted = self.drafts[PRIMARY_FIELD].trim() == entry.prefix;
         let repository = self.drafts[SECONDARY_FIELD].trim();
         let shown = drafted && !repository.is_empty();
+        let typed = shown && entry.remote_hint.as_deref().map(str::trim) != Some(repository);
         let remote_url = if shown {
             single_word(repository).ok_or(ManagementRefusal::SubtreeSpec)?.to_owned()
         } else {
@@ -1531,7 +1587,7 @@ impl ManagementModel {
             remote_url,
             git_ref: git_ref.to_owned(),
             drafted,
-            shown,
+            typed,
         })
     }
 
@@ -1544,7 +1600,7 @@ impl ManagementModel {
                     remote_url: target.remote_url,
                     git_ref: target.git_ref,
                     squash: target.drafted && self.option_enabled,
-                    address_confirmed: target.shown,
+                    address_confirmed: target.typed,
                     configured_remote: None,
                 },
             },

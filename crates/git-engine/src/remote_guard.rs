@@ -298,6 +298,15 @@ pub fn scrub_userinfo(text: &str) -> String {
     }
 }
 
+pub fn remote_login(url: &str) -> Option<&str> {
+    let authority = match url.split_once(SCHEME_SEPARATOR) {
+        Some((_, remainder)) => remainder.split(PATH_SEPARATOR).next(),
+        None if is_scp_like_remote_url(url) => url.split(SCP_SEPARATOR).next(),
+        None => None,
+    };
+    authority?.rsplit_once(LOGIN_SEPARATOR).map(|(login, _)| login)
+}
+
 pub(crate) fn url_with_plain_ssh_login(url: &str) -> bool {
     let authority = match url.split_once(SCHEME_SEPARATOR) {
         Some((scheme, remainder)) if scheme.eq_ignore_ascii_case(SSH_URL_SCHEME) => {

@@ -260,6 +260,8 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.start-stack",
     "pr.undefer",
     "push",
+    "subtree.add",
+    "subtree.pull",
     "subtree.push",
     "stack.submit",
     "stack.submit-recover",

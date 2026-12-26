@@ -203,6 +203,11 @@ impl RepositoryView {
                     cx.notify();
                     return;
                 }
+                if let Some(plan) = self.management.take_subtree_address() {
+                    self.spawn_subtree_fetch(plan, cx);
+                    cx.notify();
+                    return;
+                }
                 if let Some(selected) = self.management.confirm_selected_removal() {
                     match selected {
                         Ok(batch) => self.spawn_management_batch(batch, cx),
@@ -462,7 +467,13 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match planned {
-            Ok(SubtreeSubmission::Fetch(plan)) => self.spawn_subtree_fetch(plan, cx),
+            Ok(SubtreeSubmission::Fetch(plan)) => {
+                match self.management.request_subtree_address(plan) {
+                    Ok(Some(plan)) => self.spawn_subtree_fetch(plan, cx),
+                    Ok(None) => cx.notify(),
+                    Err(refusal) => self.refuse_management(refusal.line(), cx),
+                }
+            }
             Ok(SubtreeSubmission::Push(plan)) => self.spawn_subtree_push(plan, cx),
             Err(refusal) => self.refuse_management(refusal.line(), cx),
         }

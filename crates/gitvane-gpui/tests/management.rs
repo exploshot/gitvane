@@ -756,3 +756,27 @@ fn a_pending_submodule_removal_keeps_its_path_when_the_list_is_reloaded() {
     model.set_submodules(listing(&["first"]));
     assert!(!model.has_pending());
 }
+
+#[test]
+fn an_untouched_trailer_address_is_signed_in_to_only_after_the_question_is_answered() {
+    let trailer = "github.com@other.example:team/lib";
+    let mut model = subtree_model(Some(trailer), true);
+    assert_eq!(model.draft_subtree(SubtreeMode::Pull, 0), Ok(true));
+    let Ok(plan) = model.subtree_pull_plan(0) else { panic!("no plan") };
+    let TransportOperation::PullSubtree { request } = &plan.request else { panic!("no pull") };
+    assert!(!request.address_confirmed);
+    assert!(matches!(model.request_subtree_address(plan), Ok(None)));
+    let subject = model.confirmation(&[]).map(|text| text.subject).unwrap_or_default();
+    assert!(subject.contains("Host: other.example"), "{subject}");
+    assert!(subject.contains("User: github.com"), "{subject}");
+    let answered = model.take_subtree_address().map(|plan| plan.request);
+    assert!(matches!(
+        answered,
+        Some(TransportOperation::PullSubtree { request }) if request.address_confirmed
+    ));
+    fill(&mut model, &[SUBTREE_PREFIX, SUBTREE_REMOTE, "HEAD"]);
+    assert!(matches!(
+        model.subtree_pull_plan(0).map(|plan| plan.request),
+        Ok(TransportOperation::PullSubtree { request }) if request.address_confirmed
+    ));
+}

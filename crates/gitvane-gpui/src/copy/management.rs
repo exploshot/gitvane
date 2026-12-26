@@ -77,6 +77,23 @@ pub fn team_documents_rebound(documents: &[String], contested: &[String]) -> Str
         .join(TEAM_DOCUMENTS_LINE_SEPARATOR)
 }
 
+pub const SUBTREE_ADDRESS_TITLE: &str = "Sign in at this address?";
+pub const SUBTREE_ADDRESS_WARNING: &str = "This address comes from the repository itself, not from \
+     you. Check the host before GitVane signs in there.";
+pub const SUBTREE_ADDRESS_CONFIRM: &str = "Sign in there";
+
+pub fn subtree_address_host(host: &str) -> String {
+    format!("Host: {host}")
+}
+
+pub fn subtree_address_user(user: &str) -> String {
+    format!("User: {user}")
+}
+
+pub fn subtree_address_line(url: &str) -> String {
+    format!("Address: {url}")
+}
+
 pub fn rebind_subject(
     documents: usize,
     trusted_devices: usize,

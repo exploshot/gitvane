@@ -1005,14 +1005,12 @@ fn may_sign_in(
         return Ok(true);
     }
     let names = repo.remotes().map_err(|error| git_err(operation, error))?;
-    for name in names.iter() {
-        let name = name.map_err(|error| git_err(operation, error))?;
-        let remote = repo.find_remote(name).map_err(|error| git_err(operation, error))?;
-        if remote.url().map_err(|error| git_err(operation, error))? == url.fetch_url {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(names.iter().any(|name| {
+        matches!(name, Ok(name) if matches!(
+            repo.find_remote(name),
+            Ok(remote) if matches!(remote.url(), Ok(address) if address == url.fetch_url)
+        ))
+    }))
 }
 
 pub(super) struct SubtreeFetch<'a> {
@@ -1129,8 +1127,7 @@ fn header_scope_match(scope: &str, destination: &str) -> Option<(usize, usize, b
     ))
 }
 
-fn fetch_error(operation: &'static str, error: git2::Error, headers: &[&str]) -> Error {
-    let mut error = git_err(operation, error);
+fn without_headers(mut error: Error, headers: &[&str]) -> Error {
     if let Error::Git { detail, .. } | Error::GitContention { detail, .. } = &mut error {
         for &header in headers {
             *detail = detail.replace(header, REDACTED_FETCH_VALUE);
@@ -1175,14 +1172,21 @@ pub(super) fn perform_fetch(
     let headers =
         if over_ssh { Vec::new() } else { fetch_headers(operation, repo, url, configured)? };
     let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
+    let failure = Cell::new(None);
+    let check = || crate::remotes::continue_transport(checkpoint, &failure);
+    let cancelled = || !crate::remotes::continue_transport(checkpoint, &failure);
+    let phase_checkpoint = |_| checkpoint();
+    let context = crate::remotes::SshContext {
+        cancelled: Some(&cancelled),
+        checkpoint: Some(&phase_checkpoint),
+        ..crate::remotes::SshContext::new(repo, wanted.environment)
+    };
     let session = crate::remotes::RemoteSession::open(
         url,
         wanted.credentials,
         crate::RemoteIntent::Fetch,
-        crate::remotes::SshContext::new(repo, wanted.environment),
+        context,
     )?;
-    let failure = Cell::new(None);
-    let check = || crate::remotes::continue_transport(checkpoint, &failure);
     let (mut callbacks, proxy) = session.connection_options(&remote, crate::RemoteIntent::Fetch)?;
     let mut options = FetchOptions::new();
     options
@@ -1215,8 +1219,14 @@ pub(super) fn perform_fetch(
                 }
                 Err(err) => Err(git_err(operation, err)),
             }),
-            Err(error) if session.credential_attempted() => Err(session.error(operation, error)),
-            Err(error) => Err(fetch_error(operation, error, &headers)),
+            Err(error) => {
+                let reported = if session.credential_attempted() {
+                    session.error(operation, error)
+                } else {
+                    git_err(operation, error)
+                };
+                Err(without_headers(reported, &headers))
+            }
         }
     };
     let outcome = outcome.and_then(|oid| {

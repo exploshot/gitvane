@@ -99,6 +99,8 @@ stack_type!(record StackNode {
 stack_type!(record StackBranchCommit {
     pub oid: String,
     pub subject: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_run: Option<String>,
 });
 
 stack_type!(record StackBranchPullRequest {

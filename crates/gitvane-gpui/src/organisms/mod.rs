@@ -331,8 +331,8 @@ pub use space_dialog::space_dialog;
 pub use space_settings::{space_link_group, space_link_offer, space_page};
 pub use split_modal::{SplitHandler, SplitModal, split_modal};
 pub use stack::{
-    PlanHandler, StackCards, StackFormView, StackHandler, StackPlanSurface, StackSide, StackTree,
-    stack_panel,
+    PlanHandler, StackCards, StackFormView, StackHandler, StackMarks, StackPlanSurface, StackSide,
+    StackTree, stack_panel,
 };
 pub use stash_page::{StashPage, stash_page};
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};

@@ -144,7 +144,11 @@ pub fn read_stack_branch_summaries(
                     Some(subject) => subject.to_string(),
                     None => String::new(),
                 };
-                row.commits.push(StackBranchCommit { oid: oid.to_string(), subject });
+                row.commits.push(StackBranchCommit {
+                    oid: oid.to_string(),
+                    subject,
+                    agent_run: None,
+                });
             }
             Ok(row)
         })

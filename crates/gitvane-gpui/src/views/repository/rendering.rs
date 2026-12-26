@@ -69,6 +69,9 @@ impl Render for RepositoryView {
         self.discards_modal.take_focus(window, cx);
         self.split.take_focus(window, cx);
         self.local_review_send.take_focus(window, cx);
+        if matches!(self.subview, RepositorySubview::Stacks) {
+            self.sync_agent_marks(cx);
+        }
         self.code_notes.modal.take_focus(window, cx);
         self.discard_prompt_modal.take_focus(window, cx);
         self.conflicts_leave.take_focus(window, cx);

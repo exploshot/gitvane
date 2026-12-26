@@ -4,9 +4,11 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
     WorktreeDisposition,
 };
+use shared_types::{AppSettings, StackBranchCommit, StackBranchSummary};
 use store::{AgentRunRecord, StoredAgentRunCommits};
 use workspace_runtime::agent_author::{PullRequestRef, runs_behind_pull_request};
-use workspace_runtime::agent_commit_marks::agent_commit_marks;
+use workspace_runtime::agent_commit_marks::{agent_commit_marks, mark_stack_commits};
+use workspace_runtime::operational_settings::save_app_settings;
 
 const BRANCH: &str = "refs/heads/work";
 
@@ -55,6 +57,31 @@ fn written(repository: &str, run: AgentRunId, commits: &[Oid]) -> StoredAgentRun
         repository_id: repository.to_owned(),
         written_at_ms: 0,
         commits: commits.iter().map(Oid::to_string).collect(),
+    }
+}
+
+fn stack_row(commit: Oid) -> StackBranchSummary {
+    StackBranchSummary {
+        branch_name: "work".to_owned(),
+        parent_branch: "main".to_owned(),
+        parent_tip_oid: None,
+        base_oid: None,
+        tip_oid: None,
+        ahead: 1,
+        behind: 0,
+        files_changed: 0,
+        additions: 0,
+        deletions: 0,
+        commits: vec![StackBranchCommit {
+            oid: commit.to_string(),
+            subject: "by the run".to_owned(),
+            agent_run: None,
+        }],
+        commits_truncated: false,
+        checked_out: false,
+        can_adopt_tip: false,
+        pull_request: None,
+        unavailable: None,
     }
 }
 
@@ -110,6 +137,15 @@ async fn marks_only_commits_the_run_created_and_their_amendments() {
     assert_eq!(loaded.marks.len(), 2);
     assert_eq!([changed(created), changed(amended)], [Some(false), Some(true)]);
     assert_eq!([changed(by_hand), changed(unknown)], [None, None]);
+    let rows = &mut [stack_row(created)];
+    for (enabled, expected) in [(false, None), (true, Some(kept.to_hex()))] {
+        let mut settings = AppSettings::default();
+        settings.appearance.mark_agent_commits = enabled;
+        save_app_settings(&store, &settings).expect("settings");
+        mark_stack_commits(&store, path.clone(), rows).await.expect("marked");
+        assert_eq!(rows[0].commits[0].agent_run, expected);
+    }
+
     let again =
         agent_commit_marks(&store, path.clone(), Some(loaded.clock)).await.expect("unchanged");
     assert!(again.is_none());

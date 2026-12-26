@@ -7,7 +7,7 @@ use super::sections::{
     branch_section, candidate_section, lines_block, overview_section, preview_section, titled,
 };
 use super::table::branch_table;
-use super::{StackCards, StackHandler, StackTree};
+use super::{StackCards, StackHandler, StackMarks, StackTree};
 use crate::atoms::{
     ButtonKind, IconName, action_click, action_press, clamped_text, meta_text, muted_text,
     scroll_column, secondary_button, toggle,
@@ -243,6 +243,7 @@ pub fn centre_column(
     sections: &StackSections,
     tree: &StackTree,
     cards: &StackCards<'_>,
+    marks: &StackMarks<'_>,
     on_action: &StackHandler,
 ) -> Div {
     let table = matches!(sections.mode, StackMode::Native);
@@ -273,7 +274,12 @@ pub fn centre_column(
         .children(
             lanes
                 .then(|| {
-                    branch_section(&sections.branches, sections.branch_trunk.as_ref(), on_action)
+                    branch_section(
+                        &sections.branches,
+                        sections.branch_trunk.as_ref(),
+                        marks,
+                        on_action,
+                    )
                 })
                 .flatten(),
         )

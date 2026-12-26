@@ -213,7 +213,7 @@ fn bisect_stripe(sha: &str, kind: BisectMarkKind) -> Stateful<Div> {
         .hint(kind.hint())
 }
 
-fn agent_slot(sha: &str, mark: Option<&AgentMarkView>, open: RunOpen) -> Div {
+pub fn agent_slot(sha: &str, mark: Option<&AgentMarkView>, open: RunOpen) -> Div {
     div().flex_none().w(px(theme::AGENT_MARK_SLOT_PX)).flex().justify_center().children(mark.map(
         |mark| {
             let run = mark.run;

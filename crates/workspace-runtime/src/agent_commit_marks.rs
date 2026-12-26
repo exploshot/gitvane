@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 
 use shared_errors::{Error, Result};
-use shared_types::AgentCli;
 use shared_types::agent_runtime::AgentRunId;
+use shared_types::{AgentCli, StackBranchSummary};
 use store::{SqlStore, StoredAgentRunCommits};
 
 use crate::blocking::run_blocking;
+use crate::operational_settings::app_settings;
 
 const OPERATION: &str = "agent_commit_marks";
 
@@ -52,6 +53,22 @@ pub async fn agent_commit_marks(
         Ok(Some(LoadedCommitMarks { clock, marks }))
     })
     .await
+}
+
+pub async fn mark_stack_commits(
+    store: &SqlStore,
+    repository_path: String,
+    rows: &mut [StackBranchSummary],
+) -> Result<()> {
+    if !app_settings(store)?.appearance.mark_agent_commits {
+        return Ok(());
+    }
+    if let Some(loaded) = agent_commit_marks(store, repository_path, None).await? {
+        for commit in rows.iter_mut().flat_map(|row| &mut row.commits) {
+            commit.agent_run = loaded.marks.get(&commit.oid).map(|mark| mark.run_id.to_hex());
+        }
+    }
+    Ok(())
 }
 
 async fn written_marks(store: &SqlStore, repository_id: String) -> Result<AgentCommitMarks> {

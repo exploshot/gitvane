@@ -12,6 +12,7 @@ pub fn commit_smudged(repository: &Repository, path: &str) {
     let mut config = repository.config().unwrap();
     config.set_str("filter.lfs.clean", "git-lfs clean -- %f").unwrap();
     config.set_str("filter.lfs.required", "true").unwrap();
+    repository.index().unwrap().read(true).unwrap();
     write_and_stage(repository, ATTRIBUTES_FILE, ATTRIBUTES);
     write_file(root, path, CONTENT);
     git_engine::stage_file(root.to_str().unwrap(), path).unwrap();

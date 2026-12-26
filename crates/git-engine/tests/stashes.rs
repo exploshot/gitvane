@@ -887,9 +887,10 @@ fn pop_refuses_a_staged_or_partly_staged_stashed_file_and_keeps_the_stash() {
 
 #[test]
 fn saving_leaves_a_file_that_changed_meanwhile_and_names_it() {
-    const LATE_CLEAN: &str = "cat; if [ -e .git/index.lock ] && [ ! -e .git/late ]; then \
-         touch .git/late; echo later > a.txt; \
-         git add -- b.txt 2>/dev/null || touch .git/refused; fi";
+    // The second clean under the lock is the one that saves, after a.txt.
+    const LATE_CLEAN: &str = "cat; if [ -e .git/index.lock ]; then echo >> .git/cleans; \
+         if [ \"$(grep -c '' .git/cleans)\" = 2 ]; then echo later > a.txt; \
+         git add -- b.txt 2>/dev/null || touch .git/refused; fi; fi";
     let fixture = Fixture::new();
     let root = fixture.directory.path();
     write_file(root, ".gitattributes", "z.dat filter=late\n");
@@ -1009,7 +1010,7 @@ fn saving_leaves_an_untouched_filtered_file_on_disk() {
     config.set_str("filter.lower.clean", "tr '[:upper:]' '[:lower:]'").unwrap();
     config.set_str("filter.lower.smudge", "tr '[:lower:]' '[:upper:]'").unwrap();
     test_support::write_and_stage(&fixture.repository, ".gitattributes", "*.low filter=lower\n");
-    test_support::write_and_stage(&fixture.repository, "data.low", "MINE\n");
+    test_support::write_and_stage(&fixture.repository, "data.low", "mine\n");
     commit(&fixture.repository, "data");
     write_file(root, "data.low", "MINE\n");
 

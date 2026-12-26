@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -12,8 +12,9 @@ use gitvane_gpui::element_ids::{
 };
 use gitvane_gpui::model::{RepositorySubview, TerminalOpenRequest};
 use gitvane_gpui::quit::QuitApplication;
+use gitvane_gpui::views::RepositoryView;
 use gitvane_terminal::{GridSize, KeyCode, KeyModifiers, KeyPress, Session};
-use gpui::{ClipboardItem, TestAppContext};
+use gpui::{ClipboardItem, Entity, TestAppContext, VisualTestContext};
 use tokio::runtime::Runtime;
 
 use crate::{click_support, repository_mount, support};
@@ -395,18 +396,14 @@ fn pasting_multiple_lines_asks_before_it_reaches_the_terminal() {
     });
 }
 
-#[test]
-fn quitting_with_new_pull_request_text_and_a_running_program_names_the_text() {
-    let (tokio, root) = fixture();
-    let mut cx = TestAppContext::single();
-    cx.executor().allow_parking();
+fn type_a_new_pull_request_title_beside_a_busy_terminal<'a>(
+    cx: &'a mut TestAppContext,
+    tokio: &Runtime,
+    root: &Path,
+) -> (Entity<RepositoryView>, &'a mut VisualTestContext) {
     let tracker: Rc<RefCell<Vec<Session>>> = Rc::new(RefCell::new(Vec::new()));
-    let (shell, _dashboard, window) = repository_mount::mount_with_terminal_sessions(
-        &mut cx,
-        &tokio,
-        root.path(),
-        Rc::clone(&tracker),
-    );
+    let (shell, _dashboard, window) =
+        repository_mount::mount_with_terminal_sessions(cx, tokio, root, Rc::clone(&tracker));
 
     repository_mount::wait_until(window, "terminal footer toggle never appeared", |window| {
         support::bounds(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned()).is_some()
@@ -428,6 +425,16 @@ fn quitting_with_new_pull_request_text_and_a_running_program_names_the_text() {
     click_support::click(window, REPO_PR_LOCAL_OPEN_ID.to_owned());
     click_support::click(window, REPO_PR_LOCAL_TITLE_ID.to_owned());
     window.simulate_input("half a title");
+    (view, window)
+}
+
+#[test]
+fn quitting_with_new_pull_request_text_and_a_running_program_names_the_text() {
+    let (tokio, root) = fixture();
+    let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
+    let (view, window) =
+        type_a_new_pull_request_title_beside_a_busy_terminal(&mut cx, &tokio, root.path());
 
     window.dispatch_action(QuitApplication);
     repository_mount::wait_until(window, "the quit question never appeared", |window| {
@@ -442,34 +449,8 @@ fn closing_a_busy_tab_with_new_pull_request_text_asks_once_about_both() {
     let (tokio, root) = fixture();
     let mut cx = TestAppContext::single();
     cx.executor().allow_parking();
-    let tracker: Rc<RefCell<Vec<Session>>> = Rc::new(RefCell::new(Vec::new()));
-    let (shell, _dashboard, window) = repository_mount::mount_with_terminal_sessions(
-        &mut cx,
-        &tokio,
-        root.path(),
-        Rc::clone(&tracker),
-    );
-
-    repository_mount::wait_until(window, "terminal footer toggle never appeared", |window| {
-        support::bounds(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned()).is_some()
-    });
-    click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
-    repository_mount::wait_until(window, "the terminal session was never tracked", |_window| {
-        !tracker.borrow().is_empty()
-    });
-    let session = tracker.borrow()[0].clone();
-    make_busy(&session);
-
-    let view = shell
-        .read_with(&*window, |shell, _| shell.repository_view().cloned())
-        .expect("repository view");
-    view.update(window, |view, cx| view.show_subview(RepositorySubview::PullRequests, cx));
-    repository_mount::wait_until(window, "the local section never appeared", |window| {
-        support::bounds(window, REPO_PR_LOCAL_OPEN_ID.to_owned()).is_some()
-    });
-    click_support::click(window, REPO_PR_LOCAL_OPEN_ID.to_owned());
-    click_support::click(window, REPO_PR_LOCAL_TITLE_ID.to_owned());
-    window.simulate_input("half a title");
+    let (view, window) =
+        type_a_new_pull_request_title_beside_a_busy_terminal(&mut cx, &tokio, root.path());
     window.simulate_keystrokes("escape");
 
     click_support::click(window, tab_close_id(REPOSITORY_TAB_INDEX).to_string());

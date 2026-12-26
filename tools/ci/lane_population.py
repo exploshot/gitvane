@@ -55,6 +55,10 @@ EXPECTED_IGNORED_TESTS = {
         'share::live_guest_share_transfer_times_real_repository_fixture',
     ),
     'agents/advisory_lifecycle': ('advisory_lock_holder',),
+    'gitvane-terminal/gitvane_terminal_integration': (
+        'session::crash_checks::crash_owner_entry',
+        'session::lifecycle::child_inspection_entry',
+    ),
     'git-engine/git_engine_integration': (
         'commit_identity::identity_fixture_child',
         'commit_timezone::author_time_child',

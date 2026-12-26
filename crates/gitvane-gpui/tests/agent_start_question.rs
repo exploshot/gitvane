@@ -171,7 +171,7 @@ async fn answering_the_account_preference_question_moves_only_the_chosen_account
 #[test]
 fn the_key_question_and_the_review_setting_name_the_amounts() {
     let account = RunAccount {
-        id: AccountId::try_from("key-account".to_owned()).expect("account id"),
+        id: account_id(KEY_ACCOUNT_ID),
         name: "Work key".to_owned(),
         limit: Some(RunSpendingLimit::UsdCents(250)),
         automatic: true,

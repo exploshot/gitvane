@@ -1042,11 +1042,31 @@ async fn staging_a_file_with_conflict_markers_asks_first() {
 
 #[tokio::test]
 async fn continuing_an_integration_rebase_checks_the_sequencer_checkout() {
-    let (root, path, scope, scheduler) = fixture();
-    let sequencer = root.path().join("sequencer");
-    let repository = git2::Repository::init(&sequencer).unwrap();
-    std::fs::write(sequencer.join("file.txt"), "<<<<<<< ours\n").unwrap();
-    let mut index = repository.index().unwrap();
+    let (_root, path, scope, scheduler) = fixture();
+    let text = path.to_str().unwrap().to_owned();
+    let repository = git2::Repository::open(&path).unwrap();
+    let base = repository.head().unwrap().target().unwrap();
+    subtree_commit(&repository, "file.txt", "first\n");
+    let head = repository.head().unwrap().target().unwrap();
+    let mut plan =
+        git_engine::build_rebase_plan(&text, &base.to_string(), &head.to_string()).unwrap();
+    plan.steps[0].action = shared_types::RebaseAction::Edit;
+    let pause = execute_mutation(
+        scope.clone(),
+        &scheduler,
+        path.clone(),
+        MutationOperation::ExecuteRebase { plan },
+        None,
+    )
+    .await
+    .unwrap()
+    .into_execute_rebase_plan()
+    .unwrap()
+    .pause
+    .unwrap();
+    let sequencer = git2::Repository::open(&pause.sequencer_path).unwrap();
+    std::fs::write(sequencer.workdir().unwrap().join("file.txt"), "<<<<<<< ours\n").unwrap();
+    let mut index = sequencer.index().unwrap();
     index.add_path(std::path::Path::new("file.txt")).unwrap();
     index.write().unwrap();
     let oid = "0123456789abcdef0123456789abcdef01234567";
@@ -1059,11 +1079,7 @@ async fn continuing_an_integration_rebase_checks_the_sequencer_checkout() {
             expected_target_oid: oid.to_owned(),
             operation: shared_types::BranchIntegrationOperation::Rebase,
         },
-        pause: shared_types::RebasePause {
-            sequencer_path: sequencer.to_str().unwrap().to_owned(),
-            edit_commit_oid: oid.to_owned(),
-            next_step_index: 1,
-        },
+        pause,
     };
 
     let refused = execute_mutation(scope, &scheduler, path, operation, None).await;

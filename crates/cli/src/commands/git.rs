@@ -23,6 +23,7 @@ use workspace_runtime::hunk_id::{parse_hunk_id, resolve_hunk, resolve_selection}
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
+const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 const BRANCHES_ABOVE_CHECK_FAILED: &str =
     "Could not check whether other branches are built on the old commits.";
 const RESTACK_COMMAND_HINT: &str = " In a stack: gv stack restack <stack>, after gv stack sync \
@@ -473,8 +474,14 @@ pub(super) fn confirmed(yes: bool) -> Result<(), Failure> {
     if yes { Ok(()) } else { Err(Error::Validation { reason: CONFIRM_REQUIRED.to_owned() }.into()) }
 }
 
-fn branches_above_note(preview: &shared_types::OperationConsequence) -> Option<String> {
-    shared_types::branches_above_sentence(&preview.branches_above)
+fn branches_above_note(
+    preview: &shared_types::OperationConsequence,
+    moved_ref: Option<&str>,
+) -> Option<String> {
+    let moved = moved_ref.and_then(|reference| reference.strip_prefix(LOCAL_BRANCH_PREFIX));
+    let mut above = preview.branches_above.clone();
+    above.retain(|name| Some(name.as_str()) != moved);
+    shared_types::branches_above_sentence(&above)
         .map(|sentence| format!("{sentence}{RESTACK_COMMAND_HINT}"))
 }
 
@@ -525,10 +532,19 @@ pub(crate) async fn warn_rewrite(
     operation: DestructiveOperation,
     yes: bool,
 ) -> Result<(), Failure> {
+    warn_rewrite_of(target, operation, None, yes).await
+}
+
+pub(crate) async fn warn_rewrite_of(
+    target: &Target,
+    operation: DestructiveOperation,
+    moved_ref: Option<&str>,
+    yes: bool,
+) -> Result<(), Failure> {
     let warning = match target.read(ReadOperation::DestructivePreview { operation }).await {
         Ok(result) => {
             expect_read!(result, DestructivePreview(preview), HISTORY_PREVIEW);
-            if let Some(note) = branches_above_note(&preview) {
+            if let Some(note) = branches_above_note(&preview, moved_ref) {
                 eprintln!("{}", views::sanitize(&note));
             }
             remote_warning(&preview)?
@@ -812,7 +828,7 @@ async fn history_edit(command: HistoryEditCommand, target: &Target) -> Result<Ou
             let result = target.read(ReadOperation::DestructivePreview { operation }).await?;
             expect_read!(result, DestructivePreview(preview), HISTORY_PREVIEW);
             let mut text = structured_text(&preview)?;
-            if let Some(note) = branches_above_note(&preview) {
+            if let Some(note) = branches_above_note(&preview, None) {
                 text.push_str(&views::sanitize(&note));
                 text.push('\n');
             }

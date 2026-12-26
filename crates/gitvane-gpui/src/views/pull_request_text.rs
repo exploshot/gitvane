@@ -38,6 +38,10 @@ impl PullRequestTextEditor {
         self.form.holds_text()
     }
 
+    pub fn typed_texts(&self) -> impl Iterator<Item = &str> {
+        self.form.typed_texts()
+    }
+
     pub fn discard(&mut self) {
         self.form.discard();
     }

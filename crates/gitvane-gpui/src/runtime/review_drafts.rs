@@ -71,6 +71,7 @@ async fn settle_drafts(
     let stale = draft.comments.iter().any(|c| c.anchor_state == AnchorStateDto::Stale);
     let needed = stale.then_some(draft.head_oid.as_str());
     let shown = shown_head.filter(|shown| needed != Some(*shown));
+    let mut shown_missing = false;
     for head in needed.into_iter().chain(shown) {
         let fetched = ensure_pull_request_head(
             Arc::clone(&session),
@@ -84,7 +85,9 @@ async fn settle_drafts(
         )
         .await;
         match fetched {
-            Err(Error::RevisionNotFound { .. } | Error::ReviewHeadChanged { .. }) => {}
+            Err(Error::RevisionNotFound { .. } | Error::ReviewHeadChanged { .. }) => {
+                shown_missing |= shown == Some(head);
+            }
             other => other?,
         }
     }
@@ -95,6 +98,11 @@ async fn settle_drafts(
         settle_review_draft(store, &SystemClock, repo_path, pull_request_id, shown_head).await;
     fetched?;
     settled.map_err(commit_missing)?;
+    if shown_missing {
+        return Err(Error::ReviewHeadChanged {
+            reason: copy::REVIEW_DRAFT_COMMIT_MISSING.to_owned(),
+        });
+    }
     load_review_draft_impl(store, pull_request_id).await
 }
 

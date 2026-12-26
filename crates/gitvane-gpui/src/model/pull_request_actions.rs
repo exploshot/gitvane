@@ -550,6 +550,11 @@ impl PullRequestBarState {
         verdict.into_iter().chain(comment).collect()
     }
 
+    pub fn typed_texts(&self) -> impl Iterator<Item = &str> {
+        let summaries = self.held_summaries.values().chain(self.comment_drafts.values());
+        std::iter::once(self.verdict.body()).chain(summaries.map(String::as_str))
+    }
+
     pub fn discard_unsent_text(&mut self) {
         self.verdict.close();
         self.submitted = None;

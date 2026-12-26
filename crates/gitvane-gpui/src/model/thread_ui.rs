@@ -367,6 +367,10 @@ impl HeldComposes {
         self.0.iter().map(ThreadCompose::title)
     }
 
+    pub fn bodies(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(ThreadCompose::body)
+    }
+
     pub fn clear(&mut self) {
         self.0.clear();
     }

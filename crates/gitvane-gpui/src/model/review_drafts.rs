@@ -564,6 +564,12 @@ impl ReviewDrafts {
         self.unsaved_text() && body.and_then(body_refusal).is_some()
     }
 
+    pub fn typed_texts(&self) -> impl Iterator<Item = &str> {
+        let composed = self.composer.iter().map(|composer| composer.body.as_str());
+        let edited = self.inline.iter().chain(&self.held_edits).map(|edit| edit.buffer.as_str());
+        composed.chain(edited).chain(self.held_composers.iter().map(|held| held.2.as_str()))
+    }
+
     pub fn drop_unsaved_text(&mut self) {
         self.composer = None;
         self.inline = None;

@@ -133,6 +133,8 @@ struct TreeContents {
     blobs: BTreeMap<Oid, Vec<u8>>,
 }
 
+type Describe = fn(Error, &BTreeMap<Oid, Vec<u8>>) -> Error;
+
 fn named(error: Error, paths: &BTreeMap<Oid, Vec<u8>>) -> Error {
     let Error::PartialCloneObjectMissing { oid, remote, detail } = error else {
         return error;
@@ -210,6 +212,13 @@ pub(crate) fn fetch_for_push(
     let cancelled = || cancellation().is_err();
     let demand = Demand { source, intent, cancelled: &cancelled };
     promisor.fetch_pushed(repo, push.advertised, push.pushed, &demand)
+}
+
+pub(crate) fn is_partial(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<bool, Error> {
+    Ok(configured(repo, environment)?.is_some())
 }
 
 pub(crate) fn fetch_listed(
@@ -292,7 +301,8 @@ impl Promisor {
         with_blobs: bool,
         demand: Option<&Demand<'_>>,
     ) -> Result<usize, Error> {
-        let mut found = self.read_trees(repo, roots, &mut BTreeSet::new(), demand)?;
+        let mut found =
+            self.read_trees(repo, roots, &mut BTreeSet::new(), demand, |error, _| error)?;
         if with_blobs {
             let blobs = found.blobs.into_keys().collect();
             found.fetched += self.fetch_absent(repo, blobs, demand)?;
@@ -306,6 +316,7 @@ impl Promisor {
         roots: BTreeSet<Oid>,
         seen: &mut BTreeSet<Oid>,
         demand: Option<&Demand<'_>>,
+        describe: Describe,
     ) -> Result<TreeContents, Error> {
         let mut found = TreeContents { fetched: 0, blobs: BTreeMap::new() };
         let mut level: BTreeMap<Oid, Vec<u8>> = roots
@@ -316,7 +327,7 @@ impl Promisor {
         while !level.is_empty() {
             let wanted = level.keys().copied().collect();
             found.fetched +=
-                self.fetch_absent(repo, wanted, demand).map_err(|error| named(error, &level))?;
+                self.fetch_absent(repo, wanted, demand).map_err(|error| describe(error, &level))?;
             let mut below = BTreeMap::new();
             for (oid, folder) in level {
                 for entry in repo.find_tree(oid).map_err(failed)?.iter() {
@@ -371,6 +382,7 @@ impl Promisor {
             object = tag.target().map_err(failed)?;
         }
         let mut new_roots = BTreeSet::new();
+        let mut lone = BTreeSet::new();
         match object.kind() {
             Some(ObjectType::Commit) => {
                 walk.push(object.id()).map_err(failed)?;
@@ -382,16 +394,19 @@ impl Promisor {
             Some(ObjectType::Tree) => {
                 new_roots.insert(object.id());
             }
+            Some(ObjectType::Blob) => {
+                lone.insert(object.id());
+            }
             _ => {}
         }
-        if new_roots.is_empty() && held_roots.is_empty() {
-            return Ok(());
-        }
         let mut seen = BTreeSet::new();
-        self.read_trees(repo, held_roots, &mut seen, Some(demand))?;
-        let blobs = self.read_trees(repo, new_roots, &mut seen, Some(demand))?.blobs;
-        let wanted = blobs.keys().copied().collect();
-        self.fetch_absent(repo, wanted, Some(demand))
+        self.read_trees(repo, held_roots, &mut seen, Some(demand), named)?;
+        if object.kind() == Some(ObjectType::Tree) {
+            seen.clear();
+        }
+        let blobs = self.read_trees(repo, new_roots, &mut seen, Some(demand), named)?.blobs;
+        lone.extend(blobs.keys().copied());
+        self.fetch_absent(repo, lone, Some(demand))
             .map(|_| ())
             .map_err(|error| named(error, &blobs))
     }

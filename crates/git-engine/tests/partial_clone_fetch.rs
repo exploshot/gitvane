@@ -7,11 +7,12 @@ use std::sync::atomic::AtomicBool;
 use git_engine::{
     CredentialRequest, CredentialSource, DeleteRemoteBranchRequest, GitCredential,
     GitEnvironmentPolicy, RepositoryCredentials, SshTransport, StructuralPolicy,
+    SubmissionLeasePushOutcome,
 };
 use shared_errors::Error;
 use shared_types::{
     BundleCreateRequest, CheckoutRequest, DiffTarget, MissingContents, PushRequest, ResetMode,
-    ResetRequest,
+    ResetRequest, StackSubmissionLayer, StackSubmissionRemoteTip,
 };
 use test_support::{git, git_command};
 
@@ -474,6 +475,47 @@ fn a_treeless_clone_deletes_a_remote_branch() {
     git_engine::delete_remote_branch(text(&clone), &request, &UserConfigSsh, POLICY).unwrap();
     assert_eq!(packs(&clone), before);
     assert!(git(&target, &["for-each-ref", "refs/heads/feature"]).is_empty());
+}
+
+#[test]
+fn a_treeless_clone_submits_a_stack_layer() {
+    let fixture = Fixture::new();
+    let clone = fixture.partial("tree:0");
+    let target = fixture.root.path().join("push.git");
+    git(fixture.root.path(), &["clone", "-q", "--bare", text(&fixture.source()), text(&target)]);
+    let ssh = script_fixture::write_executable(
+        &fixture.root.path().join("ssh-local"),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in\n*receive-pack*) exec git receive-pack '{}' ;;\n\
+             *) exec git upload-pack '{}' ;;\nesac\n",
+            target.display(),
+            fixture.source().display()
+        ),
+    );
+    git(&clone, &["config", "core.sshCommand", text(&ssh)]);
+    git(&clone, &["remote", "set-url", "origin", "git@example.test:repository.git"]);
+    git(&clone, &["switch", "-qc", "work"]);
+    std::fs::write(clone.join("new.txt"), "new\n").unwrap();
+    git(&clone, &["add", "new.txt"]);
+    git(&clone, &["commit", "-qm", "new"]);
+    let unread = git(&fixture.source(), &["rev-parse", "feature^{tree}"]);
+    assert!(missing(&clone).contains(&unread));
+    let layer = StackSubmissionLayer {
+        branch_name: "work".to_owned(),
+        tip_oid: git(&clone, &["rev-parse", "work"]),
+        provider_binding: None,
+    };
+    let outcome = git_engine::lease_push_submission_layer(
+        text(&clone),
+        "origin",
+        &layer,
+        &StackSubmissionRemoteTip::Absent,
+        &UserConfigSsh,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(outcome, SubmissionLeasePushOutcome::Pushed);
+    assert_eq!(git(&target, &["rev-parse", "work"]), layer.tip_oid);
 }
 
 struct UserConfigSsh;

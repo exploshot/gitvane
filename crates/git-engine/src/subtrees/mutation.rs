@@ -371,7 +371,7 @@ pub fn push_subtree_with_remote(
             url: &address,
             destination_ref: &destination,
             tip: split,
-            advertised: None,
+            advertised: &[],
             allowed: &request.lfs_allowed,
             environment,
         };

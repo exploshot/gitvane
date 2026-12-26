@@ -41,7 +41,7 @@ pub(crate) struct LfsPush<'a> {
     pub(crate) url: &'a str,
     pub(crate) destination_ref: &'a str,
     pub(crate) tip: Oid,
-    pub(crate) advertised: Option<Oid>,
+    pub(crate) advertised: &'a [Oid],
     pub(crate) allowed: &'a [LfsAllowance],
     pub(crate) environment: GitEnvironmentPolicy,
 }
@@ -192,8 +192,8 @@ fn peeled_tag(repo: &Repository, id: Oid) -> Result<Object<'_>, Error> {
 
 fn known_commits(repo: &Repository, push: &LfsPush<'_>) -> Result<Vec<Oid>, Error> {
     let mut known = Vec::new();
-    if let Some(advertised) = push.advertised {
-        match repo.find_object(advertised, None).and_then(|object| object.peel_to_commit()) {
+    for advertised in push.advertised {
+        match repo.find_object(*advertised, None).and_then(|object| object.peel_to_commit()) {
             Ok(commit) => known.push(commit.id()),
             Err(error) if is_unknown(&error) => {}
             Err(error) => return Err(failed(error)),

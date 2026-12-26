@@ -18,7 +18,7 @@ use shared_types::remote_clone::CloneUrl;
 use shared_types::{automatic_fetch::AutomaticFetchStatus, branch_push_ref};
 
 use crate::partial_history::complete_from_local;
-use crate::promisor::{PushContents, fetch_for_push};
+use crate::promisor::{PushContents, fetch_for_push, is_partial};
 use crate::pull_request_branch::PULL_REQUEST_REMOTE_KEY;
 use crate::{
     GitEnvironmentPolicy,
@@ -2406,10 +2406,11 @@ fn push_named_branch_with_checkpoint(
         if target.expected_oid.is_some() { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
     let refspec =
         validated_push_refspec(&format!("{refspec_prefix}{local_oid_text}:{destination_ref}"))?;
+    let advertised = advertised_tips(&remote)?;
     let contents = PushContents {
         url: &effective_url,
         source,
-        advertised: advertised_tips(&remote)?,
+        advertised: advertised.clone(),
         pushed: local_oid,
     };
     fetch_for_push(&repo, environment, contents)?;
@@ -2420,7 +2421,7 @@ fn push_named_branch_with_checkpoint(
         url: &session.url,
         destination_ref: &destination_ref,
         tip: local_oid,
-        advertised: advertised_oid,
+        advertised: &advertised,
         allowed: target.lfs_allowed,
         environment,
     };
@@ -2623,7 +2624,8 @@ pub(crate) fn push_commit_to_url(
             local_oid: oid_text,
         });
     }
-    let contents = PushContents { url, source, advertised: advertised_tips(&remote)?, pushed: oid };
+    let advertised = advertised_tips(&remote)?;
+    let contents = PushContents { url, source, advertised: advertised.clone(), pushed: oid };
     fetch_for_push(repo, environment, contents)?;
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
     let content = lfs_push::LfsPush {
@@ -2631,7 +2633,7 @@ pub(crate) fn push_commit_to_url(
         url: &session.url,
         destination_ref,
         tip: oid,
-        advertised: advertised_oid,
+        advertised: &advertised,
         allowed: lfs_allowed,
         environment,
     };
@@ -3113,6 +3115,30 @@ pub(crate) struct LeasedRef<'a> {
     pub(crate) lfs_allowed: &'a [LfsAllowance],
 }
 
+fn fetch_before_lease(
+    repo: &Repository,
+    remote: &mut Remote<'_>,
+    session: &RemoteSession<'_>,
+    source: &dyn CredentialSource,
+    leased: &LeasedRef<'_>,
+) -> Result<Vec<Oid>, Error> {
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    if !is_partial(repo, environment)? {
+        return Ok(Vec::new());
+    }
+    advertised_branch_oid(remote, leased.branch_ref, session, RemoteIntent::Push)?;
+    session.authenticated()?;
+    let advertised = advertised_tips(remote)?;
+    let contents = PushContents {
+        url: &session.url,
+        source,
+        advertised: advertised.clone(),
+        pushed: leased.source_oid,
+    };
+    fetch_for_push(repo, environment, contents)?;
+    Ok(advertised)
+}
+
 pub(crate) fn force_push_ref_under_lease(
     repo: &Repository,
     remote: &mut Remote<'_>,
@@ -3130,6 +3156,8 @@ pub(crate) fn force_push_ref_under_lease(
     let context = SshContext::new(repo, GitEnvironmentPolicy::ScrubInherited);
     let session = RemoteSession::open(&url, source, RemoteIntent::Push, context)
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+    let advertised = fetch_before_lease(repo, remote, &session, source, leased)
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     let content = lfs_push::LfsPush {
         remote_name: remote
             .name()
@@ -3137,7 +3165,7 @@ pub(crate) fn force_push_ref_under_lease(
         url: &url,
         destination_ref: branch_ref,
         tip: source_oid,
-        advertised: None,
+        advertised: &advertised,
         allowed: lfs_allowed,
         environment: GitEnvironmentPolicy::ScrubInherited,
     };

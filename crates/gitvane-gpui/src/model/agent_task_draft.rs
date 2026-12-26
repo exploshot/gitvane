@@ -138,6 +138,10 @@ pub struct AgentTaskDraft {
 }
 
 impl AgentTaskDraft {
+    pub fn written(&self) -> bool {
+        self.fields.iter().any(|field| !field.trim().is_empty())
+    }
+
     pub fn set_base(&mut self, base: TaskBase) {
         self.base = Some(base);
     }
@@ -274,10 +278,14 @@ pub struct TaskDrafts {
 }
 
 impl TaskDrafts {
+    pub fn holds_text(&self) -> bool {
+        !self.kept.is_empty()
+    }
+
     pub fn keep(&mut self, repository: Option<&Path>, draft: Option<AgentTaskDraft>) {
         if let (Some(repository), Some(mut draft)) = (repository, draft)
             && !draft.pending
-            && draft.fields.iter().any(|field| !field.trim().is_empty())
+            && draft.written()
         {
             draft.branch_menu = false;
             draft.account_menu = false;

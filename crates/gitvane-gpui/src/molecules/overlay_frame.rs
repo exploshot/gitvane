@@ -33,8 +33,7 @@ impl RenderOnce for WindowCover {
 }
 
 fn live_title_bar(window: &Window) -> Stateful<Div> {
-    let on_window: WindowControlHandler =
-        Rc::new(|action, window, _| perform_window_control(action, window));
+    let on_window: WindowControlHandler = Rc::new(perform_window_control);
     div()
         .id(MODAL_TITLE_BAR_ID)
         .debug_selector(|| MODAL_TITLE_BAR_ID.to_owned())
@@ -49,7 +48,7 @@ fn live_title_bar(window: &Window) -> Stateful<Div> {
         .pr(px(theme::SPACE_16_PX))
         .occlude()
         .on_mouse_down(MouseButton::Left, |event, window, cx| {
-            title_bar_press(event, window);
+            title_bar_press(event, window, cx);
             cx.stop_propagation();
         })
         .children(window_controls(window.window_decorations(), window.is_maximized(), &on_window))

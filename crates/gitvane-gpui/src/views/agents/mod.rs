@@ -931,6 +931,18 @@ impl AgentsView {
         cx.notify();
     }
 
+    pub fn holds_task_text(&self) -> bool {
+        let open = self.task.as_ref().is_some_and(|task| !task.is_pending() && task.written());
+        open || self.task_drafts.holds_text()
+    }
+
+    pub fn discard_task_text(&mut self) {
+        if !self.task_pending() {
+            self.task = None;
+        }
+        self.task_drafts = TaskDrafts::default();
+    }
+
     pub fn prepare_task(&mut self, base: TaskBase, cx: &mut Context<Self>) {
         if !self.task_pending() {
             if self.task.is_none() {

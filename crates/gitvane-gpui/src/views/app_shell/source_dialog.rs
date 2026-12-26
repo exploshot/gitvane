@@ -257,7 +257,7 @@ impl AppShell {
         if let Some(form) = self.source_dialog.as_ref()
             && form.kind() == SourceKind::Clone
         {
-            form.text(SourceField::Url).clone_into(&mut self.clone_address);
+            self.clone_address = without_credentials(form.text(SourceField::Url));
         }
     }
 

@@ -28,7 +28,12 @@ impl AppShell {
             .then_some(copy::REVIEW_UNSENT_ISSUE_COMMENT);
         let panel = self.dashboard.read(cx).pull_request_panel();
         let panel = panel.into_iter().flat_map(|panel| panel.read(cx).unsent_text());
-        UnsavedWork::of_quit(composing, issue.into_iter().chain(panel).collect())
+        let task = self
+            .agents
+            .as_ref()
+            .is_some_and(|agents| agents.read(cx).holds_task_text())
+            .then_some(copy::REVIEW_UNSENT_AGENT_TASK);
+        UnsavedWork::of_quit(composing, issue.into_iter().chain(task).chain(panel).collect())
     }
 
     pub(super) fn quit_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -54,6 +59,9 @@ impl AppShell {
         }
         if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
             panel.update(cx, |panel, _| panel.discard_unsent_text());
+        }
+        if let Some(agents) = self.agents.clone() {
+            agents.update(cx, |agents, _| agents.discard_task_text());
         }
         self.resume_leaving(cx);
         cx.notify();

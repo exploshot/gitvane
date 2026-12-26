@@ -96,6 +96,8 @@ pub struct ComposerModel {
     options_open: bool,
     push_after: bool,
     skip_hooks: bool,
+    message_typed: bool,
+    author_typed: bool,
 }
 
 impl ComposerModel {
@@ -149,6 +151,10 @@ impl ComposerModel {
 
     pub fn set_active_text(&mut self, text: String) {
         match self.field {
+            ComposerField::Summary | ComposerField::Description => self.message_typed = true,
+            ComposerField::AuthorName | ComposerField::AuthorEmail => self.author_typed = true,
+        }
+        match self.field {
             ComposerField::Summary => self.summary = text,
             ComposerField::Description => self.description = text,
             ComposerField::AuthorName => self.author_name = text,
@@ -185,6 +191,7 @@ impl ComposerModel {
     fn clear_author(&mut self) {
         self.author_name.clear();
         self.author_email.clear();
+        self.author_typed = false;
     }
 
     fn author(&self, identity: Option<&CommitIdentity>) -> Result<CommitIdentity, ComposerRefusal> {
@@ -235,6 +242,7 @@ impl ComposerModel {
         let ticket = ticket_prefix_len(subject);
         let (ticket, rest) = subject.split_at(ticket);
         self.summary = format!("{ticket}{prefix}{rest}");
+        self.message_typed = true;
         self.field = ComposerField::Summary;
     }
 
@@ -249,7 +257,13 @@ impl ComposerModel {
     pub fn fill(&mut self, text: ComposerSnapshot) {
         self.summary = text.summary;
         self.description = text.description;
+        self.message_typed = true;
         self.field = ComposerField::Summary;
+    }
+
+    pub fn suggest(&mut self, text: ComposerSnapshot) {
+        self.fill(text);
+        self.message_typed = false;
     }
 
     pub(crate) fn checked(
@@ -303,6 +317,8 @@ impl ComposerModel {
     pub fn reset_commit(&mut self) {
         self.summary.clear();
         self.description.clear();
+        self.message_typed = false;
+        self.author_typed = false;
         self.amend = false;
         self.amend_head = None;
         if std::mem::take(&mut self.author_editing) {
@@ -321,9 +337,9 @@ impl ComposerModel {
     }
 
     pub fn holds_text(&self) -> bool {
-        [&self.summary, &self.description, &self.author_name, &self.author_email]
-            .iter()
-            .any(|text| !text.trim().is_empty())
+        let written = |texts: [&String; 2]| texts.iter().any(|text| !text.trim().is_empty());
+        self.message_typed && written([&self.summary, &self.description])
+            || self.author_typed && written([&self.author_name, &self.author_email])
     }
 
     fn draft(&self) -> Self {

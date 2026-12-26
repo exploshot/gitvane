@@ -446,3 +446,34 @@ fn a_closed_agent_task_text_comes_back_for_its_repository_only() {
     assert_eq!(drafts.resume(Some(second)), Some(AgentTaskDraft::default()));
     assert_eq!(drafts.resume(Some(first)), Some(typed));
 }
+
+#[test]
+fn a_kept_author_and_an_unedited_suggestion_are_not_unsaved_text() {
+    use gitvane_gpui::model::{ComposerField, ComposerModel, ComposerSnapshot};
+    let mut composer = ComposerModel::default();
+    composer.focus(ComposerField::AuthorName);
+    composer.set_active_text("Ada".into());
+    assert!(composer.holds_text());
+    composer.reset_commit();
+    assert_eq!(composer.author_name(), "Ada");
+    assert!(!composer.holds_text());
+    composer.suggest(ComposerSnapshot { summary: "generated".into(), description: String::new() });
+    assert!(!composer.holds_text());
+    composer.set_active_text("generated, then edited".into());
+    assert!(composer.holds_text());
+}
+
+#[test]
+fn a_kept_address_carries_no_user_password_or_token() {
+    use gitvane_gpui::model::without_credentials;
+    for (typed, kept) in [
+        ("https://user:token@host/repo?key=secret", "https://host/repo"),
+        ("https://token@host:8443/repo", "https://host:8443/repo"),
+        ("https://user:pa/ss@host/repo", ""),
+        ("ssh://git:secret@host/repo", "ssh://git@host/repo"),
+        ("git@host:owner/repo", "git@host:owner/repo"),
+        ("user:password@proxy:3128", ""),
+    ] {
+        assert_eq!(without_credentials(typed), kept, "{typed}");
+    }
+}

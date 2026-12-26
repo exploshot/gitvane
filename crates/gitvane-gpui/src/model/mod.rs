@@ -712,6 +712,7 @@ pub use sidebar_layout::{ARRANGEABLE_SECTIONS, SectionDrag, SidebarEdit, Sidebar
 pub use source_dialog::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,
     clone_directory_name, clone_offers_accounts, cloned_remote_uri, default_clone_folder,
+    without_credentials,
 };
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use spaces::{

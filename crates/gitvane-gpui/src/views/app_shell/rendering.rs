@@ -62,8 +62,7 @@ impl Render for AppShell {
             Rc::new(move |action, cx| shell.update(cx, |shell, cx| shell.chrome_action(action, cx)))
         };
         let remote = self.repository_runtime.as_ref().and_then(RepositoryRuntime::remote).cloned();
-        let on_window: WindowControlHandler =
-            Rc::new(|action, window, _| perform_window_control(action, window));
+        let on_window: WindowControlHandler = Rc::new(perform_window_control);
         if let Some(drag) = self.tab_drag.as_mut().filter(|drag| drag.is_active()) {
             let (pointer_x, pointer_y) = self.tab_pointer;
             let scrolled = self.tab_scroll.scroll_toward_edge(pointer_x);

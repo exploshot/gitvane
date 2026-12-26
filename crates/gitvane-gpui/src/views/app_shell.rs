@@ -47,7 +47,7 @@ use crate::model::{
     SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField,
     SourceForm, SourceKind, SourceState, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus,
     TaskBase, UnsavedWork, WizardStep, default_clone_folder, local_listing_error,
-    repository_display, unavailable_line, unavailable_reason,
+    repository_display, unavailable_line, unavailable_reason, without_credentials,
 };
 use crate::molecules::{
     FocusTrap, IssueClick, WindowControlHandler, backdrop, dismissable_overlay,

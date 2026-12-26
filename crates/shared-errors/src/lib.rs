@@ -129,6 +129,33 @@ pub use switch::{SwitchMutationContext, SwitchMutationRefusal};
 
 use std::path::PathBuf;
 
+pub const NEWER_SETTINGS_REASON: &str = "settings file was written by a newer version";
+pub const UNKNOWN_SETTING_REASON: &str = "unknown key or value";
+
+pub fn settings_file_sentence(
+    path: impl std::fmt::Display,
+    line: Option<u32>,
+    reason: &str,
+) -> String {
+    if reason.ends_with(NEWER_SETTINGS_REASON) {
+        return format!(
+            "{path} was written by a newer GitVane. Your settings stay unchanged; update GitVane \
+             to use them."
+        );
+    }
+    let place = match line {
+        Some(line) => format!("line {line} of {path}"),
+        None => path.to_string(),
+    };
+    if let Some((_, name)) = reason.split_once(UNKNOWN_SETTING_REASON) {
+        return format!(
+            "{place},{name}: GitVane does not know this setting. It may be a typing mistake or come \
+             from a newer version. Settings stay unchanged until it is corrected."
+        );
+    }
+    format!("GitVane cannot read {place}. Your settings stay unchanged until the file is repaired.")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CheckoutFilterRefusal {
     #[error(
@@ -1219,7 +1246,7 @@ pub enum Error {
     #[error("setting '{key}' refused: {reason}")]
     SettingsEdit { key: &'static str, reason: SettingsEditRejection },
 
-    #[error("settings file '{}' is invalid: {reason}", path.display())]
+    #[error("{} Cause: {reason}", settings_file_sentence(path.display(), *line, reason))]
     SettingsFile { path: PathBuf, line: Option<u32>, reason: String },
 
     #[error("provider response field '{field_path}' is invalid")]

@@ -386,11 +386,10 @@ fn change_counts_classify_each_path_once_with_conflicts_winning() {
 fn list_position_counts_the_headings_above_a_row() {
     let model = loaded(vec![
         entry("a.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
-        entry("b.rs", WorkingTreeStatus::Added, WorkingTreeStatus::Unmodified),
         entry("d.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
     ]);
     let second_unstaged = index_of(&model, WorkingGroup::Unstaged, "d.rs");
-    assert_eq!(model.list_position(second_unstaged), Some(4));
+    assert_eq!(model.list_position(second_unstaged), Some(2));
 }
 
 #[test]

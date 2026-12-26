@@ -205,8 +205,7 @@ fn list_row(row: &ListRow, props: &WorkingTree, actions: &WorkingActions) -> Any
 fn file_list(props: &WorkingTree, actions: &WorkingActions) -> Stateful<Div> {
     let listed: Vec<_> = props
         .model
-        .sections()
-        .iter()
+        .listed_sections()
         .flat_map(|section| {
             let files = section.files.iter().map(|(index, row)| ListRow::File(*index, row));
             std::iter::once(ListRow::Heading(section)).chain(files)

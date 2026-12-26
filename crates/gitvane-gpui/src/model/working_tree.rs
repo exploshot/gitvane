@@ -865,9 +865,15 @@ impl WorkingTreeModel {
         visible.get(cursor_target(movement, current, visible.len())?).copied()
     }
 
+    pub fn listed_sections(&self) -> impl Iterator<Item = &WorkingSection> {
+        self.sections.iter().filter(|section| {
+            section.count > 0
+                || (section.group == WorkingGroup::Unstaged && self.bulk_count(section.group) > 0)
+        })
+    }
+
     pub fn list_position(&self, index: usize) -> Option<usize> {
-        self.sections
-            .iter()
+        self.listed_sections()
             .flat_map(|section| {
                 let files = section.files.iter().map(|(file, _)| Some(*file));
                 std::iter::once(None).chain(files)

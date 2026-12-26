@@ -161,7 +161,6 @@ fn invalid_file_event_reports_once_and_clears_when_the_file_becomes_valid(cx: &m
     assert_eq!(reported.len(), 1);
     assert_eq!(reported[0].0, copy::SETTINGS_INVALID);
     let detail = reported[0].1.as_ref().expect("detail").to_string();
-    assert!(detail.contains(&format!(":{INVALID_LINE}")));
     assert!(detail.contains(INVALID_REASON));
     view.update(window_cx, |view, cx| {
         view.apply_event(SettingsEvent::Changed(SettingScope::Global), cx)

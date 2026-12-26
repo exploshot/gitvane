@@ -1006,6 +1006,21 @@ impl MessageCentre {
         self.publish(origin, MessageSeverity::Error, summary.into(), detail, Some(action), cx);
     }
 
+    pub fn push_keyed_noted(
+        &mut self,
+        key: MessageKey,
+        summary: impl Into<SharedString>,
+        note: &str,
+        detail: &str,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) {
+        let note = Some(SharedString::from(escape_control(note)));
+        let origin = MessageOrigin { note, ..MessageOrigin::keyed(key, None) };
+        let detail = Some(escape_control(detail));
+        self.publish(origin, MessageSeverity::Error, summary.into(), detail, action, cx);
+    }
+
     pub fn push_keyed_severity(
         &mut self,
         key: MessageKey,

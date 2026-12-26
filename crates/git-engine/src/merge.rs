@@ -354,7 +354,10 @@ fn true_merge(
     // mergetag header and the commit parent from that entry. See NGG-4248
     // (review B new follow-up), proof in exp-fixB3/repo2.
     MergeState {
-        heads: vec![merge_tag_oid.unwrap_or(target)],
+        heads: vec![match merge_tag_oid {
+            Some(tag) => tag,
+            None => target,
+        }],
         mode: no_ff.then_some(NO_FF_MODE),
         message: full_message.clone(),
     }
@@ -939,10 +942,13 @@ fn exact_ref_kind_subject(repo: &Repository, revision: &str) -> Option<String> {
 }
 
 fn merge_subject(repo: &Repository, revision: &str) -> String {
-    full_ref_subject(repo, revision)
+    let named = full_ref_subject(repo, revision)
         .or_else(|| exact_ref_kind_subject(repo, revision))
-        .or_else(|| early_part_branch_subject(repo, revision))
-        .unwrap_or_else(|| format!("commit '{revision}'"))
+        .or_else(|| early_part_branch_subject(repo, revision));
+    match named {
+        Some(subject) => subject,
+        None => format!("commit '{revision}'"),
+    }
 }
 
 // git substitutes the branch name for a `<branch>~<n>`/`<branch>^<n>`

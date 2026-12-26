@@ -312,8 +312,8 @@ pub use code_notes::{
     NoteTarget, NotesDialog,
 };
 pub use code_search::{
-    CodeFileMatch, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, FindScope,
-    accept_suggestion, commit_range, filter_suggestions, log_filter,
+    CodeFileMatch, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, FindScope, commit_range,
+    log_filter,
 };
 pub use command_palette::{
     CommandPalette, FileListing, PALETTE_RESULT_LIMIT, PaletteAction, PaletteEntry, PaletteNeed,
@@ -350,8 +350,8 @@ pub use constellation::{
 };
 pub use context_menu::{
     BranchContext, BranchWorktree, ContextAction, ContextCommand, ContextEffect, ContextItem,
-    ContextMenu, ContextTarget, FolderDeletion, Inspection, Picker, PrimaryRef, RefView, TipCommit,
-    apply_patch_plan, effect, items, submit,
+    ContextMenu, ContextTarget, FolderDeletion, Inspection, Picker, PrimaryRef, RefView,
+    TagSigning, TipCommit, apply_patch_plan, effect, items, submit,
 };
 pub use conversation::{ConversationComment, conversation_comments};
 pub use coupling::{Notice, coupling_notices};

@@ -4,10 +4,11 @@ use shared_types::{
     BranchDeleteRequest, BranchRef, BranchRenameRequest, BranchUpstreamRequest,
     CommitMoveDirection, ContextTargetState, DeleteRemoteBranchRequest, DestructiveOperation,
     HistoryEdit, PatchApplyRequest, PushRefspecRequest, RebaseAvailability, ResetMode,
-    ResetRequest, RevertRequest, SigningSettings, StashEntry, StashSaveRequest, TagAnnotation,
-    TagCreateRequest, Worktree, WorktreeLockRequest,
+    ResetRequest, RevertRequest, StashEntry, StashSaveRequest, TagAnnotation, TagCreateRequest,
+    Worktree, WorktreeLockRequest,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
+use workspace_runtime::signing_rows::{SigningKey, SigningRow};
 
 use super::agent_task_draft::TaskBase;
 use super::commit_selection::Picks;
@@ -1594,8 +1595,14 @@ struct Open {
     choosing_mainline: bool,
     choosing_reset: bool,
     prompt: Option<Prompt>,
-    sign: Option<bool>,
+    sign: Option<TagSigning>,
     highlight: MenuHighlight,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TagSigning {
+    Offered(bool),
+    Configured,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1814,24 +1821,30 @@ impl ContextMenu {
         });
     }
 
-    pub fn offer_signing(&mut self, generation: u64, settings: &SigningSettings) {
+    pub fn offer_signing(&mut self, generation: u64, rows: &[SigningRow]) {
         let current = self.generation;
-        let offered = settings.effective.as_ref().is_some_and(|values| {
-            values.key.value.is_some() && values.tag_sign.value.as_deref() != Some(CONFIG_TRUE)
-        });
-        if let Some(open) = self.open.as_mut().filter(|_| offered && generation == current) {
-            open.sign = Some(false);
+        let value = |key: SigningKey| {
+            let row = rows.iter().find(|row| row.key == key)?;
+            row.effective.as_ref()?.value.as_deref()
+        };
+        let signing = match value(SigningKey::TagSign) {
+            Some(CONFIG_TRUE) => Some(TagSigning::Configured),
+            _ => value(SigningKey::Key).map(|_| TagSigning::Offered(false)),
+        };
+        if let Some(open) = self.open.as_mut().filter(|_| generation == current) {
+            open.sign = signing;
         }
     }
 
-    pub fn signing(&self) -> Option<bool> {
+    pub fn signing(&self) -> Option<(ContextCommand, TagSigning)> {
         let open = self.open.as_ref()?;
-        let annotated = open.prompt.as_ref()?.command == C::CreateAnnotatedTag;
-        open.sign.filter(|_| annotated)
+        let command = open.prompt.as_ref()?.command;
+        Some((command, open.sign?))
     }
 
     pub fn toggle_sign(&mut self) {
-        if let Some(sign) = self.open.as_mut().and_then(|open| open.sign.as_mut()) {
+        let sign = self.open.as_mut().and_then(|open| open.sign.as_mut());
+        if let Some(TagSigning::Offered(sign)) = sign {
             *sign = !*sign;
         }
     }
@@ -2205,7 +2218,8 @@ impl ContextMenu {
             prompt.answers = answers;
             return Ok(None);
         }
-        let outcome = submit(&open.target, command, &answers, open.sign == Some(true))?;
+        let outcome =
+            submit(&open.target, command, &answers, open.sign == Some(TagSigning::Offered(true)))?;
         self.close();
         Ok(Some(outcome))
     }

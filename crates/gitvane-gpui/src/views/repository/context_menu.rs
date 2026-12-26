@@ -16,13 +16,14 @@ use shared_types::{
     PushRefspecRequest, StashEntry,
 };
 use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::signing_rows;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use super::operations::push_failure;
 use super::{
     DiffSlot, RepositoryEvent, RepositoryState, RepositoryView, ShownCompare, WorkdirCompare,
 };
-use crate::atoms::{name_input_field, text_input};
+use crate::atoms::{muted_text, name_input_field, text_input};
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, CONTEXT_SIGN_TAG_ID, KEY_ENTER};
 use crate::jobs::{JobOutcome, track, track_classified};
@@ -30,7 +31,7 @@ use crate::messages::MessageSeverity;
 use crate::model::{
     CommandAction, ContextAction, ContextCommand, ContextEffect, ContextItem, ContextMenu,
     ContextTarget, Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab,
-    NoteLine, OperationRefusal, Picks, ReviewTarget, TipCommit, apply_patch_plan,
+    NoteLine, OperationRefusal, Picks, ReviewTarget, TagSigning, TipCommit, apply_patch_plan,
     items as context_items, mutation_unavailable_reason, names_folder, names_remote,
     push_warning_lines, saved_view_id, short_oid,
 };
@@ -40,6 +41,7 @@ use crate::organisms::{
 };
 use crate::picker::{file_options, picked_paths};
 use crate::runtime::RuntimeFuture;
+use crate::runtime::is_remote_path;
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
 use crate::views::open_external;
@@ -682,7 +684,10 @@ impl RepositoryView {
                     Ok(None) => {
                         self.context.focus_pending = self.context.awaiting_input();
                         self.preview_confirmation(cx);
-                        if command == ContextCommand::CreateAnnotatedTag {
+                        if matches!(
+                            command,
+                            ContextCommand::CreateTag | ContextCommand::CreateAnnotatedTag
+                        ) {
                             self.offer_tag_signing(cx);
                         }
                     }
@@ -744,11 +749,15 @@ impl RepositoryView {
     }
 
     fn offer_tag_signing(&mut self, cx: &mut Context<Self>) {
+        if is_remote_path(&self.path) {
+            return;
+        }
         let generation = self.context.generation();
-        let reading = self.runtime.signing_settings(self.path.clone());
+        let path = self.path.clone();
+        let reading = cx.background_spawn(async move { signing_rows::load(Some(&path)) });
         self.spawn_tracked(copy::JOB_READING_SIGNING, reading, cx, move |view, outcome, cx| {
             match outcome {
-                Ok(settings) => view.context.offer_signing(generation, &settings),
+                Ok(rows) => view.context.offer_signing(generation, &rows),
                 Err(error) => {
                     view.report_operation_error(copy::TAG_FAILED, &error, cx);
                 }
@@ -1052,16 +1061,28 @@ impl RepositoryView {
                 .into_any_element(),
             )
         });
-        let field = match (field, self.context.signing()) {
-            (Some(field), Some(sign)) => {
-                let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.context_action(ContextAction::ToggleSign, cx)
-                });
-                let pill = mode_pill(CONTEXT_SIGN_TAG_ID, copy::SIGN_TAG, sign, toggle);
-                Some(v_flex().child(field).child(pill).into_any_element())
+        let field = field.map(|field| match self.context.signing() {
+            Some((command, signing)) => {
+                let note = match (signing, command) {
+                    (TagSigning::Offered(sign), ContextCommand::CreateAnnotatedTag) => {
+                        let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.context_action(ContextAction::ToggleSign, cx)
+                        });
+                        let pill = mode_pill(CONTEXT_SIGN_TAG_ID, copy::SIGN_TAG, sign, toggle);
+                        Some(pill.into_any_element())
+                    }
+                    (TagSigning::Offered(_), _) => None,
+                    (TagSigning::Configured, ContextCommand::CreateTag) => {
+                        Some(muted_text(copy::TAG_SIGNING_NEEDS_MESSAGE).into_any_element())
+                    }
+                    (TagSigning::Configured, _) => {
+                        Some(muted_text(copy::TAG_SIGNED_BY_CONFIG).into_any_element())
+                    }
+                };
+                v_flex().child(field).children(note).into_any_element()
             }
-            (field, _) => field,
-        };
+            None => field,
+        });
         match field {
             Some(field) if multiline => Some(reword_modal(
                 label?,

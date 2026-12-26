@@ -1,9 +1,6 @@
 use super::*;
-use crate::model::{CompareBasis, log_filter};
+use crate::model::CompareBasis;
 use git_engine::LogFilter;
-use shared_types::SigningSettings;
-
-const SIGNING_OPERATION: &str = "read_signing_settings";
 
 fn remote_workspace<'a>(
     session: &Arc<DashboardSession>,
@@ -307,16 +304,6 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn signing_settings(&self, path: PathBuf) -> RuntimeFuture<SigningSettings> {
-        self.blocking(SIGNING_OPERATION, move || {
-            local_path(&path)?;
-            git_engine::get_signing_settings(
-                Some(path_text(&path)?),
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
-            )
-        })
-    }
-
     pub fn compare_files(
         &self,
         path: PathBuf,
@@ -332,15 +319,19 @@ impl RepositoryRuntime {
                 ancestor_sha: old_sha.clone(),
                 descendant_sha: new_sha.clone(),
             };
-            let old_sha = match basis {
-                CompareBasis::Direct => old_sha,
+            let (basis, old_sha) = match basis {
                 CompareBasis::SinceSplit => {
                     let split = ReadOperation::ResolveMergeBase {
-                        base_sha: old_sha,
+                        base_sha: old_sha.clone(),
                         head_sha: new_sha.clone(),
                     };
-                    session.load(path.clone(), split).await?.into_resolve_merge_base()?
+                    match session.load(path.clone(), split).await {
+                        Ok(split) => (basis, split.into_resolve_merge_base()?),
+                        Err(Error::RevisionNotFound { .. }) => (CompareBasis::Unrelated, old_sha),
+                        Err(error) => return Err(error),
+                    }
                 }
+                CompareBasis::Direct | CompareBasis::Unrelated => (basis, old_sha),
             };
             let target = DiffTarget::TreeToTree { old_sha, new_sha };
             let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
@@ -379,16 +370,33 @@ impl RepositoryRuntime {
             if let Some((base, head)) = commit_range(&request.pattern) {
                 let base = resolve_revision(&session, &path, base.to_owned()).await?;
                 let head = resolve_revision(&session, &path, head.to_owned()).await?;
-                return history_log(&session, path, vec![base], head, LogFilter::default()).await;
-            }
-            if let Some(filter) = log_filter(&request.pattern) {
-                let head = resolve_revision(&session, &path, HEAD_REVISION.to_owned()).await?;
-                return history_log(&session, path, Vec::new(), head, filter).await;
+                let range = LogFilter::default();
+                return history_log(&session, path, vec![base], vec![head], range).await;
             }
             session
                 .load(path, ReadOperation::HistorySearch { request })
                 .await?
                 .into_history_search()
+        })
+    }
+
+    pub fn filtered_history(
+        &self,
+        path: PathBuf,
+        filter: LogFilter,
+    ) -> RuntimeFuture<HistorySearchOutcome> {
+        self.on_session(move |session| async move {
+            let refs = session.load(path.clone(), ReadOperation::BranchRefs {}).await?;
+            let head = session.load(path.clone(), ReadOperation::ResolveHeadCommit {}).await?;
+            let mut tips: Vec<String> = refs
+                .into_branches()?
+                .into_iter()
+                .map(|branch| branch.target_sha)
+                .chain(head.into_resolve_head_commit()?)
+                .collect();
+            tips.sort();
+            tips.dedup();
+            history_log(&session, path, Vec::new(), tips, filter).await
         })
     }
 

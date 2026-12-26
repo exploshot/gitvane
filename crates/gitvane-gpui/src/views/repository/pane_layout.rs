@@ -317,7 +317,7 @@ impl RepositoryView {
                     true => Relation { label: copy::COMPARE_OLD_IS_ANCESTOR, switch: None },
                     false => Relation {
                         label: basis.label(),
-                        switch: Some((basis.other().label(), &on_switch_basis)),
+                        switch: basis.other().map(|other| (other.label(), &on_switch_basis)),
                     },
                 }),
             on_lfs_download: &on_lfs_download,
@@ -695,12 +695,14 @@ impl RepositoryView {
             FindScope::Files if files > 0 => {
                 copy::find_counter(Some(self.code_search.selected()), files).into()
             }
-            FindScope::Commits | FindScope::Files | FindScope::History => SharedString::default(),
+            FindScope::Commits | FindScope::Files | FindScope::History | FindScope::Filtered => {
+                SharedString::default()
+            }
         };
         let stepping = match scope {
             FindScope::Commits => !found.is_empty(),
             FindScope::Files => files > 0,
-            FindScope::History => false,
+            FindScope::History | FindScope::Filtered => false,
         };
         let on_find_key = cx.listener(|this, event: &KeyDownEvent, window, cx| {
             match find_key(&event.keystroke) {
@@ -711,12 +713,10 @@ impl RepositoryView {
                 Some(FindKey::Step(forward)) => {
                     cx.stop_propagation();
                     match this.code_search.scope() {
-                        FindScope::Commits if log_filter(this.find.query()).is_some() => {
-                            this.select_find_scope(FindScope::History, cx)
-                        }
                         FindScope::Commits => this.step_find(forward, cx),
                         FindScope::Files => this.submit_file_search(cx),
                         FindScope::History => this.run_code_search(cx),
+                        FindScope::Filtered => this.run_filtered_history(cx),
                     }
                 }
                 None if this.code_search.scope() == FindScope::Files => {
@@ -772,6 +772,17 @@ impl RepositoryView {
                             }),
                         )
                         .hint(copy::CODE_SEARCH_PLACEHOLDER),
+                    )
+                    .child(
+                        mode_pill(
+                            COMMIT_FILTER_SCOPE_ID,
+                            copy::COMMIT_FILTER_SCOPE,
+                            scope == FindScope::Filtered,
+                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.select_find_scope(FindScope::Filtered, cx)
+                            }),
+                        )
+                        .hint(copy::FILTER_SEARCH_PLACEHOLDER),
                     ),
                 find_counter,
                 stepping,
@@ -788,24 +799,6 @@ impl RepositoryView {
                 },
             )
         };
-        let pick = entity.clone();
-        let dismiss = entity.clone();
-        let find_panel = filter_suggestion_host(
-            find_panel,
-            &self.find.suggestions(),
-            move |prefix, cx| {
-                pick.update(cx, |view, cx| {
-                    view.find.set_query(accept_suggestion(view.find.query(), prefix));
-                    view.focus_search(GRAPH_FIND_ID, cx);
-                })
-            },
-            move |cx| {
-                dismiss.update(cx, |view, cx| {
-                    view.find.dismiss_suggestions();
-                    cx.notify();
-                })
-            },
-        );
         let code_reveal: CodeSearchReveal = {
             let entity = entity.clone();
             Rc::new(move |sha: &str, cx: &mut App| {

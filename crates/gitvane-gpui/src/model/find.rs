@@ -1,11 +1,8 @@
-use super::filter_suggestions;
-
 #[derive(Debug, Default)]
 pub struct FindState {
     query: String,
     current: Option<String>,
     awaiting: bool,
-    suggestions_dismissed: bool,
 }
 
 impl FindState {
@@ -21,18 +18,6 @@ impl FindState {
         self.query = query;
         self.current = None;
         self.awaiting = false;
-        self.suggestions_dismissed = false;
-    }
-
-    pub fn dismiss_suggestions(&mut self) {
-        self.suggestions_dismissed = true;
-    }
-
-    pub fn suggestions(&self) -> Vec<&'static str> {
-        match self.suggestions_dismissed {
-            true => Vec::new(),
-            false => filter_suggestions(&self.query),
-        }
     }
 
     pub fn await_hit(&mut self) {

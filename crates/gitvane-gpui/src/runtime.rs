@@ -2353,7 +2353,7 @@ async fn history_log(
     session: &Arc<DashboardSession>,
     path: PathBuf,
     hidden_refs: Vec<String>,
-    head: String,
+    positive_refs: Vec<String>,
     filter: git_engine::LogFilter,
 ) -> Result<HistorySearchOutcome> {
     let operation = ReadOperation::LogPage {
@@ -2363,7 +2363,7 @@ async fn history_log(
             cursor: None,
             limit: HISTORY_RANGE_LIMIT,
         },
-        positive_refs: vec![head],
+        positive_refs,
         filter,
         graph: false,
         oneline: false,

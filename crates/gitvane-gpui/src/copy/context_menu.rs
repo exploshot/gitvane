@@ -317,6 +317,9 @@ pub const MENU_CHECK_MARK: &str = "\u{2713}";
 pub const MENU_PUSH_TAG: &str = "Push tag";
 pub const CONFIRM_WARNING_PUSH_TAG: &str = "The tag is published on the remote for everyone.";
 pub const SIGN_TAG: &str = "Sign";
+pub const TAG_SIGNED_BY_CONFIG: &str = "tag.gpgSign is on: this tag is signed.";
+pub const TAG_SIGNING_NEEDS_MESSAGE: &str =
+    "tag.gpgSign is on: a signed tag needs a message, use the annotated tag.";
 pub const JOB_READING_SIGNING: &str = "Reading signing settings";
 
 pub fn menu_push_tag(remote: &str) -> String {

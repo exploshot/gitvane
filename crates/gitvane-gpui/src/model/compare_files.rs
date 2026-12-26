@@ -9,6 +9,7 @@ use crate::copy;
 pub enum CompareBasis {
     SinceSplit,
     Direct,
+    Unrelated,
 }
 
 impl CompareBasis {
@@ -16,13 +17,15 @@ impl CompareBasis {
         match self {
             Self::SinceSplit => copy::COMPARE_SINCE_SPLIT,
             Self::Direct => copy::COMPARE_DIRECT,
+            Self::Unrelated => copy::COMPARE_UNRELATED,
         }
     }
 
-    pub fn other(self) -> Self {
+    pub fn other(self) -> Option<Self> {
         match self {
-            Self::SinceSplit => Self::Direct,
-            Self::Direct => Self::SinceSplit,
+            Self::SinceSplit => Some(Self::Direct),
+            Self::Direct => Some(Self::SinceSplit),
+            Self::Unrelated => None,
         }
     }
 }

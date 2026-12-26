@@ -45,12 +45,12 @@ impl RepositoryView {
 
     pub(super) fn switch_compare_basis(&mut self, cx: &mut Context<Self>) {
         let (Some((old, new, path)), Some(basis)) =
-            (self.compare_asked.clone(), self.compare_files.basis())
+            (self.compare_asked.clone(), self.compare_files.basis().and_then(CompareBasis::other))
         else {
             return;
         };
         let subject = self.compare_files.subject().to_owned();
-        self.load_compare(subject, old, new, path, basis.other(), cx);
+        self.load_compare(subject, old, new, path, basis, cx);
         cx.notify();
     }
 

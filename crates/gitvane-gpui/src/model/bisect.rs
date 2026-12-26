@@ -275,6 +275,7 @@ const OFF_COMMIT_ACTIONS: &[BisectBarAction] =
 const OPEN_ONLY_ACTIONS: &[BisectBarAction] =
     &[BisectBarAction::OpenWorktree, BisectBarAction::Stop];
 const STOP_ONLY_ACTIONS: &[BisectBarAction] = &[BisectBarAction::Stop];
+const FIXED_SINCE_ACTIONS: &[BisectBarAction] = &[BisectBarAction::TakeBack, BisectBarAction::Stop];
 const RESULT_ACTIONS: &[BisectBarAction] =
     &[BisectBarAction::ViewResult, BisectBarAction::TakeBack, BisectBarAction::Stop];
 
@@ -289,7 +290,7 @@ pub fn bisect_bar<'a>(
         BisectPhase::Found { .. } => (copy::BISECT_RESULT_TITLE.to_owned(), RESULT_ACTIONS),
         BisectPhase::Ambiguous => (copy::BISECT_RESULT_AMBIGUOUS_TITLE.to_owned(), RESULT_ACTIONS),
         BisectPhase::FixedSince { .. } => {
-            (copy::BISECT_BAR_FIXED_SINCE.to_owned(), STOP_ONLY_ACTIONS)
+            (copy::BISECT_BAR_FIXED_SINCE.to_owned(), FIXED_SINCE_ACTIONS)
         }
         BisectPhase::NeedsGood => (copy::BISECT_BAR_NEEDS_GOOD.to_owned(), TESTING_ACTIONS),
         BisectPhase::NeedsBad => (copy::BISECT_BAR_NEEDS_BAD.to_owned(), TESTING_ACTIONS),

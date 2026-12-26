@@ -183,7 +183,7 @@ pub use facet_dropdown::{FacetOptionItem, facet_option_row};
 pub use file_selector::{RowContext, file_selector, windowed_file_selector};
 pub use filter_chip::{filter_chip, toggle_chip};
 pub use filter_row::filter_tabs;
-pub use find_bar::{FindBarHandlers, FindKey, filter_suggestion_host, find_bar, find_key};
+pub use find_bar::{FindBarHandlers, FindKey, find_bar, find_key};
 pub use flow_node_card::{FlowNodeCard, flow_node_card};
 pub use flow_port_chip::{FlowPortChip, flow_port_chip};
 pub use flow_rail_row::{RailRowView, flow_rail_row, flow_rail_row_with_footer};

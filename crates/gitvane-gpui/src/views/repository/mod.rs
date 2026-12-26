@@ -48,11 +48,11 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CI_OPEN_ID, CODE_SEARCH_FILES_SCOPE_ID,
-    CODE_SEARCH_SCOPE_ID, COMMIT_SEARCH_SCOPE_ID, COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID,
-    COMPARE_OLD_INPUT_ID, COMPARE_PATH_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
-    COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DEPENDENCIES_SEARCH_ID,
-    DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID,
-    HISTORY_BISECT_MENU_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID,
+    CODE_SEARCH_SCOPE_ID, COMMIT_FILTER_SCOPE_ID, COMMIT_SEARCH_SCOPE_ID, COMPARE_FILES_ID,
+    COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, COMPARE_PATH_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID,
+    COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID,
+    DEPENDENCIES_SEARCH_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_FIND_ID,
+    HISTORY_ACTIONS_ID, HISTORY_BISECT_MENU_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID,
     HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN,
     KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, MANAGEMENT_OVERLAY_ID, MANAGEMENT_OVERLAY_SCROLL_ID,
     REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR,
@@ -108,9 +108,9 @@ use crate::model::{
     StashDropStep, StashPart, StashPreview, SwitchDialogState, SwitcherMenu, TaskBase,
     ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
     WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
-    WorktreeReadout, WorktreeRowView, accept_suggestion, commit_prefix, contains_revision,
-    current_worktree, log_filter, message_notices, next_hit, reorder_block, row_scroll_offset_px,
-    saved_view_id, short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect,
+    WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision, current_worktree,
+    log_filter, message_notices, next_hit, reorder_block, row_scroll_offset_px, saved_view_id,
+    short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect,
     with_saved_views, with_worktree_overlaps, with_worktree_readouts, worktree_overlap_hints,
     worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
@@ -129,10 +129,9 @@ use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
     DismissHandler, DropdownAlign, FindBarHandlers, FindKey, FocusTrap, GapAction,
     InsightsToggleAction, OverflowItem, OverflowMenu, Segment, Switcher, SwitcherChoice,
-    SwitcherPanel, TicketLinks, centre_bar, centre_tab, choice_row, dropdown_host,
-    filter_suggestion_host, find_bar, find_key, hunk_actions, menu_row, mode_pill, open_on_arrows,
-    overflow_menu, segmented_control, switcher_button, switcher_dropdown, switcher_item_id,
-    tab_track, windowed_file_selector,
+    SwitcherPanel, TicketLinks, centre_bar, centre_tab, choice_row, dropdown_host, find_bar,
+    find_key, hunk_actions, menu_row, mode_pill, open_on_arrows, overflow_menu, segmented_control,
+    switcher_button, switcher_dropdown, switcher_item_id, tab_track, windowed_file_selector,
 };
 use crate::organisms::unsent_confirmation;
 use crate::organisms::{

@@ -2940,11 +2940,6 @@ pub const TERMINAL_QUIT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     selector: TERMINAL_QUIT_SELECTOR,
 };
 
-pub const FIND_SUGGESTIONS_ID: &str = "find-suggestions";
-
-pub fn find_suggestion_id(prefix: &str) -> SharedString {
-    SharedString::from(format!("find-suggestion-{prefix}"))
-}
-
 pub const COMPARE_BASIS_ID: &str = "compare-basis";
+pub const COMMIT_FILTER_SCOPE_ID: &str = "find-scope-filter";
 pub const CONTEXT_SIGN_TAG_ID: &str = "context-sign-tag";

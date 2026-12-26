@@ -283,8 +283,21 @@ pub fn prepare_preview_workspace_recorded(
 }
 
 pub async fn forget_preview_places(store: Arc<SqlStore>, repository_path: String) -> Result<()> {
-    run_blocking(PREVIEW_PLACE_OPERATION, move || store.forget_preview_places(&repository_path))
-        .await
+    run_blocking(PREVIEW_PLACE_OPERATION, move || {
+        let identity = identity_of_present_repository(&repository_path);
+        let named = identity.as_ref().ok().and_then(Option::as_deref);
+        store.forget_preview_places(&repository_path, named)?;
+        identity.map(|_| ())
+    })
+    .await
+}
+
+fn identity_of_present_repository(repository_path: &str) -> Result<Option<String>> {
+    if !Path::new(repository_path).is_dir() {
+        return Ok(None);
+    }
+    let common = git_engine::repository_identity(repository_path)?;
+    Ok(Some(repository_identity_from_directory(&common)?.as_str().to_owned()))
 }
 
 #[derive(Clone)]

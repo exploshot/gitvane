@@ -9,17 +9,17 @@ use store::{
 const FORMATS_BEFORE: [u32; 2] = [28, 29];
 const STORED_VALUE: &[u8] = &[0, 0, 0, 0, 0, 0, 0, 1, 1, 7];
 
-fn identity(pull_request: usize) -> PreviewIdentity {
+fn identity(repository: &str, pull_request: usize) -> PreviewIdentity {
     PreviewIdentity {
-        repository_identity: "repository".to_owned(),
+        repository_identity: repository.to_owned(),
         provider_repository_id: "provider".to_owned(),
         pull_request_id: pull_request.to_string(),
         revision: "revision".to_owned(),
     }
 }
 
-fn place(repository_path: &str, pull_request: usize) -> StoredPreviewPlace {
-    let identity = identity(pull_request);
+fn place(repository_path: &str, repository: &str, pull_request: usize) -> StoredPreviewPlace {
+    let identity = identity(repository, pull_request);
     StoredPreviewPlace {
         repository_path: repository_path.to_owned(),
         repository_identity: identity.repository_identity,
@@ -32,21 +32,31 @@ fn place(repository_path: &str, pull_request: usize) -> StoredPreviewPlace {
 fn preview_places_survive_reopen_stay_bounded_and_leave_with_their_repository() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
-    store.keep_preview_place(&place("/removed", 0)).expect("kept");
+    let keep = |path, repository, pull_request| {
+        store.keep_preview_place(&place(path, repository, pull_request)).expect("kept");
+    };
+    keep("/main", "shared", 0);
     for pull_request in 1..=PREVIEW_PLACE_LIMIT {
-        store.keep_preview_place(&place("/kept", pull_request)).expect("kept");
+        keep("/kept", "other", pull_request);
     }
-    store.keep_preview_place(&place("/removed", PREVIEW_PLACE_LIMIT + 1)).expect("kept");
+    keep("/worktree", "shared", PREVIEW_PLACE_LIMIT + 1);
+    keep("/main", "shared", PREVIEW_PLACE_LIMIT + 2);
+    keep("/named", "named", PREVIEW_PLACE_LIMIT + 3);
     drop(store);
 
     let store = open_app_sql_store(directory.path()).expect("reopened");
-    let held = |pull_request| store.preview_place(&identity(pull_request)).expect("read");
-    assert_eq!(held(0), None);
-    assert_eq!(held(1), None);
-    assert_eq!(held(2).as_deref(), Some("/2"));
-    store.forget_preview_places("/removed").expect("forgotten");
-    assert_eq!(held(PREVIEW_PLACE_LIMIT + 1), None);
-    assert_eq!(held(2).as_deref(), Some("/2"));
+    let held = |repository, pull_request| {
+        store.preview_place(&identity(repository, pull_request)).expect("read")
+    };
+    assert_eq!(held("shared", 0), None);
+    assert_eq!(held("other", 4).as_deref(), Some("/4"));
+    store.forget_preview_places("/worktree", None).expect("forgotten");
+    assert_eq!(held("shared", PREVIEW_PLACE_LIMIT + 1), None);
+    assert_eq!(held("shared", PREVIEW_PLACE_LIMIT + 2), None);
+    assert!(held("named", PREVIEW_PLACE_LIMIT + 3).is_some());
+    store.forget_preview_places("/elsewhere", Some("named")).expect("forgotten");
+    assert_eq!(held("named", PREVIEW_PLACE_LIMIT + 3), None);
+    assert_eq!(held("other", 4).as_deref(), Some("/4"));
 }
 
 #[test]

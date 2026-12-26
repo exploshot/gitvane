@@ -4,6 +4,28 @@ use workspace_runtime::preview_routes::shared_route;
 
 use crate::{copy, theme};
 
+const STORED_SEGMENT_LIMIT: usize = 16;
+const TOKEN_MIN_CHARS: usize = 16;
+
+fn token_like(run: &str) -> bool {
+    run.len() >= TOKEN_MIN_CHARS
+        && run.bytes().any(|byte| byte.is_ascii_digit())
+        && run.bytes().any(|byte| byte.is_ascii_alphabetic())
+}
+
+pub fn storable_route(route: &str) -> bool {
+    let dashed_hex = route.split('/').any(|segment| {
+        let joined = segment.replace('-', "");
+        token_like(&joined) && joined.bytes().all(|byte| byte.is_ascii_hexdigit())
+    });
+    !dashed_hex
+        && !route.split(|character: char| !character.is_ascii_alphanumeric()).any(token_like)
+        && route.split('/').count() <= STORED_SEGMENT_LIMIT
+        && route
+            .split('/')
+            .all(|segment| redact_for_remote(segment).is_ok_and(|kept| kept == segment))
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PreviewViewport {
     #[default]
@@ -50,9 +72,6 @@ impl PreviewPlaces {
             self.0 = Some((identity.pull_request_id.clone(), route.to_owned()));
         }
         changed
-            && route
-                .split('/')
-                .all(|segment| redact_for_remote(segment).is_ok_and(|kept| kept == segment))
     }
 
     pub fn place(&self, identity: &PreviewIdentity) -> Option<&str> {

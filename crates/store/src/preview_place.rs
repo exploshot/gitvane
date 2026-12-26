@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::preview::PreviewIdentity;
@@ -41,9 +43,21 @@ impl SqlStore {
         })
     }
 
-    pub fn forget_preview_places(&self, repository_path: &str) -> Result<()> {
+    pub fn forget_preview_places(
+        &self,
+        repository_path: &str,
+        repository_identity: Option<&str>,
+    ) -> Result<()> {
         self.edit_preview_places(|places| {
-            places.retain(|held| held.repository_path != repository_path);
+            let opened_there: HashSet<String> = places
+                .iter()
+                .filter(|held| held.repository_path == repository_path)
+                .map(|held| held.repository_identity.clone())
+                .collect();
+            places.retain(|held| {
+                !opened_there.contains(&held.repository_identity)
+                    && repository_identity != Some(held.repository_identity.as_str())
+            });
         })
     }
 

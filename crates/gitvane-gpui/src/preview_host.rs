@@ -19,7 +19,7 @@ use workspace_runtime::preview::{
 use workspace_runtime::preview_adapter::read_report;
 use workspace_runtime::preview_routes::PreviewFileRoutes;
 
-use crate::model::{preview_edit_result, preview_rejection_line};
+use crate::model::{preview_edit_result, preview_rejection_line, storable_route};
 
 const PREVIEW_LOCK_POISONED: &str = "pull request preview service lock is poisoned";
 const PREVIEW_PATH_NOT_TEXT: &str = "repository path is not valid text";
@@ -203,6 +203,9 @@ pub async fn keep_place(
     identity: PreviewIdentity,
     route: String,
 ) -> Result<()> {
+    if !storable_route(&route) {
+        return Ok(());
+    }
     service.keep_place(repository_text(&path)?, identity, route).await
 }
 

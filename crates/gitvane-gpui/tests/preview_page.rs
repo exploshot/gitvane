@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     PreviewComponents, PreviewField, PreviewFile, PreviewModel, PreviewPlaces, PreviewSide,
-    PreviewStep, PreviewTarget,
+    PreviewStep, PreviewTarget, storable_route,
 };
 use gpui::{WebViewHandle, is_loopback_url, is_remote_url, loopback_route};
 use shared_types::DiffFileStatus;
@@ -260,12 +260,26 @@ fn both_sides_share_the_place_of_their_pull_request_without_query_or_bootstrap()
     places.remember(&identity(), "/cart");
     places.remember(&identity(), "/__gitvane_preview_bootstrap/secret");
     places.remember(&identity(), "/a?token=secret");
-    let secret = "/reset/AbCdEf0123456789AbCdEf0123456789";
-    assert!(!PreviewPlaces::default().remember(&identity(), secret));
     let before = PreviewIdentity { revision: "base".to_owned(), ..identity() };
     assert_eq!(places.place(&before), Some("/cart"));
     let other = PreviewIdentity { pull_request_id: "another".to_owned(), ..identity() };
     assert_eq!(places.place(&other), None);
+}
+
+#[test]
+fn a_path_with_a_token_like_part_is_not_stored() {
+    for secret in [
+        "/reset/AbCdEf0123456789AbCdEf0123456789",
+        "/reset/0123456789abcdef0123456789abcdef",
+        "/invite/k3j9x7q2m5n8p4r6t1v0",
+        "/orders/3f2b8c1e-9d4a-4f6b-8a2c-1e5d7b9c0a3f",
+        "/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a",
+    ] {
+        assert!(!storable_route(secret), "{secret}");
+    }
+    for ordinary in ["/cart", "/blog/my-first-post-2026", "/orders/1234567890123456789"] {
+        assert!(storable_route(ordinary), "{ordinary}");
+    }
 }
 
 #[test]

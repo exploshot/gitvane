@@ -585,7 +585,7 @@ pub use pr_saved_views::{AccountViews, ViewChipView, ViewScope};
 pub use presence::{CanvasPresence, PresenceChange, PresenceMark};
 pub use preview_comparison::{ComparisonAction, ComparisonView, PreviewComparison};
 pub use preview_components::{PreviewComponents, PreviewFile, PreviewFileView, PreviewStep};
-pub use preview_places::{PreviewPlaces, PreviewViewport};
+pub use preview_places::{PreviewPlaces, PreviewViewport, storable_route};
 pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{
     CardTarget, CardValue, CardView, PillCardBody, ProviderReference, colour_code,

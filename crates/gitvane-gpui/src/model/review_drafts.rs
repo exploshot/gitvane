@@ -188,6 +188,10 @@ impl DraftComposer {
         self.saving
     }
 
+    fn written(&self) -> bool {
+        !self.body.trim().is_empty()
+    }
+
     pub fn block(&self) -> Option<&'static str> {
         body_refusal(&self.body)
     }
@@ -457,6 +461,23 @@ impl ReviewDrafts {
 
     pub fn editing(&self) -> bool {
         self.composer.is_some() || self.inline.is_some()
+    }
+
+    pub fn unsent_comment(&self) -> bool {
+        self.diff_composer().is_some_and(|composer| !composer.saving && composer.written())
+    }
+
+    pub fn unsaved_text(&self) -> bool {
+        let edited = self.inline.as_ref().is_some_and(|edit| {
+            let mut comments = self.draft.iter().flat_map(|draft| &draft.comments);
+            comments.any(|comment| comment.id == edit.id && comment.body != edit.buffer)
+        });
+        edited || self.composer.as_ref().is_some_and(DraftComposer::written)
+    }
+
+    pub fn drop_unsaved_text(&mut self) {
+        self.composer = None;
+        self.inline = None;
     }
 
     pub fn composer(&self) -> Option<&DraftComposer> {

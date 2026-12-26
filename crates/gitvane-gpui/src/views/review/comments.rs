@@ -11,7 +11,7 @@ impl ReviewView {
         }
         if gesture == RangeGesture::Clear {
             self.autoscroll_at = None;
-            self.cancel_draft_composer(cx);
+            self.keep_draft_composer(cx);
             cx.notify();
         } else {
             let target = self.model.diff_mut().range_gesture(gesture);
@@ -154,7 +154,7 @@ impl ReviewView {
             .then(|| revert_hunk_action(entity, Self::revert_hunk))
     }
 
-    pub(super) fn save_draft_comment(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_draft_comment(&mut self, announce: bool, cx: &mut Context<Self>) {
         let Some(head) = self.current_head() else {
             return;
         };
@@ -170,10 +170,16 @@ impl ReviewView {
         }
         let saving =
             self.runtime.save_review_draft_comment(self.model.target().workspace_review(), save);
-        self.spawn_tracked(copy::JOB_SAVING_REVIEW_DRAFT, saving, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_SAVING_REVIEW_DRAFT, saving, cx, move |view, outcome, cx| {
             let added = view.drafts.composer().is_some();
             let resave = match view.drafts.finish_save(outcome) {
                 Ok(()) => {
+                    view.keep_failed = false;
+                    if announce {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push(copy::REVIEW_DRAFT_KEPT, None, cx)
+                        });
+                    }
                     if added {
                         view.model.diff_mut().clear_range();
                         view.card_range.clear();
@@ -181,6 +187,7 @@ impl ReviewView {
                     view.drafts.inline_open()
                 }
                 Err(error) => {
+                    view.keep_failed = true;
                     view.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx);
                     false
                 }
@@ -188,7 +195,7 @@ impl ReviewView {
             view.drafts_changed();
             view.reload_drafts_if_pending(cx);
             if resave {
-                view.save_draft_comment(cx);
+                view.save_draft_comment(announce, cx);
             }
         });
     }
@@ -265,16 +272,40 @@ impl ReviewView {
         self.sync_escape_watch(cx);
     }
 
-    pub(super) fn discard_draft_composer(&mut self, cx: &mut Context<Self>) {
-        let unsaved = self
-            .drafts
-            .diff_composer()
-            .is_some_and(|composer| !composer.saving() && !composer.body().trim().is_empty());
-        self.cancel_draft_composer(cx);
-        if unsaved {
-            self.messages
-                .update(cx, |messages, cx| messages.push_warning(copy::REVIEW_DRAFT_DISCARDED, cx));
+    pub(super) fn keep_draft_composer(&mut self, cx: &mut Context<Self>) {
+        if self.drafts.unsent_comment() {
+            self.save_draft_comment(true, cx);
+        } else {
+            self.cancel_draft_composer(cx);
         }
+    }
+
+    pub(crate) fn guard_unsent_text(&mut self, cx: &mut Context<Self>) -> bool {
+        let thread = self.thread_compose.as_ref().is_some_and(ThreadCompose::unsaved);
+        let draft = self.drafts.unsaved_text();
+        if !thread && !draft {
+            return true;
+        }
+        let keepable = !thread
+            && !self.keep_failed
+            && !self.draft_saving()
+            && self.drafts.save_refusal().is_none()
+            && self.current_head().is_some();
+        if keepable {
+            self.save_draft_comment(true, cx);
+        } else {
+            self.confirming_discard = true;
+        }
+        cx.notify();
+        false
+    }
+
+    pub(super) fn discard_unsent_text(&mut self, cx: &mut Context<Self>) {
+        self.confirming_discard = false;
+        self.keep_failed = false;
+        self.thread_compose = None;
+        self.drafts.drop_unsaved_text();
+        self.cancel_draft_composer(cx);
     }
 
     pub(super) fn submit(&mut self, cx: &mut Context<Self>) {
@@ -486,7 +517,8 @@ impl ReviewView {
             self.report(copy::THREAD_WRITE_FAILED, &error, cx);
             return;
         }
-        let mut compose = ThreadCompose::new(composer.thread_kind(), composer.body().to_owned());
+        let mut compose = ThreadCompose::new(composer.thread_kind(), String::new());
+        compose.set_body(composer.body().to_owned());
         self.cancel_draft_composer(cx);
         compose.begin_saving();
         let write = compose.write();

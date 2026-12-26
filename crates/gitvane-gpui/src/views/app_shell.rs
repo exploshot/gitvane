@@ -896,6 +896,10 @@ impl AppShell {
     fn close_review(&mut self, key: &TabKey, cx: &mut Context<Self>) {
         let origin = self.review_origins.remove(key);
         self.close_tab_for(key, cx);
+        if self.tabs.index_of(key).is_some() {
+            self.review_origins.extend(origin.map(|origin| (key.clone(), origin)));
+            return;
+        }
         match origin {
             Some(ReviewOrigin::Tab(origin)) => {
                 if let Some(index) = self.tabs.index_of(&origin) {

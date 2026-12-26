@@ -40,7 +40,7 @@ use crate::element_ids::{
     KEY_ESCAPE, REVIEW_COMPOSER_CANCEL_ID, REVIEW_COMPOSER_FIELD_ID, REVIEW_COMPOSER_NOW_ID,
     REVIEW_COMPOSER_SAVE_ID, REVIEW_COMPOSER_SUGGEST_ID, REVIEW_PREVIEW_CARD_KEY,
     REVIEW_PREVIEW_HANDLE_ID, REVIEW_PREVIEW_INSTALL_CONFIRMATION, REVIEW_SIDE_HANDLE_ID,
-    REVIEW_TREE_HANDLE_ID,
+    REVIEW_TREE_HANDLE_ID, REVIEW_UNSENT_CONFIRMATION,
 };
 use crate::instrumentation::{
     CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
@@ -56,7 +56,7 @@ use crate::model::{
     CommentTarget, CommitCard, ComposerSurface, ConstellationSession, DependencyInsightsModel,
     DependencySettled, DiffEffect, DiffLayout, DiffModel, DraftComposer, DraftRecoveryAction,
     InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange, LoadedReview, LogSubject,
-    MarkChange, OwnershipEffect, OwnershipGapsModel, PreviewFile, PreviewRuntimeState,
+    MarkChange, OwnershipEffect, OwnershipGapsModel, PendingRow, PreviewFile, PreviewRuntimeState,
     ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
     PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewCheck,
     ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewRuns, ReviewSideTab,
@@ -184,6 +184,8 @@ pub struct ReviewView {
     drafts: ReviewDrafts,
     thread_compose: Option<ThreadCompose>,
     confirming_pending_delete: bool,
+    confirming_discard: bool,
+    keep_failed: bool,
     threads_writing: HashSet<WriteKey>,
     scroll: ScrollHandle,
     pending_jump: Option<PendingJump>,
@@ -322,6 +324,8 @@ impl ReviewView {
             drafts: ReviewDrafts::default(),
             thread_compose: None,
             confirming_pending_delete: false,
+            confirming_discard: false,
+            keep_failed: false,
             threads_writing: HashSet::new(),
             scroll: ScrollHandle::new(),
             pending_jump: None,
@@ -968,7 +972,7 @@ impl ReviewView {
         if mode == self.mode || self.draft_saving() {
             return;
         }
-        self.discard_draft_composer(cx);
+        self.keep_draft_composer(cx);
         self.dismiss_ticket(cx);
         self.mode = mode;
         cx.notify();
@@ -1053,7 +1057,7 @@ impl ReviewView {
         if self.model.selected() == Some(index) || self.draft_saving() {
             return;
         }
-        self.discard_draft_composer(cx);
+        self.keep_draft_composer(cx);
         self.dismiss_ticket(cx);
         self.pending_jump = None;
         self.scroll.set_offset(point(px(0.0), px(0.0)));
@@ -1237,7 +1241,7 @@ impl ReviewView {
             .and_then(|thread| thread.path.as_deref())
             .is_some_and(|path| self.model.selected_file().is_none_or(|file| file.path != path))
         {
-            self.discard_draft_composer(cx);
+            self.keep_draft_composer(cx);
         }
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         let selected = self.model.selected();
@@ -1818,7 +1822,7 @@ impl ReviewView {
                 if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx)
                     && self.model.verdict_block(verdict).is_none()
                 {
-                    self.discard_draft_composer(cx);
+                    self.keep_draft_composer(cx);
                     self.model.form_mut().open(verdict);
                 }
             }
@@ -1868,7 +1872,9 @@ impl ReviewView {
             ReviewAction::CancelRerunCheckJob => {
                 self.model.cancel_rerun_confirm();
             }
-            ReviewAction::SaveDraftComment => self.save_draft_comment(cx),
+            ReviewAction::SaveDraftComment => self.save_draft_comment(false, cx),
+            ReviewAction::DiscardUnsentText => self.discard_unsent_text(cx),
+            ReviewAction::KeepUnsentText => self.confirming_discard = false,
             ReviewAction::CommentNow => self.comment_now(cx),
             ReviewAction::OpenConversationComment => {
                 self.open_thread_compose(Ok((ThreadComposeKind::Conversation, String::new())), cx)

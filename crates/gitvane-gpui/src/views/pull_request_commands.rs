@@ -56,12 +56,9 @@ pub fn pull_request_command_work(
                     &submit,
                     verdict,
                 ) {
-                    SubmitRoute::Draft(plan) => {
-                        let confirmed = runtime.submit_review_draft(*plan).await?;
-                        confirmed.then_some(PullRequestCommandOutcome::Done).ok_or_else(|| {
-                            Error::Validation { reason: copy::REVIEW_SUBMIT_UNCONFIRMED.to_owned() }
-                        })
-                    }
+                    SubmitRoute::Draft(_) => Err(Error::Validation {
+                        reason: copy::REVIEW_DRAFTS_NEED_REVIEW.to_owned(),
+                    }),
                     SubmitRoute::Plain => {
                         let repository = submit.repository.clone();
                         let number = submit.number;

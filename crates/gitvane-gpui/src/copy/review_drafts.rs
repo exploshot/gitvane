@@ -15,7 +15,16 @@ pub const REVIEW_PENDING_DELETE: &str = "Remove";
 pub const REVIEW_PENDING_EDIT_SAVE: &str = "Save";
 pub const REVIEW_PENDING_EDIT_PLACEHOLDER: &str = "Edit the pending comment";
 pub const REVIEW_PENDING_STALE: &str = "Stale";
-pub const REVIEW_DRAFT_DISCARDED: &str = "The unsaved comment text was discarded";
+pub const REVIEW_DRAFT_KEPT: &str =
+    "Saved as a draft comment. It is not sent until you submit your review.";
+pub const REVIEW_UNSENT_TITLE: &str = "Discard the unfinished text?";
+pub const REVIEW_UNSENT_SUBJECT: &str = "Unfinished text in this review";
+pub const REVIEW_UNSENT_WARNING: &str =
+    "It cannot be kept as a draft. It is lost if you discard it.";
+pub const REVIEW_UNSENT_DISCARD: &str = "Discard text";
+pub const REVIEW_SUBMIT_DRAFTS_HEADING: &str = "Draft comments sent with this review";
+pub const REVIEW_DRAFTS_NEED_REVIEW: &str =
+    "This pull request has draft comments. Open the review to see them before you submit.";
 pub const REVIEW_DRAFT_INSERT_SUGGESTION: &str = "Insert suggestion";
 pub const REVIEW_DRAFT_SUGGESTION_UNAVAILABLE: &str =
     "The selected lines are not fully visible in the diff";

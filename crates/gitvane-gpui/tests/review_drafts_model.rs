@@ -250,3 +250,32 @@ fn a_stale_draft_on_pointer_line_two_reconciles_with_local_lfs_objects() {
     validate_review_draft_anchor_resolutions(fixture.path(), &base, &head, requests, resolutions)
         .expect("pointer line counts remain available during reconciliation");
 }
+
+#[test]
+fn typed_text_of_a_new_comment_or_an_edit_counts_as_unsent() {
+    use gitvane_gpui::model::{CommentTarget, ComposerSurface};
+    let mut drafts = ready();
+    drafts.finish_save(Ok(saved_draft(1))).unwrap();
+    assert!(!drafts.unsaved_text());
+    drafts.begin_inline_edit(0);
+    assert!(!drafts.unsaved_text());
+    drafts.set_inline_buffer("changed".into());
+    assert!(drafts.unsaved_text() && !drafts.unsent_comment());
+    drafts.drop_unsaved_text();
+    drafts.compose(
+        CommentTarget { path: "a.rs".into(), side: shared_types::DiffSide::New, first: 1, line: 2 },
+        ComposerSurface::Diff,
+    );
+    assert!(!drafts.unsaved_text() && !drafts.unsent_comment());
+    drafts.composer_mut().unwrap().set_body("keep me".into());
+    assert!(drafts.unsaved_text() && drafts.unsent_comment());
+}
+
+#[test]
+fn a_reply_or_edit_is_unsent_only_after_it_was_typed_in() {
+    use gitvane_gpui::model::{ThreadCompose, ThreadComposeKind};
+    let mut compose = ThreadCompose::new(ThreadComposeKind::Conversation, "as posted".into());
+    assert!(!compose.unsaved());
+    compose.set_body("changed".into());
+    assert!(compose.unsaved());
+}

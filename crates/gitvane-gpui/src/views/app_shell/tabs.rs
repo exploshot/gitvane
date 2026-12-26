@@ -1,13 +1,19 @@
 use super::*;
 
 impl AppShell {
-    fn keeps_conflict_choices(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+    fn keeps_open_work(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
         let refused = self
             .tabs
             .get(index)
             .and_then(OpenRepository::view)
             .cloned()
-            .is_some_and(|view| !view.update(cx, RepositoryView::guard_conflicts_choices));
+            .is_some_and(|view| !view.update(cx, RepositoryView::guard_conflicts_choices))
+            || self
+                .tabs
+                .get(index)
+                .and_then(OpenRepository::review)
+                .cloned()
+                .is_some_and(|view| !view.update(cx, ReviewView::guard_unsent_text));
         if refused {
             self.select_tab(index, cx);
         }
@@ -16,13 +22,13 @@ impl AppShell {
 
     pub(super) fn quit_or_ask(&mut self, cx: &mut Context<Self>) {
         let open = self.tabs.tabs().len();
-        if !(0..open).any(|index| self.keeps_conflict_choices(index, cx)) {
+        if !(0..open).any(|index| self.keeps_open_work(index, cx)) {
             cx.propagate();
         }
     }
 
     pub(super) fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.keeps_conflict_choices(index, cx) {
+        if self.keeps_open_work(index, cx) {
             return;
         }
         self.retire_tab_messages(index, cx);

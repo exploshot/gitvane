@@ -112,10 +112,14 @@ pub async fn fetch_recorded_base(
     store: &SqlStore,
     path: PathBuf,
     review_draft_id: &str,
+    on_file: &[String],
 ) -> Result<()> {
     let id = RecordId::parse(review_draft_id)?;
     let comments = store.list_draft_comments(id.clone()).await?;
-    if !comments.iter().any(|stored| stored.comment.side == DiffSide::Original) {
+    if !comments.iter().any(|stored| {
+        stored.comment.side == DiffSide::Original
+            && !on_file.iter().any(|chosen| chosen == stored.comment.id.as_str())
+    }) {
         return Ok(());
     }
     let missing =

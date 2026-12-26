@@ -1234,7 +1234,7 @@ impl RepositoryView {
         }
     }
 
-    fn pick_already_there(&self) -> bool {
+    pub(super) fn pick_already_there(&self) -> bool {
         let RepositoryState::Ready(data) = &self.state else {
             return false;
         };

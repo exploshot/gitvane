@@ -94,6 +94,10 @@ pub fn message_subject_too_long(limit: usize) -> String {
     format!("{MESSAGE_SUBJECT_LIMIT_LEAD}{limit}{MESSAGE_SUBJECT_LIMIT_TAIL}")
 }
 
+pub fn composer_unfinished_line(operation: &str) -> String {
+    format!("{operation} in progress. Continue finishes it; a commit is not possible until then.")
+}
+
 pub fn composer_suggestion_line(prefix: &str) -> String {
     format!("{COMPOSER_SUGGESTION_LEAD}{prefix}")
 }

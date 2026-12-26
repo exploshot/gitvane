@@ -5,7 +5,7 @@ use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::{Args, ValueEnum};
-use git_engine::current_author_signature;
+use git_engine::{InProgressOperations, current_author_signature};
 use shared_errors::Error;
 use shared_types::commit_suggestion::CommitSuggestionHintKind;
 use shared_types::{
@@ -19,6 +19,11 @@ const MESSAGE_HELP: &str = "Commit message; required unless --suggest is given";
 const AMEND_HELP: &str = "Amend HEAD instead of creating a new commit";
 const NO_VERIFY_HELP: &str = "Skip pre-commit and commit-msg hooks";
 const LINT_HELP: &str = "Show advisory commit-message warnings";
+const UNFINISHED_LEAD: &str = "an operation is in progress; finish it with ";
+const CONTINUE_REBASE: &str = "gv rebase continue";
+const CONTINUE_CHERRY_PICK: &str = "gv cherry-pick --continue";
+const CONTINUE_REVERT: &str = "gv revert --continue";
+const CONTINUE_MERGE: &str = "gv merge continue";
 const AUTHOR_DATE_HELP: &str = "Override the author date";
 const COMMITTER_DATE_HELP: &str = "Override the committer date";
 const NO_IDENTITY: &str = "no commit identity is configured for this repository";
@@ -139,6 +144,7 @@ pub(crate) async fn create(
         },
         no_verify: args.no_verify,
     };
+    refuse_unfinished(target, command).await?;
     let amend = args.amend;
     let operation = if amend {
         MutationOperation::AmendCommit { request }
@@ -160,6 +166,24 @@ pub(crate) async fn create(
         output = output.with_stderr(stderr.clone());
     }
     Ok(output)
+}
+
+async fn refuse_unfinished(target: &Target, command: &'static str) -> Result<(), Failure> {
+    let progress = target.read(ReadOperation::InProgressOperations {}).await?;
+    expect_read!(progress, InProgressOperations(progress), command);
+    let InProgressOperations { merging, rebasing, cherry_picking, reverting, .. } = progress;
+    let next = [
+        (rebasing, CONTINUE_REBASE),
+        (cherry_picking, CONTINUE_CHERRY_PICK),
+        (reverting, CONTINUE_REVERT),
+        (merging, CONTINUE_MERGE),
+    ];
+    match next.into_iter().find(|(unfinished, _)| *unfinished) {
+        Some((_, next)) => {
+            Err(Error::Validation { reason: format!("{UNFINISHED_LEAD}`{next}`") }.into())
+        }
+        None => Ok(()),
+    }
 }
 
 pub async fn run(mut args: CommitArgs, target: &Target) -> Result<Output, Failure> {

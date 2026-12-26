@@ -235,3 +235,80 @@ fn adjacent_replacement_discard_preserves_unselected_row_order() {
     assert_eq!(fixture.workdir(), ADJACENT_SECOND);
     assert_eq!(std::fs::read(fixture.repo.path().join("index")).unwrap(), before);
 }
+
+const FRESH: &str = "fresh.txt";
+
+fn selected(path: &str, staged: bool, contents: &[&[u8]]) -> HunkSelection {
+    let target = if staged {
+        shared_types::DiffTarget::IndexToHead
+    } else {
+        shared_types::DiffTarget::WorkdirToIndex
+    };
+    let file = git_engine::get_diff_file(path, &target, FRESH).unwrap();
+    assert!(!file.hunks.is_empty(), "hunk population");
+    let indices: Vec<u32> = (0_u32..)
+        .zip(&file.hunks[0].lines)
+        .filter(|(_, line)| contents.contains(&line.raw_content.as_slice()))
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(indices.len(), contents.len(), "every requested line exists");
+    let mut selection = file.hunks[0].selection.clone().unwrap();
+    selection.lines = HunkLineSelection::Lines { line_indices: indices };
+    selection
+}
+
+fn entry(repo: &Repository) -> Option<(u32, Vec<u8>)> {
+    let mut index = repo.index().unwrap();
+    index.read(true).unwrap();
+    index
+        .get_path(Path::new(FRESH), 0)
+        .map(|entry| (entry.mode, repo.find_blob(entry.id).unwrap().content().to_vec()))
+}
+
+fn repository_with_base() -> (tempfile::TempDir, Repository) {
+    let (directory, repo) = test_support::repository();
+    repo.config().unwrap().set_bool("core.autocrlf", false).unwrap();
+    test_support::write_and_stage(&repo, SENTINEL, b"sentinel\n");
+    test_support::commit_all(&repo, "base", None);
+    (directory, repo)
+}
+
+#[test]
+fn lines_of_an_untracked_file_are_staged_and_unstaged_again() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (directory, repo) = repository_with_base();
+    let path = directory.path().to_str().unwrap();
+    let file = directory.path().join(FRESH);
+    std::fs::write(&file, b"one\ntwo\nthree\n").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let chosen = selected(path, false, &[b"one\n", b"three\n"]);
+    git_engine::stage_hunk(path, &chosen).unwrap();
+    assert_eq!(entry(&repo), Some((0o100755, b"one\nthree\n".to_vec())));
+
+    git_engine::unstage_hunk(path, &selected(path, true, &[b"one\n"])).unwrap();
+    assert_eq!(entry(&repo), Some((0o100755, b"three\n".to_vec())));
+
+    git_engine::unstage_hunk(path, &selected(path, true, &[b"three\n"])).unwrap();
+    assert_eq!(entry(&repo), None);
+    assert_eq!(std::fs::read(&file).unwrap(), b"one\ntwo\nthree\n");
+}
+
+#[test]
+fn lines_of_a_deleted_file_are_staged_as_removed() {
+    let (directory, repo) = repository_with_base();
+    let path = directory.path().to_str().unwrap();
+    test_support::write_and_stage(&repo, FRESH, b"one\ntwo\n");
+    test_support::commit_all(&repo, "fresh", Some(repo.head().unwrap().target().unwrap()));
+    std::fs::remove_file(directory.path().join(FRESH)).unwrap();
+
+    git_engine::stage_hunk(path, &selected(path, false, &[b"one\n"])).unwrap();
+    assert_eq!(entry(&repo), Some((0o100644, b"two\n".to_vec())));
+
+    git_engine::stage_hunk(path, &selected(path, false, &[b"two\n"])).unwrap();
+    assert_eq!(entry(&repo), None);
+
+    git_engine::unstage_hunk(path, &selected(path, true, &[b"two\n"])).unwrap();
+    assert_eq!(entry(&repo), Some((0o100644, b"two\n".to_vec())));
+}

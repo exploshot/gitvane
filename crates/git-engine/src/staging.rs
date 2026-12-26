@@ -35,8 +35,8 @@ const INDEX_WRITE: &str = "index_write";
 const INDEX_STAGE_MASK: u16 = 0x3000;
 const UNMERGED_PATH: &str = "path is unmerged";
 const RESTORE_PATHS_REQUIRED: &str = "restore requires at least one path";
-const UNSUPPORTED_PARTIAL: &str =
-    "partial operations require a modified regular text file with unchanged mode and path";
+const UNSUPPORTED_PARTIAL: &str = "a part of this file cannot be chosen: it has to be a regular \
+    text file, not binary, a link or an LFS file, with the same name and mode; stage the whole file";
 const SNAPSHOT_IO: &str = "selection_snapshot";
 const INVALID_SNAPSHOT_PATH: &str = "index path is not a safe repository-relative path";
 const INVALID_PAYLOAD: &str = "selection must be a lowercase hexadecimal SHA-1 identity";
@@ -649,10 +649,15 @@ fn apply_selection(
     let diff = live_diff(&repo, staged, false)?;
     let (file_index, hunk_index) = find_selection(&repo, &before, &diff, selection, staged)?;
     let delta = diff.get_delta(file_index).ok_or_else(selection_error)?;
-    if delta.status() != Delta::Modified
-        || delta.old_file().path_bytes() != delta.new_file().path_bytes()
-        || delta.old_file().mode() != delta.new_file().mode()
-        || !matches!(delta.old_file().mode(), FileMode::Blob | FileMode::BlobExecutable)
+    let one_sided = matches!(location, ApplyLocation::Index) && is_one_sided(delta.status());
+    let present =
+        if delta.status() == Delta::Deleted { delta.old_file() } else { delta.new_file() };
+    let comparable = one_sided
+        || (delta.status() == Delta::Modified
+            && delta.old_file().path_bytes() == delta.new_file().path_bytes()
+            && delta.old_file().mode() == delta.new_file().mode());
+    if !comparable
+        || !matches!(present.mode(), FileMode::Blob | FileMode::BlobExecutable)
         || delta.old_file().is_binary()
         || delta.new_file().is_binary()
         || side_is_lfs_pointer(&repo, &delta.old_file())?
@@ -660,13 +665,12 @@ fn apply_selection(
     {
         return Err(unsupported_partial());
     }
-    let path = delta
-        .new_file()
-        .path_bytes()
-        .map(crate::path_identity::encode)
-        .ok_or_else(unsupported_partial)?;
+    let path =
+        present.path_bytes().map(crate::path_identity::encode).ok_or_else(unsupported_partial)?;
     validated_repo_path(&repo, &path)?;
-    validate_partial_path(&repo, &path)?;
+    if !one_sided || (!staged && delta.status() != Delta::Deleted) {
+        validate_partial_path(&repo, &path)?;
+    }
     let patch = Patch::from_diff(&diff, file_index)
         .map_err(|err| staging_err("selection_patch", err))?
         .ok_or_else(unsupported_partial)?;
@@ -679,6 +683,9 @@ fn apply_selection(
         before,
         confirm_without_backup,
     };
+    if one_sided {
+        return apply_one_sided(&context, &delta, &patch, hunk_index, &selection.lines);
+    }
     if matches!(location, ApplyLocation::WorkDir)
         && let Some(sides) = worktree_form_sides(&context, &delta, &patch)?
     {
@@ -767,6 +774,89 @@ fn apply_whole_hunk(
     *slot = selected.lines.iter().map(|(origin, _)| *origin != CONTEXT_ORIGIN).collect();
     let content = recompose(&base, &hunks, &masks, reverse)?;
     write_partial_index(repo, path, &content).map(|()| DiscardCaptureOutcome::default())
+}
+
+fn is_one_sided(status: Delta) -> bool {
+    matches!(status, Delta::Added | Delta::Untracked | Delta::Deleted)
+}
+
+fn apply_one_sided(
+    context: &PartialContext<'_>,
+    delta: &DiffDelta<'_>,
+    patch: &Patch<'_>,
+    hunk_index: usize,
+    selection: &HunkLineSelection,
+) -> Result<DiscardCaptureOutcome, Error> {
+    let PartialContext { repo, path, staged, reverse, before, .. } = *context;
+    let created = delta.status() != Delta::Deleted;
+    let present = if created { delta.new_file() } else { delta.old_file() };
+    let bytes = if staged || !created {
+        blob_content(repo, &present)?
+    } else {
+        cleaned_content(repo, path)?
+    };
+    if crate::lfs_pointer::parse_lfs_pointer(&bytes).is_some() {
+        return Err(unsupported_partial());
+    }
+    let (old, new) = if created { (Vec::new(), bytes) } else { (bytes, Vec::new()) };
+    let (base, target) = if reverse { (new, old) } else { (old, new) };
+    let hunks = read_hunks(patch, reverse)?;
+    if recompose(&base, &hunks, &changed_masks(&hunks), reverse)? != target {
+        return Err(unsupported_partial());
+    }
+    let mut masks = unchanged_masks(&hunks);
+    let mask = chosen_mask(hunks.get(hunk_index).ok_or_else(selection_error)?, selection)?;
+    *masks.get_mut(hunk_index).ok_or_else(selection_error)? = mask;
+    let content = recompose(&base, &hunks, &masks, reverse)?;
+    let gone = content.is_empty() && created == reverse;
+    let relative = crate::validation::validated_path(path)?;
+    let Some((mut index, lock)) = IndexLock::try_take(repo, INDEX_WRITE)? else {
+        return Err(Error::WorktreeLockedByAgent {
+            worktree_path: repo.path().display().to_string(),
+        });
+    };
+    if before != snapshot(repo)? {
+        return Err(selection_error());
+    }
+    if gone {
+        index.remove_path(&relative).map_err(|err| staging_err("remove_path", err))?;
+    } else {
+        let unread = git2::IndexTime::new(INVALIDATED_STAT_TIME, INVALIDATED_STAT_NANOSECONDS);
+        let entry = git2::IndexEntry {
+            ctime: unread,
+            mtime: unread,
+            dev: 0,
+            ino: 0,
+            mode: u32::from(present.mode()),
+            uid: 0,
+            gid: 0,
+            file_size: u32::try_from(content.len()).map_err(|_| unsupported_partial())?,
+            id: repo.blob(&content).map_err(|err| staging_err("partial_blob_write", err))?,
+            flags: 0,
+            flags_extended: 0,
+            path: relative.as_os_str().as_bytes().to_vec(),
+        };
+        index.add(&entry).map_err(|err| staging_err("index_add", err))?;
+    }
+    commit_index(repo, GitEnvironmentPolicy::ScrubInherited, lock)
+        .map(|()| DiscardCaptureOutcome::default())
+}
+
+fn cleaned_content(repo: &Repository, path: &str) -> Result<Vec<u8>, Error> {
+    let working = std::fs::read(validated_repo_path(repo, path)?).map_err(snapshot_io)?;
+    let relative = crate::validation::validated_path(path)?;
+    with_clean_filters(repo, GitEnvironmentPolicy::ScrubInherited, || {
+        repo.filter_to_odb(&relative, &working).map_err(|err| staging_err("partial_clean", err))
+    })
+}
+
+fn chosen_mask(hunk: &HunkPatch, selection: &HunkLineSelection) -> Result<Vec<bool>, Error> {
+    match selection {
+        HunkLineSelection::WholeHunk => {
+            Ok(hunk.lines.iter().map(|(origin, _)| *origin != CONTEXT_ORIGIN).collect())
+        }
+        HunkLineSelection::Lines { line_indices } => selected_mask(hunk, line_indices),
+    }
 }
 
 fn invalid_line_selection() -> Error {
@@ -892,12 +982,7 @@ fn discard_in_worktree_form(
 ) -> Result<DiscardCaptureOutcome, Error> {
     let PartialContext { repo, path, before, confirm_without_backup, .. } = *context;
     let hunk = sides.hunks.get(hunk_index).ok_or_else(selection_error)?;
-    let mask = match selection {
-        HunkLineSelection::WholeHunk => {
-            hunk.lines.iter().map(|(origin, _)| *origin != CONTEXT_ORIGIN).collect()
-        }
-        HunkLineSelection::Lines { line_indices } => selected_mask(hunk, line_indices)?,
-    };
+    let mask = chosen_mask(hunk, selection)?;
     let mut masks = unchanged_masks(&sides.hunks);
     *masks.get_mut(hunk_index).ok_or_else(selection_error)? = mask;
     let content = recompose(&sides.working, &sides.hunks, &masks, true)?;
@@ -1214,11 +1299,9 @@ fn find_selection(
             let patch_oid = patch_identity(&mut patch)?;
             let delta = diff.get_delta(file_index).ok_or_else(selection_error)?;
             let path_snapshot = match delta.status() {
-                Delta::Modified
-                    if matches!(
-                        delta.old_file().mode(),
-                        FileMode::Blob | FileMode::BlobExecutable
-                    ) && delta.old_file().path_bytes() == delta.new_file().path_bytes() =>
+                status
+                    if (status == Delta::Modified || is_one_sided(status))
+                        && delta.old_file().path_bytes() == delta.new_file().path_bytes() =>
                 {
                     match delta.new_file().path_bytes() {
                         Some(path) => {
@@ -1292,7 +1375,14 @@ pub(crate) fn snapshot_path(repo: &Repository, path: &str) -> Result<Oid, Error>
                 bytes.push(0);
             }
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => bytes.push(0),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            bytes.push(0)
+        }
         Err(error) => return Err(snapshot_io(error)),
     }
     Oid::hash_object(git2::ObjectType::Blob, &bytes)

@@ -3,7 +3,7 @@ use shared_types::commit_suggestion::CommitSuggestionHintKind;
 
 use super::*;
 use crate::element_ids::{KEY_A, KEY_C};
-use crate::model::{DiscardSaveRequired, RangeKey, WorkingRow};
+use crate::model::{DiscardSaveRequired, OperationKind, RangeKey, WorkingRow};
 
 impl RepositoryView {
     pub(super) fn load_identity(&mut self, cx: &mut Context<Self>) {
@@ -545,7 +545,21 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn unfinished_operation(&self) -> Option<OperationKind> {
+        match (self.working_target(), &self.state) {
+            (WorkingTarget::Current, RepositoryState::Ready(data))
+                if !self.pick_already_there() =>
+            {
+                data.operation()
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn submit_commit(&mut self, cx: &mut Context<Self>) {
+        if self.unfinished_operation().is_some() {
+            return self.operation_action(OperationAction::Continue, cx);
+        }
         let action = if self.composer.push_after() {
             ComposerAction::CommitAndPush
         } else {
@@ -848,7 +862,10 @@ impl RepositoryView {
         let staged = self.shown().staged_count();
         let committing = self.shown().committing();
         let refusal = self.composer.checked(staged, self.identity.as_ref(), head).err();
-        let commit_blocked = self.shown().mutating() || refusal.is_some();
+        let unfinished = self
+            .unfinished_operation()
+            .map(|kind| SharedString::from(copy::composer_unfinished_line(kind.job_label())));
+        let commit_blocked = self.shown().mutating() || (unfinished.is_none() && refusal.is_some());
         let remote_warning =
             self.noticed.remote_rewrite.as_ref().and_then(crate::model::RemoteRewriteNote::of);
         let docked = commit_composer(
@@ -866,6 +883,7 @@ impl RepositoryView {
                 staged,
                 committing,
                 commit_blocked,
+                unfinished,
                 identity_absent: self.identity_absent,
                 amend_available: head.is_some(),
                 author_editing: self.composer.author_editing(),

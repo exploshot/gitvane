@@ -169,7 +169,10 @@ impl ReviewView {
             cx,
             move |view, outcome, cx| match outcome {
                 Ok(mut snapshot) => {
-                    if let Some(error) = snapshot.unsettled.take() {
+                    let unsettled = snapshot.unsettled.take();
+                    if view.drafts.new_failure(unsettled.as_ref())
+                        && let Some(error) = unsettled
+                    {
                         view.report(copy::REVIEW_DRAFT_PLACE_FAILED, &error, cx);
                     }
                     match view.drafts.apply(generation, snapshot) {

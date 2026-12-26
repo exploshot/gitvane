@@ -87,11 +87,14 @@ pub(super) async fn fetch_base(
     sql: &Arc<store::SqlStore>,
     local: &Local,
     review_draft_id: &str,
+    on_file: &[String],
 ) -> Result<(), Failure> {
+    let common = local.admission()?.common().to_path_buf();
+    require_draft_for_checkout_impl(sql, &common, review_draft_id).await?;
     let session =
         DashboardSession::open_admitted(Arc::clone(sql), local.scope(), local.mutation_gate())?;
     let path = local.path().to_path_buf();
-    Ok(fetch_recorded_base(&session, sql, path, review_draft_id).await?)
+    Ok(fetch_recorded_base(&session, sql, path, review_draft_id, on_file).await?)
 }
 
 pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Output, Failure> {
@@ -220,7 +223,7 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
             if settled { Ok(output) } else { Ok(output.with_exit_class(ErrorClass::Conflict)) }
         }
         DraftLifecycleCommand::Reconcile { review_draft_id } => {
-            fetch_base(&sql, local, &review_draft_id).await?;
+            fetch_base(&sql, local, &review_draft_id, &[]).await?;
             let sql = Arc::clone(&sql);
             let outcome = local
                 .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {

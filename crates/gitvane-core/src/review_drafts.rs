@@ -1497,15 +1497,22 @@ pub async fn follow_recorded_head(
     if record.head_oid != draft.head_oid {
         let observed_at = clock.unix_seconds()?;
         store
-            .advance_pull_request_head(draft.pull_request_id, record.head_oid, observed_at)
+            .advance_pull_request_head(
+                draft.pull_request_id.clone(),
+                record.head_oid.clone(),
+                observed_at,
+            )
             .await?;
     }
     let Some(base) = record.base_oid.filter(|base| *base != draft.base_oid) else {
         return Ok(None);
     };
     let workdir = draft_workdir(store, &draft).await?;
-    let head = record.head_oid.as_str();
-    let moved = merge_base_moved(&workdir, draft.base_oid.as_str(), base.as_str(), head)?;
+    let (before, after) = (draft.base_oid.as_str().to_owned(), base.as_str().to_owned());
+    let head = record.head_oid.as_str().to_owned();
+    let moved =
+        run_blocking(SETTLE_OPERATION, move || merge_base_moved(&workdir, &before, &after, &head))
+            .await?;
     store.follow_review_draft_base(draft.id, base, moved, clock.unix_seconds()?).await?;
     Ok(Some(draft.base_oid.as_str().to_owned()))
 }

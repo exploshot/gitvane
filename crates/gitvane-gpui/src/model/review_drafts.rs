@@ -215,6 +215,7 @@ pub struct ReviewDrafts {
     inline: Option<InlineEdit>,
     held_composers: Vec<(CommentTarget, String, String)>,
     held_edits: Vec<InlineEdit>,
+    reported_failure: Option<String>,
     busy: bool,
     loading: bool,
     reload_pending: bool,
@@ -272,6 +273,13 @@ impl ReviewDrafts {
         self.held_edits.retain(|held| {
             draft.is_some_and(|draft| draft.comments.iter().any(|comment| comment.id == held.id))
         });
+    }
+
+    pub fn new_failure(&mut self, failure: Option<&Error>) -> bool {
+        let failure = failure.map(ToString::to_string);
+        let new = failure.is_some() && failure != self.reported_failure;
+        self.reported_failure = failure;
+        new
     }
 
     pub fn fail(&mut self, generation: u64) -> bool {

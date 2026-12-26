@@ -90,11 +90,12 @@ async fn settle_drafts(
         }
     }
     let DraftBinding { pull_request_id, repo_path, .. } = binding;
-    let fetched = fetch_recorded_base(&session, store, PathBuf::from(repo_path), &draft.id).await;
-    settle_review_draft(store, &SystemClock, repo_path, pull_request_id, shown_head)
-        .await
-        .map_err(commit_missing)?;
+    let path = PathBuf::from(repo_path);
+    let fetched = fetch_recorded_base(&session, store, path, &draft.id, &[]).await;
+    let settled =
+        settle_review_draft(store, &SystemClock, repo_path, pull_request_id, shown_head).await;
     fetched?;
+    settled.map_err(commit_missing)?;
     load_review_draft_impl(store, pull_request_id).await
 }
 

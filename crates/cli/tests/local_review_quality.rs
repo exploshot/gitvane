@@ -1135,10 +1135,7 @@ fn dependency_list_diff_corpus_and_online_refusal_have_typed_json_and_human_repo
     assert_eq!(refused["status"], "failure");
     assert_eq!(refused["class"], "refused");
     assert_eq!(refused["code"], "dependency_insights");
-    assert_eq!(
-        refused["message"],
-        "online dependency scanning is disabled"
-    );
+    assert_eq!(refused["message"], "online dependency scanning is disabled");
     let (code, status) = json_command(&fixture.path, &data, &["dependency", "corpus", "status"]);
     assert_eq!(code, 0, "{status}");
     common::assert_success(&status, "dependency.corpus.status", "status");

@@ -473,9 +473,8 @@ fn checkout_rebase_tree(
         Ok(Ok(()))
     } else {
         with_clean_filters(source, GitEnvironmentPolicy::ScrubInherited, || {
-            let repo =
-                require_unfiltered_checkout(source, Some(tree.as_object()), None, &checkout)?;
-            Ok(repo.checkout_tree(tree.as_object(), Some(&mut checkout)))
+            Ok(require_unfiltered_checkout(source, Some(tree.as_object()), None, &checkout)?
+                .checkout_tree(tree.as_object(), Some(&mut checkout)))
         })
     };
     let result = session_result?;

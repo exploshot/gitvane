@@ -15,6 +15,7 @@ use shared_types::{
 };
 
 use crate::checkout::reason_text;
+use crate::external_filter::reporting_failed_filters;
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::merge_cleanup::{CleanupWorktreeBlocker, SubmoduleStatus, cleanup_worktree_blocker};
 use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
@@ -1426,9 +1427,10 @@ fn worktree_cleanliness(
             unavailable_reason: unavailable_reason.map(|reason| reason_text(reason).to_owned()),
         };
     }
-    let result = open_repository(worktree_path).and_then(|linked| {
+    // see NGG-4426: stock status cannot read such a checkout either.
+    let result = reporting_failed_filters(|| {
         cleanup_worktree_blocker(
-            &linked,
+            &open_repository(worktree_path)?,
             GitEnvironmentPolicy::HonourCaller,
             SubmoduleStatus::Include,
         )

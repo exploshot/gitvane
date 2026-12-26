@@ -143,6 +143,7 @@ thread_local! {
     static CANCELLATION: RefCell<Option<Cancellation>> = const { RefCell::new(None) };
     static FINISHING: Cell<bool> = const { Cell::new(false) };
     static REQUIRED_FILTER_FAILED: Cell<bool> = const { Cell::new(false) };
+    static FAILURE_REPORTED: Cell<bool> = const { Cell::new(false) };
 }
 
 pub type Cancellation = Rc<dyn Fn() -> Result<(), Error>>;
@@ -170,6 +171,19 @@ impl Drop for RestoreFinishing {
 
 pub(crate) fn finishing<T>(run: impl FnOnce() -> T) -> T {
     let _restore = RestoreFinishing(FINISHING.replace(true));
+    run()
+}
+
+struct RestoreReporting(bool);
+
+impl Drop for RestoreReporting {
+    fn drop(&mut self) {
+        FAILURE_REPORTED.set(self.0);
+    }
+}
+
+pub(crate) fn reporting_failed_filters<T>(run: impl FnOnce() -> T) -> T {
+    let _restore = RestoreReporting(FAILURE_REPORTED.replace(true));
     run()
 }
 
@@ -259,7 +273,7 @@ pub(crate) fn comparing_edits<T>(
     mut compare: impl FnMut() -> Result<T, Error>,
 ) -> Result<T, Error> {
     match with_clean_filters(repo, environment, &mut compare) {
-        Err(_) if REQUIRED_FILTER_FAILED.get() => {
+        Err(_) if REQUIRED_FILTER_FAILED.get() && !FAILURE_REPORTED.get() => {
             cancellation()?;
             compare()
         }

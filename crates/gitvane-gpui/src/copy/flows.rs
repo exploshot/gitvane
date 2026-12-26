@@ -275,6 +275,13 @@ pub const FLOW_SAVE_GROUP: &str = "flows-save";
 pub const JOB_SAVING_DRAFT: &str = "Saving flow draft";
 pub const JOB_SAVING_VERSION: &str = "Saving flow version";
 
+pub const FLOW_RELEASE_REMOTE: &str = "Remote";
+pub const FLOW_RELEASE_FROM: &str = "From branch";
+pub const FLOW_RELEASE_TO: &str = "To branch";
+pub const FLOW_RELEASE_BRANCH: &str = "Branch";
+pub const FLOW_RELEASE_COMMAND: &str = "Command";
+pub const FLOW_RELEASE_FAST_FORWARD_ONLY: &str = "Fast-forward only";
+pub const FLOW_RELEASE_MERGE_COMMIT: &str = "Merge commit";
 pub const FLOW_KIND_RELEASE_FETCH: &str = "Fetch";
 pub const FLOW_KIND_RELEASE_PROMOTE: &str = "Promote branch";
 pub const FLOW_KIND_RELEASE_TAG: &str = "Create tag";

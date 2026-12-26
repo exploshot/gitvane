@@ -1340,6 +1340,9 @@ impl AgentsView {
                 self.edit(cx, |model| model.add_node(kind, centre));
             }
             FlowAction::DeleteSelected => self.edit(cx, FlowLibraryModel::delete_selected),
+            FlowAction::TogglePromotionMode => {
+                self.edit(cx, FlowLibraryModel::toggle_promotion_mode)
+            }
             FlowAction::SaveDraft => self.save_draft(cx),
             FlowAction::SaveVersion => self.save_version(cx),
             FlowAction::Validate => self.validate(cx),

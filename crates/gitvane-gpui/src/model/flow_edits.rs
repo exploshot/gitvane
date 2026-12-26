@@ -2,6 +2,7 @@ use shared_errors::{Error, FlowRejection, Result};
 use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowLimits, FlowNode, FlowNodeType, FlowPosition,
 };
+use shared_types::release_flow::{FlowReleaseSettings, PromotionMode};
 use workspace_runtime::flow_edit;
 use workspace_runtime::flows::{
     MAX_FLOW_AGENTS, MAX_FLOW_POSITION, MAX_FLOW_RETRIES, MAX_FLOW_STEPS,
@@ -14,7 +15,7 @@ use crate::theme;
 const MAX_STEPS_INCREMENT: u32 = 10;
 const MIN_STEPPER_VALUE: u32 = 1;
 
-pub const FLOW_NODE_KINDS: [FlowNodeType; 9] = [
+pub const FLOW_NODE_KINDS: [FlowNodeType; 14] = [
     FlowNodeType::PackageReceived,
     FlowNodeType::AgentsPlan,
     FlowNodeType::AgentsRun,
@@ -24,7 +25,87 @@ pub const FLOW_NODE_KINDS: [FlowNodeType; 9] = [
     FlowNodeType::DeliveryHarvest,
     FlowNodeType::DeliveryIntegrate,
     FlowNodeType::DeliveryCleanup,
+    FlowNodeType::ReleaseFetch,
+    FlowNodeType::ReleasePromote,
+    FlowNodeType::ReleaseTag,
+    FlowNodeType::ReleasePush,
+    FlowNodeType::ReleaseCommand,
 ];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReleaseField {
+    Remote,
+    From,
+    To,
+    Branch,
+    Command,
+}
+
+impl ReleaseField {
+    pub const ALL: [Self; 5] = [Self::Remote, Self::From, Self::To, Self::Branch, Self::Command];
+
+    pub fn value(self, settings: &FlowReleaseSettings) -> Option<&str> {
+        use FlowReleaseSettings as Settings;
+        match (self, settings) {
+            (
+                Self::Remote,
+                Settings::Fetch { remote }
+                | Settings::Promote { remote, .. }
+                | Settings::Push { remote },
+            ) => Some(remote),
+            (Self::From, Settings::Promote { from, .. }) => Some(from),
+            (Self::To, Settings::Promote { to, .. }) => Some(to),
+            (Self::Branch, Settings::Tag { branch, .. } | Settings::Command { branch, .. }) => {
+                Some(branch)
+            }
+            (Self::Command, Settings::Command { command, .. }) => Some(command),
+            _ => None,
+        }
+    }
+
+    fn slot(self, settings: &mut FlowReleaseSettings) -> Option<&mut String> {
+        use FlowReleaseSettings as Settings;
+        match (self, settings) {
+            (
+                Self::Remote,
+                Settings::Fetch { remote }
+                | Settings::Promote { remote, .. }
+                | Settings::Push { remote },
+            ) => Some(remote),
+            (Self::From, Settings::Promote { from, .. }) => Some(from),
+            (Self::To, Settings::Promote { to, .. }) => Some(to),
+            (Self::Branch, Settings::Tag { branch, .. } | Settings::Command { branch, .. }) => {
+                Some(branch)
+            }
+            (Self::Command, Settings::Command { command, .. }) => Some(command),
+            _ => None,
+        }
+    }
+}
+
+pub fn set_release_text(
+    definition: &mut FlowDefinition,
+    id: &str,
+    field: ReleaseField,
+    value: &str,
+) -> Result<()> {
+    let mut settings = node(definition, id)?.settings.clone();
+    let slot = settings.release.as_mut().and_then(|release| field.slot(release));
+    *slot.ok_or_else(rejected_settings)? = value.to_owned();
+    flow_edit::set_settings(definition, id, settings)
+}
+
+pub fn toggle_promotion_mode(definition: &mut FlowDefinition, id: &str) -> Result<()> {
+    let mut settings = node(definition, id)?.settings.clone();
+    let Some(FlowReleaseSettings::Promote { mode, .. }) = &mut settings.release else {
+        return Err(rejected_settings());
+    };
+    *mode = match mode {
+        PromotionMode::FastForwardOnly => PromotionMode::MergeCommit,
+        PromotionMode::MergeCommit => PromotionMode::FastForwardOnly,
+    };
+    flow_edit::set_settings(definition, id, settings)
+}
 
 pub fn flow_kind_label(kind: FlowNodeType) -> &'static str {
     match kind {

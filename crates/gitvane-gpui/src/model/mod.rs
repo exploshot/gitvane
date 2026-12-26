@@ -424,7 +424,9 @@ pub use find::{FindState, next_hit};
 pub use flow_canvas::{
     DragOutcome, FlowCanvasSession, FlowPort, flow_card_height, flow_ports, flow_scene,
 };
-pub use flow_edits::{FLOW_NODE_KINDS, FlowStepper, StepperState, flow_kind_label, stepper_state};
+pub use flow_edits::{
+    FLOW_NODE_KINDS, FlowStepper, ReleaseField, StepperState, flow_kind_label, stepper_state,
+};
 pub use flow_library::{
     CanvasView, FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_name,
     flow_version_label,

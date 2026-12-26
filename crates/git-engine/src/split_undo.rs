@@ -94,7 +94,8 @@ impl SplitLedger {
         }
         message.status = UndoMessageStatus::Applied;
         message.changed_at_ms = next_timestamp(repo)?;
-        message.branch_config_after = message.branch_config_before.clone();
+        let names = message.refs.iter().map(|tracked| tracked.name.as_str());
+        message.branch_config_after = Some(branch_configs(repo, names)?);
         self.entry.oid = apply::revision(repo, &self.entry)?;
         repo.reference(&self.ref_name, self.entry.oid, true, RECORD_REFLOG).map_err(git_error)?;
         let ref_path = repo.commondir().join(&self.ref_name);

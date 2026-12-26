@@ -612,6 +612,44 @@ fn split_checkpoint_failure_keeps_finished_commits_and_a_recoverable_original_in
     assert_eq!(files(fixture.root.path()), before);
 }
 
+#[test]
+fn a_crash_between_two_commits_leaves_one_undo_step_that_restores_the_start() {
+    let fixture = Fixture::new(&numbered(3, false));
+    fixture.write(&numbered(3, true));
+    let before = files(fixture.root.path());
+    let index = fixture.index_bytes();
+    let request = fixture.request(vec![vec![1], vec![2], vec![3]]);
+    let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        create_split_commits(
+            fixture.path(),
+            &request,
+            GitEnvironmentPolicy::ScrubInherited,
+            &|| {
+                assert_eq!(fixture.head(), fixture.head, "crash");
+                Ok(())
+            },
+        )
+    }));
+    assert!(crashed.is_err());
+    assert_ne!(fixture.head(), fixture.head);
+    let listing = git_engine::list_undo_steps(fixture.path()).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    assert_eq!(listing.entries[0].status, shared_types::UndoStepStatus::Applied);
+    git_engine::apply_undo(
+        fixture.path(),
+        &shared_types::UndoRequest {
+            entry_id: Some(listing.entries[0].entry_id.clone()),
+            expected_entry_oid: None,
+            confirm_published: false,
+        },
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(fixture.head(), fixture.head);
+    assert_eq!(fixture.index_bytes(), index);
+    assert_eq!(files(fixture.root.path()), before);
+}
+
 fn git(fixture: &Fixture, arguments: &[&str]) {
     let output = std::process::Command::new("git")
         .current_dir(fixture.root.path())

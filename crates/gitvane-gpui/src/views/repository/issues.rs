@@ -1086,16 +1086,29 @@ impl RepositoryView {
 
     fn offer_branch_switch(&mut self, branch: Option<String>, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
+        let origin = self.path.clone();
+        let line = match &branch {
+            Some(branch) => {
+                let repository = copy::hide_home(&origin.display().to_string());
+                copy::issue_branch_created(branch, &repository)
+            }
+            None => copy::ISSUE_BRANCH_CREATED.to_owned(),
+        };
         let switch = branch.map(|branch| {
             ToastAction::new(copy::ISSUE_BRANCH_SWITCH, move |_, cx| {
                 if let Some(view) = view.upgrade() {
                     let full_name = local_branch_ref(&branch);
-                    view.update(cx, |view, cx| view.switch_to_ref(&full_name, true, cx));
+                    view.update(cx, |view, cx| {
+                        if view.path == origin {
+                            view.switch_to_ref(&full_name, true, cx)
+                        } else {
+                            view.warn(copy::REFUSAL_TARGET_CHANGED, None, cx)
+                        }
+                    });
                 }
             })
         });
         self.messages.update(cx, |messages, cx| {
-            let line = copy::ISSUE_BRANCH_CREATED;
             messages.push_severity(MessageSeverity::Info, line, None, switch, cx)
         });
     }

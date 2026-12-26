@@ -146,7 +146,13 @@ impl OAuthSession {
         if let SessionState::Active(active) = &mut *state {
             self.repair(active).await?;
         }
-        *state = SessionState::Removed;
+        *state = SessionState::Disconnected;
+        Ok(())
+    }
+
+    pub async fn remove(&self) -> Result<()> {
+        self.retire().await?;
+        *self.state.lock().await = SessionState::Removed;
         Ok(())
     }
 

@@ -63,6 +63,10 @@ pub const ISSUES_LINK_FAILED: &str = "Could not link the issue tracker";
 pub const ISSUE_BRANCH_FAILED: &str = "Could not create the issue branch";
 pub const ISSUE_BRANCH_CREATED: &str = "Issue branch created.";
 pub const ISSUE_BRANCH_SWITCH: &str = "Switch to it";
+
+pub fn issue_branch_created(branch: &str, repository: &str) -> String {
+    format!("Branch {branch} created in {repository}.")
+}
 pub const ISSUES_LINKED: &str = "Issue tracker linked.";
 pub const ISSUES_LIST_FAILURE: &str = "Some issues could not be listed";
 pub const ISSUES_FAILURE_UNKNOWN_SOURCE: &str = "An unknown tracker connection";

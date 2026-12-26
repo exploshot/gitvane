@@ -1101,8 +1101,9 @@ pub enum Error {
     ProviderClockSkew { skew_seconds: i64, bound_seconds: i64 },
 
     #[error(
-        "the provider has no log for this job: it may have been deleted, or this account \
-         may not see it; run the job again to get a new one"
+        "there is no log for this job: a running job has it only when it finishes; a finished \
+         one may have been deleted or be hidden from this account, and running it again gives a \
+         new one"
     )]
     ProviderJobLogUnavailable,
 

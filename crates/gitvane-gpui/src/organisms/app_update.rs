@@ -5,6 +5,7 @@ use gitvane_core::app_update::{
 };
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, FocusHandle, SharedString, Stateful, div};
+use shared_types::app_update::UpdateChannel;
 
 use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{
@@ -13,16 +14,17 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    UPDATE_AUTOMATIC_ID, UPDATE_CHECK_ID, UPDATE_CHECK_ROW_SELECTOR, UPDATE_CLOSE_ID,
-    UPDATE_COPY_PROFILE_ID, UPDATE_DIALOG_SELECTOR, UPDATE_NOTES_ID, UPDATE_PRIMARY_ID,
-    UPDATE_SKIP_ID,
+    UPDATE_AUTOMATIC_ID, UPDATE_CHANNEL_ROW_SELECTOR, UPDATE_CHECK_ID, UPDATE_CHECK_ROW_SELECTOR,
+    UPDATE_CLOSE_ID, UPDATE_COPY_PROFILE_ID, UPDATE_DIALOG_SELECTOR, UPDATE_NOTES_ID,
+    UPDATE_PRIMARY_ID, UPDATE_SKIP_ID, update_channel_id,
 };
-use crate::molecules::{compact_toggle_row, settings_group, settings_row_frame};
+use crate::molecules::{choice_segments, compact_toggle_row, settings_group, settings_row_frame};
 use crate::theme;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateAction {
     SetAutomatic(bool),
+    SetChannel(UpdateChannel),
     CheckNow,
     Open(String),
     CopyCommand(&'static str),
@@ -32,8 +34,17 @@ pub enum UpdateAction {
 
 pub struct UpdateSettings {
     pub automatic: bool,
+    pub channel: UpdateChannel,
+    pub waits_for_stable: bool,
     pub checking: bool,
     pub status: SharedString,
+}
+
+fn channel_label(channel: UpdateChannel) -> &'static str {
+    match channel {
+        UpdateChannel::Stable => copy::UPDATE_CHANNEL_STABLE,
+        UpdateChannel::Beta => copy::UPDATE_CHANNEL_BETA,
+    }
 }
 
 pub fn update_settings(state: UpdateSettings, on_action: &ActionHandler<UpdateAction>) -> Div {
@@ -47,6 +58,24 @@ pub fn update_settings(state: UpdateSettings, on_action: &ActionHandler<UpdateAc
         copy::UPDATE_AUTOMATIC_LABEL.into(),
         copy::UPDATE_AUTOMATIC_HELP.into(),
         switch.into_any_element(),
+    );
+    let channels = choice_segments(
+        [UpdateChannel::Stable, UpdateChannel::Beta],
+        state.channel,
+        |index| update_channel_id(index).into(),
+        channel_label,
+        UpdateAction::SetChannel,
+        on_action,
+    );
+    let channel_help = match state.waits_for_stable {
+        true => copy::UPDATE_CHANNEL_WAITS,
+        false => copy::UPDATE_CHANNEL_HELP,
+    };
+    let channel = compact_toggle_row(
+        UPDATE_CHANNEL_ROW_SELECTOR.to_owned(),
+        copy::UPDATE_CHANNEL_LABEL.into(),
+        channel_help.into(),
+        div().flex_none().child(channels).into_any_element(),
     );
     let check = button(
         ButtonKind::Secondary,
@@ -66,7 +95,7 @@ pub fn update_settings(state: UpdateSettings, on_action: &ActionHandler<UpdateAc
         copy::UPDATE_SECTION,
         None,
         None,
-        [automatic.into_any_element(), check_row.into_any_element()],
+        [automatic.into_any_element(), channel.into_any_element(), check_row.into_any_element()],
     )
 }
 

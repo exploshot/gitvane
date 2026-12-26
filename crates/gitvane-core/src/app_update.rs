@@ -4,7 +4,10 @@ use std::time::{Duration, SystemTime};
 use providers::app_releases::{AppRelease, AppReleaseList, list_app_releases};
 use semver::Version;
 use shared_errors::{Error, Result};
+use shared_types::app_update::{AppUpdatePreferences, UpdateChannel, VersionCheckSettings};
+use store::{SqlStore, get_app_settings, get_app_update_preferences, put_app_update_preferences};
 use url::Url;
+use workspace_runtime::operational_settings::update_app_settings;
 
 pub const RELEASE_TAG: Option<&str> = option_env!("GITVANE_RELEASE_TAG");
 pub const NIX_RUNNABLE_UPDATES: [(&str, &str); 2] = [
@@ -55,6 +58,7 @@ pub struct AvailableUpdate {
     pub version: String,
     pub notes: String,
     pub way: UpdateWay,
+    pub prerelease: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +90,58 @@ pub fn release_address(candidate: &str) -> Option<String> {
     trusted.then(|| url.into())
 }
 
+fn runs_prerelease(tag: &str) -> bool {
+    tag_version(tag).is_some_and(|own| !own.pre.is_empty())
+}
+
+pub fn update_channel(saved: Option<UpdateChannel>, tag: &str) -> UpdateChannel {
+    match saved {
+        Some(channel) => channel,
+        None if runs_prerelease(tag) => UpdateChannel::Beta,
+        None => UpdateChannel::Stable,
+    }
+}
+
+pub fn awaits_stable(channel: UpdateChannel, tag: &str) -> bool {
+    channel == UpdateChannel::Stable && runs_prerelease(tag)
+}
+
+pub fn fits_channel(update: &AvailableUpdate, channel: UpdateChannel) -> bool {
+    channel == UpdateChannel::Beta || !update.prerelease
+}
+
+pub fn saved_update_preferences(store: &SqlStore) -> Result<AppUpdatePreferences> {
+    Ok(match get_app_update_preferences(store)? {
+        Some(saved) => saved,
+        None => AppUpdatePreferences::default(),
+    })
+}
+
+pub fn change_update_preferences(
+    store: &SqlStore,
+    change: impl FnOnce(&mut AppUpdatePreferences),
+) -> Result<AppUpdatePreferences> {
+    let mut preferences = saved_update_preferences(store)?;
+    change(&mut preferences);
+    put_app_update_preferences(store, &preferences)?;
+    Ok(preferences)
+}
+
+pub fn automatic_check(store: &SqlStore) -> Result<bool> {
+    Ok(match get_app_settings(store)? {
+        Some(settings) => settings.version_check.automatic,
+        None => VersionCheckSettings::default().automatic,
+    })
+}
+
+pub fn set_automatic_check(store: &SqlStore, automatic: bool) -> Result<bool> {
+    let settings = update_app_settings(store, |settings| {
+        settings.version_check.automatic = automatic;
+        Ok(())
+    })?;
+    Ok(settings.version_check.automatic)
+}
+
 fn asset_address(release: &AppRelease, suffix: &str) -> Option<String> {
     release
         .assets
@@ -107,6 +163,7 @@ fn update_way(release: &AppRelease, installation: &Installation) -> Option<Updat
 
 pub fn choose_update(
     own: &Version,
+    channel: UpdateChannel,
     releases: &[AppRelease],
     installation: &Installation,
 ) -> UpdateCheck {
@@ -114,25 +171,28 @@ pub fn choose_update(
         .iter()
         .filter(|release| !release.draft)
         .filter_map(|release| Some((tag_version(&release.tag_name)?, release)))
-        .filter(|(version, release)| {
-            !own.pre.is_empty() || (!release.prerelease && version.pre.is_empty())
+        .map(|(version, release)| {
+            let prerelease = release.prerelease || !version.pre.is_empty();
+            (version, release, prerelease)
         })
-        .filter(|(version, _)| version > own)
-        .filter_map(|(version, release)| {
-            Some((version, release, update_way(release, installation)?))
+        .filter(|(_, _, prerelease)| channel == UpdateChannel::Beta || !prerelease)
+        .filter(|(version, _, _)| version > own)
+        .filter_map(|(version, release, prerelease)| {
+            Some((version, release, prerelease, update_way(release, installation)?))
         })
         .max_by(|left, right| left.0.cmp(&right.0));
     match newest {
-        Some((version, release, way)) => UpdateCheck::Available(AvailableUpdate {
+        Some((version, release, prerelease, way)) => UpdateCheck::Available(AvailableUpdate {
             version: version.to_string(),
             notes: release.body.iter().flat_map(|body| body.chars()).take(MAX_NOTE_CHARS).collect(),
             way,
+            prerelease,
         }),
         None => UpdateCheck::UpToDate,
     }
 }
 
-pub async fn check_for_update(tag: &str) -> Result<UpdateCheck> {
+pub async fn check_for_update(tag: &str, channel: UpdateChannel) -> Result<UpdateCheck> {
     let own =
         tag_version(tag).ok_or_else(|| Error::Validation { reason: TAG_INVALID.to_owned() })?;
     let installation = Installation {
@@ -142,6 +202,6 @@ pub async fn check_for_update(tag: &str) -> Result<UpdateCheck> {
     };
     Ok(match list_app_releases().await? {
         AppReleaseList::NotPublished => UpdateCheck::NotPublished,
-        AppReleaseList::Listed(releases) => choose_update(&own, &releases, &installation),
+        AppReleaseList::Listed(releases) => choose_update(&own, channel, &releases, &installation),
     })
 }

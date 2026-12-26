@@ -93,12 +93,14 @@ struct FixtureWorld: Sendable {
                 untracked: true, conflicted: false),
         ],
         count: 3, filesSeen: "files", stagedSeen: "staged", blocker: nil, mayChange: true,
-        maySync: true, mayRewrite: true)
+        maySync: true, mayRewrite: true,
+        mayOverwrite: true)
 
     static func preview(of rewrite: CompanionRewrite) -> CompanionRewritePreview {
         var preview = CompanionRewritePreview(
             stamp: "shown", head: workspace.head, branch: workspace.branch, name: "feat/graph-lanes",
-            target: nil, merged: nil, defaultBranch: false, count: 0, more: false, files: [], commits: [])
+            target: nil, merged: nil, defaultBranch: false,
+            protectionUnknown: false, count: 0, more: false, files: [], commits: [])
         let subjects = ["Count lanes once per page", "Keep the cursor valid after a refresh"]
         let commits = { (author: String?) in
             subjects.map { CompanionRewriteCommit(subject: $0, author: author) }

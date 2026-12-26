@@ -1231,6 +1231,7 @@ impl CompanionHost {
             may_change: rights.contains(&CompanionCapability::ChangeRepository),
             may_sync: rights.contains(&CompanionCapability::SyncRepository),
             may_rewrite: rights.contains(&CompanionCapability::RewriteRepository),
+            may_overwrite: rights.contains(&CompanionCapability::OverwriteRemote),
         };
         self.repository_read(device, repository, read).await
     }
@@ -1241,7 +1242,7 @@ impl CompanionHost {
         repository: &str,
         rewrite: CompanionRewrite,
     ) -> Result<CompanionReply> {
-        if !self.require(device)?.capabilities.contains(&CompanionCapability::RewriteRepository) {
+        if !self.require(device)?.capabilities.contains(&rewrite.capability()) {
             return Err(rejected(CompanionRejection::CapabilityMissing));
         }
         self.repository_read(device, repository, RepositoryRead::Rewrite(rewrite)).await
@@ -1388,7 +1389,8 @@ impl CompanionHost {
                 let reason = match action.capability {
                     CompanionCapability::ChangeRepository
                     | CompanionCapability::SyncRepository
-                    | CompanionCapability::RewriteRepository => {
+                    | CompanionCapability::RewriteRepository
+                    | CompanionCapability::OverwriteRemote => {
                         CompanionRejection::RepositoryOutcomeUnknown
                     }
                     _ => CompanionRejection::OutcomeUnknown,

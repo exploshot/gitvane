@@ -32,6 +32,7 @@ use super::{
     COMPANION_OPERATION, CompanionHost, MAX_COMMENT_CHARACTERS, MAX_STATUS_PATH_BYTES, Right, Work,
     digest, is_staged, is_unstaged, rejected, shown_path, take_budget, text,
 };
+use crate::provider_environment::ProviderEnvironment;
 use crate::review_checkout::default_remote_name;
 use crate::stack_submission_session::session_credentials;
 use crate::team_document_endpoint::local_key_vault;
@@ -212,6 +213,7 @@ pub(super) fn head_of(path: &str) -> Result<(Option<String>, Option<String>)> {
 
 pub(super) struct RepositoryJob {
     pub(super) session: Arc<DashboardSession>,
+    pub(super) providers: Arc<ProviderEnvironment>,
     pub(super) path: PathBuf,
     pub(super) common: PathBuf,
     pub(super) seen: Seen,
@@ -807,6 +809,7 @@ impl RepositoryReader {
         may_change: bool,
         may_sync: bool,
         may_rewrite: bool,
+        may_overwrite: bool,
     ) -> Result<CompanionReply> {
         let path = self.repository.path.clone();
         let local = path
@@ -882,6 +885,7 @@ impl RepositoryReader {
                 may_change,
                 may_sync,
                 may_rewrite,
+                may_overwrite,
             },
         })
     }
@@ -907,7 +911,14 @@ impl CompanionHost {
             branch: write.branch,
             passed: Arc::default(),
         };
-        let job = RepositoryJob { session: Arc::clone(&self.session), path, common, seen, noted };
+        let job = RepositoryJob {
+            session: Arc::clone(&self.session),
+            providers: Arc::clone(&self.providers),
+            path,
+            common,
+            seen,
+            noted,
+        };
         Ok(Box::pin(async move {
             let seen = job.seen.clone();
             job.run(write.work).await.map_err(|error| seen.refusal(error))

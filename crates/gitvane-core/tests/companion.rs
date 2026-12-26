@@ -2809,33 +2809,107 @@ async fn a_rebase_with_conflicts_leaves_everything_as_before() {
     assert_eq!(worked.repository.state(), git2::RepositoryState::Clean);
 }
 
-#[tokio::test]
-async fn a_forced_push_is_refused_when_the_remote_moved_after_the_preview() {
-    let worked = rewriting().await;
+struct Diverged {
+    _directory: tempfile::TempDir,
+    bare: git2::Repository,
+    head: String,
+    pushed: git2::Oid,
+    ours: git2::Oid,
+}
+
+fn diverged(worked: &Worked, default: bool) -> Diverged {
     let branch = worked.branch();
     let base = worked.head();
-    let (_directory, bare) = bare_origin(&worked);
+    let (directory, bare) = bare_origin(worked);
     let head = format!("refs/heads/{branch}");
+    let trunk = "refs/heads/trunk";
     let pushed = worked.commit("pushed\n");
     let mut origin = worked.repository.find_remote("origin").unwrap();
-    origin.push(&[format!("{head}:{head}")], None).unwrap();
+    origin.push(&[format!("{head}:{head}"), format!("{head}:{trunk}")], None).unwrap();
+    bare.set_head(if default { &head } else { trunk }).unwrap();
     let mut config = worked.repository.config().unwrap();
     config.set_str(&format!("branch.{branch}.remote"), "origin").unwrap();
     config.set_str(&format!("branch.{branch}.merge"), &head).unwrap();
     let base = worked.repository.find_object(base, None).unwrap();
     worked.repository.reset(&base, git2::ResetType::Hard, None).unwrap();
     let ours = worked.commit("rewritten\n");
+    Diverged { _directory: directory, bare, head, pushed, ours }
+}
+
+async fn overwriting() -> Worked {
+    let worked = worked().await;
+    worked.allow(CompanionCapability::OverwriteRemote, true);
+    worked
+}
+
+async fn overwrite_refused(worked: &Worked, reason: CompanionRejection) {
+    let repository = worked.browsed.repository.clone();
+    let rewrite = CompanionRewrite::LeasePush;
+    let request = CompanionRequest::RewritePreview { repository, rewrite };
+    refused(worked.browsed.ask(request).await.map(drop), reason);
+}
+
+#[tokio::test]
+async fn a_confirmed_overwrite_moves_the_remote_and_is_recorded() {
+    let worked = overwriting().await;
+    let remote = diverged(&worked, false);
 
     let shown = worked.preview(CompanionRewrite::LeasePush).await;
     assert_eq!((shown.count, shown.commits[0].subject.as_str()), (1, "pushed"));
+    assert!(shown.protection_unknown);
+    let work = confirmed(CompanionRewrite::LeasePush, &shown);
+    worked.run(1, remote.ours, work).await.unwrap();
+
+    assert_eq!(remote.bare.refname_to_id(&remote.head).unwrap(), remote.ours);
+    let device = worked.browsed.phone.to_hex();
+    let logged =
+        store::list_companion_actions(&worked.browsed.desktop.store, Some(&device)).unwrap();
+    assert_eq!(logged.len(), 1);
+    assert_eq!(logged[0].capability, CompanionCapability::OverwriteRemote);
+}
+
+#[tokio::test]
+async fn the_right_to_rewrite_never_overwrites_the_remote() {
+    let worked = rewriting().await;
+    let remote = diverged(&worked, false);
+    overwrite_refused(&worked, CompanionRejection::CapabilityMissing).await;
+    worked.allow(CompanionCapability::OverwriteRemote, true);
+    let shown = worked.preview(CompanionRewrite::LeasePush).await;
+    worked.allow(CompanionCapability::OverwriteRemote, false);
+
+    let work = confirmed(CompanionRewrite::LeasePush, &shown);
+    let ran = worked.run(1, remote.ours, work).await;
+
+    refused(ran, CompanionRejection::CapabilityMissing);
+    assert_eq!(remote.bare.refname_to_id(&remote.head).unwrap(), remote.pushed);
+}
+
+#[tokio::test]
+async fn the_default_branch_is_not_overwritten_from_the_phone() {
+    let worked = overwriting().await;
+    let remote = diverged(&worked, true);
+
+    overwrite_refused(&worked, CompanionRejection::BranchProtected).await;
+
+    assert_eq!(remote.bare.refname_to_id(&remote.head).unwrap(), remote.pushed);
+}
+
+#[tokio::test]
+async fn a_forced_push_is_refused_when_the_remote_moved_after_the_preview() {
+    let worked = overwriting().await;
+    let remote = diverged(&worked, false);
+    let (bare, head) = (&remote.bare, &remote.head);
+
+    let shown = worked.preview(CompanionRewrite::LeasePush).await;
     let author = git2::Signature::now("b", "b@example.com").unwrap();
-    let held = bare.find_commit(pushed).unwrap();
+    let held = bare.find_commit(remote.pushed).unwrap();
     let tree = held.tree().unwrap();
-    let theirs = bare.commit(Some(&head), &author, &author, "theirs", &tree, &[&held]).unwrap();
-    let ran = worked.run(1, ours, confirmed(CompanionRewrite::LeasePush, &shown)).await;
+    let theirs = bare.commit(Some(head), &author, &author, "theirs", &tree, &[&held]).unwrap();
+    let work = confirmed(CompanionRewrite::LeasePush, &shown);
+    let ran = worked.run(1, remote.ours, work).await;
 
     refused(ran, CompanionRejection::StateChanged);
-    assert_eq!(bare.refname_to_id(&head).unwrap(), theirs);
+    assert_eq!(bare.refname_to_id(head).unwrap(), theirs);
 }
 
 struct Linked {

@@ -32,6 +32,8 @@ use super::work::{
     operation_in_progress, push_target, shown_target,
 };
 use super::{COMPANION_OPERATION, digest, is_unstaged, rejected, shown_path, text};
+use crate::provider_environment::ProviderEnvironment;
+use crate::repository_pull_requests::{BranchProtection, remote_branch_protection};
 use crate::stack_commands::{
     NODE_BOUNDARY_CANCELLATION, STACK_SERVICES, StackExecutionScope, apply_stack_restack_impl,
     preview_stack_subtree_restack_impl,
@@ -65,6 +67,7 @@ struct Shown {
     target: Option<String>,
     merged: Option<bool>,
     default_branch: bool,
+    protection_unknown: bool,
     count: u64,
     more: bool,
     files: Vec<String>,
@@ -94,6 +97,7 @@ impl Shown {
             target: self.target,
             merged: self.merged,
             default_branch: self.default_branch,
+            protection_unknown: self.protection_unknown,
             count: self.count,
             more: self.more,
             files: self.files,
@@ -514,6 +518,7 @@ struct Source {
     session: Arc<DashboardSession>,
     path: PathBuf,
     common: PathBuf,
+    providers: Arc<ProviderEnvironment>,
 }
 
 impl Source {
@@ -599,9 +604,19 @@ impl Source {
             .map_err(|_| rejected(CompanionRejection::CommandTimedOut))??
             .into_rejected_push()?;
         let tip = remote.remote_oid.ok_or_else(nothing)?;
-        let RemoteCommitLoss::Known { commits, total, .. } = remote.comparison else {
+        let RemoteCommitLoss::Known { commits, total, lost_total } = remote.comparison else {
             return Err(rejected(CompanionRejection::PushRefused));
         };
+        if lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT {
+            return Err(rejected(CompanionRejection::PushRefused));
+        }
+        if remote.is_default_branch != Some(false) {
+            return Err(rejected(CompanionRejection::BranchProtected));
+        }
+        let protection = self.protection(&request.remote_name, &remote.branch_name).await?;
+        if protection == Some(true) {
+            return Err(rejected(CompanionRejection::BranchProtected));
+        }
         if total == 0 {
             return Err(nothing());
         }
@@ -610,7 +625,7 @@ impl Source {
         let exact = [head, tip, check.seen().to_owned()];
         let shown = Shown {
             name: format!("{}/{}", destination.remote, destination.branch),
-            default_branch: remote.is_default_branch != Some(false),
+            protection_unknown: protection.is_none(),
             count: total as u64,
             commits: commits
                 .into_iter()
@@ -625,6 +640,30 @@ impl Source {
         let effect = Effect::LeasePush(Box::new((check, request)));
         shown.planned(&local, &CompanionRewrite::LeasePush, &exact, effect)
     }
+
+    async fn protection(&self, remote_name: &str, branch: &str) -> Result<Option<bool>> {
+        let listed = self.session.read(self.path.clone(), ReadOperation::Remotes {}).await?;
+        let remote = listed
+            .into_list_remotes()?
+            .into_iter()
+            .find(|remote| remote.name == remote_name)
+            .ok_or_else(|| rejected(CompanionRejection::NoPushTarget))?;
+        let asked = async {
+            self.providers.provider().restore_once().await?;
+            remote_branch_protection(&self.providers, remote, branch).await
+        };
+        let answer = tokio::time::timeout(REMOTE_PREVIEW_LIMIT, asked)
+            .await
+            .map_err(|_| rejected(CompanionRejection::CommandTimedOut))?;
+        Ok(match answer {
+            Ok(BranchProtection::Known(protected)) => Some(protected),
+            Ok(BranchProtection::NotLinked | BranchProtection::Unsupported) => None,
+            Err(error) => {
+                tracing::warn!(code = error.code(), "branch protection is unknown");
+                None
+            }
+        })
+    }
 }
 
 impl RepositoryReader {
@@ -636,6 +675,7 @@ impl RepositoryReader {
             session: Arc::clone(&self.session),
             path: self.repository.path.clone(),
             common: self.repository.common.clone(),
+            providers: Arc::clone(&self.providers),
         };
         let planned = source
             .plan(rewrite)
@@ -651,6 +691,7 @@ impl RepositoryJob {
             session: Arc::clone(&self.session),
             path: self.path.clone(),
             common: self.common.clone(),
+            providers: Arc::clone(&self.providers),
         };
         if matches!(rewrite, CompanionRewrite::Restack) {
             return self.restack(source.restack().await?, stamp).await;

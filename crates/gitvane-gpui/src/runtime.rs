@@ -19,7 +19,7 @@ pub mod index_ready;
 pub use automatic_reviews::{load_review_settings, save_review_settings};
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::future::{Future, ready};
+use std::future::Future;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -71,9 +71,8 @@ use gitvane_core::provider_commands::{
     ReferenceUrls, change_request_browser_url_impl, get_provider_issue_impl,
     get_provider_job_log_impl, get_provider_reference_impl, get_provider_review_files_impl,
     get_provider_review_status_impl, load_provider_review_comments_impl,
-    provider_issue_browser_url_impl, repository_browser_url, repository_identity,
-    run_provider_pull_request_action_impl, transition_provider_issue_impl,
-    write_provider_review_comment_impl,
+    provider_issue_browser_url_impl, repository_browser_url, run_provider_pull_request_action_impl,
+    transition_provider_issue_impl, write_provider_review_comment_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::{
@@ -94,9 +93,9 @@ use gitvane_core::repository_provider_links::{
     resolve_ownership_provider_kind, start_pull_request_url_for_local,
 };
 use gitvane_core::repository_pull_requests::{
-    RepositoryPullRequests, RepositorySource, cached_pull_request_reference,
-    load_repository_pull_requests, load_repository_pull_requests_page, repository_ci_insights,
-    resolve_linked_repository, sync_repository_pull_requests,
+    BranchProtection, RepositoryPullRequests, RepositorySource, cached_pull_request_reference,
+    load_repository_pull_requests, load_repository_pull_requests_page, remote_branch_protection,
+    repository_ci_insights, resolve_linked_repository, sync_repository_pull_requests,
 };
 use gitvane_core::review_analysis::{current_review_analysis_scope, review_mark_scope};
 use gitvane_core::review_analysis_start::{
@@ -1174,15 +1173,15 @@ async fn branch_protection(
     let providers = providers.ok_or_else(|| Error::Validation {
         reason: crate::copy::REJECTED_PUSH_NO_PROVIDER.to_owned(),
     })?;
-    let source = RepositorySource::Remote { remotes: vec![remote] };
-    let linked = linked_connection(Some(providers), ready(Ok(source))).await?;
-    let (repository, connection) = linked.ok_or_else(|| Error::Validation {
-        reason: crate::copy::REJECTED_PUSH_NOT_LINKED.to_owned(),
-    })?;
-    let identity = repository_identity(connection.adapter.scope(), &repository)?;
-    connection.adapter.branch_protected(&identity, branch).await?.ok_or_else(|| Error::Validation {
-        reason: crate::copy::REJECTED_PUSH_UNSUPPORTED.to_owned(),
-    })
+    match remote_branch_protection(&providers.environment, remote, branch).await? {
+        BranchProtection::Known(protected) => Ok(protected),
+        BranchProtection::NotLinked => {
+            Err(Error::Validation { reason: crate::copy::REJECTED_PUSH_NOT_LINKED.to_owned() })
+        }
+        BranchProtection::Unsupported => {
+            Err(Error::Validation { reason: crate::copy::REJECTED_PUSH_UNSUPPORTED.to_owned() })
+        }
+    }
 }
 
 fn live_runner(

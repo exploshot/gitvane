@@ -189,7 +189,7 @@ extension CompanionWorkspace {
             mayChange && seen == filesSeen
         case .commit(_, let seen): mayChange && seen == stagedSeen && branch != nil
         case .applyStash, .popStash, .switchBranch: mayChange
-        case .rewrite: mayRewrite
+        case .rewrite(let rewrite, _): rewrite == .leasePush ? mayOverwrite : mayRewrite
         case .fetch: maySync
         case .pull: maySync && branch != nil && upstream != nil
         case .push(let publish, let seen):

@@ -14,7 +14,8 @@ use workspace_runtime::blocking::run_blocking;
 
 use crate::cli_provider::{LinkedAccount, LinkedAccountLookup, find_linked_account};
 use crate::guarded_pull_request::{discover_remotes, linked_remote_name, preferred_remote};
-use crate::provider_adapter::{Adapter, NewPullRequest, repository_identity};
+use crate::provider_adapter::{Adapter, NewPullRequest};
+use crate::provider_commands::repository_identity;
 use crate::provider_service::{
     ProviderService, change_standing_on_provider, open_pull_request_on_provider,
 };
@@ -60,7 +61,7 @@ const FORGEJO_TEMPLATES: &[&str] = &[
     "docs/PULL_REQUEST_TEMPLATE.md",
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct PullRequestOffer {
     pub repository: ProviderRepository,
     pub targets: Vec<String>,
@@ -125,7 +126,9 @@ impl Server<'_> {
         self.discovery
             .identities
             .iter()
-            .find(|remote| remote.remote_name == name && remote.host.eq_ignore_ascii_case(host))
+            .find(|remote| {
+                remote.remote_name == name && remote.host.eq_ignore_ascii_case(host.as_str())
+            })
             .ok_or_else(|| invalid(REMOTE_ELSEWHERE))
     }
 

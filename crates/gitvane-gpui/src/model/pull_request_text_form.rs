@@ -17,7 +17,7 @@ pub enum PullRequestTextAction {
     Escape,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct TextTarget {
     pub repository: ProviderRepository,
     pub number: u64,
@@ -81,7 +81,8 @@ impl PullRequestTextForm {
         if self.busy {
             return true;
         }
-        let held = self.editing.as_ref().is_some_and(|editing| editing.target == *target);
+        let held =
+            self.editing.as_ref().is_some_and(|editing| editing.target.key() == target.key());
         if !held {
             if let Some(editing) = self.editing.take().filter(Editing::holds_text) {
                 self.kept.insert(editing.target.key(), editing);
@@ -95,7 +96,7 @@ impl PullRequestTextForm {
     }
 
     pub fn receive(&mut self, target: TextTarget, text: PullRequestText) {
-        if self.awaiting.take_if(|awaiting| *awaiting == target).is_none() {
+        if self.awaiting.take_if(|awaiting| awaiting.key() == target.key()).is_none() {
             return;
         }
         self.open = true;

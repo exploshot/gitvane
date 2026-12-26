@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
 use gitvane_core::pull_request_text::{PullRequestText, TextWrite};
-use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Entity, FocusHandle, Window};
 use shared_errors::{Error, Result};
 

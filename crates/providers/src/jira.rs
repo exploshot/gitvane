@@ -51,6 +51,7 @@ const KEYCHAIN_SERVICE: &str = "com.gitvane.issue-tracker.jira-cloud.v1";
 const EMAIL_SEPARATOR: u8 = b'\n';
 const MAX_EMAIL_BYTES: usize = 254;
 const MAX_RESPONSE_BYTES: usize = 262_144;
+const MAX_ISSUE_RESPONSE_BYTES: usize = 4_194_304;
 const MAX_JQL_BYTES: usize = 512;
 const MAX_SEARCH_RESULTS: u32 = 50;
 const MAX_FIELD_CHARS: usize = 256;
@@ -481,7 +482,7 @@ impl JiraClient {
                 reason,
             });
         }
-        let mut value = match tracker::read_json(response, MAX_RESPONSE_BYTES).await {
+        let mut value = match tracker::read_json(response, MAX_ISSUE_RESPONSE_BYTES).await {
             Ok(value) => value,
             Err(_) => {
                 return Ok(TrackerIssueOutcome::Unavailable {
@@ -535,7 +536,7 @@ impl JiraClient {
             let response = self.request(Method::GET, &endpoint, None).await?;
             let page = tracker::read_json(
                 self.require_status(response, StatusCode::OK).await?,
-                MAX_RESPONSE_BYTES,
+                MAX_ISSUE_RESPONSE_BYTES,
             )
             .await?;
             if page.get("total").and_then(Value::as_u64) != Some(total as u64) {
@@ -1133,9 +1134,71 @@ fn triage_metadata(row: &Value, page: &Value) -> Result<JiraDetails> {
     })
 }
 
-pub fn adf_text(text: &str) -> Value {
-    json!({"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}]})
+const MIN_FENCE: usize = 3;
+const LANGUAGE_SIGNS: &str = "+-#._";
+
+fn fence_opening(line: &str) -> Option<(usize, &str)> {
+    let line = line.trim_start();
+    let rest = line.trim_start_matches('`');
+    let ticks = line.len() - rest.len();
+    let language = rest.trim();
+    let word = language.chars().all(|c| c.is_ascii_alphanumeric() || LANGUAGE_SIGNS.contains(c));
+    (ticks >= MIN_FENCE && word).then_some((ticks, language))
 }
+
+fn closes_fence(line: &str, ticks: usize) -> bool {
+    let line = line.trim();
+    line.len() >= ticks && line.bytes().all(|byte| byte == b'`')
+}
+
+fn push_paragraph(blocks: &mut Vec<Value>, lines: &[&str]) {
+    if lines.iter().all(|line| line.trim().is_empty()) {
+        return;
+    }
+    let mut content = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        if index > 0 {
+            content.push(json!({"type": "hardBreak"}));
+        }
+        if !line.is_empty() {
+            content.push(json!({"type": "text", "text": line}));
+        }
+    }
+    blocks.push(json!({"type": "paragraph", "content": content}));
+}
+
+pub fn adf_text(text: &str) -> Value {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut blocks = Vec::new();
+    let (mut plain, mut index) = (0, 0);
+    while index < lines.len() {
+        let fenced = fence_opening(lines[index]).and_then(|(ticks, language)| {
+            let rest = &lines[index + 1..];
+            let length = rest.iter().position(|line| closes_fence(line, ticks))?;
+            Some((language, &rest[..length]))
+        });
+        let Some((language, code)) = fenced else {
+            index += 1;
+            continue;
+        };
+        push_paragraph(&mut blocks, &lines[plain..index]);
+        let mut block = json!({"type": "codeBlock"});
+        if !language.is_empty() {
+            block["attrs"] = json!({"language": language});
+        }
+        if !code.is_empty() {
+            block["content"] = json!([{"type": "text", "text": code.join("\n")}]);
+        }
+        blocks.push(block);
+        index += code.len() + 2;
+        plain = index;
+    }
+    push_paragraph(&mut blocks, &lines[plain..]);
+    json!({"type": "doc", "version": 1, "content": blocks})
+}
+
+const ADF_BUDGET_BYTES: usize = wire::MAX_PROSE_BYTES - 1024;
+const ADF_SHORTENED_NOTE: &str = "\n\n_Shortened by GitVane._";
 
 fn code_language(node: &Value) -> &str {
     let Some(language) = node.pointer("/attrs/language").and_then(Value::as_str) else {
@@ -1156,8 +1219,12 @@ fn code_language(node: &Value) -> &str {
     }
 }
 
-fn render_code(node: &Value, marker: Option<&str>, output: &mut String) -> Result<()> {
-    const MIN_FENCE: usize = 3;
+fn render_code(
+    node: &Value,
+    marker: Option<&str>,
+    output: &mut String,
+    cut: &mut bool,
+) -> Result<()> {
     let mut code = String::new();
     if node.get("content").is_some() {
         for child in wire::list(node, "content")? {
@@ -1171,8 +1238,9 @@ fn render_code(node: &Value, marker: Option<&str>, output: &mut String) -> Resul
                 Some("hardBreak") => code.push('\n'),
                 _ => return Err(wire::rejected("ADF.codeBlock")),
             }
-            if code.len() > wire::MAX_PROSE_BYTES {
-                return Err(wire::rejected("ADF.codeBlock"));
+            if code.len() > ADF_BUDGET_BYTES {
+                *cut = true;
+                break;
             }
         }
     }
@@ -1180,6 +1248,11 @@ fn render_code(node: &Value, marker: Option<&str>, output: &mut String) -> Resul
         code.split(|c| c != '`').map(str::len).max().map_or(MIN_FENCE, |n| MIN_FENCE.max(n + 1));
     let fence = "`".repeat(longest);
     let indent = " ".repeat(marker.map_or(0, str::len));
+    let closing = indent.len() + fence.len() + 1;
+    if output.len() + 2 * closing + code_language(node).len() + 1 > ADF_BUDGET_BYTES {
+        *cut = true;
+        return Ok(());
+    }
     if !marker.is_some_and(|prefix| output.ends_with(prefix)) {
         if !output.is_empty() && !output.ends_with('\n') {
             output.push('\n');
@@ -1190,17 +1263,37 @@ fn render_code(node: &Value, marker: Option<&str>, output: &mut String) -> Resul
     output.push_str(code_language(node));
     output.push('\n');
     for line in code.lines() {
+        if output.len() + indent.len() + line.len() + 1 + closing > ADF_BUDGET_BYTES {
+            *cut = true;
+            break;
+        }
         output.push_str(&indent);
         output.push_str(line);
         output.push('\n');
-        if output.len() > wire::MAX_PROSE_BYTES {
-            return Err(wire::rejected("ADF.codeBlock"));
-        }
     }
     output.push_str(&indent);
     output.push_str(&fence);
     output.push('\n');
     Ok(())
+}
+
+fn linked(label: &str, href: Option<&str>) -> Option<String> {
+    let url = reqwest::Url::parse(href?).ok().filter(|url| url.scheme() == "https")?;
+    let target = url.as_str().replace('(', "%28").replace(')', "%29");
+    Some(format!("[{label}]({target})"))
+}
+
+fn inline_node(node: &Value, kind: &str) -> Option<String> {
+    let attribute = |name: &str| node.get("attrs")?.get(name)?.as_str();
+    match kind {
+        "mention" | "status" => attribute("text").map(str::to_owned),
+        "emoji" => attribute("text").or_else(|| attribute("shortName")).map(str::to_owned),
+        "date" => attribute("timestamp")
+            .and_then(|millis| millis.parse::<i64>().ok())
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map(|date| date.format("%Y-%m-%d").to_string()),
+        _ => None,
+    }
 }
 
 pub fn adf_to_markdown(value: &Value) -> Result<String> {
@@ -1215,12 +1308,79 @@ pub fn adf_to_markdown(value: &Value) -> Result<String> {
         escaped
     }
 
-    fn render(node: &Value, depth: usize, marker: Option<&str>, output: &mut String) -> Result<()> {
-        if depth > wire::MAX_PATH_SEGMENTS || output.len() > wire::MAX_PROSE_BYTES {
+    fn render(
+        node: &Value,
+        depth: usize,
+        marker: Option<&str>,
+        output: &mut String,
+        cut: &mut bool,
+    ) -> Result<()> {
+        if depth > wire::MAX_PATH_SEGMENTS {
             return Err(wire::rejected("ADF"));
         }
-        if node.get("type").and_then(Value::as_str) == Some("codeBlock") {
-            return render_code(node, marker, output);
+        if output.len() > ADF_BUDGET_BYTES {
+            *cut = true;
+            return Ok(());
+        }
+        let kind = node.get("type").and_then(Value::as_str);
+        match kind {
+            Some("codeBlock") => return render_code(node, marker, output, cut),
+            Some("table") => {
+                if !output.is_empty() {
+                    output.push_str(if output.ends_with('\n') { "\n" } else { "\n\n" });
+                }
+                let rows = wire::list(node, "content")?;
+                *cut |= rows.len() > wire::MAX_LIST_ITEMS;
+                for (index, row) in rows.iter().take(wire::MAX_LIST_ITEMS).enumerate() {
+                    render(row, depth + 1, None, output, cut)?;
+                    if index == 0 {
+                        output.push('|');
+                        output.push_str(&" --- |".repeat(wire::list(row, "content")?.len()));
+                        output.push('\n');
+                    }
+                }
+                output.push('\n');
+                return Ok(());
+            }
+            Some("tableRow") => {
+                let cells = wire::list(node, "content")?;
+                let mut row = String::from("|");
+                for cell in cells {
+                    let mut text = String::new();
+                    render(cell, depth + 1, None, &mut text, cut)?;
+                    row.push_str(&format!(" {} |", text.trim().replace('\n', " ")));
+                }
+                if !output.is_empty() && !output.ends_with('\n') {
+                    output.push('\n');
+                }
+                output.push_str(&row);
+                output.push('\n');
+                return Ok(());
+            }
+            Some("taskItem" | "decisionItem") => {
+                if !output.is_empty() && !output.ends_with('\n') {
+                    output.push('\n');
+                }
+                let done = node.pointer("/attrs/state").and_then(Value::as_str) == Some("DONE");
+                output.push_str(match (kind, done) {
+                    (Some("taskItem"), true) => "- [x] ",
+                    (Some("taskItem"), false) => "- [ ] ",
+                    _ => "- ",
+                });
+            }
+            Some("rule") => output.push_str("\n---\n"),
+            Some("inlineCard" | "blockCard" | "embedCard") => {
+                let href = node.pointer("/attrs/url").and_then(Value::as_str);
+                if let Some(link) = href.and_then(|url| linked(&escape_markdown(url), href)) {
+                    output.push_str(&link);
+                }
+            }
+            Some(other) => {
+                if let Some(text) = inline_node(node, other) {
+                    output.push_str(&escape_markdown(&text));
+                }
+            }
+            None => {}
         }
         if let Some(text) = node.get("text") {
             let text = text.as_str().ok_or_else(|| wire::rejected("ADF.text"))?;
@@ -1258,7 +1418,7 @@ pub fn adf_to_markdown(value: &Value) -> Result<String> {
             }
             output.push_str(&rendered);
         }
-        match node.get("type").and_then(Value::as_str) {
+        match kind {
             Some("media" | "mediaInline") => {
                 match node.get("attrs").and_then(|attrs| attrs.get("alt")).and_then(Value::as_str) {
                     Some(alt) if !alt.trim().is_empty() => output.push_str(&escape_markdown(alt)),
@@ -1281,9 +1441,7 @@ pub fn adf_to_markdown(value: &Value) -> Result<String> {
         }
         if let Some(content) = node.get("content") {
             let content = content.as_array().ok_or_else(|| wire::rejected("ADF.content"))?;
-            if content.len() > wire::MAX_LIST_ITEMS {
-                return Err(wire::rejected("ADF.content"));
-            }
+            *cut |= content.len() > wire::MAX_LIST_ITEMS;
             let list_type = node.get("type").and_then(Value::as_str);
             let first_number = if list_type == Some("orderedList") {
                 match node.get("attrs") {
@@ -1300,24 +1458,24 @@ pub fn adf_to_markdown(value: &Value) -> Result<String> {
                 ADF_DEFAULT_ORDER
             };
             let list_indent = " ".repeat(marker.map_or(0, str::len));
-            for (index, child) in content.iter().enumerate() {
+            for (index, child) in content.iter().take(wire::MAX_LIST_ITEMS).enumerate() {
                 if list_type == Some("orderedList") {
                     let number = first_number
                         .checked_add(index as u64)
                         .ok_or_else(|| wire::rejected("ADF.attrs.order"))?;
                     let item_marker = format!("{list_indent}{number}. ");
-                    render(child, depth + 1, Some(&item_marker), output)?;
+                    render(child, depth + 1, Some(&item_marker), output, cut)?;
                 } else if list_type == Some("bulletList") {
                     let item_marker = format!("{list_indent}{ADF_BULLET_MARKER}");
-                    render(child, depth + 1, Some(&item_marker), output)?;
+                    render(child, depth + 1, Some(&item_marker), output, cut)?;
                 } else {
-                    render(child, depth + 1, marker, output)?;
+                    render(child, depth + 1, marker, output, cut)?;
                 }
             }
         }
         if matches!(
             node.get("type").and_then(Value::as_str),
-            Some("paragraph" | "heading" | "listItem")
+            Some("paragraph" | "heading" | "listItem" | "taskItem" | "decisionItem")
         ) && !output.ends_with('\n')
         {
             output.push('\n');
@@ -1328,11 +1486,22 @@ pub fn adf_to_markdown(value: &Value) -> Result<String> {
         return Err(wire::rejected("ADF.type"));
     }
     let mut output = String::new();
-    render(value, 0, None, &mut output)?;
-    if output.trim().is_empty() {
-        return Ok(EMPTY_ADF_DOCUMENT.to_owned());
+    let mut cut = false;
+    render(value, 0, None, &mut output, &mut cut)?;
+    if output.len() > ADF_BUDGET_BYTES {
+        let end = (0..=ADF_BUDGET_BYTES).rev().find(|end| output.is_char_boundary(*end));
+        output.truncate(end.ok_or_else(|| wire::rejected("ADF"))?);
+        cut = true;
     }
-    wire::prose_str(output.trim(), "ADF")
+    let mut text = if output.trim().is_empty() {
+        EMPTY_ADF_DOCUMENT.to_owned()
+    } else {
+        wire::prose_str(output.trim(), "ADF")?
+    };
+    if cut {
+        text.push_str(ADF_SHORTENED_NOTE);
+    }
+    Ok(text)
 }
 
 pub fn parse_search_results(

@@ -164,8 +164,19 @@ pub enum IssueCommand {
         assignee: Option<String>,
         #[arg(long = "type", value_parser = crate::parse_text, help = "Issue type")]
         issue_type: Option<String>,
+        #[arg(long = "field", value_parser = named_value, help = "List field as NAME=VALUE")]
+        list_fields: Vec<(String, String)>,
+        #[arg(long = "text-field", value_parser = named_value, help = "Text field as NAME=VALUE")]
+        text_fields: Vec<(String, String)>,
     },
 }
+
+fn named_value(raw: &str) -> Result<(String, String), String> {
+    let (name, value) = raw.split_once('=').ok_or(FIELD_SHAPE)?;
+    Ok((name.to_owned(), value.to_owned()))
+}
+
+const FIELD_SHAPE: &str = "expected NAME=VALUE";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum JiraIssueCommand {
@@ -785,6 +796,8 @@ pub async fn run(command: IssueCommand, global: &GlobalArgs) -> Result<Output, F
             priority,
             assignee,
             issue_type,
+            list_fields,
+            text_fields,
         } => {
             let description = description_file.as_deref().map(issue_file).transpose()?;
             let write = TrackerWrite::Create(NewTrackerIssue {
@@ -794,6 +807,8 @@ pub async fn run(command: IssueCommand, global: &GlobalArgs) -> Result<Output, F
                 priority,
                 assignee,
                 issue_type,
+                list_fields,
+                text_fields,
             });
             run_write(&connection_id, ISSUE_CREATE_COMMAND, write).await
         }

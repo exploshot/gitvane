@@ -10,8 +10,8 @@ use openssl::x509::{X509, X509NameBuilder};
 use providers::contract::auth::ApiToken;
 use providers::issue_tracker::ValidatedTrackerConnection;
 use providers::jira::{
-    JiraClient, JiraCredential, JiraCredentialBackend, adf_to_markdown, delete_credential,
-    load_credential, parse_issue_preview, parse_search_results, save_credential,
+    JiraClient, JiraCredential, JiraCredentialBackend, adf_text, adf_to_markdown,
+    delete_credential, load_credential, parse_issue_preview, parse_search_results, save_credential,
 };
 use serde_json::{Value, json};
 use shared_errors::Error;
@@ -428,6 +428,43 @@ fn cloud_v3_search_rejects_mismatched_issue_identity() {
     let mut changed = value;
     changed["issues"][0]["fields"]["project"]["key"] = json!("OTHER");
     assert!(parse_search_results(&connection(), &changed, 20).is_err());
+}
+
+#[test]
+fn a_comment_arrives_as_typed() {
+    let cases: [(&str, &[&str], &str); 5] = [
+        ("2024. We drop it\n3. x", &["paragraph"], "2024\\. We drop it\n3\\. x"),
+        ("one\n\ntwo\n  - nested", &["paragraph"], "one\n\ntwo\n  \\- nested"),
+        ("```x``` is wrong\nnext", &["paragraph"], "\\`\\`\\`x\\`\\`\\` is wrong\nnext"),
+        ("````\nopen", &["paragraph"], "\\`\\`\\`\\`\nopen"),
+        (
+            "before\n```rust\nfn a() {}\n```\nafter",
+            &["paragraph", "codeBlock", "paragraph"],
+            "before\n```rust\nfn a() {}\n```\nafter",
+        ),
+    ];
+    for (typed, blocks, read) in cases {
+        let document = adf_text(typed);
+        let sent = document["content"].as_array().expect("blocks");
+        let kinds: Vec<&str> = sent.iter().filter_map(|block| block["type"].as_str()).collect();
+        assert_eq!(kinds, blocks, "{typed}");
+        assert_eq!(adf_to_markdown(&document).expect("markdown"), read, "{typed}");
+    }
+}
+
+#[test]
+fn mentions_statuses_dates_emoji_and_page_links_arrive_as_text() {
+    let document = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
+        {"type": "mention", "attrs": {"text": "@Ada"}},
+        {"type": "status", "attrs": {"text": "BLOCKED"}},
+        {"type": "date", "attrs": {"timestamp": "1700000000000"}},
+        {"type": "emoji", "attrs": {"shortName": ":tada:"}},
+        {"type": "inlineCard", "attrs": {"url": "https://example.test/page"}}
+    ]}]});
+    let text = adf_to_markdown(&document).expect("markdown");
+    for expected in ["Ada", "BLOCKED", "2023", "tada", "](https://example.test/page)"] {
+        assert!(text.contains(expected), "{expected} in {text}");
+    }
 }
 
 #[test]

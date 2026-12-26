@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
@@ -11,7 +11,8 @@ use providers::contract::auth::ApiToken;
 use providers::issue_tracker::{
     self, OsTrackerCredentialStore, PreviewCache, PreviewFetcher, PreviewGeneration,
     SystemTrackerHttpClient, TrackerAssets, TrackerClient, TrackerCredentialStore,
-    TrackerHttpClient, TrackerIssueFetch, TrackerIssueQuery, ValidatedTrackerConnection,
+    TrackerHttpClient, TrackerIssueFetch, TrackerIssueQuery, TrackerTrustRoots,
+    ValidatedTrackerConnection,
 };
 use providers::jira::{JiraClient, JiraCredential, JiraSearchCursor, OsJiraCredentialStore};
 use shared_errors::{Error, JobCancellationCause};
@@ -670,6 +671,16 @@ impl TrackerService {
         Arc::clone(&self.store)
     }
 
+    fn trust_roots(&self) -> Result<TrackerTrustRoots, Error> {
+        let certificates: BTreeSet<Vec<u8>> = store::list_provider_profiles(&self.store)?
+            .profiles
+            .into_iter()
+            .filter_map(|profile| profile.trusted_root_pem)
+            .map(String::into_bytes)
+            .collect();
+        TrackerTrustRoots::from_pem(certificates.into_iter().collect())
+    }
+
     async fn begin_credential_update(
         &self,
         connection_id: &str,
@@ -776,7 +787,12 @@ impl TrackerService {
         let validated = ValidatedTrackerConnection::new(connection)?;
         self.credentials
             .load(&validated)?
-            .map(|token| self.http.client(validated, token)?.with_assets(Arc::clone(&self.assets)))
+            .map(|token| {
+                self.http
+                    .client(validated, token)?
+                    .trusting(self.trust_roots()?)?
+                    .with_assets(Arc::clone(&self.assets))
+            })
             .transpose()
     }
 
@@ -842,7 +858,10 @@ impl TrackerService {
                     as Arc<dyn PreviewFetcher>)
             }
             Some(PreviewCredential::YouTrack(token)) => Some(Arc::new(
-                self.http.client(validated, token)?.with_assets(Arc::clone(&self.assets))?,
+                self.http
+                    .client(validated, token)?
+                    .trusting(self.trust_roots()?)?
+                    .with_assets(Arc::clone(&self.assets))?,
             )
                 as Arc<dyn PreviewFetcher>),
             None => None,
@@ -1001,6 +1020,7 @@ impl TrackerService {
                                     Some(PreviewCredential::YouTrack(token)) => {
                                         self.http
                                             .client(validated, token)?
+                                            .trusting(self.trust_roots()?)?
                                             .list_project_short_names()
                                             .await
                                     }
@@ -1215,7 +1235,7 @@ async fn connect_with_token(
     previous_connection_at_origin(service, &canonical).await?;
     let client =
         service.http.client(ValidatedTrackerConnection::new(&canonical)?, token.clone())?;
-    client.verify_account().await?;
+    client.trusting(service.trust_roots()?)?.verify_account().await?;
     replace_credentialed_connection(
         service,
         canonical,

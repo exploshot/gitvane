@@ -65,10 +65,10 @@ impl TrackerService {
             }
             TrackerSource::YouTrack => Ok(self
                 .youtrack_client(&connection)?
-                .state_names(&key)
+                .state_options(&key)
                 .await?
                 .into_iter()
-                .map(|name| IssueTransition { id: name.clone(), name })
+                .map(|(transition, _)| transition)
                 .collect()),
         }
     }

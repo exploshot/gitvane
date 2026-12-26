@@ -307,7 +307,7 @@ impl Pair {
             BisectVerdict::Good => terms[1],
             BisectVerdict::Bad => terms[0],
             BisectVerdict::Skip => "skip",
-            BisectVerdict::Next => "next",
+            BisectVerdict::Next | BisectVerdict::TakeBack => "next",
         };
         if stock_on_ours {
             let args =

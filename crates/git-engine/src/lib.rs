@@ -334,7 +334,7 @@ pub use overlap::{
 };
 pub use own_commits::{amended_commits, is_own_commit, worktree_created_commits};
 pub use patch::{HunkRange, MAX_PATCH_BYTES, apply_patch, create_patch_from_commit, revert_hunk};
-pub use path_identity::{is_raw_path_identity, literal_path_identity};
+pub use path_identity::{is_raw_path_identity, literal_path_identity, readable_path};
 pub use preview_configuration_export::{
     export_preview_configuration_file, read_preview_configuration_file,
     save_preview_configuration_file,
@@ -382,7 +382,7 @@ pub use remotes::{
 pub use repository::{
     RepositoryMetadata, configure_repository_selection, discover_repository_root,
     linked_worktree_registration_intact, repository_identity, repository_metadata,
-    status_relative_paths, take_read_open_time, with_child_repository_binding,
+    status_relative_paths, take_read_open_time, trust_folder, with_child_repository_binding,
     with_repository_binding,
 };
 #[cfg(unix)]
@@ -449,7 +449,7 @@ pub use switch::{
     IntegrationChangesMode, resolve_head_state, switch_with_changes, unborn_branch,
     with_integration_changes,
 };
-pub use tags::{TagTarget, create_tag, delete_tag, list_tags, tag_targets};
+pub use tags::{TAG_LIST_LIMIT, TagTarget, create_tag, delete_tag, list_tags, tag_targets};
 pub use team_document_refs::{
     Converged, MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH, SkippedTeamDocumentRef, TeamDocumentReads,
     TeamDocumentUpdate, fetch_team_documents, publish_team_document, push_team_document,

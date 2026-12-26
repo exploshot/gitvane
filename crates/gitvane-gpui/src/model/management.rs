@@ -347,6 +347,15 @@ impl ManagementConfirmation {
         }
     }
 
+    pub fn trust_folder(subject: String) -> Self {
+        Self {
+            title: copy::TRUST_FOLDER_TITLE,
+            warning: copy::TRUST_FOLDER_WARNING,
+            confirm: copy::TRUST_FOLDER_CONFIRM,
+            subject,
+        }
+    }
+
     pub fn start_default_settings(scope: SettingScope, kept: String) -> Self {
         Self {
             title: copy::SETTINGS_START_DEFAULTS_TITLE,

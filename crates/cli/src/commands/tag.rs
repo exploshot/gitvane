@@ -43,7 +43,9 @@ pub async fn run(command: TagCommand, target: &Target) -> Result<Output, Failure
         TagCommand::List => {
             let result = target.read(ReadOperation::Tags {}).await?;
             expect_read!(&result, Tags(tags), LIST_COMMAND);
-            Output::new(LIST_COMMAND, &result, views::tags(tags))
+            let truncated = tags.len() == git_engine::TAG_LIST_LIMIT;
+            let output = Output::new(LIST_COMMAND, &result, views::tags(tags))?;
+            Ok(output.with_warning(truncated.then(|| crate::quote::TAGS_TRUNCATED.to_owned())))
         }
         TagCommand::Delete { name } => {
             let operation = DestructiveOperation::DeleteTag { name: name.clone() };

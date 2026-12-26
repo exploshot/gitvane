@@ -115,7 +115,6 @@ const TEMPORARY_ATTEMPTS: u32 = 16;
 const READ_OPERATION: &str = "read";
 const WRITE_OPERATION: &str = "write";
 const HASH_OPERATION: &str = "working_file_hash";
-const NO_WORKDIR_REASON: &str = "repository has no working directory";
 const GIT_METADATA_REASON: &str = "the path names Git metadata";
 const NESTED_REPOSITORY_REASON: &str = "the path crosses a nested repository boundary";
 const NO_FILE_NAME_REASON: &str = "the path does not name a file";
@@ -173,9 +172,9 @@ fn canonicalize_root(root: &Path) -> Result<PathBuf, Error> {
 }
 
 fn workdir(repo: &Repository) -> Result<PathBuf, Error> {
-    let root = repo
-        .workdir()
-        .ok_or_else(|| Error::Validation { reason: NO_WORKDIR_REASON.to_string() })?;
+    let root = repo.workdir().ok_or_else(|| Error::Validation {
+        reason: shared_errors::BARE_REPOSITORY_SENTENCE.to_string(),
+    })?;
     canonicalize_root(root)
 }
 

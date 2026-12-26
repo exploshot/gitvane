@@ -555,8 +555,17 @@ pub fn uasset_preview(
 
 pub(super) fn path_title(old_path: &Option<String>, new_path: &Option<String>) -> String {
     match (old_path, new_path) {
-        (Some(old), Some(new)) if old != new => format!("{old}{}{new}", copy::SPACED_ARROW),
-        _ => current_path(old_path, new_path),
+        (Some(old), Some(new)) if old != new => {
+            format!("{}{}{}", shown_path(old), copy::SPACED_ARROW, shown_path(new))
+        }
+        _ => shown_path(&current_path(old_path, new_path)),
+    }
+}
+
+pub(super) fn shown_path(path: &str) -> String {
+    match git_engine::readable_path(path) {
+        Some(name) => format!("{name} {}", copy::NAME_NOT_UTF8),
+        None => path.to_owned(),
     }
 }
 

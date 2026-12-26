@@ -572,6 +572,12 @@ impl DashboardView {
             mark_opening(&this, true, cx);
             let outcome = track(&jobs, &messages, copy::JOB_OPENING_REPOSITORY, opening, cx).await;
             mark_opening(&this, false, cx);
+            if matches!(outcome, Err(Error::RepositoryForeignOwner { .. }))
+                && let Some(view) = this.upgrade()
+            {
+                let path = PathBuf::from(&path);
+                return view.update(cx, |_, cx| cx.emit(DashboardEvent::Opened(path)));
+            }
             let opened = outcome.as_ref().ok().cloned();
             if let Some(notice) = finish_row_open(&runtime, &path, source, outcome) {
                 notice.deliver(&messages, cx);

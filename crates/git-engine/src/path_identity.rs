@@ -28,6 +28,14 @@ pub(crate) fn encode(bytes: &[u8]) -> String {
     encoded
 }
 
+pub fn readable_path(identity: &str) -> Option<String> {
+    identity
+        .starts_with(RAW_PATH_PREFIX)
+        .then(|| decode(identity).ok())
+        .flatten()
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
 pub fn literal_path_identity(path: &str) -> String {
     encode(path.as_bytes())
 }

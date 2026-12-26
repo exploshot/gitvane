@@ -649,3 +649,38 @@ fn configuration_readers_reuse_the_open_handle() {
         assert!(audit.reloads.is_empty(), "{name}: {:?}", audit.reloads);
     }
 }
+
+const TRUSTED_FOLDER: &str = "GITVANE_TEST_TRUSTED_FOLDER";
+const TRUST_CHILD: &str = "caller_config::trust_folder_child";
+
+#[test]
+#[ignore = "isolated child reads GIT_CONFIG_GLOBAL from its own environment"]
+fn trust_folder_child() {
+    let folder = std::env::var_os(TRUSTED_FOLDER).unwrap();
+    git_engine::trust_folder(std::path::Path::new(&folder)).unwrap();
+}
+
+#[test]
+fn trusting_a_folder_adds_it_beside_the_folders_already_trusted() {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join(".gitconfig");
+    std::fs::write(&file, "[safe]\n\tdirectory = /already/trusted\n").unwrap();
+    let folder = home.path().join("someone-elses");
+
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", TRUST_CHILD, "--ignored"])
+        .env("GIT_CONFIG_GLOBAL", &file)
+        .env(TRUSTED_FOLDER, &folder)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let config = git2::Config::open(&file).unwrap();
+    let mut trusted = Vec::new();
+    config
+        .multivar("safe.directory", None)
+        .unwrap()
+        .for_each(|entry| trusted.push(entry.value().unwrap().to_owned()))
+        .unwrap();
+    assert_eq!(trusted, ["/already/trusted", folder.to_str().unwrap()]);
+}

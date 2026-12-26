@@ -20,6 +20,11 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+const OWNER_RECORD_BYTES: usize = 4096;
+const TRUST_OPERATION: &str = "trust_folder";
+const SAFE_DIRECTORY_KEY: &str = "safe.directory";
+const MATCHES_NO_VALUE: &str = "a^";
+const UNTRUSTABLE_FOLDER: &str = "a folder whose name is not UTF-8 cannot be added to Git settings";
 const DISCOVER_OPERATION: &str = "discover";
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
@@ -1348,7 +1353,50 @@ fn discover_repository(
     Repository::open_ext(start, flags, ceilings).map_err(|error| discovery_git_error(start, error))
 }
 
+fn foreign_owner(start: &Path) -> Error {
+    let found = start.ancestors().find(|folder| folder.join(GIT_DIRECTORY_ENTRY).exists());
+    let folder = match found {
+        Some(folder) => folder,
+        None => start,
+    };
+    let inspected = folder
+        .canonicalize()
+        .and_then(|path| path.metadata().map(|metadata| (metadata.uid(), path)));
+    match inspected {
+        Ok((uid, path)) => Error::RepositoryForeignOwner { path, owner: owner_name(uid) },
+        Err(error) => repository_directory_error(folder, error),
+    }
+}
+
+fn owner_name(uid: u32) -> String {
+    let mut record = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut buffer: [libc::c_char; OWNER_RECORD_BYTES] = [0; OWNER_RECORD_BYTES];
+    let mut found = std::ptr::null_mut();
+    let status = unsafe {
+        libc::getpwuid_r(uid, record.as_mut_ptr(), buffer.as_mut_ptr(), buffer.len(), &mut found)
+    };
+    if status != 0 || found.is_null() {
+        return format!("user id {uid}");
+    }
+    let name = unsafe { std::ffi::CStr::from_ptr((*found).pw_name) };
+    name.to_string_lossy().into_owned()
+}
+
+pub fn trust_folder(folder: &Path) -> Result<(), Error> {
+    let value = folder
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: UNTRUSTABLE_FOLDER.to_owned() })?;
+    let failed = |error| git_err(TRUST_OPERATION, error);
+    let mut global = crate::caller_config::global_files(None, true)?
+        .open_level(git2::ConfigLevel::Global)
+        .map_err(failed)?;
+    global.set_multivar(SAFE_DIRECTORY_KEY, MATCHES_NO_VALUE, value).map_err(failed)
+}
+
 fn discovery_git_error(start: &Path, error: git2::Error) -> Error {
+    if error.code() == ErrorCode::Owner {
+        return foreign_owner(start);
+    }
     if error.code() == ErrorCode::NotFound {
         Error::RepositoryNotFound { path: start.to_path_buf() }
     } else {
@@ -1607,6 +1655,9 @@ fn repository_open_error(
     git_entry: &Path,
     error: git2::Error,
 ) -> Error {
+    if error.code() == ErrorCode::Owner {
+        return foreign_owner(path);
+    }
     if error.code() == ErrorCode::NotFound {
         match std::fs::metadata(git_entry) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -2455,6 +2506,9 @@ pub(crate) fn git_err(operation: &'static str, err: git2::Error) -> Error {
     let detail = err.message().to_string();
     match err.code() {
         git2::ErrorCode::Locked => Error::GitContention { operation, detail },
+        git2::ErrorCode::BareRepo => {
+            Error::Validation { reason: shared_errors::BARE_REPOSITORY_SENTENCE.to_owned() }
+        }
         _ => Error::Git { operation, detail },
     }
 }

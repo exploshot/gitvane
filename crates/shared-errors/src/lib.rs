@@ -132,6 +132,8 @@ pub use switch::{SwitchMutationContext, SwitchMutationRefusal};
 
 use std::path::PathBuf;
 
+pub const BARE_REPOSITORY_SENTENCE: &str = "this is a bare repository without working files; \
+     history, branches, fetch and push work here, and work on files needs a clone or a worktree";
 pub const NEWER_SETTINGS_REASON: &str = "settings file was written by a newer version";
 pub const UNKNOWN_SETTING_REASON: &str = "unknown key or value";
 
@@ -843,6 +845,14 @@ pub enum Error {
     #[error("no git repository found at or above '{}'", path.display())]
     RepositoryNotFound { path: PathBuf },
 
+    #[error(
+        "'{}' belongs to another user ({owner}), so GitVane does not open it. If you trust it, use \
+         \"Trust this folder\" in the app or run: git config --global --add safe.directory '{}'",
+        path.display(),
+        path.display()
+    )]
+    RepositoryForeignOwner { path: PathBuf, owner: String },
+
     #[error("a git repository already exists at '{}'", path.display())]
     RepositoryAlreadyExists { path: PathBuf },
 
@@ -852,7 +862,7 @@ pub enum Error {
     #[error("git operation '{operation}' hit lock contention: {detail}")]
     GitContention { operation: &'static str, detail: String },
 
-    #[error("file inspection refused for '{path}': {reason}")]
+    #[error("'{path}' cannot be shown: {reason}")]
     FileInspectionRefused { path: String, reason: &'static str },
 
     #[error("git operation '{operation}' exceeded its {timeout_milliseconds} ms deadline")]

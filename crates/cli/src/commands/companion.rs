@@ -71,6 +71,7 @@ pub enum Capability {
     LocalChanges,
     RemoteSync,
     DeleteRewrite,
+    Overwrite,
     StartAgents,
 }
 
@@ -90,6 +91,7 @@ impl From<Capability> for CompanionCapability {
             Capability::LocalChanges => Self::ChangeRepository,
             Capability::RemoteSync => Self::SyncRepository,
             Capability::DeleteRewrite => Self::RewriteRepository,
+            Capability::Overwrite => Self::OverwriteRemote,
             Capability::StartAgents => Self::StartAgents,
         }
     }
@@ -199,6 +201,7 @@ fn capability_name(capability: CompanionCapability) -> &'static str {
         CompanionCapability::ChangeRepository => "local-changes",
         CompanionCapability::SyncRepository => "remote-sync",
         CompanionCapability::RewriteRepository => "delete-rewrite",
+        CompanionCapability::OverwriteRemote => "overwrite",
         CompanionCapability::StartAgents => "start-agents",
     }
 }

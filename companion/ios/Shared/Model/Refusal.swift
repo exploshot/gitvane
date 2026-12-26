@@ -90,6 +90,7 @@ enum Refusal {
         switchBlocked: .refusedSwitchBlocked,
         switchBlockedCanCarry: .refusedSwitchBlockedCanCarry,
         "companion_branch_elsewhere": .refusedBranchElsewhere,
+        "companion_branch_protected": .refusedBranchProtected,
         "companion_submodule_changed": .refusedSubmoduleChanged,
         "companion_worktree_protected": .refusedWorktreeProtected,
         "companion_discard_not_saved": .refusedDiscardNotSaved,

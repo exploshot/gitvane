@@ -1231,6 +1231,7 @@ impl CompanionHost {
             may_change: rights.contains(&CompanionCapability::ChangeRepository),
             may_sync: rights.contains(&CompanionCapability::SyncRepository),
             may_rewrite: rights.contains(&CompanionCapability::RewriteRepository),
+            may_overwrite: rights.contains(&CompanionCapability::OverwriteRemote),
         };
         self.repository_read(device, repository, read).await
     }
@@ -1240,11 +1241,20 @@ impl CompanionHost {
         device: &DeviceId,
         repository: &str,
         rewrite: CompanionRewrite,
+        shows_unchecked_protection: bool,
     ) -> Result<CompanionReply> {
-        if !self.require(device)?.capabilities.contains(&CompanionCapability::RewriteRepository) {
+        if !self.require(device)?.capabilities.contains(&rewrite.capability()) {
             return Err(rejected(CompanionRejection::CapabilityMissing));
         }
-        self.repository_read(device, repository, RepositoryRead::Rewrite(rewrite)).await
+        let read = RepositoryRead::Rewrite(rewrite);
+        match self.repository_read(device, repository, read).await? {
+            CompanionReply::RewritePreview { preview }
+                if preview.protection_unknown && !shows_unchecked_protection =>
+            {
+                Err(rejected(CompanionRejection::PushRefused))
+            }
+            reply => Ok(reply),
+        }
     }
 
     async fn agent_read(
@@ -1388,7 +1398,8 @@ impl CompanionHost {
                 let reason = match action.capability {
                     CompanionCapability::ChangeRepository
                     | CompanionCapability::SyncRepository
-                    | CompanionCapability::RewriteRepository => {
+                    | CompanionCapability::RewriteRepository
+                    | CompanionCapability::OverwriteRemote => {
                         CompanionRejection::RepositoryOutcomeUnknown
                     }
                     _ => CompanionRejection::OutcomeUnknown,
@@ -1474,8 +1485,12 @@ impl CompanionHost {
             CompanionRequest::Workspace { repository } => {
                 self.workspace_read(&device, &repository).await?
             }
-            CompanionRequest::RewritePreview { repository, rewrite } => {
-                self.rewrite_read(&device, &repository, rewrite).await?
+            CompanionRequest::RewritePreview {
+                repository,
+                rewrite,
+                shows_unchecked_protection,
+            } => {
+                self.rewrite_read(&device, &repository, rewrite, shows_unchecked_protection).await?
             }
             CompanionRequest::AgentOptions { repository, executions_only } => {
                 self.agent_read(&device, &repository, executions_only).await?

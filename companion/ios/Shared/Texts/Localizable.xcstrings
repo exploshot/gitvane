@@ -1279,6 +1279,17 @@
         }
       }
     },
+    "didOverwriteRemote" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Overwrote a remote branch"
+          }
+        }
+      }
+    },
     "didReject" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3148,6 +3159,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This iPhone has no passcode, so the app lock has no effect."
+          }
+        }
+      }
+    },
+    "previewProtectionUnknown" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Whether this branch is protected could not be checked."
+          }
+        }
+      }
+    },
+    "refusedBranchProtected" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The default branch and protected branches are not overwritten from the phone."
+          }
+        }
+      }
+    },
+    "rightOverwriteRemote" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Overwrite the remote"
           }
         }
       }

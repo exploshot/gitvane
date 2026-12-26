@@ -203,7 +203,7 @@ struct SyncBar: View {
     var body: some View {
         if let workspace = host.workspaces[repository], workspace.maySync {
             ActionBar {
-                if workspace.mayRewrite && host.rejectedPush == repository {
+                if workspace.mayOverwrite && host.rejectedPush == repository {
                     WideButton(title: .leasePush, role: .dangerous) {
                         host.ask(.leasePush, in: repository)
                     }

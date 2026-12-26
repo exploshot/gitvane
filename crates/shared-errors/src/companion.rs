@@ -90,6 +90,8 @@ pub enum CompanionRejection {
     SignInNeeded,
     #[error("the push was rejected; do it on the computer")]
     PushRefused,
+    #[error("the default or a protected branch is not overwritten from the phone")]
+    BranchProtected,
     #[error("the branch has diverged; pull on the computer")]
     PullDiverged,
     #[error("local changes are in the way")]

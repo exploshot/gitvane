@@ -48,7 +48,7 @@ enum PreviewHost {
                 capabilities: [
                     .decideApprovals, .steerRuns, .decideToolCalls, .writeIssues, .changeRepository,
                     .syncRepository, .managePullRequests,
-                    .rewriteRepository, .startAgents,
+                    .rewriteRepository, .overwriteRemote, .startAgents,
                 ]))
     }()
 

@@ -283,6 +283,26 @@ struct CompanionTests {
         #expect(await connection.acted.count == 1)
     }
 
+    @Test func theRemoteIsOverwrittenOnlyWithItsOwnRightAndAfterFaceID() async throws {
+        var rewriteOnly = FixtureWorld.workspace
+        rewriteOnly.mayOverwrite = false
+        let overwrite = CompanionRepositoryWork.rewrite(rewrite: .leasePush, stamp: "shown")
+        #expect(FixtureWorld.workspace.allows(overwrite))
+        #expect(!rewriteOnly.allows(overwrite))
+
+        let connection = FixtureConnection()
+        let owner = CountingOwner()
+        let host = try await merger(connection, owner: owner)
+        let repository = FixtureWorld.busy.repositories[0].id
+        let shown = try await host.preview(.leasePush, in: repository)
+        owner.answer = .declined
+        #expect(await !host.rewrite(.leasePush, shown: shown, in: repository))
+        #expect(await connection.acted.isEmpty)
+        owner.answer = .confirmed
+        #expect(await host.rewrite(.leasePush, shown: shown, in: repository))
+        #expect((owner.faces, owner.others) == (2, 0))
+    }
+
     @Test func aDoubleTapMergesOnce() async throws {
         let connection = FixtureConnection()
         let owner = CountingOwner()

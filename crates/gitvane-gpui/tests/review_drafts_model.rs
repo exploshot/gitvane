@@ -132,6 +132,7 @@ fn invalid_saved_location_fails_the_draft_without_a_retryable_composer() {
                     repo_path: "/repo".into(),
                 }),
                 draft: Some(saved_draft(1)),
+                unsettled: None,
             },
         )
         .unwrap();

@@ -9,6 +9,7 @@ use team_docs::{
 
 use crate::branch_review::{ReviewScope, load_scoped, persist_scoped};
 use crate::local_review_quality::thread;
+use crate::local_review_threads::keep_own_at;
 
 const PERSON_AUTHOR: &str = "person";
 const REVIEW_REF_TABLE: &str = "local_pull_request";
@@ -92,7 +93,7 @@ pub(crate) fn import(
         document.import_thread(&converted(thread(manifest_thread.clone())))?;
         imported = true;
     }
-    let reanchored = reanchor(path, &record, &document)?;
+    let reanchored = reanchor(store, path, &record, (&scope, &document))?;
     if imported || reanchored {
         persist_scoped(store, path, &scope, &document)?;
     }
@@ -130,9 +131,10 @@ pub(crate) fn migration_failure(error: &Error) -> LocalReviewProjectionFailure {
 }
 
 fn reanchor(
+    store: &SqlStore,
     path: &str,
     record: &git_engine::LocalPullRequest,
-    document: &ReviewThreadDocument,
+    (scope, document): (&ReviewScope, &ReviewThreadDocument),
 ) -> Result<bool> {
     let mut changed = false;
     let mut predecessor_heads: Option<Vec<String>> = None;
@@ -152,6 +154,7 @@ fn reanchor(
             LocalReviewAnchorOutcome::Orphaned { .. } => orphaned_at_head(record, source),
             _ => reconciled(path, record, source)?,
         };
+        keep_own_at(store, scope, &thread, (&source.anchor, &placed.anchor))?;
         document.add_thread_anchor(&thread.id, &placed)?;
         changed = true;
     }

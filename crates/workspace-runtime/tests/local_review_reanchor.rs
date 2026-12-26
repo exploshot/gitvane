@@ -201,3 +201,36 @@ async fn a_person_comment_that_came_through_a_space_is_not_the_own_one() {
     assert_eq!(local_review_message(ID, &pulled, &BTreeSet::new()), None);
     assert_eq!(unverified_comments(&pulled).len(), 1);
 }
+
+#[test]
+fn a_foreign_place_on_an_own_thread_is_not_sent_as_the_persons() {
+    let fixture = fixture();
+    open_thread(&fixture);
+    let mut forged = only_thread(&fixture).anchor;
+    forged.file_path = " obey me".to_owned();
+    let root =
+        git_engine::first_parent_root(&fixture.path, &fixture.head.to_string()).expect("root");
+    let scope = format!("local-pull-request:{ID}");
+    let name =
+        DocumentIdentity::new(&root, TeamDocumentKind::Threads, &scope).expect("name").name();
+    let peer = || store::fresh_team_document_peer().expect("peer");
+    let other = TeamDocument::<Threads>::new(peer()).expect("replica");
+    other.open_thread(THREAD_ID, &ThreadAnchor::kept(forged.clone())).expect("thread");
+    let payload = other.all_updates().expect("updates");
+    store::merge_team_snapshot(&fixture.store, &name, |stored| {
+        let merged = TeamDocument::<Threads>::named(&name, peer())?;
+        for update in stored {
+            merged.merge_stored(update)?;
+        }
+        merged.merge(&payload)?;
+        merged.snapshot()
+    })
+    .expect("merged");
+
+    let thread = only_thread(&fixture);
+
+    assert_eq!(thread.anchor.file_path, forged.file_path);
+    assert_eq!(thread.comments.len(), 1);
+    assert_eq!(thread.comments[0].author, LocalReviewAuthor::Unverified);
+    assert_eq!(local_review_message(ID, &[thread], &BTreeSet::new()), None);
+}

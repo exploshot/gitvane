@@ -1,11 +1,11 @@
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{
-    CreateLocalReviewThreadRequest, ListLocalReviewThreadsRequest, LocalPullRequestRevisionOid,
-    LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewComment, LocalReviewThread,
-    LocalReviewThreadListOutcome, LocalReviewThreadListing, LocalReviewThreadMutation,
-    LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal, ReplyLocalReviewThreadRequest,
-    ResolveLocalReviewThreadRequest,
+    CreateLocalReviewThreadRequest, DiffSide, ListLocalReviewThreadsRequest,
+    LocalPullRequestRevisionOid, LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewComment,
+    LocalReviewThread, LocalReviewThreadListOutcome, LocalReviewThreadListing,
+    LocalReviewThreadMutation, LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal,
+    ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest, ReviewAnchor,
 };
 use store::SqlStore;
 use team_docs::{
@@ -20,12 +20,49 @@ use crate::local_review_import::{
 
 const NO_CURRENT_ANCHOR: &str = "no anchor for the current head";
 
-// Kept on this computer only: a shared document can claim any author.
-fn own_digest(scope: &ReviewScope, thread_id: &str, comment_id: &str, body: &str) -> String {
-    let parts = [&scoped_name::<Threads>(scope), thread_id, comment_id, body];
+// Kept on this computer only: a shared document can claim any author and place.
+fn own_digest(
+    scope: &ReviewScope,
+    thread_id: &str,
+    (comment_id, body): (&str, &str),
+    anchor: &ReviewAnchor,
+) -> String {
+    let name = scoped_name::<Threads>(scope);
+    let line = anchor.line_start.to_string();
+    let parts = [name.as_str(), thread_id, comment_id, body, anchor.file_path.as_str(), &line];
     let digest =
         parts.iter().fold(Sha256::new(), |hash, part| hash.chain_update(part).chain_update([0]));
     format!("{:x}", digest.finalize())
+}
+
+pub(crate) fn keep_own_at(
+    store: &SqlStore,
+    scope: &ReviewScope,
+    thread: &ReviewThread,
+    (from, to): (&ReviewAnchor, &ReviewAnchor),
+) -> Result<()> {
+    for comment in &thread.comments {
+        let written = (comment.id.as_str(), comment.body.as_str());
+        let before = own_digest(scope, &thread.id, written, from);
+        if store::is_own_review_comment(store, &before)? {
+            let after = own_digest(scope, &thread.id, written, to);
+            store::record_own_review_comment(store, &after)?;
+        }
+    }
+    Ok(())
+}
+
+fn placed_at(
+    thread: &ReviewThread,
+    head: &str,
+) -> Result<(ReviewAnchor, LocalReviewAnchorOutcome)> {
+    if let Some(placed) = thread.anchors.iter().find(|candidate| candidate.anchor.head_oid == head)
+    {
+        return Ok((placed.anchor.clone(), placed.outcome.clone()));
+    }
+    let stale = thread.anchors.first().ok_or_else(malformed_record)?;
+    let outcome = LocalReviewAnchorOutcome::Orphaned { reason: NO_CURRENT_ANCHOR.to_owned() };
+    Ok((stale.anchor.clone(), outcome))
 }
 
 fn document_refusal(reason: &TeamDocumentRejection) -> Option<LocalReviewThreadRefusal> {
@@ -53,26 +90,18 @@ fn refused(reason: LocalReviewThreadRefusal) -> LocalReviewThreadMutationOutcome
 fn shared_thread(
     thread: ReviewThread,
     head: &str,
-    is_own: impl Fn(&str, &str, &str) -> Result<bool>,
+    is_own: impl Fn(&str, (&str, &str), &ReviewAnchor) -> Result<bool>,
 ) -> Result<LocalReviewThread> {
-    let (anchor, anchor_outcome) =
-        match thread.anchors.iter().find(|candidate| candidate.anchor.head_oid == head) {
-            Some(placed) => (placed.anchor.clone(), placed.outcome.clone()),
-            None => {
-                let stale = thread.anchors.first().ok_or_else(malformed_record)?;
-                (
-                    stale.anchor.clone(),
-                    LocalReviewAnchorOutcome::Orphaned { reason: NO_CURRENT_ANCHOR.to_owned() },
-                )
-            }
-        };
+    let (anchor, anchor_outcome) = placed_at(&thread, head)?;
     let comments = thread
         .comments
         .into_iter()
         .map(|comment| {
             let meta = comment.meta.ok_or_else(malformed_record)?;
             let author = match meta.kind {
-                LocalReviewAuthor::Human if !is_own(&thread.id, &comment.id, &comment.body)? => {
+                LocalReviewAuthor::Human
+                    if !is_own(&thread.id, (&comment.id, &comment.body), &anchor)? =>
+                {
                     LocalReviewAuthor::Unverified
                 }
                 known => known,
@@ -129,7 +158,8 @@ impl<'a> ReviewThreads<'a> {
     }
 
     pub fn threads(&self) -> Result<Vec<LocalReviewThread>> {
-        self.document.threads()?.into_iter().map(|thread| self.read(thread)).collect()
+        let changed = self.changed_places()?;
+        self.document.threads()?.into_iter().map(|thread| self.read(thread, &changed)).collect()
     }
 
     pub fn listing(
@@ -170,8 +200,8 @@ impl<'a> ReviewThreads<'a> {
                 max_bytes: MAX_COMMENT_BODY_BYTES as u64,
             }));
         }
-        let ids = (&request.thread_id, &request.comment_id);
-        self.remember(ids, &request.body, &request.author)?;
+        let written = (request.comment_id.as_str(), request.body.as_str());
+        self.remember(&request.thread_id, written, &anchor, &request.author)?;
         self.apply(&request.thread_id, |document| {
             document.open_thread(&request.thread_id, &ThreadAnchor::kept(anchor))?;
             document.add_comment(
@@ -191,8 +221,12 @@ impl<'a> ReviewThreads<'a> {
         if let Some(reason) = self.closed(&request.expected_revision_oid, true) {
             return Ok(refused(reason));
         }
-        let ids = (&request.thread_id, &request.comment_id);
-        self.remember(ids, &request.body, &request.author)?;
+        let known = self.document.threads()?;
+        if let Some(thread) = known.iter().find(|thread| thread.id == request.thread_id) {
+            let (anchor, _) = placed_at(thread, &self.record.head_oid)?;
+            let written = (request.comment_id.as_str(), request.body.as_str());
+            self.remember(&request.thread_id, written, &anchor, &request.author)?;
+        }
         self.apply(&request.thread_id, |document| {
             document.add_comment(
                 &request.thread_id,
@@ -221,21 +255,39 @@ impl<'a> ReviewThreads<'a> {
 
     fn remember(
         &self,
-        (thread_id, comment_id): (&str, &str),
-        body: &str,
+        thread_id: &str,
+        comment: (&str, &str),
+        anchor: &ReviewAnchor,
         author: &LocalReviewAuthor,
     ) -> Result<()> {
         if *author != LocalReviewAuthor::Human {
             return Ok(());
         }
-        let digest = own_digest(&self.scope, thread_id, comment_id, body);
+        let digest = own_digest(&self.scope, thread_id, comment, anchor);
         store::record_own_review_comment(self.store, &digest)
     }
 
-    fn read(&self, thread: ReviewThread) -> Result<LocalReviewThread> {
-        shared_thread(thread, &self.record.head_oid, |thread_id, comment_id, body| {
-            let digest = own_digest(&self.scope, thread_id, comment_id, body);
-            store::is_own_review_comment(self.store, &digest)
+    fn changed_places(&self) -> Result<Vec<(DiffSide, String)>> {
+        let files =
+            git_engine::diff_tree_to_tree(self.path, &self.record.base_oid, &self.record.head_oid)?;
+        let places = files.into_iter().flat_map(|file| {
+            let old = file.old_path.map(|path| (DiffSide::Old, path));
+            old.into_iter().chain(file.new_path.map(|path| (DiffSide::New, path)))
+        });
+        Ok(places.collect())
+    }
+
+    fn read(
+        &self,
+        thread: ReviewThread,
+        changed: &[(DiffSide, String)],
+    ) -> Result<LocalReviewThread> {
+        shared_thread(thread, &self.record.head_oid, |thread_id, comment, anchor| {
+            let in_diff = changed
+                .iter()
+                .any(|(side, path)| *side == anchor.side && *path == anchor.file_path);
+            let digest = own_digest(&self.scope, thread_id, comment, anchor);
+            Ok(in_diff && store::is_own_review_comment(self.store, &digest)?)
         })
     }
 
@@ -288,7 +340,7 @@ impl<'a> ReviewThreads<'a> {
         Ok(LocalReviewThreadMutationOutcome::Updated {
             result: Box::new(LocalReviewThreadMutation {
                 revision_oid: LocalPullRequestRevisionOid::new(revision_oid),
-                thread: self.read(thread)?,
+                thread: self.read(thread, &self.changed_places()?)?,
                 projection_failure,
             }),
         })

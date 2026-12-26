@@ -104,6 +104,10 @@ impl Credential {
         Some(line)
     }
 
+    pub(super) fn is_complete(&self) -> bool {
+        self.username.is_some() && self.password.is_some()
+    }
+
     pub(super) fn serves(&self, wanted: &Self) -> bool {
         self.protocol == wanted.protocol
             && self.host == wanted.host

@@ -426,6 +426,7 @@ fn a_running_cache_daemon_is_spoken_to_without_git() {
     }
     let fixture = Fixture::new(temp.path());
     break_the_cache_program(&fixture.root);
+    std::fs::set_permissions(&fixture.root, std::fs::Permissions::from_mode(0o700)).unwrap();
     let socket = fixture.root.join("socket");
     let listener = UnixListener::bind(&socket).unwrap();
     let daemon = std::thread::spawn(move || {
@@ -450,20 +451,90 @@ fn a_running_cache_daemon_is_spoken_to_without_git() {
 }
 
 #[test]
-fn without_a_cache_daemon_nothing_is_found_and_nothing_is_kept() {
+fn a_cache_helper_that_cannot_start_leaves_the_login_in_memory_until_the_timeout() {
+    let temp = tempfile::tempdir().unwrap();
+    if !isolated_test(temp.path()) {
+        return;
+    }
+    let fixture = Fixture::new(temp.path());
+    let programs = fixture.root.join("programs");
+    std::fs::create_dir(&programs).unwrap();
+    std::fs::write(programs.join("git-credential-cache"), "").unwrap();
+    unsafe { std::env::set_var("GIT_EXEC_PATH", &programs) };
+    let long = format!("cache --timeout 1k --socket {}", fixture.root.join("absent").display());
+    fixture.save(&long, HOST_URL, "ann:one");
+    fixture.save(&long, HOST_URL, "bob:two");
+    assert_eq!(fixture.login(&long, HOST_URL).as_deref(), Some("ann:one"));
+    assert_eq!(fixture.login("cache", HOST_URL), None);
+    fixture.refuse(&long, HOST_URL, "ann:another");
+    assert_eq!(fixture.login(&long, HOST_URL).as_deref(), Some("ann:one"));
+    fixture.refuse(&long, HOST_URL, "ann:one");
+    assert_eq!(fixture.login(&long, HOST_URL).as_deref(), Some("bob:two"));
+
+    fixture.save("cache --timeout 0", HOST_URL, "ann:one");
+    assert_eq!(fixture.login("cache", HOST_URL), None);
+    fixture.save("cache --timeout 1", HOST_URL, "ann:one");
+    std::thread::sleep(Duration::from_millis(1100));
+    assert_eq!(fixture.login("cache", HOST_URL), None);
+}
+
+#[test]
+fn a_cache_helper_without_its_daemon_leaves_the_login_in_memory() {
+    let temp = tempfile::tempdir().unwrap();
+    if !isolated_test(temp.path()) {
+        return;
+    }
+    let fixture = Fixture::new(temp.path());
+    let program = fixture.root.join("git-credential-cache");
+    std::fs::write(&program, "#!/bin/sh\ntest \"$1\" != store || exit 128\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    unsafe { std::env::set_var("GIT_EXEC_PATH", &fixture.root) };
+    fixture.save("cache", HOST_URL, "ann:one");
+    assert_eq!(fixture.login("cache", HOST_URL).as_deref(), Some("ann:one"));
+    fixture.refuse("cache", HOST_URL, "ann:one");
+    assert_eq!(fixture.login("cache", HOST_URL), None);
+}
+
+#[test]
+fn a_socket_in_a_folder_others_can_write_is_refused() {
     let temp = tempfile::tempdir().unwrap();
     if !isolated_test(temp.path()) {
         return;
     }
     let fixture = Fixture::new(temp.path());
     break_the_cache_program(&fixture.root);
-    let helper = format!("cache --socket {}", fixture.root.join("absent").display());
-    assert_eq!(fixture.login(&helper, HOST_URL), None);
-    let error = fixture.settle(&helper, HOST_URL, "ann:one", true).unwrap_err();
-    assert!(
-        matches!(error, Error::CredentialHelper { failure: CredentialHelperFailure::NotKept, .. }),
-        "{error}"
-    );
+    let folder = fixture.root.join("open");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let socket = folder.join("socket");
+    let listener = UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let helper = format!("cache --socket {}", socket.display());
+    assert_eq!(failure_of(&fixture.source(&[&helper])), CredentialHelperFailure::Failed);
+    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+}
+
+#[test]
+fn a_cache_daemon_that_dribbles_its_answer_has_one_time_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    if !isolated_test(temp.path()) {
+        return;
+    }
+    let fixture = Fixture::new(temp.path());
+    break_the_cache_program(&fixture.root);
+    std::fs::set_permissions(&fixture.root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let socket = fixture.root.join("socket");
+    let listener = UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || {
+        let (mut client, _) = listener.accept().unwrap();
+        while client.write_all(b"x").is_ok() {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+    let helper = format!("cache --socket {}", socket.display());
+    let started = std::time::Instant::now();
+    assert_eq!(failure_of(&fixture.source(&[&helper])), CredentialHelperFailure::TimedOut);
+    assert!(started.elapsed() < Duration::from_secs(20));
 }
 
 struct CacheDaemon<'a>(&'a Fixture);

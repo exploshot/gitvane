@@ -54,7 +54,7 @@ impl Native {
                 let patience = store::Patience::new(timeout, cancelled);
                 store::run(options, repository, action, &credential, &patience)
             }
-            Self::Cache => cache::run(options, action, input, timeout),
+            Self::Cache => cache::run(options, action, input, credential, timeout),
         }
     }
 }

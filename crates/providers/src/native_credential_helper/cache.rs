@@ -1,12 +1,17 @@
 use std::ffi::{OsStr, OsString};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::Shutdown;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime};
+
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 use super::Options;
-use crate::git_config_credentials::APPROVE_ACTION;
+use super::credential::Credential;
+use crate::git_config_credentials::{APPROVE_ACTION, FILL_ACTION, REJECT_ACTION};
 
 const SOCKET_OPTION: &str = "socket";
 const TIMEOUT_OPTION: &str = "timeout";
@@ -20,45 +25,168 @@ const CACHE_HOME: &str = "XDG_CACHE_HOME";
 const CACHE_BENEATH_HOME: &str = ".cache";
 const CACHE_SOCKET: &str = "git/credential/socket";
 const ANSWER_WAIT: Duration = Duration::from_secs(5);
-const MAX_ANSWER_BYTES: u64 = 64 * 1024;
+const MAX_ANSWER_BYTES: usize = 64 * 1024;
+const ANSWER_CHUNK_BYTES: usize = 4 * 1024;
+const OTHERS_WRITE: u32 = 0o022;
+const SWEEP_INTERVAL: Duration = Duration::from_secs(1);
+
+struct Kept {
+    socket: Option<OsString>,
+    until: Instant,
+    until_clock: SystemTime,
+    credential: Credential,
+}
+
+impl Kept {
+    fn is_alive(&self) -> bool {
+        Instant::now() < self.until && SystemTime::now() < self.until_clock
+    }
+}
+
+struct Memory {
+    kept: Vec<Kept>,
+    is_swept: bool,
+}
+
+static MEMORY: Mutex<Memory> = Mutex::new(Memory { kept: Vec::new(), is_swept: false });
 
 pub(super) fn run(
     options: Options,
     action: &str,
-    credential: &[u8],
+    input: &[u8],
+    credential: Credential,
     timeout: Option<Duration>,
 ) -> io::Result<Vec<u8>> {
-    let mut socket = default_socket();
+    let mut socket = None;
     let mut kept_seconds = DEFAULT_TIMEOUT_SECONDS;
     for (option, value) in options {
         if option == SOCKET_OPTION {
-            socket = Some(PathBuf::from(value));
+            socket = Some(value);
         } else {
             kept_seconds = seconds(&value).ok_or(ErrorKind::InvalidInput)?;
         }
     }
-    let socket = socket.filter(|socket| socket.is_absolute()).ok_or(ErrorKind::InvalidInput)?;
-    let mut daemon = match UnixStream::connect(socket) {
-        Ok(daemon) => daemon,
+    let path = socket.as_ref().map(PathBuf::from).or_else(default_socket);
+    let Some(daemon) = path.map(|path| connect(&path)).transpose()?.flatten() else {
+        return remember(socket, action, credential, kept_seconds);
+    };
+    let wait = timeout.map_or(ANSWER_WAIT, |timeout| timeout.min(ANSWER_WAIT));
+    let deadline = Instant::now() + wait;
+    daemon.set_write_timeout(Some(wait))?;
+    let mut sender = &daemon;
+    sender.write_all(format!("action={action}\ntimeout={kept_seconds}\n").as_bytes())?;
+    sender.write_all(input)?;
+    daemon.shutdown(Shutdown::Write)?;
+    let answer = read_answer(&daemon, deadline)?;
+    if action == REJECT_ACTION {
+        remember(socket, action, credential, kept_seconds)?;
+    }
+    Ok(answer)
+}
+
+fn connect(socket: &Path) -> io::Result<Option<UnixStream>> {
+    if !socket.is_absolute() {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    let folder = socket.parent().ok_or(ErrorKind::InvalidInput)?;
+    let connected = std::fs::metadata(socket).and_then(|found| {
+        let folder = std::fs::metadata(folder)?;
+        let person = rustix::process::geteuid().as_raw();
+        if found.uid() != person || folder.uid() != person || folder.mode() & OTHERS_WRITE != 0 {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
+        UnixStream::connect(socket)
+    });
+    match connected {
+        Ok(daemon) => Ok(Some(daemon)),
         Err(error)
             if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) =>
         {
-            return match action {
-                APPROVE_ACTION => Err(ErrorKind::NotConnected.into()),
-                _ => Ok(Vec::new()),
-            };
+            Ok(None)
         }
-        Err(error) => return Err(error),
-    };
-    let wait = timeout.map_or(ANSWER_WAIT, |timeout| timeout.min(ANSWER_WAIT));
-    daemon.set_read_timeout(Some(wait))?;
-    daemon.set_write_timeout(Some(wait))?;
-    daemon.write_all(format!("action={action}\ntimeout={kept_seconds}\n").as_bytes())?;
-    daemon.write_all(credential)?;
-    daemon.shutdown(Shutdown::Write)?;
+        Err(error) => Err(error),
+    }
+}
+
+fn read_answer(mut daemon: &UnixStream, deadline: Instant) -> io::Result<Vec<u8>> {
     let mut answer = Vec::new();
-    daemon.take(MAX_ANSWER_BYTES).read_to_end(&mut answer)?;
-    Ok(answer)
+    let mut chunk = [0; ANSWER_CHUNK_BYTES];
+    loop {
+        let left = deadline.checked_duration_since(Instant::now()).ok_or(ErrorKind::TimedOut)?;
+        let left = Timespec::try_from(left).map_err(|_| ErrorKind::InvalidInput)?;
+        match poll(&mut [PollFd::new(daemon, PollFlags::IN)], Some(&left)) {
+            Ok(0) => return Err(ErrorKind::TimedOut.into()),
+            Ok(_) => {}
+            Err(error) if error == rustix::io::Errno::INTR => continue,
+            Err(error) => return Err(error.into()),
+        }
+        let read = daemon.read(&mut chunk)?;
+        if read == 0 {
+            return Ok(answer);
+        }
+        answer.extend_from_slice(&chunk[..read]);
+        if answer.len() > MAX_ANSWER_BYTES {
+            return Err(ErrorKind::InvalidData.into());
+        }
+    }
+}
+
+fn remember(
+    socket: Option<OsString>,
+    action: &str,
+    credential: Credential,
+    seconds: i32,
+) -> io::Result<Vec<u8>> {
+    let mut memory = memory()?;
+    memory.kept.retain(Kept::is_alive);
+    match action {
+        FILL_ACTION => {
+            let mut kept = memory.kept.iter().filter(|kept| kept.socket == socket);
+            if let Some(found) = kept.find(|kept| kept.credential.serves(&credential)) {
+                return Ok(found.credential.answer());
+            }
+        }
+        APPROVE_ACTION if credential.is_complete() => {
+            memory
+                .kept
+                .retain(|kept| kept.socket != socket || !kept.credential.serves(&credential));
+            if seconds > 0 {
+                if !memory.is_swept {
+                    std::thread::Builder::new().spawn(sweep)?;
+                    memory.is_swept = true;
+                }
+                let timeout = Duration::from_secs(seconds.unsigned_abs().into());
+                memory.kept.push(Kept {
+                    socket,
+                    until: Instant::now() + timeout,
+                    until_clock: SystemTime::now() + timeout,
+                    credential,
+                });
+            }
+        }
+        APPROVE_ACTION => {}
+        REJECT_ACTION => memory
+            .kept
+            .retain(|kept| kept.socket != socket || !kept.credential.is_refused_by(&credential)),
+        _ => return Err(ErrorKind::InvalidInput.into()),
+    }
+    Ok(Vec::new())
+}
+
+fn sweep() -> io::Result<()> {
+    loop {
+        std::thread::sleep(SWEEP_INTERVAL);
+        let mut memory = memory()?;
+        memory.kept.retain(Kept::is_alive);
+        if memory.kept.is_empty() {
+            memory.is_swept = false;
+            return Ok(());
+        }
+    }
+}
+
+fn memory() -> io::Result<MutexGuard<'static, Memory>> {
+    MEMORY.lock().map_err(|_| ErrorKind::Other.into())
 }
 
 fn default_socket() -> Option<PathBuf> {

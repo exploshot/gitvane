@@ -92,6 +92,7 @@ pub(crate) fn journalled_mutation(
 }
 
 pub(crate) fn report_missing_step(
+    repository: &str,
     result: &mut MutationResult,
     missing: UndoRejection,
 ) -> Result<(), Error> {
@@ -101,8 +102,17 @@ pub(crate) fn report_missing_step(
                 (
                     slot,
                     branch.clone(),
-                    ["gv", "branch", "create", branch.as_str(), "--start", tip.as_str()]
-                        .map(str::to_owned),
+                    [
+                        "gv",
+                        "--repo",
+                        repository,
+                        "branch",
+                        "create",
+                        branch.as_str(),
+                        "--start",
+                        tip.as_str(),
+                    ]
+                    .map(str::to_owned),
                 )
             })
         }

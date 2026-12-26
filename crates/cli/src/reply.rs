@@ -188,7 +188,9 @@ fn with_error_hint(error: &Error, message: String) -> String {
             format!("{message}; `gv discard restore {id}` brings it back")
         }
         Error::Undo { reason: UndoRejection::DeletedWithoutUndo { branch, tip } } => {
-            format!("{message}; `gv branch create {branch} --start {tip}` restores it")
+            format!(
+                "{message}; in this repository `gv branch create {branch} --start {tip}` restores it"
+            )
         }
         Error::Discard { reason: DiscardRejection::ForeignClone { id } } => {
             format!("{message}; `gv discard delete {id}` removes it")

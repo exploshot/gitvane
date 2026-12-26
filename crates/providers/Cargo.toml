@@ -29,7 +29,7 @@ shared-errors = { workspace = true }
 team-docs = { workspace = true }
 store = { workspace = true }
 keyring = { workspace = true }
-rustix = { workspace = true, features = ["fs", "process"] }
+rustix = { workspace = true, features = ["event", "fs", "process"] }
 libc = { workspace = true }
 rustls = { workspace = true }
 shared-types = { workspace = true }

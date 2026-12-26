@@ -8,8 +8,6 @@ pub enum CredentialHelperFailure {
     Failed,
     #[error("did not answer in time")]
     TimedOut,
-    #[error("is not running, so the sign-in was not kept")]
-    NotKept,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

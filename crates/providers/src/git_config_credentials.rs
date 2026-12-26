@@ -328,14 +328,11 @@ impl GitConfigCredentialSource {
         let mut settled = Ok(());
         for helper in &filled.helpers {
             match self.run_helper(helper, action, &attributes, limit) {
-                Ok(Err(
-                    failure
-                    @ (CredentialHelperFailure::TimedOut | CredentialHelperFailure::NotKept),
-                )) => {
+                Ok(Err(CredentialHelperFailure::TimedOut)) => {
                     settled = Err(Error::CredentialHelper {
                         host: filled.login.host.clone(),
                         helper: helper_name(helper),
-                        failure,
+                        failure: CredentialHelperFailure::TimedOut,
                     });
                 }
                 Ok(_) => {}
@@ -360,13 +357,25 @@ impl GitConfigCredentialSource {
         let Some((native, options)) = native_credential_helper::recognised(helper) else {
             return self.run_configured(helper, action, input, timeout);
         };
-        if native == Native::Cache {
-            let answer = self.run_configured(helper, action, input, timeout)?;
-            if matches!(answer, Ok(_) | Err(CredentialHelperFailure::TimedOut)) {
-                return Ok(answer);
-            }
+        if native == Native::Store {
+            return self.run_native(native, options, action, input, timeout);
         }
-        self.run_native(native, options, action, input, timeout)
+        let answer = self.run_configured(helper, action, input, timeout)?;
+        let is_final = match (action, &answer) {
+            (REJECT_ACTION, _) => false,
+            (_, Err(failure)) => *failure == CredentialHelperFailure::TimedOut,
+            (_, Ok(output)) => action == APPROVE_ACTION || !output.is_empty(),
+        };
+        if is_final {
+            return Ok(answer);
+        }
+        let remembered = self.run_native(native, options, action, input, timeout)?;
+        let is_empty = remembered.as_ref().is_ok_and(Vec::is_empty);
+        let failed = matches!(
+            answer,
+            Err(CredentialHelperFailure::Failed | CredentialHelperFailure::TimedOut)
+        );
+        Ok(if failed && is_empty { answer } else { remembered })
     }
 
     fn run_native(
@@ -386,9 +395,6 @@ impl GitConfigCredentialSource {
             Err(_) if self.cancelled.load(Ordering::Acquire) => Err(cancelled()),
             Err(error) if error.kind() == ErrorKind::TimedOut => {
                 Ok(Err(CredentialHelperFailure::TimedOut))
-            }
-            Err(error) if error.kind() == ErrorKind::NotConnected => {
-                Ok(Err(CredentialHelperFailure::NotKept))
             }
             Err(_) => Ok(Err(CredentialHelperFailure::Failed)),
         }

@@ -592,7 +592,11 @@ fn gitvane_branch_push_apis_do_not_export_local_pull_request_refs_or_metadata() 
     local.config().unwrap().set_str("remote.origin.push", "+refs/*:refs/*").unwrap();
     git_engine::push_branch(
         local_path.to_str().unwrap(),
-        &PushRequest { remote_name: "origin".to_string(), branch_name: "main".to_string() },
+        &PushRequest {
+            remote_name: "origin".to_string(),
+            branch_name: "main".to_string(),
+            lfs_allowed: Vec::new(),
+        },
         &RefusingCredentials,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
@@ -610,6 +614,7 @@ fn gitvane_branch_push_apis_do_not_export_local_pull_request_refs_or_metadata() 
         },
         &StackSubmissionRemoteTip::Absent,
         &RefusingCredentials,
+        &[],
     )
     .unwrap();
     assert!(matches!(outcome, git_engine::SubmissionLeasePushOutcome::Pushed));

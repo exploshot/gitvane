@@ -226,6 +226,15 @@ impl Failure {
         Ok(Self::Local(Error::Validation { reason }))
     }
 
+    pub fn into_error(self) -> Error {
+        match self {
+            Self::Local(error) => error,
+            Self::LocalWithWarning { error, .. } | Self::GitProcess { error, .. } => *error,
+            Self::Remote { code, class, message } => Error::RemoteCall { code, class, message },
+            other => Error::Ipc { detail: other.message() },
+        }
+    }
+
     pub fn code(&self) -> &str {
         match self {
             Self::Local(error) => error.code(),
@@ -262,7 +271,9 @@ impl Failure {
                     ErrorClass::Refused
                 }
                 CloneFailure::DestinationConflict => ErrorClass::Conflict,
-                CloneFailure::AuthenticationRejected => ErrorClass::Credential,
+                CloneFailure::AuthenticationRejected | CloneFailure::HostKeyUntrusted => {
+                    ErrorClass::Credential
+                }
                 CloneFailure::HostUnreachable | CloneFailure::LocalNetworkUnreachable => {
                     ErrorClass::Transport
                 }

@@ -440,6 +440,7 @@ pub enum CloneFailure {
     DestinationRefused,
     DestinationConflict,
     AuthenticationRejected,
+    HostKeyUntrusted,
     HostUnreachable,
     LocalNetworkUnreachable,
     GitFailed,

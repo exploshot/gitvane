@@ -54,11 +54,17 @@ mod history_edit;
 pub mod history_purge;
 mod history_reorder;
 mod history_search;
+mod http_settings;
 mod image_blob;
 mod incremental_graph_layout;
 mod init;
 mod lfs_endpoint;
+mod lfs_fetch;
+mod lfs_fill;
 mod lfs_pointer;
+mod lfs_push;
+mod lfs_server;
+mod lfs_upload;
 mod local_check_git_cache;
 mod local_check_worktree;
 mod local_pull_request;
@@ -254,12 +260,22 @@ pub use history_search::{
     MAX_HISTORY_SEARCH_COMMITS, MAX_HISTORY_SEARCH_HITS, MAX_HISTORY_SEARCH_SUMMARY_CHARS,
     MIN_OID_PREFIX_CHARS, search_history,
 };
+pub use http_settings::{ClientCertificate, ConnectionSettings, HttpSettings};
 pub use image_blob::{
     EXCALIDRAW_MIME, MAX_IMAGE_BLOB_BYTES, is_drawing_path, is_image_path, read_image_blob,
 };
 pub use incremental_graph_layout::IncrementalGraphLayout;
 pub use lfs_endpoint::{LfsEndpointSource, lfs_endpoint_source, remote_workspace_lfs_endpoint};
-pub use lfs_pointer::{LfsObject, lfs_object_is_stored, lfs_object_to_download, store_lfs_object};
+pub use lfs_fetch::{
+    FailedObjects, LeftPointer, LfsFile, LfsLock, LfsObjectSource, configure_lfs_objects,
+};
+pub use lfs_fill::{fill_lfs_pointers, fill_stored_lfs_object};
+pub use lfs_pointer::{
+    LfsObject, lfs_file_to_send, lfs_object_is_stored, lfs_object_to_download, store_lfs_object,
+    take_lfs_file,
+};
+pub use lfs_server::{LfsAddress, LfsHop, LfsPermission, LfsServer, TransferAgent, lfs_origin};
+pub use lfs_upload::{abandon_lfs_upload, receive_lfs_part, retire_lfs_uploads};
 pub use local_check_git_cache::stage_local_check_git_revision;
 pub use local_check_worktree::{
     LOCAL_CHECK_WORKTREE_ROOT_PREFIX, LocalCheckWorktree, create_local_check_worktree,
@@ -397,7 +413,7 @@ pub use revision::{
 pub use signing::{get_signing_settings, set_global_signing_value};
 pub use stack_push::{
     SubmissionLeasePushOutcome, decide_submission_lease, lease_push_submission_layer,
-    observe_remote_branch_tips, refuse_pushes_over_unseen_commits,
+    observe_remote_branch_tips, refuse_pushes_over_unseen_commits, upload_submission_content,
 };
 pub use stack_submission::{
     SubmissionCreateTarget, plan_stack_subtree_submission_for_creation,

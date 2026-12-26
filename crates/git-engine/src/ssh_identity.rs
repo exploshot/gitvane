@@ -11,11 +11,11 @@ use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group};
 use shared_errors::Error;
 
-use super::ssh_session::{classify_failure, transport_failed};
+use super::ssh_session::{checked_destination, classify_failure, transport_failed};
 use crate::capped_output::read_capped_output;
 use crate::credentials::{
-    CredentialRequest, PORT_SEPARATOR, RemoteIdentity, SCHEME_SEPARATOR, SSH_SCHEME,
-    USERINFO_SEPARATOR, up_to,
+    CredentialRequest, IPV6_LITERAL_CLOSE, IPV6_LITERAL_OPEN, PORT_SEPARATOR, RemoteIdentity,
+    SCHEME_SEPARATOR, SSH_SCHEME, USERINFO_SEPARATOR, after_userinfo, up_to,
 };
 use crate::network_timeouts::{NetworkTimeouts, SERVER_TIMEOUT_ENV};
 
@@ -24,7 +24,6 @@ const MAX_SSH_CONFIG_BYTES: usize = 64 * 1024;
 const SSH: &str = "ssh";
 const SSH_CONFIG_QUERY: &str = "-G";
 const SSH_CONFIG_FILE_FLAG: &str = "-F";
-const SSH_CONFIG_USER_FLAG: &str = "-l";
 const SSH_CONFIG_PORT_FLAG: &str = "-p";
 const SSH_EMPTY_CONFIG: &str = "/dev/null";
 const GIT_SSH_COMMAND: &str = "GIT_SSH_COMMAND";
@@ -79,7 +78,8 @@ pub(super) fn prepare(repo: &Repository, config: &Config, url: &str) -> Result<(
     {
         return Ok(());
     }
-    let identity = RemoteIdentity::parse(url)?;
+    let destination = checked_destination(url)?;
+    let original_host = after_userinfo(&destination);
     let configured = ssh_config(&mut shared_types::child_environment::command(SSH), url)?;
     let defaults = ssh_config(
         shared_types::child_environment::command(SSH)
@@ -96,7 +96,7 @@ pub(super) fn prepare(repo: &Repository, config: &Config, url: &str) -> Result<(
     let selected = if custom.is_empty() { configured_identities.iter().collect() } else { custom };
     let repository_directory = repository_directory(repo)?;
     for path in selected {
-        let Some(path) = expand_identity(path, &configured, identity.host(), repository_directory)?
+        let Some(path) = expand_identity(path, &configured, original_host, repository_directory)?
         else {
             return Ok(());
         };
@@ -108,6 +108,32 @@ pub(super) fn prepare(repo: &Repository, config: &Config, url: &str) -> Result<(
         return Ok(());
     }
     Err(Error::RemoteTransport { reason: SSH_IDENTITY_UNAVAILABLE })
+}
+
+pub(super) fn offered_keys(
+    config: &SshConfig,
+    url: &str,
+    repository_directory: &Path,
+) -> Result<Vec<String>, Error> {
+    let destination = checked_destination(url)?;
+    let original_host = after_userinfo(&destination);
+    let mut names = Vec::new();
+    for identity in config.identities() {
+        let Some(path) = expand_identity(identity, config, original_host, repository_directory)?
+        else {
+            continue;
+        };
+        if let Some(name) = path.file_name()
+            && identity_usable(&path)?
+        {
+            names.push(name.to_string_lossy().escape_debug().to_string());
+        }
+    }
+    Ok(names)
+}
+
+pub(super) fn agent_available() -> bool {
+    std::env::var_os(SSH_AGENT_VARIABLE).is_some_and(|socket| !socket.is_empty())
 }
 
 fn identity_usable(path: &Path) -> Result<bool, Error> {
@@ -131,10 +157,6 @@ fn identity_skipped(error: &std::io::Error) -> bool {
         || error.raw_os_error() == Some(libc::ENOTDIR)
 }
 
-fn agent_available() -> bool {
-    std::env::var_os(SSH_AGENT_VARIABLE).is_some_and(|socket| !socket.is_empty())
-}
-
 pub fn ssh_login_user(request: &CredentialRequest) -> Result<String, Error> {
     if let Some(user) = request.username_from_url() {
         return Ok(user.to_owned());
@@ -142,6 +164,16 @@ pub fn ssh_login_user(request: &CredentialRequest) -> Result<String, Error> {
     match ssh_config(&mut shared_types::child_environment::command(SSH), request.url()) {
         Ok(config) => Ok(config.value(SSH_USER_KEY)?.to_owned()),
         Err(Error::RemoteTransport { reason: TRANSPORT_PROGRAM_MISSING }) => current_account_name(),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn ssh_host_name(url: &str) -> Result<String, Error> {
+    match ssh_config(&mut shared_types::child_environment::command(SSH), url) {
+        Ok(config) => Ok(config.value(SSH_HOSTNAME_KEY)?.to_owned()),
+        Err(Error::RemoteTransport { reason: TRANSPORT_PROGRAM_MISSING }) => {
+            Ok(RemoteIdentity::of_ssh_remote(url)?.host().to_owned())
+        }
         Err(error) => Err(error),
     }
 }
@@ -187,7 +219,8 @@ impl SshConfig {
         url: &str,
         directory: &Path,
     ) -> Result<Option<String>, Error> {
-        let identity = RemoteIdentity::parse(url)?;
+        let destination = checked_destination(url)?;
+        let original_host = after_userinfo(&destination);
         let socket = match self.0.lines().find_map(|line| line.strip_prefix(SSH_IDENTITY_AGENT_KEY))
         {
             Some(SSH_NONE) => None,
@@ -195,7 +228,7 @@ impl SshConfig {
                 std::env::var_os(SSH_AGENT_VARIABLE).map(PathBuf::from)
             }
             Some(path) => {
-                let Some(socket) = expand_identity(path, self, identity.host(), directory)? else {
+                let Some(socket) = expand_identity(path, self, original_host, directory)? else {
                     return Ok(None);
                 };
                 Some(socket)
@@ -240,15 +273,11 @@ fn named_interactive_agent(path: &Path) -> bool {
 }
 
 pub(super) fn ssh_config(command: &mut Command, url: &str) -> Result<SshConfig, Error> {
-    let identity = RemoteIdentity::parse(url)?;
-    let (user, port) = ssh_url_options(url);
-    if let Some(user) = user {
-        command.arg(SSH_CONFIG_USER_FLAG).arg(user);
-    }
-    if let Some(port) = port {
+    RemoteIdentity::of_ssh_remote(url)?;
+    if let (_, Some(port)) = ssh_url_options(url) {
         command.arg(SSH_CONFIG_PORT_FLAG).arg(port);
     }
-    command.arg(SSH_CONFIG_QUERY).arg(identity.host());
+    command.arg(SSH_CONFIG_QUERY).arg(checked_destination(url)?);
     let stdout = query(command)?;
     let config = SshConfig(String::from_utf8(stdout).map_err(|_| config_unavailable())?);
     for key in [SSH_HOSTNAME_KEY, SSH_USER_KEY, SSH_PORT_KEY] {
@@ -393,9 +422,20 @@ pub(super) fn ssh_url_options(url: &str) -> (Option<&str>, Option<&str>) {
             Some((user, host_port)) => (Some(user), host_port),
             None => (None, authority),
         };
-        return (user, host_port.rsplit_once(PORT_SEPARATOR).map(|(_, port)| port));
+        return (user, host_and_port(host_port).1);
     }
-    (up_to(url, PORT_SEPARATOR).split_once(USERINFO_SEPARATOR).map(|(user, _)| user), None)
+    (up_to(url, PORT_SEPARATOR).rsplit_once(USERINFO_SEPARATOR).map(|(user, _)| user), None)
+}
+
+pub(super) fn host_and_port(authority: &str) -> (&str, Option<&str>) {
+    let bracketed = authority
+        .strip_prefix(IPV6_LITERAL_OPEN)
+        .and_then(|address| address.split_once(IPV6_LITERAL_CLOSE));
+    match (bracketed, authority.rsplit_once(PORT_SEPARATOR)) {
+        (Some((host, port)), _) => (host, port.strip_prefix(PORT_SEPARATOR)),
+        (None, Some((host, port))) => (host, Some(port)),
+        (None, None) => (authority, None),
+    }
 }
 
 fn query(command: &mut Command) -> Result<Vec<u8>, Error> {

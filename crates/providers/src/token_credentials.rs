@@ -328,6 +328,19 @@ impl CredentialSource for StoredProviderCredentialSource {
         answered.map_err(|cause| Self::unresolved(attempts, request, AccessRefusal::SignIn, cause))
     }
 
+    fn stored_credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
+        if request.remote() != &self.remote || !request.allowed().user_pass_plaintext {
+            return self.fallback.stored_credential(request);
+        }
+        let mut attempts = self.attempts()?;
+        if let Some(credential) = self.next_account(&mut attempts, request) {
+            return Ok(credential);
+        }
+        let answered = self.fallback.stored_credential(request);
+        attempts.note_helper(&answered);
+        answered
+    }
+
     fn credential_after_refusal(
         &self,
         request: &CredentialRequest,

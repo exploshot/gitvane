@@ -127,12 +127,17 @@ impl RepositoryView {
             RepositoryState::Ready(data) => data.remote_branch_at(sha),
             _ => None,
         };
+        let has_remote = match &self.state {
+            RepositoryState::Ready(data) => !data.remotes.is_empty(),
+            _ => false,
+        };
         let target = self
             .graph
             .detail(sha)
             .map(|(node, _)| ContextTarget::Commit {
                 inspection: Inspection::Inspecting,
                 remote_branch,
+                has_remote,
                 primary: self.graph.primary_ref(sha),
                 sha: sha.to_owned(),
                 parent_labels: self.parent_labels(&node.parents),

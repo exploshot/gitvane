@@ -130,6 +130,8 @@ mod jobs;
 mod lease_gate;
 #[path = "../lease_repair.rs"]
 mod lease_repair;
+#[path = "../lfs_files.rs"]
+mod lfs_files;
 #[path = "../linked_worktree_refresh.rs"]
 mod linked_worktree_refresh;
 #[path = "../live_control.rs"]

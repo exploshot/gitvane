@@ -1,5 +1,8 @@
+use gitvane_gpui::messages::{command_failure, failure_detail};
 use gitvane_gpui::model::files_failure_reportable;
-use shared_errors::{Error, TransportCause};
+use shared_errors::{
+    Error, PreviewSourceUnavailableReason, SSH_HOST_KEY_OPERATION, TransportCause,
+};
 
 const CACHED_FILES: usize = 3;
 
@@ -170,4 +173,30 @@ fn a_rejected_sign_in_and_a_missing_right_are_named() {
         let code = error_code.expect("sync code");
         assert_eq!(gitvane_gpui::model::sync_failure_reason(&code), reason);
     }
+}
+
+#[test]
+fn a_failed_command_shows_the_next_step_and_keeps_git_output_in_the_details() {
+    let advised = Error::Git {
+        operation: SSH_HOST_KEY_OPERATION,
+        detail: "Connect once in a terminal.".to_owned(),
+    };
+    let failure = command_failure("Fetch failed", Some("origin"), &advised);
+    assert_eq!(failure.summary, "Fetch failed: the host key is not trusted");
+    assert_eq!(failure.detail, "origin: Connect once in a terminal.");
+    assert!(failure.next_step);
+    let raw = Error::Git { operation: "fetch", detail: "fatal: bad object".to_owned() };
+    let failure = command_failure("Fetch failed", None, &raw);
+    assert_eq!(failure.summary, "Fetch failed");
+    assert_eq!(failure.detail, "fatal: bad object");
+    assert!(!failure.next_step);
+}
+
+#[test]
+fn an_unreadable_folder_is_named() {
+    let error = Error::PreviewSourceUnavailable {
+        path: "/srv/locked".into(),
+        reason: PreviewSourceUnavailableReason::PermissionDenied,
+    };
+    assert!(failure_detail(&error).contains("/srv/locked"));
 }

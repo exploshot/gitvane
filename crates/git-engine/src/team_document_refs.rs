@@ -207,7 +207,7 @@ pub fn push_team_document(
         effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Push)?;
     push_commit_to_url(
         &repo,
-        DetachedPush { url: &url, oid, destination_ref: &ref_name, environment },
+        DetachedPush { url: &url, lfs_allowed: &[], oid, destination_ref: &ref_name, environment },
         source,
         checkpoint,
     )

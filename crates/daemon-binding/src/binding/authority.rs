@@ -1,3 +1,4 @@
+use super::lfs_uploads::LfsUploads;
 use super::*;
 
 impl DaemonReadBinding {
@@ -57,6 +58,7 @@ impl DaemonReadBinding {
             preview_mapping_store: None,
             data_dir,
             open_reviews: Arc::default(),
+            lfs_uploads: LfsUploads::default(),
         }
     }
 

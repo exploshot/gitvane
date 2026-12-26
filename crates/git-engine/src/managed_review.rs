@@ -1597,6 +1597,7 @@ fn managed_fetch_error(error: Error) -> Error {
     match error {
         Error::ReviewRepository { .. } => error,
         Error::Authentication { .. }
+        | Error::SshKeyRejected { .. }
         | Error::MissingCredential { .. }
         | Error::CredentialHelper { .. }
         | Error::AccountRefused { .. } => refused(Rejection::CredentialUnavailable),

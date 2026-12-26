@@ -175,8 +175,20 @@ pub struct HeadChip {
 }
 
 impl HeadChip {
-    pub fn of(data: &RepositoryData, changes: Option<usize>) -> Option<Self> {
-        let head = data.head_branch()?;
+    pub fn of(
+        data: &RepositoryData,
+        unborn: Option<String>,
+        changes: Option<usize>,
+    ) -> Option<Self> {
+        let Some(head) = data.head_branch() else {
+            return unborn.map(|name| Self {
+                color: data.branch_color(&name),
+                id: BRANCH_ID_PREFIX.to_owned(),
+                name,
+                tracking: None,
+                changes,
+            });
+        };
         Some(Self {
             color: data.branch_color(&head.full_name),
             id: format!("{BRANCH_ID_PREFIX}{}", head.full_name),
@@ -683,7 +695,9 @@ impl RepositoryData {
             let worktree = self.linked_worktree(&branch);
             return Some(ContextTarget::Branch(
                 branch,
-                BranchContext::inspecting(upstream, ref_view).with_worktree(worktree),
+                BranchContext::inspecting(upstream, ref_view)
+                    .with_worktree(worktree)
+                    .with_remote(!self.remotes.is_empty()),
             ));
         }
         if let Some(branch) =

@@ -2,10 +2,10 @@ use std::io::{self, Write};
 
 use crate::remote_protocol::{
     CancelNotification, ClientHello, MAX_CHUNKED_REQUEST_BYTES, MAX_CHUNKED_REQUEST_FRAMING_BYTES,
-    MAX_CHUNKED_REQUEST_WIRE_BYTES, MAX_LFS_STORE_BASE64_BYTES, MAX_REQUEST_BYTES,
-    MAX_RESPONSE_BYTES, MIN_FRAME_BYTES, REMOTE_PROTOCOL_VERSION, RemoteGrantId,
-    RemoteIncarnationId, RemoteSessionId, RequestId, RpcMethod, RpcRequest, RpcResponse,
-    SERVER_VERSION_REFUSAL_KIND, ServerVersionRefusal, ServerVersionRefusalKind, ServerWelcome,
+    MAX_CHUNKED_REQUEST_WIRE_BYTES, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MIN_FRAME_BYTES,
+    REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RequestId,
+    RpcMethod, RpcRequest, RpcResponse, SERVER_VERSION_REFUSAL_KIND, ServerVersionRefusal,
+    ServerVersionRefusalKind, ServerWelcome,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -61,7 +61,7 @@ impl ProtocolBinding {
         self.validate(request.protocol_version, &request.session_id, &request.incarnation)?;
         let bytes = encode(request, self.transfer_request_limit(request.method))?;
         if chunked_method(request.method) {
-            validate_decoded_payload(&bytes, request.method)?;
+            validate_decoded_payload(&bytes)?;
         }
         Ok(bytes)
     }
@@ -83,8 +83,8 @@ impl ProtocolBinding {
             return Err(refusal(RemoteProtocolRefusal::FrameTooLarge));
         }
         RequestTransferBudget::default().accept(bytes)?;
-        let method = transfer_method(bytes)?;
-        validate_decoded_payload(bytes, method)?;
+        transfer_method(bytes)?;
+        validate_decoded_payload(bytes)?;
         let request: RpcRequest<P> = decode(bytes, MAX_CHUNKED_REQUEST_WIRE_BYTES)?;
         self.validate(request.protocol_version, &request.session_id, &request.incarnation)?;
         if !chunked_method(request.method) || bytes.len() <= self.request_bytes {
@@ -255,13 +255,13 @@ fn decode<T: DeserializeOwned>(bytes: &[u8], limit: usize) -> Result<T> {
     serde_json::from_slice(bytes).map_err(|_| refusal(RemoteProtocolRefusal::InvalidEnvelope))
 }
 
-fn validate_decoded_payload(bytes: &[u8], method: RpcMethod) -> Result<()> {
+fn validate_decoded_payload(bytes: &[u8]) -> Result<()> {
     let envelope: Value = serde_json::from_slice(bytes)
         .map_err(|_| refusal(RemoteProtocolRefusal::InvalidEnvelope))?;
     let params =
         envelope.get("params").ok_or_else(|| refusal(RemoteProtocolRefusal::InvalidEnvelope))?;
     let (decoded_bytes, largest_string) = decoded_size(params);
-    let limit = decoded_request_limit(method);
+    let limit = MAX_CHUNKED_REQUEST_BYTES;
     if largest_string > limit || decoded_bytes > limit + MAX_CHUNKED_REQUEST_FRAMING_BYTES {
         return Err(refusal(RemoteProtocolRefusal::FrameTooLarge));
     }
@@ -358,14 +358,7 @@ fn refusal(reason: RemoteProtocolRefusal) -> Error {
 }
 
 fn chunked_method(method: RpcMethod) -> bool {
-    matches!(method, RpcMethod::RepositoryMutation | RpcMethod::RepositoryLfsStore)
-}
-
-fn decoded_request_limit(method: RpcMethod) -> usize {
-    match method {
-        RpcMethod::RepositoryLfsStore => MAX_LFS_STORE_BASE64_BYTES,
-        _ => MAX_CHUNKED_REQUEST_BYTES,
-    }
+    method == RpcMethod::RepositoryMutation
 }
 
 fn transfer_method(bytes: &[u8]) -> Result<RpcMethod> {
@@ -418,7 +411,8 @@ impl RequestTransferBudget {
         let limit = match self.limit {
             Some(limit) => limit,
             None => {
-                let limit = decoded_request_limit(transfer_method(bytes)?);
+                transfer_method(bytes)?;
+                let limit = MAX_CHUNKED_REQUEST_BYTES;
                 self.limit = Some(limit);
                 limit
             }

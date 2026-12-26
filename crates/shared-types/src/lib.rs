@@ -832,10 +832,13 @@ pub struct LfsDownloadRequest {
     pub allow_server: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_storage: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instead_of: Option<String>,
     pub blob_oid: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_name: Option<String>,
-    pub preview: LfsPreviewUse,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<LfsPreviewUse>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -853,6 +856,24 @@ pub struct RemoteLfsDownloadInfo {
     pub oid: String,
     pub size: u64,
     pub endpoint_url: String,
+    pub named_by_repository: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LeftLfsFile {
+    pub path: String,
+    pub blob_oid: String,
+    pub oid: String,
+    pub size: u64,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LfsPart {
+    pub offset: u64,
+    pub bytes_base64: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1742,10 +1763,20 @@ pub struct FetchOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum LfsAllowance {
+    Server(String),
+    ServerInside(String),
+    Storage(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct PushRequest {
     pub remote_name: String,
     pub branch_name: String,
+    #[serde(default)]
+    pub lfs_allowed: Vec<LfsAllowance>,
 }
 
 pub fn branch_push_ref(branch_name: &str) -> String {
@@ -1769,6 +1800,8 @@ pub struct PushRefspecRequest {
     pub expected_remote_oid: Option<String>,
     #[serde(default)]
     pub no_verify: bool,
+    #[serde(default)]
+    pub lfs_allowed: Vec<LfsAllowance>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

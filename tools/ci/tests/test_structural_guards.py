@@ -130,5 +130,32 @@ class ScrollAtomTests(unittest.TestCase):
         self.assertEqual(guards.check_scroll_atoms(read, listing), [])
 
 
+
+class LfsProgramTests(unittest.TestCase):
+    FILTER = 'const LFS_PROGRAM: &str = "git-lfs"; fn f() { program.ends_with(LFS_PROGRAM) }'
+
+    def check(self, source):
+        return guards.check_lfs_program(*fixture({guards.LFS_FILTER_PATH: self.FILTER, VIEW: source}))
+
+    def test_only_the_comparison_passes(self):
+        self.assertEqual(self.check('const TYPE: &str = "application/vnd.git-lfs+json";'), [])
+
+    def test_a_started_program_fails(self):
+        for source in ('Command::new("git-lfs")', 'spawn("/usr/bin/git-lfs smudge")', 'sh("git lfs pull")'):
+            self.assertEqual(len(self.check(source)), 1)
+
+    def test_empty_tree_fails(self):
+        self.assertTrue(guards.check_lfs_program(*fixture({})))
+
+    def test_a_second_use_of_the_name_fails(self):
+        files = {guards.LFS_FILTER_PATH: self.FILTER + ' fn g() { spawn(LFS_PROGRAM) }'}
+        self.assertEqual(len(guards.check_lfs_program(*fixture(files))), 1)
+
+    def test_live_tree_starts_no_git_lfs(self):
+        read, listing = guards.tree_reader(guards.ROOT)
+        self.assertGreater(len(listing), 0)
+        self.assertEqual(guards.check_lfs_program(read, listing), [])
+
+
 if __name__ == '__main__':
     unittest.main()

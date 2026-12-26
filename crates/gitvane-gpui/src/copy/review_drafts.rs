@@ -93,6 +93,14 @@ pub const REVIEW_UNSENT_MESSAGE_REWRITE: &str = "Commit message rewrite";
 pub const REVIEW_UNSENT_PATCH: &str = "Pasted patch";
 pub const CONFLICT_CHOICES_LOST: &str = "Conflict choices were not kept";
 
-pub fn conflict_choices_lost(path: &str) -> String {
-    format!("{path} changed on disk. Open it in the conflict view and choose again.")
+const LOST_CHOICES_NAMED: usize = 3;
+
+pub fn conflict_choices_lost(paths: &[String]) -> String {
+    let named = paths.len().min(LOST_CHOICES_NAMED);
+    let mut names = paths[..named].join(", ");
+    if paths.len() > named {
+        names = format!("{names} and {} more", paths.len() - named);
+    }
+    let them = if paths.len() == 1 { "it" } else { "them" };
+    format!("{names} changed on disk. Open {them} in the conflict view and choose again.")
 }

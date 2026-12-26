@@ -1,5 +1,5 @@
 use crate::checkout_filters::require_unfiltered_checkout;
-use git2::{Index, IndexEntry, Oid, Repository, build::CheckoutBuilder};
+use git2::{DiffOptions, Index, IndexEntry, Oid, Repository, Tree, build::CheckoutBuilder};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 
@@ -23,20 +23,29 @@ pub(crate) fn resolve_merge_conflicts(
     repository: &Repository,
     index: &mut Index,
 ) -> Result<Vec<String>> {
-    resolve_merge_conflicts_with_checkout(repository, index, true)
+    resolve_merge_conflicts_with_checkout(repository, index, true, None)
+}
+
+pub(crate) fn resolve_untouched_merge_conflicts(
+    repository: &Repository,
+    index: &mut Index,
+    written: &Tree<'_>,
+) -> Result<Vec<String>> {
+    resolve_merge_conflicts_with_checkout(repository, index, true, Some(written))
 }
 
 pub(crate) fn resolve_merge_conflicts_in_memory(
     repository: &Repository,
     index: &mut Index,
 ) -> Result<Vec<String>> {
-    resolve_merge_conflicts_with_checkout(repository, index, false)
+    resolve_merge_conflicts_with_checkout(repository, index, false, None)
 }
 
 fn resolve_merge_conflicts_with_checkout(
     repository: &Repository,
     index: &mut Index,
     checkout_resolutions: bool,
+    written: Option<&Tree<'_>>,
 ) -> Result<Vec<String>> {
     let mut resolutions = Vec::new();
     let mut source_bytes = 0usize;
@@ -60,6 +69,11 @@ fn resolve_merge_conflicts_with_checkout(
             continue;
         };
         if !safe_path(path) {
+            continue;
+        }
+        if let Some(written) = written
+            && differs_from(repository, written, path)?
+        {
             continue;
         }
         let base = repository.find_blob(ancestor.id).map_err(|error| git_err(OPERATION, error))?;
@@ -126,6 +140,15 @@ fn resolve_merge_conflicts_with_checkout(
         index.write().map_err(|error| git_err(OPERATION, error))?;
     }
     Ok(paths)
+}
+
+fn differs_from(repository: &Repository, tree: &Tree<'_>, path: &str) -> Result<bool> {
+    let mut options = DiffOptions::new();
+    options.pathspec(path).disable_pathspec_match(true);
+    let changes = repository
+        .diff_tree_to_workdir(Some(tree), Some(&mut options))
+        .map_err(|error| git_err(OPERATION, error))?;
+    Ok(changes.deltas().len() > 0)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -624,7 +624,11 @@ impl RemoteSession for HeadlessSession {
             let token =
                 Arc::clone(recover_lock(&self.waiting).entry(endpoint.clone()).or_default());
             let ended = Cancellation::clone(&token);
-            let _writing = write.then_some(token);
+            let fetch = matches!(
+                operation,
+                RepositoryOperation::Transport(TransportOperation::Fetch { .. })
+            );
+            let _writing = (write && !fetch).then_some(token);
             let gone = || {
                 if !write {
                     return Error::RemotePeerClosed;
@@ -637,7 +641,7 @@ impl RemoteSession for HeadlessSession {
             tokio::select! {
                 biased;
                 () = self.closing.cancelled() => Err(gone()),
-                () = ended.cancelled() => Err(gone()),
+                () = ended.cancelled(), if write => Err(gone()),
                 response = live.request_grant(grant, operation, cancellation) => response,
             }
         })

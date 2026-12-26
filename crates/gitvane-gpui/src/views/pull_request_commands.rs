@@ -2,7 +2,7 @@ use std::path::Path;
 
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gpui::{AsyncApp, Context, Entity, WeakEntity};
-use shared_errors::{Error, Result};
+use shared_errors::{Error, Result, TransportCause, local_network_hint};
 use shared_types::provider::{ProviderMergeOptions, ProviderReviewerCandidate};
 
 use crate::copy;
@@ -80,10 +80,19 @@ pub fn pull_request_command_work(
     }
 }
 
-fn unreachable_host(error: &Error) -> Option<&str> {
+fn no_connection_detail(error: &Error) -> Option<String> {
     match error {
-        Error::Dispatch { source, .. } => unreachable_host(source),
-        Error::Transport { host, .. } => Some(host),
+        Error::Dispatch { source, .. } => no_connection_detail(source),
+        Error::Transport {
+            host,
+            cause:
+                cause @ (TransportCause::Dns | TransportCause::Unreachable | TransportCause::TimedOut),
+            ..
+        } => Some(format!(
+            "{}{}",
+            copy::pr_provider_unreachable(host),
+            local_network_hint(host, *cause)
+        )),
         _ => None,
     }
 }
@@ -125,11 +134,8 @@ pub fn spawn_pull_request_command<V: 'static>(
                     None,
                     cx,
                 ),
-                Err(error) => match unreachable_host(&error) {
-                    Some(host) => {
-                        let detail = copy::pr_provider_unreachable(host);
-                        messages.push(failure_summary, Some(detail), cx)
-                    }
+                Err(error) => match no_connection_detail(&error) {
+                    Some(detail) => messages.push(failure_summary, Some(detail), cx),
                     None => messages.push_error(failure_summary, &error, cx),
                 },
             });

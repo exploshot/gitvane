@@ -3,12 +3,14 @@
 #include <poll.h>
 #include <sched.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
@@ -46,13 +48,16 @@
 #define SHELL_DESCRIPTOR_LIMIT 1024
 #define SHELL_CGROUP "/sys/fs/cgroup/gitvane-shell"
 #define SHELL_TASK_CGROUP_PREFIX "/sys/fs/cgroup/gitvane-task-"
-#define SHELL_CLOSED_MARKER "/run/gitvane/shell-closed"
+#define SHELL_RESERVE_SHARE_DIVISOR 2
 #define SHELL_PIDS_MAX "512"
 #define SHELL_WORKTREE "/worktree"
 #define SHELL_PROGRAM "/bin/sh"
 
 static int drop_agent_capabilities(int diagnostic);
 static int task_memory_ceiling(uint64_t totalram, uint64_t unit, uint64_t *ceiling);
+static int stop_task_cgroup(const char *cgroup, const char **failed);
+
+static atomic_int *shell_closed;
 
 static int shell_write_all(int fd, const void *buffer, size_t length)
 {
@@ -123,39 +128,34 @@ static void shell_window(const uint8_t *bytes, struct winsize *size)
     size->ws_col = (unsigned short)columns;
 }
 
-static int shell_cgroup_empty(void)
-{
-    FILE *procs = fopen(SHELL_CGROUP "/cgroup.procs", "r");
-    if (procs == NULL) { return 0; }
-    long process;
-    int found = fscanf(procs, "%ld", &process) == 1;
-    int failed = ferror(procs);
-    if (fclose(procs) != 0) { return 0; }
-    return !found && !failed;
-}
-
 static int shell_stop(void)
 {
     if (access(SHELL_CGROUP, F_OK) != 0) { return errno == ENOENT ? 0 : -1; }
-    if (shell_write_text(SHELL_CGROUP "/cgroup.kill", "1") != 0) { return -1; }
-    for (int attempt = 0; attempt < SHELL_SETTLE_POLLS; attempt++) {
-        if (shell_cgroup_empty()) { return 0; }
-        if (poll(NULL, 0, SHELL_POLL_MS) < 0 && errno != EINTR) { return -1; }
-    }
-    return -1;
+    const char *failed = NULL;
+    return stop_task_cgroup(SHELL_CGROUP, &failed);
+}
+
+static int run_shell_closed(void)
+{
+    return shell_closed == NULL || atomic_load(shell_closed) != 0;
 }
 
 static int close_run_shell(void)
 {
-    int marker = open(SHELL_CLOSED_MARKER, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
-    int marked = marker >= 0 && close(marker) == 0;
-    int stopped = shell_stop();
-    return marked && stopped == 0 ? 0 : -1;
+    if (shell_closed != NULL) { atomic_store(shell_closed, 1); }
+    return shell_stop();
 }
 
 static int open_run_shell_gate(void)
 {
-    return unlink(SHELL_CLOSED_MARKER) == 0 || errno == ENOENT ? 0 : -1;
+    if (shell_closed == NULL) {
+        void *shared = mmap(NULL, sizeof(*shell_closed), PROT_READ | PROT_WRITE,
+            MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+        if (shared == MAP_FAILED) { return -1; }
+        shell_closed = shared;
+    }
+    atomic_store(shell_closed, 0);
+    return 0;
 }
 
 static int shell_prepare_cgroup(void)
@@ -165,8 +165,10 @@ static int shell_prepare_cgroup(void)
     uint64_t ceiling;
     if (sysinfo(&memory) != 0
         || task_memory_ceiling(memory.totalram, memory.mem_unit, &ceiling) != 0) { return -1; }
+    uint64_t reserve = (uint64_t)memory.totalram * memory.mem_unit - ceiling;
     char value[32];
-    int length = snprintf(value, sizeof(value), "%llu", (unsigned long long)ceiling);
+    int length = snprintf(value, sizeof(value), "%llu",
+        (unsigned long long)(reserve / SHELL_RESERVE_SHARE_DIVISOR));
     if (length <= 0 || (size_t)length >= sizeof(value)) { return -1; }
     if (shell_write_text(SHELL_CGROUP "/pids.max", SHELL_PIDS_MAX) != 0) { return -1; }
     return shell_write_text(SHELL_CGROUP "/memory.max", value);
@@ -281,9 +283,7 @@ static void shell_child(int terminal, int status, pid_t service)
         || shell_write_text(SHELL_CGROUP "/cgroup.procs", "0") != 0) {
         shell_fail(status, SHELL_REFUSED_FAILED);
     }
-    if (access(SHELL_CLOSED_MARKER, F_OK) == 0 || errno != ENOENT) {
-        shell_fail(status, SHELL_REFUSED_NO_RUN);
-    }
+    if (run_shell_closed()) { shell_fail(status, SHELL_REFUSED_NO_RUN); }
     int isolated = shell_isolate(service);
     if (isolated != 0) { shell_fail(status, (uint8_t)isolated); }
     if (setsid() < 0 || ioctl(terminal, TIOCSCTTY, 0) != 0
@@ -341,19 +341,17 @@ static int shell_pump(int channel, int master, pid_t child, int *status, int *re
     int drained_after_exit = 0;
     for (;;) {
         struct pollfd streams[2] = {
-            { .fd = channel, .events = offset == length ? POLLIN : 0 },
+            { .fd = channel, .events = offset == length ? POLLIN | POLLRDHUP : POLLRDHUP },
             { .fd = master, .events = offset == length ? POLLIN : POLLIN | POLLOUT }
         };
         int ready = poll(streams, 2, SHELL_POLL_MS);
         if (ready < 0 && errno == EINTR) { continue; }
         if (ready < 0) { return -1; }
-        if (streams[0].revents & (POLLERR | POLLNVAL)) { return -1; }
+        if (streams[0].revents & (POLLERR | POLLNVAL | POLLHUP | POLLRDHUP)) { return -1; }
         if (streams[0].revents & POLLIN) {
             offset = 0;
             length = 0;
             if (shell_host_packet(channel, master, pending, &length) != 0) { return -1; }
-        } else if (streams[0].revents & POLLHUP) {
-            return -1;
         }
         if (offset < length) {
             ssize_t written = write(master, pending + offset, length - offset);
@@ -390,7 +388,7 @@ static int shell_pump(int channel, int master, pid_t child, int *status, int *re
 
 static int shell_finish(int channel, int status)
 {
-    if (access(SHELL_CLOSED_MARKER, F_OK) == 0) {
+    if (run_shell_closed()) {
         return shell_send(channel, SHELL_GUEST_ENDED, NULL, 0);
     }
     int code = WIFEXITED(status) ? WEXITSTATUS(status)
@@ -469,7 +467,10 @@ static pid_t start_run_shell(int channel, const uint8_t *frame, uint32_t length,
     const uint8_t *identity, pid_t active, int busy,
     const int *inherited, size_t inherited_count)
 {
-    if (identity == NULL || !shell_frame_accepted(frame, length, identity)) { return -1; }
+    if (identity == NULL) {
+        return shell_refuse(channel, SHELL_REFUSED_NO_RUN) == 0 ? 0 : -1;
+    }
+    if (!shell_frame_accepted(frame, length, identity)) { return -1; }
     if (busy || active <= 0) {
         return shell_refuse(channel, busy ? SHELL_REFUSED_BUSY : SHELL_REFUSED_NO_RUN) == 0
             ? 0 : -1;
@@ -481,5 +482,6 @@ static pid_t start_run_shell(int channel, const uint8_t *frame, uint32_t length,
         }
         _exit(shell_bridge(channel, frame + PROFILE_PAYLOAD_OFFSET, active) == 0 ? 0 : 1);
     }
+    if (bridge < 0) { return shell_refuse(channel, SHELL_REFUSED_FAILED) == 0 ? 0 : -1; }
     return bridge;
 }

@@ -3044,8 +3044,10 @@ static int execute(int channel, const struct task *task, int input_channel)
         if (kill(-child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
         if (!exited && kill(child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
         if (!exited && waitpid(child, NULL, 0) < 0) { return -1; }
-        if (close_run_shell() != 0) { report_step("run shell did not stop"); }
-        if (task->agent_overlay && merge_agent_overlay(cgroup, child) < 0) { return -1; }
+        int shell_stopped = close_run_shell() == 0;
+        if (!shell_stopped) { report_step("run shell did not stop"); }
+        if (task->agent_overlay
+            && (!shell_stopped || merge_agent_overlay(cgroup, child) < 0)) { return -1; }
         if (cancelled) {
             if (monotonic_ms(&terminal_deadline_ms) != 0) { return -1; }
             terminal_deadline_ms += TERMINAL_EXPIRY_SIGNAL_MS;
@@ -3069,10 +3071,11 @@ static int execute(int channel, const struct task *task, int input_channel)
         : WIFSIGNALED(status) ? -WTERMSIG(status) : -1;
     if (process_cap_exceeded(cgroup) != 0) { code = PROCESS_CAP_EXIT_CODE; }
     int merge_result = 0;
-    if (close_run_shell() != 0) { report_step("run shell did not stop"); }
+    int shell_stopped = close_run_shell() == 0;
+    if (!shell_stopped) { report_step("run shell did not stop"); }
     if (task->agent_overlay) {
         report_step("agent overlay merge started");
-        merge_result = merge_agent_overlay(cgroup, child);
+        merge_result = shell_stopped ? merge_agent_overlay(cgroup, child) : -1;
         report_step(merge_result == 0 ? "agent overlay merge settled"
             : merge_result > 0 ? "agent overlay merge left residue"
             : "agent overlay merge failed");
@@ -3562,7 +3565,9 @@ static int serve_listener(int listener, int mcp_listener)
             pid_t reaped = waitpid(active, &status, WNOHANG);
             if (reaped == active) {
                 active = 0; active_mcp = 0; expire_profile(&profile);
-                if (close_run_shell() != 0) { report_step("run shell did not stop"); }
+                if (close_run_shell() != 0) {
+                    report_step("run shell did not stop"); close(listener); return 1;
+                }
                 if (input_channel >= 0) { close(input_channel); input_channel = -1; }
                 pending_length = 0; pending_closed = 0;
                 int recovered = recover_agent_overlays();

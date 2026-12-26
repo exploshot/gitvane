@@ -12,9 +12,9 @@ use shared_types::companion::{
     CompanionReply, CompanionRewrite, CompanionRewriteCommit, CompanionRewritePreview,
 };
 use shared_types::{
-    BranchDeleteRequest, BranchRef, JobId, PushRefspecRequest, RefKind, RemoteCommitLoss, Stack,
-    StackNodePreviewVerdict, StackOperationState, StackPreview, StashDropRequest, StatusEntry,
-    WorkingTreeStatus, Worktree,
+    BranchDeleteRequest, BranchRef, JobId, PushRefspecRequest, RefKind, RemoteCommitLoss,
+    RemoteEntry, Stack, StackNodePreviewVerdict, StackOperationState, StackPreview,
+    StashDropRequest, StatusEntry, WorkingTreeStatus, Worktree,
 };
 use team_docs::encode_hex;
 use tokio::runtime::Handle;
@@ -613,7 +613,12 @@ impl Source {
         if remote.is_default_branch != Some(false) {
             return Err(rejected(CompanionRejection::BranchProtected));
         }
-        let protection = self.protection(&request.remote_name, &remote.branch_name).await?;
+        let destination_remote = RemoteEntry {
+            name: request.remote_name.clone(),
+            sanitized_url: remote.remote_url.clone(),
+            for_pull_request: false,
+        };
+        let protection = self.protection(destination_remote, &remote.branch_name).await?;
         if protection == Some(true) {
             return Err(rejected(CompanionRejection::BranchProtected));
         }
@@ -641,28 +646,19 @@ impl Source {
         shown.planned(&local, &CompanionRewrite::LeasePush, &exact, effect)
     }
 
-    async fn protection(&self, remote_name: &str, branch: &str) -> Result<Option<bool>> {
-        let listed = self.session.read(self.path.clone(), ReadOperation::Remotes {}).await?;
-        let remote = listed
-            .into_list_remotes()?
-            .into_iter()
-            .find(|remote| remote.name == remote_name)
-            .ok_or_else(|| rejected(CompanionRejection::NoPushTarget))?;
+    async fn protection(&self, remote: RemoteEntry, branch: &str) -> Result<Option<bool>> {
         let asked = async {
             self.providers.provider().restore_once().await?;
             remote_branch_protection(&self.providers, remote, branch).await
         };
         let answer = tokio::time::timeout(REMOTE_PREVIEW_LIMIT, asked)
             .await
-            .map_err(|_| rejected(CompanionRejection::CommandTimedOut))?;
-        Ok(match answer {
-            Ok(BranchProtection::Known(protected)) => Some(protected),
-            Ok(BranchProtection::NotLinked | BranchProtection::Unsupported) => None,
-            Err(error) => {
-                tracing::warn!(code = error.code(), "branch protection is unknown");
-                None
-            }
-        })
+            .map_err(|_| rejected(CompanionRejection::CommandTimedOut))??;
+        match answer {
+            BranchProtection::Known(protected) => Ok(Some(protected)),
+            BranchProtection::NotLinked | BranchProtection::Unsupported => Ok(None),
+            BranchProtection::Unverified => Err(rejected(CompanionRejection::PushRefused)),
+        }
     }
 }
 

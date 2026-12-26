@@ -732,7 +732,14 @@ impl CompanionClient {
         repository: String,
         rewrite: CompanionRewrite,
     ) -> Result<CompanionRewritePreview> {
-        match self.request(CompanionRequest::RewritePreview { repository, rewrite }).await? {
+        match self
+            .request(CompanionRequest::RewritePreview {
+                repository,
+                rewrite,
+                shows_unchecked_protection: true,
+            })
+            .await?
+        {
             CompanionReply::RewritePreview { preview } => Ok(preview),
             _ => self.unexpected(),
         }

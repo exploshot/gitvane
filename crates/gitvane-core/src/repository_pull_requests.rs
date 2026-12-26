@@ -537,6 +537,7 @@ pub async fn resolve_linked_repository(
 pub enum BranchProtection {
     NotLinked,
     Unsupported,
+    Unverified,
     Known(bool),
 }
 
@@ -546,8 +547,15 @@ pub async fn remote_branch_protection(
     branch: &str,
 ) -> Result<BranchProtection> {
     let source = RepositorySource::Remote { remotes: vec![remote] };
-    let Some(repository) = resolve_linked_repository(environment, source).await? else {
-        return Ok(BranchProtection::NotLinked);
+    let repository = match resolve(environment, source).await? {
+        Resolved::Connected(mapped, _) => mapped.repository,
+        Resolved::Local(_)
+        | Resolved::Settled(RepositoryPullRequests::NotLinked(
+            NotLinkedReason::UnrecognizedRemotes
+            | NotLinkedReason::UnconnectedHost
+            | NotLinkedReason::UnconnectedAccount,
+        )) => return Ok(BranchProtection::NotLinked),
+        Resolved::Settled(_) => return Ok(BranchProtection::Unverified),
     };
     let connection = environment.provider().connection(&repository.connection_id).await?;
     let identity = repository_identity(connection.adapter.scope(), &repository)?;

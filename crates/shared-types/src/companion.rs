@@ -70,8 +70,8 @@ pub enum CompanionCapability {
     ChangeRepository,
     SyncRepository,
     RewriteRepository,
-    OverwriteRemote,
     StartAgents,
+    OverwriteRemote,
 }
 
 impl CompanionCapability {
@@ -390,6 +390,8 @@ pub enum CompanionRequest {
     RewritePreview {
         repository: String,
         rewrite: CompanionRewrite,
+        #[serde(default)]
+        shows_unchecked_protection: bool,
     },
     AgentOptions {
         repository: String,

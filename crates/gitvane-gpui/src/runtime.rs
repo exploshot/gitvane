@@ -1175,7 +1175,7 @@ async fn branch_protection(
     })?;
     match remote_branch_protection(&providers.environment, remote, branch).await? {
         BranchProtection::Known(protected) => Ok(protected),
-        BranchProtection::NotLinked => {
+        BranchProtection::NotLinked | BranchProtection::Unverified => {
             Err(Error::Validation { reason: crate::copy::REJECTED_PUSH_NOT_LINKED.to_owned() })
         }
         BranchProtection::Unsupported => {

@@ -145,7 +145,7 @@ pub const fn companion_permission(capability: CompanionCapability) -> Permission
             Repository,
             3,
             "Overwrite the remote",
-            "Force push over commits on the server. Face ID each time.",
+            "After a rejected push; needs fetch, pull and push too. Face ID each time.",
         ),
         CompanionCapability::StartAgents => permission(
             Agents,

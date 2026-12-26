@@ -248,6 +248,10 @@ fn run_native_rebase_with_autostash(
     let applied_step_count = if replayed_nothing {
         NO_STEPS_APPLIED
     } else {
+        let replay_base = match newbase {
+            Some(oid) => oid,
+            None => upstream,
+        };
         let (applied, _) = repo
             .graph_ahead_behind(after, replay_base)
             .map_err(|error| git_err(OPERATION, error))?;

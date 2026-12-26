@@ -134,7 +134,7 @@ fn store_failed(data_dir: PathBuf, error: Error) {
         }
         Ok(Startup::Continue | Startup::AlreadyStarting) => {
             if matches!(error, Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) {
-                return notice_window(Some(theme::NOTICE_SIZE_PX), || AlreadyRunning);
+                return notice_window(Some(theme::NOTICE_SIZE_PX), |_| false, || AlreadyRunning);
             }
         }
         Err(lost) => tracing::error!(%lost, "the previous version could not be restored"),
@@ -158,10 +158,15 @@ fn offer_update_recovery(data_dir: PathBuf, offer: RecoveryOffer) {
         Ok(None) => return,
         Err(error) => fail(STAGE_WINDOW, error),
     };
-    notice_window(None, move || UpdateRecovery::new(data_dir, app, tag, offer));
+    let view = move || UpdateRecovery::new(data_dir, app, tag, offer);
+    notice_window(None, UpdateRecovery::is_working, view);
 }
 
-fn notice_window<V: Render>(extent: Option<(f32, f32)>, view: impl FnOnce() -> V + 'static) {
+fn notice_window<V: Render>(
+    extent: Option<(f32, f32)>,
+    holds: fn(&V) -> bool,
+    view: impl FnOnce() -> V + 'static,
+) {
     application().with_assets(IconAssets).run(move |cx: &mut App| {
         gpui_component::init(cx);
         theme::apply(&Default::default(), cx);
@@ -169,11 +174,16 @@ fn notice_window<V: Render>(extent: Option<(f32, f32)>, view: impl FnOnce() -> V
             extent.map(|(width, height)| WindowBounds::centered(size(px(width), px(height)), cx));
         let options = WindowOptions { window_bounds, ..Default::default() };
         let opened = cx.open_window(options, |window, cx| {
-            window.on_window_should_close(cx, |_, cx| {
+            let view = cx.new(|_| view());
+            let shown = view.downgrade();
+            window.on_window_should_close(cx, move |_, cx| {
+                if shown.upgrade().is_some_and(|view| holds(view.read(cx))) {
+                    return false;
+                }
                 cx.quit();
                 true
             });
-            cx.new(|_| view())
+            view
         });
         match opened {
             Ok(_window) => cx.activate(true),

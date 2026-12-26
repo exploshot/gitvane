@@ -28,6 +28,11 @@ fn agent_kind(node: FlowNodeType) -> Option<RunKind> {
         | FlowNodeType::ControlAttention
         | FlowNodeType::DeliveryHarvest
         | FlowNodeType::DeliveryIntegrate
+        | FlowNodeType::ReleaseFetch
+        | FlowNodeType::ReleasePromote
+        | FlowNodeType::ReleaseTag
+        | FlowNodeType::ReleasePush
+        | FlowNodeType::ReleaseCommand
         | FlowNodeType::DeliveryCleanup => None,
     }
 }

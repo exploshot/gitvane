@@ -1013,6 +1013,10 @@ impl CompanionHost {
         if current.revision != revision {
             return Err(rejected(CompanionRejection::StateChanged));
         }
+        if current.release.is_some() {
+            let reason = shared_errors::FlowRejection::ReleaseNotAvailableHere;
+            return Err(Error::Flow { reason });
+        }
         let after = move |error: Error| match step {
             FlowStep::Approve | FlowStep::Reject => error,
             FlowStep::Resume | FlowStep::Stop => agents::after_check(error),

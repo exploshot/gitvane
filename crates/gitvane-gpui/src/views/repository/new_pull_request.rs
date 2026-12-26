@@ -28,6 +28,19 @@ impl RepositoryView {
         }
     }
 
+    pub(crate) fn open_release_pull_request(
+        &mut self,
+        source: String,
+        target: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.new_pull_request.begin_load() {
+            self.pull_request_after_push = None;
+            let head = HeadChoice { branch: source, remote: None };
+            self.load_pull_request_offer(head, (Some(target), None), None, cx);
+        }
+    }
+
     fn load_pull_request_offer(
         &mut self,
         head: HeadChoice,

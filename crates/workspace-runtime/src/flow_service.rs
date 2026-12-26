@@ -131,7 +131,7 @@ fn multiplan_revision(store: &store::SqlStore, package: &FlowPackage) -> Result<
 }
 
 pub struct FlowService {
-    store: Arc<store::SqlStore>,
+    pub(crate) store: Arc<store::SqlStore>,
     runner: Arc<dyn FlowNodeRunner>,
     admission: Option<Arc<RemoteAdmission>>,
 }
@@ -544,12 +544,33 @@ impl FlowService {
                 self.store.admit_flow_execution(execution, synchronize, flows::validate).await?
             }
         };
-        driver.driver.publish(&execution)?;
-        self.publish_admission(&execution)?;
         if repository_missing {
+            driver.driver.publish(&execution)?;
+            self.publish_admission(&execution)?;
             driver.acknowledge(&Ok(()));
             return Ok(execution);
         }
+        self.drive_admitted(driver, execution).await
+    }
+
+    pub(crate) async fn admit_and_drive(&self, execution: FlowExecution) -> Result<FlowExecution> {
+        self.runner.admit_repository(&execution.package.repository_path)?;
+        let lock = self
+            .store
+            .try_lock_flow_execution_driver(&execution.id)?
+            .ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
+        let driver = register_driver(&execution.id, lock)?;
+        let execution = self.store.admit_flow_execution(execution, false, flows::validate).await?;
+        self.drive_admitted(driver, execution).await
+    }
+
+    async fn drive_admitted(
+        &self,
+        mut driver: DriverGuard,
+        mut execution: FlowExecution,
+    ) -> Result<FlowExecution> {
+        driver.driver.publish(&execution)?;
+        self.publish_admission(&execution)?;
         let progress = self.store_progress(execution.revision, &driver, &execution);
         let driven = flow_execution::drive_with_progress(
             self.runner.as_ref(),
@@ -824,7 +845,8 @@ impl FlowService {
             (execution, true, lock)
         };
         let current_revision = execution.revision;
-        if !acknowledged || self.runner.cleanup_stopped(&execution).await.is_err() {
+        let release = execution.release.is_some();
+        if !acknowledged || (!release && self.runner.cleanup_stopped(&execution).await.is_err()) {
             if execution.state == FlowExecutionState::Unavailable {
                 self.runner.settle_local_tasks(&execution).await?;
                 return Ok(execution);
@@ -834,7 +856,7 @@ impl FlowService {
             self.runner.settle_local_tasks(&execution).await?;
             return Ok(execution);
         }
-        if execution.state == FlowExecutionState::Unavailable {
+        if execution.state == FlowExecutionState::Unavailable && !release {
             self.runner.settle_local_tasks(&execution).await?;
             return Ok(execution);
         }

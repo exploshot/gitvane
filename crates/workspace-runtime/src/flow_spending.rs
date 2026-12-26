@@ -63,6 +63,11 @@ impl FlowSpending {
                 | FlowNodeType::ControlAttention
                 | FlowNodeType::DeliveryHarvest
                 | FlowNodeType::DeliveryIntegrate
+                | FlowNodeType::ReleaseFetch
+                | FlowNodeType::ReleasePromote
+                | FlowNodeType::ReleaseTag
+                | FlowNodeType::ReleasePush
+                | FlowNodeType::ReleaseCommand
                 | FlowNodeType::DeliveryCleanup => continue,
             };
             let agent = match node.settings.provider.as_deref() {

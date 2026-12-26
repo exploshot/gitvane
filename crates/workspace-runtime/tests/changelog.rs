@@ -94,7 +94,7 @@ fn merges_are_left_out_unless_alone_and_pull_request_numbers_stay() {
 }
 
 #[test]
-fn merges_that_break_or_alone_name_a_pull_request_are_kept() {
+fn a_merge_stays_only_for_a_breaking_change_listed_nowhere_else() {
     let commit = |message: &str, is_merge: bool| ChangelogCommit {
         oid: message.to_owned(),
         message: message.to_owned(),
@@ -104,13 +104,13 @@ fn merges_that_break_or_alone_name_a_pull_request_are_kept() {
         "v1",
         "v2",
         vec![
-            commit("fix: tidy", false),
-            commit("Merge pull request #12 from a/b\n\nNew view\n\nBREAKING CHANGE: x", true),
-            commit("Merge branch 'c'\n\nFaster list\n\nSee merge request g/p!7", true),
-            commit("Merge branch 'd'\n\nBREAKING-CHANGE: y", true),
+            commit("Merge one\n\nBREAKING CHANGE: x", true),
+            commit("Merge two\n\nBREAKING-CHANGE: y", true),
+            commit("fix: tidy\n\nBREAKING CHANGE: x", false),
+            commit("Merge pull request #12 from a/b\n\nNew view", true),
         ],
     );
-    assert!(report.markdown.contains("- New view (#12)\n"));
-    assert!(report.markdown.contains("- Faster list (!7)\n"));
+    let listed = report.groups.iter().map(|group| group.commits.len()).sum::<usize>();
+    assert_eq!(listed, 2);
     assert_eq!(report.breaking_changes.len(), 2);
 }

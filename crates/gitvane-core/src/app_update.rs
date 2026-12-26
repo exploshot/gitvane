@@ -111,10 +111,10 @@ pub fn fits_channel(update: &AvailableUpdate, channel: UpdateChannel) -> bool {
 }
 
 pub fn saved_update_preferences(store: &SqlStore) -> Result<AppUpdatePreferences> {
-    Ok(match get_app_update_preferences(store)? {
-        Some(saved) => saved,
-        None => AppUpdatePreferences::default(),
-    })
+    let Some(saved) = get_app_update_preferences(store)? else {
+        return Ok(AppUpdatePreferences::default());
+    };
+    Ok(saved)
 }
 
 pub fn change_update_preferences(

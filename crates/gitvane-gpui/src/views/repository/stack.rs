@@ -33,7 +33,7 @@ use crate::runtime::{credential_warning_sink, drain_warnings};
 use crate::theme;
 use crate::views::open_external;
 
-const PREVIOUS_TIP: &str = "@{1}";
+const PREVIOUS_TIP: &str = "ORIG_HEAD";
 
 fn merged_layer_behind(error: &Error) -> Option<String> {
     match error {

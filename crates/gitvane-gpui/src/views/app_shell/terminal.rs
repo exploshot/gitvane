@@ -487,8 +487,13 @@ impl AppShell {
                     cx.notify();
                 }
             }
-            TerminalViewEvent::Ended(reason) => {
+            TerminalViewEvent::Ended => {
                 self.terminal.tabs.poll(id);
+                let Some(&TerminalTabStatus::Ended(reason)) =
+                    self.terminal.tabs.tab(id).map(TerminalTab::status)
+                else {
+                    return;
+                };
                 if matches!(reason, TerminalEndReason::Failed { .. }) {
                     let message = reason.message();
                     self.report(message.clone(), Error::Validation { reason: message }, cx);

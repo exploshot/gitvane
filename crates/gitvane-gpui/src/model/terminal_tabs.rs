@@ -1,10 +1,11 @@
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use gitvane_terminal::{GridSize, Session, SessionChange, SessionEndReason, SpawnRequest};
 
-use crate::copy;
+use crate::{copy, theme};
 
 pub fn take_whole_lines(remainder: f32, delta: f32) -> (i32, f32) {
     let total = remainder + delta;
@@ -34,6 +35,7 @@ pub enum TerminalEndReason {
     Exited { code: i32 },
     Signaled { signal: i32 },
     Failed { kind: std::io::ErrorKind },
+    AtOnce,
 }
 
 impl From<SessionEndReason> for TerminalEndReason {
@@ -52,11 +54,20 @@ impl TerminalEndReason {
             TerminalEndReason::Exited { code } => copy::terminal_exited_message(code),
             TerminalEndReason::Signaled { signal } => copy::terminal_signaled_message(signal),
             TerminalEndReason::Failed { .. } => copy::TERMINAL_SHELL_FAILED.to_owned(),
+            TerminalEndReason::AtOnce => copy::TERMINAL_ENDED_AT_ONCE.to_owned(),
         }
     }
 
     pub fn closes_tab(self) -> bool {
         matches!(self, TerminalEndReason::Exited { code: 0 })
+    }
+
+    fn after(self, age: std::time::Duration) -> Self {
+        match self {
+            TerminalEndReason::Failed { .. } => self,
+            _ if age < theme::TERMINAL_ENDED_AT_ONCE_WITHIN => TerminalEndReason::AtOnce,
+            _ => self,
+        }
     }
 }
 
@@ -108,6 +119,7 @@ pub struct TerminalTab {
     custom_name: Option<String>,
     session: Option<Session>,
     status: TerminalTabStatus,
+    started: Instant,
 }
 
 impl TerminalTab {
@@ -149,8 +161,11 @@ impl TerminalTab {
 
     pub fn poll(&mut self) -> Option<SessionChange> {
         let change = self.session.as_ref()?.change();
-        if let Some(reason) = change.ended {
-            self.status = TerminalTabStatus::Ended(reason.into());
+        if let Some(reason) = change.ended
+            && self.status == TerminalTabStatus::Running
+        {
+            let reason = TerminalEndReason::from(reason).after(self.started.elapsed());
+            self.status = TerminalTabStatus::Ended(reason);
         }
         Some(change)
     }
@@ -213,7 +228,8 @@ impl TerminalTabs {
         let (session, status) = spawn(request);
         let id = TerminalTabId(self.next_id);
         self.next_id += 1;
-        self.tabs.push(TerminalTab { id, directory, custom_name: None, session, status });
+        let started = Instant::now();
+        self.tabs.push(TerminalTab { id, directory, custom_name: None, session, status, started });
         self.active = Some(id);
         Some(id)
     }
@@ -226,6 +242,7 @@ impl TerminalTabs {
             self.closing.push(previous);
         }
         self.tabs[index].status = status;
+        self.tabs[index].started = Instant::now();
     }
 
     pub fn close(&mut self, id: TerminalTabId) {
@@ -236,7 +253,7 @@ impl TerminalTabs {
         }
         self.tabs.remove(index);
         if self.active == Some(id) {
-            self.active = self.tabs.first().map(|tab| tab.id);
+            self.active = self.tabs.get(index).or(self.tabs.last()).map(|tab| tab.id);
         }
     }
 

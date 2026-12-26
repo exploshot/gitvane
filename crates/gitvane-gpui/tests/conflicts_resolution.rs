@@ -439,11 +439,17 @@ fn a_long_conflicting_lines_text_ends_inside_the_buttons_padding() {
 #[test]
 fn a_changed_file_keeps_unchanged_hunk_choices_and_is_named() {
     let conflict = |second_theirs: &[u8]| {
-        fixture_conflict(
-            vec![hunk(b"FIRST\n", b"THEIRS_FIRST\n"), hunk(b"SECOND\n", second_theirs)],
-            b"before\nFIRST\nbetween\nSECOND\nafter\n",
-            vec![(1, 2), (3, 4)],
-        )
+        let ranges = [(1, 2), (3, 4)];
+        let mut hunks = vec![hunk(b"FIRST\n", b"THEIRS_FIRST\n"), hunk(b"SECOND\n", second_theirs)];
+        for (hunk, (start, end)) in hunks.iter_mut().zip(ranges) {
+            (hunk.ours_start, hunk.ours_end) = (start, end);
+            (hunk.theirs_start, hunk.theirs_end) = (start, end);
+        }
+        let mut conflict =
+            fixture_conflict(hunks, b"before\nFIRST\nbetween\nSECOND\nafter\n", ranges.to_vec());
+        let theirs = [&b"before\nTHEIRS_FIRST\nbetween\n"[..], second_theirs, b"after\n"].concat();
+        conflict.theirs = Some(blob(&theirs));
+        conflict
     };
     let mut model = model_of(conflict(b"THEIRS_SECOND\n"));
     assert!(model.choose_hunk(0, HunkChoice::Side(ConflictSide::Theirs)));

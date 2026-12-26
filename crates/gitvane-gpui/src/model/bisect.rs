@@ -445,6 +445,7 @@ pub struct BisectModel {
     pub stop_target: Option<String>,
     pub stop_stage: Option<BisectStopStage>,
     pub revert_confirm: Option<(String, HeadState)>,
+    loaded_worktree: Option<String>,
     pub pull_requests: Option<CommitPullRequestsOutcome>,
     pull_requests_for: Option<String>,
     pull_request_loads: LoadGate,
@@ -466,6 +467,12 @@ impl BisectModel {
         }
         self.result_seen = key;
         opens
+    }
+
+    pub fn first_load_of(&mut self, worktree_path: &str) -> bool {
+        let first = self.loaded_worktree.as_deref() != Some(worktree_path);
+        self.loaded_worktree = Some(worktree_path.to_owned());
+        first
     }
 
     pub fn open_result(&mut self) {

@@ -551,8 +551,6 @@ pub struct RepositoryView {
     bisect_result_modal: modal_focus::ModalFocus,
     bisect_tested_scroll: ScrollHandle,
     bisect_stop_modal: modal_focus::ModalFocus,
-    tag_offer: Option<shared_types::DeleteRemoteBranchRequest>,
-    tag_offer_modal: modal_focus::ModalFocus,
     bisect_run_modal: modal_focus::ModalFocus,
     identity: Option<CommitIdentity>,
     identity_absent: bool,
@@ -869,8 +867,6 @@ impl RepositoryView {
             bisect_result_modal: modal_focus::ModalFocus::new(cx),
             bisect_tested_scroll: ScrollHandle::new(),
             bisect_stop_modal: modal_focus::ModalFocus::new(cx),
-            tag_offer: None,
-            tag_offer_modal: modal_focus::ModalFocus::new(cx),
             bisect_run_modal: modal_focus::ModalFocus::new(cx),
             identity: None,
             identity_absent: false,
@@ -1244,7 +1240,6 @@ impl RepositoryView {
             || self.bisect.preview.open
             || self.bisect.result_open
             || self.bisect.stop_stage.is_some()
-            || self.tag_offer.is_some()
     }
 
     fn management_overlay(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {

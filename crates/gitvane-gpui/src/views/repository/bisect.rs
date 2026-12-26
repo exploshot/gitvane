@@ -8,6 +8,7 @@ use crate::model::{
 };
 use crate::organisms::discard_confirmation;
 use crate::runtime::bisect::BisectRunEvent;
+use crate::runtime::is_remote_path;
 
 use super::*;
 
@@ -39,14 +40,18 @@ impl RepositoryView {
     pub(super) fn sync_bisect(&mut self, data: &RepositoryData, cx: &mut Context<Self>) {
         let open_path = self.path.to_string_lossy();
         let primary = primary_bisect(&data.bisect_states, &open_path);
-        if let Some((state, _)) = primary {
-            match self.runtime.take_interrupted_bisect_run(&state.worktree_path) {
-                Ok(true) => self.warn(copy::BISECT_RUN_INTERRUPTED, None, cx),
+        if let Some((state, _)) = primary
+            && !is_remote_path(&self.path)
+            && self.bisect.first_load_of(&state.worktree_path)
+        {
+            let taking = self.runtime.take_interrupted_bisect_run(state.worktree_path.clone());
+            self.spawn_tracked(None, taking, cx, |view, outcome, cx| match outcome {
+                Ok(true) => view.warn(copy::BISECT_RUN_INTERRUPTED, None, cx),
                 Ok(false) => {}
                 Err(error) => {
-                    self.report_operation_error(copy::BISECT_RUN_ACCESS_FAILED, &error, cx)
+                    view.report_operation_error(copy::BISECT_RUN_ACCESS_FAILED, &error, cx)
                 }
-            }
+            });
         }
         let state = primary.map(|(state, _)| state);
         if let Some((generation, query)) = self.bisect.possible_range.refresh(state) {

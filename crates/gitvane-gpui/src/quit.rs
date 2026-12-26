@@ -223,10 +223,7 @@ pub fn stop_repository_runs(runtime: &RepositoryRuntime) -> RuntimeFuture<()> {
     let host = runtime.preview_host();
     let bisect_runs = runtime.end_bisect_runs();
     run_on(&runtime.handle, async move {
-        let stopping = async {
-            bisect_runs.await;
-            host?.stop_all().await
-        };
+        let stopping = async { tokio::join!(bisect_runs, async { host?.stop_all().await }).1 };
         if let Err(error) = bounded(PREVIEW_STOP_BUDGET, stopping).await {
             tracing::warn!(%error, "{PREVIEWS_NOT_STOPPED}");
         }

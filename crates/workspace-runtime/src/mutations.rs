@@ -501,7 +501,7 @@ pub enum MutationResult {
     StopBisect(Option<String>),
 
     CreateTag(TagCreateOutcome),
-    DeleteTag(()),
+    DeleteTag(String),
     BundleCreate(BundleReport),
     BundleFetch(BundleReport),
     SetRef(RefWriteOutcome),
@@ -774,7 +774,7 @@ impl MutationResult {
         into_step_bisect => StepBisect: shared_types::bisect::BisectState,
         into_stop_bisect => StopBisect: Option<String>,
         into_create_tag => CreateTag: TagCreateOutcome,
-        into_delete_tag => DeleteTag: (),
+        into_delete_tag => DeleteTag: String,
         into_bundle_create => BundleCreate: BundleReport,
         into_bundle_fetch => BundleFetch: BundleReport,
         into_set_ref => SetRef: RefWriteOutcome,

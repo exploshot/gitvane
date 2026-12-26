@@ -238,6 +238,17 @@ pub const TAG_DELETE_AT_REMOTE_TITLE: &str = "Delete the tag at the remote?";
 pub const TAG_DELETE_AT_REMOTE_WARNING: &str = "The tag is deleted on the remote for everyone.";
 pub const JOB_CHECKING_TAG: &str = "Looking for the tag at the remote";
 pub const TAG_REMOTE_CHECK_FAILED: &str = "Could not look for the tag at the remote";
+pub const JOB_DELETING_REMOTE_TAG: &str = "Deleting the tag at the remote";
+pub const REMOTE_TAG_DELETE_FAILED: &str = "Could not delete the tag at the remote";
+
+pub fn tag_at_remote_subject(remote: &str, tag: &str, object: &str, local: Option<&str>) -> String {
+    match local {
+        Some(local) => format!(
+            "{tag} at {remote} is another object ({object}) than the one deleted here ({local})"
+        ),
+        None => format!("{tag} at {remote}"),
+    }
+}
 
 pub fn tag_still_at_remote(tag: &str, remote: &str) -> String {
     format!("Tag {tag} is still at {remote} and comes back with the next fetch.")

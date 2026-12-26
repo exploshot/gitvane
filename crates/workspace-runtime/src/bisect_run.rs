@@ -359,14 +359,9 @@ pub struct BisectRunCancellation {
 }
 
 impl BisectRunCancellation {
-    pub fn channel() -> (watch::Sender<bool>, Arc<Self>) {
+    pub fn channel(ending: Option<watch::Receiver<bool>>) -> (watch::Sender<bool>, Arc<Self>) {
         let (sender, receiver) = watch::channel(false);
-        (sender, Arc::new(Self { cancellation: receiver, ending: None }))
-    }
-
-    pub fn channel_until(ending: watch::Receiver<bool>) -> (watch::Sender<bool>, Arc<Self>) {
-        let (sender, receiver) = watch::channel(false);
-        (sender, Arc::new(Self { cancellation: receiver, ending: Some(ending) }))
+        (sender, Arc::new(Self { cancellation: receiver, ending }))
     }
 }
 

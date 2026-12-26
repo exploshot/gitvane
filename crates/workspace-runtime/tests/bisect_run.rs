@@ -37,9 +37,16 @@ const ENV: git_engine::GitEnvironmentPolicy = git_engine::GitEnvironmentPolicy::
 const TRACKED_FILE: &str = "tracked";
 const RUN_TIMEOUT_SECS: u64 = 10;
 
-#[tokio::test]
-async fn an_ending_app_stops_the_test_command_and_waits_for_it() {
-    let scratch = git_fixtures::init_repo("bisect-run-ending");
+struct MarkedBisect {
+    scratch: git_fixtures::ScratchRepo,
+    state: shared_types::bisect::BisectState,
+    current: String,
+    store_scratch: tempfile::TempDir,
+    guest: Arc<dyn workspace_runtime::local_checks::LocalCheckGuest>,
+}
+
+fn marked_bisect(name: &str) -> MarkedBisect {
+    let scratch = git_fixtures::init_repo(name);
     let repo = &scratch.repo;
     let signature = git_fixtures::test_signature();
     let good = git_fixtures::commit_blob_tree(
@@ -67,16 +74,25 @@ async fn an_ending_app_stops_the_test_command_and_waits_for_it() {
     };
     let state = git_engine::start_bisect(repo_path, &request, ENV).expect("start bisect");
     let current = state.current.clone().expect("first commit to test");
+
     let store_scratch = tempfile::tempdir().expect("store scratch");
     let store = Arc::new(store::open_app_sql_store(store_scratch.path()).expect("store"));
     let common = repo.commondir().canonicalize().expect("common directory");
     let guest = host_guest(&store, &common);
+    MarkedBisect { scratch, state, current, store_scratch, guest }
+}
+
+#[tokio::test]
+async fn an_ending_app_stops_the_test_command_and_waits_for_it() {
+    let MarkedBisect { scratch, state, current, store_scratch, guest } =
+        marked_bisect("bisect-run-ending");
+    let repo_path = scratch.path();
     let started = store_scratch.path().join("started");
     let survived = store_scratch.path().join("survived");
     let command =
         format!("(sleep 3; touch '{}') & touch '{}'; wait", survived.display(), started.display());
     let (ending, watching) = watch::channel(false);
-    let (_cancel, cancellation) = BisectRunCancellation::channel_until(watching);
+    let (_cancel, cancellation) = BisectRunCancellation::channel(Some(watching));
 
     let step = bisect_run::step(
         guest.as_ref(),
@@ -377,39 +393,9 @@ impl FlowProgress for AlreadyCancelled {
 
 #[tokio::test]
 async fn cancel_and_a_time_limit_return_their_outcomes() {
-    let scratch = git_fixtures::init_repo("bisect-run-unmarked");
-    let repo = &scratch.repo;
-    let signature = git_fixtures::test_signature();
-    let good = git_fixtures::commit_blob_tree(
-        repo,
-        Some("HEAD"),
-        &[],
-        &[(TRACKED_FILE, "0")],
-        "root",
-        &signature,
-    );
-    let bad = git_fixtures::commit_child_tree(
-        repo,
-        Some("HEAD"),
-        good,
-        &[(TRACKED_FILE, "1")],
-        "bad",
-        &signature,
-    );
+    let MarkedBisect { scratch, state, current, store_scratch: _store, guest } =
+        marked_bisect("bisect-run-unmarked");
     let repo_path = scratch.path();
-    let request = BisectRequest {
-        good: good.to_string(),
-        bad: bad.to_string(),
-        first_parent: false,
-        paths: Vec::new(),
-    };
-    let state = git_engine::start_bisect(repo_path, &request, ENV).expect("start bisect");
-    let current = state.current.clone().expect("first commit to test");
-
-    let store_scratch = tempfile::tempdir().expect("store scratch");
-    let store = Arc::new(store::open_app_sql_store(store_scratch.path()).expect("store"));
-    let common = repo.commondir().canonicalize().expect("common directory");
-    let guest = host_guest(&store, &common);
 
     let timed_out = bisect_run::step(
         guest.as_ref(),
@@ -491,7 +477,7 @@ async fn automatic_run_finishes_and_reports_progress_once_per_step() {
     )
     .expect("owned bisect");
     let guest = host_guest(&store, &common);
-    let (_cancel, cancellation) = BisectRunCancellation::channel();
+    let (_cancel, cancellation) = BisectRunCancellation::channel(None);
     let setup = BisectRunSetup {
         guest: guest.as_ref(),
         repository_path: &path,
@@ -563,7 +549,7 @@ async fn a_pre_cancelled_automatic_run_marks_nothing() {
     .expect("owned bisect");
     let worktree_path = state.worktree_path.clone();
     let guest = host_guest(&store, &common);
-    let (cancel, cancellation) = BisectRunCancellation::channel();
+    let (cancel, cancellation) = BisectRunCancellation::channel(None);
     cancel.send_replace(true);
     let setup = BisectRunSetup {
         guest: guest.as_ref(),
@@ -636,7 +622,7 @@ async fn automatic_run_pauses_for_an_unconfirmed_foreign_commit() {
     assert_eq!(state.current.as_deref(), Some(foreign.to_string().as_str()));
     let worktree_path = state.worktree_path.clone();
     let guest = host_guest(&store, &common);
-    let (_cancel, cancellation) = BisectRunCancellation::channel();
+    let (_cancel, cancellation) = BisectRunCancellation::channel(None);
     let setup = BisectRunSetup {
         guest: guest.as_ref(),
         repository_path: &path,

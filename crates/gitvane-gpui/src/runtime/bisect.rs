@@ -8,13 +8,16 @@ use tokio::sync::{mpsc, watch};
 use workspace_runtime::bisect_run::{
     self, BisectRunCancellation, BisectRunEnd, BisectRunOutcome, BisectRunProgress, BisectRunSetup,
 };
+use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_execution::FlowProgress;
 use workspace_runtime::local_checks::repository_check_guest_at;
 use workspace_runtime::mutations::MutationOperation;
 
-use super::{RepositoryRuntime, RuntimeFuture, repository_text};
+use super::{RepositoryRuntime, RuntimeFuture, repository_text, run_on};
 use crate::copy;
 use crate::model::BisectRunLocation;
+
+const INTERRUPTED_RUN_OPERATION: &str = "bisect_interrupted_run";
 
 #[derive(Debug, Clone)]
 pub enum BisectRunEvent {
@@ -54,8 +57,9 @@ impl RepositoryRuntime {
         timeout_secs: u64,
         events: mpsc::UnboundedSender<BisectRunEvent>,
     ) -> (watch::Sender<bool>, RuntimeFuture<BisectRunEnd>) {
+        self.runs_ending.send_replace(false);
         let ending = self.runs_ending.subscribe();
-        let (sender, cancellation) = BisectRunCancellation::channel_until(ending.clone());
+        let (sender, cancellation) = BisectRunCancellation::channel(Some(ending.clone()));
         let future = self.on_session(move |session| async move {
             let repository_path = repository_text(&path)?.to_owned();
             let common = session.stack_identity(&path)?;
@@ -115,16 +119,16 @@ impl RepositoryRuntime {
     pub fn end_bisect_runs(&self) -> impl Future<Output = ()> + Send + use<> {
         let ending = Arc::clone(&self.runs_ending);
         ending.send_replace(true);
-        async move {
-            ending.closed().await;
-            ending.send_replace(false);
-        }
+        async move { ending.closed().await }
     }
 
-    pub fn take_interrupted_bisect_run(&self, worktree_path: &str) -> Result<bool> {
-        if self.runs_ending.receiver_count() > 0 {
-            return Ok(false);
-        }
-        git_engine::take_bisect_run_mark(worktree_path)
+    pub fn take_interrupted_bisect_run(&self, worktree_path: String) -> RuntimeFuture<bool> {
+        let running = self.runs_ending.receiver_count() > 0;
+        run_on(
+            &self.handle,
+            run_blocking(INTERRUPTED_RUN_OPERATION, move || {
+                Ok(!running && git_engine::take_bisect_run_mark(&worktree_path)?)
+            }),
+        )
     }
 }

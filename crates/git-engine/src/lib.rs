@@ -449,7 +449,7 @@ pub use switch::{
     IntegrationChangesMode, resolve_head_state, switch_with_changes, unborn_branch,
     with_integration_changes,
 };
-pub use tags::{TagTarget, create_tag, delete_tag, list_tags, tag_targets};
+pub use tags::{TagTarget, create_tag, delete_tag, list_tags, tag_object, tag_targets};
 pub use team_document_refs::{
     Converged, MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH, SkippedTeamDocumentRef, TeamDocumentReads,
     TeamDocumentUpdate, fetch_team_documents, publish_team_document, push_team_document,

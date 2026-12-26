@@ -446,11 +446,6 @@ fn main() {
                         tracing::warn!(%error);
                     }
                 }
-                if let Some(previews) = previews
-                    && let Err(error) = previews.await
-                {
-                    tracing::warn!(%error);
-                }
             }
         })
         .detach();

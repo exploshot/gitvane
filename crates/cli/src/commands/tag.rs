@@ -21,6 +21,8 @@ const CREATE_COMMAND: &str = "tag.create";
 const DEFAULT_TARGET: &str = "HEAD";
 const TAG_REF_PREFIX: &str = "refs/tags/";
 const REF_NOT_FOUND_CODE: &str = "git_ref_not_found";
+const KEPT_AT_REMOTES: &str =
+    "A remote that has this tag brings it back with the next fetch; --remote deletes it there too.";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum TagCommand {
@@ -87,28 +89,47 @@ async fn delete(
     remote: Option<String>,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    let reference = format!("{TAG_REF_PREFIX}{name}");
-    let at_remote = match remote {
-        Some(remote_name) => Some(DeleteRemoteBranchRequest {
-            expected_remote_oid: Some(tip(target, &remote_name, &reference, token).await?),
-            remote_name,
-            branch_name: reference.clone(),
-        }),
-        None => None,
+    let note = match remote {
+        Some(remote) => delete_at_remote(target, &name, remote, token).await?,
+        None => KEPT_AT_REMOTES.to_owned(),
     };
     let loss = loss_text(target, DestructiveOperation::DeleteTag { name: name.clone() }).await;
     let result = target.mutate(MutationOperation::DeleteTag { name: name.clone() }).await?;
-    expect_mutation!(&result, DeleteTag(()), DELETE_COMMAND);
-    let note = match at_remote {
-        Some(request) => {
-            let remote_name = request.remote_name.clone();
-            target.transport(TransportOperation::DeleteRemoteBranch { request }, token).await?;
-            format!("Deleted {reference} at {remote_name} too.")
-        }
-        None => kept_at_remotes(target, &reference, token).await?,
-    };
+    expect_mutation!(&result, DeleteTag(_), DELETE_COMMAND);
     let output = Output::new(DELETE_COMMAND, &result, views::tag_deleted(&name))?;
-    Ok(output.with_warning(Some(format!("{loss}\n{note}").trim_end().to_owned())))
+    Ok(output.with_warning(Some(format!("{loss}\n{note}"))))
+}
+
+async fn delete_at_remote(
+    target: &Target,
+    name: &str,
+    remote_name: String,
+    token: &TokenArgs,
+) -> Result<String, Failure> {
+    let result = target.read(ReadOperation::TagObject { name: name.to_owned() }).await?;
+    expect_read!(&result, TagObject(local), DELETE_COMMAND);
+    let reference = format!("{TAG_REF_PREFIX}{name}");
+    let at_remote = match tip(target, &remote_name, &reference, token).await {
+        Ok(object) => object,
+        Err(failure) if failure.code() == REF_NOT_FOUND_CODE => {
+            return Ok(format!("{remote_name} had no tag {name}."));
+        }
+        Err(failure) => return Err(failure),
+    };
+    if at_remote != *local {
+        let reason = format!(
+            "the tag {name} at {remote_name} is another object ({at_remote}) than the local one ({local}); nothing was deleted"
+        );
+        return Err(shared_errors::Error::Validation { reason }.into());
+    }
+    let done = format!("Deleted {reference} at {remote_name} too.");
+    let request = DeleteRemoteBranchRequest {
+        remote_name,
+        branch_name: reference,
+        expected_remote_oid: Some(at_remote),
+    };
+    target.transport(TransportOperation::DeleteRemoteBranch { request }, token).await?;
+    Ok(done)
 }
 
 async fn tip(
@@ -124,27 +145,4 @@ async fn tip(
     let response = target.transport(operation, token).await?;
     expect_variant!(&response.result, TransportResult::RemoteTip(oid), DELETE_COMMAND);
     Ok(oid.clone())
-}
-
-async fn kept_at_remotes(
-    target: &Target,
-    reference: &str,
-    token: &TokenArgs,
-) -> Result<String, Failure> {
-    let result = target.read(ReadOperation::Remotes {}).await?;
-    expect_read!(&result, Remotes(remotes), DELETE_COMMAND);
-    let mut note = String::new();
-    for remote in remotes {
-        let name = views::sanitize(&remote.name);
-        match tip(target, &remote.name, reference, token).await {
-            Ok(_) => note.push_str(&format!(
-                "{name} still has this tag and the next fetch brings it back; --remote {name} deletes it there too.\n"
-            )),
-            Err(failure) if failure.code() == REF_NOT_FOUND_CODE => {}
-            Err(failure) => {
-                note.push_str(&format!("{name} could not be asked: {}\n", failure.message()))
-            }
-        }
-    }
-    Ok(note)
 }

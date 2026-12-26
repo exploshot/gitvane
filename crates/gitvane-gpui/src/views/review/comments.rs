@@ -363,7 +363,11 @@ impl ReviewView {
             Ok(request) => request,
             Err(error) => return self.report(copy::REVIEW_SUBMIT_FAILED, &error, cx),
         };
-        let unsent = UnsentReview { verdict, body: request.body.clone(), queued: false };
+        let unsent = UnsentReview {
+            verdict,
+            body: request.body.clone(),
+            head: request.expected_head.clone(),
+        };
         match self.drafts.begin_submit(&request, verdict) {
             SubmitRoute::Draft(plan) => {
                 let submitting = self.runtime.submit_review_draft(*plan);
@@ -371,7 +375,7 @@ impl ReviewView {
             }
             SubmitRoute::Plain => self.queue_review(request, synced_repository, unsent, cx),
             SubmitRoute::Refused(reason) => {
-                self.restore_review(unsent);
+                self.restore_review(unsent, false, cx);
                 let error = Error::Validation { reason: reason.to_owned() };
                 self.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
             }
@@ -386,28 +390,155 @@ impl ReviewView {
         unsent: UnsentReview,
         cx: &mut Context<Self>,
     ) {
-        let number = request.number;
-        let verdict = unsent.verdict;
         let queueing = self.runtime.queue_provider_review(request);
-        let runtime = self.runtime.clone();
         self.spawn_tracked(None, queueing, cx, move |view, outcome, cx| match outcome {
             Ok((pull_request_id, key)) => {
                 cx.emit(ReviewEvent::OfflineStateChanged);
-                let replaying =
-                    runtime.replay_pull_request_outbox(repository.clone(), pull_request_id, number);
-                let confirmed = Box::pin(async move {
-                    replaying.await.and_then(|report| replay_held_for(report, &key)).map(|()| true)
-                });
-                let unsent = UnsentReview { queued: true, ..unsent };
-                view.track_submission(confirmed, verdict, Some(unsent), cx);
+                let queued = QueuedReview { pull_request_id, key, verdict: unsent.verdict };
+                view.deliver_review(repository, queued, true, cx);
             }
             Err(error) => {
                 view.drafts.finish_operation();
-                view.restore_review(unsent);
+                view.restore_review(unsent, false, cx);
                 view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
                 cx.emit(ReviewEvent::OfflineStateChanged);
             }
         });
+    }
+
+    pub(super) fn send_queued_review(&mut self, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository(copy::REVIEW_SUBMIT_FAILED, cx) else {
+            return;
+        };
+        if let Some(queued) = self.model.form_mut().start_sending() {
+            self.deliver_review(repository, queued, false, cx);
+        }
+    }
+
+    fn deliver_review(
+        &mut self,
+        repository: ProviderRepository,
+        queued: QueuedReview,
+        submitted: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let number = self.model.target().number;
+        let delivering = self.runtime.deliver_queued_review(repository, queued.clone(), number);
+        self.spawn_tracked(
+            copy::JOB_SUBMITTING_REVIEW,
+            delivering,
+            cx,
+            move |view, outcome, cx| {
+                if submitted {
+                    view.drafts.finish_operation();
+                }
+                view.settle_review(queued, outcome, cx);
+                view.reload_drafts_if_pending(cx);
+                cx.emit(ReviewEvent::OfflineStateChanged);
+            },
+        );
+    }
+
+    fn settle_review(
+        &mut self,
+        queued: QueuedReview,
+        outcome: shared_errors::Result<DeliveredReview>,
+        cx: &mut Context<Self>,
+    ) {
+        let (delivery, failure) = match outcome {
+            Ok(delivered) => (delivered.delivery, delivered.failure),
+            Err(error) => (ReviewDelivery::Waiting, Some(error)),
+        };
+        match delivery {
+            ReviewDelivery::Sent => {
+                self.release_sent();
+                cx.emit(ReviewEvent::Submitted {
+                    target: self.model.target().clone(),
+                    verdict: queued.verdict,
+                });
+            }
+            ReviewDelivery::Returned(entry) => {
+                let reason = entry.state.to_string();
+                self.report(copy::REVIEW_SUBMIT_FAILED, &Error::Validation { reason }, cx);
+                self.restore_entry(*entry, queued.verdict, cx);
+            }
+            ReviewDelivery::Waiting => {
+                self.model.form_mut().wait(queued);
+                let held = Error::Validation { reason: copy::OUTBOX_REPLAY_HELD.to_owned() };
+                match &failure {
+                    Some(failure) => self.report(copy::REVIEW_SUBMIT_FAILED, failure, cx),
+                    None => self.report(copy::REVIEW_SUBMIT_FAILED, &held, cx),
+                }
+            }
+        }
+    }
+
+    pub(super) fn take_back_review(&mut self, cx: &mut Context<Self>) {
+        let Some(queued) = self.model.form_mut().start_sending() else {
+            return;
+        };
+        let withdrawing = self.runtime.withdraw_queued_review(queued.clone());
+        self.spawn_tracked(None, withdrawing, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(Some(entry)) => {
+                    if entry.state != OutboxState::Queued {
+                        view.note(copy::REVIEW_MAY_HAVE_ARRIVED, MessageSeverity::Warning, cx);
+                    }
+                    view.restore_entry(entry, queued.verdict, cx);
+                }
+                Ok(None) => {
+                    view.release_sent();
+                    view.note(copy::REVIEW_ALREADY_SENT, MessageSeverity::Info, cx);
+                }
+                Err(error) => {
+                    view.model.form_mut().wait(queued);
+                    view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
+                }
+            }
+            cx.emit(ReviewEvent::OfflineStateChanged);
+            cx.notify();
+        });
+    }
+
+    fn release_sent(&mut self) {
+        let form = self.model.form_mut();
+        if form.waiting().is_some() {
+            form.release();
+            form.dismiss();
+        }
+    }
+
+    fn restore_entry(
+        &mut self,
+        entry: OutboxEntry,
+        verdict: ReviewVerdict,
+        cx: &mut Context<Self>,
+    ) {
+        let rewritten = matches!(
+            entry.state,
+            OutboxState::Conflict(
+                OutboxConflictReason::HeadMoved | OutboxConflictReason::ForcePushed
+            )
+        );
+        match entry.operation {
+            OutboxOperation::Review(submit) => {
+                let head = entry.expected_head;
+                let unsent = UnsentReview { verdict, body: submit.body, head };
+                self.restore_review(unsent, rewritten, cx);
+                if rewritten {
+                    self.refresh(cx);
+                }
+            }
+            _ => {
+                let reason = copy::OUTBOX_RESULT_UNEXPECTED.to_owned();
+                self.report(copy::REVIEW_SUBMIT_FAILED, &Error::Validation { reason }, cx);
+            }
+        }
+    }
+
+    fn note(&mut self, text: &'static str, severity: MessageSeverity, cx: &mut Context<Self>) {
+        self.messages
+            .update(cx, |messages, cx| messages.push_severity(severity, text, None, None, cx));
     }
 
     fn track_submission(
@@ -442,19 +573,7 @@ impl ReviewView {
                     Err(error) => {
                         view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
                         if let Some(unsent) = unsent {
-                            if unsent.queued {
-                                view.messages.update(cx, |messages, cx| {
-                                    let detail = copy::REVIEW_STILL_QUEUED_DETAIL.to_owned();
-                                    messages.push_severity(
-                                        MessageSeverity::Warning,
-                                        copy::REVIEW_STILL_QUEUED,
-                                        Some(detail),
-                                        None,
-                                        cx,
-                                    )
-                                });
-                            }
-                            view.restore_review(unsent);
+                            view.restore_review(unsent, false, cx);
                         }
                         if let Some(line) =
                             view.model.local_comment_refusal(&error, &view.drafts.comment_paths())
@@ -470,8 +589,12 @@ impl ReviewView {
         );
     }
 
-    fn restore_review(&mut self, unsent: UnsentReview) {
-        self.model.form_mut().give_back(unsent.verdict, unsent.body);
+    fn restore_review(&mut self, unsent: UnsentReview, rewritten: bool, cx: &mut Context<Self>) {
+        let moved = rewritten || self.current_head().is_some_and(|head| head != unsent.head);
+        self.model.form_mut().give_back(unsent.verdict, unsent.head, unsent.body, moved);
+        if moved {
+            self.note(copy::REVIEW_OLDER_HEAD, MessageSeverity::Warning, cx);
+        }
     }
 
     pub(super) fn submit_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {

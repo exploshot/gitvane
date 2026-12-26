@@ -75,6 +75,8 @@ pub enum ReviewAction {
     StepThread { forward: bool },
     OpenSubmit(ReviewVerdict),
     CommentNow,
+    SendQueuedReview,
+    TakeBackReview,
     OpenConversationComment,
     EditProviderPending,
     SubmitProviderPending(ProviderReviewAction),

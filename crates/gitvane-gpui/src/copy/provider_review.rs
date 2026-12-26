@@ -78,9 +78,15 @@ pub const REVIEW_PATCH_COLLAPSED: &str = "The provider collapsed this file and s
 pub const REVIEW_PATCH_BINARY: &str = "This is a binary file: there is no text patch";
 pub const REVIEW_PATCH_NO_TEXT: &str =
     "No text patch: the provider counts no changed lines (binary, empty or too large)";
-pub const REVIEW_STILL_QUEUED: &str = "The review is still in the outbox";
-pub const REVIEW_STILL_QUEUED_DETAIL: &str =
-    "It may still be sent from there, so submitting it again can post it twice.";
+pub const REVIEW_PATCH_OVER_LIMIT: &str =
+    "This diff is larger than GitVane reads, so no patch is shown";
+pub const REVIEW_WAITING: &str = "Your review is waiting in the outbox";
+pub const REVIEW_SEND_AGAIN: &str = "Send again";
+pub const REVIEW_TAKE_BACK: &str = "Take back into the form";
+pub const REVIEW_MAY_HAVE_ARRIVED: &str = "The review may already have reached the provider. Check the pull request before you submit it again.";
+pub const REVIEW_ALREADY_SENT: &str = "The review has already been sent";
+pub const REVIEW_OLDER_HEAD: &str =
+    "This text was written for an earlier commit of this pull request";
 pub const REVIEW_PATH_CHANGE_SEPARATOR: &str = " \u{2192} ";
 pub const REVIEW_NOTICE_SEPARATOR: &str = "  ";
 pub const REVIEW_MODE_LABEL: &str = "mode ";

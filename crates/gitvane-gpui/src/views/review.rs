@@ -17,6 +17,7 @@ use std::time::Instant;
 
 use gitvane_core::issue_intake::{IssueCursor, IssueScope};
 use gitvane_core::issue_references::ReferenceBinding;
+use gitvane_core::outbox_replay::{DeliveredReview, ReviewDelivery};
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, ClipboardItem, Context, Deferred, DispatchPhase, Entity,
@@ -26,6 +27,7 @@ use gpui::{
 };
 
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
+use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState};
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
 use workspace_runtime::agent_author::PullRequestRef;
 use workspace_runtime::pull_request_snapshot::SnapshotPriority;
@@ -59,13 +61,13 @@ use crate::model::{
     HeldComposes, InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange, LoadedReview,
     LogSubject, MarkChange, OwnershipEffect, OwnershipGapsModel, PendingRow, PreviewFile,
     PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect,
-    PullRequestBarState, PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect,
-    ReviewCheck, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewRuns,
-    ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SharedReviewFeed, SplitDrag,
-    SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite,
-    UnsavedWork, WriteKey, canvas_centre, failure_detail, files_failure_reportable, node_file,
-    ownership_window_start, patch_download_name, prepare_files, read_files, refused,
-    replay_held_for, split_status_diagnostics, thread_slot,
+    PullRequestBarState, PullRequestBarView, PullRequestCommand, QueuedReview, RangeGesture,
+    RangeSource, Rect, ReviewCheck, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode,
+    ReviewPanes, ReviewRuns, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict,
+    SharedReviewFeed, SplitDrag, SplitSide, StatusEffect, SubmitRoute, ThreadCompose,
+    ThreadComposeKind, ThreadWrite, UnsavedWork, WriteKey, canvas_centre, failure_detail,
+    files_failure_reportable, node_file, ownership_window_start, patch_download_name,
+    prepare_files, read_files, refused, split_status_diagnostics, thread_slot,
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
@@ -167,7 +169,7 @@ pub enum ReviewEvent {
 struct UnsentReview {
     verdict: ReviewVerdict,
     body: String,
-    queued: bool,
+    head: String,
 }
 
 fn requires_linked_repository(error: &Error) -> bool {
@@ -1881,6 +1883,8 @@ impl ReviewView {
                 }
             }
             ReviewAction::CancelSubmit => self.model.form_mut().close(),
+            ReviewAction::SendQueuedReview => self.send_queued_review(cx),
+            ReviewAction::TakeBackReview => self.take_back_review(cx),
             ReviewAction::DismissReviewDialog => self.dismiss_review_dialog(cx),
             ReviewAction::DismissDraftComment => self.dismiss_draft_composer(cx),
             ReviewAction::DismissDraftEdit => self.drafts.hold_inline_edit(),

@@ -2474,6 +2474,7 @@ fn missing_patch_reason(file: &ProviderChangedFile) -> &'static str {
         _ if file.binary == Some(true) => copy::REVIEW_PATCH_BINARY,
         Some(ProviderPatchGap::TooLarge) => copy::REVIEW_PATCH_TOO_LARGE,
         Some(ProviderPatchGap::Collapsed) => copy::REVIEW_PATCH_COLLAPSED,
+        Some(ProviderPatchGap::ReadLimit) => copy::REVIEW_PATCH_OVER_LIMIT,
         None if file.additions.zip(file.deletions) == Some((0, 0)) => copy::REVIEW_PATCH_NO_TEXT,
         None => copy::REVIEW_PATCH_UNAVAILABLE,
     }

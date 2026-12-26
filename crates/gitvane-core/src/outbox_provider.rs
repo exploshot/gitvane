@@ -8,7 +8,8 @@ use shared_types::provider::{
 use shared_types::review_draft_ipc::{ReviewDraftReconciliationStatus, SubmitReviewDraftRequest};
 
 use crate::outbox_replay::{
-    AnchorFate, DeliveryPresence, OutboxProvider, SendOutcome, replay_outbox,
+    AnchorFate, DeliveredReview, DeliveryPresence, OutboxProvider, SendOutcome, deliver_review,
+    replay_outbox, withdraw_review,
 };
 use crate::provider_adapter::{
     ProviderCommentWrite, ReviewSubmission, review_verdict, write_review_comment,
@@ -270,14 +271,44 @@ async fn replay_pull_request(
     pull_request_id: &str,
     number: u64,
 ) -> Result<ReplayReport, Error> {
-    let provider = ServiceOutboxProvider {
+    let provider = outbox_provider(environment, repository, number);
+    replay_outbox(environment.store(), &provider, &SystemClock, pull_request_id).await
+}
+
+fn outbox_provider<'a>(
+    environment: &'a ProviderEnvironment,
+    repository: &ProviderRepository,
+    number: u64,
+) -> ServiceOutboxProvider<'a> {
+    ServiceOutboxProvider {
         store: environment.store(),
         service: environment.provider(),
         clock: &SystemClock,
         repository: repository.clone(),
         number,
-    };
-    replay_outbox(environment.store(), &provider, &SystemClock, pull_request_id).await
+    }
+}
+
+pub async fn deliver_review_submission(
+    environment: &ProviderEnvironment,
+    repository: ProviderRepository,
+    pull_request_id: &str,
+    number: u64,
+    idempotency_key: &str,
+) -> Result<DeliveredReview, Error> {
+    let provider = outbox_provider(environment, &repository, number);
+    let _exclusive = REPLAY_LOCK.lock().await;
+    let store = environment.store();
+    deliver_review(store, &provider, &SystemClock, pull_request_id, idempotency_key).await
+}
+
+pub async fn withdraw_review_submission(
+    environment: &ProviderEnvironment,
+    pull_request_id: &str,
+    idempotency_key: &str,
+) -> Result<Option<OutboxEntry>, Error> {
+    let _exclusive = REPLAY_LOCK.lock().await;
+    withdraw_review(environment.store(), &SystemClock, pull_request_id, idempotency_key).await
 }
 
 pub async fn replay_pull_request_outbox(

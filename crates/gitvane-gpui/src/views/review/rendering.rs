@@ -1,4 +1,5 @@
 use super::*;
+use crate::element_ids::REVIEW_TAKE_BACK_ID;
 use crate::model::TextTarget;
 use crate::views::pull_request_text::{edit_text_click, pull_request_text_view};
 
@@ -284,6 +285,8 @@ impl Render for ReviewView {
                 body: compose.body(),
                 submitting: compose.saving(),
                 blocked: compose.block(),
+                note: None,
+                take_back: None,
             }),
             (None, Some(composer), _) => Some(ReviewSubmitDialog {
                 title: composer.title(),
@@ -297,20 +300,47 @@ impl Render for ReviewView {
                 body: composer.body(),
                 submitting: composer.saving(),
                 blocked: composer.block(),
+                note: None,
+                take_back: None,
             }),
-            (None, None, Some(verdict)) => Some(ReviewSubmitDialog {
-                title: verdict.dialog_title(),
-                placeholder: copy::REVIEW_BODY_PLACEHOLDER,
-                confirm_label: copy::REVIEW_SUBMIT_CONFIRM,
-                busy_label: copy::REVIEW_SUBMIT_CONFIRM,
-                confirm: ReviewAction::SubmitReview,
-                cancel: ReviewAction::CancelSubmit,
-                dismiss: ReviewAction::DismissReviewDialog,
-                type_text: ReviewAction::TypeBody,
-                body: form.body(),
-                submitting: false,
-                blocked: form.block().or_else(|| self.model.verdict_block(verdict)),
-            }),
+            (None, None, Some(verdict)) => {
+                let waiting = form.waiting().is_some();
+                Some(ReviewSubmitDialog {
+                    title: verdict.dialog_title(),
+                    placeholder: copy::REVIEW_BODY_PLACEHOLDER,
+                    confirm_label: if waiting {
+                        copy::REVIEW_SEND_AGAIN
+                    } else {
+                        copy::REVIEW_SUBMIT_CONFIRM
+                    },
+                    busy_label: copy::REVIEW_SUBMIT_CONFIRM,
+                    confirm: if waiting {
+                        ReviewAction::SendQueuedReview
+                    } else {
+                        ReviewAction::SubmitReview
+                    },
+                    cancel: ReviewAction::CancelSubmit,
+                    dismiss: ReviewAction::DismissReviewDialog,
+                    type_text: ReviewAction::TypeBody,
+                    body: form.body(),
+                    submitting: form.sending(),
+                    blocked: form
+                        .block()
+                        .or_else(|| self.model.verdict_block(verdict))
+                        .filter(|_| !waiting),
+                    note: if waiting {
+                        Some(copy::REVIEW_WAITING)
+                    } else {
+                        form.written_for_other(self.current_head().as_deref())
+                            .then_some(copy::REVIEW_OLDER_HEAD)
+                    },
+                    take_back: waiting.then(|| DraftEditorExtra {
+                        id: REVIEW_TAKE_BACK_ID.into(),
+                        label: copy::REVIEW_TAKE_BACK,
+                        action: ReviewAction::TakeBackReview,
+                    }),
+                })
+            }
             (None, None, None) => None,
         };
         let listed: &[PendingRow] = match (&self.thread_compose, dialog_composer) {

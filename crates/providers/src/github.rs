@@ -2267,7 +2267,7 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
         blob_oid: wire::optional_commit_oid(value, "sha")?,
         patch_gap: (wire::optional_flag(value, crate::forgejo::FILE_TOO_LARGE_FIELD)?
             == Some(true))
-        .then_some(shared_types::provider::ProviderPatchGap::TooLarge),
+        .then_some(shared_types::provider::ProviderPatchGap::ReadLimit),
     })
 }
 

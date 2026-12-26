@@ -470,6 +470,7 @@ pub struct ProviderChangedFile {
 pub enum ProviderPatchGap {
     Collapsed,
     TooLarge,
+    ReadLimit,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

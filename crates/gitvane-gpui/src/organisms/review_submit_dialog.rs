@@ -4,8 +4,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, ScrollRegion, SurfaceVariant, meta_text, section_title, steady_scrollbar_frame,
-    surface,
+    ActionHandler, ScrollRegion, SurfaceVariant, meta_text, muted_text, section_title,
+    steady_scrollbar_frame, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -14,7 +14,7 @@ use crate::element_ids::{
 };
 use crate::model::PendingRow;
 use crate::molecules::content_layout as layout;
-use crate::molecules::{DraftEditor, FocusTrap, draft_editor, window_layer};
+use crate::molecules::{DraftEditor, DraftEditorExtra, FocusTrap, draft_editor, window_layer};
 use crate::organisms::modal_frame;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::review_side_pane::pending_badge;
@@ -32,13 +32,16 @@ pub struct ReviewSubmitDialog<'a, A = ReviewAction> {
     pub body: &'a str,
     pub submitting: bool,
     pub blocked: Option<&'static str>,
+    pub note: Option<&'static str>,
+    pub take_back: Option<DraftEditorExtra<A>>,
 }
 
 pub fn review_submit_panel<A: Clone + 'static>(
     dialog: &ReviewSubmitDialog<'_, A>,
     on_action: &ActionHandler<A>,
 ) -> Div {
-    surface(SurfaceVariant::Menu).gap_2().child(section_title(dialog.title)).child(draft_editor(
+    let titled = surface(SurfaceVariant::Menu).gap_2().child(section_title(dialog.title));
+    titled.children(dialog.note.map(muted_text)).child(draft_editor(
         DraftEditor {
             field: REVIEW_SUBMIT_BODY_ID.into(),
             save_id: REVIEW_SUBMIT_CONFIRM_ID.into(),
@@ -50,13 +53,13 @@ pub fn review_submit_panel<A: Clone + 'static>(
             height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
             blocked: dialog.blocked,
             busy: dialog.submitting,
-            readonly: dialog.submitting,
+            readonly: dialog.submitting || dialog.take_back.is_some(),
             autofocus: true,
             type_text: dialog.type_text,
             save: dialog.confirm.clone(),
             cancel: dialog.cancel.clone(),
             dismiss: Some(dialog.dismiss.clone()),
-            extra: None,
+            extra: dialog.take_back.clone(),
         },
         on_action,
     ))

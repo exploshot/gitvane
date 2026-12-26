@@ -5,7 +5,8 @@ use record_seed::SeedStore;
 use std::sync::Mutex;
 
 use gitvane_core::outbox_replay::{
-    AnchorFate, DeliveryPresence, OutboxProvider, SendOutcome, replay_outbox,
+    AnchorFate, DeliveryPresence, OutboxProvider, ReviewDelivery, SendOutcome, deliver_review,
+    replay_outbox, withdraw_review,
 };
 use gitvane_core::review_drafts::ReviewProviderFuture;
 use providers::contract::time::Clock;
@@ -253,6 +254,49 @@ async fn force_push_pauses_approve_but_sends_comment() {
     let remaining = sql.list_outbox(key).await.expect("outbox");
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].state, OutboxState::Conflict(OutboxConflictReason::ForcePushed));
+}
+
+#[tokio::test]
+async fn after_a_failed_send_one_submit_sends_exactly_one_review() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let (sql, key) = seeded(directory.path(), PullRequestState::Open, HEAD).await;
+    let refusing =
+        FakeProvider { sent: Mutex::new(Vec::new()), reject: true, stale_approvals: false };
+    let delivered =
+        deliver_review(&sql, &refusing, &FixedClock, &key, APPROVE_KEY).await.expect("delivery");
+    let ReviewDelivery::Returned(returned) = delivered.delivery else {
+        panic!("a refused review goes back into the form");
+    };
+    sql.enqueue_outbox(key.clone(), enqueue("submitted-again", returned.operation), NOW)
+        .await
+        .expect("queued again");
+    let accepting =
+        FakeProvider { sent: Mutex::new(Vec::new()), reject: false, stale_approvals: false };
+    replay_outbox(&sql, &accepting, &FixedClock, &key).await.expect("replay");
+    assert_eq!(sent(&accepting), ["submitted-again"]);
+}
+
+#[tokio::test]
+async fn a_waiting_review_taken_back_is_not_sent_by_the_replay() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let (sql, key) = seeded(directory.path(), PullRequestState::Open, HEAD).await;
+    for (from, to) in [
+        (OutboxState::Queued, OutboxState::Sending),
+        (OutboxState::Sending, OutboxState::Uncertain),
+    ] {
+        sql.transition_outbox(key.clone(), APPROVE_KEY.to_owned(), from, to, NOW)
+            .await
+            .expect("unknown outcome");
+    }
+    let provider =
+        FakeProvider { sent: Mutex::new(Vec::new()), reject: false, stale_approvals: false };
+    let delivered =
+        deliver_review(&sql, &provider, &FixedClock, &key, APPROVE_KEY).await.expect("delivery");
+    assert!(matches!(delivered.delivery, ReviewDelivery::Waiting));
+    let taken = withdraw_review(&sql, &FixedClock, &key, APPROVE_KEY).await.expect("withdrawal");
+    assert!(taken.is_some());
+    replay_outbox(&sql, &provider, &FixedClock, &key).await.expect("replay");
+    assert_eq!(sent(&provider), [COMMENT_KEY]);
 }
 
 #[tokio::test]

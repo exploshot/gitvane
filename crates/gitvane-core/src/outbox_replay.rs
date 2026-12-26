@@ -123,6 +123,68 @@ pub async fn resolve_outbox_anchor(
         )
         .await
 }
+pub enum ReviewDelivery {
+    Sent,
+    Returned(Box<OutboxEntry>),
+    Waiting,
+}
+
+pub struct DeliveredReview {
+    pub delivery: ReviewDelivery,
+    pub failure: Option<Error>,
+}
+
+pub async fn deliver_review(
+    store: &store::SqlStore,
+    provider: &impl OutboxProvider,
+    clock: &dyn Clock,
+    pull_request_id: &str,
+    idempotency_key: &str,
+) -> Result<DeliveredReview, Error> {
+    let failure = replay_outbox(store, provider, clock, pull_request_id).await.err();
+    let delivery = match find_entry(store, pull_request_id, idempotency_key).await? {
+        None => ReviewDelivery::Sent,
+        Some(entry) => match entry.state {
+            OutboxState::Conflict(_) => {
+                discard(store, clock, &entry).await?;
+                ReviewDelivery::Returned(Box::new(entry))
+            }
+            _ => ReviewDelivery::Waiting,
+        },
+    };
+    Ok(DeliveredReview { delivery, failure })
+}
+
+pub async fn withdraw_review(
+    store: &store::SqlStore,
+    clock: &dyn Clock,
+    pull_request_id: &str,
+    idempotency_key: &str,
+) -> Result<Option<OutboxEntry>, Error> {
+    let entry = find_entry(store, pull_request_id, idempotency_key).await?;
+    if let Some(entry) = &entry {
+        discard(store, clock, entry).await?;
+    }
+    Ok(entry)
+}
+
+async fn find_entry(
+    store: &store::SqlStore,
+    pull_request_id: &str,
+    idempotency_key: &str,
+) -> Result<Option<OutboxEntry>, Error> {
+    let entries = store.list_outbox(pull_request_id.to_owned()).await?;
+    Ok(entries.into_iter().find(|entry| entry.idempotency_key == idempotency_key))
+}
+
+async fn discard(
+    store: &store::SqlStore,
+    clock: &dyn Clock,
+    entry: &OutboxEntry,
+) -> Result<(), Error> {
+    move_entry(store, clock, entry, OutboxState::Conflict(OutboxConflictReason::Discarded)).await
+}
+
 pub async fn replay_outbox(
     store: &store::SqlStore,
     provider: &impl OutboxProvider,

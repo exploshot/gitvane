@@ -77,6 +77,18 @@ fn join_keeps_both_typed_texts() {
 }
 
 #[test]
+fn undo_after_a_dropped_card_leaves_its_blocks_with_their_present_holder() {
+    let mut model = model("one");
+    model.apply(SplitAction::Select(2));
+    model.apply(SplitAction::Add);
+    model.apply(SplitAction::Rename(1, "two".to_owned()));
+    model.suggest(LISTED, suggestion(&[("a", &[1, 2, 3])])).expect("suggest");
+    model.apply(SplitAction::Join(1));
+    model.apply(SplitAction::UndoSuggestion);
+    assert_eq!(commits(&model), held(&[("one\n\ntwo", &[1, 2, 3])]));
+}
+
+#[test]
 fn a_list_changed_meanwhile_refuses_the_suggestion() {
     let mut model = model("kept");
     model.relist(listing("2222222222222222222222222222222222222222"));

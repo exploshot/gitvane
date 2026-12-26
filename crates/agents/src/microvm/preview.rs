@@ -29,6 +29,7 @@ use super::backend::{
 };
 use super::overlay::{ScratchLayer, ScratchQuota, ScratchRoot};
 pub use super::preview_forward::PreviewForwarder;
+use super::preview_forward::{Gated, set_guest_read_timeout};
 use super::session::{
     BaseViewLeaseLoader, DevicePlanRequest, InstallEgress, InstallGatewayFactory, SessionArtifacts,
     await_guest_task_close_bounded, connect_worker_stream, registry_environment,
@@ -40,6 +41,7 @@ use super::task_protocol::{
 };
 
 const TASK_RUNTIME: Duration = Duration::from_secs(60 * 60);
+const STOP_POLL: Duration = Duration::from_millis(200);
 const DEFAULT_STOP_GRACE: Duration = Duration::from_secs(5);
 const PREVIEW_COMMAND_COUNT: usize = 2;
 const LOG_CAPACITY_BYTES: usize = PREVIEW_COMMAND_COUNT * MAX_OUTPUT_BYTES;
@@ -723,11 +725,21 @@ fn launch_tasks(
     let mut protocol = GuestTaskProtocol::with_output_updates(MAX_WORKER_OUTPUT_UPDATES)?;
     protocol.acknowledge(&mut install_stream)?;
     let deadline = Instant::now() + TASK_RUNTIME + FRAME_DRAIN;
+    set_guest_read_timeout(&*install_stream, STOP_POLL)?;
+    let running = || !stopped();
     loop {
-        let (event, residue) = protocol.next(&mut install_stream, deadline)?;
+        let next =
+            protocol.next(&mut Gated { inner: &mut install_stream, open: &running }, deadline);
         if stopped() {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::GuestStreamClosed));
         }
+        let (event, residue) = match next {
+            Ok(next) => next,
+            Err(error) => {
+                state.lock().map_err(|_| invalid())?.push(error.to_string().as_bytes());
+                return Err(refused(MicroVmStage::Stream, MicroVmRefusal::PreviewInstallFailed));
+            }
+        };
         match event {
             SessionEvent::Stdout { bytes, .. } | SessionEvent::Stderr { bytes, .. } => {
                 state.lock().map_err(|_| invalid())?.push(bytes.as_slice());
@@ -756,8 +768,7 @@ fn launch_tasks(
     let reader = std::thread::Builder::new()
         .name("gitvane-preview-output".to_owned())
         .spawn(move || {
-            let started = Instant::now();
-            let deadline = started + TASK_RUNTIME + FRAME_DRAIN;
+            let deadline = Instant::now() + TASK_RUNTIME + FRAME_DRAIN;
             loop {
                 let event = protocol.next(&mut start_stream, deadline);
                 let mut state = match reader_state.lock() {
@@ -779,13 +790,15 @@ fn launch_tasks(
                         return;
                     }
                     Ok((SessionEvent::Exited { .. }, _)) => {
-                        state.time_limit = started.elapsed() >= TASK_RUNTIME;
                         state.terminal = Some(false);
                         return;
                     }
                     Ok(_) => {}
-                    Err(_) => {
-                        state.time_limit = started.elapsed() >= TASK_RUNTIME;
+                    Err(error) => {
+                        state.time_limit = matches!(
+                            error,
+                            Error::MicroVmRefused { reason: MicroVmRefusal::GuestTaskTimedOut, .. }
+                        );
                         state.terminal = Some(false);
                         return;
                     }

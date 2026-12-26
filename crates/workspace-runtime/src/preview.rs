@@ -1206,38 +1206,42 @@ impl PreviewService {
         let mut settings = self.settings(identity.clone())?;
         let readable =
             preflight_error.is_none() && !preconditions.iter().any(|reason| reason.is_image());
-        if settings.is_none() && readable {
-            match self.read_configuration(repository_path, &identity, false).await? {
-                PreviewConfigurationOutcome::Draft(draft) => {
-                    let draft = *draft;
-                    self.save_proposals(identity.clone(), draft.layers, draft.context, None)?;
-                    settings = self.settings(identity.clone())?;
+        let mut foreign_commands = false;
+        if readable {
+            let own = self.read_configuration(repository_path, &identity, false).await;
+            match &settings {
+                Some(held) => {
+                    foreign_commands = own.is_ok_and(|own| !from_revision(&own, &held.proposal))
                 }
-                PreviewConfigurationOutcome::Rejected(_) => {
-                    preconditions.push(PreviewUnavailable::Configuration)
-                }
-                PreviewConfigurationOutcome::Unavailable(reason)
-                    if preconditions.contains(&reason) => {}
-                PreviewConfigurationOutcome::Unavailable(reason) => preconditions.push(reason),
+                None => match own? {
+                    PreviewConfigurationOutcome::Draft(draft) => {
+                        let draft = *draft;
+                        self.save_proposals(identity.clone(), draft.layers, draft.context, None)?;
+                        settings = self.settings(identity.clone())?;
+                    }
+                    PreviewConfigurationOutcome::Rejected(_) => {
+                        preconditions.push(PreviewUnavailable::Configuration)
+                    }
+                    PreviewConfigurationOutcome::Unavailable(reason)
+                        if preconditions.contains(&reason) => {}
+                    PreviewConfigurationOutcome::Unavailable(reason) => preconditions.push(reason),
+                },
             }
         }
-        let draft = match readable {
-            true => self.checkout_draft(repository_path, &identity).await?,
+        let offer = match readable {
+            true => self.checkout_draft(repository_path, &identity).await.ok().flatten(),
             false => None,
         };
-        let checkout = match draft {
-            None => CheckoutFile::Absent,
-            Some(Ok(draft))
-                if settings.as_ref().is_some_and(|held| held.proposal == draft.proposal) =>
-            {
-                CheckoutFile::Used
-            }
-            Some(_) => CheckoutFile::Offered,
-        };
+        let checkout_offered = offer.is_some_and(|draft| {
+            !draft.is_ok_and(|draft| {
+                settings.as_ref().is_some_and(|held| same_commands(&held.proposal, &draft.proposal))
+            })
+        });
         let session = self.session(identity.clone())?;
         Ok(PreviewReview::Opened(Box::new(PreviewReviewState {
             identity,
-            checkout,
+            foreign_commands,
+            checkout_offered,
             settings,
             session,
             preconditions,
@@ -1859,14 +1863,7 @@ impl PreviewService {
                     return Ok(PreviewStartOutcome::Unavailable(reason));
                 }
                 Err(Error::Validation { .. }) => {
-                    let held = self.store.get_preview_session(request.identity.clone())?;
-                    let ended = [PreviewPhase::Stopped, PreviewPhase::Failed];
-                    let running = held.is_some_and(|held| !ended.contains(&held.phase));
-                    return Ok(PreviewStartOutcome::Unavailable(if running {
-                        PreviewUnavailable::Running
-                    } else {
-                        PreviewUnavailable::Session
-                    }));
+                    return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
                 }
                 Err(error) => return Err(error),
             };
@@ -2046,14 +2043,14 @@ impl PreviewService {
             Ok(guest) => guest,
             Err(error) => {
                 let mut live = self.live.lock().map_err(|_| state_error())?;
+                if let Some(output) = failed_output.get() {
+                    self.push_logs(&session.identity, vec![output.clone()])?;
+                }
                 let cancelled = match live.remove(&session.identity).ok_or_else(state_error)? {
                     PreviewWorkspace::Starting { cancelled } => cancelled,
                     _ => return Err(state_error()),
                 };
                 drop(live);
-                if let Some(output) = failed_output.get() {
-                    self.push_logs(&session.identity, vec![output.clone()])?;
-                }
                 let cleanup = self.drain_recorded_residue(
                     &session.identity,
                     session.generation,
@@ -2099,6 +2096,9 @@ impl PreviewService {
                 )?;
                 self.attach_logs(&ended.identity.clone(), &mut ended)?;
                 self.persist_session_logs(&ended)?;
+                if phase == PreviewPhase::Stopped {
+                    return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
+                }
                 return finish_cleanup(Err(error), cleanup.map(|_| ()));
             }
         };
@@ -2634,18 +2634,26 @@ impl PreviewService {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum CheckoutFile {
-    #[default]
-    Absent,
-    Offered,
-    Used,
+fn same_commands(held: &PreviewProposal, other: &PreviewProposal) -> bool {
+    (&held.project_root, &held.install, &held.start, &held.readiness)
+        == (&other.project_root, &other.install, &other.start, &other.readiness)
+}
+
+fn from_revision(own: &PreviewConfigurationOutcome, held: &PreviewProposal) -> bool {
+    match own {
+        PreviewConfigurationOutcome::Draft(draft) => same_commands(held, &draft.proposal),
+        PreviewConfigurationOutcome::Unavailable(reason) => {
+            matches!(reason, PreviewUnavailable::Revision | PreviewUnavailable::Repository)
+        }
+        PreviewConfigurationOutcome::Rejected(_) => false,
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct PreviewReviewState {
     pub identity: PreviewIdentity,
-    pub checkout: CheckoutFile,
+    pub foreign_commands: bool,
+    pub checkout_offered: bool,
     pub settings: Option<PreviewSettings>,
     pub session: PreviewSessionOutcome,
     pub preconditions: Vec<PreviewUnavailable>,

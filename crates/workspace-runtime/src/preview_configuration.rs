@@ -40,9 +40,6 @@ const MARKERS: [&str; 17] = [
     "svelte.config.ts",
     "manage.py",
     "pyproject.toml",
-    "main.py",
-    "app.py",
-    "wsgi.py",
 ];
 
 pub fn write_preview_configuration(
@@ -370,7 +367,11 @@ fn script_port(script: &str) -> Option<u16> {
 }
 
 fn config_port(config: &str) -> Option<u16> {
-    config.lines().find_map(|line| leading_port(line.trim_start().strip_prefix("port:")?))
+    let ports = config.lines().filter_map(|line| {
+        let key = line.trim_start();
+        Some((line.len() - key.len(), leading_port(key.strip_prefix("port:")?)?))
+    });
+    ports.min_by_key(|(indent, _)| *indent).map(|(_, port)| port)
 }
 
 fn detect_project(
@@ -441,14 +442,16 @@ fn detect_project(
             .ok_or(PreviewRejection::InvalidConfiguration)?;
         let manifest: toml::Value =
             toml::from_str(&text).map_err(|_| PreviewRejection::InvalidConfiguration)?;
-        if project_dependency(&manifest, "uvicorn") && has("main.py") {
+        let entry =
+            |name: &str| matches!(reader.path_entry_exists(&root_path(root, name)), Ok(true));
+        if project_dependency(&manifest, "uvicorn") && entry("main.py") {
             (
                 PYTHON_TOOLCHAIN,
                 command("python3", &["-m", "pip", "install", "-e", "."]),
                 command("python3", &["-m", "uvicorn", "main:app", "--host", "0.0.0.0"]),
                 DJANGO_PORT,
             )
-        } else if project_dependency(&manifest, "flask") && (has("app.py") || has("wsgi.py")) {
+        } else if project_dependency(&manifest, "flask") && (entry("app.py") || entry("wsgi.py")) {
             (
                 PYTHON_TOOLCHAIN,
                 command("python3", &["-m", "pip", "install", "-e", "."]),
@@ -504,15 +507,12 @@ fn detect(
     }
     let mut refusal = PreviewRejection::NoProjectDetected;
     for (root, names) in roots {
-        validate_preview_path(&root)?;
-        let detected = match detect_project(reader, &root, &names, managed_image) {
-            Err(rejection @ PreviewRejection::UnknownStartCommand) => {
-                refusal = rejection;
-                None
-            }
-            detected => detected?,
-        };
-        if let Some(proposal) = detected {
+        let detected = validate_preview_path(&root)
+            .and_then(|()| detect_project(reader, &root, &names, managed_image));
+        if let Err(rejection) = &detected {
+            refusal = *rejection;
+        }
+        if let Ok(Some(proposal)) = detected {
             let layers = vec![PreviewProposalLayer {
                 scope: ConfigurationScope::Repository,
                 proposal: proposal.clone(),

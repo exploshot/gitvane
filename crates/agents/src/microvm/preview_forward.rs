@@ -263,8 +263,10 @@ impl PreviewForwarder {
         write!(guest, "GET {route} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
             .map_err(|_| failure())?;
         set_guest_read_timeout(&*guest, PROBE_TIMEOUT)?;
+        let deadline = Instant::now() + PROBE_TIMEOUT;
+        let in_time = || Instant::now() < deadline;
         let mut status = String::new();
-        BufReader::new(guest)
+        BufReader::new(Gated { inner: guest, open: &in_time })
             .take(MAX_STATUS_LINE_BYTES)
             .read_line(&mut status)
             .map_err(|_| failure())?;
@@ -384,7 +386,21 @@ fn admit_authenticated_connection(
     Ok(())
 }
 
-fn set_guest_read_timeout(stream: &dyn VmStream, timeout: Duration) -> Result<()> {
+pub(super) struct Gated<'a, R> {
+    pub(super) inner: R,
+    pub(super) open: &'a dyn Fn() -> bool,
+}
+
+impl<R: Read> Read for Gated<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if !(self.open)() {
+            return Err(std::io::ErrorKind::ConnectionAborted.into());
+        }
+        self.inner.read(buffer)
+    }
+}
+
+pub(super) fn set_guest_read_timeout(stream: &dyn VmStream, timeout: Duration) -> Result<()> {
     let descriptor = guest_descriptor(stream)?;
     let value = libc::timeval {
         tv_sec: timeout.as_secs().try_into().map_err(|_| failure())?,

@@ -2312,7 +2312,6 @@ pub const PR_PREVIEW_REFRESH_ID: &str = "pr-preview-refresh";
 pub const PR_PREVIEW_CLOSE_ID: &str = "pr-preview-close";
 pub const PR_PREVIEW_CHECKOUT_ID: &str = "pr-preview-use-checkout";
 pub const PR_PREVIEW_BROWSER_ID: &str = "pr-preview-open-browser";
-pub const PR_PREVIEW_SHOW_ID: &str = "pr-preview-show";
 pub const PR_PREVIEW_BASE_PANEL_SELECTOR: &str = "pr-preview-base-panel";
 pub const PR_PREVIEW_BASE_SUFFIX: &str = "base";
 pub const PR_PREVIEW_COMPARISON_SELECTOR: &str = "pr-preview-comparison";

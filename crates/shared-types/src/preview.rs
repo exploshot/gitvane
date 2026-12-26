@@ -106,6 +106,7 @@ const CONFIGURATION_TOO_LARGE_TEXT: &str = "preview configuration is too large";
 const NO_PROJECT_DETECTED_TEXT: &str = "no project was detected at the preview path";
 const PROJECT_ROOT_UNAVAILABLE_TEXT: &str = "preview project root is unavailable";
 const EXPORT_EXISTS_TEXT: &str = "preview export already exists";
+const UNKNOWN_START_COMMAND_TEXT: &str = "preview start command is unknown";
 
 impl std::fmt::Display for PreviewRejection {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -129,6 +130,7 @@ impl std::fmt::Display for PreviewRejection {
             Self::NoProjectDetected => NO_PROJECT_DETECTED_TEXT,
             Self::ProjectRootUnavailable => PROJECT_ROOT_UNAVAILABLE_TEXT,
             Self::ExportExists => EXPORT_EXISTS_TEXT,
+            Self::UnknownStartCommand => UNKNOWN_START_COMMAND_TEXT,
         })
     }
 }

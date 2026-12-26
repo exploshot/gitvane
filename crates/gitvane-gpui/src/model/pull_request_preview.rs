@@ -10,7 +10,7 @@ use shared_types::preview::{
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 
 use workspace_runtime::preview::{
-    CheckoutFile, PreviewLaunch, PreviewReview, PreviewReviewState, cleanup_pending, session_active,
+    PreviewLaunch, PreviewReview, PreviewReviewState, cleanup_pending, session_active,
 };
 
 use super::preview_components::PreviewStep;
@@ -182,10 +182,8 @@ pub struct PreviewPanelView {
     pub can_refresh: bool,
     pub can_close: bool,
     pub retry: bool,
-    pub timed_out: bool,
     pub can_use_checkout: bool,
     pub can_browse: bool,
-    pub can_show: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -559,8 +557,7 @@ impl PreviewModel {
 
     pub fn begin_use_checkout(&mut self) -> Option<PreviewIdentity> {
         let opened = self.idle_opened().filter(|opened| startable(&opened.session))?;
-        let identity =
-            (opened.checkout == CheckoutFile::Offered).then(|| opened.identity.clone())?;
+        let identity = opened.checkout_offered.then(|| opened.identity.clone())?;
         self.busy = true;
         Some(identity)
     }
@@ -780,7 +777,7 @@ impl PreviewModel {
                 view.can_export = !self.busy && pending.is_none();
                 view.can_configure = self.configurable().is_some();
                 view.can_start = self.startable_identity().is_some();
-                let used = opened.checkout == CheckoutFile::Used;
+                let used = opened.foreign_commands;
                 if used {
                     view.commands.push(copy::PREVIEW_CHECKOUT_COMMANDS.to_owned());
                 }
@@ -808,10 +805,7 @@ impl PreviewModel {
                 !self.busy && opened.preconditions.iter().any(|reason| reason.is_image());
             view.installing = self.installing;
         }
-        view.can_use_checkout =
-            !self.busy && opened.checkout == CheckoutFile::Offered && startable(&opened.session);
-        view.can_show = !self.busy
-            && opened.session == PreviewSessionOutcome::Unavailable(PreviewUnavailable::Running);
+        view.can_use_checkout = !self.busy && opened.checkout_offered && startable(&opened.session);
         view.can_browse = cfg!(target_os = "linux") && !self.busy && self.live_page().is_some();
         if let Some(session) = session_of(&opened.session) {
             view.can_stop = (!self.busy || self.starting) && session_active(session);
@@ -821,7 +815,6 @@ impl PreviewModel {
             view.logs = log_tail(session);
             view.dropped_log_bytes = session.dropped_log_bytes;
             view.retry = session.phase == PreviewPhase::Failed;
-            view.timed_out = session.failure == Some(PreviewFailure::TimeLimit);
         }
     }
 }

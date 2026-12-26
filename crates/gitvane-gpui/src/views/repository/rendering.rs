@@ -193,7 +193,8 @@ impl Render for RepositoryView {
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
             .child(self.toolbar(compact, cx))
-            .children(self.operations_toolbar(cx).or_else(|| self.bisect_bar(cx)))
+            .children(self.operations_toolbar(cx))
+            .children(self.bisect_bar(cx))
             .children(self.management_toolbar(cx))
             .child(body)
             .children(self.bisect_preview_modal(cx))

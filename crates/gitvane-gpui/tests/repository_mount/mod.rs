@@ -79,12 +79,22 @@ pub fn mount<'a>(
     (shell, dashboard, window)
 }
 
+pub fn mount_with_store<'a>(
+    cx: &'a mut TestAppContext,
+    tokio: &Runtime,
+    root: &Path,
+) -> (Entity<AppShell>, Entity<DashboardView>, &'a mut VisualTestContext, Arc<SqlStore>) {
+    let (shell, dashboard, window, _, database) = mount_inner(cx, tokio, root, None);
+    (shell, dashboard, window, database)
+}
+
 pub fn mount_with_messages<'a>(
     cx: &'a mut TestAppContext,
     tokio: &Runtime,
     root: &Path,
 ) -> (Entity<AppShell>, Entity<DashboardView>, &'a mut VisualTestContext, Entity<MessageCentre>) {
-    mount_inner(cx, tokio, root, None)
+    let (shell, dashboard, window, messages, _) = mount_inner(cx, tokio, root, None);
+    (shell, dashboard, window, messages)
 }
 
 pub fn with_providers(
@@ -106,7 +116,7 @@ pub fn mount_with_terminal_sessions<'a>(
     root: &Path,
     tracker: Rc<RefCell<Vec<gitvane_terminal::Session>>>,
 ) -> (Entity<AppShell>, Entity<DashboardView>, &'a mut VisualTestContext) {
-    let (shell, dashboard, window, _) = mount_inner(cx, tokio, root, Some(tracker));
+    let (shell, dashboard, window, ..) = mount_inner(cx, tokio, root, Some(tracker));
     (shell, dashboard, window)
 }
 
@@ -115,7 +125,13 @@ fn mount_inner<'a>(
     tokio: &Runtime,
     root: &Path,
     terminal_sessions: Option<Rc<RefCell<Vec<gitvane_terminal::Session>>>>,
-) -> (Entity<AppShell>, Entity<DashboardView>, &'a mut VisualTestContext, Entity<MessageCentre>) {
+) -> (
+    Entity<AppShell>,
+    Entity<DashboardView>,
+    &'a mut VisualTestContext,
+    Entity<MessageCentre>,
+    Arc<SqlStore>,
+) {
     let data = root.join(STATE_DIRECTORY);
     let (database, session, canonical) = open_store_session(tokio, root);
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session))
@@ -141,6 +157,7 @@ fn mount_inner<'a>(
     let shell_dashboard = dashboard.clone();
     cx.update(gpui_component::init);
     let shell_messages = messages.clone();
+    let kept = Arc::clone(&database);
     let (shell, window) = cx.add_window_view(move |_, cx| {
         let shell = AppShell::new(shell_dashboard, shell_messages, cx)
             .with_repository(runtime, cx)
@@ -156,5 +173,5 @@ fn mount_inner<'a>(
             shell.repository_view().is_some_and(|view| !view.read(cx).palette_refs().is_empty())
         })
     });
-    (shell, dashboard, window, messages)
+    (shell, dashboard, window, messages, kept)
 }

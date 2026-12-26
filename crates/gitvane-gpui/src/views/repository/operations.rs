@@ -174,12 +174,12 @@ impl RepositoryView {
             }
             OperationAction::CloseIntegration => self.operations.dialog = None,
             OperationAction::SelectConflict(index) => {
-                self.with_conflicts(|c| {
+                self.with_conflicts(cx, |c| {
                     c.select(index);
                 });
                 self.reveal_conflict_hunk();
             }
-            OperationAction::ChooseSide(side) => self.with_conflicts(|c| {
+            OperationAction::ChooseSide(side) => self.with_conflicts(cx, |c| {
                 c.choose(side);
             }),
             OperationAction::ChooseHunk(hunk, pick) => {
@@ -190,27 +190,29 @@ impl RepositoryView {
                 self.pick_conflict(|c| c.toggle_hunk_line(hunk, side, line), cx)
             }
             OperationAction::SelectHunk(hunk) => {
-                self.with_conflicts(|c| {
+                self.with_conflicts(cx, |c| {
                     c.select_hunk(hunk);
                 });
                 self.reveal_conflict_hunk();
             }
             OperationAction::NextOpenConflict => {
-                self.with_conflicts(|c| {
+                self.with_conflicts(cx, |c| {
                     c.next_open();
                 });
                 self.reveal_conflict_hunk();
             }
-            OperationAction::UndoConflict => self.with_conflicts(|c| {
+            OperationAction::UndoConflict => self.with_conflicts(cx, |c| {
                 c.undo();
             }),
-            OperationAction::RedoConflict => self.with_conflicts(|c| {
+            OperationAction::RedoConflict => self.with_conflicts(cx, |c| {
                 c.redo();
             }),
-            OperationAction::ToggleAncestor => self.with_conflicts(ConflictsModel::toggle_ancestor),
+            OperationAction::ToggleAncestor => {
+                self.with_conflicts(cx, ConflictsModel::toggle_ancestor)
+            }
             OperationAction::PreviousHunk | OperationAction::NextHunk => {
                 let forward = matches!(action, OperationAction::NextHunk);
-                self.with_conflicts(|c| {
+                self.with_conflicts(cx, |c| {
                     c.step_hunk(forward);
                 });
                 self.reveal_conflict_hunk();
@@ -221,11 +223,13 @@ impl RepositoryView {
             }
             OperationAction::CloseConflicts => {
                 if self.guard_conflicts_choices(cx) {
+                    self.forget_conflict_choices(cx);
                     self.operations.close_conflicts();
                 }
             }
             OperationAction::ConfirmCloseConflicts => {
                 self.operations.conflicts_leave_confirm = false;
+                self.forget_conflict_choices(cx);
                 if std::mem::take(&mut self.conflicts_leave_resumes) {
                     cx.emit(RepositoryEvent::Discarded);
                 } else {
@@ -254,15 +258,88 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn kept_path(&self, scope: &ConflictScope) -> PathBuf {
+        match scope {
+            ConflictScope::Worktree(path) => path.clone(),
+            ConflictScope::Session(session) => PathBuf::from(&session.worktree_path),
+            ConflictScope::Repository | ConflictScope::Stash(_) => self.path.clone(),
+        }
+    }
+
+    fn keep_conflict_choices(&mut self, cx: &mut Context<Self>) {
+        self.conflict_pause = Some(cx.spawn(async move |this: WeakEntity<Self>, cx| {
+            cx.background_executor().timer(theme::CONFLICT_CHOICES_DEBOUNCE).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                let Some(conflicts) = &view.operations.conflicts else {
+                    return;
+                };
+                let path = view.kept_path(conflicts.scope());
+                match conflicts.kept_choices() {
+                    Ok(kept) => view.write_conflict_choices(path, kept, cx),
+                    Err(e) => view.report_operation_error(copy::CONFLICT_CHOICES_UNSAVED, &e, cx),
+                }
+            });
+        }));
+    }
+
+    pub(super) fn forget_conflict_choices(&mut self, cx: &mut Context<Self>) {
+        if let Some(conflicts) = &self.operations.conflicts {
+            let path = self.kept_path(conflicts.scope());
+            self.conflict_pause = None;
+            self.write_conflict_choices(path, None, cx);
+        }
+    }
+
+    pub(super) fn forget_ended_conflicts(&mut self, cx: &mut Context<Self>) {
+        let ended = matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_none())
+            && self.working.change_counts().is_some_and(|counts| counts.conflicted == 0);
+        if std::mem::replace(&mut self.conflicts_may_be_kept, !ended) && ended {
+            self.write_conflict_choices(self.path.clone(), None, cx);
+        }
+    }
+
+    fn write_conflict_choices(
+        &mut self,
+        path: PathBuf,
+        kept: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = self.conflict_write.take();
+        let (writing, finished) = self.runtime.keep_conflict_choices(path, kept, previous);
+        self.conflict_write = Some(finished);
+        self.spawn_restore(writing, cx, |view, outcome, cx| {
+            if let Err(error) = outcome {
+                view.report_operation_error(copy::CONFLICT_CHOICES_UNSAVED, &error, cx);
+            }
+        });
+    }
+
+    pub(super) fn finish_conflict_writes(&self) -> impl Future<Output = ()> + use<> {
+        let mut writing = self.conflict_write.clone();
+        async move {
+            while let Some(last) = &mut writing
+                && last.changed().await.is_ok()
+            {}
+        }
+    }
+
     fn with_rebase<T>(&mut self, apply: impl FnOnce(&mut RebaseDraft) -> T) {
         if let Some(draft) = self.operations.rebase.as_mut() {
             apply(draft);
         }
     }
 
-    fn with_conflicts<T>(&mut self, apply: impl FnOnce(&mut ConflictsModel) -> T) {
+    fn with_conflicts<T>(
+        &mut self,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut ConflictsModel) -> T,
+    ) {
         if let Some(conflicts) = self.operations.conflicts.as_mut() {
             apply(conflicts);
+            self.keep_conflict_choices(cx);
         }
     }
 
@@ -274,6 +351,7 @@ impl RepositoryView {
         if self.operations.conflicts.as_mut().is_some_and(|conflicts| !pick(conflicts)) {
             self.refuse_operation(OperationRefusal::EditCrossesConflict, cx);
         }
+        self.keep_conflict_choices(cx);
     }
 
     fn type_rebase_message(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -926,6 +1004,9 @@ impl RepositoryView {
     }
 
     fn close_finished(&mut self, ends_conflicts: bool, cx: &mut Context<Self>) {
+        if ends_conflicts {
+            self.forget_conflict_choices(cx);
+        }
         self.operations.close_finished(ends_conflicts);
         if !ends_conflicts {
             self.reread_conflicts(cx);
@@ -951,9 +1032,13 @@ impl RepositoryView {
                 self.runtime.session_conflicts(self.path.clone(), session)
             }
         };
+        let kept = self.runtime.conflict_choices(self.kept_path(&scope));
+        let loading = async move { Ok((loading.await?, kept.await)) };
         self.spawn_tracked(copy::JOB_LOADING_CONFLICTS, loading, cx, move |view, outcome, cx| {
             match outcome {
-                Ok(conflicts) => {
+                Ok((conflicts, kept)) => {
+                    let open = view.operations.conflicts.as_ref();
+                    let fresh = open.is_none_or(|open| *open.scope() != scope);
                     if !view.operations.finish_conflicts_load(epoch, scope, &conflicts) {
                         return;
                     }
@@ -963,6 +1048,17 @@ impl RepositoryView {
                         view.messages.update(cx, |messages, cx| {
                             messages.push_next_step(copy::CONFLICT_CHOICES_LOST, step, None, cx)
                         });
+                    }
+                    let restored = kept.and_then(|kept| {
+                        let open = view.operations.conflicts.as_mut();
+                        if let Some((open, kept)) = open.zip(kept.filter(|_| fresh)) {
+                            open.restore_choices(&kept)?;
+                        }
+                        view.keep_conflict_choices(cx);
+                        Ok(())
+                    });
+                    if let Err(error) = restored {
+                        view.report_operation_error(copy::CONFLICT_CHOICES_UNREAD, &error, cx);
                     }
                     view.dismiss_commit_card(cx);
                     view.settle_hover(None, cx);
@@ -1148,9 +1244,11 @@ impl RepositoryView {
     }
 
     pub(super) fn operation_toolbar_height(&self, cx: &App) -> f32 {
-        let active = matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_some())
-            || self.bisect_bar_view(cx).is_some();
-        if active { theme::sized(theme::BUTTON_H_PX) + theme::ISLAND_GAP_PX } else { 0.0 }
+        let operating = matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_some())
+            || self.loose_conflicts();
+        let bar = theme::sized(theme::BUTTON_H_PX) + theme::ISLAND_GAP_PX;
+        let bars = [operating, self.bisect_bar_view(cx).is_some()];
+        bars.into_iter().filter(|shown| *shown).map(|_| bar).sum()
     }
 
     pub(super) fn operations_toolbar(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -1158,13 +1256,19 @@ impl RepositoryView {
             return None;
         };
         let handler = self.operation_handler(cx);
-        data.operation().map(|kind| {
+        let bar = data.operation().map(|kind| {
             if self.operations.confirming_abort && data.abort_discards() {
                 sequence_abort(kind, &handler)
             } else {
                 operations_toolbar(data, self.pick_already_there(), &handler)
             }
-        })
+        });
+        bar.or_else(|| self.loose_conflicts().then(|| operations_toolbar(data, false, &handler)))
+    }
+
+    fn loose_conflicts(&self) -> bool {
+        matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_none())
+            && self.working.change_counts().is_some_and(|counts| counts.conflicted > 0)
     }
 
     fn abort_discards(&self) -> bool {
@@ -1185,6 +1289,7 @@ impl RepositoryView {
                     entity.update(cx, |view, cx| {
                         if let Some(conflicts) = view.operations.conflicts.as_mut() {
                             conflicts.edit_result(edited);
+                            view.keep_conflict_choices(cx);
                             cx.notify();
                         }
                     })
@@ -1299,6 +1404,7 @@ impl RepositoryView {
             _ => false,
         };
         if handled {
+            self.keep_conflict_choices(cx);
             self.reveal_conflict_hunk();
             cx.notify();
         }

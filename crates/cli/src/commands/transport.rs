@@ -505,7 +505,7 @@ pub async fn push_all_remotes(
     })
 }
 
-fn merge_warnings(first: Option<String>, second: Option<String>) -> Option<String> {
+pub(super) fn merge_warnings(first: Option<String>, second: Option<String>) -> Option<String> {
     match (first, second) {
         (Some(first), Some(second)) => Some(format!("{first}; {second}")),
         (first, second) => first.or(second),

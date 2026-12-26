@@ -95,4 +95,5 @@ impl SubtreeProvenanceSkips {
 pub struct SubtreePushOutcome {
     pub split_commit: String,
     pub skipped: SubtreeProvenanceSkips,
+    pub warnings: Vec<crate::PushWarning>,
 }

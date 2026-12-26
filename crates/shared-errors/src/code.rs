@@ -833,6 +833,7 @@ define_error_codes! {
     Error::LfsDownload { reason: LfsDownloadRefusal::TooManyWaiting, .. } => "lfs_download_too_many_waiting", Busy,
     Error::LfsDownload { reason: LfsDownloadRefusal::StoreUnsafe, .. } => "lfs_download_store_unsafe", Refused,
     Error::LfsDownload { reason: LfsDownloadRefusal::StoreFull, .. } => "lfs_download_store_full", Unavailable,
+    Error::LfsDownload { reason: LfsDownloadRefusal::LeftListNotKept, .. } => "lfs_download_left_list_not_kept", Internal,
     Error::LfsDownload { reason: LfsDownloadRefusal::RemoteNeedsConsent, .. } => "lfs_download_remote_needs_consent", Refused,
     Error::LfsDownload { reason: LfsDownloadRefusal::RemoteInsideNeedsConsent, .. } => "lfs_download_remote_inside_needs_consent", Refused,
     Error::LfsDownload { reason: LfsDownloadRefusal::RemoteWorkspace, .. } => "lfs_download_remote_workspace", Refused,

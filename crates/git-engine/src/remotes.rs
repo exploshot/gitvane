@@ -1943,7 +1943,7 @@ pub(crate) fn push_commit_to_url(
     push: DetachedPush<'_>,
     source: &dyn CredentialSource,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
-) -> Result<(), Error> {
+) -> Result<Option<shared_types::PushWarning>, Error> {
     let DetachedPush { url, lfs_allowed, oid, destination_ref, environment } = push;
     let branch_name = destination_ref
         .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
@@ -1974,7 +1974,7 @@ pub(crate) fn push_commit_to_url(
         environment,
     };
     let asked = || checkpoint(TransportCheckpointPhase::PushBeforeUpload);
-    lfs_push::upload_or_refuse(repo, &content, &asked)?;
+    let unchecked = lfs_push::upload_or_refuse(repo, &content, &asked)?;
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     let push_result = {
         let (mut callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Push)?;
@@ -1993,7 +1993,7 @@ pub(crate) fn push_commit_to_url(
     session.authenticated()?;
     let rejected = bounded_push_rejections(rejections.take());
     if rejected.is_empty() {
-        Ok(())
+        Ok(unchecked)
     } else {
         Err(Error::PushRejected { remote_name: url.to_owned(), rejections: rejected })
     }

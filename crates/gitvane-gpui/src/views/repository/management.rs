@@ -20,6 +20,7 @@ use crate::model::{
     ManagementBatch, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
     ManagementTab, RepositorySubview, RequestPlan, SubtreeFetchPlan, SubtreeMode, SubtreePushPlan,
     SubtreeSubmission, TeamDocumentNamePlan, TeamDocumentSyncPlan, branch_busy_blocker,
+    push_warning_lines,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
@@ -575,8 +576,11 @@ impl RepositoryView {
         );
         let working = async move {
             let settlement = pushing.await?;
-            let warning = settlement.warning;
+            let settled = settlement.warning;
             let outcome = settlement.result?.into_push_subtree()?;
+            let lines: Vec<String> =
+                settled.into_iter().chain(push_warning_lines(&outcome.warnings)).collect();
+            let warning = (!lines.is_empty()).then(|| lines.join("\n"));
             Ok((outcome.skipped.lines(), warning))
         };
         self.ref_mutations += 1;

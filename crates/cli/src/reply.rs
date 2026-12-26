@@ -3,7 +3,8 @@ use clap::error::{ContextKind, ContextValue, ErrorKind};
 use gitvane_core::remote_connections::remote_code;
 use serde::Serialize;
 use shared_errors::{
-    AiHelpRefusal, AsError, CredentialStoreUnavailableReason, Error, ErrorClass, MicroVmRefusal,
+    AgentRunError, AiHelpRefusal, AsError, BisectRejection, BranchIntegrationRejection,
+    CredentialStoreUnavailableReason, DiscardRejection, Error, ErrorClass, MicroVmRefusal,
     ModelKeyRefusal, RemoteCloneRefusal, SwitchMutationRefusal,
 };
 use shared_types::ipc_refusal::{IpcRefusal, refusal};
@@ -99,6 +100,12 @@ pub fn with_files_in_the_way_hint(failure: Failure) -> Failure {
     }
 }
 
+const CONFLICTS_NEXT_STEPS: &str = ", or run `gv conflicts list` to see them all";
+const BISECT_NEXT_STEPS: &str = "; use gv bisect start, or use git bisect run for a bisect \
+     started elsewhere or in the main checkout";
+const CHECKED_OUT_NEXT_STEPS: &str =
+    ": run gv reset <branch> <rev> --mode hard --expected-oid <current tip>";
+const MODEL_LOGIN_NEXT_STEPS: &str = ", or run gv account model login <account-id>";
 const AI_HELP_OFF_NEXT_STEPS: &str = "; configure it with gv ai set";
 const AI_HELP_CONSENT_NEXT_STEPS: &str = "; run gv ai consent <repository>";
 
@@ -116,6 +123,27 @@ fn with_error_hint(error: &Error, message: String) -> String {
         Error::CredentialStoreUnavailable {
             reason: CredentialStoreUnavailableReason::Unopenable,
         } => format!("{message}{}", sign_in_file_hint()),
+        Error::RebaseConflict { .. } | Error::MergeConflict { .. } => {
+            format!("{message}{CONFLICTS_NEXT_STEPS}")
+        }
+        Error::RepositoryIdentityChanged { path } => {
+            format!("{message}; run `gv repo grant regrant {}` to grant access", path.display())
+        }
+        Error::DiscardInterrupted { id, .. } => {
+            format!("{message}; `gv discard restore {id}` brings it back")
+        }
+        Error::Discard { reason: DiscardRejection::ForeignClone { id } } => {
+            format!("{message}; `gv discard delete {id}` removes it")
+        }
+        Error::Bisect { reason: BisectRejection::RunRequiresOwnWorktree } => {
+            format!("{message}{BISECT_NEXT_STEPS}")
+        }
+        Error::BranchIntegration {
+            reason: BranchIntegrationRejection::CheckedOutElsewhere { .. },
+        } => format!("{message}{CHECKED_OUT_NEXT_STEPS}"),
+        Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => {
+            format!("{message}{MODEL_LOGIN_NEXT_STEPS}")
+        }
         Error::AiHelp { reason: AiHelpRefusal::Off } => {
             format!("{message}{AI_HELP_OFF_NEXT_STEPS}")
         }

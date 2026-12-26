@@ -232,7 +232,7 @@ impl AppShell {
                 shell.update(cx, |shell, cx| match files {
                     Ok(files) => shell.load_remote_lfs(endpoint.into(), files, cx),
                     Err(error) => shell.messages.update(cx, |messages, cx| {
-                        messages.push_error(copy::LFS_CHECKOUT_FAILED, &error, cx)
+                        messages.push_error(copy::LFS_LEFT_LIST_FAILED, &error, cx)
                     }),
                 });
             }

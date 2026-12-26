@@ -205,7 +205,7 @@ fn render_conflict_paths(paths: &[String]) -> String {
 pub const MAX_DISPLAYED_CONFLICT_PATHS: usize = 10;
 
 pub(crate) fn render_saved_discard(id: &str) -> String {
-    format!("; the state before it is saved, `gv discard restore {id}` brings it back")
+    format!("; the state before it is saved as discard entry {id}")
 }
 
 pub fn render_conflict_location(paths: &[String]) -> String {
@@ -899,13 +899,13 @@ pub enum Error {
     RebaseRangeContainsMerge { merge_oid: String },
 
     #[error(
-        "rebase paused at {commit_oid} on conflicts{}; resolve conflicts and continue or abort, or run `gv conflicts list` to see them all",
+        "rebase paused at {commit_oid} on conflicts{}; resolve conflicts and continue or abort",
         render_conflict_location(paths)
     )]
     RebaseConflict { commit_oid: String, paths: Vec<String>, sequencer_path: PathBuf },
 
     #[error(
-        "merge paused on conflicts at HEAD {head_oid}{}; resolve conflicts and continue or abort, or run `gv conflicts list` to see them all",
+        "merge paused on conflicts at HEAD {head_oid}{}; resolve conflicts and continue or abort",
         render_conflict_location(paths)
     )]
     MergeConflict { head_oid: String, paths: Vec<String> },
@@ -1264,7 +1264,7 @@ pub enum Error {
     )]
     RepositoryNotInSession { path: Option<PathBuf> },
 
-    #[error("repository identity changed at '{}'; run `gv repo grant regrant {}` to grant access", path.display(), path.display())]
+    #[error("repository identity changed at '{}'", path.display())]
     RepositoryIdentityChanged { path: PathBuf },
 
     #[error("The repository changed on disk; reopen it.")]

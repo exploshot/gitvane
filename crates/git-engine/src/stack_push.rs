@@ -4,8 +4,8 @@ use std::{collections::BTreeSet, io::Write, path::Path};
 use git2::{Buf, ErrorCode, Oid, Remote, Repository};
 use shared_errors::{DispatchPhase, Error, StackRejection};
 use shared_types::{
-    LfsAllowance, StackSubmissionAction, StackSubmissionLayer, StackSubmissionObservedTip,
-    StackSubmissionRemoteTip,
+    LfsAllowance, PushWarning, StackSubmissionAction, StackSubmissionLayer,
+    StackSubmissionObservedTip, StackSubmissionRemoteTip,
 };
 
 use crate::{
@@ -263,17 +263,18 @@ pub fn upload_submission_content(
     remote_name: &str,
     actions: &[StackSubmissionAction],
     lfs_allowed: &[LfsAllowance],
-) -> Result<(), Error> {
+) -> Result<Vec<PushWarning>, Error> {
     let repo = open_repository(repo_path)?;
     let remote = find_remote(&repo, &validated_remote_name(remote_name)?)?;
+    let mut warnings = Vec::new();
     for action in actions {
         let StackSubmissionAction::LeasePush { layer, .. } = action else { continue };
         let branch_name = validated_branch_name(&layer.branch_name)?;
         let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
         let local_oid = canonical_oid(&layer.tip_oid, NON_CANONICAL_OID)?;
-        upload_layer(&repo, &remote, &branch_ref, local_oid, lfs_allowed)?;
+        warnings.extend(upload_layer(&repo, &remote, &branch_ref, local_oid, lfs_allowed)?);
     }
-    Ok(())
+    Ok(warnings)
 }
 
 fn upload_layer(
@@ -282,7 +283,7 @@ fn upload_layer(
     branch_ref: &str,
     local_oid: Oid,
     lfs_allowed: &[LfsAllowance],
-) -> Result<(), Error> {
+) -> Result<Option<PushWarning>, Error> {
     let content = crate::lfs_push::LfsPush {
         remote_name: remote.name().map_err(|error| git_err(OP_OPEN_FILESYSTEM_REMOTE, error))?,
         url: push_url(remote)?,

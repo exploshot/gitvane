@@ -333,9 +333,7 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
         | MutationOperation::SyncSubmoduleUrl { .. }
         | MutationOperation::UpdateSubmoduleToRecordedCommit { .. }
         | MutationOperation::RemoveSubmodule { .. }
-        | MutationOperation::CheckoutSubmoduleCommit { .. }
-        | MutationOperation::AddSubtree { .. }
-        | MutationOperation::PullSubtree { .. } => None,
+        | MutationOperation::CheckoutSubmoduleCommit { .. } => None,
     })
 }
 
@@ -391,6 +389,8 @@ fn try_transport_undo_scope(
         | TransportOperation::Push { .. }
         | TransportOperation::PushRefspec { .. }
         | TransportOperation::PushSubtree { .. }
+        | TransportOperation::AddSubtree { .. }
+        | TransportOperation::PullSubtree { .. }
         | TransportOperation::DeleteRemoteBranch { .. }
         | TransportOperation::RemoteTip { .. }
         | TransportOperation::TeamDocumentSync { .. } => None,

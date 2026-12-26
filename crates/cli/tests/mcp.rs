@@ -1302,6 +1302,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "lfs.download",
         "lfs.pull",
         "push",
+        "subtree.add",
+        "subtree.pull",
         "subtree.push",
         "stack.submit",
         "stack.submit-recover",

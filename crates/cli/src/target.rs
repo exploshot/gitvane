@@ -1722,6 +1722,12 @@ impl Local {
                     None => Ok(None),
                 };
             }
+            TransportOperation::AddSubtree { request } => {
+                return subtree_fetch_credentials(path, &request.remote_url, token);
+            }
+            TransportOperation::PullSubtree { request } => {
+                return subtree_fetch_credentials(path, &request.remote_url, token);
+            }
             TransportOperation::DeleteRemoteBranch { request } => {
                 (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)
             }
@@ -1744,6 +1750,22 @@ impl Local {
             Some(remote) => Ok(Some(Arc::new(token.source(remote, intent)?))),
             None => Ok(None),
         }
+    }
+}
+
+fn subtree_fetch_credentials(
+    path: &str,
+    remote_url: &str,
+    token: &TokenArgs,
+) -> Result<Option<Arc<dyn git_engine::CredentialSource>>, Failure> {
+    let source = git_engine::subtree_source(
+        path,
+        remote_url,
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )?;
+    match git_engine::remote_credential_identity(&source.url)? {
+        Some(remote) => Ok(Some(Arc::new(token.source(remote, git_engine::RemoteIntent::Fetch)?))),
+        None => Ok(None),
     }
 }
 

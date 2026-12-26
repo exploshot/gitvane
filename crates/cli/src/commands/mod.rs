@@ -1189,7 +1189,7 @@ async fn dispatch(
         Command::Bisect { command } => Box::pin(bisect::run(command, target, mcp)).await,
         Command::Worktree { command } => Box::pin(worktree::run(command, target, placement)).await,
         Command::Submodule { command } => Box::pin(submodule::run(command, target, mcp)).await,
-        Command::Subtree { command } => Box::pin(subtree::run(command, target, mcp)).await,
+        Command::Subtree { command } => Box::pin(subtree::run(command, target)).await,
         Command::BranchReview { command } => Box::pin(branch_review::run(command, target)).await,
         Command::TeamDocument { command } => Box::pin(team_document::run(command, target)).await,
         Command::CodeNote { command } => Box::pin(code_note::run(command, target)).await,

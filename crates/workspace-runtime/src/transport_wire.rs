@@ -3,7 +3,8 @@ use crate::team_document_sync::TeamDocumentSyncRequest;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use shared_errors::Error;
 use shared_types::{
-    DeleteRemoteBranchRequest, FetchRequest, PullRequest, PushRequest, SubtreePushRequest,
+    DeleteRemoteBranchRequest, FetchRequest, PullRequest, PushRequest, SubtreeAddRequest,
+    SubtreePullRequest, SubtreePushRequest,
 };
 
 const MAX_NAME_BYTES: usize = 255;
@@ -22,6 +23,8 @@ enum WireOperation {
     Push { request: PushRequest },
     PushRefspec { request: shared_types::PushRefspecRequest },
     PushSubtree { request: SubtreePushRequest },
+    AddSubtree { request: SubtreeAddRequest },
+    PullSubtree { request: SubtreePullRequest },
     DeleteRemoteBranch { request: DeleteRemoteBranchRequest },
     RemoteTip { remote_name: String, branch_name: String },
     TeamDocumentSync { request: TeamDocumentSyncRequest },
@@ -87,6 +90,16 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
                     .as_ref()
                     .is_none_or(|oid| git_engine::is_full_oid_hex(oid))
         }
+        TransportOperation::AddSubtree { request } => {
+            text_valid(&request.prefix, MAX_REFSPEC_BYTES)
+                && text_valid(&request.remote_url, MAX_REFSPEC_BYTES)
+                && text_valid(&request.git_ref, MAX_NAME_BYTES)
+        }
+        TransportOperation::PullSubtree { request } => {
+            text_valid(&request.prefix, MAX_REFSPEC_BYTES)
+                && text_valid(&request.remote_url, MAX_REFSPEC_BYTES)
+                && text_valid(&request.git_ref, MAX_NAME_BYTES)
+        }
         TransportOperation::PushSubtree { request } => {
             text_valid(&request.prefix, MAX_REFSPEC_BYTES)
                 && text_valid(&request.remote_url, MAX_REFSPEC_BYTES)
@@ -119,6 +132,12 @@ impl From<&TransportOperation> for WireOperation {
             }
             TransportOperation::PushSubtree { request } => {
                 Self::PushSubtree { request: request.clone() }
+            }
+            TransportOperation::AddSubtree { request } => {
+                Self::AddSubtree { request: request.clone() }
+            }
+            TransportOperation::PullSubtree { request } => {
+                Self::PullSubtree { request: request.clone() }
             }
             TransportOperation::DeleteRemoteBranch { request } => {
                 Self::DeleteRemoteBranch { request: request.clone() }
@@ -158,6 +177,8 @@ impl<'de> Deserialize<'de> for TransportOperation {
             WireOperation::Push { request } => Self::Push { request },
             WireOperation::PushRefspec { request } => Self::PushRefspec { request },
             WireOperation::PushSubtree { request } => Self::PushSubtree { request },
+            WireOperation::AddSubtree { request } => Self::AddSubtree { request },
+            WireOperation::PullSubtree { request } => Self::PullSubtree { request },
             WireOperation::DeleteRemoteBranch { request } => Self::DeleteRemoteBranch { request },
             WireOperation::RemoteTip { remote_name, branch_name } => {
                 Self::RemoteTip { remote_name, branch_name }

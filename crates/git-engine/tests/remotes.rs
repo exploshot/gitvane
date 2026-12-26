@@ -47,9 +47,9 @@ const PROVIDER_REMOTE_CASES: [(&str, &str, &str); 4] = [
     (
         SSH_REMOTE,
         "ssh://git@github.com/exploshot/gitvane.git",
-        "ssh://github.com/exploshot/gitvane.git",
+        "ssh://git@github.com/exploshot/gitvane.git",
     ),
-    (SCP_REMOTE, "git@gitlab.com:exploshot/gitvane.git", "gitlab.com:exploshot/gitvane.git"),
+    (SCP_REMOTE, "git@gitlab.com:exploshot/gitvane.git", "git@gitlab.com:exploshot/gitvane.git"),
 ];
 const FETCH_FIXTURE: &str = "remotes-fetch";
 const RELATIVE_FIXTURE: &str = "remotes-relative";

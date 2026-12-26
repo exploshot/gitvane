@@ -589,14 +589,14 @@ impl DaemonReadBinding {
         operation: &mut RepositoryOperation,
     ) -> Result<Option<(GrantOperation, String)>> {
         let url = match operation {
-            RepositoryOperation::Mutation(MutationOperation::AddSubtree { request }) => {
+            RepositoryOperation::Transport(TransportOperation::AddSubtree { request }) => {
                 Some(subtree_source_url(
                     destination,
                     &mut request.remote_url,
                     &mut request.configured_remote,
                 )?)
             }
-            RepositoryOperation::Mutation(MutationOperation::PullSubtree { request }) => {
+            RepositoryOperation::Transport(TransportOperation::PullSubtree { request }) => {
                 Some(subtree_source_url(
                     destination,
                     &mut request.remote_url,

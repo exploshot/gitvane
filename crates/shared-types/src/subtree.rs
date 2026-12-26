@@ -29,6 +29,8 @@ pub struct SubtreeAddRequest {
     pub remote_url: String,
     pub git_ref: String,
     pub squash: bool,
+    #[serde(default)]
+    pub address_confirmed: bool,
     #[serde(skip)]
     pub configured_remote: Option<ConfiguredSubtreeRemote>,
 }
@@ -52,6 +54,8 @@ pub struct SubtreePullRequest {
     pub remote_url: String,
     pub git_ref: String,
     pub squash: bool,
+    #[serde(default)]
+    pub address_confirmed: bool,
     #[serde(skip)]
     pub configured_remote: Option<ConfiguredSubtreeRemote>,
 }

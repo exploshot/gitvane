@@ -13,11 +13,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
-use workspace_runtime::mutations::{
-    MutationAdmission, MutationOperation, MutationResult, execute_admitted_guarded_mutation,
-};
+use workspace_runtime::mutations::{MutationAdmission, MutationOperation, MutationResult};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
+};
+use workspace_runtime::transport::{
+    TransportAuthority, TransportOperation, execute_admitted_guarded_transport,
 };
 
 const DEADLINE: Duration = Duration::from_secs(5);
@@ -105,8 +106,10 @@ async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
                     remote_url: source_url.to_owned(),
                     git_ref: "HEAD".to_owned(),
                     squash: true,
+                    address_confirmed: false,
                     configured_remote: None,
                 },
+                &git_engine::MissingCredentialSource,
                 git_engine::GitEnvironmentPolicy::ScrubInherited,
                 &|| Ok(()),
             )
@@ -132,22 +135,24 @@ async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
         let gate: Arc<dyn MutationAdmission> =
             Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), leases));
         let operation = if pull {
-            MutationOperation::PullSubtree {
+            TransportOperation::PullSubtree {
                 request: SubtreePullRequest {
                     prefix: SUBTREE_PREFIX.to_owned(),
                     remote_url: source_url.clone(),
                     git_ref: "HEAD".to_owned(),
                     squash: true,
+                    address_confirmed: false,
                     configured_remote: None,
                 },
             }
         } else {
-            MutationOperation::AddSubtree {
+            TransportOperation::AddSubtree {
                 request: SubtreeAddRequest {
                     prefix: SUBTREE_PREFIX.to_owned(),
                     remote_url: source_url.clone(),
                     git_ref: "HEAD".to_owned(),
                     squash: true,
+                    address_confirmed: false,
                     configured_remote: None,
                 },
             }
@@ -155,19 +160,21 @@ async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
         let calls = Arc::new(AtomicUsize::new(0));
         let checkpoint_calls = Arc::clone(&calls);
         let rejected_source = source_path.clone();
-        let result = execute_admitted_guarded_mutation(
+        let authority = TransportAuthority::new(
             scope,
-            &scheduler,
             admission,
+            Arc::new(git_engine::MissingCredentialSource),
+            crate::memory_key_vault::memory_vault(),
+            workspace_runtime::app_data::app_data_dir().unwrap(),
+        );
+        let result = execute_admitted_guarded_transport(
+            authority,
+            &scheduler,
+            operation,
+            None,
             gate,
-            workspace_runtime::mutations::AdmittedMutationRequest {
-                operation,
-                job: None,
-                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
-                submodule_source: None,
-                data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
-            },
-            move || {
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            move |_| {
                 let call = checkpoint_calls.fetch_add(1, Ordering::SeqCst) + 1;
                 if call >= SUBTREE_REVOKE_CHECKPOINT {
                     Err(Error::RepositoryNotInSession { path: Some(rejected_source.clone()) })

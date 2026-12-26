@@ -126,6 +126,7 @@ fn a_refused_fast_forward_never_deletes_an_ignored_occupant_first() {
     fs::create_dir_all(path.join("thing")).expect("make thing dir");
     fs::write(path.join("thing/inner.txt"), "dir content\n").expect("write inner file");
     fs::write(path.join(".gitignore"), "thing/scratch.ignored\n").expect("write gitignore");
+    real_git(path, &["add", "."]);
     commit_file(path, "shared.txt", "base\n", "base has a directory, a file and ignores a path");
     real_git(path, &["branch", "topic"]);
     real_git(path, &["checkout", "-q", "topic"]);

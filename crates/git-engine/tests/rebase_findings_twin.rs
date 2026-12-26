@@ -1093,7 +1093,7 @@ fn filtered_abort(twin: &TwinRepos, operation: &str) {
         }
         "cherry-pick" => {
             let upstream = real_git(&twin.gitvane_path, &["rev-parse", "upstream"]);
-            assert!(cherry_pick_commits(ours, &[upstream], policy).is_err());
+            cherry_pick_commits(ours, &[upstream], policy).expect("a stopped cherry-pick");
         }
         _ => assert!(start(&twin.gitvane_path).is_err()),
     }

@@ -370,6 +370,8 @@ fn issue(
         assignee,
         assignees,
         labels,
+        more_assignees: false,
+        more_labels: false,
         source: instance.kind(),
         web_url,
         updated_at_millis: Timestamp::optional_from_field(value, "updated_at")?

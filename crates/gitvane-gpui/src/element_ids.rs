@@ -2257,6 +2257,7 @@ pub const NEW_PR_LABELS_ID: &str = "new-pr-labels";
 pub const NEW_PR_DRAFT_ID: &str = "new-pr-draft";
 pub const NEW_PR_PUSH_ID: &str = "new-pr-push";
 pub const NEW_PR_TARGET_ID: &str = "new-pr-target";
+pub const NEW_PR_TEMPLATE_ID: &str = "new-pr-template";
 pub const NEW_PR_OPEN_EXISTING_ID: &str = "new-pr-open-existing";
 pub const NEW_PR_CANCEL_ID: &str = "new-pr-cancel";
 pub const NEW_PR_CREATE_ID: &str = "new-pr-create";

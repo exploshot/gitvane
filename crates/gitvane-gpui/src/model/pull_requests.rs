@@ -7,7 +7,7 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestFilter, DashboardPullRequestGroup, DashboardPullRequestNotice,
     DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
 };
-use gitvane_core::pr_fact_refresh::{ACCESS_DENIED_CODE, sync_error_code};
+use gitvane_core::pr_fact_refresh::{ACCESS_DENIED_CODE, APP_BLOCKED_CODE, sync_error_code};
 use gitvane_core::provider_commands::ReferenceUrls;
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_errors::{
@@ -1196,6 +1196,7 @@ pub fn sync_failure_reason(code: &str) -> &'static str {
         RATE_LIMITED_CODE => copy::PR_SYNC_REASON_RATE_LIMITED,
         BACKGROUND_RESERVE_CODE => copy::PR_SYNC_REASON_BACKGROUND_RESERVE,
         ACCESS_DENIED_CODE => copy::PR_SYNC_REASON_ACCESS_DENIED,
+        APP_BLOCKED_CODE => copy::PR_SYNC_REASON_APP_BLOCKED,
         SECONDARY_RATE_LIMITED_CODE => copy::PR_SYNC_REASON_SECONDARY_RATE_LIMITED,
         _ => match error_class_for_code(code) {
             Some(ErrorClass::Credential) => copy::PR_SYNC_REASON_CREDENTIAL,

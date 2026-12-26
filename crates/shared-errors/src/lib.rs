@@ -1767,6 +1767,11 @@ pub enum Error {
         primary: Box<Error>,
         cleanup: Box<Error>,
     },
+
+    #[error(
+        "{provider}: this organisation blocks OAuth apps; ask one of its owners to approve GitVane under third-party access, or connect with a personal access token"
+    )]
+    ProviderAppBlocked { provider: String },
 }
 
 impl Error {

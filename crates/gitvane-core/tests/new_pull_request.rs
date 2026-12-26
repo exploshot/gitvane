@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use gitvane_core::new_pull_request::{may_have_been_created, pull_request_template};
+use gitvane_core::new_pull_request::{
+    may_have_been_created, pull_request_template, pull_request_template_choices,
+};
 use gitvane_core::repository_provider_links::{
     published_snapshot, snapshot_remote_branch_review_at,
 };
@@ -44,6 +46,27 @@ fn the_template_is_the_one_of_the_provider_read_from_the_commit_as_plain_text() 
     assert_eq!(template(ProviderKind::GitHub).as_deref(), Some("github text\n"));
     assert_eq!(template(ProviderKind::GitLab).as_deref(), Some("gitlab text\n"));
     assert_eq!(template(ProviderKind::Forgejo).as_deref(), Some("github text\n"));
+}
+
+#[test]
+fn every_template_of_the_template_folder_is_a_choice() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repository = git2::Repository::init(directory.path()).expect("repository");
+    let base = commit(
+        &repository,
+        &[
+            (".github/PULL_REQUEST_TEMPLATE/bug.md", "bug\u{202e} text\n"),
+            (".github/PULL_REQUEST_TEMPLATE/feature.md", "feature text\n"),
+            (".github/PULL_REQUEST_TEMPLATE/notes.txt", "not a template\n"),
+        ],
+    );
+    let path = directory.path().to_str().expect("utf8");
+
+    let choices = pull_request_template_choices(path, &base, ProviderKind::GitHub).expect("list");
+
+    let found: Vec<_> =
+        choices.iter().map(|choice| (choice.name.as_str(), choice.body.as_str())).collect();
+    assert_eq!(found, [("bug", "bug text\n"), ("feature", "feature text\n")]);
 }
 
 #[test]

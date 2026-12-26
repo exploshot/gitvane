@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use gitvane_core::new_pull_request::{
-    HeadState, PullRequestOffer, PullRequestRequests, PullRequestSubmission,
+    HeadState, PullRequestOffer, PullRequestRequests, PullRequestSubmission, PullRequestTemplate,
 };
 use gitvane_core::provider_adapter::NewPullRequest;
 use shared_errors::{Error, Result};
@@ -20,6 +20,8 @@ pub enum NewPullRequestAction {
     Base(String),
     SetTargetMenu(bool),
     Target(String),
+    SetTemplateMenu(bool),
+    Template(Option<String>),
     ToggleDraft,
     TogglePreview,
     EditReviewer(String),
@@ -47,6 +49,7 @@ struct Typed {
     labels: Vec<String>,
     draft: bool,
     preview: bool,
+    template: Option<String>,
 }
 
 impl Typed {
@@ -69,6 +72,7 @@ pub struct NewPullRequestForm {
     already_open: Option<(u64, String)>,
     base_menu: bool,
     target_menu: bool,
+    template_menu: bool,
     reviewer_draft: String,
     reviewer_found: Vec<ProviderReviewerCandidate>,
     reviewer_unmatched: bool,
@@ -97,11 +101,37 @@ impl NewPullRequestForm {
     }
 
     pub fn body(&self) -> &str {
-        match (&self.typed.body, &self.offer) {
-            (Some(typed), _) => typed,
-            (None, Some(offer)) => &offer.body,
-            (None, None) => "",
+        match &self.typed.body {
+            Some(typed) => typed,
+            None => self.prefilled_body(),
         }
+    }
+
+    fn prefilled_body(&self) -> &str {
+        let Some(offer) = &self.offer else {
+            return "";
+        };
+        match self.picked_template() {
+            Some(found) => &found.body,
+            None => &offer.body,
+        }
+    }
+
+    fn picked_template(&self) -> Option<&PullRequestTemplate> {
+        let name = self.typed.template.as_ref()?;
+        self.offer.as_ref()?.templates.iter().find(|found| &found.name == name)
+    }
+
+    pub fn template(&self) -> Option<&String> {
+        self.picked_template().map(|found| &found.name)
+    }
+
+    pub fn template_menu(&self) -> bool {
+        self.template_menu
+    }
+
+    pub fn typed_body(&self) -> bool {
+        self.typed.body.is_some()
     }
 
     pub fn draft(&self) -> bool {
@@ -213,6 +243,7 @@ impl NewPullRequestForm {
         self.busy = false;
         self.base_menu = false;
         self.target_menu = false;
+        self.template_menu = false;
         self.already_open = None;
     }
 
@@ -224,11 +255,16 @@ impl NewPullRequestForm {
                 self.typed.title = (!prefilled).then(|| title.clone());
             }
             Action::Body(body) if body != self.body() => {
-                let prefilled = self.offer.as_ref().is_some_and(|offer| offer.body == *body);
+                let prefilled = self.prefilled_body() == body;
                 self.typed.body = (!prefilled).then(|| body.clone());
             }
             Action::SetBaseMenu(open) => self.base_menu = *open,
             Action::SetTargetMenu(open) => self.target_menu = *open,
+            Action::SetTemplateMenu(open) => self.template_menu = *open,
+            Action::Template(name) => {
+                self.typed.template.clone_from(name);
+                self.template_menu = false;
+            }
             Action::OpenExisting => self.open = false,
             Action::ToggleDraft => self.typed.draft = !self.typed.draft,
             Action::TogglePreview => self.typed.preview = !self.typed.preview,
@@ -256,9 +292,10 @@ impl NewPullRequestForm {
             }
             Action::RemoveLabel(label) => self.typed.labels.retain(|held| held != label),
             Action::DismissLabels => self.label_draft.clear(),
-            Action::Escape if self.base_menu || self.target_menu => {
+            Action::Escape if self.base_menu || self.target_menu || self.template_menu => {
                 self.base_menu = false;
                 self.target_menu = false;
+                self.template_menu = false;
             }
             Action::Cancel | Action::Escape | Action::Push => self.open = self.busy,
             Action::Title(_)

@@ -708,6 +708,7 @@ pub(crate) fn definite_post_send_refusal(error: &Error) -> bool {
         | Error::RateLimited { .. } => true,
         Error::ProviderRefused { .. }
         | Error::ProviderPermissionDenied { .. }
+        | Error::ProviderAppBlocked { .. }
         | Error::ProviderSignOnRequired { .. } => true,
         Error::ProviderResponse { status_code, .. } => {
             (PROVIDER_CLIENT_ERROR_MIN..=PROVIDER_CLIENT_ERROR_MAX).contains(status_code)

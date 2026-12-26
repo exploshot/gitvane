@@ -458,6 +458,8 @@ impl ProviderEntry {
             priority: None,
             assignees: issue.assignees.iter().map(|login| assignee(login)).collect(),
             labels: issue.labels.clone(),
+            more_assignees: issue.more_assignees,
+            more_labels: issue.more_labels,
             due_date_millis: None,
             resolved_at_millis: None,
             description_excerpt: issue.description.clone(),

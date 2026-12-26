@@ -200,12 +200,13 @@ fn parse_run_attempt(value: &Value) -> Result<u32> {
 }
 
 fn is_absent_actions_resource(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::ProviderResponse { status_code, .. }
-            if *status_code == ACTIONS_RUN_FORBIDDEN_STATUS
-                || *status_code == ACTIONS_RUN_MISSING_STATUS
-    )
+    matches!(error, Error::ProviderAppBlocked { .. })
+        || matches!(
+            error,
+            Error::ProviderResponse { status_code, .. }
+                if *status_code == ACTIONS_RUN_FORBIDDEN_STATUS
+                    || *status_code == ACTIONS_RUN_MISSING_STATUS
+        )
 }
 
 fn record_parse<T>(
@@ -247,6 +248,7 @@ fn uncertain_stack_readback<T>(error: &Error) -> WriteOutcome<T> {
         Error::ProviderNativeStackMissing { .. } => {
             format!("{STACK_READBACK_HTTP_PREFIX} {}", shared_errors::PROVIDER_NOT_FOUND_STATUS)
         }
+        Error::ProviderAppBlocked { .. } => error.to_string(),
         Error::RateLimited { .. } => STACK_READBACK_RATE_LIMITED.to_owned(),
         Error::Validation { .. } => STACK_READBACK_INVALID_RESPONSE.to_owned(),
         Error::Provider { .. }

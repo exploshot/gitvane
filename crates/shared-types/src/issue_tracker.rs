@@ -297,6 +297,10 @@ pub struct TrackerIssuePreview {
     pub priority: Option<TrackerField>,
     pub assignees: Vec<TrackerAssignee>,
     pub labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more_assignees: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more_labels: bool,
     pub due_date_millis: Option<i64>,
     pub resolved_at_millis: Option<i64>,
     pub description_excerpt: Option<String>,

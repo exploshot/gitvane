@@ -492,8 +492,11 @@ pub fn issue_detail_content(
     } = props;
     let details = issue.details.as_ref();
     let jira = details.and_then(|details| details.jira.as_ref());
-    let people =
-        issue.assignees.iter().map(crate::model::assignee_label).collect::<Vec<_>>().join(", ");
+    let more = |more: bool| more.then_some(copy::ISSUE_MORE_NOT_SHOWN);
+    let assignees = issue.assignees.iter().map(crate::model::assignee_label);
+    let people = assignees.chain(more(issue.more_assignees)).collect::<Vec<_>>().join(", ");
+    let labels = issue.labels.iter().map(String::as_str);
+    let labels = labels.chain(more(issue.more_labels)).collect::<Vec<_>>().join(", ");
     let people = if people.is_empty() { copy::ISSUE_UNASSIGNED.to_owned() } else { people };
     let reporter =
         issue.reporter.as_ref().map(|person| crate::model::assignee_label(person).to_owned());
@@ -512,7 +515,7 @@ pub fn issue_detail_content(
                 jira.and_then(|jira| jira.story_points.clone())
                     .or_else(|| shows_points.then(|| copy::STATS_UNAVAILABLE.to_owned())),
             ),
-            (copy::ISSUE_LABELS, (!issue.labels.is_empty()).then(|| issue.labels.join(", "))),
+            (copy::ISSUE_LABELS, (!labels.is_empty()).then_some(labels)),
         ]
         .into_iter()
         .filter_map(|(label, value)| Some(property(label, value?, compact))),

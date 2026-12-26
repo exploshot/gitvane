@@ -124,6 +124,11 @@ pub const ISSUE_FIELD_TYPE: &str = "Type";
 pub const ISSUE_FIELD_REPORTER: &str = "Reporter";
 pub const ISSUE_FIELD_ASSIGNEES: &str = "Assignees";
 pub const ISSUE_LABELS: &str = "Labels";
+pub const ISSUE_MORE_NOT_SHOWN: &str = "more not shown";
+
+pub fn and_more_not_shown(shown: &str) -> String {
+    format!("{shown}, {ISSUE_MORE_NOT_SHOWN}")
+}
 pub const ISSUE_BRANCHES: &str = "Branches";
 pub const ISSUE_LINKED_ISSUES: &str = "Linked issues";
 pub const ISSUE_LINKED_PULL_REQUESTS: &str = "Linked pull requests";

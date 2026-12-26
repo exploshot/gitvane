@@ -193,7 +193,11 @@ fn assignee_icon(issue: &TrackerIssuePreview, index: usize) -> gpui::Stateful<Di
     let cell = div().id(issue_action_id(index, ISSUE_ASSIGNEE_SLUG)).w(px(theme::ISSUE_AVATAR_PX));
     if let Some(person) = issue.assignees.first() {
         let name = assignee_label(person);
-        cell.child(avatar(initials(name), theme::ISSUE_AVATAR_PX)).hint(name.to_owned())
+        let hint = match issue.more_assignees {
+            true => copy::and_more_not_shown(name),
+            false => name.to_owned(),
+        };
+        cell.child(avatar(initials(name), theme::ISSUE_AVATAR_PX)).hint(hint)
     } else {
         cell.child(icon(IconName::UserRound, theme::palette().text_muted))
             .hint(copy::ISSUE_UNASSIGNED)

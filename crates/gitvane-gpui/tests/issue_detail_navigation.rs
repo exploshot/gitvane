@@ -21,6 +21,8 @@ fn issue(id: &str, summary: &str) -> TrackerIssuePreview {
         priority: None,
         assignees: Vec::new(),
         labels: Vec::new(),
+        more_assignees: false,
+        more_labels: false,
         due_date_millis: None,
         resolved_at_millis: None,
         description_excerpt: None,

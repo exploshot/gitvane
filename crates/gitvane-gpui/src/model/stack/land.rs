@@ -134,6 +134,9 @@ impl StackModel {
             return Some(Err(StackRefusal::LandingWaiting));
         }
         let stop = StackLandStop::default();
+        if let Some(LandingMemory::Gone) = self.landings.get(&offer.preview.stack_id) {
+            self.landings.remove(&offer.preview.stack_id);
+        }
         self.landing = Some(Landing {
             stack_id: offer.preview.stack_id.clone(),
             numbers: numbers_of(&offer.preview),
@@ -209,7 +212,7 @@ impl StackModel {
         {
             self.landings.remove(&landing.stack_id);
         }
-        current
+        current || self.landing.is_none() && stop.is_stopped()
     }
 
     fn keep_landing(&mut self) -> Option<Landing> {

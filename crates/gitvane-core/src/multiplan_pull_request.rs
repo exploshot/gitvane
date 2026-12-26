@@ -68,7 +68,7 @@ pub async fn prepare_multiplan_pull_request<Failure: From<Error>>(
     )
     .await?;
     if undescribed {
-        prepared.describe_from_repository(&repository_path).await?;
+        prepared.describe_from_repository(&repository_path, None).await?;
     }
     let plan_link = PlanLink { multiplan_id: request.multiplan_id, pr_key: request.pr_key };
     Ok((repository_path, prepared.with_plan_link(plan_link)))

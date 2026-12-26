@@ -1928,16 +1928,27 @@ fn commit_subtree(repository: &Repository) {
     repository.set_head(BRANCH).unwrap();
 }
 
+fn receive_over_ssh(published: &Published, base: &str) -> PathBuf {
+    let calls = published.fixture.grant_over_ssh(base);
+    let script = calls.with_file_name("ssh.sh");
+    let answered = std::fs::read_to_string(&script).unwrap();
+    let receiving = format!(
+        "case \"$*\" in *git-receive-pack*) exec git-receive-pack '{}' ;; esac\n{answered}",
+        published.remote.path().display()
+    );
+    std::fs::write(&script, receiving).unwrap();
+    calls
+}
+
 #[test]
 fn a_subtree_push_to_a_url_checks_the_content_before_it_is_sent() {
     let published = Published::new();
     commit_subtree(&published.fixture.repository);
-    let base = format!("http://127.0.0.1:{}", published.forge.port);
+    let forge = published.fixture.secure_server();
+    let base = format!("https://127.0.0.1:{}", forge.port);
+    let calls = receive_over_ssh(&published, &base);
     let storage = format!("{base}/objects");
-    published.forge.serve(move |request| {
-        if request.target.contains("/info/refs") {
-            return receive_pack_advertisement();
-        }
+    forge.serve(move |request| {
         if request.target.ends_with(LOCKS_TARGET) {
             return Reply::status(404);
         }
@@ -1945,7 +1956,7 @@ fn a_subtree_push_to_a_url_checks_the_content_before_it_is_sent() {
     });
     let request = SubtreePushRequest {
         prefix: "lib".to_owned(),
-        remote_url: format!("{base}/repo.git"),
+        remote_url: "git@127.0.0.1:team/files.git".to_owned(),
         git_ref: "main".to_owned(),
         lfs_allowed: Vec::new(),
         configured_remote: None,
@@ -1954,7 +1965,7 @@ fn a_subtree_push_to_a_url_checks_the_content_before_it_is_sent() {
     let refused = push_subtree_with_remote(
         published.fixture.root().to_str().unwrap(),
         &request,
-        &MissingCredentialSource,
+        &UserSsh,
         GitEnvironmentPolicy::ScrubInherited,
         &|_| Ok(()),
     )
@@ -1962,20 +1973,9 @@ fn a_subtree_push_to_a_url_checks_the_content_before_it_is_sent() {
     .to_string();
 
     assert!(refused.contains("a.bin in commit "), "{refused}");
-    let requests = published.forge.requests();
-    assert!(requests.iter().any(|request| request.target.ends_with("/objects/batch")));
-    assert!(!requests.iter().any(|request| request.target.ends_with("/git-receive-pack")));
-}
-
-fn receive_pack_advertisement() -> Reply {
-    let packet = |line: String| format!("{:04x}{line}", line.len() + 4);
-    let service = packet("# service=git-receive-pack\n".to_owned());
-    let capabilities = packet(format!("{} capabilities^{{}}\0report-status\n", Oid::ZERO_SHA1));
-    Reply {
-        status: 200,
-        headers: vec![("content-type", "application/x-git-receive-pack-advertisement".to_owned())],
-        body: format!("{service}0000{capabilities}0000").into_bytes(),
-    }
+    let called = std::fs::read_to_string(&calls).unwrap();
+    assert!(called.contains("git-lfs-authenticate team/files.git upload"), "{called}");
+    assert!(!published.has_branch());
 }
 
 fn layer_push(branch_name: &str, tip: Oid) -> StackSubmissionAction {
@@ -2067,14 +2067,7 @@ fn an_ssh_push_uploads_with_the_access_ssh_grants_for_uploads() {
     let forge = published.fixture.secure_server();
     let base = format!("https://127.0.0.1:{}", forge.port);
     published.fixture.repository.remote_set_url("origin", "git@127.0.0.1:team/files.git").unwrap();
-    let calls = published.fixture.grant_over_ssh(&base);
-    let script = calls.with_file_name("ssh.sh");
-    let answered = std::fs::read_to_string(&script).unwrap();
-    let receiving = format!(
-        "case \"$*\" in *git-receive-pack*) exec git-receive-pack '{}' ;; esac\n{answered}",
-        published.remote.path().display()
-    );
-    std::fs::write(&script, receiving).unwrap();
+    let calls = receive_over_ssh(&published, &base);
     published.commit_on_branch("a.bin", pointer_to(CONTENT));
     published.keep(CONTENT);
     let storage = format!("{base}/objects");

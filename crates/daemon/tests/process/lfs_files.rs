@@ -204,6 +204,8 @@ async fn a_server_named_by_lfsconfig_is_left_to_the_app_and_told_apart() {
     assert_eq!(reply["status"], REPLY_SUCCESS, "{reply}");
 
     let client = connect(root.path()).await;
+    let filled = RepositoryOperation::Mutation(MutationOperation::FillLfsPointers {});
+    ask(&client, filled).await.unwrap();
     let named = left_files(&client, false).await;
     assert_eq!(named.len(), 1, "{named:?}");
     assert_eq!((named[0].path.as_str(), &named[0].reason), (LARGE_FILE, &None));

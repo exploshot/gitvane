@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
@@ -32,6 +32,8 @@ use crate::organisms::{
 use crate::runtime::{credential_warning_sink, drain_warnings};
 use crate::theme;
 use crate::views::open_external;
+
+const PREVIOUS_TIP: &str = "@{1}";
 
 fn merged_layer_behind(error: &Error) -> Option<String> {
     match error {
@@ -494,35 +496,58 @@ impl RepositoryView {
         });
     }
 
-    pub(super) fn rewritable_head(
-        &self,
-        path: &Path,
-        operations: &[MutationOperation],
-    ) -> Option<(String, String)> {
+    pub(super) fn checked_out_tip(&self, path: &Path) -> Option<(PathBuf, String)> {
         let RepositoryState::Ready(data) = &self.state else {
             return None;
         };
-        let unasked = operations.iter().any(|operation| {
-            matches!(
-                operation,
-                MutationOperation::ResetBranch { .. }
-                    | MutationOperation::RenameBranch { .. }
-                    | MutationOperation::CreateCommit { .. }
-            )
-        });
-        let head = data.head_branch().filter(|_| !unasked && path == self.path)?;
-        Some((head.name.clone(), head.target_sha.clone()))
+        let tip = if path == self.path {
+            data.head_branch()?.target_sha.clone()
+        } else {
+            data.worktrees
+                .listed()?
+                .iter()
+                .find(|tree| Path::new(&tree.path) == path && tree.branch_name.is_some())?
+                .head_oid
+                .clone()?
+        };
+        Some((path.to_path_buf(), tip))
+    }
+
+    pub(super) fn rewritten_from(
+        &self,
+        path: &Path,
+        operations: &[MutationOperation],
+    ) -> Option<(PathBuf, String)> {
+        operations.iter().find_map(|operation| match operation {
+            MutationOperation::ContinueBranchIntegrationRebase {
+                source_worktree_path,
+                request,
+                ..
+            } => Some((source_worktree_path.into(), request.expected_source_oid.clone())),
+            MutationOperation::ContinueNativeRebase { .. }
+            | MutationOperation::SkipNativeRebase { .. } => {
+                Some((path.to_path_buf(), PREVIOUS_TIP.to_owned()))
+            }
+            MutationOperation::AmendCommit { .. }
+            | MutationOperation::HistoryEdit { .. }
+            | MutationOperation::ExecuteRebase { .. }
+            | MutationOperation::RunNativeRebase { .. }
+            | MutationOperation::ContinueRebase { .. }
+            | MutationOperation::IntegrateBranches { .. }
+            | MutationOperation::MergeWithChanges { .. } => self.checked_out_tip(path),
+            _ => None,
+        })
     }
 
     pub(super) fn announce_branches_above(
         &mut self,
-        before: Option<(String, String)>,
+        before: Option<(PathBuf, String)>,
         cx: &mut Context<Self>,
     ) {
-        let Some((branch, old_tip)) = before else {
+        let Some((path, old_tip)) = before else {
             return;
         };
-        let reading = self.runtime.stranded_by(self.path.clone(), branch, old_tip);
+        let reading = self.runtime.stranded_by(path, old_tip);
         self.spawn_tracked(copy::JOB_LOADING_STACKS, reading, cx, |view, outcome, cx| {
             let (above, stack) = match outcome {
                 Ok(found) => found,
@@ -532,6 +557,13 @@ impl RepositoryView {
             };
             let Some(detail) = branches_above_sentence(&above) else {
                 return;
+            };
+            let stack = match stack {
+                Ok(stack) => stack,
+                Err(error) => {
+                    view.report_operation_error(copy::STACK_LOAD_FAILED, &error, cx);
+                    None
+                }
             };
             let action = stack.map(|id| {
                 view.retry_action(copy::STACK_ACTION_OPEN_STACK, cx, move |view, cx| {

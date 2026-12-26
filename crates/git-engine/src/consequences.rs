@@ -102,7 +102,7 @@ pub(crate) fn remote_rewrite(
     base: &[Oid],
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<(RemoteRewrite, Vec<String>)> {
-    use crate::branch_containment::{WORD_BITS, range_walk, reach_masks};
+    use crate::branch_containment::{WORD_BITS, range_walk, reach_tip_masks};
     let mut commits = range_walk(repo, head, base, &[], PREVIEW)?
         .take(MAX_CONSEQUENCE_ENTRIES + 1)
         .map(|oid| oid.map_err(git_error))
@@ -125,6 +125,7 @@ pub(crate) fn remote_rewrite(
     let mut incomplete = false;
     let (remotes, locals): (Vec<&BranchRef>, Vec<&BranchRef>) = refs
         .iter()
+        .filter(|branch| !matches!(branch.kind, RefKind::Tag))
         .filter(|branch| {
             let resolved = crate::validation::parse_repository_oid(repo, &branch.target_sha)
                 .ok()
@@ -151,34 +152,37 @@ pub(crate) fn remote_rewrite(
         .into_iter()
         .filter(|branch| branch.full_name != branch_ref)
         .partition(|branch| defaults.contains(&branch.name));
-    let walked = remotes.iter().chain(&others).copied().collect::<Vec<_>>();
+    let tip_of = |branch: &&BranchRef| {
+        crate::validation::parse_repository_oid(repo, &branch.target_sha).map_err(git_error)
+    };
+    let other_tips = others.iter().map(tip_of).collect::<Result<Vec<_>>>()?;
+    let mut tips = remote_tips.clone();
+    tips.extend(&other_tips);
+    for trunk in &trunks {
+        tips.push(tip_of(trunk)?);
+    }
     let range: std::collections::HashSet<Oid> = commits.iter().copied().collect();
     let masks = if published_commits > 0 || !others.is_empty() {
-        reach_masks(repo, &walked, &range, checkpoint)?
+        let heads = range.iter().chain(&other_tips).copied().collect();
+        reach_tip_masks(repo, &tips, &heads, base, checkpoint)?
     } else {
         Default::default()
     };
     let reaches = |oid: &Oid, index: usize| {
         masks.get(oid).is_some_and(|mask| mask[index / WORD_BITS] >> (index % WORD_BITS) & 1 == 1)
     };
-    let tip_of = |branch: &BranchRef| {
-        crate::validation::parse_repository_oid(repo, &branch.target_sha).map_err(git_error)
-    };
-    let mut above = Vec::new();
-    for (index, branch) in (remotes.len()..).zip(&others) {
-        if !range.iter().any(|oid| reaches(oid, index)) {
-            continue;
-        }
-        let tip = tip_of(branch)?;
-        let mut merged = false;
-        for trunk in &trunks {
-            let trunk = tip_of(trunk)?;
-            merged |= trunk == tip || repo.graph_descendant_of(trunk, tip).map_err(git_error)?;
-        }
-        if !merged && above.len() < MAX_CONSEQUENCE_ENTRIES {
-            above.push(branch.name.clone());
-        }
-    }
+    let trunk_start = remotes.len() + others.len();
+    let mut above = others
+        .iter()
+        .zip(&other_tips)
+        .enumerate()
+        .filter(|(index, (_, tip))| {
+            range.iter().any(|oid| reaches(oid, remotes.len() + index))
+                && !(trunk_start..tips.len()).any(|trunk| reaches(tip, trunk))
+        })
+        .map(|(_, (branch, _))| branch.name.clone())
+        .take(MAX_CONSEQUENCE_ENTRIES)
+        .collect::<Vec<_>>();
     above.sort();
 
     let mut branches = std::collections::BTreeMap::new();

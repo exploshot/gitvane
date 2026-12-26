@@ -5,17 +5,19 @@ use crate::model::OpenPullRequest;
 
 use super::*;
 
+const HEAD_REVISION: &str = "HEAD";
+
 impl RepositoryRuntime {
     pub fn stranded_by(
         &self,
         path: PathBuf,
-        branch: String,
         old_tip: String,
-    ) -> RuntimeFuture<(Vec<String>, Option<String>)> {
+    ) -> RuntimeFuture<(Vec<String>, Result<Option<String>>)> {
         self.on_session(move |session| async move {
-            let new_tip = resolve_revision(&session, &path, format!("refs/heads/{branch}")).await?;
+            let old_tip = resolve_revision(&session, &path, old_tip).await?;
+            let new_tip = resolve_revision(&session, &path, HEAD_REVISION.to_owned()).await?;
             if new_tip == old_tip {
-                return Ok((Vec::new(), None));
+                return Ok((Vec::new(), Ok(None)));
             }
             let operation = DestructiveOperation::RewriteRange {
                 upstream_oid: Some(new_tip),
@@ -25,13 +27,15 @@ impl RepositoryRuntime {
             let preview = session.load(path.clone(), read).await?;
             let above = preview.into_preview_destructive_operation()?.branches_above;
             if above.is_empty() {
-                return Ok((above, None));
+                return Ok((above, Ok(None)));
             }
-            let stacks = stack_panel::read_stack_listing(&session, path).await?.stacks;
-            let stack = stacks
-                .into_iter()
-                .find(|stack| stack.nodes.iter().any(|node| above.contains(&node.branch_name)))
-                .map(|stack| stack.id.as_str().to_owned());
+            let stack = stack_panel::read_stack_listing(&session, path).await.map(|listing| {
+                listing
+                    .stacks
+                    .into_iter()
+                    .find(|stack| stack.nodes.iter().any(|node| above.contains(&node.branch_name)))
+                    .map(|stack| stack.id.as_str().to_owned())
+            });
             Ok((above, stack))
         })
     }

@@ -314,7 +314,7 @@ impl RepositoryView {
         let target = self.working_target();
         let path = self.shown_path();
         let retry_operations = operations.clone();
-        let before = self.rewritable_head(&path, &operations);
+        let before = self.rewritten_from(&path, &operations);
         let running = self.runtime.mutate_all(path.clone(), operations);
         self.spawn_tracked(job, running, cx, move |view, outcome, cx| {
             view.load_undo_steps(cx);

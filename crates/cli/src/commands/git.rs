@@ -1,4 +1,5 @@
 use crate::commands::diff::{self, DiffRange};
+use crate::commands::revision::resolve_revision;
 use crate::commands::stage::RESTORE_WITHOUT_BACKUP_HELP;
 use crate::parse_text;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
@@ -22,6 +23,8 @@ use workspace_runtime::hunk_id::{parse_hunk_id, resolve_hunk, resolve_selection}
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
+const BRANCHES_ABOVE_CHECK_FAILED: &str =
+    "Could not check whether other branches are built on the old commits.";
 const RESTACK_COMMAND_HINT: &str = " In a stack: gv stack restack <stack>, after gv stack sync \
     <stack> --adopt-rewritten <branch> (not for the trunk).";
 const CONFIRM_REQUIRED: &str = "this operation requires --yes after reviewing its plan or diff";
@@ -494,6 +497,26 @@ pub(crate) async fn loss_text(target: &Target, operation: DestructiveOperation) 
     match preview {
         Ok(preview) => views::sanitize(&preview.loss_sentences().join(" ")),
         Err(_) => LOSS_CHECK_FAILED.to_owned(),
+    }
+}
+
+pub(crate) async fn reset_note(target: &Target, branch: &str, target_oid: &str) -> Option<String> {
+    let preview = async {
+        let tip = format!("refs/heads/{branch}");
+        let operation = DestructiveOperation::RewriteRange {
+            upstream_oid: Some(target_oid.to_owned()),
+            head_oid: resolve_revision(target, HISTORY_PREVIEW, &tip).await?,
+        };
+        let result = target.read(ReadOperation::DestructivePreview { operation }).await?;
+        Ok::<_, Failure>(result.into_preview_destructive_operation()?)
+    };
+    match preview.await {
+        Ok(mut preview) => {
+            preview.branches_above.retain(|name| name != branch);
+            shared_types::branches_above_sentence(&preview.branches_above)
+                .map(|sentence| views::sanitize(&sentence))
+        }
+        Err(_) => Some(BRANCHES_ABOVE_CHECK_FAILED.to_owned()),
     }
 }
 

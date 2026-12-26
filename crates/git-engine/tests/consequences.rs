@@ -257,6 +257,8 @@ fn a_rewrite_names_empty_and_lower_stacked_branches() {
     {
         fixture.repo.branch(name, &fixture.repo.find_commit(at).unwrap(), false).unwrap();
     }
+    let tagged = fixture.repo.find_object(fixture.tip, None).unwrap();
+    fixture.repo.tag_lightweight("v1", &tagged, false).unwrap();
     let operation = rewrite_range(&fixture);
     let preview = preview_destructive_operation(fixture.repo_path(), &operation, &|| Ok(()))
         .expect("preview");

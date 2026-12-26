@@ -641,7 +641,7 @@ impl RepositoryView {
         let request = self.session_request();
         let retry_operations = operations.clone();
         let retry_path = path.clone();
-        let before = self.rewritable_head(&path, &operations);
+        let before = self.rewritten_from(&path, &operations);
         let working = self.runtime.mutate_all(path, operations);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();

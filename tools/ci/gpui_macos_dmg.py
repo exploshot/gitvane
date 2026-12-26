@@ -23,6 +23,7 @@ CHECKSUM_BITS = 32
 IMAGE_VARIANT_PARTITIONS = 2
 SERIAL_DIGITS = 16
 MAC_EPOCH_OFFSET = 2082844800
+UPDATE_LIMIT = 600 * 1024 * 1024
 RECORD_DATES = 12
 ALLOCATION_FORK = 112
 SPECIAL_FORKS = (ALLOCATION_FORK, 192, 272, 352, 432)
@@ -129,6 +130,8 @@ def build(app: Path, dmg: Path) -> int:
                         '-uid', '0', '-gid', '0', '-o', str(raw), str(root)], check=True)
         raw.write_bytes(volume_only(raw.read_bytes(), int(epoch)))
         write_udif(raw, dmg)
+    if dmg.stat().st_size > UPDATE_LIMIT:
+        raise ValueError(f'{dmg} is larger than installed apps download as an update')
     return check(dmg, app)
 
 

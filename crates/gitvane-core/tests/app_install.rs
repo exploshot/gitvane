@@ -7,9 +7,9 @@ use std::sync::atomic::AtomicBool;
 
 use agents::{LeaseService, SystemLeaseClock};
 use gitvane_core::app_install::{
-    BundleInfo, BundleTools, Starting, Startup, UpdateNotice, UpdateRequest, download_update,
-    go_back_to_copy, recover_update, set_aside_folder, stage_update, start_failed, store_opened,
-    swap_update, take_notice, try_update_again,
+    BundleInfo, BundleTools, MAX_IMAGE_BYTES, Starting, Startup, UpdateNotice, UpdateRequest,
+    confirm_update, download_update, go_back_to_copy, recover_update, set_aside_folder,
+    stage_update, start_failed, store_opened, swap_update, take_notice, try_update_again,
 };
 use providers::app_releases::ReleaseSource;
 use sha2::{Digest, Sha256};
@@ -103,7 +103,7 @@ fn request(folder: &Path, installed_tag: &str) -> std::io::Result<UpdateRequest>
 }
 
 #[test]
-fn only_a_matching_newer_gitvane_is_staged() -> std::io::Result<()> {
+fn only_a_matching_newer_gitvane_is_staged() -> Outcome {
     let folder = tempfile::tempdir()?;
     let staged = folder.path().join(".GitVane.update.app");
     let foreign = FakeTools { identifier: "dev.other.app", ..GOOD };
@@ -115,8 +115,11 @@ fn only_a_matching_newer_gitvane_is_staged() -> std::io::Result<()> {
     fs::write(wrong_sum.work.join("GitVane.dmg"), b"changed")?;
     assert!(stage_update(&GOOD, wrong_sum).is_err());
     assert!(!staged.exists());
-    assert!(stage_update(&GOOD, request(folder.path(), "v0.1.0")?).is_ok());
+    assert!(!folder.path().join("updates/GitVane.dmg").exists());
+    let ready = stage_update(&GOOD, request(folder.path(), "v0.1.0")?)?;
     assert!(staged.exists());
+    drop(ready);
+    assert!(!staged.exists());
     Ok(())
 }
 
@@ -266,12 +269,23 @@ fn going_back_keeps_both_stores_and_the_new_version_stays_available() -> Outcome
     try_update_again(&old)?;
     try_update_again(&old)?;
     assert_eq!(installed.content()?, "new");
+    let record_before = fs::read(data.join("updates/record.json"))?;
     let set_aside = set_aside_folder(data)?;
+    fs::create_dir_all(&set_aside)?;
+    let cut_off = set_aside.join("durable.engine.redb");
+    fs::hard_link(data.join("durable.engine.redb"), cut_off)?;
     go_back_to_copy(&old, &set_aside)?;
     assert_eq!(fs::read_to_string(data.join("durable.engine.redb"))?, "old store");
     assert_eq!(fs::read_to_string(set_aside.join("durable.engine.redb"))?, "new store");
     assert_eq!(installed.content()?, "old");
     assert!(!installed.has(RECORD));
+    fs::write(data.join("updates/store-before-update.redb"), "old store")?;
+    fs::write(data.join("updates/record.json"), record_before)?;
+    fs::write(data.join("durable.engine.redb"), "migrated store")?;
+    go_back_to_copy(&old, &set_aside)?;
+    let later = set_aside.join("later/durable.engine.redb");
+    assert_eq!(fs::read_to_string(later)?, "migrated store");
+    assert_eq!(fs::read_to_string(set_aside.join("durable.engine.redb"))?, "new store");
     Ok(())
 }
 
@@ -400,11 +414,185 @@ fn a_run_holds_the_update_only_while_its_worker_lives() -> Outcome {
         1,
     ))?;
     drop(store);
-    let held = swap_update(&GOOD, &data, &staged, std::process::id());
+    let held = swap_update(&GOOD, &data, staged, std::process::id());
     let named = format!("fix-login in {repository_id}");
     assert!(matches!(held, Err(Error::Validation { reason }) if reason.contains(&named)));
     assert!(!data.join(".GitVane.previous.app").exists());
     drop(worker);
-    swap_update(&GOOD, &data, &staged, std::process::id())?;
+    let staged = stage_update(&GOOD, request(&data, "v0.1.0")?)?;
+    swap_update(&GOOD, &data, staged, std::process::id())?;
+    Ok(())
+}
+
+#[test]
+fn a_refused_exchange_leaves_no_staged_app_and_no_store_copy() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    let data = folder.path().join("data");
+    fs::create_dir_all(&data)?;
+    drop(open_app_sql_store(&data)?);
+    let staged = stage_update(&GOOD, request(&data, "v0.1.0")?)?;
+    assert!(swap_update(&GOOD, &data, staged, std::process::id()).is_err());
+    assert!(!data.join(".GitVane.update.app").exists());
+    assert!(!data.join("updates/store-before-update.redb").exists());
+    assert!(!data.join("updates/record.json").exists());
+    Ok(())
+}
+
+const INFO_PLIST: &str = include_str!("../../../packaging/macos/Info.plist.template");
+const RELEASE_WORKFLOW: &str = include_str!("../../../.github/workflows/desktop-bundles.yml");
+const IMAGE_TOOL: &str = include_str!("../../../tools/ci/gpui_macos_dmg.py");
+const INSTALLED_TAG: &str = "v0.1.0-beta.7";
+const NEXT_TAG: &str = "v0.1.0-beta.8";
+
+fn write_bundle(app: &Path, tag: &str) -> std::io::Result<()> {
+    let binaries = app.join("Contents/MacOS");
+    fs::create_dir_all(&binaries)?;
+    let plist = INFO_PLIST.replace("@APP_ID@", APP_IDENTIFIER).replace("@RELEASE_TAG@", tag);
+    fs::write(app.join("Contents/Info.plist"), plist)?;
+    fs::write(binaries.join("gitvane-gpui"), executable())
+}
+
+fn plist_value(plist: &str, key: &str) -> Result<String> {
+    plist
+        .split_once(&format!("<key>{key}</key>"))
+        .and_then(|(_, rest)| rest.split_once("<string>"))
+        .and_then(|(_, rest)| rest.split_once("</string>"))
+        .map(|(value, _)| value.to_owned())
+        .ok_or_else(|| Error::Validation { reason: format!("Info.plist has no {key}") })
+}
+
+struct ReleaseTools;
+
+impl BundleTools for ReleaseTools {
+    fn attach(&self, _: &Path, mount: &Path) -> Result<()> {
+        write_bundle(&mount.join("GitVane.app"), NEXT_TAG).map_err(failed)
+    }
+
+    fn detach(&self, mount: &Path) -> Result<()> {
+        fs::remove_dir_all(mount).map_err(failed)
+    }
+
+    fn info(&self, app: &Path) -> Result<BundleInfo> {
+        let plist = fs::read_to_string(app.join("Contents/Info.plist")).map_err(failed)?;
+        Ok(BundleInfo {
+            identifier: plist_value(&plist, "CFBundleIdentifier")?,
+            release_tag: plist_value(&plist, "GitVaneReleaseTag")?,
+            executable: plist_value(&plist, "CFBundleExecutable")?,
+        })
+    }
+
+    fn verify_signature(&self, _: &Path) -> Result<()> {
+        Ok(())
+    }
+
+    fn copy(&self, from: &Path, to: &Path) -> Result<()> {
+        let tag = self.info(from)?.release_tag;
+        write_bundle(to, &tag).map_err(failed)
+    }
+
+    fn launch(&self, _: &Path) -> Result<()> {
+        Ok(())
+    }
+
+    fn process_name(&self, _: u32) -> Result<String> {
+        Ok("gv".to_owned())
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn serve_release(listener: TcpListener) -> std::io::Result<Vec<String>> {
+    let sums = format!(
+        "{}  gitvane_0.1.0~beta.8_amd64.deb\n{}  GitVane.dmg\n",
+        hex(b"package"),
+        hex(IMAGE)
+    );
+    let mut asked = Vec::new();
+    for body in [sums.as_bytes(), IMAGE] {
+        let (mut stream, _) = listener.accept()?;
+        let mut request = Vec::new();
+        let mut byte = [0_u8; 1];
+        while !request.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte)?;
+            request.extend(byte);
+        }
+        let request = String::from_utf8_lossy(&request);
+        asked.extend(request.split_whitespace().nth(1).map(str::to_owned));
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(head.as_bytes())?;
+        stream.write_all(body)?;
+    }
+    Ok(asked)
+}
+
+#[test]
+fn the_release_is_made_as_installed_apps_expect_it() {
+    let limit = format!("UPDATE_LIMIT = {} * 1024 * 1024", MAX_IMAGE_BYTES / (1024 * 1024));
+    assert!(IMAGE_TOOL.contains(&limit));
+    assert!(!INFO_PLIST.contains("LSFileQuarantineEnabled"));
+    for step in [
+        "GITVANE_RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}",
+        "cp dist/gpui-bundle-linux/*.deb dist/gpui-bundle-macos/*.dmg dist/release/",
+        "(cd dist/release && sha256sum -- * > SHA256SUMS)",
+    ] {
+        assert!(RELEASE_WORKFLOW.contains(step), "{step}");
+    }
+}
+
+#[tokio::test]
+async fn the_next_release_installs_over_this_one_and_starts() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    let data = folder.path().join("data");
+    let applications = folder.path().join("Applications");
+    let app = applications.join("GitVane.app");
+    write_bundle(&app, INSTALLED_TAG)?;
+    fs::create_dir_all(&data)?;
+    drop(open_app_sql_store(&data)?);
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let source = ReleaseSource {
+        base: format!("http://{}", listener.local_addr()?),
+        hosts: vec!["127.0.0.1".to_owned()],
+        https_only: false,
+    };
+    let server = std::thread::spawn(move || serve_release(listener));
+    let work = data.join("updates");
+    let request = UpdateRequest {
+        work: work.clone(),
+        app: app.clone(),
+        version: "0.1.0-beta.8".to_owned(),
+        installed_tag: INSTALLED_TAG.to_owned(),
+    };
+
+    download_update(&source, &request, &AtomicBool::new(false)).await?;
+    let asked = server.join().map_err(|_| "server thread failed")??;
+    let staged = stage_update(&ReleaseTools, request)?;
+    swap_update(&ReleaseTools, &data, staged, std::process::id())?;
+
+    assert_eq!(asked, [format!("/{NEXT_TAG}/SHA256SUMS"), format!("/{NEXT_TAG}/GitVane.dmg")]);
+    let previous = applications.join(".GitVane.previous.app");
+    assert_eq!(ReleaseTools.info(&app)?.release_tag, NEXT_TAG);
+    assert_eq!(ReleaseTools.info(&previous)?.release_tag, INSTALLED_TAG);
+    assert!(work.join("store-before-update.redb").exists());
+
+    let record = work.join("record.json");
+    let left_by_beta_seven = serde_json::json!({
+        "app": app, "version": "0.1.0-beta.8", "process": u32::MAX, "starts": 0
+    });
+    fs::write(&record, left_by_beta_seven.to_string())?;
+    let start =
+        Starting { tools: &ReleaseTools, data: &data, app: &app, tag: NEXT_TAG, process: 1 };
+    assert_eq!(recover_update(&start)?, Startup::Continue);
+    drop(open_app_sql_store(&data)?);
+    store_opened(&start)?;
+    confirm_update(&data, NEXT_TAG)?;
+
+    assert!(!record.exists());
+    assert_eq!(take_notice(&data)?, None);
+    assert!(!work.join("GitVane.dmg").exists());
     Ok(())
 }

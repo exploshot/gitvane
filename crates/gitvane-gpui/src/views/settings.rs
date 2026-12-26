@@ -756,63 +756,81 @@ impl SettingsView {
         self.models.set_menu(None);
         let (job, running) =
             (command.job(), backend.run(command.clone(), self.repository.as_deref()));
-        self.spawn_tracked(job, running, cx, move |view, outcome, cx| match outcome {
-            Ok(engine) => {
-                view.models.busy.end(&command);
-                view.messages.update(cx, |messages, cx| {
-                    messages.dismiss_group(copy::MANAGED_MUTATION_GROUP, cx)
-                });
-                if let Some(engine) = engine {
-                    view.show_engine_outcome(engine, cx);
+        self.spawn_tracked(job, running, cx, move |view, outcome, cx| {
+            match view.report_answers_kept(outcome, cx) {
+                Ok(engine) => {
+                    view.models.busy.end(&command);
+                    view.messages.update(cx, |messages, cx| {
+                        messages.dismiss_group(copy::MANAGED_MUTATION_GROUP, cx)
+                    });
+                    if let Some(engine) = engine {
+                        view.show_engine_outcome(engine, cx);
+                    }
+                    if let ManagedCommand::RemoveLeftoverCredentials(_) = &command {
+                        view.accounts.remaining = None;
+                    }
+                    if let ManagedCommand::SetAiHelpSettings(settings) = &command {
+                        view.ai_help_saved(settings);
+                        cx.emit(AiHelpSettingsChanged);
+                    }
+                    if command.changes_provider_accounts() {
+                        cx.emit(ProviderAccountsChanged);
+                    }
+                    if command == ManagedCommand::PairCompanion {
+                        view.follow_companion_pairing(cx);
+                    }
+                    if command.builds_layer() {
+                        view.layers.clear();
+                    }
+                    if let Some(page) = view.managed_page() {
+                        view.load_managed(page, cx);
+                    }
                 }
-                if let ManagedCommand::RemoveLeftoverCredentials(_) = &command {
-                    view.accounts.remaining = None;
-                }
-                if let ManagedCommand::SetAiHelpSettings(settings) = &command {
-                    view.ai_help_saved(settings);
-                    cx.emit(AiHelpSettingsChanged);
-                }
-                if command.changes_provider_accounts() {
-                    cx.emit(ProviderAccountsChanged);
-                }
-                if command == ManagedCommand::PairCompanion {
-                    view.follow_companion_pairing(cx);
-                }
-                if command.builds_layer() {
-                    view.layers.clear();
-                }
-                if let Some(page) = view.managed_page() {
-                    view.load_managed(page, cx);
-                }
-            }
-            Err(error) => {
-                view.models.busy.end(&command);
-                if command == ManagedCommand::PairCompanion {
-                    view.close_unopened_pairing();
-                }
-                if matches!(error, Error::ModelKeyRemovalFailed) {
-                    view.offer_removal_again(command, &error, cx);
-                    return;
-                }
-                report_to(
-                    &view.messages,
-                    copy::MANAGED_MUTATION_GROUP,
-                    MessageKind::SettingsFailed,
-                    Some(command.failure(&error).to_owned()),
-                    command.failure(&error),
-                    error.to_string(),
-                    cx,
-                );
-                if matches!(error, Error::ModelKeyRefused { .. }) {
-                    view.reload_models(cx);
-                }
-                if command.changes_companion()
-                    && view.managed_page() == Some(ManagedPage::Companion)
-                {
-                    view.load_managed(ManagedPage::Companion, cx);
+                Err(error) => {
+                    view.models.busy.end(&command);
+                    if command == ManagedCommand::PairCompanion {
+                        view.close_unopened_pairing();
+                    }
+                    if matches!(error, Error::ModelKeyRemovalFailed) {
+                        view.offer_removal_again(command, &error, cx);
+                        return;
+                    }
+                    report_to(
+                        &view.messages,
+                        copy::MANAGED_MUTATION_GROUP,
+                        MessageKind::SettingsFailed,
+                        Some(command.failure(&error).to_owned()),
+                        command.failure(&error),
+                        error.to_string(),
+                        cx,
+                    );
+                    if matches!(error, Error::ModelKeyRefused { .. }) {
+                        view.reload_models(cx);
+                    }
+                    if command.changes_companion()
+                        && view.managed_page() == Some(ManagedPage::Companion)
+                    {
+                        view.load_managed(ManagedPage::Companion, cx);
+                    }
                 }
             }
         });
+    }
+
+    fn report_answers_kept(
+        &self,
+        outcome: Result<Option<EngineOutcome>>,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<EngineOutcome>> {
+        match outcome {
+            Err(error @ Error::ExplainAnswersKept { .. }) => {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_error(copy::AI_HELP_ANSWERS_KEPT, &error, cx)
+                });
+                Ok(None)
+            }
+            outcome => outcome,
+        }
     }
 
     fn offer_removal_again(

@@ -3,7 +3,7 @@ use clap::error::{ContextKind, ContextValue, ErrorKind};
 use gitvane_core::remote_connections::remote_code;
 use serde::Serialize;
 use shared_errors::{
-    CredentialStoreUnavailableReason, Error, ErrorClass, MicroVmRefusal, ModelKeyRefusal,
+    AsError, CredentialStoreUnavailableReason, Error, ErrorClass, MicroVmRefusal, ModelKeyRefusal,
     RemoteCloneRefusal, SwitchMutationRefusal,
 };
 use shared_types::ipc_refusal::{IpcRefusal, refusal};
@@ -171,6 +171,24 @@ impl From<Error> for Failure {
 impl From<&Error> for Failure {
     fn from(error: &Error) -> Self {
         Self::Remote { code: error.code(), class: error.class(), message: error.to_string() }
+    }
+}
+
+impl AsError for Failure {
+    fn as_error(&self) -> Option<&Error> {
+        match self {
+            Self::Local(error) => Some(error),
+            Self::LocalWithWarning { error, .. } | Self::GitProcess { error, .. } => Some(error),
+            Self::Settlement { primary, .. } => primary.as_error(),
+            Self::PushUpstream { source }
+            | Self::PartialActions { source, .. }
+            | Self::MicroVmRefused { source, .. } => source.as_error(),
+            Self::Remote { .. }
+            | Self::Host { .. }
+            | Self::Clone { .. }
+            | Self::CloneCheckout { .. }
+            | Self::CloneCancelled => None,
+        }
     }
 }
 

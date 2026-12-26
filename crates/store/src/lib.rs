@@ -83,6 +83,7 @@ pub use graph_insights::{
 };
 mod dependency_inventory_cache;
 mod dependency_policy;
+mod explain_cache;
 mod gitlab_review_lock;
 mod history_size_cache;
 pub mod issue_cache;
@@ -295,6 +296,11 @@ pub use durable::{
     put_app_settings, put_app_update_preferences, put_password_vault, put_pull_request_panes,
     put_review_panes, put_window_bounds, put_workspace_session, store_identity,
     update_app_settings,
+};
+pub use explain_cache::{
+    EXPLAIN_ANSWERS_PER_REPOSITORY_BUDGET, ExplainAnswerKey, forget_explain_answers,
+    forget_saved_explain_answers, get_explain_answer, put_explain_answer,
+    record_explain_answer_use,
 };
 pub use gitlab_review_lock::{GitlabReviewLockGuard, acquire_gitlab_review_lock};
 pub use history_size_cache::{get_history_size_report, put_history_size_report};

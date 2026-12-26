@@ -4,13 +4,14 @@ use gitvane_core::commit_suggestion::{
     gather_commit_suggestion_material,
 };
 use shared_errors::{AiHelpRefusal, CommitSuggestionRefusal, Error, Result};
+use shared_types::ai_help::AiHelpAnswerFacts;
 use shared_types::commit_suggestion::{CommitSuggestionHintKind, SuggestedCommitMessage};
 use tokio::sync::watch;
 
 use super::*;
 use crate::model::{
-    CommitSuggestionAvailability, CommitSuggestionFacts, CommitSuggestionOutcome,
-    CommitSuggestionRun, CommitSuggestionStep, commit_suggestion_availability,
+    AskRun, AskStep, CommitSuggestionAvailability, CommitSuggestionOutcome,
+    commit_suggestion_availability,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -76,7 +77,7 @@ impl RepositoryView {
             can_bring_back: self.commit_suggestion.can_bring_back(),
             has_applied: self.commit_suggestion.applied().is_some(),
             has_offer: self.commit_suggestion.pending_offer().is_some(),
-            note: copy::commit_suggestion_note(self.commit_suggestion.facts())
+            note: copy::ai_help_answer_note(self.commit_suggestion.facts())
                 .map(|(summary, full)| (summary.into(), full.into())),
         }
     }
@@ -152,7 +153,7 @@ impl RepositoryView {
             let released = view
                 .update(cx, |view, cx| view.apply_prepared_commit_suggestion(run, prepared, cx));
             if let Some(prepared) = released {
-                let facts = CommitSuggestionFacts::from(prepared.details());
+                let facts = AiHelpAnswerFacts::from(prepared.details());
                 let sent = backend.commit_suggestion_send(prepared, receiver).await;
                 Self::finish_commit_suggestion(&this, run, facts, sent, cx).await;
             }
@@ -163,7 +164,7 @@ impl RepositoryView {
 
     fn apply_prepared_commit_suggestion(
         &mut self,
-        run: CommitSuggestionRun,
+        run: AskRun,
         prepared: Result<(CommitSuggestionBasis, AiHelpPreparedRequest)>,
         cx: &mut Context<Self>,
     ) -> Option<AiHelpPreparedRequest> {
@@ -180,22 +181,17 @@ impl RepositoryView {
         });
         cx.notify();
         match decided {
-            Ok((CommitSuggestionStep::Send, prepared)) => return Some(prepared),
-            Ok((CommitSuggestionStep::Confirm, prepared)) => {
+            Ok((AskStep::Send, prepared)) => return Some(prepared),
+            Ok((AskStep::Confirm, prepared)) => {
                 self.commit_suggestion_prepared = Some(prepared);
             }
-            Ok((CommitSuggestionStep::Stale, _)) => {}
+            Ok((AskStep::Stale, _)) => {}
             Err(error) => self.fail_commit_suggestion(run, &error, cx),
         }
         None
     }
 
-    fn fail_commit_suggestion(
-        &mut self,
-        run: CommitSuggestionRun,
-        error: &Error,
-        cx: &mut Context<Self>,
-    ) {
+    fn fail_commit_suggestion(&mut self, run: AskRun, error: &Error, cx: &mut Context<Self>) {
         if self.commit_suggestion.fail(run) {
             self.commit_suggestion_cancel = None;
             push_failure(&self.messages, copy::COMMIT_SUGGESTION_FAILED, error, cx);
@@ -236,12 +232,12 @@ impl RepositoryView {
                     view.fail_commit_suggestion(run, error, cx);
                 }
                 cx.notify();
-                matches!(step, Ok(CommitSuggestionStep::Send))
+                matches!(step, Ok(AskStep::Send))
             });
             if !allowed {
                 return;
             }
-            let facts = CommitSuggestionFacts::from(prepared.details());
+            let facts = AiHelpAnswerFacts::from(prepared.details());
             let sent = async {
                 if let Some(question) = prepared.consent_question() {
                     backend.set_ai_help_consent(question, true).await?;
@@ -264,10 +260,22 @@ impl RepositoryView {
         cx.notify();
     }
 
+    pub(super) fn warn_paid_use_unsaved(&self, detail: String, cx: &mut Context<Self>) {
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(
+                MessageSeverity::Warning,
+                copy::AI_HELP_PAID_USE_UNSAVED,
+                Some(detail),
+                None,
+                cx,
+            )
+        });
+    }
+
     async fn finish_commit_suggestion(
         this: &WeakEntity<Self>,
-        run: CommitSuggestionRun,
-        facts: CommitSuggestionFacts,
+        run: AskRun,
+        facts: AiHelpAnswerFacts,
         sent: Result<(SuggestedCommitMessage, AiHelpAskResponse)>,
         cx: &mut AsyncApp,
     ) {
@@ -280,18 +288,9 @@ impl RepositoryView {
             let form = view.composer.snapshot();
             let outcome = sent.and_then(|(message, response)| {
                 if let Some(detail) = response.paid_use_unsaved {
-                    let summary = copy::COMMIT_SUGGESTION_PAID_USE_UNSAVED;
-                    view.messages.update(cx, |messages, cx| {
-                        messages.push_severity(
-                            MessageSeverity::Warning,
-                            summary,
-                            Some(detail),
-                            None,
-                            cx,
-                        )
-                    });
+                    view.warn_paid_use_unsaved(detail, cx);
                 }
-                let facts = CommitSuggestionFacts { cut_off: response.cut_off, ..facts };
+                let facts = AiHelpAnswerFacts { cut_off: response.cut_off, ..facts };
                 view.commit_suggestion.complete(run, now, form, (message, facts))
             });
             match outcome {

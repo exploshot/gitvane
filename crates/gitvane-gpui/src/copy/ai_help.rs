@@ -3,8 +3,9 @@ use gitvane_core::ai_help::{
     LocalAiHelpProblem,
 };
 use shared_types::ai_help::{
-    AiHelpConsentState, AiHelpProblem, MaterialOmission, MaterialShortenReason,
+    AiHelpAnswerFacts, AiHelpConsentState, AiHelpProblem, MaterialOmission, MaterialShortenReason,
 };
+use shared_types::text_safety::sanitize;
 
 pub const AI_HELP_PAGE_DESCRIPTION: &str = "Choose where AI help for commit messages, explain and split runs. Nothing is sent anywhere until you choose a service and it stays off until you do.";
 
@@ -21,6 +22,7 @@ pub const AI_HELP_FORM_ACCOUNT_REQUIRED: &str = "Choose a connected account firs
 pub const AI_HELP_FORM_MODEL_REQUIRED: &str = "Choose a model first";
 
 pub const AI_HELP_SAVE_FAILED: &str = "AI help settings could not be saved";
+pub const AI_HELP_ANSWERS_KEPT: &str = "Saved Explain answers were not deleted";
 pub const AI_HELP_REVOKE_FAILED: &str = "The consent could not be revoked";
 pub const JOB_SAVING_AI_HELP_SETTINGS: &str = "Saving AI help settings";
 pub const JOB_REVOKING_AI_HELP_CONSENT: &str = "Revoking AI help consent";
@@ -188,13 +190,14 @@ pub const AI_HELP_CONSENT_ALLOW: &str = "Allow";
 pub const AI_HELP_CONSENT_NOT_NOW: &str = "Not now";
 pub const AI_HELP_CONSENT_INCLUDED_TITLE: &str = "Sent:";
 pub const AI_HELP_CONSENT_LEFT_OUT_TITLE: &str = "Left out:";
+pub const AI_HELP_CONSENT_NAMED_ONLY_TITLE: &str = "Only the name is sent:";
 pub const AI_HELP_CONSENT_SHORTENED_TITLE: &str = "Shortened:";
 
 const AI_HELP_CONSENT_NO_ACCOUNT: &str = "Account: none";
 
 pub fn ai_help_consent_request_lines(details: &AiHelpRequestDetails) -> [String; 4] {
-    let AiHelpRequestDetails { service, model, repository_directory, .. } = details;
-    let allowed = service.models.distinct_models();
+    let AiHelpRequestDetails { service, model, repository_directory, function, .. } = details;
+    let allowed = service.models.models_within(function.consent_scope().granted_with());
     let asks_consent = matches!(details.consent, AiHelpConsentState::NeedsConsent);
     [
         format!("Repository: {repository_directory}"),
@@ -222,4 +225,43 @@ pub fn ai_help_consent_omitted_line(path: &str, reason: &MaterialOmission) -> St
 
 pub fn ai_help_consent_shortened_line(path: &str, reason: MaterialShortenReason) -> String {
     format!("{path} ({reason})")
+}
+
+pub const AI_HELP_PAID_USE_UNSAVED: &str =
+    "The paid request was not recorded; GitVane shows the size again next time";
+const AI_HELP_ANSWER_CUT_OFF: &str = "The answer was cut off before it finished";
+const AI_HELP_ANSWER_NOTE_FILES: usize = 12;
+
+fn ai_help_answer_counts(facts: &AiHelpAnswerFacts) -> Vec<String> {
+    [
+        (facts.omitted.len(), "left out"),
+        (facts.shortened.len(), "shortened"),
+        (facts.named_only.len(), "by name only"),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, what)| format!("{count} {what}"))
+    .collect()
+}
+
+pub fn ai_help_answer_note(facts: &AiHelpAnswerFacts) -> Option<(String, String)> {
+    let cut_off = facts.cut_off.then(|| AI_HELP_ANSWER_CUT_OFF.to_owned());
+    let summary: Vec<String> =
+        cut_off.clone().into_iter().chain(ai_help_answer_counts(facts)).collect();
+    let omitted =
+        facts.omitted.iter().map(|entry| ai_help_consent_omitted_line(&entry.path, &entry.reason));
+    let shortened = facts
+        .shortened
+        .iter()
+        .map(|entry| ai_help_consent_shortened_line(&entry.path, entry.reason));
+    let named_only = facts.named_only.iter().map(|path| format!("{path} (only the name was sent)"));
+    let files: Vec<String> =
+        omitted.chain(shortened).chain(named_only).map(|line| sanitize(&line)).collect();
+    let unlisted = files.len().saturating_sub(AI_HELP_ANSWER_NOTE_FILES);
+    let full: Vec<String> = cut_off
+        .into_iter()
+        .chain(files.into_iter().take(AI_HELP_ANSWER_NOTE_FILES))
+        .chain((unlisted > 0).then(|| format!("and {unlisted} more")))
+        .collect();
+    (!summary.is_empty()).then(|| (summary.join(", "), full.join("\n")))
 }

@@ -969,9 +969,7 @@ async fn update(
     let repo_path = repo_path_string(local)?;
     let store = open_store().await?;
     let updated = stack_mutation!(local, update_stack_impl, store, repo_path, stack).await?;
-    let text = views::stack::show(&updated);
-    let result = StackResult::Update(Box::new(updated));
-    Output::new(UPDATE_COMMAND, &result, text)
+    stack_output(UPDATE_COMMAND, updated, StackResult::Update)
 }
 
 async fn mark_layer_merged(
@@ -997,9 +995,7 @@ async fn mark_layer_merged(
             )
         })
         .await?;
-    let text = views::stack::show(&updated);
-    let result = StackResult::Update(Box::new(updated));
-    Output::new(UPDATE_COMMAND, &result, text)
+    stack_output(UPDATE_COMMAND, updated, StackResult::Update)
 }
 
 async fn rename(local: &Local, stack_id: String, name: String) -> Result<Output, Failure> {
@@ -1010,9 +1006,7 @@ async fn rename(local: &Local, stack_id: String, name: String) -> Result<Output,
             stack_commands::rename_stack_impl(&STACK_SERVICES, store, stack, name, canonical)
         })
         .await?;
-    let text = views::stack::show(&updated);
-    let result = StackResult::Rename(Box::new(updated));
-    Output::new(RENAME_COMMAND, &result, text)
+    stack_output(RENAME_COMMAND, updated, StackResult::Rename)
 }
 
 async fn delete(local: &Local, stack_id: String) -> Result<Output, Failure> {
@@ -1064,22 +1058,40 @@ fn with_adopt_remedy(failure: Failure, stack_id: &str) -> Failure {
     }
 }
 
+fn stack_output(
+    command: &'static str,
+    stack: Stack,
+    result: fn(Box<Stack>) -> StackResult,
+) -> Result<Output, Failure> {
+    let text = views::stack::show(&stack);
+    Output::new(command, &result(Box::new(stack)), text)
+}
+
+async fn restack_preview(
+    local: &Local,
+    stack_id: String,
+) -> Result<(Arc<store::SqlStore>, Stack, StackPreview), Failure> {
+    let repo_path = repo_path_string(local)?;
+    let identity = identity_path(local)?;
+    let remedy_stack_id = stack_id.clone();
+    let (store, stack) = saved_stack(identity.clone(), stack_id).await?;
+    let previewed = stack.clone();
+    let data_dir = data_dir::app_data_dir()?;
+    let preview = blocking(move || {
+        stack_commands::preview_stack_restack_impl(repo_path, previewed, identity, &data_dir)
+    })
+    .await
+    .map_err(|failure| with_adopt_remedy(failure, &remedy_stack_id))?;
+    Ok((store, stack, preview))
+}
+
 async fn preview(
     local: &Local,
     stack_id: String,
     show_before: bool,
     show_verdicts: bool,
 ) -> Result<Output, Failure> {
-    let repo_path = repo_path_string(local)?;
-    let identity = identity_path(local)?;
-    let remedy_stack_id = stack_id.clone();
-    let (_, stack) = saved_stack(identity.clone(), stack_id).await?;
-    let data_dir = data_dir::app_data_dir()?;
-    let preview = blocking(move || {
-        stack_commands::preview_stack_restack_impl(repo_path, stack, identity, &data_dir)
-    })
-    .await
-    .map_err(|failure| with_adopt_remedy(failure, &remedy_stack_id))?;
+    let (_, _, preview) = restack_preview(local, stack_id).await?;
     let text = views::stack::preview(&preview, show_before, show_verdicts);
     let result = StackResult::Preview(preview);
     Output::new(PREVIEW_COMMAND, &result, text)
@@ -1118,28 +1130,11 @@ async fn sync(
         })
         .await
         .map_err(|failure| with_adopt_remedy(failure, &remedy_stack_id))?;
-    let text = views::stack::show(&updated);
-    let result = StackResult::Sync(Box::new(updated));
-    Output::new(SYNC_COMMAND, &result, text)
+    stack_output(SYNC_COMMAND, updated, StackResult::Sync)
 }
 
 async fn restack(local: &Local, stack_id: String) -> Result<Output, Failure> {
-    let repo_path = repo_path_string(local)?;
-    let identity = identity_path(local)?;
-    let remedy_stack_id = stack_id.clone();
-    let (store, stack) = saved_stack(identity.clone(), stack_id).await?;
-    let stack_for_preview = stack.clone();
-    let data_dir = data_dir::app_data_dir()?;
-    let preview = blocking(move || {
-        stack_commands::preview_stack_restack_impl(
-            repo_path,
-            stack_for_preview,
-            identity,
-            &data_dir,
-        )
-    })
-    .await
-    .map_err(|failure| with_adopt_remedy(failure, &remedy_stack_id))?;
+    let (store, stack, preview) = restack_preview(local, stack_id).await?;
     for branch_name in &preview.leaving_branches {
         eprintln!("{}", views::stack::leaving(branch_name));
     }

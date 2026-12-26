@@ -63,6 +63,8 @@ mod engine_format;
 mod engine_ops;
 #[path = "../engine_safety.rs"]
 mod engine_safety;
+#[path = "../explain_cache.rs"]
+mod explain_cache;
 #[path = "../graph_insights.rs"]
 mod graph_insights;
 #[path = "../guest_layer_cache.rs"]

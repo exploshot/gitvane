@@ -53,7 +53,9 @@ use workspace_runtime::dashboard::{
 };
 use workspace_runtime::dashboard_actions::RecentAction;
 use workspace_runtime::dashboard_reopen::RemoteReopen;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+use workspace_runtime::dashboard_session::{
+    DashboardSession, RemovedRecent, UnsupportedRemoteReopener,
+};
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 use workspace_runtime::operational_settings::update_app_settings;
 use workspace_runtime::repository_watch_hub::RepositoryWatchHub;
@@ -151,10 +153,10 @@ impl RepositoryActions for SharedActions {
         Box::pin(async move { Err(Error::RepositoryNotFound { path }) })
     }
 
-    fn remove(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry> {
+    fn remove(&self, path: String) -> RuntimeFuture<RemovedRecent> {
         let actions = Arc::clone(&self.0);
         Box::pin(async move {
-            let removed = {
+            let entry = {
                 let mut recent = actions.recent.lock().expect("recent lock");
                 let position = recent
                     .iter()
@@ -163,7 +165,7 @@ impl RepositoryActions for SharedActions {
                 recent.remove(position)
             };
             actions.service.refresh().await;
-            Ok(removed)
+            Ok(RemovedRecent { entry, answers_kept: None })
         })
     }
 

@@ -46,6 +46,7 @@ mod dependency_sidebar;
 mod diff_viewer;
 mod discard_confirmation;
 mod discards_modal;
+mod explain;
 mod feedback_dialog;
 mod flow_decision_confirmation;
 mod flow_designer;
@@ -198,6 +199,7 @@ pub use discard_confirmation::{
 pub use discards_modal::{
     DiscardsModal, DiscardsModalHandler, discards_delete_confirmation_panel, discards_modal,
 };
+pub use explain::{ExplainModalAction, ExplainNavigate, explain_answer_modal};
 pub use feedback_dialog::{FeedbackDialogProps, feedback_dialog};
 pub use flow_decision_confirmation::flow_decision_confirmation;
 pub use flow_designer::{FlowDesigner, flow_designer};

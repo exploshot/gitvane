@@ -17,7 +17,7 @@ use crate::element_ids::{
     COMPOSER_PUSH_AFTER_ID, COMPOSER_RETARGET_ID, COMPOSER_SCROLL_ID, COMPOSER_SELECTOR,
     COMPOSER_SKIP_HOOKS_ID, COMPOSER_SUGGESTION_ID,
 };
-use crate::model::{AmendState, CommitSuggestionPhase, RemoteRewriteNote};
+use crate::model::{AmendState, AskPhase, RemoteRewriteNote};
 use crate::molecules::option_row;
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -25,7 +25,7 @@ use gpui_base::v_flex;
 pub struct CommitSuggestionState {
     pub disabled_reason: Option<SharedString>,
     pub show_settings_link: bool,
-    pub phase: CommitSuggestionPhase,
+    pub phase: AskPhase,
     pub can_bring_back: bool,
     pub has_applied: bool,
     pub has_offer: bool,
@@ -59,7 +59,7 @@ fn suggestion_row(state: &CommitSuggestionState, handlers: CommitSuggestionHandl
     let row = layout::inline(px(theme::SPACE_8_PX))
         .h(px(theme::COMMIT_SUGGESTION_ROW_HEIGHT_PX))
         .flex_shrink_0();
-    if !matches!(state.phase, CommitSuggestionPhase::Idle) {
+    if !matches!(state.phase, AskPhase::Idle) {
         return row.child(muted_text(copy::COMMIT_SUGGESTION_RUNNING)).child(text_action(
             COMMIT_SUGGEST_CANCEL_ID,
             copy::COMMIT_SUGGESTION_CANCEL,

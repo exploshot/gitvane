@@ -9,6 +9,7 @@ use gitvane_core::ai_help::{
 use gitvane_core::antigravity;
 use gitvane_core::commit_suggestion::{self, CommitSuggestionMaterial};
 use gitvane_core::companion::{PairingStage, allow_companion};
+use gitvane_core::explain::{self, ExplainMaterial, PreparedExplainRequest};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::issue_trackers::{
     TrackerPersistence, TrackerService, bindings_from_sources, connect_impl, connect_jira_impl,
@@ -30,6 +31,7 @@ use shared_types::account_registry::{AccountId, AccountToolKind, KeyAccountUse};
 use shared_types::commit_suggestion::SuggestedCommitMessage;
 use shared_types::companion::CompanionActionRecord;
 use shared_types::endpoint::RepositoryEndpoint;
+use shared_types::explain::StoredExplainAnswer;
 use shared_types::gitvane_account::GitVaneAccountStatus;
 use shared_types::provider::{
     ProviderConnectRequest, ProviderKind, ProviderScopeProfile, ProviderSignInStatus,
@@ -40,12 +42,13 @@ use shared_types::{
     AgentSettingsStatus, RepositoryCommandOptions, RepositoryTrackerBinding, TrackerConnection,
     TrackerSource, derive_tracker_connection,
 };
-use store::{AccountRegistryMutation, SqlStore, StoreHandle};
+use store::{AccountRegistryMutation, ExplainAnswerKey, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
 use tokio::sync::broadcast;
 use tokio::sync::watch;
 use workspace_runtime::agent_run_launch::cli_search_paths_without_shell;
 use workspace_runtime::agent_runs::show_repository_choice;
+use workspace_runtime::explain_answers::ExplainAnswers;
 use workspace_runtime::gitvane_account::{GitVaneAccountService, WatchHints};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 use workspace_runtime::reads::ReadOperation;
@@ -443,6 +446,67 @@ impl ManagedBackend {
             &self.handle,
             commit_suggestion::send_commit_suggestion(Arc::clone(&self.store), prepared, cancel),
         )
+    }
+
+    pub fn explain_prepare(
+        &self,
+        collected_from: RepositoryClone,
+        material: ExplainMaterial,
+    ) -> RuntimeFuture<PreparedExplainRequest> {
+        run_on(
+            &self.handle,
+            explain::prepare_explain(Arc::clone(&self.store), collected_from, material),
+        )
+    }
+
+    pub fn explain_send(
+        &self,
+        prepared: PreparedExplainRequest,
+        cancel: watch::Receiver<bool>,
+    ) -> RuntimeFuture<(StoredExplainAnswer, AiHelpAskResponse)> {
+        run_on(&self.handle, explain::send_explain(Arc::clone(&self.store), prepared, cancel))
+    }
+
+    fn explain_cache(&self) -> Option<Arc<store::engine::Engine>> {
+        self.engine.as_ref().and_then(RepositoryRuntime::cache_engine)
+    }
+
+    fn explain_answers(&self) -> ExplainAnswers {
+        match self.explain_cache() {
+            Some(engine) => ExplainAnswers::Open(engine),
+            None => ExplainAnswers::File(self.data_dir.clone()),
+        }
+    }
+
+    pub fn explain_saved(
+        &self,
+        key: ExplainAnswerKey,
+    ) -> RuntimeFuture<Option<StoredExplainAnswer>> {
+        match self.explain_cache() {
+            Some(cache) => run_on(&self.handle, explain::saved_explain_answer(cache, key)),
+            None => Box::pin(std::future::ready(Ok(None))),
+        }
+    }
+
+    pub fn explain_used(&self, key: ExplainAnswerKey) -> RuntimeFuture<()> {
+        match self.explain_cache() {
+            Some(cache) => run_on(&self.handle, explain::record_explain_use(cache, key)),
+            None => Box::pin(std::future::ready(Ok(()))),
+        }
+    }
+
+    pub fn explain_save(
+        &self,
+        prepared: PreparedExplainRequest,
+        answer: StoredExplainAnswer,
+    ) -> RuntimeFuture<()> {
+        match self.explain_cache() {
+            Some(cache) => run_on(
+                &self.handle,
+                explain::save_explain_answer(Arc::clone(&self.store), cache, prepared, answer),
+            ),
+            None => Box::pin(std::future::ready(Ok(()))),
+        }
     }
 
     pub fn with_sign_in(mut self) -> Result<Self> {
@@ -885,6 +949,7 @@ impl ManagedBackend {
         let provider = Arc::clone(&self.provider);
         let trackers = Arc::clone(&self.trackers);
         let data_dir = self.data_dir.clone();
+        let answers = self.explain_answers();
         let engine = self.engine.clone();
         let companion = self.companion.clone();
         let repository = repository.map(Path::to_path_buf);
@@ -1061,10 +1126,10 @@ impl ManagedBackend {
                 }
                 ManagedCommand::RefreshStorage => Ok(None),
                 ManagedCommand::SetAiHelpSettings(settings) => {
-                    ai_help::set_ai_help_settings(store, settings).await.map(|()| None)
+                    explain::save_ai_help_settings(store, answers, settings).await.map(|()| None)
                 }
                 ManagedCommand::RevokeAiHelpConsent { id } => {
-                    ai_help::forget_ai_help_consent(store, id).await.map(|_| None)
+                    explain::withdraw_ai_help_consent(store, answers, id).await.map(|_| None)
                 }
             }
         })

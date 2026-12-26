@@ -470,7 +470,7 @@ fn jira_page_output(
     offset: u32,
     has_more: bool,
 ) -> Result<Output, Failure> {
-    let mut text = issues.iter().map(issue_line).collect::<Vec<_>>().join("");
+    let mut text = issues.iter().map(issue_line).collect::<String>();
     if has_more
         && let Some(next_offset) = offset.checked_add(providers::jira::JIRA_PAGE_SIZE)
         && next_offset <= providers::issue_tracker::ISSUE_MAX_OFFSET
@@ -678,6 +678,22 @@ async fn execute_preview(
     .await
 }
 
+async fn looked_up_issue(
+    service: &TrackerService,
+    bindings: impl Fn(Arc<store::SqlStore>, String) -> BindingsFuture,
+    repo_path: &str,
+    connection_id: &str,
+    issue_id: &str,
+) -> Result<TrackerIssueOutcome, Failure> {
+    let operation = TrackerPreviewOperation::Lookup {
+        repo_path: repo_path.to_owned(),
+        connection_id: connection_id.to_owned(),
+        issue_id: issue_id.to_owned(),
+        request_id: None,
+    };
+    Ok(execute_preview(service, bindings, operation).await?.into_preview()?)
+}
+
 fn issue_line(issue: &TrackerIssuePreview) -> String {
     let state = match &issue.state {
         Some(state) => state.name.as_str(),
@@ -719,7 +735,7 @@ fn source_text(result: &TrackerIssueOutcome) -> String {
 fn issue_list_text(result: &TrackerIssueListOutcome) -> String {
     match result {
         TrackerIssueListOutcome::Fresh { issues, .. } => {
-            issues.iter().map(issue_line).collect::<Vec<_>>().join("")
+            issues.iter().map(issue_line).collect::<String>()
         }
         TrackerIssueListOutcome::Stale { issues, reason, .. } => {
             let mut text = format!("Cached issues; refresh failed: {reason:?}\n");
@@ -841,8 +857,7 @@ async fn run_tracker(command: TrackerCommand, global: &GlobalArgs) -> Result<Out
                         connection.connection_id, connection.label, connection.base_url
                     )
                 })
-                .collect::<Vec<_>>()
-                .join("");
+                .collect::<String>();
             Output::new("issue.tracker.connections", &connections, text)
         }
         TrackerCommand::Connect { connection_id, base_url, label, token_env } => {
@@ -1030,23 +1045,12 @@ async fn run_sourced_tracker(
                 .map(|binding| {
                     format!("{}  {}\n", binding.connection_id, binding.prefixes.join(", "))
                 })
-                .collect::<Vec<_>>()
-                .join("");
+                .collect::<String>();
             Output::new("issue.tracker.bindings", &result, text)
         }
         TrackerCommand::Preview { connection_id, issue_id } => {
-            let result = execute_preview(
-                service,
-                &bindings,
-                TrackerPreviewOperation::Lookup {
-                    repo_path: repo_path.clone(),
-                    connection_id: connection_id.clone(),
-                    issue_id: issue_id.clone(),
-                    request_id: None,
-                },
-            )
-            .await?
-            .into_preview()?;
+            let result =
+                looked_up_issue(service, &bindings, &repo_path, &connection_id, &issue_id).await?;
             let bindings = &bindings;
             let result = inline_preview_assets(result, |asset_id| {
                 let repo_path = repo_path.clone();
@@ -1096,18 +1100,8 @@ async fn run_sourced_tracker(
             Output::new("issue.tracker.sources", &result, text)
         }
         TrackerCommand::Asset { connection_id, issue_id, asset_id } => {
-            let preview = execute_preview(
-                service,
-                &bindings,
-                TrackerPreviewOperation::Lookup {
-                    repo_path: repo_path.clone(),
-                    connection_id: connection_id.clone(),
-                    issue_id: issue_id.clone(),
-                    request_id: None,
-                },
-            )
-            .await?
-            .into_preview()?;
+            let preview =
+                looked_up_issue(service, &bindings, &repo_path, &connection_id, &issue_id).await?;
             asset_output(preview, asset_id, |asset_id| async move {
                 issue_trackers::asset_admitted(
                     service,
@@ -1322,8 +1316,7 @@ where
         .items
         .iter()
         .map(|issue| format!("#{}  {:?}  {}\n", issue.number, issue.state, issue.title))
-        .collect::<Vec<_>>()
-        .join("");
+        .collect::<String>();
     Output::new("issue.provider.list", &result, text)
 }
 

@@ -27,6 +27,7 @@ pub mod dependency;
 pub mod device;
 pub mod diff;
 pub mod discard;
+pub mod explain;
 pub mod feedback;
 pub mod flow;
 pub mod forge;
@@ -230,6 +231,9 @@ const PREVIEW_ABOUT: &str =
 const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
 const ACCOUNT_ABOUT: &str = "Manage provider accounts and OAuth availability";
 const AI_ABOUT: &str = "Show AI help status and test the configured service";
+const EXPLAIN_ABOUT: &str = "Explain a commit, a commit range or a file's history in plain words";
+const EXPLAIN_REVISION_HELP: &str = "Commit to explain, or a FROM..TO range";
+const EXPLAIN_PATH_HELP: &str = "Explain only the change to this path";
 const AGENT_ABOUT: &str = "Inspect agent runs, messaging, tooling, conflicts and worktree leases";
 const ISSUE_ABOUT: &str = "Inspect provider and issue tracker issues";
 const FEEDBACK_ABOUT: &str = "Inspect feedback kinds and submit feedback";
@@ -478,6 +482,13 @@ pub enum Command {
     Changelog {
         #[arg(value_name = "FROM..TO", help = CHANGELOG_RANGE_HELP, value_parser = changelog::parse_range)]
         range: String,
+    },
+    #[command(about = EXPLAIN_ABOUT)]
+    Explain {
+        #[arg(value_name = "COMMIT|FROM..TO", help = EXPLAIN_REVISION_HELP, value_parser = crate::parse_text)]
+        revision: String,
+        #[arg(long, value_name = "FILE", help = EXPLAIN_PATH_HELP, value_parser = crate::parse_text)]
+        path: Option<String>,
     },
     #[command(about = BLAME_ABOUT)]
     Blame {
@@ -1261,6 +1272,9 @@ async fn dispatch(
             .await
         }
         Command::Changelog { range } => Box::pin(changelog::run(target, &range)).await,
+        Command::Explain { revision, path } => {
+            Box::pin(explain::run(target, &revision, path.as_deref())).await
+        }
         Command::Blame { path, rev } => Box::pin(log::blame(target, &path, rev.as_deref())).await,
         Command::LsFiles { rev, nul, pathspecs } => {
             Box::pin(ls_files::run(target, rev, pathspecs, nul)).await

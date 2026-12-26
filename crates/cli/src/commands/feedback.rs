@@ -71,8 +71,7 @@ pub async fn run(command: FeedbackCommand) -> Result<Output, Failure> {
             let text = kinds
                 .iter()
                 .map(|kind| format!("{}  {}\n", kind.id, kind.name))
-                .collect::<Vec<_>>()
-                .join("");
+                .collect::<String>();
             Output::new(KINDS_COMMAND, &kinds, text)
         }
         FeedbackCommand::Logs => {

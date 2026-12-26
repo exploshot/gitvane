@@ -1353,10 +1353,12 @@ fn refuse_conflict_markers(path: &str, operation: &MutationOperation) -> Result<
         | MutationOperation::ContinueNativeRebase {} => {
             git_engine::refuse_staged_markers(path, true)
         }
-        MutationOperation::ContinueRebase { pause }
-        | MutationOperation::ContinueBranchIntegrationRebase { pause, .. } => {
+        MutationOperation::ContinueRebase { pause } => {
             git_engine::refuse_staged_markers(&pause.sequencer_path, true)
         }
+        MutationOperation::ContinueBranchIntegrationRebase {
+            source_worktree_path, pause, ..
+        } => git_engine::refuse_sequencer_markers(source_worktree_path, &pause.sequencer_path),
         MutationOperation::ContinueBranchIntegrationMerge { worktree_path, .. } => {
             git_engine::refuse_staged_markers(worktree_path, true)
         }

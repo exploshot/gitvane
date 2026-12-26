@@ -123,7 +123,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         self.open_probe.mark(REPOSITORY_APPLY_LOAD_EVENT);
-        let toolbar_height = self.first_visible_anchor().map(|_| self.operation_toolbar_height(cx));
+        let toolbar_height = self.held_toolbar_height(cx);
         self.data_revision += 1;
         self.state = match self.loads.resolve(generation, outcome) {
             LoadEffect::Stale => return,
@@ -249,11 +249,7 @@ impl RepositoryView {
                 RepositoryState::Failed(detail)
             }
         };
-        if let Some(toolbar_height) = toolbar_height {
-            let toolbar_shift = self.operation_toolbar_height(cx) - toolbar_height;
-            let offset = self.graph_scroll.offset();
-            self.graph_scroll.set_offset(gpui::point(offset.x, offset.y - px(toolbar_shift)));
-        }
+        self.keep_rows_under_toolbar(toolbar_height, cx);
         self.sync_graph_worktrees();
         self.sync_operation_job(cx);
         self.refresh_fetch_status(cx);
@@ -785,6 +781,18 @@ impl RepositoryView {
         let sha = self.graph.anchor_sha_at(row)?.to_owned();
         let row = self.graph.display_index(&sha)?;
         Some(ScrollAnchor { sha, row })
+    }
+
+    pub(super) fn held_toolbar_height(&self, cx: &App) -> Option<f32> {
+        self.first_visible_anchor().map(|_| self.operation_toolbar_height(cx))
+    }
+
+    pub(super) fn keep_rows_under_toolbar(&self, held: Option<f32>, cx: &App) {
+        if let Some(held) = held {
+            let shift = self.operation_toolbar_height(cx) - held;
+            let offset = self.graph_scroll.offset();
+            self.graph_scroll.set_offset(gpui::point(offset.x, offset.y - px(shift)));
+        }
     }
 
     pub(super) fn held_anchor(&self) -> Option<ScrollAnchor> {

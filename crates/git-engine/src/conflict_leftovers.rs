@@ -12,7 +12,7 @@ use crate::{
     conflicts::{MAX_CONFLICT_WORKDIR_BYTES, first_conflict_side_entry, incoming_revision},
     path_identity::encode,
     pathspecs::Pathspec,
-    repository::{git_err, open_repository},
+    repository::{git_err, open_repository, with_admitted_worktree},
     validation::{validated_diff_path, validated_path},
 };
 
@@ -100,6 +100,15 @@ pub fn refuse_staged_markers(repo_path: &str, continuing: bool) -> Result<(), Er
     let repo = open_repository(repo_path)?;
     let index = read_index(&repo)?;
     refuse(staged_markers(&repo, &index, continuing)?)
+}
+
+pub fn refuse_sequencer_markers(
+    source_worktree_path: &str,
+    sequencer_path: &str,
+) -> Result<(), Error> {
+    with_admitted_worktree(Path::new(source_worktree_path), CHECK_MARKERS, || {
+        refuse_staged_markers(sequencer_path, true)
+    })
 }
 
 fn refuse(files: Vec<MarkedFile>) -> Result<(), Error> {

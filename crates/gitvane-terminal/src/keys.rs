@@ -257,9 +257,22 @@ fn base_encoding(key: &KeyPress, mode: &TermMode) -> Option<Vec<u8>> {
     }
 }
 
+fn encode_command_line_edit(key: &KeyPress) -> Option<Vec<u8>> {
+    if key.modifiers != (KeyModifiers { command: true, ..KeyModifiers::default() }) {
+        return None;
+    }
+    let letter = match key.code {
+        KeyCode::Left => 'a',
+        KeyCode::Right => 'e',
+        KeyCode::Backspace => 'u',
+        _ => return None,
+    };
+    control_byte(letter).map(|byte| vec![byte])
+}
+
 pub(crate) fn encode_key(key: &KeyPress, mode: &TermMode) -> Option<Vec<u8>> {
     if key.modifiers.command {
-        return None;
+        return encode_command_line_edit(key);
     }
     let mut key = *key;
     if let KeyCode::Function(number @ 13..=63) = key.code {

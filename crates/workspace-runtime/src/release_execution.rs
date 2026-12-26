@@ -396,7 +396,10 @@ impl Step<'_> {
                 matches!(effect, ReleaseEffect::Pushed { ref_name, after: sent, .. }
                     if *ref_name == pushed.ref_name && *sent == after)
             });
-            if done && state.remote.as_ref() == Some(&after) {
+            if done
+                && (pushed.ref_name.starts_with(TAG_REF_PREFIX)
+                    || state.remote.as_ref() == Some(&after))
+            {
                 continue;
             }
             if let Some(found) = &pushed.found {

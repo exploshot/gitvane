@@ -5,7 +5,8 @@ use shared_types::branch_integration::BranchIntegrationRequest;
 use shared_types::local_checks::LocalCheckResult;
 pub use shared_types::release_flow::ReleaseRefState;
 use shared_types::release_flow::{
-    PromoteBranchOutcome, PromoteBranchRequest, ReleasePlanRequest, ReleasePreview, ReleasePushHook,
+    PromoteBranchOutcome, PromoteBranchRequest, ReleaseAddress, ReleasePlanRequest, ReleasePreview,
+    ReleasePushHook,
 };
 use shared_types::{PushOutcome, PushRefspecRequest, TagCreateOutcome, TagCreateRequest};
 use std::{future::Future, pin::Pin};
@@ -22,6 +23,8 @@ pub struct ReleaseCommandRequest {
 pub trait ReleaseHost: Send + Sync {
     fn preview(&self, request: ReleasePlanRequest) -> ReleaseFuture<'_, ReleasePreview>;
     fn refs(&self, remote: String, names: Vec<String>) -> ReleaseFuture<'_, Vec<ReleaseRefState>>;
+    fn isolation(&self) -> ReleaseFuture<'_, IsolationClass>;
+    fn address(&self, remote: String, push: bool) -> ReleaseFuture<'_, ReleaseAddress>;
     fn push_hook(&self, remote: String) -> ReleaseFuture<'_, Option<ReleasePushHook>>;
     fn fetch(&self, remote: String) -> ReleaseFuture<'_, u32>;
     fn promote(&self, request: PromoteBranchRequest) -> ReleaseFuture<'_, PromoteBranchOutcome>;

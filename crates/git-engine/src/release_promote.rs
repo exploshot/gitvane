@@ -5,11 +5,13 @@ use shared_types::branch_integration::{
 };
 use shared_types::release_flow::{
     PromoteBranchChange, PromoteBranchOutcome, PromoteBranchRequest, ReleasePushHook,
-    ReleaseRefState,
+    ReleaseRefState, ReleaseSourceMove,
 };
 
 use crate::branch_integration::{integrate_branches, list_branch_integration_sessions};
+use crate::commit_writer::{CommitDraft, RawIdentity, write_commit_object};
 use crate::pre_push_hook::hook_installed;
+use crate::programs::signer::{SignedObject, signing_wanted};
 use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use crate::repository::{git_err, open_repository};
 use crate::{GitEnvironmentPolicy, StructuralPolicy};
@@ -96,7 +98,7 @@ pub fn release_push_hook(
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<ReleasePushHook>, Error> {
     let repo = open_repository(path)?;
-    Ok(hook_installed(&repo, environment, PRE_PUSH_HOOK)?.then_some(ReleasePushHook { lfs: None }))
+    Ok(hook_installed(&repo, environment, PRE_PUSH_HOOK)?.then_some(ReleasePushHook {}))
 }
 
 fn move_branch(
@@ -106,10 +108,12 @@ fn move_branch(
     to: Oid,
 ) -> Result<(), Error> {
     let short = branch(reference)?;
+    if from == Some(to) {
+        return Ok(());
+    }
     crate::ref_transaction::refuse_checked_out_branch(repo, short)?;
     let moved = || rejected(ReleaseRejection::Moved { ref_name: reference.to_owned() });
     match from {
-        Some(current) if current == to => return Ok(()),
         Some(current) => {
             if !repo.graph_descendant_of(to, current).map_err(fail)? {
                 return Err(moved());
@@ -130,6 +134,7 @@ struct Merge<'request> {
     base: Oid,
     source: Oid,
     tree: Option<&'request str>,
+    source_move: Option<&'request ReleaseSourceMove>,
 }
 
 fn merge(
@@ -139,7 +144,7 @@ fn merge(
     merge: Merge<'_>,
     environment: GitEnvironmentPolicy,
 ) -> Result<PromoteBranchOutcome, Error> {
-    let Merge { request, base, source, tree } = merge;
+    let Merge { request, base, source, tree, source_move } = merge;
     let target = &request.target_ref;
     let target_name = branch(target)?;
     let source_name = branch(&request.source_ref)?;
@@ -153,12 +158,19 @@ fn merge(
             return Err(rejected(ReleaseRejection::MergeChanged { branch }));
         }
         crate::ref_transaction::refuse_checked_out_branch(repo, target_name)?;
-        let signature = repo.signature().map_err(fail)?;
-        let message = format!("Merge branch '{source_name}' into {target_name}");
-        let built = repo.find_tree(built).map_err(fail)?;
-        let commit = repo
-            .commit(None, &signature, &signature, &message, &built, &[&ours, &theirs])
-            .map_err(fail)?;
+        let identity = RawIdentity::from_signature(&repo.signature().map_err(fail)?);
+        let config = repo.config().map_err(fail)?;
+        let draft = CommitDraft {
+            tree: built,
+            parents: vec![base, source],
+            author: identity.clone(),
+            committer: identity,
+            message: format!("Merge branch '{source_name}' into {target_name}\n").into_bytes(),
+            encoding: None,
+            extra_headers: Vec::new(),
+            sign: signing_wanted(&config, SignedObject::Commit)?,
+        };
+        let commit = write_commit_object(repo, environment, &draft, None)?;
         move_branch(repo, target, current, commit)?;
         return Ok(PromoteBranchOutcome::Moved {
             before: current.map(|oid| oid.to_string()),
@@ -169,9 +181,17 @@ fn merge(
         let branch = target_name.to_owned();
         return Err(rejected(ReleaseRejection::MergeChanged { branch }));
     }
-    move_branch(repo, target, current, base)?;
     let source_tip = optional(repo, &request.source_ref)?;
-    move_branch(repo, &request.source_ref, source_tip, source)?;
+    if source_tip != Some(source) {
+        let listed = source_move
+            .is_some_and(|listed| listed.before == source_tip.map(|oid| oid.to_string()));
+        if !listed {
+            let ref_name = request.source_ref.clone();
+            return Err(rejected(ReleaseRejection::Moved { ref_name }));
+        }
+        move_branch(repo, &request.source_ref, source_tip, source)?;
+    }
+    move_branch(repo, target, current, base)?;
     let integration = BranchIntegrationRequest {
         source_ref: request.source_ref.clone(),
         target_ref: target.clone(),
@@ -213,12 +233,13 @@ pub fn promote_branch(
             move_branch(&repo, &request.target_ref, current, parsed(to)?)?;
             Ok(PromoteBranchOutcome::Moved { before, after: Some(to.clone()) })
         }
-        PromoteBranchChange::Merge { base, source, tree } => {
+        PromoteBranchChange::Merge { base, source, tree, source_move } => {
             let change = Merge {
                 request,
                 base: parsed(base)?,
                 source: parsed(source)?,
                 tree: tree.as_deref(),
+                source_move: source_move.as_ref(),
             };
             merge(path, &repo, current, change, environment)
         }

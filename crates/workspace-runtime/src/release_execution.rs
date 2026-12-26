@@ -7,8 +7,8 @@ use shared_types::flow::{FlowExecution, FlowNode, FlowNodeType};
 use shared_types::local_checks::LocalCheckStatus;
 use shared_types::release_flow::{
     MAX_RELEASE_OUTPUT_BYTES, PromoteBranchChange, PromoteBranchOutcome, PromoteBranchRequest,
-    PromotionChange, ReleaseAction, ReleaseEffect, ReleaseObject, ReleasePushRef, ReleaseResult,
-    ReleaseRun, ReleaseTagState,
+    PromotionChange, ReleaseAction, ReleaseAddress, ReleaseEffect, ReleaseObject, ReleasePushRef,
+    ReleaseResult, ReleaseRun, ReleaseTagState,
 };
 use shared_types::{PushRefspecRequest, TagAnnotation, TagCreateRequest};
 
@@ -42,14 +42,35 @@ fn run_of(execution: &FlowExecution) -> Result<&ReleaseRun> {
 }
 
 fn approved(execution: &FlowExecution, node_id: &str) -> Result<ReleaseAction> {
-    run_of(execution)?
+    let run = run_of(execution)?;
+    let action = run
         .approvals
         .iter()
         .rev()
         .find_map(|approval| approval.plan.steps.iter().find(|step| step.node_id == node_id))
-        .map(|step| step.action.clone())
+        .map(|step| &step.action)
         .filter(|action| !matches!(action, ReleaseAction::Undecided {}))
-        .ok_or_else(|| rejected(ReleaseRejection::ApprovalNeeded {}))
+        .ok_or_else(|| rejected(ReleaseRejection::ApprovalNeeded {}))?;
+    let unseen = referenced(action).into_iter().any(|object| {
+        matches!(object, ReleaseObject::ProducedBy(node) if run.results.iter().any(|result| {
+            result.node_id == *node
+                && matches!(result.effect, ReleaseEffect::ConflictOpened { .. })
+        }))
+    });
+    if unseen {
+        return Err(rejected(ReleaseRejection::ApprovalNeeded {}));
+    }
+    Ok(action.clone())
+}
+
+fn referenced(action: &ReleaseAction) -> Vec<&ReleaseObject> {
+    match action {
+        ReleaseAction::Promote { source, base, .. } => vec![source, base],
+        ReleaseAction::Tag { target, .. } => vec![target],
+        ReleaseAction::Push { refs, .. } => refs.iter().map(|pushed| &pushed.after).collect(),
+        ReleaseAction::Command { commit, .. } => vec![commit],
+        ReleaseAction::Fetch { .. } | ReleaseAction::Undecided {} => Vec::new(),
+    }
 }
 
 fn effects<'a>(
@@ -138,19 +159,45 @@ impl Step<'_> {
             .ok_or_else(|| rejected(ReleaseRejection::Moved { ref_name: name.to_owned() }))
     }
 
-    async fn fetch(&mut self, remote: String) -> Result<()> {
+    async fn fetch(&mut self, address: ReleaseAddress) -> Result<()> {
+        let remote = address.remote.clone();
+        if self.host.address(remote.clone(), false).await? != address {
+            return Err(rejected(ReleaseRejection::AddressChanged { remote }));
+        }
         let updated_refs = self.host.fetch(remote.clone()).await?;
         self.record(ReleaseEffect::Fetched { remote, updated_refs }).await
     }
 
     async fn promote(&mut self, remote: &str, action: ReleaseAction) -> Result<()> {
-        let ReleaseAction::Promote { source_ref, source, target_ref, local_before, base, change } =
-            action
+        let ReleaseAction::Promote {
+            source_ref,
+            source,
+            target_ref,
+            local_before,
+            base,
+            change,
+            source_move,
+        } = action
         else {
             return Err(rejected(ReleaseRejection::PlanChanged {}));
         };
         let source = resolve(self.execution, &source)?;
         let base = resolve(self.execution, &base)?;
+        let open = effects(self.execution, self.node_id)?.rev().find_map(|effect| match effect {
+            ReleaseEffect::ConflictOpened { session, worktree_path, before, .. } => {
+                Some((session.as_ref().clone(), worktree_path.clone(), before.clone()))
+            }
+            _ => None,
+        });
+        if let Some((session, worktree_path, before)) = open.clone() {
+            let unchanged = matches!(change, PromotionChange::Nothing {});
+            if let Some(after) = self.host.finish_conflict(session, worktree_path).await? {
+                if unchanged && after != base {
+                    return Err(rejected(ReleaseRejection::Moved { ref_name: target_ref }));
+                }
+                return self.record(ReleaseEffect::Promoted { target_ref, before, after }).await;
+            }
+        }
         if matches!(change, PromotionChange::Nothing {}) {
             let target = self.state(remote, &target_ref).await?;
             if !holds(&target, &base) {
@@ -169,23 +216,6 @@ impl Step<'_> {
                 target.parents == [base.clone(), source.clone()]
             }
         };
-        let open = effects(self.execution, self.node_id)?.rev().find_map(|effect| match effect {
-            ReleaseEffect::ConflictOpened { session, worktree_path, .. } => {
-                Some((session.as_ref().clone(), worktree_path.clone()))
-            }
-            _ => None,
-        });
-        if let Some((session, worktree_path)) = open {
-            let branch = target_ref.trim_start_matches(BRANCH_REF_PREFIX).to_owned();
-            if let Some(after) = self.host.finish_conflict(session, worktree_path.clone()).await? {
-                return self
-                    .record(ReleaseEffect::Promoted { target_ref, before: local_before, after })
-                    .await;
-            }
-            if !merged && target.local.as_ref() != Some(&base) {
-                return Err(rejected(ReleaseRejection::ConflictOpen { branch, worktree_path }));
-            }
-        }
         if merged && let Some(after) = target.local.clone() {
             return self
                 .record(ReleaseEffect::Promoted { target_ref, before: local_before, after })
@@ -203,11 +233,14 @@ impl Step<'_> {
             PromotionChange::FastForward { .. } => {
                 PromoteBranchChange::FastForward { to: source.clone() }
             }
-            PromotionChange::Merge { tree, .. } => {
-                PromoteBranchChange::Merge { base: base.clone(), source, tree: Some(tree) }
-            }
+            PromotionChange::Merge { tree, .. } => PromoteBranchChange::Merge {
+                base: base.clone(),
+                source,
+                tree: Some(tree),
+                source_move,
+            },
             PromotionChange::Conflict { .. } | PromotionChange::Nothing {} => {
-                PromoteBranchChange::Merge { base: base.clone(), source, tree: None }
+                PromoteBranchChange::Merge { base: base.clone(), source, tree: None, source_move }
             }
         };
         let request = PromoteBranchRequest {
@@ -335,6 +368,11 @@ impl Step<'_> {
             };
             let found_done = match self.host.push(request).await {
                 Ok(outcome) => outcome.advertised_remote_oid.as_ref() == Some(&after),
+                Err(Error::PushOverwriteRefused { observed_remote_oid, .. })
+                    if observed_remote_oid.as_ref() == Some(&after) =>
+                {
+                    true
+                }
                 Err(error @ Error::PushHookRejected { .. }) => {
                     let ref_name = pushed.ref_name;
                     let detail = error.to_string();
@@ -400,7 +438,7 @@ impl Step<'_> {
         let action = approved(self.execution, &node.id)?;
         match (node.kind, &node.settings.release, action) {
             (FlowNodeType::ReleaseFetch, _, ReleaseAction::Fetch { address }) => {
-                self.fetch(address.remote).await
+                self.fetch(address).await
             }
             (
                 FlowNodeType::ReleasePromote,

@@ -6,14 +6,16 @@ use git_engine::{CredentialRequest, CredentialSource, GitCredential, StructuralP
 use git_fixtures::{commit_blob_tree, signature};
 use shared_errors::{Error, ReleaseRejection};
 use shared_types::RepositoryAgentChoice;
+use shared_types::agent_runtime::IsolationClass;
 use shared_types::branch_integration::BranchIntegrationRequest;
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowExecutionState, FlowNodeType};
 use shared_types::local_checks::LocalCheckResult;
 use shared_types::release_flow::{
-    FlowReleaseSettings, PromoteBranchOutcome, PromoteBranchRequest, PromotionMode, ReleaseEffect,
-    ReleasePlanRequest, ReleasePreview, ReleasePushHook,
+    FlowReleaseSettings, PromoteBranchOutcome, PromoteBranchRequest, PromotionMode, ReleaseAction,
+    ReleaseAddress, ReleaseEffect, ReleasePlanRequest, ReleasePreview, ReleasePushHook,
 };
 use shared_types::{PushOutcome, PushRefspecRequest, TagCreateOutcome, TagCreateRequest};
+use tokio::sync::Notify;
 use workspace_runtime::agent_runs::set_repository_choice;
 use workspace_runtime::flow_execution::FlowProgress;
 use workspace_runtime::flow_service::FlowService;
@@ -148,10 +150,12 @@ impl Fixture {
 
     async fn start(&self, flow: &str) -> Result<FlowExecution, Error> {
         let service = self.service();
-        let (_, digest) =
-            service.preview_release(flow.to_owned(), 1, self.path(), Some(TAG.to_owned())).await?;
+        let (_, digest) = service
+            .preview_release(&self.host(self.jobs()), flow.to_owned(), 1, Some(TAG.to_owned()))
+            .await?;
         service
             .start_release(
+                &self.host(self.jobs()),
                 flow.to_owned(),
                 1,
                 self.path(),
@@ -201,14 +205,22 @@ async fn release_promotes_tags_and_pushes_the_tag_object() {
 
     let (preview, digest) = fixture
         .service()
-        .preview_release(RELEASE_FLOW_ID.to_owned(), 1, fixture.path(), None)
+        .preview_release(&fixture.host(fixture.jobs()), RELEASE_FLOW_ID.to_owned(), 1, None)
         .await
         .expect("second preview");
     assert!(preview.blocks.is_empty());
     assert!(preview.commits.is_empty());
     let again = fixture
         .service()
-        .start_release(RELEASE_FLOW_ID.to_owned(), 1, fixture.path(), None, digest, Vec::new())
+        .start_release(
+            &fixture.host(fixture.jobs()),
+            RELEASE_FLOW_ID.to_owned(),
+            1,
+            fixture.path(),
+            None,
+            digest,
+            Vec::new(),
+        )
         .await
         .expect("nothing to promote");
     assert_eq!(again.state, FlowExecutionState::Completed);
@@ -224,7 +236,12 @@ async fn a_target_that_moved_after_the_preview_stops_the_release() {
     let fixture = Fixture::new().await;
     let service = fixture.service();
     let (_, digest) = service
-        .preview_release(RELEASE_FLOW_ID.to_owned(), 1, fixture.path(), Some(TAG.to_owned()))
+        .preview_release(
+            &fixture.host(fixture.jobs()),
+            RELEASE_FLOW_ID.to_owned(),
+            1,
+            Some(TAG.to_owned()),
+        )
         .await
         .expect("preview");
     let before = fixture.tip("refs/heads/staging");
@@ -232,6 +249,7 @@ async fn a_target_that_moved_after_the_preview_stops_the_release() {
     assert!(matches!(
         service
             .start_release(
+                &fixture.host(fixture.jobs()),
                 RELEASE_FLOW_ID.to_owned(),
                 1,
                 fixture.path(),
@@ -240,7 +258,7 @@ async fn a_target_that_moved_after_the_preview_stops_the_release() {
                 Vec::new()
             )
             .await,
-        Err(Error::Release { reason: ReleaseRejection::PlanChanged })
+        Err(Error::Release { reason: ReleaseRejection::PlanChanged {} })
     ));
     assert_eq!(fixture.tip("refs/heads/staging"), moved);
     assert!(fixture.repo.refname_to_id("refs/tags/v1.0.0").is_err());
@@ -274,12 +292,18 @@ async fn a_new_service_repeats_the_failed_step_only() {
     save(&fixture, &definition).await;
     let service = fixture.service();
     let (_, digest) = service
-        .preview_release(definition.id.clone(), 1, fixture.path(), Some(TAG.to_owned()))
+        .preview_release(
+            &fixture.host(fixture.jobs()),
+            definition.id.clone(),
+            1,
+            Some(TAG.to_owned()),
+        )
         .await
         .expect("preview");
     std::fs::rename(fixture.remote_path(), &away).expect("hide remote");
     let failed = service
         .start_release(
+            &fixture.host(fixture.jobs()),
             definition.id.clone(),
             1,
             fixture.path(),
@@ -294,7 +318,13 @@ async fn a_new_service_repeats_the_failed_step_only() {
     drop(service);
     let finished = fixture
         .service()
-        .resume_release(failed.id.clone(), failed.revision, None, Vec::new())
+        .resume_release(
+            &fixture.host(fixture.jobs()),
+            failed.id.clone(),
+            failed.revision,
+            None,
+            Vec::new(),
+        )
         .await
         .expect("resume");
     assert_eq!(finished.state, FlowExecutionState::Completed);
@@ -327,20 +357,8 @@ fn three_promotions() -> FlowDefinition {
     definition
 }
 
-#[tokio::test]
-async fn a_conflict_in_the_second_promotion_stops_and_continues_after_resolving() {
-    let fixture = Fixture::new().await;
-    let base = fixture.tip("refs/heads/main");
-    fixture.repo.reference("refs/heads/qa", base, false, "fixture").expect("qa");
-    let ours = commit(&fixture.repo, "refs/heads/staging", &[base], "file.txt", "staging\n");
-    let definition = three_promotions();
-    save(&fixture, &definition).await;
-    let stopped = fixture.start(&definition.id).await.expect("stopped release");
-    assert_eq!(stopped.state, FlowExecutionState::Unavailable);
-    assert_eq!(fixture.tip("refs/heads/qa"), fixture.tip("refs/heads/dev"));
-    assert_eq!(fixture.tip("refs/heads/staging"), ours);
-    assert_eq!(fixture.tip("refs/heads/main"), base);
-    let (session, worktree) = effects(&stopped)
+fn resolve_conflict(fixture: &Fixture, stopped: &FlowExecution) {
+    let (session, worktree) = effects(stopped)
         .into_iter()
         .find_map(|(_, effect)| match effect {
             ReleaseEffect::ConflictOpened { session, worktree_path, .. } => {
@@ -361,18 +379,157 @@ async fn a_conflict_in_the_second_promotion_stops_and_continues_after_resolving(
         StructuralPolicy::Disabled,
     )
     .expect("continue");
+}
+
+#[tokio::test]
+async fn a_conflict_opens_while_the_source_branch_is_checked_out() {
+    let fixture = Fixture::new().await;
+    let base = fixture.tip("refs/heads/main");
+    let source = fixture.tip("refs/heads/dev");
+    let ours = commit(&fixture.repo, "refs/heads/staging", &[base], "file.txt", "staging\n");
+    fixture.repo.set_head("refs/heads/dev").expect("head");
+    fixture
+        .repo
+        .checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
+        .expect("checkout");
+    let mut definition = flows::release_definition();
+    definition.id = "merged-staging".to_owned();
+    let node = definition.nodes.iter_mut().find(|node| node.id == "staging").expect("staging");
+    node.settings.release = Some(FlowReleaseSettings::Promote {
+        remote: "origin".to_owned(),
+        from: "dev".to_owned(),
+        to: "staging".to_owned(),
+        mode: PromotionMode::MergeCommit,
+    });
+    save(&fixture, &definition).await;
+    let stopped = fixture.start(&definition.id).await.expect("stopped release");
+    assert_eq!(stopped.state, FlowExecutionState::Unavailable);
+    assert_eq!(fixture.tip("refs/heads/staging"), ours);
+    assert_eq!(fixture.tip("refs/heads/dev"), source);
+    resolve_conflict(&fixture, &stopped);
+    let service = fixture.service();
+    let waiting = service
+        .resume_release(
+            &fixture.host(fixture.jobs()),
+            stopped.id,
+            stopped.revision,
+            None,
+            Vec::new(),
+        )
+        .await
+        .expect("continue release");
+    assert_eq!(waiting.state, FlowExecutionState::Unavailable);
+    assert_eq!(fixture.remote().refname_to_id("refs/heads/main").expect("main"), base);
+    let (_, digest) = service
+        .preview_remaining(&fixture.host(fixture.jobs()), waiting.id.clone())
+        .await
+        .expect("rest");
+    let finished = service
+        .resume_release(
+            &fixture.host(fixture.jobs()),
+            waiting.id,
+            waiting.revision,
+            Some(digest),
+            Vec::new(),
+        )
+        .await
+        .expect("finish release");
+    assert_eq!(finished.state, FlowExecutionState::Completed);
+    let merged = fixture.tip("refs/heads/staging");
+    assert_eq!(fixture.remote().refname_to_id("refs/heads/main").expect("main"), merged);
+    assert_eq!(fixture.tip("refs/heads/dev"), source);
+}
+
+#[tokio::test]
+async fn a_restart_after_the_upload_is_interrupted_and_continues() {
+    let fixture = Fixture::new().await;
+    let before = fixture.tip("refs/heads/staging");
+    let next = fixture.tip("refs/heads/dev");
+    let uploaded = Arc::new(Notify::new());
+    let host = Arc::new(ChangedPush {
+        inner: fixture.host(fixture.jobs()),
+        push: PushChange::StopAfterUpload(Arc::clone(&uploaded)),
+    });
+    let service = fixture.service_with(host);
+    tokio::select! {
+        _ = run(&service, &fixture, RELEASE_FLOW_ID) => panic!("the release finished"),
+        () = uploaded.notified() => {}
+    }
+    assert_eq!(fixture.remote().refname_to_id("refs/heads/staging").expect("staging"), next);
+    fixture
+        .repo
+        .reference("refs/remotes/origin/staging", before, true, "fixture")
+        .expect("unrecorded upload");
+    let service = fixture.service();
+    let stored = service.list(RELEASE_FLOW_ID.to_owned()).await.expect("executions");
+    let interrupted = service.get(stored[0].id.clone()).await.expect("interrupted");
+    assert_eq!(interrupted.state, FlowExecutionState::Interrupted);
+    let (_, digest) = service
+        .preview_remaining(&fixture.host(fixture.jobs()), interrupted.id.clone())
+        .await
+        .expect("rest");
+    let finished = service
+        .resume_release(
+            &fixture.host(fixture.jobs()),
+            interrupted.id,
+            interrupted.revision,
+            Some(digest),
+            Vec::new(),
+        )
+        .await
+        .expect("finish release");
+    assert_eq!(finished.state, FlowExecutionState::Completed);
+    assert_eq!(promotions(&finished, "staging"), 1);
+    assert_eq!(promotions(&finished, "main"), 1);
+    assert!(effects(&finished).iter().any(|(_, effect)| matches!(
+        effect,
+        ReleaseEffect::Pushed { ref_name, found_done: true, .. } if ref_name == "refs/heads/staging"
+    )));
+    assert_eq!(fixture.remote().refname_to_id("refs/heads/main").expect("main"), next);
+}
+
+#[tokio::test]
+async fn a_conflict_in_the_second_promotion_stops_and_continues_after_resolving() {
+    let fixture = Fixture::new().await;
+    let base = fixture.tip("refs/heads/main");
+    fixture.repo.reference("refs/heads/qa", base, false, "fixture").expect("qa");
+    let ours = commit(&fixture.repo, "refs/heads/staging", &[base], "file.txt", "staging\n");
+    let definition = three_promotions();
+    save(&fixture, &definition).await;
+    let stopped = fixture.start(&definition.id).await.expect("stopped release");
+    assert_eq!(stopped.state, FlowExecutionState::Unavailable);
+    assert_eq!(fixture.tip("refs/heads/qa"), fixture.tip("refs/heads/dev"));
+    assert_eq!(fixture.tip("refs/heads/staging"), ours);
+    assert_eq!(fixture.tip("refs/heads/main"), base);
+    resolve_conflict(&fixture, &stopped);
 
     let waiting = fixture
         .service()
-        .resume_release(stopped.id.clone(), stopped.revision, None, Vec::new())
+        .resume_release(
+            &fixture.host(fixture.jobs()),
+            stopped.id.clone(),
+            stopped.revision,
+            None,
+            Vec::new(),
+        )
         .await
         .expect("continue release");
     assert_eq!(waiting.state, FlowExecutionState::Unavailable);
     assert_eq!(promotions(&waiting, "main"), 1);
+    assert_eq!(fixture.remote().refname_to_id("refs/heads/main").expect("main"), base);
     let service = fixture.service();
-    let (_, digest) = service.preview_remaining(waiting.id.clone()).await.expect("rest");
+    let (_, digest) = service
+        .preview_remaining(&fixture.host(fixture.jobs()), waiting.id.clone())
+        .await
+        .expect("rest");
     let finished = service
-        .resume_release(waiting.id.clone(), waiting.revision, Some(digest), Vec::new())
+        .resume_release(
+            &fixture.host(fixture.jobs()),
+            waiting.id.clone(),
+            waiting.revision,
+            Some(digest),
+            Vec::new(),
+        )
         .await
         .expect("finish release");
     assert_eq!(finished.state, FlowExecutionState::Completed);
@@ -462,11 +619,19 @@ impl Fixture {
 async fn run(service: &FlowService, fixture: &Fixture, flow: &str) -> FlowExecution {
     let tag = Some(TAG.to_owned());
     let (_, digest) = service
-        .preview_release(flow.to_owned(), 1, fixture.path(), tag.clone())
+        .preview_release(&fixture.host(fixture.jobs()), flow.to_owned(), 1, tag.clone())
         .await
         .expect("preview");
     service
-        .start_release(flow.to_owned(), 1, fixture.path(), tag, digest, Vec::new())
+        .start_release(
+            &fixture.host(fixture.jobs()),
+            flow.to_owned(),
+            1,
+            fixture.path(),
+            tag,
+            digest,
+            Vec::new(),
+        )
         .await
         .expect("release")
 }
@@ -494,27 +659,43 @@ async fn a_held_gate_stops_the_release_before_a_branch_moves() {
     assert_eq!(fixture.tip("refs/heads/main"), before);
 }
 
-struct ProtectedMain(LocalReleaseHost);
+enum PushChange {
+    RefuseMain,
+    StopAfterUpload(Arc<Notify>),
+}
 
-impl ReleaseHost for ProtectedMain {
+struct ChangedPush {
+    inner: LocalReleaseHost,
+    push: PushChange,
+}
+
+impl ReleaseHost for ChangedPush {
     fn preview(&self, request: ReleasePlanRequest) -> ReleaseFuture<'_, ReleasePreview> {
-        self.0.preview(request)
+        self.inner.preview(request)
+    }
+
+    fn isolation(&self) -> ReleaseFuture<'_, IsolationClass> {
+        self.inner.isolation()
+    }
+
+    fn address(&self, remote: String, push: bool) -> ReleaseFuture<'_, ReleaseAddress> {
+        self.inner.address(remote, push)
     }
 
     fn refs(&self, remote: String, names: Vec<String>) -> ReleaseFuture<'_, Vec<ReleaseRefState>> {
-        self.0.refs(remote, names)
+        self.inner.refs(remote, names)
     }
 
     fn push_hook(&self, remote: String) -> ReleaseFuture<'_, Option<ReleasePushHook>> {
-        self.0.push_hook(remote)
+        self.inner.push_hook(remote)
     }
 
     fn fetch(&self, remote: String) -> ReleaseFuture<'_, u32> {
-        self.0.fetch(remote)
+        self.inner.fetch(remote)
     }
 
     fn promote(&self, request: PromoteBranchRequest) -> ReleaseFuture<'_, PromoteBranchOutcome> {
-        self.0.promote(request)
+        self.inner.promote(request)
     }
 
     fn finish_conflict(
@@ -522,25 +703,30 @@ impl ReleaseHost for ProtectedMain {
         session: BranchIntegrationRequest,
         worktree_path: String,
     ) -> ReleaseFuture<'_, Option<String>> {
-        self.0.finish_conflict(session, worktree_path)
+        self.inner.finish_conflict(session, worktree_path)
     }
 
     fn tag(&self, request: TagCreateRequest) -> ReleaseFuture<'_, TagCreateOutcome> {
-        self.0.tag(request)
+        self.inner.tag(request)
     }
 
     fn remove_tag(&self, name: String, object: String) -> ReleaseFuture<'_, ()> {
-        self.0.remove_tag(name, object)
+        self.inner.remove_tag(name, object)
     }
 
     fn push(&self, request: PushRefspecRequest) -> ReleaseFuture<'_, PushOutcome> {
-        if request.destination_branch == "refs/heads/main" {
-            let remote_name = request.remote_name;
-            return Box::pin(async {
-                Err(Error::PushRejected { remote_name, rejections: Vec::new() })
-            });
+        match &self.push {
+            PushChange::RefuseMain if request.destination_branch == "refs/heads/main" => {
+                let remote_name = request.remote_name;
+                Box::pin(async { Err(Error::PushRejected { remote_name, rejections: Vec::new() }) })
+            }
+            PushChange::RefuseMain => self.inner.push(request),
+            PushChange::StopAfterUpload(uploaded) => Box::pin(async move {
+                self.inner.push(request).await.expect("upload");
+                uploaded.notify_one();
+                std::future::pending::<Result<PushOutcome, Error>>().await
+            }),
         }
-        self.0.push(request)
     }
 
     fn run_command<'a>(
@@ -548,7 +734,7 @@ impl ReleaseHost for ProtectedMain {
         request: ReleaseCommandRequest,
         progress: &'a dyn FlowProgress,
     ) -> ReleaseFuture<'a, LocalCheckResult> {
-        self.0.run_command(request, progress)
+        self.inner.run_command(request, progress)
     }
 }
 
@@ -557,7 +743,10 @@ async fn a_protected_branch_offers_a_pull_request_from_the_pushed_source() {
     let fixture = Fixture::new().await;
     let next = fixture.tip("refs/heads/dev");
     let before = fixture.remote().refname_to_id("refs/heads/main").expect("main");
-    let service = fixture.service_with(Arc::new(ProtectedMain(fixture.host(fixture.jobs()))));
+    let service = fixture.service_with(Arc::new(ChangedPush {
+        inner: fixture.host(fixture.jobs()),
+        push: PushChange::RefuseMain,
+    }));
     let execution = run(&service, &fixture, RELEASE_FLOW_ID).await;
     assert_eq!(execution.state, FlowExecutionState::Unavailable);
     assert_eq!(
@@ -597,15 +786,20 @@ async fn a_command_runs_only_with_the_digest_of_its_current_text() {
     save(&fixture, &definition).await;
     let service = fixture.service();
     let tag = Some(TAG.to_owned());
-    let (_, digest) = service
-        .preview_release(definition.id.clone(), 1, fixture.path(), tag.clone())
+    let (preview, digest) = service
+        .preview_release(&fixture.host(fixture.jobs()), definition.id.clone(), 1, tag.clone())
         .await
         .expect("preview");
+    assert!(preview.plan.steps.iter().any(|step| matches!(
+        &step.action,
+        ReleaseAction::Command { isolation: IsolationClass::MicroVm, .. }
+    )));
     let before = fixture.tip("refs/heads/staging");
     for commands in [Vec::new(), vec![command_digest("make release")]] {
         assert!(matches!(
             service
                 .start_release(
+                    &fixture.host(fixture.jobs()),
                     definition.id.clone(),
                     1,
                     fixture.path(),
@@ -620,6 +814,7 @@ async fn a_command_runs_only_with_the_digest_of_its_current_text() {
     assert_eq!(fixture.tip("refs/heads/staging"), before);
     let stopped = service
         .start_release(
+            &fixture.host(fixture.jobs()),
             definition.id.clone(),
             1,
             fixture.path(),

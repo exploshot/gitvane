@@ -4,15 +4,18 @@ use std::sync::Arc;
 use agents::ContainedWorkerBackend;
 use git_engine::{CredentialSource, GitEnvironmentPolicy};
 use shared_errors::{Error, FlowRejection, ReleaseRejection, Result};
+use shared_types::agent_runtime::IsolationClass;
 use shared_types::branch_integration::BranchIntegrationRequest;
 use shared_types::local_checks::{LocalCheckDefinition, LocalCheckResult, RunLocalChecksOutcome};
 use shared_types::release_flow::{
-    PromoteBranchOutcome, PromoteBranchRequest, ReleasePlanRequest, ReleasePreview, ReleasePushHook,
+    PromoteBranchOutcome, PromoteBranchRequest, ReleaseAddress, ReleasePlanRequest, ReleasePreview,
+    ReleasePushHook,
 };
 use shared_types::{
     FetchRequest, PushOutcome, PushRefspecRequest, TagCreateOutcome, TagCreateRequest,
 };
 
+use crate::agent_runs::resolve_repository_choice;
 use crate::blocking::run_blocking;
 use crate::flow_execution::FlowProgress;
 use crate::flow_live::ScopedFlowCheckGate;
@@ -24,6 +27,7 @@ use crate::mutations::{
     GuardedMutationSettings, MutationAdmission, MutationOperation, MutationResult,
     execute_guarded_mutation,
 };
+use crate::reads::{ReadOperation, ReadServices, execute_read};
 use crate::release_host::{ReleaseCommandRequest, ReleaseFuture, ReleaseHost, ReleaseRefState};
 use crate::repository_scope::RepositoryScope;
 use crate::transport::{
@@ -113,7 +117,32 @@ const ENVIRONMENT: GitEnvironmentPolicy = GitEnvironmentPolicy::HonourCaller;
 
 impl ReleaseHost for LocalReleaseHost {
     fn preview(&self, request: ReleasePlanRequest) -> ReleaseFuture<'_, ReleasePreview> {
-        self.blocking(move |host| git_engine::release_preview(&host.path, &request, ENVIRONMENT))
+        Box::pin(async move {
+            let read = execute_read(
+                Arc::clone(&self.jobs.scope),
+                &self.jobs.scheduler,
+                ReadServices::default(),
+                PathBuf::from(&self.path),
+                ReadOperation::ReleasePlan { request },
+                None,
+                ENVIRONMENT,
+            )
+            .await?;
+            read.into_release_plan().map(|preview| *preview)
+        })
+    }
+
+    fn isolation(&self) -> ReleaseFuture<'_, IsolationClass> {
+        self.blocking(move |host| {
+            let admission = host.jobs.scope.admit(Path::new(&host.path))?;
+            resolve_repository_choice(host.store.as_ref(), admission.common())
+        })
+    }
+
+    fn address(&self, remote: String, push: bool) -> ReleaseFuture<'_, ReleaseAddress> {
+        self.blocking(move |host| {
+            git_engine::release_address(&host.path, &remote, push, ENVIRONMENT)
+        })
     }
 
     fn refs(&self, remote: String, names: Vec<String>) -> ReleaseFuture<'_, Vec<ReleaseRefState>> {

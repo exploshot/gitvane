@@ -1,3 +1,4 @@
+use shared_types::agent_runtime::IsolationClass;
 use shared_types::branch_integration::BranchIntegrationRequest;
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowExecutionState};
 use shared_types::release_flow::{
@@ -185,8 +186,12 @@ fn action_lines(action: &ReleaseAction) -> Vec<String> {
         ReleaseAction::Fetch { address } => {
             vec![copy::release_fetch(&address.remote, &address.shown_url)]
         }
-        ReleaseAction::Promote { source_ref, target_ref, change, .. } => {
+        ReleaseAction::Promote { source_ref, target_ref, change, source_move, .. } => {
             let mut lines = vec![copy::release_promote(source_ref, target_ref)];
+            if let Some(moved) = source_move {
+                let from = moved.before.as_deref().map(short);
+                lines.push(copy::release_source_move(source_ref, from));
+            }
             match change {
                 PromotionChange::Nothing {} => lines.push(copy::RELEASE_NOTHING.to_owned()),
                 PromotionChange::FastForward { commits } => {
@@ -207,10 +212,10 @@ fn action_lines(action: &ReleaseAction) -> Vec<String> {
         }
         ReleaseAction::Tag { name, target, message, state } => {
             let mut lines = vec![copy::release_tag(name, &object(target))];
-            lines.extend(message.iter().cloned());
+            lines.extend(message.iter().flat_map(|text| text.lines()).map(copy::release_quoted));
             match state {
                 ReleaseTagState::Create {} => {}
-                ReleaseTagState::KeepLocal { object } | ReleaseTagState::Published { object } => {
+                ReleaseTagState::KeepLocal { object } => {
                     lines.push(copy::labelled(copy::RELEASE_TAG_EXISTS, short(object)));
                 }
             }
@@ -218,21 +223,27 @@ fn action_lines(action: &ReleaseAction) -> Vec<String> {
         }
         ReleaseAction::Push { address, refs, hook } => {
             let mut lines = vec![copy::release_push(&address.remote, &address.shown_url)];
-            lines.extend(
-                refs.iter().map(|pushed| {
-                    copy::release_pushed_ref(&pushed.ref_name, &object(&pushed.after))
-                }),
-            );
+            lines.extend(refs.iter().map(|pushed| {
+                let before = pushed.before.as_deref().map(short);
+                let after = object(&pushed.after);
+                copy::release_pushed_ref(&pushed.ref_name, before, &after, pushed.commits)
+            }));
             if hook.is_some() {
                 lines.push(copy::RELEASE_HOOK.to_owned());
             }
             lines
         }
-        ReleaseAction::Command { command, commit, timeout_secs, .. } => vec![
-            copy::release_command(&object(commit), *timeout_secs),
-            command.clone(),
-            copy::labelled(copy::RELEASE_DIGEST, command_digest(command)),
-        ],
+        ReleaseAction::Command { command, commit, isolation, timeout_secs } => {
+            let place = match isolation {
+                IsolationClass::MicroVm => copy::RELEASE_IN_MICRO_VM,
+                IsolationClass::Host => copy::RELEASE_ON_THIS_COMPUTER,
+            };
+            let mut lines =
+                vec![copy::release_command(&object(commit), *timeout_secs), place.to_owned()];
+            lines.extend(command.lines().map(copy::release_quoted));
+            lines.push(copy::labelled(copy::RELEASE_DIGEST, command_digest(command)));
+            lines
+        }
         ReleaseAction::Undecided {} => vec![copy::RELEASE_UNDECIDED.to_owned()],
     }
 }

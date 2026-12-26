@@ -305,6 +305,8 @@ pub const RELEASE_MORE_PATHS: &str = "More files";
 pub const RELEASE_TAG_EXISTS: &str = "Tag already exists";
 pub const RELEASE_HOOK: &str = "The pre-push hook runs";
 pub const RELEASE_DIGEST: &str = "Command digest";
+pub const RELEASE_IN_MICRO_VM: &str = "Runs in a microVM";
+pub const RELEASE_ON_THIS_COMPUTER: &str = "Runs on this computer, not in a microVM";
 pub const RELEASE_UNDECIDED: &str = "Decided after the earlier steps; approved again";
 pub const RELEASE_RESULT_OF: &str = "Result of";
 pub const RELEASE_APPROVAL_NOTE: &str =
@@ -330,8 +332,22 @@ pub fn release_push(remote: &str, url: &str) -> String {
     format!("Push to {remote} ({url})")
 }
 
-pub fn release_pushed_ref(name: &str, target: &str) -> String {
-    format!("{name} to {target}")
+pub fn release_pushed_ref(name: &str, before: Option<String>, after: &str, commits: u32) -> String {
+    match before {
+        Some(before) => format!("{name}: {before} to {after}, {commits} new commits"),
+        None => format!("{name}: new at {after}, {commits} new commits"),
+    }
+}
+
+pub fn release_source_move(name: &str, from: Option<String>) -> String {
+    match from {
+        Some(from) => format!("Moves {name} here from {from}"),
+        None => format!("Creates {name} here"),
+    }
+}
+
+pub fn release_quoted(line: &str) -> String {
+    format!("| {line}")
 }
 
 pub fn release_command(commit: &str, timeout_secs: u64) -> String {

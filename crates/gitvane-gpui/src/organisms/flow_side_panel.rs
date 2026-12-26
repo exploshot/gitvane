@@ -84,7 +84,11 @@ fn run_steps(
 }
 
 fn release_actions(execution: &FlowExecution, on_action: &ActionHandler<FlowAction>) -> Div {
-    let stopped = execution.release.is_some() && execution.state == FlowExecutionState::Unavailable;
+    let stopped = execution.release.is_some()
+        && matches!(
+            execution.state,
+            FlowExecutionState::Unavailable | FlowExecutionState::Interrupted
+        );
     let action = |id: &'static str, label: &'static str, release: ReleaseStartAction| {
         secondary_button(id, label, action_click(on_action, FlowAction::Release(release)))
     };

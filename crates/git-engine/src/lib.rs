@@ -116,7 +116,7 @@ mod ref_ledger;
 mod ref_prefixes;
 mod release_preview;
 mod release_promote;
-pub use release_preview::release_preview;
+pub use release_preview::{release_address, release_preview};
 pub use release_promote::{promote_branch, release_conflict_open, release_push_hook, release_refs};
 mod remote_address;
 mod remote_guard;

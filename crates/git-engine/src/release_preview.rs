@@ -1,18 +1,18 @@
 use std::collections::BTreeMap;
 
-use git2::{ErrorCode, Index, MergeOptions, Oid, Repository};
+use git2::{ErrorCode, Index, MergeOptions, Oid, Repository, Revwalk};
 use shared_errors::{Error, ReleaseRejection};
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::release_flow::{
     FlowReleaseSettings, MAX_RELEASE_CONFLICT_PATHS, MAX_RELEASE_PREVIEW_COMMITS, PromotionChange,
     PromotionMode, ReleaseAction, ReleaseAddress, ReleaseBlock, ReleaseCommit, ReleaseCommitList,
     ReleaseObject, ReleasePlan, ReleasePlanRequest, ReleasePlanStep, ReleasePreview,
-    ReleasePushRef, ReleaseTagState,
+    ReleasePushRef, ReleaseSourceMove, ReleaseTagState,
 };
 use shared_types::text_safety::is_invisible_format;
 
 use crate::GitEnvironmentPolicy;
-use crate::push_target::push_address_digest;
+use crate::push_target::{fetch_address_digest, push_address_digest};
 use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use crate::release_promote::release_push_hook;
 use crate::remotes::{list_remote_push_urls, list_remotes};
@@ -31,15 +31,27 @@ const NO_REMOTE: &str = "the release names no remote";
 #[derive(Clone)]
 enum Tip {
     Known(Oid),
-    Produced(String),
+    Produced { node: String, heads: Vec<Oid> },
 }
 
 impl Tip {
     fn object(&self) -> ReleaseObject {
         match self {
             Self::Known(oid) => ReleaseObject::Known(oid.to_string()),
-            Self::Produced(node) => ReleaseObject::ProducedBy(node.clone()),
+            Self::Produced { node, .. } => ReleaseObject::ProducedBy(node.clone()),
         }
+    }
+
+    fn heads(&self) -> Vec<Oid> {
+        match self {
+            Self::Known(oid) => vec![*oid],
+            Self::Produced { heads, .. } => heads.clone(),
+        }
+    }
+
+    fn produced(node: &str, parts: &[&Self]) -> Self {
+        let heads = parts.iter().flat_map(|part| part.heads()).collect();
+        Self::Produced { node: node.to_owned(), heads }
     }
 }
 
@@ -95,7 +107,7 @@ fn next_tag(repo: &Repository) -> Result<String, Error> {
     let mut highest = None;
     for name in names.iter() {
         let name = name.map_err(fail)?;
-        if let Some((prefixed, parts)) = name.and_then(version) {
+        if let Some((prefixed, parts)) = version(name) {
             highest = highest.max(Some((parts, prefixed)));
         }
     }
@@ -157,18 +169,13 @@ impl Preview<'_> {
         Ok(Some(tip))
     }
 
-    fn range(&self, base: Option<Oid>, head: Oid) -> Result<(Vec<ReleaseCommit>, u32), Error> {
-        let mut walk = self.repo.revwalk().map_err(fail)?;
-        walk.push(head).map_err(fail)?;
-        if let Some(base) = base {
-            walk.hide(base).map_err(fail)?;
-        }
+    fn listed(&self, walk: Revwalk<'_>, limit: usize) -> Result<(Vec<ReleaseCommit>, u32), Error> {
         let mut listed = Vec::new();
         let mut total = 0_u32;
         for oid in walk {
             let oid = oid.map_err(fail)?;
             total = total.saturating_add(1);
-            if listed.len() < MAX_RELEASE_PREVIEW_COMMITS {
+            if listed.len() < limit {
                 let commit = self.repo.find_commit(oid).map_err(fail)?;
                 let summary = match commit.summary_bytes() {
                     Some(bytes) => shown(&String::from_utf8_lossy(bytes)),
@@ -180,21 +187,25 @@ impl Preview<'_> {
         Ok((listed, total))
     }
 
-    fn address(&self, push: bool) -> Result<ReleaseAddress, Error> {
-        let shown_url = if push {
-            list_remote_push_urls(self.path)?
-                .into_iter()
-                .find(|entry| entry.name == self.remote)
-                .map(|entry| entry.sanitized_url)
-        } else {
-            list_remotes(self.path)?
-                .into_iter()
-                .find(|entry| entry.name == self.remote)
-                .map(|entry| entry.sanitized_url)
+    fn range(&self, base: Oid, head: Oid) -> Result<(Vec<ReleaseCommit>, u32), Error> {
+        let mut walk = self.repo.revwalk().map_err(fail)?;
+        walk.push(head).map_err(fail)?;
+        walk.hide(base).map_err(fail)?;
+        self.listed(walk, MAX_RELEASE_PREVIEW_COMMITS)
+    }
+
+    fn leaving(&self, heads: &[Oid]) -> Result<(Vec<ReleaseCommit>, u32), Error> {
+        let mut walk = self.repo.revwalk().map_err(fail)?;
+        for head in heads {
+            walk.push(*head).map_err(fail)?;
         }
-        .ok_or_else(|| Error::Validation { reason: NO_REMOTE.to_owned() })?;
-        let digest = push_address_digest(self.path, &self.remote, self.environment)?;
-        Ok(ReleaseAddress { remote: self.remote.clone(), shown_url: shown(&shown_url), digest })
+        let server = format!("{REMOTE_BRANCH_REF_PREFIX}{}/*", self.remote);
+        walk.hide_glob(&server).map_err(fail)?;
+        self.listed(walk, usize::MAX)
+    }
+
+    fn address(&self, push: bool) -> Result<ReleaseAddress, Error> {
+        release_address(self.path, &self.remote, push, self.environment)
     }
 
     fn conflicts(index: &Index) -> Result<(Vec<String>, u32), Error> {
@@ -239,6 +250,20 @@ impl Preview<'_> {
         Ok(())
     }
 
+    fn source_move(
+        &mut self,
+        node: &str,
+        branch: &str,
+        to: Oid,
+    ) -> Result<Option<ReleaseSourceMove>, Error> {
+        let local = reference(self.repo, &format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"))?;
+        if local == Some(to) {
+            return Ok(None);
+        }
+        self.checked_out(node, branch)?;
+        Ok(Some(ReleaseSourceMove { before: local.map(|oid| oid.to_string()) }))
+    }
+
     fn promote(
         &mut self,
         node: &str,
@@ -251,7 +276,7 @@ impl Preview<'_> {
             return Ok(());
         };
         let (Tip::Known(source_oid), Tip::Known(base_oid)) = (&source, &base) else {
-            self.tips.insert(to.to_owned(), Tip::Produced(node.to_owned()));
+            self.tips.insert(to.to_owned(), Tip::produced(node, &[&source, &base]));
             self.target(to);
             self.step(node, ReleaseAction::Undecided {});
             return Ok(());
@@ -261,7 +286,7 @@ impl Preview<'_> {
             PromotionChange::Nothing {}
         } else {
             self.checked_out(node, to)?;
-            let (listed, commits) = self.range(Some(base_oid), source_oid)?;
+            let (listed, commits) = self.range(base_oid, source_oid)?;
             self.commits.push(ReleaseCommitList {
                 node_id: node.to_owned(),
                 ref_name: format!("{LOCAL_BRANCH_REF_PREFIX}{to}"),
@@ -291,12 +316,17 @@ impl Preview<'_> {
                 self.target(to);
             }
             PromotionChange::Merge { .. } | PromotionChange::Conflict { .. } => {
-                self.tips.insert(to.to_owned(), Tip::Produced(node.to_owned()));
+                self.tips.insert(to.to_owned(), Tip::produced(node, &[&source, &base]));
                 self.target(to);
             }
         }
         let local_before = reference(self.repo, &format!("{LOCAL_BRANCH_REF_PREFIX}{to}"))?
             .map(|oid| oid.to_string());
+        let source_move = if matches!(change, PromotionChange::Conflict { .. }) {
+            self.source_move(node, from, source_oid)?
+        } else {
+            None
+        };
         let action = ReleaseAction::Promote {
             source_ref: format!("{LOCAL_BRANCH_REF_PREFIX}{from}"),
             source: source.object(),
@@ -304,6 +334,7 @@ impl Preview<'_> {
             local_before,
             base: base.object(),
             change,
+            source_move,
         };
         self.step(node, action);
         Ok(())
@@ -316,7 +347,7 @@ impl Preview<'_> {
         };
         let name = self.tag_name.clone();
         let full = format!("{TAG_REF_PREFIX}{name}");
-        if !git2::Reference::is_valid_name(&full) {
+        if !git2::Reference::is_valid_name(&full) || name.chars().any(is_invisible_format) {
             return Err(Error::Validation { reason: format!("tag name '{name}' is invalid") });
         }
         let mut state = ReleaseTagState::Create {};
@@ -340,38 +371,65 @@ impl Preview<'_> {
         Ok(())
     }
 
-    fn push(&mut self, node: &str) -> Result<(), Error> {
-        let mut refs = Vec::new();
-        for branch in &self.targets {
-            let before = self.tracked(branch)?;
-            let Some(tip) = self.tips.get(branch) else {
-                continue;
-            };
-            let commits = match tip {
-                Tip::Known(oid) if Some(*oid) == before => continue,
-                Tip::Known(oid) => self.range(before, *oid)?.1,
-                Tip::Produced(_) => 0,
-            };
-            refs.push(ReleasePushRef {
-                ref_name: format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"),
-                before: before.map(|oid| oid.to_string()),
-                after: tip.object(),
+    fn leaves(&mut self, node: &str, ref_name: &str, tip: &Tip) -> Result<u32, Error> {
+        let (commits, total) = self.leaving(&tip.heads())?;
+        if total > 0 {
+            self.commits.push(ReleaseCommitList {
+                node_id: node.to_owned(),
+                ref_name: ref_name.to_owned(),
                 commits,
+                total,
             });
         }
-        if let Some(target) = &self.tag {
-            refs.push(ReleasePushRef {
-                ref_name: format!("{TAG_REF_PREFIX}{}", self.tag_name),
-                before: None,
-                after: target.object(),
-                commits: 0,
-            });
+        Ok(total)
+    }
+
+    fn push(&mut self, node: &str) -> Result<(), Error> {
+        let mut refs = Vec::new();
+        for branch in self.targets.clone() {
+            let before = self.tracked(&branch)?;
+            let Some(tip) = self.tips.get(&branch).cloned() else {
+                continue;
+            };
+            if matches!(&tip, Tip::Known(oid) if Some(*oid) == before) {
+                continue;
+            }
+            let ref_name = format!("{LOCAL_BRANCH_REF_PREFIX}{branch}");
+            let commits = self.leaves(node, &ref_name, &tip)?;
+            let before = before.map(|oid| oid.to_string());
+            refs.push(ReleasePushRef { ref_name, before, after: tip.object(), commits });
+        }
+        if let Some(target) = self.tag.clone() {
+            let ref_name = format!("{TAG_REF_PREFIX}{}", self.tag_name);
+            let commits = self.leaves(node, &ref_name, &target)?;
+            let after = target.object();
+            refs.push(ReleasePushRef { ref_name, before: None, after, commits });
         }
         let hook = release_push_hook(self.path, self.environment)?;
         let address = self.address(true)?;
         self.step(node, ReleaseAction::Push { address, refs, hook });
         Ok(())
     }
+}
+
+pub fn release_address(
+    path: &str,
+    remote: &str,
+    push: bool,
+    environment: GitEnvironmentPolicy,
+) -> Result<ReleaseAddress, Error> {
+    let entries = if push { list_remote_push_urls(path)? } else { list_remotes(path)? };
+    let shown_url = entries
+        .into_iter()
+        .find(|entry| entry.name == remote)
+        .map(|entry| entry.sanitized_url)
+        .ok_or_else(|| Error::Validation { reason: NO_REMOTE.to_owned() })?;
+    let digest = if push {
+        push_address_digest(path, remote, environment)?
+    } else {
+        fetch_address_digest(path, remote, environment)?
+    };
+    Ok(ReleaseAddress { remote: remote.to_owned(), shown_url: shown(&shown_url), digest })
 }
 
 fn release_remote(request: &ReleasePlanRequest) -> Result<String, Error> {
@@ -422,12 +480,15 @@ pub fn release_preview(
         blocks: Vec::new(),
         commits: Vec::new(),
     };
+    for branch in &request.promoted {
+        if preview.tip(&request.first_node_id, branch)?.is_some() {
+            preview.target(branch);
+        }
+    }
     for step in request.steps.iter().take(first) {
         match &step.settings {
             FlowReleaseSettings::Promote { to, .. } => {
-                if preview.tip(&step.node_id, to)?.is_some() {
-                    preview.target(to);
-                }
+                preview.tip(&step.node_id, to)?;
             }
             FlowReleaseSettings::Tag { branch, .. } => {
                 preview.tag = preview.tip(&step.node_id, branch)?;

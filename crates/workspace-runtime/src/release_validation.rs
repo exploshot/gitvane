@@ -13,8 +13,20 @@ fn branch(value: &str) -> Result<()> {
     git_engine::validated_branch_name(value).map_err(|_| rejected(FlowRejection::Settings))
 }
 
+fn plain(value: &str) -> bool {
+    !value.chars().any(|character| character.is_control() || is_invisible_format(character))
+}
+
+fn plain_text(value: &str) -> bool {
+    value.len() <= MAX_LOCAL_CHECK_ARGUMENT_BYTES
+        && value.chars().all(|character| {
+            (!character.is_control() || matches!(character, '\n' | '\t'))
+                && !is_invisible_format(character)
+        })
+}
+
 fn remote(value: &str) -> bool {
-    valid_text(value) && !value.chars().any(is_invisible_format)
+    valid_text(value) && plain(value)
 }
 
 pub(crate) fn settings(node: &FlowNode) -> Result<()> {
@@ -40,9 +52,9 @@ pub(crate) fn settings(node: &FlowNode) -> Result<()> {
             branch(to)?;
             remote(name) && from != to
         }
-        (FlowNodeType::ReleaseTag, Some(FlowReleaseSettings::Tag { branch: name, .. })) => {
+        (FlowNodeType::ReleaseTag, Some(FlowReleaseSettings::Tag { branch: name, message })) => {
             branch(name)?;
-            true
+            message.as_deref().is_none_or(plain_text)
         }
         (
             FlowNodeType::ReleaseCommand,
@@ -50,12 +62,8 @@ pub(crate) fn settings(node: &FlowNode) -> Result<()> {
         ) => {
             branch(name)?;
             !command.trim().is_empty()
-                && command.len() <= MAX_LOCAL_CHECK_ARGUMENT_BYTES
                 && (1..=MAX_LOCAL_CHECK_TIMEOUT_SECS).contains(timeout_secs)
-                && command.chars().all(|character| {
-                    (!character.is_control() || matches!(character, '\n' | '\t'))
-                        && !is_invisible_format(character)
-                })
+                && plain_text(command)
         }
         _ => false,
     };
@@ -66,6 +74,9 @@ pub(crate) fn definition(definition: &FlowDefinition) -> Result<()> {
     let release_count = definition.nodes.iter().filter(|node| node.kind.is_release()).count();
     if release_count == 0 {
         return Ok(());
+    }
+    if !plain(&definition.name) || !definition.nodes.iter().all(|node| plain(&node.label)) {
+        return Err(rejected(FlowRejection::Settings));
     }
     if definition.nodes.iter().any(|node| {
         !node.kind.is_release()

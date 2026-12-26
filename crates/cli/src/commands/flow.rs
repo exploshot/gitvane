@@ -605,7 +605,7 @@ async fn release(
     let runner = Arc::new(ReleaseFlowRunner::new(host.clone()));
     let service = FlowService::new(Arc::clone(&store), runner);
     if args.preview {
-        return preview_release(&service, &store, args, path).await;
+        return preview_release(&service, host.as_ref(), &store, args).await;
     }
     let execution = match (args.execution, args.approve) {
         (Some(id), approve) => {
@@ -613,13 +613,23 @@ async fn release(
             if args.close {
                 service.close_release(id, revision, args.put_back, host.as_ref()).await?
             } else {
-                service.resume_release(id, revision, approve, args.allow_commands).await?
+                service
+                    .resume_release(host.as_ref(), id, revision, approve, args.allow_commands)
+                    .await?
             }
         }
         (None, Some(digest)) => {
             let version = release_version(&store, &args.flow, args.version).await?;
             service
-                .start_release(args.flow, version, path, args.tag, digest, args.allow_commands)
+                .start_release(
+                    host.as_ref(),
+                    args.flow,
+                    version,
+                    path,
+                    args.tag,
+                    digest,
+                    args.allow_commands,
+                )
                 .await?
         }
         (None, None) => return Err(flow_error(FlowRejection::Checkpoint).into()),
@@ -673,15 +683,15 @@ async fn release_version(
 
 async fn preview_release(
     service: &FlowService,
+    host: &LocalReleaseHost,
     store: &store::SqlStore,
     args: FlowReleaseArgs,
-    path: String,
 ) -> Result<Output, Failure> {
     let (preview, digest) = match args.execution {
-        Some(id) => service.preview_remaining(id).await?,
+        Some(id) => service.preview_remaining(host, id).await?,
         None => {
             let version = release_version(store, &args.flow, args.version).await?;
-            service.preview_release(args.flow, version, path, args.tag).await?
+            service.preview_release(host, args.flow, version, args.tag).await?
         }
     };
     let mut text = String::new();
@@ -690,13 +700,19 @@ async fn preview_release(
     }
     for list in &preview.commits {
         for commit in &list.commits {
-            text.push_str(&format!("{}\t{}\t{}\n", list.node_id, commit.oid, commit.summary));
+            text.push_str(&format!(
+                "{}\t{}\t{}\t{}\n",
+                list.node_id, list.ref_name, commit.oid, commit.summary
+            ));
         }
     }
     for step in &preview.plan.steps {
-        if let ReleaseAction::Command { command, .. } = &step.action {
+        if let ReleaseAction::Command { command, isolation, .. } = &step.action {
             let allow = command_digest(command);
-            text.push_str(&format!("{}\t--allow-command {allow}\n{command}\n", step.node_id));
+            text.push_str(&format!("{}\t{isolation}\t--allow-command {allow}\n", step.node_id));
+            for line in command.lines() {
+                text.push_str(&format!("| {line}\n"));
+            }
         }
     }
     for block in &preview.blocks {

@@ -1200,7 +1200,11 @@ fn live_runner(
     Ok(flow_start::live_flow_runner(services, session.store(), guest, session.repository_scope()))
 }
 
-fn release_service(session: &DashboardSession, remote: bool, path: &str) -> Result<FlowService> {
+fn release_service(
+    session: &DashboardSession,
+    remote: bool,
+    path: &str,
+) -> Result<(FlowService, LocalReleaseHost)> {
     if remote {
         return Err(Error::Flow { reason: FlowRejection::ReleaseNotAvailableHere });
     }
@@ -1211,8 +1215,8 @@ fn release_service(session: &DashboardSession, remote: bool, path: &str) -> Resu
         flow_start::installed_worker_backend,
         session.release_jobs(Arc::new(gitvane_core::team_document_endpoint::local_key_vault()))?,
     );
-    let runner = ReleaseFlowRunner::new(Arc::new(host));
-    Ok(FlowService::new(session.store(), Arc::new(runner)))
+    let runner = ReleaseFlowRunner::new(Arc::new(host.clone()));
+    Ok((FlowService::new(session.store(), Arc::new(runner)), host))
 }
 
 fn resolve_run_services(
@@ -1545,12 +1549,12 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<(ReleasePreview, String)> {
         let remote = self.remote.is_some();
         self.on_session(move |session| async move {
-            let service = release_service(&session, remote, &path)?;
+            let (service, host) = release_service(&session, remote, &path)?;
             match subject {
                 ReleaseSubject::New { flow_id, version } => {
-                    service.preview_release(flow_id, version, path, tag_name).await
+                    service.preview_release(&host, flow_id, version, tag_name).await
                 }
-                ReleaseSubject::Continue { id, .. } => service.preview_remaining(id).await,
+                ReleaseSubject::Continue { id, .. } => service.preview_remaining(&host, id).await,
             }
         })
     }
@@ -1565,13 +1569,15 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<FlowExecution> {
         let remote = self.remote.is_some();
         self.on_session(move |session| async move {
-            let service = release_service(&session, remote, &path)?;
+            let (service, host) = release_service(&session, remote, &path)?;
             match subject {
                 ReleaseSubject::New { flow_id, version } => {
-                    service.start_release(flow_id, version, path, tag_name, digest, commands).await
+                    service
+                        .start_release(&host, flow_id, version, path, tag_name, digest, commands)
+                        .await
                 }
                 ReleaseSubject::Continue { id, revision } => {
-                    service.resume_release(id, revision, Some(digest), commands).await
+                    service.resume_release(&host, id, revision, Some(digest), commands).await
                 }
             }
         })

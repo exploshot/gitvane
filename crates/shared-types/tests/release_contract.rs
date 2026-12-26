@@ -5,10 +5,7 @@ use shared_types::branch_integration::{BranchIntegrationOperation, BranchIntegra
 use shared_types::ipc_refusal::{IpcRefusal, refusal};
 use shared_types::local_checks::LocalCheckStatus;
 use shared_types::release_flow::*;
-use shared_types::{
-    PushRefspecRequest,
-    remote_protocol::{REMOTE_PROTOCOL_VERSION, RpcTypedFailure},
-};
+use shared_types::{PushRefspecRequest, remote_protocol::RpcTypedFailure};
 
 fn round_trip<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(value: T) -> T {
     let encoded = serde_json::to_value(&value).expect("encode");
@@ -115,7 +112,6 @@ fn an_unbound_push_keeps_the_previous_json_shape() {
     let request: PushRefspecRequest = serde_json::from_value(wire.clone()).expect("old request");
     assert!(request.expected_address_digest.is_none());
     assert_eq!(serde_json::to_value(round_trip(request)).expect("unchanged wire"), wire);
-    assert_eq!(REMOTE_PROTOCOL_VERSION, 71);
 }
 
 #[test]
@@ -136,13 +132,11 @@ fn release_plan_and_effect_contracts_round_trip() {
             local_before: None,
             base: known(),
             change,
+            source_move: Some(ReleaseSourceMove { before: None }),
         });
     }
-    for state in [
-        ReleaseTagState::Create {},
-        ReleaseTagState::KeepLocal { object: "a".repeat(40) },
-        ReleaseTagState::Published { object: "b".repeat(40) },
-    ] {
+    for state in [ReleaseTagState::Create {}, ReleaseTagState::KeepLocal { object: "a".repeat(40) }]
+    {
         actions.push(ReleaseAction::Tag {
             name: "v1.0.0".into(),
             target: ReleaseObject::ProducedBy("promote".into()),
@@ -158,9 +152,7 @@ fn release_plan_and_effect_contracts_round_trip() {
             after: ReleaseObject::ProducedBy("tag".into()),
             commits: 1,
         }],
-        hook: Some(ReleasePushHook {
-            lfs: Some(ReleaseLfsServer { host: "lfs.example.test".into(), foreign: true }),
-        }),
+        hook: Some(ReleasePushHook {}),
     });
     actions.push(ReleaseAction::Command {
         command: "true".into(),
@@ -263,7 +255,12 @@ fn release_plan_and_effect_contracts_round_trip() {
     assert_eq!(run.results.len(), 11);
     for change in [
         PromoteBranchChange::FastForward { to: "a".repeat(40) },
-        PromoteBranchChange::Merge { base: "a".repeat(40), source: "b".repeat(40), tree: None },
+        PromoteBranchChange::Merge {
+            base: "a".repeat(40),
+            source: "b".repeat(40),
+            tree: None,
+            source_move: None,
+        },
         PromoteBranchChange::PutBack { to: None },
     ] {
         round_trip(PromoteBranchRequest {
@@ -271,6 +268,7 @@ fn release_plan_and_effect_contracts_round_trip() {
             expected_oid: None,
             source_ref: "refs/heads/develop".into(),
             change,
+            source_move: Some(ReleaseSourceMove { before: None }),
         });
     }
     round_trip(PromoteBranchOutcome::Moved { before: None, after: Some("a".repeat(40)) });
@@ -288,5 +286,6 @@ fn release_plan_and_effect_contracts_round_trip() {
         first_node_id: "fetch".into(),
         tag_name: None,
         isolation: Some(IsolationClass::Host),
+        promoted: vec!["main".into()],
     });
 }

@@ -8,7 +8,6 @@ pub const MAX_RELEASE_STEPS: usize = 20;
 pub const MAX_RELEASE_PREVIEW_COMMITS: usize = 50;
 pub const MAX_RELEASE_CONFLICT_PATHS: usize = 100;
 pub const MAX_RELEASE_OUTPUT_BYTES: usize = 4_096;
-pub const MAX_RELEASE_RECORD_BYTES: usize = 800_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -58,6 +57,7 @@ pub struct ReleasePlanRequest {
     pub first_node_id: String,
     pub tag_name: Option<String>,
     pub isolation: Option<IsolationClass>,
+    pub promoted: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,7 +99,6 @@ pub enum PromotionChange {
 pub enum ReleaseTagState {
     Create {},
     KeepLocal { object: String },
-    Published { object: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,15 +112,12 @@ pub struct ReleasePushRef {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ReleaseLfsServer {
-    pub host: String,
-    pub foreign: bool,
-}
+pub struct ReleasePushHook {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ReleasePushHook {
-    pub lfs: Option<ReleaseLfsServer>,
+pub struct ReleaseSourceMove {
+    pub before: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +138,7 @@ pub enum ReleaseAction {
         local_before: Option<String>,
         base: ReleaseObject,
         change: PromotionChange,
+        source_move: Option<ReleaseSourceMove>,
     },
     Tag {
         name: String,
@@ -308,9 +305,18 @@ pub struct ReleaseRun {
     deny_unknown_fields
 )]
 pub enum PromoteBranchChange {
-    FastForward { to: String },
-    Merge { base: String, source: String, tree: Option<String> },
-    PutBack { to: Option<String> },
+    FastForward {
+        to: String,
+    },
+    Merge {
+        base: String,
+        source: String,
+        tree: Option<String>,
+        source_move: Option<ReleaseSourceMove>,
+    },
+    PutBack {
+        to: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

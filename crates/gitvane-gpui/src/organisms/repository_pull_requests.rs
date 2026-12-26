@@ -220,7 +220,8 @@ fn local_form(
                     RepositoryPullRequestsAction::EditLocal(LocalPullRequestField::Title, text)
                 }),
             )
-            .on_enter_action(on_action, RepositoryPullRequestsAction::CreateLocal),
+            .on_enter_action(on_action, RepositoryPullRequestsAction::CreateLocal)
+            .selector(REPO_PR_LOCAL_TITLE_ID),
         ))
 }
 

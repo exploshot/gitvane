@@ -4,7 +4,7 @@ pub const DOT_SEPARATOR: &str = " · ";
 pub const LIST_SEPARATOR: &str = ", ";
 
 const HOME_VARIABLE: &str = "HOME";
-const HOME_MARK: char = '~';
+const HOME_MARK: &str = "~";
 
 pub const MARKDOWN_NOTE: &str = "Note";
 pub const MARKDOWN_TIP: &str = "Tip";

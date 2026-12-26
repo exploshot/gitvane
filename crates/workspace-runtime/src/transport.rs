@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, JobId,
-    PullOutcome, PullRequest, PullStatus, PushOutcome, PushRequest, SubtreeAddRequest,
-    SubtreeEntry, SubtreePullRequest, SubtreePushOutcome, SubtreePushRequest,
+    MissingContents, PullOutcome, PullRequest, PullStatus, PushOutcome, PushRequest,
+    SubtreeAddRequest, SubtreeEntry, SubtreePullRequest, SubtreePushOutcome, SubtreePushRequest,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,6 +24,7 @@ const SETTLEMENT_OPERATION: &str = "repository_mutation";
 pub enum TransportOperation {
     Fetch { request: FetchRequest },
     Unshallow { request: FetchRequest },
+    FetchMissing { contents: MissingContents },
     UpdateSubmodule { submodule_path: String },
     Pull { request: PullRequest },
     PullWithChanges { request: PullRequest, changes: shared_types::SwitchWithChangesRequest },
@@ -41,6 +42,7 @@ pub enum TransportOperation {
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum TransportResult {
     Fetch(FetchOutcome),
+    FetchMissing(u32),
     UpdateSubmodule(()),
     Pull(PullOutcome),
     Push(PushOutcome),
@@ -62,6 +64,7 @@ impl TransportOperation {
         match self {
             Self::Fetch { .. } => "fetch_remote",
             Self::Unshallow { .. } => "unshallow_remote",
+            Self::FetchMissing { .. } => "fetch_missing_contents",
             Self::UpdateSubmodule { .. } => "update_submodule_to_recorded_commit",
             Self::Pull { .. } => "pull_pausing_conflicts",
             Self::PullWithChanges { .. } => "pull_with_changes",
@@ -80,6 +83,7 @@ impl TransportOperation {
 impl TransportResult {
     crate::result_accessors::result_accessors!(RESULT_MISMATCH;
         into_fetch_remote => Fetch: FetchOutcome,
+        into_fetch_missing => FetchMissing: u32,
         into_update_submodule => UpdateSubmodule: (),
         into_pull_branch => Pull: PullOutcome,
         into_delete_remote_branch => DeleteRemoteBranch: DeleteRemoteBranchOutcome,
@@ -96,6 +100,7 @@ impl TransportResult {
             (self, operation),
             (Self::Fetch(_), TransportOperation::Fetch { .. })
                 | (Self::Fetch(_), TransportOperation::Unshallow { .. })
+                | (Self::FetchMissing(_), TransportOperation::FetchMissing { .. })
                 | (Self::UpdateSubmodule(_), TransportOperation::UpdateSubmodule { .. })
                 | (Self::Pull(_), TransportOperation::Pull { .. })
                 | (Self::Pull(_), TransportOperation::PullAbortingConflicts { .. })
@@ -431,6 +436,20 @@ fn dispatch_transport(
                 return Err(context.complete_transport_cancellation()?);
             }
             outcome.map(TransportResult::Fetch)
+        }
+        TransportOperation::FetchMissing { contents } => {
+            let cancelled = || !matches!(context.cancellation_requested(), Ok(false));
+            let outcome = git_engine::fetch_missing_contents(
+                path,
+                &contents,
+                credentials,
+                &cancelled,
+                environment,
+            );
+            if context.cancellation_requested()? && outcome.is_err() {
+                return Err(context.complete_transport_cancellation()?);
+            }
+            outcome.map(TransportResult::FetchMissing)
         }
         TransportOperation::UpdateSubmodule { submodule_path } => {
             crate::subproject_path::validate_subproject_path(

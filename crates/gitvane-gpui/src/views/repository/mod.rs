@@ -22,8 +22,9 @@ use gpui_component::input::{MoveDown, MoveEnd, MoveHome, MoveUp};
 use shared_errors::{Error, Result};
 use shared_types::{
     AgentRunId, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, DiffScope, DiffTarget,
-    GraphPage, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason, StashEntry,
-    WorkingFileRead, WorkingFileSave, Worktree, WorktreeStateRead, WorktreeUnavailableReason,
+    GraphPage, MessageInsights, MissingContents, RefKind, RepositoryStatus,
+    RepositoryUnavailableReason, StashEntry, WorkingFileRead, WorkingFileSave, Worktree,
+    WorktreeStateRead, WorktreeUnavailableReason,
 };
 use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::history_reveal::RevealOutcome;

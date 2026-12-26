@@ -302,14 +302,34 @@ impl RepositoryView {
         slot: DiffSlot,
         cx: &mut Context<Self>,
     ) {
+        let missing = match &outcome {
+            Err(Error::ContentNotCloned) => self.shown_contents(slot),
+            _ => None,
+        };
         match self.slot_diff_mut(slot).apply(generation, outcome) {
             DiffEffect::Applied => self.after_diff_applied(slot, cx),
-            DiffEffect::Failed(detail) => {
-                push_note(&self.messages, copy::DIFF_LOAD_FAILED, Some(detail), cx)
-            }
+            DiffEffect::Failed(detail) => match missing {
+                Some(contents) => self.report_missing_files(copy::DIFF_LOAD_FAILED, contents, cx),
+                None => push_note(&self.messages, copy::DIFF_LOAD_FAILED, Some(detail), cx),
+            },
             DiffEffect::Stale | DiffEffect::Unchanged | DiffEffect::TooLarge => {}
         }
         cx.notify();
+    }
+
+    fn shown_contents(&self, slot: DiffSlot) -> Option<MissingContents> {
+        if slot == DiffSlot::Review {
+            return None;
+        }
+        if let Some(preview) = &self.shown_stash {
+            return Some(MissingContents::Diff { target: preview.target() });
+        }
+        if self.comparing() {
+            let target = self.compare_files.target().cloned()?;
+            return Some(MissingContents::Diff { target });
+        }
+        let revision = self.graph_selected.clone()?;
+        Some(MissingContents::Commit { revision })
     }
 
     fn after_diff_applied(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
@@ -639,7 +659,7 @@ impl RepositoryView {
         );
     }
 
-    fn reload_lfs_text(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
+    pub(super) fn reload_shown_diff(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
         let range = self.range_files().zip(self.compare_file);
         let loading = if slot == DiffSlot::Review {
             let Some(record) = self.local_review.record().cloned() else { return };
@@ -694,6 +714,6 @@ impl DiffMediaHost for RepositoryView {
     }
 
     fn lfs_text_found(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
-        self.reload_lfs_text(slot, cx);
+        self.reload_shown_diff(slot, cx);
     }
 }

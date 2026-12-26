@@ -1,15 +1,21 @@
 use gpui::{App, ClickEvent, Context, Entity, Pixels, Point, Window, px};
-use shared_errors::Result;
-use shared_types::FileHistoryEntry;
+use shared_errors::{Error, Result};
+use shared_types::{FileHistoryEntry, MissingContents};
 
 use super::RepositoryView;
 use super::tracked::LoadKind;
 use crate::atoms::ClickHandler;
 use crate::copy;
 use crate::messages::MessageCentre;
-use crate::model::{Before, BlameCommit, BlameModel, CommitCard, DiffMode, InspectionRequest};
+use crate::model::{
+    Before, BlameCommit, BlameModel, CommitCard, DiffMode, InspectionEffect, InspectionRequest,
+};
 use crate::organisms::DetailIntent;
 use crate::views::{BlameCardParts, BlameHost, drive_scoped_hover_card, report_inspection};
+
+fn missing_history(request: &InspectionRequest) -> MissingContents {
+    MissingContents::History { revision: request.revision.clone(), path: request.path.clone() }
+}
 
 impl RepositoryView {
     pub(super) fn toggle_history(&mut self, cx: &mut Context<Self>) {
@@ -24,13 +30,14 @@ impl RepositoryView {
         let request = self.detail_mut().inspection_mut().begin(path, revision);
         self.inspection_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let generation = request.generation;
+        let contents = missing_history(&request);
         let loading = self.runtime.file_history(self.path.clone(), request);
         self.spawn_single_flight(
             LoadKind::Inspection,
             copy::JOB_LOADING_FILE_HISTORY,
             loading,
             cx,
-            move |view, outcome, cx| view.apply_inspection(generation, outcome, cx),
+            move |view, outcome, cx| view.apply_inspection(generation, contents, outcome, cx),
         );
         cx.notify();
     }
@@ -38,11 +45,18 @@ impl RepositoryView {
     fn apply_inspection(
         &mut self,
         generation: u64,
+        contents: MissingContents,
         outcome: Result<Vec<FileHistoryEntry>>,
         cx: &mut Context<Self>,
     ) {
+        let missing = matches!(outcome, Err(Error::ContentNotCloned));
         let effect = self.detail_mut().inspection_mut().apply(generation, outcome);
-        report_inspection(&self.messages, effect, cx);
+        if missing && effect != InspectionEffect::Stale {
+            self.report_missing_files(copy::INSPECTION_FAILED, contents, cx);
+            cx.notify();
+        } else {
+            report_inspection(&self.messages, effect, cx);
+        }
     }
 
     pub(super) fn toggle_blame(&mut self, cx: &mut Context<Self>) {
@@ -114,13 +128,24 @@ impl BlameHost for RepositoryView {
     fn start_blame(&mut self, request: InspectionRequest, cx: &mut Context<Self>) {
         self.inspection_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let generation = request.generation;
+        let contents = missing_history(&request);
         let loading = self.runtime.file_blame(self.path.clone(), request);
         self.spawn_single_flight(
             LoadKind::Blame,
             copy::JOB_LOADING_BLAME,
             loading,
             cx,
-            move |view, outcome, cx| view.apply_blame(generation, outcome, cx),
+            move |view, outcome, cx| match outcome {
+                Err(Error::ContentNotCloned) => {
+                    let failed = Err(Error::ContentNotCloned);
+                    let effect = view.blame_model_mut().apply(generation, failed, 0);
+                    if effect != InspectionEffect::Stale {
+                        view.report_missing_files(copy::INSPECTION_FAILED, contents, cx);
+                    }
+                    cx.notify();
+                }
+                outcome => view.apply_blame(generation, outcome, cx),
+            },
         );
     }
 

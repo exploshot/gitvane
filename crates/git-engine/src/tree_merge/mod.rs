@@ -8,7 +8,9 @@ use std::ops::Bound;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use git2::{ErrorCode, FileFavor, Index, ObjectType, Oid, Repository, Tree, TreeWalkMode};
+use git2::{
+    ErrorCode, FileFavor, FileMode, Index, ObjectType, Oid, Repository, Tree, TreeWalkMode,
+};
 use shared_errors::Error;
 
 use content::{
@@ -227,6 +229,13 @@ fn merge_trees_at_depth(
             None => (base_entries_unshifted, ours_entries, theirs_entries_unshifted),
         }
     };
+    let contents = [&base_entries, &ours_entries, &theirs_entries]
+        .into_iter()
+        .flat_map(BTreeMap::values)
+        .filter(|(_, mode)| *mode != i32::from(FileMode::Commit))
+        .map(|(oid, _)| *oid)
+        .collect();
+    crate::promisor::fetch_listed(repo, policy, contents)?;
     let touched_keys: BTreeSet<Vec<u8>> = base_entries
         .keys()
         .chain(ours_entries.keys())

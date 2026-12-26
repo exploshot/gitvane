@@ -11,9 +11,9 @@ use shared_errors::Error;
 use shared_errors::{ErrorClass, SwitchMutationContext, SwitchMutationRefusal};
 use shared_types::{
     BranchRef, BranchUpstreamRequest, DeleteRemoteBranchRequest, FetchRequest, LfsAllowance,
-    PullPolicy, PullRefusalReason, PullRequest, PullStatus, PushRefspecRequest, RefKind,
-    RemoteCommitLoss, StashPopRequest, StashSaveRequest, SwitchChangesChoice, SwitchReturnOutcome,
-    SwitchReturnStatus, SwitchWithChangesRequest,
+    MissingContents, PullPolicy, PullRefusalReason, PullRequest, PullStatus, PushRefspecRequest,
+    RefKind, RemoteCommitLoss, StashPopRequest, StashSaveRequest, SwitchChangesChoice,
+    SwitchReturnOutcome, SwitchReturnStatus, SwitchWithChangesRequest,
 };
 use std::path::PathBuf;
 use workspace_runtime::mutations::MutationOperation;
@@ -126,6 +126,29 @@ pub struct FetchOptions {
     pub prune: bool,
     pub no_tags: bool,
     pub unshallow: bool,
+}
+
+pub(super) const MISSING_HELP: &str =
+    "Fetch the file contents a partial clone lacks for one commit's changes";
+pub(super) const MISSING_PATH_HELP: &str =
+    "With --missing: every version of this file up to that revision, for log and blame";
+pub(super) const REVISION_VALUE: &str = "REVISION";
+
+pub async fn fetch_missing(
+    target: &Target,
+    revision: String,
+    path: Option<String>,
+    token: &TokenArgs,
+) -> Result<Output, Failure> {
+    let contents = match path {
+        Some(path) => MissingContents::History { revision, path },
+        None => MissingContents::Commit { revision },
+    };
+    let response = target.transport(TransportOperation::FetchMissing { contents }, token).await?;
+    let result = &response.result;
+    expect_variant!(result, TransportResult::FetchMissing(count), FETCH_COMMAND);
+    let line = format!("Fetched {count} missing objects");
+    Ok(Output::new(FETCH_COMMAND, result, line)?.with_warning(response.warning))
 }
 
 pub async fn fetch(

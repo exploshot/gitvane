@@ -9,7 +9,10 @@ use git_engine::{
     RepositoryCredentials, SshTransport, StructuralPolicy,
 };
 use shared_errors::Error;
-use shared_types::{BundleCreateRequest, CheckoutRequest, DiffTarget, ResetMode, ResetRequest};
+use shared_types::{
+    BundleCreateRequest, CheckoutRequest, DiffTarget, MissingContents, PushRequest, ResetMode,
+    ResetRequest,
+};
 use test_support::{git, git_command};
 
 use crate::common::script_fixture;
@@ -332,6 +335,80 @@ fn a_diff_reads_only_what_is_local() {
     fixture.disconnect();
     let files = git_engine::get_diff(text(&clone), &target).unwrap();
     assert_eq!(files.len(), 3);
+}
+
+fn fetch_contents(path: &Path, contents: &MissingContents) -> Result<u32, Error> {
+    git_engine::fetch_missing_contents(text(path), contents, &UserConfigSsh, &|| false, POLICY)
+}
+
+#[test]
+fn the_contents_of_a_commit_are_fetched_when_asked() {
+    for filter in FILTERS {
+        let fixture = Fixture::new();
+        let clone = fixture.partial(filter);
+        let revision = offline(&clone, &["rev-parse", "feature"]).trim().to_owned();
+        let parent = offline(&clone, &["rev-parse", "feature^"]).trim().to_owned();
+        let target = DiffTarget::TreeToTree { old_sha: parent, new_sha: revision.clone() };
+        git_engine::get_diff(text(&clone), &target).unwrap_err();
+        let before = packs(&clone).len();
+        let contents = MissingContents::Commit { revision };
+        assert!(fetch_contents(&clone, &contents).unwrap() > 0, "{filter}");
+        if filter == "blob:none" {
+            assert_eq!(packs(&clone).len(), before + 1);
+        }
+        assert_eq!(fetch_contents(&clone, &contents).unwrap(), 0);
+        fixture.disconnect();
+        assert_eq!(git_engine::get_diff(text(&clone), &target).unwrap().len(), 1);
+        assert_sound(&clone);
+    }
+}
+
+#[test]
+fn every_version_of_a_file_is_fetched_for_blame_and_history() {
+    for filter in FILTERS {
+        let fixture = Fixture::new();
+        let clone = fixture.partial(filter);
+        let contents =
+            MissingContents::History { revision: "main".to_owned(), path: "shared.txt".to_owned() };
+        assert!(fetch_contents(&clone, &contents).unwrap() > 0, "{filter}");
+        fixture.disconnect();
+        let history =
+            git_engine::file_history(text(&clone), "shared.txt", Some("main"), &|| Ok(())).unwrap();
+        assert_eq!(history.len(), 2, "{filter}");
+        let blame =
+            git_engine::file_blame(text(&clone), "shared.txt", Some("main"), &|| Ok(())).unwrap();
+        assert_eq!(blame.lines.len(), MAIN.lines().count());
+        assert_sound(&clone);
+    }
+}
+
+#[test]
+fn contents_that_cannot_be_fetched_are_named() {
+    let fixture = Fixture::new();
+    let clone = fixture.partial("blob:none");
+    fixture.disconnect();
+    let contents = MissingContents::Commit { revision: "origin/feature".to_owned() };
+    assert_unsupplied(&fetch_contents(&clone, &contents).unwrap_err());
+}
+
+#[test]
+fn a_treeless_clone_pushes_a_new_branch() {
+    let fixture = Fixture::new();
+    let clone = fixture.partial("tree:0");
+    let target = fixture.root.path().join("push.git");
+    git(fixture.root.path(), &["clone", "-q", "--bare", text(&fixture.source()), text(&target)]);
+    git(&clone, &["remote", "set-url", "--push", "origin", text(&target)]);
+    git(&clone, &["switch", "-qc", "work"]);
+    std::fs::write(clone.join("new.txt"), "new\n").unwrap();
+    git(&clone, &["add", "new.txt"]);
+    git(&clone, &["commit", "-qm", "new"]);
+    let request = PushRequest {
+        remote_name: "origin".to_owned(),
+        branch_name: "work".to_owned(),
+        lfs_allowed: Vec::new(),
+    };
+    git_engine::push_branch(text(&clone), &request, &UserConfigSsh, POLICY).unwrap();
+    assert_eq!(git(&target, &["rev-parse", "work"]), git(&clone, &["rev-parse", "work"]));
 }
 
 struct UserConfigSsh;

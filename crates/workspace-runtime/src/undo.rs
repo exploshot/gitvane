@@ -415,6 +415,7 @@ fn try_transport_undo_scope(
         }
         TransportOperation::Fetch { .. }
         | TransportOperation::Unshallow { .. }
+        | TransportOperation::FetchMissing { .. }
         | TransportOperation::UpdateSubmodule { .. }
         | TransportOperation::Push { .. }
         | TransportOperation::PushRefspec { .. }

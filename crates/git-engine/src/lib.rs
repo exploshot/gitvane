@@ -113,6 +113,7 @@ mod preview_configuration_export;
 mod preview_snapshot;
 mod programs;
 mod project_config;
+mod promised_contents;
 mod promisor;
 mod pull;
 mod push_target;
@@ -375,6 +376,7 @@ pub use preview_snapshot::{
     materialize_preview_revision_with_record, recover_preview_snapshot,
 };
 pub use project_config::{read_project_file, write_project_files};
+pub use promised_contents::{fetch_missing_contents, promisor_remote_name};
 pub use promisor::configure_promisor_credentials;
 pub use pull::{
     PullCheckpoint, configured_pull_policy, disposable_worktree_folders, has_tracked_changes,

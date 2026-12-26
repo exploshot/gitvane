@@ -2274,6 +2274,7 @@ fn push_named_branch_with_checkpoint(
     environment: GitEnvironmentPolicy,
 ) -> Result<PushOutcome, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
+    crate::promisor::attach(&repo, environment)?;
     let remote_name = validated_remote_name(target.remote_name)?;
     let source_branch = target.source_branch;
     let destination_branch = target.destination_branch;
@@ -2570,6 +2571,7 @@ pub(crate) fn push_commit_to_url(
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<Option<shared_types::PushWarning>, Error> {
     let DetachedPush { url, lfs_allowed, oid, destination_ref, environment } = push;
+    crate::promisor::attach(repo, environment)?;
     let branch_name = destination_ref
         .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
         .or_else(|| destination_ref.strip_prefix(crate::team_document_refs::LOCAL_REF_PREFIX))

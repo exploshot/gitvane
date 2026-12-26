@@ -3,8 +3,8 @@ use crate::team_document_sync::TeamDocumentSyncRequest;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use shared_errors::Error;
 use shared_types::{
-    DeleteRemoteBranchRequest, FetchRequest, PullRequest, PushRequest, SubtreeAddRequest,
-    SubtreePullRequest, SubtreePushRequest,
+    DeleteRemoteBranchRequest, DiffTarget, FetchRequest, MissingContents, PullRequest, PushRequest,
+    SubtreeAddRequest, SubtreePullRequest, SubtreePushRequest,
 };
 
 const MAX_NAME_BYTES: usize = 255;
@@ -17,6 +17,7 @@ const INVALID_REQUEST: &str = "repository transport request exceeds its text or 
 enum WireOperation {
     Fetch { request: FetchRequest },
     Unshallow { request: FetchRequest },
+    FetchMissing { contents: MissingContents },
     UpdateSubmodule { submodule_path: String },
     Pull { request: PullRequest },
     PullWithChanges { request: PullRequest, changes: shared_types::SwitchWithChangesRequest },
@@ -35,6 +36,21 @@ fn text_valid(value: &str, limit: usize) -> bool {
     !value.trim().is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
 }
 
+fn missing_valid(contents: &MissingContents) -> bool {
+    let revision = |value: &str| text_valid(value, MAX_REFSPEC_BYTES);
+    match contents {
+        MissingContents::Commit { revision: from } => revision(from),
+        MissingContents::History { revision: from, path } => revision(from) && revision(path),
+        MissingContents::Diff { target } => match target {
+            DiffTarget::TreeToTree { old_sha, new_sha } => revision(old_sha) && revision(new_sha),
+            DiffTarget::EmptyTreeToTree { new_sha } => revision(new_sha),
+            DiffTarget::TreeToWorkdir { sha } => revision(sha),
+            DiffTarget::TreeToIndex { old_sha } => revision(old_sha),
+            DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead => true,
+        },
+    }
+}
+
 pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
     let valid = match operation {
         TransportOperation::Fetch { request } | TransportOperation::Unshallow { request } => {
@@ -46,6 +62,7 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
         TransportOperation::UpdateSubmodule { submodule_path } => {
             text_valid(submodule_path, MAX_REFSPEC_BYTES)
         }
+        TransportOperation::FetchMissing { contents } => missing_valid(contents),
         TransportOperation::Pull { request }
         | TransportOperation::PullAbortingConflicts { request }
         | TransportOperation::PullWithChanges { request, .. } => {
@@ -120,6 +137,9 @@ impl From<&TransportOperation> for WireOperation {
             TransportOperation::Unshallow { request } => {
                 Self::Unshallow { request: request.clone() }
             }
+            TransportOperation::FetchMissing { contents } => {
+                Self::FetchMissing { contents: contents.clone() }
+            }
             TransportOperation::UpdateSubmodule { submodule_path } => {
                 Self::UpdateSubmodule { submodule_path: submodule_path.clone() }
             }
@@ -169,6 +189,7 @@ impl<'de> Deserialize<'de> for TransportOperation {
         let operation = match WireOperation::deserialize(deserializer)? {
             WireOperation::Fetch { request } => Self::Fetch { request },
             WireOperation::Unshallow { request } => Self::Unshallow { request },
+            WireOperation::FetchMissing { contents } => Self::FetchMissing { contents },
             WireOperation::UpdateSubmodule { submodule_path } => {
                 Self::UpdateSubmodule { submodule_path }
             }

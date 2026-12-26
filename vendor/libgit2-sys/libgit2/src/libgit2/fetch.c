@@ -156,11 +156,6 @@ cleanup:
 	return error;
 }
 
-/*
- * In this first version, we push all our refs in and start sending
- * them out. When we get an ACK we hide that commit and continue
- * traversing until we're done
- */
 static void forget_negotiated_roots(git_remote *remote)
 {
 	git__free(remote->nego.shallow_roots);
@@ -168,6 +163,11 @@ static void forget_negotiated_roots(git_remote *remote)
 	remote->nego.shallow_roots_len = 0;
 }
 
+/*
+ * In this first version, we push all our refs in and start sending
+ * them out. When we get an ACK we hide that commit and continue
+ * traversing until we're done
+ */
 int git_fetch_negotiate(git_remote *remote, const git_fetch_options *opts)
 {
 	git_transport *t = remote->transport;

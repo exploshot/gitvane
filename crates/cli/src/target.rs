@@ -249,6 +249,7 @@ fn announce_reach(operation: &TransportOperation) {
         | TransportOperation::PullWithChanges { .. }
         | TransportOperation::PullAbortingConflicts { .. }
         | TransportOperation::Unshallow { .. }
+        | TransportOperation::FetchMissing { .. }
         | TransportOperation::PullSubtree { .. }
         | TransportOperation::AddSubtree { .. }
         | TransportOperation::UpdateSubmodule { .. } => interrupted::reaching(interrupted::FETCH),
@@ -1731,6 +1732,9 @@ impl Local {
         let (name, intent) = match operation {
             TransportOperation::Fetch { request } | TransportOperation::Unshallow { request } => {
                 (Some(request.remote_name.clone()), git_engine::RemoteIntent::Fetch)
+            }
+            TransportOperation::FetchMissing { .. } => {
+                (git_engine::promisor_remote_name(path)?, git_engine::RemoteIntent::Fetch)
             }
             TransportOperation::UpdateSubmodule { submodule_path } => {
                 let remote = git_engine::submodule_credential_identity(path, submodule_path)?;

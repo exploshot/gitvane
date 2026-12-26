@@ -198,6 +198,7 @@ fn transport_rows(result: &TransportResult) -> Result<Vec<ManagedRow>> {
         }
         TransportResult::Pull(_)
         | TransportResult::UpdateSubmodule(_)
+        | TransportResult::FetchMissing(_)
         | TransportResult::PushSubtree(_)
         | TransportResult::AddSubtree(_)
         | TransportResult::PullSubtree(_)

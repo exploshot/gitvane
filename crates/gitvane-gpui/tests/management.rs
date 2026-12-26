@@ -442,6 +442,26 @@ fn remote_model(fields: &[&str]) -> ManagementModel {
 }
 
 #[test]
+fn an_edited_remote_changes_its_address_before_its_name() {
+    let mut model = remote_model(&[]);
+    model.set_remotes(vec![remote("origin")]);
+    model.edit_remote(0).expect("form");
+    assert!(model.submit_remote().expect("unchanged").operations.is_empty());
+    fill(&mut model, &["upstream", "https://host/moved.git"]);
+    let operations = model.submit_remote().expect("changed").operations;
+    assert!(matches!(
+        operations.as_slice(),
+        [
+            MutationOperation::SetRemoteUrl { name, url },
+            MutationOperation::RenameRemote { old_name, new_name },
+        ] if name == "origin"
+            && url == "https://host/moved.git"
+            && old_name == "origin"
+            && new_name == "upstream"
+    ));
+}
+
+#[test]
 fn add_remote_needs_exactly_a_name_and_a_url() {
     for draft in
         [["", ""], ["origin", ""], ["", "https://host/a.git"], ["a b", "https://host/a.git"]]

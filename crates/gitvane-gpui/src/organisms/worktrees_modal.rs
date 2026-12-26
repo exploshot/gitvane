@@ -3,8 +3,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    ScrollHandle, Stateful, Window, div, px, rgb,
+    App, ClickEvent, Div, MouseButton, MouseDownEvent, ScrollHandle, Stateful, Window, div, px, rgb,
 };
 use gpui_base::v_flex;
 
@@ -15,22 +14,19 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     WORKTREE_ACTION_FORCE, WORKTREE_ACTION_OPEN, WORKTREE_ACTION_REMOVE, WORKTREE_ACTION_REVEAL,
-    WORKTREE_ACTION_STOP_AGENT, WORKTREE_CELL_PATH, WORKTREES_CLOSE_ID, WORKTREES_CREATE_BRANCH_ID,
+    WORKTREE_ACTION_STOP_AGENT, WORKTREE_CELL_PATH, WORKTREES_CREATE_BRANCH_ID,
     WORKTREES_CREATE_CANCEL_ID, WORKTREES_CREATE_FROM_ID, WORKTREES_CREATE_MODE_EXISTING_ID,
     WORKTREES_CREATE_MODE_NEW_ID, WORKTREES_CREATE_OPEN_ID, WORKTREES_CREATE_SUBMIT_ID,
     WORKTREES_EMPTY_SELECTOR, WORKTREES_FILTER_ALL_ID, WORKTREES_FIND_ID, WORKTREES_LIST_ID,
-    WORKTREES_MODAL_SELECTOR, WORKTREES_NEW_ID, WORKTREES_PRUNE_ID, worktrees_action_id,
-    worktrees_filter_id, worktrees_header_id, worktrees_row_id,
+    WORKTREES_NEW_ID, WORKTREES_PRUNE_ID, worktrees_action_id, worktrees_filter_id,
+    worktrees_header_id, worktrees_row_id,
 };
 use crate::model::{
-    ConsequenceView, ManagementAction, ManagementConfirmation, WorktreeCreateNotice, WorktreeEntry,
-    WorktreeGroup, WorktreeListRow, WorktreeModalAction, WorktreeModalModel, middle_ellipsis,
+    ManagementAction, WorktreeCreateNotice, WorktreeEntry, WorktreeGroup, WorktreeListRow,
+    WorktreeModalAction, WorktreeModalModel, middle_ellipsis,
 };
 use crate::molecules::{fixed_column, toggle_chip, worktree_overlap_mark};
-use crate::organisms::{
-    ModalSections, ModalShell, modal_bar, modal_confirmation, modal_empty, modal_footer,
-    modal_shell, modal_title_bar,
-};
+use crate::organisms::{ManagementPage, modal_bar, modal_empty, modal_footer};
 use crate::theme::{self, ThemeStyle};
 
 const ROW_GROUP: &str = "worktrees-row";
@@ -42,69 +38,41 @@ pub struct WorktreesModal<'a> {
     pub rows: &'a [WorktreeListRow],
     pub model: &'a WorktreeModalModel,
     pub empty_line: &'static str,
-    pub confirmation: Option<ManagementConfirmation>,
-    pub consequence: &'a ConsequenceView,
     pub derived_path: Option<String>,
     pub holder: Option<WorktreeCreateNotice>,
-    pub focus: &'a FocusHandle,
     pub scroll: &'a ScrollHandle,
 }
 
-pub fn worktrees_modal(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> AnyElement {
-    let close = Rc::clone(on_action);
-    let confirming = props.confirmation.is_some();
-    let creating = props.model.create().is_some();
-    modal_shell(
-        &ModalShell {
-            selector: WORKTREES_MODAL_SELECTOR,
-            width_px: theme::WORKTREES_MODAL_WIDTH_PX,
-            height_px: theme::WORKTREES_MODAL_HEIGHT_PX,
-            focus: props.focus,
-        },
-        ModalSections {
-            header: header(props, on_action),
-            toolbar: toolbar(props, on_action),
-            body: body(props, on_action),
-            footer: footer(props),
-        },
-        move |_: &KeyDownEvent, _, cx| {
-            close(
-                if confirming {
-                    WorktreeModalAction::Manage(ManagementAction::Cancel)
-                } else if creating {
-                    WorktreeModalAction::DismissCreate
-                } else {
-                    WorktreeModalAction::Manage(ManagementAction::Close)
-                },
-                cx,
-            )
-        },
-    )
+pub type WorktreesContent = (Vec<Div>, ManagementPage);
+
+pub fn worktrees_page(
+    props: &WorktreesModal<'_>,
+    on_action: &WorktreesHandler,
+) -> WorktreesContent {
+    let page = ManagementPage {
+        toolbar: toolbar(props, on_action),
+        body: body(props, on_action),
+        footer: footer(props),
+    };
+    (badges(props.entries), page)
 }
 
 fn count_in(entries: &[WorktreeEntry], group: WorktreeGroup) -> usize {
     entries.iter().filter(|entry| entry.group == group).count()
 }
 
-fn header(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
-    let entries = props.entries;
+fn badges(entries: &[WorktreeEntry]) -> Vec<Div> {
     let changed = count_in(entries, WorktreeGroup::Changes);
     let stale = count_in(entries, WorktreeGroup::Stale);
-    let badges = [
+    [
         Some(copy::worktrees_total(entries.len())),
         (changed > 0).then(|| copy::worktrees_with_changes(changed)),
         (stale > 0).then(|| copy::worktrees_stale(stale)),
     ]
     .into_iter()
     .flatten()
-    .map(|text| badge(text, BadgeTone::Neutral));
-    modal_title_bar(
-        copy::WORKTREES_MODAL_TITLE,
-        badges,
-        WORKTREES_CLOSE_ID,
-        copy::WORKTREES_CLOSE,
-        press(action_click(on_action, WorktreeModalAction::Manage(ManagementAction::Close))),
-    )
+    .map(|text| badge(text, BadgeTone::Neutral))
+    .collect()
 }
 
 fn toolbar(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
@@ -168,20 +136,6 @@ fn toolbar(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
         )
         .children(props.model.create().map(|_| create_row(props, on_action)))
         .children(create_notice(props, on_action))
-        .children(props.confirmation.as_ref().map(|text| {
-            modal_confirmation(
-                text,
-                props.consequence,
-                Box::new(action_click(
-                    on_action,
-                    WorktreeModalAction::Manage(ManagementAction::Confirm),
-                )),
-                Box::new(action_click(
-                    on_action,
-                    WorktreeModalAction::Manage(ManagementAction::Cancel),
-                )),
-            )
-        }))
 }
 
 fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {

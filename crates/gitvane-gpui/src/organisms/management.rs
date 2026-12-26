@@ -2,60 +2,42 @@ use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, div, px, rgb};
+use gpui::{
+    AnyElement, App, Div, FocusHandle, KeyDownEvent, SharedString, Stateful, Window, div, px, rgb,
+};
+use gpui_base::v_flex;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ClickHandler, TooltipExt, action_click, badge, button,
-    edit_action, press, press_if, secondary_button, section_title, skeleton_block, text_action,
-    text_input, toggle,
+    ActionHandler, BadgeTone, ButtonKind, ClickHandler, ScrollRegion, TooltipExt, action_click,
+    action_press, badge, button, edit_action, press, pressable, secondary_button, section_title,
+    skeleton_block, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    DISCARD_CONFIRMATION, ISSUE_BRANCH_CONFIRMATION, ISSUE_BRANCH_CURRENT_ID,
-    MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_HEALTH_BASE_ID,
-    MANAGEMENT_HEALTH_HEADER_SELECTOR, MANAGEMENT_OPTION_ID, MANAGEMENT_PANEL_SELECTOR,
-    MANAGEMENT_REFRESH_ID, MANAGEMENT_SECONDARY_ID, MANAGEMENT_SUBMIT_ID,
-    MANAGEMENT_SUBMODULE_ADD_ID, MANAGEMENT_SUBTREE_FORM_ID, MANAGEMENT_SUBTREES_INCOMPLETE_ID,
-    management_action_id, management_field_id, management_health_base_item_id,
-    management_notice_selector, management_row_id, management_tab_id,
+    DISCARD_CONFIRMATION, ISSUE_BRANCH_CONFIRMATION, ISSUE_BRANCH_CURRENT_ID, MANAGEMENT_CANCEL_ID,
+    MANAGEMENT_CLOSE_ID, MANAGEMENT_DIALOG_SELECTOR, MANAGEMENT_HEALTH_BASE_ID,
+    MANAGEMENT_HEALTH_HEADER_SELECTOR, MANAGEMENT_OPTION_ID, MANAGEMENT_PAGE_SCROLL_ID,
+    MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_REFRESH_ID, MANAGEMENT_REMOTE_ADD_ID,
+    MANAGEMENT_SECONDARY_ID, MANAGEMENT_SUBMIT_ID, MANAGEMENT_SUBMODULE_ADD_ID,
+    MANAGEMENT_SUBTREE_FORM_ID, MANAGEMENT_SUBTREES_INCOMPLETE_ID, management_action_id,
+    management_field_id, management_health_base_item_id, management_notice_selector,
+    management_row_id, management_tab_id,
 };
 use crate::model::{
     ConsequenceView, DraftEdit, HealthTableRow, ManagementAction, ManagementBody,
     ManagementConfirmation, ManagementInput, ManagementRow, ManagementTab,
 };
 use crate::molecules::{
-    PickerRow, action_cells, action_row, empty_state, field_row, option_row, panel_frame,
-    picker_dropdown,
+    PickerRow, action_cells, action_row, empty_state, field_row, option_row, picker_dropdown,
 };
-use crate::organisms::labelled_confirmation;
+use crate::organisms::{
+    FormDialog, ModalSections, ModalShell, form_dialog, labelled_confirmation, modal_bar,
+    modal_footer, modal_shell, modal_title_bar, scrim_modal, settings_tree_frame,
+    settings_tree_row,
+};
 use crate::theme::{self, ThemeStyle};
 
 pub type ManagementHandler = ActionHandler<ManagementAction>;
-
-pub fn management_toolbar(
-    active: Option<ManagementTab>,
-    enabled: bool,
-    on_action: &ManagementHandler,
-) -> Div {
-    div()
-        .debug_selector(|| MANAGEMENT_BAR_SELECTOR.to_owned())
-        .flex()
-        .items_center()
-        .gap_1()
-        .children(ManagementTab::ALL.map(|tab| {
-            let label = if active == Some(tab) {
-                copy::marked(copy::MARK_DONE, tab.label())
-            } else {
-                tab.label().to_owned()
-            };
-            button(
-                ButtonKind::Secondary,
-                management_tab_id(tab.slug()),
-                label,
-                press_if(enabled, action_click(on_action, ManagementAction::Open(tab))),
-            )
-        }))
-}
 
 pub struct ManagementForm<'a> {
     pub spec: ManagementInput,
@@ -63,39 +45,120 @@ pub struct ManagementForm<'a> {
     pub option_enabled: bool,
 }
 
-pub fn management_panel(
-    tab: ManagementTab,
-    body: &ManagementBody,
-    form: Option<Div>,
-    confirmation: Option<ManagementConfirmation>,
-    consequence: &ConsequenceView,
-    on_action: &ManagementHandler,
-) -> Div {
-    panel_frame(MANAGEMENT_PANEL_SELECTOR)
-        .child(
-            gpui_base::h_flex().justify_between().child(section_title(tab.label())).child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .gap_3()
-                    .children(section_actions(tab, form.is_some(), on_action))
-                    .child(text_action(
-                        MANAGEMENT_CLOSE_ID,
-                        copy::MANAGE_CLOSE,
-                        press(action_click(on_action, ManagementAction::Close)),
-                    )),
-            ),
-        )
-        .children(form)
-        .children(confirmation.map(|text| management_confirmation(&text, consequence, on_action)))
-        .child(management_rows(tab, body, on_action))
+pub struct ManagementContent<'a> {
+    pub tab: ManagementTab,
+    pub body: &'a ManagementBody,
+    pub picker: Option<Div>,
+    pub form: Option<Div>,
 }
 
-fn section_actions(
+pub struct ManagementPage {
+    pub toolbar: Div,
+    pub body: Div,
+    pub footer: Div,
+}
+
+fn navigation(active: ManagementTab, on_action: &ManagementHandler) -> Div {
+    settings_tree_frame().children(ManagementTab::ALL.map(|tab| {
+        let id = management_tab_id(tab.slug());
+        let selector = id.to_string();
+        pressable(
+            settings_tree_row(tab.label(), active == tab, None).debug_selector(move || selector),
+            id,
+            action_press(on_action, ManagementAction::Open(tab)),
+        )
+    }))
+}
+
+pub fn manage_modal(
     tab: ManagementTab,
-    form_open: bool,
+    badges: Vec<Div>,
+    page: ManagementPage,
+    focus: &FocusHandle,
     on_action: &ManagementHandler,
-) -> Vec<Stateful<Div>> {
+    on_escape: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let close = press(action_click(on_action, ManagementAction::Close));
+    let body = gpui_base::h_flex()
+        .items_stretch()
+        .flex_1()
+        .min_h_0()
+        .child(navigation(tab, on_action))
+        .child(v_flex().flex_1().min_w_0().min_h_0().child(page.toolbar).child(page.body));
+    modal_shell(
+        &ModalShell {
+            selector: MANAGEMENT_PANEL_SELECTOR,
+            width_px: theme::PAGE_MODAL_WIDTH_PX,
+            height_px: theme::PAGE_MODAL_HEIGHT_PX,
+            focus,
+        },
+        ModalSections {
+            header: modal_title_bar(
+                copy::MANAGE_REPOSITORY,
+                badges,
+                MANAGEMENT_CLOSE_ID,
+                copy::MANAGE_CLOSE,
+                close,
+            ),
+            toolbar: div(),
+            body,
+            footer: page.footer,
+        },
+        on_escape,
+    )
+}
+
+pub fn management_page(
+    content: ManagementContent<'_>,
+    on_action: &ManagementHandler,
+) -> ManagementPage {
+    let ManagementContent { tab, body, picker, form } = content;
+    let toolbar = modal_bar()
+        .child(section_title(tab.label()).flex_1())
+        .children(section_actions(tab, on_action));
+    let scrolled = layout::column(layout::NORMAL)
+        .p_3()
+        .children(picker)
+        .children(form)
+        .child(management_rows(tab, body, on_action));
+    let body = v_flex()
+        .flex_1()
+        .min_h_0()
+        .child(scrolled.flex_1().min_h_0().scroll_y((MANAGEMENT_PAGE_SCROLL_ID, tab as usize)));
+    ManagementPage { toolbar, body, footer: modal_footer() }
+}
+
+pub fn management_dialog(
+    title: &'static str,
+    form: ManagementForm,
+    focus: &FocusHandle,
+    on_action: &ManagementHandler,
+    on_edit: &ActionHandler<DraftEdit>,
+) -> AnyElement {
+    let spec = form.spec;
+    form_dialog(
+        FormDialog {
+            selector: MANAGEMENT_DIALOG_SELECTOR,
+            title,
+            body: v_flex().children(form_fields(&form, on_action, on_edit)),
+            submit: secondary_button(
+                MANAGEMENT_SUBMIT_ID,
+                spec.submit_label,
+                action_click(on_action, spec.submit),
+            ),
+            cancel: secondary_button(
+                MANAGEMENT_CANCEL_ID,
+                copy::CANCEL,
+                action_click(on_action, ManagementAction::CloseForm),
+            ),
+        },
+        focus,
+        on_action,
+        ManagementAction::CloseForm,
+    )
+}
+
+fn section_actions(tab: ManagementTab, on_action: &ManagementHandler) -> Vec<Stateful<Div>> {
     let action = |id, label, action| text_action(id, label, press(action_click(on_action, action)));
     match tab {
         ManagementTab::Submodules => vec![
@@ -112,8 +175,13 @@ fn section_actions(
         ],
         ManagementTab::Subtrees => vec![action(
             MANAGEMENT_SUBTREE_FORM_ID,
-            if form_open { copy::CANCEL } else { copy::ACTION_ADD_SUBTREE },
+            copy::ACTION_ADD_SUBTREE,
             ManagementAction::ToggleSubtreeForm,
+        )],
+        ManagementTab::Remotes => vec![action(
+            MANAGEMENT_REMOTE_ADD_ID,
+            copy::REMOTE_ADD,
+            ManagementAction::OpenRemoteAdd,
         )],
         _ => Vec::new(),
     }
@@ -268,18 +336,14 @@ pub fn health_base_picker(
     picker_dropdown(MANAGEMENT_HEALTH_BASE_ID.into(), label.into(), rows, &on_open, &on_pick)
 }
 
-pub fn management_form(
-    form: ManagementForm,
-    shell: Div,
+fn form_fields(
+    form: &ManagementForm,
     on_action: &ManagementHandler,
     on_edit: &ActionHandler<DraftEdit>,
-) -> Div {
+) -> Vec<AnyElement> {
     let ManagementForm { spec, drafts, option_enabled } = form;
-    shell
-        .flex()
-        .flex_col()
-        .gap_2()
-        .children(spec.fields.iter().zip(drafts).enumerate().map(|(index, (field, draft))| {
+    let fields =
+        spec.fields.iter().zip(drafts.iter()).enumerate().map(|(index, (field, draft))| {
             let id = SharedString::from(management_field_id(index));
             let input = text_input(
                 id.clone(),
@@ -287,42 +351,62 @@ pub fn management_form(
                 field.placeholder,
                 edit_action(on_edit, move |text| DraftEdit { index, text }),
             )
-            .on_enter_action(on_action, spec.submit);
-            field_row(id, field.label, input)
-        }))
-        .children(spec.option_label.map(|label| {
-            option_row(
-                label,
-                toggle(
-                    MANAGEMENT_OPTION_ID,
-                    option_enabled,
-                    press(action_click(on_action, ManagementAction::ToggleOption)),
-                ),
-            )
-        }))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .justify_end()
-                .gap_2()
-                .children(spec.secondary.iter().enumerate().map(|(index, (label, action))| {
-                    secondary_button(
-                        (MANAGEMENT_SECONDARY_ID, index),
-                        *label,
-                        action_click(on_action, *action),
-                    )
-                    .flex_shrink_0()
-                }))
-                .child(
-                    secondary_button(
-                        MANAGEMENT_SUBMIT_ID,
-                        spec.submit_label,
-                        action_click(on_action, spec.submit),
-                    )
-                    .flex_shrink_0(),
-                ),
+            .on_enter_action(on_action, spec.submit)
+            .autofocus(
+                index == 0
+                    && matches!(
+                        spec.submit,
+                        ManagementAction::SubmitRemote
+                            | ManagementAction::AddSubtree
+                            | ManagementAction::SubmitSubtree
+                    ),
+            );
+            field_row(id, field.label, input).into_any_element()
+        });
+    let option = spec.option_label.map(|label| {
+        option_row(
+            label,
+            toggle(
+                MANAGEMENT_OPTION_ID,
+                *option_enabled,
+                press(action_click(on_action, ManagementAction::ToggleOption)),
+            ),
         )
+        .into_any_element()
+    });
+    fields.chain(option).collect()
+}
+
+pub fn management_form(
+    form: ManagementForm,
+    shell: Div,
+    on_action: &ManagementHandler,
+    on_edit: &ActionHandler<DraftEdit>,
+) -> Div {
+    let spec = form.spec;
+    shell.flex().flex_col().gap_2().children(form_fields(&form, on_action, on_edit)).child(
+        div()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .gap_2()
+            .children(spec.secondary.iter().enumerate().map(|(index, (label, action))| {
+                secondary_button(
+                    (MANAGEMENT_SECONDARY_ID, index),
+                    *label,
+                    action_click(on_action, *action),
+                )
+                .flex_shrink_0()
+            }))
+            .child(
+                secondary_button(
+                    MANAGEMENT_SUBMIT_ID,
+                    spec.submit_label,
+                    action_click(on_action, spec.submit),
+                )
+                .flex_shrink_0(),
+            ),
+    )
 }
 
 pub fn confirmation_card(
@@ -364,15 +448,15 @@ pub fn issue_branch_panel(
     )
 }
 
-fn management_confirmation(
+pub fn management_confirmation(
     text: &ManagementConfirmation,
     consequence: &ConsequenceView,
     on_action: &ManagementHandler,
-) -> Div {
-    confirmation_card(
+) -> AnyElement {
+    scrim_modal(confirmation_card(
         text,
         consequence,
         Box::new(action_click(on_action, ManagementAction::Confirm)),
         Box::new(action_click(on_action, ManagementAction::Cancel)),
-    )
+    ))
 }

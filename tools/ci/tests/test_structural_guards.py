@@ -131,6 +131,21 @@ class ScrollAtomTests(unittest.TestCase):
 
 
 
+class PageSurfaceTests(unittest.TestCase):
+    def test_a_new_surface_fails_and_a_listed_one_passes(self):
+        files = {VIEW: 'fn v() { d.absolute().child(panel_frame(ID)); }'}
+        self.assertEqual(guards.check_page_surfaces(*fixture(files), {VIEW: 2}), [])
+        self.assertEqual(len(guards.check_page_surfaces(*fixture(files), {VIEW: 1})), 1)
+
+    def test_empty_tree_fails(self):
+        self.assertTrue(guards.check_page_surfaces(*fixture({}), {}))
+
+    def test_live_tree_matches_the_allowlist_exactly(self):
+        read, listing = guards.tree_reader(guards.ROOT)
+        allowlist = guards.load_allowlist(guards.PAGE_SURFACE_ALLOWLIST_PATH)
+        self.assertEqual(guards.check_page_surfaces(read, listing, allowlist), [])
+
+
 class LfsProgramTests(unittest.TestCase):
     FILTER = 'const LFS_PROGRAM: &str = "git-lfs"; fn f() { program.ends_with(LFS_PROGRAM) }'
 

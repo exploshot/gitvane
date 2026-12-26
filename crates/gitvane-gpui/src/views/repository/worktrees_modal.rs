@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Context, Keystroke, Window, point, px};
+use gpui::{App, Context, Keystroke, Window, point, px};
 
 use super::modal_focus::ModalFocus;
 use super::{RepositoryState, RepositoryView};
@@ -12,7 +12,7 @@ use crate::model::{
     HighlightStep, Listing, ManagementAction, ManagementTab, WorktreeEntry, WorktreeListRow,
     WorktreeModalAction, WorktreeModalModel, worktree_entries, worktree_list_rows,
 };
-use crate::organisms::{WorktreesHandler, WorktreesModal, worktrees_modal};
+use crate::organisms::{WorktreesContent, WorktreesHandler, WorktreesModal, worktrees_page};
 use crate::theme;
 
 pub(super) struct WorktreesModalState {
@@ -206,7 +206,7 @@ impl RepositoryView {
             && matches!(self.state, RepositoryState::Ready(_))
     }
 
-    pub(super) fn worktrees_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn worktrees_page(&self, cx: &mut Context<Self>) -> Option<WorktreesContent> {
         if !self.worktrees_modal_open() {
             return None;
         }
@@ -217,18 +217,14 @@ impl RepositoryView {
         let model = &self.worktrees_modal.model;
         let entries = self.worktree_entries();
         let rows = self.worktree_rows(&entries);
-        let stashes = self.stashes();
-        Some(worktrees_modal(
+        Some(worktrees_page(
             &WorktreesModal {
                 entries: &entries,
                 rows: &rows,
                 model,
                 empty_line: self.worktree_empty_line(&entries),
-                confirmation: self.management.confirmation(stashes),
-                consequence: &self.management.consequence_view(),
                 derived_path: model.derived_path(&self.path),
                 holder: model.branch_holder(self.management.worktree_listing()),
-                focus: &self.worktrees_modal.modal.focus,
                 scroll: &self.worktrees_modal.modal.scroll,
             },
             &on_action,

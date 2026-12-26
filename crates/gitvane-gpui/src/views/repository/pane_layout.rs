@@ -381,9 +381,7 @@ impl RepositoryView {
     }
 
     pub fn right_controls_width_px(&self) -> f32 {
-        if self.management.tab().is_some() {
-            theme::MANAGEMENT_OVERLAY_WIDTH_PX
-        } else if self.subview == RepositorySubview::History && self.shows_working_column() {
+        if self.subview == RepositorySubview::History && self.shows_working_column() {
             self.inspector.rendered_width()
         } else {
             0.0
@@ -1182,18 +1180,6 @@ impl RepositoryView {
                     self.history_scopes.dependencies.clone().cached(fill_style()).into_any_element()
                 }
             },
-        };
-        let content = match self.management_overlay(cx) {
-            Some(overlay) => div()
-                .relative()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .child(content)
-                .child(overlay)
-                .into_any_element(),
-            None => content,
         };
         v_flex().flex_1().min_h_0().gap(px(theme::ISLAND_GAP_PX)).child(content)
     }

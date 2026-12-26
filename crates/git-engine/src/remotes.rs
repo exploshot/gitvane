@@ -259,6 +259,27 @@ pub fn rename_remote(
     mutate_remote(repo_path, &[RENAME_COMMAND, old_name, new_name], environment)
 }
 
+pub fn set_remote_url(
+    repo_path: &str,
+    name: &str,
+    url: &str,
+) -> Result<RemoteMutationOutcome, Error> {
+    validated_remote_name(name)?;
+    let repo = open_repository(repo_path)?;
+    let config = repo.config().map_err(remote_mutation_fault)?;
+    if !remote_config_entries(&config)?.iter().any(|(key, _)| is_remote_key(key, name)) {
+        return Ok(missing_remote(name));
+    }
+    let change = OpenChange::begin(REMOTE_MUTATION_OPERATION)?;
+    repo.remote_set_url(name, url).map_err(remote_mutation_fault)?;
+    change.complete();
+    Ok(remote_mutation_outcome(0, String::new()))
+}
+
+fn missing_remote(name: &str) -> RemoteMutationOutcome {
+    remote_mutation_outcome(REMOTE_MISSING_EXIT, format!("error: No such remote: '{name}'\n"))
+}
+
 fn mutate_remote(
     repo_path: &str,
     arguments: &[&str],
@@ -277,10 +298,7 @@ fn mutate_remote(
     let config = repo.config().map_err(remote_mutation_fault)?;
     let entries = remote_config_entries(&config)?;
     if !entries.iter().any(|(key, _)| is_remote_key(key, old)) {
-        return Ok(remote_mutation_outcome(
-            REMOTE_MISSING_EXIT,
-            format!("error: No such remote: '{old}'\n"),
-        ));
+        return Ok(missing_remote(old));
     }
     if let Some(new) = new {
         if entries.iter().any(|(key, _)| is_remote_key(key, new)) {

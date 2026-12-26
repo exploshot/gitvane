@@ -146,9 +146,10 @@ pub fn undo_rejection(reason: &UndoRejection) -> String {
         }
         UndoRejection::DeletedWithoutUndo { branch, tip } => {
             format!(
-                "{branch} was deleted without an undo step. To restore it, open {}, choose {} and \
-                 create the branch {branch} from {tip}.",
-                super::worktrees_modal::WORKTREES_MODAL_TITLE,
+                "{branch} was deleted without an undo step. To restore it, open {} in {}, choose {} \
+                 and create the branch {branch} from {tip}.",
+                super::management::MANAGE_WORKTREES,
+                super::management::MANAGE_REPOSITORY,
                 super::worktrees_modal::WORKTREES_NEW,
             )
         }

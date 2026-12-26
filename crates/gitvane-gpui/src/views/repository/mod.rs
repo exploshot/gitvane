@@ -57,12 +57,12 @@ use crate::element_ids::{
     DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID, HISTORY_BISECT_MENU_ID,
     HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID,
     INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP,
-    MANAGEMENT_OVERLAY_ID, MANAGEMENT_OVERLAY_SCROLL_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
-    REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
-    REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
-    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
-    REPOSITORY_VIEW_SELECTOR, REVISION_BROWSER_MENU_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
-    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_DISCARDS_OPEN_ID, WORKING_FILTER_ID,
+    PANEL_MODAL_SCROLL_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPO_PR_SEARCH_ID,
+    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
+    REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
+    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
+    REVISION_BROWSER_MENU_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID,
+    VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_DISCARDS_OPEN_ID, WORKING_FILTER_ID,
     WORKING_PANEL_SELECTOR, compare_file_id, hunk_clear_id, hunk_discard_id, hunk_stage_id,
     hunk_unstage_id, is_destructive_dialog_cancel_key, view_menu_item_id,
 };
@@ -148,7 +148,7 @@ use crate::organisms::{
     WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover, WorkingTree,
     WorktreeOpen, ai_help_consent_dialog, code_search_panel, commit_composer, commit_graph,
     commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer,
-    explain_answer_modal, modal_frame, repository_loading_body, repository_recovery,
+    explain_answer_modal, modal_frame, page_modal, repository_loading_body, repository_recovery,
     repository_toolbar_actions, revert_hunk_action, source_editor, stash_page, step_hunk,
     working_tree,
 };
@@ -1185,14 +1185,7 @@ impl RepositoryView {
     }
 
     fn overlay_stack(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.history_purge.is_open() && !self.operations.panel_open() {
-            return self.history_purge_panel(cx).map(IntoElement::into_any_element);
-        }
-        (self.operations.panel_open()
-            || self.release.is_open()
-            || self.branch_review.is_open()
-            || self.settings.tab().is_some())
-        .then(|| {
+        self.operations.panel_open().then(|| {
             div()
                 .debug_selector(|| REPOSITORY_OVERLAY_ID.to_owned())
                 .flex()
@@ -1201,11 +1194,32 @@ impl RepositoryView {
                 .min_h_0()
                 .scroll_y(REPOSITORY_OVERLAY_ID)
                 .children(self.operation_panels(cx).into_iter().map(fill_overlay))
-                .children(self.settings_panel(cx).map(fill_overlay))
-                .children(self.history_purge_panel(cx).map(fill_overlay))
-                .children(self.release_panel(cx).map(fill_overlay))
-                .children(self.branch_review_panel(cx).map(fill_overlay))
                 .into_any_element()
+        })
+    }
+
+    fn panel_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if let Some(purge) = self.history_purge_panel(cx) {
+            return Some(page_modal(fill_overlay(purge).into_any_element()));
+        }
+        let panels: Vec<AnyElement> = self
+            .settings_panel(cx)
+            .map(|panel| fill_overlay(panel).into_any_element())
+            .into_iter()
+            .chain(self.release_panel(cx).map(|panel| fill_overlay(panel).into_any_element()))
+            .chain(self.branch_review_panel(cx).map(|panel| fill_overlay(panel).into_any_element()))
+            .collect();
+        (!panels.is_empty()).then(|| {
+            page_modal(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .scroll_y(PANEL_MODAL_SCROLL_ID)
+                    .children(panels)
+                    .into_any_element(),
+            )
         })
     }
 
@@ -1236,6 +1250,8 @@ impl RepositoryView {
             self.management_action(ManagementAction::SetHealthBaseMenu(false), cx);
         } else if self.management.has_pending() {
             self.management_action(ManagementAction::Cancel, cx);
+        } else if self.management.form_open() {
+            self.management_action(ManagementAction::CloseForm, cx);
         } else if self.management.tab().is_some() {
             self.management_action(ManagementAction::Close, cx);
         } else if self.close_workers() {
@@ -1246,6 +1262,10 @@ impl RepositoryView {
         } else if self.branch_review.is_open() {
             self.branch_review.close();
             cx.notify();
+        } else if self.history_purge.is_open() {
+            self.purge_action(PurgeAction::Close, cx);
+        } else if self.settings.tab().is_some() {
+            self.settings_action(RepositorySettingsAction::Close, cx);
         } else if self.shown_stash.is_some() {
             self.leave_stash();
             cx.notify();
@@ -1271,6 +1291,8 @@ impl RepositoryView {
             || self.management.tab().is_some()
             || self.release.is_open()
             || self.branch_review.is_open()
+            || self.history_purge.is_open()
+            || self.settings.tab().is_some()
             || self.context.is_open()
             || self.submodule_modal_open()
             || self.management.submodule_form().is_some()
@@ -1288,29 +1310,6 @@ impl RepositoryView {
             || self.bisect.preview.open
             || self.bisect.result_open
             || self.bisect.stop_stage.is_some()
-    }
-
-    fn management_overlay(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if self.worktrees_modal_open() || self.submodule_modal_open() || self.discards_modal_open()
-        {
-            return None;
-        }
-        let panel = self.management_panel(cx)?;
-        Some(
-            div()
-                .id(MANAGEMENT_OVERLAY_ID)
-                .debug_selector(|| MANAGEMENT_OVERLAY_ID.to_owned())
-                .absolute()
-                .top_0()
-                .right_0()
-                .bottom_0()
-                .w(px(theme::MANAGEMENT_OVERLAY_WIDTH_PX))
-                .occlude()
-                .border_l_1()
-                .border_color(rgb(theme::palette().border))
-                .bg(rgb(theme::palette().surface_raised))
-                .child(div().size_full().scroll_y(MANAGEMENT_OVERLAY_SCROLL_ID).child(panel)),
-        )
     }
 
     fn recovery_body(
@@ -1677,11 +1676,8 @@ impl RepositoryView {
                 RepositorySettingsAction::Select(RepositorySettingsTab::General),
                 cx,
             ),
-            RepositorySurface::Stashes => {
-                self.management_action(ManagementAction::Open(ManagementTab::Stashes), cx)
-            }
-            RepositorySurface::Worktrees => {
-                self.management_action(ManagementAction::Open(ManagementTab::Worktrees), cx)
+            RepositorySurface::Management(tab) => {
+                self.management_action(ManagementAction::Open(tab), cx)
             }
             RepositorySurface::Discards => self.open_discards_modal(cx),
             RepositorySurface::Bisect => self.open_bisect_from_history(cx),

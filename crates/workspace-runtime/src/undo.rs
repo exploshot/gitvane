@@ -362,6 +362,7 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
         | MutationOperation::AddRemote { .. }
         | MutationOperation::RemoveRemote { .. }
         | MutationOperation::RenameRemote { .. }
+        | MutationOperation::SetRemoteUrl { .. }
         | MutationOperation::InitSubmodule { .. }
         | MutationOperation::SyncSubmoduleUrl { .. }
         | MutationOperation::SetSubmoduleUrl { .. }

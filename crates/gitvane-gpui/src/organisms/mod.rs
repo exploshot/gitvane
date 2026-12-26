@@ -234,14 +234,15 @@ pub use local_review::{
     LocalReviewHandler, LocalReviewWorkspace, local_review_workspace, review_thread,
 };
 pub use management::{
-    ManagementForm, ManagementHandler, confirmation_card, health_base_picker, issue_branch_panel,
-    management_form, management_panel, management_toolbar,
+    ManagementContent, ManagementForm, ManagementHandler, ManagementPage, confirmation_card,
+    health_base_picker, issue_branch_panel, manage_modal, management_confirmation,
+    management_dialog, management_form, management_page,
 };
 pub use message_list::message_list;
 pub use modal_overlay::{
     ModalSections, ModalShell, modal_bar, modal_confirmation, modal_empty, modal_find_bar,
-    modal_footer, modal_frame, modal_frame_sized, modal_shell, modal_title_bar, scrim_modal,
-    trapped_modal,
+    modal_footer, modal_frame, modal_frame_sized, modal_shell, modal_title_bar, page_modal,
+    scrim_modal, trapped_modal,
 };
 pub use model_provider_form::{model_provider_dialog, model_provider_form};
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view, revision_scrubber};
@@ -354,7 +355,7 @@ pub use working_tree::{
     WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,
     WorkingTree, working_tree,
 };
-pub use worktrees_modal::{WorktreesHandler, WorktreesModal, worktrees_modal};
+pub use worktrees_modal::{WorktreesContent, WorktreesHandler, WorktreesModal, worktrees_page};
 
 mod comment_body;
 mod constellation_card;

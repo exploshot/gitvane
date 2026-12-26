@@ -32,8 +32,8 @@ use crate::molecules::{
     setting_row_frame, settings_group, settings_groups, settings_row_frame,
 };
 use crate::organisms::{
-    SettingsPageHeader, discard_confirmation, settings_nav_group, settings_page, settings_shell,
-    settings_tree_frame, settings_tree_row, tracker_empty_line,
+    SettingsPageHeader, discard_confirmation, scrim_modal, settings_nav_group, settings_page,
+    settings_shell, settings_tree_frame, settings_tree_row, tracker_empty_line,
 };
 use crate::theme;
 
@@ -385,22 +385,21 @@ pub fn repository_settings_panel(
     sections: Option<Div>,
     on_action: &RepositorySettingsHandler,
 ) -> Div {
+    let confirmation = confirmation.map(|text| {
+        let card = discard_confirmation(
+            DISCARD_CONFIRMATION,
+            text.title,
+            &text.subject,
+            text.warning,
+            text.confirm,
+            Box::new(action_click(on_action, RepositorySettingsAction::ConfirmRevoke)),
+            Box::new(action_click(on_action, RepositorySettingsAction::CancelRevoke)),
+        );
+        scrim_modal(div().child(card))
+    });
     let groups = settings_groups(
-        confirmation
-            .map(|text| {
-                discard_confirmation(
-                    DISCARD_CONFIRMATION,
-                    text.title,
-                    &text.subject,
-                    text.warning,
-                    text.confirm,
-                    Box::new(action_click(on_action, RepositorySettingsAction::ConfirmRevoke)),
-                    Box::new(action_click(on_action, RepositorySettingsAction::CancelRevoke)),
-                )
-                .into_any_element()
-            })
+        body.map(|body| section(tab, body, on_action).into_any_element())
             .into_iter()
-            .chain(body.map(|body| section(tab, body, on_action).into_any_element()))
             .chain(
                 body.and_then(|body| agent_tools(body, on_action))
                     .map(IntoElement::into_any_element),
@@ -431,4 +430,5 @@ pub fn repository_settings_panel(
         None::<Div>,
     )
     .debug_selector(|| REPO_SETTINGS_PANEL_SELECTOR.to_owned())
+    .children(confirmation)
 }

@@ -428,6 +428,10 @@ pub enum MutationOperation {
         old_name: String,
         new_name: String,
     },
+    SetRemoteUrl {
+        name: String,
+        url: String,
+    },
 
     InitSubmodule {
         submodule_path: String,
@@ -578,6 +582,7 @@ pub enum MutationResult {
     AddRemote(git_engine::RemoteMutationOutcome),
     RemoveRemote(git_engine::RemoteMutationOutcome),
     RenameRemote(git_engine::RemoteMutationOutcome),
+    SetRemoteUrl(git_engine::RemoteMutationOutcome),
 
     InitSubmodule(()),
     SyncSubmoduleUrl(()),
@@ -780,6 +785,7 @@ impl MutationOperation {
             Self::AddRemote { .. } => "add_remote",
             Self::RemoveRemote { .. } => "remove_remote",
             Self::RenameRemote { .. } => "rename_remote",
+            Self::SetRemoteUrl { .. } => "set_remote_url",
             Self::InitSubmodule { .. } => "init_submodule",
             Self::SyncSubmoduleUrl { .. } => "sync_submodule_url",
             Self::SetSubmoduleUrl { .. } => "set_submodule_url",
@@ -908,6 +914,7 @@ impl MutationResult {
         into_add_remote => AddRemote: git_engine::RemoteMutationOutcome,
         into_remove_remote => RemoveRemote: git_engine::RemoteMutationOutcome,
         into_rename_remote => RenameRemote: git_engine::RemoteMutationOutcome,
+        into_set_remote_url => SetRemoteUrl: git_engine::RemoteMutationOutcome,
         into_init_submodule => InitSubmodule: (),
         into_sync_submodule_url => SyncSubmoduleUrl: (),
         into_set_submodule_url => SetSubmoduleUrl: (),
@@ -1050,6 +1057,7 @@ impl MutationResult {
                 | (Self::AddRemote(_), MutationOperation::AddRemote { .. })
                 | (Self::RemoveRemote(_), MutationOperation::RemoveRemote { .. })
                 | (Self::RenameRemote(_), MutationOperation::RenameRemote { .. })
+                | (Self::SetRemoteUrl(_), MutationOperation::SetRemoteUrl { .. })
                 | (Self::InitSubmodule(_), MutationOperation::InitSubmodule { .. })
                 | (Self::SyncSubmoduleUrl(_), MutationOperation::SyncSubmoduleUrl { .. })
                 | (Self::SetSubmoduleUrl(_), MutationOperation::SetSubmoduleUrl { .. })
@@ -2121,6 +2129,9 @@ fn dispatch_mutation(
         MutationOperation::RenameRemote { old_name, new_name } => {
             git_engine::rename_remote(path, &old_name, &new_name, environment)
                 .map(MutationResult::RenameRemote)
+        }
+        MutationOperation::SetRemoteUrl { name, url } => {
+            git_engine::set_remote_url(path, &name, &url).map(MutationResult::SetRemoteUrl)
         }
         MutationOperation::InitSubmodule { submodule_path } => {
             crate::subproject_path::validate_subproject_path(

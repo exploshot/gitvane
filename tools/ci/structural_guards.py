@@ -18,6 +18,8 @@ SCROLL_ATOM_PATH = 'crates/gitvane-gpui/src/atoms/scroll_area.rs'
 SCROLL_ATOM_FUNCTIONS = ('scroll_column', 'scrollbar_frame', 'scrollbar_frame_x', 'scroll_y', 'scroll_x', 'scroll_y_fit')
 BARE_SCROLL_CALLS = ('overflow_y_scroll', 'overflow_x_scroll', 'overflow_scroll', 'track_scroll')
 CAPPED_ALLOWLIST_PATH = Path(__file__).resolve().parent / 'capped_list_call_allowlist.json'
+PAGE_SURFACE_ALLOWLIST_PATH = Path(__file__).resolve().parent / 'page_surface_allowlist.json'
+PAGE_SURFACE_CALLS = ('absolute', 'panel_frame')
 LFS_FILTER_PATH = 'crates/git-engine/src/external_filter.rs'
 LFS_HOOK_PATH = 'crates/git-engine/src/pre_push_hook.rs'
 LFS_HOOK_SEARCH = 'hooks::hook_mentions(repo, environment, HookName::PrePush, &LFS_CALLS)'
@@ -302,6 +304,23 @@ def check_scroll_atoms(read, listing):
     return problems
 
 
+def page_surface_counts(read, listing):
+    counts = {}
+    for path in rust_files(listing, (GPUI_SRC + '/',)):
+        masked = mask(read(path))
+        found = sum(1 for call in PAGE_SURFACE_CALLS for _ in call_sites(masked, call))
+        if found:
+            counts[path] = found
+    return counts
+
+
+def check_page_surfaces(read, listing, allowlist):
+    counts = page_surface_counts(read, listing)
+    problems = [] if counts else ['no positioned surface found, the scan sees nothing']
+    hint = 'positioned or panel surface (use a modal or a reserved place, NGG-4446)'
+    return problems + ratchet(counts, allowlist, hint)
+
+
 def check_lfs_program(read, listing):
     paths = [path for path in rust_files(listing, ('crates/',)) if '/src/' in path]
     problems = []
@@ -408,6 +427,7 @@ def run_all(read, listing):
     return (check_key_bindings(read, listing)
             + check_capped_lookups(read, listing, load_allowlist(CAPPED_ALLOWLIST_PATH))
             + check_scroll_atoms(read, listing)
+            + check_page_surfaces(read, listing, load_allowlist(PAGE_SURFACE_ALLOWLIST_PATH))
             + check_lfs_program(read, listing)
             + check_git_starts(read, listing)
             + check_gv_texts(read, listing))

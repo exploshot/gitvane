@@ -67,6 +67,23 @@ fn remote_rename_matches_git_config_tracking_and_output() {
 }
 
 #[test]
+fn remote_set_url_matches_git_config_and_output() {
+    let actual = common::repository();
+    let stock = common::repository();
+    for fixture in [&actual, &stock] {
+        fixture.repo.remote("origin", "https://example.invalid/project.git").unwrap();
+    }
+    let arguments = ["remote", "set-url", "origin", "https://example.invalid/moved.git"];
+    let expected = git_in(&stock.path, &arguments);
+    let observed = gv_in(&actual.path, arguments);
+    assert!(expected.status.success());
+    assert_eq!(observed.status.code(), expected.status.code());
+    assert_eq!(observed.stdout, expected.stdout);
+    assert_eq!(observed.stderr, expected.stderr);
+    assert_eq!(config_and_tracking(&actual.path), config_and_tracking(&stock.path));
+}
+
+#[test]
 fn leading_dash_remote_names_match_git_for_add_rename_and_remove() {
     const FIRST_NAME: &str = "-origin";
     const SECOND_NAME: &str = "-upstream";

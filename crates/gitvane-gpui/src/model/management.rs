@@ -88,7 +88,6 @@ impl ManagementTab {
                 copy::ACTION_STASH_CHANGES,
                 ManagementAction::SaveStash,
             ),
-            Self::Remotes => (REMOTE_FIELDS, None, copy::REMOTE_ADD, ManagementAction::AddRemote),
             Self::TeamDocuments => (
                 TEAM_DOCUMENT_FIELDS,
                 Some(copy::TEAM_DOCUMENT_TAKE_OWNERSHIP),
@@ -104,7 +103,7 @@ impl ManagementTab {
             Self::BranchHealth => {
                 (HEALTH_FIELDS, None, copy::HEALTH_DAYS_APPLY, ManagementAction::SetStaleDays)
             }
-            Self::Worktrees | Self::Submodules => return None,
+            Self::Worktrees | Self::Submodules | Self::Remotes => return None,
         };
         let secondary =
             if self == Self::TeamDocuments { TEAM_DOCUMENT_ACTIONS } else { Default::default() };
@@ -118,14 +117,6 @@ const fn field(label: &'static str, placeholder: &'static str) -> ManagementFiel
 
 const STASH_FIELDS: &[ManagementField] =
     &[field(copy::FIELD_MESSAGE, copy::STASH_MESSAGE_PLACEHOLDER)];
-const BRANCH_FIELDS: &[ManagementField] = &[field(copy::FIELD_NAME, copy::BRANCH_NAME_PLACEHOLDER)];
-pub const BRANCH_INPUT: ManagementInput = ManagementInput {
-    fields: BRANCH_FIELDS,
-    option_label: None,
-    submit_label: copy::BRANCH_CREATE,
-    submit: ManagementAction::CreateBranch,
-    secondary: &[],
-};
 const REMOTE_FIELDS: &[ManagementField] = &[
     field(copy::FIELD_NAME, copy::REMOTE_NAME_PLACEHOLDER),
     field(copy::FIELD_URL, copy::REMOTE_URL_PLACEHOLDER),
@@ -168,11 +159,12 @@ pub enum ManagementAction {
     ToggleOption,
     SaveStash,
     CreateBranch,
-    AddRemote,
+    OpenRemoteAdd,
+    SubmitRemote,
     SyncTeamDocument,
     CreateTeamDocument,
     RebindTeamDocument,
-    RenameRemote(usize),
+    EditRemote(usize),
     RemoveRemote(usize),
     RemoveWorktree(usize),
     ForceRemoveWorktree(usize),
@@ -211,7 +203,7 @@ pub enum ManagementAction {
     OpenSubmoduleAdd,
     OpenSubmoduleAddress(usize),
     SubmitSubmoduleForm,
-    CloseSubmoduleForm,
+    CloseForm,
     Confirm,
     Cancel,
 }
@@ -503,8 +495,15 @@ enum Pending {
     SubtreeAddress,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RemoteForm {
+    Add,
+    Edit { name: String, url: String },
+}
+
 #[derive(Debug, Default)]
 pub struct ManagementModel {
+    remote_form: Option<RemoteForm>,
     terminal_folders: Vec<TerminalFolder>,
     agent_folders: AgentFolders,
     rebind: Option<RebindPlan>,
@@ -611,6 +610,73 @@ impl ManagementModel {
         self.branch_form = None;
         self.subtree_draft = None;
         self.submodule_form = None;
+        self.remote_form = None;
+    }
+
+    pub fn form_open(&self) -> bool {
+        self.remote_form.is_some() || self.subtree_draft.is_some()
+    }
+
+    pub fn dialog_input(&self) -> Option<ManagementInput> {
+        let remote = |submit_label| ManagementInput {
+            fields: REMOTE_FIELDS,
+            option_label: None,
+            submit_label,
+            submit: ManagementAction::SubmitRemote,
+            secondary: &[],
+        };
+        match &self.remote_form {
+            Some(RemoteForm::Add) => Some(remote(copy::REMOTE_ADD)),
+            Some(RemoteForm::Edit { .. }) => Some(remote(copy::REMOTE_SAVE)),
+            None => self.subtree_input(),
+        }
+    }
+
+    pub fn dialog_title(&self) -> Option<&'static str> {
+        match &self.remote_form {
+            Some(RemoteForm::Edit { .. }) => Some(copy::REMOTE_EDIT_TITLE),
+            _ => self.dialog_input().map(|input| input.submit_label),
+        }
+    }
+
+    pub fn open_remote_add(&mut self) {
+        self.clear_drafts();
+        self.remote_form = Some(RemoteForm::Add);
+    }
+
+    pub fn edit_remote(&mut self, index: usize) -> Result<(), ManagementRefusal> {
+        let remote = self.remotes.get(index).ok_or(ManagementRefusal::RemoteName)?;
+        let (name, url) = (remote.name.clone(), remote.sanitized_url.clone());
+        self.clear_drafts();
+        self.drafts[PRIMARY_FIELD] = name.clone();
+        self.drafts[SECONDARY_FIELD] = url.clone();
+        self.remote_form = Some(RemoteForm::Edit { name, url });
+        Ok(())
+    }
+
+    pub fn submit_remote(&self) -> Result<ManagementBatch, ManagementRefusal> {
+        let Some(RemoteForm::Edit { name, url }) = &self.remote_form else {
+            return self.add_remote().map(ManagementBatch::from);
+        };
+        let (Some(new_name), Some(new_url)) =
+            (single_word(&self.drafts[PRIMARY_FIELD]), single_word(&self.drafts[SECONDARY_FIELD]))
+        else {
+            return Err(ManagementRefusal::RemoteSpec);
+        };
+        let address = (new_url != url).then(|| MutationOperation::SetRemoteUrl {
+            name: name.clone(),
+            url: new_url.to_owned(),
+        });
+        let rename = (new_name != name).then(|| MutationOperation::RenameRemote {
+            old_name: name.clone(),
+            new_name: new_name.to_owned(),
+        });
+        Ok(ManagementBatch {
+            operations: address.into_iter().chain(rename).collect(),
+            skip_labels: Vec::new(),
+            job: copy::JOB_SAVING_REMOTE,
+            failure: copy::REMOTE_SAVE_FAILED,
+        })
     }
 
     pub fn open_branch_form(&mut self, sha: String) {
@@ -1572,20 +1638,6 @@ impl ManagementModel {
         Ok(RequestPlan { request: self.team_document_name()?.to_owned(), job, failure })
     }
 
-    pub fn rename_remote(&self, index: usize) -> Result<ManagementPlan, ManagementRefusal> {
-        let remote = self.remotes.get(index).ok_or(ManagementRefusal::RemoteName)?;
-        let new_name =
-            single_word(&self.drafts[PRIMARY_FIELD]).ok_or(ManagementRefusal::RemoteName)?;
-        Ok(ManagementPlan {
-            operation: MutationOperation::RenameRemote {
-                old_name: remote.name.clone(),
-                new_name: new_name.to_owned(),
-            },
-            job: copy::JOB_RENAMING_REMOTE,
-            failure: copy::REMOTE_RENAME_FAILED,
-        })
-    }
-
     pub fn save_stash(&self) -> ManagementPlan {
         stash_plan(&self.drafts[PRIMARY_FIELD], self.option_enabled)
     }
@@ -2095,7 +2147,7 @@ fn remote_row((index, remote): (usize, &RemoteEntry)) -> ManagementRow {
         label: remote.name.clone(),
         detail: remote.sanitized_url.clone(),
         actions: vec![
-            (ManagementAction::RenameRemote(index), copy::REMOTE_RENAME),
+            (ManagementAction::EditRemote(index), copy::REMOTE_EDIT),
             (ManagementAction::RemoveRemote(index), copy::ACTION_REMOVE),
         ],
     }

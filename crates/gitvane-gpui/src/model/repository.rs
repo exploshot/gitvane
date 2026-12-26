@@ -1,3 +1,4 @@
+use super::ManagementTab;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1318,8 +1319,7 @@ pub enum RepositorySurface {
     Releases,
     BranchReview,
     Settings,
-    Stashes,
-    Worktrees,
+    Management(ManagementTab),
     Discards,
     Bisect,
 }

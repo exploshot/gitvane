@@ -1,7 +1,5 @@
-pub const WORKTREES_MODAL_TITLE: &str = "Manage worktrees";
 pub const WORKTREES_FIND_PLACEHOLDER: &str = "Find by name, path or branch";
 pub const WORKTREES_FILTER_ALL: &str = "All";
-pub const WORKTREES_CLOSE: &str = "Close";
 pub const WORKTREES_PRUNE_STALE: &str = "Prune stale\u{2026}";
 pub const WORKTREES_NEW: &str = "New worktree";
 pub const WORKTREES_OPEN: &str = "Open";

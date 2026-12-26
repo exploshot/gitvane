@@ -41,8 +41,6 @@ pub const REFUSAL_TEAM_DOCUMENT_SPEC: &str =
     "Enter a valid document identifier and a remote without spaces";
 pub const MANAGE_CLOSE: &str = "Close";
 
-pub const BRANCH_CREATE: &str = "Create branch";
-pub const BRANCH_NAME_PLACEHOLDER: &str = "New branch name";
 pub const BRANCH_INLINE_PLACEHOLDER: &str = "enter branch name";
 pub const BRANCH_TARGET_UNAVAILABLE: &str =
     "The commit to branch from is not in the loaded history";
@@ -52,13 +50,16 @@ pub const BRANCH_CREATE_FAILED: &str = "Could not create the branch";
 pub const REMOTE_ADD: &str = "Add remote";
 pub const REMOTE_NAME_PLACEHOLDER: &str = "origin";
 pub const REMOTE_URL_PLACEHOLDER: &str = "https://host/repo.git";
-pub const REMOTE_RENAME: &str = "Rename to typed name";
+pub const REMOTE_EDIT: &str = "Edit";
+pub const REMOTE_EDIT_TITLE: &str = "Edit remote";
+pub const REMOTE_SAVE: &str = "Save remote";
+pub const MANAGE_REPOSITORY: &str = "Manage repository";
 pub const REMOTES_EMPTY: &str = "No configured remotes";
 pub const JOB_ADDING_REMOTE: &str = "Adding remote";
-pub const JOB_RENAMING_REMOTE: &str = "Renaming remote";
+pub const JOB_SAVING_REMOTE: &str = "Saving remote";
 pub const JOB_REMOVING_REMOTE: &str = "Removing remote";
 pub const REMOTE_ADD_FAILED: &str = "Could not add the remote";
-pub const REMOTE_RENAME_FAILED: &str = "Could not rename the remote";
+pub const REMOTE_SAVE_FAILED: &str = "Could not save the remote";
 pub const REMOTE_REMOVE_FAILED: &str = "Could not remove the remote";
 pub const REFUSAL_REMOTE_SPEC: &str = "Enter the remote name and URL";
 pub const REFUSAL_REMOTE_NAME: &str = "Enter one new remote name";

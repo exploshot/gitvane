@@ -3,7 +3,7 @@ use std::rc::Rc;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use gpui::prelude::*;
-use gpui::{App, ClipboardItem, Context, Div, div};
+use gpui::{AnyElement, App, ClipboardItem, Context, Div, div};
 use shared_errors::Result;
 use shared_types::{AgentWorktreeLease, MergeCleanupRecoveryOutcome, StagedPathStatus, StashEntry};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -16,18 +16,17 @@ use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::messages::{MessageKind, MessageSeverity, failure_detail};
 use crate::model::{
-    AgentFolders, BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing,
-    ManagementAction, ManagementBatch, ManagementInput, ManagementModel, ManagementPlan,
-    ManagementRefusal, ManagementTab, RepositorySubview, RequestPlan, SubtreeFetchPlan,
-    SubtreeMode, SubtreePushPlan, SubtreeSubmission, TeamDocumentNamePlan, TeamDocumentSyncPlan,
-    TerminalFolder, branch_busy_blocker, push_warning_lines,
+    AgentFolders, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing, ManagementAction,
+    ManagementBatch, ManagementModel, ManagementPlan, ManagementRefusal, ManagementTab,
+    RepositorySubview, RequestPlan, SubtreeFetchPlan, SubtreeMode, SubtreePushPlan,
+    SubtreeSubmission, TeamDocumentNamePlan, TeamDocumentSyncPlan, TerminalFolder,
+    WorktreeModalAction, branch_busy_blocker, push_warning_lines,
 };
 use crate::organisms::{
-    ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
-    management_toolbar,
+    ManagementContent, ManagementForm, ManagementHandler, health_base_picker, manage_modal,
+    management_confirmation, management_dialog, management_form, management_page,
 };
 use crate::runtime::RuntimeFuture;
-use gpui_base::v_flex;
 
 impl RepositoryView {
     pub(super) fn management_action(&mut self, action: ManagementAction, cx: &mut Context<Self>) {
@@ -37,10 +36,13 @@ impl RepositoryView {
                     self.management.set_remotes(data.remotes.clone());
                 }
                 self.show_subview(RepositorySubview::History, cx);
+                let closed = self.management.tab().is_none();
                 if self.close_panels(cx) {
                     self.management.open(tab);
                     if tab == ManagementTab::Worktrees {
                         self.worktrees_modal.open();
+                    } else if closed {
+                        self.worktrees_modal.modal.open();
                     }
                     self.load_management(tab, cx);
                 }
@@ -53,7 +55,12 @@ impl RepositoryView {
                 Some(sha) => self.spawn_or_refuse(self.management.create_branch(sha), cx),
                 None => self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE, cx),
             },
-            ManagementAction::AddRemote => self.spawn_or_refuse(self.management.add_remote(), cx),
+            ManagementAction::OpenRemoteAdd => self.management.open_remote_add(),
+            ManagementAction::SubmitRemote => match self.management.submit_remote() {
+                Ok(batch) if batch.operations.is_empty() => self.management.clear_drafts(),
+                Ok(batch) => self.spawn_management_batch(batch, cx),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
             ManagementAction::SyncTeamDocument => match self.management.sync_team_document() {
                 Ok(plan) => self.spawn_team_document_sync(plan, cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
@@ -66,8 +73,10 @@ impl RepositoryView {
                 Ok(plan) => self.spawn_team_document_rebind_plan(plan, cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
-            ManagementAction::RenameRemote(index) => {
-                self.spawn_or_refuse(self.management.rename_remote(index), cx)
+            ManagementAction::EditRemote(index) => {
+                if let Err(refusal) = self.management.edit_remote(index) {
+                    self.refuse_management(refusal.line(), cx);
+                }
             }
             ManagementAction::RemoveRemote(index) => self.management.request_remote_removal(index),
             ManagementAction::SaveStash => {
@@ -179,7 +188,7 @@ impl RepositoryView {
                 self.management.open_submodule_address(index)
             }
             ManagementAction::SubmitSubmoduleForm => self.submit_submodule_form(cx),
-            ManagementAction::CloseSubmoduleForm => self.management.clear_drafts(),
+            ManagementAction::CloseForm => self.management.clear_drafts(),
             ManagementAction::AddSubtree => {
                 let planned = self.management.add_subtree().map(SubtreeSubmission::Fetch);
                 self.spawn_subtree_or_refuse(planned, cx)
@@ -761,46 +770,91 @@ impl RepositoryView {
         });
     }
 
-    pub(super) fn management_toolbar(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let active = self.management.tab()?;
-        let enabled = matches!(self.state, RepositoryState::Ready(_));
-        Some(management_toolbar(Some(active), enabled, &self.management_handler(cx)))
-    }
-
-    pub(super) fn management_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn management_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let RepositoryState::Ready(data) = &self.state else {
             return None;
         };
         let tab = self.management.tab()?;
+        if self.submodule_modal_open() || self.discards_modal_open() {
+            return None;
+        }
         let handler = self.management_handler(cx);
-        let picker = self
-            .management
-            .base_label()
-            .filter(|_| tab == ManagementTab::BranchHealth)
-            .map(|label| health_base_picker(label, self.management.base_choices(), &handler));
-        let form = self.management_form(cx);
-        let form = match picker {
-            Some(picker) => Some(v_flex().min_w_0().gap_2().child(picker).children(form)),
-            None => form,
+        let (badges, mut page) = match self.worktrees_page(cx) {
+            Some(worktrees) => worktrees,
+            None => {
+                let picker = self
+                    .management
+                    .base_label()
+                    .filter(|_| tab == ManagementTab::BranchHealth)
+                    .map(|label| {
+                        health_base_picker(label, self.management.base_choices(), &handler)
+                    });
+                let content = ManagementContent {
+                    tab,
+                    body: &self.management.body(&data.stashes),
+                    picker,
+                    form: self.pinned_form(cx),
+                };
+                (Vec::new(), management_page(content, &handler))
+            }
         };
-        Some(management_panel(
+        let confirmation = self.management.confirmation(&data.stashes).map(|text| {
+            management_confirmation(&text, &self.management.consequence_view(), &handler)
+        });
+        let dialog = self.management_dialog(&handler, cx);
+        page.body = page.body.children(confirmation).children(dialog);
+        let creating = self.worktrees_modal.model.create().is_some();
+        let confirming = self.management.confirmation(&data.stashes).is_some();
+        let worktrees = Self::bind(&cx.entity(), Self::worktree_modal_action);
+        let escape = if confirming {
+            WorktreeModalAction::Manage(ManagementAction::Cancel)
+        } else if self.management.form_open() {
+            WorktreeModalAction::Manage(ManagementAction::CloseForm)
+        } else if creating {
+            WorktreeModalAction::DismissCreate
+        } else {
+            WorktreeModalAction::Manage(ManagementAction::Close)
+        };
+        Some(manage_modal(
             tab,
-            &self.management.body(&data.stashes),
-            form,
-            self.management.confirmation(&data.stashes).filter(|_| !self.submodule_modal_open()),
-            &self.management.consequence_view(),
+            badges,
+            page,
+            &self.worktrees_modal.modal.focus,
             &handler,
+            move |_, _, cx| worktrees(escape.clone(), cx),
         ))
     }
 
-    fn form_spec(&self) -> Option<ManagementInput> {
-        if self.management.branch_form_open() {
-            return Some(BRANCH_INPUT);
-        }
-        match self.management.tab()? {
-            ManagementTab::Subtrees => self.management.subtree_input(),
-            other => other.input(),
-        }
+    fn pinned_form(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let tab = self.management.tab().filter(|tab| *tab != ManagementTab::Subtrees)?;
+        let spec = tab.input()?;
+        let form = ManagementForm {
+            spec,
+            drafts: self.management.drafts(),
+            option_enabled: self.management.option_enabled(),
+        };
+        let shell = div().track_focus(&self.management_focus);
+        let edits = self.draft_edit_handler(cx);
+        Some(management_form(form, shell, &self.management_handler(cx), &edits))
+    }
+
+    fn management_dialog(
+        &self,
+        handler: &ManagementHandler,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let form = ManagementForm {
+            spec: self.management.dialog_input()?,
+            drafts: self.management.drafts(),
+            option_enabled: self.management.option_enabled(),
+        };
+        Some(management_dialog(
+            self.management.dialog_title()?,
+            form,
+            &self.submodule_form_focus,
+            handler,
+            &self.draft_edit_handler(cx),
+        ))
     }
 
     pub fn asks_removal(&self) -> bool {
@@ -809,22 +863,6 @@ impl RepositoryView {
 
     pub fn set_terminal_folders(&mut self, folders: Vec<TerminalFolder>, agents: AgentFolders) {
         self.management.set_terminal_folders(folders, agents);
-    }
-
-    pub(super) fn management_form(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let spec = self.form_spec()?;
-        let shell = div().track_focus(&self.management_focus);
-        let form = ManagementForm {
-            spec,
-            drafts: self.management.drafts(),
-            option_enabled: self.management.option_enabled(),
-        };
-        Some(management_form(
-            form,
-            shell,
-            &self.management_handler(cx),
-            &self.draft_edit_handler(cx),
-        ))
     }
 
     pub(super) fn draft_edit_handler(&self, cx: &mut Context<Self>) -> ActionHandler<DraftEdit> {

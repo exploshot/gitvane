@@ -23,12 +23,15 @@ const TIP_COMMAND: &str = "remote.tip";
 const ADD_ABOUT: &str = "Add a remote";
 const REMOVE_ABOUT: &str = "Remove a remote";
 const RENAME_ABOUT: &str = "Rename a remote";
+const SET_URL_ABOUT: &str = "Change the address of a remote";
 const ADD_COMMAND: &str = "remote.add";
 const REMOVE_COMMAND: &str = "remote.remove";
 const RENAME_COMMAND: &str = "remote.rename";
+const SET_URL_COMMAND: &str = "remote.set-url";
 const ADD_OPERATION: &str = "remote_add";
 const REMOVE_OPERATION: &str = "remote_remove";
 const RENAME_OPERATION: &str = "remote_rename";
+const SET_URL_OPERATION: &str = "remote_set_url";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum RemoteCommand {
@@ -67,6 +70,13 @@ pub enum RemoteCommand {
         #[arg(help = "New remote name", value_parser = crate::parse_text)]
         new_name: String,
     },
+    #[command(about = SET_URL_ABOUT)]
+    SetUrl {
+        #[arg(help = "Remote to change", value_parser = crate::parse_text)]
+        name: String,
+        #[arg(help = "New URL of the remote", value_parser = crate::parse_text)]
+        url: String,
+    },
     #[command(about = WORKER_ABOUT)]
     Worker {
         #[command(subcommand)]
@@ -96,6 +106,11 @@ pub async fn run(command: RemoteCommand, target: &Target) -> Result<Output, Fail
                 target.mutate(MutationOperation::RenameRemote { old_name, new_name }).await?;
             expect_mutation!(&result, RenameRemote(outcome), RENAME_COMMAND);
             mutation_output(RENAME_COMMAND, RENAME_OPERATION, &result, outcome)
+        }
+        RemoteCommand::SetUrl { name, url } => {
+            let result = target.mutate(MutationOperation::SetRemoteUrl { name, url }).await?;
+            expect_mutation!(&result, SetRemoteUrl(outcome), SET_URL_COMMAND);
+            mutation_output(SET_URL_COMMAND, SET_URL_OPERATION, &result, outcome)
         }
         RemoteCommand::Worker { .. } => Err(result_mismatch(WORKER_COMMAND)),
     }

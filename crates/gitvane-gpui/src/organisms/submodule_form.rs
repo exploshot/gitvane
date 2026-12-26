@@ -66,11 +66,11 @@ pub fn submodule_form_dialog(
             cancel: secondary_button(
                 SUBMODULE_FORM_CANCEL_ID,
                 copy::CANCEL,
-                action_click(on_action, ManagementAction::CloseSubmoduleForm),
+                action_click(on_action, ManagementAction::CloseForm),
             ),
         },
         focus,
         on_action,
-        ManagementAction::CloseSubmoduleForm,
+        ManagementAction::CloseForm,
     )
 }

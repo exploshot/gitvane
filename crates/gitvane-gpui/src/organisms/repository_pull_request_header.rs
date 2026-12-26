@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, SharedString};
+use gpui::{AnyElement, Div, FocusHandle, SharedString, div};
 
 use super::repository_pull_requests::sync_control;
 use crate::atoms::{ActionHandler, TooltipExt, action_click, muted_text};
@@ -22,7 +22,7 @@ use crate::molecules::{
 };
 use crate::organisms::{
     HeaderDropdown, HeaderOverflow, HeaderScope, MenuActions, NamePromptIds, PullRequestHeader,
-    ScopeRow, discard_confirmation, name_prompt, pull_request_header,
+    ScopeRow, discard_confirmation, name_prompt, pull_request_header, scrim_modal,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -298,9 +298,12 @@ pub fn repository_pull_request_naming(
     })
 }
 
-fn release_confirmation(model: &RepositoryPullRequestsModel, on_action: &Handler) -> Option<Div> {
+fn release_confirmation(
+    model: &RepositoryPullRequestsModel,
+    on_action: &Handler,
+) -> Option<AnyElement> {
     let repository = model.repository().filter(|_| model.release_confirming())?;
-    Some(discard_confirmation(
+    let card = discard_confirmation(
         REPO_PR_RELEASE_CONFIRMATION,
         copy::PR_RELEASE_REPOSITORY_OFFLINE,
         &repository.full_path,
@@ -311,7 +314,8 @@ fn release_confirmation(model: &RepositoryPullRequestsModel, on_action: &Handler
             on_action,
             RepositoryPullRequestsAction::CancelReleaseRepositoryOffline,
         )),
-    ))
+    );
+    Some(scrim_modal(div().child(card)))
 }
 
 pub fn repository_pull_request_header(

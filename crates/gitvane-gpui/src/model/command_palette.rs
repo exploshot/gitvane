@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::{
-    AgentsMode, HighlightStep, Needle, PaletteMatch, PullRequestRowView, Ranked, RefRowView,
-    RepositorySurface, RowView,
+    AgentsMode, HighlightStep, ManagementTab, Needle, PaletteMatch, PullRequestRowView, Ranked,
+    RefRowView, RepositorySurface, RowView,
 };
 use crate::copy;
 use crate::shortcuts::{
@@ -305,7 +305,7 @@ const fn action(
     ActionSpec { action, key, label, need }
 }
 
-const ACTIONS: [ActionSpec; 16] = [
+const ACTIONS: [ActionSpec; 21] = [
     action(
         PaletteAction::SplitChanges,
         "action-split-changes",
@@ -355,7 +355,7 @@ const ACTIONS: [ActionSpec; 16] = [
         PaletteNeed::Repository,
     ),
     action(
-        PaletteAction::Surface(RepositorySurface::Stashes),
+        PaletteAction::Surface(RepositorySurface::Management(ManagementTab::Stashes)),
         "action-stash",
         copy::ACTION_STASH_CHANGES,
         PaletteNeed::Repository,
@@ -385,7 +385,37 @@ const ACTIONS: [ActionSpec; 16] = [
         PaletteNeed::Repository,
     ),
     action(
-        PaletteAction::Surface(RepositorySurface::Worktrees),
+        PaletteAction::Surface(RepositorySurface::Management(ManagementTab::Remotes)),
+        "action-remotes",
+        copy::PALETTE_ACTION_REMOTES,
+        PaletteNeed::Repository,
+    ),
+    action(
+        PaletteAction::Surface(RepositorySurface::Management(ManagementTab::Submodules)),
+        "action-submodules",
+        copy::PALETTE_ACTION_SUBMODULES,
+        PaletteNeed::Repository,
+    ),
+    action(
+        PaletteAction::Surface(RepositorySurface::Management(ManagementTab::Subtrees)),
+        "action-subtrees",
+        copy::PALETTE_ACTION_SUBTREES,
+        PaletteNeed::Repository,
+    ),
+    action(
+        PaletteAction::Surface(RepositorySurface::Management(ManagementTab::BranchHealth)),
+        "action-branch-health",
+        copy::PALETTE_ACTION_BRANCH_HEALTH,
+        PaletteNeed::Repository,
+    ),
+    action(
+        PaletteAction::Surface(RepositorySurface::Management(ManagementTab::TeamDocuments)),
+        "action-team-documents",
+        copy::PALETTE_ACTION_TEAM_DOCUMENTS,
+        PaletteNeed::Repository,
+    ),
+    action(
+        PaletteAction::Surface(RepositorySurface::Management(ManagementTab::Worktrees)),
         "action-worktrees",
         copy::PALETTE_ACTION_WORKTREES,
         PaletteNeed::Repository,

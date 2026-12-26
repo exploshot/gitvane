@@ -200,8 +200,8 @@ impl Render for RepositoryView {
             .child(self.toolbar(compact, cx))
             .children(self.operations_toolbar(cx))
             .children(self.bisect_bar(cx))
-            .children(self.management_toolbar(cx))
             .child(body)
+            .children(self.panel_modal(cx))
             .children(self.bisect_preview_modal(cx))
             .children(self.bisect_result_modal(cx))
             .children(self.bisect_stop_modal(cx))
@@ -231,7 +231,7 @@ impl Render for RepositoryView {
                 ),
             ))
             .children(self.workers_modal(cx))
-            .children(self.worktrees_modal(cx))
+            .children(self.management_modal(cx))
             .children(self.discards_modal(cx))
             .children(self.split_changes_modal(cx))
             .children(self.split_consent_modal(cx))

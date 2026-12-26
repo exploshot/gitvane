@@ -29,7 +29,7 @@ pub fn trapped_modal(content: Div, focus: &FocusHandle) -> AnyElement {
 }
 
 pub fn modal_frame_sized(content: Div, width_px: f32) -> Div {
-    backdrop().child(v_flex().w(px(width_px)).max_h_full().child(content))
+    backdrop().child(v_flex().w(px(width_px)).max_w_full().max_h_full().child(content))
 }
 
 pub struct ModalShell<'a> {
@@ -51,17 +51,9 @@ pub fn modal_shell(
     sections: ModalSections,
     on_escape: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let palette = theme::palette();
     let selector = shell.selector;
-    let panel = v_flex()
+    let panel = modal_panel(shell.height_px)
         .debug_selector(move || selector.to_owned())
-        .h(px(shell.height_px))
-        .min_h_0()
-        .overflow_hidden()
-        .rounded(px(theme::RADIUS_LG_PX))
-        .border_1()
-        .border_color(rgb(palette.border))
-        .bg(rgb(palette.surface))
         .child(sections.header)
         .child(sections.toolbar)
         .child(sections.body)
@@ -70,6 +62,23 @@ pub fn modal_shell(
         modal_frame_sized(panel, shell.width_px).trap_focus(shell.focus).on_escape(on_escape),
         theme::MODAL_SHELL_PRIORITY,
     )
+}
+
+pub fn page_modal(content: AnyElement) -> AnyElement {
+    let panel = modal_panel(theme::PAGE_MODAL_HEIGHT_PX).max_h_full().child(content);
+    window_layer(modal_frame_sized(panel, theme::PAGE_MODAL_WIDTH_PX), theme::MODAL_SHELL_PRIORITY)
+}
+
+fn modal_panel(height_px: f32) -> Div {
+    let palette = theme::palette();
+    v_flex()
+        .h(px(height_px))
+        .min_h_0()
+        .overflow_hidden()
+        .rounded(px(theme::RADIUS_LG_PX))
+        .border_1()
+        .border_color(rgb(palette.border))
+        .bg(rgb(palette.surface))
 }
 
 pub struct FormDialog {

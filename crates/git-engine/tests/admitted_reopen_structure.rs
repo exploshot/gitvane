@@ -7,7 +7,7 @@ const MIN_GATED_CHECKOUT_CALLS: usize = 10;
 const CHECKOUT_METHODS: [&str; 3] = ["checkout_tree", "checkout_index", "checkout_head"];
 const CHECKOUT_GATE: &str = "require_unfiltered_checkout";
 const CHECKOUT_GATE_MODULE: &str = "checkout_filters.rs";
-const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 16] = [
+const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 18] = [
     ("init.rs", 1),
     ("repository.rs", 13),
     ("rebase/sequencer.rs", 1),
@@ -24,6 +24,8 @@ const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 16] = [
     ("status/worktree_changes.rs", 1),
     ("external_filter.rs", 1),
     ("lfs_fetch.rs", 1),
+    ("split_changes.rs", 2),
+    ("split_undo.rs", 1),
 ];
 
 #[derive(Default)]

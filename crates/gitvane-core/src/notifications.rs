@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, NotificationRejection, Result};
-use shared_types::agent_runtime::{AgentRun, AgentRunId, RunAttempt, RunKind, RunState};
+use shared_types::agent_runtime::{
+    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunKind, RunState,
+};
 use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::check_outcome::CheckOutcome;
 use shared_types::multiplan::ProviderPrIdentity;
@@ -358,6 +360,13 @@ struct KnownRun {
     repository: Option<String>,
 }
 
+fn is_active(state: RunState) -> bool {
+    matches!(
+        state,
+        RunState::Preparing | RunState::Running | RunState::Pausing | RunState::Cancelling
+    )
+}
+
 #[derive(Debug, Default)]
 pub struct AgentRunWatch {
     first_scan_ms: Option<i64>,
@@ -365,6 +374,7 @@ pub struct AgentRunWatch {
     asked: bool,
     runs: HashMap<AgentRunId, KnownRun>,
     calls: HashSet<(AgentRunId, String)>,
+    host_running: HashSet<String>,
 }
 
 fn run_event(kind: NotificationKind, run: &KnownRun, run_id: AgentRunId) -> NotificationEvent {
@@ -386,6 +396,10 @@ pub fn folder_name(repository: &str) -> Option<String> {
 }
 
 impl AgentRunWatch {
+    pub fn host_running(&self, repository: &str) -> bool {
+        self.host_running.contains(repository)
+    }
+
     pub fn ended_since_ms(&self) -> Option<i64> {
         let first = self.first_scan_ms?;
         self.last_scan_ms.map(|last| last.saturating_sub(ENDED_OVERLAP_MS).max(first))
@@ -399,6 +413,14 @@ impl AgentRunWatch {
         let baseline = self.first_scan_ms.is_none();
         self.first_scan_ms.get_or_insert(scanned_at_ms);
         self.last_scan_ms = Some(scanned_at_ms);
+        self.host_running = runs
+            .iter()
+            .filter(|watched| {
+                watched.run.actual_isolation == Some(IsolationClass::Host)
+                    && is_active(watched.run.state)
+            })
+            .filter_map(|watched| watched.repository.clone())
+            .collect();
         let mut events = Vec::new();
         for WatchedRun { run, repository, automatic } in runs {
             if automatic || matches!(run.kind, RunKind::AccountSignIn | RunKind::UserLayerBuild) {

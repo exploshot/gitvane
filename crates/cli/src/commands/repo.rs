@@ -621,6 +621,8 @@ settings_keys! {
             app.automatic_fetch.prune, parse_setting(value)?;
         RestoreSessionOnLaunch => "app.general.restoreSessionOnLaunch",
             app.general.restore_session_on_launch, parse_setting(value)?;
+        AskBeforeMultilinePaste => "app.general.askBeforeMultilinePaste",
+            app.general.ask_before_multiline_paste, parse_setting(value)?;
         AppearanceDensity => "app.appearance.density",
             app.appearance.density, string_setting(value)?;
         AppearanceTheme => "app.appearance.theme",

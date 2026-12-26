@@ -1,3 +1,5 @@
+mod terminal;
+pub use terminal::TerminalError;
 mod credential_helper;
 pub use credential_helper::{AccessRefusal, CredentialHelperFailure, HelperAnswer};
 mod revert_file;
@@ -437,6 +439,8 @@ const CONFIGURATION_ACCESS_STEP: &str = "check that your user may read it, then 
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
+    #[error("{reason}")]
+    Terminal { reason: TerminalError },
     #[error("provider 'YouTrack feedback' request failed: {detail}")]
     FeedbackDeliveryUncertain { detail: String },
     #[error("validation rejected input: {reason}")]

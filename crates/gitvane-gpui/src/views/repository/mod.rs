@@ -289,6 +289,8 @@ pub enum RepositoryEvent {
     WorkingTreeChanged,
     Pushed(PushedRef),
     Cleared,
+    Kept,
+    Discarded,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1013,12 +1015,29 @@ impl RepositoryView {
         self.context.discard_typed();
     }
 
-    pub fn guard_leaving(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.guard_conflicts_choices(cx) {
+    pub fn guard_conflicts_before_leaving(
+        &mut self,
+        given_up: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let clear = given_up || self.guard_conflicts_choices(cx);
+        if !clear {
             self.conflicts_leave_resumes = true;
-            return false;
         }
-        self.guard_unsent_text(cx)
+        clear
+    }
+
+    pub fn close_given_up_conflicts(&mut self) {
+        self.operations.close_conflicts();
+    }
+
+    pub fn bar_unsent_text(&self) -> Vec<&'static str> {
+        self.unsent_work().into_lost()
+    }
+
+    pub fn discard_bar_text(&mut self) {
+        self.repository_pull_requests.bar_mut().discard_unsent_text();
+        self.discard_form_text();
     }
 
     pub fn guard_unsent_text(&mut self, cx: &mut Context<Self>) -> bool {
@@ -1037,7 +1056,6 @@ impl RepositoryView {
     pub fn discard_typed_text(&mut self) {
         self.composer = ComposerModel::default();
         self.commit_suggestion.committed();
-        self.discard_form_text();
         self.issues.discard_comment_drafts();
     }
 
@@ -1047,13 +1065,13 @@ impl RepositoryView {
                 self.unsent_work().names(),
                 Box::new(cx.listener(|view, _: &ClickEvent, _, cx| {
                     view.confirming_discard = false;
-                    view.repository_pull_requests.bar_mut().discard_unsent_text();
-                    view.discard_form_text();
+                    view.discard_bar_text();
                     cx.emit(RepositoryEvent::Cleared);
                     cx.notify();
                 })),
                 Box::new(cx.listener(|view, _: &ClickEvent, _, cx| {
                     view.confirming_discard = false;
+                    cx.emit(RepositoryEvent::Kept);
                     cx.notify();
                 })),
             )

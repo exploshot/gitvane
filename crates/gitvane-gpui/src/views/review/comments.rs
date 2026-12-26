@@ -301,9 +301,9 @@ impl ReviewView {
         work
     }
 
-    pub(crate) fn guard_unsent_text(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn guard_unsent_text(&mut self, given_up: bool, cx: &mut Context<Self>) -> bool {
         let work = self.unsaved();
-        if work.is_empty() {
+        if work.is_empty() || given_up {
             return true;
         }
         if work.saveable() {
@@ -318,15 +318,13 @@ impl ReviewView {
         false
     }
 
-    pub(super) fn discard_unsent_text(&mut self, cx: &mut Context<Self>) {
-        self.confirming_discard = false;
+    pub(crate) fn drop_given_up_text(&mut self, cx: &mut Context<Self>) {
         self.thread_compose = None;
         self.held_composes.clear();
         self.model.form_mut().close();
         self.bar.discard_unsent_text();
         self.drafts.drop_unsaved_text();
         self.cancel_draft_composer(cx);
-        cx.emit(ReviewEvent::Cleared);
     }
 
     pub(super) fn submit(&mut self, cx: &mut Context<Self>) {

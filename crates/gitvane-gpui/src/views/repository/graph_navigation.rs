@@ -1,6 +1,89 @@
+use gitvane_terminal::TerminalLinkKind;
+
 use super::*;
 
 impl RepositoryView {
+    pub fn open_terminal_link(
+        &mut self,
+        link: TerminalLinkKind,
+        shell_directory: &Path,
+        cx: &mut Context<Self>,
+    ) {
+        match link {
+            TerminalLinkKind::CommitId(sha) => self.reveal_commit(&sha, cx),
+            TerminalLinkKind::FilePath { path, line, .. } => {
+                self.open_terminal_file_link(path, line, shell_directory, cx)
+            }
+            TerminalLinkKind::WebAddress(_) => {}
+        }
+    }
+
+    fn open_terminal_file_link(
+        &mut self,
+        path: String,
+        line: Option<u32>,
+        shell_directory: &Path,
+        cx: &mut Context<Self>,
+    ) {
+        let requested = Path::new(&path);
+        let head = match &self.state {
+            RepositoryState::Ready(data) => data.head_oid(&self.path),
+            _ => None,
+        };
+        let Some(repo_path) = self.path.to_str() else {
+            push_note(&self.messages, copy::TERMINAL_LINK_PATH_REFUSED, None, cx);
+            return;
+        };
+        let canonical_repo = match std::fs::canonicalize(&self.path) {
+            Ok(canonical) => canonical,
+            Err(_) => {
+                let error = Error::RepositoryPathUnavailable { path: self.path.clone() };
+                push_failure(&self.messages, copy::TERMINAL_LINK_PATH_REFUSED, &error, cx);
+                return;
+            }
+        };
+        let primary = if requested.is_absolute() {
+            requested.to_path_buf()
+        } else {
+            shell_directory.join(requested)
+        };
+        let mut candidates = vec![primary.clone()];
+        if !requested.is_absolute() && shell_directory != canonical_repo.as_path() {
+            candidates.push(self.path.join(requested));
+        }
+        let Some(head) = head else {
+            push_note(&self.messages, copy::TERMINAL_LINK_PATH_REFUSED, None, cx);
+            return;
+        };
+        let mut last_error = None;
+        for candidate in &candidates {
+            let Ok(relative) = candidate
+                .strip_prefix(&canonical_repo)
+                .or_else(|_| candidate.strip_prefix(&self.path))
+            else {
+                continue;
+            };
+            let relative = relative.to_string_lossy().into_owned();
+            match git_engine::resolve_workdir_file(repo_path, &relative) {
+                Ok(_) => {
+                    self.open_revision_file_at_line(
+                        head,
+                        relative,
+                        line.map(|line| line as usize),
+                        cx,
+                    );
+                    return;
+                }
+                Err(error) => last_error = Some(error),
+            }
+        }
+        match last_error {
+            Some(error) => {
+                push_failure(&self.messages, copy::TERMINAL_LINK_PATH_REFUSED, &error, cx)
+            }
+            None => push_note(&self.messages, copy::TERMINAL_LINK_PATH_REFUSED, None, cx),
+        }
+    }
     pub(super) fn select_find_scope(&mut self, scope: FindScope, cx: &mut Context<Self>) {
         if self.code_search.scope() == scope {
             return;

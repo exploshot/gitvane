@@ -44,6 +44,7 @@ providers = { workspace = true }
 review-analysis = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+gitvane-terminal = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
@@ -51,6 +52,7 @@ team-docs = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time", "macros", "rt"] }
 tracing = { workspace = true }
 unicode-segmentation = { workspace = true }
+unicode-width = { workspace = true }
 workspace-runtime = { workspace = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]

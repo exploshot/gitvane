@@ -12,7 +12,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     ReviewTarget,
-    triage::{Facet, Filters},
+    triage::{Facet, Filters, IssueComments},
 };
 use crate::model::{
     times::{epoch_seconds, relative_short},
@@ -70,7 +70,7 @@ pub(super) struct Triage {
     pub(super) inbox: Inbox,
     editor: Option<Editor>,
     limit_draft: Option<(Editor, String)>,
-    held_comments: std::collections::BTreeMap<String, String>,
+    comments: IssueComments,
     transitions: Vec<IssueTransition>,
     busy: bool,
     queue_busy: bool,
@@ -85,33 +85,27 @@ pub(super) struct Triage {
 
 impl Triage {
     pub(super) fn close(&mut self) {
-        self.hold_comment();
+        self.comments.keep(&self.input);
         *self = Self {
             generation: self.generation.wrapping_add(1),
-            held_comments: std::mem::take(&mut self.held_comments),
+            comments: std::mem::take(&mut self.comments),
             ..Self::default()
         };
     }
 
-    fn typed_comment(&self) -> Option<&str> {
-        let (key, field, _) = self.edit_target.as_ref()?;
-        let written = *field == JiraField::Comment && !self.input.trim().is_empty();
-        written.then_some(key.as_str())
-    }
-
-    fn hold_comment(&mut self) {
-        if let Some(key) = self.typed_comment().map(str::to_owned) {
-            self.held_comments.insert(key, self.input.clone());
-        }
+    fn repurpose(&mut self, editor: Editor, input: String) {
+        self.comments.keep(&self.input);
+        self.edit_target = None;
+        self.editor = Some(editor);
+        self.input = input;
     }
 
     pub(super) fn holds_comment(&self) -> bool {
-        !self.held_comments.is_empty() || self.typed_comment().is_some()
+        self.comments.holds(&self.input)
     }
 
     pub(super) fn discard_comments(&mut self) {
-        self.held_comments.clear();
-        self.edit_target = None;
+        self.comments.discard();
     }
 
     pub(super) fn edit(&mut self, text: String) {
@@ -324,7 +318,7 @@ impl RepositoryView {
         {
             return;
         }
-        state.hold_comment();
+        state.comments.keep(&state.input);
         state.edit_target = None;
         state.limit_draft = None;
         state.input = match editor {
@@ -408,13 +402,11 @@ impl RepositoryView {
                     );
                     return;
                 }
-                let mut typed = String::new();
-                if editor == Editor::Comment
-                    && let Some(held) = state.held_comments.remove(&issue.issue_id)
-                {
-                    typed = held;
+                if editor == Editor::Comment {
+                    state.comments.open(&issue.connection_id, &issue.issue_id)
+                } else {
+                    String::new()
                 }
-                typed
             }
         };
         state.editor = Some(editor);
@@ -478,6 +470,7 @@ impl RepositoryView {
                         return;
                     }
                     let Some((key, field, base)) = state.edit_target.take() else { return };
+                    state.comments.cancel();
                     let value = if field == JiraField::Assignee && input == ASSIGNEE_CLEAR {
                         String::new()
                     } else {
@@ -560,6 +553,7 @@ impl RepositoryView {
             }
             "t" if !state.busy && !state.queue_busy && state.connections.len() > 1 => {
                 state.view_revision = state.view_revision.wrapping_add(1);
+                state.comments.keep(&state.input);
                 state.connections.rotate_left(1);
                 state.inbox = Inbox::default();
                 state.queue_open = false;
@@ -701,6 +695,7 @@ impl RepositoryView {
                         "triage-cancel",
                         copy::TRIAGE_CANCEL,
                         cx.listener(|this, _, window, cx| {
+                            this.triage.comments.cancel();
                             this.finish_triage_input(false, window, cx)
                         }),
                     )),
@@ -918,8 +913,7 @@ impl RepositoryView {
                         false,
                         press(cx.listener(|this, _, _, cx| {
                             this.triage.filters.open = None;
-                            this.triage.editor = Some(Editor::Project);
-                            this.triage.input.clear();
+                            this.triage.repurpose(Editor::Project, String::new());
                             this.focus_search(TRIAGE_INPUT_ID, cx);
                         })),
                     ));
@@ -964,8 +958,8 @@ impl RepositoryView {
 
     fn show_query(&mut self, cx: &mut Context<Self>) {
         self.triage.filters.open = None;
-        self.triage.editor = Some(Editor::Build);
-        self.triage.input = self.triage.filters.query();
+        let query = self.triage.filters.query();
+        self.triage.repurpose(Editor::Build, query);
         self.focus_search(TRIAGE_INPUT_ID, cx);
     }
 }

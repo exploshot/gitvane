@@ -109,6 +109,7 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::AutomaticFetchInterval => setting("Fetch interval", "Time between successful automatic fetches.", "Automatic fetch", ""),
         SettingId::AutomaticFetchPrune => setting("Remove deleted remote branches", "Remove tracking branches that are gone on the remote.", "Automatic fetch", ""),
         SettingId::RestoreSessionOnLaunch => setting("Restore session", "Reopen the previous tabs on launch.", "Startup", "tabs startup reopen"),
+        SettingId::AskBeforeMultilinePaste => setting("Ask before pasting several lines", "Ask before sending a paste of several lines to the shell. Text with hidden or control characters still asks.", "Terminal", "paste confirm lines shell"),
         SettingId::FeedbackEmail => setting("Feedback email", "Address remembered for feedback reports.", "Feedback", "contact report mail"),
         SettingId::FeedbackIdentified => setting("Identify feedback", "Attach your email to feedback reports instead of sending them anonymously.", "Feedback", "anonymous identity report"),
         SettingId::ShowPointer => setting("Show my pointer to other members", "On shared programmes, members of the space see your pointer, selection and typing, and you see theirs. Devices connect directly when they can, so members can see each other's IP address.", "Shared programmes", "presence cursor live team multiplayer"),

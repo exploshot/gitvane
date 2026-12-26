@@ -140,6 +140,8 @@ enum Advance {
 pub enum ReviewEvent {
     Closed,
     Cleared,
+    Kept,
+    Discarded,
     OpenRepository,
     OpenReview(ReviewTarget),
     StepReview(ReviewTarget),
@@ -1880,8 +1882,15 @@ impl ReviewView {
                 self.model.cancel_rerun_confirm();
             }
             ReviewAction::SaveDraftComment => self.save_draft_comment(false, cx),
-            ReviewAction::DiscardUnsentText => self.discard_unsent_text(cx),
-            ReviewAction::KeepUnsentText => self.confirming_discard = false,
+            ReviewAction::DiscardUnsentText => {
+                self.confirming_discard = false;
+                cx.emit(ReviewEvent::Discarded);
+                cx.notify();
+            }
+            ReviewAction::KeepUnsentText => {
+                self.confirming_discard = false;
+                cx.emit(ReviewEvent::Kept);
+            }
             ReviewAction::CommentNow => self.comment_now(cx),
             ReviewAction::OpenConversationComment => {
                 self.open_thread_compose(Ok((ThreadComposeKind::Conversation, String::new())), cx)

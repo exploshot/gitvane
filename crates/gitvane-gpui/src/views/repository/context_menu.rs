@@ -670,7 +670,7 @@ impl RepositoryView {
             ContextAction::Submit
                 if !self.context.preview_current(self.context_head().as_ref()) =>
             {
-                self.context.close();
+                self.context.dismiss();
                 self.refuse_operation(OperationRefusal::TargetChanged, cx);
             }
             ContextAction::Submit => match self.context.submit_prompt() {
@@ -720,7 +720,7 @@ impl RepositoryView {
         if matches!(&self.context_return, ContextReturn::Holding { viewport, .. }
             if *viewport != window.viewport_size())
         {
-            self.context.close();
+            self.context.dismiss();
         }
         match (&self.context_return, self.context.is_open()) {
             (ContextReturn::Idle, true) => {
@@ -746,7 +746,7 @@ impl RepositoryView {
 
     pub(super) fn dismiss_context_on_scroll(&mut self, cx: &mut Context<Self>) {
         if self.context.is_open() && !self.context.awaiting_input() {
-            self.context.close();
+            self.context.dismiss();
             cx.notify();
         }
     }

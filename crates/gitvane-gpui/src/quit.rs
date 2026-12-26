@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, AsyncApp, Entity, KeyBinding, Window, actions};
+use gpui::{App, AsyncApp, Entity, KeyBinding, KeyBindingContextPredicate, Window, actions};
 use shared_errors::{Error, Result};
 use store::{CacheCompaction, CacheInstance, StoreHandle, compact_cache_store, seal_cache_store};
 use tokio::runtime::Handle;
@@ -37,11 +37,19 @@ const CACHE_COMPACTION_OPERATION: &str = "cache_compaction";
 const CACHE_NOT_SEALED: &str = "the cache was not sealed; the next start repairs it";
 const MAC_QUIT_KEYSTROKE: &str = "cmd-q";
 const OTHER_QUIT_KEYSTROKE: &str = "ctrl-q";
+const OUTSIDE_TERMINAL_CONTEXT: &str = "!Terminal";
 
 pub async fn bounded<T>(budget: Duration, work: impl Future<Output = Result<T>>) -> Result<T> {
     tokio::time::timeout(budget, work)
         .await
         .map_err(|_| Error::OperationTimedOut { operation: QUIT_DRAIN_OPERATION, budget })?
+}
+
+pub async fn close_terminal_sessions(sessions: Vec<gitvane_terminal::Session>) {
+    let closing: Vec<_> = sessions.iter().map(gitvane_terminal::Session::close).collect();
+    for session in &closing {
+        session.wait().await;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,24 +177,38 @@ pub fn exit_if_still_running_after(budget: Duration) {
     });
 }
 
+const TERMINALS_NOT_CLOSED: &str =
+    "a terminal session was not closed before the quit; the drain continues without it";
+const TERMINAL_DRAIN_REAP_MARGIN: Duration = Duration::from_secs(1);
+
 pub fn drain(
     remote: &Arc<RemoteRuntime>,
     runtime: &DashboardRuntime,
     scheduler: GitScheduler,
     cache: CacheSettler,
     budget: Duration,
+    terminal_sessions: Vec<gitvane_terminal::Session>,
 ) -> RuntimeFuture<()> {
     let (remote, dashboard) = (Arc::clone(remote), runtime.clone());
     run_on(runtime.handle(), async move {
-        let drained = bounded(budget, async move {
+        let terminal_drain_budget =
+            gitvane_terminal::TERMINAL_CLOSE_GRACE + TERMINAL_DRAIN_REAP_MARGIN;
+        let terminals = bounded(terminal_drain_budget, async move {
+            close_terminal_sessions(terminal_sessions).await;
+            Ok(())
+        });
+        let mutations = bounded(budget, async move {
             scheduler.mutations_finished().await;
             remote.shutdown().await?;
             dashboard.deactivate().await.map_err(|error| Error::Ipc {
                 detail: format!("{}: {error}", copy::QUIT_DEACTIVATE_FAILED),
             })?;
             scheduler.shutdown_and_drain().await
-        })
-        .await;
+        });
+        let (terminals, drained) = tokio::join!(terminals, mutations);
+        if let Err(error) = terminals {
+            tracing::warn!(%error, "{TERMINALS_NOT_CLOSED}");
+        }
         cache.seal().await;
         drained
     })
@@ -216,8 +238,17 @@ pub fn route_window_close_through_drain(window: &Window, cx: &App) {
     });
 }
 
+fn quit_context() -> Result<Option<Rc<KeyBindingContextPredicate>>> {
+    match Platform::current() {
+        Platform::Mac => Ok(None),
+        Platform::Other => KeyBindingContextPredicate::parse(OUTSIDE_TERMINAL_CONTEXT)
+            .map(|predicate| Some(Rc::new(predicate)))
+            .map_err(|error| Error::Validation { reason: error.to_string() }),
+    }
+}
+
 pub fn binding(keystroke: &str, cx: &App) -> Result<KeyBinding> {
-    KeyBinding::load(keystroke, Box::new(QuitApplication), None, false, None, cx)
+    KeyBinding::load(keystroke, Box::new(QuitApplication), quit_context()?, false, None, cx)
         .map_err(|error| Error::Validation { reason: error.to_string() })
 }
 

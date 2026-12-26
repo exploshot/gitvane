@@ -35,6 +35,7 @@ impl Render for StatusHost {
                 ),
                 profile_writer: None,
                 engine_metrics: None,
+                terminal_toggle: None,
                 update: None,
                 shortcuts_label: Some("Ctrl+?".into()),
                 open_shortcuts: Box::new(|_, _, _| {}),

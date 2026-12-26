@@ -89,7 +89,10 @@ fn wait_for_release() {
 
 fn settings_with(restore: bool) -> AppSettings {
     AppSettings {
-        general: GeneralSettings { restore_session_on_launch: restore },
+        general: GeneralSettings {
+            restore_session_on_launch: restore,
+            ..GeneralSettings::default()
+        },
         ..AppSettings::default()
     }
 }

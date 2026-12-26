@@ -1045,6 +1045,15 @@ impl FlowLibraryModel {
             || self.run.holds_text()
     }
 
+    pub fn clear_sent(&mut self, sent: &str) {
+        if self.new_name == sent {
+            self.new_name.clear();
+        }
+        if self.import_text == sent {
+            self.import_text.clear();
+        }
+    }
+
     pub fn discard_text(&mut self) {
         self.close_new();
         self.close_import();

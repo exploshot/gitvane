@@ -11,7 +11,7 @@ use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
 };
 use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsage};
-use shared_types::agent_runtime::AgentRunReplay;
+use shared_types::agent_runtime::{AgentRunReplay, IsolationClass};
 use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::flow::FlowExecution;
 use shared_types::microvm::EgressDenyReason;
@@ -1146,6 +1146,13 @@ impl AgentRunsModel {
 
     pub fn running_count(&self) -> usize {
         self.runs.iter().filter(|run| RunGroup::of(run.state) == RunGroup::Active).count()
+    }
+
+    pub fn host_running(&self) -> bool {
+        self.runs.iter().any(|run| {
+            run.actual_isolation == Some(IsolationClass::Host)
+                && RunGroup::of(run.state) == RunGroup::Active
+        })
     }
 
     pub fn waiting_calls(&self) -> &[WaitingToolCall] {

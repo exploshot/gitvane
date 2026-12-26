@@ -209,7 +209,7 @@ pub struct ReviewDrafts {
     locations: Vec<CommentTarget>,
     composer: Option<DraftComposer>,
     inline: Option<InlineEdit>,
-    held_composers: Vec<(CommentTarget, String)>,
+    held_composers: Vec<(CommentTarget, String, String)>,
     held_edits: Vec<InlineEdit>,
     busy: bool,
     loading: bool,
@@ -249,11 +249,19 @@ impl ReviewDrafts {
         self.binding = snapshot.binding;
         self.draft = snapshot.draft;
         self.locations = locations;
+        self.prune_held_edits();
         let draft = self.draft.as_ref();
         self.inline.take_if(|edit| {
             !draft.is_some_and(|draft| draft.comments.iter().any(|comment| comment.id == edit.id))
         });
         Ok(())
+    }
+
+    fn prune_held_edits(&mut self) {
+        let draft = self.draft.as_ref();
+        self.held_edits.retain(|held| {
+            draft.is_some_and(|draft| draft.comments.iter().any(|comment| comment.id == held.id))
+        });
     }
 
     pub fn fail(&mut self, generation: u64) -> bool {
@@ -407,8 +415,10 @@ impl ReviewDrafts {
 
     pub fn compose(&mut self, target: CommentTarget, surface: ComposerSurface, head: String) {
         if self.can_comment() && self.composer.is_none() && self.inline.is_none() {
-            let body = match self.held_composers.iter().position(|(held, _)| *held == target) {
-                Some(index) => self.held_composers.remove(index).1,
+            let held =
+                self.held_composers.iter().position(|(held, at, _)| *held == target && *at == head);
+            let body = match held {
+                Some(index) => self.held_composers.remove(index).2,
                 None => String::new(),
             };
             self.composer = Some(DraftComposer {
@@ -444,8 +454,13 @@ impl ReviewDrafts {
             && !composer.saving
             && composer.written()
         {
-            self.held_composers.retain(|(held, _)| *held != composer.target);
-            self.held_composers.push((composer.target.clone(), composer.body.clone()));
+            self.held_composers
+                .retain(|(held, at, _)| *held != composer.target || *at != composer.head);
+            self.held_composers.push((
+                composer.target.clone(),
+                composer.head.clone(),
+                composer.body.clone(),
+            ));
         }
         self.close_composer();
     }
@@ -593,6 +608,7 @@ impl ReviewDrafts {
                 .any(|comment| comment.id == edit.id && comment.body != edit.buffer)
         });
         self.draft = Some(draft);
+        self.prune_held_edits();
         self.locations.clear();
         self.locations = draft_locations(self.draft.as_ref()).inspect_err(|_| {
             self.phase = DraftPhase::Failed;

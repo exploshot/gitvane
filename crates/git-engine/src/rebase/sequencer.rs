@@ -264,9 +264,13 @@ fn populate_sequencer(
             upstream_commit.tree().map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
         let mut checkout = git2::build::CheckoutBuilder::new();
         checkout.force();
-        require_unfiltered_checkout(&repository, Some(upstream_tree.as_object()), None, &checkout)?
-            .checkout_tree(upstream_tree.as_object(), Some(&mut checkout))
-            .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
+        guarded_checkout(&repository, Some(upstream_tree.as_object()), None, &checkout)?.run(
+            || {
+                repository
+                    .checkout_tree(upstream_tree.as_object(), Some(&mut checkout))
+                    .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))
+            },
+        )?;
     }
     #[cfg(unix)]
     {

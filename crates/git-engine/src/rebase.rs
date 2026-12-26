@@ -38,7 +38,7 @@ mod recovery;
 mod replay;
 mod sequencer;
 
-use crate::checkout_filters::require_unfiltered_checkout;
+use crate::checkout_filters::guarded_checkout;
 use crate::ref_transaction::transaction;
 #[cfg(unix)]
 use std::os::fd::AsFd;

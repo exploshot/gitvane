@@ -92,7 +92,10 @@ impl Fixture {
     }
 
     fn start_rebase(&self, active_source: bool) -> RebaseConflict {
-        let main = self.conflicting_main();
+        self.rebase_onto(self.conflicting_main(), active_source)
+    }
+
+    fn rebase_onto(&self, main: Oid, active_source: bool) -> RebaseConflict {
         if active_source {
             self.repository.set_head(FEATURE).expect("source checkout");
         }
@@ -930,6 +933,70 @@ fn a_conflicting_merge_runs_the_filter_program_and_a_failing_one_keeps_everythin
         } else {
             let outcome = outcome.expect("conflict outcome");
             assert!(matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }));
+            let asset = fs::read_to_string(fixture.path.join(ASSET)).expect("asset");
+            assert_eq!(asset, "ONE\n");
+        }
+    }
+}
+
+#[test]
+fn a_rebase_runs_the_filter_program_and_a_failing_one_keeps_the_checkout() {
+    const ASSET: &str = "asset.bin";
+    for fails in [false, true] {
+        let fixture = Fixture::new();
+        let repository = &fixture.repository;
+        let main_files = [(FILE, MAIN_CONTENT), (ASSET, "one\n")];
+        let main = commit(repository, MAIN, &[fixture.base], &main_files, "main");
+        test_support::configure_upper_filter(repository, "*.bin");
+        let RebaseConflict { request, worktree_path, source_path, pause, .. } =
+            fixture.rebase_onto(main, true);
+        let conflicts = git_engine::get_branch_integration_conflicts(
+            fixture.path(),
+            Some(&source_path),
+            &worktree_path,
+            &request,
+            Some(&pause),
+        )
+        .expect("conflicts");
+        git_engine::resolve_branch_integration_conflicts(
+            fixture.path(),
+            Some(&source_path),
+            &worktree_path,
+            &request,
+            Some(&pause),
+            &[ConflictResolution {
+                workdir_oid: conflicts[0].workdir_oid.clone(),
+                path: FILE.to_owned(),
+                choice: ConflictResolutionChoice::Theirs,
+            }],
+        )
+        .expect("resolve");
+        if fails {
+            test_support::break_upper_filter(repository);
+        }
+
+        let outcome = git_engine::continue_branch_integration_rebase(
+            fixture.path(),
+            &source_path,
+            &request,
+            pause,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
+        );
+
+        if fails {
+            let failed = outcome.expect_err("failing filter");
+            assert!(failed.to_string().contains("filter 'upper'"), "{failed}");
+            assert_eq!(tip(repository, FEATURE), fixture.feature);
+            assert_eq!(tip(repository, MAIN), main);
+            let file = fs::read_to_string(fixture.path.join(FILE)).expect("file");
+            assert_eq!(file, FEATURE_CONTENT);
+            assert!(!fixture.path.join(ASSET).exists());
+            let mut index = repository.index().expect("index");
+            index.read(true).expect("reread");
+            assert!(index.get_path(Path::new(ASSET), 0).is_none());
+        } else {
+            assert!(matches!(outcome, Ok(BranchIntegrationOutcome::Applied { .. })), "{outcome:?}");
             let asset = fs::read_to_string(fixture.path.join(ASSET)).expect("asset");
             assert_eq!(asset, "ONE\n");
         }

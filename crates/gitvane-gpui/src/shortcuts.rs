@@ -373,13 +373,26 @@ impl ListKeyHint {
     }
 }
 
-static LIST_KEY_HINTS: [ListKeyHint; 6] = [
+static LIST_KEY_HINTS: [ListKeyHint; 11] = [
     ListKeyHint { id: "next", keys: &["j", "down"], label: copy::SHORTCUT_LIST_NEXT_LABEL },
     ListKeyHint { id: "previous", keys: &["k", "up"], label: copy::SHORTCUT_LIST_PREVIOUS_LABEL },
     ListKeyHint { id: "first", keys: &["g", "g"], label: copy::SHORTCUT_LIST_FIRST_LABEL },
     ListKeyHint { id: "last", keys: &["shift-g", "end"], label: copy::SHORTCUT_LIST_LAST_LABEL },
     ListKeyHint { id: "search", keys: &["/"], label: copy::SHORTCUT_LIST_SEARCH_LABEL },
     ListKeyHint { id: "open", keys: &["enter"], label: copy::SHORTCUT_LIST_OPEN_LABEL },
+    ListKeyHint {
+        id: "extend",
+        keys: &["shift-up", "shift-down"],
+        label: copy::SHORTCUT_LIST_EXTEND_LABEL,
+    },
+    ListKeyHint {
+        id: "extend-far",
+        keys: &["shift-pageup", "shift-pagedown", "shift-home", "shift-end"],
+        label: copy::SHORTCUT_LIST_EXTEND_FAR_LABEL,
+    },
+    ListKeyHint { id: "toggle", keys: &["ctrl-space"], label: copy::SHORTCUT_LIST_TOGGLE_LABEL },
+    ListKeyHint { id: "collapse", keys: &["escape"], label: copy::SHORTCUT_LIST_COLLAPSE_LABEL },
+    ListKeyHint { id: "menu", keys: &["shift-f10"], label: copy::SHORTCUT_LIST_MENU_LABEL },
 ];
 
 pub const REVIEW_NEXT_THREAD_KEY: ReviewFixedKey =

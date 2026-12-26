@@ -1,3 +1,10 @@
+use gpui::Keystroke;
+
+use super::CardMove;
+use crate::element_ids::{
+    KEY_DOWN, KEY_END, KEY_F10, KEY_HOME, KEY_MENU, KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_SPACE, KEY_UP,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectionGesture {
     Replace,
@@ -13,6 +20,35 @@ impl SelectionGesture {
             Self::Toggle
         } else {
             Self::Replace
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RangeKey {
+    Extend(CardMove),
+    ExtendPage(CardMove),
+    Toggle,
+    Menu,
+}
+
+impl RangeKey {
+    pub fn of(keystroke: &Keystroke) -> Option<Self> {
+        let modifiers = &keystroke.modifiers;
+        if modifiers.alt {
+            return None;
+        }
+        let primary = modifiers.control || modifiers.platform;
+        match (keystroke.key.as_str(), modifiers.shift, primary) {
+            (KEY_SPACE, false, true) => Some(Self::Toggle),
+            (KEY_MENU, false, false) | (KEY_F10, true, false) => Some(Self::Menu),
+            (KEY_UP, true, false) => Some(Self::Extend(CardMove::Previous)),
+            (KEY_DOWN, true, false) => Some(Self::Extend(CardMove::Next)),
+            (KEY_HOME, true, false) => Some(Self::Extend(CardMove::First)),
+            (KEY_END, true, false) => Some(Self::Extend(CardMove::Last)),
+            (KEY_PAGE_UP, true, false) => Some(Self::ExtendPage(CardMove::Previous)),
+            (KEY_PAGE_DOWN, true, false) => Some(Self::ExtendPage(CardMove::Next)),
+            _ => None,
         }
     }
 }

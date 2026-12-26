@@ -1,4 +1,4 @@
-use gitvane_core::stack_land::{StackLandApproval, StackLandRun, StackLandStop};
+use gitvane_core::stack_land::{RememberedLanding, StackLandApproval, StackLandRun, StackLandStop};
 use providers::contract::dto::ChangeRequestState;
 
 use crate::model::OpenPullRequest;
@@ -37,6 +37,16 @@ impl RepositoryRuntime {
                     .map(|stack| stack.id.as_str().to_owned())
             });
             Ok((above, stack))
+        })
+    }
+
+    pub fn recall_landings(
+        &self,
+        path: PathBuf,
+        sink: CredentialWarningSink,
+    ) -> ReadFuture<Vec<RememberedLanding>> {
+        self.on_session_started(move |session| async move {
+            stack_panel::recall_landings(&session, path, sink).await
         })
     }
 
@@ -187,6 +197,10 @@ impl RepositoryRuntime {
                     )
                     .await?;
                     return Ok(StackOutcome::LandPreviewed(Box::new(preview)));
+                }
+                StackPlan::ForgetLanding(stack_id) => {
+                    let stack_id = stack_id.as_str().to_owned();
+                    stack_panel::forget_landing(&session, path, stack_id).await?;
                 }
                 StackPlan::Land(offer, stop) => {
                     let run = stack_panel::land_stack(&session, path, *offer, stop, sink).await?;

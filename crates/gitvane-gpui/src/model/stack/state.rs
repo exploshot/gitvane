@@ -57,6 +57,9 @@ impl StackModel {
         let shown = self.data.as_ref().and_then(|data| data.selected.as_ref());
         if shown.is_some() && layers(shown) != layers(data.selected.as_ref()) {
             self.landed = None;
+            for (_, receipt) in &mut self.recalled {
+                *receipt = None;
+            }
         }
         self.trim_disclosures(&data);
         if data.operations.is_empty() && data.recoverable_operations.is_empty() {
@@ -721,6 +724,7 @@ impl StackModel {
                 && selected.nodes.iter().any(|node| node.provider_binding.is_some());
             sections.can_continue_land = self.can_continue_land(selected);
             sections.can_stop_landing = self.can_stop_landing(&selected.id);
+            sections.can_forget_landing = self.remembers(&selected.id);
             if let (true, Some(check)) = (self.upstream_review, &self.upstream) {
                 (sections.upstream_matched, sections.upstream_unmatched) = merge_grids(check);
             }

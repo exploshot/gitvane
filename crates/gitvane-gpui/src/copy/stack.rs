@@ -789,6 +789,12 @@ pub const STACK_ACTION_LAND: &str = "Land stack";
 pub const STACK_REFUSAL_LANDING_WAITING: &str = "A landing is still waiting. Open its stack and \
     press Stop landing before you start another";
 pub const STACK_ACTION_STOP_LANDING: &str = "Stop landing";
+pub const STACK_ACTION_FORGET_LANDING: &str = "Forget landing";
+pub const STACK_LAND_REMEMBERED: &str = "A stack landing is not finished";
+pub const STACK_RECALL_FAILED: &str = "Could not read a remembered stack landing";
+pub const STACK_FORGET_LANDING_FAILED: &str = "Could not forget the stack landing";
+pub const JOB_RECALLING_LANDINGS: &str = "Reading stack landings";
+pub const JOB_FORGETTING_LANDING: &str = "Forgetting the stack landing";
 pub const STACK_LANDING_STOPPED_HERE: &str = "Landing stopped. A pull request already in the merge \
     queue stays there";
 pub const STACK_LANDING_STOPPED_BY_DEQUEUE: &str = "Landing stopped, because its pull request is \

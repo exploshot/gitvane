@@ -23,7 +23,8 @@ use crate::remote_stacks::{
 };
 use crate::stack_commands::{self, ReparentStackPlan, STACK_SERVICES, StackExecutionScope};
 use crate::stack_land::{
-    self, StackLandApproval, StackLandOffer, StackLandPreview, StackLandRun, StackLandStop,
+    self, RememberedLanding, StackLandApproval, StackLandOffer, StackLandPreview, StackLandRun,
+    StackLandStop,
 };
 use crate::stack_plan;
 use crate::stack_provider_binding;
@@ -747,6 +748,54 @@ pub async fn read_land_layer(
             &preview,
             number,
         )
+    })
+    .await
+}
+
+pub async fn recall_landings(
+    session: &DashboardSession,
+    path: PathBuf,
+    warnings: CredentialWarningSink,
+) -> Result<Vec<RememberedLanding>> {
+    let store = session.store();
+    let identity = session.stack_identity(&path)?;
+    let reading = Arc::clone(&store);
+    let stored = run_blocking(STACK_PANEL_READ, move || {
+        stack_land::remembered_stack_landings(&reading, &identity)
+    })
+    .await?;
+    if stored.is_empty() {
+        return Ok(Vec::new());
+    }
+    let route = submission_route(session, path, warnings).await;
+    run_blocking(STACK_PANEL_READ, move || {
+        let ask = |approval: &StackLandApproval| match &route {
+            Ok((provider, _)) => {
+                stack_land::recall_stack_landing_impl(&store, provider.as_ref(), approval)
+                    .map_err(|error| error.to_string())
+            }
+            Err(error) => Err(error.to_string()),
+        };
+        Ok(stored
+            .into_iter()
+            .map(|(stack_id, approval)| RememberedLanding {
+                stack_id,
+                state: approval.and_then(|approval| ask(&approval)),
+            })
+            .collect())
+    })
+    .await
+}
+
+pub async fn forget_landing(
+    session: &DashboardSession,
+    path: PathBuf,
+    stack_id: String,
+) -> Result<()> {
+    let store = session.store();
+    let identity = session.stack_identity(&path)?;
+    run_blocking(STACK_PANEL_READ, move || {
+        stack_land::forget_stack_landing_impl(&store, &identity, &stack_id)
     })
     .await
 }

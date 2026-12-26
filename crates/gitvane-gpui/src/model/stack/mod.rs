@@ -1,15 +1,15 @@
 mod land;
 mod state;
 
-pub use land::{StackLandDialog, StackLandLine};
+pub use land::{StackLandDialog, StackLandLine, landing_summary};
 
 use std::path::PathBuf;
 
 use gitvane_core::remote_stacks::{RemoteStack, RemoteStackGap};
 use gitvane_core::stack_commands::{ReparentStackPlan, STACK_UPSTREAM_MERGE_SCAN_LIMIT};
 use gitvane_core::stack_land::{
-    StackLandAction, StackLandApproval, StackLandOffer, StackLandPreview, StackLandReceipt,
-    StackLandRun, StackLandState, StackLandStop,
+    RememberedLanding, StackLandAction, StackLandApproval, StackLandOffer, StackLandPreview,
+    StackLandReceipt, StackLandRun, StackLandState, StackLandStop,
 };
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
 use gitvane_core::stack_plan::{owned_branches, stack_order};
@@ -64,6 +64,7 @@ pub enum StackAction {
     PreviewLand,
     ContinueLand,
     StopLanding,
+    ForgetLanding,
     ConfirmLand,
     CancelLand,
     CheckUpstream,
@@ -142,6 +143,7 @@ pub enum StackPlan {
     Land(Box<StackLandOffer>, StackLandStop),
     ContinueLanding(Box<StackLandApproval>, StackLandStop),
     ReadLayer(Box<StackLandPreview>, u64),
+    ForgetLanding(StackId),
     MarkMerged { stack_id: String, branch_name: String },
     CheckUpstream(Vec<Stack>, Vec<StackBranchSummary>, std::ops::Range<usize>),
     Reparent(Box<ReparentStackPlan>),
@@ -200,6 +202,7 @@ impl StackPlan {
             Self::PreviewLand(_) => copy::JOB_PREVIEWING_LAND,
             Self::Land(..) | Self::ContinueLanding(..) => copy::JOB_LANDING_STACK,
             Self::ReadLayer(..) => copy::JOB_READING_QUEUED_LAYER,
+            Self::ForgetLanding(_) => copy::JOB_FORGETTING_LANDING,
             Self::MarkMerged { .. } => copy::JOB_MARKING_MERGED,
             Self::CheckUpstream(..) => copy::JOB_CHECKING_UPSTREAM,
             Self::Reparent(_) => copy::JOB_REPARENTING_STACK,
@@ -229,6 +232,7 @@ impl StackPlan {
             Self::PreviewLand(_) => copy::STACK_LAND_PREVIEW_FAILED,
             Self::Land(..) | Self::ContinueLanding(..) => copy::STACK_LAND_FAILED,
             Self::ReadLayer(..) => copy::STACK_READ_LAYER_FAILED,
+            Self::ForgetLanding(_) => copy::STACK_FORGET_LANDING_FAILED,
             Self::MarkMerged { .. } => copy::STACK_MARK_MERGED_FAILED,
             Self::CheckUpstream(..) => copy::STACK_UPSTREAM_CHECK_FAILED,
             Self::Reparent(_) => copy::STACK_REPARENT_FAILED,
@@ -499,6 +503,7 @@ pub struct StackSections {
     pub can_land: bool,
     pub can_continue_land: bool,
     pub can_stop_landing: bool,
+    pub can_forget_landing: bool,
     pub land_dialog: Option<StackLandDialog>,
 }
 
@@ -532,6 +537,7 @@ pub struct StackModel {
     land_offer: Option<(StackLandOffer, String)>,
     landed: Option<StackLandReceipt>,
     landing: Option<land::Landing>,
+    recalled: Vec<(StackId, Option<StackLandReceipt>)>,
     preview_target: Option<(String, StackFollowUp)>,
     upstream: Option<StackUpstreamMergeCheck>,
     upstream_review: bool,

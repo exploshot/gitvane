@@ -20,6 +20,7 @@ use gitvane_core::stack_submission_session::{
     recover_submission_step, recovery_credentials,
 };
 use shared_errors::{Error, StackRejection};
+use shared_types::provider::ProviderRequestState;
 use shared_types::{
     JobId, Stack, StackDiscoveryState, StackId, StackOperation, StackOperationState,
     StackPauseReason, StackPreview, StackRestorePoint, StackStepAction, StackStepState,
@@ -111,6 +112,11 @@ const RESTORE_POINTS_COMMAND: &str = "stack.restore-points";
 const SUBMIT_PREVIEW_COMMAND: &str = "stack.submit-preview";
 const SUBMIT_COMMAND: &str = "stack.submit";
 const SUBMIT_RECOVER_COMMAND: &str = "stack.submit-recover";
+const LAND_FORGET_ABOUT: &str = "Forget the landing this computer remembers for a stack";
+const LAND_FORGET_COMMAND: &str = "stack.land-forget";
+const LAND_REMEMBERED: &str =
+    "\nThis computer remembers a landing of this stack; confirming carries on from it.";
+const LAND_MERGED_LAYERS: &str = "\nAlready merged:";
 const LAND_PREVIEW_COMMAND: &str = "stack.land-preview";
 const LAND_COMMAND: &str = "stack.land";
 const LAND_RECOVER_COMMAND: &str = "stack.land-recover";
@@ -447,6 +453,11 @@ pub enum StackCommand {
         #[command(flatten)]
         token: TokenArgs,
     },
+    #[command(about = LAND_FORGET_ABOUT)]
+    LandForget {
+        #[arg(help = "Stack whose remembered landing to forget", value_parser = crate::parse_text)]
+        stack_id: String,
+    },
     #[command(about = LAND_ABOUT)]
     Land {
         #[arg(help = "Stack to land", value_parser = crate::parse_text)]
@@ -536,6 +547,9 @@ enum StackResult {
     LandRecover {
         receipt: StackLandReceipt,
         recovery_token: Option<String>,
+    },
+    LandForgotten {
+        stack_id: String,
     },
 }
 
@@ -664,6 +678,7 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
             bind_provider(local, stack_id, confirm, token).await
         }
         StackCommand::LandPreview { stack_id, token } => land_preview(local, stack_id, token).await,
+        StackCommand::LandForget { stack_id } => land_forget(local, stack_id).await,
         StackCommand::Land { stack_id, confirm, token } => {
             land(local, stack_id, confirm, token, false).await
         }
@@ -1570,6 +1585,18 @@ fn decode_land_confirmation(token: &str, stack_id: &str) -> Result<StackLandAppr
     Ok(approval)
 }
 
+async fn land_forget(local: &Local, stack_id: String) -> Result<Output, Failure> {
+    let canonical = identity_path(local)?;
+    let store = open_store().await?;
+    let forgetting = stack_id.clone();
+    blocking(move || {
+        gitvane_core::stack_land::forget_stack_landing_impl(&store, &canonical, &forgetting)
+    })
+    .await?;
+    let text = format!("Forgot the landing of stack {}\n", views::sanitize(&stack_id));
+    Output::new(LAND_FORGET_COMMAND, &StackResult::LandForgotten { stack_id }, text)
+}
+
 async fn land_preview(
     local: &Local,
     stack_id: String,
@@ -1589,7 +1616,7 @@ async fn land_preview(
         return Err(Error::Stack { reason: StackRejection::LandEmpty { stack_id } }.into());
     }
     let provider = submission_provider(local, &store, &token).await?;
-    let (preview, rehearsal) = blocking(move || {
+    let (preview, rehearsal, remembered) = blocking(move || {
         let preview = gitvane_core::stack_land::preview_stack_land_impl(
             &store,
             provider.as_ref(),
@@ -1604,7 +1631,10 @@ async fn land_preview(
             Path::new(&repo_path),
             &preview,
         )?;
-        Ok((preview, rehearsal))
+        let remembered = gitvane_core::stack_land::remembered_stack_landings(&store, &canonical)?
+            .iter()
+            .any(|(id, _)| id.as_str() == stack_id);
+        Ok((preview, rehearsal, remembered))
     })
     .await?;
     let approval =
@@ -1614,7 +1644,20 @@ async fn land_preview(
     if let (Some(stop), Some(cause)) = (&mut stop, &rehearsal.cause) {
         stop.push_str(&stack_next_steps(cause));
     }
-    let text = views::stack::land_preview(&approval, stop.as_deref(), &confirmation_token);
+    let mut text = views::stack::land_preview(&approval, stop.as_deref(), &confirmation_token);
+    if remembered {
+        text.push_str(LAND_REMEMBERED);
+        let merged = approval.preview.requests_bottom_to_top.iter();
+        let merged: Vec<String> = merged
+            .filter(|request| request.state == ProviderRequestState::Merged)
+            .map(|request| format!(" #{}", request.binding.change_request_number))
+            .collect();
+        if !merged.is_empty() {
+            text.push_str(LAND_MERGED_LAYERS);
+            text.push_str(&merged.concat());
+        }
+        text.push('\n');
+    }
     let StackLandApproval { preview, writes, .. } = approval;
     Output::new(
         LAND_PREVIEW_COMMAND,

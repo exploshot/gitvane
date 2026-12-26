@@ -1798,6 +1798,7 @@ pub const MULTIPLAN_DRAFT_ID: &str = "multiplan-draft";
 pub const STACK_LAND_ID: &str = "stack-land";
 pub const STACK_CONTINUE_LAND_ID: &str = "stack-continue-land";
 pub const STACK_STOP_LANDING_ID: &str = "stack-stop-landing";
+pub const STACK_FORGET_LANDING_ID: &str = "stack-forget-landing";
 pub const STACK_LAND_DIALOG_SELECTOR: &str = "stack-land-dialog";
 pub const STACK_LAND_CONFIRM_ID: &str = "stack-land-confirm";
 pub const STACK_LAND_CANCEL_ID: &str = "stack-land-cancel";

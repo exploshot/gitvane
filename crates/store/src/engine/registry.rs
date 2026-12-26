@@ -406,6 +406,9 @@ pub const STACK_PLAN_DRAFTS: Keyspace<StackPlanDraft> =
 pub const STACK_PLAN_TITLES: Keyspace<String> =
     Keyspace::new("durable.stack_plan_titles", &[0x3B, 0x0C], 1, DurabilityClass::Synced);
 
+pub const STACK_LANDINGS: Keyspace<(String, String)> =
+    Keyspace::new("durable.stack_landings", &[0x3B, 0x0D], 1, DurabilityClass::Synced);
+
 pub const RECENT_REPOSITORIES: Keyspace<StoredRecentRepository> =
     Keyspace::new("durable.recent_repositories", &[0x60, 0x01], 1, DurabilityClass::Synced);
 
@@ -973,6 +976,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         STACK_DROPPED_CHANGES.descriptor(),
         STACK_DROPPED_CHANGE_SEQUENCE.descriptor(),
         STACK_PLAN_DRAFTS.descriptor(),
+        STACK_LANDINGS.descriptor(),
         STACK_PLAN_TITLES.descriptor(),
         RECENT_REPOSITORIES.descriptor(),
         PINNED_REPOSITORIES.descriptor(),
@@ -1204,6 +1208,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     STACK_DROPPED_CHANGES.prefix(),
     STACK_DROPPED_CHANGE_SEQUENCE.prefix(),
     STACK_PLAN_DRAFTS.prefix(),
+    STACK_LANDINGS.prefix(),
     STACK_PLAN_TITLES.prefix(),
     RECENT_REPOSITORIES.prefix(),
     PINNED_REPOSITORIES.prefix(),

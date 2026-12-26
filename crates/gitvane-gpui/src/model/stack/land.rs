@@ -82,6 +82,19 @@ fn state_chip(state: StackLandState, position: Option<i64>) -> StackChip {
     chip(label, tone)
 }
 
+pub fn landing_summary(receipt: &StackLandReceipt) -> String {
+    let layers = receipt.results_bottom_to_top.iter().map(|result| {
+        let number = copy::stack_land_number(result.change_request_number);
+        format!("{number} {}", state_chip(result.state, result.queue_position).label)
+    });
+    let mut summary = layers.collect::<Vec<_>>().join(", ");
+    if let Some(failure) = &receipt.failure {
+        summary.push_str(". ");
+        summary.push_str(failure);
+    }
+    summary
+}
+
 fn action_line(action: StackLandAction, trunk: &str) -> String {
     match action {
         StackLandAction::Unstack => copy::STACK_LAND_UNSTACK.to_owned(),
@@ -122,11 +135,35 @@ impl StackModel {
         Some(Ok(StackPlan::Land(Box::new(offer), stop)))
     }
 
+    pub fn set_recalled(&mut self, landings: &[RememberedLanding]) {
+        self.recalled = landings
+            .iter()
+            .map(|landing| (landing.stack_id.clone(), landing.state.clone().ok()))
+            .collect();
+    }
+
+    pub fn forget_landing(&mut self) -> Option<StackPlan> {
+        let stack_id = self.selected().ok()?.id.clone();
+        if self.can_stop_landing(&stack_id) {
+            self.stop_landing();
+        }
+        self.recalled.retain(|(id, _)| *id != stack_id);
+        if self.landed.as_ref().is_some_and(|receipt| receipt.stack_id == stack_id) {
+            self.landed = None;
+        }
+        Some(StackPlan::ForgetLanding(stack_id))
+    }
+
+    pub(super) fn remembers(&self, stack_id: &StackId) -> bool {
+        self.recalled.iter().any(|(id, _)| id == stack_id)
+    }
+
     pub fn set_landed(&mut self, stop: &StackLandStop, run: StackLandRun) {
         let current = self.landing.as_ref().map(|landing| landing.stop == *stop);
         if current == Some(false) {
             return;
         }
+        self.recalled.retain(|(id, _)| *id != run.receipt.stack_id);
         self.landed = Some(run.receipt.clone());
         if current == Some(true) {
             self.landing = landing_after(run, stop);
@@ -232,13 +269,20 @@ impl StackModel {
                 .as_ref()
                 .is_some_and(|binding| binding.state == ProviderRequestState::Merged)
         };
-        unfinished || stack.nodes.iter().any(merged) && !stack.nodes.iter().all(merged)
+        unfinished
+            || self.remembers(&stack.id)
+            || stack.nodes.iter().any(merged) && !stack.nodes.iter().all(merged)
     }
 
     pub(super) fn land_state_chip(&self, stack_id: &StackId, branch: &str) -> Option<StackChip> {
+        let recalled = || {
+            let (_, receipt) = self.recalled.iter().find(|(id, _)| id == stack_id)?;
+            receipt.as_ref()
+        };
         self.landed
             .as_ref()
-            .filter(|receipt| receipt.stack_id == *stack_id)?
+            .filter(|receipt| receipt.stack_id == *stack_id)
+            .or_else(recalled)?
             .results_bottom_to_top
             .iter()
             .find(|result| result.branch_name == branch)

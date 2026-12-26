@@ -118,6 +118,7 @@ pub use pull_request_snapshot::{PULL_REQUEST_SNAPSHOT_TABLE, SnapshotEvictionOut
 mod pull_request_snapshot_bodies;
 pub use pull_request_snapshot_bodies::SnapshotBody;
 mod review_marks;
+mod stack_landings;
 mod stack_resolution;
 pub use agent_run_choice::{
     confirm_fork_run, get_repository_agent_choice, has_confirmed_fork_run,
@@ -159,6 +160,7 @@ pub use review_marks::{
     MAX_REVIEW_MARK_NODE_ID_BYTES, MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS,
     StoredReviewMark, StoredReviewMarkHead,
 };
+pub use stack_landings::{forget_stack_landing, remember_stack_landing, remembered_stack_landings};
 pub use stack_resolution::{load_stack_resolution, record_stack_resolution};
 #[cfg(unix)]
 mod sidecar_lock;

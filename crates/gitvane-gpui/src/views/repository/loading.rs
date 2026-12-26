@@ -156,6 +156,9 @@ impl RepositoryView {
                 if self.management.tab() == Some(ManagementTab::Worktrees) {
                     self.load_management(ManagementTab::Worktrees, cx);
                 }
+                if opening {
+                    self.recall_landings(cx);
+                }
                 if self.subview == RepositorySubview::Stacks {
                     let wanted = self.stack.wanted_stack_id();
                     self.load_stacks(wanted, cx);

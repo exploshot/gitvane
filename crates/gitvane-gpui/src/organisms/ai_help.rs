@@ -317,7 +317,7 @@ pub fn ai_help_consent_revoke(
     record: &AiHelpConsentRecord,
     on_action: &ActionHandler<AiHelpAction>,
 ) -> Stateful<Div> {
-    let service = consent_service(record);
+    let service = format!("{} ({})", consent_service(record), record.scope);
     revoke_action(
         &record.id,
         copy::ai_help_consent_subject(&record.repository_directory, &service),
@@ -359,7 +359,9 @@ fn readable_consent_row(
         if record.granted { copy::AI_HELP_CONSENT_ALLOWED } else { copy::AI_HELP_CONSENT_DECLINED };
     consent_row(
         record.repository_directory.clone(),
-        std::iter::once(consent_service(record)).chain(unused.map(str::to_owned)),
+        [consent_service(record), record.scope.to_string()]
+            .into_iter()
+            .chain(unused.map(str::to_owned)),
         unused.is_none().then_some(answer),
         ai_help_consent_revoke(record, on_action),
     )

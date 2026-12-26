@@ -46,13 +46,6 @@ pub enum ExplainPhase {
     Confirming,
     Running,
     Answered,
-    Failed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ExplainTerminal {
-    Answered,
-    Failed,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -64,29 +57,26 @@ pub enum ExplainOutcome {
 #[derive(Debug, Default)]
 pub struct ExplainModel {
     flow: AskFlow,
-    terminal: Option<ExplainTerminal>,
     target: Option<ExplainTarget>,
     basis: Option<ExplainBasis>,
     answer: Option<StoredExplainAnswer>,
-    error: Option<String>,
 }
 
 impl ExplainModel {
     pub fn phase(&self) -> ExplainPhase {
-        match self.terminal {
-            Some(ExplainTerminal::Answered) => ExplainPhase::Answered,
-            Some(ExplainTerminal::Failed) => ExplainPhase::Failed,
-            None => match self.flow.phase() {
-                AskPhase::Idle => ExplainPhase::Idle,
-                AskPhase::Preparing => ExplainPhase::Preparing,
-                AskPhase::Confirming => ExplainPhase::Confirming,
-                AskPhase::Running => ExplainPhase::Running,
-            },
+        if self.answer.is_some() {
+            return ExplainPhase::Answered;
+        }
+        match self.flow.phase() {
+            AskPhase::Idle => ExplainPhase::Idle,
+            AskPhase::Preparing => ExplainPhase::Preparing,
+            AskPhase::Confirming => ExplainPhase::Confirming,
+            AskPhase::Running => ExplainPhase::Running,
         }
     }
 
     pub fn busy(&self) -> bool {
-        self.terminal.is_none() && self.flow.phase() != AskPhase::Idle
+        !matches!(self.phase(), ExplainPhase::Idle | ExplainPhase::Answered)
     }
 
     pub fn target(&self) -> Option<&ExplainTarget> {
@@ -97,17 +87,11 @@ impl ExplainModel {
         self.answer.as_ref()
     }
 
-    pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
-    }
-
     pub fn start(&mut self, target: ExplainTarget) -> AskRun {
         let run = self.flow.start();
-        self.terminal = None;
         self.target = Some(target);
         self.basis = None;
         self.answer = None;
-        self.error = None;
         run
     }
 
@@ -115,7 +99,6 @@ impl ExplainModel {
         if !self.flow.at(run, AskPhase::Preparing) {
             return ExplainOutcome::Stale;
         }
-        self.terminal = Some(ExplainTerminal::Answered);
         self.answer = Some(answer);
         ExplainOutcome::Answered
     }
@@ -164,35 +147,25 @@ impl ExplainModel {
 
     pub fn cancel(&mut self) {
         self.flow.cancel();
-        self.terminal = None;
         self.target = None;
         self.basis = None;
         self.answer = None;
-        self.error = None;
     }
 
-    pub fn fail(&mut self, run: AskRun, message: String) -> bool {
-        let current = self.flow.current_run() == run && !matches!(self.phase(), ExplainPhase::Idle);
+    pub fn fail(&mut self, run: AskRun) -> bool {
+        let current = self.flow.current_run() == run && self.busy();
         if current {
-            self.terminal = Some(ExplainTerminal::Failed);
-            self.error = Some(message);
+            self.cancel();
         }
         current
     }
 
-    pub fn complete(
-        &mut self,
-        run: AskRun,
-        now: Result<ExplainBasis>,
-        answer: StoredExplainAnswer,
-    ) -> Result<ExplainOutcome> {
-        if !self.flow.at(run, AskPhase::Running) {
-            return Ok(ExplainOutcome::Stale);
+    pub fn complete(&mut self, run: AskRun, answer: StoredExplainAnswer) -> ExplainOutcome {
+        if !self.flow.at(run, AskPhase::Running) || self.answer.is_some() {
+            return ExplainOutcome::Stale;
         }
-        self.require_unmoved(now)?;
-        self.terminal = Some(ExplainTerminal::Answered);
         self.answer = Some(answer);
-        Ok(ExplainOutcome::Answered)
+        ExplainOutcome::Answered
     }
 
     pub fn current_run(&self) -> AskRun {

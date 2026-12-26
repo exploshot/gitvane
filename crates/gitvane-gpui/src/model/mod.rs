@@ -319,8 +319,8 @@ pub use commit_card::{
 };
 pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use commit_suggestion::{
-    CommitSuggestionAvailability, CommitSuggestionFacts, CommitSuggestionModel,
-    CommitSuggestionOutcome, commit_suggestion_availability,
+    CommitSuggestionAvailability, CommitSuggestionModel, CommitSuggestionOutcome,
+    commit_suggestion_availability,
 };
 pub use companion::{
     CompanionReadout, CompanionRowKind, companion_action_line, companion_identity,

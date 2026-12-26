@@ -1,14 +1,15 @@
 use std::future::Future;
 
-use gitvane_core::ai_help::AiHelpAskResponse;
 use gitvane_core::explain::{
-    ExplainBasis, ExplainMaterialRequest, explain_basis, gather_explain_material,
+    ExplainBasis, ExplainMaterialRequest, PreparedExplainRequest, explain_basis,
+    gather_explain_material,
 };
 use shared_errors::{AiHelpRefusal, Error, Result};
-use shared_types::explain::{EXPLAIN_DEFAULT_LANGUAGE, ExplainAnswer, ExplainSpan};
+use shared_types::explain::{ExplainSpan, StoredExplainAnswer};
 use tokio::sync::watch;
 
 use super::*;
+use crate::jobs::{JobCanceller, track_cancellable};
 use crate::managed::ManagedBackend;
 use crate::model::AskRun;
 
@@ -18,19 +19,10 @@ enum ExplainConsentAction {
     NotNow,
 }
 
-#[derive(Debug, Clone)]
-pub(super) struct ExplainCacheKey {
-    repository_id: String,
-    service: String,
-    scope_key: String,
-}
-
-struct FinishExplainArgs {
-    run: AskRun,
-    cache_key: ExplainCacheKey,
-    target: ExplainTarget,
-    sent: Result<(ExplainAnswer, AiHelpAskResponse)>,
-    backend: ManagedBackend,
+struct GatheredExplain {
+    basis: ExplainBasis,
+    prepared: PreparedExplainRequest,
+    saved: Result<Option<StoredExplainAnswer>>,
 }
 
 impl RepositoryView {
@@ -93,8 +85,11 @@ impl RepositoryView {
         let run = self.explain.start(target.clone());
         let runtime = self.runtime.clone();
         let path = self.shown_path();
+        let collected_from = backend.repository_clone(path.clone());
         let (sender, receiver) = watch::channel(false);
         self.explain_cancel = Some(sender);
+        let canceller = Self::explain_canceller(run, cx);
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
 
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let request = ExplainMaterialRequest {
@@ -102,94 +97,124 @@ impl RepositoryView {
                 path: target.path().map(str::to_owned),
                 include_oldest: target.include_oldest(),
             };
-            let gathered = async {
+            let gathering = async {
+                let collected_from = collected_from.await?;
                 let material = gather_explain_material(path, request, move |path, operation| {
                     runtime.read_operation(path, operation, Ok)
                 })
                 .await?;
                 let basis = material.basis.clone();
-                let prepared = backend.explain_prepare(material).await?;
-                let cache_key = ExplainCacheKey {
-                    repository_id: basis.repository_identity.clone(),
-                    service: prepared.details().service.address.clone(),
-                    scope_key: basis.scope_key(),
+                let prepared = backend.explain_prepare(collected_from, material).await?;
+                let saved = match prepared.saved_answer_key() {
+                    Some(key) if !force => backend.explain_saved(key).await,
+                    _ => Ok(None),
                 };
-                Ok::<_, Error>((basis, cache_key, prepared))
-            }
-            .await;
+                Ok::<_, Error>(GatheredExplain { basis, prepared, saved })
+            };
+            let label = copy::JOB_EXPLAINING;
+            let gathered =
+                track_cancellable(&jobs, &messages, label, canceller, gathering, cx).await;
             let Some(view) = this.upgrade() else {
                 return;
             };
-            let (basis, cache_key, prepared) = match gathered {
-                Ok(ready) => ready,
-                Err(error) => {
-                    view.update(cx, |view, cx| view.fail_explain(run, &error, cx));
-                    return;
-                }
-            };
-            if !force {
-                let cached = match backend
-                    .explain_cached(
-                        cache_key.repository_id.clone(),
-                        cache_key.service.clone(),
-                        cache_key.scope_key.clone(),
-                        prepared.details().model.clone(),
-                        EXPLAIN_DEFAULT_LANGUAGE.to_owned(),
-                    )
-                    .await
-                {
-                    Ok(cached) => cached,
-                    Err(error) => {
-                        view.update(cx, |view, cx| view.fail_explain(run, &error, cx));
-                        return;
-                    }
-                };
-                if let Some(answer) = cached {
-                    view.update(cx, |view, cx| {
-                        if view.explain.show_cached(run, answer) == ExplainOutcome::Answered {
-                            view.explain_cancel = None;
-                        }
-                        cx.notify();
-                    });
-                    return;
-                }
+            let released =
+                view.update(cx, |view, cx| view.apply_gathered_explain(run, gathered, cx));
+            if let Some(prepared) = released {
+                Self::send_explain(&this, run, backend, prepared, receiver, cx).await;
             }
-            let (consent, size_must_be_shown) =
-                (prepared.details().consent, prepared.details().size_must_be_shown);
-            let step = view.update(cx, |view, cx| {
-                let step = view.explain.decide(run, basis, consent, size_must_be_shown);
-                cx.notify();
-                step
-            });
-            match step {
-                Ok(AskStep::Send) => {}
-                Ok(AskStep::Confirm) => {
-                    view.update(cx, |view, _| {
-                        view.explain_prepared = Some((cache_key, prepared));
-                    });
-                    return;
-                }
-                Ok(AskStep::Stale) => return,
-                Err(error) => {
-                    view.update(cx, |view, cx| view.fail_explain(run, &error, cx));
-                    return;
-                }
-            }
-            let sent = backend.explain_send(prepared, receiver).await;
-            Self::finish_explain(
-                &this,
-                FinishExplainArgs { run, cache_key, target, sent, backend },
-                cx,
-            )
-            .await;
         })
         .detach();
         cx.notify();
     }
 
+    fn explain_canceller(run: AskRun, cx: &Context<Self>) -> JobCanceller {
+        let view = cx.weak_entity();
+        Rc::new(move |_, cx| {
+            let Some(view) = view.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                if view.explain.busy() && view.explain.current_run() == run {
+                    view.cancel_explain(cx);
+                }
+            });
+        })
+    }
+
+    fn apply_gathered_explain(
+        &mut self,
+        run: AskRun,
+        gathered: Result<GatheredExplain>,
+        cx: &mut Context<Self>,
+    ) -> Option<PreparedExplainRequest> {
+        cx.notify();
+        let decided = gathered.and_then(|GatheredExplain { basis, prepared, saved }| {
+            match saved {
+                Ok(Some(answer)) => {
+                    self.show_saved_explain(run, &prepared, answer, cx);
+                    return Ok(None);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    push_failure(&self.messages, copy::EXPLAIN_SAVED_UNREADABLE, &error, cx);
+                }
+            }
+            let (consent, size_must_be_shown) =
+                (prepared.details().consent, prepared.details().size_must_be_shown);
+            match self.explain.decide(run, basis, consent, size_must_be_shown)? {
+                AskStep::Send => return Ok(Some(prepared)),
+                AskStep::Confirm => self.explain_prepared = Some(prepared),
+                AskStep::Stale => {}
+            }
+            Ok(None)
+        });
+        match decided {
+            Ok(released) => released,
+            Err(error) => {
+                self.fail_explain(run, &error, cx);
+                None
+            }
+        }
+    }
+
+    fn show_saved_explain(
+        &mut self,
+        run: AskRun,
+        prepared: &PreparedExplainRequest,
+        answer: StoredExplainAnswer,
+        cx: &mut Context<Self>,
+    ) {
+        if self.explain.show_cached(run, answer) == ExplainOutcome::Stale {
+            return;
+        }
+        self.explain_cancel = None;
+        let (Some(backend), Some(key)) = (self.managed_backend(), prepared.saved_answer_key())
+        else {
+            return;
+        };
+        let used = backend.explain_used(key);
+        Self::report_explain_storage(used, copy::EXPLAIN_SAVED_UNREADABLE, cx);
+    }
+
+    fn report_explain_storage(
+        storing: impl Future<Output = Result<()>> + 'static,
+        failed: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            if let Err(error) = storing.await
+                && let Some(view) = this.upgrade()
+            {
+                view.update(cx, |view, cx| push_failure(&view.messages, failed, &error, cx));
+            }
+        })
+        .detach();
+    }
+
     fn fail_explain(&mut self, run: AskRun, error: &Error, cx: &mut Context<Self>) {
-        if self.explain.fail(run, error.to_string()) {
+        if self.explain.fail(run) {
             self.explain_cancel = None;
+            push_failure(&self.messages, copy::EXPLAIN_FAILED, error, cx);
         }
         cx.notify();
     }
@@ -205,7 +230,7 @@ impl RepositoryView {
         let Some(backend) = self.managed_backend() else {
             return;
         };
-        let Some((cache_key, prepared)) = self.explain_prepared.take() else {
+        let Some(prepared) = self.explain_prepared.take() else {
             return;
         };
         let Some(target) = self.explain.target().cloned() else {
@@ -216,7 +241,7 @@ impl RepositoryView {
             return;
         }
         cx.notify();
-        let now = self.explain_basis_now(target.clone());
+        let now = self.explain_basis_now(target);
         let (sender, receiver) = watch::channel(false);
         self.explain_cancel = Some(sender);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -235,19 +260,7 @@ impl RepositoryView {
             if !proceed {
                 return;
             }
-            let sent = async {
-                if let Some(question) = prepared.consent_question() {
-                    backend.set_ai_help_consent(question, true).await?;
-                }
-                backend.explain_send(prepared.size_shown(), receiver).await
-            }
-            .await;
-            Self::finish_explain(
-                &this,
-                FinishExplainArgs { run, cache_key, target, sent, backend },
-                cx,
-            )
-            .await;
+            Self::send_explain(&this, run, backend, prepared.size_shown(), receiver, cx).await;
         })
         .detach();
     }
@@ -261,35 +274,41 @@ impl RepositoryView {
         cx.notify();
     }
 
-    async fn finish_explain(this: &WeakEntity<Self>, args: FinishExplainArgs, cx: &mut AsyncApp) {
-        let FinishExplainArgs { run, cache_key, target, sent, backend } = args;
+    async fn send_explain(
+        this: &WeakEntity<Self>,
+        run: AskRun,
+        backend: ManagedBackend,
+        prepared: PreparedExplainRequest,
+        receiver: watch::Receiver<bool>,
+        cx: &mut AsyncApp,
+    ) {
         let Some(view) = this.upgrade() else {
             return;
         };
-        let answer = match sent {
-            Ok((answer, _response)) => answer,
-            Err(error) => {
-                view.update(cx, |view, cx| view.fail_explain(run, &error, cx));
-                return;
+        let (jobs, messages, canceller) = view.update(cx, |view, cx| {
+            (view.jobs.clone(), view.messages.clone(), Self::explain_canceller(run, cx))
+        });
+        let sending = async {
+            if let Some(question) = prepared.consent_question() {
+                backend.set_ai_help_consent(question, true).await?;
             }
+            backend.explain_send(prepared.clone(), receiver).await
         };
-        let stored = match backend
-            .explain_store(cache_key.repository_id, cache_key.service, cache_key.scope_key, answer)
-            .await
-        {
-            Ok(stored) => stored,
-            Err(error) => {
-                view.update(cx, |view, cx| view.fail_explain(run, &error, cx));
-                return;
-            }
-        };
-        let now = view.update(cx, |view, _| view.explain_basis_now(target)).await;
+        let label = copy::JOB_EXPLAINING;
+        let sent = track_cancellable(&jobs, &messages, label, canceller, sending, cx).await;
         view.update(cx, |view, cx| {
-            match view.explain.complete(run, now, stored) {
-                Ok(ExplainOutcome::Answered) => view.explain_cancel = None,
-                Ok(ExplainOutcome::Stale) => {}
-                Err(error) => view.fail_explain(run, &error, cx),
+            let (answer, response) = match sent {
+                Ok(answered) => answered,
+                Err(error) => return view.fail_explain(run, &error, cx),
+            };
+            if let Some(detail) = response.paid_use_unsaved {
+                view.warn_paid_use_unsaved(detail, cx);
             }
+            if view.explain.complete(run, answer.clone()) == ExplainOutcome::Answered {
+                view.explain_cancel = None;
+            }
+            let saving = backend.explain_save(prepared, answer);
+            Self::report_explain_storage(saving, copy::EXPLAIN_NOT_SAVED, cx);
             cx.notify();
         });
     }
@@ -319,7 +338,7 @@ impl RepositoryView {
     }
 
     pub(super) fn explain_consent_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (_, prepared) = self.explain_prepared.as_ref()?;
+        let prepared = self.explain_prepared.as_ref()?;
         let on_action = Self::bind(&cx.entity(), Self::explain_consent_action);
         Some(ai_help_consent_dialog(
             prepared.details(),
@@ -334,7 +353,7 @@ impl RepositoryView {
     pub(super) fn explain_result_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let on_action = Self::bind(&cx.entity(), Self::explain_modal_action);
         let entity = cx.entity();
-        let on_navigate: ExplainNavigate = std::rc::Rc::new(move |sha: &str, _window, cx| {
+        let on_navigate: ExplainNavigate = Rc::new(move |sha: &str, _window, cx| {
             let sha = sha.to_owned();
             entity.update(cx, |view, cx| view.detail_intent(DetailIntent::Navigate(sha), cx));
         });

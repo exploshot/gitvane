@@ -5,7 +5,7 @@ use gitvane_gpui::model::{
     AskStep, ExplainModel, ExplainOutcome, ExplainPhase, ExplainTarget, explain_span_sha,
 };
 use shared_errors::{AiHelpRefusal, Error, ExplainRefusal, Result};
-use shared_types::ai_help::AiHelpConsentState;
+use shared_types::ai_help::{AiHelpAnswerFacts, AiHelpConsentState};
 use shared_types::explain::{ExplainScope, ExplainSpan, StoredExplainAnswer};
 
 const COMMIT_SHA: &str = "1111111111111111111111111111111111111111";
@@ -36,6 +36,7 @@ fn answer(model: &str) -> StoredExplainAnswer {
         model: model.to_owned(),
         language: "en".to_owned(),
         set_at_ms: 0,
+        facts: AiHelpAnswerFacts::default(),
     }
 }
 
@@ -96,10 +97,8 @@ fn a_declined_consent_ends_the_run_without_a_question() {
     let run = model.start(ExplainTarget::Commit(COMMIT_SHA.to_owned()));
     let refusal = model.decide(run, basis(), AiHelpConsentState::Declined, false);
     assert!(matches!(&refusal, Err(Error::AiHelp { reason: AiHelpRefusal::ConsentDeclined })));
-    let message = refusal.expect_err("declined").to_string();
-    assert!(model.fail(run, message));
-    assert_eq!(model.phase(), ExplainPhase::Failed);
-    assert!(model.error().is_some());
+    assert!(model.fail(run));
+    assert_eq!(model.phase(), ExplainPhase::Idle);
 }
 
 #[test]
@@ -124,11 +123,9 @@ fn a_late_answer_after_closing_is_dropped() {
     assert_ne!(run, next);
     model.decide(next, basis(), AiHelpConsentState::NotRequired, false).expect("decided");
 
-    let late = model.complete(run, Ok(basis()), answer("model-a"));
-    assert_eq!(late.expect("ignored"), ExplainOutcome::Stale);
+    assert_eq!(model.complete(run, answer("model-a")), ExplainOutcome::Stale);
 
-    let current = model.complete(next, Ok(basis()), answer("model-b"));
-    assert_eq!(current.expect("completed"), ExplainOutcome::Answered);
+    assert_eq!(model.complete(next, answer("model-b")), ExplainOutcome::Answered);
     assert_eq!(model.answer().expect("answer").model, "model-b");
 }
 
@@ -142,17 +139,17 @@ fn a_selection_or_repository_change_refuses_the_stale_basis() {
     assert!(model.begin_send(run));
     assert_eq!(model.phase(), ExplainPhase::Running);
     assert_selection_changed(model.confirm_unmoved(run, Ok(moved_basis())));
-    assert_selection_changed(model.complete(run, Ok(moved_basis()), answer("model-a")));
 }
 
 #[test]
 fn switching_the_inspected_worktree_does_not_invalidate_a_matching_basis() {
     let mut model = ExplainModel::default();
     let run = model.start(ExplainTarget::Commit(COMMIT_SHA.to_owned()));
-    model.decide(run, basis(), AiHelpConsentState::NotRequired, false).expect("decided");
+    model.decide(run, basis(), AiHelpConsentState::NeedsConsent, false).expect("decided");
+    assert!(model.begin_send(run));
     let other_worktree = ExplainBasis { repository: PathBuf::from("/other-worktree"), ..basis() };
-    let completed = model.complete(run, Ok(other_worktree), answer("model-a"));
-    assert_eq!(completed.expect("completed"), ExplainOutcome::Answered);
+    let step = model.confirm_unmoved(run, Ok(other_worktree));
+    assert_eq!(step.expect("confirmed"), AskStep::Send);
 }
 
 #[test]
@@ -163,7 +160,7 @@ fn busy_is_true_only_while_a_run_is_in_flight() {
     assert!(model.busy());
     model.decide(run, basis(), AiHelpConsentState::NotRequired, false).expect("decided");
     assert!(model.busy());
-    model.complete(run, Ok(basis()), answer("model-a")).expect("completed");
+    assert_eq!(model.complete(run, answer("model-a")), ExplainOutcome::Answered);
     assert!(!model.busy());
     assert_eq!(model.phase(), ExplainPhase::Answered);
 
@@ -181,11 +178,11 @@ fn a_late_failure_for_a_stale_run_leaves_the_current_run_untouched() {
     let next = model.start(ExplainTarget::Commit(COMMIT_SHA.to_owned()));
     assert_ne!(run, next);
 
-    assert!(!model.fail(run, "stale failure".to_owned()));
+    assert!(!model.fail(run));
     assert_eq!(model.phase(), ExplainPhase::Preparing);
 
-    assert!(model.fail(next, "current failure".to_owned()));
-    assert_eq!(model.phase(), ExplainPhase::Failed);
+    assert!(model.fail(next));
+    assert_eq!(model.phase(), ExplainPhase::Idle);
 }
 
 #[test]

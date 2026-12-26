@@ -1,7 +1,6 @@
-use gitvane_core::ai_help::AiHelpRequestDetails;
 use gitvane_core::commit_suggestion::CommitSuggestionBasis;
 use shared_errors::{CommitSuggestionRefusal, Error, Result};
-use shared_types::ai_help::{AiHelpConsentState, OmittedMaterial, ShortenedMaterial};
+use shared_types::ai_help::{AiHelpAnswerFacts, AiHelpConsentState};
 use shared_types::commit_suggestion::{
     CommitSuggestionHint, CommitSuggestionHintKind, SuggestedCommitMessage,
 };
@@ -16,23 +15,6 @@ pub enum CommitSuggestionOutcome {
     Apply(ComposerSnapshot),
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CommitSuggestionFacts {
-    pub cut_off: bool,
-    pub omitted: Vec<OmittedMaterial>,
-    pub shortened: Vec<ShortenedMaterial>,
-}
-
-impl From<&AiHelpRequestDetails> for CommitSuggestionFacts {
-    fn from(details: &AiHelpRequestDetails) -> Self {
-        Self {
-            cut_off: false,
-            omitted: details.omitted.clone(),
-            shortened: details.shortened.clone(),
-        }
-    }
-}
-
 #[derive(Debug, Default)]
 pub struct CommitSuggestionModel {
     flow: AskFlow,
@@ -40,7 +22,7 @@ pub struct CommitSuggestionModel {
     started_with: ComposerSnapshot,
     applied: Option<SuggestedCommitMessage>,
     offer: Option<SuggestedCommitMessage>,
-    facts: CommitSuggestionFacts,
+    facts: AiHelpAnswerFacts,
     typed: Vec<ComposerSnapshot>,
 }
 
@@ -65,7 +47,7 @@ impl CommitSuggestionModel {
         self.offer.as_ref()
     }
 
-    pub fn facts(&self) -> &CommitSuggestionFacts {
+    pub fn facts(&self) -> &AiHelpAnswerFacts {
         &self.facts
     }
 
@@ -132,7 +114,7 @@ impl CommitSuggestionModel {
         run: AskRun,
         now: Result<CommitSuggestionBasis>,
         form: ComposerSnapshot,
-        (message, facts): (SuggestedCommitMessage, CommitSuggestionFacts),
+        (message, facts): (SuggestedCommitMessage, AiHelpAnswerFacts),
     ) -> Result<CommitSuggestionOutcome> {
         if !self.flow.at(run, AskPhase::Running) {
             return Ok(CommitSuggestionOutcome::Stale);
@@ -178,7 +160,7 @@ impl CommitSuggestionModel {
 
     pub fn dismiss_offer(&mut self) {
         self.offer = None;
-        self.facts = CommitSuggestionFacts::default();
+        self.facts = AiHelpAnswerFacts::default();
     }
 
     pub fn current_run(&self) -> AskRun {

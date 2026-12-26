@@ -17,6 +17,7 @@ use gitvane_gpui::organisms::{AiHelpView, ai_help_consent_revoke, ai_help_sectio
 use gpui::prelude::*;
 use gpui::{Context, Element, TestAppContext, Window, accesskit, div, px};
 use shared_types::account_registry::AccountProfile;
+use shared_types::ai_help::AiHelpConsentScope;
 
 use crate::click_support::click;
 use crate::support;
@@ -58,6 +59,7 @@ fn consent(model: &str, granted: bool) -> AiHelpConsentRecord {
         account_label: Some("work".to_owned()),
         set_at_ms: 1,
         granted,
+        scope: AiHelpConsentScope::StagedChanges,
         made_for: AiHelpConsentClone::Current,
     }
 }
@@ -290,7 +292,7 @@ fn consent_action_accessibility_name_identifies_the_repository() {
     assert_eq!(
         node.label(),
         Some(
-            "Forget AI help consent for /code/project with https://api.example.test/v1, model-a, work"
+            "Forget AI help consent for /code/project with https://api.example.test/v1, model-a, work (commit messages from staged changes)"
         )
     );
 }

@@ -1,6 +1,8 @@
 use shared_errors::Error;
+use shared_types::text_safety::escape_control;
 
 const RAW_PATH_PREFIX: &str = "git-raw-path:";
+const NAME_NOT_UTF8: &str = "(name not UTF-8)";
 const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 const LOW_NIBBLE_MASK: u8 = 0x0f;
 const HEX_ALPHA_OFFSET: u8 = 10;
@@ -34,6 +36,17 @@ pub fn readable_path(identity: &str) -> Option<String> {
         .then(|| decode(identity).ok())
         .flatten()
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+pub fn marked_name(name: &str) -> String {
+    format!("{} {NAME_NOT_UTF8}", escape_control(name))
+}
+
+pub fn shown_path(identity: &str) -> String {
+    match readable_path(identity) {
+        Some(name) => marked_name(&name),
+        None => escape_control(identity),
+    }
 }
 
 pub fn literal_path_identity(path: &str) -> String {

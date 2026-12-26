@@ -39,6 +39,7 @@ const TAG_REFERENCE_GLOB: &str = "refs/tags/*";
 const TAG_REFERENCE_PREFIX: &str = "refs/tags/";
 const UNEXPECTED_TAG_REFERENCE: &str = "tag listing returned a reference outside refs/tags";
 pub const TAG_LIST_LIMIT: usize = 100_000;
+pub const TAGS_TRUNCATED_NOTICE: &str = "Showing the first 100,000 tags.";
 const MAX_LIST_TAG_BYTES: usize = 4 * 1024 * 1024;
 
 pub fn list_tags(repo_path: &str, environment: GitEnvironmentPolicy) -> Result<Vec<String>, Error> {

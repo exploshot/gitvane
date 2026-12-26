@@ -204,7 +204,7 @@ pub enum PathDisplay {
 impl PathDisplay {
     pub fn path(&self, value: &str) -> Result<String, Failure> {
         match git_engine::readable_path(value) {
-            Some(name) => Ok(crate::quote::marked(&self.relative(&name)?)),
+            Some(name) => Ok(git_engine::marked_name(&self.relative(&name)?)),
             None => self.relative(value),
         }
     }

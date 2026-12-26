@@ -572,11 +572,8 @@ impl DashboardView {
             mark_opening(&this, true, cx);
             let outcome = track(&jobs, &messages, copy::JOB_OPENING_REPOSITORY, opening, cx).await;
             mark_opening(&this, false, cx);
-            if matches!(outcome, Err(Error::RepositoryForeignOwner { .. }))
-                && let Some(view) = this.upgrade()
-            {
-                let path = PathBuf::from(&path);
-                return view.update(cx, |_, cx| cx.emit(DashboardEvent::Opened(path)));
+            if matches!(outcome, Err(Error::RepositoryForeignOwner { .. })) {
+                return ask_to_trust(&this, PathBuf::from(&path), cx);
             }
             let opened = outcome.as_ref().ok().cloned();
             if let Some(notice) = finish_row_open(&runtime, &path, source, outcome) {
@@ -1156,6 +1153,12 @@ fn mark_opening(view: &WeakEntity<DashboardView>, started: bool, cx: &mut AsyncA
     }
 }
 
+fn ask_to_trust(view: &WeakEntity<DashboardView>, path: PathBuf, cx: &mut AsyncApp) {
+    if let Some(view) = view.upgrade() {
+        view.update(cx, |_, cx| cx.emit(DashboardEvent::Opened(path)));
+    }
+}
+
 async fn open_and_report(
     view: &WeakEntity<DashboardView>,
     runtime: &DashboardRuntime,
@@ -1164,7 +1167,7 @@ async fn open_and_report(
     path: PathBuf,
     cx: &mut AsyncApp,
 ) {
-    let opening = runtime.open_repository(path);
+    let opening = runtime.open_repository(path.clone());
     mark_opening(view, true, cx);
     let outcome = track(jobs, messages, copy::JOB_OPENING_REPOSITORY, opening, cx).await;
     mark_opening(view, false, cx);
@@ -1175,6 +1178,7 @@ async fn open_and_report(
                 view.update(cx, |view, cx| view.set_current(opened, cx));
             }
         }
+        Err(Error::RepositoryForeignOwner { .. }) => ask_to_trust(view, path, cx),
         Err(error) => Notice::failure(copy::OPEN_FAILED, &error).deliver(messages, cx),
     }
 }

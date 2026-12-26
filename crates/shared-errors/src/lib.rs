@@ -454,6 +454,15 @@ impl std::error::Error for MergeCleanupRecoveryCause {
     }
 }
 
+fn foreign_owner_step(trustable: bool) -> &'static str {
+    if trustable {
+        "If you trust it, use \"Trust this folder\" in the app or add it to safe.directory in \
+         your git settings."
+    } else {
+        "Open it as its owner, or change the owner of its files."
+    }
+}
+
 const ACCOUNT_NOT_CONNECTED_REASON: &str = "Provider account is not connected";
 const CALLBACK_UNMATCHED_REASON: &str = "provider OAuth callback did not match a pending sign-in";
 const PAGE_REPEATED_REASON: &str = "pagination cursor repeated the provider page";
@@ -848,12 +857,10 @@ pub enum Error {
     RepositoryNotFound { path: PathBuf },
 
     #[error(
-        "'{}' belongs to another user ({owner}), so GitVane does not open it. If you trust it, use \
-         \"Trust this folder\" in the app or run: git config --global --add safe.directory '{}'",
-        path.display(),
-        path.display()
+        "{path:?} belongs to another user ({owner}), so GitVane does not open it. {}",
+        foreign_owner_step(trust.is_some())
     )]
-    RepositoryForeignOwner { path: PathBuf, owner: String },
+    RepositoryForeignOwner { path: PathBuf, owner: String, trust: Option<PathBuf> },
 
     #[error("a git repository already exists at '{}'", path.display())]
     RepositoryAlreadyExists { path: PathBuf },

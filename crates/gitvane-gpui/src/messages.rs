@@ -1,3 +1,4 @@
+pub(crate) use shared_types::text_safety::escape_control;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::path::Path;
@@ -387,22 +388,6 @@ impl MessageKey {
     pub fn bare(group: impl Into<String>, kind: MessageKind) -> Self {
         Self { group: group.into(), kind, code: None }
     }
-}
-
-pub(crate) fn needs_escape(character: char) -> bool {
-    character.is_control() || shared_types::text_safety::is_invisible_format(character)
-}
-
-pub(crate) fn escape_control(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    for character in text.chars() {
-        if needs_escape(character) {
-            escaped.extend(character.escape_debug());
-        } else {
-            escaped.push(character);
-        }
-    }
-    escaped
 }
 
 fn join_lines(lines: &[String]) -> String {

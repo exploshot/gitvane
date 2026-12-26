@@ -5,9 +5,9 @@ use providers::contract::dto::{
 };
 use shared_types::provider::ProviderJobLogLine;
 
-use crate::messages::needs_escape;
 use crate::model::times::log_time_label;
 use crate::theme;
+use shared_types::text_safety::needs_escape;
 
 const ESCAPE: char = '\u{1b}';
 const CSI_INTRODUCER: char = '[';

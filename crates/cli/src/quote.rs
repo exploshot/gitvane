@@ -22,13 +22,6 @@ pub fn push_quoted(text: &mut String, path: &str, quote_space: bool) {
     }
 }
 
-pub const NAME_NOT_UTF8: &str = "(name not UTF-8)";
-pub const TAGS_TRUNCATED: &str = "Showing the first 100,000 tags.";
-
-pub fn marked(name: &str) -> String {
-    format!("{name} {NAME_NOT_UTF8}")
-}
-
 pub fn push_path(text: &mut String, identity: &str, shown: &str, quote_space: bool) {
     if git_engine::readable_path(identity).is_some() {
         text.push_str(&crate::output::terminal_safe_field(shown));

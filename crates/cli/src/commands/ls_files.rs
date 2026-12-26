@@ -1,5 +1,5 @@
-use crate::quote::{display_names, marked, push_path};
-use crate::reply::{Failure, Output};
+use crate::quote::{display_names, push_path};
+use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -13,8 +13,8 @@ const NEWLINE: char = '\n';
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Listing<'a> {
-    operation: &'static str,
-    data: &'a [String],
+    #[serde(flatten)]
+    result: OperationResult<&'a [String]>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     display_names: BTreeMap<&'a str, String>,
 }
@@ -34,15 +34,15 @@ pub async fn run(
             text.push_str(path);
         } else {
             let shown = match git_engine::readable_path(path) {
-                Some(name) => marked(&name),
+                Some(name) => git_engine::marked_name(&name),
                 None => path.clone(),
             };
             push_path(&mut text, path, &shown, false);
         }
         text.push(separator);
     }
-    let listing =
-        Listing { operation: COMMAND, data: &paths, display_names: display_names(&paths) };
+    let result = OperationResult { operation: COMMAND, data: paths.as_slice() };
+    let listing = Listing { result, display_names: display_names(&paths) };
     let mut output = Output::new(COMMAND, &listing, text)?;
     output.raw_text = nul && !std::io::stdout().is_terminal();
     Ok(output)

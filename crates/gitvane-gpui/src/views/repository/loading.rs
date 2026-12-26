@@ -348,12 +348,18 @@ impl RepositoryView {
         self.messages.update(cx, |messages, cx| {
             if truncated {
                 let key = MessageKey {
-                    group: copy::TAGS_TRUNCATED.to_owned(),
+                    group: git_engine::TAGS_TRUNCATED_NOTICE.to_owned(),
                     kind: MessageKind::RepositoryTagsFailed,
                     code: repository.as_ref().map(ToString::to_string),
                 };
                 let severity = MessageSeverity::Warning;
-                messages.push_keyed_severity(key, severity, copy::TAGS_TRUNCATED, None, cx);
+                messages.push_keyed_severity(
+                    key,
+                    severity,
+                    git_engine::TAGS_TRUNCATED_NOTICE,
+                    None,
+                    cx,
+                );
             }
             let reports = [
                 (

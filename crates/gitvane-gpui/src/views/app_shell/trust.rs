@@ -10,8 +10,15 @@ use crate::model::{ConsequenceView, ManagementConfirmation};
 use crate::molecules::{DialogFocus, FocusTrap};
 use crate::organisms::{confirmation_card, scrim_modal};
 
+struct Question {
+    requested: PathBuf,
+    refused: PathBuf,
+    folder: PathBuf,
+    owner: String,
+}
+
 pub(super) struct FolderTrust {
-    question: Option<(PathBuf, String)>,
+    question: Option<Question>,
     focus: DialogFocus,
 }
 
@@ -26,21 +33,28 @@ impl AppShell {
         let Err(error) = git_engine::discover_repository_root(path, false) else {
             return false;
         };
-        let Error::RepositoryForeignOwner { path: folder, owner } = &error else {
+        let Error::RepositoryForeignOwner { path: refused, owner, trust } = &error else {
             return false;
         };
-        self.trust.question = Some((folder.clone(), owner.clone()));
+        self.trust.question = trust.as_ref().map(|folder| Question {
+            requested: path.to_path_buf(),
+            refused: refused.clone(),
+            folder: folder.clone(),
+            owner: owner.clone(),
+        });
         self.report(copy::OPEN_FAILED, error, cx);
         cx.notify();
         true
     }
 
     fn trust_folder(&mut self, cx: &mut Context<Self>) {
-        let Some((folder, _)) = self.trust.question.take() else {
+        let Some(question) = self.trust.question.take() else {
             return;
         };
-        match git_engine::trust_folder(&folder) {
-            Ok(()) => self.open_repository(folder, cx),
+        match git_engine::trust_folder(&question.folder) {
+            Ok(()) => self
+                .dashboard
+                .update(cx, |dashboard, cx| dashboard.open_path(question.requested, cx)),
             Err(error) => self.report(copy::TRUST_FOLDER_FAILED, error, cx),
         }
         cx.notify();
@@ -57,8 +71,9 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.trust.focus.follow_inside(self.trust.question.is_some(), window, cx);
-        let (folder, owner) = self.trust.question.as_ref()?;
-        let text = ManagementConfirmation::trust_folder(copy::trust_folder_subject(folder, owner));
+        let Question { folder, refused, owner, .. } = self.trust.question.as_ref()?;
+        let subject = copy::trust_folder_subject(folder, refused, owner);
+        let text = ManagementConfirmation::trust_folder(subject);
         let card = confirmation_card(
             &text,
             &ConsequenceView::none(),

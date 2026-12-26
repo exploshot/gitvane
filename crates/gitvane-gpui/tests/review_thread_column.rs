@@ -151,7 +151,7 @@ struct ThreadsHost {
 }
 
 impl Render for ThreadsHost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let side = ReviewSide {
             notes: None,
             tab: ReviewSideTab::Threads,
@@ -192,6 +192,8 @@ impl Render for ThreadsHost {
                 marks: &AgentMarks::default(),
                 open_run: Rc::new(|_, _| {}),
                 scroll: &ScrollHandle::new(),
+                focus: &cx.focus_handle(),
+                cursor: None,
                 now_seconds: 0,
             },
         };

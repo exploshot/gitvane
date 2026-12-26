@@ -698,6 +698,8 @@ impl Render for ReviewView {
                         marks: &self.commits.marks,
                         open_run: on_commit_run.clone(),
                         scroll: &self.commit_scroll,
+                        focus: &self.commit_focus,
+                        cursor: self.commits.cursor(),
                         now_seconds: chrono::Utc::now().timestamp(),
                     },
                     notes: shown_review.map(|notes| ReviewNotes {

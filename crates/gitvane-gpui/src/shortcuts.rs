@@ -43,6 +43,9 @@ actions!(
         ShowPullRequests,
         ShowAgents,
         ReviewNextFile,
+        ReviewNextCommit,
+        ReviewPreviousCommit,
+        ReviewAllChanges,
         ReviewNextCheckError,
         ReviewPreviousCheckError,
         ReviewToggleCheckWrap,
@@ -511,6 +514,24 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
             plain("["),
         )
         .aliased(&REVIEW_PREVIOUS_FILE_ALIASES)
+        .outside_text(),
+        review::<ReviewNextCommit>(
+            REVIEW_NEXT_COMMIT_ID,
+            copy::SHORTCUT_REVIEW_NEXT_COMMIT_LABEL,
+            plain("."),
+        )
+        .outside_text(),
+        review::<ReviewPreviousCommit>(
+            REVIEW_PREVIOUS_COMMIT_ID,
+            copy::SHORTCUT_REVIEW_PREVIOUS_COMMIT_LABEL,
+            plain(","),
+        )
+        .outside_text(),
+        review::<ReviewAllChanges>(
+            REVIEW_ALL_CHANGES_ID,
+            copy::SHORTCUT_REVIEW_ALL_CHANGES_LABEL,
+            shift("c"),
+        )
         .outside_text(),
         review::<ReviewShowFiles>(
             REVIEW_SHOW_FILES_ID,

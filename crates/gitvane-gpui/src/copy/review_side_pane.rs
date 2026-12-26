@@ -430,6 +430,9 @@ pub const REVIEW_COMMITS_FAILED: &str = "Could not read the commits of this pull
 pub const REVIEW_COMMITS_UNSYNCED: &str =
     "The commits are not synced for this head yet. Refresh to sync them.";
 pub const REVIEW_COMMIT_NO_BASE: &str = "The pull request names no base commit to compare with";
+pub const REVIEW_COMMIT_GONE: &str =
+    "The commit you were reading is no longer part of this pull request";
+pub const REVIEW_COMMIT_OPEN_FAILED: &str = "Could not switch commits";
 pub const REVIEW_COMMIT_NO_PARENT: &str = "This commit has no parent to compare with";
 pub const REVIEW_COMMITS_EMPTY: &str = "This pull request has no commits";
 pub const REVIEW_COMMIT_UNLINKED: &str =

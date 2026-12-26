@@ -27,6 +27,9 @@ pub const SHOW_PULL_REQUESTS_ID: &str = "navigation-show-pull-requests";
 pub const SHOW_AGENTS_ID: &str = "navigation-show-agents";
 pub const REVIEW_NEXT_FILE_ID: &str = "review-next-file";
 pub const REVIEW_PREVIOUS_FILE_ID: &str = "review-previous-file";
+pub const REVIEW_NEXT_COMMIT_ID: &str = "review-next-commit";
+pub const REVIEW_PREVIOUS_COMMIT_ID: &str = "review-previous-commit";
+pub const REVIEW_ALL_CHANGES_ID: &str = "review-all-changes";
 pub const REVIEW_SHOW_FILES_ID: &str = "review-mode-files";
 pub const REVIEW_SHOW_CONSTELLATION_ID: &str = "review-mode-constellation";
 pub const REVIEW_SHORTCUT_SHEET_ID: &str = "review-shortcut-sheet";
@@ -53,7 +56,7 @@ pub const ISSUE_OPEN_IN_PROVIDER_ID: &str = "issues-open-in-provider";
 pub const TOGGLE_TERMINAL_ID: &str = "workspace-toggle-terminal";
 pub const TOGGLE_TERMINAL_PANEL_ID: &str = "workspace-toggle-terminal-panel";
 
-pub const SHORTCUT_IDS: [&str; 54] = [
+pub const SHORTCUT_IDS: [&str; 57] = [
     OPEN_SHORTCUTS_ID,
     OPEN_COMMAND_PALETTE_ID,
     REFRESH_REPOSITORY_ID,
@@ -83,6 +86,9 @@ pub const SHORTCUT_IDS: [&str; 54] = [
     SHOW_AGENTS_ID,
     REVIEW_NEXT_FILE_ID,
     REVIEW_PREVIOUS_FILE_ID,
+    REVIEW_NEXT_COMMIT_ID,
+    REVIEW_PREVIOUS_COMMIT_ID,
+    REVIEW_ALL_CHANGES_ID,
     REVIEW_SHOW_FILES_ID,
     REVIEW_SHOW_CONSTELLATION_ID,
     REVIEW_SHORTCUT_SHEET_ID,

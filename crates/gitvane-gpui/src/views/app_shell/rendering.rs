@@ -316,6 +316,12 @@ impl Render for AppShell {
             )
             .on_action(Self::review_listener::<ReviewNextFile>(ReviewAction::NextFile, cx))
             .on_action(Self::review_listener::<ReviewPreviousFile>(ReviewAction::PreviousFile, cx))
+            .on_action(Self::review_listener::<ReviewNextCommit>(ReviewAction::StepCommit(1), cx))
+            .on_action(Self::review_listener::<ReviewPreviousCommit>(
+                ReviewAction::StepCommit(-1),
+                cx,
+            ))
+            .on_action(Self::review_listener::<ReviewAllChanges>(ReviewAction::ShowAllChanges, cx))
             .on_action(Self::review_listener::<ReviewNextPullRequest>(
                 ReviewAction::ListNeighbour(1),
                 cx,

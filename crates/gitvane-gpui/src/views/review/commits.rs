@@ -1,5 +1,6 @@
 use super::*;
-use crate::model::MarkPlan;
+use crate::atoms::reveal_row;
+use crate::model::{CommitOpening, CommitRefusal, MarkPlan};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::views) enum DiffSlot {
@@ -92,7 +93,10 @@ impl ReviewView {
         self.spawn_model_tracked(None, generation, loading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(listed) => {
-                    view.commits.settle(&head, listed);
+                    if view.commits.settle(&head, listed) {
+                        view.explain_closed_commit(copy::REVIEW_COMMIT_GONE, cx);
+                        view.show_all_changes(cx);
+                    }
                     view.load_commit_marks(head, cx);
                 }
                 Err(error) => view.report(copy::REVIEW_COMMITS_FAILED, &error, cx),
@@ -125,17 +129,24 @@ impl ReviewView {
         });
     }
 
-    pub(super) fn show_commit(&mut self, index: usize, from: ReviewMode, cx: &mut Context<Self>) {
-        let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
-            return self.explain_closed_commit(copy::REVIEW_COMMIT_UNLINKED, cx);
-        };
+    pub(super) fn open_commit(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.refuse_commit_switch(cx) {
+            return;
+        }
+        let checkout = self.linked.as_ref().map(|linked| linked.path.clone());
         let base = self.model.request().and_then(|request| request.base_oid.clone());
-        let (Some(base), Some(head)) = (base, self.current_head()) else {
-            return self.explain_closed_commit(copy::REVIEW_COMMIT_NO_BASE, cx);
-        };
-        let Some(request) = self.commits.ask(index) else {
-            return self.explain_closed_commit(copy::REVIEW_COMMIT_NO_PARENT, cx);
-        };
+        let range = base.zip(self.current_head());
+        let CommitOpening { request, checkout: path, base, head } =
+            match self.commits.ask(index, checkout, range) {
+                Ok(opening) => opening,
+                Err(refusal) => {
+                    return self.explain_closed_commit(refusal_line(refusal), cx);
+                }
+            };
+        reveal_row(&self.commit_scroll, index, theme::sized(theme::REVIEW_COMMIT_ROW_HEIGHT_PX));
+        self.keep_draft_composer(cx);
+        let from = self.mode;
+        self.set_mode(ReviewMode::Files, cx);
         let generation = self.model.generation();
         let review = self.model.target().workspace_review();
         let preparing = self.runtime.review_comparison(review, base, head);
@@ -170,6 +181,29 @@ impl ReviewView {
                 cx.notify();
             },
         );
+    }
+
+    pub(super) fn refuse_commit_switch(&mut self, cx: &mut Context<Self>) -> bool {
+        self.draft_saving() && self.refuse_open_edit(copy::REVIEW_COMMIT_OPEN_FAILED, cx)
+    }
+
+    pub(super) fn step_commit(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.model.side_tab() != ReviewSideTab::Commits {
+            self.model.set_side_tab(ReviewSideTab::Commits);
+            self.load_commits(cx);
+        }
+        if let Some(index) = self.commits.neighbour(delta) {
+            self.open_commit(index, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn move_commit_cursor(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if let Some(index) = self.commits.move_cursor(delta) {
+            let row = theme::sized(theme::REVIEW_COMMIT_ROW_HEIGHT_PX);
+            reveal_row(&self.commit_scroll, index, row);
+            cx.notify();
+        }
     }
 
     pub(super) fn select_commit_file(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -210,5 +244,13 @@ impl ReviewView {
             cx.notify();
         });
         cx.notify();
+    }
+}
+
+fn refusal_line(refusal: CommitRefusal) -> &'static str {
+    match refusal {
+        CommitRefusal::Unlinked => copy::REVIEW_COMMIT_UNLINKED,
+        CommitRefusal::NoBase => copy::REVIEW_COMMIT_NO_BASE,
+        CommitRefusal::NoParent => copy::REVIEW_COMMIT_NO_PARENT,
     }
 }

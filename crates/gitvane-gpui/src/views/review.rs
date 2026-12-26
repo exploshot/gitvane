@@ -193,6 +193,7 @@ pub struct ReviewView {
     commits: PrCommits,
     before_commit: Option<commits::ReviewPlace>,
     commit_scroll: ScrollHandle,
+    commit_focus: FocusHandle,
     drafts: ReviewDrafts,
     thread_compose: Option<ThreadCompose>,
     held_composes: HeldComposes,
@@ -355,6 +356,7 @@ impl ReviewView {
             commits: PrCommits::default(),
             before_commit: None,
             commit_scroll: ScrollHandle::new(),
+            commit_focus: cx.focus_handle().tab_stop(true),
             drafts: ReviewDrafts::default(),
             thread_compose: None,
             held_composes: HeldComposes::default(),
@@ -1877,15 +1879,19 @@ impl ReviewView {
                 self.select_commit_file(index, cx)
             }
             ReviewAction::SelectFile(index) => self.select(index, cx),
-            ReviewAction::ShowCommit(index) => {
-                if !self.draft_saving() {
-                    self.keep_draft_composer(cx);
-                    let from = self.mode;
-                    self.set_mode(ReviewMode::Files, cx);
-                    self.show_commit(index, from, cx);
+            ReviewAction::ShowCommit(index) => self.open_commit(index, cx),
+            ReviewAction::OpenCursorCommit => {
+                if let Some(index) = self.commits.cursor() {
+                    self.open_commit(index, cx);
                 }
             }
-            ReviewAction::ShowAllChanges => self.show_all_changes(cx),
+            ReviewAction::MoveCommitCursor(delta) => self.move_commit_cursor(delta, cx),
+            ReviewAction::StepCommit(delta) => self.step_commit(delta, cx),
+            ReviewAction::ShowAllChanges => {
+                if !self.refuse_commit_switch(cx) {
+                    self.show_all_changes(cx);
+                }
+            }
             ReviewAction::ToggleDirectory(path) => {
                 let toggled = match self.commits.shown_mut() {
                     Some(commit) => commit.toggle_directory(&path),

@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, ScrollHandle, SharedString, div, px};
+use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, div, px, rgb};
 use gpui_base::v_flex;
 use shared_types::CommitNode;
 
@@ -9,8 +9,8 @@ use super::review_side_pane::check_badge;
 use crate::atoms::{RunOpen, agent_mark, meta_text, press, pressable, scrolled_rows, virtual_list};
 use crate::copy;
 use crate::element_ids::{
-    REVIEW_COMMITS_ALL_ID, REVIEW_COMMITS_EMPTY_SELECTOR, REVIEW_COMMITS_LIST_ID,
-    commit_agent_mark_id, review_commit_id,
+    KEY_DOWN, KEY_ENTER, KEY_UP, REVIEW_COMMITS_ALL_ID, REVIEW_COMMITS_EMPTY_SELECTOR,
+    REVIEW_COMMITS_LIST_ID, commit_agent_mark_id, review_commit_id,
 };
 use crate::model::{AgentMarks, ReviewCheck, short_oid, updated_ago};
 use crate::molecules::{content_layout as layout, empty_state};
@@ -26,11 +26,28 @@ pub struct CommitList<'a> {
     pub marks: &'a AgentMarks,
     pub open_run: RunOpen,
     pub scroll: &'a ScrollHandle,
+    pub focus: &'a FocusHandle,
+    pub cursor: Option<usize>,
     pub now_seconds: i64,
 }
 
 pub fn review_commits(props: &CommitList<'_>, on_action: &ReviewHandler) -> Div {
-    let pane = v_flex().flex_1().min_h_0().child(all_changes(props.shown.is_none(), on_action));
+    let keys = Rc::clone(on_action);
+    let pane = v_flex()
+        .flex_1()
+        .min_h_0()
+        .track_focus(props.focus)
+        .on_key_down(move |event: &KeyDownEvent, _, cx| {
+            let action = match event.keystroke.key.as_str() {
+                KEY_UP => ReviewAction::MoveCommitCursor(-1),
+                KEY_DOWN => ReviewAction::MoveCommitCursor(1),
+                KEY_ENTER => ReviewAction::OpenCursorCommit,
+                _ => return,
+            };
+            cx.stop_propagation();
+            keys(action, cx);
+        })
+        .child(all_changes(props.shown.is_none(), on_action));
     match props.listed {
         None => pane.child(empty_state(
             if props.unsynced {
@@ -113,6 +130,8 @@ fn commit_row(
         )
         .child(meta_text(by).truncate());
     let handler = Rc::clone(on_action);
+    let row =
+        row.when(props.cursor == Some(index), |row| row.bg(rgb(theme::palette().surface_raised)));
     pressable(
         selectable(row, props.shown == Some(commit.sha.as_str())),
         review_commit_id(index),

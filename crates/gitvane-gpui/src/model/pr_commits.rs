@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use gitvane_core::review_comparison::missing_from_provider;
 use shared_errors::Result;
@@ -14,6 +15,21 @@ use super::{AgentMarks, Anchoring, DiffModel, FileEntry, ReviewMarks, ReviewRow}
 pub struct CommitRequest {
     pub sha: String,
     pub parent: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommitRefusal {
+    Unlinked,
+    NoBase,
+    NoParent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitOpening {
+    pub request: CommitRequest,
+    pub checkout: PathBuf,
+    pub base: String,
+    pub head: String,
 }
 
 pub struct ShownCommit {
@@ -88,33 +104,81 @@ pub struct PrCommits {
     head: Option<String>,
     listed: Option<Vec<CommitNode>>,
     opening: Option<CommitRequest>,
+    cursor: Option<usize>,
     shown: Option<ShownCommit>,
     pub marks: AgentMarks,
     pub diff: DiffModel,
 }
 
 impl PrCommits {
-    pub fn settle(&mut self, head: &str, listed: Option<Vec<CommitNode>>) {
+    pub fn settle(&mut self, head: &str, listed: Option<Vec<CommitNode>>) -> bool {
         if self.head.as_deref() != Some(head) {
             self.head = Some(head.to_owned());
             self.listed = None;
-            self.show_all();
+            self.opening = None;
+            self.cursor = None;
         }
-        if listed.is_some() {
-            self.listed = listed;
-        }
+        let Some(listed) = listed else {
+            return false;
+        };
+        let gone = self
+            .shown
+            .as_ref()
+            .is_some_and(|shown| !listed.iter().any(|commit| commit.sha == shown.request.sha));
+        self.listed = Some(listed);
+        gone
     }
 
     pub fn listed(&self) -> Option<&[CommitNode]> {
         self.listed.as_deref()
     }
 
-    pub fn ask(&mut self, index: usize) -> Option<CommitRequest> {
-        let commit = self.listed.as_ref()?.get(index)?;
-        let parent = commit.parents.first()?.clone();
-        let request = CommitRequest { sha: commit.sha.clone(), parent };
+    pub fn ask(
+        &mut self,
+        index: usize,
+        checkout: Option<PathBuf>,
+        range: Option<(String, String)>,
+    ) -> std::result::Result<CommitOpening, CommitRefusal> {
+        let checkout = checkout.ok_or(CommitRefusal::Unlinked)?;
+        let (base, head) = range.ok_or(CommitRefusal::NoBase)?;
+        let commit = self.listed.as_ref().and_then(|listed| listed.get(index));
+        let (sha, parent) = commit
+            .and_then(|commit| Some((commit.sha.clone(), commit.parents.first()?.clone())))
+            .ok_or(CommitRefusal::NoParent)?;
+        let request = CommitRequest { sha, parent };
         self.opening = Some(request.clone());
-        Some(request)
+        self.cursor = Some(index);
+        Ok(CommitOpening { request, checkout, base, head })
+    }
+
+    pub fn cursor(&self) -> Option<usize> {
+        self.cursor
+    }
+
+    pub fn neighbour(&self, delta: isize) -> Option<usize> {
+        self.beside(self.position(), delta)
+    }
+
+    pub fn move_cursor(&mut self, delta: isize) -> Option<usize> {
+        let next = self.beside(self.cursor.or_else(|| self.position()), delta)?;
+        self.cursor = Some(next);
+        self.cursor
+    }
+
+    fn position(&self) -> Option<usize> {
+        let asked = self.opening.as_ref();
+        let sha = &asked.or_else(|| self.shown.as_ref().map(|shown| &shown.request))?.sha;
+        self.listed.as_ref()?.iter().position(|commit| &commit.sha == sha)
+    }
+
+    fn beside(&self, from: Option<usize>, delta: isize) -> Option<usize> {
+        let count = self.listed.as_ref()?.len();
+        let next = match from {
+            Some(at) => at.checked_add_signed(delta)?,
+            None if delta > 0 => 0,
+            None => count.checked_sub(1)?,
+        };
+        (next < count).then_some(next)
     }
 
     pub fn show(&mut self, request: CommitRequest, files: Vec<LocalReviewFile>) -> Result<bool> {
@@ -133,10 +197,6 @@ impl PrCommits {
         let file = commit.files.get(index)?;
         commit.selected = Some(index);
         Some((self.diff.begin(&file.path), file))
-    }
-
-    pub fn head_moved(&self, head: Option<&str>) -> bool {
-        self.head.is_some() && self.head.as_deref() != head
     }
 
     pub fn answered(&self) -> bool {

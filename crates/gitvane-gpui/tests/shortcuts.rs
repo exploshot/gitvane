@@ -12,8 +12,9 @@ use gitvane_gpui::shortcuts::{
     REVIEW_PREVIOUS_PULL_REQUEST_ID, REVIEW_PREVIOUS_STACK_ID, REVIEW_REQUEST_CHANGES_ID,
     REVIEW_SHORTCUT_SHEET_ID, REVIEW_SHOW_CONSTELLATION_ID, REVIEW_SHOW_FILES_ID, REVIEW_SUBMIT_ID,
     REVIEW_TOGGLE_NODE_ID, REVIEW_TOGGLE_REVIEWED_ID, REVIEW_TOGGLE_TREE_ID, STAGE_SELECTED_ID,
-    ShortcutRegistry, TOGGLE_BLAME_ID, TOGGLE_TERMINAL_ID, UNSTAGE_SELECTED_ID, ZOOM_IN_ID,
-    ZOOM_OUT_ID, ZOOM_RESET_ID, capture_component_bindings, rebind_keys,
+    ShortcutRegistry, TOGGLE_BLAME_ID, TOGGLE_TERMINAL_ID, TOGGLE_TERMINAL_PANEL_ID,
+    UNSTAGE_SELECTED_ID, ZOOM_IN_ID, ZOOM_OUT_ID, ZOOM_RESET_ID, capture_component_bindings,
+    rebind_keys,
 };
 use gpui::{App, KeyContext, Keystroke, OperatingSystem, TestAppContext};
 use pull_request_support::pull_request;
@@ -245,10 +246,12 @@ fn bound_in_context(cx: &App, keystroke: &str, stack: &[KeyContext]) -> bool {
     !bindings.is_empty()
 }
 
-const OTHER_TERMINAL_EXEMPT_IDS: &[&str] = &[TOGGLE_TERMINAL_ID, OPEN_COMMAND_PALETTE_ID];
+const OTHER_TERMINAL_EXEMPT_IDS: &[&str] =
+    &[TOGGLE_TERMINAL_ID, TOGGLE_TERMINAL_PANEL_ID, OPEN_COMMAND_PALETTE_ID];
 
 const MAC_TERMINAL_EXEMPT_IDS: &[&str] = &[
     TOGGLE_TERMINAL_ID,
+    TOGGLE_TERMINAL_PANEL_ID,
     OPEN_COMMAND_PALETTE_ID,
     OPEN_SETTINGS_ID,
     OPEN_SHORTCUTS_ID,

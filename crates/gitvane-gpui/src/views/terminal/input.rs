@@ -419,7 +419,7 @@ impl TerminalView {
             }
             return;
         }
-        if let Err(error) = self.session().scroll(ScrollBy::Lines(-lines)) {
+        if let Err(error) = self.session().scroll(ScrollBy::Lines(lines)) {
             cx.emit(TerminalViewEvent::InputRejected(error));
         }
         cx.notify();

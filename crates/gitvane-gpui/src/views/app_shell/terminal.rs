@@ -294,7 +294,6 @@ impl AppShell {
             return;
         }
         if self.terminal_has_focus(window, cx) {
-            self.terminal.open = false;
             window.focus(&self.root_focus, cx);
         } else {
             self.focus_terminal(window, cx);
@@ -596,9 +595,11 @@ impl AppShell {
                     self.execute_busy_action(action, cx);
                 }
             }
-            TerminalPanelAction::CancelCloseTab | TerminalPanelAction::CancelPaste => {
-                self.terminal.question = None
+            TerminalPanelAction::CancelCloseTab => {
+                self.terminal.question = None;
+                self.keep_everything(cx);
             }
+            TerminalPanelAction::CancelPaste => self.terminal.question = None,
             TerminalPanelAction::RestartTab(id) => {
                 if !self.request_busy_confirmation(TerminalBusyAction::RestartTab(id), &[id], cx) {
                     self.restart_terminal_tab(id, cx);

@@ -301,7 +301,7 @@ impl ReviewView {
 
     pub(crate) fn guard_unsent_text(&mut self, cx: &mut Context<Self>) -> bool {
         let work = self.unsaved();
-        if work.is_empty() {
+        if work.is_empty() || (self.discard_accepted && !work.saveable()) {
             return true;
         }
         if work.saveable() {
@@ -316,14 +316,26 @@ impl ReviewView {
         false
     }
 
-    pub(super) fn discard_unsent_text(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn accept_discard(&mut self, cx: &mut Context<Self>) {
         self.confirming_discard = false;
+        self.discard_accepted = true;
+        cx.emit(ReviewEvent::Cleared);
+        cx.notify();
+    }
+
+    pub(crate) fn forget_accepted_discard(&mut self) {
+        self.discard_accepted = false;
+    }
+
+    pub(crate) fn apply_accepted_discard(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.discard_accepted) {
+            return;
+        }
         self.thread_compose = None;
         self.model.form_mut().close();
         self.bar.discard_unsent_text();
         self.drafts.drop_unsaved_text();
         self.cancel_draft_composer(cx);
-        cx.emit(ReviewEvent::Cleared);
     }
 
     pub(super) fn submit(&mut self, cx: &mut Context<Self>) {

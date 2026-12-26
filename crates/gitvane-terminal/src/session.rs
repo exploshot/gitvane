@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use alacritty_terminal::term::TermMode;
 use parking_lot::{Mutex, MutexGuard};
 use rustix::io::retry_on_intr;
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
@@ -12,11 +13,13 @@ use shared_errors::{Error, TerminalError};
 
 use crate::foreground;
 use crate::guard::FilteredPiece;
-use crate::keys::{self, KeyOutcome, KeyPress, MouseReport, ScrollBy, SelectionChange};
+use crate::keys::{
+    self, KeyCode, KeyModifiers, KeyOutcome, KeyPress, MouseReport, ScrollBy, SelectionChange,
+};
 use crate::limits::{
-    ADVANCE_BYTES, INPUT_QUEUE_BYTES, LOCK_BUDGET, MAX_COLUMNS, MAX_ROWS, MAX_SEARCH_QUERY_CHARS,
-    MIN_COLUMNS, MIN_ROWS, READ_BYTES, REDRAW_INTERVAL, RESIZE_INTERVAL, SEARCH_BATCH_LINES,
-    TERMINAL_CLOSE_GRACE,
+    ADVANCE_BYTES, INPUT_QUEUE_BYTES, LOCK_BUDGET, MAX_ALTERNATE_SCROLL_LINES, MAX_COLUMNS,
+    MAX_ROWS, MAX_SEARCH_QUERY_CHARS, MIN_COLUMNS, MIN_ROWS, READ_BYTES, REDRAW_INTERVAL,
+    RESIZE_INTERVAL, SEARCH_BATCH_LINES, TERMINAL_CLOSE_GRACE,
 };
 use crate::links::TerminalLink;
 use crate::paste;
@@ -613,9 +616,26 @@ impl Session {
     }
 
     pub fn scroll(&self, amount: ScrollBy) -> Result<(), Error> {
+        let mode = self.shared.screen.lock().mode();
+        if let ScrollBy::Lines(lines) = amount
+            && mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL)
+        {
+            return self.scroll_with_arrows(lines, &mode);
+        }
         self.shared.screen.lock().scroll(amount);
         notify(&self.shared);
         Ok(())
+    }
+
+    fn scroll_with_arrows(&self, lines: i32, mode: &TermMode) -> Result<(), Error> {
+        let code = if lines > 0 { KeyCode::Up } else { KeyCode::Down };
+        let arrow = KeyPress { code, modifiers: KeyModifiers::default() };
+        let Some(bytes) = keys::encode_key(&arrow, mode) else {
+            return Ok(());
+        };
+        self.ensure_running()?;
+        let count = lines.unsigned_abs().min(MAX_ALTERNATE_SCROLL_LINES);
+        write_raw(&self.shared, &bytes.repeat(count as usize))
     }
 
     pub fn select(&self, change: SelectionChange) -> Result<(), Error> {

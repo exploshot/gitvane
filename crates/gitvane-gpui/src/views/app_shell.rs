@@ -1248,6 +1248,7 @@ impl AppShell {
         cx.subscribe(&view, move |this, review, event: &ReviewEvent, cx| match event {
             ReviewEvent::Closed => this.close_review(&event_key, cx),
             ReviewEvent::Cleared => this.resume_leaving(cx),
+            ReviewEvent::Kept => this.keep_everything(cx),
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
             ReviewEvent::ShowRepository(repository) => this.show_repository(repository, cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
@@ -1853,6 +1854,7 @@ impl AppShell {
             }
             RepositoryEvent::Pushed(pushed) => this.follow_push(pushed.clone(), cx),
             RepositoryEvent::Cleared => this.resume_leaving(cx),
+            RepositoryEvent::Kept => this.keep_everything(cx),
         })
         .detach();
         view

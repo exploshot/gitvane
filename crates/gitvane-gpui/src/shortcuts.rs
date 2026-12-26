@@ -615,6 +615,11 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
             copy::SHORTCUT_TOGGLE_TERMINAL_LABEL,
             primary_shift("j"),
         ),
+        workspace::<ToggleTerminalPanel>(
+            TOGGLE_TERMINAL_PANEL_ID,
+            copy::SHORTCUT_TOGGLE_TERMINAL_PANEL_LABEL,
+            primary_alt("j"),
+        ),
     ]
 });
 
@@ -826,7 +831,7 @@ impl ShortcutRegistry {
     }
 
     fn terminal_exempt(&self, entry: &ShortcutEntry, chord: &Chord) -> bool {
-        entry.id == TOGGLE_TERMINAL_ID
+        [TOGGLE_TERMINAL_ID, TOGGLE_TERMINAL_PANEL_ID].contains(&entry.id)
             || (entry.id == OPEN_COMMAND_PALETTE_ID && chord.shift)
             || (self.platform == Platform::Mac
                 && chord.primary

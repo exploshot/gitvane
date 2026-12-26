@@ -225,13 +225,16 @@ impl RepositoryView {
             }
             OperationAction::ConfirmCloseConflicts => {
                 self.operations.conflicts_leave_confirm = false;
-                self.operations.close_conflicts();
                 if std::mem::take(&mut self.conflicts_leave_resumes) {
+                    self.conflicts_discard_accepted = true;
                     cx.emit(RepositoryEvent::Cleared);
+                } else {
+                    self.operations.close_conflicts();
                 }
             }
             OperationAction::CancelCloseConflicts => {
-                self.operations.conflicts_leave_confirm = false
+                self.operations.conflicts_leave_confirm = false;
+                cx.emit(RepositoryEvent::Kept);
             }
             OperationAction::ToggleStepMenu(index) => self.with_rebase(|d| d.toggle_menu(index)),
             OperationAction::SetStepAction(index, action) => {

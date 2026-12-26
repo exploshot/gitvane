@@ -57,11 +57,23 @@ impl AppShell {
                 Box::new(cx.listener(|shell, _: &ClickEvent, _, cx| shell.discard_and_quit(cx))),
                 Box::new(cx.listener(|shell, _: &ClickEvent, _, cx| {
                     shell.asking_before_quit = false;
-                    shell.leaving = None;
-                    cx.notify();
+                    shell.keep_everything(cx);
                 })),
             )
         })
+    }
+
+    pub(super) fn keep_everything(&mut self, cx: &mut Context<Self>) {
+        self.leaving = None;
+        for open in self.tabs.tabs() {
+            if let Some(view) = open.view() {
+                view.update(cx, |view, _| view.forget_accepted_discard());
+            }
+            if let Some(review) = open.review() {
+                review.update(cx, |review, _| review.forget_accepted_discard());
+            }
+        }
+        cx.notify();
     }
 
     fn discard_and_quit(&mut self, cx: &mut Context<Self>) {

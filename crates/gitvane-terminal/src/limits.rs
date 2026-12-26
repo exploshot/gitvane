@@ -22,6 +22,7 @@ pub const ADVANCE_BYTES: usize = 64;
 pub const LOCK_BUDGET: Duration = Duration::from_millis(2);
 pub const RESIZE_INTERVAL: Duration = Duration::from_millis(50);
 pub const REDRAW_INTERVAL: Duration = Duration::from_millis(16);
+pub const MAX_ALTERNATE_SCROLL_LINES: u32 = 16;
 pub const MAX_WRAPPED_LINK_ROWS: i32 = 8;
 pub const TERMINAL_CLOSE_GRACE: Duration = Duration::from_secs(2);
 pub const SYNC_UPDATE_HOLD: Duration = Duration::from_millis(150);

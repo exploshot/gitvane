@@ -200,7 +200,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-core/remote_reopen': '637530fd8d15f8683fb2954d0a60749fb5247dd1a517056bf5e0cf059afb4bb1',
     'gitvane-core/remote_session_workers': 'ce30b9f43550d51e3f3e97445664e313299d1ea3b413deca91b2ef28aa334002',
     'agent-mcp': 'b0aefaaf1151105c61c4cc09327fec42c998b7d5c3f0c66bc865021a78309fdc',
-    'git-engine': '7daf226f007e66284a1b4088f53ad8871483e7f70886dd0d9fcbbe6fdc88488c',
+    'git-engine': '3f616d605bcf98da1e9d73bf930bc46520665c59f0f0bca7b4d26e8cf8bc4333',
     'agents': '12d31bb581deddc1684cd37b5b8d0894cb565bad87e548d6d01951149bdba06c',
     'gitvane-core': '15beb86dc1526eadf4c42ade2aa8c74804d6d28845d66c142ac91f7327c72fee',
     'gitvane-core/remote_integrations': '11ba2ec06ce6b18ef5c35bfa6051d660d773f802a4bd10a9c8e5a21938dfaf54',
@@ -236,7 +236,7 @@ AARCH64_LINUX_NAME_DIGESTS = {
 }
 MACOS_NAME_DIGESTS = {
     'providers': '7f9bb419091595db8b257dcff42bde0a207207b123a74f22c14ad8dddf3755b6',
-    'git-engine': '440a31327ab4526552e87d07b09eb75aaf48c4f75cad7f304b3c7f67ae8c2be6',
+    'git-engine': 'da9f44f19eb82426e893763c2d83b482614a766f58802ddbc91e223a852aaed5',
     'agents': '3892b42d25c3d200b003340d94cb75dd90dea79a65ef0cae4287990b0da1d914',
     'shared-types': '889a88e9d1411d9aebb4d9a5e17e02d85cce216a6ab1a896d2ec1074d7d5db94',
     'gitvane-cli': '46a751d628f970e4ef728755112440c01a8c8efb8d3cd0cf22e3d3ee1285a4e0',

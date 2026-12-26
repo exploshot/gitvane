@@ -92,7 +92,6 @@ pub fn preview_destructive_operation(
     Ok(preview)
 }
 
-const BACKUP_PREFIXES: [&str; 2] = ["backup/", "backup-"];
 const PREVIEW: &str = "preview_destructive_operation";
 const FETCH_HEAD: &str = "FETCH_HEAD";
 
@@ -152,10 +151,6 @@ pub(crate) fn remote_rewrite(
         .into_iter()
         .filter(|branch| branch.full_name != branch_ref)
         .partition(|branch| defaults.contains(&branch.name));
-    let others = others
-        .into_iter()
-        .filter(|branch| !BACKUP_PREFIXES.iter().any(|prefix| branch.name.starts_with(prefix)))
-        .collect::<Vec<_>>();
     let walked = remotes.iter().chain(&others).copied().collect::<Vec<_>>();
     let range: std::collections::HashSet<Oid> = commits.iter().copied().collect();
     let masks = if published_commits > 0 || !others.is_empty() {

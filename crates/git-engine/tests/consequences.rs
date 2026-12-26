@@ -250,14 +250,11 @@ fn rewrite_range(fixture: &Fixture) -> DestructiveOperation {
 }
 
 #[test]
-fn a_rewrite_names_empty_and_lower_stacked_branches_but_no_backup() {
+fn a_rewrite_names_empty_and_lower_stacked_branches() {
     let fixture = Fixture::new("rewrite-stacked");
-    for (name, at) in [
-        ("lower", fixture.middle),
-        ("empty-child", fixture.tip),
-        ("backup/tip", fixture.tip),
-        ("below", fixture.base),
-    ] {
+    for (name, at) in
+        [("lower", fixture.middle), ("empty-child", fixture.tip), ("below", fixture.base)]
+    {
         fixture.repo.branch(name, &fixture.repo.find_commit(at).unwrap(), false).unwrap();
     }
     let operation = rewrite_range(&fixture);

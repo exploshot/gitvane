@@ -502,10 +502,15 @@ impl RepositoryView {
         let RepositoryState::Ready(data) = &self.state else {
             return None;
         };
-        let reset = operations
-            .iter()
-            .any(|operation| matches!(operation, MutationOperation::ResetBranch { .. }));
-        let head = data.head_branch().filter(|_| !reset && path == self.path)?;
+        let unasked = operations.iter().any(|operation| {
+            matches!(
+                operation,
+                MutationOperation::ResetBranch { .. }
+                    | MutationOperation::RenameBranch { .. }
+                    | MutationOperation::CreateCommit { .. }
+            )
+        });
+        let head = data.head_branch().filter(|_| !unasked && path == self.path)?;
         Some((head.name.clone(), head.target_sha.clone()))
     }
 

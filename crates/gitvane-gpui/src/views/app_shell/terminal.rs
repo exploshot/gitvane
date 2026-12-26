@@ -687,6 +687,7 @@ impl AppShell {
     }
 
     fn forget_pending_dialogs_for(&mut self, id: TerminalTabId) {
+        self.terminal.renaming.take_if(|(target, _)| *target == id);
         let stale = match &self.terminal.question {
             Some(TerminalQuestion::Busy {
                 action:
@@ -733,10 +734,10 @@ impl AppShell {
             TERMINAL_RESIZE_HANDLE_ID,
             active,
             SplitSide::Terminal.axis(),
-            cx.listener(|this, event: &MouseDownEvent, _, cx| {
+            cx.listener(|this, event: &MouseDownEvent, window, cx| {
                 let origin = SplitSide::Terminal.pointer(event.position);
-                this.terminal.drag =
-                    Some(SplitDrag::begin(SplitSide::Terminal, origin, this.terminal.height));
+                let shown = this.terminal_panel_height(window);
+                this.terminal.drag = Some(SplitDrag::begin(SplitSide::Terminal, origin, shown));
                 cx.notify();
             }),
             cx.listener(|this, _: &ClickEvent, _, cx| {

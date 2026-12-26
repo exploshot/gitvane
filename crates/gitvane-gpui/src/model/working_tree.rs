@@ -192,6 +192,7 @@ fn paths_of<'a>(rows: impl IntoIterator<Item = &'a Rc<WorkingRow>>) -> Vec<Strin
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkingChoice {
     pub restorable: Vec<String>,
+    pub kept: Vec<WorkingGroup>,
     pub all: Vec<String>,
     pub moving: usize,
     pub ignorable: usize,
@@ -682,7 +683,12 @@ impl WorkingTreeModel {
         )
         .len();
         let ignorable = paths_of(chosen.iter().copied().filter(|row| row.group.can_ignore())).len();
-        WorkingChoice { restorable, moving, ignorable, all: paths_of(chosen) }
+        let kept = chosen
+            .iter()
+            .map(|row| row.group)
+            .filter(|group| *group != WorkingGroup::Unstaged)
+            .collect();
+        WorkingChoice { restorable, kept, moving, ignorable, all: paths_of(chosen) }
     }
 
     pub fn toggle(&self, index: usize) -> Option<WorkingMutation> {

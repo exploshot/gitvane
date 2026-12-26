@@ -40,7 +40,8 @@ GV_TEXTS_LEFT = {
 GIT_NAME = r'(?:[^"\n]*/)?git(?:-lfs)?'
 GIT_STARTERS = r'(?:\bcommand\(|\bCommand(?:Builder)?::new\(|\bprogram:)\s*(?:OsStr::new\(\s*)?'
 GIT_LITERAL_START = re.compile(GIT_STARTERS + '"(' + GIT_NAME + ')[" ]')
-GIT_SCRIPT_START = re.compile(r'(?m)(?:^|[;&|(]|\bcommand -v\b|\bexec\b)[ \t]*git(?:-lfs)?[ \t]+\S')
+GIT_SCRIPT_START = re.compile(r'(?m)(?:^|[;&|(!]|\bcommand -v\b|\b(?:exec|if|elif|while|then|else|do)\b)'
+                              r'[ \t]*(?:/usr/(?:local/)?bin/)?git(?:-lfs)?[ \t]+\S')
 GIT_PATH_VALUE = re.compile(r'(?:/|\{[^}]*\}/)(?:[^"\s]*/)?git(?:-lfs)?')
 GIT_FILE_VALUE = re.compile(r'(?:[^\s]*/)?git(?:-lfs)?')
 GIT_SHELL_VALUE = re.compile(r'(?:^|[;&|({`]|\$\(|\\n|\bexec\b|\bcommand -v\b|\bthen\b|\bdo\b)'
@@ -51,6 +52,8 @@ RUST_NAME = r'(?:\w+::)*(\w+)'
 RUST_LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 RUST_CONSTANT = re.compile(r'\b(?:const|static)\s+(\w+)\s*:\s*&(?:\'static\s+)?str\s*=\s*(?:r#*)?'
                            + RUST_STRING)
+RUST_BINDING = re.compile(r'\blet\s+(?:mut\s+)?(\w+)\s*(?::\s*&(?:\'static\s+)?str\s*)?=\s*'
+                          + RUST_STRING + r'\s*;')
 JOINED_ARGUMENT = re.compile(r'\.(?:join|push)\(\s*(?:' + RUST_STRING + '|' + RUST_NAME + r')\s*\)')
 SHELL_FLAGS = ('-c', '-lc')
 SHELL_ARGUMENT = r'\s*\)?\s*(?:,|\.arg\()\s*&?\s*(?:' + RUST_STRING + '|' + RUST_NAME + ')'
@@ -381,7 +384,8 @@ def check_git_starts(read, listing):
         if path.endswith('.sh'):
             found = [match.group(0).strip() for match in GIT_SCRIPT_START.finditer(source)]
         else:
-            found = git_starts_in_rust(source, constants.get(path.split('/src/')[0], {}))
+            names = constants.get(path.split('/src/')[0], {}) | dict(RUST_BINDING.findall(source))
+            found = git_starts_in_rust(source, names)
         allowed = {text for allowed_path, text in GIT_START_ALLOWED if allowed_path == path}
         problems += [f'{path}: starts git or git-lfs ({text}); GitVane uses its own libraries'
                      for text in sorted(set(found) - allowed)]

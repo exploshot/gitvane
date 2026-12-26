@@ -1,13 +1,15 @@
 use crate::common;
 use crate::subprojects::{remote_repository, submodule_repository};
+use crate::tls_server::{identity, read_request, tls_acceptor};
 
 use common::{TRACKED, commit_path, configure_committer};
 use std::ffi::OsString;
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::Write;
+use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 const PROGRAMS: [&str; 2] = ["git", "git-lfs"];
 const EXECUTABLE: u32 = 0o700;
@@ -19,7 +21,7 @@ const HOOKS: [&str; 5] = ["pre-commit", "commit-msg", "post-commit", "pre-push",
 const LFS_CONTENT: &[u8] = b"large file content\n";
 const LFS_POINTER_START: &[u8] = b"version https://git-lfs";
 const BASIC_ANN_ONE: &str = "Basic YW5uOm9uZQ==";
-const HEADERS_END: &[u8] = b"\r\n\r\n";
+const SERVER_WAIT: Duration = Duration::from_secs(5);
 
 struct Sandbox {
     root: PathBuf,
@@ -222,21 +224,16 @@ fn an_lfs_file_round_trips_through_the_local_store_without_a_git_program() {
     assert_eq!(std::fs::read(fixture.path.join("asset.bin")).unwrap(), LFS_CONTENT);
 }
 
-fn request_of(stream: &mut TcpStream) -> String {
-    let mut request = Vec::new();
-    let mut byte = [0];
-    while !request.ends_with(HEADERS_END) && stream.read(&mut byte).unwrap() > 0 {
-        request.push(byte[0]);
-    }
-    String::from_utf8_lossy(&request).into_owned()
-}
-
 #[test]
-fn a_credential_helper_answers_an_http_fetch_without_a_git_program() {
+fn a_credential_helper_answers_an_https_fetch_without_a_git_program() {
     let fixture = common::repository();
     let sandbox = Sandbox::new(&fixture.temp.path().canonicalize().unwrap());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/repository.git", listener.local_addr().unwrap());
+    let url = format!("https://localhost:{}/repository.git", listener.local_addr().unwrap().port());
+    let (certificate, key) = identity();
+    let authority = sandbox.root.join("authority.pem");
+    std::fs::write(&authority, certificate.to_pem().unwrap()).unwrap();
+    let acceptor = tls_acceptor(&certificate, &key);
     fixture.repo.remote("origin", &url).unwrap();
     let asked = sandbox.root.join("helper-asked");
     let helper = sandbox.root.join("helper");
@@ -248,13 +245,15 @@ fn a_credential_helper_answers_an_http_fetch_without_a_git_program() {
     std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(EXECUTABLE)).unwrap();
     let mut config = fixture.repo.config().unwrap();
     config.set_str("credential.helper", helper.to_str().unwrap()).unwrap();
+    config.set_str("http.sslCAInfo", authority.to_str().unwrap()).unwrap();
     let (sent, received) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let request = request_of(&mut stream);
+            let mut stream = acceptor.accept(stream.unwrap()).unwrap();
+            let request = String::from_utf8_lossy(&read_request(&mut stream)).into_owned();
             let signed_in = request.lines().any(|line| line.ends_with(BASIC_ANN_ONE));
             let status = if signed_in {
+                sent.send(()).unwrap();
                 "404 Not Found"
             } else {
                 "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"fixture\""
@@ -262,9 +261,6 @@ fn a_credential_helper_answers_an_http_fetch_without_a_git_program() {
             let reply =
                 format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             stream.write_all(reply.as_bytes()).unwrap();
-            if signed_in {
-                sent.send(()).unwrap();
-            }
         }
     });
     let output = sandbox
@@ -276,7 +272,10 @@ fn a_credential_helper_answers_an_http_fetch_without_a_git_program() {
         .unwrap();
     let reply = String::from_utf8_lossy(&output.stdout);
     assert!(!output.status.success(), "{reply}");
-    assert!(received.try_recv().is_ok(), "the sign-in never reached the server: {reply}");
+    assert!(
+        received.recv_timeout(SERVER_WAIT).is_ok(),
+        "the sign-in never reached the server: {reply}"
+    );
     assert!(asked.exists());
     assert!(!sandbox.mark.exists());
 }

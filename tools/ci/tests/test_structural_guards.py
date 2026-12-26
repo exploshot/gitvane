@@ -163,13 +163,17 @@ class GitStartTests(unittest.TestCase):
 
     def test_a_started_git_fails(self):
         for source in ('Command::new("git")', 'command("/usr/bin/git-lfs")', 'program: OsStr::new("git"),',
-                       'const TOOL: &str = "git"; fn f() { command(TOOL); }'):
+                       'const TOOL: &str = "git"; fn f() { command(TOOL); }',
+                       'let tool = "git"; Command::new(tool)', 'let mut tool: &str = "git-lfs"; command(&tool)'):
             self.assertEqual(len(self.check(VIEW, source)), 1, source)
 
     def test_a_script_that_needs_git_fails(self):
         script = 'crates/providers/remote/src/probe.sh'
         self.assertEqual(len(self.check(script, 'command -v git >/dev/null\n')), 1)
         self.assertEqual(self.check(script, '[ -e "$entry/.git" ]\n'), [])
+        for line in ('if git -C "$entry" rev-parse; then :; fi\n', 'while ! git fetch; do :; done\n',
+                     'then /usr/bin/git pull\n'):
+            self.assertEqual(len(self.check(script, line)), 1, line)
 
     def test_an_absolute_or_joined_git_path_fails(self):
         for source in ('let tool = "/usr/local/bin/git";', 'format!("{directory}/git-lfs")',

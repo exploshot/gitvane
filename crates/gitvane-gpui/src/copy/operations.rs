@@ -118,6 +118,10 @@ pub fn conflict_unreadable(reason: &str) -> String {
     format!("Cannot be resolved here: {reason}")
 }
 
+pub fn conflict_stored_form(driver: &str) -> String {
+    format!("Shown as stored by filter {driver}: take ours or theirs")
+}
+
 pub const CONFLICT_BINARY: &str = "Binary or non-text content";
 pub const CONFLICT_ABSENT: &str = "Absent on this side";
 pub const CONFLICT_SIDES_UNVERIFIED: &str =

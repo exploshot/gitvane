@@ -35,7 +35,7 @@ use crate::lfs_pointer::{
 };
 use crate::lfs_server::LfsPermission;
 use crate::open_change::{IndexLock, is_ending};
-use crate::rebase::source_cleans;
+use crate::rebase::{private_clone_source, source_cleans};
 use crate::repository::git_err;
 use crate::worktree_encoding::{decode, encode, is_default};
 
@@ -497,6 +497,9 @@ struct Early {
 // A private clone shows filtered files as stored, so what is typed there
 // would be filtered twice. LFS keeps pointers as they are. NGG-4444.
 pub(crate) fn stored_form_filter(repo: &Repository, path: &Path) -> Result<Option<String>, Error> {
+    if private_clone_source(repo)?.is_none() {
+        return Ok(None);
+    }
     let failed = |error| git_err(OPERATION, error);
     let value = repo
         .get_attr_bytes(path, FILTER_SECTION, AttrCheckFlags::FILE_THEN_INDEX)
@@ -521,14 +524,18 @@ pub(crate) fn stored_form_filter(repo: &Repository, path: &Path) -> Result<Optio
 pub(crate) fn require_editable_form(repo: &Repository, path: &Path) -> Result<(), Error> {
     match stored_form_filter(repo, path)? {
         None => Ok(()),
-        Some(driver) => Err(Error::Git {
-            operation: OPERATION,
-            detail: format!(
-                "'{}' is shown as stored by filter '{driver}': choose ours or theirs, \
-                 edited text would be filtered twice",
-                path.display()
-            ),
-        }),
+        Some(driver) => Err(stored_form_refusal(path, &driver)),
+    }
+}
+
+pub(crate) fn stored_form_refusal(path: &Path, driver: &str) -> Error {
+    Error::Git {
+        operation: OPERATION,
+        detail: format!(
+            "'{}' is shown as stored by filter '{driver}': choose ours or theirs, \
+             edited text would be filtered twice",
+            path.display()
+        ),
     }
 }
 

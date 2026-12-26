@@ -1050,6 +1050,8 @@ fn a_filtered_file_in_the_private_clone_offers_only_the_sides() {
         }
         if configured_before {
             assert!(conflicts[0].editor.is_none(), "{conflicts:?}");
+            let marked = git_engine::stage_file(&worktree_path, FILE).expect_err("edited form");
+            assert!(marked.to_string().contains("filter 'upper'"), "{marked}");
             let refused = resolve(typed).expect_err("merged text");
             assert!(refused.to_string().contains("filter 'upper'"), "{refused}");
             resolve(ConflictResolutionChoice::Theirs).expect("theirs");

@@ -1240,6 +1240,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "repo.grant.regrant",
         "repo.settings.show",
         "repo.settings.set",
+        "remote.auto-fetch",
         "repo.path.canonicalize",
         "repo.path.probe",
         "remote-host.connect",

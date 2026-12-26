@@ -84,7 +84,7 @@ impl RepositoryView {
         state.last_start = Some(epoch_seconds(SystemTime::now()));
         state.running = true;
         let choice = self.fetch_choices.get(&key.1);
-        state.consented = matches!(choice, Some(AutomaticFetchChoice::Allowed { .. }));
+        state.consented |= matches!(choice, Some(AutomaticFetchChoice::Allowed { .. }));
         let request = FetchRequest {
             remote_name: key.1.clone(),
             refspecs: Vec::new(),

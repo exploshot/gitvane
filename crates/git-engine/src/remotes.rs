@@ -1735,7 +1735,7 @@ pub fn automatic_fetch_status(
     Ok(AutomaticFetchStatus { fetched_at, remotes })
 }
 
-fn unattended_fetch_refusal(
+pub(crate) fn unattended_fetch_refusal(
     config: &git2::Config,
     remote_name: &str,
     url: &str,
@@ -1782,7 +1782,10 @@ pub fn automatic_fetch_question(
 ) -> Result<Option<Box<AutomaticFetchQuestion>>, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
     let remote_name = validated_remote_name(remote_name)?;
-    let config = repo.config().map_err(|error| git_err(OP_FETCH, error))?;
+    let config = repo
+        .config()
+        .and_then(|mut config| config.snapshot())
+        .map_err(|error| git_err(OP_FETCH, error))?;
     let url =
         effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Fetch)?;
     if let Some(reason) = unattended_fetch_refusal(&config, &remote_name, &url)? {
@@ -1793,7 +1796,7 @@ pub fn automatic_fetch_question(
     }
     let context =
         SshContext { remote_name: Some(&remote_name), ..SshContext::new(&repo, environment) };
-    ssh_session::unattended_question(&url, context)
+    ssh_session::unattended_question(&url, &config, context)
 }
 
 pub fn fetch_remote(

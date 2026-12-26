@@ -673,7 +673,9 @@ pub(super) fn refusal(error: Error, otherwise: CompanionRejection) -> Error {
             | shared_errors::RevertFileRefusal::Occupied => Refused::LocalChangesInTheWay,
             _ => Refused::HostRefused,
         },
-        Error::AutomaticFetchRefused { .. } => Refused::RemoteNeedsComputer,
+        Error::AutomaticFetchRefused { .. } | Error::AutomaticFetchAsks { .. } => {
+            Refused::RemoteNeedsComputer
+        }
         Error::PullConflict { .. } | Error::RebaseConflict { .. } => Refused::PullConflicts,
         Error::StashMutationRefused { reason, .. } => match reason {
             StashMutationRefusal::NoLocalChanges => Refused::NothingToStash,

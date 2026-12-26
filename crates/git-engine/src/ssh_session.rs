@@ -31,7 +31,7 @@ use crate::credentials::{
     RemoteIdentity, RemoteIntent, SCHEME_SEPARATOR, SshTransport, USERINFO_SEPARATOR, up_to,
 };
 use crate::git_environment::{inherited_config_variables, optional_config};
-use crate::remote_guard::url_without_userinfo;
+use crate::remotes::unattended_fetch_refusal;
 
 #[path = "ssh_session/terminal_foreground.rs"]
 mod terminal_foreground;
@@ -153,10 +153,17 @@ impl<'a> SshSession<'a> {
             }
             None => Config::open_default(),
         }
+        .and_then(|mut config| config.snapshot())
         .map_err(|error| crate::repository::git_err(SSH, error))?;
         let mut command = ssh_command(&policy, &config)?;
         if source.unattended() {
             let remote_name = context.remote_name.ok_or_else(transport_failed)?;
+            if let Some(reason) = unattended_fetch_refusal(&config, remote_name, url)? {
+                return Err(Error::AutomaticFetchRefused {
+                    remote_name: remote_name.to_owned(),
+                    reason,
+                });
+            }
             let (prepared, question) = unattended_ssh(command, &config, url, context)?;
             if let Some(question) = question {
                 let allowed = AutomaticFetchChoice::Allowed { digest: question.digest.clone() };
@@ -522,12 +529,11 @@ fn ssh_command(policy: &SshTransport, config: &Config) -> Result<SshCommand, Err
 
 pub(crate) fn unattended_question(
     url: &str,
+    config: &Config,
     context: SshContext<'_, '_>,
 ) -> Result<Option<Box<AutomaticFetchQuestion>>, Error> {
-    let repo = context.repo.ok_or_else(transport_failed)?;
-    let config = repo.config().map_err(|error| crate::repository::git_err(SSH, error))?;
-    let command = ssh_command(&SshTransport::UserConfig, &config)?;
-    Ok(unattended_ssh(command, &config, url, context)?.1)
+    let command = ssh_command(&SshTransport::UserConfig, config)?;
+    Ok(unattended_ssh(command, config, url, context)?.1)
 }
 
 fn unattended_ssh(
@@ -574,7 +580,7 @@ fn unattended_ssh(
     let question = (own_command.is_some() || route.is_some() || agent.is_some()).then(|| {
         let parts = [Some(url), own_command.as_deref(), route.as_deref(), agent.as_deref()];
         Box::new(AutomaticFetchQuestion {
-            address: url_without_userinfo(url),
+            address: shown_address(url),
             digest: question_digest(parts),
             command: own_command,
             route,
@@ -582,6 +588,23 @@ fn unattended_ssh(
         })
     });
     Ok((SshCommand { line, shell: true }, question))
+}
+
+fn shown_address(url: &str) -> String {
+    let Some((scheme, remainder)) = url.split_once(SCHEME_SEPARATOR) else {
+        return url.to_owned();
+    };
+    let (authority, path) = match remainder.find(PATH_SEPARATOR) {
+        Some(index) => remainder.split_at(index),
+        None => (remainder, ""),
+    };
+    match authority.rsplit_once(USERINFO_SEPARATOR) {
+        Some((userinfo, host)) => format!(
+            "{scheme}{SCHEME_SEPARATOR}{}{USERINFO_SEPARATOR}{host}{path}",
+            up_to(userinfo, PORT_SEPARATOR)
+        ),
+        None => url.to_owned(),
+    }
 }
 
 fn repository_value(config: &Config, key: &str) -> Result<Option<String>, Error> {

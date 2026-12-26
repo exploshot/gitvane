@@ -1,4 +1,5 @@
 use shared_errors::AutomaticFetchQuestion;
+use shared_types::text_safety::escape_control;
 pub const MESSAGES_TITLE: &str = "Messages";
 pub const MESSAGES_EMPTY: &str = "No messages";
 pub const TOAST_DISMISS: &str = "Dismiss notification";
@@ -73,19 +74,19 @@ pub fn automatic_fetch_question(repository: &str, remote: &str) -> String {
 }
 
 pub fn automatic_fetch_question_detail(question: &AutomaticFetchQuestion) -> String {
-    let mut lines = vec![question.address.clone()];
+    let mut lines = vec![escape_control(&question.address)];
     if let Some(agent) = &question.agent {
         lines.push(if agent.to_ascii_lowercase().contains(PASSWORD_MANAGER_MARKER) {
             "1Password may ask you to approve the key.".to_owned()
         } else {
-            format!("Your SSH agent may ask you to approve the key: {agent}")
+            format!("Your SSH agent may ask you to approve the key: {}", escape_control(agent))
         });
     }
     if let Some(command) = &question.command {
-        lines.push(format!("This remote runs its own command: {command}"));
+        lines.push(format!("This remote runs its own command: {}", escape_control(command)));
     }
     if let Some(route) = &question.route {
-        lines.push(format!("Your SSH settings reach it through: {route}"));
+        lines.push(format!("Your SSH settings reach it through: {}", escape_control(route)));
     }
     lines.join("\n")
 }

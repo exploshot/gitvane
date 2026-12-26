@@ -344,6 +344,7 @@ const EXCLUDED_REPOSITORY_TOOLS: [&str; 10] = [
     "repo.grant",
     "repo.settings.show",
     "repo.settings.set",
+    "remote.auto-fetch",
 ];
 const EXCLUDED_OPERATOR_TOOLS: [&str; 20] = [
     "stash.unmark",

@@ -58,11 +58,17 @@ impl FetchRemote {
     }
 
     fn choose(self, choice: Option<AutomaticFetchChoice>, cx: &mut App) {
+        let consented = matches!(choice, Some(AutomaticFetchChoice::Allowed { .. }));
         let saving =
             self.runtime.set_automatic_fetch_choice(self.path.clone(), self.remote.clone(), choice);
         let key = automatic_fetch_key(&self.common, &self.remote);
         self.messages.update(cx, |messages, cx| messages.dismiss_key(&key, cx));
-        cx.default_global::<FetchHistory>().0.remove(&(self.common, self.remote));
+        let history = &mut cx.default_global::<FetchHistory>().0;
+        let remote = (self.common, self.remote);
+        history.remove(&remote);
+        if consented {
+            history.entry(remote).or_default().consented = true;
+        }
         let messages = self.messages;
         cx.spawn(async move |cx: &mut AsyncApp| {
             if let Err(error) = saving.await {

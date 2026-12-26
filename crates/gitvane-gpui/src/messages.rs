@@ -1036,14 +1036,13 @@ impl MessageCentre {
         &mut self,
         key: MessageKey,
         summary: String,
-        detail: &str,
+        detail: String,
         answers: ToastAction,
         cx: &mut Context<Self>,
     ) {
         self.dismiss_key(&key, cx);
-        let lines: Vec<String> = detail.lines().map(escape_control).collect();
-        let origin = MessageOrigin::keyed(key, None);
-        let detail = Some(lines.join("\n"));
+        let origin = MessageOrigin { detail_in_body: true, ..MessageOrigin::keyed(key, None) };
+        let detail = Some(detail);
         self.publish(origin, MessageSeverity::Warning, summary.into(), detail, Some(answers), cx);
     }
 

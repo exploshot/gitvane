@@ -5,6 +5,22 @@ pub fn is_bidi_control(character: char) -> bool {
     )
 }
 
+pub fn needs_escape(character: char) -> bool {
+    character.is_control() || is_invisible_format(character)
+}
+
+pub fn escape_control(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        if needs_escape(character) {
+            escaped.extend(character.escape_debug());
+        } else {
+            escaped.push(character);
+        }
+    }
+    escaped
+}
+
 pub fn is_invisible_format(character: char) -> bool {
     is_bidi_control(character)
         || matches!(

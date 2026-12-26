@@ -204,6 +204,13 @@ pub enum PathDisplay {
 
 impl PathDisplay {
     pub fn path(&self, value: &str) -> Result<String, Failure> {
+        match git_engine::readable_path(value) {
+            Some(name) => Ok(git_engine::marked_name(&self.relative(&name)?)),
+            None => self.relative(value),
+        }
+    }
+
+    fn relative(&self, value: &str) -> Result<String, Failure> {
         let Self::CurrentDirectory { root, directory } = self else {
             return Ok(value.to_owned());
         };

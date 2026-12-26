@@ -26,7 +26,7 @@ const HISTORY_LIMIT: &str = "file history exceeds the commit limit";
 const NON_UTF8_PATH: &str = "tracked path is not UTF-8";
 const INVALID_TEXT: &str = "file is not UTF-8 text";
 const LINE_MISSING: &str = "blame line is missing";
-const TOO_MANY_LINES: &str = "file has too many lines to blame";
+const TOO_MANY_LINES: &str = "it has more than 10,000 lines, so GitVane does not show who changed each line; its history shows the changes";
 const MAX_TRACKED_FILES: usize = 1_000_000;
 const TOO_MANY_FILES: &str = "repository has too many tracked files";
 const REPOSITORY_ROOT: &str = ".";
@@ -233,7 +233,7 @@ pub fn list_files(
         pathspec
             .matches_path(Path::new(&*String::from_utf8_lossy(&file.path)), PathspecFlags::USE_CASE)
     }) {
-        selected.insert(utf8_path(&file.path)?);
+        selected.insert(crate::path_identity::encode(&file.path));
     }
     Ok(selected.into_iter().collect())
 }

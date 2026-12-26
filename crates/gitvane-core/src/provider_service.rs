@@ -1306,7 +1306,7 @@ impl ProviderService {
             )
         };
         if let Some(session) = &session {
-            session.retire().await?;
+            session.remove().await?;
         }
         if let Err(error) = self.sql.delete_conditional_validators_for_scope(id.to_string()).await {
             if session.is_some() {

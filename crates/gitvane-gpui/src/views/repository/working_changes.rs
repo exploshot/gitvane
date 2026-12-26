@@ -126,10 +126,10 @@ impl RepositoryView {
             return;
         };
         let side = row.group;
-        let title = row.entry.title.clone();
+        let path = row.entry.path.clone();
         self.supersede_reveal();
         self.open_diff(cx);
-        self.pending_file = Some(title);
+        self.pending_file = Some(path);
         self.clear_selection();
         self.load_working_diff(side, cx);
         self.select_dependency_file();

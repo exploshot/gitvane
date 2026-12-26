@@ -26,6 +26,7 @@ use crate::element_ids::{
     JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID, KEY_J, KEY_K, KEY_SPACE,
 };
 use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
+use crate::messages::{MessageSeverity, ToastAction};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     CardKey, CardMove, IssueTarget, IssuesAction, IssuesBody, IssuesModel, ProviderReference,
@@ -37,7 +38,7 @@ use crate::organisms::{
 };
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{ISSUES_LIST_CONTEXT, IssueOpenInProvider, IssueStartWork};
-use crate::theme;
+use crate::theme::{self, local_branch_ref};
 use crate::views::{load_when_settled, open_external};
 
 const UNDATED_ISSUE_STAMP: i64 = i64::MIN;
@@ -1067,17 +1068,50 @@ impl RepositoryView {
         operation: MutationOperation,
         cx: &mut Context<Self>,
     ) {
+        let created = match &operation {
+            MutationOperation::CreateBranch { request } => Some(request.branch_name.clone()),
+            _ => None,
+        };
         let working = self.runtime.mutate_all(self.path.clone(), vec![operation]);
         self.spawn_issue_write(
             copy::JOB_STARTING_ISSUE_WORK,
             copy::ISSUE_BRANCH_FAILED,
             working,
-            |view, _, cx| {
-                view.announce(copy::ISSUE_BRANCH_CREATED, cx);
+            move |view, _, cx| {
+                view.offer_branch_switch(created, cx);
                 view.reload(cx);
             },
             cx,
         );
+    }
+
+    fn offer_branch_switch(&mut self, branch: Option<String>, cx: &mut Context<Self>) {
+        let view = cx.entity().downgrade();
+        let origin = self.path.clone();
+        let line = match &branch {
+            Some(branch) => {
+                let repository = copy::hide_home(&origin.display().to_string());
+                copy::issue_branch_created(branch, &repository)
+            }
+            None => copy::ISSUE_BRANCH_CREATED.to_owned(),
+        };
+        let switch = branch.map(|branch| {
+            ToastAction::new(copy::ISSUE_BRANCH_SWITCH, move |_, cx| {
+                if let Some(view) = view.upgrade() {
+                    let full_name = local_branch_ref(&branch);
+                    view.update(cx, |view, cx| {
+                        if view.path == origin {
+                            view.switch_to_ref(&full_name, true, cx)
+                        } else {
+                            view.warn(copy::REFUSAL_TARGET_CHANGED, None, cx)
+                        }
+                    });
+                }
+            })
+        });
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(MessageSeverity::Info, line, None, switch, cx)
+        });
     }
 
     pub(super) fn issues_panel(

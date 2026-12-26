@@ -59,7 +59,6 @@ pub(crate) const GITLINK_MODE: u32 = 0o160_000;
 const OWNER_EXECUTE_BIT: u32 = 0o100;
 const GIT_DIRECTORY_NAME: &str = ".git";
 
-const NO_WORKDIR: &str = "repository has no working directory";
 const MALFORMED_METADATA: &str = "discard entry metadata could not be parsed";
 const MISSING_TREES: &str = "discard entry is missing one of its trees";
 
@@ -171,7 +170,7 @@ fn blob_size(repo: &Repository, oid: Oid) -> Result<u64, Error> {
 }
 
 fn workdir(repo: &Repository) -> Result<&Path, Error> {
-    repo.workdir().ok_or_else(|| unsavable(NO_WORKDIR))
+    repo.workdir().ok_or_else(|| unsavable(shared_errors::BARE_REPOSITORY_SENTENCE))
 }
 
 fn occupant(root: &Path, relative: &Path) -> Result<Option<(PathBuf, Metadata)>, Error> {

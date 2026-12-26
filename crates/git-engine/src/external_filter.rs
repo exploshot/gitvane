@@ -13,7 +13,10 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use git2::{AttrCheckFlags, Config, FilterDirection, ObjectType, Oid, Repository, Tree};
+use git2::{
+    AttrCheckFlags, Config, DiffOptions, FilterDirection, Index, ObjectType, Oid, Repository,
+    StatusOptions, Statuses, Tree,
+};
 use rustix::io::{Errno, retry_on_intr};
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use shared_errors::{Error, LfsDownloadRefusal};
@@ -221,6 +224,31 @@ pub(crate) fn with_clean_filters<T>(
     run: impl FnOnce() -> Result<T, Error>,
 ) -> Result<T, Error> {
     with_filters(repo, environment, FilterUse::Compare, &|| Ok(()), run)
+}
+
+pub(crate) fn filtered_statuses<'repo>(
+    repo: &'repo Repository,
+    operation: &'static str,
+    options: &mut StatusOptions,
+) -> Result<Statuses<'repo>, Error> {
+    with_clean_filters(repo, GitEnvironmentPolicy::ScrubInherited, || {
+        repo.statuses(Some(options)).map_err(|error| git_err(operation, error))
+    })
+}
+
+pub(crate) fn worktree_differs(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    operation: &'static str,
+    index: Option<&Index>,
+    options: &mut DiffOptions,
+) -> Result<bool, Error> {
+    with_clean_filters(repo, environment, || {
+        let diff = repo
+            .diff_index_to_workdir(index, Some(options))
+            .map_err(|error| git_err(operation, error))?;
+        Ok(diff.deltas().next().is_some())
+    })
 }
 
 pub(crate) fn with_filters<T>(

@@ -10,6 +10,8 @@ use shared_types::{StackOperationId, StackRefreshedCheckout};
 #[cfg(not(target_os = "macos"))]
 use crate::checkout_filters::require_unfiltered_checkout;
 use crate::discard::marked_changes;
+use crate::external_filter::{filtered_statuses, with_clean_filters};
+use crate::git_environment::GitEnvironmentPolicy;
 use crate::native_rebase::added_path_collision;
 use crate::path_identity::encode;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
@@ -487,8 +489,7 @@ pub(super) fn require_clean_checkouts(
             .include_ignored(false)
             .recurse_untracked_dirs(true)
             .update_index(false);
-        let statuses =
-            repository.statuses(Some(&mut options)).map_err(|err| git_err(OPERATION, err))?;
+        let statuses = filtered_statuses(&repository, OPERATION, &mut options)?;
         if statuses.iter().any(|entry| entry.status() != Status::CURRENT) {
             return Err(rejected(StackRejection::CheckedOutBranchDirty {
                 branch_name: checkout.branch_name.clone(),
@@ -729,10 +730,13 @@ fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {
     };
     let mut diff_options = DiffOptions::new();
     diff_options.update_index(false);
-    let diff = repository
-        .diff_tree_to_workdir_with_index(Some(&tree), Some(&mut diff_options))
-        .map_err(|err| git_err(OPERATION, err))?;
-    let workdir_holds_stale = diff.deltas().next().is_none();
+    let clean = GitEnvironmentPolicy::ScrubInherited;
+    let workdir_holds_stale = with_clean_filters(repository, clean, || {
+        let diff = repository
+            .diff_tree_to_workdir_with_index(Some(&tree), Some(&mut diff_options))
+            .map_err(|err| git_err(OPERATION, err))?;
+        Ok(diff.deltas().next().is_none())
+    })?;
     let head_tree = repository
         .head()
         .and_then(|head| head.peel_to_tree())
@@ -742,12 +746,12 @@ fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {
         .and_then(|mut index| index.write_tree_to(repository))
         .map_err(|err| git_err(OPERATION, err))?
         == tree.id();
-    let workdir_holds_head = repository
-        .diff_tree_to_workdir(Some(&head_tree), Some(&mut diff_options))
-        .map_err(|err| git_err(OPERATION, err))?
-        .deltas()
-        .next()
-        .is_none();
+    let workdir_holds_head = with_clean_filters(repository, clean, || {
+        let diff = repository
+            .diff_tree_to_workdir(Some(&head_tree), Some(&mut diff_options))
+            .map_err(|err| git_err(OPERATION, err))?;
+        Ok(diff.deltas().next().is_none())
+    })?;
     if !workdir_holds_stale && !(index_holds_stale && workdir_holds_head) {
         return Ok(false);
     }

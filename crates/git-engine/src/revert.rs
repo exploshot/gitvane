@@ -8,6 +8,7 @@ use crate::commit_writer::{
     CleanUp, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource, commit_index,
 };
 use crate::diff::tree_diff;
+use crate::external_filter::filtered_statuses;
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::open_change::OpenChange;
 use crate::operation_state::WorktreeRef;
@@ -527,7 +528,7 @@ fn has_uncommitted_changes(repo: &Repository) -> Result<bool, Error> {
         .exclude_submodules(true)
         .update_index(false);
     crate::tree_switch::index_of_present_files(repo)?;
-    let statuses = repo.statuses(Some(&mut options)).map_err(|err| git_err(REVERT, err))?;
+    let statuses = filtered_statuses(repo, REVERT, &mut options)?;
     Ok(statuses.iter().any(|entry| entry.status() != Status::CURRENT))
 }
 

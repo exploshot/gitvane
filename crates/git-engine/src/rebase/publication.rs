@@ -1,5 +1,6 @@
 use super::*;
 
+use crate::external_filter::{filtered_statuses, worktree_differs};
 use crate::notes_rewrite::{NotesRewrite, rewrite_notes};
 use crate::programs::hooks::{HookCall, HookName, HookOutcome, run_hook};
 
@@ -114,10 +115,10 @@ pub(super) fn validate_source_tip(
     Ok(())
 }
 
-pub(crate) fn source_has_pending_changes(repository: &Repository) -> Result<bool, git2::Error> {
+pub(crate) fn source_has_pending_changes(repository: &Repository) -> Result<bool, Error> {
     let mut options = git2::StatusOptions::new();
     options.include_untracked(false).include_ignored(false).update_index(false);
-    let statuses = repository.statuses(Some(&mut options))?;
+    let statuses = filtered_statuses(repository, REBASE_CHECKOUT_STEP, &mut options)?;
     Ok(!statuses.is_empty())
 }
 
@@ -130,10 +131,7 @@ fn dirty_source_detail(source: &Repository) -> Result<String, Error> {
 }
 
 pub(super) fn require_clean_source(repository: &Repository) -> Result<(), Error> {
-    if source_has_pending_changes(repository)
-        .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?
-        || repository_operation_in_progress(repository)?
-    {
+    if source_has_pending_changes(repository)? || repository_operation_in_progress(repository)? {
         return Err(rebase_error(REBASE_CHECKOUT_STEP, dirty_source_detail(repository)?));
     }
     Ok(())
@@ -145,10 +143,14 @@ fn checkout_matches(repository: &Repository, tree: &git2::Tree<'_>) -> Result<bo
     let index_diff = repository
         .diff_tree_to_index(Some(tree), None, None)
         .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
-    let workdir_diff = repository
-        .diff_index_to_workdir(None, Some(&mut options))
-        .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
-    Ok(index_diff.deltas().len() == 0 && workdir_diff.deltas().len() == 0)
+    let edited = worktree_differs(
+        repository,
+        GitEnvironmentPolicy::ScrubInherited,
+        REBASE_CHECKOUT_STEP,
+        None,
+        &mut options,
+    )?;
+    Ok(index_diff.deltas().len() == 0 && !edited)
 }
 
 pub(super) fn sequencer_recovery_ref(directory: &Path, suffix: &str) -> Result<String, Error> {

@@ -1082,6 +1082,7 @@ fn filtered_abort(twin: &TwinRepos, operation: &str) {
             real_git(path, &["add", "a.bin"]);
             commit_file(path, "file", "upstream\n", "upstream");
         });
+        fs::write(path.join("a.bin"), "R:1\n").expect("same content, newer time");
     });
     let ours = twin.gitvane_path.to_str().expect("utf-8 path");
     let policy = GitEnvironmentPolicy::HonourCaller;
@@ -1095,7 +1096,10 @@ fn filtered_abort(twin: &TwinRepos, operation: &str) {
             let upstream = real_git(&twin.gitvane_path, &["rev-parse", "upstream"]);
             cherry_pick_commits(ours, &[upstream], policy).expect("a stopped cherry-pick");
         }
-        _ => assert!(start(&twin.gitvane_path).is_err()),
+        _ => {
+            let stopped = start(&twin.gitvane_path);
+            assert!(matches!(stopped, Err(Error::RebaseConflict { .. })), "{stopped:?}");
+        }
     }
     both(twin, |path| {
         assert_eq!(fs::read_to_string(path.join("a.bin")).expect("filtered file"), "R:2\n");

@@ -8,6 +8,7 @@ pub use shared_types::LocalCheckVerdict;
 use crate::commit_writer::{
     CleanUp, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource, commit_index,
 };
+use crate::external_filter::filtered_statuses;
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::local_pull_request::LOCAL_PULL_REQUEST_REF_PREFIX;
 use crate::local_pull_request::{
@@ -681,9 +682,8 @@ fn target_worktree(repo_path: &str, target_branch: &str) -> Result<Option<Target
         let repository = open_repository(&worktree.path)?;
         let mut options = StatusOptions::new();
         options.include_untracked(true).recurse_untracked_dirs(true).update_index(false);
-        let statuses = repository
-            .statuses(Some(&mut options))
-            .map_err(|error| git_err("inspect_local_merge_worktree", error))?;
+        let statuses =
+            filtered_statuses(&repository, "inspect_local_merge_worktree", &mut options)?;
         if statuses.len() > MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES {
             return Err(validation("local merge worktree status exceeds its entry limit"));
         }

@@ -19,6 +19,7 @@ use crate::{
         RawIdentity, commit_hook_environment, commit_index, identity, set_date,
         write_commit_object,
     },
+    external_filter::worktree_differs,
     git_environment::GIT_REFLOG_ACTION_ENV,
     merge_options::MergeOptions,
     native_rebase::refuse_untracked_in_the_way,
@@ -153,7 +154,7 @@ pub(crate) fn start(
     hook(repo, policy, HookName::PreRebase, vec![request.upstream.to_string().into()], None, true)?;
     let _environment = HookEnvironment::add([("GIT_SEQUENCE_EDITOR", ":".into())]);
     if !autostash {
-        require_clean(repo)?;
+        require_clean(repo, policy)?;
     }
     prepare_rebase_checkout(repo, policy, request.onto, &commits)?;
     let change = OpenChange::begin(OPERATION)?;
@@ -790,7 +791,9 @@ impl Session<'_> {
     }
 
     fn complete_stop(&self) -> Result<(), Error> {
-        let Some(bytes) = self.files.read("stopped-sha")? else { return require_clean(self.repo) };
+        let Some(bytes) = self.files.read("stopped-sha")? else {
+            return require_clean(self.repo, self.policy);
+        };
         let original = parse_oid(&bytes)?;
         let current = head(self.repo)?;
         let index = tree_switch::index_of_present_files(self.repo)?;
@@ -812,11 +815,8 @@ impl Session<'_> {
         }
         let mut unstaged_options = git2::DiffOptions::new();
         unstaged_options.ignore_submodules(true);
-        let unstaged = self
-            .repo
-            .diff_index_to_workdir(Some(&index), Some(&mut unstaged_options))
-            .map_err(git_failure)?;
-        if unstaged.deltas().next().is_some() {
+        if worktree_differs(self.repo, self.policy, OPERATION, Some(&index), &mut unstaged_options)?
+        {
             return Err(failure("rebase cannot continue: you have unstaged changes"));
         }
         let staged = self.staged_change(&index)?;
@@ -1100,7 +1100,7 @@ impl Session<'_> {
             )));
         }
         self.repo.index().and_then(|mut index| index.read(true)).map_err(git_failure)?;
-        require_clean(self.repo)
+        require_clean(self.repo, self.policy)
     }
 
     fn label(&self, label: &str) -> Result<(), Error> {
@@ -1672,15 +1672,14 @@ fn read_oid(files: &StateDirectory, name: &str) -> Result<Oid, Error> {
     parse_oid(&required(files, name)?)
 }
 
-fn require_clean(repo: &Repository) -> Result<(), Error> {
+fn require_clean(repo: &Repository, policy: GitEnvironmentPolicy) -> Result<(), Error> {
     let commit = repo.head().and_then(|head| head.peel_to_commit()).map_err(git_failure)?;
     let tree = commit.tree().map_err(git_failure)?;
     tree_switch::require_index_matches(repo, tree.id())?;
     let index = tree_switch::index_of_present_files(repo)?;
     let mut options = git2::DiffOptions::new();
     options.ignore_submodules(true);
-    let diff = repo.diff_index_to_workdir(Some(&index), Some(&mut options)).map_err(git_failure)?;
-    if diff.deltas().next().is_some() {
+    if worktree_differs(repo, policy, OPERATION, Some(&index), &mut options)? {
         return Err(failure("rebase requires a clean working tree or autostash"));
     }
     Ok(())

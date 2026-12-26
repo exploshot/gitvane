@@ -11,6 +11,7 @@ use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
 use crate::{
     StructuralPolicy, caller_config,
     conflicts::{ConflictPathsError, conflicted_index_paths},
+    external_filter::worktree_differs,
     git_environment::GitEnvironmentPolicy,
     open_change::OpenChange,
     rebase::{
@@ -216,7 +217,7 @@ fn run_native_rebase_with_autostash(
             .graph_descendant_of(expected_head, replay_base)
             .map_err(|error| git_err(OPERATION, error))?;
     if !replay_base_in_history {
-        preflight_untracked_collision(&repo, expected_head, replay_base)?;
+        preflight_untracked_collision(&repo, environment, expected_head, replay_base)?;
     }
     if let Some(path) = replay_collision(&repo, expected_head, upstream, newbase)? {
         return Err(collision(&path));
@@ -455,7 +456,12 @@ fn occupant(
     Ok(None)
 }
 
-fn preflight_untracked_collision(repo: &Repository, head: Oid, target: Oid) -> Result<(), Error> {
+fn preflight_untracked_collision(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    head: Oid,
+    target: Oid,
+) -> Result<(), Error> {
     let head_tree = repo
         .find_commit(head)
         .and_then(|commit| commit.tree())
@@ -466,10 +472,8 @@ fn preflight_untracked_collision(repo: &Repository, head: Oid, target: Oid) -> R
     let mut options = DiffOptions::new();
     options.update_index(false);
     let index = crate::tree_switch::index_of_present_files(repo)?;
-    let unstaged = repo
-        .diff_index_to_workdir(Some(&index), Some(&mut options))
-        .map_err(|error| git_err(OPERATION, error))?;
-    if staged.deltas().next().is_some() || unstaged.deltas().next().is_some() {
+    let unstaged = worktree_differs(repo, environment, OPERATION, Some(&index), &mut options)?;
+    if staged.deltas().next().is_some() || unstaged {
         return Ok(());
     }
     let tree = match repo.find_object(target, None).and_then(|object| object.peel_to_tree()) {

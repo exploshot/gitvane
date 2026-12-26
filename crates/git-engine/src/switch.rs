@@ -12,7 +12,7 @@ use shared_types::{
 };
 
 use crate::discard::replaced_by_decomposed_name;
-use crate::external_filter::with_clean_filters;
+use crate::external_filter::filtered_statuses;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 use crate::tree_switch::with_names_as_on_disk;
@@ -130,7 +130,7 @@ fn blockers(
     let (exactly_tracked, statuses) = with_names_as_on_disk(repo, || {
         let index = crate::tree_switch::index_of_present_files(repo)?;
         let tracked: BTreeSet<Vec<u8>> = index.iter().map(|entry| entry.path).collect();
-        Ok((tracked, clean_statuses(repo, &mut options)?))
+        Ok((tracked, filtered_statuses(repo, SWITCH, &mut options)?))
     })?;
     let mut blockers = Blockers::default();
     let mut mergeable = true;
@@ -177,15 +177,6 @@ fn blockers(
             None => blockers.tracked.is_empty(),
         };
     Ok(blockers)
-}
-
-fn clean_statuses<'repo>(
-    repo: &'repo Repository,
-    options: &mut StatusOptions,
-) -> Result<Statuses<'repo>, Error> {
-    with_clean_filters(repo, crate::GitEnvironmentPolicy::ScrubInherited, || {
-        repo.statuses(Some(options)).map_err(|error| git_err(SWITCH, error))
-    })
 }
 
 fn overlaps(changed: &BTreeSet<String>, path: &str) -> bool {
@@ -586,7 +577,7 @@ fn integration_blockers(
     let mut found = blockers(repo, from, diff_base, to)?;
     let mut options = StatusOptions::new();
     options.update_index(false);
-    let statuses = with_names_as_on_disk(repo, || clean_statuses(repo, &mut options))?;
+    let statuses = with_names_as_on_disk(repo, || filtered_statuses(repo, SWITCH, &mut options))?;
     let mut listed: BTreeSet<String> = found.tracked.iter().cloned().collect();
     for entry in statuses.iter() {
         let staged = Status::INDEX_NEW

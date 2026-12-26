@@ -5,6 +5,7 @@ use shared_types::{CherryPickOutcome, CommitOutcome};
 use crate::commit_writer::{
     CleanUp, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource, RawIdentity, commit_index,
 };
+use crate::external_filter::filtered_statuses;
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::open_change::OpenChange;
 use crate::operation_state::SequencerFiles;
@@ -388,7 +389,7 @@ fn require_clean_worktree(repo: &Repository) -> Result<(), Error> {
     let mut options = StatusOptions::new();
     options.include_untracked(false).include_ignored(false).update_index(false);
     crate::tree_switch::index_of_present_files(repo)?;
-    let statuses = repo.statuses(Some(&mut options)).map_err(|error| git_err(OPERATION, error))?;
+    let statuses = filtered_statuses(repo, OPERATION, &mut options)?;
     if statuses.iter().any(|entry| entry.status() != Status::CURRENT) {
         return Err(validation_error(DIRTY_WORKTREE));
     }

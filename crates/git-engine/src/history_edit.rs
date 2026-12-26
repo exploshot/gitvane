@@ -70,9 +70,7 @@ pub fn preview_drop_commit(
             }
         }
     }
-    if source_has_pending_changes(&repository).map_err(|err| git_err(DROP_PREVIEW, err))?
-        || repository_operation_in_progress(&repository)?
-    {
+    if source_has_pending_changes(&repository)? || repository_operation_in_progress(&repository)? {
         blockers.push(ConsequenceBlocker::DirtyWorktree);
     }
     Ok(OperationConsequence {

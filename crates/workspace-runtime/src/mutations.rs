@@ -147,7 +147,7 @@ pub enum MutationOperation {
         keep_other_branches: bool,
     },
     ContinueNativeRebase {
-        message: Option<String>,
+        message: Option<RebaseStepMessage>,
     },
     SkipNativeRebase {},
     AbortNativeRebase {

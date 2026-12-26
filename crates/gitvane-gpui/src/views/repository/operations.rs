@@ -861,6 +861,14 @@ impl RepositoryView {
         let retry_path = path.clone();
         let before = self.rewritten_from(&path, &operations);
         let working = self.runtime.mutate_all(path, operations);
+        let ends_step = retry_operations.iter().any(|operation| {
+            matches!(
+                operation,
+                MutationOperation::ContinueNativeRebase { .. }
+                    | MutationOperation::SkipNativeRebase {}
+                    | MutationOperation::AbortNativeRebase { .. }
+            )
+        });
         let merges_message = retry_operations.iter().any(|operation| {
             matches!(operation, MutationOperation::ContinueMerge { message: Some(_), .. })
         });
@@ -917,7 +925,7 @@ impl RepositoryView {
                             .is_some_and(|shown| shown.scope() == scope)
                     });
                     let completed = matches!(outcome, OperationOutcome::Completed);
-                    if completed {
+                    if completed && ends_step {
                         view.step_edit = None;
                     }
                     if merged {

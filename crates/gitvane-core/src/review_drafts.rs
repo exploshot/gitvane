@@ -1031,22 +1031,28 @@ impl AnchorReconciliationPlan {
             .collect()
     }
 
-    fn unplaced_reason(&self, workdir: &str) -> Result<Option<&'static str>, Error> {
+    fn unplaced_reason(&self, workdir: &str) -> Result<Option<String>, Error> {
+        let mut gone = false;
+        let mut removed = false;
         for request in self.stale_requests() {
             if !holds_commit(workdir, &request.previous_oid)? {
-                return Ok(Some(REVIEW_DRAFT_COMMIT_GONE));
+                gone = true;
+            } else if request.side == shared_types::DiffSide::Old {
+                removed = true;
             }
         }
-        let removed = self.anchors.iter().any(|planned| {
-            matches!(planned, PlannedAnchor::Stale { request, .. }
-                if request.side == shared_types::DiffSide::Old)
-        });
-        match &self.base_tip {
-            Some(tip) if removed && !holds_commit(workdir, tip)? => {
-                Ok(Some(REVIEW_DRAFT_BASE_UNFETCHED))
-            }
-            _ => Ok(None),
-        }
+        let unfetched = match &self.base_tip {
+            Some(tip) if removed => !holds_commit(workdir, tip)?,
+            _ => false,
+        };
+        let reasons: Vec<&str> = [
+            gone.then_some(REVIEW_DRAFT_COMMIT_GONE),
+            unfetched.then_some(REVIEW_DRAFT_BASE_UNFETCHED),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        Ok((!reasons.is_empty()).then(|| reasons.join(". ")))
     }
 
     fn place(&mut self, workdir: &str) -> Result<(), Error> {
@@ -1606,7 +1612,7 @@ pub async fn settle_review_draft(
         Err(Error::Validation { reason }) if reason.starts_with(STALE_ANCHOR_PLAN) => Ok(()),
         Err(error) => Err(error),
         Ok(_) => match unplaced {
-            Some(reason) => Err(refused(reason)),
+            Some(reason) => Err(Error::Validation { reason }),
             None => Ok(()),
         },
     }

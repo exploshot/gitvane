@@ -3,7 +3,6 @@ use std::rc::Rc;
 use gitvane_core::new_pull_request::{
     HeadChoice, HeadState, PullRequestOffer, PullRequestRequests, PullRequestSubmission,
 };
-use gpui::prelude::*;
 use gpui::{AnyElement, Context};
 use shared_errors::Result;
 use shared_types::provider::{ProviderRepository, ProviderReviewerCandidate};

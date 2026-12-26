@@ -3,9 +3,8 @@ use shared_types::provider::{
     ProviderPullRequestAction, ProviderPullRequestActionRequest, ProviderRepository,
 };
 
-use crate::provider_service::{
-    ProviderService, change_standing_on_provider, run_provider_pull_request_action_impl,
-};
+use crate::provider_commands::run_provider_pull_request_action_impl;
+use crate::provider_service::{ProviderService, change_standing_on_provider};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestText {

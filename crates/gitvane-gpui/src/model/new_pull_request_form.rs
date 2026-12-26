@@ -178,7 +178,7 @@ impl NewPullRequestForm {
         let target = target(&offer);
         match &self.offer {
             Some(held) if self::target(held) == target => {
-                if held.repository != offer.repository {
+                if held.repository.remote_id != offer.repository.remote_id {
                     self.reviewer_found.clear();
                 }
             }

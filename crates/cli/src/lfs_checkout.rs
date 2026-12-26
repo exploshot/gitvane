@@ -1,6 +1,7 @@
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
+use clap::Args;
 use git_engine::{LeftPointer, LfsFile, LfsPermission};
 use gitvane_core::lfs_checkout::{
     LfsReports, install_lfs_checkout, left_pointer_lines, split_questions,
@@ -8,7 +9,7 @@ use gitvane_core::lfs_checkout::{
 use gitvane_core::lfs_download::LfsDownloads;
 use gitvane_core::remote_lfs::{NamedFiles, RemoteWorkspace, named_files};
 use shared_errors::{Error, LfsDownloadRefusal};
-use shared_types::{LfsDownloadRequest, LfsDownloadResult};
+use shared_types::{LfsAllowance, LfsDownloadRequest, LfsDownloadResult};
 use std::io::IsTerminal;
 use std::sync::{Arc, Mutex, MutexGuard};
 use workspace_runtime::lfs_files::{LfsHost, left_files_of};
@@ -65,6 +66,46 @@ fn remember(files: Vec<LeftPointer>) {
     left.files.extend(left_pointer_lines(&files));
     let (questions, _) = split_questions(files);
     left.permissions.extend(questions.iter().map(|question| permission_line(&question.permission)));
+}
+
+#[derive(Debug, Args, Default, Clone, PartialEq, Eq)]
+pub struct LfsPushArgs {
+    #[arg(long = "allow-server", value_name = "HOST", value_parser = crate::parse_text, help = "Upload Git LFS files to this exact server named by the repository, for this push only, without a sign-in")]
+    server: Option<String>,
+    #[arg(long = "allow-private-server", value_name = "HOST", value_parser = crate::parse_text, help = "Upload to this exact server named by the repository inside a private network, for this push only, without a sign-in")]
+    private_server: Option<String>,
+    #[arg(long = "allow-storage", value_name = "HOST", value_parser = crate::parse_text, help = "Upload to private storage at this exact host, for this push only, without a sign-in")]
+    storage: Option<String>,
+}
+
+impl LfsPushArgs {
+    pub fn allowances(self) -> Vec<LfsAllowance> {
+        let Self { server, private_server, storage } = self;
+        let server = server.map(LfsAllowance::Server);
+        let private_server = private_server.map(LfsAllowance::ServerInside);
+        let storage = storage.map(LfsAllowance::Storage);
+        [server, private_server, storage].into_iter().flatten().collect()
+    }
+}
+
+pub fn with_push_permission(failure: Failure) -> Failure {
+    let Failure::Local(error) = &failure else { return failure };
+    let Some(permission) = LfsPermission::asked_by(error) else { return failure };
+    let flag = match permission.push_allowance() {
+        Some(LfsAllowance::Server(_)) => SERVER_FLAG,
+        Some(LfsAllowance::ServerInside(_)) => PRIVATE_SERVER_FLAG,
+        Some(LfsAllowance::Storage(_)) => STORAGE_FLAG,
+        None => return failure,
+    };
+    let origin = shell_word(permission.origin());
+    Failure::Host {
+        code: failure.code().to_owned(),
+        class: failure.class(),
+        message: format!(
+            "{}\nto upload there this once, push again with {flag} {origin}",
+            failure.message()
+        ),
+    }
 }
 
 pub fn permission_line(permission: &LfsPermission) -> String {

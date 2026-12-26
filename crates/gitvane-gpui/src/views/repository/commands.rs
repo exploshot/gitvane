@@ -470,6 +470,10 @@ impl RepositoryView {
                 true
             }
             Err(error) => {
+                if plan.kind == CommandKind::Push && self.ask_about_lfs_push(&error, path, plan, cx)
+                {
+                    return false;
+                }
                 if path == self.path
                     && plan.kind == CommandKind::Pull
                     && self.integration_blocked(

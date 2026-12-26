@@ -214,6 +214,24 @@ pub fn lfs_checkout_consent_body(host: &str, storage: bool, repository: &str) ->
     }
 }
 
+pub const LFS_PUSH_CONSENT_TITLE: &str = "Upload large files to another server?";
+pub const LFS_PUSH_CONSENT_CANCEL: &str = "Do not push";
+pub const LFS_PUSH_CONSENT_ACCEPT: &str = "Upload and push";
+pub const LFS_PUSH_CONSENT_ONCE: &str =
+    "This permission is for this one push. Nothing is remembered.";
+
+pub fn lfs_push_consent_body(host: &str, storage: bool) -> String {
+    if storage {
+        format!(
+            "The large files of this push go to {host}, inside a private network or another storage. No sign-in is sent to it."
+        )
+    } else {
+        format!(
+            "The repository names {host} for large files. GitVane will upload the large files of this push there. No sign-in is sent, including any sign-in stored for that host."
+        )
+    }
+}
+
 pub fn lfs_consent_body(host: &str, storage: bool) -> String {
     if storage {
         format!(

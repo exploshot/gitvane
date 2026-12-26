@@ -28,6 +28,7 @@ struct ConsentText {
     title: &'static str,
     body: String,
     once: &'static str,
+    cancel: &'static str,
     accept: &'static str,
     files: Vec<SharedString>,
 }
@@ -46,6 +47,7 @@ impl ConsentText {
             (LfsPermission::Workspace { is_inside, .. }, files) => Self {
                 title: copy::LFS_WORKSPACE_CONSENT_TITLE,
                 body: copy::lfs_workspace_consent_body(&address, *is_inside, &repository),
+                cancel: copy::LFS_CONSENT_CANCEL,
                 once: copy::LFS_WORKSPACE_CONSENT_REMEMBERED,
                 accept: copy::LFS_WORKSPACE_CONSENT_ACCEPT,
                 files: files.into_iter().flatten().collect(),
@@ -58,6 +60,7 @@ impl ConsentText {
                     *is_inside,
                     &repository,
                 ),
+                cancel: copy::LFS_CONSENT_CANCEL,
                 once: copy::LFS_WORKSPACE_CHANGED_ONCE,
                 accept: copy::LFS_CONSENT_ACCEPT,
                 files: files.into_iter().flatten().collect(),
@@ -65,6 +68,7 @@ impl ConsentText {
             (_, None) => Self {
                 title: copy::LFS_CONSENT_TITLE,
                 body: copy::lfs_consent_body(&address, is_storage),
+                cancel: copy::LFS_CONSENT_CANCEL,
                 once: copy::LFS_CONSENT_ONCE,
                 accept: copy::LFS_CONSENT_ACCEPT,
                 files: Vec::new(),
@@ -72,6 +76,7 @@ impl ConsentText {
             (_, Some(files)) => Self {
                 title: copy::LFS_CHECKOUT_CONSENT_TITLE,
                 body: copy::lfs_checkout_consent_body(&address, is_storage, &repository),
+                cancel: copy::LFS_CONSENT_CANCEL,
                 once: copy::LFS_CHECKOUT_CONSENT_ONCE,
                 accept: copy::LFS_CONSENT_ACCEPT,
                 files,
@@ -164,6 +169,26 @@ impl LfsConsent<CheckoutQuestion> {
 }
 
 impl<Answer: Clone + 'static> LfsConsent<Answer> {
+    pub fn for_push(
+        permission: &LfsPermission,
+        answer: Answer,
+        on_decide: ActionHandler<Option<Answer>>,
+        cx: &mut App,
+    ) -> Self {
+        let address = sanitize(permission.origin());
+        let is_storage =
+            matches!(permission, LfsPermission::Storage(_) | LfsPermission::ServerInside(_));
+        let text = ConsentText {
+            title: copy::LFS_PUSH_CONSENT_TITLE,
+            body: copy::lfs_push_consent_body(&address, is_storage),
+            once: copy::LFS_PUSH_CONSENT_ONCE,
+            cancel: copy::LFS_PUSH_CONSENT_CANCEL,
+            accept: copy::LFS_PUSH_CONSENT_ACCEPT,
+            files: Vec::new(),
+        };
+        Self::with_text(text, answer, on_decide, cx)
+    }
+
     fn with_text(
         text: ConsentText,
         answer: Answer,
@@ -230,7 +255,7 @@ impl<Answer: Clone + 'static> LfsConsent<Answer> {
                         button(
                             ButtonKind::Secondary,
                             element_ids::LFS_CONSENT_CANCEL_ID,
-                            copy::LFS_CONSENT_CANCEL,
+                            self.text.cancel,
                             press(move |_, window, cx| {
                                 if let Some(focus) = &cancel_focus {
                                     window.focus(focus, cx);

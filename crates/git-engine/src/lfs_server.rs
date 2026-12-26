@@ -118,6 +118,15 @@ impl LfsPermission {
         }
     }
 
+    pub fn push_allowance(&self) -> Option<LfsAllowance> {
+        match self {
+            Self::Server(origin) => Some(LfsAllowance::Server(origin.clone())),
+            Self::ServerInside(origin) => Some(LfsAllowance::ServerInside(origin.clone())),
+            Self::Storage(origin) => Some(LfsAllowance::Storage(origin.clone())),
+            Self::Workspace { .. } | Self::WorkspaceOnce { .. } => None,
+        }
+    }
+
     pub fn allowed_for_push(allowance: &LfsAllowance) -> Self {
         match allowance {
             LfsAllowance::Server(origin) => Self::Server(origin.clone()),

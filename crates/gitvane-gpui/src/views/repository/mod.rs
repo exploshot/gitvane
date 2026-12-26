@@ -734,6 +734,7 @@ impl RepositoryView {
         let mut view = Self {
             history_scopes: HistoryScopes::new(&cx.entity(), &messages, cx),
             runtime,
+            draft_path: path.clone(),
             path,
             messages,
             jobs,
@@ -868,7 +869,6 @@ impl RepositoryView {
             working_side: None,
             status_request: StatusRequest::Passive,
             pending_file: None,
-            draft_path: path.clone(),
             draft_kept: false,
             commit_stop: None,
             draft_saved: None,

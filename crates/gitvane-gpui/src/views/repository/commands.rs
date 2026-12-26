@@ -781,7 +781,7 @@ impl RepositoryView {
                 Ok(_) => {
                     view.reload_shown_diff(DiffSlot::History, cx);
                     view.retry_blame(cx);
-                    view.reload_history(cx);
+                    view.reload_file_history(cx);
                 }
                 Err(error) if error.is_job_cancelled() => {}
                 Err(error) => {

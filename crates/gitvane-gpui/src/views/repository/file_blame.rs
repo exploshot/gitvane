@@ -30,7 +30,7 @@ impl RepositoryView {
         self.load_history(path, revision, cx);
     }
 
-    pub(super) fn reload_history(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reload_file_history(&mut self, cx: &mut Context<Self>) {
         if self.detail.inspection().is_open()
             && let Some((path, revision)) = self.revision_file()
         {

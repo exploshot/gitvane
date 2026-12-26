@@ -72,8 +72,9 @@ use gitvane_core::provider_commands::{
     ReferenceUrls, change_request_browser_url_impl, get_provider_issue_impl,
     get_provider_job_log_impl, get_provider_reference_impl, get_provider_review_files_impl,
     get_provider_review_status_impl, load_provider_review_comments_impl,
-    provider_issue_browser_url_impl, repository_browser_url, run_provider_pull_request_action_impl,
-    transition_provider_issue_impl, write_provider_review_comment_impl,
+    provider_issue_browser_url_impl, repository_browser_url, repository_identity,
+    run_provider_pull_request_action_impl, transition_provider_issue_impl,
+    write_provider_review_comment_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::{

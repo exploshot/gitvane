@@ -465,7 +465,7 @@ pub async fn run(
             let pull_request = PullRequestRef::Head(head.clone());
             let found = runs_behind_pull_request(&sql, path, pull_request, None).await?;
             let mut result = HeadRuns { head, runs: Vec::new(), unreadable_agent_runs: 0 };
-            for found in found {
+            if let Some(found) = found {
                 result.runs.extend(found.runs.iter().map(|run| run.run_id.to_hex()));
                 result.unreadable_agent_runs += found.unreadable;
             }

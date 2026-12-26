@@ -303,9 +303,24 @@ impl ReviewView {
         work
     }
 
+    pub(crate) fn typed_texts(&self) -> Vec<String> {
+        let mut texts: Vec<String> = self
+            .drafts
+            .typed_texts()
+            .chain(self.thread_compose.iter().map(ThreadCompose::body))
+            .chain(self.held_composes.bodies())
+            .chain([self.model.form().body()])
+            .chain(self.bar.typed_texts())
+            .chain(self.text_editor.typed_texts())
+            .map(str::to_owned)
+            .collect();
+        texts.sort_unstable();
+        texts
+    }
+
     pub(crate) fn guard_unsent_text(&mut self, given_up: bool, cx: &mut Context<Self>) -> bool {
         let work = self.unsaved();
-        if work.is_empty() || given_up {
+        if work.is_empty() || given_up && self.given_up_texts == self.typed_texts() {
             return true;
         }
         if work.saveable() {

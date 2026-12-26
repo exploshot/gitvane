@@ -193,6 +193,7 @@ pub struct ReviewView {
     confirming_discard: bool,
     text_editor: PullRequestTextEditor,
     leaving: bool,
+    given_up_texts: Vec<String>,
     threads_writing: HashSet<WriteKey>,
     scroll: ScrollHandle,
     submit_scroll: ScrollHandle,
@@ -350,6 +351,7 @@ impl ReviewView {
             confirming_discard: false,
             text_editor: PullRequestTextEditor::new(cx),
             leaving: false,
+            given_up_texts: Vec::new(),
             threads_writing: HashSet::new(),
             scroll: ScrollHandle::new(),
             submit_scroll: ScrollHandle::new(),
@@ -1909,6 +1911,7 @@ impl ReviewView {
             ReviewAction::SaveDraftComment => self.save_draft_comment(false, cx),
             ReviewAction::DiscardUnsentText => {
                 self.confirming_discard = false;
+                self.given_up_texts = self.typed_texts();
                 cx.emit(ReviewEvent::Discarded);
                 cx.notify();
             }

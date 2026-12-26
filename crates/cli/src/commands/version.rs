@@ -14,8 +14,6 @@ const LOCAL_BUILD: &str = "local build without a release tag; no version check i
 const UP_TO_DATE: &str = "this is the newest version";
 const NOT_PUBLISHED: &str = "no releases are published";
 const WAITS_FOR_STABLE: &str = "the next stable version is offered when it is newer than this beta";
-const CHECK_OFF: &str =
-    "checking for new versions is off; turn it on with gv version --automatic on";
 
 fn channel_name(channel: UpdateChannel) -> &'static str {
     match channel {
@@ -137,10 +135,9 @@ pub async fn run(
                 let channel = update_channel(choices.saved_channel, tag);
                 report.channel = Some(channel);
                 text.push_str(&format!("channel: {}\n", channel_name(channel)));
-                match (check, choices.automatic) {
-                    (false, _) => None,
-                    (true, false) => Some(CHECK_OFF.to_owned()),
-                    (true, true) => Some(check_line(tag, channel, &mut report).await?),
+                match check {
+                    true => Some(check_line(tag, channel, &mut report).await?),
+                    false => None,
                 }
             }
         };

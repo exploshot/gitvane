@@ -388,7 +388,10 @@ impl AppUpdates {
             UpdateAction::SetAutomatic(automatic) => self.write_automatic(automatic, cx),
             UpdateAction::SetChannel(channel) => self.choose_channel(channel, cx),
             UpdateAction::Install => self.install(cx),
-            UpdateAction::CheckNow => self.check(CheckTrigger::Manual, cx),
+            UpdateAction::CheckNow => {
+                self.read_saved(cx);
+                self.check(CheckTrigger::Manual, cx);
+            }
             UpdateAction::Open(address) => self.open_address(&address, cx),
             UpdateAction::CopyCommand(command) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(command.to_owned()))

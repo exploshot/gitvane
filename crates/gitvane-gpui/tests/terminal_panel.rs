@@ -151,6 +151,7 @@ fn closing_a_repository_tab_ends_its_terminal_tabs() {
 fn a_busy_terminal_tab_asks_before_it_closes() {
     let (tokio, root) = fixture();
     let mut cx = TestAppContext::single();
+    support::install_shortcuts(&mut cx);
     cx.executor().allow_parking();
     let tracker: Rc<RefCell<Vec<Session>>> = Rc::new(RefCell::new(Vec::new()));
     let (_shell, _dashboard, window) = repository_mount::mount_with_terminal_sessions(

@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 
 use git2::{ErrorCode, ObjectType, Oid, Reference, Repository, RepositoryState, Signature};
 use shared_errors::{Error, UNDO_MAX_STEPS, UNDO_RETENTION_DAYS};
-use shared_types::{UndoKind, UndoRefEffect, UndoStep, UndoStepStatus, UndoStepsListing};
+use shared_types::{
+    DiscardCaptureOutcome, UndoKind, UndoRefEffect, UndoStep, UndoStepStatus, UndoStepsListing,
+};
 
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::ref_ledger::{UNDO_REF_PREFIX, UNDO_TAG_REF_PREFIX};
@@ -73,6 +75,8 @@ struct UndoMessage {
     changed_at_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     discard_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    discard_lost: bool,
     #[serde(default)]
     branch_config_before: Option<Vec<BranchConfig>>,
     #[serde(default)]
@@ -116,7 +120,8 @@ pub struct UndoScope {
 
 // NGG-4364
 pub struct PendingUndo {
-    pub discard_id: Option<String>,
+    discard_id: Option<String>,
+    discard_lost: bool,
     recording_version: u32,
     ref_name: String,
     entry_id: String,
@@ -133,6 +138,11 @@ pub struct PendingUndo {
 }
 
 impl PendingUndo {
+    pub fn record_discard(&mut self, discard: &DiscardCaptureOutcome) {
+        self.discard_id.clone_from(&discard.discard_id);
+        self.discard_lost = discard.not_saved.is_some() || !discard.unsaved_paths.is_empty();
+    }
+
     pub fn first_branch_tip(&self) -> Option<(String, String)> {
         self.refs.iter().find_map(|reference| match &reference.value {
             Some(RefValueRecord::Object { oid }) => reference
@@ -612,6 +622,7 @@ pub fn begin_undo(
         };
         return Ok(Some(PendingUndo {
             discard_id: message.discard_id,
+            discard_lost: message.discard_lost,
             recording_version: message.recording_version,
             ref_name,
             entry_id,
@@ -657,6 +668,7 @@ pub fn begin_undo(
         stash_entry: None,
         changed_at_ms: created_at_ms,
         discard_id: None,
+        discard_lost: false,
         branch_config_before: branch_config_before.clone(),
         branch_config_after: None,
         version: UNDO_MESSAGE_VERSION,
@@ -682,6 +694,7 @@ pub fn begin_undo(
     tidy_and_evict(&mut repo, &identity, environment, &BTreeSet::from([entry_id.clone()]));
     Ok(Some(PendingUndo {
         discard_id: None,
+        discard_lost: false,
         recording_version: RECORDING_VERSION,
         ref_name,
         entry_id,
@@ -768,6 +781,7 @@ pub fn finish_undo(
         pop_after,
         changed_at_ms: next_timestamp(&repo)?,
         discard_id: pending.discard_id,
+        discard_lost: pending.discard_lost,
         branch_config_before: pending.branch_config_before.clone(),
         branch_config_after: Some(branch_configs(
             &repo,

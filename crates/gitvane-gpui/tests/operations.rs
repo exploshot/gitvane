@@ -1040,7 +1040,7 @@ fn undo_toolbar_bounds_stay_fixed_while_loading_disabled_and_enabled() {
         }));
         assert_eq!(
             view.0.tooltip(true),
-            "Redo: Soft reset “test\\nstep”: feature/\\u{202e}x goes from ae8ef5a to 8e42d65 and 2 more"
+            "Redo: Soft reset “test\\nstep”: feature/\\u{202e}x goes from ae8ef5a to 8e42d65 and 2 more. The next commit or branch step ends Redo."
         );
         step.kind = shared_types::UndoKind::DeleteBranch;
         step.label.clear();

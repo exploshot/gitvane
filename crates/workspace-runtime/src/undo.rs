@@ -63,7 +63,7 @@ pub(crate) fn journalled_mutation(
             let outcome = run();
             if let Some(mut pending) = pending {
                 if let Ok(MutationResult::ResetBranch(reset)) = &outcome {
-                    pending.discard_id.clone_from(&reset.discard.discard_id);
+                    pending.record_discard(&reset.discard);
                 }
                 finish(path, pending, environment);
             }

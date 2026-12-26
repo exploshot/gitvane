@@ -57,6 +57,10 @@ const COMMENT_ABOUT: &str = "Add a comment to a local review";
 const CREATE_COMPLETE: &str = "local review created";
 const COMMENT_COMPLETE: &str = "local review comment saved";
 const FILE_LINE_REQUIRED: &str = "file and line must be supplied together";
+const RUNS_ABOUT: &str = "List the agent runs that made a pull request head";
+const RUNS_COMMAND: &str = "review.runs";
+const UNREADABLE_RUNS: &str = "unreadable runs skipped";
+const MCP_COMMENT_AUTHOR: &str = "MCP client";
 const REVIEW_REF_TABLE: &str = "local reviews";
 const REVIEW_MISSING: &str = "local review was not found";
 const REVIEW_CLOCK_INVALID: &str = "system clock cannot represent review comment time";
@@ -175,7 +179,7 @@ impl AgentRuns {
 
     pub(super) fn lines(&self) -> impl Iterator<Item = String> {
         let unreadable =
-            self.unreadable_agent_runs.map(|count| format!("unreadable runs skipped\t{count}"));
+            self.unreadable_agent_runs.map(|count| format!("{UNREADABLE_RUNS}\t{count}"));
         let unavailable = self
             .agent_runs_unavailable
             .as_ref()
@@ -231,6 +235,14 @@ fn open_review(
     }
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HeadRuns {
+    head: String,
+    runs: Vec<String>,
+    unreadable_agent_runs: usize,
+}
+
 fn detail_text(detail: &LocalReviewDetail) -> String {
     let mut lines = vec![
         format!(
@@ -284,6 +296,11 @@ pub enum ReviewCommand {
     Show {
         #[arg(help = ID_HELP, value_parser = crate::parse_text)]
         id: String,
+    },
+    #[command(about = RUNS_ABOUT)]
+    Runs {
+        #[arg(help = HEAD_HELP, long, value_parser = crate::parse_text)]
+        head: String,
     },
     #[command(about = COMMENT_ABOUT)]
     Comment {
@@ -369,6 +386,7 @@ pub async fn run(
     command: ReviewCommand,
     target: &Target,
     global: &GlobalArgs,
+    mcp: bool,
 ) -> Result<Output, Failure> {
     let command = match command {
         ReviewCommand::Mark { command } => return review_mark::run(command).await,
@@ -440,7 +458,29 @@ pub async fn run(
             let text = detail_text(&detail);
             Output::new(SHOW_COMMAND, &LocalReviewResult::Show(detail), text)
         }
+        ReviewCommand::Runs { head } => {
+            let sql = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
+            let path = local.repository_path()?.to_owned();
+            let head = git_engine::resolve_revision(&path, &head)?;
+            let pull_request = PullRequestRef::Head(head.clone());
+            let found = runs_behind_pull_request(&sql, path, pull_request, None).await?;
+            let mut result = HeadRuns { head, runs: Vec::new(), unreadable_agent_runs: 0 };
+            for found in found {
+                result.runs.extend(found.runs.iter().map(|run| run.run_id.to_hex()));
+                result.unreadable_agent_runs += found.unreadable;
+            }
+            let mut lines = result.runs.clone();
+            if result.unreadable_agent_runs > 0 {
+                lines.push(format!("{UNREADABLE_RUNS}\t{}", result.unreadable_agent_runs));
+            }
+            Output::new(RUNS_COMMAND, &result, lines.join("\n"))
+        }
         ReviewCommand::Comment { id, revision, thread, comment_id, body, file, line, old } => {
+            let author = if mcp {
+                shared_types::LocalReviewAuthor::Agent { name: MCP_COMMENT_AUTHOR.to_owned() }
+            } else {
+                shared_types::LocalReviewAuthor::Human
+            };
             let id = git_engine::LocalPullRequestId::parse(&id)?;
             let created_at =
                 SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| Error::Repo {
@@ -471,7 +511,7 @@ pub async fn run(
                                 expected_revision_oid,
                                 thread_id: thread,
                                 comment_id,
-                                author: shared_types::LocalReviewAuthor::Human,
+                                author,
                                 body,
                                 created_at,
                                 file_path,
@@ -492,7 +532,7 @@ pub async fn run(
                                 expected_revision_oid,
                                 thread_id: thread,
                                 comment_id,
-                                author: shared_types::LocalReviewAuthor::Human,
+                                author,
                                 body,
                                 created_at,
                             })?

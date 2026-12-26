@@ -79,6 +79,7 @@ const UNPROCESSABLE_STATUS: u16 = 422;
 pub enum ReviewSideTab {
     #[default]
     Overview,
+    Commits,
     Threads,
     Checks,
     Pending,
@@ -86,8 +87,8 @@ pub enum ReviewSideTab {
 }
 
 impl ReviewSideTab {
-    pub const ORDERED: [Self; 5] =
-        [Self::Overview, Self::Analysis, Self::Threads, Self::Checks, Self::Pending];
+    pub const ORDERED: [Self; 6] =
+        [Self::Overview, Self::Commits, Self::Analysis, Self::Threads, Self::Checks, Self::Pending];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -2003,7 +2004,7 @@ pub struct ReviewHeader {
     pub web_url: String,
 }
 
-fn tree_paths(files: &[ProviderChangedFile]) -> Result<Vec<TreePath>> {
+pub(super) fn tree_paths(files: &[ProviderChangedFile]) -> Result<Vec<TreePath>> {
     files.iter().map(|file| TreePath::parse(&file.path)).collect()
 }
 
@@ -2058,7 +2059,7 @@ pub fn prepare_files(
     })
 }
 
-fn build_entries(files: &[ProviderChangedFile]) -> Result<Vec<FileEntry>> {
+pub(super) fn build_entries(files: &[ProviderChangedFile]) -> Result<Vec<FileEntry>> {
     files
         .iter()
         .map(|file| {
@@ -2384,7 +2385,7 @@ fn check_bar(label: SharedString, span: Duration, longest: Duration) -> Option<C
     })
 }
 
-fn review_rows(
+pub(super) fn review_rows(
     files: &[ProviderChangedFile],
     tree: &FileTree,
     entries: &[FileEntry],

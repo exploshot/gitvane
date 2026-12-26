@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use shared_types::CommitNode;
 use shared_types::outbox::{OutboxAnchorResolution, OutboxEntry, ReplayReport};
 use shared_types::pull_request_snapshot::PullRequestSnapshotStatus;
 use shared_types::remote_protocol::{RpcMethod, RpcOperation};
@@ -16,6 +17,9 @@ pub enum PullRequestSnapshotOperation {
         number: u64,
     },
     Read {
+        number: u64,
+    },
+    Commits {
         number: u64,
     },
     List,
@@ -55,9 +59,11 @@ pub enum PullRequestSnapshotOperation {
 impl RpcOperation for PullRequestSnapshotOperation {
     fn method(&self) -> RpcMethod {
         match self {
-            Self::Read { .. } | Self::List | Self::Usage { .. } | Self::OutboxList => {
-                RpcMethod::RepositoryRead
-            }
+            Self::Read { .. }
+            | Self::Commits { .. }
+            | Self::List
+            | Self::Usage { .. }
+            | Self::OutboxList => RpcMethod::RepositoryRead,
             Self::Sync { .. }
             | Self::Pin { .. }
             | Self::Unpin { .. }
@@ -113,6 +119,7 @@ pub enum PullRequestSnapshotResult {
     Synced(SnapshotSyncReport),
     Unpinned(bool),
     Snapshot(Option<PullRequestSnapshotStatus>),
+    Commits(Vec<CommitNode>),
     List(Vec<PullRequestSnapshotStatus>),
     Evicted(SnapshotEvictionReport),
     Usage(PullRequestSnapshotUsage),
@@ -133,6 +140,7 @@ impl PullRequestSnapshotResult {
                     | PullRequestSnapshotOperation::Pin { .. }
             ) | (Self::Unpinned(_), PullRequestSnapshotOperation::Unpin { .. })
                 | (Self::Snapshot(_), PullRequestSnapshotOperation::Read { .. })
+                | (Self::Commits(_), PullRequestSnapshotOperation::Commits { .. })
                 | (
                     Self::OutboxTransitioned(_),
                     PullRequestSnapshotOperation::OutboxRetry { .. }

@@ -185,6 +185,9 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "store.export",
     "store.import",
     "review.submit",
+    "branch-review.thread-open",
+    "branch-review.reply",
+    "branch-review.verdict",
     "review.provider.submit",
     "review.provider.files",
     "review.provider.reply",
@@ -302,7 +305,7 @@ const PATH_KEYED_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.open",
 ];
 const LOCAL_WORKDIR_FILE_TOOLS: [&str; 2] = ["git.file.open", "git.file.reveal"];
-const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 21] = [
+const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 22] = [
     "agent.stop-host",
     "agent.launch-profile.set",
     "agent.launch-profile.clear",
@@ -317,6 +320,7 @@ const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 21] = [
     "agent.bus.mailbox-mode",
     "agent.bus.release-run",
     "agent.bus.bridge",
+    "agent.bus.bridge-local",
     "agent.tool.grant-approve",
     "agent.tool.waiting",
     "agent.tool.answer",

@@ -20,7 +20,7 @@ use self::plan::stack_plan_surface;
 use self::rail::stack_rail;
 use self::side::side_body;
 use crate::atoms::{
-    ActionHandler, ButtonKind, FocusWire, action_click, muted_text, secondary_button,
+    ActionHandler, ButtonKind, FocusWire, RunOpen, action_click, muted_text, secondary_button,
     section_title, split_gutter,
 };
 use crate::copy;
@@ -29,7 +29,8 @@ use crate::element_ids::{
     STACK_PANEL_SELECTOR, STACK_UNAVAILABLE_SELECTOR,
 };
 use crate::model::{
-    ConsequenceView, ManagementConfirmation, SplitLayout, StackAction, StackBody, StackPlanView,
+    AgentMarks, ConsequenceView, ManagementConfirmation, SplitLayout, StackAction, StackBody,
+    StackPlanView,
 };
 use crate::molecules::{DismissHandler, IssueHover, empty_state};
 use crate::organisms::SidebarKeyHandler;
@@ -66,7 +67,13 @@ impl StackCards<'_> {
     }
 }
 
+pub struct StackMarks<'a> {
+    pub marks: &'a AgentMarks,
+    pub open_run: RunOpen,
+}
+
 pub struct StackSide<'a> {
+    pub marks: StackMarks<'a>,
     pub tree: StackTree,
     pub cards: StackCards<'a>,
     pub card_host: Option<Deferred>,
@@ -98,7 +105,7 @@ fn body_content(
                     .min_w_0()
                     .min_h_0()
                     .child(stack_rail(sections, draft, &side.cards, on_action))
-                    .child(centre_column(sections, &side.tree, &side.cards, on_action))
+                    .child(centre_column(sections, &side.tree, &side.cards, &side.marks, on_action))
                     .children(side.card_host)
                     .into_any_element(),
             };

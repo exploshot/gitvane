@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 
 use super::common::pull_request_trigger;
-use super::{StackCards, StackHandler};
+use super::{StackCards, StackHandler, StackMarks};
 use crate::atoms::{
     BadgeTone, ButtonKind, IconName, IconSize, action_click, action_press, badge, button,
     icon_sized, lane_canvas, lane_tail, meta_text, muted_text, press, pressable, section_title,
@@ -22,9 +22,10 @@ use crate::model::{
     StackAction, StackBranchRow, StackCandidateRow, StackOverviewGroup, StackPreviewGraph,
     StackSections, StackTrunkRow,
 };
-use crate::molecules::{identified_branch_chip, section_caption, stack_grid};
+use crate::molecules::{agent_slot, identified_branch_chip, section_caption, stack_grid};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
+use std::rc::Rc;
 
 fn candidate_chain(index: usize, branches: &[(String, usize)]) -> Div {
     let color = theme::palette().text_muted;
@@ -127,6 +128,7 @@ pub fn candidate_section(
 pub fn branch_section(
     rows: &[StackBranchRow],
     trunk: Option<&StackTrunkRow>,
+    marks: &StackMarks<'_>,
     on_action: &StackHandler,
 ) -> Option<Div> {
     if rows.is_empty() {
@@ -202,6 +204,9 @@ pub fn branch_section(
                         .children(row.commits.iter().enumerate().map(|(position, commit)| {
                             layout::inline(layout::NORMAL)
                                 .pl(px(theme::GRAPH_RAIL_WIDTH_PX))
+                                .children(marks.marks.slot(&commit.oid).map(|mark| {
+                                    agent_slot(&commit.oid, mark, Rc::clone(&marks.open_run))
+                                }))
                                 .child(muted_text(commit.short_oid.clone()))
                                 .child(layout::flexible().truncate().child(commit.subject.clone()))
                                 .child(text_action(

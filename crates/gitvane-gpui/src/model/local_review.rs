@@ -1,9 +1,13 @@
 use shared_errors::{Error, Result};
 use shared_types::{
-    LocalCheckRun, LocalCheckStatus, LocalCheckVerdict, LocalPullRequestRecord,
+    AgentRunId, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict, LocalPullRequestRecord,
     LocalPullRequestState, LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewThread,
 };
+use std::collections::BTreeSet;
 use workspace_runtime::local_agent_review::ReviewCancel;
+use workspace_runtime::local_review_bridge::{
+    CommentKey, UnverifiedComment, local_review_message, unverified_comments,
+};
 
 use super::detail::FileEntry;
 use super::provider_review::ReviewAvailability;
@@ -11,6 +15,15 @@ use super::rebase::short_oid;
 use super::repository::LoadGate;
 use super::review_runs::{ReviewRuns, ReviewRunsIntent};
 use crate::copy;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingSend {
+    pub message: Option<String>,
+    pub recipient: String,
+    pub run: AgentRunId,
+    pub unverified: Vec<UnverifiedComment>,
+    pub chosen: BTreeSet<CommentKey>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalReviewSnapshot {
@@ -87,6 +100,10 @@ pub enum LocalReviewAction {
     ReviseWithAgent,
     CancelAgentRun,
     SettleSuggestion(String, bool),
+    AskSend,
+    ConfirmSend,
+    CancelSend,
+    ToggleUnverified(usize),
     Runs(ReviewRunsIntent),
 }
 
@@ -145,6 +162,7 @@ pub struct LocalReviewView<'a> {
     pub busy: bool,
     pub agent_running: bool,
     pub runs: &'a ReviewRuns,
+    pub sendable: bool,
 }
 
 #[derive(Debug, Default)]
@@ -161,6 +179,7 @@ pub struct LocalReviewModel {
     tab: LocalReviewTab,
     failed: bool,
     pending: Option<MergeChoice>,
+    sending: Option<PendingSend>,
     busy: bool,
     agent_run: Option<ReviewCancel>,
 }
@@ -219,6 +238,7 @@ fn state_label(state: LocalPullRequestState) -> &'static str {
 fn author_label(author: &LocalReviewAuthor) -> String {
     match author {
         LocalReviewAuthor::Human => copy::LOCAL_REVIEW_AUTHOR_YOU.to_owned(),
+        LocalReviewAuthor::Unverified => copy::LOCAL_REVIEW_AUTHOR_UNVERIFIED.to_owned(),
         LocalReviewAuthor::Agent { name } => name.clone(),
     }
 }
@@ -410,6 +430,71 @@ impl LocalReviewModel {
         }
     }
 
+    fn threads(&self) -> &[LocalReviewThread] {
+        match &self.snapshot {
+            Some(snapshot) => &snapshot.threads,
+            None => &[],
+        }
+    }
+
+    fn message(&self, chosen: &BTreeSet<CommentKey>) -> Option<String> {
+        local_review_message(self.id.as_deref()?, self.threads(), chosen)
+    }
+
+    fn sendable(&self) -> bool {
+        !self.runs.entries().is_empty()
+            && (self.message(&BTreeSet::new()).is_some()
+                || !unverified_comments(self.threads()).is_empty())
+    }
+
+    pub fn ask_send(&mut self, id: &str, run: AgentRunId) {
+        if self.id.as_deref() != Some(id) {
+            return;
+        }
+        let listed = self.runs.entries().iter().find(|entry| entry.run_id == run);
+        let recipient = match listed {
+            Some(entry) => entry.label.to_string(),
+            None => run.to_hex(),
+        };
+        let chosen = BTreeSet::new();
+        let message = self.message(&chosen);
+        let unverified = unverified_comments(self.threads());
+        self.sending = (message.is_some() || !unverified.is_empty()).then_some(PendingSend {
+            message,
+            recipient,
+            run,
+            unverified,
+            chosen,
+        });
+    }
+
+    pub fn toggle_unverified(&mut self, index: usize) {
+        let Some(mut sending) = self.sending.take() else {
+            return;
+        };
+        if let Some(comment) = sending.unverified.get(index)
+            && !sending.chosen.remove(&comment.key)
+        {
+            sending.chosen.insert(comment.key.clone());
+        }
+        sending.message = self.message(&sending.chosen);
+        self.sending = Some(sending);
+    }
+
+    pub fn sending(&self) -> Option<&PendingSend> {
+        self.sending.as_ref()
+    }
+
+    pub fn cancel_send(&mut self) {
+        self.sending = None;
+    }
+
+    pub fn take_send(&mut self) -> Option<(String, String, AgentRunId)> {
+        let message = self.sending.as_ref()?.message.clone()?;
+        let sending = self.sending.take()?;
+        Some((self.id.clone()?, message, sending.run))
+    }
+
     pub fn record(&self) -> Option<&LocalPullRequestRecord> {
         self.snapshot.as_ref().map(|snapshot| &snapshot.record)
     }
@@ -473,6 +558,7 @@ impl LocalReviewModel {
         let snapshot = self.snapshot.as_ref()?;
         Some(LocalReviewView {
             runs: &self.runs,
+            sendable: self.sendable(),
             header: format!(
                 "{}{}{}",
                 snapshot.record.title,

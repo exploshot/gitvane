@@ -383,6 +383,7 @@ impl ReviewView {
             let admitted = view.model.admits(generation);
             if admitted {
                 view.apply_snapshot_checks(&checks, cx);
+                view.load_commits(cx);
             }
             admitted
         }))

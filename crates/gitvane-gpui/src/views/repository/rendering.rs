@@ -68,6 +68,10 @@ impl Render for RepositoryView {
         self.worktrees_modal.take_focus(window, cx);
         self.discards_modal.take_focus(window, cx);
         self.split.take_focus(window, cx);
+        self.local_review_send.take_focus(window, cx);
+        if matches!(self.subview, RepositorySubview::Stacks) {
+            self.sync_agent_marks(cx);
+        }
         self.code_notes.modal.take_focus(window, cx);
         self.discard_prompt_modal.take_focus(window, cx);
         self.conflicts_leave.take_focus(window, cx);
@@ -231,6 +235,7 @@ impl Render for RepositoryView {
             .children(self.discards_modal(cx))
             .children(self.split_changes_modal(cx))
             .children(self.split_consent_modal(cx))
+            .children(self.local_review_send_dialog(cx))
             .children(self.discards_delete_modal(cx))
             .children(self.code_notes_modal(cx))
             .children(self.code_note_confirmation_modal(cx))

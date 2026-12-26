@@ -9,8 +9,9 @@ use team_docs::{
 
 use crate::branch_review::{ReviewScope, load_scoped, persist_scoped};
 use crate::local_review_quality::thread;
+use crate::local_review_threads::keep_own_at;
 
-const IMPORTED_HUMAN_AUTHOR: &str = "human";
+const PERSON_AUTHOR: &str = "person";
 const REVIEW_REF_TABLE: &str = "local_pull_request";
 const MIGRATION_OPERATION: &str = "migrate_local_pull_request_manifest";
 const REVIEW_MISSING: &str = "local pull request was not found";
@@ -24,9 +25,17 @@ pub(crate) struct ImportedThreads {
 
 pub(crate) fn author_name(author: &LocalReviewAuthor) -> String {
     match author {
-        LocalReviewAuthor::Human => IMPORTED_HUMAN_AUTHOR.to_owned(),
+        LocalReviewAuthor::Human | LocalReviewAuthor::Unverified => PERSON_AUTHOR.to_owned(),
         LocalReviewAuthor::Agent { name } => name.clone(),
     }
+}
+
+pub(crate) fn comment_meta(created_at: i64, author: &LocalReviewAuthor) -> CommentMeta {
+    let kind = match author {
+        LocalReviewAuthor::Unverified => LocalReviewAuthor::Human,
+        known => known.clone(),
+    };
+    CommentMeta { created_at, kind }
 }
 
 fn converted(thread: LocalReviewThread) -> ReviewThread {
@@ -41,7 +50,7 @@ fn converted(thread: LocalReviewThread) -> ReviewThread {
                 id: comment.id,
                 author: author_name(&comment.author),
                 body: comment.body,
-                meta: Some(CommentMeta { created_at: comment.created_at, kind: comment.author }),
+                meta: Some(comment_meta(comment.created_at, &comment.author)),
             })
             .collect(),
     }
@@ -84,7 +93,7 @@ pub(crate) fn import(
         document.import_thread(&converted(thread(manifest_thread.clone())))?;
         imported = true;
     }
-    let reanchored = reanchor(path, &record, &document)?;
+    let reanchored = reanchor(store, path, &record, (&scope, &document))?;
     if imported || reanchored {
         persist_scoped(store, path, &scope, &document)?;
     }
@@ -122,9 +131,10 @@ pub(crate) fn migration_failure(error: &Error) -> LocalReviewProjectionFailure {
 }
 
 fn reanchor(
+    store: &SqlStore,
     path: &str,
     record: &git_engine::LocalPullRequest,
-    document: &ReviewThreadDocument,
+    (scope, document): (&ReviewScope, &ReviewThreadDocument),
 ) -> Result<bool> {
     let mut changed = false;
     let mut predecessor_heads: Option<Vec<String>> = None;
@@ -144,6 +154,7 @@ fn reanchor(
             LocalReviewAnchorOutcome::Orphaned { .. } => orphaned_at_head(record, source),
             _ => reconciled(path, record, source)?,
         };
+        keep_own_at(store, scope, &thread, (&source.anchor, &placed.anchor))?;
         document.add_thread_anchor(&thread.id, &placed)?;
         changed = true;
     }

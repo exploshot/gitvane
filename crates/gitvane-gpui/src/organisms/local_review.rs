@@ -17,10 +17,10 @@ use crate::copy;
 use crate::element_ids::{
     LOCAL_REVIEW_ADVANCE_ID, LOCAL_REVIEW_CANCEL_AGENT_ID, LOCAL_REVIEW_CHECK_SELECTOR,
     LOCAL_REVIEW_MERGE_CONFIRMATION, LOCAL_REVIEW_MERGE_ID, LOCAL_REVIEW_META_SELECTOR,
-    LOCAL_REVIEW_REVISE_ID, LOCAL_REVIEW_RUN_CHECKS_ID, LOCAL_REVIEW_SEND_REPLY_ID,
-    LOCAL_REVIEW_SQUASH_ID, LOCAL_REVIEW_TAB_AGENT_ID, LOCAL_REVIEW_TAB_CHECKS_ID,
-    LOCAL_REVIEW_TAB_COMMENTS_ID, REVIEW_SELECT_FILE_SELECTOR, REVIEW_SIDE_SELECTOR,
-    REVIEW_TREE_SELECTOR, local_review_accept_id, local_review_check_row_id,
+    LOCAL_REVIEW_REVISE_ID, LOCAL_REVIEW_RUN_CHECKS_ID, LOCAL_REVIEW_SEND_AGENT_ID,
+    LOCAL_REVIEW_SEND_REPLY_ID, LOCAL_REVIEW_SQUASH_ID, LOCAL_REVIEW_TAB_AGENT_ID,
+    LOCAL_REVIEW_TAB_CHECKS_ID, LOCAL_REVIEW_TAB_COMMENTS_ID, REVIEW_SELECT_FILE_SELECTOR,
+    REVIEW_SIDE_SELECTOR, REVIEW_TREE_SELECTOR, local_review_accept_id, local_review_check_row_id,
     local_review_comment_body_id, local_review_field_id, local_review_file_id,
     local_review_reject_id, local_review_resolve_id, local_review_suggestion_body_id,
     local_review_thread_id,
@@ -247,6 +247,10 @@ fn send_reply_button() -> ActionButton {
     (LOCAL_REVIEW_SEND_REPLY_ID.into(), copy::LOCAL_REVIEW_SEND_REPLY, LocalReviewAction::SendReply)
 }
 
+fn send_to_agent_button() -> ActionButton {
+    (LOCAL_REVIEW_SEND_AGENT_ID.into(), copy::LOCAL_REVIEW_SEND_AGENT, LocalReviewAction::AskSend)
+}
+
 fn severity_tone(severity: CheckSeverity) -> BadgeTone {
     match severity {
         CheckSeverity::Passed => BadgeTone::Success,
@@ -300,7 +304,14 @@ fn comments(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
             )
         }))
         .child(field(view, 2, LocalReviewField::Reply, on_action))
-        .child(button_row(vec![send_reply_button()], view.busy, on_action))
+        .child(button_row(
+            [send_reply_button()]
+                .into_iter()
+                .chain(view.sendable.then(send_to_agent_button))
+                .collect(),
+            view.busy,
+            on_action,
+        ))
 }
 
 fn tab_count(view: &LocalReviewView<'_>, tab: LocalReviewTab) -> Option<usize> {

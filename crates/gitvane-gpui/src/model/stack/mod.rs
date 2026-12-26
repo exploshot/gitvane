@@ -349,6 +349,7 @@ pub struct StackCard {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackCommitLine {
+    pub oid: String,
     pub short_oid: String,
     pub subject: String,
     pub action: StackAction,

@@ -75,6 +75,7 @@ pub mod live_spaces;
 pub mod local_agent_review;
 pub mod local_check_remote;
 pub mod local_checks;
+pub mod local_review_bridge;
 pub mod local_review_import;
 pub mod local_review_quality;
 pub mod local_review_threads;

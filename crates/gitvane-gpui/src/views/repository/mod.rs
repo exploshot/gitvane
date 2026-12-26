@@ -543,6 +543,7 @@ pub struct RepositoryView {
     commit_suggestion_prepared: Option<gitvane_core::ai_help::AiHelpPreparedRequest>,
     commit_suggestion_cancel: Option<tokio::sync::watch::Sender<bool>>,
     commit_suggestion_focus: FocusHandle,
+    local_review_send: ModalFocus,
     commit_suggestion_file_scroll: ScrollHandle,
     explain: ExplainModel,
     explain_prepared: Option<gitvane_core::explain::PreparedExplainRequest>,
@@ -880,6 +881,7 @@ impl RepositoryView {
             commit_suggestion_prepared: None,
             commit_suggestion_cancel: None,
             commit_suggestion_focus: cx.focus_handle(),
+            local_review_send: ModalFocus::new(cx),
             commit_suggestion_file_scroll: ScrollHandle::new(),
             explain: ExplainModel::default(),
             explain_prepared: None,
@@ -1271,6 +1273,7 @@ impl RepositoryView {
             || self.management.submodule_form().is_some()
             || self.discards_modal_open()
             || self.split_modal_open()
+            || self.local_review.sending().is_some()
             || self.code_notes_open()
             || self.discard_prompt.is_some()
             || self.revision_browser_open()

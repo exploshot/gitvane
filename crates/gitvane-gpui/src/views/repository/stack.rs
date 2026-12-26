@@ -26,8 +26,8 @@ use crate::model::{
 };
 use crate::molecules::{IssueHover, hovercard_host, keyed_hover, pull_request_hovercard};
 use crate::organisms::{
-    DetailPlacement, IntentAction, StackCards, StackFormView, StackHandler, StackSide, StackTree,
-    stack_panel,
+    DetailPlacement, IntentAction, StackCards, StackFormView, StackHandler, StackMarks, StackSide,
+    StackTree, stack_panel,
 };
 use crate::runtime::{credential_warning_sink, drain_warnings};
 use crate::theme;
@@ -951,6 +951,7 @@ impl RepositoryView {
         let card_host = self.stack_pull_request_host(cx);
         let pull_request = self.focused_pull_request_detail(cx);
         StackSide {
+            marks: StackMarks { marks: &self.agent_marks, open_run: Self::view_run(&cx.entity()) },
             cards: StackCards { on_hover, on_dismiss, focus: (&self.stack_badge_focus, &**cx) },
             card_host,
             tree: StackTree { handle: self.stack_focus_handle.clone(), on_key },

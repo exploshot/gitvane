@@ -116,6 +116,8 @@ mod issue_text;
 mod keyboard_reach;
 #[path = "../lfs_download_attribution.rs"]
 mod lfs_download_attribution;
+#[path = "../local_review_send_model.rs"]
+mod local_review_send_model;
 #[path = "../lru.rs"]
 mod lru;
 #[path = "../managed_settings.rs"]
@@ -138,6 +140,8 @@ mod messages_tracing;
 mod multiplan_scene;
 #[path = "../../../cli/tests/network_startup.rs"]
 mod network_startup;
+#[path = "../pr_commits_model.rs"]
+mod pr_commits_model;
 const NETWORK_STARTUP_BINARY: &str = env!("CARGO_BIN_EXE_gitvane-gpui");
 #[path = "../new_pull_request_scroll.rs"]
 mod new_pull_request_scroll;

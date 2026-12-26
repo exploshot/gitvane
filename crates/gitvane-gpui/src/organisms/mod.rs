@@ -102,8 +102,10 @@ mod repository_recovery;
 mod repository_row;
 mod repository_settings;
 mod repository_sidebar;
+mod review_commits;
 mod review_notes;
 mod review_preview_dock;
+mod review_send_dialog;
 mod review_side_pane;
 mod review_submit_dialog;
 mod revision_browser;
@@ -308,8 +310,10 @@ pub use repository_sidebar::{
     SidebarCursorHandler, SidebarFrame, SidebarKeyHandler, SidebarNavigation, StashDropHandler,
     ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
 };
+pub use review_commits::{CommitList, review_commits};
 pub use review_notes::{ReviewNotes, review_notes_block};
 pub use review_preview_dock::{PreviewDock, review_preview_dock};
+pub use review_send_dialog::review_send_dialog;
 pub use review_side_pane::{PendingEdit, RerunUi, ReviewSide, review_side_pane, stack_modal};
 pub use review_submit_dialog::{
     ReviewSubmitDialog, review_submit_dialog, review_submit_panel, sent_drafts_summary,
@@ -333,8 +337,8 @@ pub use space_dialog::space_dialog;
 pub use space_settings::{space_link_group, space_link_offer, space_page};
 pub use split_modal::{SplitHandler, SplitModal, split_modal};
 pub use stack::{
-    PlanHandler, StackCards, StackFormView, StackHandler, StackPlanSurface, StackSide, StackTree,
-    stack_panel,
+    PlanHandler, StackCards, StackFormView, StackHandler, StackMarks, StackPlanSurface, StackSide,
+    StackTree, stack_panel,
 };
 pub use stash_page::{StashPage, stash_page};
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};

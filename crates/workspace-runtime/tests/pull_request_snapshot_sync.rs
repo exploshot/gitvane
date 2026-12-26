@@ -23,9 +23,9 @@ use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_offline::stored_review_comments;
 use workspace_runtime::pull_request_snapshot::{
     CURSOR_OVERLAP_SECONDS, DeltaSource, FallbackSource, SNAPSHOT_METADATA_ID, SnapshotFuture,
-    SnapshotMetadata, SnapshotPriority, open_pull_request_snapshot, pin_pull_request_snapshot,
-    read_pull_request_snapshot, run_pull_request_snapshot_sync, snapshot_delta,
-    stored_files_at_head, sync_pull_request_snapshot_reporting,
+    SnapshotMetadata, SnapshotPriority, commits_at_head, open_pull_request_snapshot,
+    pin_pull_request_snapshot, read_pull_request_snapshot, run_pull_request_snapshot_sync,
+    snapshot_delta, stored_files_at_head, sync_pull_request_snapshot_reporting,
 };
 
 const PULL_REQUEST_NUMBER: u64 = 7;
@@ -358,6 +358,11 @@ async fn sync_completes_every_resource_and_a_moved_head_flips_availability() {
         store.read_pull_request_snapshot_bodies(key.clone()).await.expect("commits");
     assert!(commits.len() >= MIN_COMMITS);
 
+    let listed = commits_at_head(&store, key.clone(), FIRST_HEAD.to_owned()).await.expect("list");
+    assert_eq!(listed.map(|commits| commits.len()), Some(MIN_COMMITS));
+    let stale = commits_at_head(&store, key.clone(), MOVED_HEAD.to_owned()).await.expect("list");
+    assert!(stale.is_none());
+
     let record = store.read_pull_request_snapshot(key.clone()).await.expect("manifest");
     assert_eq!(record.expect("pinned").head_oid, FIRST_HEAD);
 
@@ -647,4 +652,28 @@ async fn stored_comments_read_oldest_first_and_an_unplaced_note_is_conversation(
         .await
         .expect("uncached repository");
     assert!(uncached.is_empty());
+}
+
+#[tokio::test]
+async fn commits_are_listed_parents_first_whatever_their_ids_and_times() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let key = seed(&store).await;
+    pin_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
+        .await
+        .expect("pin");
+    let chained =
+        |sha: &str, parent: &str| CommitNode { parents: vec![parent.to_owned()], ..commit(sha) };
+    let commits = vec![
+        chained(FIRST_HEAD, SECOND_COMMIT),
+        chained(SECOND_COMMIT, FIRST_COMMIT),
+        chained(FIRST_COMMIT, BASE),
+    ];
+    let delta = snapshot_delta(FIRST_HEAD, commits, mark(), true);
+    store.commit_snapshot_delta(key.clone(), delta, None).await.expect("commits");
+
+    let listed = commits_at_head(&store, key, FIRST_HEAD.to_owned()).await.expect("list");
+
+    let listed: Vec<String> = listed.expect("current").into_iter().map(|node| node.sha).collect();
+    assert_eq!(listed, [FIRST_COMMIT, SECOND_COMMIT, FIRST_HEAD]);
 }

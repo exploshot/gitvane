@@ -126,6 +126,7 @@ use shared_errors::{
     Error, FlowRejection, InvalidRequestSite, JobCancellationCause, Result,
     RunHostUnavailableReason,
 };
+use shared_types::CommitNode;
 use shared_types::DependencyInsightSettings;
 use shared_types::PushRefspecRequest;
 use shared_types::RepositoryAgentChoice;
@@ -229,7 +230,9 @@ use workspace_runtime::open_reviews::{OpenReviewEnforcer, OpenReviews};
 use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::preview::{PreviewPairStart, PreviewReview, PreviewService};
 use workspace_runtime::pull_request_checkout::PullRequestCheckedOut;
-use workspace_runtime::pull_request_snapshot::{SnapshotPriority, stored_files_at_head};
+use workspace_runtime::pull_request_snapshot::{
+    SnapshotPriority, commits_at_head, stored_files_at_head,
+};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 use workspace_runtime::pull_request_sync_coordinator::{PullRequestSyncCoordinator, SyncEvent};
 use workspace_runtime::reads::{HistoryHits, ReadOperation, ReadResult};

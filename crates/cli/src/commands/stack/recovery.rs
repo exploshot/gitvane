@@ -18,6 +18,7 @@ use shared_types::{
     StackMergeDetection, StackMergeProviderHint, StackNavigationView, StackProvenance,
     StackProviderProjection, WorktreeOverlapReport,
 };
+use workspace_runtime::agent_commit_marks::mark_stack_commits;
 
 const OVERLAPS_COMMAND: &str = "stack.overlaps";
 const REVISION_COMMAND: &str = "stack.revision";
@@ -385,11 +386,13 @@ pub async fn branches(local: &Local, stack_id: String) -> Result<Output, Failure
     let path = repo_path_string(local)?;
     let (store, stack) = saved_stack(identity_path(local)?, stack_id).await?;
     let read_stack = stack.clone();
+    let marked = path.clone();
     let mut rows =
         blocking(move || stack_commands::read_stack_branch_summaries_impl(&path, &read_stack))
             .await?;
     stack_commands::read_stack_pull_request_facts(&store, &stack, &mut rows).await?;
-    let text = table(
+    mark_stack_commits(&store, marked, &mut rows).await?;
+    let mut text = table(
         "Stack branches",
         ["BRANCH", "AHEAD", "BEHIND"],
         rows.iter()
@@ -402,6 +405,14 @@ pub async fn branches(local: &Local, stack_id: String) -> Result<Output, Failure
             })
             .collect(),
     );
+    for row in &rows {
+        for commit in &row.commits {
+            if let Some(run) = &commit.agent_run {
+                let (branch, oid) = (sanitize(&row.branch_name), &commit.oid);
+                text.push_str(&format!("{branch}\t{oid}\trun {run}\n"));
+            }
+        }
+    }
     Output::new(BRANCHES_COMMAND, &RecoveryResult::Branches(rows), text)
 }
 

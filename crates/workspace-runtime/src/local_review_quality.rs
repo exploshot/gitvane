@@ -309,7 +309,7 @@ pub fn thread(value: git_engine::LocalReviewThread) -> LocalReviewThread {
             .map(|comment| LocalReviewComment {
                 id: comment.id,
                 author: match comment.author {
-                    git_engine::LocalReviewAuthor::Human => LocalReviewAuthor::Human,
+                    git_engine::LocalReviewAuthor::Human => LocalReviewAuthor::Unverified,
                     git_engine::LocalReviewAuthor::Agent { name } => {
                         LocalReviewAuthor::Agent { name }
                     }

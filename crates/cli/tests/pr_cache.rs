@@ -2,7 +2,11 @@ use crate::common;
 use crate::common::json_command;
 
 use serde_json::Value;
-use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotManifest};
+use shared_types::pull_request_snapshot::{
+    PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotDelta, SnapshotMark,
+    SnapshotResource, SnapshotUpsert,
+};
+use shared_types::{CommitNode, Signature};
 
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1";
 const REMOTE_URL: &str = "https://github.com/owner/repo.git";
@@ -41,8 +45,16 @@ fn cached_numbers(data_dir: &std::path::Path, repo: &str) -> Vec<u64> {
         .collect()
 }
 
-#[test]
-fn pr_cache_evict_respects_pinned() {
+struct LinkedCache {
+    fixture: common::Fixture,
+    data_dir: std::path::PathBuf,
+    sql: store::SqlStore,
+    runtime: tokio::runtime::Runtime,
+    repository: String,
+    account: String,
+}
+
+fn linked_cache() -> LinkedCache {
     let fixture = common::repository();
     fixture.repo.remote("origin", REMOTE_URL).expect("origin remote");
     let data_dir = fixture.temp.path().join("app-data");
@@ -64,6 +76,12 @@ fn pr_cache_evict_respects_pinned() {
         .expect("cache registration");
     let repository = registered.repository.id.as_str().to_owned();
     let account = registered.account.id.as_str().to_owned();
+    LinkedCache { fixture, data_dir, sql, runtime, repository, account }
+}
+
+#[test]
+fn pr_cache_evict_respects_pinned() {
+    let LinkedCache { fixture, data_dir, sql, runtime, repository, account } = linked_cache();
     for number in [PINNED_NUMBER, CACHED_NUMBER] {
         runtime
             .block_on(sql.cache_pull_request_snapshot(manifest(
@@ -107,4 +125,61 @@ fn pr_cache_evict_respects_pinned() {
     assert_eq!(exit, 0, "{evicted}");
     assert_eq!(evicted["result"]["numbers"], serde_json::json!([CACHED_NUMBER]));
     assert_eq!(cached_numbers(&data_dir, repo), vec![PINNED_NUMBER]);
+}
+
+#[test]
+fn pr_cache_commits_lists_the_synced_commits() {
+    let LinkedCache { fixture, data_dir, sql, runtime, repository, account } = linked_cache();
+    let key = PullRequestSnapshotKey {
+        provider_repository_id: repository.clone(),
+        number: CACHED_NUMBER,
+    };
+    runtime
+        .block_on(sql.cache_pull_request_snapshot(manifest(
+            &repository,
+            &account,
+            CACHED_NUMBER,
+            false,
+        )))
+        .expect("cached snapshot");
+    let author = Signature {
+        name: "tester".to_owned(),
+        email: String::new(),
+        timestamp: OPENED_AT,
+        offset_minutes: 0,
+    };
+    let commit = CommitNode {
+        sha: HEAD_OID.to_owned(),
+        parents: Vec::new(),
+        author: author.clone(),
+        committer: author,
+        summary: "first".to_owned(),
+        body: None,
+    };
+    let delta = SnapshotDelta {
+        resource: SnapshotResource::Commits,
+        synced_head: HEAD_OID.to_owned(),
+        mark: SnapshotMark { validator: None, cursor: None, server_at: OPENED_AT },
+        upserts: vec![SnapshotUpsert {
+            id: HEAD_OID.to_owned(),
+            provider_version: None,
+            body: commit,
+        }],
+        deletes: Vec::new(),
+        replace: false,
+    };
+    runtime.block_on(sql.commit_snapshot_delta(key, delta, None)).expect("commits");
+    runtime.block_on(sql.close()).expect("close GUI owner");
+    drop(sql);
+    drop(runtime);
+    let repo = fixture.path.to_str().expect("repository path");
+    let number = CACHED_NUMBER.to_string();
+
+    let (exit, listed) =
+        json_command(&data_dir, &["pr", "cache", "commits", &number, "--repo", repo]);
+
+    assert_eq!(exit, 0, "{listed}");
+    let commits = listed["result"].as_array().expect("commit list");
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0]["sha"], HEAD_OID);
 }

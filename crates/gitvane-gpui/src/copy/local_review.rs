@@ -16,6 +16,9 @@ pub const LOCAL_REVIEW_RESOLVED_TAG: &str = "Resolved";
 pub const LOCAL_REVIEW_THREADS_TITLE: &str = "Threads";
 pub const LOCAL_REVIEW_THREADS_EMPTY: &str = "No review threads.";
 pub const LOCAL_REVIEW_AUTHOR_YOU: &str = "You";
+pub const LOCAL_REVIEW_AUTHOR_UNVERIFIED: &str = "Unknown author";
+pub const LOCAL_REVIEW_UNVERIFIED_HEADING: &str = "May be from an agent, not sent unless chosen";
+pub const LOCAL_REVIEW_UNVERIFIED_INCLUDE: &str = "Include";
 pub const LOCAL_REVIEW_LINE_SEPARATOR: &str = ":";
 pub const LOCAL_REVIEW_OUTDATED_SEPARATOR: &str = " ";
 pub const LOCAL_REVIEW_CHECK_NONE: &str = "No check run for this head.";
@@ -54,6 +57,16 @@ pub const JOB_LOADING_LOCAL_REVIEW: &str = "Loading local review";
 pub const JOB_ADVANCING_LOCAL_REVIEW: &str = "Advancing local pull request head";
 pub const JOB_RUNNING_LOCAL_CHECKS: &str = "Running local checks";
 pub const JOB_MERGING_LOCAL_REVIEW: &str = "Merging local pull request";
+pub const LOCAL_REVIEW_SEND_AGENT: &str = "Send to agent...";
+pub const LOCAL_REVIEW_SEND_AGENT_TITLE: &str = "Send your open comments to the agent";
+pub const LOCAL_REVIEW_SEND_AGENT_CONFIRM: &str = "Send";
+pub const LOCAL_REVIEW_SEND_NO_RUN: &str = "No run of this change can receive comments now";
+pub const LOCAL_REVIEW_SEND_TARGET_FAILED: &str = "Could not find the run to send the comments to";
+
+#[must_use]
+pub fn local_review_send_recipient(run: &str) -> String {
+    format!("Goes to: {run}")
+}
 pub const JOB_REPLYING_LOCAL_REVIEW: &str = "Sending review reply";
 pub const JOB_RESOLVING_LOCAL_REVIEW: &str = "Updating review thread";
 pub const LOCAL_REVIEW_CHANGED: &str = "The pull request changed. Reload it and try again.";

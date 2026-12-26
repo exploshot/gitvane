@@ -33,6 +33,7 @@ pub struct LocalReviewComment {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum LocalReviewAuthor {
     Human,
+    Unverified,
     Agent { name: String },
 }
 

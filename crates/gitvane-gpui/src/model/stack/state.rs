@@ -999,6 +999,7 @@ impl StackModel {
                         .iter()
                         .enumerate()
                         .map(|(position, commit)| StackCommitLine {
+                            oid: commit.oid.clone(),
                             short_oid: short_oid(&commit.oid),
                             subject: commit.subject.clone(),
                             action: StackAction::HistoryCommit(index, position),

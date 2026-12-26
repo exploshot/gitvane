@@ -188,7 +188,9 @@ class ShardedCargoTests(unittest.TestCase):
                 with self.subTest(result=result), \
                         mock.patch.object(shards, 'TARGET_ROOT', target), \
                         mock.patch.object(shards, 'COPY_ROOT', copied), \
-                        mock.patch.object(shards, 'run_binary', return_value=result), \
+                        mock.patch.object(shards.lane_population, 'TARGET_ROOT', target), \
+                        mock.patch.object(shards.lane_population, 'COPY_ROOT', copied), \
+                        mock.patch.object(shards, 'run_binary', return_value=result) as run, \
                         mock.patch.object(shards, 'MIN_TEST_BINARIES', {'workspace': 1}), \
                         mock.patch.object(shards, 'MIN_SELECTED_TESTS', {'workspace': 0}), \
                         mock.patch.dict(shards.lane_population.ADDED_TEST_NAMES, {}, clear=True), \
@@ -197,6 +199,7 @@ class ShardedCargoTests(unittest.TestCase):
                         shards.run_root(path)
                     self.assertEqual(str(caught.exception),
                                      f'root-only test did not pass: {root_test}')
+                    self.assertEqual(run.call_args.args[0]['executable'], str(snapshot))
 
     def test_built_binary_missing_from_discovery_fails(self):
         first = binary('package', 'first', ['one'], '/tmp/first')

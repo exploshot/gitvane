@@ -9,6 +9,9 @@ import sys
 from pathlib import Path
 
 SNAPSHOT = 'tools/ci/cargo_test_targets.py'
+TARGET_ROOT = Path('/src/target').resolve()
+COPY_CONFIG = Path(__file__).resolve().parents[2] / 'ci/src/sharded_cargo_paths.json'
+COPY_ROOT = Path(json.loads(COPY_CONFIG.read_text())['copyRoot']).resolve()
 HEADERS = 'headers'
 EXPECTED_TEST_COUNT = 'expected-test-count'
 GATED = 'gated'
@@ -587,17 +590,22 @@ def skipped_listing(listing, skip):
     return '\n'.join([*kept, f'{count} tests, 0 benchmarks'])
 
 
+def private_executable(mode, executable):
+    return COPY_ROOT / mode / Path(executable).relative_to(TARGET_ROOT)
+
+
 def prepared_listing(manifest, package, target):
     matches = [binary for binary in manifest['binaries']
                if (binary['package'], binary['target']) == (package, target)]
     if len(matches) != 1:
         raise ValueError(f'{package}/{target}: {len(matches)} prepared test executables')
     binary = matches[0]
-    result = subprocess.run([binary['executable'], LIST_ARGUMENT], cwd=binary['cwd'],
+    executable = str(private_executable(manifest['mode'], binary['executable']))
+    result = subprocess.run([executable, LIST_ARGUMENT], cwd=binary['cwd'],
                             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             check=False)
     if result.returncode:
-        raise ValueError(f'{binary["executable"]} exited {result.returncode}: {result.stderr}')
+        raise ValueError(f'{executable} exited {result.returncode}: {result.stderr}')
     return result.stdout
 
 

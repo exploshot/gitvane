@@ -30,10 +30,9 @@ EXECUTED_DIRECTORY = Path('/tmp/executed')
 EXECUTED_SUFFIX = '.log'
 LOG_TIME = re.compile(r' <\d+\.\d{3}s>$')
 LOG_BENCH = re.compile(r'\s*\d[\d,]* ns/iter \(\+/- \d[\d,]*\)(?: = \d+ MB/s)?')
-TARGET_ROOT = Path('/src/target').resolve()
+TARGET_ROOT = lane_population.TARGET_ROOT
 SOURCE_ROOT = Path('/src').resolve()
-COPY_CONFIG = Path(__file__).resolve().parents[2] / 'ci/src/sharded_cargo_paths.json'
-COPY_ROOT = Path(json.loads(COPY_CONFIG.read_text())['copyRoot']).resolve()
+COPY_ROOT = lane_population.COPY_ROOT
 MIN_SELECTED_TESTS = {'workspace': sum(count for _, count in lane_population.CONSOLIDATED_TESTS.values())}
 MIN_TEST_BINARIES = {
     'workspace': len(lane_population.CONSOLIDATED_TESTS) + len(lane_population.ADDITIONAL_TESTS),
@@ -212,8 +211,7 @@ def validate_manifest_executables(manifest):
             raise ValueError(f'test executable is outside the target directory: {path}')
         snapshot = root / path.relative_to(TARGET_ROOT)
         if (not snapshot.resolve().is_relative_to(root)
-                or not snapshot.is_file() or not os.access(snapshot, os.X_OK)
-                or not path.is_file() or not os.access(path, os.X_OK)):
+                or not snapshot.is_file() or not os.access(snapshot, os.X_OK)):
             raise ValueError(f'missing test executable from target snapshot: {path}')
 
 
@@ -592,8 +590,10 @@ def run_root(path):
                    and test['name'] in binary['names']]
         if len(matches) != 1:
             raise ValueError(f'root-only test identity missing: {test}')
+        executable = lane_population.private_executable(
+            manifest['mode'], matches[0]['executable'])
         ok, passed_count, ignored, accounted = run_binary(
-            matches[0], [test['name']], False)
+            dict(matches[0], executable=str(executable)), [test['name']], False)
         if not ok or passed_count != 1 or ignored != 0 or accounted != 1:
             raise ValueError(f'root-only test did not pass: {test}')
         passed += passed_count

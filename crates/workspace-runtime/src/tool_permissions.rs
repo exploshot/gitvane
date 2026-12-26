@@ -97,6 +97,12 @@ impl ToolGroup {
 
 pub type ToolPermissions = Vec<(ToolGroup, Option<ToolPermission>)>;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentToolSettings {
+    pub permissions: ToolPermissions,
+    pub notes_allowed: bool,
+}
+
 fn rule_id(tool: GitVaneTool) -> String {
     format!("{RULE_PREFIX}{}", tool.wire_name())
 }

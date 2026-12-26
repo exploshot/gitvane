@@ -755,25 +755,19 @@ impl RepositoryView {
 
     fn spawn_merge_finish(&mut self, action: OperationAction, cx: &mut Context<Self>) {
         let reading = self.runtime.merge_token(self.path.clone());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
         let failure = match action {
             OperationAction::Abort => copy::ABORT_FAILED,
             _ => copy::CONTINUE_FAILED,
         };
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_CONFLICTS, reading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(token) => {
-                        let plan = finish_plan(OperationKind::Merge, action, token);
-                        view.run_plan(Some(plan), cx);
-                    }
-                    Err(error) => view.report_operation_error(failure, &error, cx),
-                });
+        self.spawn_tracked(copy::JOB_LOADING_CONFLICTS, reading, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(token) => {
+                    let plan = finish_plan(OperationKind::Merge, action, token);
+                    view.run_plan(Some(plan), cx);
+                }
+                Err(error) => view.report_operation_error(failure, &error, cx),
             }
-        })
-        .detach();
+        });
     }
 
     pub(super) fn spawn_preview(

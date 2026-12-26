@@ -129,20 +129,8 @@ impl MicroVmSession {
             let Ok(backend_identity) = current_process_identity_json() else {
                 return guard.abort(failed(MicroVmStage::Boot, &spec.description.session_id)).await;
             };
-            let Ok(identity) = serde_json::to_string(&PersistedRecoveryIdentity {
-                session_id: spec.description.session_id.as_str().to_owned(),
-                run_fence: spec.fence.get(),
-                backend: backend_identity,
-                backend_exited: false,
-            }) else {
-                return guard.abort(failed(MicroVmStage::Boot, &spec.description.session_id)).await;
-            };
             if let Err(error) = guard
-                .persist(
-                    services
-                        .records
-                        .process_identity(spec.description.session_id.clone(), identity),
-                )
+                .persist_identity(&spec.description.session_id, spec.fence.get(), backend_identity)
                 .await
             {
                 return guard.abort(error).await;
@@ -181,25 +169,12 @@ impl MicroVmSession {
                 Ok(identity) => identity,
                 Err(error) => return guard.abort(error).await,
             };
-        if let Some(identity) = identity {
-            let Ok(identity) = serde_json::to_string(&PersistedRecoveryIdentity {
-                session_id: spec.description.session_id.as_str().to_owned(),
-                run_fence: spec.fence.get(),
-                backend: identity,
-                backend_exited: false,
-            }) else {
-                return guard.abort(failed(MicroVmStage::Boot, &spec.description.session_id)).await;
-            };
-            if let Err(error) = guard
-                .persist(
-                    services
-                        .records
-                        .process_identity(spec.description.session_id.clone(), identity),
-                )
+        if let Some(identity) = identity
+            && let Err(error) = guard
+                .persist_identity(&spec.description.session_id, spec.fence.get(), identity)
                 .await
-            {
-                return guard.abort(error).await;
-            }
+        {
+            return guard.abort(error).await;
         }
         let mut nonce = [0_u8; HOST_NONCE_BYTES];
         if getrandom::fill(&mut nonce).is_err() {
@@ -1111,28 +1086,7 @@ impl MicroVmSession {
             .try_lock()
             .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?;
         self.revalidate_guest_traffic()?;
-        let frame = GuestFrame::new(
-            GuestChannel::Control,
-            self.inner.description.session_id.clone(),
-            self.inner.nonce,
-            self.inner.next_sequence()?,
-            payload.to_vec(),
-            FrameLimits::default(),
-        )?;
-        let expected_sequence = frame
-            .sequence()
-            .checked_add(OUTPUT_SEQUENCE_STEP)
-            .ok_or_else(|| failed(MicroVmStage::Stream, &self.inner.description.session_id))?;
-        let reply = bounded_guest_mcp_exchange(&self.inner, frame)?;
-        if reply.channel() != GuestChannel::Control
-            || reply.session_id() != &self.inner.description.session_id
-            || reply.nonce() != &self.inner.nonce
-            || reply.sequence() != expected_sequence
-            || reply.payload() != expected_reply
-        {
-            return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
-        }
-        Ok(())
+        verified_guest_mcp_exchange(&self.inner, payload.to_vec(), expected_reply)
     }
 
     pub fn mark_guest_mcp_server(&self, server_id: &str) -> Result<()> {

@@ -42,6 +42,8 @@ pub enum TeamDocumentRejection {
     AlreadyReverted,
     #[error("the local device is not trusted")]
     LocalDeviceNotTrusted,
+    #[error("{}", crate::copy::TEAM_DOCUMENT_NOTE_NEEDS_PERSON)]
+    NoNoteAuthor,
     #[error("the local device cannot be untrusted")]
     LocalDeviceUntrust,
     #[error("team document change reverts a change that is already reverted")]

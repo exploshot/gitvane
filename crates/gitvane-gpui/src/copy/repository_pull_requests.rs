@@ -6,7 +6,6 @@ pub const REPO_PR_LOCAL_TITLE: &str = "Local pull requests";
 pub const REPO_PR_LOCAL_EMPTY: &str = "No local pull requests yet.";
 pub const REPO_PR_LOCAL_OPEN: &str = "Open";
 pub const REPO_PR_LOCAL_MERGED: &str = "Merged";
-pub const REPO_PR_LOCAL_REVISION: &str = "Revision ";
 pub const REPO_PR_SYNC_PARTIAL: &str = "Pull request sync is incomplete. Sync again to finish.";
 pub const REPO_PR_SYNC_FAILED_STATUS: &str = "Pull request sync did not complete.";
 pub const REPO_PR_SYNC_UNSUPPORTED: &str = "This provider does not support pull request sync.";

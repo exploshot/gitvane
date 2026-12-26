@@ -1,3 +1,4 @@
+mod directory_walk;
 mod lease_validation;
 mod leases;
 pub use leases::{

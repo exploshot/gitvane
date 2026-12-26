@@ -217,6 +217,8 @@ fn agent_access(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHa
     )
 }
 
+const AGENT_NOTES_KEY: &str = "notes";
+
 fn tool_row(
     group: ToolGroup,
     body: &AgentAccessSettingsBody,
@@ -226,7 +228,7 @@ fn tool_row(
     let current = body
         .tools
         .as_ref()
-        .and_then(|tools| tools.iter().find(|(shown, _)| *shown == group))
+        .and_then(|tools| tools.permissions.iter().find(|(shown, _)| *shown == group))
         .and_then(|(_, permission)| *permission);
     let segments = ToolPermission::ALL
         .into_iter()
@@ -256,6 +258,36 @@ fn tool_row(
     )
 }
 
+fn notes_row(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHandler) -> Div {
+    let current = body.tools.as_ref().map(|tools| tools.notes_allowed);
+    let segments = [(false, "off"), (true, "on")]
+        .into_iter()
+        .map(|(allowed, key)| Segment {
+            id: agent_tool_permission_id(AGENT_NOTES_KEY, key),
+            label: copy::agent_notes_choice(allowed).into(),
+            active: current == Some(allowed),
+            focus: None,
+            on_click: action_press_if(
+                body.tools.is_some() && !body.tools_saving,
+                on_action,
+                RepositorySettingsAction::SetAgentNotes(allowed),
+            ),
+        })
+        .collect();
+    setting_row_frame(
+        agent_tool_group_id(AGENT_NOTES_KEY),
+        SettingRowMeta {
+            label: copy::AGENT_NOTES_LABEL.into(),
+            help: copy::AGENT_NOTES_HELP.into(),
+            tag: None,
+            modified: false,
+            stacked: false,
+        },
+        segmented_control(segments).into_any_element(),
+        None,
+    )
+}
+
 fn agent_tools(
     body: &RepositorySettingsBody,
     on_action: &RepositorySettingsHandler,
@@ -267,7 +299,10 @@ fn agent_tools(
         copy::AGENT_TOOLS_GROUP,
         Some(copy::AGENT_TOOLS_DESCRIPTION.into()),
         None,
-        ToolGroup::ALL.map(|group| tool_row(group, body, on_action).into_any_element()),
+        ToolGroup::ALL
+            .map(|group| tool_row(group, body, on_action).into_any_element())
+            .into_iter()
+            .chain([notes_row(body, on_action).into_any_element()]),
     ))
 }
 

@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::preview::PreviewIdentity;
 
 use crate::SqlStore;
@@ -17,14 +17,11 @@ pub struct StoredPreviewPlace {
 
 impl SqlStore {
     pub fn preview_place(&self, identity: &PreviewIdentity) -> Result<Option<String>> {
-        let record = match self.durable().get(&PREVIEW_PLACES, &RecordKey::new()) {
-            Ok(record) => record,
-            Err(error) => {
-                self.durable().delete_if_present(&PREVIEW_PLACES, &RecordKey::new())?;
-                return Err(error);
-            }
-        };
-        Ok(record.and_then(|record| {
+        let record = self.durable().get(&PREVIEW_PLACES, &RecordKey::new());
+        if matches!(record, Err(Error::Store { operation: "decode", .. })) {
+            self.durable().delete_if_present(&PREVIEW_PLACES, &RecordKey::new())?;
+        }
+        Ok(record?.and_then(|record| {
             record.value.into_iter().find_map(|place| {
                 (place.repository_identity == identity.repository_identity
                     && place.pull_request_id == identity.pull_request_id)

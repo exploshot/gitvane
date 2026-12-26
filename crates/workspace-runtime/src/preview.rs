@@ -282,6 +282,11 @@ pub fn prepare_preview_workspace_recorded(
     Ok(workspace)
 }
 
+pub async fn forget_preview_places(store: Arc<SqlStore>, repository_path: String) -> Result<()> {
+    run_blocking(PREVIEW_PLACE_OPERATION, move || store.forget_preview_places(&repository_path))
+        .await
+}
+
 #[derive(Clone)]
 pub struct PreviewService {
     store: Arc<SqlStore>,

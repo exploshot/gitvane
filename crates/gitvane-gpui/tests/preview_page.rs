@@ -260,6 +260,8 @@ fn both_sides_share_the_place_of_their_pull_request_without_query_or_bootstrap()
     places.remember(&identity(), "/cart");
     places.remember(&identity(), "/__gitvane_preview_bootstrap/secret");
     places.remember(&identity(), "/a?token=secret");
+    let secret = "/reset/AbCdEf0123456789AbCdEf0123456789";
+    assert!(!PreviewPlaces::default().remember(&identity(), secret));
     let before = PreviewIdentity { revision: "base".to_owned(), ..identity() };
     assert_eq!(places.place(&before), Some("/cart"));
     let other = PreviewIdentity { pull_request_id: "another".to_owned(), ..identity() };

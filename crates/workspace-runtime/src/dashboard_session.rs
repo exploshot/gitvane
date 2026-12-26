@@ -38,6 +38,7 @@ use crate::operational_repository::{
     open_repository_tracked, restore_repository_grant_with_store, revoke_repository_grant,
     roll_back_open,
 };
+use crate::preview::forget_preview_places;
 use crate::reads::{
     LaneReadRequest, ReadOperation, ReadResult, ReadServices, execute_read, execute_read_in_lane,
 };
@@ -913,11 +914,8 @@ impl DashboardSession {
     pub async fn remove_recent(&self, path: &str) -> Result<RemovedRecent> {
         let entry = self.remove_recent_entry(path).await?;
         let answers_kept = self.forget_explain_answers(path).await.err();
-        let (store, removed) = (Arc::clone(&self.store), path.to_owned());
         let places_kept =
-            run_blocking(SESSION_OPERATION, move || store.forget_preview_places(&removed))
-                .await
-                .err();
+            forget_preview_places(Arc::clone(&self.store), path.to_owned()).await.err();
         Ok(RemovedRecent { entry, answers_kept, places_kept })
     }
 

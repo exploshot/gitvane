@@ -1,3 +1,4 @@
+use providers::feedback::redact_for_remote;
 use shared_types::preview::PreviewIdentity;
 use workspace_runtime::preview_routes::shared_route;
 
@@ -37,7 +38,6 @@ pub struct PreviewPlaces(Option<(String, String)>);
 impl PreviewPlaces {
     pub fn load(&mut self, identity: &PreviewIdentity, stored: Option<String>) {
         if self.place(identity).is_none() {
-            self.0 = None;
             if let Some(route) = stored {
                 self.remember(identity, &route);
             }
@@ -50,6 +50,9 @@ impl PreviewPlaces {
             self.0 = Some((identity.pull_request_id.clone(), route.to_owned()));
         }
         changed
+            && route
+                .split('/')
+                .all(|segment| redact_for_remote(segment).is_ok_and(|kept| kept == segment))
     }
 
     pub fn place(&self, identity: &PreviewIdentity) -> Option<&str> {

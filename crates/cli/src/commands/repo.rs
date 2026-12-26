@@ -30,6 +30,7 @@ use workspace_runtime::explain_answers::{ExplainAnswers, ForgottenAnswers};
 use workspace_runtime::live_control::{LiveOperation, LiveResult};
 use workspace_runtime::operational_repository;
 use workspace_runtime::operational_settings;
+use workspace_runtime::preview::forget_preview_places;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::recent_repositories::RemoteSessions;
 use workspace_runtime::repository_registry::LabelPolicy;
@@ -1058,13 +1059,15 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
             }
             RecentCommand::Remove { entry } => {
                 let forgotten = ForgottenAnswers::Repository(entry.path.clone());
+                let path = entry.path.clone();
                 let removed =
                     store.remove_recent_repository(entry.profile.into(), entry.path).await?;
+                let places = forget_preview_places(Arc::new(store), path).await;
                 let kept = data_dir::app_data_dir()
                     .and_then(|directory| ExplainAnswers::File(directory).forget(&forgotten));
                 let text = format!("{}\n", views::sanitize(&removed.path));
                 Ok(Output::new(RECENT_REMOVE_COMMAND, &removed, text)?
-                    .with_warning(kept.err().map(|error| error.to_string())))
+                    .with_warning(kept.err().or(places.err()).map(|error| error.to_string())))
             }
             RecentCommand::Relocate { entry, to } => {
                 let canonical = workspace_runtime::dashboard_session::relocate_recent(

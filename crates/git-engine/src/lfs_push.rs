@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -22,14 +22,15 @@ const TRACKING_PREFIX: &str = "refs/remotes/";
 const MAX_PUSHED_OBJECTS: usize = 100_000;
 const MAX_NAMED_FILES: usize = 20;
 const SHORT_OID_CHARS: usize = 12;
+const MAX_LOCK_TEXT_CHARS: usize = 200;
 const NOT_UTF8: &str = "the repository path is not valid UTF-8";
 const TOO_MANY: &str = "the push holds more Git LFS files than one push can check";
 const UPLOAD_NOT_ACCEPTED: &str =
     "the server did not accept the Git LFS upload; it may not support Git LFS";
 const NEXT_TRANSFER: &str = "GitVane cannot upload with the configured Git LFS transfer; push with \
-    a pre-push hook that uploads, or remove lfs.standalonetransferagent and lfs.sshtransfer";
+    a pre-push hook that calls git lfs, or remove lfs.standalonetransferagent and lfs.sshtransfer";
 const NEXT_SIGN_IN: &str = "the Git LFS server asks for Negotiate or NTLM sign-in, which GitVane \
-    does not support; push with a pre-push hook that uploads, or use an SSH remote";
+    does not support; push with a pre-push hook that calls git lfs, or use an SSH remote";
 const HOOK_LEFT_CONTENT: &str =
     "the pre-push hook ran, but the server still lacks Git LFS content of these commits";
 const LOCKS_UNSUPPORTED: &str =
@@ -158,7 +159,7 @@ fn pushed_pointers<'repo>(
     checkpoint: Checkpoint<'_>,
 ) -> Result<Found<'repo>, Error> {
     let mut found =
-        Found { repo, seen: HashSet::new(), pushed: BTreeMap::new(), paths: BTreeSet::new() };
+        Found { repo, seen: HashMap::new(), pushed: BTreeMap::new(), paths: BTreeSet::new() };
     let tip = peeled_tag(repo, push.tip)?;
     match tip.kind() {
         Some(ObjectType::Commit) => {
@@ -216,7 +217,7 @@ fn is_unknown(error: &git2::Error) -> bool {
 
 struct Found<'repo> {
     repo: &'repo Repository,
-    seen: HashSet<Oid>,
+    seen: HashMap<Oid, bool>,
     pushed: BTreeMap<String, Pushed>,
     paths: BTreeSet<PathBuf>,
 }
@@ -254,15 +255,23 @@ impl Found<'_> {
     }
 
     fn blob(&mut self, id: Oid, path: &Path, commit: Option<Oid>) -> Result<(), Error> {
-        if !self.seen.insert(id) {
-            return Ok(());
+        match self.seen.get(&id) {
+            Some(true) => return self.named(path),
+            Some(false) => return Ok(()),
+            None => {}
         }
         let odb = self.repo.odb().map_err(failed)?;
-        let Some(pointer) = committed_pointer(&odb, id)? else { return Ok(()) };
+        let pointer = committed_pointer(&odb, id)?;
+        self.seen.insert(id, pointer.is_some());
+        let Some(pointer) = pointer else { return Ok(()) };
         let object = LfsObject::named_by(&pointer);
         let key = object.oid().to_owned();
-        self.paths.insert(path.to_path_buf());
         self.pushed.insert(key, Pushed { object, path: path.to_path_buf(), commit });
+        self.named(path)
+    }
+
+    fn named(&mut self, path: &Path) -> Result<(), Error> {
+        self.paths.insert(path.to_path_buf());
         if self.pushed.len() > MAX_PUSHED_OBJECTS || self.paths.len() > MAX_PUSHED_OBJECTS {
             return Err(invalid(TOO_MANY));
         }
@@ -319,11 +328,7 @@ fn cannot_upload(error: &Error) -> bool {
     matches!(
         error,
         Error::LfsDownload {
-            reason: LfsDownloadRefusal::TransferUnsupported
-                | LfsDownloadRefusal::SignInUnsupported
-                | LfsDownloadRefusal::RepositoryNamesOtherServer
-                | LfsDownloadRefusal::RepositoryServerInside
-                | LfsDownloadRefusal::StorageNeedsConsent,
+            reason: LfsDownloadRefusal::TransferUnsupported | LfsDownloadRefusal::SignInUnsupported,
             ..
         }
     )
@@ -408,10 +413,8 @@ fn refuse_locked(
         Ok(Some(locks)) => locks,
         Ok(None) if required.is_none() => return Ok(()),
         Ok(None) => return Err(rejected(push, vec![LOCKS_UNSUPPORTED.to_owned()])),
-        Err(Error::LfsDownload { reason: LfsDownloadRefusal::AccessRefused, .. })
-            if required.is_none() =>
-        {
-            tracing::warn!("the Git LFS locks may not be read with this sign-in");
+        Err(error) if required.is_none() => {
+            tracing::warn!(%error, "the Git LFS locks were not checked before the push");
             return Ok(());
         }
         Err(error) => return Err(error),
@@ -420,11 +423,17 @@ fn refuse_locked(
     let reasons: Vec<_> = held
         .take(MAX_NAMED_FILES)
         .map(|lock| {
-            let (path, owner) = (printable(&lock.path), printable(&lock.owner));
+            let (path, owner) = (one_line(&lock.path), one_line(&lock.owner));
             format!("{path} is locked by {owner}")
         })
         .collect();
     if reasons.is_empty() { Ok(()) } else { Err(rejected(push, reasons)) }
+}
+
+fn one_line(text: &str) -> String {
+    let printed = printable(text);
+    let words: Vec<_> = printed.split_whitespace().collect();
+    words.join(" ").chars().take(MAX_LOCK_TEXT_CHARS).collect()
 }
 
 fn explained(push: &LfsPush<'_>, error: Error) -> Error {

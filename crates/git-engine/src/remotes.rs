@@ -1774,9 +1774,10 @@ fn push_named_branch_with_checkpoint(
         true => None,
         false => lfs_push::upload_before_push(&repo, &content, &asked)?,
     };
-    let hook_runs = !target.no_verify && pre_push_hook::is_effective(&repo)?;
     let unsent = match unsent {
-        Some(unsent) if !hook_runs => return Err(unsent.refusal(&content)),
+        Some(unsent) if target.no_verify || !pre_push_hook::calls_git_lfs(&repo)? => {
+            return Err(unsent.refusal(&content));
+        }
         unsent => unsent,
     };
     let warning = if target.no_verify {

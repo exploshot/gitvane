@@ -1,6 +1,6 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use git2::{ErrorCode, ObjectType, Odb, Oid, Repository};
@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, LfsDownloadRefusal};
 use shared_types::LfsPreviewUse;
 
-use crate::atomic_write::sync_file;
+use crate::atomic_write::{NEW_FILE_MODE, sync_file};
 use crate::lfs_fetch::MAX_FETCHED_BYTES;
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
@@ -355,6 +355,7 @@ pub(crate) fn store_object_file(
     source.seek(SeekFrom::Start(0)).map_err(written)?;
     let mut temporary = tempfile::Builder::new()
         .prefix(LFS_WRITE_PREFIX)
+        .permissions(std::fs::Permissions::from_mode(NEW_FILE_MODE))
         .tempfile_in(&directory)
         .map_err(written)?;
     let found = copied_in_parts(&mut source, temporary.as_file_mut(), &path, checkpoint)?;

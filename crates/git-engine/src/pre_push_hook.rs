@@ -1,5 +1,5 @@
 use std::{
-    io::ErrorKind,
+    io::{ErrorKind, Read},
     path::{Path, PathBuf},
 };
 
@@ -19,6 +19,8 @@ use crate::{
 };
 
 const ADVICE_KEY: &str = "advice.ignoredHook";
+const LFS_CALLS: [&str; 2] = ["git lfs", "git-lfs"];
+const MAX_HOOK_READ_BYTES: u64 = 64 * 1024;
 const HOOK_NAME: &str = "pre-push";
 const DEFAULT_HOOK_DIRECTORY: &str = "hooks";
 const OP_CONFIG: &str = "read_pre_push_hook_config";
@@ -151,8 +153,23 @@ enum HookLocation {
     Executable(PathBuf),
 }
 
-pub(crate) fn is_effective(repo: &Repository) -> Result<bool, Error> {
-    hook_installed(repo, HOOK_NAME)
+pub(crate) fn calls_git_lfs(repo: &Repository) -> Result<bool, Error> {
+    let HookLocation::Executable(hook) = lookup_hook(repo, HOOK_NAME)? else { return Ok(false) };
+    match hook_text(&hook) {
+        Ok(text) => Ok(!text.contains('\0') && LFS_CALLS.iter().any(|call| text.contains(call))),
+        Err(error) => {
+            tracing::warn!(%error, "the pre-push hook could not be read as text");
+            Ok(false)
+        }
+    }
+}
+
+fn hook_text(hook: &Path) -> std::io::Result<String> {
+    let mut text = String::new();
+    if std::fs::metadata(hook)?.is_file() {
+        std::fs::File::open(hook)?.take(MAX_HOOK_READ_BYTES).read_to_string(&mut text)?;
+    }
+    Ok(text)
 }
 
 pub(crate) fn hook_installed(repo: &Repository, name: &str) -> Result<bool, Error> {

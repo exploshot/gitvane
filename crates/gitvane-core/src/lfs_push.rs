@@ -135,7 +135,7 @@ impl Upload<'_, '_> {
         let mut first = self.attempt(objects)?;
         let passing: Vec<_> = first
             .iter()
-            .filter(|(_, error)| may_pass(error) || is_refused_sign_in(error))
+            .filter(|(_, error)| may_pass(error) || may_be_expired(error))
             .map(|(object, _)| object.clone())
             .collect();
         if !passing.is_empty() {
@@ -209,8 +209,14 @@ impl Upload<'_, '_> {
     }
 }
 
-fn is_refused_sign_in(error: &Error) -> bool {
-    matches!(error, Error::LfsDownload { reason: LfsDownloadRefusal::SignInRefused, .. })
+fn may_be_expired(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::LfsDownload {
+            reason: LfsDownloadRefusal::SignInRefused | LfsDownloadRefusal::AccessRefused,
+            ..
+        }
+    )
 }
 
 async fn send_one(

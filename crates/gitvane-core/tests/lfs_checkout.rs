@@ -1608,10 +1608,13 @@ fn upload_answer(request: &Request, storage: &str, verify: Option<&str>) -> Repl
     Reply::content(serde_json::to_vec(&json!({"objects": objects})).unwrap())
 }
 
-fn write_hook(root: &Path) {
+const IDLE_HOOK: &str = "#!/bin/sh\nexit 0\n";
+const LFS_HOOK: &str = "#!/bin/sh\ncommand -v git-lfs >/dev/null 2>&1\nexit 0\n";
+
+fn write_hook(root: &Path, body: &str) {
     let hook = root.join(".git/hooks/pre-push");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    std::fs::write(&hook, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::write(&hook, body).unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
@@ -1853,7 +1856,11 @@ fn a_file_server_receives_the_object_in_its_store() {
 
     let oid = hash(CONTENT);
     let kept = store.path().join("lfs/objects").join(&oid[0..2]).join(&oid[2..4]).join(&oid);
-    assert_eq!(std::fs::read(kept).unwrap(), CONTENT);
+    assert_eq!(std::fs::read(&kept).unwrap(), CONTENT);
+    let plain = store.path().join("plain");
+    std::fs::write(&plain, b"").unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&kept), mode(&plain));
     assert!(published.has_branch());
 }
 
@@ -1875,7 +1882,7 @@ fn an_own_transfer_program_leaves_the_upload_to_the_pre_push_hook() {
     let published = Published::new();
     use_own_transfer_program(&published);
     published.commit_on_branch("a.bin", pointer_to(CONTENT));
-    write_hook(published.fixture.root());
+    write_hook(published.fixture.root(), LFS_HOOK);
 
     published.push(false).unwrap();
 
@@ -2104,4 +2111,120 @@ fn an_ssh_push_uploads_with_the_access_ssh_grants_for_uploads() {
     let called = std::fs::read_to_string(&calls).unwrap();
     assert!(called.contains("git-lfs-authenticate team/files.git upload"), "{called}");
     assert!(forge.requests().iter().any(|request| request.body == CONTENT));
+}
+
+fn name_private_server_in_repository(published: &mut Published) -> String {
+    published.forge = published.fixture.secure_server();
+    let origin = format!("localhost:{}", published.forge.port);
+    let tracked = format!("[lfs]\n\turl = https://{origin}/lfs\n");
+    std::fs::write(published.fixture.root().join(".lfsconfig"), tracked).unwrap();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+    origin
+}
+
+#[test]
+fn a_yes_for_this_push_reaches_only_the_asked_address() {
+    let mut published = Published::new();
+    let origin = name_private_server_in_repository(&mut published);
+    let storage = format!("https://{origin}/objects");
+    published.forge.serve(move |request| {
+        if request.target.ends_with(LOCKS_TARGET) {
+            return Reply::status(404);
+        }
+        if request.target.ends_with("/objects/batch") {
+            return upload_answer(request, &storage, None);
+        }
+        Reply::status(200)
+    });
+    let asked = |allowed| {
+        let refused = published.push_with(false, allowed, &|_| Ok(())).unwrap_err();
+        LfsPermission::asked_by(&refused)
+    };
+    let elsewhere = LfsAllowance::Server("localhost:1".to_owned());
+    let named = LfsAllowance::Server(origin.clone());
+
+    assert_eq!(asked(vec![elsewhere]), Some(server(origin.clone())));
+    assert_eq!(asked(vec![named.clone()]), Some(LfsPermission::ServerInside(origin.clone())));
+    assert!(!published.has_branch());
+    assert!(published.forge.requests().is_empty());
+
+    let allowed = vec![named, LfsAllowance::ServerInside(origin)];
+    published.push_with(false, allowed, &|_| Ok(())).unwrap();
+
+    assert!(published.has_branch());
+    assert!(published.forge.requests().iter().any(|request| request.body == CONTENT));
+}
+
+#[test]
+fn a_hook_does_not_replace_the_yes_for_a_server_of_the_repository() {
+    let mut published = Published::new();
+    let origin = name_private_server_in_repository(&mut published);
+    write_hook(published.fixture.root(), LFS_HOOK);
+
+    let refused = published.push(false).unwrap_err();
+
+    assert_eq!(LfsPermission::asked_by(&refused), Some(server(origin)), "{refused}");
+    assert!(!published.has_branch());
+}
+
+#[test]
+fn a_hook_that_does_not_call_git_lfs_does_not_take_over_the_upload() {
+    let published = Published::new();
+    use_own_transfer_program(&published);
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    write_hook(published.fixture.root(), IDLE_HOOK);
+
+    let refused = published.push(false).unwrap_err().to_string();
+
+    assert!(refused.contains("calls git lfs"), "{refused}");
+    assert!(!published.has_branch());
+}
+
+#[test]
+fn an_expired_upload_address_is_asked_for_again() {
+    let published = Published::new();
+    published.name_server_in_config();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+    let base = format!("http://127.0.0.1:{}", published.forge.port);
+    let expired = AtomicBool::new(true);
+    published.forge.serve(move |request| {
+        if request.target.ends_with(LOCKS_TARGET) {
+            return Reply::status(404);
+        }
+        if request.target.ends_with("/objects/batch") {
+            return upload_answer(request, &format!("{base}/objects"), None);
+        }
+        Reply::status(if expired.swap(false, Ordering::SeqCst) { 403 } else { 200 })
+    });
+
+    published.push(false).unwrap();
+
+    assert!(published.has_branch());
+    assert_eq!(published.forge.requests().len(), 5);
+}
+
+#[test]
+fn a_lock_on_a_later_page_refuses_the_push() {
+    let published = Published::new();
+    published.name_server_in_config();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+    let first = AtomicBool::new(true);
+    published.forge.serve(move |_| {
+        let page = match first.swap(false, Ordering::SeqCst) {
+            true => json!({"theirs": [], "next_cursor": "more"}),
+            false => json!({"theirs": [{"path": "a.bin", "owner": {"name": "Grace"}}]}),
+        };
+        Reply::content(serde_json::to_vec(&page).unwrap())
+    });
+
+    let refused = published.push(false).unwrap_err().to_string();
+
+    assert!(refused.contains("a.bin is locked by Grace"), "{refused}");
+    let requests = published.forge.requests();
+    assert_eq!(requests.len(), 2);
+    let body: Value = serde_json::from_slice(&requests[1].body).unwrap();
+    assert_eq!(body["cursor"], "more");
 }

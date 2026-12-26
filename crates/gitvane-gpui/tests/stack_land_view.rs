@@ -1,8 +1,8 @@
 use gitvane_core::remote_stacks::RemoteStackReadout;
 use gitvane_core::stack_land::{
-    StackLandAction, StackLandApproval, StackLandOffer, StackLandPreview, StackLandReceipt,
-    StackLandRehearsal, StackLandRequest, StackLandResult, StackLandRun, StackLandState,
-    StackLandStop, StackLandWrite,
+    RememberedLanding, StackLandAction, StackLandApproval, StackLandOffer, StackLandPreview,
+    StackLandReceipt, StackLandRehearsal, StackLandRequest, StackLandResult, StackLandRun,
+    StackLandState, StackLandStop, StackLandWrite,
 };
 use gitvane_core::stack_panel::StackPanelData;
 use gitvane_gpui::model::{
@@ -127,6 +127,7 @@ fn run(bottom: StackLandState, top: StackLandState) -> StackLandRun {
             writes: offer.rehearsal.writes,
             queued: None,
         },
+        remembered: true,
     }
 }
 
@@ -228,15 +229,41 @@ fn a_stopped_landing_is_not_brought_back_by_its_late_run() {
 }
 
 #[test]
-fn discarding_previews_and_a_landed_stack_offer_no_continue() {
+fn a_remembered_landing_stays_offered_after_discarding_previews_until_it_is_finished() {
     let mut model = model();
+    let unwritten =
+        StackLandRun { remembered: false, ..run(StackLandState::Stopped, StackLandState::Pending) };
+    model.set_landed(&StackLandStop::default(), unwritten);
+    assert!(!sections(&model).can_continue_land);
+    assert!(!sections(&model).can_forget_landing);
     model.set_landed(
         &StackLandStop::default(),
         run(StackLandState::Uncertain, StackLandState::Pending),
     );
     model.clear_preview();
-    assert!(!sections(&model).can_continue_land);
+    assert!(sections(&model).can_continue_land);
     model
         .set_landed(&StackLandStop::default(), run(StackLandState::Merged, StackLandState::Merged));
     assert!(!sections(&model).can_continue_land);
+}
+
+#[test]
+fn a_late_recall_brings_no_finished_landing_back_and_stop_keeps_forget() {
+    let late = RememberedLanding {
+        stack_id: bound_stack().id,
+        state: Ok(receipt(StackLandState::Queued, StackLandState::Pending)),
+    };
+    let mut finished = model();
+    finished
+        .set_landed(&StackLandStop::default(), run(StackLandState::Merged, StackLandState::Merged));
+    assert!(finished.set_recalled(vec![late]).is_empty());
+    assert!(!sections(&finished).can_continue_land);
+    assert!(!sections(&finished).can_forget_landing);
+
+    let (mut stopped, _) = waiting_model();
+    stopped.stop_landing();
+    assert!(sections(&stopped).can_forget_landing);
+    assert!(matches!(stopped.forget_landing(), Some(StackPlan::ForgetLanding(_))));
+    assert!(!sections(&stopped).can_continue_land);
+    assert!(!sections(&stopped).can_forget_landing);
 }

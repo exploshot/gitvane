@@ -928,6 +928,7 @@ impl Eq for StackLandStop {}
 pub struct StackLandRun {
     pub receipt: StackLandReceipt,
     pub approval: StackLandApproval,
+    pub remembered: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1195,7 +1196,13 @@ fn run_listed(
     } else if under_way && !stop.is_stopped() {
         remember_landing(store, &approval)?;
     }
-    Ok(StackLandRun { receipt, approval })
+    let preview = &approval.preview;
+    let remembered = store::stack_landing_remembered(
+        store,
+        &preview.repository_identity,
+        preview.stack_id.as_str(),
+    )?;
+    Ok(StackLandRun { receipt, approval, remembered })
 }
 
 fn remember_landing(store: &store::SqlStore, approval: &StackLandApproval) -> Result<()> {

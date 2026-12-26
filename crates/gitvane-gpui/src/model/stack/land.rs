@@ -30,6 +30,7 @@ pub(super) struct Landing {
     numbers: Vec<u64>,
     stop: StackLandStop,
     waiting: Option<Waiting>,
+    kept: bool,
 }
 
 #[derive(Debug)]
@@ -68,6 +69,7 @@ fn landing_after(run: StackLandRun, stop: &StackLandStop) -> Option<Landing> {
         .last_seen_head_oid
         .clone();
     Some(Landing {
+        kept: run.remembered,
         stack_id: run.approval.preview.stack_id.clone(),
         numbers: numbers_of(&run.approval.preview),
         stop: stop.clone(),
@@ -137,6 +139,7 @@ impl StackModel {
             numbers: numbers_of(&offer.preview),
             stop: stop.clone(),
             waiting: None,
+            kept: false,
         });
         Some(Ok(StackPlan::Land(Box::new(offer), stop)))
     }
@@ -147,6 +150,7 @@ impl StackModel {
             let memory = LandingMemory::Kept(landing.state.clone().ok());
             self.landings.insert(landing.stack_id.clone(), memory);
         }
+        landings.retain(|landing| !self.can_stop_landing(&landing.stack_id));
         landings
     }
 
@@ -185,11 +189,12 @@ impl StackModel {
             && run.receipt.results_bottom_to_top.iter().all(|result| {
                 matches!(result.state, StackLandState::Merged | StackLandState::Closed)
             });
-        let memory = match finished {
-            true => LandingMemory::Gone,
-            false => LandingMemory::Kept(None),
+        let stack_id = run.receipt.stack_id.clone();
+        match (finished, run.remembered) {
+            (true, _) => self.landings.insert(stack_id, LandingMemory::Gone),
+            (false, true) => self.landings.insert(stack_id, LandingMemory::Kept(None)),
+            (false, false) => self.landings.remove(&stack_id),
         };
-        self.landings.insert(run.receipt.stack_id.clone(), memory);
         self.landed = Some(run.receipt.clone());
         if current == Some(true) {
             self.landing = landing_after(run, stop);
@@ -204,7 +209,9 @@ impl StackModel {
 
     fn keep_landing(&mut self) -> Option<Landing> {
         let landing = self.landing.take()?;
-        self.landings.insert(landing.stack_id.clone(), LandingMemory::Kept(None));
+        if landing.kept {
+            self.landings.insert(landing.stack_id.clone(), LandingMemory::Kept(None));
+        }
         Some(landing)
     }
 
@@ -290,19 +297,12 @@ impl StackModel {
         if self.can_stop_landing(&stack.id) {
             return false;
         }
-        let unfinished = self.landed.as_ref().is_some_and(|receipt| {
-            receipt.stack_id == stack.id
-                && receipt.results_bottom_to_top.iter().any(|result| {
-                    !matches!(result.state, StackLandState::Merged | StackLandState::Closed)
-                })
-        });
         let merged = |node: &StackNode| {
             node.provider_binding
                 .as_ref()
                 .is_some_and(|binding| binding.state == ProviderRequestState::Merged)
         };
-        unfinished
-            || self.remembers(&stack.id)
+        self.remembers(&stack.id)
             || stack.nodes.iter().any(merged) && !stack.nodes.iter().all(merged)
     }
 

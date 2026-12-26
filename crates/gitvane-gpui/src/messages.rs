@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
+use std::fmt::Display;
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::path::Path;
 use std::rc::Rc;
@@ -148,8 +149,8 @@ pub fn failure_note(error: &Error) -> Option<String> {
             copy::REMOTE_VERSION_DIFFERS.to_owned()
         }
         Error::RemoteProtocol { reason } => copy::remote_failed(&reason.to_string()),
-        Error::AutomaticFetchRefused { reason, .. } => reason.to_string(),
-        Error::StashMutationRefused { reason, .. } => reason.to_string(),
+        Error::AutomaticFetchRefused { reason, .. } => sentence(reason),
+        Error::StashMutationRefused { reason, .. } => sentence(reason),
         Error::BranchFastForwardRefused { branch_name, detail }
         | Error::BranchMutationRefused { branch_name, detail } => {
             if copy::SHOWN_REASONS.contains(&detail.as_str()) {
@@ -161,26 +162,282 @@ pub fn failure_note(error: &Error) -> Option<String> {
         Error::Conflict { path, detail } => {
             copy::conflict_note(&path.display().to_string(), &last_line(detail))
         }
+        Error::PullRequestStart { reason } => copy::pr_start_refusal(*reason),
+        Error::SwitchMutationRefused { reason, .. } => copy::switch_refusal_detail(reason),
+        other => return operation_note(other).or_else(|| provider_note(other)),
+    })
+}
+
+fn operation_note(error: &Error) -> Option<String> {
+    Some(match error {
+        Error::Undo { reason } => worded(copy::undo_words(reason), reason),
+        Error::Discard { reason } => worded(copy::discard_words(reason), reason),
+        Error::Bisect { reason } => worded(copy::bisect_words(reason), reason),
+        Error::MergeRecovery { reason } => worded(copy::merge_recovery_words(reason), reason),
+        Error::SettingsEdit { reason, .. } => worded(copy::settings_words(reason), reason),
+        Error::Flow { reason } => worded(copy::flow_words(reason), reason),
+        Error::Multiplan { reason } => worded(copy::multiplan_words(reason), reason),
+        Error::AgentRun { reason } => worded(copy::agent_run_words(reason), reason),
+        Error::ConflictAgentRefused { reason } => {
+            worded(copy::conflict_agent_words(reason), reason)
+        }
+        Error::DependencyInsights { reason } => worded(copy::dependency_words(reason), reason),
+        Error::BranchHygiene { reason } => worded(copy::branch_hygiene_words(reason), reason),
+        Error::RepositoryLeaseFenced { reason } => worded(copy::lease_words(reason), reason),
+        Error::ReviewAnchor { reason } => worded(copy::review_anchor_words(reason), reason),
+        Error::ReviewCapture { reason } => worded(copy::review_capture_words(reason), reason),
+        Error::LocalReviewRefused { reason } => worded(copy::local_review_words(reason), reason),
+        Error::SavedPrView { reason } => worded(copy::saved_view_words(reason), reason),
+        Error::AccountRegistry { reason } => worded(copy::account_words(reason), reason),
+        Error::Explain { reason } => worded(copy::explain_words(reason), reason),
+        Error::AiHelp { reason } => sentence(reason),
+        Error::CommitSuggestion { reason } => sentence(reason),
+        Error::ModelKeyRefused { reason } => sentence(reason),
+        Error::AgentHistory { reason } => sentence(reason),
+        Error::AgentTooling { reason } => sentence(reason),
+        Error::AgentBus { reason } => sentence(reason),
+        Error::AgentRunHostUnavailable { reason } => sentence(reason),
+        Error::BranchRemoval { reason } => sentence(reason),
+        Error::BranchUpstreamRefused { reason, .. } => sentence(reason),
+        Error::SubmoduleRemovalRefused { reason, .. } => sentence(reason),
+        Error::SubtreeMutationRefused { reason, .. } => sentence(reason),
+        Error::SubtreeTrailerMalformed { reason, .. } => sentence(reason),
+        Error::SubmoduleUrlUnusable { reason, .. } => sentence(reason),
+        Error::RevertFileRefused { reason, .. } => sentence(reason),
+        Error::Stack { reason } => sentence(reason),
+        Error::Companion { reason } => sentence(reason),
+        Error::TeamDocument { reason }
+        | Error::TeamDocumentRef { reason, .. }
+        | Error::TeamDocumentDevice { reason, .. } => sentence(reason),
+        Error::AutomaticReview { reason } => sentence(reason),
+        Error::Notification { reason } => sentence(reason),
+        Error::RepositoryConfiguration { reason } => sentence(reason),
+        Error::ReviewOrderRules { reason, .. } => sentence(reason),
+        Error::ReviewRepository { reason } => sentence(reason),
+        Error::SuggestionApply { reason } => sentence(reason),
+        Error::CheckoutFilterUnavailable { reason, .. } => sentence(reason),
+        Error::LfsDownload { reason, .. } => sentence(reason),
+        Error::CredentialFile { reason }
+        | Error::FeedbackAttachmentInvalid { reason }
+        | Error::FeedbackAttachmentLimit { reason }
+        | Error::FeedbackLogUnavailable { reason }
+        | Error::FeedbackSnapshotFailed { reason }
+        | Error::FileInspectionRefused { reason, .. }
+        | Error::WorkingFileUnsupported { reason, .. } => sentence(reason),
+        Error::ResetRefused { branch_name, .. } => copy::not_done(&copy::reset_of(branch_name)),
+        Error::BranchRenameRefused { branch_name, .. } => {
+            copy::not_done(&copy::rename_of(branch_name))
+        }
+        Error::BundleRefused { file, .. } => copy::not_done(&copy::bundle_of(file)),
+        Error::PatchRejected { .. } => copy::not_done(copy::PATCH_NOT_APPLIED),
+        Error::PatchPathRefused { path, .. } => copy::not_done(&copy::patch_of(path)),
+        Error::WorktreeLockRefused { worktree_path, .. } => {
+            copy::not_done(&copy::lock_of(worktree_path))
+        }
+        Error::RevertRefused { commit_oid, .. } => copy::not_done(&copy::revert_of(commit_oid)),
+        Error::HistoryEditRefused { commit_oid, .. } => {
+            copy::not_done(&copy::history_edit_of(commit_oid))
+        }
+        Error::HistoryPurgeRefused { .. } => copy::not_done(copy::HISTORY_PURGE),
+        Error::MergeCleanupValidation { path, .. }
+        | Error::MergeCleanupRecovery { path, .. }
+        | Error::MergeCleanupQuarantinedEntry { path, .. }
+        | Error::MergeCleanupEntryChanged { path } => {
+            copy::cleanup_stopped(&path.display().to_string())
+        }
+        Error::SettingsFile { path, .. } => {
+            copy::settings_file_invalid(&path.display().to_string())
+        }
+        Error::MicroVmRefused { .. } => copy::SANDBOX_NOT_STARTED.to_owned(),
+        Error::MicroVmFailed { .. } => copy::SANDBOX_FAILED.to_owned(),
+        Error::MicroVmTeardown { .. } => copy::SANDBOX_LEFT_RUNNING.to_owned(),
+        Error::Store { .. } => copy::LOCAL_DATA_FAILED.to_owned(),
+        Error::Repo { .. }
+        | Error::Staging { .. }
+        | Error::Worktree { .. }
+        | Error::Diff { .. }
+        | Error::Rebase { .. }
+        | Error::Agent { .. }
+        | Error::WorkingFile { .. } => copy::REASON_IN_DETAILS.to_owned(),
         _ => return None,
     })
+}
+
+fn provider_note(error: &Error) -> Option<String> {
+    Some(match error {
+        Error::Provider { provider, .. } if provider == FEEDBACK_PROVIDER => return None,
+        Error::Provider { .. }
+        | Error::ProviderResponse { .. }
+        | Error::ProviderResponseField { .. }
+        | Error::ProviderPermissionDenied { .. }
+        | Error::RateLimited { .. } => {
+            return crate::model::provider_failure_detail(
+                error,
+                crate::model::times::epoch_seconds(SystemTime::now()),
+            );
+        }
+        Error::ProviderRefused { .. } => copy::PROVIDER_REFUSED.to_owned(),
+        Error::ProviderAccountNotConnected => copy::PROVIDER_ACCOUNT_MISSING.to_owned(),
+        Error::OAuthCallbackUnmatched => copy::SIGN_IN_UNMATCHED.to_owned(),
+        Error::OAuthSessionStart { .. } => copy::SIGN_IN_NOT_STARTED.to_owned(),
+        Error::ProviderPageRepeated
+        | Error::ProviderResponseOversized { .. }
+        | Error::DiffRangeMalformed => copy::PROVIDER_DATA_UNUSABLE.to_owned(),
+        Error::StackCandidateStale => copy::STACK_MOVED.to_owned(),
+        Error::ReviewHeadChanged { .. } => copy::REVIEW_MOVED.to_owned(),
+        Error::ProviderReconnectRequired { provider } => copy::provider_sign_in_again(provider),
+        Error::ProviderNativeStackMissing { provider } => copy::provider_stack_gone(provider),
+        Error::GitVaneRelayRejected { status_code, .. } => copy::relay_refused(*status_code),
+        Error::PushRejected { .. } => copy::PUSH_REJECTED_BY_REMOTE.to_owned(),
+        Error::ReviewPartiallySubmitted { source } => wrapped(copy::REVIEW_PARTLY_SENT, source),
+        Error::PullRequestCreatedLinkFailed { source, .. } => {
+            wrapped(copy::PLAN_LINK_MISSING, source)
+        }
+        Error::ReviewDraftCleanupIncomplete { source, .. } => {
+            wrapped(copy::DRAFT_LEFT_BEHIND, source)
+        }
+        Error::AiHelpModel { source, .. } => return failure_note(source),
+        Error::PrimaryCleanup { primary, .. } => return failure_note(primary),
+        Error::PushNonFastForward { .. }
+        | Error::PushOverwriteRefused { .. }
+        | Error::RemoteBranchDeleteRefused { .. }
+        | Error::RemoteBranchUnavailable { .. }
+        | Error::CheckoutRefused { .. }
+        | Error::WorktreeBranchCheckedOut { .. }
+        | Error::Authentication { .. }
+        | Error::Transport { .. }
+        | Error::ModelProviderLoginUnavailable
+        | Error::ModelProviderLoginFailed
+        | Error::GitVaneClockWrong
+        | Error::ModelProviderLoginBusy
+        | Error::ModelProviderLoginCancelled
+        | Error::ModelProviderLoginBrowserUnavailable
+        | Error::OpenAiKeysDisabled
+        | Error::ModelKeyInvalid
+        | Error::ModelKeyMissing
+        | Error::ModelKeyRemovalFailed
+        | Error::SubscriptionRefreshBusy
+        | Error::SubscriptionRefreshInterrupted
+        | Error::GitVaneAccountBusy
+        | Error::GitVaneAccountAlreadyConnected
+        | Error::GitVaneAccountUnconfigured
+        | Error::GitVaneAccountNotConnected
+        | Error::GitVaneEnrollmentDenied
+        | Error::GitVaneEnrollmentExpired
+        | Error::GitVaneEndpointKeyInUse
+        | Error::PreviewDraftStale
+        | Error::PreviewProposalStale
+        | Error::JiraQueuePending
+        | Error::JiraQueueChanged
+        | Error::JiraQueueFull
+        | Error::JiraUnavailable
+        | Error::JiraSignInRequired
+        | Error::JiraIssueLimitInvalid
+        | Error::JiraAccountChanged
+        | Error::JiraCommentUnconfirmed
+        | Error::JiraResultsTooLarge
+        | Error::HistorySnapshotExpired
+        | Error::HistoryIndexTimeout
+        | Error::HistoryPurgePlanChanged
+        | Error::RepositoryScopeBusy
+        | Error::RemotePeerClosed
+        | Error::StoreWriteConflict { .. }
+        | Error::StaleHunkSelection
+        | Error::RebaseInProgress
+        | Error::RebaseRangeEmpty
+        | Error::RepositoryNotInSession { .. }
+        | Error::RepositoryMetadataChanged { .. }
+        | Error::ProviderJobLogUnavailable
+        | Error::ReviewAnalysisCancelled
+        | Error::AgentRunHostOutdated { .. }
+        | Error::AgentRunHostStop { .. }
+        | Error::WorktreeOccupiedByAgent { .. }
+        | Error::RebaseRangeContainsMerge { .. }
+        | Error::PullConflict { .. }
+        | Error::MissingCredential { .. }
+        | Error::CredentialHelper { .. }
+        | Error::AccountRefused { .. }
+        | Error::RevisionNotFound { .. }
+        | Error::RevisionFileNotFound { .. }
+        | Error::RevisionInvalid { .. }
+        | Error::RevisionAmbiguous { .. }
+        | Error::RevisionNotCommit { .. }
+        | Error::RemoteBranchDiverged { .. }
+        | Error::HunkIdStale { .. }
+        | Error::WorkingFileStale { .. }
+        | Error::CloneFolderMissing { .. }
+        | Error::TagExists { .. }
+        | Error::RefOldValueMismatch { .. }
+        | Error::RepositoryNotFound { .. }
+        | Error::RepositoryAlreadyExists { .. }
+        | Error::RepositoryPathUnavailable { .. }
+        | Error::GitDirectoryAccessRefused { .. }
+        | Error::NonRegularFileAccessRefused { .. }
+        | Error::ExecutableFileAccessRefused { .. }
+        | Error::WorkdirFileReplaced { .. }
+        | Error::ProviderClockSkew { .. }
+        | Error::ProviderAccountInUse { .. }
+        | Error::ProviderVersionBelowMinimum { .. }
+        | Error::ProviderRepositoryIdentityChanged { .. }
+        | Error::ProviderAccountMismatch { .. }
+        | Error::YouTrackRateLimited { .. }
+        | Error::TrackerWriteUnsupported { .. }
+        | Error::TrackerCommentTooLarge { .. }
+        | Error::SnapshotPinned { .. }
+        | Error::SnapshotOpen { .. } => sentence(error),
+        Error::Terminal { reason } => sentence(reason),
+        Error::RelayWatch { reason } => sentence(reason),
+        Error::RelaySpace { reason } => sentence(reason),
+        Error::PasswordManager { reason } => sentence(reason),
+        Error::HistoryIndexRetry { reason } => sentence(reason),
+        _ => return None,
+    })
+}
+
+fn wrapped(sentence: &str, source: &Error) -> String {
+    match failure_note(source) {
+        Some(note) => format!("{sentence} {note}"),
+        None => sentence.to_owned(),
+    }
+}
+
+fn worded(own: Option<&str>, reason: &dyn Display) -> String {
+    match own {
+        Some(words) => words.to_owned(),
+        None => sentence(reason),
+    }
+}
+
+fn sentence(reason: &(impl Display + ?Sized)) -> String {
+    let text = plain_line(&reason.to_string(), theme::MESSAGE_NOTE_CHARS);
+    let end = if text.ends_with(['.', '?']) { "" } else { "." };
+    let mut rest = text.chars();
+    match rest.next() {
+        Some(first) => format!("{}{}{end}", first.to_uppercase(), rest.as_str()),
+        None => text,
+    }
+}
+
+fn plain_line(line: &str, max_chars: usize) -> String {
+    let words: Vec<_> = line.split_whitespace().map(without_folders).collect();
+    middle_ellipsis(&words.join(" "), max_chars)
 }
 
 fn last_line(output: &str) -> String {
     let meaningful = output.lines().rev().find(|line| line.chars().any(char::is_alphanumeric));
     match meaningful {
-        Some(line) => {
-            let words: Vec<_> = line.split_whitespace().map(without_folders).collect();
-            middle_ellipsis(&words.join(" "), theme::MESSAGE_NOTE_LINE_CHARS)
-        }
+        Some(line) => plain_line(line, theme::MESSAGE_NOTE_LINE_CHARS),
         None => String::new(),
     }
 }
 
-fn without_folders(word: &str) -> &str {
-    if word.trim_start_matches(['\'', '"', '(']).starts_with('/') {
-        copy::name_of(word)
+fn without_folders(word: &str) -> String {
+    let path = word.trim_start_matches(['\'', '"', '(']);
+    let opening = &word[..word.len() - path.len()];
+    if path.starts_with('/') {
+        format!("{opening}{}", copy::name_of(path))
     } else {
-        word
+        word.to_owned()
     }
 }
 

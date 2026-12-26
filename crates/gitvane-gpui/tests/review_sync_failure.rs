@@ -6,7 +6,7 @@ use shared_errors::ssh_transport::{
 };
 use shared_errors::{
     BranchIntegrationRejection, CommitCause, Error, PreviewSourceUnavailableReason,
-    SSH_HOST_KEY_OPERATION, TransportCause,
+    SSH_HOST_KEY_OPERATION, TransportCause, UndoRejection,
 };
 use std::collections::BTreeSet;
 
@@ -242,4 +242,17 @@ fn only_known_reasons_are_visible_and_paths_are_names() {
     };
     let note = failure_note(&elsewhere).expect("note");
     assert!(note.contains("review") && !note.contains("/home/"));
+}
+
+#[test]
+fn internal_reason_texts_are_replaced_by_sentences() {
+    let note = |error| failure_note(&error).expect("note");
+    let undo = note(Error::Undo {
+        reason: UndoRejection::LocalChanges { paths: vec!["a.rs".to_owned()], total: 1 },
+    });
+    assert!(!undo.contains('[') && !undo.contains("refused"));
+    let plan = note(Error::Multiplan { reason: MultiplanRejection::SelfEdge });
+    assert!(!plan.contains("multiplan."));
+    let kept = note(Error::Undo { reason: UndoRejection::NothingToUndo });
+    assert_eq!(kept, "Nothing to undo.");
 }

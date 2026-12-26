@@ -79,6 +79,87 @@ pub const SHOWN_REASONS: &[&str] = &[
     WORKTREE_STATE_MISMATCH,
 ];
 
+pub const PROVIDER_REFUSED: &str =
+    "The provider refused the request. The technical details say why.";
+pub const PROVIDER_ACCOUNT_MISSING: &str =
+    "This provider account is not connected. Connect it in Settings.";
+pub const SIGN_IN_UNMATCHED: &str =
+    "The sign-in answer did not match this attempt. Start the sign-in again.";
+pub const SIGN_IN_NOT_STARTED: &str = "The sign-in could not be started. Try again.";
+pub const PROVIDER_DATA_UNUSABLE: &str =
+    "The provider sent data GitVane cannot use. Try again later.";
+pub const STACK_MOVED: &str = "The stack changed meanwhile. Reload it.";
+pub const REVIEW_MOVED: &str = "The pull request changed meanwhile. Reload it.";
+pub const LOCAL_DATA_FAILED: &str = "GitVane could not read or write its local data.";
+pub const SANDBOX_NOT_STARTED: &str = "The agent sandbox could not be started.";
+pub const SANDBOX_FAILED: &str = "The agent sandbox failed.";
+pub const SANDBOX_LEFT_RUNNING: &str = "The agent sandbox could not be shut down completely.";
+pub const PUSH_REJECTED_BY_REMOTE: &str =
+    "The remote rejected the push. The technical details say why.";
+pub const REVIEW_PARTLY_SENT: &str = "The review was only partly sent.";
+pub const PLAN_LINK_MISSING: &str =
+    "The pull request was created, but linking it to the plan failed.";
+pub const DRAFT_LEFT_BEHIND: &str = "The review draft could not be cleaned up.";
+
+pub fn provider_sign_in_again(provider: &str) -> String {
+    format!("Sign in to {provider} again in Settings.")
+}
+
+pub fn provider_stack_gone(provider: &str) -> String {
+    format!("{provider} no longer has this stack.")
+}
+
+pub fn relay_refused(status: u16) -> String {
+    format!("The GitVane relay refused the request (HTTP {status}).")
+}
+
+pub fn cleanup_stopped(path: &str) -> String {
+    format!("Cleanup stopped at {}. The technical details say why.", name_of(path))
+}
+
+pub fn settings_file_invalid(path: &str) -> String {
+    format!("The settings file {} is not valid. The technical details say why.", name_of(path))
+}
+
+pub fn not_done(action: &str) -> String {
+    format!("{action} was not done. The technical details say why.")
+}
+
+pub fn reset_of(branch: &str) -> String {
+    format!("The reset of {branch}")
+}
+
+pub fn upstream_of(branch: &str) -> String {
+    format!("The upstream change of {branch}")
+}
+
+pub fn rename_of(branch: &str) -> String {
+    format!("The rename of {branch}")
+}
+
+pub fn bundle_of(file: &str) -> String {
+    format!("The bundle {}", name_of(file))
+}
+
+pub fn patch_of(path: &str) -> String {
+    format!("The patch of {}", name_of(path))
+}
+
+pub fn lock_of(worktree: &str) -> String {
+    format!("The lock change of {}", name_of(worktree))
+}
+
+pub fn revert_of(oid: &str) -> String {
+    format!("The revert of {oid}")
+}
+
+pub fn history_edit_of(oid: &str) -> String {
+    format!("The history edit of {oid}")
+}
+
+pub const PATCH_NOT_APPLIED: &str = "The patch";
+pub const HISTORY_PURGE: &str = "The history purge";
+
 pub fn output_note(sentence: &str, line: &str) -> String {
     if line.is_empty() { sentence.to_owned() } else { format!("{sentence} {line}") }
 }

@@ -811,7 +811,7 @@ impl RepositoryView {
         let body = v_flex()
             .flex_1()
             .min_w_0()
-            .min_h(px(theme::HISTORY_MIN_HEIGHT_PX))
+            .min_h_0()
             .children(code_panel)
             .children(compare_panel)
             .child(

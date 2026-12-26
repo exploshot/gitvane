@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
+use std::future::Future;
 use std::io::Read;
 use std::net::SocketAddr;
 use std::os::unix::fs::FileExt;
@@ -27,13 +28,16 @@ use super::address::AddressPolicy;
 use super::{
     BatchRequestBody, BatchResponseAction, BatchResponseBody, BatchResponseObject, CONNECT_TIMEOUT,
     DownloadAction, LFS_MEDIA_TYPE, LfsProgress, MAX_HREF_BYTES, MAX_STORAGE_HEADER_NAME_BYTES,
-    MAX_STORAGE_HEADER_VALUE_BYTES, RESPONSE_HEADER_TIMEOUT, batch_url, download_timeout,
-    receive_body, refusal, status_refusal,
+    MAX_STORAGE_HEADER_VALUE_BYTES, MINIMUM_THROUGHPUT_GRACE, OBJECT_IDLE_TIMEOUT,
+    RESPONSE_HEADER_TIMEOUT, batch_url, download_timeout, receive_body, refusal, status_refusal,
 };
 
 const HTTP: &str = "http";
 const OCTET_STREAM: &str = "application/octet-stream";
 const UPLOAD_PART_BYTES: u64 = 64 * 1024;
+const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+const LOCKS_PATH_SUFFIX: &str = "/locks/verify";
+const LOCKS_PER_PAGE: u32 = 100;
 const HTTPS: &str = "https";
 const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ANSWER_HEADERS: usize = 64;
@@ -186,6 +190,7 @@ enum Payload {
     File(UploadContent),
 }
 
+#[derive(Clone)]
 pub struct UploadContent {
     file: Arc<File>,
     size: u64,
@@ -198,8 +203,34 @@ impl UploadContent {
         Self { file: Arc::new(file), size, sent, counted: Arc::default() }
     }
 
-    fn body(&self) -> reqwest::Body {
+    pub fn forget(&self) {
         self.sent.fetch_sub(self.counted.swap(0, Ordering::Relaxed), Ordering::Relaxed);
+    }
+
+    async fn watched<T>(&self, host: &str, work: impl Future<Output = T>) -> Result<T> {
+        let mut work = std::pin::pin!(work);
+        let (mut seen, mut since) = (0, Instant::now());
+        loop {
+            tokio::select! {
+                biased;
+                done = &mut work => return Ok(done),
+                () = tokio::time::sleep(IDLE_CHECK_INTERVAL) => {}
+            }
+            let counted = self.counted.load(Ordering::Relaxed);
+            if counted != seen {
+                (seen, since) = (counted, Instant::now());
+                continue;
+            }
+            let limit =
+                if counted == self.size { MINIMUM_THROUGHPUT_GRACE } else { OBJECT_IDLE_TIMEOUT };
+            if since.elapsed() >= limit {
+                return Err(refusal(host, LfsDownloadRefusal::TimedOut));
+            }
+        }
+    }
+
+    fn body(&self) -> reqwest::Body {
+        self.forget();
         let (file, size) = (Arc::clone(&self.file), self.size);
         let (sent, counted) = (Arc::clone(&self.sent), Arc::clone(&self.counted));
         let parts = stream::try_unfold(0_u64, move |offset| {
@@ -263,6 +294,53 @@ pub struct PlannedUpload {
 }
 
 pub type PlannedUploads = Vec<(LfsObject, Result<Option<PlannedUpload>>)>;
+
+async fn answer_of(server: &Url, mut response: Response) -> Result<Vec<u8>> {
+    let host = host_of(server);
+    let mut answer = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| unreachable(host, &error))? {
+        if answer.len() + chunk.len() > MAX_ANSWER_BYTES {
+            return Err(invalid(server));
+        }
+        answer.extend_from_slice(&chunk);
+    }
+    Ok(answer)
+}
+
+#[derive(serde::Serialize)]
+struct LockRef<'a> {
+    name: &'a str,
+}
+
+#[derive(serde::Serialize)]
+struct LockQuery<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cursor: Option<&'a str>,
+    limit: u32,
+    #[serde(rename = "ref")]
+    git_ref: LockRef<'a>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct LockPage {
+    #[serde(default)]
+    pub theirs: Vec<HeldLock>,
+    #[serde(default)]
+    pub next_cursor: String,
+}
+
+#[derive(serde::Deserialize)]
+pub struct HeldLock {
+    pub path: String,
+    #[serde(default)]
+    pub owner: Option<LockOwner>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct LockOwner {
+    #[serde(default)]
+    pub name: String,
+}
 
 fn invalid(server: &Url) -> Error {
     refusal(host_of(server), LfsDownloadRefusal::AnswerInvalid)
@@ -339,6 +417,37 @@ impl LfsConnection {
         Ok(planned)
     }
 
+    pub async fn verify_locks(
+        &self,
+        authorization: &Authorization,
+        ref_name: &str,
+        cursor: Option<&str>,
+    ) -> Result<Option<LockPage>> {
+        let server = authorization.server(&self.server)?;
+        let host = host_of(server);
+        let mut url = server.clone();
+        let path = format!("{}{LOCKS_PATH_SUFFIX}", url.path().trim_end_matches('/'));
+        url.set_path(&path);
+        let body = LockQuery { cursor, limit: LOCKS_PER_PAGE, git_ref: LockRef { name: ref_name } };
+        let body = serde_json::to_vec(&body).map_err(|_| invalid(server))?;
+        let call = Call {
+            method: Method::POST,
+            url,
+            headers: with_media_type(self.signed(server, authorization)?),
+            body: Some(Payload::Bytes(body)),
+            timeout: RESPONSE_HEADER_TIMEOUT,
+        };
+        let response = self.send(LfsHop::Server, call).await?;
+        if [StatusCode::NOT_FOUND, StatusCode::NOT_IMPLEMENTED].contains(&response.status()) {
+            return Ok(None);
+        }
+        if let Some(reason) = status_refusal(response.status()) {
+            return Err(refusal(host, reason));
+        }
+        let answer = answer_of(server, response).await?;
+        serde_json::from_slice(&answer).map(Some).map_err(|_| invalid(server))
+    }
+
     async fn batched<'o>(
         &self,
         authorization: &Authorization,
@@ -381,7 +490,7 @@ impl LfsConnection {
             body: Some(Payload::Bytes(body)),
             timeout: RESPONSE_HEADER_TIMEOUT,
         };
-        let mut response = self.send(LfsHop::Server, call).await?;
+        let response = self.send(LfsHop::Server, call).await?;
         if response.status() == StatusCode::PAYLOAD_TOO_LARGE && objects.len() > 1 {
             return Ok(None);
         }
@@ -391,13 +500,7 @@ impl LfsConnection {
         if let Some(reason) = status_refusal(response.status()) {
             return Err(refusal(host, reason));
         }
-        let mut answer = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|error| unreachable(host, &error))? {
-            if answer.len() + chunk.len() > MAX_ANSWER_BYTES {
-                return Err(invalid(server));
-            }
-            answer.extend_from_slice(&chunk);
-        }
+        let answer = answer_of(server, response).await?;
         let mut answer: BatchResponseBody =
             serde_json::from_slice(&answer).map_err(|_| invalid(server))?;
         if !answer.is_sha256() {
@@ -430,7 +533,7 @@ impl LfsConnection {
         &self,
         action: &DownloadAction,
         object: &LfsObject,
-        content: UploadContent,
+        content: &UploadContent,
     ) -> Result<()> {
         let mut headers = action.headers.clone();
         if headers.iter().all(|(name, _)| *name != CONTENT_TYPE) {
@@ -441,7 +544,7 @@ impl LfsConnection {
             method: Method::PUT,
             url: action.href.clone(),
             headers,
-            body: Some(Payload::File(content)),
+            body: Some(Payload::File(content.clone())),
             timeout: download_timeout(object.size()),
         };
         accepted(&self.send(LfsHop::Storage, call).await?)
@@ -493,20 +596,25 @@ impl LfsConnection {
             for (name, value) in &headers {
                 request = request.header(name, value);
             }
-            let mut wait = RESPONSE_HEADER_TIMEOUT;
-            match &body {
-                Some(Payload::Bytes(bytes)) => request = request.body(bytes.clone()),
-                Some(Payload::File(content)) => {
-                    wait = timeout;
-                    request = request.body(content.body());
+            let content = match &body {
+                Some(Payload::Bytes(bytes)) => {
+                    request = request.body(bytes.clone());
+                    None
                 }
-                None => {}
-            }
+                Some(Payload::File(content)) => {
+                    request = request.body(content.body());
+                    Some(content)
+                }
+                None => None,
+            };
             let host = host_of(&url);
-            let response = tokio::time::timeout(wait, request.send())
-                .await
-                .map_err(|_| refusal(host, LfsDownloadRefusal::TimedOut))?
-                .map_err(|error| unreachable(host, &error))?;
+            let answered = match content {
+                Some(content) => content.watched(host, request.send()).await?,
+                None => tokio::time::timeout(RESPONSE_HEADER_TIMEOUT, request.send())
+                    .await
+                    .map_err(|_| refusal(host, LfsDownloadRefusal::TimedOut))?,
+            };
+            let response = answered.map_err(|error| unreachable(host, &error))?;
             let next = redirect(role, &url, &response).filter(|_| redirects < MAX_REDIRECTS);
             let Some(next) = next else { return Ok(response) };
             if next.origin() != url.origin() {
@@ -812,6 +920,9 @@ fn planned_upload(
     object: &LfsObject,
     mut answer: BatchResponseObject,
 ) -> Result<Option<PlannedUpload>> {
+    if answer.error.is_some() {
+        return Err(refusal(host_of(server), LfsDownloadRefusal::StorageRefused));
+    }
     checked_answer(server, object, &answer)?;
     let Some(actions) = answer.actions.take() else { return Ok(None) };
     let Some(upload) = actions.upload else { return Ok(None) };

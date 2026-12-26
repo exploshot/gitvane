@@ -9,7 +9,7 @@ use std::time::Duration;
 use futures_util::{StreamExt, stream};
 use git_engine::{
     CredentialRequest, CredentialSource, FailedObjects, GitCredential, LeftPointer, LfsFile,
-    LfsObject, LfsObjectSource, LfsPermission, LfsServer, TransferAgent,
+    LfsLock, LfsObject, LfsObjectSource, LfsPermission, LfsServer, TransferAgent,
 };
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers::lfs::agent::{AgentProcess, is_program_failure};
@@ -66,6 +66,26 @@ impl LfsObjectSource for UndownloadedObjects {
     ) -> Result<FailedObjects> {
         let access = Access { interactive: false, link: None, known: None };
         crate::lfs_push::upload(access, server, objects, stopped, &|_| {})
+    }
+
+    fn missing(
+        &self,
+        server: &Arc<LfsServer>,
+        objects: &[LfsObject],
+        stopped: &AtomicBool,
+    ) -> Result<Vec<LfsObject>> {
+        let access = Access { interactive: false, link: None, known: None };
+        crate::lfs_push::missing(access, server, objects, stopped)
+    }
+
+    fn foreign_locks(
+        &self,
+        server: &Arc<LfsServer>,
+        ref_name: &str,
+        stopped: &AtomicBool,
+    ) -> Result<Option<Vec<LfsLock>>> {
+        let access = Access { interactive: false, link: None, known: None };
+        crate::lfs_push::foreign_locks(access, server, ref_name, stopped)
     }
 
     fn left_as_pointers(&self, repo_path: &Path, files: Vec<LeftPointer>) {
@@ -138,6 +158,10 @@ impl LfsTransfer {
 
     pub fn received(&self) -> &Arc<AtomicU64> {
         &self.received
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
     }
 
     pub fn cancel(&self) {
@@ -219,6 +243,10 @@ pub(crate) fn named_lines(files: impl IntoIterator<Item = (String, String)>) -> 
 }
 
 impl CheckoutObjects {
+    fn push_access(&self) -> Access<'_> {
+        Access { interactive: self.interactive, link: Some(&self.open_store), known: None }
+    }
+
     fn known(&self) -> MutexGuard<'_, Option<KnownAuthorization>> {
         match self.known.lock() {
             Ok(known) => known,
@@ -336,9 +364,26 @@ impl LfsObjectSource for CheckoutObjects {
         objects: &[LfsObject],
         stopped: &AtomicBool,
     ) -> Result<FailedObjects> {
-        let access =
-            Access { interactive: self.interactive, link: Some(&self.open_store), known: None };
+        let access = self.push_access();
         crate::lfs_push::upload(access, server, objects, stopped, &self.reports.started)
+    }
+
+    fn missing(
+        &self,
+        server: &Arc<LfsServer>,
+        objects: &[LfsObject],
+        stopped: &AtomicBool,
+    ) -> Result<Vec<LfsObject>> {
+        crate::lfs_push::missing(self.push_access(), server, objects, stopped)
+    }
+
+    fn foreign_locks(
+        &self,
+        server: &Arc<LfsServer>,
+        ref_name: &str,
+        stopped: &AtomicBool,
+    ) -> Result<Option<Vec<LfsLock>>> {
+        crate::lfs_push::foreign_locks(self.push_access(), server, ref_name, stopped)
     }
 
     fn left_as_pointers(&self, repo_path: &Path, files: Vec<LeftPointer>) {
@@ -738,7 +783,7 @@ pub(crate) fn concerns_one_object(error: &Error) -> bool {
         )
 }
 
-fn may_pass(error: &Error) -> bool {
+pub(crate) fn may_pass(error: &Error) -> bool {
     matches!(
         error,
         Error::LfsDownload {

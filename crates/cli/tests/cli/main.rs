@@ -99,6 +99,8 @@ mod history;
 mod init;
 #[path = "../interface_scale_settings.rs"]
 mod interface_scale_settings;
+#[path = "../interrupted.rs"]
+mod interrupted;
 #[path = "../issue_browse.rs"]
 mod issue_browse;
 #[path = "../jira_commands.rs"]

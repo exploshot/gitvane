@@ -607,7 +607,8 @@ fn remote_git_exit_preserves_status_and_output() {
         },
     };
     let failure = Failure::from_rpc(response);
-    assert_eq!(failure.exit_code(), 128);
+    assert_eq!(failure.exit_code(), gitvane_cli::reply::EXIT_INTERNAL);
+    assert_eq!(failure.git_exit_code(), Some(128));
     assert_eq!(failure.git_output(), Some(("", stderr)));
     assert_eq!(failure.code(), "git_exit");
 }
@@ -673,7 +674,8 @@ fn remote_git_exit_marks_hook_output_omitted_after_prefix() {
         },
     };
     let failure = Failure::from_rpc(response);
-    assert_eq!(failure.exit_code(), git_exit_code);
+    assert_eq!(failure.exit_code(), gitvane_cli::reply::EXIT_INTERNAL);
+    assert_eq!(failure.git_exit_code(), Some(git_exit_code));
     let (stdout, stderr) = failure.git_output().unwrap();
     assert_eq!(stdout, "");
     assert_eq!(stderr, format!("{retained_stderr}\n{STDERR_TRUNCATION_MARKER}\n"));

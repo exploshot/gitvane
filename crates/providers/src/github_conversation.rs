@@ -48,6 +48,7 @@ pub struct GithubConversation {
     pub reviews: Vec<ReviewSummary>,
     pub pending_review: Option<ReviewSummary>,
     pub issue_comments: Vec<GithubReviewComment>,
+    pub unread_reviews: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,7 +184,13 @@ impl GithubAdapter {
         if pending.next().is_some() {
             return Err(wire::rejected(PENDING_REVIEW_FIELD));
         }
-        Ok(GithubConversation { threads, reviews, pending_review, issue_comments })
+        Ok(GithubConversation {
+            threads,
+            reviews,
+            pending_review,
+            issue_comments,
+            unread_reviews: 0,
+        })
     }
 
     async fn graphql_review_threads(

@@ -170,7 +170,7 @@ class GvTextTests(unittest.TestCase):
         self.assertEqual(self.check({}), [])
 
     def test_a_gv_command_in_a_user_text_fails(self):
-        for source in ('"run `gv fetch`"', '"then retry gv worktree prune"'):
+        for source in ('"run `gv fetch`"', '"then retry gv worktree prune"', '"(gv: --on-file)"'):
             self.assertEqual(len(self.check({VIEW: source})), 1)
 
     def test_a_crate_without_files_fails(self):

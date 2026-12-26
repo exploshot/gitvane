@@ -805,6 +805,8 @@ pub struct ProviderCommentPage {
     pub items: Vec<ProviderReviewComment>,
     pub pending_review: Option<ProviderPendingReview>,
     pub next_cursor: Option<String>,
+    #[serde(default)]
+    pub unread_reviews: usize,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

@@ -321,6 +321,7 @@ fn a_thread_hunk_recolors_once_its_file_source_loads() {
     let page = ProviderCommentPage {
         items: vec![thread_comment()],
         pending_review: None,
+        unread_reviews: 0,
         next_cursor: None,
     };
     model.apply_comments(generation, Ok(page)).expect("comments apply");

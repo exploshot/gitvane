@@ -1,3 +1,4 @@
+use crate::interrupted;
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
@@ -813,6 +814,7 @@ async fn run_write(
     write: TrackerWrite,
 ) -> Result<Output, Failure> {
     let service = tracker_service()?;
+    interrupted::reaching(interrupted::PROVIDER);
     let outcome = issue_trackers::tracker_write_impl(&service, connection_id, write).await?;
     let text = match &outcome {
         TrackerWriteOutcome::Applied => ISSUE_APPLIED.to_owned(),
@@ -1187,6 +1189,9 @@ async fn run_jira(command: JiraIssueCommand, global: &GlobalArgs) -> Result<Outp
         let bindings = bindings(prefix_sources(&target).await?);
         let service = tracker_service()?;
         warn_unknown_ssh_host(&service.store(), &repo_path)?;
+        if command_name != JIRA_TRANSITIONS_COMMAND {
+            interrupted::reaching(interrupted::PROVIDER);
+        }
         jira_action_output(command_name, action, |action| async {
             issue_trackers::jira_action_admitted(
                 &service,
@@ -1368,6 +1373,7 @@ async fn run_provider(command: ProviderIssueCommand) -> Result<Output, Failure> 
                 .await?
                 .repository;
             let body = issue_file(&body_file)?;
+            interrupted::reaching(interrupted::PROVIDER);
             let outcome = session.comment_on_issue(mapped, number, body).await?;
             let text = match &outcome {
                 ProviderIssueCommentOutcome::Posted { comment } => {
@@ -1392,6 +1398,7 @@ async fn run_provider(command: ProviderIssueCommand) -> Result<Output, Failure> 
                 .map_linked_with_remote_id(&repository, remote_id.as_deref())
                 .await?
                 .repository;
+            interrupted::reaching(interrupted::PROVIDER);
             let issue = session.transition_issue(mapped, number, transition.into()).await?;
             let text = format!("#{}  {}\n", issue.number, crate::views::sanitize(&issue.title));
             Output::new(ISSUE_TRANSITION_COMMAND, &issue, text)

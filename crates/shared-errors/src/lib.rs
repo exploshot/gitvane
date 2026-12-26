@@ -1150,6 +1150,9 @@ pub enum Error {
     #[error("{provider} denied access")]
     ProviderPermissionDenied { provider: String },
 
+    #[error("{provider} allows this only after you authorize single sign-on for the organization")]
+    ProviderSignOnRequired { provider: String, url: Option<String> },
+
     #[error("checkout of '{target}' refused: dirty worktree")]
     CheckoutRefused { target: String },
 

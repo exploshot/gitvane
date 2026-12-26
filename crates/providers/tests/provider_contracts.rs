@@ -710,6 +710,43 @@ async fn github_review_head_changes_prevent_submission() {
 }
 
 #[tokio::test]
+async fn a_single_sign_on_demand_offers_only_an_address_on_github_or_the_connected_host() {
+    let cases = [
+        ("required; url=https://github.com/orgs/acme/sso", true),
+        ("required; url=https://evil.example/orgs/acme/sso", false),
+        ("required; url=https://github.com.evil.example/sso", false),
+        ("required; url=https://github.com@evil.example/sso", false),
+        ("required; url=http://github.com/orgs/acme/sso", false),
+    ];
+    assert!(cases.iter().any(|(_, offered)| *offered));
+    assert!(cases.iter().any(|(_, offered)| !*offered));
+    for (header, offered) in cases {
+        let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+        let transport = ScriptedTransport::new(vec![
+            response(github_repository(scope.instance())),
+            response(github_pull(scope.instance())),
+            response_with(StatusCode::FORBIDDEN, &[("x-github-sso", header)]),
+        ]);
+        let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+        let draft = ReviewDraft {
+            body: "review".into(),
+            verdict: ReviewVerdict::Commented,
+            commit_oid: Some(HEAD.into()),
+            comments: Vec::new(),
+        };
+        let error = adapter.submit_review(&identity(&scope), 7, HEAD, draft).await.unwrap_err();
+        let Error::Dispatch { source, .. } = error else {
+            panic!("{header}: not a dispatched refusal");
+        };
+        let Error::ProviderSignOnRequired { url, .. } = *source else {
+            panic!("{header}: not a sign-on refusal");
+        };
+        assert_eq!(url.is_some(), offered, "{header}");
+        transport.assert_exhausted(3);
+    }
+}
+
+#[tokio::test]
 async fn github_review_submission_is_pinned_to_the_inspected_head() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
     let transport = ScriptedTransport::new(vec![
@@ -2533,4 +2570,23 @@ async fn a_forgejo_timeline_tells_whether_a_merge_is_scheduled() {
     let cancelled = ["pull_scheduled_merge", "pull_cancel_scheduled_merge"];
     assert!(!forgejo_scheduled(&cancelled, false).await);
     assert!(forgejo_scheduled(&["pull_cancel_scheduled_merge"], true).await);
+}
+
+#[tokio::test]
+async fn a_graphql_error_refuses_a_mutation_only_without_its_result() {
+    let errors = json!([{"type": "FORBIDDEN", "message": "Resource not accessible"}]);
+    let answered = json!({"thread": {"id": "thread-1", "isResolved": true}});
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(json!({"data": {"resolveReviewThread": answered}, "errors": errors})),
+        response(json!({"data": {"resolveReviewThread": null}, "errors": errors})),
+    ]);
+    let adapter = GithubAdapter::new(client(scope, transport.clone())).unwrap();
+
+    let applied = adapter.resolve_review_thread("thread-1").await.unwrap();
+    let refused = adapter.resolve_review_thread("thread-1").await;
+
+    assert!(matches!(applied, WriteOutcome::Uncertain { .. }));
+    assert!(matches!(refused, Err(Error::Dispatch { .. })));
+    transport.assert_exhausted(2);
 }

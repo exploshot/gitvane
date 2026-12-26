@@ -15,7 +15,7 @@ use shared_types::remote_consent::RemoteDeploymentTarget;
 use shared_types::remote_path::is_valid_ssh_absolute_path;
 use shared_types::remote_protocol::ProtocolText;
 
-use shared_types::remote_clone::{CloneFailure, CloneTransport};
+use shared_types::remote_clone::CloneFailure;
 use workspace_runtime::local_clone::clone_folder_is_missing;
 use workspace_runtime::recent_repositories::ReconnectableRemoteRecent;
 

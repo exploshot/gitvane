@@ -2356,24 +2356,35 @@ impl Interactivity {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let Some(builder) = self.tooltip_builder.as_ref() else {
+            return;
+        };
+        let dismissed = element_state.focus_tooltip_dismissed.clone();
         let focused = self
             .tracked_focus_handle
             .as_ref()
-            .is_some_and(|handle| handle.is_focused(window) && window.last_input_was_keyboard());
-        match self.tooltip_builder.as_ref() {
-            Some(builder) if focused && element_state.active_tooltip.is_none() => {
-                let view = element_state
-                    .focus_tooltip
-                    .get_or_insert_with(|| (builder.build)(window, cx))
-                    .clone();
-                self.tooltip_id = Some(window.set_tooltip(AnyTooltip {
-                    view,
-                    mouse_position: bounds.bottom_left(),
-                    check_visible_and_update: Rc::new(|_, _, _| true),
-                }));
-            }
-            _ => element_state.focus_tooltip = None,
+            .is_some_and(|handle| handle.is_focused(window));
+        if !focused {
+            dismissed.set(false);
+            return;
         }
+        if !dismissed.get()
+            && window.last_input_was_keyboard()
+            && element_state.active_tooltip.is_none()
+        {
+            let view = (builder.build)(window, cx);
+            self.tooltip_id = Some(window.set_tooltip(AnyTooltip {
+                view,
+                mouse_position: bounds.bottom_left(),
+                check_visible_and_update: Rc::new(|_, _, _| true),
+            }));
+        }
+        self.key_down_listeners
+            .push(Box::new(move |_, phase, window, _| {
+                if phase.capture() && !dismissed.replace(true) {
+                    window.refresh();
+                }
+            }));
     }
 
     /// Commit the bounds of this element according to this interactivity state's configured styles.
@@ -2422,7 +2433,10 @@ impl Interactivity {
             }
         }
 
-        if self.report_active_descendant_focus && window.a11y.is_active() {
+        if self.report_active_descendant_focus
+            && window.a11y.is_active()
+            && window.nearest_focus_is_focused()
+        {
             if let Some(global_id) = global_id {
                 window
                     .a11y
@@ -3712,7 +3726,7 @@ pub struct InteractiveElementState {
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
     ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
     pub(crate) active_tooltip: Option<Rc<RefCell<Option<ActiveTooltip>>>>,
-    focus_tooltip: Option<AnyView>,
+    focus_tooltip_dismissed: Rc<Cell<bool>>,
     long_press_tooltip_active: Option<Rc<Cell<bool>>>,
 }
 

@@ -258,7 +258,7 @@ fn toggle_chip(label: String, toggle: Rc<dyn Fn(&mut App)>) -> Div {
 
 fn meta_text(text: Div) -> Div {
     text.text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
-        .line_height(px(theme::CANVAS_META_LINE_PX))
+        .line_height(px(theme::sized(theme::CANVAS_META_LINE_PX)))
 }
 
 fn reviewed_control(props: &ConstellationCard<'_>) -> Option<Div> {
@@ -317,7 +317,7 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         .when(!far, |title| {
             title
                 .text_size(px(theme::sized(theme::TYPE_ROW_PRIMARY_PX)))
-                .line_height(px(theme::CANVAS_TITLE_LINE_PX))
+                .line_height(px(theme::sized(theme::CANVAS_TITLE_LINE_PX)))
         })
         .text_color(rgb(palette.text))
         .id(constellation_title_id(props.index))

@@ -1,13 +1,13 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, Pixels, Point, Role, SharedString, div, px, rgb};
+use gpui::{AnyElement, App, Div, Pixels, Point, SharedString, div, px, rgb};
 use gpui_base::v_flex;
 use shared_types::{IssueTransition, TrackerIssuePreview, TrackerStateCategory};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, IconButtonKind, IconName, TooltipExt, action_click, avatar, badge,
-    control, hover_reveal, icon, icon_badge, icon_button, muted_text, press, pressable,
+    hover_reveal, icon, icon_badge, icon_button, muted_text, press, pressable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -255,13 +255,11 @@ pub fn issue_row(
     };
     let menu = Rc::clone(on_menu);
     let state = status_dropdown(index, issue, status_options, on_action);
-    let select = control(
+    let select = pressable(
         issue_cells(index, issue, style.reviewed, false, state)
             .children(style.show_source.then(|| source_cell(source)))
             .child(updated_cell),
         issue_action_id(index, copy::DEPENDENCY_DETAILS),
-        Role::Button,
-        issue.summary.clone(),
         press(action_click(on_action, IssuesAction::SelectIssue(index))),
     )
     .flex_1()

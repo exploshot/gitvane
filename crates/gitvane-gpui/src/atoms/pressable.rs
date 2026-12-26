@@ -8,6 +8,7 @@ use gpui::{
     Role, SharedString, Stateful, Window, rgb,
 };
 
+use crate::element_ids::{KEY_ENTER, KEY_SPACE};
 use crate::theme;
 
 pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -90,7 +91,8 @@ pub fn control_chrome(button: Stateful<Div>, enabled: bool) -> Stateful<Div> {
 }
 
 pub fn focus_ring(button: Stateful<Div>, focus: &FocusHandle) -> Stateful<Div> {
-    button.track_focus(focus).focus_visible(|style| style.shadow(vec![theme::focus_ring_shadow()]))
+    own_activation(button.track_focus(focus))
+        .focus_visible(|style| style.shadow(vec![theme::focus_ring_shadow()]))
 }
 
 pub fn keyboard_row(row: Stateful<Div>) -> Stateful<Div> {
@@ -98,7 +100,21 @@ pub fn keyboard_row(row: Stateful<Div>) -> Stateful<Div> {
 }
 
 pub fn tab_reachable(button: Stateful<Div>) -> Stateful<Div> {
-    button
+    focus_stop(own_activation(button))
+}
+
+fn own_activation(button: Stateful<Div>) -> Stateful<Div> {
+    button.on_key_down(|event, _, cx| {
+        let stroke = &event.keystroke;
+        let activates = matches!(stroke.key.as_str(), KEY_ENTER | KEY_SPACE);
+        if activates && !stroke.modifiers.modified() {
+            cx.stop_propagation();
+        }
+    })
+}
+
+pub fn focus_stop(element: Stateful<Div>) -> Stateful<Div> {
+    element
         .focusable()
         .tab_stop(true)
         .focus_visible(|style| style.shadow(vec![theme::focus_ring_shadow()]))

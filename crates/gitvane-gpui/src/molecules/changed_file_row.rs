@@ -6,7 +6,7 @@ use gpui::{
     AnyElement, App, ClickEvent, ElementId, Role, SharedString, Stateful, Window, div, px, rgb,
 };
 
-use crate::atoms::{TooltipExt, control, hover_wash, press, reveal_spring, status_code};
+use crate::atoms::{TooltipExt, hover_wash, named, press, pressable, reveal_spring, status_code};
 use crate::copy;
 use crate::element_ids::{CHANGED_FILE_STATS_SELECTOR, CHANGED_FILE_STATUS_SELECTOR};
 use crate::model::{FileEntry, FileStats};
@@ -132,7 +132,7 @@ pub fn changed_file_row(
 ) -> Stateful<gpui::Div> {
     let row_id = id.into();
     let name = label.clone();
-    let row = control(
+    let row = pressable(
         layout::inline(px(theme::SPACE_6_PX))
             .size_full()
             .pl(px(theme::SPACE_16_PX + depth as f32 * theme::DETAIL_TREE_INDENT_PX))
@@ -149,9 +149,8 @@ pub fn changed_file_row(
             .child(layout::flexible().truncate().font_family(theme::MONO_FONT_FAMILY).child(label))
             .children(trailing_slot(file, reveal, &row_id)),
         row_id,
-        Role::Button,
-        name,
         press(on_click),
     );
+    let row = named(row, Role::Button, name);
     if selected { row } else { hover_wash(row) }
 }

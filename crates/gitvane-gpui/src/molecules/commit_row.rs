@@ -340,7 +340,8 @@ pub fn commit_row(
             Role::ListBoxOption,
             name,
         )
-        .aria_selected(selected || member),
+        .aria_selected(selected || member)
+        .when(cursor, |row| row.aria_active_descendant()),
         selected,
         member,
         found,

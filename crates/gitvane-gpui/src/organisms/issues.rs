@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use std::rc::Rc;
 
 use gpui::{
-    Div, ElementId, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle, SharedString,
+    Div, ElementId, MouseButton, MouseDownEvent, Pixels, Point, Role, ScrollHandle, SharedString,
     Stateful, div, px, rgb,
 };
 use shared_types::{IssueTransition, TrackerIssuePreview};
@@ -11,8 +11,8 @@ use shared_types::{IssueTransition, TrackerIssuePreview};
 use super::commit_graph::CardHover;
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, TextInput, action_click, button,
-    icon_button, muted_text, press, press_if, refresh_button, scrollbar_frame, scrolled_rows,
-    secondary_button, section_title, text_action, virtual_list,
+    icon_button, muted_text, named, press, press_if, refresh_button, scrollbar_frame,
+    scrolled_rows, secondary_button, section_title, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -143,7 +143,11 @@ fn issue_table(
             let row =
                 issue_row(index, issue, entry.source, &row_style, options, on_action, on_context)
                     .id(SharedString::from(issue_row_id(index)))
-                    .when(entry.cursor, |row| row.bg(theme::palette().accent_bg.rgba()))
+                    .when(entry.cursor, |row| {
+                        named(row, Role::ListItem, issue.summary.clone())
+                            .aria_active_descendant()
+                            .bg(theme::palette().accent_bg.rgba())
+                    })
                     .when(!entry.cursor, |row| {
                         row.hover(|hover| hover.bg(rgb(theme::palette().wash_hover)))
                     })

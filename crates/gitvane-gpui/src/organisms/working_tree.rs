@@ -162,24 +162,29 @@ fn file_row(
         .size_full()
         .items_center()
         .pr(px(theme::WORKING_ROW_INSET_PX))
-        .child(layout::flexible().h_full().child(changed_file_row(
-            working_row_id(index),
-            row.entry.title.clone(),
-            0,
-            &row.entry,
-            model.is_highlighted(index),
-            Some(reveal),
-            move |event, _, cx| {
-                let modifiers = event.modifiers();
-                if modifiers.secondary(cx) {
-                    mark(index, cx)
-                } else if modifiers.shift {
-                    extend(index, cx)
-                } else {
-                    select(index, cx)
-                }
-            },
-        )))
+        .child(
+            layout::flexible().h_full().child(
+                changed_file_row(
+                    working_row_id(index),
+                    row.entry.title.clone(),
+                    0,
+                    &row.entry,
+                    model.is_highlighted(index),
+                    Some(reveal),
+                    move |event, _, cx| {
+                        let modifiers = event.modifiers();
+                        if modifiers.secondary(cx) {
+                            mark(index, cx)
+                        } else if modifiers.shift {
+                            extend(index, cx)
+                        } else {
+                            select(index, cx)
+                        }
+                    },
+                )
+                .when(model.is_selected(index), |row| row.aria_active_descendant()),
+            ),
+        )
         .into_any_element()
 }
 

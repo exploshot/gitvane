@@ -212,6 +212,7 @@ pub fn pull_request_browser(
                         selected == Some(row.key.as_str()),
                         move |event, window, cx| handler(event, window, cx),
                     )
+                    .when(selected == Some(row.key.as_str()), |row| row.aria_active_descendant())
                     .flex_none()
                     .into_any_element()
                 }

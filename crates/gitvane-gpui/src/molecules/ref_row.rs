@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use crate::atoms::{
-    CountStyle, IconSize, TooltipExt, control, count_pill, icon_sized, press, ref_glyph,
+    CountStyle, IconSize, TooltipExt, count_pill, icon_sized, named, press, pressable, ref_glyph,
 };
 use crate::copy;
 use crate::element_ids::{ref_row_id, ref_row_selector};
@@ -102,7 +102,7 @@ pub fn ref_row(
             (row.kind == RefRowKind::Worktree)
                 .then(|| worktree_overlap_mark(&row.id, row.overlap_hint.as_deref())),
         );
-    control(base, ref_row_id(&row.id), Role::Button, row.label.clone(), press(on_click))
+    named(pressable(base, ref_row_id(&row.id), press(on_click)), Role::Button, row.label.clone())
         .hover(move |style| style.bg(hover_fill))
         .when_some(row.tooltip.clone(), |element, tooltip| element.card_hint(tooltip))
 }

@@ -81,7 +81,7 @@ pub use markdown_text::{
 pub use pressable::{
     ActionHandler, ClickHandler, FocusRing, FocusWire, HoverHandler, MouseDownHandler, MoveHandler,
     SharedClickHandler, action_click, action_press, action_press_if, control, control_chrome,
-    focus_ring, keyboard_row, named, press, press_if, pressable, tab_reachable,
+    focus_ring, focus_stop, keyboard_row, named, press, press_if, pressable, tab_reachable,
 };
 pub use progress_bar::{progress_bar, progress_bar_indeterminate, toned_bar};
 pub use pull_request_state_icon::{pull_request_state_icon, pull_request_state_visual};
@@ -116,6 +116,6 @@ pub use text_field::{TextEditHandler, TextInput, edit_action, text_input, typing
 pub use toggle::toggle;
 pub use tooltip::TooltipExt;
 pub use virtual_list::{
-    measured_list, resize_list, reveal_row, reveal_row_after, row_list, scrolled_rows,
-    scrolled_top, viewport_rows, virtual_list, visible_rows,
+    measured_list, resize_list, reveal_row, reveal_row_after, scrolled_rows, scrolled_top,
+    viewport_rows, virtual_list, visible_rows,
 };

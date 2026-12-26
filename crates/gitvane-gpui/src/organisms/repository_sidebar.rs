@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, ScrollHandle, div,
-    px, rgb,
+    AnyElement, App, Div, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, Role,
+    ScrollHandle, SharedString, div, px, rgb,
 };
 
 use crate::atoms::{
@@ -14,8 +14,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    REPOSITORY_SIDEBAR_SCROLL_ID, REPOSITORY_SIDEBAR_SELECTOR, SIDEBAR_EMPTY_SELECTOR,
-    SIDEBAR_SECTION_PREFIX, SIDEBAR_STICKY_SECTION_PREFIX, remote_menu_selector,
+    REPOSITORY_SIDEBAR_CURSOR_ID, REPOSITORY_SIDEBAR_SCROLL_ID, REPOSITORY_SIDEBAR_SELECTOR,
+    SIDEBAR_EMPTY_SELECTOR, SIDEBAR_SECTION_PREFIX, SIDEBAR_STICKY_SECTION_PREFIX,
+    remote_menu_selector,
 };
 use crate::model::{
     HeadChip, ManagementAction, ManagementTab, RefEntry, RefRowKind, RefRowView, RefSection,
@@ -158,12 +159,12 @@ fn entry_row(
                 move |_, _, cx| toggle(&key, cx),
                 move |event, _, cx| context(&context_key, event.position, cx),
             );
-            focus_marked(row, target, frame)
+            focus_marked(row, target, folder.name.clone(), frame)
         }
         RefEntry::Leaf { row, depth } => {
             let confirming = frame.confirming_stash.filter(|prompt| prompt.row == row.id);
             let leaf = leaf_row(row, *depth, frame.selected, indented, confirming, actions);
-            focus_marked(leaf, SidebarTarget::Row(row.id.clone()), frame)
+            focus_marked(leaf, SidebarTarget::Row(row.id.clone()), row.label.clone(), frame)
         }
     }
 }
@@ -195,7 +196,13 @@ fn sidebar_row(
     })
 }
 
-fn focus_marked(element: impl IntoElement, target: SidebarTarget, frame: &SidebarFrame) -> Div {
+fn focus_marked(
+    element: impl IntoElement,
+    target: SidebarTarget,
+    name: impl Into<SharedString>,
+    frame: &SidebarFrame,
+) -> Div {
+    let name = name.into();
     let focused = frame.cursor() == Some(&target);
     let place = frame.navigation.as_ref().map(|navigation| Rc::clone(&navigation.on_cursor));
     div()
@@ -207,6 +214,10 @@ fn focus_marked(element: impl IntoElement, target: SidebarTarget, frame: &Sideba
         .when(focused, |wrapper| {
             wrapper.child(
                 div()
+                    .id(REPOSITORY_SIDEBAR_CURSOR_ID)
+                    .role(Role::ListItem)
+                    .aria_label(name)
+                    .aria_active_descendant()
                     .absolute()
                     .top_0()
                     .left_0()
@@ -244,7 +255,8 @@ fn header(
         on_move: Rc::clone(&actions.move_section),
         on_menu: Rc::clone(&actions.open_section_menu),
     };
-    focus_marked(arrangeable_section(row, arrange), SidebarTarget::Section(kind), frame)
+    let target = SidebarTarget::Section(kind);
+    focus_marked(arrangeable_section(row, arrange), target, kind.title(), frame)
 }
 
 fn section_action_spec(kind: RefSectionKind) -> Option<(IconName, &'static str, ManagementAction)> {

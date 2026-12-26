@@ -16,7 +16,7 @@ use super::operations::{push_failure, push_note};
 use super::{RepositoryEvent, RepositoryView};
 
 use crate::atoms::{
-    ActionHandler, SearchKey, scrolled_rows, search_key, typing_in_field, viewport_rows,
+    ActionHandler, SearchKey, reveal_row, scrolled_rows, search_key, typing_in_field, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -1027,6 +1027,17 @@ impl RepositoryView {
         }
     }
 
+    fn reveal_pull_request_cursor(&self) {
+        let model = &self.repository_pull_requests;
+        let Some(cursor) = model.selected_row() else {
+            return;
+        };
+        if let Some(index) = model.shown_rows().iter().position(|row| row.key == cursor.key) {
+            let row_px = PrDensity::current().row_height_px();
+            reveal_row(&self.pull_requests_scroll, index, row_px);
+        }
+    }
+
     fn suggestion_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         let model = &mut self.repository_pull_requests;
         if !model.suggestions_open() {
@@ -1068,6 +1079,7 @@ impl RepositoryView {
             PullRequestKey::Move(movement) => {
                 if self.repository_pull_requests.select_cursor(movement).is_some() {
                     self.pr_stack = crate::model::ReviewStackNav::Pending;
+                    self.reveal_pull_request_cursor();
                     load_when_settled(
                         self,
                         |view| &mut view.pr_selection_settle,

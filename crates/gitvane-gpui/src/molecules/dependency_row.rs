@@ -2,14 +2,14 @@ use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FontWeight, MouseButton, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, FontWeight, MouseButton, Role, SharedString, Stateful, div, px, rgb};
 
 use shared_types::PolicyKind;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ChipSize, IconButtonKind, IconName, IconSize, action_press,
     action_press_if, badge, count_badge, hover_reveal, icon_button, icon_sized, meta_text,
-    mono_text, outline_chip, press, pressable, ring_dot,
+    mono_text, named, outline_chip, press, pressable, ring_dot,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -327,6 +327,8 @@ pub fn inventory_row(
             }),
         ),
     );
+    let pressed = named(pressed, Role::ListItem, row.name.clone())
+        .when(row.selected, |line| line.aria_active_descendant());
     let dismiss = Rc::clone(on_action);
     dropdown_host(
         tree.map_or_else(
@@ -465,6 +467,8 @@ pub fn dependency_delta_row(
         dependencies_row_id(row.key),
         action_press(on_action, DependencyAction::SelectRow(row.key)),
     );
+    let pressed = named(pressed, Role::ListItem, row.name.clone())
+        .when(row.selected, |line| line.aria_active_descendant());
     graph_row_states(pressed, row.selected, false, false, false)
 }
 

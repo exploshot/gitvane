@@ -136,6 +136,7 @@ fn detail_row(
                     .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
                         context(index, event.position, cx)
                     })
+                    .when(model.selected() == Some(index), |row| row.aria_active_descendant())
                 }))
                 .into_any_element()
         }

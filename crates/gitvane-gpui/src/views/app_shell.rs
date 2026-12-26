@@ -47,13 +47,14 @@ use crate::model::{
     ReviewSideTab, ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind,
     SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField,
     SourceForm, SourceKind, SourceState, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus,
-    TaskBase, WizardStep, default_clone_folder, local_listing_error, repository_display,
-    unavailable_line, unavailable_reason,
+    TaskBase, UnsavedWork, WizardStep, default_clone_folder, local_listing_error,
+    repository_display, unavailable_line, unavailable_reason, without_credentials,
 };
 use crate::molecules::{
     FocusTrap, IssueClick, WindowControlHandler, backdrop, dismissable_overlay,
     perform_window_control, window_layer, window_resize_edges,
 };
+use crate::organisms::unsent_confirmation;
 use crate::organisms::{
     CheckoutQuestion, LfsConsent, PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab,
     ReviewAction, TabPressHandler, TabScroll, TabStrip, command_palette, icon_rail,
@@ -119,6 +120,13 @@ const TAB_ID_PREFIX: &str = "tab-";
 enum ReviewOrigin {
     Tab(TabKey),
     Page(ShellPage),
+}
+
+enum Leaving {
+    Tab(TabKey),
+    Review(TabKey),
+    Step(TabKey, Box<ReviewTarget>),
+    Quit,
 }
 
 enum TabContent {
@@ -247,6 +255,9 @@ pub struct AppShell {
     foreign_active: Option<String>,
     last_repository: Option<PathBuf>,
     review_origins: HashMap<TabKey, ReviewOrigin>,
+    leaving: Option<Leaving>,
+    asking_before_quit: bool,
+    clone_address: String,
     review_panes: Entity<ReviewPanes>,
     session_save_failed: bool,
     automatic_fetch_settings_failed: bool,
@@ -291,6 +302,7 @@ pub struct AppShell {
     palette_watch: Vec<gpui::Subscription>,
     lfs_questions: Vec<CheckoutQuestion>,
     lfs_consent: Option<LfsConsent<CheckoutQuestion>>,
+    remote_lfs_fills: HashMap<PathBuf, lfs_questions::WaitingRemoteLfs>,
 }
 
 impl AppShell {
@@ -352,6 +364,9 @@ impl AppShell {
             foreign_active: None,
             last_repository: None,
             review_origins: HashMap::new(),
+            leaving: None,
+            asking_before_quit: false,
+            clone_address: String::new(),
             review_panes: cx.new(|_| ReviewPanes::default()),
             session_save_failed: false,
             automatic_fetch_settings_failed: false,
@@ -396,6 +411,7 @@ impl AppShell {
             palette_watch: Vec::new(),
             lfs_questions: Vec::new(),
             lfs_consent: None,
+            remote_lfs_fills: HashMap::new(),
         }
     }
 
@@ -901,6 +917,11 @@ impl AppShell {
     fn close_review(&mut self, key: &TabKey, cx: &mut Context<Self>) {
         let origin = self.review_origins.remove(key);
         self.close_tab_for(key, cx);
+        if self.tabs.index_of(key).is_some() {
+            self.review_origins.extend(origin.map(|origin| (key.clone(), origin)));
+            self.leaving = Some(Leaving::Review(key.clone()));
+            return;
+        }
         match origin {
             Some(ReviewOrigin::Tab(origin)) => {
                 if let Some(index) = self.tabs.index_of(&origin) {
@@ -1200,6 +1221,7 @@ impl AppShell {
         let event_key = key.clone();
         cx.subscribe(&view, move |this, review, event: &ReviewEvent, cx| match event {
             ReviewEvent::Closed => this.close_review(&event_key, cx),
+            ReviewEvent::Cleared => this.resume_leaving(cx),
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
             ReviewEvent::ShowRepository(repository) => this.show_repository(repository, cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
@@ -1259,6 +1281,12 @@ impl AppShell {
     }
 
     fn step_review(&mut self, from: &TabKey, target: ReviewTarget, cx: &mut Context<Self>) {
+        if let Some(index) = self.tabs.index_of(from)
+            && self.keeps_open_work(index, cx)
+        {
+            self.leaving = Some(Leaving::Step(from.clone(), Box::new(target)));
+            return;
+        }
         let next = TabKey::Review(target.key());
         let shown = self.tabs.index_of(&next);
         let slot = self.tabs.index_of(from).filter(|_| shown.is_none());
@@ -1798,6 +1826,7 @@ impl AppShell {
                 this.dashboard.read(cx).refresh_path(watched.display().to_string())
             }
             RepositoryEvent::Pushed(pushed) => this.follow_push(pushed.clone(), cx),
+            RepositoryEvent::Cleared => this.resume_leaving(cx),
         })
         .detach();
         view

@@ -14,13 +14,21 @@ pub const PR_SYNC_REASON_SECONDARY_RATE_LIMITED: &str =
     "the provider secondary rate limit was reached; the request will be retried";
 pub const PR_SYNC_REASON_BACKGROUND_RESERVE: &str =
     "background syncing is paused to keep request budget for your own actions";
-pub const PR_SYNC_REASON_CREDENTIAL: &str =
-    "the sign-in expired or lacks the needed scope; sign in again in Settings";
+pub const PR_SYNC_REASON_CREDENTIAL: &str = "the sign-in is no longer valid or lacks the needed scope; sign in again under Settings, Accounts";
 pub const PR_SYNC_REASON_NOT_FOUND: &str = "the repository was not found on the provider";
 pub const PR_SYNC_REASON_TRANSPORT: &str =
     "the provider could not be reached or sent an unreadable response";
 pub const PR_SYNC_REASON_REFUSED: &str =
     "the provider refused the request; check the account permissions";
+pub const PR_SYNC_REASON_ACCESS_DENIED: &str = "the account or token lacks the right for this, such as write access to the repository or a token scope; check it under Settings, Accounts";
+pub fn pr_refused_by_provider(provider_words: &str) -> String {
+    format!("The provider refused the request and says: \"{provider_words}\"")
+}
+
+pub fn pr_provider_unreachable(host: &str) -> String {
+    format!("Could not reach {host}. Check the network connection and try again")
+}
+
 pub const PR_SYNC_REASON_UNAVAILABLE: &str = "the provider is unavailable; try again later";
 pub const PR_SYNC_REASON_INVALID_INPUT: &str = "the provider could not process the request";
 pub const PR_SYNC_REASON_CONFLICT: &str = "the provider state changed; sync and try again";

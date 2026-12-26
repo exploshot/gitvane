@@ -3,22 +3,23 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use git_engine::{
-    GitEnvironmentPolicy, LfsFile, LfsObject, LfsPermission, checkout_commit, fill_lfs_pointers,
+    CredentialRequest, CredentialSource, GitCredential, GitEnvironmentPolicy, LfsFile, LfsObject,
+    LfsPermission, MissingCredentialSource, SshTransport, TransportCheckpointPhase,
+    checkout_commit, fill_lfs_pointers, lease_push_submission_layer, push_refspec_with_checkpoint,
+    push_subtree_with_remote, upload_submission_content,
 };
 use git2::{FileMode, Oid, Repository, Signature};
 use gitvane_core::lfs_checkout::{
     LfsQuestion, LfsReports, LfsTransfer, install_lfs_checkout, left_pointer_lines, split_questions,
 };
-use gitvane_core::lfs_download::LfsDownloads;
-use gitvane_core::remote_lfs::RemoteWorkspace;
 use openssl::asn1::Asn1Time;
 use openssl::bn::BigNum;
 use openssl::hash::MessageDigest;
@@ -31,15 +32,14 @@ use openssl::x509::{X509, X509NameBuilder};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shared_errors::Result;
-use shared_types::{LfsPart, RemoteLfsDownloadInfo};
-use workspace_runtime::lfs_files::LfsHost;
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use shared_types::{
+    LfsAllowance, PushRefspecRequest, StackSubmissionAction, StackSubmissionLayer,
+    StackSubmissionRemoteTip, SubtreePushRequest,
+};
 
 const ATTRIBUTES: &[u8] = b"*.bin filter=lfs\n";
 const CONTENT: &[u8] = b"the large content\n";
 const SECOND: &[u8] = b"the second content\n";
-const THIRD: &[u8] = b"the third content\n";
 const STORED_BASIC: &str = "basic ywrhonn0b3jlzc1zzwnyzxq=";
 const POLL: Duration = Duration::from_millis(5);
 const READ_LIMIT: Duration = Duration::from_secs(5);
@@ -47,12 +47,12 @@ const SLOW_ANSWER: Duration = Duration::from_secs(2);
 const HELD_SECONDS: u64 = 30;
 const AGENT_REPLIES_LATE: Duration = Duration::from_secs(4);
 const NOT_ALLOWED: &str = "not the one of the repository's server";
-const REMOTE_CHILD: &str = "GITVANE_TEST_REMOTE_LFS";
-const CERTIFICATE_VARIABLES: [&str; 2] = ["SSL_CERT_FILE", "NIX_SSL_CERT_FILE"];
-const GLOBAL_CONFIG: &str = "GIT_CONFIG_GLOBAL";
-const WORKSPACE: &str = "remote://build.example.test/work/files";
 const MANY_FILES: usize = 130;
 const LARGEST_ACCEPTED_BATCH: usize = 60;
+
+#[cfg(target_os = "linux")]
+#[path = "lfs_checkout/remote_workspace.rs"]
+mod remote_workspace;
 
 static INSTALL: Once = Once::new();
 static STARTED: Mutex<Vec<Arc<LfsTransfer>>> = Mutex::new(Vec::new());
@@ -1479,219 +1479,748 @@ fn a_cancelled_transfer_ends_the_program_and_its_children() {
     assert!(!place.join("late").exists());
 }
 
-struct RemoteHost<'a> {
-    root: &'a str,
-    address: Mutex<String>,
-    given_up: Mutex<usize>,
+const BRANCH: &str = "refs/heads/main";
+const PLAIN_COMMITS: usize = 200;
+
+struct Published {
+    fixture: Fixture,
+    remote: tempfile::TempDir,
+    forge: Server,
 }
 
-impl LfsHost for &RemoteHost<'_> {
-    async fn read(&self, operation: ReadOperation) -> Result<ReadResult> {
-        let ReadOperation::LfsDownloadInfo { blob_oid, preview, .. } = operation else {
-            panic!("the host was asked for something else")
+impl Published {
+    fn new() -> Self {
+        let fixture = Fixture::new();
+        let remote = tempfile::tempdir().unwrap();
+        Repository::init_bare(remote.path()).unwrap();
+        fixture.remote(remote.path().to_str().unwrap());
+        Self { fixture, remote, forge: Server::new(None) }
+    }
+
+    fn name_server_in_config(&self) {
+        self.fixture.configure("lfs.url", &format!("http://127.0.0.1:{}/lfs", self.forge.port));
+    }
+
+    fn commit_on_branch(&self, name: &str, content: Vec<u8>) {
+        let repository = &self.fixture.repository;
+        let parent = repository
+            .find_reference(BRANCH)
+            .ok()
+            .map(|reference| reference.peel_to_commit().unwrap());
+        let parents: Vec<_> = parent.iter().collect();
+        let mut builder = match &parent {
+            Some(parent) => repository.treebuilder(Some(&parent.tree().unwrap())).unwrap(),
+            None => repository.treebuilder(None).unwrap(),
         };
-        let object = git_engine::lfs_object_to_download(self.root, &blob_oid, preview)?;
-        Ok(ReadResult::LfsDownloadInfo(RemoteLfsDownloadInfo {
-            oid: object.oid().to_owned(),
-            size: object.size(),
-            endpoint_url: self.address.lock().unwrap().clone(),
-        }))
+        let blob = repository.blob(&content).unwrap();
+        builder.insert(name, blob, FileMode::Blob.into()).unwrap();
+        let tree = repository.find_tree(builder.write().unwrap()).unwrap();
+        let signature = Signature::now("LFS", "lfs@example.test").unwrap();
+        repository.commit(Some(BRANCH), &signature, &signature, name, &tree, &parents).unwrap();
     }
 
-    async fn mutate(&self, operation: MutationOperation) -> Result<MutationResult> {
-        let MutationOperation::StoreLfsObject { blob_oid, part } = operation else {
-            panic!("the host was told to do something else")
+    fn keep(&self, content: &[u8]) {
+        let oid = hash(content);
+        let directory =
+            self.fixture.root().join(".git/lfs/objects").join(&oid[0..2]).join(&oid[2..4]);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join(oid), content).unwrap();
+    }
+
+    fn push(&self, skip_lfs_push: bool) -> Result<()> {
+        self.push_with(skip_lfs_push, Vec::new(), &|_| Ok(()))
+    }
+
+    fn push_with(
+        &self,
+        skip_lfs_push: bool,
+        lfs_allowed: Vec<LfsAllowance>,
+        checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<()>,
+    ) -> Result<()> {
+        let request = PushRefspecRequest {
+            skip_lfs_push,
+            expected_local_oid: None,
+            remote_name: "origin".to_owned(),
+            source_branch: "main".to_owned(),
+            destination_branch: BRANCH.to_owned(),
+            expected_remote_oid: None,
+            no_verify: false,
+            lfs_allowed,
         };
-        let Some(LfsPart { offset, bytes_base64 }) = part else {
-            *self.given_up.lock().unwrap() += 1;
-            git_engine::abandon_lfs_upload(self.root, &blob_oid)?;
-            return Ok(MutationResult::StoreLfsObject(false));
-        };
-        let bytes = STANDARD.decode(bytes_base64).unwrap();
-        let is_complete = git_engine::receive_lfs_part(self.root, &blob_oid, offset, &bytes)?;
-        if is_complete {
-            let environment = GitEnvironmentPolicy::ScrubInherited;
-            git_engine::fill_stored_lfs_object(self.root, environment, &blob_oid)?;
-        }
-        Ok(MutationResult::StoreLfsObject(is_complete))
+        push_refspec_with_checkpoint(
+            self.fixture.root().to_str().unwrap(),
+            &request,
+            &UserSsh,
+            checkpoint,
+            GitEnvironmentPolicy::ScrubInherited,
+        )
+        .map(drop)
     }
-}
 
-struct Never;
-
-impl providers::lfs::LfsProgress for Never {
-    fn received(&self, _: u64) {}
-
-    fn cancelled(&self) -> bool {
-        false
+    fn has_branch(&self) -> bool {
+        has_branch(self.remote.path())
     }
-}
 
-fn pointer_file(fixture: &Fixture, name: &str, content: &[u8]) -> LfsFile {
-    LfsFile {
-        path: name.into(),
-        blob_oid: fixture.repository.blob(&pointer_to(content)).unwrap().to_string(),
-        object: LfsObject::from_pointer(&hash(content), content.len() as u64, None).unwrap(),
-    }
-}
-
-fn runs_as_child(test: &str) -> bool {
-    if std::env::var_os(REMOTE_CHILD).is_some() {
-        return true;
-    }
-    let directory = tempfile::tempdir().unwrap();
-    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-    command.args(["--exact", test]).env(REMOTE_CHILD, "1");
-    command.env(GLOBAL_CONFIG, directory.path().join("gitconfig"));
-    let trusted = directory.path().join("trusted.pem");
-    std::fs::write(&trusted, b"").unwrap();
-    for variable in CERTIFICATE_VARIABLES {
-        command.env(variable, &trusted);
-    }
-    let output = command.output().unwrap();
-    let report = String::from_utf8_lossy(&output.stdout);
-    assert!(output.status.success(), "{report}{}", String::from_utf8_lossy(&output.stderr));
-    assert!(report.contains("1 passed"), "{report}");
-    false
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn a_remote_workspace_gets_its_bytes_from_here_after_one_yes_for_the_exact_address() {
-    if !runs_as_child(
-        "a_remote_workspace_gets_its_bytes_from_here_after_one_yes_for_the_exact_address",
-    ) {
-        return;
-    }
-    let fixture = Fixture::new();
-    let certificate = fixture.identity.certificate.to_pem().unwrap();
-    std::fs::write(std::env::var_os(CERTIFICATE_VARIABLES[0]).unwrap(), certificate).unwrap();
-    let (forge, other) = (fixture.secure_server(), fixture.secure_server());
-    for server in [&forge, &other] {
-        let storage = format!("https://localhost:{}/objects", server.port);
-        server.serve(move |request| {
-            if request.target.ends_with("/objects/batch") {
-                Reply::batch(request, &storage, json!({}))
-            } else {
-                let mut contents = [CONTENT, SECOND, THIRD].into_iter();
-                let asked = contents.find(|content| request.target.ends_with(&hash(content)));
-                Reply::content(asked.unwrap().to_vec())
+    fn serve_uploads(&self, is_missing: bool, stored: u16) {
+        let storage = format!("http://127.0.0.1:{}/objects", self.forge.port);
+        let remote = self.remote.path().to_path_buf();
+        self.forge.serve(move |request| {
+            if request.target.ends_with(LOCKS_TARGET) {
+                return Reply::status(404);
             }
+            if !request.target.ends_with("/objects/batch") {
+                assert!(!has_branch(&remote));
+                return Reply::status(stored);
+            }
+            let objects: Vec<_> = request
+                .objects()
+                .iter()
+                .map(|object| {
+                    let href = format!("{storage}/{}", object["oid"].as_str().unwrap());
+                    let mut answer = json!({"oid": object["oid"], "size": object["size"]});
+                    if is_missing {
+                        answer["actions"] = json!({"upload": {"href": href}});
+                    }
+                    answer
+                })
+                .collect();
+            Reply::content(serde_json::to_vec(&json!({"objects": objects})).unwrap())
         });
     }
-    fixture.log_every_helper_call();
-    let helper = fixture.repository.config().unwrap().get_string("credential.helper").unwrap();
-    let global = std::env::var_os(GLOBAL_CONFIG).unwrap();
-    std::fs::write(&global, b"").unwrap();
-    git2::Config::open(Path::new(&global)).unwrap().set_str("credential.helper", &helper).unwrap();
-    let contents = [("a.bin", CONTENT), ("b.bin", SECOND), ("c.bin", THIRD)];
-    fixture.checkout(None, &contents);
-    let [first, second, third] =
-        contents.map(|(name, content)| pointer_file(&fixture, name, content));
-    let address = |server: &Server| format!("https://localhost:{}/team/lfs", server.port);
-    let host = RemoteHost {
-        root: fixture.root().to_str().unwrap(),
-        address: Mutex::new(address(&forge)),
-        given_up: Mutex::new(0),
-    };
-    let profile = tempfile::tempdir().unwrap();
-    let database = Arc::new(store::open_app_sql_store(profile.path()).unwrap());
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let load = |file: &LfsFile, permission: Option<LfsPermission>| {
-        let workspace =
-            RemoteWorkspace { host: &host, store: Arc::clone(&database), endpoint: WORKSPACE };
-        let left = runtime
-            .block_on(workspace.fill_pointers(
-                &LfsDownloads::new(),
-                vec![file.clone()],
-                permission.as_ref(),
-                &Never,
-            ))
+}
+
+const LOCKS_TARGET: &str = "/locks/verify";
+
+fn upload_answer(request: &Request, storage: &str, verify: Option<&str>) -> Reply {
+    let objects: Vec<_> = request
+        .objects()
+        .iter()
+        .map(|object| {
+            let href = format!("{storage}/{}", object["oid"].as_str().unwrap());
+            let mut answer = json!({"oid": object["oid"], "size": object["size"]});
+            answer["actions"] = json!({"upload": {"href": href}});
+            if let Some(verify) = verify {
+                answer["actions"]["verify"] = json!({"href": verify});
+            }
+            answer
+        })
+        .collect();
+    Reply::content(serde_json::to_vec(&json!({"objects": objects})).unwrap())
+}
+
+const IDLE_HOOK: &str = "#!/bin/sh\nexit 0\n";
+const LFS_HOOK: &str = "#!/bin/sh\ncommand -v git-lfs >/dev/null 2>&1\nexit 0\n";
+
+fn write_hook(root: &Path, body: &str) {
+    let hook = root.join(".git/hooks/pre-push");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, body).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn use_own_transfer_program(published: &Published) {
+    published.name_server_in_config();
+    published.fixture.configure("lfs.standalonetransferagent", "own");
+    published.fixture.configure("lfs.customtransfer.own.path", "true");
+}
+
+fn has_branch(remote: &Path) -> bool {
+    Repository::open(remote).unwrap().find_reference(BRANCH).is_ok()
+}
+
+#[test]
+fn a_missing_object_is_uploaded_before_the_branch_moves() {
+    let published = Published::new();
+    published.name_server_in_config();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+    published.serve_uploads(true, 200);
+
+    published.push(false).unwrap();
+
+    assert!(published.has_branch());
+    let requests = published.forge.requests();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[0].target.ends_with(LOCKS_TARGET));
+    let body: Value = serde_json::from_slice(&requests[1].body).unwrap();
+    assert_eq!(body["operation"], "upload");
+    assert_eq!(requests[2].body, CONTENT);
+}
+
+#[test]
+fn a_refused_upload_leaves_the_branch() {
+    let published = Published::new();
+    published.name_server_in_config();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+    published.serve_uploads(true, 500);
+
+    assert!(published.push(false).is_err());
+
+    assert!(!published.has_branch());
+    assert_eq!(published.forge.requests().len(), 5);
+}
+
+#[test]
+fn content_that_is_nowhere_refuses_the_push_with_the_file_name() {
+    let published = Published::new();
+    published.name_server_in_config();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.serve_uploads(true, 200);
+
+    let refused = published.push(false).unwrap_err().to_string();
+
+    assert!(refused.contains("a.bin in commit "), "{refused}");
+    assert!(!published.has_branch());
+    assert_eq!(published.forge.requests().len(), 2);
+}
+
+#[test]
+fn an_object_the_server_has_is_not_sent_again() {
+    let published = Published::new();
+    published.name_server_in_config();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.serve_uploads(false, 200);
+
+    published.push(false).unwrap();
+    published.commit_on_branch("plain", b"text\n".to_vec());
+    published.push(false).unwrap();
+
+    assert!(published.has_branch());
+    assert_eq!(published.forge.requests().len(), 2);
+}
+
+#[test]
+fn a_server_of_the_repository_refuses_the_push_without_a_yes() {
+    let published = Published::new();
+    let origin = format!("localhost:{}", published.forge.port);
+    let tracked = format!("[lfs]\n\turl = https://{origin}/lfs\n");
+    std::fs::write(published.fixture.root().join(".lfsconfig"), tracked).unwrap();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+
+    let refused = published.push(false).unwrap_err();
+
+    assert_eq!(LfsPermission::asked_by(&refused), Some(server(origin)), "{refused}");
+    assert!(!published.has_branch());
+    assert!(published.forge.requests().is_empty());
+}
+
+#[test]
+fn the_skip_flag_moves_the_branch_without_a_request() {
+    let published = Published::new();
+    published.name_server_in_config();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+
+    published.push(true).unwrap();
+
+    assert!(published.has_branch());
+    assert!(published.forge.requests().is_empty());
+}
+
+#[test]
+fn commits_without_pointers_need_no_request() {
+    let published = Published::new();
+    published.name_server_in_config();
+    for number in 0..PLAIN_COMMITS {
+        published.commit_on_branch("plain", format!("{number}\n").into_bytes());
+    }
+
+    published.push(false).unwrap();
+
+    assert!(published.has_branch());
+    assert!(published.forge.requests().is_empty());
+}
+
+#[test]
+fn a_lock_of_another_person_refuses_the_push() {
+    let published = Published::new();
+    published.name_server_in_config();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+    published.forge.serve(|_| {
+        let locks = json!({"theirs": [{"path": "a.bin", "owner": {"name": "Grace"}}]});
+        Reply::content(serde_json::to_vec(&locks).unwrap())
+    });
+
+    let refused = published.push(false).unwrap_err().to_string();
+
+    assert!(refused.contains("a.bin is locked by Grace"), "{refused}");
+    assert!(!published.has_branch());
+    assert_eq!(published.forge.requests().len(), 1);
+}
+
+#[test]
+fn an_upload_is_verified_and_follows_a_redirect() {
+    let published = Published::new();
+    published.name_server_in_config();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+    let base = format!("http://127.0.0.1:{}", published.forge.port);
+    published.forge.serve(move |request| {
+        if request.target.ends_with(LOCKS_TARGET) {
+            return Reply::status(404);
+        }
+        if request.target.ends_with("/objects/batch") {
+            let verify = format!("{base}/verify");
+            return upload_answer(request, &format!("{base}/objects"), Some(&verify));
+        }
+        if request.target.starts_with("/objects/") {
+            return Reply::redirect(307, format!("{base}/moved"));
+        }
+        Reply::status(200)
+    });
+
+    published.push(false).unwrap();
+
+    let requests = published.forge.requests();
+    let moved = requests.iter().find(|request| request.target == "/moved").unwrap();
+    assert_eq!(moved.body, CONTENT);
+    assert_eq!(requests.last().unwrap().target, "/verify");
+    assert!(published.has_branch());
+}
+
+#[test]
+fn a_commit_made_during_the_upload_is_not_pushed() {
+    let published = Published::new();
+    published.name_server_in_config();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+    let checked = published.fixture.repository.refname_to_id(BRANCH).unwrap();
+    let root = published.fixture.root().to_path_buf();
+    let base = format!("http://127.0.0.1:{}", published.forge.port);
+    published.forge.serve(move |request| {
+        if request.target.ends_with(LOCKS_TARGET) {
+            return Reply::status(404);
+        }
+        if request.target.ends_with("/objects/batch") {
+            return upload_answer(request, &format!("{base}/objects"), None);
+        }
+        let repository = Repository::open(&root).unwrap();
+        let parent = repository.find_commit(checked).unwrap();
+        let signature = Signature::now("LFS", "lfs@example.test").unwrap();
+        let tree = parent.tree().unwrap();
+        repository
+            .commit(Some(BRANCH), &signature, &signature, "later", &tree, &[&parent])
             .unwrap();
-        let (questions, others) = split_questions(left);
-        assert!(others.is_empty(), "{:?}", left_pointer_lines(&others));
-        questions.into_iter().map(|question| question.permission).collect::<Vec<_>>()
-    };
-    let remembered = || {
-        let known = store::confirmed_lfs_address(&database, WORKSPACE).unwrap();
-        known.map(|known| known.address)
-    };
-    let yes = |address: String, is_inside| LfsPermission::Workspace { address, is_inside };
-    let question = yes(address(&forge), true);
+        Reply::status(200)
+    });
 
-    let insufficient = [
-        None,
-        Some(yes(address(&forge), false)),
-        Some(yes(address(&other), true)),
-        Some(yes(format!("{}/", address(&forge)), true)),
-        Some(LfsPermission::Storage(format!("localhost:{}", forge.port))),
-        Some(server(format!("localhost:{}", forge.port))),
-    ];
-    let mut refused = 0;
-    for permission in insufficient {
-        assert_eq!(load(&first, permission), std::slice::from_ref(&question));
-        refused += 1;
-        assert_eq!(*host.given_up.lock().unwrap(), refused);
+    published.push(false).unwrap();
+
+    let remote = Repository::open(published.remote.path()).unwrap();
+    assert_eq!(remote.refname_to_id(BRANCH).unwrap(), checked);
+}
+
+#[test]
+fn a_cancelled_upload_leaves_the_branch() {
+    let published = Published::new();
+    published.name_server_in_config();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+    let stop = Arc::new(AtomicBool::new(false));
+    let asked = Arc::clone(&stop);
+    let base = format!("http://127.0.0.1:{}", published.forge.port);
+    published.forge.serve(move |request| {
+        if request.target.ends_with(LOCKS_TARGET) {
+            return Reply::status(404);
+        }
+        if request.target.ends_with("/objects/batch") {
+            return upload_answer(request, &format!("{base}/objects"), None);
+        }
+        asked.store(true, Ordering::SeqCst);
+        thread::sleep(Duration::from_secs(2));
+        Reply::status(200)
+    });
+
+    let pushed = published.push_with(false, Vec::new(), &|_| match stop.load(Ordering::SeqCst) {
+        true => Err(shared_errors::Error::Validation { reason: "stopped".to_owned() }),
+        false => Ok(()),
+    });
+
+    assert!(pushed.is_err());
+    assert!(!published.has_branch());
+}
+
+#[test]
+fn a_file_server_receives_the_object_in_its_store() {
+    let published = Published::new();
+    let store = tempfile::tempdir().unwrap();
+    Repository::init_bare(store.path()).unwrap();
+    let url = format!("file://{}", store.path().to_str().unwrap());
+    published.fixture.configure("lfs.url", &url);
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+
+    published.push(false).unwrap();
+
+    let oid = hash(CONTENT);
+    let kept = store.path().join("lfs/objects").join(&oid[0..2]).join(&oid[2..4]).join(&oid);
+    assert_eq!(std::fs::read(&kept).unwrap(), CONTENT);
+    let plain = store.path().join("plain");
+    std::fs::write(&plain, b"").unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&kept), mode(&plain));
+    assert!(published.has_branch());
+}
+
+#[test]
+fn an_own_transfer_program_without_a_hook_refuses_the_push() {
+    let published = Published::new();
+    use_own_transfer_program(&published);
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+
+    let refused = published.push(false).unwrap_err().to_string();
+
+    assert!(refused.contains("pre-push hook"), "{refused}");
+    assert!(!published.has_branch());
+    assert!(published.forge.requests().is_empty());
+}
+
+#[test]
+fn an_own_transfer_program_leaves_the_upload_to_the_pre_push_hook() {
+    let published = Published::new();
+    use_own_transfer_program(&published);
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    write_hook(published.fixture.root(), LFS_HOOK);
+
+    published.push(false).unwrap();
+
+    assert!(published.has_branch());
+    assert!(published.forge.requests().is_empty());
+}
+
+#[test]
+fn a_subtree_push_with_missing_content_is_refused() {
+    let published = Published::new();
+    commit_subtree(&published.fixture.repository);
+    let request = SubtreePushRequest {
+        prefix: "lib".to_owned(),
+        remote_url: published.remote.path().to_str().unwrap().to_owned(),
+        git_ref: "main".to_owned(),
+        lfs_allowed: Vec::new(),
+        configured_remote: None,
+    };
+
+    let refused = push_subtree_with_remote(
+        published.fixture.root().to_str().unwrap(),
+        &request,
+        &MissingCredentialSource,
+        GitEnvironmentPolicy::ScrubInherited,
+        &|_| Ok(()),
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert!(refused.contains("a.bin in commit "), "{refused}");
+    assert!(!published.has_branch());
+}
+
+fn commit_subtree(repository: &Repository) {
+    let mut inner = repository.treebuilder(None).unwrap();
+    let blob = repository.blob(&pointer_to(CONTENT)).unwrap();
+    inner.insert("a.bin", blob, FileMode::Blob.into()).unwrap();
+    let mut outer = repository.treebuilder(None).unwrap();
+    outer.insert("lib", inner.write().unwrap(), FileMode::Tree.into()).unwrap();
+    let tree = repository.find_tree(outer.write().unwrap()).unwrap();
+    let signature = Signature::now("LFS", "lfs@example.test").unwrap();
+    repository.commit(Some(BRANCH), &signature, &signature, "lib", &tree, &[]).unwrap();
+    repository.set_head(BRANCH).unwrap();
+}
+
+fn receive_over_ssh(published: &Published, base: &str) -> PathBuf {
+    let calls = published.fixture.grant_over_ssh(base);
+    let script = calls.with_file_name("ssh.sh");
+    let answered = std::fs::read_to_string(&script).unwrap();
+    let receiving = format!(
+        "case \"$*\" in *git-receive-pack*) exec git-receive-pack '{}' ;; esac\n{answered}",
+        published.remote.path().display()
+    );
+    std::fs::write(&script, receiving).unwrap();
+    calls
+}
+
+#[test]
+fn a_subtree_push_to_a_url_checks_the_content_before_it_is_sent() {
+    let published = Published::new();
+    commit_subtree(&published.fixture.repository);
+    let forge = published.fixture.secure_server();
+    let base = format!("https://127.0.0.1:{}", forge.port);
+    let calls = receive_over_ssh(&published, &base);
+    let storage = format!("{base}/objects");
+    forge.serve(move |request| {
+        if request.target.ends_with(LOCKS_TARGET) {
+            return Reply::status(404);
+        }
+        upload_answer(request, &storage, None)
+    });
+    let request = SubtreePushRequest {
+        prefix: "lib".to_owned(),
+        remote_url: "127.0.0.1:team/files.git".to_owned(),
+        git_ref: "main".to_owned(),
+        lfs_allowed: Vec::new(),
+        configured_remote: None,
+    };
+
+    let refused = push_subtree_with_remote(
+        published.fixture.root().to_str().unwrap(),
+        &request,
+        &UserSsh,
+        GitEnvironmentPolicy::ScrubInherited,
+        &|_| Ok(()),
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert!(refused.contains("a.bin in commit "), "{refused}");
+    let called = std::fs::read_to_string(&calls).unwrap();
+    assert!(called.contains("git-lfs-authenticate team/files.git upload"), "{called}");
+    assert!(!published.has_branch());
+}
+
+fn layer_push(branch_name: &str, tip: Oid) -> StackSubmissionAction {
+    StackSubmissionAction::LeasePush {
+        layer: StackSubmissionLayer {
+            branch_name: branch_name.to_owned(),
+            tip_oid: tip.to_string(),
+            provider_binding: None,
+        },
+        lease_fence: StackSubmissionRemoteTip::Absent,
     }
-    assert_eq!(refused, 6);
-    assert!(forge.requests().is_empty() && other.requests().is_empty());
-    assert_eq!(fixture.helper_calls(), "");
-    assert_eq!(remembered(), None);
-    assert_eq!(fixture.read("a.bin"), pointer_to(CONTENT));
+}
 
-    assert!(load(&first, Some(question)).is_empty());
-    assert_eq!(fixture.read("a.bin"), CONTENT);
-    assert_eq!(remembered(), Some(address(&forge)));
-    let requests = forge.requests();
+#[test]
+fn a_stack_push_moves_no_branch_when_a_higher_layer_lacks_content() {
+    let published = Published::new();
+    published.name_server_in_config();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+    let repository = &published.fixture.repository;
+    let lower = repository.refname_to_id(BRANCH).unwrap();
+    repository.branch("second", &repository.find_commit(lower).unwrap(), false).unwrap();
+    let parent = repository.find_commit(lower).unwrap();
+    let mut builder = repository.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+    let blob = repository.blob(&pointer_to(b"never stored")).unwrap();
+    builder.insert("b.bin", blob, FileMode::Blob.into()).unwrap();
+    let tree = repository.find_tree(builder.write().unwrap()).unwrap();
+    let signature = Signature::now("LFS", "lfs@example.test").unwrap();
+    let upper = repository
+        .commit(Some("refs/heads/second"), &signature, &signature, "b", &tree, &[&parent])
+        .unwrap();
+    published.serve_uploads(true, 200);
+    let actions = [layer_push("main", lower), layer_push("second", upper)];
+
+    let refused = upload_submission_content(
+        published.fixture.root().to_str().unwrap(),
+        "origin",
+        &actions,
+        &[],
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert!(refused.contains("b.bin in commit "), "{refused}");
+    assert!(!published.has_branch());
+}
+
+#[test]
+fn a_stack_layer_is_uploaded_before_its_branch_is_pushed() {
+    let published = Published::new();
+    published.name_server_in_config();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+    published.serve_uploads(true, 200);
+    let tip = published.fixture.repository.refname_to_id(BRANCH).unwrap();
+    let StackSubmissionAction::LeasePush { layer, lease_fence } = layer_push("main", tip) else {
+        return;
+    };
+
+    lease_push_submission_layer(
+        published.fixture.root().to_str().unwrap(),
+        "origin",
+        &layer,
+        &lease_fence,
+        &MissingCredentialSource,
+        &[],
+    )
+    .unwrap();
+
+    assert!(published.has_branch());
+    assert!(published.forge.requests().iter().any(|request| request.body == CONTENT));
+}
+
+struct UserSsh;
+
+impl CredentialSource for UserSsh {
+    fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
+        MissingCredentialSource.credential(request)
+    }
+
+    fn ssh_transport(&self, _: &CredentialRequest) -> Result<SshTransport> {
+        Ok(SshTransport::UserConfig)
+    }
+}
+
+#[test]
+fn an_ssh_push_uploads_with_the_access_ssh_grants_for_uploads() {
+    let published = Published::new();
+    let forge = published.fixture.secure_server();
+    let base = format!("https://127.0.0.1:{}", forge.port);
+    published.fixture.repository.remote_set_url("origin", "git@127.0.0.1:team/files.git").unwrap();
+    let calls = receive_over_ssh(&published, &base);
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+    let storage = format!("{base}/objects");
+    forge.serve(move |request| {
+        if request.target.ends_with(LOCKS_TARGET) {
+            return Reply::status(404);
+        }
+        if request.target.ends_with("/objects/batch") {
+            return upload_answer(request, &storage, None);
+        }
+        Reply::status(200)
+    });
+    let request = PushRefspecRequest {
+        skip_lfs_push: false,
+        expected_local_oid: None,
+        remote_name: "origin".to_owned(),
+        source_branch: "main".to_owned(),
+        destination_branch: BRANCH.to_owned(),
+        expected_remote_oid: None,
+        no_verify: false,
+        lfs_allowed: Vec::new(),
+    };
+
+    push_refspec_with_checkpoint(
+        published.fixture.root().to_str().unwrap(),
+        &request,
+        &UserSsh,
+        &|_| Ok(()),
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert!(published.has_branch());
+    let called = std::fs::read_to_string(&calls).unwrap();
+    assert!(called.contains("git-lfs-authenticate team/files.git upload"), "{called}");
+    assert!(forge.requests().iter().any(|request| request.body == CONTENT));
+}
+
+fn name_private_server_in_repository(published: &mut Published) -> String {
+    published.forge = published.fixture.secure_server();
+    let origin = format!("localhost:{}", published.forge.port);
+    let tracked = format!("[lfs]\n\turl = https://{origin}/lfs\n");
+    std::fs::write(published.fixture.root().join(".lfsconfig"), tracked).unwrap();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+    origin
+}
+
+#[test]
+fn a_yes_for_this_push_reaches_only_the_asked_address() {
+    let mut published = Published::new();
+    let origin = name_private_server_in_repository(&mut published);
+    let base = format!("https://127.0.0.1:{}", published.forge.port);
+    published.fixture.repository.remote_set_url("origin", "git@127.0.0.1:team/files.git").unwrap();
+    receive_over_ssh(&published, &base);
+    let storage = format!("https://{origin}/objects");
+    published.forge.serve(move |request| {
+        if request.target.ends_with(LOCKS_TARGET) {
+            return Reply::status(404);
+        }
+        if request.target.ends_with("/objects/batch") {
+            return upload_answer(request, &storage, None);
+        }
+        Reply::status(200)
+    });
+    let asked = |allowed| {
+        let refused = published.push_with(false, allowed, &|_| Ok(())).unwrap_err();
+        LfsPermission::asked_by(&refused)
+    };
+    let elsewhere = LfsAllowance::Server("localhost:1".to_owned());
+    let named = LfsAllowance::Server(origin.clone());
+
+    assert_eq!(asked(vec![elsewhere]), Some(server(origin.clone())));
+    assert_eq!(asked(vec![named.clone()]), Some(LfsPermission::ServerInside(origin.clone())));
+    assert!(!published.has_branch());
+    assert!(published.forge.requests().is_empty());
+
+    let allowed = vec![named, LfsAllowance::ServerInside(origin)];
+    published.push_with(false, allowed, &|_| Ok(())).unwrap();
+
+    assert!(published.has_branch());
+    assert!(published.forge.requests().iter().any(|request| request.body == CONTENT));
+}
+
+#[test]
+fn a_hook_does_not_replace_the_yes_for_a_server_of_the_repository() {
+    let mut published = Published::new();
+    let origin = name_private_server_in_repository(&mut published);
+    write_hook(published.fixture.root(), LFS_HOOK);
+
+    let refused = published.push(false).unwrap_err();
+
+    assert_eq!(LfsPermission::asked_by(&refused), Some(server(origin)), "{refused}");
+    assert!(!published.has_branch());
+}
+
+#[test]
+fn a_hook_that_does_not_call_git_lfs_does_not_take_over_the_upload() {
+    let published = Published::new();
+    use_own_transfer_program(&published);
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    write_hook(published.fixture.root(), IDLE_HOOK);
+
+    let refused = published.push(false).unwrap_err().to_string();
+
+    assert!(refused.contains("calls git lfs"), "{refused}");
+    assert!(!published.has_branch());
+}
+
+#[test]
+fn an_expired_upload_address_is_asked_for_again() {
+    let published = Published::new();
+    published.name_server_in_config();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+    let base = format!("http://127.0.0.1:{}", published.forge.port);
+    let expired = AtomicBool::new(true);
+    published.forge.serve(move |request| {
+        if request.target.ends_with(LOCKS_TARGET) {
+            return Reply::status(404);
+        }
+        if request.target.ends_with("/objects/batch") {
+            return upload_answer(request, &format!("{base}/objects"), None);
+        }
+        Reply::status(if expired.swap(false, Ordering::SeqCst) { 403 } else { 200 })
+    });
+
+    published.push(false).unwrap();
+
+    assert!(published.has_branch());
+    assert_eq!(published.forge.requests().len(), 5);
+}
+
+#[test]
+fn a_lock_on_a_later_page_refuses_the_push() {
+    let published = Published::new();
+    published.name_server_in_config();
+    published.commit_on_branch("a.bin", pointer_to(CONTENT));
+    published.keep(CONTENT);
+    let first = AtomicBool::new(true);
+    published.forge.serve(move |_| {
+        let page = match first.swap(false, Ordering::SeqCst) {
+            true => json!({"theirs": [], "next_cursor": "more"}),
+            false => json!({"theirs": [{"path": "a.bin", "owner": {"name": "Grace"}}]}),
+        };
+        Reply::content(serde_json::to_vec(&page).unwrap())
+    });
+
+    let refused = published.push(false).unwrap_err().to_string();
+
+    assert!(refused.contains("a.bin is locked by Grace"), "{refused}");
+    let requests = published.forge.requests();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].target, "/team/lfs/objects/batch");
-    assert!(requests[0].headers.contains(STORED_BASIC), "{}", requests[0].headers);
-    let calls = fixture.helper_calls();
-    assert!(calls.contains("get"), "{calls}");
-
-    *host.address.lock().unwrap() = address(&other);
-    let once = |remembered: String, is_inside| LfsPermission::WorkspaceOnce {
-        address: address(&other),
-        remembered,
-        is_inside,
-    };
-    let changed = once(address(&forge), true);
-    let insufficient = [
-        None,
-        Some(yes(address(&other), true)),
-        Some(once(address(&forge), false)),
-        Some(once(address(&other), true)),
-    ];
-    let mut refused = 0;
-    for permission in insufficient {
-        assert_eq!(load(&second, permission), std::slice::from_ref(&changed));
-        refused += 1;
-    }
-    assert_eq!(refused, 4);
-    assert!(other.requests().is_empty());
-
-    assert!(load(&second, Some(changed.clone())).is_empty());
-    assert_eq!(fixture.read("b.bin"), SECOND);
-    assert_eq!(other.requests().len(), 2);
-    assert_without_secret(&other, &["authorization", "basic"]);
-    assert_eq!(fixture.helper_calls(), calls);
-    assert_eq!(remembered(), Some(address(&forge)));
-    assert_eq!(load(&third, None), std::slice::from_ref(&changed));
-
-    *host.address.lock().unwrap() = address(&forge);
-    let downloads = LfsDownloads::new();
-    let workspace =
-        RemoteWorkspace { host: &host, store: Arc::clone(&database), endpoint: WORKSPACE };
-    let fill = || workspace.fill_pointers(&downloads, vec![third.clone()], None, &Never);
-    let (left, right) = runtime.block_on(async { tokio::join!(fill(), fill()) });
-    assert!(left.unwrap().is_empty() && right.unwrap().is_empty());
-    assert_eq!(fixture.read("c.bin"), THIRD);
-    assert_eq!(forge.requests().len(), 4);
-
-    assert!(store::forget_lfs_address(&database, WORKSPACE).unwrap());
-    let fourth = pointer_file(&fixture, "d.bin", b"the fourth content\n");
-    for permission in [None, Some(once(address(&other), true)), Some(changed)] {
-        assert_eq!(load(&fourth, permission), [yes(address(&forge), true)]);
-    }
-    assert_eq!(remembered(), None);
+    let body: Value = serde_json::from_slice(&requests[1].body).unwrap();
+    assert_eq!(body["cursor"], "more");
 }

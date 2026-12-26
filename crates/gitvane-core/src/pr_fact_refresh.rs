@@ -49,6 +49,19 @@ pub(crate) fn read_only_repository(
     }
 }
 
+pub const SIGN_IN_REJECTED_CODE: &str = "authentication";
+pub const ACCESS_DENIED_CODE: &str = "provider_permission_denied";
+pub const UNAUTHORIZED_STATUS: u16 = 401;
+const FORBIDDEN_STATUS: u16 = 403;
+
+pub fn sync_error_code(error: &Error) -> &'static str {
+    match error {
+        Error::ProviderResponse { status_code: UNAUTHORIZED_STATUS, .. } => SIGN_IN_REJECTED_CODE,
+        Error::ProviderResponse { status_code: FORBIDDEN_STATUS, .. } => ACCESS_DENIED_CODE,
+        _ => error.code(),
+    }
+}
+
 impl PrFactRefreshOutcome {
     pub fn from_error(error: &Error) -> Self {
         match error {
@@ -56,7 +69,7 @@ impl PrFactRefreshOutcome {
             | Error::PrimaryCleanup { primary: source, .. }
             | Error::DiscardInterrupted { primary: source, .. } => Self::from_error(source),
             _ => Self::SyncFailed {
-                error_code: Some(error.code().to_owned()),
+                error_code: Some(sync_error_code(error).to_owned()),
                 reset_at: match error {
                     Error::RateLimited { reset_at, .. } => *reset_at,
                     _ => None,

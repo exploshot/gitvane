@@ -1,5 +1,8 @@
+use gitvane_gpui::messages::{command_failure, failure_detail};
 use gitvane_gpui::model::files_failure_reportable;
-use shared_errors::{Error, TransportCause};
+use shared_errors::{
+    Error, PreviewSourceUnavailableReason, SSH_HOST_KEY_OPERATION, TransportCause,
+};
 
 const CACHED_FILES: usize = 3;
 
@@ -144,4 +147,56 @@ fn local_validation_keeps_its_own_failure_detail() {
     assert_eq!(failure_detail(&provider), copy::PR_SYNC_REASON_TRANSPORT);
     let reconnect = Error::ProviderReconnectRequired { provider: "github".to_owned() };
     assert_eq!(failure_detail(&reconnect), reconnect.to_string());
+}
+
+#[test]
+fn a_rejected_sign_in_and_a_missing_right_are_named() {
+    use gitvane_core::pr_fact_refresh::PrFactRefreshOutcome;
+    use gitvane_gpui::{copy, messages::failure_detail};
+
+    for (status_code, reason) in [
+        (401, copy::PR_SYNC_REASON_CREDENTIAL),
+        (403, copy::PR_SYNC_REASON_ACCESS_DENIED),
+        (500, copy::PR_SYNC_REASON_TRANSPORT),
+    ] {
+        let error = shared_errors::Error::ProviderResponse {
+            provider: "github".to_owned(),
+            status_code,
+            detail: "untrusted".to_owned(),
+        };
+        assert_eq!(failure_detail(&error), reason);
+        let PrFactRefreshOutcome::SyncFailed { error_code, .. } =
+            PrFactRefreshOutcome::from_error(&error)
+        else {
+            panic!("sync failure");
+        };
+        let code = error_code.expect("sync code");
+        assert_eq!(gitvane_gpui::model::sync_failure_reason(&code), reason);
+    }
+}
+
+#[test]
+fn a_failed_command_shows_the_next_step_and_keeps_git_output_in_the_details() {
+    let advised = Error::Git {
+        operation: SSH_HOST_KEY_OPERATION,
+        detail: "Connect once in a terminal.".to_owned(),
+    };
+    let failure = command_failure("Fetch failed", Some("origin"), &advised);
+    assert_eq!(failure.summary, "Fetch failed: the host key is not trusted");
+    assert_eq!(failure.detail, "origin: Connect once in a terminal.");
+    assert!(failure.next_step);
+    let raw = Error::Git { operation: "fetch", detail: "fatal: bad object".to_owned() };
+    let failure = command_failure("Fetch failed", None, &raw);
+    assert_eq!(failure.summary, "Fetch failed");
+    assert_eq!(failure.detail, "fatal: bad object");
+    assert!(!failure.next_step);
+}
+
+#[test]
+fn an_unreadable_folder_is_named() {
+    let error = Error::PreviewSourceUnavailable {
+        path: "/srv/locked".into(),
+        reason: PreviewSourceUnavailableReason::PermissionDenied,
+    };
+    assert!(failure_detail(&error).contains("/srv/locked"));
 }

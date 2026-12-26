@@ -701,7 +701,9 @@ pub(super) fn head_details(repo: &Repository) -> Result<(Option<String>, Option<
             Ok((branch_name, head_oid))
         }
         Err(err) if err.code() == ErrorCode::UnbornBranch || err.code() == ErrorCode::NotFound => {
-            Ok((None, None))
+            let branch = crate::switch::symbolic_head_branch(repo)
+                .map_err(|err| git_err(STATE_OPERATION, err))?;
+            Ok((branch, None))
         }
         Err(err) => Err(git_err(STATE_OPERATION, err)),
     }

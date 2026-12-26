@@ -206,24 +206,25 @@ fn unconditional() {}
         self.assertGreater(len(skipped), 0)
 
     def test_a_missing_or_ambiguous_prepared_executable_fails_loudly(self):
-        entry = {'package': 'sample', 'target': 'alpha', 'executable': '/x/alpha', 'cwd': '/c'}
+        entry = {'package': 'sample', 'target': 'alpha', 'executable': '/src/target/debug/deps/alpha', 'cwd': '/c'}
         with self.assertRaisesRegex(ValueError, '0 prepared test executables'):
             module.prepared_listing({'binaries': []}, 'sample', 'alpha')
         with self.assertRaisesRegex(ValueError, '2 prepared test executables'):
             module.prepared_listing({'binaries': [entry, dict(entry, executable='/x/other')]}, 'sample', 'alpha')
 
-    def test_prepared_listing_runs_the_executable_and_reports_its_failure(self):
-        entry = {'package': 'sample', 'target': 'alpha', 'executable': '/x/alpha', 'cwd': '/c'}
+    def test_prepared_listing_runs_the_private_copy_and_reports_its_failure(self):
+        entry = {'package': 'sample', 'target': 'alpha', 'executable': '/src/target/debug/deps/alpha', 'cwd': '/c'}
         done = mock.Mock(returncode=0, stdout='a: test\n', stderr='')
         with mock.patch.object(module.subprocess, 'run', return_value=done) as run:
-            self.assertEqual(module.prepared_listing({'binaries': [entry]}, 'sample', 'alpha'), 'a: test\n')
+            self.assertEqual(module.prepared_listing({'mode': 'workspace', 'binaries': [entry]}, 'sample', 'alpha'), 'a: test\n')
         run.assert_called_once()
-        self.assertEqual(run.call_args.args[0], ['/x/alpha', '--list'])
+        self.assertEqual(run.call_args.args[0],
+                         [str(module.COPY_ROOT / 'workspace/debug/deps/alpha'), '--list'])
         self.assertEqual(run.call_args.kwargs['cwd'], '/c')
         failed = mock.Mock(returncode=3, stdout='', stderr='boom')
         with mock.patch.object(module.subprocess, 'run', return_value=failed):
             with self.assertRaisesRegex(ValueError, 'exited 3'):
-                module.prepared_listing({'binaries': [entry]}, 'sample', 'alpha')
+                module.prepared_listing({'mode': 'workspace', 'binaries': [entry]}, 'sample', 'alpha')
 
     def test_an_empty_listing_fails_the_population_check(self):
         with self.assertRaisesRegex(ValueError, 'expected 2 discovered tests'):

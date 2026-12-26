@@ -139,6 +139,17 @@ fn composer_refuses_when_nothing_is_staged() {
 }
 
 #[test]
+fn composer_commits_with_the_typed_author_when_git_has_none() {
+    let mut composer = ComposerModel::default();
+    composer.set_active_text("subject".to_owned());
+    composer.focus(ComposerField::AuthorName);
+    composer.set_active_text("Ada".to_owned());
+    composer.focus(ComposerField::AuthorEmail);
+    composer.set_active_text("ada@example.test".to_owned());
+    assert!(composer.submit(1, None, Some(HEAD), MOMENT).is_ok());
+}
+
+#[test]
 fn composer_refuses_without_an_identity() {
     let mut composer = ComposerModel::default();
     composer.set_active_text("subject".to_owned());
@@ -407,4 +418,62 @@ fn a_conflicted_row_offers_only_the_ignore_pattern_mutation_without_enabling_sou
         .find(|item| item.command == ContextCommand::IgnoreFile)
         .expect("Ignore menu item");
     assert!(ignore.enabled);
+}
+
+#[test]
+fn a_typed_commit_message_is_asked_about_before_quit() {
+    use gitvane_gpui::model::{CommitDrafts, ComposerModel, UnsavedWork};
+    let mut composer = ComposerModel::default();
+    let mut drafts = CommitDrafts::default();
+    drafts.keep("/repo".into(), &composer);
+    assert!(
+        !composer.holds_text() && UnsavedWork::of_quit(drafts.holds_text(), Vec::new()).is_empty()
+    );
+    composer.set_active_text("half a message".into());
+    drafts.keep("/repo".into(), &composer);
+    let work = UnsavedWork::of_quit(drafts.holds_text(), Vec::new());
+    assert_eq!(work.names(), gitvane_gpui::copy::REVIEW_UNSENT_COMMIT_MESSAGE);
+}
+
+#[test]
+fn a_closed_agent_task_text_comes_back_for_its_repository_only() {
+    use gitvane_gpui::model::{AgentTaskDraft, TaskDrafts, TaskField};
+    let (first, second) = (std::path::Path::new("/first"), std::path::Path::new("/second"));
+    let mut typed = AgentTaskDraft::default();
+    typed.set(TaskField::Instructions, "look at the parser".into());
+    let mut drafts = TaskDrafts::default();
+    drafts.keep(Some(first), Some(typed.clone()));
+    assert_eq!(drafts.resume(Some(second)), Some(AgentTaskDraft::default()));
+    assert_eq!(drafts.resume(Some(first)), Some(typed));
+}
+
+#[test]
+fn a_kept_author_and_an_unedited_suggestion_are_not_unsaved_text() {
+    use gitvane_gpui::model::{ComposerField, ComposerModel, ComposerSnapshot};
+    let mut composer = ComposerModel::default();
+    composer.focus(ComposerField::AuthorName);
+    composer.set_active_text("Ada".into());
+    assert!(composer.holds_text());
+    composer.reset_commit();
+    assert_eq!(composer.author_name(), "Ada");
+    assert!(!composer.holds_text());
+    composer.suggest(ComposerSnapshot { summary: "generated".into(), description: String::new() });
+    assert!(!composer.holds_text());
+    composer.set_active_text("generated, then edited".into());
+    assert!(composer.holds_text());
+}
+
+#[test]
+fn a_kept_address_carries_no_user_password_or_token() {
+    use gitvane_gpui::model::without_credentials;
+    for (typed, kept) in [
+        ("https://user:token@host/repo?key=secret", "https://host/repo"),
+        ("https://token@host:8443/repo", "https://host:8443/repo"),
+        ("https://user:pa/ss@host/repo", ""),
+        ("ssh://git:secret@host/repo", "ssh://git@host/repo"),
+        ("git@host:owner/repo", "git@host:owner/repo"),
+        ("user:password@proxy:3128", ""),
+    ] {
+        assert_eq!(without_credentials(typed), kept, "{typed}");
+    }
 }

@@ -15,6 +15,7 @@ use shared_types::remote_consent::RemoteDeploymentTarget;
 use shared_types::remote_path::is_valid_ssh_absolute_path;
 use shared_types::remote_protocol::ProtocolText;
 
+use shared_types::remote_clone::CloneFailure;
 use workspace_runtime::local_clone::clone_folder_is_missing;
 use workspace_runtime::recent_repositories::ReconnectableRemoteRecent;
 
@@ -670,6 +671,10 @@ pub fn cloned_remote_uri(
     remote_open_uri(host, port, destination.as_str(), user, destination.final_segment())
 }
 
+pub fn clone_offers_accounts(failure: CloneFailure, transport: CloneTransport) -> bool {
+    failure == CloneFailure::AuthenticationRejected && transport != CloneTransport::Ssh
+}
+
 pub fn default_clone_folder(last_used: Option<&str>) -> Result<String> {
     if let Some(folder) = last_used {
         return Ok(folder.to_owned());
@@ -688,4 +693,26 @@ pub fn clone_destination(folder: &str, name: &str) -> Result<CloneDestination> {
         return Err(super::invalid(copy::CLONE_FOLDER_INVALID));
     }
     CloneDestination::try_from(format!("{folder}{PATH_SEPARATOR}{name}"))
+}
+
+const SCHEME_SEPARATOR: &str = "://";
+const SSH_SCHEME: &str = "ssh";
+
+pub fn without_credentials(address: &str) -> String {
+    let Some((scheme, rest)) = address.split_once(SCHEME_SEPARATOR) else {
+        let user_and_password = address.split_once('@').is_some_and(|(user, _)| user.contains(':'));
+        return if user_and_password { String::new() } else { address.to_owned() };
+    };
+    let location: String = rest.chars().take_while(|next| !matches!(next, '?' | '#')).collect();
+    let authority: String = location.chars().take_while(|next| *next != '/').collect();
+    let path = &location[authority.len()..];
+    match authority.rsplit_once('@') {
+        Some((user, host)) if scheme == SSH_SCHEME => {
+            let user: String = user.chars().take_while(|next| *next != ':').collect();
+            format!("{scheme}{SCHEME_SEPARATOR}{user}@{host}{path}")
+        }
+        Some((_, host)) => format!("{scheme}{SCHEME_SEPARATOR}{host}{path}"),
+        None if rest.contains('@') && authority.contains(':') => String::new(),
+        None => format!("{scheme}{SCHEME_SEPARATOR}{location}"),
+    }
 }

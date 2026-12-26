@@ -19,9 +19,13 @@ pub const MISSING_PATH: &str =
     "This folder no longer exists. Remove it from recents or choose it again.";
 pub const INVALID_REPOSITORY: &str = "This folder is no longer a Git repository.";
 #[cfg(target_os = "macos")]
-pub const PERMISSION_DENIED: &str = "macOS blocked access to this location. Allow GitVane under System Settings > Privacy & Security > Files and Folders (Removable Volumes), then reopen the repository.";
+pub const PERMISSION_DENIED: &str = "macOS blocked access to this folder. Allow GitVane under System Settings > Privacy & Security > Files and Folders, then open it again.";
 #[cfg(not(target_os = "macos"))]
-pub const PERMISSION_DENIED: &str = "GitVane cannot read this folder.";
+pub const PERMISSION_DENIED: &str =
+    "GitVane cannot read this folder. Check that your user may read it, then open it again.";
+pub fn permission_denied_at(path: &impl std::fmt::Display) -> String {
+    format!("{PERMISSION_DENIED} Folder: {path}")
+}
 pub const IDENTITY_CHANGED: &str = "This folder now holds a different repository.";
 pub const ACCESS_NEEDED: &str = "Access not granted. Reopen this repository to continue.";
 pub const ACCESS_RESTORE_FAILED: &str =

@@ -3,8 +3,8 @@ use std::path::Path;
 use gitvane_gpui::element_ids::{
     CONFLICT_LINE_PICKER_SECTION_SELECTOR, CONFLICT_OURS_ID, CONFLICT_PANE_OURS_SLUG,
     CONFLICT_PANE_THEIRS_SLUG, CONFLICTS_LEAVE_MODAL_SELECTOR, CONFLICTS_PANEL_SELECTOR,
-    CONFLICTS_SUBMIT_ID, DISCARD_CANCEL_ID, OPERATION_CONFLICTS_SLUG, conflict_hunk_line_id,
-    conflict_pick_lines_selector, operation_button_id,
+    CONFLICTS_SUBMIT_ID, DISCARD_CANCEL_ID, DISCARD_CONFIRM_ID, OPERATION_CONFLICTS_SLUG,
+    conflict_hunk_line_id, conflict_pick_lines_selector, operation_button_id,
 };
 use gitvane_gpui::model::{
     ConflictScope, ConflictSide, ConflictsModel, HunkChoice, OperationRefusal, PaneText,
@@ -434,4 +434,44 @@ fn a_long_conflicting_lines_text_ends_inside_the_buttons_padding() {
         label.right(),
         line_button.right()
     );
+}
+
+#[test]
+fn a_changed_file_keeps_unchanged_hunk_choices_and_is_named() {
+    let conflict = |second_theirs: &[u8]| {
+        let ranges = [(1, 2), (3, 4)];
+        let mut hunks = vec![hunk(b"FIRST\n", b"THEIRS_FIRST\n"), hunk(b"SECOND\n", second_theirs)];
+        for (hunk, (start, end)) in hunks.iter_mut().zip(ranges) {
+            (hunk.ours_start, hunk.ours_end) = (start, end);
+            (hunk.theirs_start, hunk.theirs_end) = (start, end);
+        }
+        let mut conflict =
+            fixture_conflict(hunks, b"before\nFIRST\nbetween\nSECOND\nafter\n", ranges.to_vec());
+        let theirs = [&b"before\nTHEIRS_FIRST\nbetween\n"[..], second_theirs, b"after\n"].concat();
+        conflict.theirs = Some(blob(&theirs));
+        conflict
+    };
+    let mut model = model_of(conflict(b"THEIRS_SECOND\n"));
+    assert!(model.choose_hunk(0, HunkChoice::Side(ConflictSide::Theirs)));
+    assert!(model.choose_hunk(1, HunkChoice::Side(ConflictSide::Theirs)));
+    let mut changed = conflict(b"REWRITTEN\n");
+    changed.workdir_oid = Some("changed".to_owned());
+    let mut reread = model_of(changed);
+    assert_eq!(reread.carry_choices(&model), vec!["file.txt".to_owned()]);
+    let text = reread.selected().unwrap().editor.as_ref().unwrap().text();
+    assert!(text.contains("THEIRS_FIRST") && !text.contains("REWRITTEN"));
+}
+
+#[test]
+fn leaving_with_conflict_choices_goes_on_after_the_yes() {
+    let root = tempfile::tempdir().expect("root");
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (shell, window) = mount_with_a_choice(&mut cx, &tokio, root.path());
+
+    window.dispatch_action(CloseTab);
+    support::redraw(window);
+    click_support::click(window, DISCARD_CONFIRM_ID.to_owned());
+    support::redraw(window);
+    assert!(shell.read_with(&*window, |shell, _| shell.repository_view().is_none()));
 }

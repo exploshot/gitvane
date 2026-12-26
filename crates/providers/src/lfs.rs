@@ -17,6 +17,7 @@ pub mod checkout;
 const LFS_BATCH_PATH_SUFFIX: &str = "/objects/batch";
 const LFS_MEDIA_TYPE: &str = "application/vnd.git-lfs+json";
 const LFS_OPERATION_DOWNLOAD: &str = "download";
+const LFS_OPERATION_UPLOAD: &str = "upload";
 const LFS_TRANSFER_BASIC: &str = "basic";
 const LFS_HASH_ALGO_SHA256: &str = "sha256";
 const MAX_BATCH_RESPONSE_BYTES: usize = 64 * 1024;
@@ -158,6 +159,10 @@ struct BatchRequestBody<'a> {
 }
 
 impl<'a> BatchRequestBody<'a> {
+    fn upload(objects: impl IntoIterator<Item = &'a LfsObject>) -> Self {
+        Self { operation: LFS_OPERATION_UPLOAD, ..Self::download(objects, []) }
+    }
+
     fn download(
         objects: impl IntoIterator<Item = &'a LfsObject>,
         agents: impl IntoIterator<Item = &'a str>,
@@ -217,6 +222,10 @@ struct BatchResponseObject {
 struct BatchResponseActions {
     #[serde(default)]
     download: Option<BatchResponseAction>,
+    #[serde(default)]
+    upload: Option<BatchResponseAction>,
+    #[serde(default)]
+    verify: Option<BatchResponseAction>,
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]

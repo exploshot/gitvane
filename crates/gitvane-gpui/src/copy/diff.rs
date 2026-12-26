@@ -60,6 +60,7 @@ pub const IMAGE_LFS_NOT_DOWNLOADED: &str =
 pub const IMAGE_LFS_DAMAGED: &str = "This Git LFS object is damaged";
 pub const LFS_DOWNLOADING: &str = "Downloading";
 pub const LFS_DOWNLOAD_JOB_LABEL: &str = "Download Git LFS file";
+pub const LFS_UPLOAD_JOB_LABEL: &str = "Upload Git LFS files";
 pub const LFS_DOWNLOAD_FAILED: &str = "Could not download the Git LFS file";
 
 pub fn lfs_download_label(bytes: u64) -> String {
@@ -209,6 +210,24 @@ pub fn lfs_checkout_consent_body(host: &str, storage: bool, repository: &str) ->
     } else {
         format!(
             "The repository in {repository} names {host} for large files. GitVane will send that server the IDs and sizes of these files. No sign-in is sent, including any sign-in stored for that host. Until then the files stay pointers."
+        )
+    }
+}
+
+pub const LFS_PUSH_CONSENT_TITLE: &str = "Upload large files to another server?";
+pub const LFS_PUSH_CONSENT_CANCEL: &str = "Do not push";
+pub const LFS_PUSH_CONSENT_ACCEPT: &str = "Upload and push";
+pub const LFS_PUSH_CONSENT_ONCE: &str =
+    "This permission is for this one push. Nothing is remembered.";
+
+pub fn lfs_push_consent_body(host: &str, storage: bool) -> String {
+    if storage {
+        format!(
+            "The large files of this push go to {host}, inside a private network or another storage. No sign-in is sent to it."
+        )
+    } else {
+        format!(
+            "The repository names {host} for large files. GitVane will upload the large files of this push there. No sign-in is sent, including any sign-in stored for that host."
         )
     }
 }

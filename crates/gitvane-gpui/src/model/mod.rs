@@ -212,6 +212,7 @@ pub mod times;
 mod tooltip;
 pub mod triage;
 mod undo;
+mod unsaved_work;
 mod working_tree;
 mod worktree_health;
 mod worktree_modal;
@@ -260,7 +261,7 @@ pub use agent_start_question::{
 };
 pub use agent_task_draft::{
     AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,
-    TASK_KINDS, TaskBase, TaskField, TaskKind, TaskKindOption, TaskSubmission,
+    TASK_KINDS, TaskBase, TaskDrafts, TaskField, TaskKind, TaskKindOption, TaskSubmission,
 };
 pub use ai_help_flow::{AskPhase, AskRun, AskStep};
 pub use ai_help_form::{
@@ -597,11 +598,11 @@ pub use provider_review::{
     split_status_diagnostics,
 };
 pub use pull_request_actions::{
-    MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
-    PullRequestCheckoutTarget, PullRequestCommand, PullRequestCommandOutcome, PullRequestControl,
-    ReviewCommand, ReviewerSearchOutcome, admin_merge_label, comment_block, control_block,
-    labels_after_add, labels_after_remove, merge_button_label, merge_method_label,
-    verdict_control_block,
+    CommentDraftKey, MERGE_METHODS, PendingWrite, PostedComment, PullRequestBarEffect,
+    PullRequestBarState, PullRequestBarView, PullRequestCheckoutTarget, PullRequestCommand,
+    PullRequestCommandOutcome, PullRequestControl, ReviewCommand, ReviewerSearchOutcome,
+    admin_merge_label, comment_block, control_block, labels_after_add, labels_after_remove,
+    merge_button_label, merge_method_label, verdict_control_block,
 };
 pub use pull_request_defer::{
     DEFAULT_DEFER_MINUTES, DEFER_PRESET_MINUTES, DeferAction, DeferPrompt, Deferrals, unix_millis,
@@ -710,7 +711,8 @@ pub use sidebar_focus::{
 pub use sidebar_layout::{ARRANGEABLE_SECTIONS, SectionDrag, SidebarEdit, SidebarLayout};
 pub use source_dialog::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,
-    clone_directory_name, cloned_remote_uri, default_clone_folder,
+    clone_directory_name, clone_offers_accounts, cloned_remote_uri, default_clone_folder,
+    without_credentials,
 };
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use spaces::{
@@ -747,6 +749,7 @@ pub use thread_ui::{
     ThreadWrite, WriteKey, grouped_threads, thread_slot,
 };
 pub use tooltip::{TooltipCard, TooltipRow};
+pub use unsaved_work::UnsavedWork;
 pub use working_tree::{
     ChangeCounts, HunkAction, StashSelection, WorkingEffect, WorkingGroup, WorkingMutation,
     WorkingRow, WorkingSection, WorkingSelection, WorkingStatus, WorkingTreeModel,

@@ -739,6 +739,7 @@ fn build_plan(
                         destination_branch: push_ref,
                         expected_remote_oid: None,
                         no_verify,
+                        lfs_allowed: Vec::new(),
                     },
                 },
                 remote: Some(remote_name),

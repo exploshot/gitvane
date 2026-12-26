@@ -81,6 +81,8 @@ pub enum ReviewAction {
     AskDeleteProviderPending,
     ConfirmDeleteProviderPending,
     CancelDeleteProviderPending,
+    DiscardUnsentText,
+    KeepUnsentText,
     SubmitReview,
     CancelSubmit,
     TypeBody(String),

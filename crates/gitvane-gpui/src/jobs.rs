@@ -687,6 +687,11 @@ pub fn follow_lfs_checkouts(
                 };
                 let timer = cx.background_executor().clone();
                 let progress = (Arc::clone(transfer.received()), transfer.bytes);
+                let label = if transfer.sends {
+                    copy::LFS_UPLOAD_JOB_LABEL
+                } else {
+                    copy::LFS_DOWNLOAD_JOB_LABEL
+                };
                 let finished = async move {
                     while !transfer.is_finished() {
                         timer.timer(BYTE_PROGRESS_INTERVAL).await;
@@ -694,9 +699,10 @@ pub fn follow_lfs_checkouts(
                     transfer.outcome()
                 };
                 let tracked =
-                    track_lfs_download(&jobs, &messages, canceller, finished, progress, cx).await;
+                    track_lfs_transfer(&jobs, &messages, canceller, finished, progress, label, cx)
+                        .await;
                 if let Err(error) = tracked {
-                    tracing::debug!(%error, "a Git LFS download ended early");
+                    tracing::debug!(%error, "a Git LFS transfer ended early");
                 }
             })
             .detach();
@@ -713,8 +719,21 @@ pub async fn track_lfs_download<T>(
     progress: (Arc<AtomicU64>, u64),
     cx: &mut AsyncApp,
 ) -> Result<T> {
+    let label = copy::LFS_DOWNLOAD_JOB_LABEL;
+    track_lfs_transfer(jobs, messages, canceller, work, progress, label, cx).await
+}
+
+async fn track_lfs_transfer<T>(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    canceller: JobCanceller,
+    work: impl Future<Output = Result<T>>,
+    progress: (Arc<AtomicU64>, u64),
+    label: &'static str,
+    cx: &mut AsyncApp,
+) -> Result<T> {
     let id = jobs.update(cx, |jobs, cx| {
-        let id = jobs.start_cancellable(copy::LFS_DOWNLOAD_JOB_LABEL, canceller, cx);
+        let id = jobs.start_cancellable(label, canceller, cx);
         jobs.job_mut(id)?.bytes = Some((0, progress.1));
         Ok::<u64, Error>(id)
     })?;

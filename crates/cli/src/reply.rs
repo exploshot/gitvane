@@ -271,7 +271,9 @@ impl Failure {
                     ErrorClass::Refused
                 }
                 CloneFailure::DestinationConflict => ErrorClass::Conflict,
-                CloneFailure::AuthenticationRejected => ErrorClass::Credential,
+                CloneFailure::AuthenticationRejected | CloneFailure::HostKeyUntrusted => {
+                    ErrorClass::Credential
+                }
                 CloneFailure::HostUnreachable | CloneFailure::LocalNetworkUnreachable => {
                     ErrorClass::Transport
                 }

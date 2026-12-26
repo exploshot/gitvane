@@ -106,6 +106,7 @@ pub const UPDATE_NOTES_ID: &str = "update-notes";
 pub const UPDATE_SKIP_ID: &str = "update-skip";
 pub const UPDATE_PRIMARY_ID: &str = "update-primary";
 pub const UPDATE_CLOSE_ID: &str = "update-close";
+pub const UPDATE_COPY_PROFILE_ID: &str = "update-copy-profile";
 pub const UPDATE_AUTOMATIC_ID: &str = "settings-update-automatic";
 pub const UPDATE_CHECK_ID: &str = "settings-update-check";
 pub const UPDATE_CHECK_ROW_SELECTOR: &str = "settings-update-check-row";
@@ -1925,6 +1926,12 @@ pub const REVIEW_PREVIEW_INSTALL_CONFIRMATION: ConfirmationIds = ConfirmationIds
     cancel_id: REVIEW_PREVIEW_INSTALL_CANCEL_ID,
     selector: REVIEW_PREVIEW_INSTALL_SELECTOR,
 };
+pub const REVIEW_UNSENT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "review-unsent-discard",
+    cancel_id: "review-unsent-keep",
+    selector: "review-unsent-confirmation",
+};
+pub const REVIEW_SUBMIT_DRAFTS_ID: &str = "review-submit-drafts";
 pub const REVIEW_CHECK_RERUN_CONFIRM_ID: &str = "review-check-rerun-confirm";
 pub const REVIEW_CHECK_RERUN_CANCEL_ID: &str = "review-check-rerun-cancel";
 pub const REVIEW_CHECK_RERUN_CONFIRM_SELECTOR: &str = "review-check-rerun-confirmation";
@@ -2557,6 +2564,8 @@ pub const AGENT_SETUP_CHECK_ID: &str = "agent-setup-check";
 pub const AGENT_SETUP_PROVIDERS_ID: &str = "agent-setup-providers";
 pub const AGENT_SETUP_IMAGE_ID: &str = "agent-setup-image";
 pub const AGENT_SETUP_LAYERS_ID: &str = "agent-setup-layers";
+pub const AGENT_SETUP_CODEX_ID: &str = "agent-setup-install-codex";
+pub const AGENT_SETUP_CLAUDE_ID: &str = "agent-setup-install-claude";
 pub const AGENT_SETUP_SELECTOR: &str = "agent-setup";
 pub const SETTINGS_AGENT_SETUP_ID: &str = "settings-agent-setup";
 pub const AGENT_TASK_DIALOG_SELECTOR: &str = "agent-task-dialog";

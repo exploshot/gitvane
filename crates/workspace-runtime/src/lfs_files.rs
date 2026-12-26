@@ -40,16 +40,16 @@ fn left() -> MutexGuard<'static, BTreeMap<PathBuf, LeftByPath>> {
     }
 }
 
-fn shared_directory(repository: &Path) -> Result<PathBuf> {
+fn worktree_directory(repository: &Path) -> Result<PathBuf> {
     let path = repository
         .to_str()
         .ok_or_else(|| Error::RepositoryPathUnavailable { path: repository.to_owned() })?;
     let (metadata, _) = git_engine::repository_metadata_with_common_pin(path)?;
-    Ok(metadata.common().to_path_buf())
+    Ok(metadata.gitdir().to_path_buf())
 }
 
 pub fn record_left_files(repository: &Path, files: Vec<LeftLfsFile>) -> Result<()> {
-    let directory = shared_directory(repository)?;
+    let directory = worktree_directory(repository)?;
     let mut left = left();
     let known = left.entry(directory).or_default();
     for mut file in files {
@@ -64,7 +64,7 @@ pub fn record_left_files(repository: &Path, files: Vec<LeftLfsFile>) -> Result<(
 }
 
 pub(crate) fn take_left_files(repository: &Path, only_failed: bool) -> Result<Vec<LeftLfsFile>> {
-    let directory = shared_directory(repository)?;
+    let directory = worktree_directory(repository)?;
     let mut left = left();
     let Some(known) = left.remove(&directory) else { return Ok(Vec::new()) };
     let (mut taken, mut kept): (LeftByPath, LeftByPath) =
@@ -140,7 +140,7 @@ pub async fn left_files_of(host: &impl LfsHost, only_failed: bool) -> Result<Vec
         for file in &named {
             bytes += text_bytes(file).ok_or_else(invalid)?;
         }
-        files.extend(named);
+        files.extend(named.into_iter().filter(|file| !only_failed || file.reason.is_some()));
         if is_last {
             break;
         }

@@ -19,6 +19,9 @@ SCROLL_ATOM_FUNCTIONS = ('scroll_column', 'scrollbar_frame', 'scrollbar_frame_x'
 BARE_SCROLL_CALLS = ('overflow_y_scroll', 'overflow_x_scroll', 'overflow_scroll', 'track_scroll')
 CAPPED_ALLOWLIST_PATH = Path(__file__).resolve().parent / 'capped_list_call_allowlist.json'
 LFS_FILTER_PATH = 'crates/git-engine/src/external_filter.rs'
+LFS_HOOK_PATH = 'crates/git-engine/src/pre_push_hook.rs'
+LFS_HOOK_SEARCH = 'LFS_CALLS.iter().any(|call| text.contains(call))'
+LFS_PROGRAM_NAMES = {LFS_FILTER_PATH: 1, LFS_HOOK_PATH: 2}
 LFS_PROGRAM_LITERAL = re.compile(r'"(?:[^"\n]*/)?git[- ]lfs(?=["\s])')
 LFS_PROGRAM_CONSTANT = 'LFS_PROGRAM'
 LFS_PROGRAM_COMPARISON = 'ends_with(LFS_PROGRAM)'
@@ -265,10 +268,14 @@ def check_lfs_program(read, listing):
     paths = [path for path in rust_files(listing, ('crates/',)) if '/src/' in path]
     problems = []
     for path in paths:
-        expected = 1 if path == LFS_FILTER_PATH else 0
+        expected = LFS_PROGRAM_NAMES.get(path, 0)
         found = len(LFS_PROGRAM_LITERAL.findall(read(path)))
         if found != expected:
             problems.append(f'{path}: names the git-lfs program {found} times, expected {expected}')
+    if LFS_HOOK_PATH in paths:
+        source = read(LFS_HOOK_PATH)
+        if source.count('LFS_CALLS') != 2 or source.count(LFS_HOOK_SEARCH) != 1:
+            problems.append(f'{LFS_HOOK_PATH}: LFS_CALLS may only be searched for in the text of a hook')
     if LFS_FILTER_PATH not in paths:
         problems.append(f'{LFS_FILTER_PATH} is missing')
     else:

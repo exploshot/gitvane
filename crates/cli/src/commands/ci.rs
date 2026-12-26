@@ -159,7 +159,10 @@ async fn current_reference(
     }
     let status = target.read(ReadOperation::Status {}).await?;
     expect_read!(status, Status(status), START_COMMAND);
-    status.head.filter(|_| !status.detached).ok_or_else(|| refused(DETACHED))
+    status
+        .head
+        .filter(|_| !status.detached && status.head_sha.is_some())
+        .ok_or_else(|| refused(DETACHED))
 }
 
 fn input_values(inputs: &[String]) -> Result<BTreeMap<String, String>> {

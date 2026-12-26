@@ -298,7 +298,7 @@ impl RepositoryView {
                 Ok(CommitSuggestionOutcome::Offered) => view.commit_suggestion_cancel = None,
                 Ok(CommitSuggestionOutcome::Apply(text)) => {
                     view.commit_suggestion_cancel = None;
-                    view.composer.fill(text);
+                    view.composer.suggest(text);
                 }
                 Err(error) => view.fail_commit_suggestion(run, &error, cx),
             }
@@ -318,7 +318,7 @@ impl RepositoryView {
                 let now = view.shown_commit_suggestion_basis(now);
                 let form = view.composer.snapshot();
                 match view.commit_suggestion.accept_offer(run, now, form) {
-                    Ok(CommitSuggestionOutcome::Apply(text)) => view.composer.fill(text),
+                    Ok(CommitSuggestionOutcome::Apply(text)) => view.composer.suggest(text),
                     Ok(CommitSuggestionOutcome::Stale | CommitSuggestionOutcome::Offered) => {}
                     Err(error) => {
                         push_failure(&view.messages, copy::COMMIT_SUGGESTION_FAILED, &error, cx)

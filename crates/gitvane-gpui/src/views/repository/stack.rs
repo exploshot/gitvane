@@ -11,6 +11,7 @@ use gitvane_core::stack_land::{StackLandRun, StackLandState};
 use shared_errors::{Error, StackRejection};
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
 
+use super::lfs_push::LfsResend;
 use super::{LoadKind, RepositoryState, RepositorySubview, RepositoryView};
 use crate::copy;
 use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
@@ -490,7 +491,7 @@ impl RepositoryView {
         });
     }
 
-    fn spawn_stack_plan(&mut self, plan: StackPlan, cx: &mut Context<Self>) {
+    pub(super) fn spawn_stack_plan(&mut self, plan: StackPlan, cx: &mut Context<Self>) {
         let job = plan.job();
         let failure = plan.failure();
         let generation = self.stack.generation();
@@ -512,6 +513,11 @@ impl RepositoryView {
             copy::STACK_CREDENTIAL_WARNING
         };
         let (sink, warnings) = credential_warning_sink();
+        let resend = match &plan {
+            StackPlan::Submit(submission) => Some(LfsResend::Submission(submission.clone())),
+            _ => None,
+        };
+        let path = self.path.clone();
         let working = self.runtime.run_stack_plan(self.path.clone(), plan, sink);
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
             view.warn_stack(warning_title, drain_warnings(warnings), cx);
@@ -611,6 +617,11 @@ impl RepositoryView {
                     view.reload(cx);
                 }
                 Err(error) => {
+                    if let Some(resend) = resend
+                        && view.ask_about_lfs_push(&error, &path, resend, cx)
+                    {
+                        return;
+                    }
                     if let Some(stop) = &landing {
                         view.stack.fail_landing(stop);
                     }

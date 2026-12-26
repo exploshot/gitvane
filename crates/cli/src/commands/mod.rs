@@ -92,6 +92,7 @@ pub mod version;
 pub mod worktree;
 
 use crate::GlobalArgs;
+use crate::lfs_checkout::LfsPushArgs;
 use crate::lfs_checkout::{load_remote_files, naming_left_files};
 use crate::reply::{Failure, Output};
 use crate::target::Target;
@@ -812,6 +813,8 @@ pub enum Command {
         #[arg(help = "Skip the repository pre-push hook", long, conflicts_with = "delete")]
         no_verify: bool,
         #[command(flatten)]
+        lfs: LfsPushArgs,
+        #[command(flatten)]
         token: transport::TokenArgs,
     },
     #[command(about = MERGE_ABOUT)]
@@ -1389,8 +1392,9 @@ async fn dispatch(
         Command::Pull { policy, changes, token } => {
             Box::pin(transport::pull(target, policy, changes, &token)).await
         }
-        Command::Push { all_remotes: true, expected_remote_oid, no_verify, token, .. } => {
-            Box::pin(transport::push_all_remotes(target, expected_remote_oid, no_verify, &token))
+        Command::Push { all_remotes: true, expected_remote_oid, no_verify, lfs, token, .. } => {
+            let options = transport::PushAllOptions { no_verify, lfs_allowed: lfs.allowances() };
+            Box::pin(transport::push_all_remotes(target, expected_remote_oid, options, &token))
                 .await
         }
         Command::Push {
@@ -1400,11 +1404,17 @@ async fn dispatch(
             delete,
             expected_remote_oid,
             no_verify,
+            lfs,
             token,
             ..
         } => {
-            let options =
-                transport::PushOptions { set_upstream, delete, expected_remote_oid, no_verify };
+            let options = transport::PushOptions {
+                set_upstream,
+                delete,
+                expected_remote_oid,
+                no_verify,
+                lfs_allowed: lfs.allowances(),
+            };
             Box::pin(transport::push(target, remote_name, branch, options, &token)).await
         }
         Command::Merge { command } => Box::pin(merge::run(target, command)).await,

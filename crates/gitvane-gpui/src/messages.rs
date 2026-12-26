@@ -11,7 +11,11 @@ use gpui::{
     StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use shared_errors::{AgentRunError, CredentialStoreUnavailableReason, Error, InvalidRequestSite};
+use providers::feedback::FEEDBACK_PROVIDER;
+use shared_errors::{
+    AgentRunError, CredentialStoreUnavailableReason, Error, InvalidRequestSite,
+    PreviewSourceUnavailableReason, SSH_HOST_KEY_OPERATION, StderrTail,
+};
 use shared_types::companion::{CompanionActionRecord, CompanionOutcome};
 use tokio::sync::broadcast;
 
@@ -70,7 +74,35 @@ pub fn report_diagram_failure(source: &str, notice: String, cx: &mut App) {
     cx.defer(move |cx| messages.update(cx, |messages, cx| messages.push(notice, None, cx)));
 }
 
+fn pull_request_start_detail(error: &Error) -> Option<String> {
+    match error {
+        Error::Dispatch { source, .. } => pull_request_start_detail(source),
+        Error::PullRequestStart { reason } => Some(copy::pr_start_refusal(*reason)),
+        Error::RepositoryProviderNotLinked => Some(copy::PR_START_NOT_LINKED.to_owned()),
+        _ => None,
+    }
+}
+
 pub fn failure_detail(error: &Error) -> String {
+    if let Some(detail) = pull_request_start_detail(error) {
+        return detail;
+    }
+    match error {
+        Error::FeedbackDeliveryUncertain { detail } | Error::Git { detail, .. } => {
+            return detail.clone();
+        }
+        Error::Provider { provider, detail } if provider == FEEDBACK_PROVIDER => {
+            return detail.clone();
+        }
+        Error::GitExit { exit_code, stderr, .. } => {
+            return copy::git_exit_reason(*exit_code, &StderrTail::from_stderr(stderr.as_bytes()));
+        }
+        Error::PreviewSourceUnavailable {
+            path,
+            reason: PreviewSourceUnavailableReason::PermissionDenied,
+        } => return copy::permission_denied_at(&path.display()),
+        _ => {}
+    }
     if let Some(detail) = crate::model::provider_failure_detail(
         error,
         crate::model::times::epoch_seconds(SystemTime::now()),
@@ -93,6 +125,46 @@ pub fn failure_detail(error: &Error) -> String {
     } else {
         error.to_string()
     }
+}
+
+fn root_cause(error: &Error) -> &Error {
+    match error {
+        Error::Dispatch { source, .. } => root_cause(source),
+        other => other,
+    }
+}
+
+fn next_step_reason(error: &Error) -> Option<&'static str> {
+    match error {
+        Error::Git { operation, .. } if *operation == SSH_HOST_KEY_OPERATION => {
+            Some(copy::REASON_HOST_KEY)
+        }
+        Error::Transport { .. } => Some(copy::REASON_UNREACHABLE),
+        Error::Authentication { .. } => Some(copy::REASON_SIGN_IN),
+        _ => None,
+    }
+}
+
+pub struct CommandFailure {
+    pub summary: String,
+    pub detail: String,
+    pub next_step: bool,
+}
+
+pub fn command_failure(summary: &str, remote: Option<&str>, error: &Error) -> CommandFailure {
+    let cause = root_cause(error);
+    let reason = failure_detail(cause);
+    let reason = match remote {
+        Some(remote) => copy::remote_failure_detail(remote, &reason),
+        None => reason,
+    };
+    let short = next_step_reason(cause);
+    let next_step = short.is_some();
+    let summary = match short {
+        Some(short) => copy::failed_because(summary, short),
+        None => summary.to_owned(),
+    };
+    CommandFailure { summary, detail: reason, next_step }
 }
 
 pub fn deliver_from_task(
@@ -315,15 +387,21 @@ struct MessageOrigin {
     key: Option<MessageKey>,
     source: &'static str,
     repository: Option<SharedString>,
+    detail_in_body: bool,
 }
 
 impl MessageOrigin {
     fn operation() -> Self {
-        Self { key: None, source: copy::MESSAGE_SOURCE_OPERATION, repository: None }
+        Self {
+            key: None,
+            source: copy::MESSAGE_SOURCE_OPERATION,
+            repository: None,
+            detail_in_body: false,
+        }
     }
 
     fn keyed(key: MessageKey, repository: Option<SharedString>) -> Self {
-        Self { source: key.kind.source(), key: Some(key), repository }
+        Self { source: key.kind.source(), key: Some(key), repository, detail_in_body: false }
     }
 }
 
@@ -417,6 +495,7 @@ struct Toast {
     hovered: bool,
     focused: bool,
     details_open: bool,
+    detail_in_body: bool,
     focus: FocusHandle,
 }
 
@@ -436,6 +515,7 @@ impl Toast {
             hovered: false,
             focused: false,
             details_open: false,
+            detail_in_body: false,
             focus: cx.focus_handle().tab_stop(true),
         }
     }
@@ -716,6 +796,18 @@ impl MessageCentre {
         self.publish(MessageOrigin::operation(), severity, summary.into(), detail, action, cx);
     }
 
+    pub fn push_next_step(
+        &mut self,
+        summary: impl Into<SharedString>,
+        step: String,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) {
+        let origin = MessageOrigin { detail_in_body: true, ..MessageOrigin::operation() };
+        let step = Some(escape_control(&step));
+        self.publish(origin, MessageSeverity::Error, summary.into(), step, action, cx);
+    }
+
     pub fn push_lines(
         &mut self,
         severity: MessageSeverity,
@@ -743,10 +835,12 @@ impl MessageCentre {
             return;
         }
         let details = detail.clone().map(SharedString::from);
+        let detail_in_body = origin.detail_in_body;
         let id = self.insert(severity, summary.clone(), detail, origin, action.clone());
         let toast = Toast {
             entries: vec![id],
             details,
+            detail_in_body,
             action,
             ..Toast::new(id, severity.toast_kind(), summary, cx)
         };
@@ -787,7 +881,7 @@ impl MessageCentre {
         self.dismiss_group_except(group, &codes.iter().map(String::as_str).collect::<Vec<_>>(), cx);
         for (failure, code) in failures.iter().zip(codes) {
             let key = MessageKey { group: group.to_owned(), kind, code: Some(code) };
-            self.push_keyed(key, summary, Some(failure.error.to_string()), cx);
+            self.push_keyed(key, summary, Some(failure_detail(&failure.error)), cx);
         }
     }
 
@@ -1239,6 +1333,7 @@ impl MessageCentre {
             summary: toast.summary,
             details: toast.details,
             details_open: toast.details_open,
+            detail_in_body: toast.detail_in_body,
             details_max_height_px,
             count: toast.entries.len(),
             actions,

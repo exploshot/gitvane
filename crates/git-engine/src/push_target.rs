@@ -80,6 +80,7 @@ pub fn publish_push_target(
         expected_remote_oid: None,
         skip_lfs_push: false,
         no_verify: false,
+        lfs_allowed: Vec::new(),
     })
 }
 
@@ -183,6 +184,7 @@ pub fn configured_push_target(
         expected_remote_oid: None,
         skip_lfs_push: false,
         no_verify: false,
+        lfs_allowed: Vec::new(),
     })
 }
 

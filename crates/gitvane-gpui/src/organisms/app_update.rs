@@ -1,6 +1,8 @@
 use std::rc::Rc;
 
-use gitvane_core::app_update::{AvailableUpdate, NIX_UPDATE_COMMAND, UpdateWay};
+use gitvane_core::app_update::{
+    AvailableUpdate, NIX_FLAKE_INPUT_UPDATE, NIX_RUNNABLE_UPDATES, UpdateWay,
+};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, FocusHandle, SharedString, Stateful, div};
 
@@ -12,7 +14,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     UPDATE_AUTOMATIC_ID, UPDATE_CHECK_ID, UPDATE_CHECK_ROW_SELECTOR, UPDATE_CLOSE_ID,
-    UPDATE_DIALOG_SELECTOR, UPDATE_NOTES_ID, UPDATE_PRIMARY_ID, UPDATE_SKIP_ID,
+    UPDATE_COPY_PROFILE_ID, UPDATE_DIALOG_SELECTOR, UPDATE_NOTES_ID, UPDATE_PRIMARY_ID,
+    UPDATE_SKIP_ID,
 };
 use crate::molecules::{compact_toggle_row, settings_group, settings_row_frame};
 use crate::theme;
@@ -22,7 +25,7 @@ pub enum UpdateAction {
     SetAutomatic(bool),
     CheckNow,
     Open(String),
-    CopyCommand,
+    CopyCommand(&'static str),
     Skip,
     Close,
 }
@@ -78,9 +81,28 @@ fn primary_action(way: &UpdateWay, on_action: &ActionHandler<UpdateAction>) -> S
         UpdateWay::ReleasePage(address) => {
             (copy::UPDATE_OPEN_RELEASE, UpdateAction::Open(address.clone()))
         }
-        UpdateWay::NixStore => (copy::UPDATE_COPY_COMMAND, UpdateAction::CopyCommand),
+        UpdateWay::NixStore => {
+            let [(_, run), _] = NIX_RUNNABLE_UPDATES;
+            (copy::UPDATE_COPY_RUN, UpdateAction::CopyCommand(run))
+        }
     };
     button(ButtonKind::Primary, UPDATE_PRIMARY_ID, label, action_press(on_action, action))
+}
+
+fn nix_commands(on_action: &ActionHandler<UpdateAction>) -> Div {
+    let [_, (_, profile)] = NIX_RUNNABLE_UPDATES;
+    let lines = NIX_RUNNABLE_UPDATES.into_iter().chain([NIX_FLAKE_INPUT_UPDATE]);
+    div()
+        .flex()
+        .flex_col()
+        .children(lines.flat_map(|(how, command)| {
+            [muted_text(how), mono_text(command, theme::palette().text)]
+        }))
+        .child(text_action(
+            UPDATE_COPY_PROFILE_ID,
+            copy::UPDATE_COPY_PROFILE,
+            action_press(on_action, UpdateAction::CopyCommand(profile)),
+        ))
 }
 
 pub fn update_dialog(
@@ -94,15 +116,14 @@ pub fn update_dialog(
         UpdateWay::ReleasePage(_) => copy::UPDATE_HOW_RELEASE,
         UpdateWay::NixStore => copy::UPDATE_HOW_NIX,
     };
-    let command = matches!(update.way, UpdateWay::NixStore)
-        .then(|| mono_text(NIX_UPDATE_COMMAND, theme::palette().text));
+    let commands = matches!(update.way, UpdateWay::NixStore).then(|| nix_commands(on_action));
     let body = div()
         .flex()
         .flex_col()
         .child(section_title(copy::update_available(&update.version)))
         .child(offline_markdown(UPDATE_NOTES_ID, update.notes.clone()))
         .child(muted_text(how))
-        .children(command)
+        .children(commands)
         .child(text_action(
             UPDATE_SKIP_ID,
             copy::UPDATE_SKIP,

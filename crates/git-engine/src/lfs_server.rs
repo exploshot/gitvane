@@ -7,6 +7,7 @@ use std::sync::Arc;
 use git2::{Config, Repository};
 use percent_encoding::percent_decode_str;
 use shared_errors::{Error, LfsDownloadRefusal};
+use shared_types::LfsAllowance;
 use url::Url;
 
 use crate::GitEnvironmentPolicy;
@@ -29,6 +30,7 @@ use crate::repository::git_err;
 
 const OPERATION: &str = "lfs_server";
 const LFS_URL: &str = "lfs.url";
+const LFS_PUSH_URL: &str = "lfs.pushurl";
 const LFS_ENTRIES: &str = "^lfs\\.";
 const LFS_PREFIX: &str = "lfs.";
 const KEY_SEPARATOR: char = '.';
@@ -38,6 +40,7 @@ const TRANSFER_PATH: &str = "path";
 const TRANSFER_ARGUMENTS: &str = "args";
 const TRANSFER_DIRECTION: &str = "direction";
 const UPLOAD: &str = "upload";
+const LOCKS_VERIFY: &str = "locksverify";
 const BASIC_TRANSFERS_ONLY: &str = "basictransfersonly";
 const PARALLEL_TRANSFERS: &str = "concurrenttransfers";
 const DEFAULT_PARALLEL_TRANSFERS: u32 = 8;
@@ -112,6 +115,23 @@ impl LfsPermission {
                 reason: LfsDownloadRefusal::RemoteInsideNeedsConsent,
             } => Some(Self::Workspace { address: address.clone(), is_inside: true }),
             _ => None,
+        }
+    }
+
+    pub fn push_allowance(&self) -> Option<LfsAllowance> {
+        match self {
+            Self::Server(origin) => Some(LfsAllowance::Server(origin.clone())),
+            Self::ServerInside(origin) => Some(LfsAllowance::ServerInside(origin.clone())),
+            Self::Storage(origin) => Some(LfsAllowance::Storage(origin.clone())),
+            Self::Workspace { .. } | Self::WorkspaceOnce { .. } => None,
+        }
+    }
+
+    pub fn allowed_for_push(allowance: &LfsAllowance) -> Self {
+        match allowance {
+            LfsAllowance::Server(origin) => Self::Server(origin.clone()),
+            LfsAllowance::ServerInside(origin) => Self::ServerInside(origin.clone()),
+            LfsAllowance::Storage(origin) => Self::Storage(origin.clone()),
         }
     }
 
@@ -202,15 +222,15 @@ impl SshRemote {
         Ok(Self { url: url.to_owned(), path })
     }
 
-    fn command(&self) -> String {
+    fn command(&self, operation: &str) -> String {
         let is_plain = self.path.chars().all(|character| {
             character.is_ascii_alphanumeric() || PLAIN_PATH_CHARACTERS.contains(character)
         });
         if is_plain {
-            format!("{AUTHENTICATE} {} {DOWNLOAD}", self.path)
+            format!("{AUTHENTICATE} {} {operation}", self.path)
         } else {
             let path = self.path.replace(QUOTE, QUOTED_QUOTE);
-            format!("{AUTHENTICATE} {QUOTE}{path}{QUOTE} {DOWNLOAD}")
+            format!("{AUTHENTICATE} {QUOTE}{path}{QUOTE} {operation}")
         }
     }
 }
@@ -320,6 +340,7 @@ struct Transfers {
     agents: Vec<TransferAgent>,
     standalone: Option<TransferAgent>,
     parallel: u32,
+    locks_verify: Option<bool>,
 }
 
 pub struct LfsServer {
@@ -328,9 +349,15 @@ pub struct LfsServer {
     remote_name: Option<String>,
     place: Place,
     named_by: NamedBy,
-    permission: Option<LfsPermission>,
+    permissions: Vec<LfsPermission>,
     http: HttpConfig,
     transfers: Transfers,
+    push_url: Option<String>,
+}
+
+pub(crate) struct LfsDestination<'a> {
+    pub(crate) remote_name: Option<&'a str>,
+    pub(crate) push_url: Option<&'a str>,
 }
 
 impl LfsServer {
@@ -342,9 +369,35 @@ impl LfsServer {
         permission: Option<LfsPermission>,
         environment: GitEnvironmentPolicy,
     ) -> Result<Arc<Self>, Error> {
-        let remote_name = remote_name(repo, config)?;
-        let named =
-            named_place(repo, repo_path, config, tracked, environment, remote_name.as_deref());
+        let name = remote_name(repo, config)?;
+        let destination = LfsDestination { remote_name: name.as_deref(), push_url: None };
+        let permissions = permission.into_iter().collect();
+        Self::towards(repo, repo_path, (config, tracked), &destination, permissions, environment)
+    }
+
+    pub(crate) fn resolve_for_upload(
+        repo: &Repository,
+        repo_path: &str,
+        (config, tracked): (&Config, Option<&Config>),
+        destination: &LfsDestination<'_>,
+        allowed: &[LfsAllowance],
+        environment: GitEnvironmentPolicy,
+    ) -> Result<Arc<Self>, Error> {
+        let configs = (config, tracked);
+        let permissions = allowed.iter().map(LfsPermission::allowed_for_push).collect();
+        Self::towards(repo, repo_path, configs, destination, permissions, environment)
+    }
+
+    fn towards(
+        repo: &Repository,
+        repo_path: &str,
+        (config, tracked): (&Config, Option<&Config>),
+        destination: &LfsDestination<'_>,
+        permissions: Vec<LfsPermission>,
+        environment: GitEnvironmentPolicy,
+    ) -> Result<Arc<Self>, Error> {
+        let remote_name = destination.remote_name.map(str::to_owned);
+        let named = named_place(repo, repo_path, (config, tracked), environment, destination);
         let mut transfers = Transfers::read(config, named.as_ref().ok().map(|(place, _)| place))?;
         let (place, named_by) = match named {
             Err(_) if transfers.standalone.is_some() => {
@@ -358,11 +411,13 @@ impl LfsServer {
                 && transfers.standalone.is_none()
             {
                 let origin = lfs_origin(&address.url);
-                let is_permitted = matches!(
-                    &permission,
-                    Some(LfsPermission::Server(allowed) | LfsPermission::ServerInside(allowed))
-                        if *allowed == origin
-                );
+                let is_permitted = permissions.iter().any(|permission| {
+                    matches!(
+                        permission,
+                        LfsPermission::Server(allowed) | LfsPermission::ServerInside(allowed)
+                            if *allowed == origin
+                    )
+                });
                 if !is_permitted {
                     let reason = LfsDownloadRefusal::RepositoryNamesOtherServer;
                     return Err(refused(Some(&origin), reason));
@@ -378,8 +433,9 @@ impl LfsServer {
             remote_name,
             place,
             named_by,
-            permission,
+            permissions,
             transfers,
+            push_url: destination.push_url.map(str::to_owned),
         }))
     }
 
@@ -396,6 +452,10 @@ impl LfsServer {
 
     pub fn standalone_agent(&self) -> Option<&TransferAgent> {
         self.transfers.standalone.as_ref()
+    }
+
+    pub fn verifies_locks(&self) -> Option<bool> {
+        self.transfers.locks_verify
     }
 
     pub fn parallel_transfers(&self) -> u32 {
@@ -434,11 +494,14 @@ impl LfsServer {
     }
 
     pub fn is_permitted_storage(&self, url: &Url) -> bool {
-        let is_allowed = matches!(
-            &self.permission,
-            Some(LfsPermission::ServerInside(allowed) | LfsPermission::Storage(allowed))
-                if *allowed == lfs_origin(url)
-        );
+        let origin = lfs_origin(url);
+        let is_allowed = self.permissions.iter().any(|permission| {
+            matches!(
+                permission,
+                LfsPermission::ServerInside(allowed) | LfsPermission::Storage(allowed)
+                    if *allowed == origin
+            )
+        });
         is_allowed && !self.is_own(url)
     }
 
@@ -451,9 +514,14 @@ impl LfsServer {
                 (None, None) => None,
             });
         }
-        let Some(name) = &self.remote_name else { return Ok(hosts) };
-        let repo = crate::caller_config::open(&self.repo_path, self.environment)?;
-        let url = remote_url(&repo, &self.repo_path, name, self.environment)?;
+        let url = match (&self.push_url, &self.remote_name) {
+            (Some(url), _) => url.clone(),
+            (None, Some(name)) => {
+                let repo = crate::caller_config::open(&self.repo_path, self.environment)?;
+                remote_url(&repo, &self.repo_path, name, self.environment)?
+            }
+            (None, None) => return Ok(hosts),
+        };
         if is_ssh_remote(&url) {
             hosts.push(ssh_host_name(&url)?);
         } else if let Ok(url) = Url::parse(&url) {
@@ -478,7 +546,9 @@ impl LfsServer {
             cancelled: Some(cancelled),
             ..SshContext::new(&repo, self.environment)
         };
-        run_over_ssh(&ssh.url, source, context, &ssh.command(), MAX_ACCESS_BYTES)
+        let operation = if self.push_url.is_some() { UPLOAD } else { DOWNLOAD };
+        let command = ssh.command(operation);
+        run_over_ssh(&ssh.url, source, context, &command, MAX_ACCESS_BYTES)
     }
 
     pub fn http_settings(&self, url: &Url, hop: LfsHop) -> Result<HttpSettings, Error> {
@@ -507,26 +577,28 @@ impl LfsServer {
 fn named_place(
     repo: &Repository,
     repo_path: &str,
-    config: &Config,
-    tracked: Option<&Config>,
+    (config, tracked): (&Config, Option<&Config>),
     environment: GitEnvironmentPolicy,
-    remote_name: Option<&str>,
+    destination: &LfsDestination<'_>,
 ) -> Result<(Place, NamedBy), Error> {
-    match configured_url(config, remote_name)? {
+    let LfsDestination { remote_name, push_url } = *destination;
+    let is_push = push_url.is_some();
+    match named_url(config, remote_name, is_push)? {
         Some(url) => {
             let url = rewritten_configured_url(repo_path, environment, &url)?;
             Ok((Place::from_user(&url)?, NamedBy::User))
         }
         None => {
-            let remote = match remote_name {
-                Some(name) => {
+            let remote = match (push_url, remote_name) {
+                (Some(url), _) => Some(Place::from_remote(url)),
+                (None, Some(name)) => {
                     let url = remote_url(repo, repo_path, name, environment)?;
                     Some(Place::from_remote(&url))
                 }
-                None => None,
+                (None, None) => None,
             };
             let tracked = match tracked {
-                Some(tracked) => configured_url(tracked, remote_name)?,
+                Some(tracked) => named_url(tracked, remote_name, is_push)?,
                 None => None,
             };
             match tracked {
@@ -570,6 +642,7 @@ impl Transfers {
         let mut programs: BTreeMap<String, Program> = BTreeMap::new();
         let (mut standalone, mut ssh, mut parallel) =
             (Closest::default(), Closest::default(), Closest::default());
+        let mut locks_verify = Closest::default();
         let mut is_basic_only = false;
         let mut entries = config.entries(Some(LFS_ENTRIES)).map_err(failed)?;
         while let Some(entry) = entries.next() {
@@ -605,6 +678,7 @@ impl Transfers {
             match (key, pattern) {
                 (STANDALONE_TRANSFER, _) => standalone.offer(closeness, value),
                 (SSH_TRANSFER, _) => ssh.offer(closeness, value),
+                (LOCKS_VERIFY, _) => locks_verify.offer(closeness, value),
                 (PARALLEL_TRANSFERS, None) => parallel.offer(closeness, value),
                 (BASIC_TRANSFERS_ONLY, None) => {
                     is_basic_only = Config::parse_bool(value).map_err(failed)?;
@@ -640,7 +714,11 @@ impl Transfers {
                 .get(),
             None => DEFAULT_PARALLEL_TRANSFERS,
         };
-        Ok(Self { agents, standalone, parallel })
+        let locks_verify = match locks_verify.value {
+            Some(value) => Some(Config::parse_bool(value).map_err(failed)?),
+            None => None,
+        };
+        Ok(Self { agents, standalone, parallel, locks_verify })
     }
 }
 
@@ -650,6 +728,51 @@ pub(crate) fn configured_file_addresses(
 ) -> Result<Vec<String>, Error> {
     let configured = configured_url(config, remote_name(repo, config)?.as_deref())?;
     Ok(configured.into_iter().filter(|url| is_filesystem_url(url)).collect())
+}
+
+pub(crate) enum PushAddress {
+    User(String),
+    Repository,
+    Remote,
+}
+
+pub(crate) fn push_address(
+    config: &Config,
+    tracked: Option<&Config>,
+    remote_name: Option<&str>,
+) -> Result<PushAddress, Error> {
+    if let Some(url) = named_url(config, remote_name, true)? {
+        return Ok(PushAddress::User(url));
+    }
+    let named = match tracked {
+        Some(tracked) => named_url(tracked, remote_name, true)?.is_some(),
+        None => false,
+    };
+    Ok(if named { PushAddress::Repository } else { PushAddress::Remote })
+}
+
+fn named_url(
+    config: &Config,
+    remote_name: Option<&str>,
+    is_push: bool,
+) -> Result<Option<String>, Error> {
+    if is_push {
+        let of_remote = match remote_name {
+            Some(name) => {
+                let key = format!("remote.{name}.lfspushurl");
+                optional_config(config.get_string(&key), OPERATION)?
+            }
+            None => None,
+        };
+        let pushed = match of_remote {
+            Some(url) => Some(url),
+            None => optional_config(config.get_string(LFS_PUSH_URL), OPERATION)?,
+        };
+        if pushed.is_some() {
+            return Ok(pushed);
+        }
+    }
+    configured_url(config, remote_name)
 }
 
 fn configured_url(config: &Config, remote_name: Option<&str>) -> Result<Option<String>, Error> {

@@ -38,7 +38,7 @@ impl Render for ReviewView {
                     if view.draft_saving() {
                         return;
                     }
-                    view.discard_draft_composer(cx);
+                    view.keep_draft_composer(cx);
                     view.pending_jump = None;
                     view.model.deselect();
                     cx.notify();
@@ -263,6 +263,7 @@ impl Render for ReviewView {
             .flat_map(|analysis| analysis.selected_paths())
             .map(|path| self.model.group_file(path))
             .collect();
+        let pending_rows = self.drafts.rows();
         let form = self.model.form();
         let dialog_composer = self.drafts.dialog_composer();
         let dialog_props = match (&self.thread_compose, dialog_composer, form.verdict()) {
@@ -304,9 +305,14 @@ impl Render for ReviewView {
             }),
             (None, None, None) => None,
         };
+        let listed: &[PendingRow] = match (&self.thread_compose, dialog_composer) {
+            (None, None) => &pending_rows,
+            _ => &[],
+        };
         let dialog = dialog_props.map(|props| {
             review_submit_dialog(
                 &props,
+                listed,
                 &self.submit_focus,
                 cx.listener(|this, event: &KeyDownEvent, _, cx| this.submit_key(event, cx)),
                 &on_action,
@@ -324,6 +330,13 @@ impl Render for ReviewView {
                 Box::new(action_click(&on_action, ReviewAction::ConfirmInstallPreviewRuntime)),
                 Box::new(action_click(&on_action, ReviewAction::CancelInstallPreviewRuntime)),
             ))
+        });
+        let unsent_dialog = self.confirming_discard.then(|| {
+            unsent_confirmation(
+                self.unsaved().names(),
+                Box::new(action_click(&on_action, ReviewAction::DiscardUnsentText)),
+                Box::new(action_click(&on_action, ReviewAction::KeepUnsentText)),
+            )
         });
         let preview_card = self.preview_card_host(cx);
         let check_log_dialog = self.check_log.detail.0.as_ref().map(|(check, log)| {
@@ -437,7 +450,6 @@ impl Render for ReviewView {
             ),
             None => pull_request_detail_loading(),
         };
-        let pending_rows = self.drafts.rows();
         let pending_controls = self.drafts.controls(self.current_head().as_deref());
         let canvas_size = self.canvas_bounds.get();
         self.constellation.settle((canvas_size.width, canvas_size.height));
@@ -658,6 +670,7 @@ impl Render for ReviewView {
         .children(self.range_held().then(|| Self::gesture_tracker(entity.clone())))
         .children(dialog)
         .children(install_dialog)
+        .children(unsent_dialog)
         .children(lfs_consent)
         .children(self.stack_open.then(|| stack_modal(&self.stack, &on_action)))
         .children(preview_card)

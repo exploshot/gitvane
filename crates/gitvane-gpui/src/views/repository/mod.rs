@@ -74,6 +74,7 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
     report_syntax_failures,
 };
+use crate::model::UnsavedWork;
 use crate::model::times::{epoch_seconds, relative_bucket};
 use crate::model::{AgentMarks, GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest, MarkPlan};
 use crate::model::{
@@ -125,6 +126,7 @@ use crate::molecules::{
     find_key, hunk_actions, menu_row, mode_pill, open_on_arrows, overflow_menu, segmented_control,
     switcher_button, switcher_dropdown, switcher_item_id, tab_track, windowed_file_selector,
 };
+use crate::organisms::unsent_confirmation;
 use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, BlameTools, CardHover, CloseAction, CodeSearchOpen,
     CodeSearchReveal, CommandHandler, CommandPanelState, CommitAction, CommitComposer, CommitFocus,
@@ -210,6 +212,7 @@ mod insights;
 mod integrations;
 mod issue_pill;
 mod issues;
+mod lfs_push;
 mod local_review;
 mod management;
 pub(crate) mod modal_focus;
@@ -282,6 +285,7 @@ pub enum RepositoryEvent {
     OpenSavedPullRequestView(String),
     WorkingTreeChanged,
     Pushed(PushedRef),
+    Cleared,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -483,6 +487,8 @@ pub struct RepositoryView {
     conflict_scrolls: ConflictScrolls,
     conflicts_focus: FocusHandle,
     conflicts_leave: ModalFocus,
+    conflicts_leave_resumes: bool,
+    confirming_discard: bool,
     working: WorkingTreeModel,
     inspected: Option<InspectedWorktree>,
     inspected_working: WorkingTreeModel,
@@ -536,6 +542,7 @@ pub struct RepositoryView {
     bisect_stop_modal: modal_focus::ModalFocus,
     bisect_run_modal: modal_focus::ModalFocus,
     identity: Option<CommitIdentity>,
+    identity_absent: bool,
     remote_host: Option<String>,
     host: RemoteHostState,
     sidebar: SplitLayout,
@@ -548,6 +555,7 @@ pub struct RepositoryView {
     collapsed_folders: HashSet<String>,
     confirming_stash: Option<StashDropPrompt>,
     lfs_consent: Option<crate::organisms::LfsConsent>,
+    lfs_push_consent: Option<crate::organisms::LfsConsent<(PathBuf, lfs_push::LfsResend)>>,
     inspector: SplitLayout,
     pull_request_detail: SplitLayout,
     review_panes: ReviewPanes,
@@ -785,6 +793,8 @@ impl RepositoryView {
             conflict_scrolls: ConflictScrolls::default(),
             conflicts_focus: cx.focus_handle(),
             conflicts_leave: ModalFocus::new(cx),
+            conflicts_leave_resumes: false,
+            confirming_discard: false,
             working: WorkingTreeModel::default(),
             inspected: None,
             inspected_working: WorkingTreeModel::default(),
@@ -838,6 +848,7 @@ impl RepositoryView {
             bisect_stop_modal: modal_focus::ModalFocus::new(cx),
             bisect_run_modal: modal_focus::ModalFocus::new(cx),
             identity: None,
+            identity_absent: false,
             remote_host: header.location,
             host: RemoteHostState::NoSession,
             sidebar: SplitLayout::new(SplitSide::Sidebar),
@@ -850,6 +861,7 @@ impl RepositoryView {
             collapsed_folders: HashSet::new(),
             confirming_stash: None,
             lfs_consent: None,
+            lfs_push_consent: None,
             inspector: SplitLayout::new(SplitSide::Inspector),
             pull_request_detail: SplitLayout::new(SplitSide::PullRequest),
             review_panes: ReviewPanes::default(),
@@ -962,11 +974,58 @@ impl RepositoryView {
     pub fn guard_conflicts_choices(&mut self, cx: &mut Context<Self>) -> bool {
         let dirty = self.operations.conflicts.as_ref().is_some_and(ConflictsModel::has_choices);
         if dirty {
+            self.conflicts_leave_resumes = false;
             self.operations.conflicts_leave_confirm = true;
             self.conflicts_leave.open();
             cx.notify();
         }
         !dirty
+    }
+
+    pub fn guard_leaving(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.guard_conflicts_choices(cx) {
+            self.conflicts_leave_resumes = true;
+            return false;
+        }
+        self.guard_unsent_text(cx)
+    }
+
+    pub fn guard_unsent_text(&mut self, cx: &mut Context<Self>) -> bool {
+        let clear = UnsavedWork::of_bar(self.repository_pull_requests.bar()).is_empty();
+        if !clear {
+            self.confirming_discard = true;
+            cx.notify();
+        }
+        clear
+    }
+
+    pub fn composer_holds_text(&self) -> bool {
+        self.composer.holds_text() || self.commit_suggestion.can_bring_back()
+    }
+
+    pub fn discard_typed_text(&mut self) {
+        self.composer = ComposerModel::default();
+        self.commit_suggestion.committed();
+        self.issues.discard_comment_drafts();
+    }
+
+    pub(super) fn unsent_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.confirming_discard.then(|| {
+            let work = UnsavedWork::of_bar(self.repository_pull_requests.bar());
+            unsent_confirmation(
+                work.names(),
+                Box::new(cx.listener(|view, _: &ClickEvent, _, cx| {
+                    view.confirming_discard = false;
+                    view.repository_pull_requests.bar_mut().discard_unsent_text();
+                    cx.emit(RepositoryEvent::Cleared);
+                    cx.notify();
+                })),
+                Box::new(cx.listener(|view, _: &ClickEvent, _, cx| {
+                    view.confirming_discard = false;
+                    cx.notify();
+                })),
+            )
+        })
     }
 
     fn close_panels(&mut self, cx: &mut Context<Self>) -> bool {
@@ -1083,6 +1142,7 @@ impl RepositoryView {
 
     fn surface_open(&self) -> bool {
         self.lfs_consent.is_some()
+            || self.lfs_push_consent.is_some()
             || self.graph_menu.is_some()
             || self.pill_card.pinned()
             || self.toolbar_menu.is_some()

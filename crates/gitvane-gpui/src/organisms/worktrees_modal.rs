@@ -71,7 +71,7 @@ pub fn worktrees_modal(props: &WorktreesModal<'_>, on_action: &WorktreesHandler)
                 if confirming {
                     WorktreeModalAction::Manage(ManagementAction::Cancel)
                 } else if creating {
-                    WorktreeModalAction::CloseCreate
+                    WorktreeModalAction::DismissCreate
                 } else {
                     WorktreeModalAction::Manage(ManagementAction::Close)
                 },

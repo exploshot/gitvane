@@ -631,7 +631,7 @@ fn run_with_policy(
             {
                 let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
                 let change = OpenChange::begin(OPERATION)?;
-                structural_replay::resolve_merge_conflicts(repo, &mut index)?;
+                structural_replay::resolve_untouched_merge_conflicts(repo, &mut index)?;
                 change.complete();
                 if index.has_conflicts() {
                     return Err(Error::RebaseConflict {

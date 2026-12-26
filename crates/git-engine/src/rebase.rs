@@ -482,7 +482,7 @@ fn continue_registered(
             let mut index =
                 repository.index().map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
             if index.has_conflicts() && policy.is_enabled() {
-                structural_replay::resolve_merge_conflicts(&repository, &mut index)?;
+                structural_replay::resolve_untouched_merge_conflicts(&repository, &mut index)?;
             }
             if index.has_conflicts() {
                 return Err(Error::RebaseConflict {
@@ -550,7 +550,7 @@ fn run_session(
                 pause: None,
             })
         }
-        _ => match replay_plan(source, repository, session, policy) {
+        _ => match replay_plan(source, repository, session, environment, policy) {
             Ok(result) => result,
             Err(ReplayFailure::Conflict { commit_oid, paths }) => {
                 return Err(SessionFailure::Retained(Error::RebaseConflict {

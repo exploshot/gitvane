@@ -135,6 +135,15 @@ fn write_session(repo: &Repository, request: &BranchIntegrationRequest) -> Resul
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
 }
 
+fn settle_merge_state(repo: &Repository) -> Result<(), Error> {
+    repo.cleanup_state().map_err(|error| git_err(OPERATION, error))?;
+    crate::operation_state::remove_worktree_ref(
+        repo,
+        crate::GitEnvironmentPolicy::ScrubInherited,
+        crate::operation_state::WorktreeRef::AutoMerge,
+    )
+}
+
 fn remove_session(repo: &Repository) -> Result<(), Error> {
     fs::remove_file(session_path(repo))
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
@@ -1216,6 +1225,7 @@ fn merge(
                 .merge(&[&annotated], Some(&mut MergeOptions::new()), Some(&mut checkout))
                 .map_err(|error| git_err(OPERATION, error))?;
             let mut worktree_index = worktree.index().map_err(|error| git_err(OPERATION, error))?;
+            structural_replay::record_stop_files(&worktree, mode.environment, &worktree_index)?;
             if worktree_index.has_conflicts() && mode.policy.is_enabled() {
                 structural_replay::resolve_merge_conflicts(&worktree, &mut worktree_index)?;
             }
@@ -1576,7 +1586,7 @@ pub fn continue_branch_integration_merge(
         require_merge_session(repo_path, worktree_path, request)?;
     let mut index = worktree.index().map_err(|error| git_err(OPERATION, error))?;
     if index.has_conflicts() && policy.is_enabled() {
-        structural_replay::resolve_merge_conflicts(&worktree, &mut index)?;
+        structural_replay::resolve_untouched_merge_conflicts(&worktree, &mut index)?;
     }
     if index.has_conflicts() {
         return Err(Error::Validation { reason: UNRESOLVED_MERGE_CONFLICTS.to_owned() });
@@ -1603,7 +1613,7 @@ pub fn continue_branch_integration_merge(
         moved,
         moved_ids,
     );
-    let settled = worktree.cleanup_state().map_err(|error| git_err(OPERATION, error));
+    let settled = settle_merge_state(&worktree);
     drop((tree, base, head));
     drop(worktree);
     let retired = open_repository(repo_path)
@@ -1629,7 +1639,7 @@ pub fn abort_branch_integration_merge(
         None => {
             let _change = OpenChange::begin(OPERATION)?;
             finishing(|| restore_merge_paths(&worktree, source, target))?;
-            worktree.cleanup_state().map_err(|error| git_err(OPERATION, error))?;
+            settle_merge_state(&worktree)?;
             remove_session(&worktree)
         }
     }

@@ -533,16 +533,10 @@ pub fn continue_merge(
     let mut index = repo.index().map_err(|error| git_err(MERGE, error))?;
     index.read(true).map_err(|error| git_err(MERGE, error))?;
     if index.has_conflicts() {
-        let written = crate::operation_state::worktree_ref_target(
-            &repo,
-            crate::operation_state::WorktreeRef::AutoMerge,
-        )?;
-        let resolved = match written {
-            Some(tree) if policy.is_enabled() => {
-                let tree = repo.find_tree(tree).map_err(|error| git_err(MERGE, error))?;
-                structural_replay::resolve_untouched_merge_conflicts(&repo, &mut index, &tree)?
-            }
-            _ => Vec::new(),
+        let resolved = if policy.is_enabled() {
+            structural_replay::resolve_untouched_merge_conflicts(&repo, &mut index)?
+        } else {
+            Vec::new()
         };
         write_structural_merge_record(&repo, &head_oid(&repo)?, &resolved)?;
         let status =

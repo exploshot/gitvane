@@ -128,7 +128,7 @@ pub struct TokenExpiryWarning {
     pub step: String,
 }
 
-type TokenExpiries = HashMap<String, (NaiveDate, Option<NaiveDate>)>;
+type TokenExpiries = HashMap<String, (Option<NaiveDate>, Option<NaiveDate>)>;
 
 const REFUSED_TOKEN_STATUS: u16 = 401;
 
@@ -713,9 +713,12 @@ impl ManagedBackend {
 
     pub fn connect(&self, request: ProviderConnectRequest) -> RuntimeFuture<()> {
         let provider = Arc::clone(&self.provider);
+        let expiries = Arc::clone(&self.token_expiries);
         run_on(&self.handle, async move {
             let transport = provider_accounts::connect_transport(&request)?;
-            provider.connect_with_transport(request, transport).await.map(|_| ())
+            let connected = provider.connect_with_transport(request, transport).await?;
+            expiries.lock().await.remove(&connected.connection_id);
+            Ok(())
         })
     }
 
@@ -919,7 +922,8 @@ impl ManagedBackend {
             let mut warnings = Vec::new();
             for account in expiring_accounts(&listing) {
                 let id = &account.connection_id;
-                if expiries.lock().await.get(id).is_some_and(|(checked, _)| *checked == today) {
+                if expiries.lock().await.get(id).is_some_and(|(checked, _)| *checked == Some(today))
+                {
                     continue;
                 }
                 let expires = match read_token_expiry(&store, id).await {
@@ -929,11 +933,12 @@ impl ManagedBackend {
                     }
                     Err(error) => {
                         tracing::warn!(%error, "token expiry not read");
+                        expiries.lock().await.insert(id.clone(), (None, None));
                         continue;
                     }
                 };
-                let before = expiries.lock().await.insert(id.clone(), (today, expires));
-                if before.is_some_and(|(checked, _)| checked == today) {
+                let before = expiries.lock().await.insert(id.clone(), (Some(today), expires));
+                if before.is_some_and(|(checked, _)| checked == Some(today)) {
                     continue;
                 }
                 if let Some(day) = expires
@@ -973,9 +978,9 @@ impl ManagedBackend {
                     let listing = blocking(move || provider_accounts::list(&listed)).await?;
                     let mut rows = git_account_rows(&listing);
                     let today = chrono::Local::now().date_naive();
-                    for (id, (_, expires)) in expiries.lock().await.iter() {
-                        if let Some(day) = expires {
-                            note_token_expiry(&mut rows, id, *day, today);
+                    for (id, (checked, expires)) in expiries.lock().await.iter() {
+                        if checked.is_none() || expires.is_some() {
+                            note_token_expiry(&mut rows, id, *expires, today);
                         }
                     }
                     Ok(rows)

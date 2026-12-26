@@ -413,9 +413,12 @@ impl ForgejoAdapter {
             return pre_send(Err(wire::invalid(NO_FAILED_RUN)));
         }
         let total = value.runs.len();
+        let mut faulted = None;
         for (restarted, run) in value.runs.iter().enumerate() {
             let stopped = match self.ci_rerun(repository, &run.id).await {
-                Ok(WriteOutcome::Confirmed(()) | WriteOutcome::ConfirmedWithFault { .. }) => {
+                Ok(WriteOutcome::Confirmed(())) => continue,
+                Ok(WriteOutcome::ConfirmedWithFault { fault, .. }) => {
+                    faulted = Some(fault);
                     continue;
                 }
                 Ok(outcome) if restarted == 0 => return Ok(outcome),
@@ -426,7 +429,10 @@ impl ForgejoAdapter {
             let detail = format!("Restarted {restarted} of {total} runs, then: {stopped}");
             return Ok(WriteOutcome::Uncertain { detail });
         }
-        Ok(WriteOutcome::Confirmed(()))
+        Ok(match faulted {
+            Some(fault) => WriteOutcome::ConfirmedWithFault { value: (), fault },
+            None => WriteOutcome::Confirmed(()),
+        })
     }
 
     pub async fn assignable_reviewers(

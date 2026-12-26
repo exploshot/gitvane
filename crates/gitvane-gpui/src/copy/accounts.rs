@@ -219,6 +219,7 @@ pub const ACCOUNT_GITVANE_WATCH_FAILED: &str = "GitVane account updates stopped"
 
 pub const TOKEN_EXPIRED: &str = "Token expired or revoked";
 pub const TOKEN_EXPIRES_SOON: &str = "Token expires soon";
+pub const TOKEN_EXPIRY_UNKNOWN: &str = "Token expiry date unknown";
 pub const TOKEN_EXPIRY_UNREAD: &str = "Token expiry not read";
 pub const TOKEN_REPLACE_STEP: &str = "Create a new token and sign in again.";
 

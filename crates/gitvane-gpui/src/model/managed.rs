@@ -357,16 +357,16 @@ fn unavailable_detail(entry: &SavedAccountUnavailable) -> String {
 pub fn note_token_expiry(
     rows: &mut [ManagedRow],
     connection_id: &str,
-    day: NaiveDate,
+    day: Option<NaiveDate>,
     today: NaiveDate,
 ) {
     for row in rows.iter_mut().filter(|row| row.id == connection_id) {
         if let ManagedDetail::Text(detail) = &mut row.detail {
             detail.push_str(copy::ACCOUNT_DETAIL_SEPARATOR);
-            if day <= today {
-                detail.push_str(copy::TOKEN_EXPIRED);
-            } else {
-                detail.push_str(&copy::token_expires(day));
+            match day {
+                Some(day) if day <= today => detail.push_str(copy::TOKEN_EXPIRED),
+                Some(day) => detail.push_str(&copy::token_expires(day)),
+                None => detail.push_str(copy::TOKEN_EXPIRY_UNKNOWN),
             }
         }
     }

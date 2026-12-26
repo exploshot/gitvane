@@ -133,14 +133,7 @@ fn store_failed(data_dir: PathBuf, error: Error) {
         }
         Ok(Startup::Continue | Startup::AlreadyStarting) => {
             if matches!(error, Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) {
-                let options = |cx: &mut App| {
-                    let extent = size(px(theme::NOTICE_WIDTH_PX), px(theme::NOTICE_HEIGHT_PX));
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::centered(extent, cx)),
-                        ..Default::default()
-                    }
-                };
-                return notice_window(options, || AlreadyRunning);
+                return notice_window(Some(theme::NOTICE_SIZE_PX), || AlreadyRunning);
             }
         }
         Err(lost) => tracing::error!(%lost, "the previous version could not be restored"),
@@ -164,20 +157,16 @@ fn offer_update_recovery(data_dir: PathBuf, offer: RecoveryOffer) {
         Ok(None) => return,
         Err(error) => fail(STAGE_WINDOW, error),
     };
-    notice_window(
-        |_| WindowOptions::default(),
-        move || UpdateRecovery::new(data_dir, app, tag, offer),
-    );
+    notice_window(None, move || UpdateRecovery::new(data_dir, app, tag, offer));
 }
 
-fn notice_window<V: Render>(
-    options: impl FnOnce(&mut App) -> WindowOptions + 'static,
-    view: impl FnOnce() -> V + 'static,
-) {
+fn notice_window<V: Render>(extent: Option<(f32, f32)>, view: impl FnOnce() -> V + 'static) {
     application().with_assets(IconAssets).run(move |cx: &mut App| {
         gpui_component::init(cx);
         theme::apply(&Default::default(), cx);
-        let options = options(cx);
+        let window_bounds =
+            extent.map(|(width, height)| WindowBounds::centered(size(px(width), px(height)), cx));
+        let options = WindowOptions { window_bounds, ..Default::default() };
         let opened = cx.open_window(options, |window, cx| {
             window.on_window_should_close(cx, |_, cx| {
                 cx.quit();

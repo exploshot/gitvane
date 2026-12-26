@@ -1,5 +1,5 @@
 use std::io::{Read, Write};
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -13,7 +13,6 @@ const SOCKET_NAME: &str = "app.sock";
 const SOCKET_MODE: u32 = 0o600;
 const QUEUE_DEPTH: usize = 8;
 const ANSWER: &[u8] = b"\n";
-const SOCKET_OCCUPIED: &str = "the GitVane socket path is occupied by another file";
 
 pub struct Knock(UnixStream);
 
@@ -34,14 +33,11 @@ pub fn claim<T>(data_dir: &Path, mut open: impl FnMut() -> Result<T>) -> Result<
         };
         match std::os::unix::net::UnixStream::connect(data_dir.join(SOCKET_NAME)) {
             Ok(stream) => return if answered(stream) { Ok(None) } else { Err(busy) },
-            Err(error) if Instant::now() < deadline => {
-                tracing::debug!(%error, "the running app is not reachable yet");
-                std::thread::sleep(RETRY);
-            }
-            Err(error) => {
+            Err(error) if Instant::now() >= deadline => {
                 tracing::warn!(%error, "no running app answered");
                 return Err(busy);
             }
+            Err(_) => std::thread::sleep(RETRY),
         }
     }
 }
@@ -60,13 +56,10 @@ fn refused(reason: impl std::fmt::Display) -> Error {
 
 pub fn listen(data_dir: &Path) -> Result<mpsc::Receiver<Knock>> {
     let socket = data_dir.join(SOCKET_NAME);
-    match std::fs::symlink_metadata(&socket) {
-        Ok(metadata) if metadata.file_type().is_socket() => {
-            std::fs::remove_file(&socket).map_err(refused)?
-        }
-        Ok(_) => return Err(refused(SOCKET_OCCUPIED)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(refused(error)),
+    if let Err(error) = std::fs::remove_file(&socket)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(refused(error));
     }
     let listener = UnixListener::bind(&socket).map_err(refused)?;
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(SOCKET_MODE))

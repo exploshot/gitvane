@@ -40,10 +40,10 @@ impl LocalReleaseHost {
         Self { path, credentials, guest }
     }
 
-    fn blocking<'a, T: Send + 'static>(
-        &'a self,
+    fn blocking<T: Send + 'static>(
+        &self,
         task: impl FnOnce(Self) -> Result<T> + Send + 'static,
-    ) -> ReleaseFuture<'a, T> {
+    ) -> ReleaseFuture<'_, T> {
         let host = self.clone();
         Box::pin(run_blocking(OPERATION, move || task(host)))
     }

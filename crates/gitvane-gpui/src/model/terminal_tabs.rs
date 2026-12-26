@@ -92,6 +92,7 @@ pub enum TerminalEndReason {
     Exited { code: i32, at_once: bool },
     Signaled { signal: i32, at_once: bool },
     Failed { kind: std::io::ErrorKind },
+    RunEnded,
 }
 
 impl From<SessionEndReason> for TerminalEndReason {
@@ -102,6 +103,7 @@ impl From<SessionEndReason> for TerminalEndReason {
                 TerminalEndReason::Signaled { signal, at_once: false }
             }
             SessionEndReason::Failed { kind } => TerminalEndReason::Failed { kind },
+            SessionEndReason::RunEnded => TerminalEndReason::RunEnded,
         }
     }
 }
@@ -119,6 +121,7 @@ impl TerminalEndReason {
                 copy::terminal_end_line(at_once, copy::terminal_signaled_message(signal))
             }
             TerminalEndReason::Failed { .. } => copy::TERMINAL_SHELL_FAILED.to_owned(),
+            TerminalEndReason::RunEnded => copy::TERMINAL_VM_RUN_ENDED.to_owned(),
         }
     }
 
@@ -133,7 +136,7 @@ impl TerminalEndReason {
             TerminalEndReason::Signaled { signal, .. } => {
                 TerminalEndReason::Signaled { signal, at_once }
             }
-            TerminalEndReason::Failed { .. } => self,
+            TerminalEndReason::Failed { .. } | TerminalEndReason::RunEnded => self,
         }
     }
 }

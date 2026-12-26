@@ -67,6 +67,9 @@ pub(super) fn run(
         }
     }
     let path = socket.as_ref().map(PathBuf::from).or_else(default_socket);
+    if action == REJECT_ACTION {
+        forget(socket.as_deref(), &credential)?;
+    }
     let Some(daemon) = path.map(|path| connect(&path)).transpose()?.flatten() else {
         return remember(socket, action, credential, kept_seconds);
     };
@@ -77,11 +80,7 @@ pub(super) fn run(
     sender.write_all(format!("action={action}\ntimeout={kept_seconds}\n").as_bytes())?;
     sender.write_all(input)?;
     daemon.shutdown(Shutdown::Write)?;
-    let answer = read_answer(&daemon, deadline)?;
-    if action == REJECT_ACTION {
-        remember(socket, action, credential, kept_seconds)?;
-    }
-    Ok(answer)
+    read_answer(&daemon, deadline)
 }
 
 fn connect(socket: &Path) -> io::Result<Option<UnixStream>> {
@@ -131,6 +130,13 @@ fn read_answer(mut daemon: &UnixStream, deadline: Instant) -> io::Result<Vec<u8>
     }
 }
 
+fn forget(socket: Option<&OsStr>, credential: &Credential) -> io::Result<()> {
+    memory()?.kept.retain(|kept| {
+        kept.socket.as_deref() != socket || !kept.credential.is_refused_by(credential)
+    });
+    Ok(())
+}
+
 fn remember(
     socket: Option<OsString>,
     action: &str,
@@ -164,10 +170,7 @@ fn remember(
                 });
             }
         }
-        APPROVE_ACTION => {}
-        REJECT_ACTION => memory
-            .kept
-            .retain(|kept| kept.socket != socket || !kept.credential.is_refused_by(&credential)),
+        APPROVE_ACTION | REJECT_ACTION => {}
         _ => return Err(ErrorKind::InvalidInput.into()),
     }
     Ok(Vec::new())

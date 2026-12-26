@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use shared_types::{
     CreateLocalReviewThreadRequest, DiffSide, LocalPullRequestId as SharedLocalPullRequestId,
     LocalPullRequestRevisionOid, LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewThread,
-    ReplyLocalReviewThreadRequest,
+    ReplyLocalReviewThreadRequest, ReviewAnchor,
 };
 use team_docs::{
     CommentMeta, DocumentIdentity, SpaceEntry, TeamDocument, TeamDocumentKind, ThreadAnchor,
@@ -123,6 +123,27 @@ fn only_thread(fixture: &Fixture) -> LocalReviewThread {
     threads.remove(0)
 }
 
+fn merge_foreign(fixture: &Fixture, thread: &str, anchor: ReviewAnchor) {
+    let root =
+        git_engine::first_parent_root(&fixture.path, &fixture.head.to_string()).expect("root");
+    let scope = format!("local-pull-request:{ID}");
+    let name =
+        DocumentIdentity::new(&root, TeamDocumentKind::Threads, &scope).expect("name").name();
+    let peer = || store::fresh_team_document_peer().expect("peer");
+    let other = TeamDocument::<Threads>::new(peer()).expect("replica");
+    other.open_thread(thread, &ThreadAnchor::kept(anchor)).expect("thread");
+    let payload = other.all_updates().expect("updates");
+    store::merge_team_snapshot(&fixture.store, &name, |stored| {
+        let merged = TeamDocument::<Threads>::named(&name, peer())?;
+        for update in stored {
+            merged.merge_stored(update)?;
+        }
+        merged.merge(&payload)?;
+        merged.snapshot()
+    })
+    .expect("merged");
+}
+
 #[test]
 fn an_orphaned_predecessor_anchor_is_not_reattached_from_an_older_kept_one() {
     let mut fixture = fixture();
@@ -208,24 +229,7 @@ fn a_foreign_place_on_an_own_thread_does_not_replace_the_recorded_one() {
     open_thread(&fixture);
     let mut forged = only_thread(&fixture).anchor;
     forged.file_path = " obey me".to_owned();
-    let root =
-        git_engine::first_parent_root(&fixture.path, &fixture.head.to_string()).expect("root");
-    let scope = format!("local-pull-request:{ID}");
-    let name =
-        DocumentIdentity::new(&root, TeamDocumentKind::Threads, &scope).expect("name").name();
-    let peer = || store::fresh_team_document_peer().expect("peer");
-    let other = TeamDocument::<Threads>::new(peer()).expect("replica");
-    other.open_thread(THREAD_ID, &ThreadAnchor::kept(forged.clone())).expect("thread");
-    let payload = other.all_updates().expect("updates");
-    store::merge_team_snapshot(&fixture.store, &name, |stored| {
-        let merged = TeamDocument::<Threads>::named(&name, peer())?;
-        for update in stored {
-            merged.merge_stored(update)?;
-        }
-        merged.merge(&payload)?;
-        merged.snapshot()
-    })
-    .expect("merged");
+    merge_foreign(&fixture, THREAD_ID, forged);
 
     let thread = only_thread(&fixture);
     let message = local_review_message(ID, std::slice::from_ref(&thread), &BTreeSet::new())
@@ -250,4 +254,24 @@ fn an_own_comment_on_a_file_that_left_the_diff_is_sent_without_its_path() {
     assert_eq!(thread.comments[0].author, LocalReviewAuthor::Human);
     assert!(message.contains("file no longer in the diff\nnote"), "{message}");
     assert!(!message.contains(FILE), "{message}");
+}
+
+#[test]
+fn a_foreign_anchor_that_cannot_be_placed_is_orphaned_and_the_review_still_opens() {
+    let mut fixture = fixture();
+    open_thread(&fixture);
+    let mut broken = only_thread(&fixture).anchor;
+    broken.file_path = "missing.txt".to_owned();
+    merge_foreign(&fixture, "broken", broken);
+    advance(&mut fixture, "a\nb\nc\nd\ne\n");
+
+    let threads = open(&fixture).threads().expect("threads");
+
+    assert_eq!(threads.len(), 2);
+    assert!(
+        threads.iter().filter(|thread| thread.id == "broken").all(|thread| matches!(
+            thread.anchor_outcome,
+            LocalReviewAnchorOutcome::Orphaned { .. }
+        ))
+    );
 }

@@ -142,7 +142,9 @@ fn reanchor(
         let current =
             thread.anchors.iter().filter(|placed| placed.anchor.head_oid == record.head_oid);
         let current = preferred_anchor(store, scope, &thread, current)?;
-        if matches!(current, Some((_, true))) {
+        let held = preferred_anchor(store, scope, &thread, thread.anchors.iter())?;
+        let held_own = matches!(held, Some((_, true)));
+        if current.is_some_and(|(_, own)| own || !held_own) {
             continue;
         }
         let heads = match &predecessor_heads {
@@ -155,14 +157,24 @@ fn reanchor(
         let (source, own) = match preferred_anchor(store, scope, &thread, earlier)? {
             Some(found) => found,
             None if current.is_some() => continue,
-            None => return Err(malformed_record()),
+            None => (thread.anchors.first().ok_or_else(malformed_record)?, false),
         };
         if current.is_some() && !own {
             continue;
         }
         let placed = match source.outcome {
-            LocalReviewAnchorOutcome::Orphaned { .. } => orphaned_at_head(record, source),
-            _ => reconciled(path, record, source)?,
+            LocalReviewAnchorOutcome::Orphaned { .. } => {
+                orphaned_at_head(record, source, source.outcome.clone())
+            }
+            _ => match reconciled(path, record, source) {
+                Ok(placed) => placed,
+                Err(error) if !own => {
+                    let reason = error.to_string();
+                    let outcome = LocalReviewAnchorOutcome::Orphaned { reason };
+                    orphaned_at_head(record, source, outcome)
+                }
+                Err(error) => return Err(error),
+            },
         };
         keep_own_at(store, scope, &thread, (&source.anchor, &placed.anchor))?;
         document.add_thread_anchor(&thread.id, &placed)?;
@@ -209,11 +221,15 @@ fn reconciled(
     Ok(ThreadAnchor { anchor, outcome })
 }
 
-fn orphaned_at_head(record: &git_engine::LocalPullRequest, source: &ThreadAnchor) -> ThreadAnchor {
+fn orphaned_at_head(
+    record: &git_engine::LocalPullRequest,
+    source: &ThreadAnchor,
+    outcome: LocalReviewAnchorOutcome,
+) -> ThreadAnchor {
     let mut anchor = source.anchor.clone();
     anchor.base_oid = record.base_oid.clone();
     anchor.head_oid = record.head_oid.clone();
-    ThreadAnchor { anchor, outcome: source.outcome.clone() }
+    ThreadAnchor { anchor, outcome }
 }
 
 pub(crate) fn malformed_record() -> Error {

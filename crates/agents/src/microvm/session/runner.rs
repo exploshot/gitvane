@@ -139,6 +139,15 @@ impl RunBackendHandle for RunnerVmHandle {
         let session = Arc::clone(&self.session);
         Box::pin(async move { session.open_host_mcp_channel(run_id, fence, RELAY_PORT).await })
     }
+    fn open_shell(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+        size: VmShellSize,
+    ) -> AgentRunFuture<VmShell> {
+        let session = Arc::clone(&self.session);
+        Box::pin(async move { session.open_shell(run_id, fence, size).await })
+    }
     fn session_id(&self) -> MicroVmSessionId {
         self.session.description().session_id.clone()
     }

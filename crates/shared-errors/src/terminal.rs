@@ -22,4 +22,20 @@ pub enum TerminalError {
     TextRequiresConfirmation,
     #[error("terminal paste needing confirmation is too large to preview")]
     PasteTooLarge,
+    #[error("this image has no terminal")]
+    NoGuestImageSupport,
+    #[error("the run has no running agent to open a terminal beside")]
+    RunNotReady,
+    #[error("the run ended")]
+    RunEnded,
+    #[error("the run already has a terminal")]
+    ShellBusy,
+    #[error("the run's virtual machine could not start a shell")]
+    GuestShellFailed,
+    #[error("the run has no virtual machine")]
+    NoMicroVm,
+    #[error("the run uses an account of another person")]
+    NotOwnAccount,
+    #[error("another process owns the run's virtual machine")]
+    NotThisProcess,
 }

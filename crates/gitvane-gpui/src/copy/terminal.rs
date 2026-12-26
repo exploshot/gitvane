@@ -107,6 +107,18 @@ pub const TERMINAL_LINK_PATH_REFUSED: &str =
 pub const TERMINAL_PANEL_HEIGHT_LOAD_FAILED: &str = "The terminal panel size could not be loaded";
 pub const TERMINAL_PANEL_HEIGHT_SAVE_FAILED: &str = "The terminal panel size could not be saved";
 
+pub const TERMINAL_VM_NO_IMAGE_SUPPORT: &str = "This image has no terminal";
+pub const TERMINAL_VM_RUN_NOT_READY: &str =
+    "A terminal can be opened while the agent is running, not before and not after";
+pub const TERMINAL_VM_RUN_ENDED: &str = "The run ended";
+pub const TERMINAL_VM_BUSY: &str = "This run already has a terminal";
+pub const TERMINAL_VM_SHELL_FAILED: &str = "The virtual machine could not start a shell";
+pub const TERMINAL_VM_NONE: &str = "This run has no virtual machine";
+pub const TERMINAL_VM_NOT_OWN_ACCOUNT: &str =
+    "A terminal can only be opened in a run on your own account";
+pub const TERMINAL_VM_OTHER_PROCESS: &str =
+    "This run's virtual machine belongs to another GitVane process";
+
 pub fn terminal_error_message(error: &Error) -> &'static str {
     let Error::Terminal { reason } = error else {
         return TERMINAL_SPAWN_FAILED;
@@ -122,5 +134,13 @@ pub fn terminal_error_message(error: &Error) -> &'static str {
         TerminalError::InvalidGridSize => TERMINAL_INVALID_GRID_SIZE,
         TerminalError::TextRequiresConfirmation => TERMINAL_TEXT_REQUIRES_CONFIRMATION,
         TerminalError::PasteTooLarge => TERMINAL_PASTE_TOO_LARGE,
+        TerminalError::NoGuestImageSupport => TERMINAL_VM_NO_IMAGE_SUPPORT,
+        TerminalError::RunNotReady => TERMINAL_VM_RUN_NOT_READY,
+        TerminalError::RunEnded => TERMINAL_VM_RUN_ENDED,
+        TerminalError::ShellBusy => TERMINAL_VM_BUSY,
+        TerminalError::GuestShellFailed => TERMINAL_VM_SHELL_FAILED,
+        TerminalError::NoMicroVm => TERMINAL_VM_NONE,
+        TerminalError::NotOwnAccount => TERMINAL_VM_NOT_OWN_ACCOUNT,
+        TerminalError::NotThisProcess => TERMINAL_VM_OTHER_PROCESS,
     }
 }

@@ -30,6 +30,8 @@ mod protocol;
 mod session;
 #[path = "share.rs"]
 mod share;
+#[path = "shell.rs"]
+mod shell;
 #[path = "task_protocol.rs"]
 mod task_protocol;
 mod vendor_auth_probe;

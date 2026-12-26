@@ -1,6 +1,6 @@
 use crate::AccountLease;
 use crate::host_launch::PreparedLaneLaunch;
-use crate::microvm::session::McpHostChannel;
+use crate::microvm::session::{McpHostChannel, VmShell, VmShellSize};
 use crate::session_event_sequence::is_valid_next_session_event;
 use crate::{
     PublicationPermit, RepositoryLeaseFence, RepositoryLeasePermit, WorkerProcessLimits,
@@ -13,7 +13,7 @@ use git_engine::{
 };
 use shared_errors::{
     AgentRunError, AgentToolingRejection, Error, InvalidRequestSite, MicroVmRefusal, MicroVmStage,
-    Result,
+    Result, TerminalError,
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunStep, IsolationClass, RunAttempt, RunFailure,
@@ -360,6 +360,15 @@ pub trait RunBackendHandle: Send + Sync {
         let _ = (run_id, fence);
         Box::pin(async { Err(Error::AgentTooling { reason: AgentToolingRejection::Denied }) })
     }
+    fn open_shell(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+        size: VmShellSize,
+    ) -> AgentRunFuture<VmShell> {
+        let _ = (run_id, fence, size);
+        Box::pin(async { Err(Error::Terminal { reason: TerminalError::NoMicroVm }) })
+    }
     fn send_inbox_doorbell(
         &self,
         run_id: AgentRunId,
@@ -391,6 +400,14 @@ impl RunHandle {
         fence: RepositoryLeaseFence,
     ) -> AgentRunFuture<McpHostChannel> {
         self.runner.open_host_mcp_channel(self.run_id, fence)
+    }
+
+    pub fn open_shell(
+        &self,
+        fence: RepositoryLeaseFence,
+        size: VmShellSize,
+    ) -> AgentRunFuture<VmShell> {
+        self.runner.open_shell(self.run_id, fence, size)
     }
 
     pub fn send_inbox_doorbell(

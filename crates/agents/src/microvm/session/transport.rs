@@ -77,6 +77,35 @@ pub fn clear_idle_read_timeout(
     Ok(())
 }
 
+impl NativeGuestTransport {
+    fn open_relay(
+        &self,
+        backend: &BackendHandle,
+        channel: GuestChannel,
+        hello: &[u8],
+    ) -> Result<Box<dyn VmStream>> {
+        let (id, nonce) = self.peer()?;
+        let mut stream = backend.connect_vsock(RELAY_PORT)?;
+        let sequence = self
+            .outbound_sequence
+            .fetch_add(OUTPUT_SEQUENCE_STEP, Ordering::AcqRel)
+            .checked_add(OUTPUT_SEQUENCE_STEP)
+            .ok_or_else(|| failed(MicroVmStage::Stream, &id))?;
+        let frame = GuestFrame::new(
+            channel,
+            id.clone(),
+            nonce,
+            sequence,
+            hello.to_vec(),
+            FrameLimits::default(),
+        )?;
+        stream
+            .write_all(&frame.encode(FrameLimits::default())?)
+            .map_err(|_| failed(MicroVmStage::Stream, &id))?;
+        Ok(stream)
+    }
+}
+
 impl GuestTransport for NativeGuestTransport {
     fn handshake(
         &self,
@@ -316,25 +345,11 @@ impl GuestTransport for NativeGuestTransport {
     }
 
     fn open_mcp(&self, backend: &BackendHandle, hello: &[u8]) -> Result<Box<dyn VmStream>> {
-        let (id, nonce) = self.peer()?;
-        let mut stream = backend.connect_vsock(RELAY_PORT)?;
-        let sequence = self
-            .outbound_sequence
-            .fetch_add(OUTPUT_SEQUENCE_STEP, Ordering::AcqRel)
-            .checked_add(OUTPUT_SEQUENCE_STEP)
-            .ok_or_else(|| failed(MicroVmStage::Stream, &id))?;
-        let frame = GuestFrame::new(
-            GuestChannel::Mcp,
-            id.clone(),
-            nonce,
-            sequence,
-            hello.to_vec(),
-            FrameLimits::default(),
-        )?;
-        stream
-            .write_all(&frame.encode(FrameLimits::default())?)
-            .map_err(|_| failed(MicroVmStage::Stream, &id))?;
-        Ok(stream)
+        self.open_relay(backend, GuestChannel::Mcp, hello)
+    }
+
+    fn open_shell(&self, backend: &BackendHandle, hello: &[u8]) -> Result<Box<dyn VmStream>> {
+        self.open_relay(backend, GuestChannel::Shell, hello)
     }
 
     fn start_egress(

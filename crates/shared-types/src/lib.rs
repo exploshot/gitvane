@@ -1511,6 +1511,7 @@ pub struct HistorySearchOutcome {
     pub hits: Vec<HistorySearchHit>,
     pub examined: u32,
     pub unread: u32,
+    pub older_absent: bool,
     pub truncated: bool,
 }
 

@@ -8,6 +8,7 @@ use shared_types::{
 };
 
 use crate::promisor::promisor_remote;
+use crate::purge_repack::shallow_boundaries;
 use crate::repository::{FirstParentTreeError, first_parent_tree, git_err, open_repository};
 use crate::validation::validated_diff_path;
 
@@ -49,7 +50,13 @@ pub fn search_history(
     {
         hits.push(search_hit(&commit)?);
         if request.pattern.len() == commit.id().to_string().len() {
-            return Ok(HistorySearchOutcome { hits, examined: 1, unread: 0, truncated: false });
+            return Ok(HistorySearchOutcome {
+                hits,
+                examined: 1,
+                unread: 0,
+                older_absent: false,
+                truncated: false,
+            });
         }
     }
     let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
@@ -58,7 +65,13 @@ pub fn search_history(
     match walk.push_head() {
         Ok(()) => (),
         Err(error) if error.code() == ErrorCode::UnbornBranch => {
-            return Ok(HistorySearchOutcome { hits, examined: 0, unread: 0, truncated: false });
+            return Ok(HistorySearchOutcome {
+                hits,
+                examined: 0,
+                unread: 0,
+                older_absent: false,
+                truncated: false,
+            });
         }
         Err(error) => return Err(git_err(OPERATION, error)),
     }
@@ -66,6 +79,8 @@ pub fn search_history(
     let absent = |error: &git2::Error| partial && error.code() == ErrorCode::NotFound;
     let mut examined = 0;
     let mut unread = 0;
+    let cut = shallow_boundaries(&repo)?;
+    let mut older_absent = false;
     let mut truncated = false;
     for next in walk {
         if examined == MAX_HISTORY_SEARCH_COMMITS || hits.len() == MAX_HISTORY_SEARCH_HITS {
@@ -76,6 +91,7 @@ pub fn search_history(
         let oid = next.map_err(|error| git_err(OPERATION, error))?;
         let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
         examined += 1;
+        older_absent |= cut.contains(&oid);
         if commit.parent_count() > 1 || hits.first().is_some_and(|hit| hit.sha == oid.to_string()) {
             continue;
         }
@@ -124,7 +140,7 @@ pub fn search_history(
         }
     }
     progress(examined, &hits)?;
-    Ok(HistorySearchOutcome { hits, examined, unread, truncated })
+    Ok(HistorySearchOutcome { hits, examined, unread, older_absent, truncated })
 }
 
 fn first_parent_diff<'repo>(

@@ -433,7 +433,9 @@ fn commit_messages(path: &str, base_oid: &str, head_oid: &str) -> Result<Vec<Str
             .filter(|commit| !commit.is_merge)
             .map(|commit| commit.message)
             .collect()),
-        Err(error @ (Error::OutputLimitExceeded { .. } | Error::Git { .. })) => {
+        Err(
+            error @ (Error::OutputLimitExceeded { .. } | Error::Git { .. } | Error::HistoryNotHere),
+        ) => {
             tracing::warn!(code = error.code(), "commit messages are not usable as description");
             Ok(Vec::new())
         }

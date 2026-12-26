@@ -6,6 +6,7 @@ use shared_types::{DiffTarget, MissingContents};
 
 use crate::GitEnvironmentPolicy;
 use crate::credentials::{CredentialSource, RemoteIntent};
+use crate::history_search::MAX_HISTORY_SEARCH_COMMITS;
 use crate::promisor::{Demand, Promisor, configured, promisor_remote};
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_diff_path;
@@ -134,23 +135,33 @@ impl<'a> Request<'a> {
 
     fn history(&self, revision: &str, path: Option<&str>) -> Result<usize, Error> {
         let mut walk = self.repo.revwalk().map_err(failed)?;
-        walk.set_sorting(Sort::TOPOLOGICAL).map_err(failed)?;
+        let searched = path.is_none();
+        walk.set_sorting(if searched { Sort::TOPOLOGICAL | Sort::TIME } else { Sort::TOPOLOGICAL })
+            .map_err(failed)?;
         let tip = self.repo.revparse_single(revision).map_err(failed)?;
         walk.push(tip.peel_to_commit().map_err(failed)?.id()).map_err(failed)?;
         let mut commits = Vec::new();
-        for oid in walk {
-            commits.push(self.repo.find_commit(oid.map_err(failed)?).map_err(failed)?);
+        for (position, oid) in (0u32..).zip(walk) {
+            self.demand.check()?;
+            if searched && position == MAX_HISTORY_SEARCH_COMMITS {
+                break;
+            }
+            let commit = self.repo.find_commit(oid.map_err(failed)?).map_err(failed)?;
+            if searched && commit.parent_count() > 1 {
+                continue;
+            }
+            commits.push(commit);
         }
-        let trees = self.fetch(commits.iter().map(git2::Commit::tree_id).collect())?;
+        let trees = self.trees(commits.iter().flat_map(|commit| {
+            std::iter::once(commit.tree_id()).chain(commit.parents().map(|parent| parent.tree_id()))
+        }))?;
         let mut tracked = path
             .map(validated_diff_path)
             .transpose()?
             .map(|path| BTreeSet::from([path.as_os_str().as_encoded_bytes().to_vec()]));
         let mut wanted = BTreeSet::new();
         for commit in &commits {
-            if (self.demand.cancelled)() {
-                break;
-            }
+            self.demand.check()?;
             let current = self.tree(Some(commit.tree_id()))?;
             let mut parents =
                 commit.parents().map(|parent| Some(parent.tree_id())).collect::<Vec<_>>();

@@ -90,6 +90,7 @@ fn issue(model: &mut GraphModel) -> PageRequest {
 fn outcome(hits: usize, truncated: bool) -> HistorySearchOutcome {
     HistorySearchOutcome {
         unread: 0,
+        older_absent: false,
         hits: (0..hits)
             .map(|index| HistorySearchHit { sha: sha(index), summary: format!("commit {index}") })
             .collect(),

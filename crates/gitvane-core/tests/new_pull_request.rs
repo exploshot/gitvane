@@ -1,13 +1,23 @@
 use std::path::Path;
+use std::sync::Arc;
 
+use gitvane_core::cli_provider::LinkedAccount;
+use gitvane_core::guarded_pull_request::{PreparedPullRequest, PullRequestProposal};
 use gitvane_core::new_pull_request::{
     may_have_been_created, pull_request_template, pull_request_template_choices,
 };
 use gitvane_core::repository_provider_links::{
     published_snapshot, snapshot_remote_branch_review_at,
 };
+use providers::contract::auth::ApiToken;
 use shared_errors::{DispatchPhase, Error};
-use shared_types::provider::ProviderKind;
+use shared_types::provider::{
+    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+};
+use store::{
+    CredentialReference, ProviderAccountRecord, ProviderHost, RecordId, StoredDeployment,
+    StoredProviderKind,
+};
 
 fn commit(repository: &git2::Repository, files: &[(&str, &str)]) -> String {
     let root = repository.workdir().expect("workdir").to_path_buf();
@@ -98,4 +108,75 @@ fn a_branch_that_was_never_pushed_is_said_to_need_a_push() {
         matches!(&refused, shared_errors::Error::BranchNotPushed { remote, branch } if remote == "origin" && branch == "feature"),
         "{refused}"
     );
+}
+
+fn linked_account() -> LinkedAccount {
+    let web_origin = "https://github.com:443".to_owned();
+    LinkedAccount {
+        profile: ProviderProfile {
+            account: ProviderAccount {
+                connection_id: "github|https://api.github.com:443|1".to_owned(),
+                kind: ProviderKind::GitHub,
+                deployment: ProviderDeployment::Cloud,
+                account_id: "1".to_owned(),
+                login: "author".to_owned(),
+                api_origin: "https://api.github.com:443".to_owned(),
+                web_origin: web_origin.clone(),
+                server_version: None,
+            },
+            token_kind: ProviderTokenKind::PersonalAccess,
+            proxy: None,
+            trusted_root_pem: None,
+            oauth: None,
+        },
+        account: ProviderAccountRecord {
+            id: RecordId::generate().expect("record id"),
+            provider_kind: StoredProviderKind::GitHub,
+            deployment: StoredDeployment::Cloud,
+            host: ProviderHost::parse("github.com").expect("host"),
+            origin: web_origin,
+            remote_account_id: "1".to_owned(),
+            credential_reference: CredentialReference::parse("keychain:credential-1")
+                .expect("reference"),
+            login: None,
+        },
+        full_path: "group/project".to_owned(),
+        linked_remote_id: None,
+    }
+}
+
+#[tokio::test]
+async fn a_shallow_clone_that_lacks_commits_of_the_branch_still_gets_a_description() {
+    let (root, checkout) = test_support::shallow_merge_clone();
+    let url = "https://github.com/group/project.git";
+    test_support::git(&checkout, &["remote", "set-url", "origin", url]);
+    let data = root.path().join("data");
+    std::fs::create_dir(&data).expect("data directory");
+    let sql = Arc::new(store::open_app_sql_store(&data).expect("SQL store"));
+    let proposal = PullRequestProposal {
+        head_branch: "feature".to_owned(),
+        head_oid: test_support::git(&checkout, &["rev-parse", "origin/feature"]),
+        base_branch: Some("main".to_owned()),
+        stack_parent: None,
+        remote_name: None,
+        title: "Feature".to_owned(),
+        body: String::new(),
+        draft: false,
+    };
+    let git_directory = std::fs::canonicalize(checkout.join(".git")).expect("git directory");
+    let token = ApiToken::new("fixture-token").expect("token");
+    let mut prepared = PreparedPullRequest::prepare(
+        &sql,
+        linked_account(),
+        Some(token),
+        git_directory,
+        None,
+        proposal,
+    )
+    .await
+    .expect("prepared");
+
+    prepared.describe_from_repository(&checkout, None).await.expect("description");
+
+    assert!(prepared.creation().body.is_empty(), "{}", prepared.creation().body);
 }

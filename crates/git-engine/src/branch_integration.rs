@@ -24,7 +24,7 @@ use shared_types::{
 };
 
 use crate::{
-    StructuralPolicy, list_worktrees,
+    GitEnvironmentPolicy, StructuralPolicy, list_worktrees,
     rebase::{
         abort_rebase, build_rebase_plan, cleanup_rebase_session, continue_rebase_plan,
         execute_rebase_with_reflog, list_rebase_recoveries,
@@ -139,7 +139,7 @@ fn settle_merge_state(repo: &Repository) -> Result<(), Error> {
     repo.cleanup_state().map_err(|error| git_err(OPERATION, error))?;
     crate::operation_state::remove_worktree_ref(
         repo,
-        crate::GitEnvironmentPolicy::ScrubInherited,
+        GitEnvironmentPolicy::ScrubInherited,
         crate::operation_state::WorktreeRef::AutoMerge,
     )
 }
@@ -749,7 +749,7 @@ fn restore_checkout(
     repo: &Repository,
     result: Oid,
     previous: Oid,
-    environment: crate::GitEnvironmentPolicy,
+    environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let applied = repo
         .find_commit(result)
@@ -848,7 +848,7 @@ fn abort_filtered_merge(repo: &Repository) -> Result<(), Error> {
         .workdir()
         .and_then(Path::to_str)
         .ok_or_else(|| Error::Validation { reason: NON_UTF8_WORKTREE_PATH.to_owned() })?;
-    crate::merge::abort_merge(path, crate::GitEnvironmentPolicy::ScrubInherited).map(|_| ())
+    crate::merge::abort_merge(path, GitEnvironmentPolicy::ScrubInherited).map(|_| ())
 }
 
 fn publish_result(
@@ -857,7 +857,7 @@ fn publish_result(
     branch_ref: &str,
     previous: Oid,
     result: Oid,
-    environment: crate::GitEnvironmentPolicy,
+    environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let current = checked_out_path(&list_worktrees(repo_path)?, branch_ref)?
         .map(|path| same_path(Path::new(path), current_path(repo)?))
@@ -939,7 +939,7 @@ fn fast_forward(
     source: Oid,
     target: Oid,
     moved: u32,
-    environment: crate::GitEnvironmentPolicy,
+    environment: GitEnvironmentPolicy,
 ) -> Result<BranchIntegrationOutcome, Error> {
     let moved_ids = source_commits(repo, source, target)?;
     publish_result(repo, repo_path, &request.target_ref, target, source, environment)?;
@@ -1063,7 +1063,7 @@ pub fn continue_branch_integration_rebase(
     source_worktree_path: &str,
     request: &BranchIntegrationRequest,
     pause: RebasePause,
-    environment: crate::GitEnvironmentPolicy,
+    environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<BranchIntegrationOutcome, Error> {
     if request.operation != BranchIntegrationOperation::Rebase {
@@ -1141,7 +1141,7 @@ pub fn abort_branch_integration_rebase(
     source_worktree_path: &str,
     request: &BranchIntegrationRequest,
     pause: RebasePause,
-    environment: crate::GitEnvironmentPolicy,
+    environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     if request.operation != BranchIntegrationOperation::Rebase {
         return Err(refusal(BranchIntegrationRejection::InvalidPair));
@@ -1227,7 +1227,9 @@ fn merge(
             let mut worktree_index = worktree.index().map_err(|error| git_err(OPERATION, error))?;
             structural_replay::record_stop_files(&worktree, mode.environment, &worktree_index)?;
             if worktree_index.has_conflicts() && mode.policy.is_enabled() {
-                structural_replay::resolve_merge_conflicts(&worktree, &mut worktree_index)?;
+                let resolved =
+                    structural_replay::resolve_merge_conflicts(&worktree, &mut worktree_index)?;
+                record_resolutions(&worktree, mode.environment, resolved);
             }
             Ok((path.to_owned(), conflict_paths(&worktree_index)?))
         })();
@@ -1271,7 +1273,7 @@ fn merge(
 
 #[derive(Clone, Copy)]
 struct IntegrationMode {
-    environment: crate::GitEnvironmentPolicy,
+    environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 }
 
@@ -1357,7 +1359,7 @@ fn rebase(
 pub fn integrate_branches(
     repo_path: &str,
     request: &BranchIntegrationRequest,
-    environment: crate::GitEnvironmentPolicy,
+    environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<BranchIntegrationOutcome, Error> {
     let request = &BranchIntegrationRequest {
@@ -1576,6 +1578,15 @@ fn require_merge_session(
     Ok((worktree, source, target, temporary))
 }
 
+fn record_resolutions(
+    worktree: &Repository,
+    environment: GitEnvironmentPolicy,
+    resolved: Vec<String>,
+) {
+    let paths: Vec<Vec<u8>> = resolved.into_iter().map(String::into_bytes).collect();
+    crate::sequence_state::record_automatic_resolutions(worktree, environment, &paths);
+}
+
 pub fn continue_branch_integration_merge(
     repo_path: &str,
     worktree_path: &str,
@@ -1586,7 +1597,8 @@ pub fn continue_branch_integration_merge(
         require_merge_session(repo_path, worktree_path, request)?;
     let mut index = worktree.index().map_err(|error| git_err(OPERATION, error))?;
     if index.has_conflicts() && policy.is_enabled() {
-        structural_replay::resolve_untouched_merge_conflicts(&worktree, &mut index)?;
+        let resolved = structural_replay::resolve_untouched_merge_conflicts(&worktree, &mut index)?;
+        record_resolutions(&worktree, GitEnvironmentPolicy::ScrubInherited, resolved);
     }
     if index.has_conflicts() {
         return Err(Error::Validation { reason: UNRESOLVED_MERGE_CONFLICTS.to_owned() });

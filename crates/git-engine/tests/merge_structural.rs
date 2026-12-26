@@ -390,3 +390,61 @@ fn continue_rebase_keeps_a_file_edited_by_hand() {
     assert!(matches!(error, shared_errors::Error::RebaseConflict { .. }), "{error:?}");
     assert_eq!(std::fs::read_to_string(sequencer_path.join(PATH)).unwrap(), RESOLVED_CONTENT);
 }
+
+#[test]
+fn continue_native_rebase_keeps_a_file_edited_by_hand() {
+    common::configure_real_structural_helper();
+    let (directory, repo) = scenario("rs_adjacent_functions");
+    let root = directory.path();
+    test_support::configure_identity(&repo, "Rebase Fixture", "rebase@example.invalid");
+    let path = root.to_str().unwrap();
+    let environment = git_engine::GitEnvironmentPolicy::ScrubInherited;
+    let upstream = repo.revparse_single(BRANCH).unwrap().id().to_string();
+    let head = repo.head().unwrap().target().unwrap().to_string();
+    git_engine::run_native_rebase(
+        path,
+        &upstream,
+        &head,
+        environment,
+        git_engine::StructuralPolicy::Disabled,
+    )
+    .unwrap_err();
+    std::fs::write(root.join(PATH), RESOLVED_CONTENT).unwrap();
+
+    let error = git_engine::continue_native_rebase(
+        path,
+        environment,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap_err();
+
+    assert!(matches!(error, shared_errors::Error::RebaseConflict { .. }), "{error:?}");
+    assert_eq!(std::fs::read_to_string(root.join(PATH)).unwrap(), RESOLVED_CONTENT);
+}
+
+#[test]
+fn a_recorded_resolution_is_not_replaced_by_a_structural_one() {
+    common::configure_real_structural_helper();
+    let (directory, repo) = scenario("rs_adjacent_functions");
+    let root = directory.path();
+    test_support::configure_identity(&repo, "Rebase Fixture", "rebase@example.invalid");
+    test_support::git(root, &["config", "rerere.enabled", "true"]);
+    let stopped = test_support::git_command(root).args(["merge", BRANCH]).output().unwrap();
+    assert!(!stopped.status.success());
+    std::fs::write(root.join(PATH), RESOLVED_CONTENT).unwrap();
+    test_support::git(root, &["commit", "-qam", "resolved"]);
+    test_support::git(root, &["reset", "-q", "--hard", "HEAD~1"]);
+    let upstream = repo.revparse_single(BRANCH).unwrap().id().to_string();
+    let head = repo.head().unwrap().target().unwrap().to_string();
+
+    git_engine::run_native_rebase(
+        root.to_str().unwrap(),
+        &upstream,
+        &head,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap_err();
+
+    assert_eq!(std::fs::read_to_string(root.join(PATH)).unwrap(), RESOLVED_CONTENT);
+}

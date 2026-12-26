@@ -7,12 +7,14 @@ use shared_errors::{Error, Result};
 use std::path::Path;
 
 use crate::GitEnvironmentPolicy;
+use crate::conflict_leftovers::marker_lines;
 use crate::operation_state::{WorktreeRef, worktree_ref_target, write_worktree_ref};
 use crate::repository::git_err;
 use crate::structural_helper::{StructuralBlobs, StructuralResolution, resolve_structurally};
 use crate::structural_identity::{EntityKey, RegionIndex, index_triplet};
 use crate::structural_parse::{StructuralParseOutcome, parse_structural_triplet_with_cancel};
 
+const OPENING_MARKER: &[u8] = b"<";
 const OPERATION: &str = "stack_restack_structural";
 const INDEX_STAGE_MASK: u16 = 0x3000;
 const NO_WORKTREE: &str = "structural conflicts need a worktree";
@@ -55,6 +57,9 @@ pub(crate) fn record_stop_files(
         repository.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKTREE.to_owned() })?;
     let mut written =
         Index::new_ext(repository.object_format()).map_err(|error| git_err(OPERATION, error))?;
+    for entry in index.iter().filter(|entry| entry.flags & INDEX_STAGE_MASK == 0) {
+        written.add(&entry).map_err(|error| git_err(OPERATION, error))?;
+    }
     for conflict in index.conflicts().map_err(|error| git_err(OPERATION, error))? {
         let Some(mut entry) = conflict.map_err(|error| git_err(OPERATION, error))?.our else {
             continue;
@@ -182,11 +187,18 @@ fn resolve_merge_conflicts_with_checkout(
     Ok(paths)
 }
 
+// A recorded text without conflict markers is a resolution rerere replayed.
 fn differs_from(repository: &Repository, tree: &Tree<'_>, path: &str) -> Result<bool> {
-    match tree.get_path(Path::new(path)) {
-        Ok(_) => {}
+    let entry = match tree.get_path(Path::new(path)) {
+        Ok(entry) => entry,
         Err(error) if error.code() == ErrorCode::NotFound => return Ok(true),
         Err(error) => return Err(git_err(OPERATION, error)),
+    };
+    let recorded = repository.find_blob(entry.id()).map_err(|error| git_err(OPERATION, error))?;
+    let marked = marker_lines(OPENING_MARKER, recorded.content())
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    if marked.is_empty() {
+        return Ok(true);
     }
     let mut options = DiffOptions::new();
     options.pathspec(path).disable_pathspec_match(true);

@@ -830,3 +830,23 @@ fn a_filtered_change_on_the_target_only_does_not_refuse_a_text_conflict() {
     let asset = std::fs::read_to_string(fixture.path.join(ASSET)).expect("target asset");
     assert_eq!(asset, "two\n");
 }
+
+#[test]
+fn a_stopped_integration_records_the_files_without_conflict_too() {
+    let fixture = Fixture::new();
+    let main = commit(
+        &fixture.repository,
+        MAIN,
+        &[fixture.base],
+        &[(FILE, MAIN_CONTENT), (OTHER, MAIN_CONTENT)],
+        "main conflict",
+    );
+    checkout(&fixture.repository);
+
+    fixture
+        .integrate(&fixture.request(MAIN, main, BranchIntegrationOperation::Merge))
+        .expect("conflict outcome");
+
+    let recorded = fixture.repository.revparse_single("AUTO_MERGE").unwrap().peel_to_tree();
+    assert!(recorded.unwrap().get_name(OTHER).is_some());
+}

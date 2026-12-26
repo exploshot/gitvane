@@ -20,7 +20,7 @@ use crate::atoms::{ActionHandler, ScrollRegion, TextInput, text_input};
 use crate::copy;
 use crate::element_ids::{CONFLICT_RESULT_EDITOR_ID, KEY_DOWN, KEY_RIGHT, KEY_UP, KEY_Z};
 use crate::jobs::{JobAction, JobOutcome, is_endpoint_unsupported, track};
-use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction};
 use crate::model::{
     ConflictFile, ConflictScope, ConflictsModel, ContextAction, ContextCommand,
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, OperationAction, OperationContext,
@@ -650,24 +650,29 @@ impl RepositoryView {
         });
     }
 
-    pub(super) fn report_left_behind(&mut self, moved: Vec<String>, cx: &mut Context<Self>) {
+    pub(super) fn report_left_behind(
+        &mut self,
+        moved: Vec<(String, Option<String>)>,
+        cx: &mut Context<Self>,
+    ) {
         if moved.is_empty() {
             return;
         }
         let reads: Vec<_> = moved
             .into_iter()
-            .map(|submodule_path| {
-                self.runtime.read_operation(
+            .map(|(submodule_path, earlier)| {
+                let read = self.runtime.read_operation(
                     self.path.clone(),
                     ReadOperation::SubmoduleInspection { submodule_path },
                     ReadResult::into_inspect_submodule,
-                )
+                );
+                (earlier, read)
             })
             .collect();
         let inspecting = async move {
             let mut found = Vec::with_capacity(reads.len());
-            for read in reads {
-                found.push(read.await?);
+            for (earlier, read) in reads {
+                found.push((earlier, read.await?));
             }
             Ok::<_, Error>(found)
         };
@@ -681,40 +686,44 @@ impl RepositoryView {
         });
     }
 
-    fn offer_submodule_update(&mut self, found: &[SubmoduleInspection], cx: &mut Context<Self>) {
+    fn offer_submodule_update(
+        &mut self,
+        found: &[(Option<String>, SubmoduleInspection)],
+        cx: &mut Context<Self>,
+    ) {
         let behind = |wanted: LeftBehind| -> Vec<String> {
             found
                 .iter()
-                .filter(|inspection| inspection.checkout.left_behind() == Some(wanted))
-                .map(|inspection| inspection.entry.path.clone())
+                .filter(|(earlier, inspection)| {
+                    inspection.checkout.left_behind(earlier.as_deref()) == Some(wanted)
+                })
+                .map(|(_, inspection)| inspection.entry.path.clone())
                 .collect()
         };
-        let held = behind(LeftBehind::HoldsChanges);
-        if !held.is_empty() {
-            self.warn(copy::submodules_held(&held), None, cx);
-        }
         let paths = behind(LeftBehind::Updatable);
-        if paths.is_empty() {
-            return;
-        }
-        let line = copy::submodules_behind(&paths);
-        let update = self.retry_action(copy::SUBMODULE_UPDATE, cx, move |view, cx| {
-            let operations = paths
-                .iter()
-                .map(|path| MutationOperation::UpdateSubmoduleToRecordedCommit {
-                    submodule_path: path.clone(),
-                })
-                .collect();
-            let plan = OperationPlan {
-                operations,
-                job: copy::JOB_UPDATING_SUBMODULE,
-                failure: copy::SUBMODULE_UPDATE_FAILED,
-            };
-            view.spawn_plan(plan, cx);
+        let line = copy::submodules_left(&paths, &behind(LeftBehind::LeftAlone));
+        let key = MessageKey {
+            group: copy::SUBMODULES_LEFT_GROUP.to_owned(),
+            kind: MessageKind::RepositorySubmodulesFailed,
+            code: Some(self.path.display().to_string()),
+        };
+        let update = (!paths.is_empty()).then(|| {
+            self.retry_action(copy::SUBMODULE_UPDATE, cx, move |view, cx| {
+                let operations = paths
+                    .iter()
+                    .map(|path| MutationOperation::UpdateSubmoduleToRecordedCommit {
+                        submodule_path: path.clone(),
+                    })
+                    .collect();
+                let plan = OperationPlan {
+                    operations,
+                    job: copy::JOB_UPDATING_SUBMODULE,
+                    failure: copy::SUBMODULE_UPDATE_FAILED,
+                };
+                view.spawn_plan(plan, cx);
+            })
         });
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(MessageSeverity::Warning, line, None, Some(update), cx)
-        });
+        self.messages.update(cx, |messages, cx| messages.replace_warning(key, line, update, cx));
     }
 
     pub(super) fn announce_local_changes(

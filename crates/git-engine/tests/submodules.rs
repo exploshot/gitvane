@@ -1291,10 +1291,19 @@ fn a_submodule_left_at_the_earlier_commit_is_named_and_updatable_only_when_clean
     fixture.stage_gitlink(ALPHA_PATH, synthetic_oid(7));
     fixture.commit_parent();
 
-    assert_eq!(fixture.list().repinned(&earlier), [ALPHA_PATH]);
+    let moved = fixture.list().repinned(&earlier);
+    let [(path, Some(before))] = moved.as_slice() else {
+        panic!("one moved submodule with its earlier pin: {moved:?}");
+    };
+    assert_eq!(path, ALPHA_PATH);
     assert!(fixture.list().repinned(&fixture.list()).is_empty());
-    let left = || fixture.inspect(ALPHA_PATH).checkout.left_behind();
+    let left = || fixture.inspect(ALPHA_PATH).checkout.left_behind(Some(before));
     assert_eq!(left(), Some(shared_types::LeftBehind::Updatable));
-    write_file(&fixture.parent_path().join(ALPHA_PATH), CHILD_FILE, "edited\n");
-    assert_eq!(left(), Some(shared_types::LeftBehind::HoldsChanges));
+    let alpha = fixture.parent_path().join(ALPHA_PATH);
+    write_file(&alpha, CHILD_FILE, "edited\n");
+    assert_eq!(left(), Some(shared_types::LeftBehind::LeftAlone));
+    let child = Repository::open(&alpha).unwrap();
+    test_support::stage(&child, CHILD_FILE);
+    commit(&child, "own commit\n");
+    assert_eq!(left(), Some(shared_types::LeftBehind::LeftAlone));
 }

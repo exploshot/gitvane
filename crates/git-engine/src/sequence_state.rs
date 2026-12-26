@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::Read;
 
-use git2::{ErrorCode, Oid, Repository, RepositoryState, Status, StatusOptions};
+use git2::{ErrorCode, FileMode, Oid, Repository, RepositoryState};
 use shared_errors::{Error, render_conflict_location};
 
 use crate::repository::git_err;
@@ -20,14 +20,6 @@ const MAX_SEQUENCE_START_BYTES: u64 = 80;
 const MAX_RECOVERY_PATH_CHARS: usize = 200;
 const IN_THE_WAY_OPERATION: &str = "changes_in_the_way";
 const IN_THE_WAY: &str = "commit or stash first: local changes are in the way";
-const STAGED: Status = Status::from_bits_retain(
-    Status::INDEX_NEW.bits()
-        | Status::INDEX_MODIFIED.bits()
-        | Status::INDEX_DELETED.bits()
-        | Status::INDEX_RENAMED.bits()
-        | Status::INDEX_TYPECHANGE.bits()
-        | Status::CONFLICTED.bits(),
-);
 
 pub(crate) fn recovery_failure_detail(
     repo: &Repository,
@@ -95,12 +87,14 @@ pub(crate) fn changes_in_the_way(
     picked: &[(Oid, usize)],
 ) -> Result<Option<String>, Error> {
     let failed = |error| git_err(IN_THE_WAY_OPERATION, error);
-    let mut options = StatusOptions::new();
-    options.include_untracked(false).exclude_submodules(true).update_index(false);
-    let statuses = repo.statuses(Some(&mut options)).map_err(failed)?;
-    if statuses.is_empty() {
-        return Ok(None);
-    }
+    let head = crate::commit::head_commit(repo)?;
+    let tree = head.map(|head| head.tree()).transpose().map_err(failed)?;
+    let staged = repo.diff_tree_to_index(tree.as_ref(), None, None).map_err(failed)?;
+    let mut blocking: BTreeSet<Vec<u8>> = staged
+        .deltas()
+        .filter_map(|delta| delta.new_file().path_bytes().map(<[u8]>::to_vec))
+        .collect();
+    let edited = crate::status::edited_paths(repo, false)?;
     let mut touched = BTreeSet::new();
     for (oid, parent) in picked {
         let commit = repo.find_commit(*oid).map_err(failed)?;
@@ -112,14 +106,13 @@ pub(crate) fn changes_in_the_way(
         let diff = repo.diff_tree_to_tree(before.as_ref(), Some(&after), None).map_err(failed)?;
         for delta in diff.deltas() {
             let sides = [delta.old_file(), delta.new_file()];
-            touched.extend(sides.iter().filter_map(|side| side.path_bytes()).map(<[u8]>::to_vec));
+            let files = sides.iter().filter(|side| side.mode() != FileMode::Commit);
+            touched.extend(files.filter_map(|side| side.path_bytes()).map(<[u8]>::to_vec));
         }
     }
-    let blocking: Vec<String> = statuses
-        .iter()
-        .filter(|entry| entry.status().intersects(STAGED) || touched.contains(entry.path_bytes()))
-        .map(|entry| String::from_utf8_lossy(entry.path_bytes()).into_owned())
-        .collect();
+    blocking.extend(edited.into_iter().filter(|path| touched.contains(path)));
+    let blocking: Vec<String> =
+        blocking.iter().map(|path| String::from_utf8_lossy(path).into_owned()).collect();
     Ok((!blocking.is_empty())
         .then(|| format!("{IN_THE_WAY}{}", render_conflict_location(&blocking))))
 }

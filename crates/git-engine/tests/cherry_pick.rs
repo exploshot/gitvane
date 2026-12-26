@@ -13,7 +13,7 @@ use git_engine::{
     cherry_pick_in_progress, continue_cherry_pick, forget_sequence, get_merge_conflicts,
     in_progress_operations, resolve_merge_conflicts, skip_cherry_pick, start_merge,
 };
-use git2::{Oid, Repository, RepositoryState, build::CheckoutBuilder};
+use git2::{FileMode, Oid, Repository, RepositoryState, build::CheckoutBuilder};
 use shared_errors::Error;
 use shared_types::{CherryPickOutcome, ConflictResolution, ConflictResolutionChoice};
 
@@ -401,6 +401,27 @@ fn a_change_the_picked_commit_does_not_touch_stays_and_the_pick_runs() {
         std::fs::read_to_string(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
         DIRTY_CONTENT
     );
+}
+
+#[test]
+fn a_staged_submodule_commit_refuses_several_picks_before_git_starts() {
+    let fixture = fixture("cherry-pick-staged-submodule");
+    let (original, first, second) = clean_sequence(&fixture);
+    let repo = &fixture.local;
+    let mut index = repo.index().unwrap();
+    let mut gitlink = index.get_path(Path::new(TRACKED_FILE), 0).unwrap();
+    gitlink.mode = u32::from(FileMode::Commit);
+    gitlink.id = original;
+    gitlink.path = b"module".to_vec();
+    index.add(&gitlink).unwrap();
+    index.write().unwrap();
+
+    let picks = [first.to_string(), second.to_string()];
+    let result = cherry_pick_commits(path(&fixture), &picks, ENVIRONMENT);
+
+    assert!(matches!(result, Err(Error::Validation { .. })), "{result:?}");
+    assert_eq!(head(repo), original);
+    assert!(!repo.path().join("sequencer").exists());
 }
 
 #[test]

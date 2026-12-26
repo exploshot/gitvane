@@ -8,6 +8,7 @@ use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{LeftBehind, SubmoduleCheckout, SubmoduleHead, SubmoduleListing};
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
@@ -15,6 +16,7 @@ use workspace_runtime::transport::{TransportOperation, TransportResult};
 const LIST_COMMAND: &str = "submodule.list";
 const INSPECT_COMMAND: &str = "submodule.inspect";
 const UNCHECKED_SUBMODULES: &str = "submodules could not be checked";
+const MODULES_FILE: &str = ".gitmodules";
 const INIT_COMMAND: &str = "submodule.init";
 const SYNC_URL_COMMAND: &str = "submodule.sync-url";
 const UPDATE_COMMAND: &str = "submodule.update";
@@ -111,6 +113,12 @@ pub enum SubmoduleCommand {
 }
 
 pub async fn listing(target: &Target) -> Result<SubmoduleListing, Failure> {
+    if let Target::Local(local) = target
+        && let Err(error) = local.path().join(MODULES_FILE).symlink_metadata()
+        && error.kind() == ErrorKind::NotFound
+    {
+        return Ok(SubmoduleListing::default());
+    }
     let result = target.read(ReadOperation::Submodules {}).await?;
     expect_read!(result, Submodules(listing), LIST_COMMAND);
     Ok(listing)
@@ -118,17 +126,17 @@ pub async fn listing(target: &Target) -> Result<SubmoduleListing, Failure> {
 
 async fn left_behind(earlier: &SubmoduleListing, target: &Target) -> Result<Vec<String>, Failure> {
     let mut lines = Vec::new();
-    for path in listing(target).await?.repinned(earlier) {
+    for (path, before) in listing(target).await?.repinned(earlier) {
         let submodule_path = path.clone();
         let result = target.read(ReadOperation::SubmoduleInspection { submodule_path }).await?;
         expect_read!(result, SubmoduleInspection(inspection), INSPECT_COMMAND);
-        lines.extend(inspection.checkout.left_behind().map(|left| match left {
+        lines.extend(inspection.checkout.left_behind(before.as_deref()).map(|left| match left {
             LeftBehind::Updatable => format!(
                 "submodule {path} stayed at its earlier commit; run `gv submodule update {path}`"
             ),
-            LeftBehind::HoldsChanges => format!(
-                "submodule {path} stayed at its earlier commit and holds changes; left as it is"
-            ),
+            LeftBehind::LeftAlone => {
+                format!("submodule {path} is not at the recorded commit and is left as it is")
+            }
         }));
     }
     Ok(lines)
@@ -150,11 +158,9 @@ pub async fn note_left_behind(
     };
     let warning = match output.warning() {
         Some(first) => format!("{first}\n{note}"),
-        None => note.clone(),
+        None => note,
     };
-    let mut output = output.with_warning(Some(warning));
-    output.text.push_str(&format!("{note}\n"));
-    output
+    output.with_warning(Some(warning))
 }
 
 pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Result<Output, Failure> {

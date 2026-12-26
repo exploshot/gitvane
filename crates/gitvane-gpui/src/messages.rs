@@ -1048,6 +1048,21 @@ impl MessageCentre {
         self.push_keyed_in(key, severity, None, summary, detail, cx);
     }
 
+    pub fn replace_warning(
+        &mut self,
+        key: MessageKey,
+        summary: Option<String>,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_key(&key, cx);
+        let Some(summary) = summary else {
+            return;
+        };
+        let origin = MessageOrigin::keyed(key, None);
+        self.publish(origin, MessageSeverity::Warning, summary.into(), None, action, cx);
+    }
+
     pub fn push_keyed_in(
         &mut self,
         key: MessageKey,

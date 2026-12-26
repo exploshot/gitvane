@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubmoduleListing {
     pub entries: Vec<SubmoduleEntry>,
@@ -7,17 +7,25 @@ pub struct SubmoduleListing {
 }
 
 impl SubmoduleListing {
-    pub fn repinned(&self, earlier: &Self) -> Vec<String> {
+    pub fn repinned(&self, earlier: &Self) -> Vec<(String, Option<String>)> {
         self.entries
             .iter()
             .filter(|entry| {
                 entry.presence == SubmodulePresence::Present
+                    && matches!(entry.metadata, SubmoduleMetadata::Configured { .. })
                     && matches!(entry.head_pin, SubmodulePin::Pinned { .. })
                     && !earlier.entries.iter().any(|before| {
                         before.path == entry.path && before.head_pin == entry.head_pin
                     })
             })
-            .map(|entry| entry.path.clone())
+            .map(|entry| {
+                let before = earlier.entries.iter().find(|before| before.path == entry.path);
+                let pin = before.and_then(|before| match &before.head_pin {
+                    SubmodulePin::Pinned { oid } => Some(oid.clone()),
+                    _ => None,
+                });
+                (entry.path.clone(), pin)
+            })
             .collect()
     }
 }
@@ -144,24 +152,28 @@ pub struct SubmoduleInspection {
 }
 
 impl SubmoduleCheckout {
-    pub fn left_behind(&self) -> Option<LeftBehind> {
-        match self {
-            Self::Available { dirty, matches_head_pin: Some(false), .. } => {
-                Some(if *dirty == SubmoduleDirty::Clean {
-                    LeftBehind::Updatable
-                } else {
-                    LeftBehind::HoldsChanges
-                })
+    pub fn left_behind(&self, earlier: Option<&str>) -> Option<LeftBehind> {
+        let Self::Available { head, dirty, matches_head_pin: Some(false), .. } = self else {
+            return None;
+        };
+        let at_earlier = match head {
+            SubmoduleHead::Detached { oid } | SubmoduleHead::Branch { oid, .. } => {
+                earlier == Some(oid.as_str())
             }
-            _ => None,
-        }
+            SubmoduleHead::Unborn => false,
+        };
+        Some(if at_earlier && *dirty == SubmoduleDirty::Clean {
+            LeftBehind::Updatable
+        } else {
+            LeftBehind::LeftAlone
+        })
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeftBehind {
     Updatable,
-    HoldsChanges,
+    LeftAlone,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

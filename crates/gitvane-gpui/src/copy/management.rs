@@ -532,14 +532,16 @@ pub fn blocker_merge_commit(oid: &str) -> String {
 }
 pub const PRUNE_WORKTREES_NEXT_STEP: &str = "Use Prune worktrees.";
 
-pub fn submodules_behind(paths: &[String]) -> String {
-    format!("Submodules stayed at their earlier commit: {}", paths.join(", "))
-}
+pub const SUBMODULES_LEFT_GROUP: &str = "submodules-left";
 
-pub fn submodules_held(paths: &[String]) -> String {
-    format!(
-        "Submodules stayed at their earlier commit and hold changes, so they are left as they \
-         are: {}",
-        paths.join(", ")
-    )
+pub fn submodules_left(behind: &[String], alone: &[String]) -> Option<String> {
+    let parts: Vec<String> = [
+        ("Submodules stayed at their earlier commit", behind),
+        ("Submodules not at the recorded commit, left as they are", alone),
+    ]
+    .into_iter()
+    .filter(|(_, paths)| !paths.is_empty())
+    .map(|(lead, paths)| format!("{lead}: {}", paths.join(", ")))
+    .collect();
+    (!parts.is_empty()).then(|| parts.join(". "))
 }

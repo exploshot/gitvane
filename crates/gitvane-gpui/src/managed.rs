@@ -6,7 +6,7 @@ use std::time::Duration;
 use chrono::NaiveDate;
 use gitvane_core::ai_help::{
     self, AiHelpAskResponse, AiHelpOverview, AiHelpPreparedRequest, AiHelpTestReport,
-    LocalAiHelpSearch, RepositoryClone,
+    LocalAiHelpSearch, MaterialCandidate, RepositoryClone,
 };
 use gitvane_core::antigravity;
 use gitvane_core::commit_suggestion::{self, CommitSuggestionMaterial};
@@ -26,6 +26,7 @@ use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
 use gitvane_core::provider_accounts::{self, SavedAccounts};
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::snapshot_quota;
+use gitvane_core::split_suggestion::{self, PreparedSplitSuggestion, SplitSuggestion};
 use gitvane_core::team_document_endpoint::local_key_vault;
 use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
 use shared_errors::{Error, Result};
@@ -492,6 +493,34 @@ impl ManagedBackend {
         run_on(
             &self.handle,
             commit_suggestion::send_commit_suggestion(Arc::clone(&self.store), prepared, cancel),
+        )
+    }
+
+    pub fn split_suggestion_prepare(
+        &self,
+        collected_from: RepositoryClone,
+        path: PathBuf,
+        conventions: Vec<MaterialCandidate>,
+    ) -> RuntimeFuture<PreparedSplitSuggestion> {
+        run_on(
+            &self.handle,
+            split_suggestion::prepare_split_suggestion(
+                Arc::clone(&self.store),
+                collected_from,
+                path,
+                conventions,
+            ),
+        )
+    }
+
+    pub fn split_suggestion_send(
+        &self,
+        prepared: PreparedSplitSuggestion,
+        cancel: watch::Receiver<bool>,
+    ) -> RuntimeFuture<(SplitSuggestion, AiHelpAskResponse)> {
+        run_on(
+            &self.handle,
+            split_suggestion::send_split_suggestion(Arc::clone(&self.store), prepared, cancel),
         )
     }
 

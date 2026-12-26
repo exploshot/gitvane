@@ -13,7 +13,8 @@ use crate::element_ids::{
     SPLIT_ACTION_BODY, SPLIT_ACTION_DOWN, SPLIT_ACTION_JOIN, SPLIT_ACTION_MOVE,
     SPLIT_ACTION_REMOVE, SPLIT_ACTION_UP, SPLIT_ADD_ID, SPLIT_CANCEL_ID, SPLIT_CLOSE_ID,
     SPLIT_CREATE_ID, SPLIT_EMPTY_SELECTOR, SPLIT_LIST_ID, SPLIT_MODAL_SELECTOR, SPLIT_REST_MOVE_ID,
-    split_action_id, split_block_id, split_body_id, split_message_id,
+    SPLIT_SUGGEST_ID, SPLIT_SUGGEST_UNDO_ID, split_action_id, split_block_id, split_body_id,
+    split_message_id,
 };
 use crate::model::{SplitAction, SplitBucket, SplitCard, SplitModel, SplitRow};
 use crate::molecules::content_layout as layout;
@@ -26,6 +27,7 @@ pub type SplitHandler = ActionHandler<SplitAction>;
 pub struct SplitModal<'a> {
     pub model: Option<&'a SplitModel>,
     pub creating: bool,
+    pub suggesting: Option<bool>,
     pub focus: &'a FocusHandle,
     pub scroll: &'a ScrollHandle,
 }
@@ -58,12 +60,35 @@ pub fn split_modal(props: &SplitModal<'_>, on_action: &SplitHandler) -> AnyEleme
 fn toolbar(props: &SplitModal<'_>, on_action: &SplitHandler) -> Div {
     let ready = props.model.is_some_and(|model| !model.is_empty()) && !props.creating;
     let add = Rc::clone(on_action);
-    modal_bar().child(muted_text(copy::SPLIT_HINT)).child(div().flex_1()).child(button(
-        ButtonKind::Secondary,
-        SPLIT_ADD_ID,
-        copy::SPLIT_ADD,
-        press_if(ready, move |_, _, cx| add(SplitAction::Add, cx)),
-    ))
+    let undo = props.model.is_some_and(SplitModel::can_undo_suggestion).then(|| {
+        let handler = Rc::clone(on_action);
+        button(
+            ButtonKind::Ghost,
+            SPLIT_SUGGEST_UNDO_ID,
+            copy::SPLIT_SUGGEST_UNDO,
+            press_if(ready, move |_, _, cx| handler(SplitAction::UndoSuggestion, cx)),
+        )
+    });
+    let suggest = props.suggesting.map(|running| {
+        let handler = Rc::clone(on_action);
+        button(
+            ButtonKind::Secondary,
+            SPLIT_SUGGEST_ID,
+            if running { copy::SPLIT_SUGGESTING } else { copy::SPLIT_SUGGEST },
+            press_if(ready && !running, move |_, _, cx| handler(SplitAction::Suggest, cx)),
+        )
+    });
+    modal_bar()
+        .child(muted_text(copy::SPLIT_HINT))
+        .child(div().flex_1())
+        .children(undo)
+        .children(suggest)
+        .child(button(
+            ButtonKind::Secondary,
+            SPLIT_ADD_ID,
+            copy::SPLIT_ADD,
+            press_if(ready, move |_, _, cx| add(SplitAction::Add, cx)),
+        ))
 }
 
 fn body(props: &SplitModal<'_>, on_action: &SplitHandler) -> Div {

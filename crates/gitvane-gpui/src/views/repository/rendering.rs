@@ -230,6 +230,7 @@ impl Render for RepositoryView {
             .children(self.worktrees_modal(cx))
             .children(self.discards_modal(cx))
             .children(self.split_changes_modal(cx))
+            .children(self.split_consent_modal(cx))
             .children(self.discards_delete_modal(cx))
             .children(self.code_notes_modal(cx))
             .children(self.code_note_confirmation_modal(cx))

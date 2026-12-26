@@ -268,7 +268,7 @@ pub use agent_task_draft::{
     AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,
     TASK_KINDS, TaskBase, TaskDrafts, TaskField, TaskKind, TaskKindOption, TaskSubmission,
 };
-pub use ai_help_flow::{AskPhase, AskRun, AskStep};
+pub use ai_help_flow::{AskFlow, AskPhase, AskRun, AskStep, decide_step};
 pub use ai_help_form::{
     AiHelpAccountState, AiHelpAction, AiHelpDiscovery, AiHelpForm, AiHelpFormField,
     AiHelpFormRefusal, AiHelpLoad, AiHelpServiceChoice,

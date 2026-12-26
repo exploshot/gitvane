@@ -30,6 +30,7 @@ const HOOK_CHANGED_FILES: &str =
     "a commit hook changed working files; finished commits retained; hook file edits remain";
 const MEMORY_OBJECT_PRIORITY: i32 = 10;
 const MAX_CHANGED_PATHS: usize = MAX_SPLIT_BLOCKS * 2;
+const SPLIT_CONTEXT_LINES: usize = 3;
 const HEAD_REF: &str = "HEAD";
 const BISECT_START: &str = "BISECT_START";
 const INDEX_MOVED: &str = "the index changed while splitting";
@@ -71,6 +72,77 @@ struct Snapshot {
 pub fn list_split_blocks(repo_path: &str) -> Result<SplitBlocks> {
     let repo = open_repository(repo_path)?;
     Ok(capture(&repo, &|| Ok(()))?.listing)
+}
+
+#[derive(Debug, Clone)]
+pub struct SplitFileText {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub text: String,
+}
+
+#[must_use]
+pub fn split_block_header(number: u32) -> String {
+    format!("[block {number}]")
+}
+
+pub fn read_split_texts(repo_path: &str) -> Result<(SplitBlocks, Vec<SplitFileText>)> {
+    let repo = open_repository(repo_path)?;
+    let snapshot = capture(&repo, &|| Ok(()))?;
+    let mut files = Vec::new();
+    for change in &snapshot.changes {
+        let numbers = change.whole.into_iter().chain(change.edits.iter().map(|edit| edit.number));
+        let blocks: Vec<&SplitBlock> =
+            numbers.filter_map(|number| snapshot.listing.blocks.get(number as usize - 1)).collect();
+        let Some(first) = blocks.first() else {
+            continue;
+        };
+        let mut text = String::new();
+        for block in &blocks {
+            text.push_str(&split_block_header(block.number));
+            text.push_str(&format!(" {:?}\n", block.kind));
+            match change.edits.iter().find(|edit| edit.number == block.number) {
+                Some(edit) => {
+                    let context = change
+                        .before
+                        .get(..edit.old.start)
+                        .and_then(|before| last_lines(before, SPLIT_CONTEXT_LINES));
+                    push_lines(&mut text, ' ', context);
+                    push_lines(&mut text, '-', change.before.get(edit.old.clone()));
+                    push_lines(&mut text, '+', change.after.get(edit.new.clone()));
+                }
+                None if block.kind == SplitBlockKind::Binary => {}
+                None if change.before != change.after => {
+                    push_lines(&mut text, '-', Some(&change.before));
+                    push_lines(&mut text, '+', Some(&change.after));
+                }
+                None => {}
+            }
+        }
+        files.push(SplitFileText {
+            path: first.path.clone(),
+            old_path: first.old_path.clone(),
+            text,
+        });
+    }
+    Ok((snapshot.listing, files))
+}
+
+fn last_lines(content: &[u8], count: usize) -> Option<&[u8]> {
+    let offsets = line_offsets(content);
+    let from = offsets.iter().rev().nth(count).or(offsets.first())?;
+    content.get(*from..)
+}
+
+fn push_lines(text: &mut String, mark: char, content: Option<&[u8]>) {
+    let Some(content) = content else {
+        return;
+    };
+    for line in String::from_utf8_lossy(content).lines() {
+        text.push(mark);
+        text.push_str(line);
+        text.push('\n');
+    }
 }
 
 pub fn refuse_split_markers(repo_path: &str, plan: &SplitPlan) -> Result<()> {

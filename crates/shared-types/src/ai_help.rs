@@ -55,7 +55,7 @@ impl AiHelpConsentScope {
                 "This yes covers commit messages only: the staged changes, the commit being amended, the commit rules and earlier commit titles. Explain and Split ask again."
             }
             Self::History => {
-                "This yes covers commit messages, Explain and Split: staged and unstaged changes, and the messages and changes of any commit, range or file in the history."
+                "This yes covers commit messages, Explain and Split: staged and unstaged changes, the commit rules and earlier commit titles, and the messages and changes of any commit, range or file in the history."
             }
         }
     }

@@ -15,13 +15,18 @@ use gitvane_core::commit_suggestion::{
     commit_suggestion_basis, gather_commit_suggestion_material, parse_previous_suggestion,
     prepare_commit_suggestion, send_commit_suggestion,
 };
+use gitvane_core::split_suggestion::{
+    SplitSuggestion, SuggestedSplitCommit, gather_split_conventions, prepare_split_suggestion,
+    send_split_suggestion,
+};
 use shared_errors::{AiHelpRefusal, CommitSuggestionRefusal, Error};
 use shared_types::ai_help::{
     AI_HELP_MAX_MATERIAL_BYTES, AiHelpModelAssignment, AiHelpService, AiHelpSettings,
     MaterialOmission,
 };
 use shared_types::commit_suggestion::{
-    CommitSuggestionHint, CommitSuggestionHintKind, SuggestedCommitMessage,
+    COMMIT_SUGGESTION_MAX_TITLE_CHARS, CommitSuggestionHint, CommitSuggestionHintKind,
+    SuggestedCommitMessage,
 };
 use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::{
@@ -267,11 +272,13 @@ async fn content_of_a_replaced_clone_is_refused() {
     assert!(matches!(&refusal, Error::AiHelp { reason } if *reason == expected), "{refusal:?}");
 }
 
-async fn answered(raw: &str) -> Result<SuggestedCommitMessage, Error> {
-    let scratch = tempfile::tempdir().expect("scratch");
+async fn stand_in(
+    scratch: &Path,
+    raw: &str,
+) -> (Arc<store::SqlStore>, PathBuf, std::thread::JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
     let address = format!("http://{}/v1", listener.local_addr().expect("address"));
-    let (store, root) = local_service(scratch.path(), &address).await;
+    let (store, root) = local_service(scratch, &address).await;
     let answer =
         serde_json::json!({"choices":[{"message":{"content":raw},"finish_reason":"stop"}]})
             .to_string();
@@ -294,7 +301,14 @@ async fn answered(raw: &str) -> Result<SuggestedCommitMessage, Error> {
         let length = answer.len();
         let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close");
         socket.write_all(format!("{head}\r\n\r\n{answer}").as_bytes()).expect("response");
+        String::from_utf8_lossy(&received).into_owned()
     });
+    (store, root, server)
+}
+
+async fn answered(raw: &str) -> Result<SuggestedCommitMessage, Error> {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let (store, root, server) = stand_in(scratch.path(), raw).await;
     let suggestion = CommitSuggestionMaterial {
         basis: CommitSuggestionBasis {
             repository: root,
@@ -679,4 +693,94 @@ async fn an_unusable_rules_file_is_left_out_with_its_reason() {
     assert_eq!(collected.omitted[1].path, "/commit message/rules: .env");
     assert_eq!(collected.omitted[1].reason, MaterialOmission::SecretLooking);
     assert!(!collected.text.contains("walnut"));
+}
+
+async fn split_answered(raw: &str) -> (Result<SplitSuggestion, Error>, String) {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let (store, root, server) = stand_in(scratch.path(), raw).await;
+    for (name, content) in [("changed", "one\n"), ("added", "two\n"), (".env", "KEPT_HERE=1\n")] {
+        std::fs::write(root.join(name), content).expect("write");
+    }
+    let repo = git2::Repository::open(&root).expect("open");
+    let author = git2::Signature::now("Person", "person@example.test").expect("signature");
+    let tree = repo.treebuilder(None).expect("builder").write().expect("tree");
+    let tree = repo.find_tree(tree).expect("find tree");
+    repo.commit(Some("HEAD"), &author, &author, "base", &tree, &[]).expect("commit");
+    let rules = CommitMessageRule {
+        source: "CONTRIBUTING.md".to_owned(),
+        content: "Start subjects with the area.".to_owned(),
+        omission: None,
+    };
+    let staged = Repository::staged(DiffTarget::IndexToHead);
+    let conventions = gather_split_conventions(root.clone(), None, Vec::new(), |_, operation| {
+        ready(Ok::<_, Error>(match operation {
+            ReadOperation::CommitMessageRules {} => {
+                ReadResult::CommitMessageRules(vec![rules.clone()])
+            }
+            other => staged.read(other),
+        }))
+    })
+    .await
+    .expect("conventions");
+    let clone = clone_at(&root).await;
+    let prepared = prepare_split_suggestion(Arc::clone(&store), clone, root, conventions)
+        .await
+        .expect("prepared");
+    assert_eq!(prepared.listing.blocks.len(), 3);
+    assert_eq!(prepared.shown.len(), 2);
+    let (_sender, cancel) = watch::channel(false);
+    let outcome = send_split_suggestion(store, prepared, cancel).await;
+    let sent = server.join().expect("server");
+    (outcome.map(|(suggestion, _)| suggestion), sent)
+}
+
+fn suggested(blocks: u32, title: &str, body: Option<&str>) -> SuggestedSplitCommit {
+    let body = body.map(str::to_owned);
+    let message = SuggestedCommitMessage { title: title.to_owned(), body };
+    SuggestedSplitCommit { blocks: vec![blocks], message: Some(message) }
+}
+
+#[tokio::test]
+async fn a_split_suggestion_places_shown_blocks_and_never_sends_a_secret_file() {
+    let raw = "```json\n{\"commits\":[{\"subject\":\"area: a\\u202eb\",\"body\":\"why\",\"blocks\":[3]},{\"subject\":\"two\\nlines\",\"blocks\":[2]}],\"rest\":[]}\n```";
+    let (outcome, sent) = split_answered(raw).await;
+    let unnamed = SuggestedSplitCommit { blocks: vec![2], message: None };
+    assert_eq!(
+        outcome.expect("usable"),
+        SplitSuggestion {
+            commits: vec![suggested(3, "area: ab", Some("why")), unnamed],
+            rest: vec![1],
+        }
+    );
+    assert!(sent.contains("[block 2]") && !sent.contains("KEPT_HERE"), "{sent}");
+    assert!(sent.contains("Start subjects with the area."), "{sent}");
+}
+
+#[tokio::test]
+async fn an_overlong_split_subject_leaves_the_message_empty() {
+    let subject = "s".repeat(COMMIT_SUGGESTION_MAX_TITLE_CHARS + 1);
+    let raw = serde_json::json!({
+        "commits": [{"subject": subject, "blocks": [2, 3]}],
+        "rest": [],
+    });
+    let (outcome, _) = split_answered(&raw.to_string()).await;
+    assert_eq!(outcome.expect("usable").commits[0].message, None);
+}
+
+#[tokio::test]
+async fn a_split_answer_that_breaks_the_block_rule_is_refused() {
+    let broken = [
+        "{\"commits\":[{\"blocks\":[2]}],\"rest\":[]}",
+        "{\"commits\":[{\"blocks\":[2,3]},{\"blocks\":[3]}],\"rest\":[]}",
+        "{\"commits\":[{\"blocks\":[2,3,4]}],\"rest\":[]}",
+        "{\"commits\":[{\"blocks\":[1,2,3]}],\"rest\":[]}",
+        "{\"commits\":[{\"blocks\":[2,3]},{\"blocks\":[]}],\"rest\":[]}",
+        "{\"commits\":[],\"rest\":[2,3]}",
+        "{\"commits\":[{\"blocks\":[2,3],\"patch\":\"x\"}],\"rest\":[]}",
+        "Here you go: {\"commits\":[{\"blocks\":[2,3]}],\"rest\":[]}",
+    ];
+    for raw in broken {
+        let (outcome, _) = split_answered(raw).await;
+        expect_refusal(outcome.expect_err(raw), CommitSuggestionRefusal::SplitAnswerUnusable);
+    }
 }

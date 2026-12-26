@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 
-use shared_errors::Result;
+use gitvane_core::split_suggestion::SplitSuggestion;
+use shared_errors::{CommitSuggestionRefusal, Error, Result};
+use shared_types::commit_suggestion::SuggestedCommitMessage;
 use shared_types::split_changes::{SplitBlock, SplitBlocks, SplitCommit, SplitPlan};
 
 use super::ComposerSnapshot;
@@ -17,6 +19,10 @@ pub enum SplitAction {
     Rename(u64, String),
     Describe(u64, String),
     Detail(u64),
+    Suggest,
+    AllowSuggestion,
+    CancelSuggestion,
+    UndoSuggestion,
     Select(u32),
     MoveSelected(SplitBucket),
     Add,
@@ -31,7 +37,30 @@ pub enum SplitAction {
 pub struct SplitCard {
     pub key: u64,
     pub text: ComposerSnapshot,
+    filled: ComposerSnapshot,
     pub blocks: BTreeSet<u32>,
+}
+
+impl SplitCard {
+    // A field the person wrote stays; an empty one, or one an earlier
+    // suggestion filled, takes the new text.
+    fn fill(&mut self, message: Option<SuggestedCommitMessage>) {
+        let new = message.as_ref().map_or_else(ComposerSnapshot::default, ComposerSnapshot::from);
+        let fields = [
+            (&mut self.text.summary, &mut self.filled.summary, new.summary),
+            (&mut self.text.description, &mut self.filled.description, new.description),
+        ];
+        for (text, filled, new) in fields {
+            if text.trim().is_empty() || text == filled {
+                text.clone_from(&new);
+                *filled = new;
+            }
+        }
+    }
+
+    fn typed(&self) -> bool {
+        !self.text.is_blank() && self.text != self.filled
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -48,13 +77,22 @@ pub struct SplitModel {
     selected: BTreeSet<u32>,
     next_key: u64,
     detailed: u64,
+    before_suggestion: Option<Vec<SplitCard>>,
 }
 
 impl SplitModel {
     pub fn new(listing: SplitBlocks, text: ComposerSnapshot) -> Self {
         let blocks = listing.blocks.iter().map(|block| block.number).collect();
-        let first = SplitCard { key: 0, text, blocks };
-        Self { listing, commits: vec![first], selected: BTreeSet::new(), next_key: 1, detailed: 0 }
+        let filled = ComposerSnapshot::default();
+        let first = SplitCard { key: 0, text, filled, blocks };
+        Self {
+            listing,
+            commits: vec![first],
+            selected: BTreeSet::new(),
+            next_key: 1,
+            detailed: 0,
+            before_suggestion: None,
+        }
     }
 
     pub fn relist(&mut self, listing: SplitBlocks) {
@@ -68,7 +106,47 @@ impl SplitModel {
             first.blocks.extend(listing.blocks.iter().map(|block| block.number));
         }
         self.selected.clear();
+        self.before_suggestion = None;
         self.listing = listing;
+    }
+
+    pub fn can_undo_suggestion(&self) -> bool {
+        self.before_suggestion.is_some()
+    }
+
+    pub fn suggest(&mut self, fingerprint: &str, suggestion: SplitSuggestion) -> Result<()> {
+        if fingerprint != self.listing.fingerprint {
+            let reason = CommitSuggestionRefusal::SplitChangesMoved;
+            return Err(Error::CommitSuggestion { reason });
+        }
+        self.before_suggestion = Some(self.commits.clone());
+        let mut kept = std::mem::take(&mut self.commits).into_iter();
+        for commit in suggestion.commits {
+            let mut card = match kept.next() {
+                Some(card) => card,
+                None => self.new_card(),
+            };
+            card.fill(commit.message);
+            card.blocks = commit.blocks.into_iter().collect();
+            self.commits.push(card);
+        }
+        self.commits.extend(kept.filter(SplitCard::typed).map(|mut card| {
+            card.blocks.clear();
+            card
+        }));
+        self.selected.clear();
+        Ok(())
+    }
+
+    fn new_card(&mut self) -> SplitCard {
+        let key = self.next_key;
+        self.next_key += 1;
+        SplitCard {
+            key,
+            text: ComposerSnapshot::default(),
+            filled: ComposerSnapshot::default(),
+            blocks: BTreeSet::new(),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -140,10 +218,8 @@ impl SplitModel {
             }
             SplitAction::MoveSelected(bucket) => self.move_selected(bucket),
             SplitAction::Add => {
-                let key = self.next_key;
-                self.next_key += 1;
-                let card =
-                    SplitCard { key, text: ComposerSnapshot::default(), blocks: BTreeSet::new() };
+                let card = self.new_card();
+                let key = card.key;
                 self.commits.push(card);
                 self.detailed = key;
                 self.move_selected(SplitBucket::Commit(key));
@@ -165,7 +241,17 @@ impl SplitModel {
                 }
             }
             SplitAction::Remove(key) => self.commits.retain(|card| card.key != key),
-            SplitAction::Close | SplitAction::Create => {}
+            SplitAction::UndoSuggestion => {
+                if let Some(commits) = self.before_suggestion.take() {
+                    self.commits = commits;
+                    self.selected.clear();
+                }
+            }
+            SplitAction::Close
+            | SplitAction::Create
+            | SplitAction::Suggest
+            | SplitAction::AllowSuggestion
+            | SplitAction::CancelSuggestion => {}
         }
     }
 

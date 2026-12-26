@@ -189,7 +189,7 @@ pub fn tooling_decision(decision: ToolDecision) -> &'static str {
     match decision {
         ToolDecision::Allowed => "Allowed",
         ToolDecision::Denied { source: ToolDecisionSource::Unanswered } => {
-            "Denied: no answer in 30 minutes"
+            "Denied: not answered in time"
         }
         ToolDecision::Denied { .. } => "Denied",
         ToolDecision::Answered { by: ToolCallAnswerer::App, approved: true } => {

@@ -50,7 +50,7 @@ const INVALID_ARGUMENTS: &str = "invalid arguments";
 const CALL_DENIED: &str = "tool call denied";
 const CALL_ANSWERER_UNAVAILABLE: &str =
     "tool call denied: the phone can no longer answer and no other answerer is available";
-const CALL_NOT_ANSWERED: &str = "tool call denied: nobody answered within 30 minutes. \
+const CALL_NOT_ANSWERED: &str = "tool call denied: nobody answered in time. \
     Every further call of this tool in this run is denied at once. Go on without it and say \
     what is left to do; a new run asks again.";
 const CALL_DENIED_BY_USER: &str = "tool call denied by the user. \
@@ -69,7 +69,7 @@ const CODE_NOTE_DESCRIPTION: &str = "Add a note to a file of this repository, wi
     endLine for a part of it, or change or remove a note this run added, by its id. People see \
     the note marked as written by an agent.";
 const ASKING_TOOL_DESCRIPTION: &str = "GitVane tool. The user has to approve every call; it can \
-    take ten minutes and is denied without an answer, so call it only when the task needs it.";
+    take 30 minutes and is denied without an answer, so call it only when the task needs it.";
 const NEEDS_USER_APPROVAL: ToolDecision =
     ToolDecision::Denied { source: ToolDecisionSource::UserApproval };
 pub const MAX_RAW_MESSAGE_DEPTH: usize = 32;

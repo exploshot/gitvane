@@ -41,9 +41,12 @@ pub fn restore_durable_store(app_data_dir: &Path, copy: &Path, backup: &Path) ->
     fs::copy(copy, &staging).map_err(failed)?;
     File::open(&staging).and_then(|file| file.sync_all()).map_err(failed)?;
     fs::create_dir_all(backup).map_err(failed)?;
-    fs::hard_link(&current, durable_path(backup)).map_err(failed)?;
+    let kept = durable_path(backup);
+    if !kept.try_exists().map_err(failed)? {
+        fs::hard_link(&current, &kept).map_err(failed)?;
+    }
     if marker.try_exists().map_err(failed)? {
-        fs::rename(&marker, format_marker_path(&durable_path(backup))).map_err(failed)?;
+        fs::rename(&marker, format_marker_path(&kept)).map_err(failed)?;
     }
     fs::rename(&staging, &current).map_err(failed)?;
     File::open(app_data_dir).and_then(|folder| folder.sync_all()).map_err(failed)

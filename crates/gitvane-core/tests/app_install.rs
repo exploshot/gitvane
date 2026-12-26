@@ -271,6 +271,9 @@ fn going_back_keeps_both_stores_and_the_new_version_stays_available() -> Outcome
     try_update_again(&old)?;
     assert_eq!(installed.content()?, "new");
     let set_aside = set_aside_folder(data)?;
+    fs::create_dir_all(&set_aside)?;
+    let cut_off = set_aside.join("durable.engine.redb");
+    fs::hard_link(data.join("durable.engine.redb"), cut_off)?;
     go_back_to_copy(&old, &set_aside)?;
     assert_eq!(fs::read_to_string(data.join("durable.engine.redb"))?, "old store");
     assert_eq!(fs::read_to_string(set_aside.join("durable.engine.redb"))?, "new store");
@@ -555,9 +558,10 @@ async fn the_next_release_installs_over_this_one_and_starts() -> Outcome {
     assert!(work.join("store-before-update.redb").exists());
 
     let record = work.join("record.json");
-    let mut written: serde_json::Value = serde_json::from_slice(&fs::read(&record)?)?;
-    written["process"] = u32::MAX.into();
-    fs::write(&record, written.to_string())?;
+    let left_by_beta_seven = serde_json::json!({
+        "app": app, "version": "0.1.0-beta.8", "process": u32::MAX, "starts": 0
+    });
+    fs::write(&record, left_by_beta_seven.to_string())?;
     let start =
         Starting { tools: &ReleaseTools, data: &data, app: &app, tag: NEXT_TAG, process: 1 };
     assert_eq!(recover_update(&start)?, Startup::Continue);

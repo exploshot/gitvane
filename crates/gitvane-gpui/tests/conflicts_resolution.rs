@@ -3,8 +3,8 @@ use std::path::Path;
 use gitvane_gpui::element_ids::{
     CONFLICT_LINE_PICKER_SECTION_SELECTOR, CONFLICT_OURS_ID, CONFLICT_PANE_OURS_SLUG,
     CONFLICT_PANE_THEIRS_SLUG, CONFLICTS_LEAVE_MODAL_SELECTOR, CONFLICTS_PANEL_SELECTOR,
-    CONFLICTS_SUBMIT_ID, DISCARD_CANCEL_ID, OPERATION_CONFLICTS_SLUG, conflict_hunk_line_id,
-    conflict_pick_lines_selector, operation_button_id,
+    CONFLICTS_SUBMIT_ID, DISCARD_CANCEL_ID, DISCARD_CONFIRM_ID, OPERATION_CONFLICTS_SLUG,
+    conflict_hunk_line_id, conflict_pick_lines_selector, operation_button_id,
 };
 use gitvane_gpui::model::{
     ConflictScope, ConflictSide, ConflictsModel, HunkChoice, OperationRefusal, PaneText,
@@ -460,4 +460,18 @@ fn a_changed_file_keeps_unchanged_hunk_choices_and_is_named() {
     assert_eq!(reread.carry_choices(&model), vec!["file.txt".to_owned()]);
     let text = reread.selected().unwrap().editor.as_ref().unwrap().text();
     assert!(text.contains("THEIRS_FIRST") && !text.contains("REWRITTEN"));
+}
+
+#[test]
+fn leaving_with_conflict_choices_goes_on_after_the_yes() {
+    let root = tempfile::tempdir().expect("root");
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (shell, window) = mount_with_a_choice(&mut cx, &tokio, root.path());
+
+    window.dispatch_action(CloseTab);
+    support::redraw(window);
+    click_support::click(window, DISCARD_CONFIRM_ID.to_owned());
+    support::redraw(window);
+    assert!(shell.read_with(&*window, |shell, _| shell.repository_view().is_none()));
 }

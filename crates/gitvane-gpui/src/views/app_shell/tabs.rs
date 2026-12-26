@@ -2,12 +2,13 @@ use super::*;
 
 impl AppShell {
     pub(super) fn keeps_open_work(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
-        let refused =
-            self.tabs.get(index).and_then(OpenRepository::view).cloned().is_some_and(|view| {
-                !view.update(cx, |view, cx| {
-                    view.guard_conflicts_choices(cx) && view.guard_unsent_text(cx)
-                })
-            }) || self
+        let refused = self
+            .tabs
+            .get(index)
+            .and_then(OpenRepository::view)
+            .cloned()
+            .is_some_and(|view| !view.update(cx, RepositoryView::guard_leaving))
+            || self
                 .tabs
                 .get(index)
                 .and_then(OpenRepository::review)

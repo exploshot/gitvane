@@ -226,6 +226,9 @@ impl RepositoryView {
             OperationAction::ConfirmCloseConflicts => {
                 self.operations.conflicts_leave_confirm = false;
                 self.operations.close_conflicts();
+                if std::mem::take(&mut self.conflicts_leave_resumes) {
+                    cx.emit(RepositoryEvent::Cleared);
+                }
             }
             OperationAction::CancelCloseConflicts => {
                 self.operations.conflicts_leave_confirm = false

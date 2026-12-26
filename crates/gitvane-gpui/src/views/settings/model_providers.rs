@@ -173,7 +173,12 @@ impl SettingsView {
         true
     }
 
-    pub(super) fn report_model_login(&self, summary: &'static str, detail: String, cx: &mut Context<Self>) {
+    pub(super) fn report_model_login(
+        &self,
+        summary: &'static str,
+        detail: String,
+        cx: &mut Context<Self>,
+    ) {
         report_to(
             &self.messages,
             copy::MODEL_LOGIN_GROUP,

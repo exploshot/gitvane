@@ -202,8 +202,8 @@ fn the_runs_of_a_head_take_a_short_id_and_refuse_an_unknown_one() {
 
     let (code, found) = review(&fixture.path, &["runs", "--head", &head[..8]]);
     assert_eq!(code, 0, "{found}");
-    assert_eq!(found["result"]["data"]["head"], head);
-    assert!(found["result"]["data"]["runs"].as_array().unwrap().is_empty());
+    assert_eq!(found["result"]["head"], head);
+    assert!(found["result"]["runs"].as_array().unwrap().is_empty());
 
     let (code, unknown) = review(&fixture.path, &["runs", "--head", "0123456789"]);
     assert_ne!(code, 0, "{unknown}");

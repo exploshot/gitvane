@@ -677,7 +677,7 @@ impl HttpTransport for GitHub {
                 "fork": true, "default_branch": "main",
                 "permissions": {"pull": true, "push": false, "admin": false},
                 "html_url": "https://github.com/fork/project"}),
-            "/repos/group/project/branches/main" => {
+            "/repositories/42/branches/main" => {
                 json!({"name": "main", "protected": true})
             }
             MERGE_PATH => json!({"merged": true, "sha": "d".repeat(40), "message": "merged"}),

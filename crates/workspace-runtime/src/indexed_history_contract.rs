@@ -217,6 +217,11 @@ impl ReadOperation {
     pub fn remote_history_request(&self) -> Result<Self> {
         self.validate_indexed_history()?;
         Ok(match self {
+            Self::ReleasePlan { .. } => {
+                return Err(shared_errors::Error::Flow {
+                    reason: shared_errors::FlowRejection::ReleaseNotAvailableHere,
+                });
+            }
             Self::MessageInsights { .. } => Self::MessageInsightsSample {},
             operation => operation.clone(),
         })
@@ -224,11 +229,7 @@ impl ReadOperation {
 
     pub fn validate_indexed_history(&self) -> Result<()> {
         let valid = match self {
-            Self::ReleasePlan { .. } => {
-                return Err(shared_errors::Error::Flow {
-                    reason: shared_errors::FlowRejection::ReleaseNotAvailableHere,
-                });
-            }
+            Self::ReleasePlan { .. } => true,
             Self::ConfiguredPullPolicy {} => true,
             Self::RejectedPush { request, list_limit } => {
                 (git_engine::PUSH_LOSS_LIST_LIMIT..=git_engine::PUSH_LOSS_EXPANDED_LIMIT)

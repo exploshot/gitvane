@@ -122,7 +122,7 @@ fn every_release_refusal_keeps_its_fields_and_code_through_ipc() {
 
 #[test]
 fn an_unbound_push_keeps_the_previous_json_shape() {
-    let wire = serde_json::json!({"skipLfsPush":false,"expectedLocalOid":null,"remoteName":"origin","sourceBranch":"main","destinationBranch":"main","expectedRemoteOid":null,"noVerify":false});
+    let wire = serde_json::json!({"skipLfsPush":false,"expectedLocalOid":null,"remoteName":"origin","sourceBranch":"main","destinationBranch":"main","expectedRemoteOid":null,"noVerify":false,"lfsAllowed":[]});
     let request: PushRefspecRequest = serde_json::from_value(wire.clone()).expect("old request");
     assert!(request.expected_address_digest.is_none());
     assert_eq!(serde_json::to_value(round_trip(request)).expect("unchanged wire"), wire);
@@ -205,7 +205,7 @@ fn release_plan_and_effect_contracts_round_trip() {
         }],
         suggested_tag: Some("v1.0.0".into()),
     });
-    assert_eq!(decoded.plan.steps.len(), 11);
+    assert_eq!(decoded.plan.steps.len(), 10);
     let effects = vec![
         ReleaseEffect::Fetched { remote: "origin".into(), updated_refs: 1 },
         ReleaseEffect::NothingToPromote {

@@ -423,7 +423,8 @@ fn a_fork_that_is_behind_gets_what_the_clone_never_had() {
         fixture.commit("docs/deep/guide.txt", "third guide\n");
         let clone = fixture.partial(filter);
         git(&clone, &["remote", "set-url", "--push", "origin", text(&fork)]);
-        let between = git(&fixture.source(), &["rev-parse", "main~1:docs/deep/guide.txt"]);
+        let held_back = if filter == "tree:0" { "^{tree}" } else { ":docs/deep/guide.txt" };
+        let between = git(&fixture.source(), &["rev-parse", &format!("main~1{held_back}")]);
         assert!(missing(&clone).contains(&between), "{filter}");
         let request = PushRequest {
             remote_name: "origin".to_owned(),

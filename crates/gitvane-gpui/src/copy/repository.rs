@@ -36,6 +36,11 @@ pub const SIDEBAR_COUNT_UNKNOWN: &str = "—";
 pub const SECTION_COUNT_UNAVAILABLE: &str = "?";
 pub const SECTION_COUNT_LOADING: &str = "…";
 pub const BRANCH_NO_UPSTREAM: &str = "No upstream configured";
+pub const UPSTREAM_GONE: &str = "upstream deleted";
+
+pub fn upstream_gone(upstream: &str) -> String {
+    format!("{upstream} (deleted on the remote)")
+}
 pub const SECTION_REMOTE_HOST: &str = "Remote host";
 pub const HOST_SPECS_UNKNOWN: &str = "Host specs not requested yet";
 pub const HOST_SPECS_UNAVAILABLE: &str = "Host specs unavailable";

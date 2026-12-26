@@ -944,6 +944,8 @@ impl ReadResult {
         into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
         into_build_rebase_plan => BuildRebase: RebasePlan,
         into_history_reorder_preflight => HistoryReorderPreflight: shared_types::history_reorder::HistoryReorderPreflight,
+        into_configured_push_target => ConfiguredPushTarget: shared_types::PushRefspecRequest,
+        into_publish_push_target => PublishPushTarget: shared_types::PushRefspecRequest,
         into_rebase_availability => RebaseAvailability: shared_types::RebaseAvailability,
         into_parse_rebase_plan => ParseRebase: RebasePlan,
         into_merge_recovery => MergeRecovery: shared_types::MergeRecoveryState,

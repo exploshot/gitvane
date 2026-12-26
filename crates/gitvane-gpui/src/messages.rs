@@ -15,7 +15,7 @@ use gpui::{
 use providers::feedback::FEEDBACK_PROVIDER;
 use shared_errors::{
     AgentRunError, AiHelpRefusal, CredentialStoreUnavailableReason, Error, InvalidRequestSite,
-    PreviewSourceUnavailableReason, SSH_HOST_KEY_OPERATION, StderrTail,
+    PUSH_REJECTED_CODE, PreviewSourceUnavailableReason, SSH_HOST_KEY_OPERATION, StderrTail,
 };
 use shared_types::agent_tooling::redact_tool_text_credentials;
 use shared_types::companion::{CompanionActionRecord, CompanionOutcome};
@@ -157,6 +157,10 @@ pub fn failure_note(error: &Error) -> String {
         | Error::ReferenceTransactionHookRejected { stderr } => {
             output_note(copy::HOOK_REFUSED, stderr)
         }
+        refused if refused.code() == PUSH_REJECTED_CODE => {
+            let reason = escape_control(&plain_line(&refused.to_string()));
+            copy::push_refused(&copy::as_sentence(&reason))
+        }
         Error::SubtreeMutationRefused { reason, .. } => {
             plain_line(&copy::as_sentence(&reason.to_string()))
         }
@@ -172,7 +176,6 @@ pub fn failure_note(error: &Error) -> String {
         | Error::CheckoutFilterFailed { .. }
         | Error::CheckoutFilterPartial { .. }
         | Error::PatchRejected { .. }
-        | Error::PushRejected { .. }
         | Error::ProviderRefused { .. }
         | Error::RemoteConnection { .. }
         | Error::Ipc { .. } => copy::REASON_IN_DETAILS.to_owned(),

@@ -24,9 +24,10 @@ const CURRENT: &str = "current";
 const NOTHING: &str = "nothing";
 const DETACHED_HEAD: &str = "push needs a branch: HEAD is detached";
 const INVALID_BRANCH_NAME: &str = "push branch name is not a valid local branch";
-const UNBORN_HEAD: &str = "push needs a branch: HEAD is unborn";
+const UNBORN_HEAD: &str = "there is nothing to push yet: make the first commit";
 pub(crate) const DEFAULT_REMOTE: &str = "origin";
-const NO_PUBLISH_REMOTE: &str = "no remote resolves for this branch: set branch pushRemote, remote.pushDefault, the branch remote, or add a remote named origin";
+const NO_PUBLISH_REMOTE: &str =
+    "no remote to push this branch to: add a remote, or name one for this branch";
 
 pub fn push_address_digest(
     repo_path: &str,
@@ -110,9 +111,10 @@ fn destination_branch(
             Some((remote, upstream_branch))
                 if !publish && remote == remote_name && upstream_branch != branch =>
             {
-                Err(validation(format!(
-                    "branch {branch} tracks {upstream_branch}; push.default=simple refuses the name mismatch"
-                )))
+                Err(Error::PushNameMismatch {
+                    branch: branch.to_owned(),
+                    upstream_branch: upstream_branch.to_owned(),
+                })
             }
             _ => Ok(branch.to_owned()),
         },
@@ -147,9 +149,14 @@ fn current_branch(repo: &Repository) -> Result<(String, String), Error> {
 fn default_remote(repo: &Repository) -> Result<String, Error> {
     let remotes = repo.remotes().map_err(|err| git_err(PUSH, err))?;
     if remotes.iter_bytes().any(|name| name == DEFAULT_REMOTE.as_bytes()) {
-        Ok(DEFAULT_REMOTE.to_owned())
-    } else {
-        Err(validation(NO_PUBLISH_REMOTE.to_owned()))
+        return Ok(DEFAULT_REMOTE.to_owned());
+    }
+    let mut named = remotes.iter_bytes();
+    match (named.next(), named.next()) {
+        (Some(only), None) => std::str::from_utf8(only)
+            .map(str::to_owned)
+            .map_err(|_| validation(INVALID_BRANCH_NAME.to_owned())),
+        _ => Err(validation(NO_PUBLISH_REMOTE.to_owned())),
     }
 }
 
@@ -162,7 +169,7 @@ pub fn configured_push_target(
     let (branch_ref, branch) = current_branch(&repo)?;
     let (branch_ref, branch) = (branch_ref.as_str(), branch.as_str());
     let Some((upstream_remote, merge_ref)) = branch_upstream_config(&config, branch)? else {
-        return Err(validation(format!("branch {branch} has no configured upstream")));
+        return Err(Error::PushUpstreamMissing { branch: branch.to_owned() });
     };
     let upstream_branch = upstream_branch_name(branch, &upstream_remote, &merge_ref)?;
     let remote_name = push_remote(&config, branch, Some(upstream_remote.clone()))?

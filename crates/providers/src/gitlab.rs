@@ -62,6 +62,9 @@ pub const GITLAB_UNAVAILABLE_CAPABILITIES: [Capability; 4] = [
 
 const MERGE_PIPELINE_REFS: [&str; 2] = ["merge", "train"];
 const GITLAB_DRAFT_PREFIX: &str = "Draft: ";
+const QUICK_ACTION_PREFIX: char = '/';
+pub const GITLAB_QUICK_ACTION_REFUSED: &str =
+    "GitLab would run a line that starts with / as a command. Change that line and send again.";
 const MINIMUM_VERSION_SEPARATOR: &str = ".";
 
 const GITLAB_QUERY_STATE_KEY: &str = "state";
@@ -1765,8 +1768,8 @@ impl GitlabAdapter {
             description,
             "description",
         ))?;
-        let title =
-            if draft { format!("{GITLAB_DRAFT_PREFIX}{}", request.title) } else { request.title };
+        pre_send(refuse_quick_action(&request.body))?;
+        let title = pre_send(draft_title(request.title, draft))?;
         let mut path = pre_send(self.repository_path(source))?;
         path.push("merge_requests".into());
         let mut payload = json!({"source_branch": request.source_branch, "target_branch": request.target_branch, "title": title, "description": request.body});
@@ -2126,6 +2129,27 @@ fn strip_draft_marker(title: &str) -> Option<&str> {
         .filter(|stripped| !stripped.is_empty())
 }
 
+fn draft_title(title: String, draft: bool) -> Result<String> {
+    match (strip_draft_marker(&title).is_some(), draft) {
+        (false, true) => Ok(format!("{GITLAB_DRAFT_PREFIX}{title}")),
+        (true, false) => Err(Error::Validation { reason: GITLAB_TITLE_MARKS_DRAFT.to_owned() }),
+        (true, true) | (false, false) => Ok(title),
+    }
+}
+
+fn refuse_quick_action(text: &str) -> Result<()> {
+    if text.lines().any(is_quick_action_line) {
+        return Err(Error::Validation { reason: GITLAB_QUICK_ACTION_REFUSED.to_owned() });
+    }
+    Ok(())
+}
+
+pub fn is_quick_action_line(line: &str) -> bool {
+    let mut characters = line.trim_start().chars();
+    characters.next() == Some(QUICK_ACTION_PREFIX)
+        && characters.next().is_some_and(|character| character.is_ascii_alphabetic())
+}
+
 fn mark_ready_action(path: Vec<String>, current: &Value) -> Result<PreparedAction> {
     if !wire::flag(current, "draft")? {
         return Err(Error::Validation { reason: GITLAB_NOT_A_DRAFT.to_owned() });
@@ -2155,14 +2179,12 @@ fn set_text_action(
     body: &str,
 ) -> Result<PreparedAction> {
     let title = wire::bounded_text(title, "title")?;
-    let title = match (strip_draft_marker(&title).is_some(), wire::flag(current, "draft")?) {
-        (false, true) => format!("{GITLAB_DRAFT_PREFIX}{title}"),
-        (true, false) => {
-            return Err(Error::Validation { reason: GITLAB_TITLE_MARKS_DRAFT.to_owned() });
-        }
-        (true, true) | (false, false) => title,
-    };
-    let payload = json!({ "title": title, "description": validate_outgoing_description(body)? });
+    let title = draft_title(title, wire::flag(current, "draft")?)?;
+    let description = validate_outgoing_description(body)?;
+    if wire::optional_raw(current, "description")? != Some(body) {
+        refuse_quick_action(&description)?;
+    }
+    let payload = json!({ "title": title, "description": description });
     Ok(put_action(path, payload, move |value| confirm_title(value, &title)))
 }
 

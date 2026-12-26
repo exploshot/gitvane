@@ -21,7 +21,7 @@ use gitvane_core::model_providers::{
     self, ModelProviderLoginPhase, ModelProviderLoginStatus, NewKeyAccount,
 };
 use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
-use gitvane_core::provider_accounts;
+use gitvane_core::provider_accounts::{self, SavedAccounts};
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::snapshot_quota;
 use gitvane_core::team_document_endpoint::local_key_vault;
@@ -34,8 +34,8 @@ use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::explain::StoredExplainAnswer;
 use shared_types::gitvane_account::GitVaneAccountStatus;
 use shared_types::provider::{
-    ProviderConnectRequest, ProviderKind, ProviderScopeProfile, ProviderSignInStatus,
-    ProviderTokenKind,
+    ProviderAccount, ProviderConnectRequest, ProviderKind, ProviderScopeProfile,
+    ProviderSignInStatus, ProviderTokenKind,
 };
 use shared_types::settings_schema::SettingScope;
 use shared_types::user_guest_layer::UserLayerBuildRequest;
@@ -51,6 +51,7 @@ use workspace_runtime::agent_run_launch::cli_search_paths_without_shell;
 use workspace_runtime::agent_runs::show_repository_choice;
 use workspace_runtime::explain_answers::ExplainAnswers;
 use workspace_runtime::gitvane_account::{GitVaneAccountService, WatchHints};
+use workspace_runtime::operational_settings::{app_settings, update_app_settings};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::space_presence::SpacePresence;
@@ -66,7 +67,7 @@ use crate::model::{
     EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ModelLogin, TrackerRequest, about_rows,
     companion_rows, consent_rows, fetch_outcome_rows, git_account_rows, guest_layer_rows,
     layer_rows, model_provider_rows, note_token_expiry, note_token_expiry_unread,
-    push_outcome_rows, repository_engine_rows, tracker_rows,
+    push_outcome_rows, repository_engine_rows, token_expiry_warning, tracker_rows,
 };
 use crate::remote::RemoteRuntime;
 use crate::runtime::companion::CompanionRuntime;
@@ -118,6 +119,33 @@ impl SignInSink for AccountSink {
     fn connect(&self, completion: SignInCompletion) -> ConnectFuture<'_> {
         Box::pin(self.provider.connect_oauth(completion))
     }
+}
+
+pub struct TokenExpiryWarning {
+    pub login: String,
+    pub summary: &'static str,
+    pub day: String,
+}
+
+fn expiring_accounts(listing: &SavedAccounts) -> impl Iterator<Item = &ProviderAccount> {
+    listing
+        .accounts
+        .iter()
+        .filter(|saved| {
+            saved.account.kind == ProviderKind::GitLab
+                && saved.token_kind == ProviderTokenKind::PersonalAccess
+        })
+        .map(|saved| &saved.account)
+}
+
+async fn read_token_expiry(store: &Arc<SqlStore>, connection_id: &str) -> Result<Option<String>> {
+    let read = async {
+        let session = provider_accounts::Session::open(Arc::clone(store), connection_id, None);
+        session.await?.token_expiry().await
+    };
+    tokio::time::timeout(PROVIDER_REFERENCE_TIMEOUT, read)
+        .await
+        .map_err(|_| Error::Ipc { detail: copy::TOKEN_EXPIRY_UNREAD.to_owned() })?
 }
 
 async fn blocking<T: Send + 'static>(
@@ -868,6 +896,42 @@ impl ManagedBackend {
         })
     }
 
+    pub fn token_expiry_warnings(&self) -> RuntimeFuture<Vec<TokenExpiryWarning>> {
+        let store = Arc::clone(&self.store);
+        run_on(&self.handle, async move {
+            let today = chrono::Local::now().date_naive();
+            let checked = app_settings(&store)?.token_expiry_checked_on;
+            if checked == Some(today.to_string()) {
+                return Ok(Vec::new());
+            }
+            let listing = provider_accounts::list(&store)?;
+            let mut warnings = Vec::new();
+            let mut unread = false;
+            for account in expiring_accounts(&listing) {
+                let day = match read_token_expiry(&store, &account.connection_id).await {
+                    Ok(day) => day,
+                    Err(error) => {
+                        tracing::warn!(%error, "token expiry not read");
+                        unread = true;
+                        continue;
+                    }
+                };
+                let Some(day) = day else { continue };
+                if let Some(summary) = token_expiry_warning(&day, today)? {
+                    let login = account.login.clone();
+                    warnings.push(TokenExpiryWarning { login, summary, day });
+                }
+            }
+            if !unread {
+                update_app_settings(&store, |settings| {
+                    settings.token_expiry_checked_on = Some(today.to_string());
+                    Ok(())
+                })?;
+            }
+            Ok(warnings)
+        })
+    }
+
     pub fn load(
         &self,
         page: ManagedPage,
@@ -887,21 +951,12 @@ impl ManagedBackend {
                     let listed = Arc::clone(&store);
                     let listing = blocking(move || provider_accounts::list(&listed)).await?;
                     let mut rows = git_account_rows(&listing);
-                    let today = chrono::Local::now().date_naive();
-                    for saved in listing.accounts.iter().filter(|saved| {
-                        saved.account.kind == ProviderKind::GitLab
-                            && saved.token_kind == ProviderTokenKind::PersonalAccess
-                    }) {
-                        let id = &saved.account.connection_id;
-                        let read = tokio::time::timeout(PROVIDER_REFERENCE_TIMEOUT, async {
-                            let session =
-                                provider_accounts::Session::open(Arc::clone(&store), id, None);
-                            session.await?.token_expiry().await
-                        });
-                        match read.await {
-                            Ok(Ok(Some(day))) => note_token_expiry(&mut rows, id, &day, today)?,
-                            Ok(Ok(None)) => {}
-                            Ok(Err(_)) | Err(_) => note_token_expiry_unread(&mut rows, id),
+                    for account in expiring_accounts(&listing) {
+                        let id = &account.connection_id;
+                        match read_token_expiry(&store, id).await {
+                            Ok(Some(day)) => note_token_expiry(&mut rows, id, &day),
+                            Ok(None) => {}
+                            Err(_) => note_token_expiry_unread(&mut rows, id),
                         }
                     }
                     Ok(rows)

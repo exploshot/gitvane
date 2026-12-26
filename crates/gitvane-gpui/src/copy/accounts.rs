@@ -222,6 +222,10 @@ pub const TOKEN_EXPIRES_SOON: &str = "Token expires soon";
 pub const TOKEN_EXPIRY_UNREAD: &str = "Token expiry not read";
 pub const TOKEN_EXPIRY_INVALID: &str = "The token expiry date is not a date";
 
+pub fn token_expiry_step(day: &str) -> String {
+    format!("Token expires {day}. Create a new token and sign in again.")
+}
+
 pub fn token_expires(day: &str) -> String {
     format!("Token expires {day}")
 }

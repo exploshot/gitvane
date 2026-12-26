@@ -2603,3 +2603,16 @@ async fn a_graphql_error_refuses_a_mutation_only_without_its_result() {
     assert!(matches!(refused, Err(Error::Dispatch { .. })));
     transport.assert_exhausted(2);
 }
+
+#[tokio::test]
+async fn gitlab_refuses_a_description_that_would_run_a_command_before_sending() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(Vec::new());
+    let adapter =
+        gitlab::GitlabAdapter::new(client(scope.clone(), Arc::clone(&transport))).unwrap();
+    let created = adapter
+        .create_change_request(&identity(&scope), "topic", "main", "Title", "text\n/merge", false)
+        .await;
+    assert!(created.is_err(), "{created:?}");
+    transport.assert_zero_requests();
+}

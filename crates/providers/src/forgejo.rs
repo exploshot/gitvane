@@ -250,11 +250,7 @@ impl ForgejoAdapter {
         body: &str,
         draft: bool,
     ) -> Result<WriteOutcome<ChangeRequest>> {
-        let title = if draft && pre_send(ready_title(title))?.is_none() {
-            format!("{DRAFT_TITLE_PREFIX}{title}")
-        } else {
-            title.to_owned()
-        };
+        let title = pre_send(retitled(title.to_owned(), draft))?;
         self.rest
             .create_change_request(repository, source_branch, target_branch, &title, body, draft)
             .await
@@ -269,11 +265,7 @@ impl ForgejoAdapter {
         body: &str,
         draft: bool,
     ) -> Result<WriteOutcome<ChangeRequest>> {
-        let title = if draft && pre_send(ready_title(title))?.is_none() {
-            format!("{DRAFT_TITLE_PREFIX}{title}")
-        } else {
-            title.to_owned()
-        };
+        let title = pre_send(retitled(title.to_owned(), draft))?;
         self.rest
             .create_fork_change_request(repository, head, target_branch, &title, body, draft)
             .await

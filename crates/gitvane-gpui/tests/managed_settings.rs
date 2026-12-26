@@ -24,8 +24,8 @@ use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
     AccountAction, AccountField, AccountForm, AccountRequest, FeedbackField, FeedbackForm, Listing,
     ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState, RepositoryData,
-    RepositoryTarget, SettingsDestination, about_rows, git_account_rows, note_token_expiry,
-    repository_engine_rows,
+    RepositoryTarget, SettingsDestination, about_rows, git_account_rows, repository_engine_rows,
+    token_expiry_warning,
 };
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
@@ -598,13 +598,10 @@ fn the_anonymous_choice_survives_a_restart_and_a_sent_draft() {
 }
 
 #[test]
-fn an_access_token_close_to_its_end_is_marked_on_its_account_row() {
-    let mut rows = git_account_rows(&seeded_accounts());
+fn an_access_token_close_to_its_end_is_warned_about() {
     let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 26).unwrap();
-    note_token_expiry(&mut rows, "one", "2026-12-30", today).unwrap();
-    let marked: Vec<_> = rows
-        .iter()
-        .filter_map(|row| row.badge.map(|(label, _)| (row.id.as_str(), label)))
-        .collect();
-    assert_eq!(marked, [("one", copy::TOKEN_EXPIRES_SOON)]);
+    let warned = |day| token_expiry_warning(day, today).unwrap();
+    assert_eq!(warned("2026-12-30"), Some(copy::TOKEN_EXPIRES_SOON));
+    assert_eq!(warned("2026-12-26"), Some(copy::TOKEN_EXPIRED));
+    assert_eq!(warned("2027-03-01"), None);
 }

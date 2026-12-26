@@ -810,6 +810,7 @@ impl AppShell {
         let store_handle = Arc::clone(&store);
         self.load_palette_uses(&store, cx);
         self.watch_account_hints(&backend, cx);
+        self.watch_token_expiry(backend.clone(), cx);
         let shared_backend = backend.clone();
         let flow_backend = backend.flow_backend();
         let agent_run_backend = backend.agent_run_backend();

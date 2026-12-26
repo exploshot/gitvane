@@ -28,7 +28,10 @@ use providers::github_mutations::{
 use providers::github_review_comment::{
     GithubCommentDetail, GithubReviewThread, GithubThreadDetail,
 };
-use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize, GitlabDraftNote};
+use providers::gitlab::{
+    GITLAB_QUICK_ACTION_REFUSED, GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize,
+    GitlabDraftNote, is_quick_action_line,
+};
 use providers::oauth::config::OAuthClientConfig;
 use providers::oauth::secret::OAuthCredentialStore;
 use providers::oauth::session::{
@@ -133,9 +136,6 @@ const GITLAB_REVIEW_PAGE_REPEATED: &str = "GitLab diff pagination repeated a pag
 const GITLAB_REVIEW_PAGE_LIMIT: &str = "GitLab diff exceeds the review page limit";
 const GITLAB_REVIEW_BASE_MISSING: &str = "GitLab inline review requires the saved diff base";
 const MAX_GITLAB_REVIEW_FILE_PAGES: usize = 100;
-const QUICK_ACTION_PREFIX: char = '/';
-const GITLAB_QUICK_ACTION_REFUSED: &str =
-    "GitLab would run a line that starts with / as a command. Change that line and send again.";
 const GITLAB_LINE_ONLY: &str = "Comment on a line, or a range on one side of the diff";
 const LINE_SEPARATOR: &str = "\n";
 
@@ -2055,12 +2055,6 @@ fn normalized_note_body(text: &str) -> String {
 
 pub(crate) fn holds_quick_action(text: &str) -> bool {
     text.lines().any(is_quick_action_line)
-}
-
-fn is_quick_action_line(line: &str) -> bool {
-    let mut characters = line.trim_start().chars();
-    characters.next() == Some(QUICK_ACTION_PREFIX)
-        && characters.next().is_some_and(|character| character.is_ascii_alphabetic())
 }
 
 pub async fn server_clock_seconds(adapter: &Adapter) -> Result<Option<i64>, Error> {

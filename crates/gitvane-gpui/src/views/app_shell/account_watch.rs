@@ -4,12 +4,39 @@ use gpui::Context;
 
 use workspace_runtime::gitvane_account::WatchHint;
 
+use crate::messages::MessageSeverity;
 use crate::model::account_watch::{RefreshDispatch, dispatch, next_deadline};
-use crate::{copy, managed::ManagedBackend};
+use crate::{copy, managed::ManagedBackend, theme};
 
 use super::AppShell;
 
 impl AppShell {
+    pub(super) fn watch_token_expiry(&mut self, backend: ManagedBackend, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(theme::UPDATE_CHECK_FIRST_DELAY).await;
+            while let Some(shell) = this.upgrade() {
+                let outcome = backend.token_expiry_warnings().await;
+                shell.update(cx, |shell, cx| match outcome {
+                    Ok(warnings) => shell.messages.update(cx, |messages, cx| {
+                        for warning in warnings {
+                            messages.push_severity(
+                                MessageSeverity::Warning,
+                                format!("{}: {}", warning.login, warning.summary),
+                                Some(copy::token_expiry_step(&warning.day)),
+                                None,
+                                cx,
+                            );
+                        }
+                    }),
+                    Err(error) => shell.report(copy::TOKEN_EXPIRY_UNREAD, error, cx),
+                });
+                drop(shell);
+                cx.background_executor().timer(theme::UPDATE_CHECK_WAKE_INTERVAL).await;
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn watch_account_hints(&mut self, backend: &ManagedBackend, cx: &mut Context<Self>) {
         if self.account_watch.is_some() {
             return;

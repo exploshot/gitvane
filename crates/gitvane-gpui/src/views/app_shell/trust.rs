@@ -9,6 +9,7 @@ use crate::copy;
 use crate::model::{ConsequenceView, ManagementConfirmation};
 use crate::molecules::{DialogFocus, FocusTrap};
 use crate::organisms::{confirmation_card, scrim_modal};
+use crate::runtime::is_remote_path;
 
 struct Question {
     requested: PathBuf,
@@ -29,23 +30,32 @@ impl FolderTrust {
 }
 
 impl AppShell {
-    pub(super) fn refuse_foreign_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub(super) fn open_checked_repository(
+        &mut self,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        if is_remote_path(&path) {
+            self.open_repository(path, cx);
+            return then(self, cx);
+        }
         let checked = path.clone();
         let checking = cx
             .background_executor()
             .spawn(async move { git_engine::discover_repository_root(&checked, false) });
         cx.spawn(async move |shell, cx| {
-            let Err(Error::RepositoryForeignOwner { path: refused, owner, trust }) = checking.await
-            else {
-                return;
-            };
-            let asked = shell.update(cx, |shell, cx| {
-                if let Some(index) = shell.tabs.index_of_path(&path) {
-                    shell.close_tab_confirmed(index, cx);
+            let found = checking.await;
+            let applied = shell.update(cx, |shell, cx| match found {
+                Err(Error::RepositoryForeignOwner { path: refused, owner, trust }) => {
+                    shell.ask_trust(&path, refused, owner, trust, cx)
                 }
-                shell.ask_trust(&path, refused, owner, trust, cx);
+                Ok(_) | Err(_) => {
+                    shell.open_repository(path, cx);
+                    then(shell, cx)
+                }
             });
-            if let Err(error) = asked {
+            if let Err(error) = applied {
                 tracing::debug!(%error, "window closed before the folder check ended");
             }
         })

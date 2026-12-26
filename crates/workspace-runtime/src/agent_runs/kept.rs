@@ -27,15 +27,19 @@ impl RunServices {
                 continue;
             };
             let record = self.store.get_agent_run(owner.run_id).await?;
-            let identity = recorded_worktree_identity(&record)?;
-            let holds = agent_worktree_holdings(&repository_path, &identity)
-                .map_err(|error| error.to_string());
+            let (path, holds) = match recorded_worktree_identity(&record) {
+                Ok(identity) => {
+                    let holds = agent_worktree_holdings(&repository_path, &identity);
+                    (identity.canonical_path, holds)
+                }
+                Err(error) => (PathBuf::from(&row.worktree.path), Err(error)),
+            };
             kept.push(KeptRow {
                 run_id: owner.run_id,
-                path: identity.canonical_path,
+                path,
                 updated_at_ms: record.run.updated_at_ms,
                 in_use: !ended(record.run.state) || row.worktree.locked,
-                holds,
+                holds: holds.map_err(|error| error.to_string()),
             });
         }
         Ok(kept)

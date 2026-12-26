@@ -99,9 +99,11 @@ impl RunServices {
                                 report.settled.checked_add(1).ok_or_else(persistence)?;
                         }
                         Ok(None) => {}
-                        Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {
-                            unavailable = true
-                        }
+                        Err(
+                            Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }
+                            | Error::Git { .. }
+                            | Error::Repo { .. },
+                        ) => unavailable = true,
                         Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
                             recovery_refused = true
                         }

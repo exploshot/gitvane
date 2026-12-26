@@ -983,15 +983,19 @@ impl RunServices {
             {
                 for record in candidates {
                     let worktree_id = record.run.worktree_id.ok_or_else(persistence)?;
-                    let admin_identity =
-                        record.worktree_admin_identity.as_ref().ok_or_else(persistence)?;
-                    let identity = AgentWorktreeIdentity {
-                        repository_id: repository_id.clone(),
-                        worktree_id,
-                        canonical_path: PathBuf::from(&worktree.path),
-                        admin_identity: admin_identity.clone(),
+                    let inspection = match record.worktree_admin_identity.as_ref() {
+                        Some(admin_identity) => inspect_agent_worktree(
+                            &repository_path,
+                            &AgentWorktreeIdentity {
+                                repository_id: repository_id.clone(),
+                                worktree_id,
+                                canonical_path: PathBuf::from(&worktree.path),
+                                admin_identity: admin_identity.clone(),
+                            },
+                        ),
+                        None => Err(persistence()),
                     };
-                    match inspect_agent_worktree(&repository_path, &identity) {
+                    match inspection {
                         Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {}
                         inspected => {
                             if owner.is_some() {

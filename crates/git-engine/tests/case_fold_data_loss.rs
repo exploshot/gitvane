@@ -218,3 +218,65 @@ fn switching_never_overwrites_an_untracked_file_that_differs_only_in_case() {
 
     assert_eq!(std::fs::read_to_string(root.join("Notes.txt")).unwrap(), "mine\n", "{switched:?}");
 }
+
+#[test]
+fn a_fast_forward_never_overwrites_an_untracked_file_that_differs_only_in_case() {
+    let fixture = Fixture::new();
+    let root = fixture.path();
+    write_file(root, "tracked.txt", "base\n");
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "base"]);
+    git(root, &["checkout", "-qb", "target"]);
+    write_file(root, "notes.txt", "from target\n");
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "target"]);
+    git(root, &["checkout", "-q", "main"]);
+    git(root, &["config", "core.ignorecase", "false"]);
+    write_file(root, "Notes.txt", "mine\n");
+
+    let merged = git_engine::start_fast_forward_merge(
+        &fixture.path_argument(),
+        "target",
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    );
+
+    assert_eq!(std::fs::read_to_string(root.join("Notes.txt")).unwrap(), "mine\n", "{merged:?}");
+}
+
+#[test]
+fn switching_over_a_rename_that_changes_only_the_case_is_not_refused() {
+    let fixture = Fixture::new();
+    let root = fixture.path();
+    write_file(root, "README.md", "same\n");
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "base"]);
+    git(root, &["checkout", "-qb", "target"]);
+    git(root, &["mv", "README.md", "readme.md"]);
+    git(root, &["commit", "-qm", "target"]);
+    git(root, &["checkout", "-q", "main"]);
+    git(root, &["config", "core.ignorecase", "false"]);
+
+    let request = SwitchWithChangesRequest {
+        target: "target".to_owned(),
+        choice: SwitchChangesChoice::Unspecified,
+        include_untracked: false,
+        expected_head_oid: Some(git(root, &["rev-parse", "HEAD"])),
+        expected_branch: Some("main".to_owned()),
+    };
+    git_engine::switch_with_changes(
+        &fixture.path_argument(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("switch");
+
+    let names: Vec<_> = std::fs::read_dir(root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|name| name.to_ascii_lowercase() == "readme.md")
+        .collect();
+    assert_eq!(names, ["readme.md"]);
+    assert_eq!(std::fs::read_to_string(root.join("readme.md")).unwrap(), "same\n");
+}

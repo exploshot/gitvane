@@ -1,6 +1,6 @@
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
+use std::collections::{BTreeMap, BTreeSet, btree_map};
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -227,6 +227,7 @@ pub(crate) fn replaced_by_folded_name(
     let index = repo.index().map_err(git_error)?;
     let renamed = tracked_files_removed(repo, &index, diff)?;
     let mut replaced = BTreeSet::new();
+    let mut listings = Listings::new();
     for added in diff.deltas().map(|delta| delta.new_file()).filter(DiffFile::exists) {
         let Some(path) = added.path_bytes() else {
             continue;
@@ -234,7 +235,7 @@ pub(crate) fn replaced_by_folded_name(
         for file in standing(repo, path)? {
             let relative = Path::new(OsStr::from_bytes(&file));
             if index.get_path(relative, 0).is_none()
-                && !(path.is_ascii() && is_listed_exactly(repo, relative)?)
+                && !(path.is_ascii() && is_listed_exactly(repo, relative, &mut listings)?)
                 && !renamed.contains(&file_identity(repo, relative)?)
                 && !(file == path && is_unchanged(repo, relative, added.id())?)
             {
@@ -267,16 +268,25 @@ fn tracked_files_removed(
     Ok(removed)
 }
 
-fn is_listed_exactly(repo: &Repository, relative: &Path) -> Result<bool, Error> {
+type Listings = BTreeMap<PathBuf, BTreeSet<OsString>>;
+
+fn is_listed_exactly(
+    repo: &Repository,
+    relative: &Path,
+    listings: &mut Listings,
+) -> Result<bool, Error> {
     let mut directory = workdir(repo)?.to_path_buf();
     for component in relative.components() {
-        let names = fs::read_dir(&directory)
-            .and_then(|entries| {
-                entries
-                    .map(|entry| entry.map(|entry| entry.file_name()))
-                    .collect::<io::Result<BTreeSet<_>>>()
-            })
-            .map_err(|error| io_error(relative, error))?;
+        let names = match listings.entry(directory.clone()) {
+            btree_map::Entry::Occupied(known) => known.into_mut(),
+            btree_map::Entry::Vacant(unread) => unread.insert(
+                fs::read_dir(&directory)
+                    .and_then(|entries| {
+                        entries.map(|entry| entry.map(|entry| entry.file_name())).collect()
+                    })
+                    .map_err(|error| io_error(relative, error))?,
+            ),
+        };
         if !names.contains(component.as_os_str()) {
             return Ok(false);
         }

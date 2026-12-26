@@ -227,7 +227,7 @@ pub struct BisectResultProps<'a> {
     pub commit_name: &'a dyn Fn(&str) -> String,
     pub pull_requests: Option<&'a CommitPullRequestsOutcome>,
     pub revert_target: Option<&'a str>,
-    pub revert_confirm: Option<&'a str>,
+    pub revert_confirm: Option<(&'a str, Option<&'a str>)>,
     pub tested_scroll: &'a ScrollHandle,
     pub candidate_scroll: &'a ScrollHandle,
     pub focus: &'a FocusHandle,
@@ -317,9 +317,15 @@ fn candidate_list(
     ))
 }
 
-fn revert_confirm_row(sha: &str, on_action: &ActionHandler<BisectResultAction>) -> Div {
+fn revert_confirm_row(
+    (sha, branch): (&str, Option<&str>),
+    on_action: &ActionHandler<BisectResultAction>,
+) -> Div {
     layout::inline(layout::NORMAL)
-        .child(muted_text(SharedString::from(copy::bisect_revert_confirm_line(&short_oid(sha)))))
+        .child(muted_text(SharedString::from(copy::bisect_revert_confirm_line(
+            &short_oid(sha),
+            branch,
+        ))))
         .child(button(
             ButtonKind::Danger,
             BISECT_REVERT_CONFIRM_ID,
@@ -365,8 +371,8 @@ fn tested_list(
 }
 
 fn result_footer(props: &BisectResultProps, on_action: &ActionHandler<BisectResultAction>) -> Div {
-    if let Some(sha) = props.revert_confirm {
-        return modal_footer().child(revert_confirm_row(sha, on_action));
+    if let Some(question) = props.revert_confirm {
+        return modal_footer().child(revert_confirm_row(question, on_action));
     }
     let revert_click = match props.revert_target {
         Some(sha) => action_press(on_action, BisectResultAction::Revert(sha.to_owned())),

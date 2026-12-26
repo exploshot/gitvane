@@ -355,30 +355,41 @@ fn classify(status: LocalCheckStatus) -> BisectRunClassification {
 
 pub struct BisectRunCancellation {
     cancellation: watch::Receiver<bool>,
+    ending: Option<watch::Receiver<bool>>,
 }
 
 impl BisectRunCancellation {
     pub fn channel() -> (watch::Sender<bool>, Arc<Self>) {
         let (sender, receiver) = watch::channel(false);
-        (sender, Arc::new(Self { cancellation: receiver }))
+        (sender, Arc::new(Self { cancellation: receiver, ending: None }))
+    }
+
+    pub fn channel_until(ending: watch::Receiver<bool>) -> (watch::Sender<bool>, Arc<Self>) {
+        let (sender, receiver) = watch::channel(false);
+        (sender, Arc::new(Self { cancellation: receiver, ending: Some(ending) }))
     }
 }
 
 impl FlowProgress for BisectRunCancellation {
     fn cancel_requested(&self) -> bool {
-        *self.cancellation.borrow() || self.cancellation.has_changed().is_err()
+        *self.cancellation.borrow()
+            || self.cancellation.has_changed().is_err()
+            || self.ending.as_ref().is_some_and(|ending| *ending.borrow())
     }
 
     fn cancelled<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(async move {
             let mut cancellation = self.cancellation.clone();
-            loop {
-                if *cancellation.borrow_and_update() {
-                    return;
+            let ending = self.ending.clone();
+            let ended = async move {
+                match ending {
+                    Some(mut ending) => drop(ending.wait_for(|ending| *ending).await),
+                    None => std::future::pending().await,
                 }
-                if cancellation.changed().await.is_err() {
-                    return;
-                }
+            };
+            tokio::select! {
+                () = async { drop(cancellation.wait_for(|cancelled| *cancelled).await) } => {}
+                () = ended => {}
             }
         })
     }

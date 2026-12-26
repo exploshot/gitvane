@@ -406,8 +406,11 @@ fn main() {
         let fallback_terminal_sessions = Rc::clone(&terminal_sessions);
         cx.on_app_quit(move |_| {
             let previews =
-                (!fallback_gate.settled()).then(|| quit::stop_previews(&fallback_previews));
-            if previews.is_some() {
+                (!fallback_gate.settled()).then(|| quit::stop_repository_runs(&fallback_previews));
+            if let Some(previews) = previews {
+                if let Err(error) = fallback_handle.block_on(previews) {
+                    tracing::warn!(%error);
+                }
                 let mutations = fallback_scheduler.shutdown_and_drain();
                 let bounded = quit::bounded(quit::QUIT_DRAIN_BUDGET, mutations);
                 if let Err(error) = fallback_handle.block_on(bounded) {
@@ -624,7 +627,7 @@ fn main() {
                 cx,
             );
             let drain = move || {
-                let previews = quit::stop_previews(&quit_previews);
+                let previews = quit::stop_repository_runs(&quit_previews);
                 let sessions = quit_terminal_sessions.borrow().clone();
                 let drained = quit::drain(
                     &quit_remote,

@@ -44,7 +44,7 @@ use std::sync::Arc;
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 const HEAD_MOVED_SINCE_ASKED: &str =
-    "HEAD or the current branch moved since the question; nothing was cherry-picked";
+    "HEAD or the current branch moved since the question; nothing was changed";
 const PICK_ALREADY_THERE: &str =
     "this commit adds no change here, being empty or already on the branch: skip it or abort";
 const KEPT_BRANCHES_NEED_A_PLAIN_REBASE: &str =
@@ -312,6 +312,8 @@ pub enum MutationOperation {
     },
     RevertCommit {
         request: RevertRequest,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_head: Option<HeadState>,
     },
     RevertCommitRecoverable {
         request: RevertRequest,
@@ -1776,7 +1778,8 @@ fn dispatch_mutation(
         MutationOperation::ResetBranch { request } => {
             git_engine::reset_branch(path, &request, environment).map(MutationResult::ResetBranch)
         }
-        MutationOperation::RevertCommit { request } => {
+        MutationOperation::RevertCommit { request, expected_head } => {
+            require_head(path, expected_head)?;
             git_engine::revert_commit_aborting_conflicts(path, &request, environment)
                 .map(MutationResult::RevertCommit)
         }

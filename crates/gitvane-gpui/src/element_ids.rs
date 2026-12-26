@@ -899,6 +899,11 @@ pub const BISECT_STOP_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: "bisect-stop-cancel",
     selector: "bisect-stop-confirmation",
 };
+pub const TAG_REMOTE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "tag-remote-confirm",
+    cancel_id: "tag-remote-cancel",
+    selector: "tag-remote-confirmation",
+};
 pub const BISECT_PREVIEW_SELECTOR: &str = "bisect-preview-modal";
 pub const BISECT_RESULT_SELECTOR: &str = "bisect-result-modal";
 pub const BISECT_GOOD_INPUT_ID: &str = "bisect-good-input";

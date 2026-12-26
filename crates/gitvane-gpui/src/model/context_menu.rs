@@ -1416,6 +1416,7 @@ fn effect_on_mainline(
                         mainline_parent_index: (tip.parent_labels.len() > MERGE_PARENT_COUNT)
                             .then_some(mainline),
                     },
+                    expected_head: None,
                 },
             )?
         }

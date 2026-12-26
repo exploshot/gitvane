@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -53,7 +54,8 @@ impl RepositoryRuntime {
         timeout_secs: u64,
         events: mpsc::UnboundedSender<BisectRunEvent>,
     ) -> (watch::Sender<bool>, RuntimeFuture<BisectRunEnd>) {
-        let (sender, cancellation) = BisectRunCancellation::channel();
+        let ending = self.runs_ending.subscribe();
+        let (sender, cancellation) = BisectRunCancellation::channel_until(ending.clone());
         let future = self.on_session(move |session| async move {
             let repository_path = repository_text(&path)?.to_owned();
             let common = session.stack_identity(&path)?;
@@ -77,7 +79,9 @@ impl RepositoryRuntime {
                 cancellation: cancellation as Arc<dyn FlowProgress>,
             };
             let progress = ChannelProgress { events };
-            bisect_run::run(
+            let worktree = state.worktree_path.clone();
+            git_engine::mark_bisect_run(&worktree)?;
+            let end = bisect_run::run(
                 &setup,
                 state,
                 &progress,
@@ -99,8 +103,28 @@ impl RepositoryRuntime {
                     }
                 },
             )
-            .await
+            .await;
+            if !*ending.borrow() {
+                git_engine::take_bisect_run_mark(&worktree)?;
+            }
+            end
         });
         (sender, future)
+    }
+
+    pub fn end_bisect_runs(&self) -> impl Future<Output = ()> + Send + use<> {
+        let ending = Arc::clone(&self.runs_ending);
+        ending.send_replace(true);
+        async move {
+            ending.closed().await;
+            ending.send_replace(false);
+        }
+    }
+
+    pub fn take_interrupted_bisect_run(&self, worktree_path: &str) -> Result<bool> {
+        if self.runs_ending.receiver_count() > 0 {
+            return Ok(false);
+        }
+        git_engine::take_bisect_run_mark(worktree_path)
     }
 }

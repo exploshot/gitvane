@@ -37,6 +37,71 @@ const ENV: git_engine::GitEnvironmentPolicy = git_engine::GitEnvironmentPolicy::
 const TRACKED_FILE: &str = "tracked";
 const RUN_TIMEOUT_SECS: u64 = 10;
 
+#[tokio::test]
+async fn an_ending_app_stops_the_test_command_and_waits_for_it() {
+    let scratch = git_fixtures::init_repo("bisect-run-ending");
+    let repo = &scratch.repo;
+    let signature = git_fixtures::test_signature();
+    let good = git_fixtures::commit_blob_tree(
+        repo,
+        Some("HEAD"),
+        &[],
+        &[(TRACKED_FILE, "0")],
+        "root",
+        &signature,
+    );
+    let bad = git_fixtures::commit_child_tree(
+        repo,
+        Some("HEAD"),
+        good,
+        &[(TRACKED_FILE, "1")],
+        "bad",
+        &signature,
+    );
+    let repo_path = scratch.path();
+    let request = BisectRequest {
+        good: good.to_string(),
+        bad: bad.to_string(),
+        first_parent: false,
+        paths: Vec::new(),
+    };
+    let state = git_engine::start_bisect(repo_path, &request, ENV).expect("start bisect");
+    let current = state.current.clone().expect("first commit to test");
+    let store_scratch = tempfile::tempdir().expect("store scratch");
+    let store = Arc::new(store::open_app_sql_store(store_scratch.path()).expect("store"));
+    let common = repo.commondir().canonicalize().expect("common directory");
+    let guest = host_guest(&store, &common);
+    let started = store_scratch.path().join("started");
+    let survived = store_scratch.path().join("survived");
+    let command =
+        format!("(sleep 3; touch '{}') & touch '{}'; wait", survived.display(), started.display());
+    let (ending, watching) = watch::channel(false);
+    let (_cancel, cancellation) = BisectRunCancellation::channel_until(watching);
+
+    let step = bisect_run::step(
+        guest.as_ref(),
+        repo_path,
+        &state.worktree_path,
+        &current,
+        &command,
+        RUN_TIMEOUT_SECS,
+        Some(cancellation),
+    );
+    let quit = async {
+        while !started.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        ending.send_replace(true);
+        ending.closed().await;
+    };
+    let (outcome, ()) = tokio::join!(step, quit);
+
+    assert!(matches!(outcome.expect("confirmed stop"), BisectRunStepResult::Cancelled));
+    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+    assert!(!survived.exists(), "a child of the test command outlived the app");
+    stop_bisect(repo_path, &state.worktree_path);
+}
+
 fn no_micro_vm() -> Result<Option<Arc<dyn agents::ContainedWorkerBackend>>, Error> {
     panic!("a host-only bisect run looked for a microVM");
 }

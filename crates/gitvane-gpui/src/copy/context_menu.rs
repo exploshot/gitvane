@@ -231,7 +231,17 @@ pub const MAINLINE_HEADING: &str = "Revert against which parent?";
 pub const CONFIRM_ACTION: &str = "Confirm";
 pub const CONFIRM_WARNING_DELETE_BRANCH: &str =
     "The branch is deleted; commits only it holds can become unreachable.";
-pub const CONFIRM_WARNING_DELETE_TAG: &str = "The tag is deleted.";
+pub const CONFIRM_WARNING_DELETE_TAG: &str =
+    "The tag is deleted here only. If a remote has it too, the next fetch brings it back.";
+pub const TAG_DELETE_AT_REMOTE: &str = "Delete at the remote too";
+pub const TAG_DELETE_AT_REMOTE_TITLE: &str = "Delete the tag at the remote?";
+pub const TAG_DELETE_AT_REMOTE_WARNING: &str = "The tag is deleted on the remote for everyone.";
+pub const JOB_CHECKING_TAG: &str = "Looking for the tag at the remote";
+pub const TAG_REMOTE_CHECK_FAILED: &str = "Could not look for the tag at the remote";
+
+pub fn tag_still_at_remote(tag: &str, remote: &str) -> String {
+    format!("Tag {tag} is still at {remote} and comes back with the next fetch.")
+}
 pub const CONFIRM_WARNING_RESET_HARD: &str = super::discard::DISCARD_RESET_WARNING;
 pub const CONFIRM_WARNING_DROP_COMMIT: &str = "History is rewritten without this commit.";
 pub const CONFIRM_WARNING_REVERT: &str = "A new commit is created that undoes this commit.";

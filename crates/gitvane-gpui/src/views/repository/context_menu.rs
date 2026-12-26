@@ -21,12 +21,13 @@ use workspace_runtime::transport::{TransportOperation, TransportResult};
 use super::operations::push_failure;
 use super::{
     DiffSlot, RepositoryEvent, RepositoryState, RepositoryView, ShownCompare, WorkdirCompare,
+    guarded_destructive_overlay,
 };
 use crate::atoms::{name_input_field, text_input};
 use crate::copy;
-use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
+use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER, TAG_REMOTE_CONFIRMATION};
 use crate::jobs::{JobOutcome, track, track_classified};
-use crate::messages::MessageSeverity;
+use crate::messages::{MessageSeverity, ToastAction};
 use crate::model::{
     CommandAction, ContextAction, ContextCommand, ContextEffect, ContextItem, ContextMenu,
     ContextTarget, Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab,
@@ -35,11 +36,14 @@ use crate::model::{
     push_warning_lines, saved_view_id, short_oid,
 };
 use crate::organisms::{
-    ContextHandler, DetailIntent, confirmation_modal, context_menu, reword_modal,
+    ContextHandler, DetailIntent, confirmation_modal, context_menu, discard_confirmation,
+    reword_modal,
 };
 use crate::picker::{file_options, picked_paths};
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::ShortcutRegistry;
+
+const TAG_REF_PREFIX: &str = "refs/tags/";
 use crate::theme;
 use crate::views::open_external;
 
@@ -400,6 +404,98 @@ impl RepositoryView {
             |_, _, _| {},
             cx,
         );
+    }
+
+    fn find_tag_at_remotes(&mut self, tag: &str, cx: &mut Context<Self>) {
+        let RepositoryState::Ready(data) = &self.state else {
+            return;
+        };
+        for remote in data.remotes.clone() {
+            let operation = TransportOperation::RemoteTip {
+                remote_name: remote.name.clone(),
+                branch_name: format!("{TAG_REF_PREFIX}{tag}"),
+            };
+            let asked = self.runtime.transport(self.path.clone(), operation, None);
+            let looking = async move {
+                match asked.await.and_then(|settlement| settlement.result) {
+                    Ok(TransportResult::RemoteTip(oid)) => Ok(Some(oid)),
+                    Ok(_) => {
+                        Err(Error::Validation { reason: copy::COMMAND_OUTCOME_INVALID.to_owned() })
+                    }
+                    Err(Error::GitRefNotFound { .. }) => Ok(None),
+                    Err(error) => Err(error),
+                }
+            };
+            let tag = tag.to_owned();
+            self.spawn_tracked(copy::JOB_CHECKING_TAG, looking, cx, move |view, outcome, cx| {
+                match outcome {
+                    Ok(Some(oid)) => view.offer_remote_tag_deletion(&tag, remote.name, oid, cx),
+                    Ok(None) => {}
+                    Err(error) => {
+                        view.report_operation_error(copy::TAG_REMOTE_CHECK_FAILED, &error, cx)
+                    }
+                }
+            });
+        }
+    }
+
+    fn offer_remote_tag_deletion(
+        &mut self,
+        tag: &str,
+        remote_name: String,
+        oid: String,
+        cx: &mut Context<Self>,
+    ) {
+        let message = copy::tag_still_at_remote(tag, &remote_name);
+        let request = DeleteRemoteBranchRequest {
+            remote_name,
+            branch_name: format!("{TAG_REF_PREFIX}{tag}"),
+            expected_remote_oid: Some(oid),
+        };
+        let view = cx.weak_entity();
+        let ask = ToastAction::new(copy::TAG_DELETE_AT_REMOTE, move |_, cx| {
+            if let Some(view) = view.upgrade() {
+                view.update(cx, |view, cx| {
+                    view.tag_offer = Some(request.clone());
+                    view.tag_offer_modal.open();
+                    cx.notify();
+                });
+            }
+        });
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(MessageSeverity::Warning, message, None, Some(ask), cx)
+        });
+    }
+
+    pub(super) fn tag_offer_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let request = self.tag_offer.as_ref()?;
+        let subject = format!("{}/{}", request.remote_name, request.branch_name);
+        let confirm = cx.entity();
+        let cancel = confirm.clone();
+        let panel = discard_confirmation(
+            TAG_REMOTE_CONFIRMATION,
+            copy::TAG_DELETE_AT_REMOTE_TITLE,
+            &subject,
+            copy::TAG_DELETE_AT_REMOTE_WARNING,
+            copy::TAG_DELETE_AT_REMOTE,
+            Box::new(move |_, _, cx| {
+                confirm.update(cx, |view, cx| {
+                    if let Some(request) = view.tag_offer.take() {
+                        view.delete_remote_branches(vec![request], cx);
+                    }
+                    cx.notify();
+                })
+            }),
+            Box::new(move |_, _, cx| cancel.update(cx, |view, cx| view.cancel_tag_offer(cx))),
+        );
+        Some(guarded_destructive_overlay(panel, &self.tag_offer_modal.focus, cx, |view, _, cx| {
+            view.cancel_tag_offer(cx)
+        }))
+    }
+
+    fn cancel_tag_offer(&mut self, cx: &mut Context<Self>) {
+        self.tag_offer = None;
+        cx.notify();
     }
 
     fn delete_remote_branches(
@@ -787,7 +883,12 @@ impl RepositoryView {
 
     pub(super) fn apply_context_effect(&mut self, effect: ContextEffect, cx: &mut Context<Self>) {
         match effect {
-            ContextEffect::Plan(plan) => self.spawn_plan(plan, cx),
+            ContextEffect::Plan(plan) => {
+                if let [MutationOperation::DeleteTag { name }] = plan.operations.as_slice() {
+                    self.find_tag_at_remotes(name, cx);
+                }
+                self.spawn_plan(plan, cx)
+            }
             ContextEffect::WorkingPlan { checkout, plan } => self.spawn_plan_at(checkout, plan, cx),
             ContextEffect::Switch(target) => self.spawn_switch(target, None, cx),
             ContextEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),

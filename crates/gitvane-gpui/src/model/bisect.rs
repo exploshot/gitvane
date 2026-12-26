@@ -9,6 +9,8 @@ use shared_types::bisect::{
     BisectOrigin, BisectPhase, BisectPreview, BisectRequest, BisectState, BisectVerdict,
 };
 
+use workspace_runtime::mutations::HeadState;
+
 use super::LoadGate;
 use crate::copy;
 use crate::theme;
@@ -442,7 +444,7 @@ pub struct BisectModel {
     pub selected_candidate: Option<String>,
     pub stop_target: Option<String>,
     pub stop_stage: Option<BisectStopStage>,
-    pub revert_confirm: Option<String>,
+    pub revert_confirm: Option<(String, HeadState)>,
     pub pull_requests: Option<CommitPullRequestsOutcome>,
     pull_requests_for: Option<String>,
     pull_request_loads: LoadGate,

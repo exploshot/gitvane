@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use git_engine::LfsPermission;
-use gpui::prelude::*;
 use gpui::{App, Context};
 use shared_errors::Error;
 use workspace_runtime::transport::TransportOperation;

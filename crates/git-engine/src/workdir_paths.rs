@@ -239,7 +239,11 @@ mod platform {
     }
 
     fn unreadable(requested: &str, error: &std::io::Error) -> Error {
-        Error::Validation { reason: format!("path '{requested}' metadata cannot be read: {error}") }
+        Error::Repo {
+            operation: "read path metadata",
+            path: Some(std::path::PathBuf::from(requested)),
+            detail: error.to_string(),
+        }
     }
 }
 
@@ -303,6 +307,10 @@ mod platform {
     }
 
     fn unreadable(requested: &str, error: &std::io::Error) -> Error {
-        Error::Validation { reason: format!("path '{requested}' metadata cannot be read: {error}") }
+        Error::Repo {
+            operation: "read path metadata",
+            path: Some(std::path::PathBuf::from(requested)),
+            detail: error.to_string(),
+        }
     }
 }

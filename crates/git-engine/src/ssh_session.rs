@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 use git2::{Config, Repository, SshExec, SshExecMonitor};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group};
-use shared_errors::ssh_transport::{SSH_COMMAND_TIMEOUT, TRANSPORT_PROGRAM_MISSING};
 use shared_errors::{AutomaticFetchRefusal, Error, SSH_HOST_KEY_OPERATION, TransportCause};
 use shared_types::automatic_fetch::UNATTENDED_ENVIRONMENT;
 
@@ -64,6 +63,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const OUTPUT_DRAIN: Duration = Duration::from_secs(5);
 const COMMAND_NOT_FOUND_EXIT: i32 = 127;
 const SSH_TRANSPORT_FAILED: &str = "SSH transport command failed";
+const TRANSPORT_PROGRAM_MISSING: &str = "the ssh program was not found; install OpenSSH";
+const SSH_COMMAND_TIMEOUT: &str = "SSH transport command timed out";
 const SSH_COMMAND_CANCELLED: &str = "SSH transport command cancelled";
 const SSH_COMMAND_STOPPED: &str = "SSH transport command stopped";
 const SSH_SETTING_INVALID: &str = "SSH transport setting contains a null byte";

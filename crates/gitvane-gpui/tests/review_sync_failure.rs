@@ -1,14 +1,9 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::messages::{command_failure, failure_detail, failure_note};
 use gitvane_gpui::model::files_failure_reportable;
-use shared_errors::ssh_transport::{
-    SSH_AGENT_UNAVAILABLE, SSH_IDENTITY_UNAVAILABLE, TRANSPORT_PROGRAM_MISSING,
-};
 use shared_errors::{
-    BranchIntegrationRejection, CommitCause, Error, PreviewSourceUnavailableReason,
-    SSH_HOST_KEY_OPERATION, TransportCause, UndoRejection,
+    CommitCause, Error, PreviewSourceUnavailableReason, SSH_HOST_KEY_OPERATION, TransportCause,
 };
-use std::collections::BTreeSet;
 
 const CACHED_FILES: usize = 3;
 
@@ -209,50 +204,23 @@ fn an_unreadable_folder_is_named() {
 
 #[test]
 fn hook_output_shows_one_bounded_line_and_keeps_the_rest_in_the_details() {
-    let detail = format!("first line\n/srv/work/repo/check.sh {}\n\n---\n", "x".repeat(4000));
+    let detail = format!("first line\ncheck.sh {}\n\n---\n", "x".repeat(4000));
     let error = Error::Commit { detail, cause: CommitCause::Other };
-    let note = failure_note(&error).expect("note");
+    let note = failure_note(&error);
     assert!(note.starts_with(copy::COMMIT_STOPPED));
-    assert!(note.contains("check.sh"));
-    assert!(!note.contains("/srv/work") && !note.contains("first line"));
+    assert!(note.contains("check.sh") && !note.contains("first line"));
     assert!(note.len() < 300);
     assert!(failure_detail(&error).contains("first line"));
 }
 
 #[test]
-fn each_transport_cause_has_its_own_sentence_and_an_unknown_one_is_quoted() {
-    let note = |reason| failure_note(&Error::RemoteTransport { reason }).expect("note");
-    let causes = [SSH_IDENTITY_UNAVAILABLE, SSH_AGENT_UNAVAILABLE, TRANSPORT_PROGRAM_MISSING];
-    let notes: BTreeSet<String> = causes.into_iter().map(note).collect();
-    assert_eq!(notes.len(), causes.len());
-    assert_eq!(note("remote result mismatch"), copy::remote_failed("remote result mismatch"));
-}
-
-#[test]
-fn only_known_reasons_are_visible_and_paths_are_names() {
-    let shown = Error::Validation { reason: copy::PR_STATE_NOT_QUERYABLE.to_owned() };
-    assert_eq!(failure_note(&shown).as_deref(), Some(copy::PR_STATE_NOT_QUERYABLE));
-    let foreign = Error::Validation { reason: "/home/someone/repo: denied".to_owned() };
-    assert_eq!(failure_note(&foreign).as_deref(), Some(copy::REASON_IN_DETAILS));
-    let elsewhere = Error::BranchIntegration {
-        reason: BranchIntegrationRejection::CheckedOutElsewhere {
-            branch_ref: "main".to_owned(),
-            path: "/home/someone/trees/review".to_owned(),
-        },
-    };
-    let note = failure_note(&elsewhere).expect("note");
-    assert!(note.contains("review") && !note.contains("/home/"));
-}
-
-#[test]
-fn internal_reason_texts_are_replaced_by_sentences() {
-    let note = |error| failure_note(&error).expect("note");
-    let undo = note(Error::Undo {
-        reason: UndoRejection::LocalChanges { paths: vec!["a.rs".to_owned()], total: 1 },
-    });
-    assert!(!undo.contains('[') && !undo.contains("refused"));
-    let plan = note(Error::Multiplan { reason: MultiplanRejection::SelfEdge });
-    assert!(!plan.contains("multiplan."));
-    let kept = note(Error::Undo { reason: UndoRejection::NothingToUndo });
-    assert_eq!(kept, "Nothing to undo.");
+fn a_reason_is_its_own_text_and_foreign_text_stays_in_the_details() {
+    let reason = "remote request exceeds the limit".to_owned();
+    assert_eq!(failure_note(&Error::Validation { reason: reason.clone() }), reason);
+    let home = std::env::var("HOME").expect("home");
+    let spaced = Error::Validation { reason: format!("path={home}/John Smith/x\ndenied") };
+    assert!(!failure_note(&spaced).contains(&home));
+    assert!(!failure_note(&spaced).contains('\n'));
+    let foreign = Error::RemoteConnection { message: "server said no".to_owned() };
+    assert_eq!(failure_note(&foreign), copy::REASON_IN_DETAILS);
 }

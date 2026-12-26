@@ -1,5 +1,3 @@
-use shared_errors::BranchIntegrationRejection;
-
 use super::GRAPH_REF_MENU_SWITCH;
 
 pub const COMMAND_FETCH: &str = "Fetch";
@@ -253,42 +251,4 @@ pub fn rejected_push_limit(limit: usize) -> String {
     format!(
         "GitVane overwrites only when it can list every commit that would be lost. More than {limit} commits are too many; use Git on the command line."
     )
-}
-
-pub fn branch_refusal(branch: &str, detail: &str) -> String {
-    format!("Branch {branch}: {detail}")
-}
-
-pub fn integration_refusal(reason: &BranchIntegrationRejection) -> String {
-    match reason {
-        BranchIntegrationRejection::InvalidPair => "Pick two different local branches.".to_owned(),
-        BranchIntegrationRejection::Stale { branch_ref } => {
-            format!("{branch_ref} changed since the preview. Preview again, then retry.")
-        }
-        BranchIntegrationRejection::NonFastForward { source_ref, target_ref } => format!(
-            "{target_ref} has commits that are not in {source_ref}. Merge or rebase instead."
-        ),
-        BranchIntegrationRejection::CheckedOutElsewhere { branch_ref, path } => format!(
-            "{branch_ref} is checked out in another worktree ({}). Move it from there.",
-            super::name_of(path)
-        ),
-        BranchIntegrationRejection::DirtyTarget { paths, omitted } => {
-            local_changes("target", paths, *omitted)
-        }
-        BranchIntegrationRejection::DirtySource { paths, omitted } => {
-            local_changes("source", paths, *omitted)
-        }
-        BranchIntegrationRejection::Locked { branch_ref } => {
-            format!("Another Git operation holds {branch_ref}. Wait for it, then retry.")
-        }
-        BranchIntegrationRejection::MergeCommitReplay => {
-            "Merge commits cannot be rebased here. Merge instead.".to_owned()
-        }
-        BranchIntegrationRejection::Empty => "There are no commits to move.".to_owned(),
-    }
-}
-
-fn local_changes(side: &str, paths: &[String], omitted: usize) -> String {
-    let more = if omitted > 0 { format!(" and {omitted} more") } else { String::new() };
-    format!("Commit or stash the changes in the {side} worktree first: {}{more}.", paths.join(", "))
 }

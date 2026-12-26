@@ -870,7 +870,7 @@ impl Notice {
             _ => summary,
         };
         let detail = Some(crate::messages::failure_detail(error));
-        let note = crate::messages::failure_note(error);
+        let note = Some(crate::messages::failure_note(error));
         Self { summary: summary.into(), detail, next_step: false, note, action: None }
     }
 

@@ -24,27 +24,27 @@ pub enum MultiplanRejection {
     TimestampUnavailable,
     #[error("multiplan was not found")]
     NotFound,
-    #[error("multiplan.duplicate_pr")]
+    #[error("this pull request is already in the plan")]
     DuplicatePr { pr_id: String },
-    #[error("multiplan.duplicate_group")]
+    #[error("a group with this name already exists")]
     DuplicateGroup { group_id: String },
-    #[error("multiplan.unknown_group")]
+    #[error("the plan no longer holds this group")]
     UnknownGroup { pr_id: String, group_id: String },
-    #[error("multiplan.unknown_endpoint")]
+    #[error("the plan no longer holds this pull request")]
     UnknownEndpoint { pr_id: String },
-    #[error("multiplan.self_edge")]
+    #[error("a pull request cannot depend on itself")]
     SelfEdge { pr_id: String },
-    #[error("multiplan.duplicate_dependency_id")]
+    #[error("this dependency already exists")]
     DuplicateDependencyId { edge_id: String },
-    #[error("multiplan.invalid_stack_relation")]
+    #[error("this order does not fit the stack")]
     InvalidStackRelation { from_pr_id: String, to_pr_id: String },
-    #[error("multiplan.merge_first_within_stack")]
+    #[error("a stack already fixes the merge order of its pull requests")]
     MergeFirstWithinStack { from_pr_id: String, to_pr_id: String },
-    #[error("multiplan.unknown_work_context")]
+    #[error("the plan no longer holds this work context")]
     UnknownWorkContext { pr_id: String },
-    #[error("multiplan.invalid_estimated_minutes")]
+    #[error("enter the estimate as whole minutes")]
     InvalidEstimatedMinutes { pr_id: String },
-    #[error("multiplan.critical_path_overflow")]
+    #[error("the estimates are too large to add up")]
     CriticalPathOverflow,
     #[error("pull request was not found in the multiplan")]
     PullRequestNotFound,

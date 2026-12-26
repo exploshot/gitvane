@@ -9,5 +9,5 @@ fn redacts_other_errors_to_denied() {
     });
 
     assert!(matches!(&redacted, Error::AgentTooling { reason: AgentToolingRejection::Denied }));
-    assert_eq!(redacted.to_string(), "agent tooling refused: agent tool call was denied");
+    assert_eq!(redacted.to_string(), "agent tool call was denied");
 }

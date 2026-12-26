@@ -209,10 +209,7 @@ async fn daemon_target_sends_chunkable_mutations_and_rejects_oversized_conflict_
     assert_eq!(output.status.code(), Some(2), "{}", String::from_utf8_lossy(&output.stdout));
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
     common::assert_failure(&reply, "validation", "invalid_input");
-    assert_eq!(
-        reply["message"],
-        "validation rejected input: remote request exceeds the negotiated transfer limit"
-    );
+    assert_eq!(reply["message"], "remote request exceeds the negotiated transfer limit");
     served.await.unwrap();
     assert_eq!(executed.load(Ordering::SeqCst), MUTATION_CASE_COUNT);
 }

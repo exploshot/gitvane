@@ -10,10 +10,6 @@ use git2::{Config, Repository};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group};
 use shared_errors::Error;
-use shared_errors::ssh_transport::{
-    SSH_COMMAND_TIMEOUT, SSH_CONFIG_UNAVAILABLE, SSH_IDENTITY_UNAVAILABLE,
-    SSH_LOCAL_USER_UNAVAILABLE, TRANSPORT_PROGRAM_MISSING,
-};
 
 use super::ssh_session::{checked_destination, classify_failure, transport_failed};
 use crate::capped_output::read_capped_output;
@@ -37,7 +33,13 @@ const SSH_NONE: &str = "none";
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const TIMEOUT_CONFIGURATION_INVALID: &str = "SSH command timeout is invalid";
 const PASSWD_BUFFER_BYTES: usize = 16384;
+const SSH_IDENTITY_UNAVAILABLE: &str =
+    "the SSH key set for this host is missing or unreadable; check IdentityFile in your SSH config";
+const SSH_CONFIG_UNAVAILABLE: &str = "the SSH configuration could not be read; check ~/.ssh/config";
+const SSH_LOCAL_USER_UNAVAILABLE: &str = "local account name could not be resolved";
+const TRANSPORT_PROGRAM_MISSING: &str = "the ssh program was not found; install OpenSSH";
 const SSH_OUTPUT_LIMIT: &str = "SSH command output exceeded the limit";
+const SSH_COMMAND_TIMEOUT: &str = "SSH transport command timed out";
 const SSH_ACCEPTED_KEYS: [&str; 2] = ["pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes"];
 const SSH_PROXY_KEYS: [&str; 2] = ["proxyjump", "proxycommand"];
 const SSH_BATCH_MODE_KEY: &str = "batchmode ";

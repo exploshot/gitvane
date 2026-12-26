@@ -2,13 +2,17 @@
 pub enum RemoteCloneRefusal {
     #[error("clone schema version is not supported")]
     InvalidSchemaVersion,
-    #[error("clone url is malformed or unsafe")]
+    #[error(
+        "this is not a complete repository address; use https://, ssh://, git@host:owner/name or a folder path"
+    )]
     InvalidUrl,
-    #[error("clone url must not contain embedded credentials")]
+    #[error("remove the user name and password from the address")]
     EmbeddedCredentials,
-    #[error("clone url transport is not supported")]
+    #[error(
+        "this kind of address is not supported; use https://, ssh://, git@host:owner/name, file:// or a folder path"
+    )]
     UnsupportedTransport,
-    #[error("clone destination is malformed or unsafe")]
+    #[error("choose another destination folder or name")]
     InvalidDestination,
     #[error("clone progress frame is malformed")]
     InvalidFrame,

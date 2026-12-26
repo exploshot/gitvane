@@ -162,7 +162,7 @@ impl FlowService {
         &self,
         id: String,
         expected_revision: u64,
-        put_back: bool,
+        restore: bool,
         host: &dyn ReleaseHost,
     ) -> Result<FlowExecution> {
         let _lock = self
@@ -173,7 +173,7 @@ impl FlowService {
         if execution.revision != expected_revision {
             return Err(Error::Flow { reason: FlowRejection::ExecutionChanged });
         }
-        if put_back {
+        if restore {
             for result in put_backs(&execution)? {
                 let undone = put_back(&result.effect, host).await?;
                 let at_ms = now_ms()?;

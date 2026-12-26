@@ -275,7 +275,7 @@ fn switching_over_a_rename_that_changes_only_the_case_is_not_refused() {
     let names: Vec<_> = std::fs::read_dir(root)
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
-        .filter(|name| name.to_ascii_lowercase() == "readme.md")
+        .filter(|name| name.eq_ignore_ascii_case("readme.md"))
         .collect();
     assert_eq!(names, ["readme.md"]);
     assert_eq!(std::fs::read_to_string(root.join("readme.md")).unwrap(), "same\n");

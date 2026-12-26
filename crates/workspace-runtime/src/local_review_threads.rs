@@ -10,7 +10,7 @@ use shared_types::{
 use store::SqlStore;
 use team_docs::{
     MAX_COMMENT_BODY_BYTES, MAX_COMMENTS_PER_THREAD, MAX_REVIEW_THREADS, ReviewThread,
-    ReviewThreadDocument, ThreadAnchor,
+    ReviewThreadDocument, ThreadAnchor, Threads,
 };
 
 use crate::branch_review::{ReviewScope, persist_scoped, scoped_name};

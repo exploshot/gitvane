@@ -445,23 +445,23 @@ pub enum Error {
     Terminal { reason: TerminalError },
     #[error("provider 'YouTrack feedback' request failed: {detail}")]
     FeedbackDeliveryUncertain { detail: String },
-    #[error("validation rejected input: {reason}")]
+    #[error("{reason}")]
     ReviewHeadChanged { reason: String },
-    #[error("validation rejected input: {ACCOUNT_NOT_CONNECTED_REASON}")]
+    #[error("{ACCOUNT_NOT_CONNECTED_REASON}")]
     ProviderAccountNotConnected,
-    #[error("validation rejected input: {CALLBACK_UNMATCHED_REASON}")]
+    #[error("{CALLBACK_UNMATCHED_REASON}")]
     OAuthCallbackUnmatched,
-    #[error("validation rejected input: {PAGE_REPEATED_REASON}")]
+    #[error("{PAGE_REPEATED_REASON}")]
     ProviderPageRepeated,
-    #[error("validation rejected input: {reason}")]
+    #[error("{reason}")]
     ProviderResponseOversized { reason: String },
     #[error("provider '{provider}' request failed: {PROVIDER_RECONNECT_REASON}")]
     ProviderReconnectRequired { provider: String },
     #[error("provider '{provider}' returned HTTP 404: the requested native stack does not exist")]
     ProviderNativeStackMissing { provider: String },
-    #[error("validation rejected input: {DIFF_RANGE_REASON}")]
+    #[error("{DIFF_RANGE_REASON}")]
     DiffRangeMalformed,
-    #[error("validation rejected input: {STACK_CANDIDATE_REASON}")]
+    #[error("{STACK_CANDIDATE_REASON}")]
     StackCandidateStale,
     #[error("{reason}")]
     RelayWatch { reason: RelayWatchError },
@@ -623,7 +623,7 @@ pub enum Error {
     MicroVmHostRejected { cause: Box<HostFailureCause> },
     #[error("microVM teardown failed for session {session_id}: {residue:?}")]
     MicroVmTeardown { session_id: MicroVmSessionId, residue: Vec<TeardownResidue> },
-    #[error("agent run refused: {reason}")]
+    #[error("{reason}")]
     AgentRun { reason: AgentRunError },
     #[error("agent run host unavailable: {reason}")]
     AgentRunHostUnavailable { reason: RunHostUnavailableReason },
@@ -636,31 +636,31 @@ pub enum Error {
     AgentRunHostOutdated { process: i32, server_version: u16 },
     #[error("agent run host process {process} is still stopping its runs")]
     AgentRunHostStop { process: i32 },
-    #[error("flow refused: {reason}")]
+    #[error("{reason}")]
     Flow { reason: FlowRejection },
-    #[error("multiplan refused: {reason}")]
+    #[error("{reason}")]
     Multiplan { reason: MultiplanRejection },
-    #[error("companion request refused: {reason}")]
+    #[error("{reason}")]
     Companion { reason: CompanionRejection },
     #[error("system notification: {reason}")]
     Notification { reason: NotificationRejection },
     #[error("automatic review: {reason}")]
     AutomaticReview { reason: AutomaticReviewRejection },
-    #[error("team document refused: {reason}")]
+    #[error("{reason}")]
     TeamDocument { reason: TeamDocumentRejection },
     #[error("team document ref {ref_name} refused: {reason}{}", cause_suffix(cause))]
     TeamDocumentRef { ref_name: String, reason: TeamDocumentRejection, cause: Option<String> },
     #[error("team document refused for device {device}: {reason}")]
     TeamDocumentDevice { device: String, reason: TeamDocumentRejection },
-    #[error("conflict agent refused: {reason}")]
+    #[error("{reason}")]
     ConflictAgentRefused { reason: ConflictAgentRefusal },
-    #[error("agent history refused: {reason}")]
+    #[error("{reason}")]
     AgentHistory { reason: AgentHistoryRejection },
-    #[error("agent tooling refused: {reason}")]
+    #[error("{reason}")]
     AgentTooling { reason: AgentToolingRejection },
-    #[error("agent bus refused: {reason}")]
+    #[error("{reason}")]
     AgentBus { reason: AgentBusRejection },
-    #[error("history purge refused: {reason}")]
+    #[error("{reason}")]
     HistoryPurgeRefused { reason: String },
     #[error("history purge ref moved: {ref_name}")]
     HistoryPurgeRefMoved { ref_name: String },
@@ -668,11 +668,11 @@ pub enum Error {
     HistoryPurgePlanChanged,
     #[error("history purge remote ref is malformed: {ref_name}")]
     HistoryPurgeMalformedRemoteRef { ref_name: String },
-    #[error("branch integration refused: {reason}")]
+    #[error("{reason}")]
     BranchIntegration { reason: BranchIntegrationRejection },
-    #[error("undo refused: {reason}")]
+    #[error("{reason}")]
     Undo { reason: UndoRejection },
-    #[error("bisect refused: {reason}")]
+    #[error("{reason}")]
     Bisect { reason: BisectRejection },
     #[error("{source}")]
     Dispatch {
@@ -739,7 +739,7 @@ pub enum Error {
     RepositoryLeaseRandomUnavailable,
     #[error("agent lease '{lease_id}' was not found in this repository session")]
     AgentLeaseNotFound { lease_id: String },
-    #[error("remote transport refused: {reason}")]
+    #[error("{reason}")]
     RemoteTransport { reason: &'static str },
     #[error(
         "remote daemon closed the connection before the request completed; reopen the repository"
@@ -759,13 +759,13 @@ pub enum Error {
     RemoteHostSpecs(SshHostSpecsError),
     #[error("{message}")]
     RemoteCall { code: &'static str, class: code::ErrorClass, message: String },
-    #[error("remote protocol refused: {reason}")]
+    #[error("{reason}")]
     RemoteProtocol { reason: RemoteProtocolRefusal },
     #[error("remote protocol version mismatch")]
     RemoteProtocolVersionMismatch { server_version: u16, client_version: u16 },
-    #[error("remote clone refused: {reason}")]
+    #[error("{reason}")]
     RemoteClone { reason: RemoteCloneRefusal },
-    #[error("account registry refused: {reason}")]
+    #[error("{reason}")]
     AccountRegistry { reason: AccountRegistryRejection },
     #[error("credential publication preserved {path:?} because {cause}")]
     CredentialPublicationPreserved { path: PathBuf, cause: CredentialSettlementCause },
@@ -919,10 +919,10 @@ pub enum Error {
     #[error("the rebase finished, but {left}")]
     RebasedLocalChanges { left: RebasedLeft },
 
-    #[error("merge recovery refused: {reason}")]
+    #[error("{reason}")]
     MergeRecovery { reason: MergeRecoveryRejection },
 
-    #[error("discard refused: {reason}")]
+    #[error("{reason}")]
     Discard { reason: DiscardRejection },
 
     #[error("{primary}{}", render_saved_discard(id))]
@@ -1211,7 +1211,7 @@ pub enum Error {
     #[error("feedback view capture failed: {reason}")]
     FeedbackSnapshotFailed { reason: &'static str },
 
-    #[error("validation rejected input: {reason}")]
+    #[error("{reason}")]
     Validation { reason: String },
 
     #[error("setting '{key}' refused: {reason}")]
@@ -1504,34 +1504,34 @@ pub enum Error {
     )]
     WorktreeRemovalPartiallySucceeded { worktree_path: String, branch_name: String, detail: String },
 
-    #[error("review anchor rejected: {reason}")]
+    #[error("{reason}")]
     ReviewAnchor { reason: ReviewAnchorRejection },
 
     #[error("suggestion not applied: {reason}")]
     SuggestionApply { reason: SuggestionApplyRejection },
 
-    #[error("review capture rejected: {reason}")]
+    #[error("{reason}")]
     ReviewCapture { reason: ReviewCaptureRejection },
 
-    #[error("review repository rejected: {reason}")]
+    #[error("{reason}")]
     ReviewRepository { reason: ReviewRepositoryRejection },
 
-    #[error("local review refused: {reason}")]
+    #[error("{reason}")]
     LocalReviewRefused { reason: LocalReviewRefusal },
 
-    #[error("start pull request refused: {reason}")]
+    #[error("{reason}")]
     PullRequestStart { reason: PullRequestStartRejection },
 
     #[error("the repository has no linked provider remote")]
     RepositoryProviderNotLinked,
 
-    #[error("{table_source} rejected: {reason}")]
+    #[error("{table_source}: {reason}")]
     ReviewOrderRules { table_source: ReviewOrderRuleSource, reason: ReviewOrderRulesRejection },
 
-    #[error("dependency insights rejected: {reason}")]
+    #[error("{reason}")]
     DependencyInsights { reason: DependencyInsightsRejection },
 
-    #[error("stack rejected: {reason}")]
+    #[error("{reason}")]
     Stack { reason: StackRejection },
 
     #[error("code index skipped blob: {reason}")]
@@ -1551,16 +1551,16 @@ pub enum Error {
         source: Box<Error>,
     },
 
-    #[error("branch hygiene refused: {reason}")]
+    #[error("{reason}")]
     BranchHygiene { reason: BranchHygieneRejection },
 
-    #[error("branch removal refused: {reason}")]
+    #[error("{reason}")]
     BranchRemoval { reason: Box<BranchRemovalRejection> },
 
-    #[error("saved pull request view refused: {reason}")]
+    #[error("{reason}")]
     SavedPrView { reason: SavedPrViewRejection },
 
-    #[error("repository configuration rejected: {reason}")]
+    #[error("{reason}")]
     RepositoryConfiguration { reason: RepositoryConfigurationRejection },
 
     #[error("submodule '{path}' url is unusable for {operation}: {reason}")]
@@ -1590,10 +1590,10 @@ pub enum Error {
     #[error("submodule removal at '{path}' refused: {reason}")]
     SubmoduleRemovalRefused { path: String, reason: SubmoduleRemovalRefusal },
 
-    #[error("stash operation refused: {reason}")]
+    #[error("{reason}")]
     StashMutationRefused { operation: &'static str, reason: StashMutationRefusal },
 
-    #[error("switch operation refused: {reason}")]
+    #[error("{reason}")]
     SwitchMutationRefused {
         operation: &'static str,
         reason: SwitchMutationRefusal,

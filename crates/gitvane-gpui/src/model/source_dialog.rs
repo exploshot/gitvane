@@ -286,7 +286,7 @@ impl SourceForm {
         }
         let url = match CloneUrl::try_from(text.to_owned()) {
             Ok(url) => url,
-            Err(error) => return copy::clone_url_invalid(&error),
+            Err(error) => return error.to_string(),
         };
         let transport = match url.transport() {
             CloneTransport::Ssh => copy::CLONE_HINT_SSH,

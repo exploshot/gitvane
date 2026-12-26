@@ -39,6 +39,14 @@ pub fn meta_text(text: impl Into<SharedString>) -> Div {
     div().type_secondary().text_color(rgb(theme::palette().text_muted)).child(text.into())
 }
 
+pub fn steady_hint(text: impl Into<SharedString>) -> Div {
+    meta_text(text)
+        .h(px(theme::HINT_LINE_HEIGHT_PX * theme::HINT_LINES as f32))
+        .flex_shrink_0()
+        .line_height(px(theme::HINT_LINE_HEIGHT_PX))
+        .line_clamp(theme::HINT_LINES)
+}
+
 pub fn mono_text(text: impl Into<SharedString>, color: u32) -> Div {
     div()
         .text_size(px(theme::TYPE_ROW_SECONDARY_PX))

@@ -30,6 +30,13 @@ pub fn home_relative(path: impl AsRef<std::path::Path>) -> String {
     }
 }
 
+pub fn hide_home(line: &str) -> String {
+    match HOME.as_deref().filter(|home| home.parent().is_some()).and_then(std::path::Path::to_str) {
+        Some(home) => line.replace(home, HOME_MARK),
+        None => line.to_owned(),
+    }
+}
+
 pub fn labelled(label: impl std::fmt::Display, value: impl std::fmt::Display) -> String {
     format!("{label}: {value}")
 }

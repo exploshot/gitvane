@@ -862,6 +862,7 @@ struct Notice {
     summary: SharedString,
     detail: Option<String>,
     next_step: bool,
+    note: Option<String>,
     action: Option<ToastAction>,
 }
 
@@ -872,7 +873,8 @@ impl Notice {
             _ => summary,
         };
         let detail = Some(crate::messages::failure_detail(error));
-        Self { summary: summary.into(), detail, next_step: false, action: None }
+        let note = Some(crate::messages::failure_note(error));
+        Self { summary: summary.into(), detail, next_step: false, note, action: None }
     }
 
     fn removed_without_undo(entry: RecentRepositoryEntry) -> Self {
@@ -880,7 +882,7 @@ impl Notice {
     }
 
     fn reopen(summary: impl Into<SharedString>, detail: Option<String>) -> Self {
-        Self { summary: summary.into(), detail, next_step: false, action: None }
+        Self { summary: summary.into(), detail, next_step: false, note: None, action: None }
     }
 
     fn with_action(self, action: ToastAction) -> Self {
@@ -891,6 +893,11 @@ impl Notice {
         if let Some(step) = self.detail.clone().filter(|_| self.next_step) {
             return messages.update(cx, |messages, cx| {
                 messages.push_next_step(self.summary, step, self.action, cx)
+            });
+        }
+        if let (Some(note), Some(detail)) = (&self.note, &self.detail) {
+            return messages.update(cx, |messages, cx| {
+                messages.push_noted(self.summary, note, detail, self.action, cx)
             });
         }
         match self.action {

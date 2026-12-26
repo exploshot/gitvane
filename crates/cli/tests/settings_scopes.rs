@@ -3,7 +3,7 @@ use std::process::Command as ProcessCommand;
 
 const GLOBAL_ONLY_KEY: &str = "app.diffLayout";
 const GLOBAL_ONLY_VALUE: &str = "split";
-const UNKNOWN_KEY_MESSAGE: &str = "validation rejected input: unknown settings key";
+const UNKNOWN_KEY_MESSAGE: &str = "unknown settings key";
 
 const SCOPED_ROUNDS: [(&str, &str, &[&str]); 5] = [
     ("app.diffLayout", "split", &[]),

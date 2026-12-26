@@ -32,6 +32,7 @@ pub struct ToastCardProps {
     pub kind: ToastKind,
     pub summary: SharedString,
     pub details: Option<SharedString>,
+    pub note: Option<SharedString>,
     pub details_open: bool,
     pub detail_in_body: bool,
     pub details_max_height_px: f32,
@@ -75,20 +76,17 @@ pub fn toast_card(
     on_toggle_details: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let palette = theme::palette();
-    let body = props
-        .details
-        .clone()
-        .map(|text| {
-            if props.detail_in_body {
-                message_text(text)
-                    .debug_selector(|| TOAST_DETAILS_TEXT_ID.to_owned())
-                    .into_any_element()
-            } else {
-                technical_details(&props, text, on_toggle_details)
-            }
-        })
-        .into_iter()
-        .collect();
+    let note = props.note.clone().map(|note| message_text(note).into_any_element());
+    let details = props.details.clone().map(|text| {
+        if props.detail_in_body {
+            message_text(text)
+                .debug_selector(|| TOAST_DETAILS_TEXT_ID.to_owned())
+                .into_any_element()
+        } else {
+            technical_details(&props, text, on_toggle_details)
+        }
+    });
+    let body = note.into_iter().chain(details).collect();
     let header_extra = (props.count > 1)
         .then(|| repeat_badge(props.count).into_any_element())
         .into_iter()

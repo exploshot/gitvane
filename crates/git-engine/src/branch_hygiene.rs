@@ -298,12 +298,10 @@ pub fn scan_local_branches(
 
 impl LocalBranchScan {
     pub fn cache_material(&self) -> Result<Option<BTreeMap<String, Vec<u8>>>, Error> {
-        let grafted = self
-            .repository
-            .commondir()
-            .join(GRAFTS_PATH)
-            .try_exists()
-            .map_err(|error| Error::Validation { reason: format!("{OPERATION}: {error}") })?;
+        let grafted =
+            self.repository.commondir().join(GRAFTS_PATH).try_exists().map_err(|error| {
+                Error::Repo { operation: OPERATION, path: None, detail: error.to_string() }
+            })?;
         if grafted || self.repository.is_shallow() {
             return Ok(None);
         }

@@ -109,7 +109,11 @@ impl Fixture {
     }
     fn push() -> TransportOperation {
         TransportOperation::Push {
-            request: PushRequest { remote_name: "origin".into(), branch_name: "main".into() },
+            request: PushRequest {
+                remote_name: "origin".into(),
+                branch_name: "main".into(),
+                lfs_allowed: Vec::new(),
+            },
         }
     }
     fn unchanged(&self) {

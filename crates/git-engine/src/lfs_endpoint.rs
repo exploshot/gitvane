@@ -1,7 +1,10 @@
 use git2::{ErrorCode, ObjectType, Repository};
 use shared_errors::{Error, LfsDownloadRefusal};
 
-use crate::credentials::{RemoteIdentity, RemoteIntent, RemoteScheme, SCHEME_SEPARATOR};
+use crate::credentials::{
+    IPV6_LITERAL_CLOSE, IPV6_LITERAL_OPEN, PORT_SEPARATOR, RemoteIdentity, RemoteIntent,
+    RemoteScheme, SCHEME_SEPARATOR, split_scp_address,
+};
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::repository::git_err;
 
@@ -65,19 +68,12 @@ pub fn remote_workspace_lfs_endpoint(
 }
 
 impl LfsEndpointSource {
-    pub fn from_remote_workspace(
-        url: String,
-        accepted_server: Option<&str>,
-    ) -> Result<Self, Error> {
-        let mut source = validated_https_endpoint(url)?;
-        if accepted_server != Some(source.remote().host()) {
-            return Err(Error::LfsDownload {
-                host: Some(source.remote().host().to_owned()),
-                reason: LfsDownloadRefusal::RemoteNeedsConsent,
-            });
-        }
-        source.foreign = true;
-        Ok(source)
+    pub fn from_remote_workspace(url: &str) -> Result<Self, Error> {
+        let invalid =
+            |_| Error::LfsDownload { host: None, reason: LfsDownloadRefusal::EndpointInvalid };
+        let shown = url::Url::parse(url).map_err(invalid)?;
+        let source = validated_https_endpoint(shown.into())?;
+        Ok(Self { foreign: true, ..source })
     }
 }
 
@@ -108,7 +104,12 @@ fn resolve_lfs_endpoint(
     })?;
     let needs_account = identity.scheme() == RemoteScheme::Ssh;
     let default_url = if needs_account {
-        lfs_info_url(&https_url_of_ssh_remote(&fetch_url, identity.host())?)
+        let url =
+            https_url_of_ssh_remote(&fetch_url, identity.host()).ok_or(Error::LfsDownload {
+                host: None,
+                reason: LfsDownloadRefusal::EndpointInvalid,
+            })?;
+        lfs_info_url(&url)
     } else {
         lfs_info_url(&fetch_url)
     };
@@ -126,20 +127,22 @@ fn resolve_lfs_endpoint(
     Ok(candidate)
 }
 
-fn https_url_of_ssh_remote(fetch_url: &str, host: &str) -> Result<String, Error> {
+pub(crate) fn https_url_of_ssh_remote(fetch_url: &str, host: &str) -> Option<String> {
     let path = match fetch_url.split_once(SCHEME_SEPARATOR) {
         Some((_, remainder)) => remainder.split_once('/').map(|(_, path)| path),
-        None => fetch_url.split_once(':').map(|(_, path)| path),
+        None => split_scp_address(fetch_url).map(|(_, path)| path),
     };
     let path = path.map(|path| path.trim_start_matches('/')).filter(|path| {
         let mut segments = path.trim_end_matches('/').split('/');
         !path.contains(['?', '#', '%', '\\', '~'])
             && segments.all(|segment| !matches!(segment, "" | "." | ".."))
     });
-    match path {
-        Some(path) => Ok(format!("{HTTPS_PREFIX}{host}/{path}")),
-        None => Err(Error::LfsDownload { host: None, reason: LfsDownloadRefusal::EndpointInvalid }),
-    }
+    let host = if host.contains(PORT_SEPARATOR) {
+        format!("{IPV6_LITERAL_OPEN}{host}{IPV6_LITERAL_CLOSE}")
+    } else {
+        host.to_owned()
+    };
+    path.map(|path| format!("{HTTPS_PREFIX}{host}/{path}"))
 }
 
 fn tracked_lfs_url(
@@ -175,7 +178,7 @@ fn tracked_lfs_url(
     }
 }
 
-fn remote_lfs_url_key(remote_name: &str) -> String {
+pub(crate) fn remote_lfs_url_key(remote_name: &str) -> String {
     format!("remote.{remote_name}{LFS_REMOTE_URL_CONFIG_SUFFIX}")
 }
 
@@ -194,7 +197,7 @@ fn config_string(config: &git2::Config, key: &str) -> Result<Option<String>, Err
     }
 }
 
-fn lfs_info_url(fetch_url: &str) -> String {
+pub(crate) fn lfs_info_url(fetch_url: &str) -> String {
     let base = match fetch_url.strip_suffix('/') {
         Some(trimmed) => trimmed,
         None => fetch_url,

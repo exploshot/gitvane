@@ -44,7 +44,11 @@ fn repo_path(fixture: &BareRemoteFixture) -> &str {
 }
 
 fn request(branch: &str) -> PushRequest {
-    PushRequest { remote_name: ORIGIN.to_owned(), branch_name: branch.to_owned() }
+    PushRequest {
+        remote_name: ORIGIN.to_owned(),
+        branch_name: branch.to_owned(),
+        lfs_allowed: Vec::new(),
+    }
 }
 
 fn fixture_with_topic(remote_branch: bool, file: &str) -> BareRemoteFixture {
@@ -86,6 +90,7 @@ fn refspec_push_hook_receives_distinct_source_and_destination_refs() {
         expected_remote_oid: None,
         skip_lfs_push: false,
         no_verify: false,
+        lfs_allowed: Vec::new(),
     };
     let outcome = push_refspec_with_checkpoint(
         repo_path(&fixture),
@@ -188,6 +193,7 @@ fn leased_request(expected: git2::Oid, no_verify: bool) -> PushRefspecRequest {
         expected_remote_oid: Some(expected.to_string()),
         skip_lfs_push: false,
         no_verify,
+        lfs_allowed: Vec::new(),
     }
 }
 

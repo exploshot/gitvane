@@ -157,6 +157,13 @@ impl git_engine::CredentialSource for HelperAfterFailure {
         self.helper.credential(request).map_err(|_| self.cause.clone())
     }
 
+    fn stored_credential(
+        &self,
+        request: &git_engine::CredentialRequest,
+    ) -> Result<git_engine::GitCredential> {
+        self.helper.stored_credential(request).map_err(|_| self.cause.clone())
+    }
+
     fn interactive_credentials(&self) -> bool {
         self.helper.interactive_credentials()
     }
@@ -316,6 +323,16 @@ impl git_engine::CredentialSource for ProviderFirstSource {
             return self.helper.credential(request);
         }
         self.resolve(request)?.credential(request)
+    }
+
+    fn stored_credential(
+        &self,
+        request: &git_engine::CredentialRequest,
+    ) -> Result<git_engine::GitCredential> {
+        if request.remote().scheme() != git_engine::RemoteScheme::Https {
+            return self.helper.stored_credential(request);
+        }
+        self.resolve(request)?.stored_credential(request)
     }
 
     fn credential_after_refusal(

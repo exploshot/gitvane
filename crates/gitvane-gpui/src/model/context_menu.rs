@@ -86,6 +86,7 @@ pub struct PrimaryRef {
 pub struct BranchContext {
     pub rebase: Inspection<RebaseAvailability>,
     pub upstream: Option<BranchRef>,
+    pub has_remote: bool,
     pub view: RefView,
     pub worktree: Option<BranchWorktree>,
     pub tip: Option<TipCommit>,
@@ -159,11 +160,16 @@ impl BranchContext {
         Self {
             rebase: Inspection::Inspecting,
             upstream,
+            has_remote: true,
             view,
             worktree: None,
             tip: None,
             review: ReviewLookup::Absent,
         }
+    }
+
+    pub fn with_remote(self, has_remote: bool) -> Self {
+        Self { has_remote, ..self }
     }
 
     pub fn with_worktree(self, worktree: Option<BranchWorktree>) -> Self {
@@ -177,7 +183,7 @@ impl ContextTarget {
         (available || worktree.locked).then(|| Self::Worktree {
             index,
             path: worktree.path.clone(),
-            branch: worktree.branch_name.clone(),
+            branch: worktree.branch_name.clone().filter(|_| worktree.head_oid.is_some()),
             locked: worktree.locked,
             current: worktree.is_current,
             available,
@@ -241,6 +247,7 @@ pub enum ContextTarget {
         summary: String,
         body: Option<String>,
         remote_branch: Option<String>,
+        has_remote: bool,
         primary: Option<PrimaryRef>,
         inspection: Inspection<ContextTargetState>,
     },
@@ -894,11 +901,15 @@ fn blocked(
         (ContextTarget::Branch(branch, _), C::Push | C::Pull) => {
             needs(branch.is_head, copy::MENU_REASON_NOT_CURRENT_BRANCH)
         }
+        (ContextTarget::Branch(_, context), C::StartPullRequest) => {
+            needs(context.has_remote, copy::MENU_REASON_NO_REMOTE)
+        }
         (_, C::PinToLeft | C::HideRef | C::ShowRef | C::SoloRef | C::UnsoloRef) => {
             needs(ref_view(target).is_some(), copy::MENU_REASON_NO_REF)
         }
-        (ContextTarget::Commit { remote_branch, .. }, C::StartPullRequest) => {
-            needs(remote_branch.is_some(), copy::MENU_REASON_NO_REMOTE_BRANCH)
+        (ContextTarget::Commit { remote_branch, has_remote, .. }, C::StartPullRequest) => {
+            needs(*has_remote, copy::MENU_REASON_NO_REMOTE)
+                .or(needs(remote_branch.is_some(), copy::MENU_REASON_NO_REMOTE_BRANCH))
         }
         _ if command.is_review() => {
             let (_, context) = target.ref_context()?;

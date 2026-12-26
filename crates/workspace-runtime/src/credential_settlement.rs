@@ -48,7 +48,7 @@ fn rejects<T>(result: &Result<T>) -> bool {
 
 fn is_authentication(error: &Error) -> bool {
     match error {
-        Error::Authentication { .. } => true,
+        Error::Authentication { .. } | Error::SshKeyRejected { .. } => true,
         Error::Dispatch { source, .. } => is_authentication(source),
         _ => false,
     }

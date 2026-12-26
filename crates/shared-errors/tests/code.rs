@@ -117,6 +117,7 @@ fn every_lfs_download_refusal_has_a_registered_code() {
         LfsDownloadRefusal::AnswerInvalid,
         LfsDownloadRefusal::StorageAddressRefused,
         LfsDownloadRefusal::StorageNeedsConsent,
+        LfsDownloadRefusal::RepositoryServerInside,
         LfsDownloadRefusal::StorageHeadersRefused,
         LfsDownloadRefusal::StorageRefused,
         LfsDownloadRefusal::ContentMismatch,
@@ -127,7 +128,12 @@ fn every_lfs_download_refusal_has_a_registered_code() {
         LfsDownloadRefusal::StoreUnsafe,
         LfsDownloadRefusal::StoreFull,
         LfsDownloadRefusal::RemoteNeedsConsent,
+        LfsDownloadRefusal::RemoteInsideNeedsConsent,
         LfsDownloadRefusal::RemoteWorkspace,
+        LfsDownloadRefusal::SettingsUnreadable,
+        LfsDownloadRefusal::TransferUnsupported,
+        LfsDownloadRefusal::AddressNotAllowed,
+        LfsDownloadRefusal::SignInUnsupported,
     ];
     assert!(reasons.len() >= 23);
     let mut codes = HashSet::new();
@@ -148,6 +154,7 @@ fn every_lfs_download_refusal_has_a_registered_code() {
             LfsDownloadRefusal::RateLimited => "lfs_download_rate_limited",
             LfsDownloadRefusal::AnswerInvalid => "lfs_download_answer_invalid",
             LfsDownloadRefusal::StorageNeedsConsent => "lfs_download_storage_needs_consent",
+            LfsDownloadRefusal::RepositoryServerInside => "lfs_download_repository_server_inside",
             LfsDownloadRefusal::StorageAddressRefused => "lfs_download_storage_address_refused",
             LfsDownloadRefusal::StorageHeadersRefused => "lfs_download_storage_headers_refused",
             LfsDownloadRefusal::StorageRefused => "lfs_download_storage_refused",
@@ -159,7 +166,14 @@ fn every_lfs_download_refusal_has_a_registered_code() {
             LfsDownloadRefusal::StoreUnsafe => "lfs_download_store_unsafe",
             LfsDownloadRefusal::StoreFull => "lfs_download_store_full",
             LfsDownloadRefusal::RemoteNeedsConsent => "lfs_download_remote_needs_consent",
+            LfsDownloadRefusal::RemoteInsideNeedsConsent => {
+                "lfs_download_remote_inside_needs_consent"
+            }
             LfsDownloadRefusal::RemoteWorkspace => "lfs_download_remote_workspace",
+            LfsDownloadRefusal::SettingsUnreadable => "lfs_download_settings_unreadable",
+            LfsDownloadRefusal::TransferUnsupported => "lfs_download_transfer_unsupported",
+            LfsDownloadRefusal::AddressNotAllowed => "lfs_download_address_not_allowed",
+            LfsDownloadRefusal::SignInUnsupported => "lfs_download_sign_in_unsupported",
         };
         let error = Error::LfsDownload { host: Some("example.test".to_owned()), reason };
         assert_eq!(error.code(), expected);

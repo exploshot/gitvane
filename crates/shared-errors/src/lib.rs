@@ -431,6 +431,8 @@ pub const REVISION_INVALID_REASON: &str = "revision is invalid";
 pub const PROVIDER_RECONNECT_REASON: &str =
     "the stored provider authorization is no longer valid; reconnect the account";
 
+pub const SSH_HOST_KEY_OPERATION: &str = "ssh_host_key";
+
 #[cfg(target_os = "macos")]
 const CONFIGURATION_ACCESS_STEP: &str =
     "allow GitVane to read it in System Settings > Privacy & Security, then try again";
@@ -1085,6 +1087,9 @@ pub enum Error {
     #[error("authentication for '{host}' failed; check credentials and repository access")]
     Authentication { host: String, username: Option<String> },
 
+    #[error("{advice}")]
+    SshKeyRejected { host: String, username: Option<String>, advice: String },
+
     #[error("{provider} denied access")]
     ProviderPermissionDenied { provider: String },
 
@@ -1167,6 +1172,11 @@ pub enum Error {
 
     #[error("Git LFS download refused{}: {reason}", lfs_download_host_display(host))]
     LfsDownload { host: Option<String>, reason: LfsDownloadRefusal },
+
+    #[error(
+        "the remote workspace names another Git LFS address, {address}, than the remembered {remembered}; permission is required for this download"
+    )]
+    LfsAddressChanged { address: String, remembered: String, is_inside: bool },
 
     #[error("automatic fetch refused for '{remote_name}': {reason}")]
     AutomaticFetchRefused { remote_name: String, reason: AutomaticFetchRefusal },

@@ -13,6 +13,7 @@ use gitvane_core::stack_land::{
 };
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
 use gitvane_core::stack_plan::{owned_branches, stack_order};
+use gitvane_core::stack_submission::ConfirmedSubmission;
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::check_outcome::CheckOutcome;
 use shared_types::{
@@ -136,7 +137,7 @@ impl StackMode {
 pub enum StackPlan {
     Preview(Stack, Option<String>),
     PreviewSubmission(StackId, Option<String>),
-    Submit(Box<StackSubmissionPreview>, bool),
+    Submit(Box<ConfirmedSubmission>),
     PreviewLand(StackId),
     Land(Box<StackLandOffer>, StackLandStop),
     ContinueLanding(Box<StackLandApproval>, StackLandStop),

@@ -933,10 +933,11 @@ impl RepositoryView {
                     if !view.operations.finish_conflicts_load(epoch, scope, &conflicts) {
                         return;
                     }
-                    for path in view.operations.take_lost_choices() {
-                        let detail = copy::conflict_choices_lost(&path);
+                    let lost = view.operations.take_lost_choices();
+                    if !lost.is_empty() {
+                        let step = copy::conflict_choices_lost(&lost);
                         view.messages.update(cx, |messages, cx| {
-                            messages.push(copy::CONFLICT_CHOICES_LOST, Some(detail), cx)
+                            messages.push_next_step(copy::CONFLICT_CHOICES_LOST, step, None, cx)
                         });
                     }
                     view.dismiss_commit_card(cx);

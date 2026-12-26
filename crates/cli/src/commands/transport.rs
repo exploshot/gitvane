@@ -1,3 +1,4 @@
+use crate::lfs_checkout::with_push_permission;
 use crate::reply::{
     Failure, Output, expect_mutation, expect_read, expect_variant, with_files_in_the_way_hint,
 };
@@ -9,9 +10,9 @@ use serde::Serialize;
 use shared_errors::Error;
 use shared_errors::{ErrorClass, SwitchMutationContext, SwitchMutationRefusal};
 use shared_types::{
-    BranchRef, BranchUpstreamRequest, DeleteRemoteBranchRequest, FetchRequest, PullPolicy,
-    PullRefusalReason, PullRequest, PullStatus, PushRefspecRequest, RefKind, RemoteCommitLoss,
-    StashPopRequest, StashSaveRequest, SwitchChangesChoice, SwitchReturnOutcome,
+    BranchRef, BranchUpstreamRequest, DeleteRemoteBranchRequest, FetchRequest, LfsAllowance,
+    PullPolicy, PullRefusalReason, PullRequest, PullStatus, PushRefspecRequest, RefKind,
+    RemoteCommitLoss, StashPopRequest, StashSaveRequest, SwitchChangesChoice, SwitchReturnOutcome,
     SwitchReturnStatus, SwitchWithChangesRequest,
 };
 use std::path::PathBuf;
@@ -333,6 +334,7 @@ pub struct PushOptions {
     pub delete: bool,
     pub expected_remote_oid: Option<String>,
     pub no_verify: bool,
+    pub lfs_allowed: Vec<LfsAllowance>,
 }
 
 pub async fn push(
@@ -342,7 +344,7 @@ pub async fn push(
     options: PushOptions,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    let PushOptions { set_upstream, delete, expected_remote_oid, no_verify } = options;
+    let PushOptions { set_upstream, delete, expected_remote_oid, no_verify, lfs_allowed } = options;
     let (request, local_branches) = match (remote, branch) {
         (Some(remote), Some(branch)) if delete => {
             return delete_remote_branch(target, remote, branch, expected_remote_oid, token).await;
@@ -366,6 +368,7 @@ pub async fn push(
                 destination_branch,
                 expected_remote_oid,
                 no_verify,
+                lfs_allowed: Vec::new(),
             };
             (request, Some(push_branch_refs(target).await?))
         }
@@ -386,10 +389,12 @@ pub async fn push(
                 destination_branch: configured.destination_branch,
                 expected_remote_oid,
                 no_verify,
+                lfs_allowed: Vec::new(),
             };
             (request, None)
         }
     };
+    let request = PushRefspecRequest { lfs_allowed, ..request };
     publish(target, request, local_branches, set_upstream, token).await
 }
 
@@ -411,10 +416,15 @@ async fn publish_request(
     Ok((request, Some(push_branch_refs(target).await?)))
 }
 
+pub struct PushAllOptions {
+    pub no_verify: bool,
+    pub lfs_allowed: Vec<LfsAllowance>,
+}
+
 pub async fn push_all_remotes(
     target: &Target,
     expected_remote_oid: Option<String>,
-    no_verify: bool,
+    PushAllOptions { no_verify, lfs_allowed }: PushAllOptions,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
     let remotes = target.read(ReadOperation::Remotes {}).await?;
@@ -446,6 +456,7 @@ pub async fn push_all_remotes(
             destination_branch,
             expected_remote_oid: expected_remote_oid.clone(),
             no_verify,
+            lfs_allowed: lfs_allowed.clone(),
         };
         let attempt = async {
             if remote.name != configured.remote_name {
@@ -557,7 +568,7 @@ async fn publish(
         {
             return Err(explain_rejected_push(target, &request, &error, token).await);
         }
-        Err(error) => return Err(error),
+        Err(error) => return Err(with_push_permission(error)),
     };
     let result = &response.result;
     expect_variant!(result, TransportResult::PushRefspec(outcome), PUSH_COMMAND);

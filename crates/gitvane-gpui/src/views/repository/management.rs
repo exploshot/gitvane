@@ -10,6 +10,7 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::team_identity::RebindPlan;
 use workspace_runtime::transport::TransportOperation;
 
+use super::lfs_push::LfsResend;
 use super::{LEASES_MESSAGE_GROUP, LoadKind, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::ActionHandler;
 use crate::copy;
@@ -532,7 +533,9 @@ impl RepositoryView {
         });
     }
 
-    fn spawn_subtree_push(&mut self, plan: SubtreePushPlan, cx: &mut Context<Self>) {
+    pub(super) fn spawn_subtree_push(&mut self, plan: SubtreePushPlan, cx: &mut Context<Self>) {
+        let resend = LfsResend::Subtree(Box::new(plan.clone()));
+        let path = self.path.clone();
         let RequestPlan { request, job, failure } = plan;
         let pushing = self.runtime.transport(
             self.path.clone(),
@@ -548,6 +551,11 @@ impl RepositoryView {
         self.ref_mutations += 1;
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
             view.ref_mutations = view.ref_mutations.saturating_sub(1);
+            if let Err(error) = &outcome
+                && view.ask_about_lfs_push(error, &path, resend, cx)
+            {
+                return;
+            }
             view.finish_ref_transport(outcome, job, failure, copy::SUBTREE_PUSH_SKIPPED, cx);
             view.reload(cx);
         });

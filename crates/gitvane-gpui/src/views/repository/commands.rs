@@ -10,6 +10,7 @@ use shared_types::{FetchRequest, JobId, PullStatus, RemoteEntry, RepositoryComma
 use workspace_runtime::jobs::{named_job_for_request, named_job_for_scope};
 use workspace_runtime::transport::TransportResult;
 
+use super::lfs_push::LfsResend;
 use super::operations::push_note;
 use super::{LoadKind, PushedRef, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::copy;
@@ -17,7 +18,7 @@ use crate::jobs::{
     BackgroundJobs, JobCanceller, JobOutcome, describe, discard, is_endpoint_unsupported,
     is_superseded, settle, track,
 };
-use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, failure_detail};
+use crate::messages::{MessageCentre, MessageSeverity, command_failure, deliver_from_task};
 use crate::model::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, command_unavailable,
     repository_name,
@@ -271,11 +272,14 @@ impl RepositoryView {
             self.mark_unavailable(reason, cx);
         }
         if !is_superseded(error) {
-            let detail = match remote {
-                Some(remote) => copy::remote_failure_detail(remote, &failure_detail(error)),
-                None => failure_detail(error),
-            };
-            push_note(&self.messages, summary, Some(detail), cx);
+            let failure = command_failure(summary, remote, error);
+            if failure.next_step {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_next_step(failure.summary, failure.detail, None, cx)
+                });
+            } else {
+                push_note(&self.messages, failure.summary, Some(failure.detail), cx);
+            }
         }
         cx.notify();
     }
@@ -470,6 +474,16 @@ impl RepositoryView {
                 true
             }
             Err(error) => {
+                if plan.kind == CommandKind::Push
+                    && self.ask_about_lfs_push(
+                        &error,
+                        path,
+                        LfsResend::Command(Box::new(plan.clone())),
+                        cx,
+                    )
+                {
+                    return false;
+                }
                 if path == self.path
                     && plan.kind == CommandKind::Pull
                     && self.integration_blocked(

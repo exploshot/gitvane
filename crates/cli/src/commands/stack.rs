@@ -1,5 +1,6 @@
 use crate::commands::transport::TokenArgs;
 use crate::data_dir;
+use crate::lfs_checkout::{LfsPushArgs, with_push_permission};
 use crate::reply::{Failure, Output};
 use crate::target::Local;
 use crate::views;
@@ -11,7 +12,7 @@ use gitvane_core::stack_land::{
     StackLandApproval, StackLandPreview, StackLandReceipt, StackLandStop, StackLandWrite,
 };
 use gitvane_core::stack_provider_binding::StackProviderBindPreview;
-use gitvane_core::stack_submission::SubmissionProvider;
+use gitvane_core::stack_submission::{ConfirmedSubmission, SubmissionProvider};
 use gitvane_core::stack_submission_session::{
     CredentialWarningSink, LinkedSubmissionProvider, SingleSourceCredentials,
     find_linked_account_blocking, find_uncertain_submission, provider_first_credentials,
@@ -411,6 +412,8 @@ pub enum StackCommand {
         #[arg(long, help = CONFIRM_HELP, value_parser = crate::parse_text)]
         confirm: String,
         #[command(flatten)]
+        lfs: LfsPushArgs,
+        #[command(flatten)]
         token: TokenArgs,
     },
     #[command(about = SUBMIT_RECOVER_ABOUT)]
@@ -647,8 +650,8 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
         StackCommand::SubmitPreview { stack_id, token } => {
             submit_preview(local, stack_id, token).await
         }
-        StackCommand::Submit { stack_id, confirm, token } => {
-            submit(local, stack_id, confirm, token).await
+        StackCommand::Submit { stack_id, confirm, lfs, token } => {
+            submit(local, stack_id, SubmitAnswer { confirm, lfs }, token).await
         }
         StackCommand::SubmitRecover { stack_id, token } => {
             submit_recover(local, stack_id, token).await
@@ -1389,10 +1392,15 @@ async fn submission_preview_with_token(
     Ok((preview, confirmation_token))
 }
 
+struct SubmitAnswer {
+    confirm: String,
+    lfs: LfsPushArgs,
+}
+
 async fn submit(
     local: &Local,
     stack_id: String,
-    confirm: String,
+    SubmitAnswer { confirm, lfs }: SubmitAnswer,
     token: TokenArgs,
 ) -> Result<Output, Failure> {
     let preview: StackSubmissionPreview = decode_confirmation(&confirm, SUBMIT_TOKEN_INVALID)?;
@@ -1403,6 +1411,7 @@ async fn submit(
     let credentials = submission_credentials(local, &store, &token, &preview.remote_name).await?;
     let provider = submission_provider(local, &store, &token).await?;
     let job = stack_job_id();
+    let submission = ConfirmedSubmission { preview, lfs_allowed: lfs.allowances(), draft: false };
     let receipt = local
         .stack_mutation(MutationInterruption::ResumableAtSafePoint, move |canonical, context| {
             gitvane_core::stack_submission::confirm_stack_submission_impl(
@@ -1410,12 +1419,13 @@ async fn submit(
                 store,
                 provider,
                 credentials,
-                (preview, false),
+                submission,
                 job,
                 &context,
             )
         })
-        .await?;
+        .await
+        .map_err(with_push_permission)?;
     match &receipt.outcome {
         StackSubmissionOutcome::Completed => {}
         StackSubmissionOutcome::Rejected { .. } => {

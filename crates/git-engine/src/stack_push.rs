@@ -4,7 +4,7 @@ use std::{collections::BTreeSet, io::Write, path::Path};
 use git2::{Buf, ErrorCode, Oid, Remote, Repository};
 use shared_errors::{DispatchPhase, Error, StackRejection};
 use shared_types::{
-    StackSubmissionAction, StackSubmissionLayer, StackSubmissionObservedTip,
+    LfsAllowance, StackSubmissionAction, StackSubmissionLayer, StackSubmissionObservedTip,
     StackSubmissionRemoteTip,
 };
 
@@ -13,7 +13,7 @@ use crate::{
     credentials::{CredentialSource, RemoteIntent},
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     remotes::{
-        AdvertisedPush, PushDecision, RemoteSession, SshContext, advertised_ref_oid,
+        AdvertisedPush, LeasedRef, PushDecision, RemoteSession, SshContext, advertised_ref_oid,
         filesystem_push_path, find_remote, force_push_ref_under_lease, local_branch_oid, push_url,
         validated_branch_name, validated_remote_name,
     },
@@ -94,6 +94,7 @@ pub fn lease_push_submission_layer(
     layer: &StackSubmissionLayer,
     lease_fence: &StackSubmissionRemoteTip,
     source: &dyn CredentialSource,
+    lfs_allowed: &[LfsAllowance],
 ) -> Result<SubmissionLeasePushOutcome, Error> {
     let repo = open_repository(repo_path)
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
@@ -131,15 +132,20 @@ pub fn lease_push_submission_layer(
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?
     {
         Some(remote_path) => {
+            upload_layer(&repo, &remote, &branch_ref, local_oid, lfs_allowed)
+                .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
             lease_push_to_filesystem(&repo, &remote_path, &branch_ref, local_oid, expected_oid)
         }
         None => lease_push_over_network(
             &repo,
             &mut remote,
-            &remote_name,
-            &branch_ref,
-            local_oid,
-            expected_oid,
+            &LayerPush {
+                remote_name: &remote_name,
+                branch_ref: &branch_ref,
+                local_oid,
+                expected_oid,
+                lfs_allowed,
+            },
             source,
         ),
     }
@@ -207,19 +213,25 @@ pub fn decide_submission_lease(
     PushDecision::LeaseMismatch
 }
 
+struct LayerPush<'a> {
+    remote_name: &'a str,
+    branch_ref: &'a str,
+    local_oid: Oid,
+    expected_oid: Option<Oid>,
+    lfs_allowed: &'a [LfsAllowance],
+}
+
 fn lease_push_over_network(
     repo: &Repository,
     remote: &mut Remote<'_>,
-    remote_name: &str,
-    branch_ref: &str,
-    local_oid: Oid,
-    expected_oid: Option<Oid>,
+    push: &LayerPush<'_>,
     source: &dyn CredentialSource,
 ) -> Result<SubmissionLeasePushOutcome, Error> {
-    let outcome =
-        force_push_ref_under_lease(repo, remote, source, branch_ref, local_oid, |observed_oid| {
-            Ok(decide_submission_lease(local_oid, expected_oid, observed_oid))
-        })?;
+    let &LayerPush { remote_name, branch_ref, local_oid, expected_oid, lfs_allowed } = push;
+    let ref_push = LeasedRef { branch_ref, source_oid: local_oid, lfs_allowed };
+    let outcome = force_push_ref_under_lease(repo, remote, source, &ref_push, |observed_oid| {
+        Ok(decide_submission_lease(local_oid, expected_oid, observed_oid))
+    })?;
     source.authenticated();
     match outcome {
         AdvertisedPush::Applied => Ok(SubmissionLeasePushOutcome::Pushed),
@@ -244,6 +256,43 @@ fn lease_push_over_network(
                 .with_dispatch_phase(DispatchPhase::PostSend))
         }
     }
+}
+
+pub fn upload_submission_content(
+    repo_path: &str,
+    remote_name: &str,
+    actions: &[StackSubmissionAction],
+    lfs_allowed: &[LfsAllowance],
+) -> Result<(), Error> {
+    let repo = open_repository(repo_path)?;
+    let remote = find_remote(&repo, &validated_remote_name(remote_name)?)?;
+    for action in actions {
+        let StackSubmissionAction::LeasePush { layer, .. } = action else { continue };
+        let branch_name = validated_branch_name(&layer.branch_name)?;
+        let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
+        let local_oid = canonical_oid(&layer.tip_oid, NON_CANONICAL_OID)?;
+        upload_layer(&repo, &remote, &branch_ref, local_oid, lfs_allowed)?;
+    }
+    Ok(())
+}
+
+fn upload_layer(
+    repo: &Repository,
+    remote: &Remote<'_>,
+    branch_ref: &str,
+    local_oid: Oid,
+    lfs_allowed: &[LfsAllowance],
+) -> Result<(), Error> {
+    let content = crate::lfs_push::LfsPush {
+        remote_name: remote.name().map_err(|error| git_err(OP_OPEN_FILESYSTEM_REMOTE, error))?,
+        url: push_url(remote)?,
+        destination_ref: branch_ref,
+        tip: local_oid,
+        advertised: None,
+        allowed: lfs_allowed,
+        environment: crate::GitEnvironmentPolicy::ScrubInherited,
+    };
+    crate::lfs_push::upload_or_refuse(repo, &content, &|| Ok(()))
 }
 
 fn lease_push_to_filesystem(

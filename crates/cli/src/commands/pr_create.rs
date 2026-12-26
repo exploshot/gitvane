@@ -110,7 +110,7 @@ async fn head_branch(target: &Target, head: Option<String>) -> Result<String, Fa
         return Ok(head);
     }
     let status = target.read(ReadOperation::Status {}).await?.into_status()?;
-    match (status.head, status.detached) {
+    match (status.head.filter(|_| status.head_sha.is_some()), status.detached) {
         (Some(head), false) => Ok(head),
         (None, false) => Err(Error::Validation { reason: UNBORN_HEAD.to_owned() }.into()),
         _ => Err(Error::Validation { reason: DETACHED_HEAD.to_owned() }.into()),

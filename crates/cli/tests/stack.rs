@@ -1618,6 +1618,7 @@ fn uncertain_pull_request_write_stops_submission() {
                 &action,
                 None,
                 &ActionExecutionContext {
+                    lfs_allowed: &[],
                     repo_path: "unused",
                     remote_name: "origin",
                     preview: &preview,

@@ -8,8 +8,10 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+use gitvane_core::lfs_checkout::LfsTransfer;
 use gpui::{App, AsyncApp, Context, Entity, SharedString, WeakEntity};
 use shared_errors::{Error, JobCancellationCause, Result};
+use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::copy;
 use crate::messages::{MessageCentre, deliver_from_task};
@@ -669,6 +671,46 @@ pub async fn retry_superseded<T>(mut read: impl FnMut() -> RuntimeFuture<T>) -> 
     }
 }
 
+pub fn follow_lfs_checkouts(
+    mut transfers: UnboundedReceiver<Arc<LfsTransfer>>,
+    jobs: Entity<BackgroundJobs>,
+    messages: Entity<MessageCentre>,
+    cx: &mut App,
+) {
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        while let Some(transfer) = transfers.recv().await {
+            let (jobs, messages) = (jobs.clone(), messages.clone());
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                let canceller: JobCanceller = {
+                    let transfer = Arc::clone(&transfer);
+                    Rc::new(move |_id: u64, _cx: &mut App| transfer.cancel())
+                };
+                let timer = cx.background_executor().clone();
+                let progress = (Arc::clone(transfer.received()), transfer.bytes);
+                let label = if transfer.sends {
+                    copy::LFS_UPLOAD_JOB_LABEL
+                } else {
+                    copy::LFS_DOWNLOAD_JOB_LABEL
+                };
+                let finished = async move {
+                    while !transfer.is_finished() {
+                        timer.timer(BYTE_PROGRESS_INTERVAL).await;
+                    }
+                    transfer.outcome()
+                };
+                let tracked =
+                    track_lfs_transfer(&jobs, &messages, canceller, finished, progress, label, cx)
+                        .await;
+                if let Err(error) = tracked {
+                    tracing::debug!(%error, "a Git LFS transfer ended early");
+                }
+            })
+            .detach();
+        }
+    })
+    .detach();
+}
+
 pub async fn track_lfs_download<T>(
     jobs: &Entity<BackgroundJobs>,
     messages: &Entity<MessageCentre>,
@@ -677,8 +719,21 @@ pub async fn track_lfs_download<T>(
     progress: (Arc<AtomicU64>, u64),
     cx: &mut AsyncApp,
 ) -> Result<T> {
+    let label = copy::LFS_DOWNLOAD_JOB_LABEL;
+    track_lfs_transfer(jobs, messages, canceller, work, progress, label, cx).await
+}
+
+async fn track_lfs_transfer<T>(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    canceller: JobCanceller,
+    work: impl Future<Output = Result<T>>,
+    progress: (Arc<AtomicU64>, u64),
+    label: &'static str,
+    cx: &mut AsyncApp,
+) -> Result<T> {
     let id = jobs.update(cx, |jobs, cx| {
-        let id = jobs.start_cancellable(copy::LFS_DOWNLOAD_JOB_LABEL, canceller, cx);
+        let id = jobs.start_cancellable(label, canceller, cx);
         jobs.job_mut(id)?.bytes = Some((0, progress.1));
         Ok::<u64, Error>(id)
     })?;

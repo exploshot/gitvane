@@ -525,3 +525,10 @@ fn a_yes_does_not_outlive_the_leaving_it_answered() {
     assert!(support::bounds(window, CONFLICTS_LEAVE_MODAL_SELECTOR.to_owned()).is_some());
     assert!(shell.read_with(&*window, |shell, _| shell.repository_view().is_some()));
 }
+
+#[test]
+fn lost_conflict_choices_name_the_first_files_and_count_the_rest() {
+    let paths = ["a.rs", "b.rs", "c.rs", "d.rs", "e.rs"].map(String::from);
+    let step = gitvane_gpui::copy::conflict_choices_lost(&paths);
+    assert!(step.starts_with("a.rs, b.rs, c.rs and 2 more changed on disk."), "{step}");
+}

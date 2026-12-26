@@ -216,9 +216,10 @@ pub(super) trait DiffMediaHost: Sized + 'static {
         let request = LfsDownloadRequest {
             blob_oid: target.oid.clone(),
             remote_name: None,
-            preview: target.preview,
+            preview: Some(target.preview),
             allow_server: None,
             allow_storage: None,
+            instead_of: None,
         };
         self.start_lfs_download_request(slot, target, request, cx);
     }
@@ -297,7 +298,7 @@ pub(super) trait DiffMediaHost: Sized + 'static {
                         let Some(detail) = LfsConsent::show_or_explain(
                             view.lfs_consent_slot(),
                             &error,
-                            &request,
+                            (&path, &request),
                             on_decide,
                             cx,
                         ) else {

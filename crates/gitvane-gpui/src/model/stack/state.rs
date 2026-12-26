@@ -1250,7 +1250,14 @@ impl StackModel {
             Pending::Abort(id) => Some(StackPlan::Abort(id)),
             Pending::Restore(id, _) => Some(StackPlan::Restore(id)),
             Pending::RefreshCheckout(id, _) => Some(StackPlan::RefreshCheckout(id)),
-            Pending::Submit(preview) => Some(StackPlan::Submit(preview, self.draft)),
+            Pending::Submit(preview) => {
+                let submission = ConfirmedSubmission {
+                    preview: *preview,
+                    lfs_allowed: Vec::new(),
+                    draft: self.draft,
+                };
+                Some(StackPlan::Submit(Box::new(submission)))
+            }
             Pending::Import(tool, preview) => Some(StackPlan::Import(tool, preview)),
             Pending::MarkMerged { stack_id, branch_name, .. } => {
                 Some(StackPlan::MarkMerged { stack_id, branch_name })

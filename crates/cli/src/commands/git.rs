@@ -544,7 +544,8 @@ pub(crate) async fn warn_rewrite_of(
     let warning = match target.read(ReadOperation::DestructivePreview { operation }).await {
         Ok(result) => {
             expect_read!(result, DestructivePreview(preview), HISTORY_PREVIEW);
-            if let Some(note) = branches_above_note(&preview, moved_ref) {
+            let above = branches_above_note(&preview, moved_ref);
+            for note in preview.signatures.sentence().into_iter().chain(above) {
                 eprintln!("{}", views::sanitize(&note));
             }
             remote_warning(&preview)?

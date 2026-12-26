@@ -2338,6 +2338,27 @@ pub struct OperationConsequence {
     pub branches_above: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub landed: Vec<String>,
+    #[serde(default, skip_serializing_if = "SignatureLoss::is_none")]
+    pub signatures: SignatureLoss,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureLoss {
+    pub commits: usize,
+    pub signing_configured: bool,
+}
+
+impl SignatureLoss {
+    pub fn is_none(&self) -> bool {
+        self.commits == 0
+    }
+
+    pub fn sentence(&self) -> Option<String> {
+        let again = if self.signing_configured { " and have to be signed again" } else { "" };
+        (!self.is_none())
+            .then(|| format!("{} signed commit(s) lose their signature{again}.", self.commits))
+    }
 }
 
 pub fn branches_above_sentence(branches: &[String]) -> Option<String> {
@@ -2365,6 +2386,7 @@ impl OperationConsequence {
             loss: None,
             branches_above: Vec::new(),
             landed: Vec::new(),
+            signatures: SignatureLoss::default(),
         }
     }
 

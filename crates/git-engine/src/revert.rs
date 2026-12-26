@@ -247,6 +247,7 @@ pub fn revert_commit_consequence(
         loss: None,
         branches_above: Vec::new(),
         landed: Vec::new(),
+        signatures: Default::default(),
     })
 }
 

@@ -1,10 +1,11 @@
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::git_err;
+use crate::signing::COMMIT_KEY;
 use crate::validation::validated_oid;
 use git2::{ErrorCode, Oid, Repository};
 use shared_errors::{Error, Result};
 use shared_types::{
-    BranchRef, DestructiveOperation, OperationConsequence, RefKind, RemoteRewrite,
+    BranchRef, DestructiveOperation, OperationConsequence, RefKind, RemoteRewrite, SignatureLoss,
     WorktreeRemoveWithBranchRequest,
 };
 
@@ -81,6 +82,15 @@ pub fn preview_destructive_operation(
         _ => None,
     };
     if let Some((head, base)) = range {
+        let rewritten = crate::branch_containment::range_walk(&repo, head, &base, &[], PREVIEW)?;
+        if !matches!(operation, DestructiveOperation::ResetHard { .. }) {
+            let loss = lost_signatures(&repo, rewritten.take(MAX_CONSEQUENCE_ENTRIES))?;
+            let amend =
+                matches!(operation, DestructiveOperation::RewriteRange { upstream_oid: None, .. });
+            if !(amend && loss.signing_configured) {
+                preview.signatures = loss;
+            }
+        }
         let checked_out = repo.head().map_err(git_error)?;
         let branch = checked_out.name().map_err(git_error)?;
         let (remote, above) = remote_rewrite(repo_path, &repo, (branch, head), &base, checkpoint)?;
@@ -93,6 +103,28 @@ pub fn preview_destructive_operation(
 }
 
 const PREVIEW: &str = "preview_destructive_operation";
+const SIGNATURE_HEADER: &str = "gpgsig";
+
+pub(crate) fn lost_signatures(
+    repository: &Repository,
+    rewritten: impl Iterator<Item = std::result::Result<Oid, git2::Error>>,
+) -> Result<SignatureLoss> {
+    let signing_configured = match repository.config().map_err(git_error)?.get_bool(COMMIT_KEY) {
+        Ok(enabled) => enabled,
+        Err(error) if error.code() == ErrorCode::NotFound => false,
+        Err(error) => return Err(git_error(error)),
+    };
+    let mut commits = 0;
+    for oid in rewritten {
+        let commit = repository.find_commit(oid.map_err(git_error)?).map_err(git_error)?;
+        match commit.header_field_bytes(SIGNATURE_HEADER) {
+            Ok(_) => commits += 1,
+            Err(error) if error.code() == ErrorCode::NotFound => {}
+            Err(error) => return Err(git_error(error)),
+        }
+    }
+    Ok(SignatureLoss { commits, signing_configured })
+}
 const FETCH_HEAD: &str = "FETCH_HEAD";
 
 pub(crate) fn remote_rewrite(

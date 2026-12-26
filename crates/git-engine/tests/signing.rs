@@ -6,7 +6,9 @@ use git_engine::{
 };
 use git2::Repository;
 use shared_errors::Error;
-use shared_types::{CommitRequest, Signature, TagAnnotation, TagCreateRequest};
+use shared_types::{
+    CommitRequest, DestructiveOperation, Signature, SignatureLoss, TagAnnotation, TagCreateRequest,
+};
 
 const FILE: &str = "signed.txt";
 const SIGNATURE: &str = "-----BEGIN PGP SIGNATURE-----\nfixture\n-----END PGP SIGNATURE-----\n";
@@ -237,4 +239,37 @@ fn global_signing_configuration_child() {
     assert!(settings.global.gpg_program.is_none());
     assert!(settings.global.ssh_program.is_none());
     assert_eq!(settings.effective.expect("effective").key.value.as_deref(), Some("local-key"));
+}
+
+#[test]
+fn a_rewrite_preview_names_the_signed_commits_with_and_without_signing() {
+    let (directory, repo) = fixture();
+    let base = repo.head().expect("head").target().expect("base");
+    let identity = git2::Signature::now("Signer", "signer@example.test").expect("identity");
+    let parent = repo.find_commit(base).expect("parent");
+    let tree = parent.tree().expect("tree");
+    let buffer = repo
+        .commit_create_buffer(&identity, &identity, "signed", &tree, &[&parent])
+        .expect("buffer");
+    let content = std::str::from_utf8(&buffer).expect("utf-8");
+    let head = repo.commit_signed(content, SIGNATURE.trim_end(), None).expect("signed commit");
+    repo.head().expect("head").set_target(head, "signed").expect("move");
+    for signing_configured in [false, true] {
+        repo.config()
+            .expect("config")
+            .set_bool("commit.gpgsign", signing_configured)
+            .expect("signing");
+
+        let preview = git_engine::preview_destructive_operation(
+            directory.path().to_str().expect("path"),
+            &DestructiveOperation::RewriteRange {
+                upstream_oid: Some(base.to_string()),
+                head_oid: head.to_string(),
+            },
+            &|| Ok(()),
+        )
+        .expect("preview");
+
+        assert_eq!(preview.signatures, SignatureLoss { commits: 1, signing_configured });
+    }
 }

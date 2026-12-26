@@ -266,6 +266,20 @@ impl RepositoryView {
         }
     }
 
+    fn nearest_commit(&self, mut row: usize, direction: CardMove) -> Option<(usize, String)> {
+        let total = self.graph.display_len();
+        loop {
+            if let Some(sha) = self.commit_at(Some(row)) {
+                return Some((row, sha));
+            }
+            let next = cursor_target(direction, Some(row), total)?;
+            if next == row {
+                return None;
+            }
+            row = next;
+        }
+    }
+
     fn range_key(&mut self, key: RangeKey, current: Option<usize>, cx: &mut Context<Self>) {
         match key {
             RangeKey::Extend(movement) => self.extend_selection(movement, 1, current, cx),
@@ -302,20 +316,16 @@ impl RepositoryView {
         current: Option<usize>,
         cx: &mut Context<Self>,
     ) {
-        let total = self.graph.display_len();
-        let mut target = self.row_target(movement, steps, current);
-        let inward = match movement {
-            CardMove::First | CardMove::Next => CardMove::Next,
-            CardMove::Last | CardMove::Previous => CardMove::Previous,
+        let (onward, back) = match movement {
+            CardMove::Next | CardMove::Last => (CardMove::Next, CardMove::Previous),
+            CardMove::Previous | CardMove::First => (CardMove::Previous, CardMove::Next),
         };
-        while target.is_some() && self.commit_at(target).is_none() {
-            let next = cursor_target(inward, target, total);
-            if next == target {
-                return;
-            }
-            target = next;
-        }
-        let (Some(row), Some(sha)) = (target, self.commit_at(target)) else {
+        let Some(target) = self.row_target(movement, steps, current) else {
+            return;
+        };
+        let found =
+            self.nearest_commit(target, onward).or_else(|| self.nearest_commit(target, back));
+        let Some((row, sha)) = found else {
             return;
         };
         if self.graph_members.anchor().is_none()

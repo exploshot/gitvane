@@ -390,7 +390,7 @@ static LIST_KEY_HINTS: [ListKeyHint; 11] = [
         keys: &["shift-pageup", "shift-pagedown", "shift-home", "shift-end"],
         label: copy::SHORTCUT_LIST_EXTEND_FAR_LABEL,
     },
-    ListKeyHint { id: "toggle", keys: &["ctrl-space"], label: copy::SHORTCUT_LIST_TOGGLE_LABEL },
+    ListKeyHint { id: "toggle", keys: &["shift-space"], label: copy::SHORTCUT_LIST_TOGGLE_LABEL },
     ListKeyHint { id: "collapse", keys: &["escape"], label: copy::SHORTCUT_LIST_COLLAPSE_LABEL },
     ListKeyHint { id: "menu", keys: &["shift-f10"], label: copy::SHORTCUT_LIST_MENU_LABEL },
 ];

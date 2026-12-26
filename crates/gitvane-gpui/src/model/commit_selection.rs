@@ -41,7 +41,7 @@ impl RangeKey {
         }
         let primary = modifiers.control || modifiers.platform;
         match (keystroke.key.as_str(), modifiers.shift, primary) {
-            (KEY_SPACE, false, true) => Some(Self::Toggle),
+            (KEY_SPACE, true, false) | (KEY_SPACE, false, true) => Some(Self::Toggle),
             (KEY_MENU, false, false) | (KEY_F10, true, false) => Some(Self::Menu),
             (KEY_UP, true, false) => Some(Self::Extend(CardMove::Previous)),
             (KEY_DOWN, true, false) => Some(Self::Extend(CardMove::Next)),

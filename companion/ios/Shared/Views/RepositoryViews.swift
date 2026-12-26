@@ -254,6 +254,7 @@ struct RepositoryView: View {
 
     private var runSection: some View {
         let runs = host.snapshot.runs[repository.id] ?? []
+        let hidden = host.snapshot.unknownRuns?[repository.id] ?? 0
         return Section {
             if host.mayStartAgents {
                 Button { host.starting = AgentStartRequest(repository: repository) } label: {
@@ -262,7 +263,9 @@ struct RepositoryView: View {
                 .disabled(!host.isConnected || host.isActing)
                 flowRows
             }
-            if runs.isEmpty {
+            if hidden > 0 {
+                Text(.runsUnknown(Int(hidden))).font(.callout).foregroundStyle(Palette.muted)
+            } else if runs.isEmpty {
                 Text(.runsEmpty).font(.callout).foregroundStyle(Palette.muted)
             }
             ForEach(runs.prefix(Self.runsShown), id: \.id) { run in

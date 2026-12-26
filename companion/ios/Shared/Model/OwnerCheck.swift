@@ -13,6 +13,10 @@ protocol OwnerCheck: Sendable {
 }
 
 struct DeviceOwnerCheck: OwnerCheck {
+    static var hasPasscode: Bool {
+        LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
+    }
+
     func confirm(_ reason: String) async -> OwnerAnswer {
         let context = LAContext()
         do {

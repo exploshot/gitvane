@@ -57,7 +57,7 @@ private struct FoldedComment: Hashable {
 
 @MainActor @Observable
 final class HostModel {
-    let computer: Computer
+    var computer: Computer
     private(set) var snapshot: HostSnapshot
     private(set) var summaries: [ReviewReference: CompanionReviewSummary] = [:]
     private(set) var pulls: [ReviewReference: CompanionPullRequest] = [:]
@@ -75,6 +75,7 @@ final class HostModel {
     private(set) var actions: [CompanionActionRecord] = []
     private(set) var toolCalls: [CompanionToolCall] = []
     private var toolCallRight: Right?
+    private var lacksToolCalls = false
     private(set) var isActing = false
     private(set) var isAskingOwner = false
     var notice: Notice?
@@ -138,10 +139,18 @@ final class HostModel {
     var isConnected: Bool { link == .connected }
 
     var rights: [Right] {
-        CompanionCapability.allCases.map {
+        CompanionCapability.allCases.filter { !lacksToolCalls || $0 != .decideToolCalls }.map {
             if let toolCallRight, toolCallRight.capability == $0 { return toolCallRight }
             return Right($0, of: computer, after: actions)
         }
+    }
+
+    var updateAdvice: LocalizedStringResource? {
+        let own = companionProtocol()
+        if let theirs = computer.version, theirs != own {
+            return theirs > own ? .updatePhoneApp : .updateComputer
+        }
+        return lacksToolCalls ? .updateComputer : nil
     }
 
     var mayStartAgents: Bool { rights.contains { $0.capability == .startAgents && $0.allowed } }
@@ -266,7 +275,7 @@ final class HostModel {
             await readDashboard(connection, asking: false)
             snapshot.keepOnlyKnownRepositories()
             try await readEach { try await connection.runs(repository: $0) } into: {
-                $0.runs[$1] = $2
+                $0.keep($2, of: $1)
             }
             snapshot.takenAt = .now
             if !hasStopped { try files.write(snapshot, of: computer) }
@@ -279,11 +288,14 @@ final class HostModel {
         do {
             toolCalls = try await connection.pendingToolCalls()
             toolCallRight = Right(.decideToolCalls, allowed: true)
-        } catch CompanionError.Refused(let code)
-            where [Refusal.capabilityMissing, Refusal.malformedRequest].contains(code)
-        {
+            lacksToolCalls = false
+        } catch CompanionError.Refused(code: Refusal.capabilityMissing) {
             toolCalls = []
             toolCallRight = Right(.decideToolCalls, allowed: false)
+        } catch CompanionError.Refused(code: Refusal.malformedRequest) {
+            toolCalls = []
+            toolCallRight = nil
+            lacksToolCalls = true
         }
     }
 
@@ -375,7 +387,7 @@ final class HostModel {
             async let runs = connection.runs(repository: id)
             snapshot.statuses[id] = try await status
             worktrees[id] = try await trees
-            snapshot.runs[id] = try await runs
+            snapshot.keep(try await runs, of: id)
         }
     }
 

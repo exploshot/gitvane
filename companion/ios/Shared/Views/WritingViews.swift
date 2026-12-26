@@ -36,8 +36,7 @@ struct WriteSheet: View {
     @FocusState private var isTyping: Bool
     @Environment(\.dismiss) private var dismiss
 
-    @ScaledMetric(relativeTo: .caption) private var quotedLineHeight: CGFloat = 34
-    private static let quotedLinesShown = 4
+    @ScaledMetric(relativeTo: .caption) private var characterWidth: CGFloat = 7.4
 
     var body: some View {
         NavigationStack {
@@ -86,14 +85,11 @@ struct WriteSheet: View {
 
     private var quoted: some View {
         Section {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(target.quoted.enumerated()), id: \.offset) { _, line in
-                        DiffRow(line: line, digits: digits, characterWidth: 7.4, wraps: true)
-                    }
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(target.quoted.enumerated()), id: \.offset) { _, line in
+                    DiffRow(line: line, digits: digits, characterWidth: characterWidth, wraps: true)
                 }
             }
-            .frame(height: CGFloat(min(target.quoted.count, Self.quotedLinesShown)) * quotedLineHeight)
             .listRowInsets(EdgeInsets())
         } header: {
             if case .lines(let anchor) = target.id.target {

@@ -9,14 +9,15 @@ use parking_lot::Mutex as SyncMutex;
 use shared_errors::{CompanionRejection, Error, Result, TransportCause};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::companion::{
-    CompanionAction, CompanionActionRecord, CompanionAgentOptions, CompanionApproval,
-    CompanionCapability, CompanionChanges, CompanionDashboard, CompanionDeviceInfo,
-    CompanionFileDiff, CompanionHistory, CompanionHistoryCursor, CompanionInbox, CompanionIssue,
-    CompanionIssueList, CompanionIssueQuery, CompanionJobLog, CompanionPullBranches,
-    CompanionPullRequest, CompanionRefs, CompanionReply, CompanionRepository, CompanionRequest,
-    CompanionReview, CompanionReviewSummary, CompanionRewrite, CompanionRewritePreview,
-    CompanionRun, CompanionStashes, CompanionStatus, CompanionToolCall, CompanionWorkspace,
-    CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS, bounded_host_addresses, valid_relay_scheme,
+    COMPANION_PROTOCOL, CompanionAction, CompanionActionRecord, CompanionAgentOptions,
+    CompanionApproval, CompanionCapability, CompanionChanges, CompanionDashboard,
+    CompanionDeviceInfo, CompanionFileDiff, CompanionHistory, CompanionHistoryCursor,
+    CompanionInbox, CompanionIssue, CompanionIssueList, CompanionIssueQuery, CompanionJobLog,
+    CompanionPullBranches, CompanionPullRequest, CompanionRefs, CompanionReply,
+    CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewSummary,
+    CompanionRewrite, CompanionRewritePreview, CompanionRun, CompanionRuns, CompanionStashes,
+    CompanionStatus, CompanionToolCall, CompanionWorkspace, CompanionWorktree,
+    MAX_COMPANION_TEXT_CHARACTERS, bounded_host_addresses, valid_relay_scheme,
 };
 use shared_types::provider::ProviderReviewerCandidate;
 use tokio::runtime::Handle;
@@ -253,7 +254,10 @@ impl Link {
     }
 
     async fn learn_device(&self, connection: &Connection) -> Result<()> {
-        let request = CompanionRequest::Device { knows: CompanionCapability::ALL.into() };
+        let request = CompanionRequest::Device {
+            knows: CompanionCapability::ALL.into(),
+            protocol: COMPANION_PROTOCOL,
+        };
         match self.exchange(connection, &request, REPLY_LIMIT).await {
             Ok(CompanionReply::Device { device }) => {
                 self.apply_device(device).await;
@@ -606,7 +610,7 @@ impl CompanionClient {
         }
     }
 
-    pub async fn runs(&self, repository: String) -> Result<Vec<CompanionRun>> {
+    pub async fn runs(&self, repository: String) -> Result<CompanionRuns> {
         match self.request(CompanionRequest::Runs { repository }).await? {
             CompanionReply::Runs { runs } => Ok(runs),
             _ => self.unexpected(),

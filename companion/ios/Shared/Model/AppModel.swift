@@ -151,6 +151,7 @@ final class AppModel {
         guard var moved = computer(id) else { return }
         moved.move(to: device)
         if computer(id) != moved { change(id) { $0 = moved } }
+        if host?.computer.id == id { host?.computer = moved }
     }
 
     func forget(_ id: Computer.ID) {

@@ -4,7 +4,9 @@ struct Computer: Codable, Hashable, Identifiable {
     private(set) var address: ComputerAddress
     var name: String
     let pairedAt: Date
-    let capabilities: Set<CompanionCapability>
+    var capabilities: Set<CompanionCapability>
+    var rightsAsOf: Date?
+    var version: UInt32?
     var revoked = false
     var ownRelay: String?
 
@@ -27,6 +29,9 @@ struct Computer: Codable, Hashable, Identifiable {
     mutating func move(to device: CompanionDeviceInfo) {
         if let relay = device.relay { address.relay = relay }
         if !device.addresses.isEmpty { address.addresses = device.addresses }
+        version = device.version
+        let granted = Set(device.capabilities)
+        if granted != capabilities { (capabilities, rightsAsOf) = (granted, .now) }
     }
 }
 
@@ -44,12 +49,13 @@ struct Right: Equatable {
     init(_ capability: CompanionCapability, of computer: Computer, after actions: [CompanionActionRecord]) {
         self.capability = capability
         let last = actions.filter { $0.capability == capability }.max { $0.sequence < $1.sequence }
-        if let last, last.at > computer.pairedAt {
+        let granted = computer.rightsAsOf ?? computer.pairedAt
+        if let last, last.at > granted {
             allowed = last.outcome != .failed(code: Refusal.capabilityMissing)
             asOf = last.at
         } else {
             allowed = computer.capabilities.contains(capability)
-            asOf = computer.pairedAt
+            asOf = granted
         }
     }
 }

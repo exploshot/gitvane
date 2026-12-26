@@ -2,7 +2,7 @@ pub const MENU_EXPLAIN: &str = "Explain";
 
 pub const EXPLAIN_MODAL_TITLE: &str = "Explain";
 pub const EXPLAIN_WAITING: &str =
-    "The answer appears here. The request is listed in Background jobs and can be cancelled there.";
+    "Waiting for the answer. Closing this window cancels the request.";
 pub const EXPLAIN_COPY: &str = "Copy";
 pub const EXPLAIN_ASK_AGAIN: &str = "Ask again";
 pub const EXPLAIN_CLOSE: &str = "Close";

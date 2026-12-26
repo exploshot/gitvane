@@ -531,6 +531,8 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
 const OTHER_PATH: &str = "src/other.rs";
 const OTHER_TEXT: &str = "same\n";
 const OTHER_CHANGED_TEXT: &str = "same\nmore\n";
+const REMOVED_TEXT: &str = "keep\nalso\n";
+const MERGED_TEXT: &str = "top\nkeep\nalso\n";
 const BASE_TEXT: &str = "keep\ngone\nalso\n";
 const MOVED_BASE_TEXT: &str = "top\nkeep\ngone\nalso\n";
 const OLDER_TEXT: &str = "one\ntwo\nthree\nfour\nfive\nsix\n";
@@ -665,4 +667,71 @@ async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unask
         .await
         .expect("checked with the provider");
     assert_eq!(checked.status, ReviewDraftReconciliationStatus::Submitted);
+}
+
+fn merged_with_target(repo: &git2::Repository, ours: &str, theirs: &str, content: &str) -> String {
+    let commit =
+        |oid: &str| repo.find_commit(git2::Oid::from_str(oid).expect("oid")).expect("commit");
+    let tree = commit(&committed(repo, content)).tree().expect("tree");
+    repo.set_head_detached(git2::Oid::from_str(ours).expect("oid")).expect("branch head");
+    let signature = test_support::signature("fixture", "fixture@example.test");
+    let parents = [&commit(ours), &commit(theirs)];
+    repo.commit(Some("HEAD"), &signature, &signature, "merge target", &tree, &parents)
+        .expect("merge commit")
+        .to_string()
+}
+
+async fn record_pair(sql: &store::SqlStore, id: &RecordId, head: &str, base: &str) {
+    let record = sql.find_pull_request(id.clone()).await.expect("record read").expect("record");
+    sql.upsert_pull_request(PullRequestRecord {
+        head_oid: CommitOid::parse(head).expect("head oid"),
+        base_oid: Some(CommitOid::parse(base).expect("base oid")),
+        ..record
+    })
+    .await
+    .expect("record updated");
+}
+
+#[tokio::test]
+async fn removed_line_comments_move_only_with_a_matching_base_and_head() {
+    let fixture = test_support::init_repo("draft-pair");
+    std::fs::create_dir_all(Path::new(fixture.path()).join("src")).expect("source directory");
+    let base = committed(&fixture.repo, BASE_TEXT);
+    let head = committed(&fixture.repo, REMOVED_TEXT);
+    fixture.repo.set_head_detached(git2::Oid::from_str(&base).expect("oid")).expect("target");
+    let target = committed(&fixture.repo, MOVED_BASE_TEXT);
+    let merged = merged_with_target(&fixture.repo, &head, &target, MERGED_TEXT);
+    let directory = tempfile::tempdir().expect("store directory");
+    let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
+    let (local_repository_id, pull_request_id) =
+        seed_pull_request(&sql, Path::new(fixture.path()), &head, Some(&base)).await;
+    let place = DraftPlace {
+        pull_request_id: pull_request_id.as_str().to_owned(),
+        local_repository_id: local_repository_id.as_str().to_owned(),
+        repo_path: fixture.path().to_owned(),
+        base_oid: Some(base.clone()),
+        head_oid: head.clone(),
+        anchor_base: AnchorBase::Draft,
+    };
+    let lines = DraftLines {
+        path: REVIEW_PATH.to_owned(),
+        side: shared_types::DiffSide::Old,
+        first: 2,
+        line: 2,
+    };
+    let change = DraftChange::Add(lines, INITIAL_COMMENT.to_owned());
+    change_review_draft_impl(&sql, &SystemClock, place, change).await.expect("comment");
+    let id = pull_request_id.as_str();
+
+    for (recorded_head, recorded_base, line) in [(&merged, &target, 3), (&merged, &base, 2)] {
+        record_pair(&sql, &pull_request_id, recorded_head, recorded_base).await;
+        settle_review_draft(&sql, &SystemClock, fixture.path(), id, Some(&merged))
+            .await
+            .expect("draft settled");
+        let draft =
+            load_review_draft_impl(&sql, id).await.expect("draft read").expect("draft kept");
+        assert_eq!((&draft.head_oid, &draft.base_oid), (recorded_head, recorded_base));
+        let comment = &draft.comments[0];
+        assert_eq!((comment.line_start, comment.anchor_state), (line, AnchorStateDto::Fresh));
+    }
 }

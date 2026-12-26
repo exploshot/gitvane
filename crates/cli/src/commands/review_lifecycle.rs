@@ -216,8 +216,10 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                     })?;
                     gitvane_core::stack_journal::block_on(async {
                         require_draft_for_checkout_impl(&sql, &common, &review_draft_id).await?;
-                        follow_recorded_head(&sql, &SystemClock, &review_draft_id).await?;
+                        let commented =
+                            follow_recorded_head(&sql, &SystemClock, &review_draft_id).await?;
                         let mut plan = plan_review_draft_anchors(&sql, review_draft_id).await?;
+                        plan.commented_on(commented);
                         let validated = resolve_planned_review_draft_anchors(workdir, &mut plan)?;
                         apply_review_draft_anchors(&sql, plan, validated, &SystemClock).await
                     })

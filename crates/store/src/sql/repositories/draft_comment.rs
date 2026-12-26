@@ -7,7 +7,7 @@ use crate::sql::error::list_limit_exceeded;
 use crate::sql::limits::{DRAFT_COMMENT_LIST_LIMIT, MAX_DRAFT_COMMENTS_PER_DRAFT};
 use crate::sql::records::{DraftCommentRecord, ReviewDraftRecord, StoredDraftComment};
 use crate::sql::repositories::review_draft;
-use crate::sql::types::{AnchorState, CommitOid, RecordId};
+use crate::sql::types::{AnchorState, CommitOid, DiffSide, RecordId};
 
 const LIST_OPERATION: &str = "draft_comment_list";
 const CEILING_EXCEEDED: &str = "review draft holds more comments than its ceiling allows";
@@ -118,9 +118,11 @@ pub(crate) fn stage_replace_for_draft(
     writes: &mut WriteSet,
     review_draft_id: &RecordId,
     draft_head: &CommitOid,
+    base_moved: bool,
     comments: &[DraftCommentRecord],
 ) -> Result<Vec<StoredDraftComment>> {
     enforce_ceiling(comments.len())?;
+    let held = stored_for_draft(snapshot, review_draft_id)?;
     stage_delete_for_draft(snapshot, writes, review_draft_id)?;
     let mut seen = BTreeSet::new();
     let mut staged = Vec::with_capacity(comments.len());
@@ -141,7 +143,16 @@ pub(crate) fn stage_replace_for_draft(
                 reason: format!("{DUPLICATE_COMMENT}: {}", comment.id),
             });
         }
-        let anchor_state = comment.derived_anchor_state(draft_head);
+        let stays_stale = held.iter().any(|held| {
+            held.comment.id == comment.id
+                && held.comment.anchor_head_oid == comment.anchor_head_oid
+                && (held.anchor_state == AnchorState::Stale
+                    || base_moved && comment.side == DiffSide::Original)
+        });
+        let anchor_state = match stays_stale {
+            true => AnchorState::Stale,
+            false => comment.derived_anchor_state(draft_head),
+        };
         let stored = StoredDraftComment { comment: comment.clone(), anchor_state };
         stage_put(writes, &stored, true)?;
         staged.push(stored);
@@ -167,6 +178,7 @@ pub(crate) struct CommentPlacement<'a> {
     pub(crate) line_start: i32,
     pub(crate) line_end: i32,
     pub(crate) anchor_head_oid: &'a CommitOid,
+    pub(crate) context_hash: &'a str,
     pub(crate) updated_at: i64,
 }
 
@@ -176,6 +188,7 @@ fn relocated(stored: StoredDraftComment, placement: CommentPlacement<'_>) -> Sto
             line_start: placement.line_start,
             line_end: placement.line_end,
             anchor_head_oid: placement.anchor_head_oid.clone(),
+            context_hash: placement.context_hash.to_owned(),
             updated_at: placement.updated_at,
             ..stored.comment
         },

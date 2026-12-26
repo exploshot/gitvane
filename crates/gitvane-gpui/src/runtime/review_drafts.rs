@@ -70,7 +70,7 @@ async fn settle_drafts(
     let needed = stale.then_some(draft.head_oid.as_str());
     let shown = shown_head.filter(|shown| needed != Some(*shown));
     for head in needed.into_iter().chain(shown) {
-        ensure_pull_request_head(
+        let fetched = ensure_pull_request_head(
             Arc::clone(&session),
             PathBuf::from(&binding.repo_path),
             PullRequestCheckoutTarget {
@@ -80,8 +80,12 @@ async fn settle_drafts(
                 expected_head: head.to_owned(),
             },
         )
-        .await
-        .map_err(commit_missing)?;
+        .await;
+        match fetched {
+            Err(Error::RevisionNotFound { .. } | Error::ReviewHeadChanged { .. })
+                if needed == Some(head) && shown.is_some() => {}
+            other => other.map_err(commit_missing)?,
+        }
     }
     let DraftBinding { pull_request_id, repo_path, .. } = binding;
     settle_review_draft(store, &SystemClock, repo_path, pull_request_id, shown_head)

@@ -133,6 +133,7 @@ async fn relocating_a_comment_moves_its_lines_and_marks_it_fresh() {
             RELOCATED_START,
             RELOCATED_END,
             relocated_head.clone(),
+            comment.context_hash.clone(),
             DISCARDED_AT,
         )
         .await

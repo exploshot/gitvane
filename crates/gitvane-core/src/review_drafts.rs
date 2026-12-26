@@ -987,6 +987,7 @@ pub struct AnchorReconciliationPlan {
     draft: store::ReviewDraftRecord,
     anchors: Vec<PlannedAnchor>,
     base_tip: Option<String>,
+    commented_base: String,
     base_oid: String,
 }
 
@@ -996,6 +997,12 @@ pub struct ValidatedAnchorResolutions {
 }
 
 impl AnchorReconciliationPlan {
+    pub fn commented_on(&mut self, base: Option<String>) {
+        if let Some(base) = base {
+            self.commented_base = base;
+        }
+    }
+
     pub fn base_oid(&self) -> &str {
         &self.base_oid
     }
@@ -1019,23 +1026,25 @@ impl AnchorReconciliationPlan {
             return Ok(());
         }
         let history = CommentedHistory::open(workdir)?;
-        let mut next_base = None;
-        let recorded = self.draft.base_oid.as_str();
-        for tip in self.base_tip.iter().map(String::as_str).chain([recorded]) {
-            if history.source.commit_time(tip)?.is_some() {
-                next_base = history.repository.merge_base(tip, self.draft.head_oid.as_str())?;
-                break;
-            }
-        }
+        let head = self.draft.head_oid.as_str();
+        let tip = match &self.base_tip {
+            Some(tip) if history.source.commit_time(tip)?.is_some() => Some(tip),
+            _ => None,
+        };
+        let held = tip.unwrap_or(&self.commented_base);
+        let next_base = match history.source.commit_time(held)? {
+            Some(_) => history.repository.merge_base(held, head)?,
+            None => None,
+        };
         for planned in std::mem::take(&mut self.anchors) {
             match planned {
                 PlannedAnchor::Stale { request, .. } if !history.holds(&request)? => {}
                 PlannedAnchor::Stale { comment, mut request }
                     if request.side == shared_types::DiffSide::Old =>
                 {
-                    let found = match next_base {
+                    let found = match tip.and(next_base.as_ref()) {
                         Some(_) => history.old_revision(
-                            self.draft.base_oid.as_str(),
+                            &self.commented_base,
                             &request,
                             &comment.comment.context_hash,
                         )?,
@@ -1177,10 +1186,13 @@ pub async fn plan_review_draft_anchors(
         });
     }
     let pull_request = store.find_pull_request(draft.pull_request_id.clone()).await?;
-    let base_tip = pull_request.and_then(|record| record.base_oid);
+    let base_tip = pull_request
+        .filter(|record| record.head_oid == draft.head_oid)
+        .and_then(|record| record.base_oid);
     let base_tip = base_tip.map(|oid| oid.as_str().to_owned());
     let base_oid = draft.base_oid.as_str().to_owned();
-    Ok(AnchorReconciliationPlan { draft, anchors, base_tip, base_oid })
+    let commented_base = base_oid.clone();
+    Ok(AnchorReconciliationPlan { draft, anchors, base_tip, commented_base, base_oid })
 }
 
 pub async fn apply_review_draft_anchors(
@@ -1246,6 +1258,7 @@ pub async fn apply_review_draft_anchors(
                 relocated_start,
                 relocated_end,
                 anchor_head_oid,
+                anchor.context_hash,
                 relocated_at,
             )
             .await?;
@@ -1272,7 +1285,6 @@ pub async fn apply_review_draft_anchors(
             None => DraftCommentAnchorOutcome::Unchanged { comment_id },
         });
     }
-    follow_recorded_base(store, clock, expected_draft.id.as_str()).await?;
     Ok(ReconcileReviewDraftAnchorsResponse { outcomes })
 }
 
@@ -1447,7 +1459,7 @@ pub async fn follow_recorded_head(
     store: &store::SqlStore,
     clock: &dyn Clock,
     review_draft_id: &str,
-) -> Result<(), Error> {
+) -> Result<Option<String>, Error> {
     let id = store::RecordId::parse(review_draft_id)?;
     let Some(draft) = store.find_review_draft(id).await? else {
         return Err(missing_record(REVIEW_DRAFTS.name(), review_draft_id.to_owned()));
@@ -1456,59 +1468,22 @@ pub async fn follow_recorded_head(
         store.find_pull_request(draft.pull_request_id.clone()).await?.ok_or_else(|| {
             missing_record(PULL_REQUEST_TABLE, draft.pull_request_id.as_str().to_owned())
         })?;
-    if draft.state == store::OutboxState::Queued && record.head_oid != draft.head_oid {
+    if draft.state != store::OutboxState::Queued {
+        return Ok(None);
+    }
+    if record.head_oid != draft.head_oid {
         let observed_at = clock.unix_seconds()?;
         store
             .advance_pull_request_head(draft.pull_request_id, record.head_oid, observed_at)
             .await?;
     }
-    Ok(())
-}
-
-pub async fn follow_recorded_base(
-    store: &store::SqlStore,
-    clock: &dyn Clock,
-    review_draft_id: &str,
-) -> Result<(), Error> {
-    let id = store::RecordId::parse(review_draft_id)?;
-    let Some(draft) = store.find_review_draft(id).await? else {
-        return Ok(());
-    };
-    let record = store.find_pull_request(draft.pull_request_id).await?;
-    let base = record
-        .filter(|record| record.head_oid == draft.head_oid)
-        .and_then(|record| record.base_oid);
-    match base {
+    match record.base_oid {
         Some(base) if base != draft.base_oid => {
-            store.follow_review_draft_base(draft.id, base, clock.unix_seconds()?).await
+            store.follow_review_draft_base(draft.id, base, clock.unix_seconds()?).await?;
+            Ok(Some(draft.base_oid.as_str().to_owned()))
         }
-        _ => Ok(()),
+        _ => Ok(None),
     }
-}
-
-async fn follow_shown_head(
-    store: &store::SqlStore,
-    clock: &dyn Clock,
-    workdir: &str,
-    pull_request_id: &str,
-    shown: &str,
-) -> Result<(), Error> {
-    let id = store::RecordId::parse(pull_request_id)?;
-    let Some(record) = store.find_pull_request(id.clone()).await? else {
-        return Ok(());
-    };
-    let recorded = record.head_oid.as_str();
-    if recorded == shown {
-        return Ok(());
-    }
-    let common =
-        git_engine::StackRepository::open(workdir, git_engine::STACK_ANCESTRY_MAX_COMMITS)?
-            .merge_base(recorded, shown)?;
-    if common.as_deref() == Some(recorded) {
-        let head = store::CommitOid::parse(shown)?;
-        store.advance_pull_request_head(id, head, clock.unix_seconds()?).await?;
-    }
-    Ok(())
 }
 
 pub async fn settle_review_draft(
@@ -1522,18 +1497,21 @@ pub async fn settle_review_draft(
     let Some(draft) = live.filter(|draft| draft.state == store::OutboxState::Queued) else {
         return Ok(());
     };
-    if let Some(shown) = shown_head {
-        follow_shown_head(store, clock, workdir, pull_request_id, shown).await?;
-        let id = store::RecordId::parse(pull_request_id)?;
-        let record = store.find_pull_request(id).await?;
-        if record.is_some_and(|record| record.head_oid.as_str() == shown) {
-            follow_recorded_head(store, clock, &draft.id).await?;
-        }
-    }
-    let mut plan = plan_review_draft_anchors(store, draft.id.clone()).await?;
+    let id = store::RecordId::parse(pull_request_id)?;
+    let record = store.find_pull_request(id).await?;
+    let followed = record.is_some_and(|record| {
+        let recorded = record.head_oid.as_str();
+        recorded == draft.head_oid || shown_head == Some(recorded)
+    });
+    let commented_base = match followed {
+        true => follow_recorded_head(store, clock, &draft.id).await?,
+        false => None,
+    };
+    let mut plan = plan_review_draft_anchors(store, draft.id).await?;
     if plan.stale_requests().is_empty() {
-        return follow_recorded_base(store, clock, &draft.id).await;
+        return Ok(());
     }
+    plan.commented_on(commented_base);
     let workdir = workdir.to_owned();
     let (plan, validated) = run_blocking(SETTLE_OPERATION, move || {
         let validated = resolve_planned_review_draft_anchors(&workdir, &mut plan)?;

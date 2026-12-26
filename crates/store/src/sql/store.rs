@@ -544,6 +544,8 @@ pub(crate) fn save_review_draft(
         comment.validated_for(draft)?;
     }
     engine.update(|snapshot, writes| {
+        let base_moved = review_draft::find(snapshot, &draft.id)?
+            .is_some_and(|stored| stored.base_oid != draft.base_oid);
         let saved = review_draft::stage_save_metadata(snapshot, writes, draft)?;
         review_draft::require_revision(snapshot, draft, expected_revision)?;
         let held = draft_comment::stage_replace_for_draft(
@@ -551,6 +553,7 @@ pub(crate) fn save_review_draft(
             writes,
             &draft.id,
             &draft.head_oid,
+            base_moved,
             comments,
         )?;
         Ok((held.len(), review_draft::review_draft_revision(&saved, &held)?))
@@ -679,6 +682,7 @@ pub(crate) fn relocate_draft_comment_if_current(
     line_start: i32,
     line_end: i32,
     anchor_head_oid: &CommitOid,
+    context_hash: &str,
     relocated_at: i64,
 ) -> Result<bool> {
     engine.update(|snapshot, writes| {
@@ -691,6 +695,7 @@ pub(crate) fn relocate_draft_comment_if_current(
                 line_start,
                 line_end,
                 anchor_head_oid,
+                context_hash,
                 updated_at: relocated_at,
             },
         )

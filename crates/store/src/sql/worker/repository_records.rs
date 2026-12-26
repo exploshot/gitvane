@@ -684,6 +684,7 @@ impl SqlStore {
         line_start: i32,
         line_end: i32,
         anchor_head_oid: CommitOid,
+        context_hash: String,
         relocated_at: i64,
     ) -> Result<bool> {
         self.write_durable(
@@ -696,6 +697,7 @@ impl SqlStore {
                     line_start,
                     line_end,
                     &anchor_head_oid,
+                    &context_hash,
                     relocated_at,
                 )
             },

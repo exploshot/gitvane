@@ -352,11 +352,15 @@ pub(crate) async fn end_leftover_group(
         return Ok(Some(false));
     }
     let members = group_members(group)?;
-    let ours = members.iter().any(|member| {
-        process_environment(*member).is_ok_and(|environment| {
-            environment.split(|byte| *byte == 0).any(|entry| entry == marker.as_bytes())
-        })
-    });
+    if members.is_empty() && group_settled(group).await? {
+        return Ok(Some(false));
+    }
+    let ours = group != rustix::process::getpgrp()
+        && members.iter().any(|member| {
+            process_environment(*member).is_ok_and(|environment| {
+                environment.split(|byte| *byte == 0).any(|entry| entry == marker.as_bytes())
+            })
+        });
     if !ours {
         let detail = format!("processes {members:?} still run and may not belong to the run");
         return Err(fault(HOST_PROCESS_GROUP_STOP_OPERATION, detail));

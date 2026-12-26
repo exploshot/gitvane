@@ -76,6 +76,7 @@ pub mod revision;
 pub mod schema;
 pub mod show;
 pub mod space;
+pub mod split;
 pub mod stack;
 pub mod stage;
 pub mod stash;
@@ -748,6 +749,11 @@ pub enum Command {
         #[arg(long, help = stage::RESTORE_WITHOUT_BACKUP_HELP)]
         confirm_without_backup: bool,
     },
+    #[command(about = "Split working tree and index changes into several commits")]
+    Split {
+        #[command(subcommand)]
+        command: split::SplitCommand,
+    },
     #[command(about = COMMIT_ABOUT)]
     Commit {
         #[command(flatten)]
@@ -1405,6 +1411,7 @@ async fn dispatch(
         Command::Restore { paths, yes, confirm_without_backup } => {
             Box::pin(stage::restore(paths, yes, confirm_without_backup, target)).await
         }
+        Command::Split { command } => Box::pin(split::run(command, target)).await,
         Command::Commit { args } => Box::pin(commit::run(args, target)).await,
         Command::Reset { args } => Box::pin(reset::reset(args, target)).await,
         Command::Revert { args } => Box::pin(reset::revert(args, target)).await,

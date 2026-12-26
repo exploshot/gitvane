@@ -26,6 +26,7 @@ const REBASE_START_PATHS: [&str; 2] = ["rebase-merge/orig-head", "rebase-apply/o
 const UNDO_FAMILY: &str = "undo";
 const OPERATION: &str = "undo";
 const UNDO_MESSAGE_VERSION: u32 = 1;
+const SPLIT_UNDO_MESSAGE_VERSION: u32 = 2;
 const RECORDING_VERSION: u32 = 2;
 const UNDO_RETENTION_SECONDS: i64 = UNDO_RETENTION_DAYS * 24 * 60 * 60;
 const MILLIS_PER_SECOND: i64 = 1_000;
@@ -63,6 +64,8 @@ enum UndoMessageStatus {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UndoMessage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    split: Option<SplitState>,
     #[serde(default)]
     recording_version: u32,
     #[serde(default)]
@@ -136,6 +139,11 @@ pub struct PendingUndo {
     stays_open_while_paused: bool,
     branch_config_before: Option<Vec<BranchConfig>>,
 }
+
+#[path = "split_undo.rs"]
+mod split;
+pub(crate) use split::SplitLedger;
+use split::{SplitState, entry_tree};
 
 impl PendingUndo {
     pub fn record_discard(&mut self, discard: &DiscardCaptureOutcome) {
@@ -227,10 +235,13 @@ fn read_entry(repo: &Repository, reference: &Reference<'_>) -> Result<Option<Und
     let text = commit.message().map_err(git_error)?;
     let message: UndoMessage =
         serde_json::from_str(text).map_err(|_| invalid(MALFORMED_MANIFEST))?;
-    if message.version != UNDO_MESSAGE_VERSION {
+    if message.version != UNDO_MESSAGE_VERSION && message.version != SPLIT_UNDO_MESSAGE_VERSION {
         return Err(Error::Undo {
             reason: shared_errors::UndoRejection::UnsupportedFormat { version: message.version },
         });
+    }
+    if (message.version == SPLIT_UNDO_MESSAGE_VERSION) != message.split.is_some() {
+        return Err(invalid(MALFORMED_MANIFEST));
     }
     Ok(Some(UndoEntry { id, oid: commit.id(), message }))
 }
@@ -444,7 +455,7 @@ fn write_entry_commit(
         .collect::<Result<_, _>>()
         .map_err(git_error)?;
     let parent_refs: Vec<&git2::Commit<'_>> = parents.iter().collect();
-    let tree = empty_tree(repo)?;
+    let tree = entry_tree(repo, message)?;
     let signature = Signature::now(SIGNATURE_NAME, SIGNATURE_EMAIL).map_err(git_error)?;
     let text = serde_json::to_string(message)
         .map_err(|error| Error::Validation { reason: error.to_string() })?;
@@ -486,6 +497,9 @@ fn drop_pending(
 }
 
 fn pending_matches_current(repo: &mut Repository, message: &UndoMessage) -> Result<bool, Error> {
+    if message.split.is_some() {
+        return Ok(false);
+    }
     for tracked in &message.refs {
         if read_ref_value(repo, &tracked.name)? != tracked.before {
             return Ok(false);
@@ -602,6 +616,15 @@ pub fn begin_undo(
     scope: UndoScope,
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<PendingUndo>, Error> {
+    begin_undo_with_split(repo_path, scope, environment, None)
+}
+
+fn begin_undo_with_split(
+    repo_path: &str,
+    scope: UndoScope,
+    environment: GitEnvironmentPolicy,
+    split: Option<SplitState>,
+) -> Result<Option<PendingUndo>, Error> {
     let mut repo = open_repository(repo_path)?;
     let identity = crate::ref_ledger::worktree_identity(&repo);
     let open_operation = paused(&repo)?;
@@ -662,6 +685,8 @@ pub fn begin_undo(
     let branch_config_before = Some(branch_configs(&repo, refs.iter().map(|r| r.name.as_str()))?);
     let created_at_ms = next_timestamp(&repo)?;
     let message = UndoMessage {
+        version: if split.is_some() { SPLIT_UNDO_MESSAGE_VERSION } else { UNDO_MESSAGE_VERSION },
+        split,
         recording_version: RECORDING_VERSION,
         pop_after: None,
         stash_records: stash_records.clone(),
@@ -671,7 +696,6 @@ pub fn begin_undo(
         discard_lost: false,
         branch_config_before: branch_config_before.clone(),
         branch_config_after: None,
-        version: UNDO_MESSAGE_VERSION,
         kind,
         label: scope.label.clone(),
         worktree: identity.clone(),
@@ -775,6 +799,7 @@ pub fn finish_undo(
         None
     };
     let message = UndoMessage {
+        split: None,
         recording_version: pending.recording_version,
         stash_records: Vec::new(),
         stash_entry,

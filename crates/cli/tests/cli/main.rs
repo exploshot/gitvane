@@ -146,6 +146,8 @@ mod review_auto;
 #[cfg(unix)]
 #[path = "../unit/review_local.rs"]
 mod review_local_binding;
+#[path = "../split_changes.rs"]
+mod split_changes;
 const NETWORK_STARTUP_BINARY: &str = env!("CARGO_BIN_EXE_gv");
 #[path = "../parity_1859.rs"]
 mod parity_1859;

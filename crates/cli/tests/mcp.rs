@@ -1065,6 +1065,7 @@ fn initialize_and_list_match_the_clap_tree() {
     let mut tree = Vec::new();
     leaf_names(&Cli::command(), &mut Vec::new(), &mut tree);
     let exclusions = [
+        "split.create",
         "bisect.stop",
         "bisect.run",
         "undo",
@@ -2076,4 +2077,21 @@ fn mcp_offers_automatic_review_status_but_not_switching() {
         .filter(|name| name.starts_with("review.auto."))
         .collect();
     assert_eq!(automatic, ["review.auto.status"]);
+}
+
+#[test]
+fn split_create_is_hidden_and_refused_for_agents() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(common::TRACKED), b"split candidate\n").unwrap();
+    let before = std::fs::read(fixture.path.join(common::TRACKED)).unwrap();
+    let mut server = Server::start(&fixture.path);
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 43810, "method": "tools/list"}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    assert!(tools.iter().any(|tool| tool["name"] == "split.list"));
+    assert!(tools.iter().all(|tool| tool["name"] != "split.create"));
+    let refused = call_tool(&mut server, 43811, "split.create", json!({"plan": "-"}));
+    assert_eq!(refused["error"]["code"], INVALID_PARAMS_CODE, "{refused}");
+    assert_eq!(fixture.repo.refname_to_id("HEAD").unwrap(), fixture.head);
+    assert_eq!(std::fs::read(fixture.path.join(common::TRACKED)).unwrap(), before);
 }

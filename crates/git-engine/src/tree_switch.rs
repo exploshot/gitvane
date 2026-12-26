@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use git2::{
     ErrorCode, Index, IndexEntry, ObjectType, Oid, Repository, Tree, TreeWalkMode,
@@ -101,13 +101,7 @@ fn write_switched_tree(
     if let Some(from) = from
         && let Some(path) = crate::native_rebase::added_path_collision(repo, from, &[to])?
     {
-        // git overwrites an ignored occupant of an added path the same as
-        // any other ignored file; only a non-ignored one blocks. NGG-4248.
-        let ignored_occupant = ignored == IgnoredFiles::Overwrite
-            && repo.status_should_ignore(&path).map_err(|error| git_err(OPERATION, error))?;
-        if !ignored_occupant {
-            refuse_if_any(vec![path.as_os_str().as_bytes().to_vec()])?;
-        }
+        refuse_or_clear_added_path_occupants(repo, to_tree, &path, ignored)?;
     }
     let from_tree = from.map(|oid| find_tree(repo, oid)).transpose()?;
     let touched = tree_diff_paths(repo, from_tree.as_ref(), to_tree)?;
@@ -118,10 +112,7 @@ fn write_switched_tree(
     {
         refuse_index_divergence(repo, from_tree.as_ref(), to_tree, &touched)?;
         refuse_ignored_collisions(repo, to_tree, &touched, ignored)?;
-        materialize_from(repo, from_tree.as_ref(), to_tree, policy)?;
-        if !conflicts.is_empty() {
-            with_locked_index(repo, |index| stage_conflicts(index, conflicts))?;
-        }
+        materialize_from(repo, from_tree.as_ref(), to_tree, policy, conflicts)?;
         return Ok(false);
     }
     if touched.is_empty() && conflicts.is_empty() {
@@ -139,6 +130,76 @@ fn write_switched_tree(
         stage_conflicts(index, conflicts)?;
         Ok(!excluded.is_empty())
     })
+}
+
+// Every occupant under the path the target tree turns into a file must be
+// checked, not only the first one a directory listing happens to return;
+// an ignored occupant never hides a real one behind it. NGG-4248 (M M2).
+fn refuse_or_clear_added_path_occupants(
+    repo: &Repository,
+    to_tree: &Tree<'_>,
+    leaf: &Path,
+    ignored: IgnoredFiles,
+) -> Result<(), Error> {
+    let root = added_path_root(to_tree, leaf)?;
+    let occupants = crate::discard::standing(repo, root.as_os_str().as_bytes())?;
+    let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    let mut blocking = Vec::new();
+    let mut removable = Vec::new();
+    for occupant in occupants {
+        let native = Path::new(OsStr::from_bytes(&occupant));
+        // A tracked occupant is the ordinary checkout's own job to remove;
+        // only an untracked one can be a genuine collision. NGG-4248 (M M2).
+        if index.get_path(native, 0).is_some() {
+            continue;
+        }
+        let is_ignored =
+            repo.status_should_ignore(native).map_err(|error| git_err(OPERATION, error))?;
+        if is_ignored && ignored == IgnoredFiles::Overwrite {
+            removable.push(occupant);
+        } else {
+            blocking.push(occupant);
+        }
+    }
+    refuse_if_any(blocking)?;
+    // git removes an ignored occupant itself when a directory becomes a
+    // file; libgit2's checkout otherwise fails mid-way, already having
+    // removed the tracked files it meant to replace. NGG-4248 (M M2).
+    remove_occupant_files(repo, &removable)
+}
+
+fn added_path_root(to_tree: &Tree<'_>, leaf: &Path) -> Result<PathBuf, Error> {
+    let mut current = leaf.to_path_buf();
+    loop {
+        let is_file = optional_tree_entry(to_tree, &current)?
+            .is_some_and(|entry| entry.kind() != Some(ObjectType::Tree));
+        if is_file {
+            return Ok(current);
+        }
+        let Some(parent) = current.parent().filter(|parent| !parent.as_os_str().is_empty()) else {
+            return Ok(current);
+        };
+        current = parent.to_path_buf();
+    }
+}
+
+fn remove_occupant_files(repo: &Repository, paths: &[Vec<u8>]) -> Result<(), Error> {
+    let Some(workdir) = repo.workdir() else { return Ok(()) };
+    for path in paths {
+        let on_disk = workdir.join(OsStr::from_bytes(path));
+        match std::fs::remove_file(&on_disk) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(Error::Repo {
+                    operation: OPERATION,
+                    path: Some(on_disk),
+                    detail: error.to_string(),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 // Files change only under the index lock, so a held lock leaves both the
@@ -254,7 +315,8 @@ pub(crate) fn reset_index_to(
         require_valid_paths(repo, changed.iter())?;
         let sparse = SparsePatterns::read(repo, index)?;
         index.read_tree(&target_tree).map_err(|error| git_err(OPERATION, error))?;
-        restore_sparse_flags(index, &sparse)
+        restore_sparse_flags(index, &sparse)?;
+        index_of_present_files(repo).map(drop)
     })?;
     notify_index_changed(repo, policy, false, false)?;
     change.complete();
@@ -265,6 +327,7 @@ pub(crate) fn reset_worktree_to(
     repo: &Repository,
     policy: GitEnvironmentPolicy,
     tree: Oid,
+    assumed: AssumedUnchanged,
 ) -> Result<(), Error> {
     attach(repo, policy)?;
     let target_tree = find_tree(repo, tree)?;
@@ -272,7 +335,7 @@ pub(crate) fn reset_worktree_to(
     let change = OpenChange::begin(OPERATION)?;
     let reset = |index: &mut Index| -> Result<bool, Error> {
         index_of_present_files(repo)?;
-        let touched = hard_reset_touched_paths(repo, &target_tree, index)?;
+        let touched = hard_reset_touched_paths(repo, &target_tree, index, assumed)?;
         require_valid_paths(repo, touched.iter())?;
         let sparse = SparsePatterns::read(repo, index)?;
         let (included, excluded) = sparse_split(&sparse, &target_tree, &touched, &BTreeSet::new())?;
@@ -370,7 +433,7 @@ pub(crate) fn reset_to(
         ResetKind::Soft => {}
         ResetKind::Mixed => reset_index_to(repo, policy, target)?,
         ResetKind::Hard => {
-            reset_worktree_to(repo, policy, target)?;
+            reset_worktree_to(repo, policy, target, AssumedUnchanged::Restore)?;
             reset_index_to(repo, policy, target)?;
         }
         ResetKind::Merge => reset_merge(repo, policy, target)?,
@@ -505,10 +568,17 @@ fn merge_touched_paths(target: &Tree<'_>, index: &Index) -> Result<(PathSet, Pat
     Ok((conflicts, changed))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AssumedUnchanged {
+    Keep,
+    Restore,
+}
+
 fn hard_reset_touched_paths(
     repo: &Repository,
     target: &Tree<'_>,
     index: &Index,
+    assumed: AssumedUnchanged,
 ) -> Result<BTreeSet<Vec<u8>>, Error> {
     let mut touched = index_diff_paths(repo, target, index)?;
     let mut options = git2::DiffOptions::new();
@@ -518,13 +588,37 @@ fn hard_reset_touched_paths(
         .map_err(|error| git_err(OPERATION, error))?;
     touched.extend(collect_delta_paths(&dirty));
     touched.extend(crate::reset::resized_paths(repo, index)?);
-    touched.extend(crate::discard::marked_changes(repo, index)?);
     for entry in index.iter() {
         if (entry.flags & INDEX_STAGE_MASK) != 0 {
             touched.insert(entry.path.clone());
         }
     }
+    keep_hidden_edits(repo, target, index, assumed, &mut touched)?;
     Ok(touched)
+}
+
+fn keep_hidden_edits(
+    repo: &Repository,
+    target: &Tree<'_>,
+    index: &Index,
+    assumed: AssumedUnchanged,
+    touched: &mut BTreeSet<Vec<u8>>,
+) -> Result<(), Error> {
+    let changed = index_diff_paths(repo, target, index)?;
+    let mut blocking = Vec::new();
+    for path in crate::discard::marked_changes(repo, index)? {
+        let skipped = index
+            .get_path(Path::new(OsStr::from_bytes(&path)), 0)
+            .is_some_and(|entry| entry.flags_extended & SKIP_WORKTREE_FLAG != 0);
+        if changed.contains(&path) {
+            blocking.push(path);
+        } else if skipped || assumed == AssumedUnchanged::Keep {
+            touched.remove(&path);
+        } else {
+            touched.insert(path);
+        }
+    }
+    refuse_if_any(blocking)
 }
 
 fn refuse_unstaged_edit_within(
@@ -861,6 +955,25 @@ fn exclude_sparse_entries(
     Ok(())
 }
 
+pub(crate) fn write_outside_cone(repo: &Repository, from: Oid, to: Oid) -> Result<(), Error> {
+    let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    let sparse = SparsePatterns::read(repo, &index)?;
+    let (from_tree, target) = (find_tree(repo, from)?, find_tree(repo, to)?);
+    let touched = tree_diff_paths(repo, Some(&from_tree), &target)?;
+    let (_, excluded) = sparse_split(&sparse, &target, &touched, &BTreeSet::new())?;
+    let workdir = workdir_path(repo)?;
+    let mut paths = Vec::new();
+    let mut occupied = Vec::new();
+    for (path, _, _) in excluded {
+        match present(&Path::new(&workdir).join(OsStr::from_bytes(&path)))? {
+            Some(_) => occupied.push(path),
+            None => paths.push(path),
+        }
+    }
+    refuse_if_any(occupied)?;
+    run_forced_checkout(repo, &target, &paths)
+}
+
 fn is_below_symlink(workdir: &Path, relative: &Path) -> Result<bool, Error> {
     for parent in relative.ancestors().skip(1).filter(|parent| !parent.as_os_str().is_empty()) {
         if present(&workdir.join(parent))?.is_some_and(|metadata| metadata.is_symlink()) {
@@ -902,12 +1015,12 @@ pub(crate) fn refuse_dirty_sparse_exclusions(
 const SKIP_WORKTREE_FLAG: u16 = 0x4000;
 
 // libgit2 calls every SKIP_WORKTREE entry unmodified, git only an absent
-// one: it drops the mark in memory for a file that is there. See NGG-4248.
+// one of a sparse checkout: it drops the mark in memory. See NGG-4248.
 pub(crate) fn index_of_present_files(repo: &Repository) -> Result<Index, Error> {
     let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
     let marked: Vec<IndexEntry> =
         index.iter().filter(|entry| entry.flags_extended & SKIP_WORKTREE_FLAG != 0).collect();
-    if marked.is_empty() {
+    if marked.is_empty() || !SparsePatterns::read(repo, &index)?.is_configured() {
         return Ok(index);
     }
     let repo_path = workdir_path(repo)?;

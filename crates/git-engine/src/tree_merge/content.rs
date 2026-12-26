@@ -16,7 +16,6 @@ const DEFAULT_MARKER_SIZE: u16 = 7;
 const CONFLICT_STYLE_KEY: &str = "merge.conflictStyle";
 const UNKNOWN_STYLE: &str = "merge.conflictStyle names an unsupported style";
 const MARKER_SIZE_ATTRIBUTE: &str = "conflict-marker-size";
-const MARKER_SIZE_NOT_NUMERIC: &str = "conflict-marker-size attribute is not a number";
 const MERGE_ATTRIBUTE: &str = "merge";
 const MERGE_DRIVER_TEXT: &str = "text";
 const MERGE_DRIVER_BINARY: &str = "binary";
@@ -58,7 +57,6 @@ pub(crate) fn driver_command(repo: &Repository, name: &str) -> Result<Option<Str
 }
 
 pub(super) const MODE_BLOB: i32 = 0o100644;
-pub(super) const MODE_EXECUTABLE: i32 = 0o100755;
 pub(super) const MODE_COMMIT: i32 = 0o160000;
 pub(super) const MODE_TREE: i32 = 0o40000;
 
@@ -301,12 +299,15 @@ pub(crate) fn marker_size_for(repo: &Repository, path: &[u8]) -> Result<u16, Err
     let value = repo
         .get_attr_bytes(native, MARKER_SIZE_ATTRIBUTE, AttrCheckFlags::FILE_THEN_INDEX)
         .map_err(|error| git_err(OPERATION, error))?;
-    match AttrValue::from_bytes(value) {
-        AttrValue::String(text) => text
-            .parse::<u16>()
-            .map_err(|_| Error::Validation { reason: MARKER_SIZE_NOT_NUMERIC.to_owned() }),
-        _ => Ok(DEFAULT_MARKER_SIZE),
-    }
+    // git falls back to the default width on an unparsable
+    // conflict-marker-size instead of failing the merge. NGG-4248 (M L4).
+    Ok(match AttrValue::from_bytes(value) {
+        AttrValue::String(text) => match text.parse::<u16>() {
+            Ok(size) => size,
+            Err(_) => DEFAULT_MARKER_SIZE,
+        },
+        _ => DEFAULT_MARKER_SIZE,
+    })
 }
 
 pub(super) fn blob_bytes(repo: &Repository, oid: Oid) -> Result<Vec<u8>, Error> {

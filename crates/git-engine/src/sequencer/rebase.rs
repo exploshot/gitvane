@@ -1499,7 +1499,7 @@ fn commit_change(repo: &Repository, oid: Oid) -> Result<Option<ChangeId>, Error>
 
 fn reset_hard(repo: &Repository, policy: GitEnvironmentPolicy, target: Oid) -> Result<(), Error> {
     refuse_untracked_in_the_way(repo, target)?;
-    tree_switch::reset_worktree_to(repo, policy, target)?;
+    tree_switch::reset_worktree_to(repo, policy, target, tree_switch::AssumedUnchanged::Restore)?;
     tree_switch::reset_index_to(repo, policy, target)
 }
 

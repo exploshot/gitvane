@@ -59,6 +59,7 @@ pub(crate) fn update_worktree(
     previous: Option<&Tree<'_>>,
     tree: &Tree<'_>,
     environment: GitEnvironmentPolicy,
+    conflicts: &[crate::tree_merge::ConflictStages],
 ) -> Result<(), Error> {
     prepare_checkout(repo, environment, tree)?;
     let diff = repo.diff_tree_to_tree(previous, Some(tree), None).map_err(failed)?;
@@ -71,7 +72,7 @@ pub(crate) fn update_worktree(
     refuse_lost_work(repo, &changes, &sparse)?;
     let update = Update { repo, previous, tree, changes: &changes, sparse: &sparse };
     restoring_on_failure(repo, &diff, environment, &[], || {
-        update.apply(&mut index, lock, environment, fetches)
+        update.apply(&mut index, lock, environment, fetches, conflicts)
     })
 }
 
@@ -178,6 +179,7 @@ pub(crate) fn fill_new_worktree(
         lock,
         environment,
         fetches,
+        &[],
     )
 }
 
@@ -196,6 +198,7 @@ impl Update<'_> {
         lock: IndexLock,
         environment: GitEnvironmentPolicy,
         fetches: LfsFetches,
+        conflicts: &[crate::tree_merge::ConflictStages],
     ) -> Result<(), Error> {
         let Self { repo, previous, tree, changes, sparse } = *self;
         let written = written(changes, sparse);
@@ -214,6 +217,10 @@ impl Update<'_> {
         .map_err(filter_failure)?;
         create_gitlinks(repo, &written)?;
         record(index, changes, sparse)?;
+        // Stages the same index write that materialized the worktree, so a
+        // crash between them never leaves conflict markers at stage 0 with
+        // no MERGE_HEAD to resume them. NGG-4248 (review M L5).
+        crate::tree_merge::stage_conflicts(index, conflicts)?;
         commit_index(repo, environment, lock)
     }
 }

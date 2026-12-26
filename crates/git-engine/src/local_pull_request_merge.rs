@@ -482,7 +482,12 @@ fn commit_in_worktree(
     worktree
         .set_config(&config)
         .map_err(|error| git_err("open_local_merge_worktree_config", error))?;
-    crate::tree_switch::reset_worktree_to(&worktree, environment, tree_oid)?;
+    crate::tree_switch::reset_worktree_to(
+        &worktree,
+        environment,
+        tree_oid,
+        crate::tree_switch::AssumedUnchanged::Restore,
+    )?;
     match strategy {
         LocalMergeStrategy::Merge => {
             MergeState { heads: vec![head_oid], mode: None, message: message.as_bytes().to_vec() }

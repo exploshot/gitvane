@@ -194,7 +194,7 @@ pub(crate) fn materialize(
         Err(error) if NO_HEAD_ERRORS.contains(&error.code()) => None,
         Err(error) => return Err(git_err(OPERATION, error)),
     };
-    update_worktree(repo, previous.as_ref(), &tree, environment)
+    update_worktree(repo, previous.as_ref(), &tree, environment, &[])
 }
 
 pub(crate) fn materialize_from(
@@ -202,8 +202,9 @@ pub(crate) fn materialize_from(
     previous: Option<&Tree<'_>>,
     tree: &Tree<'_>,
     environment: GitEnvironmentPolicy,
+    conflicts: &[crate::tree_merge::ConflictStages],
 ) -> Result<(), Error> {
-    update_worktree(repo, previous, tree, environment)
+    update_worktree(repo, previous, tree, environment, conflicts)
 }
 
 pub(crate) fn write_filtered<'a>(

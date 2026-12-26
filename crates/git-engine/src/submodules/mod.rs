@@ -921,7 +921,7 @@ fn check_out_recorded(submodule: &Submodule<'_>, isolated: bool) -> Result<(), E
         check_out_without_filters(&child, &commit)?;
     } else if child.index().map_err(failed)?.is_empty() {
         let tree = commit.tree().map_err(failed)?;
-        crate::checkout_filters::materialize_from(&child, None, &tree, environment)?;
+        crate::checkout_filters::materialize_from(&child, None, &tree, environment, &[])?;
     } else {
         crate::checkout::safe_checkout(
             &child,

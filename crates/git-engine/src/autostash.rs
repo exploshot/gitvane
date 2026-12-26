@@ -82,6 +82,7 @@ pub(crate) fn create_autostash(
         .map_err(|error| git_err(OPERATION, error))?;
     let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
     index.read(true).map_err(|error| git_err(OPERATION, error))?;
+    tree_switch::index_of_present_files(repo)?;
     if index.has_conflicts() {
         return Err(failure("resolve index conflicts before creating an autostash"));
     }
@@ -131,7 +132,12 @@ pub(crate) fn create_autostash(
     let stash = write_commit_object(repo, policy, &draft, None)?;
     atomic_write::publish(&to.path(repo), format!("{stash}\n").as_bytes(), true)
         .map_err(|error| failure(&error.to_string()))?;
-    tree_switch::reset_worktree_to(repo, policy, head.tree_id())?;
+    tree_switch::reset_worktree_to(
+        repo,
+        policy,
+        head.tree_id(),
+        tree_switch::AssumedUnchanged::Keep,
+    )?;
     tree_switch::reset_index_to(repo, policy, head.tree_id())?;
     change.complete();
     Ok(Some(stash))
@@ -158,25 +164,48 @@ pub(crate) fn apply_autostash(
         theirs: MergeSide { tree: saved.tree_id(), label: "Stashed changes".into() },
         options: crate::merge_options::MergeOptions::default(),
     };
-    let merged = merge_trees(repo, policy, &request, &|| Ok(()))?;
-    if let Err(error) = apply_merge(repo, policy, head.id(), &merged, IgnoredFiles::Keep) {
+    // A failure to even build the merge (an unparsable diff.renames, for
+    // one) must still land the changes in the stash list, not only in the
+    // state file this function is about to remove. NGG-4248 (M M1).
+    let merged = match merge_trees(repo, policy, &request, &|| Ok(())) {
+        Ok(merged) => merged,
+        Err(error) => {
+            tracing::warn!(%error, "autostash reapply failed; keeping the changes in the stash");
+            return end_kept_in_stash(repo, policy, from, stash, change);
+        }
+    };
+    let applied =
+        apply_merge(repo, policy, head.id(), &merged, IgnoredFiles::Keep).and_then(|()| {
+            if merged.conflicts.is_empty() {
+                tree_switch::write_outside_cone(repo, head.tree_id(), merged.tree)?;
+            }
+            Ok(())
+        });
+    if let Err(error) = applied {
         tracing::warn!(%error, "autostash reapply failed; keeping the changes in the stash");
-        keep_in_stash(repo, policy, stash)?;
-        from.remove(repo)?;
-        change.complete();
-        return Ok(AutostashEnd::KeptInStash(stash));
+        return end_kept_in_stash(repo, policy, from, stash, change);
     }
     if !merged.conflicts.is_empty() {
-        keep_in_stash(repo, policy, stash)?;
-        from.remove(repo)?;
-        change.complete();
-        return Ok(AutostashEnd::KeptInStash(stash));
+        return end_kept_in_stash(repo, policy, from, stash, change);
     }
     tree_switch::reset_index_to(repo, policy, head.tree_id())?;
     restage_originally_staged_paths(repo, policy, &base, &index_commit)?;
     from.remove(repo)?;
     change.complete();
     Ok(AutostashEnd::Applied)
+}
+
+fn end_kept_in_stash(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    from: AutostashFile,
+    stash: Oid,
+    change: OpenChange,
+) -> Result<AutostashEnd, Error> {
+    keep_in_stash(repo, policy, stash)?;
+    from.remove(repo)?;
+    change.complete();
+    Ok(AutostashEnd::KeptInStash(stash))
 }
 
 fn restage_originally_staged_paths(

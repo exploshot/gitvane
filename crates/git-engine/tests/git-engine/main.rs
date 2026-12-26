@@ -8,6 +8,9 @@ mod agent_snapshot;
 mod agent_worktrees;
 #[path = "../anchor_source.rs"]
 mod anchor_source;
+#[cfg(unix)]
+#[path = "../autostash_marked_edit_twin.rs"]
+mod autostash_marked_edit_twin;
 #[path = "../bisect.rs"]
 mod bisect;
 #[cfg(unix)]
@@ -345,6 +348,12 @@ mod tags;
 mod team_document_transport;
 #[path = "../transport_tls.rs"]
 mod transport_tls;
+#[cfg(unix)]
+#[path = "../tree_merge_config_twin.rs"]
+mod tree_merge_config_twin;
+#[cfg(unix)]
+#[path = "../tree_merge_findings_twin.rs"]
+mod tree_merge_findings_twin;
 #[path = "../undo_ledger.rs"]
 mod undo_ledger;
 #[path = "../watch_paths_recovery_roots.rs"]

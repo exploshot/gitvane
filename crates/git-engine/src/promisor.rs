@@ -1,11 +1,10 @@
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
-use std::thread;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use git2::{
     Config, ErrorClass, ErrorCode, ObjectType, OdbLookupFlags, Oid, Repository,
@@ -42,6 +41,7 @@ const NOT_SENT: &str = "the remote did not send it";
 const STATE_UNAVAILABLE: &str = "the state of the object request is unavailable";
 const CREDENTIALS_ALREADY_SET: &str = "the credentials for missing objects are already set";
 const UNNAMED_PACK: &str = "a fetched pack has no name";
+const PATH_SEPARATOR: u8 = b'/';
 const DISK_FULL: &str = "the disk is full";
 const CANCELLED: &str = "the request for missing files was cancelled";
 
@@ -128,6 +128,24 @@ fn flagged_remote(config: &Config) -> Result<Option<String>, Error> {
     Ok(None)
 }
 
+struct TreeContents {
+    fetched: usize,
+    blobs: BTreeMap<Oid, Vec<u8>>,
+}
+
+fn named(error: Error, paths: &BTreeMap<Oid, Vec<u8>>) -> Error {
+    let Error::PartialCloneObjectMissing { oid, remote, detail } = error else {
+        return error;
+    };
+    match paths.iter().find(|(wanted, _)| wanted.to_string() == oid) {
+        Some((_, path)) if !path.is_empty() => Error::PushContentMissing {
+            path: crate::path_identity::encode(path),
+            reason: format!("{remote}: {detail}"),
+        },
+        _ => Error::PartialCloneObjectMissing { oid, remote, detail },
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Promisor {
     git_directory: PathBuf,
@@ -162,20 +180,20 @@ pub(crate) fn complete_trees(
     promisor.walk_trees(repo, roots, true, None).map(|_| ())
 }
 
-pub(crate) struct PushSupply<'a> {
+pub(crate) struct PushContents<'a> {
     pub(crate) url: &'a str,
     pub(crate) source: &'a dyn CredentialSource,
-    pub(crate) tips: Vec<Oid>,
+    pub(crate) advertised: Vec<Oid>,
+    pub(crate) pushed: Oid,
 }
 
-pub(crate) fn supplying_push<T>(
+pub(crate) fn fetch_for_push(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
-    push: PushSupply<'_>,
-    run: impl FnOnce() -> Result<T, Error>,
-) -> Result<T, Error> {
+    push: PushContents<'_>,
+) -> Result<(), Error> {
     let Some(promisor) = configured(repo, environment)? else {
-        return run();
+        return Ok(());
     };
     let fetch_url = promised_fetch_url(repo, &promisor.remote_name, environment)?;
     let same_host = matches!(
@@ -189,60 +207,9 @@ pub(crate) fn supplying_push<T>(
         normal = promisor.configured_source()?;
         (normal.as_ref(), RemoteIntent::Fetch)
     };
-    let mut roots = BTreeSet::new();
-    for tip in push.tips {
-        match repo.find_object(tip, None).and_then(|object| object.peel_to_commit()) {
-            Ok(commit) => {
-                roots.insert(commit.tree_id());
-            }
-            Err(error)
-                if matches!(
-                    error.code(),
-                    ErrorCode::NotFound | ErrorCode::InvalidSpec | ErrorCode::Peel
-                ) => {}
-            Err(error) => return Err(failed(error)),
-        }
-    }
     let cancelled = || cancellation().is_err();
     let demand = Demand { source, intent, cancelled: &cancelled };
-    promisor.walk_trees(repo, roots, false, Some(&demand))?;
-    let (request, requests) = mpsc::channel::<Oid>();
-    let (reply, replies) = mpsc::channel::<Result<(), Error>>();
-    let link = Mutex::new((request, replies));
-    let remote_name = promisor.remote_name.clone();
-    let odb = repo.odb().map_err(failed)?;
-    odb.set_missing_object_callback(move |oid| {
-        let unavailable = || missing(oid, &remote_name, STATE_UNAVAILABLE.to_owned());
-        let outcome = match link.lock() {
-            Ok(link) => match link.0.send(oid).map(|()| link.1.recv()) {
-                Ok(Ok(outcome)) => outcome,
-                Ok(Err(_)) | Err(_) => Err(unavailable()),
-            },
-            Err(_) => Err(unavailable()),
-        };
-        match outcome {
-            Ok(()) => true,
-            Err(refusal) => {
-                REFUSED.set(Some((oid.to_string(), refusal)));
-                false
-            }
-        }
-    })
-    .map_err(failed)?;
-    thread::scope(|scope| {
-        scope.spawn(move || {
-            let cancelled = || cancellation().is_err();
-            let demand = Demand { source, intent, cancelled: &cancelled };
-            for oid in requests {
-                if reply.send(promisor.fetch(&[oid], Some(&demand))).is_err() {
-                    break;
-                }
-            }
-        });
-        let outcome = run();
-        odb.set_missing_object_callback(|_| false).map_err(failed)?;
-        outcome
-    })
+    promisor.fetch_pushed(repo, push.advertised, push.pushed, &demand)
 }
 
 pub(crate) fn fetch_listed(
@@ -325,32 +292,108 @@ impl Promisor {
         with_blobs: bool,
         demand: Option<&Demand<'_>>,
     ) -> Result<usize, Error> {
-        let mut seen = roots.clone();
-        let mut level = roots;
-        let mut fetched = 0;
+        let mut found = self.read_trees(repo, roots, &mut BTreeSet::new(), demand)?;
+        if with_blobs {
+            let blobs = found.blobs.into_keys().collect();
+            found.fetched += self.fetch_absent(repo, blobs, demand)?;
+        }
+        Ok(found.fetched)
+    }
+
+    fn read_trees(
+        &self,
+        repo: &Repository,
+        roots: BTreeSet<Oid>,
+        seen: &mut BTreeSet<Oid>,
+        demand: Option<&Demand<'_>>,
+    ) -> Result<TreeContents, Error> {
+        let mut found = TreeContents { fetched: 0, blobs: BTreeMap::new() };
+        let mut level: BTreeMap<Oid, Vec<u8>> = roots
+            .into_iter()
+            .filter(|oid| seen.insert(*oid))
+            .map(|oid| (oid, Vec::new()))
+            .collect();
         while !level.is_empty() {
-            fetched += self.fetch_absent(repo, level.clone(), demand)?;
-            let mut below = BTreeSet::new();
-            let mut blobs = BTreeSet::new();
-            for oid in level {
+            let wanted = level.keys().copied().collect();
+            found.fetched +=
+                self.fetch_absent(repo, wanted, demand).map_err(|error| named(error, &level))?;
+            let mut below = BTreeMap::new();
+            for (oid, folder) in level {
                 for entry in repo.find_tree(oid).map_err(failed)?.iter() {
-                    match entry.kind() {
-                        Some(ObjectType::Tree) if seen.insert(entry.id()) => {
-                            below.insert(entry.id());
-                        }
-                        Some(ObjectType::Blob) if with_blobs => {
-                            blobs.insert(entry.id());
-                        }
-                        _ => {}
+                    let kind = entry.kind();
+                    if !matches!(kind, Some(ObjectType::Tree | ObjectType::Blob))
+                        || !seen.insert(entry.id())
+                    {
+                        continue;
+                    }
+                    let mut path = folder.clone();
+                    if !path.is_empty() {
+                        path.push(PATH_SEPARATOR);
+                    }
+                    path.extend_from_slice(entry.name_bytes());
+                    if kind == Some(ObjectType::Tree) {
+                        below.insert(entry.id(), path);
+                    } else {
+                        found.blobs.insert(entry.id(), path);
                     }
                 }
             }
-            if !blobs.is_empty() {
-                fetched += self.fetch_absent(repo, blobs, demand)?;
-            }
             level = below;
         }
-        Ok(fetched)
+        Ok(found)
+    }
+
+    fn fetch_pushed(
+        &self,
+        repo: &Repository,
+        advertised: Vec<Oid>,
+        pushed: Oid,
+        demand: &Demand<'_>,
+    ) -> Result<(), Error> {
+        let mut walk = repo.revwalk().map_err(failed)?;
+        let mut held_roots = BTreeSet::new();
+        for tip in advertised {
+            match repo.find_object(tip, None).and_then(|object| object.peel_to_commit()) {
+                Ok(commit) => {
+                    held_roots.insert(commit.tree_id());
+                    walk.hide(commit.id()).map_err(failed)?;
+                }
+                Err(error)
+                    if matches!(
+                        error.code(),
+                        ErrorCode::NotFound | ErrorCode::InvalidSpec | ErrorCode::Peel
+                    ) => {}
+                Err(error) => return Err(failed(error)),
+            }
+        }
+        let mut object = repo.find_object(pushed, None).map_err(failed)?;
+        while let Some(tag) = object.as_tag() {
+            object = tag.target().map_err(failed)?;
+        }
+        let mut new_roots = BTreeSet::new();
+        match object.kind() {
+            Some(ObjectType::Commit) => {
+                walk.push(object.id()).map_err(failed)?;
+                for oid in walk {
+                    let commit = repo.find_commit(oid.map_err(failed)?).map_err(failed)?;
+                    new_roots.insert(commit.tree_id());
+                }
+            }
+            Some(ObjectType::Tree) => {
+                new_roots.insert(object.id());
+            }
+            _ => {}
+        }
+        if new_roots.is_empty() && held_roots.is_empty() {
+            return Ok(());
+        }
+        let mut seen = BTreeSet::new();
+        self.read_trees(repo, held_roots, &mut seen, Some(demand))?;
+        let blobs = self.read_trees(repo, new_roots, &mut seen, Some(demand))?.blobs;
+        let wanted = blobs.keys().copied().collect();
+        self.fetch_absent(repo, wanted, Some(demand))
+            .map(|_| ())
+            .map_err(|error| named(error, &blobs))
     }
 
     pub(crate) fn fetch_absent(

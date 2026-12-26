@@ -216,6 +216,7 @@ define_error_codes! {
     Error::HistoryNotHere => "history_not_here", InvalidInput,
     Error::HistoryStillCut => "history_still_cut", Unavailable,
     Error::ContentNotCloned => "content_not_cloned", InvalidInput,
+    Error::PushContentMissing { .. } => "push_content_missing", Unavailable,
     Error::RelayWatch { reason: RelayWatchError::Unauthorized } => "relay_watch_unauthorized", Credential,
     Error::RelayWatch { reason: RelayWatchError::InvalidConfiguration } => "relay_watch_invalid_configuration", InvalidInput,
     Error::RelayWatch { .. } => "relay_watch", Transport,

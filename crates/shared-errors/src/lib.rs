@@ -559,10 +559,14 @@ pub enum Error {
     )]
     HistoryStillCut,
     #[error(
-        "this repository was cloned without all file contents; GitVane cannot load them later yet. \
-         Clone it again without a filter to have every file"
+        "this repository was cloned without all file contents, and some are not here yet. Fetch \
+         the missing files, or clone it again without a filter"
     )]
     ContentNotCloned,
+    #[error(
+        "the push needs {path}, which this partial clone does not hold and could not fetch: {reason}"
+    )]
+    PushContentMissing { path: String, reason: String },
     #[error("{reason}")]
     RelayWatch { reason: RelayWatchError },
     #[error("{reason}")]

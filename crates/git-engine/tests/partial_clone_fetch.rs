@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use git_engine::{
-    CredentialRequest, CredentialSource, GitCredential, GitEnvironmentPolicy,
-    RepositoryCredentials, SshTransport, StructuralPolicy,
+    CredentialRequest, CredentialSource, DeleteRemoteBranchRequest, GitCredential,
+    GitEnvironmentPolicy, RepositoryCredentials, SshTransport, StructuralPolicy,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -433,6 +433,47 @@ fn a_fork_that_is_behind_gets_what_the_clone_never_had() {
         assert_eq!(git(&fork, &["rev-parse", "main"]), git(&clone, &["rev-parse", "main"]));
         offline(&fork, &["fsck"]);
     }
+}
+
+#[test]
+fn a_push_that_lacks_a_file_names_it() {
+    let fixture = Fixture::new();
+    let fork = fixture.root.path().join("fork.git");
+    git(fixture.root.path(), &["clone", "-q", "--bare", text(&fixture.source()), text(&fork)]);
+    fixture.commit("docs/deep/guide.txt", "second guide\n");
+    fixture.commit("docs/deep/guide.txt", "third guide\n");
+    let clone = fixture.partial("blob:none");
+    git(&clone, &["remote", "set-url", "--push", "origin", text(&fork)]);
+    fixture.disconnect();
+    let request = PushRequest {
+        remote_name: "origin".to_owned(),
+        branch_name: "main".to_owned(),
+        lfs_allowed: Vec::new(),
+    };
+    let error =
+        git_engine::push_branch(text(&clone), &request, &UserConfigSsh, POLICY).unwrap_err();
+    assert!(
+        matches!(&error, Error::PushContentMissing { path, .. } if path == "docs/deep/guide.txt"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_treeless_clone_deletes_a_remote_branch() {
+    let fixture = Fixture::new();
+    let clone = fixture.partial("tree:0");
+    let target = fixture.root.path().join("push.git");
+    git(fixture.root.path(), &["clone", "-q", "--bare", text(&fixture.source()), text(&target)]);
+    git(&clone, &["remote", "set-url", "--push", "origin", text(&target)]);
+    let request = DeleteRemoteBranchRequest {
+        remote_name: "origin".to_owned(),
+        branch_name: "feature".to_owned(),
+        expected_remote_oid: None,
+    };
+    let before = packs(&clone);
+    git_engine::delete_remote_branch(text(&clone), &request, &UserConfigSsh, POLICY).unwrap();
+    assert_eq!(packs(&clone), before);
+    assert!(git(&target, &["for-each-ref", "refs/heads/feature"]).is_empty());
 }
 
 struct UserConfigSsh;

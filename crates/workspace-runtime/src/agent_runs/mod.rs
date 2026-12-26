@@ -122,7 +122,7 @@ pub use choice::{
 pub use egress::*;
 use inbox::*;
 pub use isolation::IsolationPreflight;
-pub use kept::{KeptWorktree, directory_bytes};
+pub use kept::KeptRow;
 use live_log::{LiveLog, LiveLogs, LogStream};
 pub use output::*;
 

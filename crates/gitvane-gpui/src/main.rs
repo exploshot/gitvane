@@ -54,6 +54,7 @@ use shared_errors::{AgentBusRejection, Error, Result};
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::{APP_IDENTIFIER, open_app_sql_store};
 use workspace_runtime::agent_bus::{BUS_RETENTION_SWEEP_INTERVAL, BusReconcileReport, BusService};
+use workspace_runtime::agent_history::apply_pending_history_retention;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::descriptor_limit::raise_descriptor_limit;
 use workspace_runtime::interrupt::Signals;
@@ -330,12 +331,19 @@ fn main() {
     if let Err(error) = tokio_runtime.block_on(bus.register_gui_human()) {
         fail(STAGE_BUS, error);
     }
+    let history = (Arc::clone(&store), data_dir.clone());
     let (retention_stop, retention_stopped) = tokio::sync::watch::channel(false);
     let sweeping = bus.clone();
     let (sweep_failures, mut sweep_failure_inbox) = tokio::sync::mpsc::unbounded_channel();
     let sweep_report: BusReconcileReport = Arc::new(move |error: &Error| {
         if let Err(lost) = sweep_failures.send(error.to_string()) {
             tracing::warn!(%lost, "bus retention sweep failure could not be reported");
+        }
+    });
+    let history_report = Arc::clone(&sweep_report);
+    handle.spawn(async move {
+        if let Err(error) = apply_pending_history_retention(history.0, history.1).await {
+            history_report(&error);
         }
     });
     handle.spawn(async move {

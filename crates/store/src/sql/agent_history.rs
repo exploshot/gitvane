@@ -14,6 +14,7 @@ use shared_errors::{AgentHistoryRejection, AgentRunError, Error, Result};
 use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentEgressAllowed, AgentEgressDenial,
     AgentHistoryWorktreeAvailability, AgentRetentionPolicy, AgentRetentionSweep, AgentRunDetail,
+    PoolHistoryRetentionSettings,
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunStep, RunState, RunStepKind, WorktreeDisposition,
@@ -451,6 +452,11 @@ fn run_blocked_by_microvm(snapshot: &Snapshot, run_id: &str) -> Result<bool> {
     Ok(false)
 }
 
+fn run_keeps_worktree(snapshot: &Snapshot, run_id: &str) -> Result<bool> {
+    let run = snapshot.get(&AGENT_RUNS, &run_key(run_id))?.ok_or_else(unavailable)?.value;
+    Ok(run.worktree_path.as_deref().is_some_and(|path| Path::new(path).exists()))
+}
+
 fn retained_run_candidates(
     snapshot: &Snapshot,
     states: &RunStates,
@@ -472,7 +478,7 @@ fn retained_run_candidates(
         if position >= overflow && updated_at >= cutoff {
             break;
         }
-        if !run_blocked_by_microvm(snapshot, run_id)? {
+        if !run_blocked_by_microvm(snapshot, run_id)? && !run_keeps_worktree(snapshot, run_id)? {
             candidates.push(run_id.clone());
         }
         if candidates.len() >= wanted {
@@ -1175,6 +1181,27 @@ impl SqlStore {
         batch_limit: u32,
     ) -> Result<AgentRetentionSweep> {
         self.sweep_agent_retention_inner(app_data_dir, Some(policy), now_ms, batch_limit).await
+    }
+
+    pub fn pool_history_run_removals(
+        &self,
+        settings: PoolHistoryRetentionSettings,
+        now_ms: i64,
+    ) -> Result<usize> {
+        let durable = self.durable_handle();
+        self.read_blocking(move || {
+            let snapshot = durable.snapshot()?;
+            let cutoff = now_ms.checked_sub(settings.terminal_run_age_ms).ok_or_else(invalid)?;
+            let candidates = retained_run_candidates(
+                &snapshot,
+                &run_states(&snapshot)?,
+                &retention_leases(&snapshot)?,
+                cutoff,
+                settings.max_terminal_runs,
+                usize::MAX,
+            )?;
+            Ok(candidates.len())
+        })
     }
 
     pub async fn sweep_configured_agent_retention(

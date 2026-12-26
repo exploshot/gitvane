@@ -430,7 +430,7 @@ pub const AGENT_RUNS_PUBLISH_MERGED: &str =
     "The pull request of this run is already merged. Start a new run for further changes.";
 pub const AGENT_RUNS_PUBLISH_MISSING: &str = "The pull request of this run no longer exists.";
 pub const AGENT_RUNS_PUBLISH_CORRUPT: &str =
-    "The stored pull request is closed or cannot be read, so it was not changed.";
+    "The stored pull request cannot be read, so it was not changed.";
 pub const AGENT_RUNS_PUBLISH_EXHAUSTED: &str = "The pull request takes no more revisions.";
 
 pub fn agent_runs_publish_uncommitted(files: &[String]) -> String {
@@ -452,7 +452,7 @@ pub fn agent_runs_earlier_changes(run: &str) -> String {
 }
 
 pub fn agent_runs_spent(reason: &str, tokens: &str) -> String {
-    format!("{reason} Spent: {tokens}.")
+    format!("{reason}. Spent: {tokens}.")
 }
 
 pub fn agent_runs_partial_steps(count: usize) -> String {

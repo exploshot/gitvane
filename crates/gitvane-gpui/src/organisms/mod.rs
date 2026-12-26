@@ -2,7 +2,6 @@ mod lfs_consent;
 pub use lfs_consent::{CheckoutQuestion, LfsConsent};
 mod account_connect;
 mod agent_bus_panel;
-mod agent_cleanup;
 mod agent_environment_panel;
 mod agent_map;
 mod agent_metrics;
@@ -130,7 +129,6 @@ mod worktrees_modal;
 
 pub use account_connect::{account_connect, account_dialog, tracker_connect, tracker_empty_line};
 pub use agent_bus_panel::agent_bus_panel;
-pub use agent_cleanup::agent_cleanup_group;
 pub use agent_environment_panel::{agent_environment_confirmation, agent_environment_panel};
 pub use agent_map::agent_map;
 pub use agent_metrics::agent_metrics;
@@ -297,7 +295,8 @@ pub use repository_pull_requests::{
 pub use repository_recovery::{RecoveryHandlers, RecoveryNotice, repository_recovery};
 pub use repository_row::{RepositoryRowHandlers, repository_row};
 pub use repository_settings::{
-    RepositorySettingsHandler, lfs_address_group, repository_settings_panel, tracker_group,
+    RepositorySettingsHandler, agent_cleanup_groups, lfs_address_group, repository_settings_panel,
+    tracker_group,
 };
 pub use repository_sidebar::{
     FetchRemote, OpenHeaderMenu, RowAction, SectionActionHandler, SelectRef, SidebarActions,

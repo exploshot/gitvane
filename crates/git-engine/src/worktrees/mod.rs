@@ -37,7 +37,7 @@ pub use removal::{
 pub(crate) use removal::{
     finish_staged_worktree_removal, move_to_removal_staging, nested_repository_at,
     refuse_nested_worktree, registered_worktree_below, removal_file_type, remove_named_worktree,
-    remove_worktree, unignored_nested_repository, worktree_dirty_counts,
+    remove_worktree, unignored_nested_repository, worktree_dirty_counts, worktree_removal_status,
 };
 
 use removal::staged_removal_in_progress;

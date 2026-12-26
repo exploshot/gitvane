@@ -1,5 +1,9 @@
+use std::path::PathBuf;
+
 use shared_types::AgentRunId;
+use shared_types::agent_history::PoolHistoryRetentionSettings;
 use std::rc::Rc;
+use workspace_runtime::agent_runs::KeptRow;
 
 use gitvane_core::issue_references::{
     IssueReferenceKind, ReferenceBinding, parse_issue_references,
@@ -17,7 +21,6 @@ use shared_types::{
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 use workspace_runtime::tool_permissions::{AgentToolSettings, ToolGroup, ToolPermission};
 
-use super::agent_cleanup::{AgentCleanup, CleanupAction};
 use crate::copy;
 use crate::element_ids;
 
@@ -100,7 +103,10 @@ pub enum RepositorySettingsAction {
     SetToolPermission(ToolGroup, ToolPermission),
     ForgetLfsAddress,
     SetAgentNotes(bool),
-    Cleanup(CleanupAction),
+    KeepDays(u32),
+    KeepRuns(u32),
+    OpenKept(PathBuf),
+    DiscardKept(AgentRunId),
 }
 
 super::enum_metadata! {
@@ -211,6 +217,8 @@ struct LinkedRepository {
     kind: ProviderKind,
 }
 
+pub const HISTORY_DAY_MS: i64 = 24 * 60 * 60 * 1_000;
+
 #[derive(Default)]
 pub struct RepositorySettingsModel {
     tab: Option<RepositorySettingsTab>,
@@ -233,7 +241,8 @@ pub struct RepositorySettingsModel {
     agent_choice_loaded: bool,
     active_agent_runs: usize,
     pub reviews: ReviewSettingsForm,
-    pub cleanup: AgentCleanup,
+    pub history: Option<(PoolHistoryRetentionSettings, usize)>,
+    pub kept: Option<(i64, Vec<KeptRow>)>,
     tool_permissions: Option<AgentToolSettings>,
     tool_permissions_saving: bool,
     tool_permissions_revision: u64,
@@ -242,7 +251,7 @@ pub struct RepositorySettingsModel {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingChange {
-    DiscardWorktree(AgentRunId),
+    DiscardKept(AgentRunId),
     Revoke(String),
     Disconnect(String),
     RemoveTracker(String),
@@ -311,13 +320,11 @@ impl RepositorySettingsModel {
     pub fn open(&mut self, tab: RepositorySettingsTab) {
         self.tab = Some(tab);
         self.pending_change = None;
-        self.cleanup.cancel();
     }
 
     pub fn close(&mut self) {
         self.tab = None;
         self.pending_change = None;
-        self.cleanup.cancel();
     }
 
     pub fn set_authorizing(&mut self, authorizing: bool) {
@@ -574,9 +581,13 @@ impl RepositorySettingsModel {
         self.pending_change = Some(PendingChange::RemoveTracker(connection_id.to_owned()));
     }
 
+    fn kept_row(&self, run_id: AgentRunId) -> Option<&KeptRow> {
+        self.kept.as_ref()?.1.iter().find(|row| row.run_id == run_id)
+    }
+
     pub fn request_discard(&mut self, run_id: AgentRunId) {
-        if self.cleanup.worktree(run_id).is_some_and(|kept| !kept.in_use) {
-            self.pending_change = Some(PendingChange::DiscardWorktree(run_id));
+        if self.kept_row(run_id).is_some() {
+            self.pending_change = Some(PendingChange::DiscardKept(run_id));
         }
     }
 
@@ -591,7 +602,7 @@ impl RepositorySettingsModel {
         let present = match &change {
             PendingChange::Revoke(identity) => self.grant(identity).is_some(),
             PendingChange::Disconnect(_) => true,
-            PendingChange::DiscardWorktree(run_id) => self.cleanup.worktree(*run_id).is_some(),
+            PendingChange::DiscardKept(run_id) => self.kept_row(*run_id).is_some(),
             PendingChange::RemoveTracker(id) => self.tracker(id).is_some(),
             PendingChange::StopActiveAgentRuns => self.active_agent_runs > 0,
         };
@@ -619,15 +630,12 @@ impl RepositorySettingsModel {
             PendingChange::RemoveTracker(id) => {
                 Some(ManagementConfirmation::remove_tracker(self.tracker(id)?.label.clone()))
             }
-            PendingChange::DiscardWorktree(run_id) => {
-                let kept = self.cleanup.worktree(*run_id)?;
-                Some(ManagementConfirmation {
-                    title: copy::KEPT_DISCARD_TITLE,
-                    warning: copy::KEPT_DISCARD_WARNING,
-                    confirm: copy::KEPT_DISCARD,
-                    subject: kept.path.display().to_string(),
-                })
-            }
+            PendingChange::DiscardKept(run_id) => Some(ManagementConfirmation {
+                title: copy::KEPT_DISCARD_TITLE,
+                warning: copy::KEPT_DISCARD_WARNING,
+                confirm: copy::KEPT_DISCARD,
+                subject: self.kept_row(*run_id)?.path.display().to_string(),
+            }),
             PendingChange::StopActiveAgentRuns => {
                 Some(ManagementConfirmation::stop_active_agent_runs(self.active_agent_runs))
             }

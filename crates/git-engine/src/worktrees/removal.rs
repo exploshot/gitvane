@@ -145,7 +145,7 @@ fn worktree_removal_path(bytes: &[u8]) -> Result<&Path, Error> {
     Ok(Path::new(std::str::from_utf8(bytes).map_err(remove_error)?))
 }
 
-fn worktree_removal_status(
+pub(crate) fn worktree_removal_status(
     repo: &Repository,
     checkout: &Path,
     scanned: Option<&[StatusEntry]>,

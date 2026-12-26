@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::SharedString;
 use shared_errors::{
@@ -1158,7 +1158,7 @@ impl AgentRunsModel {
         let earlier = self.earlier_runs.get(&self.selected?).copied()?;
         let kept = self.runs.iter().any(|run| {
             run.run_id == earlier
-                && run.worktree_path.is_some()
+                && run.worktree_path.as_deref().is_some_and(|path| Path::new(path).exists())
                 && !matches!(
                     run.disposition,
                     WorktreeDisposition::None | WorktreeDisposition::Removed

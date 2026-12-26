@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use git_engine::AgentWorktreeHoldings;
 use gitvane_core::agent_run_choice_copy::{
     AGENT_RUN_CHOICE_MICROVM_TEXT, AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT,
     AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT,
@@ -6,6 +7,7 @@ use gitvane_core::agent_run_choice_copy::{
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div};
 use shared_types::RepositoryAgentChoice;
+use workspace_runtime::agent_runs::KeptRow;
 use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission};
 
 use crate::atoms::{
@@ -21,9 +23,9 @@ use crate::element_ids::{
     agent_tool_permission_id, repo_settings_action_id, repo_settings_row_id, repo_settings_tab_id,
 };
 use crate::model::{
-    AgentAccessSettingsBody, ManagementConfirmation, RepositoryAccessBody, RepositoryGrantRow,
-    RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsRow, RepositorySettingsTab,
-    agent_choice_label,
+    AgentAccessSettingsBody, HISTORY_DAY_MS, ManagementConfirmation, RepositoryAccessBody,
+    RepositoryGrantRow, RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsModel,
+    RepositorySettingsRow, RepositorySettingsTab, agent_choice_label, run_started_label,
 };
 use crate::molecules::{
     Segment, SettingRowMeta, empty_state, radio_row, segmented_control, setting_row_frame,
@@ -336,6 +338,98 @@ fn section(
         RepositorySettingsBody::Access(body) => access(body, on_action),
         RepositorySettingsBody::AgentAccess(body) => agent_access(body, on_action),
     }
+}
+
+fn keep_row(
+    id: &'static str,
+    label: &'static str,
+    choices: [u32; 3],
+    (current, removals): (i64, usize),
+    action: fn(u32) -> RepositorySettingsAction,
+    on_action: &RepositorySettingsHandler,
+) -> AnyElement {
+    let segments = choices
+        .into_iter()
+        .map(|value| Segment {
+            id: SharedString::from(format!("{id}-{value}")),
+            label: value.to_string().into(),
+            active: current == i64::from(value),
+            focus: None,
+            on_click: action_press_if(true, on_action, action(value)),
+        })
+        .collect();
+    let meta = SettingRowMeta {
+        label: label.into(),
+        help: copy::cleanup_current(current, removals).into(),
+        tag: None,
+        modified: false,
+        stacked: false,
+    };
+    setting_row_frame(id.to_owned(), meta, segmented_control(segments).into_any_element(), None)
+        .into_any_element()
+}
+
+fn kept_row(loaded_at: i64, row: &KeptRow, on_action: &RepositorySettingsHandler) -> AnyElement {
+    let holds = match &row.holds {
+        Ok(holds) => copy::kept_holds(*holds),
+        Err(reason) => copy::kept_unchecked(reason),
+    };
+    let age = run_started_label(row.updated_at_ms, loaded_at);
+    let held = if row.in_use { Some(copy::KEPT_IN_USE) } else { None };
+    let detail: Vec<&str> = [age.as_str(), &holds].into_iter().chain(held).collect();
+    let open = RepositorySettingsAction::OpenKept(row.path.clone());
+    let mut actions = vec![(open, copy::KEPT_OPEN)];
+    if !row.in_use && row.holds.as_ref().is_ok_and(AgentWorktreeHoldings::is_empty) {
+        actions.push((RepositorySettingsAction::DiscardKept(row.run_id), copy::KEPT_DISCARD));
+    }
+    let id = format!("kept-worktree-{}", row.run_id);
+    let key = id.clone();
+    action_row(
+        id,
+        &row.path.display().to_string(),
+        &detail.join(copy::DOT_SEPARATOR),
+        &actions,
+        move |label| SharedString::from(format!("{key}-{label}")),
+        on_action,
+        true,
+    )
+    .into_any_element()
+}
+
+pub fn agent_cleanup_groups(
+    model: &RepositorySettingsModel,
+    on_action: &RepositorySettingsHandler,
+) -> impl Iterator<Item = Div> {
+    let history = model.history.map(|(settings, removals)| {
+        let days = keep_row(
+            "agent-history-days",
+            copy::CLEANUP_DAYS,
+            [30, 90, 365],
+            (settings.terminal_run_age_ms / HISTORY_DAY_MS, removals),
+            RepositorySettingsAction::KeepDays,
+            on_action,
+        );
+        let runs = keep_row(
+            "agent-history-runs",
+            copy::CLEANUP_RUNS,
+            [100, 1000, 10_000],
+            (i64::from(settings.max_terminal_runs), removals),
+            RepositorySettingsAction::KeepRuns,
+            on_action,
+        );
+        settings_group(
+            copy::CLEANUP_HISTORY_GROUP,
+            Some(copy::CLEANUP_HISTORY_DESCRIPTION.into()),
+            None,
+            [days, runs],
+        )
+    });
+    let kept = model.kept.as_ref().map(|(loaded_at, rows)| {
+        let empty = rows.is_empty().then(|| muted_text(copy::KEPT_EMPTY).into_any_element());
+        let listed = rows.iter().map(|row| kept_row(*loaded_at, row, on_action));
+        settings_group(copy::KEPT_GROUP, None, None, listed.chain(empty))
+    });
+    history.into_iter().chain(kept)
 }
 
 pub fn repository_settings_panel(

@@ -8,7 +8,10 @@ use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
-use git2::{AttrCheckFlags, AttrValue, ErrorCode, Repository, Signature, build::CheckoutBuilder};
+use git2::{
+    AttrCheckFlags, AttrValue, ErrorCode, Repository, RepositoryState, Signature,
+    build::CheckoutBuilder,
+};
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, InvalidRequestSite, StagedDeletionCause};
 use shared_types::{AgentRunId, WorktreeId};
@@ -17,10 +20,11 @@ use crate::repository::git_err;
 use crate::repository::{
     open_admitted_linked_worktree, open_repository, open_repository_worktree, repository_identity,
 };
+use crate::staged_admin_removal::admin_modules_present;
 use crate::status::worktree_ignored_path_count;
 use crate::worktrees::{
     REMOVAL_STAGING_DIRECTORY, add_detached_agent_worktree, prune_agent_worktree_registration,
-    remove_named_worktree, with_rollback, worktree_state,
+    remove_named_worktree, with_rollback, worktree_removal_status, worktree_state,
 };
 
 const WORKTREE_NAME_PREFIX: &str = "gitvane-agent-";
@@ -39,7 +43,6 @@ const MAX_REPOSITORY_ID_BYTES: usize = 4096;
 const MAX_REPOSITORY_PATH_BYTES: usize = 4096;
 const MAX_ROOT_PATH_BYTES: usize = 4096;
 const CLEAN_REMOVAL_FORCE: u8 = 0;
-const DISCARD_REMOVAL_FORCE: u8 = 1;
 #[cfg(unix)]
 const MAX_ROLLBACK_DIRECTORY_DEPTH: usize = 128;
 const VALIDATE_OPERATION: &str = "validate_agent_worktree_root";
@@ -622,18 +625,52 @@ pub fn inspect_agent_worktree_pinned(
     ))
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AgentWorktreeHoldings {
+    pub commits: usize,
+    pub files: usize,
+    pub nested: bool,
+    pub operation: bool,
+}
+
+impl AgentWorktreeHoldings {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+pub fn agent_worktree_holdings(
+    repo_path: &str,
+    identity: &AgentWorktreeIdentity,
+) -> Result<AgentWorktreeHoldings, Error> {
+    inspect_agent_worktree(repo_path, identity)?;
+    let linked =
+        open_admitted_linked_worktree(&identity.canonical_path, "agent_worktree_holdings")?;
+    let fail = |error| git_err("agent_worktree_holdings", error);
+    let mut walk = linked.revwalk().map_err(fail)?;
+    walk.push_head().map_err(fail)?;
+    for entry in linked.reflog("HEAD").map_err(fail)?.iter() {
+        walk.push(entry.id_new()).map_err(fail)?;
+    }
+    walk.hide_glob("refs/heads/*").map_err(fail)?;
+    walk.hide_glob("refs/remotes/*").map_err(fail)?;
+    let commits =
+        walk.into_iter().try_fold(0, |count, oid| oid.map(|_| count + 1).map_err(fail))?;
+    let (nested, modified, untracked) =
+        worktree_removal_status(&linked, &identity.canonical_path, None)?;
+    Ok(AgentWorktreeHoldings {
+        commits,
+        files: modified + untracked + worktree_ignored_path_count(&linked, false)?,
+        nested: nested.is_some() || admin_modules_present(linked.path())?,
+        operation: linked.state() != RepositoryState::Clean,
+    })
+}
+
 pub fn remove_clean_agent_worktree(
     repo_path: &str,
     identity: &AgentWorktreeIdentity,
 ) -> Result<(), Error> {
     remove_agent_worktree(repo_path, identity, CLEAN_REMOVAL_FORCE)
-}
-
-pub fn discard_agent_worktree(
-    repo_path: &str,
-    identity: &AgentWorktreeIdentity,
-) -> Result<(), Error> {
-    remove_agent_worktree(repo_path, identity, DISCARD_REMOVAL_FORCE)
 }
 
 fn remove_agent_worktree(

@@ -29,7 +29,6 @@ pub(crate) use enum_metadata;
 mod account_form;
 pub mod account_watch;
 mod agent_channels;
-mod agent_cleanup;
 mod agent_environment;
 mod agent_map;
 mod agent_marks;
@@ -242,7 +241,6 @@ pub use agent_channels::{
     DETAIL_TAB_BUS, DETAIL_TAB_TOOLING, ExtraBusPages, MAILBOX_MODES, RunBusSnapshot,
     RunToolingSnapshot,
 };
-pub use agent_cleanup::{AgentCleanup, CleanupAction, HISTORY_DAY_MS};
 pub use agent_environment::{
     AgentEnvironmentModel, DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL, EnvironmentAction, host_rows,
 };
@@ -671,10 +669,10 @@ pub use repository_pull_requests::{
     SyncIndicator, SyncOutcome, local_listing_error, not_linked_line, replay_held, sync_outcome,
 };
 pub use repository_settings::{
-    AgentAccessSettingsBody, DetectedTrackerBindings, PendingChange, RepositoryAccessBody,
-    RepositoryGrantRow, RepositoryHead, RepositorySettingsAction, RepositorySettingsBody,
-    RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsRow,
-    RepositorySettingsTab, RevokeRefusal, agent_choice_label,
+    AgentAccessSettingsBody, DetectedTrackerBindings, HISTORY_DAY_MS, PendingChange,
+    RepositoryAccessBody, RepositoryGrantRow, RepositoryHead, RepositorySettingsAction,
+    RepositorySettingsBody, RepositorySettingsContext, RepositorySettingsModel,
+    RepositorySettingsRow, RepositorySettingsTab, RevokeRefusal, agent_choice_label,
 };
 pub(crate) use review_actions::refused;
 pub use review_actions::{ReviewForm, ReviewVerdict, body_block, verdict_block};

@@ -30,6 +30,18 @@ pub async fn configure_pool_history_retention_and_wait(
     configure_retention(store, app_data_dir, settings).await
 }
 
+pub async fn apply_pending_history_retention(
+    store: Arc<SqlStore>,
+    app_data_dir: PathBuf,
+) -> Result<()> {
+    let Some(generation) = store.pending_pool_history_retention_generation()? else {
+        return Ok(());
+    };
+    let service = AgentHistoryService::new(store, app_data_dir);
+    finish_retention_continuations(&service, generation).await?;
+    Ok(())
+}
+
 async fn configure_retention(
     store: Arc<SqlStore>,
     app_data_dir: Result<PathBuf>,

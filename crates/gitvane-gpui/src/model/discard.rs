@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use shared_errors::{DiscardRejection, Error, MarkedFile, Result};
+use shared_errors::{CONFLICT_MARKERS_CODE, DiscardRejection, Error, Result};
 use shared_types::{
     DiscardCaptureOutcome, DiscardListing, DiscardOperation, DiscardSummary, HunkLineSelection,
     ResetOutcome, ResetRequest,
@@ -101,7 +101,7 @@ pub struct DiscardSaveRequired {
 
 fn keeping_markers(
     operations: &[MutationOperation],
-    files: &[MarkedFile],
+    named: impl Fn(&str) -> bool,
 ) -> Vec<MutationOperation> {
     operations
         .iter()
@@ -114,11 +114,7 @@ fn keeping_markers(
         })
         .cloned()
         .map(|operation| match &operation {
-            MutationOperation::StageFile { path }
-                if !files.iter().any(|file| &file.path == path) =>
-            {
-                operation
-            }
+            MutationOperation::StageFile { path } if !named(path) => operation,
             _ => operation.keeping_markers(),
         })
         .collect()
@@ -130,15 +126,26 @@ fn refused(
     path: PathBuf,
     retry: impl FnOnce(Vec<MutationOperation>) -> DiscardRetry,
 ) -> Option<DiscardSaveRequired> {
-    if let Error::ConflictMarkers { files } = error {
+    let marked = match error {
+        Error::ConflictMarkers { files } => Some((
+            files.iter().map(ToString::to_string).collect(),
+            keeping_markers(operations, |path| files.iter().any(|file| file.path == path)),
+        )),
+        Error::RemoteCall { message, .. } if error.code() == CONFLICT_MARKERS_CODE => Some((
+            vec![message.clone()],
+            keeping_markers(operations, |path| message.contains(path)),
+        )),
+        _ => None,
+    };
+    if let Some((paths, operations)) = marked {
         return Some(DiscardSaveRequired {
             title: copy::CONFLICT_MARKERS_TITLE,
             warning: copy::CONFLICT_MARKERS_WARNING,
             confirm: copy::CONFLICT_MARKERS_CONFIRM,
-            paths: files.iter().map(ToString::to_string).collect(),
+            paths,
             reason: copy::CONFLICT_MARKERS_SUBJECT.to_owned(),
             path,
-            retry: retry(keeping_markers(operations, files)),
+            retry: retry(operations),
             action: None,
         });
     }

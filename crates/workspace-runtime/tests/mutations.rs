@@ -991,8 +991,17 @@ async fn staging_a_file_with_conflict_markers_asks_first() {
     );
 
     let kept = MutationOperation::KeepConflictMarkers { operation: Box::new(stage) };
-    let staged = execute_mutation(scope, &scheduler, path, kept, None).await.unwrap();
-    assert!(matches!(staged, MutationResult::StageFile(())));
+    let staged = execute_mutation(Arc::clone(&scope), &scheduler, path.clone(), kept, None).await;
+    assert!(matches!(staged, Ok(MutationResult::StageFile(()))), "{staged:?}");
+
+    std::fs::write(path.join("README.rst"), "Install\n=======\n").unwrap();
+    let readme = MutationOperation::StageFile { path: "README.rst".into() };
+    execute_mutation(scope, &scheduler, path.clone(), readme, None).await.unwrap();
+    let kept_only = git_engine::refuse_staged_markers(path.to_str().unwrap(), false);
+    assert!(
+        matches!(&kept_only, Err(Error::ConflictMarkers { files }) if files.len() == 1),
+        "{kept_only:?}"
+    );
 }
 
 #[tokio::test]

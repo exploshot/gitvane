@@ -6,6 +6,8 @@ mod revert_file;
 pub use revert_file::RevertFileRefusal;
 mod undo;
 pub use undo::UndoRejection;
+
+pub const CONFLICT_MARKERS_CODE: &str = "conflict_markers";
 mod bisect;
 pub use bisect::BisectRejection;
 mod merge_cleanup;

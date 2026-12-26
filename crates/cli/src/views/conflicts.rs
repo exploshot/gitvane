@@ -1,4 +1,4 @@
-use super::{render_table, sanitize};
+use super::{render_table, sanitize, short_sha};
 use crate::reply::Failure;
 use crate::target::PathDisplay;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -9,7 +9,6 @@ const LIST_HEADERS: [&str; 2] = ["PATH", "HUNKS"];
 const EMPTY: &str = "Merge conflicts\nNo conflicts.\n";
 const STRUCTURAL_TITLE: &str = "Structurally resolved";
 const RESOLVED: &str = "Resolved";
-const SHORT_OID: usize = 7;
 const HUNK: &str = "Hunk";
 const OURS: &str = "ours";
 const BASE: &str = "base";
@@ -73,7 +72,7 @@ pub fn list(
 
 fn hunks_cell(conflict: &MergeConflict) -> String {
     let side = |blob: &Option<ConflictBlob>| match blob {
-        Some(blob) => blob.oid.chars().take(SHORT_OID).collect(),
+        Some(blob) => short_sha(&blob.oid),
         None => EMPTY_SIDE.to_owned(),
     };
     match &conflict.sides_only {

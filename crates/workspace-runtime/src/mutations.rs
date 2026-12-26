@@ -1328,18 +1328,21 @@ fn refuse_conflict_markers(path: &str, operation: &MutationOperation) -> Result<
         MutationOperation::StagePathspec { paths, .. } => {
             git_engine::refuse_marked_conflicts(path, paths, false)
         }
-        MutationOperation::CreateCommit { .. }
-        | MutationOperation::AmendCommit { .. }
-        | MutationOperation::ContinueMerge { .. }
+        MutationOperation::CreateCommit { .. } | MutationOperation::AmendCommit { .. } => {
+            git_engine::refuse_staged_markers(path, false)
+        }
+        MutationOperation::ContinueMerge { .. }
         | MutationOperation::ContinueCherryPick {}
         | MutationOperation::ContinueRevert {}
-        | MutationOperation::ContinueNativeRebase {} => git_engine::refuse_staged_markers(path),
+        | MutationOperation::ContinueNativeRebase {} => {
+            git_engine::refuse_staged_markers(path, true)
+        }
         MutationOperation::ContinueRebase { pause }
         | MutationOperation::ContinueBranchIntegrationRebase { pause, .. } => {
-            git_engine::refuse_staged_markers(&pause.sequencer_path)
+            git_engine::refuse_staged_markers(&pause.sequencer_path, true)
         }
         MutationOperation::ContinueBranchIntegrationMerge { worktree_path, .. } => {
-            git_engine::refuse_staged_markers(worktree_path)
+            git_engine::refuse_staged_markers(worktree_path, true)
         }
         _ => Ok(()),
     }

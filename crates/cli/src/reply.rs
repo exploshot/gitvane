@@ -4,8 +4,8 @@ use gitvane_core::remote_connections::remote_code;
 use serde::Serialize;
 use shared_errors::{
     AgentRunError, AiHelpRefusal, AsError, BisectRejection, BranchIntegrationRejection,
-    CredentialStoreUnavailableReason, DiscardRejection, Error, ErrorClass, MicroVmRefusal,
-    ModelKeyRefusal, RemoteCloneRefusal, StackRejection, SwitchMutationRefusal,
+    CONFLICT_MARKERS_CODE, CredentialStoreUnavailableReason, DiscardRejection, Error, ErrorClass,
+    MicroVmRefusal, ModelKeyRefusal, RemoteCloneRefusal, StackRejection, SwitchMutationRefusal,
 };
 use shared_types::ipc_refusal::{
     IpcBisectRefusal, IpcBranchIntegrationRefusal, IpcRefusal, refusal,
@@ -43,7 +43,6 @@ const INCOMPLETE_MESSAGE: &str = "command did not complete";
 const LIVE_CLEANUP_FAILED: &str = "live controller cleanup failed";
 const REVISION_FILE_NOT_FOUND_CODE: &str = "revision_file_not_found";
 const CLONE_FAILURE_CODE: &str = "remote_clone";
-const CONFLICT_MARKERS_CODE: &str = "conflict_markers";
 const CONFLICT_MARKERS_NEXT_STEPS: &str = "; `--keep-markers` goes on with them";
 const REBASE_CONFLICT_CODE: &str = "rebase_conflict";
 const REBASE_CONFLICT_NEXT_STEPS: &str = "; next: gv conflicts list, gv conflicts resolve, \

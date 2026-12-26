@@ -1,69 +1,57 @@
+use std::collections::BTreeSet;
 use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-use git2::{AttrCheckFlags, Delta, DiffFile, FileMode, Index, Repository, Tree};
+use git2::{Delta, DiffFile, FileMode, Index, Repository, Tree};
 use shared_errors::{Error, MarkedFile};
 
 use crate::{
-    conflicts::{conflict_paths, incoming_revision},
+    conflicts::{MAX_CONFLICT_WORKDIR_BYTES, first_conflict_side_entry, incoming_revision},
+    path_identity::encode,
     pathspecs::Pathspec,
     repository::{git_err, open_repository},
-    validation::validated_path,
+    validation::{validated_diff_path, validated_path},
 };
 
 const CHECK_MARKERS: &str = "check_conflict_markers";
-const MARKER_KINDS: &[u8] = b"<>=";
+const MARKER_KINDS: &[u8] = b"<>";
 const MARKER_SIZE: usize = 7;
-const MAX_MARKER_SIZE: usize = 64;
-const MARKER_SIZE_ATTRIBUTE: &str = "conflict-marker-size";
 const MARKED_LINES_NAMED: usize = 6;
 
-pub(crate) struct MarkerScan {
-    kinds: &'static [u8],
-    sizes: Vec<usize>,
-    head: Vec<u8>,
-    line: u32,
-    found: Vec<u32>,
+pub(crate) fn marker_lines(kinds: &[u8], mut reader: impl BufRead) -> std::io::Result<Vec<u32>> {
+    let mut head = Vec::with_capacity(MARKER_SIZE + 1);
+    let mut line = 1_u32;
+    let mut found = Vec::new();
+    loop {
+        let chunk = reader.fill_buf()?;
+        let read = chunk.len();
+        for &byte in chunk.iter().chain((read == 0).then_some(&b'\n')) {
+            if byte != b'\n' {
+                if head.len() <= MARKER_SIZE {
+                    head.push(byte);
+                }
+                continue;
+            }
+            if is_marker(kinds, &head) && found.len() < MARKED_LINES_NAMED {
+                found.push(line);
+            }
+            head.clear();
+            line = line.saturating_add(1);
+        }
+        if read == 0 {
+            return Ok(found);
+        }
+        reader.consume(read);
+    }
 }
 
-impl MarkerScan {
-    pub(crate) fn new(kinds: &'static [u8], declared: Option<usize>) -> Self {
-        let declared = declared.filter(|size| (1..=MAX_MARKER_SIZE).contains(size));
-        let sizes = std::iter::once(MARKER_SIZE).chain(declared).collect();
-        Self { kinds, sizes, head: Vec::new(), line: 1, found: Vec::new() }
-    }
-
-    pub(crate) fn feed(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            if byte == b'\n' {
-                self.close_line();
-                self.head.clear();
-                self.line = self.line.saturating_add(1);
-            } else if self.head.len() <= MAX_MARKER_SIZE {
-                self.head.push(byte);
-            }
-        }
-    }
-
-    pub(crate) fn finish(mut self) -> Vec<u32> {
-        self.close_line();
-        self.found
-    }
-
-    fn close_line(&mut self) {
-        let marker = self.sizes.iter().any(|&size| {
-            self.kinds.iter().any(|&kind| {
-                self.head.len() >= size
-                    && self.head.iter().take(size).all(|&byte| byte == kind)
-                    && self.head.get(size).is_none_or(u8::is_ascii_whitespace)
-            })
-        });
-        if marker && self.found.len() < MARKED_LINES_NAMED {
-            self.found.push(self.line);
-        }
-    }
+fn is_marker(kinds: &[u8], head: &[u8]) -> bool {
+    head.get(..MARKER_SIZE)
+        .is_some_and(|start| kinds.iter().any(|&kind| start.iter().all(|&byte| byte == kind)))
+        && head.get(MARKER_SIZE).is_none_or(u8::is_ascii_whitespace)
 }
 
 pub fn refuse_marked_conflicts(
@@ -86,13 +74,19 @@ pub fn refuse_marked_conflicts(
             }
         })
         .collect::<Result<Vec<_>, Error>>()?;
+    let mut conflicted = BTreeSet::new();
+    for conflict in index.conflicts().map_err(|err| git_err(CHECK_MARKERS, err))? {
+        let conflict = conflict.map_err(|err| git_err(CHECK_MARKERS, err))?;
+        conflicted.extend(first_conflict_side_entry(&conflict).map(|entry| entry.path.clone()));
+    }
     let mut marked = Vec::new();
-    for path in conflict_paths(CHECK_MARKERS, &index)? {
+    for raw in conflicted {
         let mut selected = false;
         for spec in &specs {
-            selected |= spec.matches(&repo, path.as_bytes())?;
+            selected |= spec.matches(&repo, &raw)?;
         }
         if selected {
+            let path = encode(&raw);
             let lines = worktree_marker_lines(&repo, &path)?;
             if !lines.is_empty() {
                 marked.push(MarkedFile { path, lines });
@@ -102,10 +96,10 @@ pub fn refuse_marked_conflicts(
     refuse(marked)
 }
 
-pub fn refuse_staged_markers(repo_path: &str) -> Result<(), Error> {
+pub fn refuse_staged_markers(repo_path: &str, continuing: bool) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
     let index = read_index(&repo)?;
-    refuse(staged_markers(&repo, &index)?)
+    refuse(staged_markers(&repo, &index, continuing)?)
 }
 
 fn refuse(files: Vec<MarkedFile>) -> Result<(), Error> {
@@ -118,20 +112,11 @@ fn read_index(repo: &Repository) -> Result<Index, Error> {
     Ok(index)
 }
 
-fn marker_scan(repo: &Repository, path: &Path) -> Result<MarkerScan, Error> {
-    let declared = repo
-        .get_attr(path, MARKER_SIZE_ATTRIBUTE, AttrCheckFlags::default())
-        .map_err(|err| git_err(CHECK_MARKERS, err))?
-        .and_then(|value| value.parse().ok());
-    Ok(MarkerScan::new(MARKER_KINDS, declared))
-}
-
 fn worktree_marker_lines(repo: &Repository, path: &str) -> Result<Vec<u32>, Error> {
     let Some(workdir) = repo.workdir() else {
         return Ok(Vec::new());
     };
-    let relative = validated_path(path)?;
-    let target = workdir.join(&relative);
+    let target = workdir.join(validated_diff_path(path)?);
     let failed =
         |err: std::io::Error| Error::Conflict { path: path.into(), detail: err.to_string() };
     match std::fs::symlink_metadata(&target) {
@@ -145,30 +130,40 @@ fn worktree_marker_lines(repo: &Repository, path: &str) -> Result<Vec<u32>, Erro
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(&target)
         .map_err(failed)?;
-    let mut reader = BufReader::new(file);
-    let mut scan = marker_scan(repo, &relative)?;
-    loop {
-        let chunk = reader.fill_buf().map_err(failed)?;
-        if chunk.is_empty() {
-            return Ok(scan.finish());
-        }
-        scan.feed(chunk);
-        let read = chunk.len();
-        reader.consume(read);
-    }
+    marker_lines(MARKER_KINDS, BufReader::new(file)).map_err(failed)
 }
 
-fn blob_marker_lines(repo: &Repository, file: DiffFile<'_>) -> Result<Vec<u32>, Error> {
+fn blob_marker_lines(
+    repo: &Repository,
+    path: &Path,
+    oid: git2::Oid,
+    read_all: bool,
+) -> Result<Vec<u32>, Error> {
+    let git = |err: git2::Error| git_err(CHECK_MARKERS, err);
+    let (size, _) = repo.odb().map_err(git)?.read_header(oid).map_err(git)?;
+    if !read_all && size as u64 > MAX_CONFLICT_WORKDIR_BYTES {
+        return Ok(Vec::new());
+    }
+    let blob = repo.find_blob(oid).map_err(git)?;
+    if !read_all && blob.is_binary() {
+        return Ok(Vec::new());
+    }
+    marker_lines(MARKER_KINDS, blob.content())
+        .map_err(|err| Error::Conflict { path: path.into(), detail: err.to_string() })
+}
+
+fn diff_marker_lines(
+    repo: &Repository,
+    file: DiffFile<'_>,
+    read_all: bool,
+) -> Result<Vec<u32>, Error> {
     let Some(path) = file.path() else {
         return Ok(Vec::new());
     };
     if file.id().is_zero() || !matches!(file.mode(), FileMode::Blob | FileMode::BlobExecutable) {
         return Ok(Vec::new());
     }
-    let blob = repo.find_blob(file.id()).map_err(|err| git_err(CHECK_MARKERS, err))?;
-    let mut scan = marker_scan(repo, path)?;
-    scan.feed(blob.content());
-    Ok(scan.finish())
+    blob_marker_lines(repo, path, file.id(), read_all)
 }
 
 fn incoming_tree(repo: &Repository) -> Result<Option<Tree<'_>>, Error> {
@@ -182,7 +177,11 @@ fn incoming_tree(repo: &Repository) -> Result<Option<Tree<'_>>, Error> {
     }
 }
 
-fn staged_markers(repo: &Repository, index: &Index) -> Result<Vec<MarkedFile>, Error> {
+fn staged_markers(
+    repo: &Repository,
+    index: &Index,
+    read_all: bool,
+) -> Result<Vec<MarkedFile>, Error> {
     let head = match repo.head() {
         Ok(head) => Some(head.peel_to_tree().map_err(|err| git_err(CHECK_MARKERS, err))?),
         Err(err) if err.code() == git2::ErrorCode::UnbornBranch => None,
@@ -210,19 +209,17 @@ fn staged_markers(repo: &Repository, index: &Index) -> Result<Vec<MarkedFile>, E
         if theirs == Some(delta.new_file().id()) {
             continue;
         }
-        let lines = blob_marker_lines(repo, delta.new_file())?;
-        if lines.is_empty() || !blob_marker_lines(repo, delta.old_file())?.is_empty() {
+        crate::external_filter::cancellation()?;
+        let lines = diff_marker_lines(repo, delta.new_file(), read_all)?;
+        if lines.is_empty() || !diff_marker_lines(repo, delta.old_file(), read_all)?.is_empty() {
             continue;
         }
-        if let Some(oid) = theirs {
-            let blob = repo.find_blob(oid).map_err(|err| git_err(CHECK_MARKERS, err))?;
-            let mut scan = marker_scan(repo, path)?;
-            scan.feed(blob.content());
-            if !scan.finish().is_empty() {
-                continue;
-            }
+        if let Some(oid) = theirs
+            && !blob_marker_lines(repo, path, oid, read_all)?.is_empty()
+        {
+            continue;
         }
-        let path = crate::path_identity::encode(path.as_os_str().as_encoded_bytes());
+        let path = encode(path.as_os_str().as_bytes());
         marked.push(MarkedFile { path, lines });
     }
     Ok(marked)

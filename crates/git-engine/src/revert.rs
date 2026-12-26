@@ -141,10 +141,7 @@ pub fn revert_no_commit(
             label: crate::sequencer::short_oid(target.id()).into(),
         },
         ours: MergeSide { tree: ours_tree_oid, label: "HEAD".into() },
-        theirs: MergeSide {
-            tree: parent.tree_id(),
-            label: crate::sequencer::short_oid(parent.id()).into(),
-        },
+        theirs: MergeSide { tree: parent.tree_id(), label: reverted_parent_label(&target) },
         options: crate::merge_options::MergeOptions::default(),
     };
     let merged = merge_trees(&repo, environment, &request_tree, &no_checkpoint)?;
@@ -414,6 +411,16 @@ fn write_state_file(repo: &Repository, file: &str, bytes: &[u8]) -> Result<(), E
         path: Some(path),
         detail: error.to_string(),
     })
+}
+
+// git's conflict-marker label for a reverted commit's parent side names
+// the reverted commit, not the parent itself. See NGG-4248.
+fn reverted_parent_label(target: &Commit<'_>) -> Vec<u8> {
+    let subject = match target.summary() {
+        Some(subject) => subject,
+        None => "",
+    };
+    format!("parent of {} ({subject})", crate::sequencer::short_oid(target.id())).into_bytes()
 }
 
 fn revert_message_bytes(target: &Commit<'_>, mainline: u32) -> Result<Vec<u8>, Error> {

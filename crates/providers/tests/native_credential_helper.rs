@@ -40,7 +40,7 @@ impl Fixture {
             config.remove_multivar(HELPER_KEY, ".*").unwrap();
         }
         for helper in helpers {
-            config.set_multivar(HELPER_KEY, "^$", helper).unwrap();
+            config.set_multivar(HELPER_KEY, "^$", &escaped_config_value(helper)).unwrap();
         }
         GitConfigCredentialSource::with_interaction(self.worktree().to_path_buf(), false)
     }
@@ -106,6 +106,13 @@ fn failure_of(source: &GitConfigCredentialSource) -> CredentialHelperFailure {
         Err(error) => panic!("another error: {error}"),
         Ok(_) => panic!("the helper answered"),
     }
+}
+
+// git2 stores a multivar value byte for byte, unlike git's own writer;
+// escape it the way `git config` would, so it round-trips the same
+// through either writer. NGG-4248.
+fn escaped_config_value(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 fn mode(file: &Path) -> u32 {

@@ -4,7 +4,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use git2::{
-    Commit, Delta, Diff, ErrorCode, Index, ObjectType, Oid, Repository, Revwalk, Sort, Tree,
+    Commit, Delta, Diff, DiffOptions, ErrorCode, Index, ObjectType, Oid, Repository, Revwalk, Sort,
+    Tree,
 };
 use shared_errors::{BranchIntegrationRejection, Error};
 use shared_types::{
@@ -259,9 +260,13 @@ pub(crate) fn reset_hard_affected_paths(
             .diff_tree_to_index(Some(head_tree), Some(&index), None)
             .map_err(|err| git_err(RESET, err))?,
     );
+    // Read-only path computation; libgit2 otherwise best-effort refreshes
+    // and writes the on-disk index stat cache here. See NGG-4248.
+    let mut no_write = DiffOptions::new();
+    no_write.update_index(false);
     let mut dirty = diff_paths(
         &repo
-            .diff_tree_to_workdir_with_index(Some(head_tree), None)
+            .diff_tree_to_workdir_with_index(Some(head_tree), Some(&mut no_write))
             .map_err(|err| git_err(RESET, err))?,
     );
     dirty.extend(staged.iter().cloned());

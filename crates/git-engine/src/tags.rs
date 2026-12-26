@@ -151,10 +151,7 @@ pub fn create_tag(
         None if request.sign => {
             return Err(Error::Validation { reason: SIGNED_TAG_REQUIRES_MESSAGE.to_owned() });
         }
-        None if sign
-            && environment == GitEnvironmentPolicy::HonourCaller
-            && interactive_terminal() =>
-        {
+        None if sign && environment == GitEnvironmentPolicy::HonourCaller => {
             Some(edited_tag_message(&repo, environment, &config, &request.tag_name)?)
         }
         None if sign => {
@@ -248,11 +245,6 @@ fn validated_tag_message(message: &str) -> Result<&str, Error> {
         return Err(Error::Validation { reason: TAG_MESSAGE_TOO_LONG.to_string() });
     }
     Ok(message)
-}
-
-fn interactive_terminal() -> bool {
-    use std::io::IsTerminal;
-    std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
 }
 
 fn edited_tag_message(

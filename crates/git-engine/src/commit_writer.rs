@@ -206,8 +206,11 @@ pub(crate) fn write_commit_object(
             String::from_utf8_lossy(&draft.committer.name),
             String::from_utf8_lossy(&draft.committer.email)
         );
-        let signature =
-            Signer::configured(&config, &committer)?.sign(repo, policy, &payload, checkpoint)?;
+        let signer =
+            Signer::configured(&config, &committer).map_err(|error| failure(&error.to_string()))?;
+        let signature = signer
+            .sign(repo, policy, &payload, checkpoint)
+            .map_err(|error| failure(&error.to_string()))?;
         let header = if repo.object_format() == git2::ObjectFormat::Sha256 {
             "gpgsig-sha256"
         } else {

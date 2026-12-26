@@ -380,7 +380,7 @@ fn a_run_holds_the_update_only_while_its_worker_lives() -> Outcome {
     preparing.owner_instance_id = Some("worker".to_owned());
     let step = AgentRunStep {
         run_id: queued.run.run_id,
-        sequence: 1,
+        sequence: 2,
         event_sequence: 0,
         attempt: preparing.run.attempt,
         revision: 1,

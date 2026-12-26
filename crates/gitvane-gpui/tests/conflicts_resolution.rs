@@ -555,6 +555,7 @@ fn stop_a_stash_apply_on_a_conflict(root: &Path) -> std::path::PathBuf {
 
 #[gpui::test]
 fn conflicts_of_an_applied_stash_can_be_opened_without_an_operation(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
     let tokio = Runtime::new().expect("tokio");
     let root = tempfile::tempdir().expect("temp");
     stop_a_stash_apply_on_a_conflict(root.path());
@@ -600,6 +601,7 @@ fn a_changed_side_drops_the_kept_choice() {
 
 #[gpui::test]
 fn kept_choices_are_gone_after_submit(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
     let tokio = Runtime::new().expect("tokio");
     let root = tempfile::tempdir().expect("temp");
     stop_a_merge_on_a_conflict(root.path(), "other", "ours", "theirs");
@@ -630,6 +632,7 @@ fn kept_choices_are_gone_after_submit(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn choices_of_a_stash_conflict_come_back_after_a_restart(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
     let tokio = Runtime::new().expect("tokio");
     let root = tempfile::tempdir().expect("temp");
     let repository = stop_a_stash_apply_on_a_conflict(root.path());
@@ -660,6 +663,7 @@ fn choices_of_a_stash_conflict_come_back_after_a_restart(cx: &mut TestAppContext
 
 #[gpui::test]
 fn discarded_choices_are_gone_at_once_when_quitting(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
     let tokio = Runtime::new().expect("tokio");
     let root = tempfile::tempdir().expect("temp");
     stop_a_merge_on_a_conflict(root.path(), "other", "ours", "theirs");

@@ -203,6 +203,8 @@ fn branches_that_went_apart_can_show_only_the_changes_since_they_split() {
     let data = tempfile::tempdir().expect("data");
     let database = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
     let session = support::open_session(&tokio, database);
+    let repository =
+        tokio.block_on(session.open_repository(repository.clone())).expect("opened repository");
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), session);
     let paths = |basis| {
         let compared = runtime.compare_files(

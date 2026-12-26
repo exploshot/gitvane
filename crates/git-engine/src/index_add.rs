@@ -440,7 +440,6 @@ impl Addition<'_> {
             u32::from(FileMode::Blob)
         };
         let mut entry = index_entry(path.to_vec(), empty, mode);
-        read_stat(&mut entry, metadata);
         entry.flags_extended |= IndexEntryExtendedFlag::INTENT_TO_ADD.bits();
         index.add(&entry).map_err(staging_failed)
     }

@@ -139,6 +139,9 @@ fn reanchor(
     let mut changed = false;
     let mut predecessor_heads: Option<Vec<String>> = None;
     for thread in document.threads()? {
+        if thread.anchors.iter().any(ThreadAnchor::is_unreadable) {
+            continue;
+        }
         let current =
             thread.anchors.iter().filter(|placed| placed.anchor.head_oid == record.head_oid);
         let current = preferred_anchor(store, scope, &thread, current)?;

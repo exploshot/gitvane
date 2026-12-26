@@ -269,6 +269,9 @@ impl<'a> ReviewThreads<'a> {
         }
         let (stale, _) = preferred_anchor(self.store, &self.scope, thread, thread.anchors.iter())?
             .ok_or_else(malformed_record)?;
+        if stale.is_unreadable() {
+            return Ok((stale.anchor.clone(), stale.outcome.clone()));
+        }
         let outcome = LocalReviewAnchorOutcome::Orphaned { reason: NO_CURRENT_ANCHOR.to_owned() };
         Ok((stale.anchor.clone(), outcome))
     }
@@ -281,7 +284,7 @@ impl<'a> ReviewThreads<'a> {
         let (anchor, placed_outcome) = self.placed(&thread)?;
         let in_diff =
             changed.iter().any(|(side, path)| *side == anchor.side && *path == anchor.file_path);
-        let anchor_outcome = if in_diff {
+        let anchor_outcome = if in_diff || thread.anchors.iter().any(ThreadAnchor::is_unreadable) {
             placed_outcome
         } else {
             LocalReviewAnchorOutcome::Orphaned { reason: FILE_GONE.to_owned() }

@@ -8,7 +8,7 @@ use shared_errors::{
 };
 use shared_types::{
     AnchorPathMapping, DiffFileStatus, DiffSide, LocalReviewAnchorOutcome, LocalReviewAuthor,
-    ReviewAnchor,
+    ReviewAnchor, UNREADABLE_PLACE,
 };
 use store::{
     ForeignOwner, SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot,
@@ -266,6 +266,9 @@ impl BranchReview {
                     continue;
                 }
                 Some(current) => place_of(&current.anchor),
+                None if thread.anchors.iter().any(ThreadAnchor::is_unreadable) => {
+                    UNREADABLE_PLACE.to_owned()
+                }
                 None => {
                     let Some(stored) = self.newest_available(&source, &thread.anchors)? else {
                         stale_threads += 1;

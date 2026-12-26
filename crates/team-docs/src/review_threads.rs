@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
-use shared_errors::{Result, TeamDocumentRejection};
-use shared_types::{DiffSide, LocalReviewAnchorOutcome, LocalReviewAuthor, ReviewAnchor};
+use shared_errors::{Error, Result, TeamDocumentRejection};
+use shared_types::{
+    DiffSide, LocalReviewAnchorOutcome, LocalReviewAuthor, ReviewAnchor, UNREADABLE_PLACE,
+};
 
 use crate::document::{
     ContainerShape, Records, Schema, TeamDocument, TeamDocumentKind, join, require_identifier,
@@ -79,6 +81,25 @@ pub struct ThreadAnchor {
 impl ThreadAnchor {
     pub fn kept(anchor: ReviewAnchor) -> Self {
         Self { anchor, outcome: LocalReviewAnchorOutcome::Kept }
+    }
+
+    fn unreadable() -> Self {
+        let anchor = ReviewAnchor {
+            file_path: String::new(),
+            side: DiffSide::New,
+            line_start: 0,
+            line_end: 0,
+            base_oid: String::new(),
+            head_oid: String::new(),
+            context_hash: String::new(),
+            target_hash: String::new(),
+        };
+        let reason = UNREADABLE_PLACE.to_owned();
+        Self { anchor, outcome: LocalReviewAnchorOutcome::Orphaned { reason } }
+    }
+
+    pub fn is_unreadable(&self) -> bool {
+        *self == Self::unreadable()
     }
 
     pub fn encode(&self) -> Result<String> {
@@ -301,7 +322,12 @@ impl ReviewThreadDocument {
         let mut doomed = Vec::new();
         for key in self.keys(THREADS) {
             let [id, encoded] = split::<2>(&key)?;
-            if id == thread && prunable(&ThreadAnchor::parse(encoded)?.anchor.head_oid)? {
+            if id != thread {
+                continue;
+            }
+            if let Some(stored) = readable_anchor(encoded)?
+                && prunable(&stored.anchor.head_oid)?
+            {
                 doomed.push(key);
             }
         }
@@ -324,9 +350,9 @@ impl ReviewThreadDocument {
         let mut threads: Vec<ReviewThread> = Vec::new();
         for key in self.keys(THREADS) {
             let [id, encoded] = split::<2>(&key)?;
-            let anchor = ThreadAnchor::parse(encoded)?;
+            let anchor = readable_anchor(encoded)?;
             if let Some(thread) = threads.last_mut().filter(|thread| thread.id == id) {
-                thread.anchors.push(anchor);
+                thread.anchors.extend(anchor);
                 continue;
             }
             let mut thread_comments = comments
@@ -353,11 +379,22 @@ impl ReviewThreadDocument {
                 .sort_by_key(|comment| comment.meta.as_ref().map(|meta| meta.created_at));
             threads.push(ReviewThread {
                 id: id.to_owned(),
-                anchors: vec![anchor],
+                anchors: anchor.into_iter().collect(),
                 resolved: resolved.binary_search_by(|found| found.as_str().cmp(id)).is_ok(),
                 comments: thread_comments,
             });
         }
+        for thread in threads.iter_mut().filter(|thread| thread.anchors.is_empty()) {
+            thread.anchors.push(ThreadAnchor::unreadable());
+        }
         Ok(threads)
+    }
+}
+
+fn readable_anchor(encoded: &str) -> Result<Option<ThreadAnchor>> {
+    match ThreadAnchor::parse(encoded) {
+        Ok(anchor) => Ok(Some(anchor)),
+        Err(Error::TeamDocument { reason: TeamDocumentRejection::MalformedRecord }) => Ok(None),
+        Err(error) => Err(error),
     }
 }

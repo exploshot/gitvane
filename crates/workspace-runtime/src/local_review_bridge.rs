@@ -7,7 +7,7 @@ use shared_types::AgentRunId;
 use shared_types::agent_bus::{BusReviewBridge, MailboxMode};
 use shared_types::{
     LocalPullRequestId, LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewThread,
-    LocalReviewThreadListOutcome,
+    LocalReviewThreadListOutcome, UNREADABLE_PLACE,
 };
 use store::SqlStore;
 
@@ -54,8 +54,10 @@ fn open_notes(threads: &[LocalReviewThread]) -> impl Iterator<Item = OpenNote> {
     threads.iter().filter(|thread| !thread.resolved).flat_map(|thread| {
         let at = format!("{:?} line {}", thread.anchor.file_path, thread.anchor.line_start);
         let place = match &thread.anchor_outcome {
-            LocalReviewAnchorOutcome::Orphaned { reason } if reason == FILE_GONE => {
-                FILE_GONE.to_owned()
+            LocalReviewAnchorOutcome::Orphaned { reason }
+                if reason == FILE_GONE || reason == UNREADABLE_PLACE =>
+            {
+                reason.clone()
             }
             LocalReviewAnchorOutcome::Orphaned { .. } => format!("{at}{OUTDATED_NOTE}"),
             LocalReviewAnchorOutcome::Kept | LocalReviewAnchorOutcome::Moved { .. } => at,

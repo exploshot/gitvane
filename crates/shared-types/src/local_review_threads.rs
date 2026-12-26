@@ -12,6 +12,8 @@ pub struct LocalReviewThread {
     pub resolved: bool,
 }
 
+pub const UNREADABLE_PLACE: &str = "the place of this comment cannot be read";
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum LocalReviewAnchorOutcome {

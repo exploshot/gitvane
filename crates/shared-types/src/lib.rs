@@ -159,7 +159,7 @@ pub use local_review_threads::{
     LocalReviewAuthor, LocalReviewComment, LocalReviewProjectionFailure, LocalReviewThread,
     LocalReviewThreadListOutcome, LocalReviewThreadListing, LocalReviewThreadMutation,
     LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal, ReplyLocalReviewThreadRequest,
-    ResolveLocalReviewThreadRequest,
+    ResolveLocalReviewThreadRequest, UNREADABLE_PLACE,
 };
 
 pub mod identity;

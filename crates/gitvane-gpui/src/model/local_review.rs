@@ -2,6 +2,7 @@ use shared_errors::{Error, Result};
 use shared_types::{
     AgentRunId, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict, LocalPullRequestRecord,
     LocalPullRequestState, LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewThread,
+    UNREADABLE_PLACE,
 };
 use std::collections::BTreeSet;
 use workspace_runtime::local_agent_review::ReviewCancel;
@@ -244,7 +245,10 @@ fn author_label(author: &LocalReviewAuthor) -> String {
 }
 
 fn thread_location(thread: &LocalReviewThread) -> String {
-    match thread.anchor_outcome {
+    match &thread.anchor_outcome {
+        LocalReviewAnchorOutcome::Orphaned { reason } if reason == UNREADABLE_PLACE => {
+            reason.clone()
+        }
         LocalReviewAnchorOutcome::Orphaned { .. } => format!(
             "{}{}{}",
             thread.anchor.file_path,

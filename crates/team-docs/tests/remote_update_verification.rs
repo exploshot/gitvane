@@ -545,3 +545,23 @@ fn local_update_payload_over_the_cap_is_refused_and_stored_snapshot_stays_usable
     SignedUpdate::seal(&key, SEALED_DOCUMENT, &restored.snapshot()?)?;
     Ok(())
 }
+
+#[test]
+fn a_thread_whose_place_cannot_be_read_is_still_listed() -> Result<()> {
+    let local = ReviewThreadDocument::new(LOCAL_PEER)?;
+    local.open_thread("t0", &ThreadAnchor::parse(&anchor_text()?)?)?;
+    let remote = remote_of(&local.snapshot()?)?;
+    insert(&remote, "threads", &join(&["t1", "{broken"]))?;
+    local.merge(&update_of(&remote)?)?;
+
+    let threads = local.threads()?;
+
+    assert_eq!(threads.len(), 2);
+    let unreadable: Vec<_> = threads
+        .iter()
+        .filter(|thread| thread.anchors.iter().any(ThreadAnchor::is_unreadable))
+        .map(|thread| thread.id.as_str())
+        .collect();
+    assert_eq!(unreadable, ["t1"]);
+    Ok(())
+}

@@ -75,9 +75,13 @@ fn try_again(cx: &mut Context<UpdateRecovery>) -> AnyElement {
 impl Render for UpdateRecovery {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (title, text) = match self.offer {
-            RecoveryOffer::Blocked(_) => (copy::UPDATE_BLOCKED_TITLE, copy::UPDATE_BLOCKED_TEXT),
-            RecoveryOffer::Starting => (copy::UPDATE_STARTING_TITLE, copy::UPDATE_STARTING_TEXT),
-            RecoveryOffer::Busy(_) => (copy::UPDATE_BUSY_TITLE, ""),
+            RecoveryOffer::Blocked(_) => {
+                (copy::UPDATE_BLOCKED_TITLE, Some(copy::UPDATE_BLOCKED_TEXT))
+            }
+            RecoveryOffer::Starting => {
+                (copy::UPDATE_STARTING_TITLE, Some(copy::UPDATE_STARTING_TEXT))
+            }
+            RecoveryOffer::Busy(_) => (copy::UPDATE_BUSY_TITLE, None),
         };
         let choices: Vec<AnyElement> = match self.offer.clone() {
             RecoveryOffer::Starting => Vec::new(),
@@ -120,7 +124,7 @@ impl Render for UpdateRecovery {
             .bg(rgb(theme::palette().surface))
             .text_color(rgb(theme::palette().text))
             .child(section_title(title))
-            .child(muted_text(text))
+            .children(text.map(muted_text))
             .children(choices)
             .children(self.refusal.clone().map(muted_text))
     }

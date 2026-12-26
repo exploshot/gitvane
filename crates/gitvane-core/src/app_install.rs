@@ -196,6 +196,7 @@ impl BundleTools for MacTools {
         let mut open = command(OPEN);
         open.arg("-n");
         if let Some(folder) = std::env::var_os(DATA_DIR_ENV_VAR) {
+            let folder = std::path::absolute(folder).map_err(files)?;
             let mut variable = OsString::from(format!("{DATA_DIR_ENV_VAR}="));
             variable.push(folder);
             open.arg("--env").arg(variable);
@@ -292,14 +293,26 @@ fn other_holders(data: &Path, process: u32) -> Result<Vec<u32>> {
     Ok(holders)
 }
 
-fn described(tools: &dyn BundleTools, process: u32) -> Result<String> {
-    Ok(format!("{} ({process})", tools.process_name(process)?))
+fn running_name(tools: &dyn BundleTools, process: u32) -> Result<Option<String>> {
+    match tools.process_name(process) {
+        Ok(name) => Ok(Some(name)),
+        Err(_) if !alive(process) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn described(name: &str, process: u32) -> String {
+    format!("{name} ({process})")
 }
 
 pub fn store_holders(tools: &dyn BundleTools, data: &Path, process: u32) -> Result<String> {
-    let names: Result<Vec<String>> =
-        other_holders(data, process)?.into_iter().map(|holder| described(tools, holder)).collect();
-    Ok(names?.join(", "))
+    let mut names = Vec::new();
+    for holder in other_holders(data, process)? {
+        if let Some(name) = running_name(tools, holder)? {
+            names.push(described(&name, holder));
+        }
+    }
+    Ok(names.join(", "))
 }
 
 fn require_store_free(tools: &dyn BundleTools, data: &Path, process: u32) -> Result<()> {
@@ -309,7 +322,9 @@ fn require_store_free(tools: &dyn BundleTools, data: &Path, process: u32) -> Res
     }
     let mut names = Vec::new();
     for holder in holders {
-        let name = tools.process_name(holder)?;
+        let Some(name) = running_name(tools, holder)? else {
+            continue;
+        };
         match signal(holder) {
             Some(daemon) if name == DAEMON_NAME => {
                 kill_process(daemon, Signal::USR1).map_err(|error| files(error.into()))?;
@@ -318,7 +333,7 @@ fn require_store_free(tools: &dyn BundleTools, data: &Path, process: u32) -> Res
             Some(_) | None => {}
         }
         if other_holders(data, process)?.contains(&holder) {
-            names.push(described(tools, holder)?);
+            names.push(described(&name, holder));
         }
     }
     match names.is_empty() {

@@ -3,7 +3,7 @@ use shared_errors::Result;
 
 use crate::SqlStore;
 use crate::engine::{COMMIT_DRAFTS, RecordKey};
-use crate::sql::records::validate_body_field;
+use crate::sql::validate_body_field;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommitDraft {

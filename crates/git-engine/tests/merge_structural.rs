@@ -229,7 +229,7 @@ fn continue_merge_replaces_merge_message_atomically_and_restores_it_on_failure()
     let original = std::fs::read(&message_path).unwrap();
     std::fs::hard_link(&message_path, merge.repo.path().join(MERGE_MESSAGE_LINK)).unwrap();
     merge.install_hook(&format!(
-        "cat \"$GIT_DIR/{MERGE_MESSAGE_LINK}\" > \"$GIT_DIR/{MERGE_MESSAGE_SEEN}\"\necho {HOOK_FAILURE} >&2"
+        "cat \".git/{MERGE_MESSAGE_LINK}\" > \".git/{MERGE_MESSAGE_SEEN}\"\necho {HOOK_FAILURE} >&2"
     ));
     let entries_before = merge.git_directory_entries();
 

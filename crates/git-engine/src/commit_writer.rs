@@ -2,13 +2,16 @@ use std::{ffi::OsString, fs};
 
 use git2::{Config, ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::{CommitCause, Error};
+use shared_types::SwitchReturnOutcome;
 
 use crate::{
     GitEnvironmentPolicy,
     commit_message::{clean_message, reflog_subject},
-    open_change::OpenChange,
+    open_change::{IndexLock, OpenChange},
     programs::{
-        hooks::{HookCall, HookName, HookOutcome, IgnoredHook, hook_installed, run_hook},
+        hooks::{
+            HookCall, HookEnvironment, HookName, HookOutcome, IgnoredHook, hook_installed, run_hook,
+        },
         signer::{SignedObject, Signer, signing_wanted},
     },
     repository::git_err,
@@ -98,14 +101,7 @@ impl RawIdentity {
     }
 
     pub(crate) fn bytes(&self) -> Result<Vec<u8>, Error> {
-        if self.name.is_empty()
-            || self.email.is_empty()
-            || self
-                .name
-                .iter()
-                .chain(&self.email)
-                .any(|byte| matches!(byte, 0 | b'\n' | b'<' | b'>'))
-        {
+        if self.name.iter().chain(&self.email).any(|byte| matches!(byte, 0 | b'\n' | b'<' | b'>')) {
             return Err(failure(BAD_IDENTITY));
         }
         self.offset_minutes()?;
@@ -313,6 +309,9 @@ pub(crate) fn identity(
     if let Some(date) = date.or(inherited_date.as_deref()) {
         set_date(&mut identity, date)?;
     }
+    if identity.name.is_empty() {
+        return Err(failure(BAD_IDENTITY));
+    }
     identity.bytes()?;
     Ok(identity)
 }
@@ -506,6 +505,7 @@ pub(crate) struct WrittenCommit {
     pub oid: Oid,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+    pub local_changes: Option<SwitchReturnOutcome>,
 }
 
 fn is_fast_replay(kind: CommitKind) -> bool {
@@ -532,12 +532,21 @@ pub(crate) fn commit_index_at(
 ) -> Result<WrittenCommit, Error> {
     let change = OpenChange::begin(OPERATION)?;
     let expected = snapshot.oid;
+    let own_process = !is_fast_replay(request.kind);
+    if own_process {
+        drop(IndexLock::take(repo, OPERATION)?);
+    }
     let committer = identity(repo, policy, false, request.committer_date)?;
     let author = match request.author {
         Some(author) => author,
         None => identity(repo, policy, true, None)?,
     };
-    let mut hooks = CommitHooks::new(repo, policy, &author, request.committer_date);
+    if own_process && author.name.is_empty() {
+        return Err(failure(BAD_IDENTITY));
+    }
+    let _environment =
+        own_process.then(|| commit_hook_environment(&author, request.committer_date));
+    let mut hooks = CommitHooks { repo, policy, stderr: Vec::new() };
     let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
     index.read(true).map_err(|error| git_err(OPERATION, error))?;
     if index.has_conflicts() {
@@ -583,7 +592,7 @@ pub(crate) fn commit_index_at(
     let hook_needs_message_file = (request.hooks.prepare.is_some()
         && hook_installed(repo, policy, HookName::PrepareCommitMsg)?)
         || (request.hooks.commit_msg && hook_installed(repo, policy, HookName::CommitMsg)?);
-    let persist_edit_message = !is_fast_replay(request.kind) || hook_needs_message_file;
+    let persist_edit_message = own_process || hook_needs_message_file;
     let message = if persist_edit_message {
         crate::atomic_write::publish(&message_path, &initial_message, false)
             .map_err(|error| failure(&error.to_string()))?;
@@ -677,11 +686,7 @@ pub(crate) fn commit_index_at(
         }
         Err(error) => hooks.stderr.extend_from_slice(format!("warning: {error}\n").as_bytes()),
     }
-    if retains_auto_merge(request.kind) {
-        crate::operation_state::remove_branch_state_keeping_auto_merge(repo, policy)?;
-    } else {
-        crate::operation_state::remove_branch_state(repo, policy)?;
-    }
+    crate::operation_state::clear_branch_state(repo, policy, !retains_auto_merge(request.kind))?;
     if request.hooks.post_commit {
         hooks.run(HookName::PostCommit, Vec::new(), None, false)?;
     }
@@ -693,44 +698,61 @@ pub(crate) fn commit_index_at(
         let input = format!("{old} {oid}\n");
         hooks.run(HookName::PostRewrite, vec!["amend".into()], Some(input.as_bytes()), false)?;
     }
+    let mut local_changes = None;
+    if own_process {
+        match return_merge_autostash(repo, policy) {
+            Ok(returned) => local_changes = returned,
+            Err(error) => hooks.stderr.extend_from_slice(format!("{error}\n").as_bytes()),
+        }
+    }
+    if let Some(detail) = local_changes.as_ref().and_then(|kept| kept.detail.as_ref()) {
+        hooks.stderr.extend_from_slice(format!("{detail}\n").as_bytes());
+    }
     change.complete();
-    Ok(WrittenCommit { oid, stdout: Vec::new(), stderr: hooks.stderr })
+    Ok(WrittenCommit { oid, stdout: Vec::new(), stderr: hooks.stderr, local_changes })
+}
+
+fn return_merge_autostash(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+) -> Result<Option<SwitchReturnOutcome>, Error> {
+    if !crate::operation_state::has_merge_autostash(repo)? {
+        return Ok(None);
+    }
+    let path = repo
+        .workdir()
+        .and_then(std::path::Path::to_str)
+        .ok_or_else(|| failure("the saved changes need a worktree with a UTF-8 path"))?;
+    let mut worktree = crate::caller_config::open(path, policy)?;
+    crate::promisor::attach(&worktree, policy)?;
+    let returned = crate::merge::apply_pending_merge_autostash(&mut worktree, policy)?;
+    repo.index()
+        .and_then(|mut index| index.read(true))
+        .map_err(|error| git_err(OPERATION, error))?;
+    Ok(returned)
+}
+
+fn commit_hook_environment(author: &RawIdentity, date: Option<&str>) -> HookEnvironment {
+    use std::os::unix::ffi::OsStringExt;
+    let when = format!("@{} {}", author.seconds, String::from_utf8_lossy(&author.offset));
+    HookEnvironment::add(
+        [
+            ("GIT_AUTHOR_NAME", OsString::from_vec(author.name.clone())),
+            ("GIT_AUTHOR_EMAIL", OsString::from_vec(author.email.clone())),
+            ("GIT_AUTHOR_DATE", OsString::from(when)),
+        ]
+        .into_iter()
+        .chain(date.map(|date| ("GIT_COMMITTER_DATE", OsString::from(date)))),
+    )
 }
 
 struct CommitHooks<'a> {
     repo: &'a Repository,
     policy: GitEnvironmentPolicy,
-    environment: Vec<(&'static str, OsString)>,
     stderr: Vec<u8>,
 }
 
-impl<'a> CommitHooks<'a> {
-    fn new(
-        repo: &'a Repository,
-        policy: GitEnvironmentPolicy,
-        author: &RawIdentity,
-        date: Option<&str>,
-    ) -> Self {
-        use std::os::unix::ffi::OsStringExt;
-        let mut environment = vec![
-            ("GIT_EDITOR", OsString::from(":")),
-            ("GIT_AUTHOR_NAME", OsString::from_vec(author.name.clone())),
-            ("GIT_AUTHOR_EMAIL", OsString::from_vec(author.email.clone())),
-            (
-                "GIT_AUTHOR_DATE",
-                OsString::from(format!(
-                    "@{} {}",
-                    author.seconds,
-                    String::from_utf8_lossy(&author.offset)
-                )),
-            ),
-        ];
-        if let Some(date) = date {
-            environment.push(("GIT_COMMITTER_DATE", OsString::from(date)));
-        }
-        Self { repo, policy, environment, stderr: Vec::new() }
-    }
-
+impl CommitHooks<'_> {
     fn run(
         &mut self,
         name: HookName,
@@ -742,7 +764,7 @@ impl<'a> CommitHooks<'a> {
         let outcome = run_hook(
             self.repo,
             self.policy,
-            HookCall { name, arguments, input, environment: self.environment.clone() },
+            HookCall { name, arguments, input, environment: Vec::new() },
             None,
         );
         let outcome = match outcome {

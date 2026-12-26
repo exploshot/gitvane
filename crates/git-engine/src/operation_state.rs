@@ -24,10 +24,9 @@ const SEQUENCER_HEAD_FILE: &str = "head";
 const SEQUENCER_TODO_FILE: &str = "todo";
 const SEQUENCER_ABORT_SAFETY_FILE: &str = "abort-safety";
 const SEQUENCER_OPTS_FILE: &str = "opts";
-const STASH_REF: &str = "refs/stash";
+pub(crate) const STASH_REF: &str = "refs/stash";
 const AUTOSTASH_MESSAGE: &str = "autostash";
 const READ_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
-const COMMENT_BYTE: u8 = b'#';
 const SINGLE_QUOTE: u8 = b'\'';
 const BANG: u8 = b'!';
 const BACKSLASH: u8 = b'\\';
@@ -203,36 +202,32 @@ fn restore_autostash(repo: &Repository, policy: GitEnvironmentPolicy) -> Result<
     remove_optional(&path)
 }
 
-fn sequencer_exhausted(todo: &[u8]) -> bool {
-    for line in todo.split(|byte| *byte == b'\n') {
-        let trimmed = line.trim_ascii();
-        if !trimmed.is_empty() && trimmed.first() != Some(&COMMENT_BYTE) {
-            return false;
-        }
-    }
-    true
+fn on_last_step(todo: &[u8]) -> bool {
+    todo.iter().position(|byte| *byte == b'\n').is_none_or(|end| end + 1 == todo.len())
+}
+
+pub(crate) fn has_merge_autostash(repo: &Repository) -> Result<bool, Error> {
+    let path = state_path(repo, MERGE_AUTOSTASH_FILE);
+    path.try_exists().map_err(|error| io_error(READ_OPERATION, &path, error))
 }
 
 pub(crate) fn remove_branch_state(
     repo: &Repository,
     policy: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    remove_branch_state_with(repo, policy, true)
+    restore_autostash(repo, policy)?;
+    clear_branch_state(repo, policy, true)
 }
 
-pub(crate) fn remove_branch_state_keeping_auto_merge(
-    repo: &Repository,
-    policy: GitEnvironmentPolicy,
-) -> Result<(), Error> {
-    remove_branch_state_with(repo, policy, false)
-}
-
-fn remove_branch_state_with(
+pub(crate) fn clear_branch_state(
     repo: &Repository,
     policy: GitEnvironmentPolicy,
     clear_auto_merge: bool,
 ) -> Result<(), Error> {
-    restore_autostash(repo, policy)?;
+    let mut stepping = false;
+    for name in [WorktreeRef::CherryPickHead, WorktreeRef::RevertHead] {
+        stepping |= worktree_ref_target(repo, name)?.is_some();
+    }
     for file in [MERGE_HEAD_FILE, MERGE_MODE_FILE, MERGE_MSG_FILE, MERGE_RR_FILE, SQUASH_MSG_FILE] {
         remove_optional(&state_path(repo, file))?;
     }
@@ -243,8 +238,9 @@ fn remove_branch_state_with(
     for name in cleared {
         remove_worktree_ref(repo, policy, name)?;
     }
-    if let Some(files) = SequencerFiles::read(repo)?
-        && sequencer_exhausted(&files.todo)
+    if stepping
+        && let Some(files) = SequencerFiles::read(repo)?
+        && on_last_step(&files.todo)
     {
         SequencerFiles::remove(repo)?;
     }

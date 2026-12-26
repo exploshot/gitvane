@@ -188,6 +188,9 @@ fn local_review_create_obeys_configured_reference_transaction_hook() {
         &["create", "topic", "--title", "Review", "--base", &head, "--head", &head],
     );
     assert_ne!(code, 0, "{result}");
-    assert_eq!(std::fs::read_to_string(hooks.join("trace")).unwrap(), "prepared\naborted\n");
+    assert_eq!(
+        std::fs::read_to_string(hooks.join("trace")).unwrap(),
+        "preparing\nprepared\naborted\n"
+    );
     assert!(fixture.repo.find_reference("refs/local-prs/topic").is_err());
 }

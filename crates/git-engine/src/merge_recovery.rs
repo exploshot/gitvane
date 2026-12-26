@@ -9,7 +9,7 @@ use git2::{Oid, Repository, RepositoryState};
 #[cfg(unix)]
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MergeRecoveryRejection};
-use shared_types::{MergeOutcome, MergeRecoveryState, MergeRecoveryToken};
+use shared_types::{MergeOutcome, MergeRecoveryState, MergeRecoveryToken, SwitchReturnOutcome};
 
 use crate::conflicts::{ConflictPathsError, conflicted_index_paths};
 use crate::repository::{git_err, open_repository};
@@ -27,13 +27,12 @@ const MERGE_HEAD: &str = "MERGE_HEAD";
 const ORIG_HEAD: &str = "ORIG_HEAD";
 const INDEX: &str = "index";
 const MAX_HEAD_BYTES: u64 = 256;
-const INCOMPATIBLE_MARKERS: [&str; 8] = [
+const INCOMPATIBLE_MARKERS: [&str; 7] = [
     "gitvane-branch-integration.json",
     "rebase-merge",
     "rebase-apply",
     "sequencer",
     "REBASE_HEAD",
-    "MERGE_AUTOSTASH",
     "CHERRY_PICK_HEAD",
     "REVERT_HEAD",
 ];
@@ -72,7 +71,7 @@ pub fn resume_merge(
     require_session(repo_path, expected)?;
     let outcome = crate::continue_merge(repo_path, message, environment, policy)?;
     let after = open_repository(repo_path)?;
-    require_completed(&after, expected)?;
+    require_completed(&after, expected, &outcome)?;
     let commit = after.head().map_err(git_error)?.peel_to_commit().map_err(git_error)?;
     if commit.parent_count() != 2
         || commit.parent_id(0).map_err(git_error)?.to_string() != expected.head_oid
@@ -94,7 +93,7 @@ pub fn abort_merge_recovery(
     require_session(repo_path, expected)?;
     let outcome = crate::abort_merge(repo_path, environment)?;
     let after = open_repository(repo_path)?;
-    require_completed(&after, expected)?;
+    require_completed(&after, expected, &outcome)?;
     if outcome.head_oid != expected.head_oid
         || after.head().map_err(git_error)?.peel_to_commit().map_err(git_error)?.id().to_string()
             != expected.head_oid
@@ -119,17 +118,22 @@ pub fn discard_merge_recovery(
         confirmed_unsaved_paths,
     )?;
     let after = open_repository(repo_path)?;
-    require_completed(&after, expected)?;
+    require_completed(&after, expected, &outcome)?;
     if outcome.head_oid != expected.head_oid {
         return Err(refusal(MergeRecoveryRejection::UnsupportedState));
     }
     Ok(outcome)
 }
 
-fn require_completed(repo: &Repository, expected: &MergeRecoveryToken) -> Result<(), Error> {
+fn require_completed(
+    repo: &Repository,
+    expected: &MergeRecoveryToken,
+    outcome: &MergeOutcome,
+) -> Result<(), Error> {
+    let clashing = outcome.local_changes.as_ref().is_some_and(SwitchReturnOutcome::keeps_stash);
     if repo.state() != RepositoryState::Clean
         || head_ref(repo)? != expected.head_ref
-        || repo.index().map_err(git_error)?.has_conflicts()
+        || (!clashing && repo.index().map_err(git_error)?.has_conflicts())
     {
         return Err(refusal(MergeRecoveryRejection::UnsupportedState));
     }

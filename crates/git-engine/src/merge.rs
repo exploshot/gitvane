@@ -1,19 +1,19 @@
 use git2::{BranchType, ErrorCode, Oid, Repository, RepositoryState};
 use shared_errors::Error;
-use shared_types::DiscardCaptureOutcome;
+use shared_types::{DiscardCaptureOutcome, SwitchReturnOutcome, SwitchReturnStatus};
 pub use shared_types::{MergeCleanup, MergeOutcome, MergeStatus};
 use std::io::Read;
 
 use crate::StructuralPolicy;
-use crate::autostash::{self, AutostashFile};
+use crate::autostash::{self, AutostashEnd, AutostashFile};
 use crate::commit_message::conflict_comment;
 use crate::commit_writer::{
     CleanUp, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource, commit_index,
 };
-use crate::git_environment::GitEnvironmentPolicy;
+use crate::git_environment::{GIT_REFLOG_ACTION_ENV, GitEnvironmentPolicy};
 use crate::open_change::OpenChange;
 use crate::operation_state::MergeState;
-use crate::programs::hooks::{HookCall, HookName, HookOutcome, run_hook};
+use crate::programs::hooks::{HookCall, HookEnvironment, HookName, HookOutcome, run_hook};
 use crate::repository::{git_err, open_repository};
 use crate::sequence_state::repository_operation_in_progress;
 use crate::structural_replay;
@@ -44,6 +44,9 @@ const STRUCTURAL_INDEX_ENTRY_MISSING: &str = "structurally resolved path is abse
 const MERGE_AUTOSTASH_KEY: &str = "merge.autostash";
 const MERGE_STRATEGY_REFLOG: &str = "Merge made by the 'ort' strategy.";
 const DETACHED_HEAD_EXPRESSION: &str = "HEAD";
+pub(crate) const PULL: &str = "pull";
+const AUTOSTASH_CONFLICT: &str =
+    "the saved changes did not apply cleanly; they are also kept in the stash";
 const COMMIT_CLEANUP_KEY: &str = "commit.cleanup";
 const INVALID_CLEANUP_MODE: &str = "commit.cleanup names an unsupported mode";
 
@@ -96,6 +99,7 @@ fn run_merge(
         return Err(Error::Validation { reason: INVALID_MESSAGE.to_owned() });
     }
     let change = OpenChange::begin(MERGE)?;
+    let _environment = hook_reflog_action(format!("{MERGE} {revision}"));
     let mut repo = crate::caller_config::open(repo_path, environment)?;
     crate::promisor::attach(&repo, environment)?;
     if repository_operation_in_progress(&repo)? {
@@ -152,15 +156,17 @@ fn run_merge(
     } else {
         true_merge(&repo, environment, policy, (before, target), revision, message, no_ff)
     };
-    let outcome = match attempt {
+    let mut outcome = match attempt {
         Ok(outcome) => outcome,
         Err(error) => {
-            apply_pending_merge_autostash(&mut repo, environment)?;
+            if repo.state() != RepositoryState::Merge {
+                apply_pending_merge_autostash(&mut repo, environment)?;
+            }
             return Err(error);
         }
     };
     if matches!(outcome.status, MergeStatus::Merged) {
-        apply_pending_merge_autostash(&mut repo, environment)?;
+        outcome.local_changes = apply_pending_merge_autostash(&mut repo, environment)?;
     }
     change.complete();
     Ok(outcome)
@@ -208,12 +214,23 @@ fn create_merge_autostash(
     Ok(())
 }
 
-fn apply_pending_merge_autostash(
+pub(crate) fn apply_pending_merge_autostash(
     repo: &mut Repository,
     environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
-    autostash::apply_autostash(repo, environment, AutostashFile::Merge)?;
-    Ok(())
+) -> Result<Option<SwitchReturnOutcome>, Error> {
+    match autostash::apply_autostash(repo, environment, AutostashFile::Merge)? {
+        AutostashEnd::None | AutostashEnd::Applied => Ok(None),
+        AutostashEnd::KeptInStash(stash) => Ok(Some(SwitchReturnOutcome {
+            stash_oid: stash.to_string(),
+            status: SwitchReturnStatus::Kept,
+            detail: Some(AUTOSTASH_CONFLICT.to_owned()),
+        })),
+    }
+}
+
+pub(crate) fn hook_reflog_action(action: String) -> HookEnvironment {
+    let unset = std::env::var_os(GIT_REFLOG_ACTION_ENV).is_none();
+    HookEnvironment::add(unset.then(|| (GIT_REFLOG_ACTION_ENV, action.into())))
 }
 
 fn resolve_target(repo: &Repository, revision: &str) -> Result<Oid, Error> {
@@ -250,6 +267,7 @@ fn fast_forward_to(
     // A plain lock+set_target never compared the old value, so a concurrent
     // mover's commit could be silently overwritten; see NGG-4248.
     crate::ref_transaction::update(repo, environment, ref_name, Some(target), before, reflog)?;
+    run_post_merge_hook(repo, environment)?;
     Ok(MergeOutcome {
         local_changes: None,
         status: MergeStatus::Merged,
@@ -268,6 +286,7 @@ pub(crate) fn fast_forward_merge(
     environment: GitEnvironmentPolicy,
 ) -> Result<bool, Error> {
     let change = OpenChange::begin(MERGE)?;
+    let _environment = hook_reflog_action(PULL.to_owned());
     let repo = open_repository(repo_path)?;
     let head = repo.head().map_err(|error| git_err(MERGE, error))?;
     if head.name().map_err(|error| git_err(MERGE, error))? != branch_ref
@@ -295,6 +314,7 @@ pub(crate) fn fast_forward_merge(
     let head = repo.head().map_err(|error| git_err(MERGE, error))?;
     let moved = head.name().map_err(|error| git_err(MERGE, error))? == branch_ref
         && head.target() == Some(target);
+    run_post_merge_hook(&repo, environment)?;
     change.complete();
     Ok(moved)
 }
@@ -416,7 +436,10 @@ fn true_merge(
     })
 }
 
-fn run_post_merge_hook(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<(), Error> {
+pub(crate) fn run_post_merge_hook(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
     let call = HookCall {
         name: HookName::PostMerge,
         arguments: vec![std::ffi::OsString::from("0")],
@@ -491,7 +514,7 @@ pub fn continue_merge(
         return Err(Error::Validation { reason: BLANK_MESSAGE.to_owned() });
     }
     let change = OpenChange::begin(MERGE)?;
-    let mut repo = crate::caller_config::open(repo_path, environment)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     crate::promisor::attach(&repo, environment)?;
     if repo.state() != RepositoryState::Merge {
         return Err(Error::Validation { reason: INVALID_STATE.to_owned() });
@@ -560,7 +583,7 @@ pub fn continue_merge(
             pre: Some(HookName::PreCommit),
             prepare: Some(PrepareSource::Merge),
             commit_msg: true,
-            post_commit: false,
+            post_commit: true,
         },
         allow_empty: true,
         allow_empty_message: false,
@@ -576,10 +599,8 @@ pub fn continue_merge(
             return Err(error);
         }
     };
-    run_post_merge_hook(&repo, environment)?;
-    apply_pending_merge_autostash(&mut repo, environment)?;
     let outcome = MergeOutcome {
-        local_changes: None,
+        local_changes: written.local_changes,
         status: MergeStatus::Merged,
         head_oid: written.oid.to_string(),
         structurally_resolved_paths: Vec::new(),
@@ -642,12 +663,12 @@ pub fn abort_merge(
         DETACHED_HEAD_EXPRESSION,
         Some(pre_abort_head),
     )?;
-    apply_pending_merge_autostash(&mut repo, environment)?;
+    let local_changes = apply_pending_merge_autostash(&mut repo, environment)?;
     crate::operation_state::remove_branch_state(&repo, environment)?;
     remove_structural_merge_record(&repo)?;
     change.complete();
     Ok(MergeOutcome {
-        local_changes: None,
+        local_changes,
         status: MergeStatus::Aborted,
         head_oid: head_oid(&repo)?,
         structurally_resolved_paths: Vec::new(),
@@ -786,7 +807,7 @@ fn read_tag_bytes(repo: &Repository, tag_oid: Oid) -> Result<Vec<u8>, Error> {
 // A MERGE_HEAD entry left by true_merge is the tag's own oid when the
 // original merge was of an annotated tag; `merge --continue` must still
 // parent the commit off the tag's peeled commit. See NGG-4248.
-fn peeled_merge_parent(repo: &Repository, head: Oid) -> Result<Oid, Error> {
+pub(crate) fn peeled_merge_parent(repo: &Repository, head: Oid) -> Result<Oid, Error> {
     match repo.find_object(head, None).and_then(|object| object.peel_to_commit()) {
         Ok(commit) => Ok(commit.id()),
         Err(error) => Err(crate::promisor::object_lookup_error(repo, head, MERGE, error)?),
@@ -796,7 +817,10 @@ fn peeled_merge_parent(repo: &Repository, head: Oid) -> Result<Oid, Error> {
 // Re-derives the mergetag header on `merge --continue` from the same
 // MERGE_HEAD entry, for a signed tag only, matching true_merge's own rule.
 // See NGG-4248 (review B new follow-up), proof in exp-fixB3/repo2.
-fn mergetag_header(repo: &Repository, head: Oid) -> Result<Option<(String, Vec<u8>)>, Error> {
+pub(crate) fn mergetag_header(
+    repo: &Repository,
+    head: Oid,
+) -> Result<Option<(String, Vec<u8>)>, Error> {
     match repo.find_tag(head) {
         Ok(_) => {
             let raw = read_tag_bytes(repo, head)?;

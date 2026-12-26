@@ -12,6 +12,7 @@ pub const FORMAT_KEY: &str = "gpg.format";
 pub const KEY_KEY: &str = "user.signingkey";
 pub const COMMIT_KEY: &str = "commit.gpgsign";
 pub const TAG_KEY: &str = "tag.gpgsign";
+pub const FORCE_TAG_KEY: &str = "tag.forcesignannotated";
 pub const PROGRAM_KEY: &str = "gpg.program";
 pub const SSH_PROGRAM_KEY: &str = "gpg.ssh.program";
 pub const OPENPGP_PROGRAM_KEY: &str = "gpg.openpgp.program";

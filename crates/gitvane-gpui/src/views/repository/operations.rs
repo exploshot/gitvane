@@ -25,8 +25,9 @@ use crate::model::{
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
     OperationRefusal, RebaseDraft, RebaseTyped, ReorderOutcome, ReorderReason, StepMove,
     classify_results, discard_capture, discard_summary, ends_conflicts, finish_plan,
-    integration_leftover, mutation_unavailable_reason, recovery_plan, recovery_rows, reorder_block,
-    save_required_plan, session_from_outcome, session_rows, submit_plan, syntax_language,
+    integration_leftover, merge_local_changes, mutation_unavailable_reason, recovery_plan,
+    recovery_rows, reorder_block, save_required_plan, session_from_outcome, session_rows,
+    submit_plan, syntax_language,
 };
 use crate::organisms::{
     conflicts_leave_modal, conflicts_panel, integration_dialog, operations_toolbar, paused_rebases,
@@ -645,12 +646,8 @@ impl RepositoryView {
                                 )
                             )
                         });
-                        for result in &results {
-                            if let MutationResult::StartMerge(merge) = result
-                                && let Some(changes) = &merge.local_changes
-                            {
-                                view.announce_local_changes(changes, cx);
-                            }
+                        for changes in results.iter().filter_map(merge_local_changes) {
+                            view.announce_local_changes(changes, cx);
                         }
                         let outcome = classify_results(&results, request.as_ref());
                         for leftover in results.iter().filter_map(integration_leftover) {

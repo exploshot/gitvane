@@ -48,7 +48,7 @@ fn rejected_prepare_preserves_every_ref_and_releases_locks() {
     }
     assert_eq!(
         std::fs::read_to_string(directory.path().join("hook-states")).unwrap(),
-        "prepared\naborted\n"
+        "preparing\naborted\n"
     );
     let input = std::fs::read_to_string(directory.path().join("hook-input")).unwrap();
     assert_eq!(input.lines().count(), 6);

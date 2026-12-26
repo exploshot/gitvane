@@ -782,6 +782,12 @@ pub(crate) fn index_path(repo: &Repository) -> PathBuf {
     }
 }
 
+pub(crate) fn caller_selected_git_dir(repo: &Repository) -> bool {
+    REPOSITORY_SELECTION.get().is_some_and(|selection| {
+        selection.git_dir.is_some() && repo.workdir() == Some(selection.root.as_path())
+    })
+}
+
 #[derive(Clone)]
 pub(crate) struct RepositoryBinding {
     workdir: PathBuf,

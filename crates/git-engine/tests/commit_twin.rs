@@ -9,8 +9,9 @@ use crate::common::git_twin::{
     TwinRepos, apply_fixed_environment, assert_child_succeeded, assert_identical, real_git_output,
     spawn_gitvane_child,
 };
+use crate::common::git_version::{Version, running_git_version};
 
-fn child() -> bool {
+pub(crate) fn child() -> bool {
     const MARKER: &str = "GITVANE_COMMIT_TWIN_TEST";
     let thread = std::thread::current();
     let test = thread.name().unwrap();
@@ -22,7 +23,7 @@ fn child() -> bool {
     true
 }
 
-fn build_twin(name: &str, build: impl Fn(&Path)) -> TwinRepos {
+pub(crate) fn build_twin(name: &str, build: impl Fn(&Path)) -> TwinRepos {
     let mut twin = TwinRepos::init(name);
     build(&twin.gitvane_path);
     build(&twin.git_path);
@@ -31,18 +32,19 @@ fn build_twin(name: &str, build: impl Fn(&Path)) -> TwinRepos {
     twin
 }
 
-fn run_twin(twin: &TwinRepos, ours: impl FnOnce(&str), arguments: &[&str]) {
+pub(crate) fn run_twin(twin: &TwinRepos, ours: impl FnOnce(&str), arguments: &[&str]) {
     ours(twin.gitvane_path.to_str().unwrap());
     let output = git(twin.git_path.to_str().unwrap(), arguments);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
-const POLICY: GitEnvironmentPolicy = GitEnvironmentPolicy::HonourCaller;
-const FILE: &str = "tracked.txt";
-const MESSAGE: &str = "record staged change";
+pub(crate) const POLICY: GitEnvironmentPolicy = GitEnvironmentPolicy::HonourCaller;
+pub(crate) const FILE: &str = "tracked.txt";
+pub(crate) const PREPARING_PHASE_SINCE: Version = (2, 54, 0);
+pub(crate) const MESSAGE: &str = "record staged change";
 const DATE: i64 = 1_700_000_000;
 
-fn fixture(path: &Path) {
+pub(crate) fn fixture(path: &Path) {
     let repo = Repository::init(path).unwrap();
     repo.set_head("refs/heads/main").unwrap();
     let mut config = repo.config().unwrap();
@@ -60,14 +62,14 @@ fn fixture(path: &Path) {
     stage(&repo, "changed\n");
 }
 
-fn stage(repo: &Repository, contents: &str) {
+pub(crate) fn stage(repo: &Repository, contents: &str) {
     fs::write(repo.workdir().unwrap().join(FILE), contents).unwrap();
     let mut index = repo.index().unwrap();
     index.add_path(Path::new(FILE)).unwrap();
     index.write().unwrap();
 }
 
-fn request(repo: &Repository, message: &str) -> CommitRequest {
+pub(crate) fn request(repo: &Repository, message: &str) -> CommitRequest {
     let author = repo.author_from_env().unwrap();
     CommitRequest {
         message: message.to_owned(),
@@ -108,7 +110,7 @@ fn commit_case(name: &str, build: impl Fn(&Path), amend: bool, message: &str) {
     assert_identical(&twin);
 }
 
-fn hook(path: &Path, name: &str, body: &str) {
+pub(crate) fn hook(path: &Path, name: &str, body: &str) {
     crate::common::script_fixture::write_executable(&path.join(".git/hooks").join(name), body);
 }
 
@@ -373,6 +375,14 @@ fn identity_with_crud() {
     );
 }
 
+pub(crate) fn signer_script(format: &str) -> &'static str {
+    if format == "ssh" {
+        "#!/bin/sh\nfor argument do payload=$argument; done\nprintf '%s\\n' '-----BEGIN SSH SIGNATURE-----' 'fixture' '-----END SSH SIGNATURE-----' > \"$payload.sig\"\n"
+    } else {
+        "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '-----BEGIN PGP SIGNATURE-----' 'fixture' '-----END PGP SIGNATURE-----'\nprintf '[GNUPG:] SIG_CREATED D 1 10 00 1700000000 fixture\\n' >&2\n"
+    }
+}
+
 #[test]
 fn signed_openpgp_x509_ssh() {
     if child() {
@@ -384,12 +394,7 @@ fn signed_openpgp_x509_ssh() {
             |path| {
                 fixture(path);
                 let signer = path.join("recording-signer");
-                let body = if format == "ssh" {
-                    "#!/bin/sh\nfor argument do payload=$argument; done\nprintf '%s\\n' '-----BEGIN SSH SIGNATURE-----' 'fixture' '-----END SSH SIGNATURE-----' > \"$payload.sig\"\n"
-                } else {
-                    "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '-----BEGIN PGP SIGNATURE-----' 'fixture' '-----END PGP SIGNATURE-----'\nprintf '[GNUPG:] SIG_CREATED D 1 10 00 1700000000 fixture\\n' >&2\n"
-                };
-                crate::common::script_fixture::write_executable(&signer, body);
+                crate::common::script_fixture::write_executable(&signer, signer_script(format));
                 let repo = Repository::open(path).unwrap();
                 let mut config = repo.config().unwrap();
                 config.set_str("gpg.format", format).unwrap();
@@ -434,7 +439,11 @@ fn reference_transaction_input() {
             hook(
                 path,
                 "reference-transaction",
-                "#!/bin/sh\nprintf '%s\\n' \"$1\" >> reference-record\ncat >> reference-record\n",
+                if running_git_version() >= PREPARING_PHASE_SINCE {
+                    "#!/bin/sh\nprintf '%s\\n' \"$1\" >> reference-record\ncat >> reference-record\n"
+                } else {
+                    "#!/bin/sh\ninput=$(grep ' refs/heads/') || exit 0\n[ \"$1\" = preparing ] || printf '%s\\n%s\\n' \"$1\" \"$input\" >> reference-record\n"
+                },
             );
         },
         false,
@@ -592,10 +601,7 @@ fn tags_light_annotated_and_signed() {
         let twin = build_twin(&format!("tag-{name}"), |path| {
             fixture(path);
             let signer = path.join("recording-signer");
-            crate::common::script_fixture::write_executable(
-                &signer,
-                "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '-----BEGIN PGP SIGNATURE-----' 'fixture' '-----END PGP SIGNATURE-----'\nprintf '[GNUPG:] SIG_CREATED D 1 10 00 1700000000 fixture\\n' >&2\n",
-            );
+            crate::common::script_fixture::write_executable(&signer, signer_script("openpgp"));
             let repo = Repository::open(path).unwrap();
             repo.config().unwrap().set_str("gpg.program", "./recording-signer").unwrap();
             repo.config().unwrap().set_str("user.signingkey", "fixture-key").unwrap();
@@ -1177,16 +1183,16 @@ fn a_configured_reference_transaction_hook_can_refuse_a_commit() {
     assert!(trace.contains("refs/heads/main"), "{trace}");
 }
 
-const OTHER: &str = "other.txt";
+pub(crate) const OTHER: &str = "other.txt";
 const PICKED_AUTHOR: &str = "Picked Person <picked@example.test>";
 const PICKED_DATE: &str = "2020-02-03T04:05:06+0230";
 
-fn run_git(path: &Path, arguments: &[&str], succeeds: bool) {
+pub(crate) fn run_git(path: &Path, arguments: &[&str], succeeds: bool) {
     let output = git(path.to_str().unwrap(), arguments);
     assert_eq!(output.status.success(), succeeds, "{arguments:?}: {output:?}");
 }
 
-fn resolved_operation(path: &Path, start: &[&str], conflicts: bool) {
+pub(crate) fn resolved_operation(path: &Path, start: &[&str], conflicts: bool) {
     fixture(path);
     let commit = |contents: &str, arguments: &[&str]| {
         fs::write(path.join(OTHER), contents).unwrap();
@@ -1214,7 +1220,7 @@ fn an_amend_during_an_operation_keeps_the_operation() {
     if child() {
         return;
     }
-    let cases: [(&str, &[&str], bool, &str, bool); 4] = [
+    let cases: [(&str, &[&str], bool, &str, bool); 3] = [
         (
             "merge",
             &["merge", "--quiet", "--no-ff", "--no-commit", "side"],
@@ -1223,7 +1229,6 @@ fn an_amend_during_an_operation_keeps_the_operation() {
             true,
         ),
         ("cherry-pick", &["cherry-pick", "side"], true, "CHERRY_PICK_HEAD", true),
-        ("revert", &["revert", "--no-edit", "HEAD~1"], true, "REVERT_HEAD", false),
         ("rebase", &["rebase", "--quiet", "side"], true, "rebase-merge", false),
     ];
     for (name, start, conflicts, state, git_refuses) in cases {

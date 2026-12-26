@@ -19,8 +19,7 @@ use shared_errors::{Error, ProgramRole};
 
 use crate::GitEnvironmentPolicy;
 use crate::git_environment::{
-    process_cancelled, select_repository_location_with_optional_worktree,
-    silence_unattended_prompts,
+    process_cancelled, select_program_location, silence_unattended_prompts,
 };
 
 const OUTPUT_READ_BUFFER_BYTES: usize = 8 * 1024;
@@ -150,12 +149,7 @@ fn prepare_command(
     if matches!(config.role, ProgramRole::RebaseExec) {
         crate::git_environment::scrub_repository_location_for_exec(&mut command, policy);
     } else {
-        select_repository_location_with_optional_worktree(
-            &mut command,
-            repo,
-            policy,
-            config.force_index_file,
-        )?;
+        select_program_location(&mut command, repo, policy, config.force_index_file)?;
     }
     command.envs(config.environment.iter().map(|(key, value)| (*key, value.as_os_str())));
     command.current_dir(config.directory);

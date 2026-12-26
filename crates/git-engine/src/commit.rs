@@ -20,7 +20,6 @@ const LOCAL_AUTHOR_TIME: &str = "local author time is unavailable";
 const SECONDS_PER_MINUTE: i64 = 60;
 const MERGE_HEAD: &str = "MERGE_HEAD";
 const CHERRY_PICK_HEAD: &str = "CHERRY_PICK_HEAD";
-const REVERT_HEAD: &str = "REVERT_HEAD";
 const MERGE_MESSAGE: &str = "MERGE_MSG";
 const COMMIT_STATE: &str = "read_commit_state";
 const REBASE_APPLY_DIRECTORY: &str = "rebase-apply";
@@ -141,8 +140,6 @@ fn refuse_amend_during_operation(repo: &Repository) -> Result<(), Error> {
         "rebase"
     } else if picked_commit(repo)?.is_some() {
         "cherry-pick"
-    } else if state_exists(repo, REVERT_HEAD)? {
-        "revert"
     } else {
         return Ok(());
     };
@@ -200,10 +197,13 @@ fn write_commit(
         Some(head) => vec![head.id()],
         None => Vec::new(),
     };
+    let mut extra_headers = Vec::new();
     if !amend && let Some(merge) = crate::operation_state::MergeState::read(&repo)? {
-        for parent in merge.heads {
+        for head in merge.heads {
+            let parent = crate::merge::peeled_merge_parent(&repo, head)?;
             if !parents.contains(&parent) {
                 parents.push(parent);
+                extra_headers.extend(crate::merge::mergetag_header(&repo, head)?);
             }
         }
     }
@@ -211,7 +211,7 @@ fn write_commit(
     let kind = if amend {
         CommitKind::Amend
     } else if parents.len() > 1 {
-        CommitKind::Merge
+        CommitKind::MergeContinue
     } else if picked.is_some() {
         CommitKind::PickContinue
     } else {
@@ -244,7 +244,7 @@ fn write_commit(
             allow_empty: false,
             allow_empty_message: false,
             reflog: Vec::new(),
-            extra_headers: Vec::new(),
+            extra_headers,
         },
         snapshot,
     )?;

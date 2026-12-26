@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::ErrorKind;
@@ -20,6 +21,8 @@ const OPERATION: &str = "run_hook";
 const CONFIG_OPERATION: &str = "read_hook_config";
 const DEFAULT_HOOKS_DIRECTORY: &str = "hooks";
 const IGNORED_HOOK_ADVICE: &str = "advice.ignoredHook";
+const EDITOR: &str = "GIT_EDITOR";
+const NO_EDITOR: &str = ":";
 const HOOK_SECTION: &str = "hook.";
 const HOOK_COMMAND_KEY: &str = "command";
 const HOOK_EVENT_KEY: &str = "event";
@@ -128,19 +131,48 @@ enum HookFile {
     Executable(PathBuf),
 }
 
-fn hooks_directory(repo: &Repository, config: &Config) -> Result<PathBuf, Error> {
+thread_local! {
+    static HOOK_ENVIRONMENT: RefCell<Vec<(&'static str, OsString)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) struct HookEnvironment {
+    outer: usize,
+}
+
+impl HookEnvironment {
+    pub(crate) fn add(values: impl IntoIterator<Item = (&'static str, OsString)>) -> Self {
+        HOOK_ENVIRONMENT.with_borrow_mut(|environment| {
+            let outer = environment.len();
+            environment.extend(values);
+            Self { outer }
+        })
+    }
+}
+
+impl Drop for HookEnvironment {
+    fn drop(&mut self) {
+        HOOK_ENVIRONMENT.with_borrow_mut(|environment| environment.truncate(self.outer));
+    }
+}
+
+fn hooks_directory(repo: &Repository, config: &Config) -> Result<Option<PathBuf>, Error> {
     Ok(match optional_config(config.get_path(HOOKS_PATH_CONFIG), CONFIG_OPERATION)? {
-        Some(path) if path.is_absolute() => path,
+        Some(path) if path.as_os_str().is_empty() => None,
+        Some(path) if path.is_absolute() => Some(path),
         Some(path) => match repo.workdir() {
-            Some(workdir) => workdir.join(path),
-            None => repo.path().join(path),
+            Some(workdir) => Some(workdir.join(path)),
+            None => Some(repo.path().join(path)),
         },
-        None => repo.commondir().join(DEFAULT_HOOKS_DIRECTORY),
+        None => Some(repo.commondir().join(DEFAULT_HOOKS_DIRECTORY)),
     })
 }
 
 fn lookup_hook_file(repo: &Repository, config: &Config, name: HookName) -> Result<HookFile, Error> {
-    let hook = hooks_directory(repo, config)?.join(name.file_name());
+    let Some(directory) = hooks_directory(repo, config)? else {
+        return Ok(HookFile::Missing);
+    };
+    let hook = directory.join(name.file_name());
     #[cfg(unix)]
     let access = rustix::fs::access(&hook, Access::EXEC_OK).map_err(std::io::Error::from);
     #[cfg(not(unix))]
@@ -330,6 +362,10 @@ fn start_hook(
         Some(workdir) => workdir,
         None => repo.path(),
     };
+    let sees_the_index = call.name.sees_the_index();
+    let mut environment = HOOK_ENVIRONMENT.with_borrow(Vec::clone);
+    environment.extend(sees_the_index.then(|| (EDITOR, OsString::from(NO_EDITOR))));
+    environment.extend(call.environment.iter().cloned());
     run(
         repo,
         policy,
@@ -338,14 +374,14 @@ fn start_hook(
             configured_by,
             invocation,
             directory,
-            environment: call.environment.clone(),
+            environment,
             input: call.input,
             limits: ProgramLimits {
                 stdout: HOOK_OUTPUT_LIMIT_BYTES,
                 stderr: HOOK_OUTPUT_LIMIT_BYTES,
                 time: None,
             },
-            force_index_file: call.name.sees_the_index(),
+            force_index_file: sees_the_index,
         },
         checkpoint,
     )

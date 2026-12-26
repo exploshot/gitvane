@@ -71,7 +71,7 @@ fn local_check_worktree_detaches_at_requested_head_and_removes_temporary_branch(
         !reference.name().unwrap().starts_with("refs/heads/gitvane/local-checks/")
     }));
     let input = std::fs::read_to_string(directory.path().join("hook-input")).unwrap();
-    assert_eq!(input.lines().count(), 6);
+    assert_eq!(input.lines().count(), 7);
     assert!(
         input.starts_with(&format!(
             "{} {head_oid} refs/heads/gitvane/local-checks/",

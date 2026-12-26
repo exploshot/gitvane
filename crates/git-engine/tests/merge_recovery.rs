@@ -348,7 +348,7 @@ fn lane_merge_recovery_refuses_foreign_operation_markers() {
     let index_before = std::fs::read(fixture.repo.path().join("index")).unwrap();
     assert!(!index_before.is_empty());
     let mut refused_population = 0;
-    for marker in ["MERGE_AUTOSTASH", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD"] {
+    for marker in ["CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD"] {
         let path = fixture.repo.path().join(marker);
         let bytes = format!("{}\n", fixture.theirs);
         std::fs::write(&path, &bytes).unwrap();
@@ -371,7 +371,7 @@ fn lane_merge_recovery_refuses_foreign_operation_markers() {
         assert_eq!(std::fs::read(fixture.repo.path().join("index")).unwrap(), index_before);
         std::fs::remove_file(path).unwrap();
     }
-    assert!(refused_population >= 8);
+    assert!(refused_population >= 6);
 }
 
 #[test]

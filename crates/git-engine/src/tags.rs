@@ -140,7 +140,11 @@ pub fn create_tag(
     let target_object =
         resolve_tag_target(&repo, &request.tag_name, &request.target_oid, target_oid)?;
     let config = repo.config().map_err(|error| git_err(CREATE_TAG, error))?;
-    let sign = request.sign || signing_wanted(&config, SignedObject::Tag)?;
+    let object = match request.annotation {
+        Some(_) => SignedObject::AnnotatedTag,
+        None => SignedObject::Tag,
+    };
+    let sign = request.sign || signing_wanted(&config, object)?;
     ensure_tag_absent(&repo, &request.tag_name)?;
     let annotation_message = match &request.annotation {
         Some(annotation) => Some(validated_tag_message(&annotation.message)?.to_owned()),

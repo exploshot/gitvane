@@ -12,7 +12,9 @@ use crate::{
     credentials::CredentialSource,
     discard::marked_changes,
     git_environment::{config_values, optional_config},
-    merge::{abort_merge, fast_forward_merge, start_merge},
+    merge::{
+        PULL, abort_merge, fast_forward_merge, hook_reflog_action, run_post_merge_hook, start_merge,
+    },
     native_rebase::{abort_native_rebase, run_native_pull_rebase},
     rebase::execute_pull_fast_forward,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
@@ -23,7 +25,6 @@ use crate::{
     worktrees::{nested_repository_at, registered_worktree_below},
 };
 
-const PULL: &str = "pull";
 const INVALID_UPSTREAM: &str = "pull requires a named remote and a concrete branch upstream";
 const INVALID_UTF8: &str = "pull reference is not UTF-8";
 const MULTIPLE_UPSTREAMS: &str =
@@ -465,6 +466,7 @@ fn pull_branch_with_conflict_policy(
                     return Ok(refused(outcome, PullRefusalReason::HeadChanged));
                 }
             } else {
+                let _environment = hook_reflog_action(PULL.to_owned());
                 execute_pull_fast_forward(
                     repo_path,
                     &branch_ref,
@@ -473,6 +475,7 @@ fn pull_branch_with_conflict_policy(
                     environment,
                     policy,
                 )?;
+                run_post_merge_hook(&repo, environment)?;
             }
             outcome.head_oid = outcome.target_oid.clone();
             outcome.status = PullStatus::FastForwarded;
@@ -515,6 +518,7 @@ fn pull_branch_with_conflict_policy(
                 return Err(Error::PullConflict { paths });
             }
             outcome.head_oid = Some(merged.head_oid);
+            outcome.local_changes = merged.local_changes;
             outcome.status = match merged.status {
                 shared_types::MergeStatus::Merged => PullStatus::Merged,
                 shared_types::MergeStatus::Paused | shared_types::MergeStatus::Conflicted => {
@@ -587,7 +591,9 @@ fn pull_branch_with_conflict_policy(
             },
         )
         .map(|(mut outcome, local_changes)| {
-            outcome.local_changes = local_changes;
+            if local_changes.is_some() {
+                outcome.local_changes = local_changes;
+            }
             outcome
         }),
         None => integrate(),

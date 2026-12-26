@@ -29,7 +29,13 @@ pub(crate) const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
 const GIT_INDEX_FILE_ENV: &str = "GIT_INDEX_FILE";
+const GIT_PREFIX_ENV: &str = "GIT_PREFIX";
+const GIT_IMPLICIT_WORK_TREE_ENV: &str = "GIT_IMPLICIT_WORK_TREE";
 const INDEX_FILE: &str = "index";
+const GIT_DIRECTORY: &str = ".git";
+const CURRENT_DIRECTORY: &str = ".";
+const WORKTREE_CONFIG: &str = "core.worktree";
+const LOCATION_OPERATION: &str = "select_program_location";
 const FETCH_CONFIG_OPERATION: &str = "read_fetch_config";
 const COMMIT_IDENTITY_VARIABLES: [&str; 7] = [
     "GIT_AUTHOR_NAME",
@@ -70,7 +76,7 @@ pub(crate) fn select_repository_location(
     Ok(())
 }
 
-const GIT_REFLOG_ACTION_ENV: &str = "GIT_REFLOG_ACTION";
+pub(crate) const GIT_REFLOG_ACTION_ENV: &str = "GIT_REFLOG_ACTION";
 
 pub(crate) fn scrub_repository_location_for_exec(
     command: &mut Command,
@@ -81,7 +87,8 @@ pub(crate) fn scrub_repository_location_for_exec(
     command.env_remove(GIT_REFLOG_ACTION_ENV);
 }
 
-pub(crate) fn select_repository_location_with_optional_worktree(
+// see NGG-4248
+pub(crate) fn select_program_location(
     command: &mut Command,
     repository: &Repository,
     environment: GitEnvironmentPolicy,
@@ -89,16 +96,39 @@ pub(crate) fn select_repository_location_with_optional_worktree(
 ) -> Result<(), Error> {
     remove_repository_location(command);
     apply_environment_policy(command, environment);
+    command.env(GIT_PREFIX_ENV, "");
     let git_dir = crate::repository::subprocess_git_directory(repository)?;
-    command.env(GIT_DIR_ENV, git_dir);
-    if let Some(workdir) = repository.workdir() {
-        command.env(GIT_WORK_TREE_ENV, workdir);
+    let Some(workdir) = repository.workdir() else {
+        command.env(GIT_DIR_ENV, CURRENT_DIRECTORY).env(GIT_IMPLICIT_WORK_TREE_ENV, "0");
+        return Ok(());
+    };
+    let selected = crate::repository::caller_selected_git_dir(repository);
+    let own_git_dir =
+        !selected && workdir.join(GIT_DIRECTORY).canonicalize().is_ok_and(|found| found == git_dir);
+    if !own_git_dir {
+        command.env(GIT_DIR_ENV, &git_dir);
+    } else if configures_worktree(repository)? {
+        command.env(GIT_DIR_ENV, GIT_DIRECTORY);
+    }
+    if selected && std::env::var_os(GIT_WORK_TREE_ENV).is_some() {
+        command.env(GIT_WORK_TREE_ENV, CURRENT_DIRECTORY);
     }
     let index = crate::repository::index_path(repository);
-    if force_index_file || index != repository.path().join(INDEX_FILE) {
+    if index != repository.path().join(INDEX_FILE) {
         command.env(GIT_INDEX_FILE_ENV, index);
+    } else if force_index_file {
+        let directory = if own_git_dir { Path::new(GIT_DIRECTORY) } else { git_dir.as_path() };
+        command.env(GIT_INDEX_FILE_ENV, directory.join(INDEX_FILE));
     }
     Ok(())
+}
+
+fn configures_worktree(repository: &Repository) -> Result<bool, Error> {
+    let config = repository
+        .config()
+        .map_err(|error| crate::repository::git_err(LOCATION_OPERATION, error))?;
+    let worktree = config.get_entry(WORKTREE_CONFIG).map(drop);
+    Ok(optional_config(worktree, LOCATION_OPERATION)?.is_some())
 }
 
 pub(crate) fn config_values(config: &git2::Config, key: &str) -> Result<Vec<String>, Error> {

@@ -67,6 +67,9 @@ mod commit_heat;
 mod commit_identity;
 #[path = "../commit_message_rules.rs"]
 mod commit_message_rules;
+#[cfg(unix)]
+#[path = "../commit_review_twin.rs"]
+mod commit_review_twin;
 #[path = "../commit_row_actions.rs"]
 mod commit_row_actions;
 #[path = "../commit_subprocess_environment.rs"]

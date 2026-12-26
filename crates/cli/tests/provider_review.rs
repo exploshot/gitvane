@@ -11,7 +11,7 @@ use std::time::Duration;
 use gitvane_cli::commands::pr::{
     bind_review_tab_repository, forward_link_output, resolve_local_forward_link,
 };
-use gitvane_cli::commands::review_provider::submit_confirmed;
+use gitvane_cli::commands::review_provider::{shown_review, submit_confirmed};
 use gitvane_core::provider_commands::{
     ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
 };
@@ -936,4 +936,36 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
         discarded_draft.state,
         store::OutboxState::Conflict(store::OutboxConflictReason::Discarded)
     );
+}
+
+#[tokio::test]
+async fn a_shown_review_names_agent_runs_as_not_available_for_an_unreadable_repository() {
+    let data = tempfile::tempdir().expect("data directory");
+    let sql = store::open_peer_sql_store(data.path()).expect("SQL store");
+    let unreadable = tempfile::tempdir().expect("directory without a repository");
+    let page = json!({"items": [], "nextCursor": null});
+    let checks = json!({"items": [], "nextCursor": null, "diagnostics": []});
+    let detail = serde_json::from_value(json!({
+        "request": {
+            "id": "7", "number": 7, "title": "change", "body": "", "state": "open",
+            "draft": false, "author": "octo", "sourceBranch": "feature",
+            "targetBranch": "main", "headOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "baseOid": null, "changedFiles": null, "commitCount": null, "fromFork": false,
+            "webUrl": "https://example.invalid/pull/7", "updatedAt": "2026-10-03T12:00:00Z"
+        },
+        "files": page,
+        "comments": {"items": [], "pendingReview": null, "nextCursor": null},
+        "checks": checks,
+        "statuses": checks,
+        "actions": [],
+        "diagnostics": []
+    }))
+    .expect("review detail");
+
+    let output =
+        shown_review(detail, Some((&sql, unreadable.path()))).await.expect("the review is shown");
+
+    assert!(output.result["agentRunsUnavailable"].as_str().is_some_and(|why| !why.is_empty()));
+    assert_eq!(output.result["request"]["number"], 7);
+    assert!(output.text.contains("agent runs not available\t"), "{}", output.text);
 }

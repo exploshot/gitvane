@@ -130,9 +130,31 @@ pub(super) struct AgentRuns {
     agent_runs: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     unreadable_agent_runs: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_runs_unavailable: Option<String>,
 }
 
 impl AgentRuns {
+    pub(super) async fn of_checkout(
+        sql: &store::SqlStore,
+        start: &Path,
+        pull_request: PullRequestRef,
+    ) -> Self {
+        let read = async {
+            let root = git_engine::discover_repository_root(start, true)?;
+            let path = root
+                .to_str()
+                .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
+            Self::behind(sql, path, pull_request).await
+        };
+        match read.await {
+            Ok(runs) => runs,
+            Err(error) => {
+                Self { agent_runs_unavailable: Some(error.to_string()), ..Self::default() }
+            }
+        }
+    }
+
     pub(super) async fn behind(
         sql: &store::SqlStore,
         repository_path: &str,
@@ -144,6 +166,7 @@ impl AgentRuns {
             Some(found) => Self {
                 agent_runs: found.runs.iter().map(|run| run.run_id.to_hex()).collect(),
                 unreadable_agent_runs: (found.unreadable > 0).then_some(found.unreadable),
+                agent_runs_unavailable: None,
             },
             None => Self::default(),
         })
@@ -152,7 +175,15 @@ impl AgentRuns {
     pub(super) fn lines(&self) -> impl Iterator<Item = String> {
         let unreadable =
             self.unreadable_agent_runs.map(|count| format!("unreadable runs skipped\t{count}"));
-        self.agent_runs.iter().map(|run_id| format!("run\t{run_id}")).chain(unreadable)
+        let unavailable = self
+            .agent_runs_unavailable
+            .as_ref()
+            .map(|reason| format!("agent runs not available\t{}", views::sanitize(reason)));
+        self.agent_runs
+            .iter()
+            .map(|run_id| format!("run\t{run_id}"))
+            .chain(unreadable)
+            .chain(unavailable)
     }
 }
 

@@ -235,6 +235,7 @@ pub struct WorkingTreeModel {
     filter: String,
     collapsed: Vec<WorkingGroup>,
     head_sha: Option<String>,
+    head: Option<String>,
     selected: Option<WorkingSelection>,
     marked: BTreeSet<String>,
     hovered: Option<usize>,
@@ -381,6 +382,7 @@ impl WorkingTreeModel {
                 }
                 self.source = rows.into_iter().map(Rc::new).collect();
                 self.head_sha = status.head_sha;
+                self.head = status.head;
                 self.rebuild();
                 self.status = WorkingStatus::Ready;
                 WorkingEffect::Applied
@@ -470,6 +472,7 @@ impl WorkingTreeModel {
         self.rows.clear();
         self.sections = sections_of(&[], false, &[]);
         self.head_sha = None;
+        self.head = None;
         self.selected = None;
         self.marked.clear();
         self.hovered = None;
@@ -505,6 +508,11 @@ impl WorkingTreeModel {
     pub fn set_filter(&mut self, filter: String) {
         self.filter = filter;
         self.rebuild();
+    }
+
+    pub fn unborn_label(&self) -> Option<String> {
+        let unborn = self.head.as_deref().filter(|_| self.head_sha.is_none());
+        unborn.map(copy::unborn_branch_label)
     }
 
     pub fn head_sha(&self) -> Option<&str> {

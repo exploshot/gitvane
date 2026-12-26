@@ -123,6 +123,7 @@ pub fn clone_failure(failure: CloneFailure, transport: CloneTransport) -> &'stat
              see System Settings > Privacy & Security > Local Network."
         }
         CloneFailure::GitFailed => "The clone did not finish.",
+        CloneFailure::HostKeyUntrusted => "The clone did not finish: the host key is not trusted.",
         CloneFailure::DaemonRefused => "The local clone request was refused.",
     }
 }

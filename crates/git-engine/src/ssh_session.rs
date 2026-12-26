@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use git2::{Config, Repository, SshExec, SshExecMonitor};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group};
-use shared_errors::{AutomaticFetchRefusal, Error, TransportCause};
+use shared_errors::{AutomaticFetchRefusal, Error, SSH_HOST_KEY_OPERATION, TransportCause};
 use shared_types::automatic_fetch::UNATTENDED_ENVIRONMENT;
 
 use super::TransportCheckpointPhase;
@@ -625,7 +625,7 @@ pub(super) fn classify_failure(operation: &'static str, stderr: &[u8]) -> Error 
 }
 
 fn host_key_failure(error: &Error, url: &str) -> Option<Error> {
-    let Error::Git { operation, detail } = error else {
+    let Error::Git { detail, .. } = error else {
         return None;
     };
     let distrusted = match detail.as_str() {
@@ -659,7 +659,7 @@ fn host_key_failure(error: &Error, url: &str) -> Option<Error> {
              publishes, accept it, then try again."
         )
     };
-    Some(Error::Git { operation, detail })
+    Some(Error::Git { operation: SSH_HOST_KEY_OPERATION, detail })
 }
 
 fn typed_host<'a>(url: &'a str, host: &str) -> Option<&'a str> {

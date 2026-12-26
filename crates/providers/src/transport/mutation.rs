@@ -25,6 +25,7 @@ const MUTATION_NOT_FOUND: &str = "the provider could not find the mutation targe
 const MUTATION_UNPROCESSABLE: &str = "the provider refused the mutation as unprocessable";
 const MUTATION_RESULT_UNDECODABLE: &str = "the provider mutation response could not be decoded";
 const MUTATION_RESULT_MISSING: &str = "the provider response carried no mutation result";
+const MUTATION_RESULT_WITH_ERRORS: &str = "the provider answered with a result and with errors";
 
 fn pre_send(error: Error) -> Error {
     error.with_dispatch_phase(DispatchPhase::PreSend)
@@ -32,6 +33,16 @@ fn pre_send(error: Error) -> Error {
 
 fn post_send(error: Error) -> Error {
     error.with_dispatch_phase(DispatchPhase::PostSend)
+}
+
+fn has_result_and_errors(value: &Value) -> bool {
+    let errored =
+        value.get("errors").and_then(Value::as_array).is_some_and(|list| !list.is_empty());
+    let answered = value
+        .get("data")
+        .and_then(Value::as_object)
+        .is_some_and(|data| data.values().any(|result| !result.is_null()));
+    errored && answered
 }
 
 fn typed_mutation_error(error: &Value, provider: &str) -> Option<Error> {
@@ -97,6 +108,11 @@ impl ApiClient {
                 });
             }
         };
+        if has_result_and_errors(&value) {
+            return Ok(WriteOutcome::Uncertain {
+                detail: format!("{UNCERTAIN_WRITE}: {MUTATION_RESULT_WITH_ERRORS}"),
+            });
+        }
         if let Some(refusal) = self.mutation_refusal(&value, &response.headers, operation)? {
             return Err(post_send(refusal));
         }

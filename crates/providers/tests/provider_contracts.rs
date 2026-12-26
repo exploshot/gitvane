@@ -2571,3 +2571,22 @@ async fn a_forgejo_timeline_tells_whether_a_merge_is_scheduled() {
     assert!(!forgejo_scheduled(&cancelled, false).await);
     assert!(forgejo_scheduled(&["pull_cancel_scheduled_merge"], true).await);
 }
+
+#[tokio::test]
+async fn a_graphql_error_refuses_a_mutation_only_without_its_result() {
+    let errors = json!([{"type": "FORBIDDEN", "message": "Resource not accessible"}]);
+    let answered = json!({"thread": {"id": "thread-1", "isResolved": true}});
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(json!({"data": {"resolveReviewThread": answered}, "errors": errors})),
+        response(json!({"data": {"resolveReviewThread": null}, "errors": errors})),
+    ]);
+    let adapter = GithubAdapter::new(client(scope, transport.clone())).unwrap();
+
+    let applied = adapter.resolve_review_thread("thread-1").await.unwrap();
+    let refused = adapter.resolve_review_thread("thread-1").await;
+
+    assert!(matches!(applied, WriteOutcome::Uncertain { .. }));
+    assert!(matches!(refused, Err(Error::Dispatch { .. })));
+    transport.assert_exhausted(2);
+}

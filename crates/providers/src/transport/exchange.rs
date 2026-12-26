@@ -429,6 +429,9 @@ impl ApiClient {
 
     pub(super) fn sign_on_demand(&self, headers: &HeaderMap) -> Option<Error> {
         let instance = self.scope().instance();
+        if instance.kind() != ProviderKind::GitHub {
+            return None;
+        }
         let demand = headers
             .get(GITHUB_SSO_HEADER)
             .and_then(|value| value.to_str().ok())?

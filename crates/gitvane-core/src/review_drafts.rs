@@ -632,7 +632,6 @@ async fn submit_held_review_draft(
             format!("review draft {} not found", request.review_draft_id),
         )
     })?;
-    let settling = request.clone();
     if draft.state != store::OutboxState::Queued {
         return Err(Error::Validation {
             reason: format!("{SUBMISSION_REQUIRES_DRAFTING}: draft {}", draft.id),
@@ -717,31 +716,11 @@ async fn submit_held_review_draft(
         }
     };
     let confirmed = receipt.confirmed;
-    match land_provider_receipt(store, clock, draft_id, receipt.clone()).await {
-        Ok(()) => Ok(SubmitReviewDraftReceipt {
-            confirmed,
-            receipt_id: receipt.receipt_id,
-            detail: receipt.detail,
-        }),
-        Err(lost) => settle_lost_receipt(store, provider, clock, settling, receipt, lost).await,
-    }
-}
-
-async fn settle_lost_receipt(
-    store: &store::SqlStore,
-    provider: &impl ReviewDraftProvider,
-    clock: &dyn Clock,
-    request: SubmitReviewDraftRequest,
-    receipt: ProviderReviewReceipt,
-    lost: Error,
-) -> Result<SubmitReviewDraftReceipt, Error> {
-    let draft_id = store::RecordId::parse(&request.review_draft_id)?;
-    if land_provider_receipt(store, clock, draft_id, receipt.clone()).await.is_err() {
+    if let Err(lost) = land_provider_receipt(store, clock, draft_id.clone(), receipt.clone()).await
+        && land_provider_receipt(store, clock, draft_id, receipt.clone()).await.is_err()
+    {
         return Err(lost);
     }
-    let confirmed = receipt.confirmed
-        || reconcile_review_draft_submission_impl(store, provider, clock, request).await?.status
-            == ReviewDraftReconciliationStatus::Submitted;
     Ok(SubmitReviewDraftReceipt {
         confirmed,
         receipt_id: receipt.receipt_id,

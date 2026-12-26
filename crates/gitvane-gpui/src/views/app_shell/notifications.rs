@@ -1,8 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use gitvane_core::app_instance::Knock;
 use gitvane_core::check_watch::{HeadCache, HeadKey, HeadState, HeadWatches};
 use gitvane_core::notifications::{
     AgentRunWatch, FrontView, NightBuildTally, NotificationEvent, NotificationQueue,
@@ -17,6 +19,7 @@ use gpui::{App, AsyncApp, Context, Entity, WeakEntity, Window};
 use shared_errors::{Error, Result};
 use shared_types::endpoint::is_remote_endpoint;
 use shared_types::notifications::{CheckNotices, NotificationSettings, minute_of_day};
+use tokio::sync::mpsc::Receiver;
 use workspace_runtime::operational_settings::app_settings;
 
 use super::AppShell;
@@ -25,6 +28,7 @@ use crate::copy;
 use crate::messages::{MessageSeverity, failure_detail};
 use crate::model::ShellPage;
 use crate::pull_requests::PullRequestRuntime;
+use crate::quit::QuitGate;
 use crate::system_notifications;
 use crate::theme;
 use crate::views::PushedRef;
@@ -110,6 +114,36 @@ impl AppShell {
         self.notices.night_builds = Some(night_builds);
         self.notices.lock = Some(NotifierLock::new(profile_directory));
         self
+    }
+
+    pub fn follow_second_starts(
+        &mut self,
+        heard: Result<Receiver<Knock>>,
+        quitting: Rc<QuitGate>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut heard = match heard {
+            Ok(heard) => heard,
+            Err(error) => return self.report(copy::SECOND_START_UNHEARD, error, cx),
+        };
+        let handle = window.window_handle();
+        cx.spawn(async move |_, cx: &mut AsyncApp| {
+            while let Some(knock) = heard.recv().await {
+                if !quitting.idle() {
+                    continue;
+                }
+                let raised = handle.update(cx, |_, window, cx| {
+                    cx.activate(true);
+                    window.activate_window();
+                    knock.answer();
+                });
+                if let Err(error) = raised {
+                    tracing::warn!(%error, "a second start reached no window");
+                }
+            }
+        })
+        .detach();
     }
 
     pub(super) fn follow_notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -5,7 +5,7 @@ use gitvane_core::app_install::{
     BundleTools, MacTools, Starting, go_back_to_copy, try_update_again,
 };
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Render, SharedString, Window, div, px, rgb};
+use gpui::{AnyElement, App, Context, Div, Render, SharedString, Window, div, px, rgb};
 use shared_errors::Result;
 
 use crate::atoms::{ButtonKind, button, muted_text, section_title};
@@ -20,6 +20,36 @@ pub enum RecoveryOffer {
     Blocked(Option<(SystemTime, PathBuf)>),
     Starting,
     Busy(String),
+}
+
+pub struct AlreadyRunning;
+
+impl Render for AlreadyRunning {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let quit = button(
+            ButtonKind::Primary,
+            UPDATE_QUIT_ID,
+            copy::UPDATE_QUIT,
+            Some(Box::new(cx.listener(|_, _, _, cx| App::quit(cx)))),
+        );
+        notice(copy::ALREADY_RUNNING_TITLE)
+            .child(muted_text(copy::ALREADY_RUNNING_TEXT))
+            .child(quit)
+    }
+}
+
+fn notice(title: &'static str) -> Div {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_start()
+        .justify_center()
+        .gap(px(theme::SPACE_12_PX))
+        .p(px(theme::SPACE_32_PX))
+        .bg(rgb(theme::palette().surface))
+        .text_color(rgb(theme::palette().text))
+        .child(section_title(title))
 }
 
 pub struct UpdateRecovery {
@@ -113,17 +143,7 @@ impl Render for UpdateRecovery {
                 }),
             ],
         };
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_start()
-            .justify_center()
-            .gap(px(theme::SPACE_12_PX))
-            .p(px(theme::SPACE_32_PX))
-            .bg(rgb(theme::palette().surface))
-            .text_color(rgb(theme::palette().text))
-            .child(section_title(title))
+        notice(title)
             .children(text.map(muted_text))
             .children(choices)
             .children(self.refusal.clone().map(muted_text))

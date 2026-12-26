@@ -515,3 +515,31 @@ async fn mailbox_mode_write_refuses_revoked_repository_without_change() {
     ));
     assert_eq!(bus.run_mailboxes(run_id).await.expect("unchanged mailboxes"), before);
 }
+
+#[tokio::test]
+async fn a_kept_worktree_in_use_is_not_discarded() {
+    let fixture = fixture().await;
+    let ActiveWorktreeRun { record, checkout } = started_run(&fixture).await;
+
+    let refused = fixture.services.discard_kept_worktree(record.run.run_id).await;
+
+    assert!(matches!(refused, Err(Error::WorktreeRemoveLocked { .. })), "{refused:?}");
+    assert!(checkout.join(CLEANUP_DIRTY_FILE).exists());
+}
+
+#[tokio::test]
+async fn discarding_a_kept_worktree_keeps_its_changes() {
+    let fixture = fixture().await;
+    let ActiveWorktreeRun { record, checkout } = started_run(&fixture).await;
+    let record = apply_transition(&fixture.store, &record, &RunTransition::Completed).await;
+    let retain = RunTransition::Cleanup(WorktreeDisposition::RetainedDirty);
+    let record = apply_transition(&fixture.store, &record, &retain).await;
+
+    let discarded = fixture.services.discard_kept_worktree(record.run.run_id).await;
+
+    let run = discarded.expect("discarded");
+    assert_eq!(run.disposition, WorktreeDisposition::Removed);
+    assert!(!checkout.exists());
+    let kept = git_engine::list_discards(repository_path(&fixture)).expect("discards");
+    assert!(!kept.entries.is_empty());
+}

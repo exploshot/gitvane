@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
-use gpui::{AsyncApp, Context, Div, SharedString, WeakEntity};
+use gpui::{AnyElement, AsyncApp, Context, Div, IntoElement, SharedString, WeakEntity};
 use shared_errors::Result;
-use shared_types::RepositoryAgentChoice;
+use shared_types::{AgentRunId, RepositoryAgentChoice};
 use workspace_runtime::tool_permissions::{AgentToolSettings, ToolGroup, ToolPermission};
 
 use super::operations::push_note;
-use super::{RepositoryState, RepositoryView};
+use super::{RepositoryEvent, RepositoryState, RepositoryView};
 
 const GRANTS_MESSAGE_GROUP: &str = "repository-grants";
 const INTEGRATIONS_MESSAGE_GROUP: &str = "repository-integrations";
@@ -17,15 +17,17 @@ use crate::messages::{
     MessageKey, MessageKind, MessageSeverity, failure_detail, toast_dropped_pin,
 };
 use crate::model::{
-    PendingChange, RepositoryHead, RepositorySettingsAction, RepositorySettingsContext,
-    RepositorySettingsModel, RepositorySettingsTab, ReviewSettingsAction, announce_review_change,
-    repository_name,
+    CleanupAction, PendingChange, RepositoryHead, RepositorySettingsAction,
+    RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsTab,
+    ReviewSettingsAction, announce_review_change, repository_name,
 };
+use crate::molecules::settings_groups;
 use crate::organisms::{
-    RepositorySettingsHandler, automatic_review_settings_group, lfs_address_group,
-    repository_settings_panel,
+    RepositorySettingsHandler, agent_cleanup_group, automatic_review_settings_group,
+    lfs_address_group, repository_settings_panel,
 };
 use crate::picker::{directory_options, picked_paths};
+use crate::pull_requests::now_seconds;
 use crate::runtime::{RuntimeFuture, is_remote_path};
 use crate::views::open_external;
 use gitvane_core::agent_run_choice_copy::AGENTS_DOCS_URL;
@@ -78,6 +80,7 @@ impl RepositoryView {
                 Ok(Some(PendingChange::StopActiveAgentRuns)) => {
                     self.spawn_stop_active_agent_runs(cx)
                 }
+                Ok(Some(PendingChange::DiscardWorktree(run_id))) => self.discard_kept(run_id, cx),
                 Ok(None) => {}
                 Err(error) => {
                     self.report_operation_error(copy::REPO_SETTINGS_CHANGE_FAILED, &error, cx)
@@ -94,6 +97,7 @@ impl RepositoryView {
                 self.settings.request_tracker_removal(&id)
             }
             RepositorySettingsAction::SetAgentChoice(choice) => self.set_agent_choice(choice, cx),
+            RepositorySettingsAction::Cleanup(action) => self.cleanup_action(action, cx),
             RepositorySettingsAction::OpenAgentsDocs => open_external(
                 Ok(Some(AGENTS_DOCS_URL.to_owned())),
                 copy::AGENT_ACCESS_DOCS_OPEN_FAILED,
@@ -220,6 +224,7 @@ impl RepositoryView {
 
     fn load_agent_access(&mut self, cx: &mut Context<Self>) {
         self.load_review_settings(cx);
+        self.load_agent_cleanup(cx);
         let path = self.path.clone();
         let reading = self.runtime.repository_agent_choice(path.clone());
         self.spawn_tracked(copy::JOB_LOADING_SETTINGS, reading, cx, |view, outcome, cx| {
@@ -245,6 +250,78 @@ impl RepositoryView {
                 }
             }
             cx.notify();
+        });
+    }
+
+    fn load_agent_cleanup(&mut self, cx: &mut Context<Self>) {
+        if is_remote_path(&self.path) {
+            return;
+        }
+        let reading = self.runtime.agent_cleanup(self.path.clone());
+        self.spawn_tracked(copy::JOB_LOADING_CLEANUP, reading, cx, |view, outcome, cx| {
+            match outcome.and_then(|loaded| Ok((loaded, now_seconds()?))) {
+                Ok(((retention, kept), now)) => {
+                    view.settings.cleanup.retention = Some(retention);
+                    view.settings.cleanup.loaded_at_seconds = now;
+                    view.settings.cleanup.kept = kept;
+                    view.measure_kept(cx);
+                }
+                Err(error) => view.report_operation_error(copy::CLEANUP_LOAD_FAILED, &error, cx),
+            }
+            cx.notify();
+        });
+    }
+
+    fn measure_kept(&mut self, cx: &mut Context<Self>) {
+        let cancel = self.settings.cleanup.measure();
+        let paths = self
+            .settings
+            .cleanup
+            .kept
+            .iter()
+            .map(|kept| (kept.run_id, kept.path.clone()))
+            .collect();
+        let measuring = self.runtime.kept_worktree_sizes(paths, cancel);
+        self.spawn_tracked(copy::JOB_MEASURING_KEPT, measuring, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(sizes) => view.settings.cleanup.sizes.extend(sizes),
+                Err(error) => view.report_operation_error(copy::CLEANUP_LOAD_FAILED, &error, cx),
+            }
+            cx.notify();
+        });
+    }
+
+    fn cleanup_action(&mut self, action: CleanupAction, cx: &mut Context<Self>) {
+        match action {
+            CleanupAction::Open(run_id) => {
+                if let Some(kept) = self.settings.cleanup.worktree(run_id) {
+                    cx.emit(RepositoryEvent::Open(kept.path.clone()));
+                }
+            }
+            CleanupAction::AskDiscard(run_id) => self.settings.request_discard(run_id),
+            CleanupAction::Days { .. } | CleanupAction::Runs { .. } => {
+                let Some(settings) = self.settings.cleanup.step(action) else {
+                    return;
+                };
+                let saving = self.runtime.save_history_retention(settings);
+                self.spawn_tracked(copy::JOB_SAVING_CLEANUP, saving, cx, |view, outcome, cx| {
+                    if let Err(error) = outcome {
+                        view.report_operation_error(copy::CLEANUP_SAVE_FAILED, &error, cx);
+                        view.load_agent_cleanup(cx);
+                    }
+                    cx.notify();
+                });
+            }
+        }
+    }
+
+    fn discard_kept(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
+        let discarding = self.runtime.discard_kept_worktree(run_id);
+        self.spawn_tracked(copy::JOB_DISCARDING_KEPT, discarding, cx, |view, outcome, cx| {
+            if let Err(error) = outcome {
+                view.report_operation_error(copy::KEPT_DISCARD_FAILED, &error, cx);
+            }
+            view.load_agent_cleanup(cx);
         });
     }
 
@@ -463,7 +540,18 @@ impl RepositoryView {
             let handler = self.settings_handler(cx);
             let on_review: ActionHandler<ReviewSettingsAction> =
                 Rc::new(move |action, cx| handler(RepositorySettingsAction::Reviews(action), cx));
-            automatic_review_settings_group(&self.settings.reviews, &on_review)
+            let handler = self.settings_handler(cx);
+            let on_cleanup: ActionHandler<CleanupAction> =
+                Rc::new(move |action, cx| handler(RepositorySettingsAction::Cleanup(action), cx));
+            let groups: Vec<AnyElement> = [
+                automatic_review_settings_group(&self.settings.reviews, &on_review),
+                agent_cleanup_group(&self.settings.cleanup, &on_cleanup),
+            ]
+            .into_iter()
+            .flatten()
+            .map(IntoElement::into_any_element)
+            .collect();
+            Some(settings_groups(groups))
         } else if tab == RepositorySettingsTab::General {
             let on_action = self.settings_handler(cx);
             body.as_ref()

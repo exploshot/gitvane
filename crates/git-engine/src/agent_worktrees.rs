@@ -39,6 +39,7 @@ const MAX_REPOSITORY_ID_BYTES: usize = 4096;
 const MAX_REPOSITORY_PATH_BYTES: usize = 4096;
 const MAX_ROOT_PATH_BYTES: usize = 4096;
 const CLEAN_REMOVAL_FORCE: u8 = 0;
+const DISCARD_REMOVAL_FORCE: u8 = 1;
 #[cfg(unix)]
 const MAX_ROLLBACK_DIRECTORY_DEPTH: usize = 128;
 const VALIDATE_OPERATION: &str = "validate_agent_worktree_root";
@@ -626,6 +627,13 @@ pub fn remove_clean_agent_worktree(
     identity: &AgentWorktreeIdentity,
 ) -> Result<(), Error> {
     remove_agent_worktree(repo_path, identity, CLEAN_REMOVAL_FORCE)
+}
+
+pub fn discard_agent_worktree(
+    repo_path: &str,
+    identity: &AgentWorktreeIdentity,
+) -> Result<(), Error> {
+    remove_agent_worktree(repo_path, identity, DISCARD_REMOVAL_FORCE)
 }
 
 fn remove_agent_worktree(

@@ -1,3 +1,4 @@
+use shared_types::AgentRunId;
 use std::rc::Rc;
 
 use gitvane_core::issue_references::{
@@ -16,6 +17,7 @@ use shared_types::{
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 use workspace_runtime::tool_permissions::{AgentToolSettings, ToolGroup, ToolPermission};
 
+use super::agent_cleanup::{AgentCleanup, CleanupAction};
 use crate::copy;
 use crate::element_ids;
 
@@ -98,6 +100,7 @@ pub enum RepositorySettingsAction {
     SetToolPermission(ToolGroup, ToolPermission),
     ForgetLfsAddress,
     SetAgentNotes(bool),
+    Cleanup(CleanupAction),
 }
 
 super::enum_metadata! {
@@ -230,6 +233,7 @@ pub struct RepositorySettingsModel {
     agent_choice_loaded: bool,
     active_agent_runs: usize,
     pub reviews: ReviewSettingsForm,
+    pub cleanup: AgentCleanup,
     tool_permissions: Option<AgentToolSettings>,
     tool_permissions_saving: bool,
     tool_permissions_revision: u64,
@@ -238,6 +242,7 @@ pub struct RepositorySettingsModel {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingChange {
+    DiscardWorktree(AgentRunId),
     Revoke(String),
     Disconnect(String),
     RemoveTracker(String),
@@ -306,11 +311,13 @@ impl RepositorySettingsModel {
     pub fn open(&mut self, tab: RepositorySettingsTab) {
         self.tab = Some(tab);
         self.pending_change = None;
+        self.cleanup.cancel();
     }
 
     pub fn close(&mut self) {
         self.tab = None;
         self.pending_change = None;
+        self.cleanup.cancel();
     }
 
     pub fn set_authorizing(&mut self, authorizing: bool) {
@@ -567,6 +574,12 @@ impl RepositorySettingsModel {
         self.pending_change = Some(PendingChange::RemoveTracker(connection_id.to_owned()));
     }
 
+    pub fn request_discard(&mut self, run_id: AgentRunId) {
+        if self.cleanup.worktree(run_id).is_some_and(|kept| !kept.in_use) {
+            self.pending_change = Some(PendingChange::DiscardWorktree(run_id));
+        }
+    }
+
     pub fn cancel_revoke(&mut self) {
         self.pending_change = None;
     }
@@ -578,6 +591,7 @@ impl RepositorySettingsModel {
         let present = match &change {
             PendingChange::Revoke(identity) => self.grant(identity).is_some(),
             PendingChange::Disconnect(_) => true,
+            PendingChange::DiscardWorktree(run_id) => self.cleanup.worktree(*run_id).is_some(),
             PendingChange::RemoveTracker(id) => self.tracker(id).is_some(),
             PendingChange::StopActiveAgentRuns => self.active_agent_runs > 0,
         };
@@ -604,6 +618,15 @@ impl RepositorySettingsModel {
             }),
             PendingChange::RemoveTracker(id) => {
                 Some(ManagementConfirmation::remove_tracker(self.tracker(id)?.label.clone()))
+            }
+            PendingChange::DiscardWorktree(run_id) => {
+                let kept = self.cleanup.worktree(*run_id)?;
+                Some(ManagementConfirmation {
+                    title: copy::KEPT_DISCARD_TITLE,
+                    warning: copy::KEPT_DISCARD_WARNING,
+                    confirm: copy::KEPT_DISCARD,
+                    subject: kept.path.display().to_string(),
+                })
             }
             PendingChange::StopActiveAgentRuns => {
                 Some(ManagementConfirmation::stop_active_agent_runs(self.active_agent_runs))

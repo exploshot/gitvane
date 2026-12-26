@@ -122,11 +122,14 @@ use providers::contract::time::SystemClock;
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::lfs::LfsProgress;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
-use shared_errors::{Error, JobCancellationCause, Result, RunHostUnavailableReason};
+use shared_errors::{
+    Error, InvalidRequestSite, JobCancellationCause, Result, RunHostUnavailableReason,
+};
 use shared_types::DependencyInsightSettings;
 use shared_types::RepositoryAgentChoice;
 use shared_types::WorktreeStateRead;
 use shared_types::agent_bus::BusReviewBridge;
+use shared_types::agent_history::PoolHistoryRetentionSettings;
 use shared_types::dependency_policy::DependencyPolicyState;
 use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowPackage};
@@ -190,7 +193,9 @@ use tokio::task::JoinHandle;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_commit_marks::{LoadedCommitMarks, agent_commit_marks};
 use workspace_runtime::agent_leases::parse_agent_lease_id;
-use workspace_runtime::agent_runs::{IsolationPreflight, RunServices};
+use workspace_runtime::agent_runs::{
+    IsolationPreflight, KeptWorktree, RunServices, directory_bytes,
+};
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::build_window::{DueBuildReport, run_all_due_builds};
@@ -1601,6 +1606,61 @@ impl RepositoryRuntime {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
             Ok(active_agent_runs(&cell, &session, path).await?.len())
+        })
+    }
+
+    pub fn agent_cleanup(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<(PoolHistoryRetentionSettings, Vec<KeptWorktree>)> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            let services = resolve_run_services(&cell, &session)?;
+            let path = path
+                .into_os_string()
+                .into_string()
+                .map_err(|_| Error::invalid_agent_run(InvalidRequestSite::PathNotUtf8))?;
+            Ok((services.history_retention()?, services.kept_worktrees(path).await?))
+        })
+    }
+
+    pub fn save_history_retention(
+        &self,
+        settings: PoolHistoryRetentionSettings,
+    ) -> RuntimeFuture<()> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            resolve_run_services(&cell, &session)?.set_history_retention(settings).await
+        })
+    }
+
+    pub fn discard_kept_worktree(&self, run_id: AgentRunId) -> RuntimeFuture<()> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            resolve_run_services(&cell, &session)?.discard_kept_worktree(run_id).await?;
+            Ok(())
+        })
+    }
+
+    pub fn kept_worktree_sizes(
+        &self,
+        kept: Vec<(AgentRunId, PathBuf)>,
+        cancel: Arc<AtomicBool>,
+    ) -> RuntimeFuture<Vec<(AgentRunId, Option<u64>)>> {
+        self.on_session(move |_| {
+            workspace_runtime::blocking::run_blocking("measure_kept_worktrees", move || {
+                Ok(kept
+                    .into_iter()
+                    .filter_map(|(run_id, path)| match directory_bytes(&path, &cancel) {
+                        Ok(Some(bytes)) => Some((run_id, Some(bytes))),
+                        Ok(None) => None,
+                        Err(error) => {
+                            tracing::warn!(%error, "a kept worktree could not be measured");
+                            Some((run_id, None))
+                        }
+                    })
+                    .collect())
+            })
         })
     }
 

@@ -192,7 +192,7 @@ fn history_tab_and_escape_return_from_stash_to_graph() {
 fn branches_that_went_apart_can_show_only_the_changes_since_they_split() {
     let root = tempfile::tempdir().expect("root");
     let repository = repository_mount::init_repository(root.path());
-    let file = |name: &str| vec![(name.to_owned(), "text\n".to_owned())];
+    let file = |name: &str| vec![(name.to_owned(), format!("{name}\n"))];
     repository_mount::commit_files(&repository, &file("base.rs"), "baseline");
     git_fixture::git(&repository, &["branch", "other"]);
     repository_mount::commit_files(&repository, &file("ours.rs"), "ours");

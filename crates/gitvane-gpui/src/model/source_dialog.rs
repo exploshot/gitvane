@@ -20,6 +20,7 @@ use workspace_runtime::local_clone::clone_folder_is_missing;
 use workspace_runtime::recent_repositories::ReconnectableRemoteRecent;
 
 use crate::copy;
+use crate::messages::failure_detail;
 
 const PATH_SEPARATOR: char = '/';
 const URL_PATH_SEPARATORS: [char; 2] = ['/', ':'];
@@ -286,7 +287,7 @@ impl SourceForm {
         }
         let url = match CloneUrl::try_from(text.to_owned()) {
             Ok(url) => url,
-            Err(error) => return copy::clone_url_invalid(&error),
+            Err(error) => return failure_detail(&error),
         };
         let transport = match url.transport() {
             CloneTransport::Ssh => copy::CLONE_HINT_SSH,

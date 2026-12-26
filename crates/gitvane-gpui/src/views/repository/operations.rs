@@ -531,12 +531,28 @@ impl RepositoryView {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(reason) = mutation_unavailable_reason(error) {
-            self.mark_unavailable(reason, cx);
-        }
+        self.mark_if_unavailable(error, cx);
         self.messages
             .update(cx, |messages, cx| messages.push_error_with_action(summary, error, action, cx));
         cx.notify();
+    }
+
+    fn report_explained_error(
+        &mut self,
+        summary: &'static str,
+        error: &Error,
+        cx: &mut Context<Self>,
+    ) {
+        self.mark_if_unavailable(error, cx);
+        self.messages
+            .update(cx, |messages, cx| messages.push_explained_error(summary, error, None, cx));
+        cx.notify();
+    }
+
+    fn mark_if_unavailable(&mut self, error: &Error, cx: &mut Context<Self>) {
+        if let Some(reason) = mutation_unavailable_reason(error) {
+            self.mark_unavailable(reason, cx);
+        }
     }
 
     pub(super) fn retry_action(
@@ -702,7 +718,7 @@ impl RepositoryView {
                                 view.open_discard_prompt(prompt, cx)
                             }
                             _ => {
-                                view.report_operation_error(failure, &error, cx);
+                                view.report_explained_error(failure, &error, cx);
                                 if !matches!(view.state, RepositoryState::Unavailable(_)) {
                                     view.reload(cx);
                                     view.reread_conflicts(cx);

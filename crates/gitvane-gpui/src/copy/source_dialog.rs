@@ -1,3 +1,4 @@
+use shared_errors::RemoteCloneRefusal;
 use shared_types::remote_clone::{CloneFailure, CloneTransport};
 
 pub const SOURCE_MENU: &str = "More ways to add a repository";
@@ -98,8 +99,32 @@ pub fn clone_hint_forge_unrecognised(transport: &str) -> String {
     format!("{transport} · forge not recognised")
 }
 
-pub fn clone_url_invalid(error: &impl std::fmt::Display) -> String {
-    format!("Not a cloneable URL: {error}")
+pub fn clone_refusal(reason: &RemoteCloneRefusal) -> &'static str {
+    match reason {
+        RemoteCloneRefusal::UnsupportedTransport => {
+            "This kind of address is not supported. Use https://, ssh://, git@host:owner/name, \
+             file:// or a folder path."
+        }
+        RemoteCloneRefusal::InvalidUrl => {
+            "This is not a complete repository address. Use https://, ssh://, \
+             git@host:owner/name or a folder path."
+        }
+        RemoteCloneRefusal::EmbeddedCredentials => {
+            "Remove the user name and password from the address."
+        }
+        RemoteCloneRefusal::InvalidDestination => "Choose another destination folder or name.",
+        RemoteCloneRefusal::ConsentDeclined => "The destination folder was not confirmed.",
+        RemoteCloneRefusal::JobCapacity => {
+            "Too many clones are running. Wait for one to finish, then retry."
+        }
+        RemoteCloneRefusal::InvalidSchemaVersion
+        | RemoteCloneRefusal::InvalidFrame
+        | RemoteCloneRefusal::StaleSequence
+        | RemoteCloneRefusal::StageRegressed
+        | RemoteCloneRefusal::TerminalAlreadyDelivered => {
+            "Progress of the clone was lost. Check the destination folder before retrying."
+        }
+    }
 }
 
 pub const CLONE_CHECKOUT_FAILED: &str = "The repository was cloned, but its files could not be checked out. Open it and retry the checkout.";

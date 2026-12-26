@@ -138,8 +138,7 @@ fn local_validation_keeps_its_own_failure_detail() {
 
     let error = Error::Validation { reason: copy::PR_STATE_NOT_QUERYABLE.to_owned() };
     assert_eq!(provider_failure_detail(&error, 1_800_000_000), None);
-    assert_eq!(failure_detail(&error), error.to_string());
-    assert!(failure_detail(&error).contains(copy::PR_STATE_NOT_QUERYABLE));
+    assert_eq!(failure_detail(&error), copy::PR_STATE_NOT_QUERYABLE);
     let provider = Error::Provider {
         provider: "untrusted provider identity".to_owned(),
         detail: "untrusted provider detail".to_owned(),

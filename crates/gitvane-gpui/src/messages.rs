@@ -122,9 +122,30 @@ pub fn failure_detail(error: &Error) -> String {
         copy::AGENT_RUNS_RERUN_FLOW_OWNED.to_owned()
     } else if let Error::SwitchMutationRefused { reason, .. } = error {
         copy::switch_refusal_detail(reason)
+    } else if let Some(sentence) = refusal_sentence(error) {
+        sentence
     } else {
         error.to_string()
     }
+}
+
+pub fn refusal_sentence(error: &Error) -> Option<String> {
+    Some(match error {
+        Error::RemoteClone { reason } => copy::clone_refusal(reason).to_owned(),
+        Error::BranchIntegration { reason } => copy::integration_refusal(reason),
+        Error::Validation { reason } => reason.clone(),
+        Error::Commit { detail, .. } => detail.clone(),
+        Error::RemoteProtocol { .. } | Error::RemoteTransport { .. } => {
+            copy::REMOTE_LINK_BROKEN.to_owned()
+        }
+        Error::AutomaticFetchRefused { reason, .. } => reason.to_string(),
+        Error::StashMutationRefused { reason, .. } => reason.to_string(),
+        Error::BranchFastForwardRefused { branch_name, detail }
+        | Error::BranchMutationRefused { branch_name, detail } => {
+            copy::branch_refusal(branch_name, detail)
+        }
+        _ => return None,
+    })
 }
 
 fn root_cause(error: &Error) -> &Error {
@@ -160,7 +181,7 @@ pub fn command_failure(summary: &str, remote: Option<&str>, error: &Error) -> Co
         None => reason,
     };
     let short = next_step_reason(cause);
-    let next_step = short.is_some();
+    let next_step = short.is_some() || refusal_sentence(cause).is_some();
     let summary = match short {
         Some(short) => copy::failed_because(summary, short),
         None => summary.to_owned(),
@@ -688,6 +709,9 @@ impl MessageCentre {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
+        if refusal_sentence(root_cause(error)).is_some() {
+            return self.push_explained_error(summary, error, action, cx);
+        }
         if let Error::CredentialStoreUnavailable { reason } = error
             && reason.is_unanswered()
         {
@@ -700,6 +724,18 @@ impl MessageCentre {
                 action,
                 cx,
             );
+        }
+    }
+
+    pub fn push_explained_error(
+        &mut self,
+        summary: impl Into<SharedString>,
+        error: &Error,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) {
+        if !is_superseded(error) {
+            self.push_next_step(summary, failure_detail(root_cause(error)), action, cx);
         }
     }
 

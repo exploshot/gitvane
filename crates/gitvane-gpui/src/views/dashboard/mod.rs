@@ -869,7 +869,8 @@ impl Notice {
             _ => summary,
         };
         let detail = Some(crate::messages::failure_detail(error));
-        Self { summary: summary.into(), detail, next_step: false, action: None }
+        let next_step = crate::messages::refusal_sentence(error).is_some();
+        Self { summary: summary.into(), detail, next_step, action: None }
     }
 
     fn removed_without_undo(entry: RecentRepositoryEntry) -> Self {

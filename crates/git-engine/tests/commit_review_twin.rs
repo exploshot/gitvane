@@ -1,12 +1,15 @@
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
 use git_engine::{
-    MergeStatus, StructuralPolicy, amend_commit, continue_merge, create_commit, create_tag,
-    start_merge,
+    MergeStatus, StructuralPolicy, abort_merge_recovery, amend_commit, continue_merge,
+    create_commit, create_tag, discard_merge_recovery, merge_recovery_state, pull_branch,
+    resume_merge, start_merge,
 };
 use git2::Repository;
 use shared_errors::Error;
-use shared_types::{SwitchReturnStatus, TagAnnotation, TagCreateRequest};
+use shared_types::{
+    PullPolicy, PullRequest, PullStatus, SwitchReturnStatus, TagAnnotation, TagCreateRequest,
+};
 
 use crate::commit_twin::{
     FILE, MESSAGE, OTHER, POLICY, PREPARING_PHASE_SINCE, build_twin, child, fixture, hook, request,
@@ -19,6 +22,7 @@ use crate::common::git_twin::{
 };
 use crate::common::git_version::{Version, running_git_version};
 use crate::common::script_fixture::write_executable;
+use crate::pull::Credentials;
 
 const LOCAL: &str = "local.txt";
 const STAGED: &str = "staged.txt";
@@ -68,6 +72,7 @@ fn assert_same_outcome(twin: &TwinRepos) {
 #[derive(Clone, Copy, Debug)]
 enum Finish {
     CleanMerge,
+    FastForward,
     Continue,
     Commit,
 }
@@ -78,12 +83,15 @@ fn a_finished_merge_gives_the_saved_changes_back() {
     if child() {
         return;
     }
-    for finish in [Finish::CleanMerge, Finish::Continue, Finish::Commit] {
+    for finish in [Finish::CleanMerge, Finish::FastForward, Finish::Continue, Finish::Commit] {
         for clashes in [false, true] {
             let name = format!("merge-autostash-{finish:?}-{clashes}");
-            let stops = !matches!(finish, Finish::CleanMerge);
+            let stops = matches!(finish, Finish::Continue | Finish::Commit);
             let twin = build_twin(&name, |path| {
                 diverged(path, stops, clashes);
+                if matches!(finish, Finish::FastForward) {
+                    run_git(path, &["reset", "--quiet", "--hard", "HEAD~1"], true);
+                }
                 fs::write(path.join(LOCAL), LOCAL_EDIT).unwrap();
                 if !clashes {
                     save(path, STAGED, "staged\n");
@@ -95,7 +103,9 @@ fn a_finished_merge_gives_the_saved_changes_back() {
                 }
             });
             let arguments: &[&str] = match finish {
-                Finish::CleanMerge => &["merge", "--quiet", "--no-edit", SIDE],
+                Finish::CleanMerge | Finish::FastForward => {
+                    &["merge", "--quiet", "--no-edit", SIDE]
+                }
                 Finish::Continue => &["merge", "--continue"],
                 Finish::Commit => &["commit", "--quiet", "-m", MESSAGE],
             };
@@ -104,7 +114,7 @@ fn a_finished_merge_gives_the_saved_changes_back() {
                 &twin,
                 |path| {
                     let merged = match finish {
-                        Finish::CleanMerge => {
+                        Finish::CleanMerge | Finish::FastForward => {
                             start_merge(path, SIDE, false, None, POLICY, StructuralPolicy::Disabled)
                         }
                         Finish::Continue => {
@@ -154,6 +164,90 @@ fn a_refused_commit_leaves_the_saved_changes_waiting() {
     run_git(&twin.git_path, &["commit", "--quiet", "-m", MESSAGE], false);
     assert!(twin.gitvane.path().join(AUTOSTASH).exists());
     assert_same_outcome(&twin);
+}
+
+// see NGG-4248
+#[test]
+fn a_clean_merge_refused_by_a_hook_stays_open_with_the_saved_changes() {
+    if child() {
+        return;
+    }
+    for name in ["pre-merge-commit", "commit-msg"] {
+        let twin = build_twin(&format!("merge-refused-{name}"), |path| {
+            diverged(path, false, false);
+            fs::write(path.join(LOCAL), LOCAL_EDIT).unwrap();
+            run_git(path, &["config", "merge.autostash", "true"], true);
+            hook(path, name, "#!/bin/sh\nexit 1\n");
+        });
+        let path = twin.gitvane_path.to_str().unwrap();
+        assert!(start_merge(path, SIDE, false, None, POLICY, StructuralPolicy::Disabled).is_err());
+        run_git(&twin.git_path, &["merge", "--quiet", "--no-edit", SIDE], false);
+        assert!(twin.gitvane.path().join(AUTOSTASH).exists(), "{name}");
+        assert_same_outcome(&twin);
+        for repo in [&twin.gitvane, &twin.git] {
+            hook(repo.workdir().unwrap(), name, "#!/bin/sh\nexit 0\n");
+        }
+        run_twin(&twin, |path| resume(path, false), &["merge", "--continue"]);
+        assert_eq!(fs::read_to_string(twin.gitvane_path.join(LOCAL)).unwrap(), LOCAL_EDIT);
+        assert_same_outcome(&twin);
+    }
+}
+
+fn resume(path: &str, clashes: bool) {
+    let state = merge_recovery_state(path).unwrap();
+    let session = state.session().unwrap();
+    let merged =
+        resume_merge(path, session, &[], None, POLICY, StructuralPolicy::Disabled).unwrap();
+    assert!(matches!(merged.status, MergeStatus::Merged));
+    assert_eq!(merged.local_changes.is_some(), clashes);
+}
+
+// see NGG-4248
+#[test]
+fn a_stopped_merge_with_saved_changes_can_be_ended_from_the_app() {
+    if child() {
+        return;
+    }
+    let build = |name: &str, clashes: bool| {
+        build_twin(name, |path| {
+            diverged(path, true, clashes);
+            fs::write(path.join(LOCAL), LOCAL_EDIT).unwrap();
+            run_git(path, &["config", "merge.autostash", "true"], true);
+            stopped_merge(path, SIDE);
+            assert!(path.join(".git").join(AUTOSTASH).exists(), "{name}");
+        })
+    };
+    for clashes in [false, true] {
+        let twin = build(&format!("recovery-continue-{clashes}"), clashes);
+        run_twin(&twin, |path| resume(path, clashes), &["merge", "--continue"]);
+        assert_eq!(twin.gitvane.find_reference(STASH).is_ok(), clashes);
+        assert_same_outcome(&twin);
+    }
+    let twin = build("recovery-abort", true);
+    run_twin(
+        &twin,
+        |path| {
+            let state = merge_recovery_state(path).unwrap();
+            let ended = abort_merge_recovery(path, state.session().unwrap(), POLICY).unwrap();
+            assert!(ended.local_changes.is_none());
+        },
+        &["merge", "--abort"],
+    );
+    assert_eq!(fs::read_to_string(twin.gitvane_path.join(LOCAL)).unwrap(), LOCAL_EDIT);
+    assert_same_outcome(&twin);
+
+    let twin = build("recovery-discard", true);
+    let path = twin.gitvane_path.to_str().unwrap();
+    let state = merge_recovery_state(path).unwrap();
+    let ended = discard_merge_recovery(path, state.session().unwrap(), POLICY, false, &[]).unwrap();
+    run_git(&twin.git_path, &["reset", "--quiet", "--hard"], true);
+    let kept = ended.local_changes.unwrap();
+    assert_eq!(kept.status, SwitchReturnStatus::Kept);
+    assert_eq!(kept.stash_oid, twin.gitvane.refname_to_id(STASH).unwrap().to_string());
+    for path in [&twin.gitvane_path, &twin.git_path] {
+        let saved = real_git_output(path, &["show", "refs/stash:local.txt"]);
+        assert_eq!(saved.stdout, LOCAL_EDIT.as_bytes());
+    }
 }
 
 const ENVIRONMENT_HOOK: &str = "#!/bin/sh
@@ -206,7 +300,7 @@ fn hooks_get_the_environment_git_gives_them() {
     if child() {
         return;
     }
-    let cases: [(&str, &[&str], &[&str]); 5] = [
+    let cases: [(&str, &[&str], &[&str]); 6] = [
         ("commit", &["commit", "--quiet", "-m", MESSAGE], &["pre-commit", "post-commit"]),
         (
             "amend",
@@ -219,6 +313,7 @@ fn hooks_get_the_environment_git_gives_them() {
             &["merge", "--quiet", "--no-edit", SIDE],
             &["pre-merge-commit", "commit-msg", "post-merge"],
         ),
+        ("fast-forward", &["merge", "--quiet", SIDE], &["post-merge"]),
         (
             "continue",
             &["merge", "--continue"],
@@ -231,6 +326,10 @@ fn hooks_get_the_environment_git_gives_them() {
         let twin = build_twin(&format!("hook-environment-{name}"), |path| {
             match name {
                 "merge" => diverged(path, false, false),
+                "fast-forward" => {
+                    diverged(path, false, false);
+                    run_git(path, &["reset", "--quiet", "--hard", "HEAD~1"], true);
+                }
                 "continue" => {
                     diverged(path, true, false);
                     stopped_merge(path, SIDE);
@@ -246,7 +345,7 @@ fn hooks_get_the_environment_git_gives_them() {
         let ours = at(&twin.gitvane_path);
         let path = ours.to_str().unwrap();
         match name {
-            "merge" => {
+            "merge" | "fast-forward" => {
                 start_merge(path, SIDE, false, None, POLICY, StructuralPolicy::Disabled).unwrap();
             }
             "continue" => {
@@ -265,6 +364,62 @@ fn hooks_get_the_environment_git_gives_them() {
             assert!(theirs.iter().any(|line| line.starts_with(hook)), "{name}: git ran {hook}");
         }
         assert_eq!(ours, theirs, "{name}");
+    }
+}
+
+// see NGG-4248
+#[test]
+fn a_fast_forward_pull_runs_post_merge() {
+    if child() {
+        return;
+    }
+    for edited in [false, true] {
+        let twin = build_twin(&format!("pull-post-merge-{edited}"), |path| {
+            diverged(path, false, false);
+            run_git(path, &["reset", "--quiet", "--hard", "HEAD~1"], true);
+            run_git(path, &["clone", "--quiet", "--bare", ".", ".git/upstream.git"], true);
+            run_git(path, &["push", "--quiet", ".git/upstream.git", "side:main"], true);
+            let upstream = path.join(".git/upstream.git");
+            run_git(path, &["remote", "add", "origin", upstream.to_str().unwrap()], true);
+            run_git(path, &["config", "branch.main.remote", "origin"], true);
+            run_git(path, &["config", "branch.main.merge", "refs/heads/main"], true);
+            run_git(path, &["config", "pull.ff", "only"], true);
+            if edited {
+                fs::write(path.join(LOCAL), LOCAL_EDIT).unwrap();
+            }
+            trace_environment(path, &path.join(".git"));
+        });
+        let request = PullRequest {
+            target: None,
+            expected_branch: None,
+            policy: PullPolicy::FastForwardOnly,
+        };
+        run_twin(
+            &twin,
+            |path| {
+                let pulled = pull_branch(
+                    path,
+                    &request,
+                    &Credentials::default(),
+                    &|| false,
+                    POLICY,
+                    StructuralPolicy::Disabled,
+                )
+                .unwrap();
+                assert_eq!(pulled.status, PullStatus::FastForwarded);
+            },
+            &["pull"],
+        );
+        let merged = |repo: &Repository, root: &Path| {
+            let mut lines = environments(repo.path(), root);
+            lines.retain(|line| line.starts_with("post-merge "));
+            lines
+        };
+        let theirs = merged(&twin.git, &twin.git_path);
+        assert_eq!(theirs.len(), 1, "{theirs:?}");
+        assert_eq!(merged(&twin.gitvane, &twin.gitvane_path), theirs);
+        assert_head_matches(&twin);
+        assert_worktree_matches(&twin);
     }
 }
 

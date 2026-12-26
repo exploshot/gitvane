@@ -1988,7 +1988,9 @@ fn dispatch_mutation(
                 },
                 |result| matches!(result, MutationResult::StartMerge(outcome) if matches!(outcome.status, shared_types::MergeStatus::Merged | shared_types::MergeStatus::UpToDate)),
             ).map(|(mut result, local_changes)| {
-                if let MutationResult::StartMerge(outcome) = &mut result {
+                if let MutationResult::StartMerge(outcome) = &mut result
+                    && local_changes.is_some()
+                {
                     outcome.local_changes = local_changes;
                 }
                 result

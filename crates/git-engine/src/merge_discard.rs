@@ -4,12 +4,16 @@ use std::path::Path;
 
 use git2::{ErrorCode, ObjectType, Repository, RepositoryState};
 use shared_errors::Error;
-use shared_types::{DiscardOperation, MergeCleanup, MergeOutcome, MergeStatus};
+use shared_types::{
+    DiscardOperation, MergeCleanup, MergeOutcome, MergeStatus, SwitchReturnOutcome,
+    SwitchReturnStatus,
+};
 
 use crate::discard::{DiscardRequest, Files, capture_around, marked_changes};
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::merge::{head_oid, process_error, remove_structural_merge_record};
 use crate::open_change::OpenChange;
+use crate::operation_state::{STASH_REF, has_merge_autostash};
 use crate::repository::{git_err, open_repository};
 use crate::reset::{PathSet, diff_paths, reset_hard_affected_paths, resized_paths};
 
@@ -33,6 +37,7 @@ pub(crate) fn discard_merge(
     if repo.state() != RepositoryState::Merge {
         return Err(Error::Validation { reason: NOT_IN_MERGE.to_owned() });
     }
+    let saved = has_merge_autostash(&repo)?;
     let merged = untouched_merge_paths(&mut repo)?;
     let head_tree = repo.head().and_then(|head| head.peel_to_tree()).map_err(git_error)?;
     let (mut workdir_paths, mut staged_paths) =
@@ -66,8 +71,16 @@ pub(crate) fn discard_merge(
     if repo.state() != RepositoryState::Clean {
         return Err(process_error(MERGE_STATE_REMAINS.to_owned()));
     }
+    let local_changes =
+        saved.then(|| repo.refname_to_id(STASH_REF)).transpose().map_err(git_error)?.map(|stash| {
+            SwitchReturnOutcome {
+                stash_oid: stash.to_string(),
+                status: SwitchReturnStatus::Kept,
+                detail: None,
+            }
+        });
     let outcome = MergeOutcome {
-        local_changes: None,
+        local_changes,
         status: MergeStatus::Aborted,
         head_oid: head_oid(&repo)?,
         structurally_resolved_paths: Vec::new(),

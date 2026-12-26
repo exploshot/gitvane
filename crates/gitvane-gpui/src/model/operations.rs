@@ -7,7 +7,7 @@ use shared_types::{
     BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview,
     BranchIntegrationRequest, BranchIntegrationSession, BranchIntegrationSettings, BranchRef,
     CommitOutcome, IntegrationLeftover, MergeRecoveryToken, MergeStatus, RebaseAction,
-    RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase,
+    RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase, SwitchReturnOutcome,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -520,6 +520,15 @@ pub fn integration_leftover(result: &MutationResult) -> Option<&IntegrationLefto
     match result {
         MutationResult::ContinueBranchIntegrationMerge(outcome)
         | MutationResult::ContinueBranchIntegrationRebase(outcome) => outcome.leftover(),
+        _ => None,
+    }
+}
+
+pub fn merge_local_changes(result: &MutationResult) -> Option<&SwitchReturnOutcome> {
+    match result {
+        MutationResult::StartMerge(merge)
+        | MutationResult::ContinueMerge(merge)
+        | MutationResult::AbortMerge(merge) => merge.local_changes.as_ref(),
         _ => None,
     }
 }

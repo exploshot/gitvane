@@ -6,8 +6,8 @@ use gitvane_gpui::model::{
     ConflictScope, ConflictSide, ConflictsModel, HistoryReorder, HunkChoice, HunkState,
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
     OperationRefusal, OperationsModel, RebaseDraft, ReorderOutcome, ReorderReason, RepositoryData,
-    StepMove, classify_results, ends_conflicts, finish_plan, mutation_unavailable_reason,
-    recovery_plan, submit_plan,
+    StepMove, classify_results, ends_conflicts, finish_plan, merge_local_changes,
+    mutation_unavailable_reason, recovery_plan, submit_plan,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::history_reorder::{
@@ -20,7 +20,8 @@ use shared_types::{
     MergeOutcome, MergeRecoveryToken, MergeStatus, RebaseAction, RebaseExecution, RebasePause,
     RebasePlan, RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase,
     RebaseRecoveryUnavailable, RebaseRecoveryUnavailableReason, RebaseStep,
-    RepositoryUnavailableReason, WorktreeUnavailableReason,
+    RepositoryUnavailableReason, SwitchReturnOutcome, SwitchReturnStatus,
+    WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -446,6 +447,31 @@ fn merge_result(status: MergeStatus) -> MutationResult {
         cleanup: MergeCleanup::default(),
         discard: DiscardCaptureOutcome::default(),
     })
+}
+
+// see NGG-4248
+#[test]
+fn every_way_to_end_a_merge_tells_about_the_saved_changes() {
+    let mut told = 0;
+    for wrap in
+        [MutationResult::StartMerge, MutationResult::ContinueMerge, MutationResult::AbortMerge]
+    {
+        let MutationResult::StartMerge(mut merge) = merge_result(MergeStatus::Merged) else {
+            panic!("merge_result must be a merge");
+        };
+        assert!(merge_local_changes(&wrap(merge.clone())).is_none());
+        merge.local_changes = Some(SwitchReturnOutcome {
+            stash_oid: FEATURE_OID.to_owned(),
+            status: SwitchReturnStatus::Kept,
+            detail: None,
+        });
+        let result = wrap(merge);
+        let line = copy::local_changes_detail(merge_local_changes(&result).unwrap());
+        assert!(line.contains(&FEATURE_OID[..7]), "{line}");
+        told += 1;
+    }
+    assert_eq!(told, 3);
+    assert!(merge_local_changes(&rebase_result(false)).is_none());
 }
 
 fn rebase_result(paused: bool) -> MutationResult {

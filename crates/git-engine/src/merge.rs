@@ -45,6 +45,7 @@ const STRUCTURAL_INDEX_ENTRY_MISSING: &str = "structurally resolved path is abse
 const MERGE_AUTOSTASH_KEY: &str = "merge.autostash";
 const MERGE_STRATEGY_REFLOG: &str = "Merge made by the 'ort' strategy.";
 const DETACHED_HEAD_EXPRESSION: &str = "HEAD";
+pub(crate) const PULL: &str = "pull";
 const AUTOSTASH_CONFLICT: &str =
     "the saved changes did not apply cleanly; they are also kept in the stash";
 const COMMIT_CLEANUP_KEY: &str = "commit.cleanup";
@@ -99,7 +100,7 @@ fn run_merge(
         return Err(Error::Validation { reason: INVALID_MESSAGE.to_owned() });
     }
     let change = OpenChange::begin(MERGE)?;
-    let _environment = merge_hook_environment(revision);
+    let _environment = hook_reflog_action(format!("{MERGE} {revision}"));
     let mut repo = crate::caller_config::open(repo_path, environment)?;
     crate::promisor::attach(&repo, environment)?;
     if repository_operation_in_progress(&repo)? {
@@ -159,7 +160,9 @@ fn run_merge(
     let mut outcome = match attempt {
         Ok(outcome) => outcome,
         Err(error) => {
-            apply_pending_merge_autostash(&mut repo, environment)?;
+            if repo.state() != RepositoryState::Merge {
+                apply_pending_merge_autostash(&mut repo, environment)?;
+            }
             return Err(error);
         }
     };
@@ -226,11 +229,9 @@ pub(crate) fn apply_pending_merge_autostash(
     }
 }
 
-fn merge_hook_environment(revision: &str) -> HookEnvironment {
-    let action = std::env::var_os(GIT_REFLOG_ACTION_ENV)
-        .is_none()
-        .then(|| (GIT_REFLOG_ACTION_ENV, format!("{MERGE} {revision}").into()));
-    HookEnvironment::add(action)
+pub(crate) fn hook_reflog_action(action: String) -> HookEnvironment {
+    let unset = std::env::var_os(GIT_REFLOG_ACTION_ENV).is_none();
+    HookEnvironment::add(unset.then(|| (GIT_REFLOG_ACTION_ENV, action.into())))
 }
 
 fn resolve_target(repo: &Repository, revision: &str) -> Result<Oid, Error> {
@@ -267,6 +268,7 @@ fn fast_forward_to(
     // A plain lock+set_target never compared the old value, so a concurrent
     // mover's commit could be silently overwritten; see NGG-4248.
     crate::ref_transaction::update(repo, environment, ref_name, Some(target), before, reflog)?;
+    run_post_merge_hook(repo, environment)?;
     Ok(MergeOutcome {
         local_changes: None,
         status: MergeStatus::Merged,
@@ -285,6 +287,7 @@ pub(crate) fn fast_forward_merge(
     environment: GitEnvironmentPolicy,
 ) -> Result<bool, Error> {
     let change = OpenChange::begin(MERGE)?;
+    let _environment = hook_reflog_action(PULL.to_owned());
     let repo = open_repository(repo_path)?;
     let head = repo.head().map_err(|error| git_err(MERGE, error))?;
     if head.name().map_err(|error| git_err(MERGE, error))? != branch_ref
@@ -312,6 +315,7 @@ pub(crate) fn fast_forward_merge(
     let head = repo.head().map_err(|error| git_err(MERGE, error))?;
     let moved = head.name().map_err(|error| git_err(MERGE, error))? == branch_ref
         && head.target() == Some(target);
+    run_post_merge_hook(&repo, environment)?;
     change.complete();
     Ok(moved)
 }
@@ -433,7 +437,10 @@ fn true_merge(
     })
 }
 
-fn run_post_merge_hook(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<(), Error> {
+pub(crate) fn run_post_merge_hook(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
     let call = HookCall {
         name: HookName::PostMerge,
         arguments: vec![std::ffi::OsString::from("0")],

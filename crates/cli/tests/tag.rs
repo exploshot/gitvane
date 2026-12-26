@@ -99,7 +99,10 @@ fn tag_create_signed_matches_git_with_isolated_signer_and_hooks() {
             "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$(dirname \"$0\")/signer-args\"\ncat > \"$(dirname \"$0\")/signed-input\"\nprintf '[GNUPG:] SIG_CREATED D 1 00 0 0 0\\n' >&2\nprintf '%s\\n' '-----BEGIN PGP SIGNATURE-----' 'dGVzdA==' '-----END PGP SIGNATURE-----'\n",
         );
         let hook = fixture.repo.path().join("hooks/reference-transaction");
-        write_script(&hook, "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$(dirname \"$0\")/trace\"\n");
+        write_script(
+            &hook,
+            "#!/bin/sh\n[ \"$1\" = preparing ] || printf '%s\\n' \"$1\" >> \"$(dirname \"$0\")/trace\"\n",
+        );
         test_support::configure_identity(&fixture.repo, common::AUTHOR, common::EMAIL);
         let mut config = fixture.repo.config().unwrap();
         config.set_str("user.signingkey", SIGNING_KEY).unwrap();

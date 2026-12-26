@@ -112,7 +112,7 @@ fn caller_pull_rebase_merges_selects_rebase_like_git() {
 }
 
 #[derive(Default)]
-struct Credentials(AtomicUsize);
+pub(crate) struct Credentials(AtomicUsize);
 impl CredentialSource for Credentials {
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
         self.0.fetch_add(1, Ordering::SeqCst);

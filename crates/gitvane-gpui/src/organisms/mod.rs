@@ -122,6 +122,7 @@ mod split_modal;
 mod stack;
 mod stash_page;
 mod status_bar;
+mod submodule_form;
 mod submodule_modal;
 mod switch_dialog;
 mod tab_strip;
@@ -337,6 +338,7 @@ pub use stack::{
 };
 pub use stash_page::{StashPage, stash_page};
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};
+pub use submodule_form::submodule_form_dialog;
 pub use submodule_modal::{SubmoduleModal, SubmoduleModalHandler, submodule_modal};
 pub use switch_dialog::{SwitchDialogHandler, switch_dialog};
 pub use tab_strip::{RepositoryTab, TabPressHandler, TabScroll, TabStrip, tab_strip};

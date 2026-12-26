@@ -4,7 +4,9 @@ use git_fixtures::commit_blob_tree;
 mod guarded_transport_execution;
 use guarded_transport_execution::execute_transport;
 use shared_errors::Error;
-use shared_types::{FetchRequest, JobId, PullPolicy, PullRequest, PullStatus, PushRequest};
+use shared_types::{
+    FetchRequest, JobId, PullPolicy, PullRequest, PullStatus, PushRequest, SubmoduleAddRequest,
+};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -181,4 +183,55 @@ fn delete_remote_branch_wire_rejects_unbounded_and_non_hex_confirmation_oids() {
     );
     assert!(outcome.clone().into_delete_remote_branch().is_ok());
     assert!(outcome.into_push_branch().is_err());
+}
+
+#[tokio::test]
+async fn a_submodule_add_runs_through_the_guarded_transport() {
+    let root = tempfile::tempdir().unwrap();
+    let source_path = root.path().canonicalize().unwrap().join("source");
+    let source = git2::Repository::init(&source_path).unwrap();
+    let head = bare_commit(&source, None, "library\n");
+    source.set_head("refs/heads/main").unwrap();
+    let path = root.path().join("parent");
+    let parent = git2::Repository::init(&path).unwrap();
+    bare_commit(&parent, None, "parent\n");
+    parent.set_head("refs/heads/main").unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let add = TransportOperation::AddSubmodule {
+        request: SubmoduleAddRequest {
+            url: source_path.to_str().unwrap().to_owned(),
+            path: "vendor/lib".to_owned(),
+            branch: Some("main".to_owned()),
+            resolved_url: None,
+        },
+    };
+    let wire = serde_json::to_string(&add).unwrap();
+    let decoded: TransportOperation = serde_json::from_str(&wire).unwrap();
+    let credentials = Arc::new(Credentials::default());
+
+    let added = execute_transport(
+        scope.clone(),
+        &scheduler,
+        path.clone(),
+        decoded,
+        credentials.clone(),
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert!(added.matches(&add));
+    let index = git2::Repository::open(&path).unwrap().index().unwrap();
+    assert_eq!(index.get_path(std::path::Path::new("vendor/lib"), 0).unwrap().id, head);
+    let again = execute_transport(scope, &scheduler, path, add, credentials.clone(), None).await;
+    assert!(matches!(again, Err(Error::Validation { .. })));
+    assert_eq!(credentials.0.load(Ordering::SeqCst), 0);
 }

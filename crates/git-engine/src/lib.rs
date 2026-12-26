@@ -475,10 +475,10 @@ pub use status::{
     get_status_snapshot_with_checkpoint, ignored_worktree_top_level_paths, in_progress_operations,
 };
 pub use submodules::{
-    checkout_submodule_commit, init_submodule, inspect_submodule, list_submodules,
-    remove_submodule, submodule_credential_identity, submodule_refusal_text,
-    submodule_update_source, sync_submodule_url, update_submodule_to_recorded_commit,
-    update_submodule_with_credentials,
+    add_submodule, checkout_submodule_commit, init_submodule, inspect_submodule, list_submodules,
+    remove_submodule, set_submodule_url, submodule_address, submodule_credential_identity,
+    submodule_fetch_source, submodule_refusal_text, submodule_update_source, sync_submodule_url,
+    update_submodule_to_recorded_commit, update_submodule_with_credentials,
 };
 pub use subtrees::{
     SubtreeSource, add_subtree_with_remote, list_subtrees, pull_subtree_with_remote,

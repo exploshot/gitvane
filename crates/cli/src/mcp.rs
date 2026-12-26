@@ -341,7 +341,7 @@ const EXCLUDED_REPOSITORY_TOOLS: [&str; 10] = [
     "repo.settings.show",
     "repo.settings.set",
 ];
-const EXCLUDED_OPERATOR_TOOLS: [&str; 17] = [
+const EXCLUDED_OPERATOR_TOOLS: [&str; 19] = [
     "flow.run.release",
     "account.model",
     "account.gitvane",
@@ -359,6 +359,8 @@ const EXCLUDED_OPERATOR_TOOLS: [&str; 17] = [
     "code-note.add",
     "code-note.edit",
     "code-note.remove",
+    "submodule.add",
+    "submodule.set-url",
 ];
 const LEASE_TAKE_TOOL: &str = "lease.take";
 const LOG_TOOL: &str = "log";

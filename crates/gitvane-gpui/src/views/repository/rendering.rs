@@ -239,6 +239,7 @@ impl Render for RepositoryView {
             .children(self.conflicts_leave_modal(cx))
             .children(self.unsent_modal(cx))
             .children(self.submodule_modal(cx))
+            .children(self.submodule_form(cx))
             .children(self.revision_browser_modal(cx))
             .children(self.context_panel(window, cx))
             .children(account_modal)

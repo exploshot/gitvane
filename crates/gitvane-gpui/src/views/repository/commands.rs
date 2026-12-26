@@ -379,8 +379,12 @@ impl RepositoryView {
             }
         };
         let pull_job = scheduler_job.clone().zip(cancellable).map(|(scheduler_job, kind)| {
-            let canceller =
-                pull_canceller(self.runtime.clone(), self.messages.clone(), scheduler_job, kind);
+            let canceller = transport_canceller(
+                self.runtime.clone(),
+                self.messages.clone(),
+                scheduler_job,
+                kind.cancel_failed(),
+            );
             self.jobs.update(cx, |jobs, cx| jobs.start_cancellable(kind.job(), canceller, cx))
         });
         self.commands.set_pull_job(pull_job.filter(|_| cancellable == Some(CommandKind::Pull)));
@@ -671,25 +675,9 @@ impl TransportStep<'_> {
             plan.operation.clone(),
             Some(scheduler_job.clone()),
         );
-        let settlement = loop {
-            tokio::select! {
-                biased;
-                settlement = &mut transporting => break settlement,
-                () = cx.background_executor().timer(TRANSPORT_PROGRESS_POLL) => {
-                    let reported = match self.runtime.job_progress(scheduler_job.clone()).await {
-                        Ok(progress) => jobs.update(cx, |jobs, cx| {
-                            jobs.report(started, progress.completed_units, progress.total_units, cx)
-                        }),
-                        Err(Error::JobNotFound { .. }) => continue,
-                        Err(error) => Err(error),
-                    };
-                    if let Err(error) = reported {
-                        deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
-                        break transporting.await;
-                    }
-                }
-            }
-        };
+        let tracked = (jobs, messages, started);
+        let settlement =
+            reporting_progress(self.runtime, &scheduler_job, tracked, &mut transporting, cx).await;
         let (outcome, warning) = match settlement {
             Ok(settlement) => (settlement.result, settlement.warning),
             Err(error) => (Err(error), None),
@@ -699,7 +687,35 @@ impl TransportStep<'_> {
     }
 }
 
-fn job_outcome(outcome: &Result<TransportResult>) -> JobOutcome {
+pub(super) async fn reporting_progress<T>(
+    runtime: &RepositoryRuntime,
+    scheduler_job: &JobId,
+    (jobs, messages, started): (&Entity<BackgroundJobs>, &Entity<MessageCentre>, u64),
+    working: &mut (impl Future<Output = T> + Unpin),
+    cx: &mut AsyncApp,
+) -> T {
+    loop {
+        tokio::select! {
+            biased;
+            outcome = &mut *working => return outcome,
+            () = cx.background_executor().timer(TRANSPORT_PROGRESS_POLL) => {
+                let reported = match runtime.job_progress(scheduler_job.clone()).await {
+                    Ok(progress) => jobs.update(cx, |jobs, cx| {
+                        jobs.report(started, progress.completed_units, progress.total_units, cx)
+                    }),
+                    Err(Error::JobNotFound { .. }) => continue,
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = reported {
+                    deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
+                    return working.await;
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn job_outcome(outcome: &Result<TransportResult>) -> JobOutcome {
     match outcome {
         Ok(TransportResult::Pull(pull)) if pull.status == PullStatus::Cancelled => {
             JobOutcome::Cancelled
@@ -711,18 +727,18 @@ fn job_outcome(outcome: &Result<TransportResult>) -> JobOutcome {
     }
 }
 
-fn pull_canceller(
+pub(super) fn transport_canceller(
     runtime: RepositoryRuntime,
     messages: Entity<MessageCentre>,
     scheduler_job: JobId,
-    kind: CommandKind,
+    failed: &'static str,
 ) -> JobCanceller {
     Rc::new(move |_, cx: &mut App| {
         let cancelling = runtime.cancel_job(scheduler_job.clone());
         let messages = messages.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
             if let Err(error) = cancelling.await {
-                deliver_from_task(&messages, kind.cancel_failed(), Some(error.to_string()), cx);
+                deliver_from_task(&messages, failed, Some(error.to_string()), cx);
             }
         })
         .detach();

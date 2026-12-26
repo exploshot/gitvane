@@ -365,12 +365,17 @@ pub use stack::{
 };
 
 pub mod submodule;
+pub mod submodule_address;
 
 pub use submodule::{
-    LeftBehind, SubmoduleCheckout, SubmoduleDirty, SubmoduleDirtyUnknown, SubmoduleEntry,
-    SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleIssue, SubmoduleIssueReason,
-    SubmoduleListing, SubmoduleMetadata, SubmoduleOpenFailure, SubmodulePin, SubmodulePresence,
-    SubmoduleRefusal, SubmoduleTruncation, SubmoduleUrl, SubmoduleUrlScheme,
+    LeftBehind, SubmoduleAddRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleDirtyUnknown,
+    SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleIssue,
+    SubmoduleIssueReason, SubmoduleListing, SubmoduleMetadata, SubmoduleOpenFailure, SubmodulePin,
+    SubmodulePresence, SubmoduleRefusal, SubmoduleTruncation, SubmoduleUrl, SubmoduleUrlScheme,
+};
+
+pub use submodule_address::{
+    address_without_secrets, is_relative_address, resolve_address, resolve_recorded,
 };
 
 pub mod subtree;

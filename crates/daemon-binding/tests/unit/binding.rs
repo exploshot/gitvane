@@ -1497,3 +1497,76 @@ async fn local_subtree_push_respects_destination_publication_lease() {
     binding.execute(push, Cancellation::default()).await.unwrap();
     assert!(target.find_reference("refs/heads/exported").is_ok());
 }
+
+#[tokio::test]
+async fn submodule_address_change_and_transport_update_require_a_grant_for_a_local_source() {
+    use workspace_runtime::mutations::{MutationOperation, MutationResult};
+    use workspace_runtime::transport::TransportResult;
+
+    let (destination, scope, _, binding) = fixture();
+    let binding =
+        binding.with_transport_credentials(Arc::new(providers_remote::HostSshAgent::disabled()));
+    let source = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let destination_repo = git2::Repository::open(destination.path()).unwrap();
+    commit_subtree_fixture(&destination_repo, destination.path(), "destination\n");
+    for folder in [source.path(), other.path()] {
+        let repository = git2::Repository::init(folder).unwrap();
+        commit_subtree_fixture(&repository, folder, "library\n");
+    }
+    git_engine::add_submodule(
+        destination.path().to_str().unwrap(),
+        &shared_types::SubmoduleAddRequest {
+            url: source.path().canonicalize().unwrap().to_str().unwrap().to_owned(),
+            path: SUBMODULE_PATH.to_owned(),
+            branch: None,
+            resolved_url: None,
+        },
+        &git_engine::MissingCredentialSource,
+        &|_, _| Ok(()),
+        &|_| Ok(()),
+    )
+    .unwrap();
+    let declarations = destination.path().join(".gitmodules");
+    let before = std::fs::read_to_string(&declarations).unwrap();
+    enroll(&scope, other.path());
+    let session = welcome("submodule-address-grants");
+    binding.session_opened(&session).unwrap();
+    let destination_grant =
+        binding.grant_labelled(&session.session_id, destination.path(), None).await.unwrap();
+    let change = || MutationOperation::SetSubmoduleUrl {
+        submodule_path: SUBMODULE_PATH.to_owned(),
+        url: other.path().to_str().unwrap().to_owned(),
+        resolved_url: None,
+    };
+    let denied = mutation_request(&session, destination_grant.clone(), 1, change());
+    assert!(matches!(
+        binding.execute(denied, Cancellation::default()).await,
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    assert_eq!(std::fs::read_to_string(&declarations).unwrap(), before);
+
+    let other_grant =
+        binding.grant_labelled(&session.session_id, other.path(), None).await.unwrap();
+    let allowed = mutation_request(&session, destination_grant.clone(), 2, change());
+    assert!(matches!(
+        binding.execute(allowed, Cancellation::default()).await.unwrap(),
+        RepositoryResult::Mutation(MutationResult::SetSubmoduleUrl(()))
+    ));
+
+    let update =
+        || TransportOperation::UpdateSubmodule { submodule_path: SUBMODULE_PATH.to_owned() };
+    assert!(binding.revoke_grant(&session.session_id, &other_grant).await.unwrap());
+    let denied = subtree_request(&session, destination_grant.clone(), 3, update());
+    assert!(matches!(
+        binding.execute(denied, Cancellation::default()).await,
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+
+    binding.grant_labelled(&session.session_id, other.path(), None).await.unwrap();
+    let allowed = subtree_request(&session, destination_grant, 4, update());
+    assert!(matches!(
+        binding.execute(allowed, Cancellation::default()).await.unwrap(),
+        RepositoryResult::Transport(TransportResult::UpdateSubmodule(()))
+    ));
+}

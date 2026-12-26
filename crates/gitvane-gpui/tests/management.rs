@@ -302,6 +302,7 @@ fn submodule_model(presence: SubmodulePresence) -> ManagementModel {
         entries: vec![submodule_entry(presence)],
         truncation: None,
         issues: Vec::new(),
+        address_base: None,
     }));
     model
 }
@@ -680,6 +681,7 @@ fn submodule_checkout_targets_the_selected_commit_after_confirmation() {
             entries: vec![other, entry],
             truncation: None,
             issues: Vec::new(),
+            address_base: None,
         })
     };
     model.set_submodules(listing(submodule_entry(SubmodulePresence::Present)));
@@ -769,6 +771,7 @@ fn a_pending_submodule_removal_keeps_its_path_when_the_list_is_reloaded() {
                 .collect(),
             truncation: None,
             issues: Vec::new(),
+            address_base: None,
         })
     };
     let mut model = submodule_model(SubmodulePresence::Present);

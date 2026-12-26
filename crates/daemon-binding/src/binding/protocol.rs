@@ -200,6 +200,23 @@ impl ReadHandler for DaemonReadBinding {
         let source_guard = self.mutation_source_grant(&session, &grant, &mut request.params)?;
         if let Some((_, canonical)) = &source_guard {
             match &mut request.params {
+                RepositoryOperation::Transport(TransportOperation::AddSubmodule { request }) => {
+                    if !is_relative_address(&request.url) {
+                        request.url = canonical.clone();
+                    }
+                    request.resolved_url = Some(canonical.clone());
+                }
+                RepositoryOperation::Mutation(MutationOperation::SetSubmoduleUrl {
+                    url,
+                    resolved_url,
+                    ..
+                }) => {
+                    if !is_relative_address(url) {
+                        *url = canonical.clone();
+                    }
+                    *resolved_url = Some(canonical.clone());
+                }
+                RepositoryOperation::Transport(TransportOperation::UpdateSubmodule { .. }) => {}
                 RepositoryOperation::Transport(TransportOperation::AddSubtree { request }) => {
                     pin_subtree_source(
                         canonical,
@@ -231,6 +248,15 @@ impl ReadHandler for DaemonReadBinding {
             RepositoryOperation::Mutation(MutationOperation::UpdateSubmoduleToRecordedCommit {
                 ..
             }) => source_guard.as_ref().map(|(_, source)| source.clone()),
+            _ => None,
+        };
+        let transport_source = match &request.params {
+            RepositoryOperation::Transport(TransportOperation::UpdateSubmodule { .. }) => {
+                Some(match &source_guard {
+                    Some((_, source)) => SubmoduleSource::Granted(source.clone()),
+                    None => SubmoduleSource::NetworkOnly,
+                })
+            }
             _ => None,
         };
         let stop = RequestStop {
@@ -507,7 +533,8 @@ impl ReadHandler for DaemonReadBinding {
                             Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
                             self.data_dir.path()?.to_path_buf(),
                         )
-                        .with_publication_admission(publication_admission),
+                        .with_publication_admission(publication_admission)
+                        .with_submodule_source(transport_source),
                         &self.scheduler,
                         operation,
                         Some(job.clone()),

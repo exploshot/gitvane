@@ -174,6 +174,12 @@ impl RepositoryView {
                 self.spawn_subtree_or_refuse(self.management.submit_subtree(), cx)
             }
             ManagementAction::RefreshSubmodules => self.reload(cx),
+            ManagementAction::OpenSubmoduleAdd => self.management.open_submodule_add(),
+            ManagementAction::OpenSubmoduleAddress(index) => {
+                self.management.open_submodule_address(index)
+            }
+            ManagementAction::SubmitSubmoduleForm => self.submit_submodule_form(cx),
+            ManagementAction::CloseSubmoduleForm => self.management.clear_drafts(),
             ManagementAction::AddSubtree => {
                 let planned = self.management.add_subtree().map(SubtreeSubmission::Fetch);
                 self.spawn_subtree_or_refuse(planned, cx)
@@ -630,7 +636,7 @@ impl RepositoryView {
         }
     }
 
-    fn spawn_management_plan(&mut self, plan: ManagementPlan, cx: &mut Context<Self>) {
+    pub(super) fn spawn_management_plan(&mut self, plan: ManagementPlan, cx: &mut Context<Self>) {
         self.spawn_management_batch(plan.into(), cx);
     }
 
@@ -641,6 +647,7 @@ impl RepositoryView {
             matches!(
                 operation,
                 MutationOperation::CheckoutSubmoduleCommit { .. }
+                    | MutationOperation::SetSubmoduleUrl { .. }
                     | MutationOperation::UpdateSubmoduleToRecordedCommit { .. }
                     | MutationOperation::InitSubmodule { .. }
             )

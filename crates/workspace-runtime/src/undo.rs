@@ -364,6 +364,7 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
         | MutationOperation::RenameRemote { .. }
         | MutationOperation::InitSubmodule { .. }
         | MutationOperation::SyncSubmoduleUrl { .. }
+        | MutationOperation::SetSubmoduleUrl { .. }
         | MutationOperation::UpdateSubmoduleToRecordedCommit { .. }
         | MutationOperation::RemoveSubmodule { .. }
         | MutationOperation::CheckoutSubmoduleCommit { .. } => None,
@@ -420,6 +421,7 @@ fn try_transport_undo_scope(
         TransportOperation::Fetch { .. }
         | TransportOperation::Unshallow { .. }
         | TransportOperation::UpdateSubmodule { .. }
+        | TransportOperation::AddSubmodule { .. }
         | TransportOperation::Push { .. }
         | TransportOperation::PushRefspec { .. }
         | TransportOperation::PushSubtree { .. }

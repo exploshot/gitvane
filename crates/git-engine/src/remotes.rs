@@ -3247,36 +3247,35 @@ pub fn configured_remote_credential_identity(
     remote_credential_identity(&url)
 }
 
+pub(crate) fn filesystem_location<'a>(url: &'a str, base: Option<&Path>) -> Option<Cow<'a, Path>> {
+    if !is_filesystem_url(url) {
+        return None;
+    }
+    Some(match (url.strip_prefix(FILE_SCHEME_PREFIX), base) {
+        (Some(path), _) => Cow::Borrowed(Path::new(path)),
+        (None, Some(base)) if !url.is_empty() => Cow::Owned(base.join(url)),
+        (None, _) => Cow::Borrowed(Path::new(url)),
+    })
+}
+
 pub(crate) fn filesystem_remote_path(
     url: &str,
     base: Option<&Path>,
 ) -> Result<Option<PathBuf>, Error> {
-    if !is_filesystem_url(url) {
+    let Some(location) = filesystem_location(url, base) else {
         return Ok(None);
-    }
-    match url.strip_prefix(FILE_SCHEME_PREFIX) {
-        Some(path) => local_path(path, url, None),
-        None => local_path(url, url, base),
-    }
-    .map(Some)
+    };
+    let location = location
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REMOTE_URL.to_string() })?;
+    canonical_input_path(location).map(Some).map_err(|_| Error::Validation {
+        reason: format!("{LOCAL_REMOTE_UNRESOLVABLE}: '{}'", url_without_userinfo(url)),
+    })
 }
 
 pub(crate) fn is_filesystem_url(url: &str) -> bool {
     url.starts_with(FILE_SCHEME_PREFIX)
         || !(url.contains(SCHEME_SEPARATOR) || is_scp_like_remote_url(url))
-}
-
-fn local_path(path: &str, url: &str, base: Option<&Path>) -> Result<PathBuf, Error> {
-    let resolved = match base {
-        Some(base) if !path.is_empty() => Cow::Owned(base.join(path)),
-        _ => Cow::Borrowed(Path::new(path)),
-    };
-    let resolved = resolved
-        .to_str()
-        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REMOTE_URL.to_string() })?;
-    canonical_input_path(resolved).map_err(|_| Error::Validation {
-        reason: format!("{LOCAL_REMOTE_UNRESOLVABLE}: '{}'", url_without_userinfo(url)),
-    })
 }
 
 pub(crate) fn fetch_url<'a>(remote: &'a Remote<'_>) -> Result<&'a str, Error> {

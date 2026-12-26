@@ -341,6 +341,8 @@ mod structural_parse;
 mod structural_print;
 #[path = "../structural_replay_dropped.rs"]
 mod structural_replay_dropped;
+#[path = "../submodule_add.rs"]
+mod submodule_add;
 #[path = "../submodule_review_regressions.rs"]
 mod submodule_review_regressions;
 #[path = "../submodules.rs"]

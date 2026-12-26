@@ -1,9 +1,19 @@
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SubmoduleAddRequest {
+    pub url: String,
+    pub path: String,
+    pub branch: Option<String>,
+    pub resolved_url: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubmoduleListing {
     pub entries: Vec<SubmoduleEntry>,
     pub truncation: Option<SubmoduleTruncation>,
     pub issues: Vec<SubmoduleIssue>,
+    pub address_base: Option<String>,
 }
 
 impl SubmoduleListing {

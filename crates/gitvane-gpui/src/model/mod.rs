@@ -198,6 +198,7 @@ mod sidebar_layout;
 mod source_dialog;
 mod source_edit;
 mod spaces;
+mod split_changes;
 mod stack;
 mod stack_lanes;
 mod stack_operation;
@@ -728,6 +729,7 @@ pub use spaces::{
     SpaceAction, SpaceDialog, SpaceOverview, SpaceRow, SpaceSecret, SpaceState, SpaceStep,
     SpacesModel,
 };
+pub use split_changes::{SplitAction, SplitBucket, SplitCard, SplitModel, SplitRow};
 pub use stack::{
     StackAction, StackBody, StackBranchRow, StackCandidateNumber, StackCandidateRow, StackCard,
     StackChip, StackCommitLine, StackEmpty, StackEntry, StackFold, StackGraphRow, StackGrid,

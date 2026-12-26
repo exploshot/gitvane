@@ -235,6 +235,7 @@ mod searches;
 mod settings;
 mod sidebar;
 mod sidebar_layout;
+mod split_changes;
 mod stack;
 mod stack_plan;
 mod submodule_modal;
@@ -644,6 +645,7 @@ pub struct RepositoryView {
     management_focus: FocusHandle,
     worktrees_modal: worktrees_modal::WorktreesModalState,
     discards_modal: discards_modal::DiscardsModalState,
+    split: split_changes::SplitDialog,
     code_notes: code_notes::CodeNotesState,
     issue_branch: Option<(workspace_runtime::mutations::MutationOperation, FocusHandle)>,
     submodule_modal: modal_focus::ModalFocus,
@@ -968,6 +970,7 @@ impl RepositoryView {
             management_focus: cx.focus_handle(),
             worktrees_modal: worktrees_modal::WorktreesModalState::new(cx),
             discards_modal: discards_modal::DiscardsModalState::new(cx),
+            split: split_changes::SplitDialog::new(cx),
             code_notes: code_notes::CodeNotesState::new(cx),
             issue_branch: None,
             submodule_modal: modal_focus::ModalFocus::new(cx),
@@ -1244,6 +1247,7 @@ impl RepositoryView {
             || self.context.is_open()
             || self.submodule_modal_open()
             || self.discards_modal_open()
+            || self.split_modal_open()
             || self.code_notes_open()
             || self.discard_prompt.is_some()
             || self.revision_browser_open()

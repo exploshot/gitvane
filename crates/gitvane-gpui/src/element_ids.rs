@@ -2970,3 +2970,21 @@ pub const TERMINAL_QUIT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
 pub const COMPARE_BASIS_ID: &str = "compare-basis";
 pub const COMMIT_FILTER_SCOPE_ID: &str = "find-scope-filter";
 pub const CONTEXT_SIGN_TAG_ID: &str = "context-sign-tag";
+
+pub const COMPOSER_SPLIT_ID: &str = "composer-split";
+pub const SPLIT_MODAL_SELECTOR: &str = "split-modal";
+pub const SPLIT_EMPTY_SELECTOR: &str = "split-empty";
+pub const SPLIT_CLOSE_ID: &str = "split-close";
+pub const SPLIT_CANCEL_ID: &str = "split-cancel";
+pub const SPLIT_CREATE_ID: &str = "split-create";
+pub const SPLIT_ADD_ID: &str = "split-add";
+pub const SPLIT_LIST_ID: &str = "split-list";
+pub const SPLIT_REST_MOVE_ID: &str = "split-rest-move";
+pub const SPLIT_ACTION_MOVE: &str = "move";
+pub const SPLIT_ACTION_UP: &str = "up";
+pub const SPLIT_ACTION_DOWN: &str = "down";
+pub const SPLIT_ACTION_JOIN: &str = "join";
+pub const SPLIT_ACTION_REMOVE: &str = "remove";
+formatted_id!(split_block_id(number: u32) -> SharedString, "split-block-{number}");
+formatted_id!(split_message_id(key: u64) -> SharedString, "split-message-{key}");
+formatted_id!(split_action_id(key: u64, slug: &str) -> SharedString, "split-{key}-{slug}");

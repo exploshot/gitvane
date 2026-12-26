@@ -5,6 +5,14 @@ use super::*;
 use crate::element_ids::{KEY_A, KEY_C};
 use crate::model::{DiscardSaveRequired, OperationKind, RangeKey, WorkingRow};
 
+pub(super) fn commit_moment() -> CommitMoment {
+    let now = chrono::Local::now();
+    CommitMoment {
+        timestamp: now.timestamp(),
+        offset_minutes: now.offset().local_minus_utc() / SECONDS_PER_MINUTE,
+    }
+}
+
 impl RepositoryView {
     pub(super) fn load_identity(&mut self, cx: &mut Context<Self>) {
         if self.coalesced(LoadKind::Identity) {
@@ -574,11 +582,7 @@ impl RepositoryView {
         } else {
             ComposerAction::Commit
         };
-        let now = chrono::Local::now();
-        let moment = CommitMoment {
-            timestamp: now.timestamp(),
-            offset_minutes: now.offset().local_minus_utc() / SECONDS_PER_MINUTE,
-        };
+        let moment = commit_moment();
         let target = self.working_target();
         let model = match target {
             WorkingTarget::Current => &mut self.working,
@@ -587,16 +591,7 @@ impl RepositoryView {
         match model.submit_commit(&self.composer, self.identity.as_ref(), moment) {
             Ok(plan) => self.spawn_mutation(plan, Some(action), cx),
             Err(refusal) => {
-                let line = match refusal {
-                    ComposerRefusal::EmptyMessage => copy::COMPOSER_EMPTY_MESSAGE,
-                    ComposerRefusal::NothingStaged => copy::COMPOSER_NOTHING_STAGED,
-                    ComposerRefusal::IdentityMissing => copy::COMPOSER_IDENTITY_MISSING,
-                    ComposerRefusal::AuthorIncomplete => copy::COMPOSER_AUTHOR_INCOMPLETE,
-                    ComposerRefusal::AmendHeadUnknown => copy::COMPOSER_AMEND_HEAD_UNKNOWN,
-                    ComposerRefusal::AmendHeadChanged => copy::COMPOSER_AMEND_HEAD_CHANGED,
-                    ComposerRefusal::Busy => copy::COMPOSER_BUSY,
-                };
-                push_note(&self.messages, line, None, cx);
+                push_note(&self.messages, refusal.line(), None, cx);
             }
         }
         cx.notify();
@@ -867,6 +862,7 @@ impl RepositoryView {
         let suggest_ai_offer_use = entity.clone();
         let suggest_ai_offer_dismiss = entity.clone();
         let suggest_ai_off_settings = entity.clone();
+        let split = entity.clone();
         let commit = entity;
         let composer_available = !matches!(self.shown().status(), WorkingStatus::Unavailable(_));
         let head = self.shown().head_sha();
@@ -899,6 +895,10 @@ impl RepositoryView {
                 commit_blocked,
                 unfinished,
                 identity_absent: self.identity_absent,
+                split_available: unfinished.is_none()
+                    && !self.composer.amend()
+                    && self.shown().has_changes()
+                    && !self.shown().mutating(),
                 amend_available: head.is_some(),
                 author_editing: self.composer.author_editing(),
                 identity,
@@ -910,6 +910,9 @@ impl RepositoryView {
                 ai_suggestion: self.commit_suggestion_ui(),
             },
             ComposerHandlers {
+                on_split: Box::new(move |_, _, cx| {
+                    split.update(cx, |view, cx| view.open_split(cx))
+                }),
                 on_options: Box::new(move |_, _, cx| {
                     options.update(cx, |view, cx| {
                         view.edit_composer(cx, ComposerModel::toggle_options)

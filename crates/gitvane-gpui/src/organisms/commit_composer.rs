@@ -15,7 +15,7 @@ use crate::element_ids::{
     COMMIT_SUGGEST_REASON_ID, COMMIT_SUGGEST_SHORTER_ID, COMPOSER_AMEND_ID,
     COMPOSER_AMEND_WARNING_ID, COMPOSER_AUTHOR_TOGGLE_ID, COMPOSER_COMMIT_ID, COMPOSER_OPTIONS_ID,
     COMPOSER_PUSH_AFTER_ID, COMPOSER_RETARGET_ID, COMPOSER_SCROLL_ID, COMPOSER_SELECTOR,
-    COMPOSER_SKIP_HOOKS_ID, COMPOSER_SUGGESTION_ID,
+    COMPOSER_SKIP_HOOKS_ID, COMPOSER_SPLIT_ID, COMPOSER_SUGGESTION_ID,
 };
 use crate::model::{AmendState, AskPhase, RemoteRewriteNote};
 use crate::molecules::option_row;
@@ -148,6 +148,7 @@ pub struct CommitComposer {
     pub commit_blocked: bool,
     pub unfinished: Option<SharedString>,
     pub identity_absent: bool,
+    pub split_available: bool,
     pub amend_available: bool,
     pub author_editing: bool,
     pub identity: Option<SharedString>,
@@ -174,6 +175,7 @@ pub struct ComposerHandlers {
     pub on_suggestion: ClickHandler,
     pub ai_suggestion: CommitSuggestionHandlers,
     pub on_commit: ClickHandler,
+    pub on_split: ClickHandler,
 }
 
 fn message_box(summary: TextInput, description: TextInput, counter: Div) -> Div {
@@ -240,6 +242,7 @@ pub fn commit_composer(
         on_suggestion,
         ai_suggestion: ai_suggestion_handlers,
         on_commit,
+        on_split,
     } = handlers;
     let palette = theme::palette();
     let counter_color = if props.remaining < 0 { palette.danger } else { palette.text_muted };
@@ -374,6 +377,14 @@ pub fn commit_composer(
                 !props.commit_blocked,
                 on_commit,
             ))
+            .children(props.split_available.then(|| {
+                text_action(
+                    COMPOSER_SPLIT_ID,
+                    copy::SPLIT_OPEN,
+                    press(move |event, window, cx| on_split(event, window, cx)),
+                )
+                .debug_selector(|| COMPOSER_SPLIT_ID.to_owned())
+            }))
     };
     surface(SurfaceVariant::Standard)
         .debug_selector(|| COMPOSER_SELECTOR.to_owned())

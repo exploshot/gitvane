@@ -650,6 +650,18 @@ fn a_crash_between_two_commits_leaves_one_undo_step_that_restores_the_start() {
     assert_eq!(files(fixture.root.path()), before);
 }
 
+#[test]
+fn a_split_answer_must_place_every_block_exactly_once() {
+    let plan = SplitPlan {
+        fingerprint: "a".repeat(40),
+        commits: vec![SplitCommit { message: "part".into(), blocks: vec![2] }],
+    };
+    assert!(plan.validate_answer(&[1, 3], 3).is_ok());
+    for rest in [&[1][..], &[1, 2, 3], &[1, 3, 4], &[1, 1, 3]] {
+        assert!(plan.validate_answer(rest, 3).is_err(), "{rest:?}");
+    }
+}
+
 fn git(fixture: &Fixture, arguments: &[&str]) {
     let output = std::process::Command::new("git")
         .current_dir(fixture.root.path())

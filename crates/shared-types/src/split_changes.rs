@@ -102,6 +102,24 @@ impl SplitPlan {
         }
         Ok(())
     }
+
+    pub fn validate_answer(&self, rest: &[u32], population: usize) -> Result<()> {
+        self.validate()?;
+        let numbers = self.commits.iter().flat_map(|commit| &commit.blocks).chain(rest);
+        let mut seen = BTreeSet::new();
+        for number in numbers {
+            if *number == 0 || *number as usize > population {
+                return Err(invalid(UNKNOWN_SPLIT_BLOCK));
+            }
+            if !seen.insert(*number) {
+                return Err(invalid("split block number appears twice"));
+            }
+        }
+        if seen.len() != population {
+            return Err(invalid("split answer leaves a block unassigned"));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

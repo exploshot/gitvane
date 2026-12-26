@@ -2038,6 +2038,10 @@ pub const REVIEW_CHECK_LOG_RERUN_ID: &str = "review-check-log-rerun";
 pub const REVIEW_CHECK_LOG_EMPTY_SELECTOR: &str = "review-check-log-empty";
 pub const REVIEW_SIDE_TAB_OVERVIEW_ID: &str = "review-side-tab-overview";
 pub const REVIEW_SIDE_TAB_THREADS_ID: &str = "review-side-tab-threads";
+pub const REVIEW_SIDE_TAB_COMMITS_ID: &str = "review-side-tab-commits";
+pub const REVIEW_COMMITS_ALL_ID: &str = "review-commits-all";
+pub const REVIEW_COMMITS_LIST_ID: &str = "review-commits-list";
+pub const REVIEW_COMMITS_EMPTY_SELECTOR: &str = "review-commits-empty";
 pub const REVIEW_SIDE_TAB_CHECKS_ID: &str = "review-side-tab-checks";
 pub const REVIEW_SIDE_TAB_PENDING_ID: &str = "review-side-tab-pending";
 pub const REVIEW_SIDE_TAB_ANALYSIS_ID: &str = "review-side-tab-analysis";
@@ -2996,3 +3000,7 @@ formatted_id!(split_block_id(number: u32) -> SharedString, "split-block-{number}
 formatted_id!(split_message_id(key: u64) -> SharedString, "split-message-{key}");
 formatted_id!(split_body_id(key: u64) -> SharedString, "split-body-{key}");
 formatted_id!(split_action_id(key: u64, slug: &str) -> SharedString, "split-{key}-{slug}");
+
+pub fn review_commit_id(index: usize) -> SharedString {
+    SharedString::from(format!("review-commit-{index}"))
+}

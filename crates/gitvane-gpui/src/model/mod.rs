@@ -148,6 +148,7 @@ mod ownership_gaps;
 mod palette_match;
 mod palette_results;
 mod person_picture;
+mod pr_commits;
 mod pr_list_query;
 mod pr_qualifiers;
 mod pr_query_expr;
@@ -584,6 +585,7 @@ pub use ownership_gaps::{
 pub use palette_match::{Needle, PaletteMatch};
 use palette_results::Ranked;
 pub use palette_results::{CommitRanking, FileRanking};
+pub use pr_commits::{CommitRequest, PrCommits, ShownCommit};
 pub use pr_list_query::{
     Adornment, CiBucket, FacetKey, FacetOption, FacetRefusal, HintProblem, MAX_QUERY_TERMS,
     PrFacet, PrListQuery, PrListSort, QueryHint, QueryTerm, ReviewBucket, RowFacts, Suggestion,

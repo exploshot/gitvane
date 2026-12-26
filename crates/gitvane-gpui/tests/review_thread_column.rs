@@ -5,15 +5,15 @@ use crate::support;
 
 use gitvane_gpui::element_ids::review_thread_id;
 use gitvane_gpui::model::{
-    AnalysisState, DiffLayout, DraftPhase, OwnershipRows, PendingControls, ReviewRuns,
+    AgentMarks, AnalysisState, DiffLayout, DraftPhase, OwnershipRows, PendingControls, ReviewRuns,
     ReviewSideTab, ReviewThread, ReviewThreadComment, ReviewThreadState, ReviewThreadsStatus,
     ThreadAnchor, ThreadBlock, ThreadColumn, ThreadDisplay, ThreadFilter, ThreadListIntent,
     ThreadSlot, ThreadUi, grouped_threads, thread_slot,
 };
-use gitvane_gpui::organisms::{ReviewSide, review_side_pane};
+use gitvane_gpui::organisms::{CommitList, ReviewSide, review_side_pane};
 use gitvane_gpui::theme;
 use gpui::prelude::*;
-use gpui::{App, Context, ListAlignment, ListState, TestAppContext, Window, div, px};
+use gpui::{App, Context, ListAlignment, ListState, ScrollHandle, TestAppContext, Window, div, px};
 use shared_types::DiffSide;
 
 #[path = "../../store/tests/support/bus_seed.rs"]
@@ -183,6 +183,16 @@ impl Render for ThreadsHost {
             analysis_state: &AnalysisState::Idle,
             ownership: &self.ownership,
             runs: &ReviewRuns::default(),
+            commits: CommitList {
+                listed: None,
+                shown: None,
+                head: None,
+                checks: &[],
+                marks: &AgentMarks::default(),
+                open_run: Rc::new(|_, _| {}),
+                scroll: &ScrollHandle::new(),
+                now_seconds: 0,
+            },
         };
         div().flex().size_full().child(review_side_pane(
             theme::REVIEW_SIDE_DEFAULT_WIDTH_PX,

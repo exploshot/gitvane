@@ -573,6 +573,16 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn review_snapshot_commits(
+        &self,
+        key: PullRequestSnapshotKey,
+        head_oid: String,
+    ) -> RuntimeFuture<Option<Vec<CommitNode>>> {
+        self.on_providers(move |providers| async move {
+            commits_at_head(providers?.environment.store(), key, head_oid).await
+        })
+    }
+
     pub fn review_snapshot_checks(
         &self,
         key: PullRequestSnapshotKey,

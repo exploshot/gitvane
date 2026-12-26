@@ -60,15 +60,19 @@ pub async fn mark_stack_commits(
     repository_path: String,
     rows: &mut [StackBranchSummary],
 ) -> Result<()> {
-    if !app_settings(store)?.appearance.mark_agent_commits {
-        return Ok(());
-    }
-    if let Some(loaded) = agent_commit_marks(store, repository_path, None).await? {
-        for commit in rows.iter_mut().flat_map(|row| &mut row.commits) {
-            commit.agent_run = loaded.marks.get(&commit.oid).map(|mark| mark.run_id.to_hex());
-        }
+    let marks = enabled_marks(store, repository_path).await?;
+    for commit in rows.iter_mut().flat_map(|row| &mut row.commits) {
+        commit.agent_run = marks.get(&commit.oid).map(|mark| mark.run_id.to_hex());
     }
     Ok(())
+}
+
+pub async fn enabled_marks(store: &SqlStore, repository_path: String) -> Result<AgentCommitMarks> {
+    if !app_settings(store)?.appearance.mark_agent_commits {
+        return Ok(AgentCommitMarks::new());
+    }
+    let loaded = agent_commit_marks(store, repository_path, None).await?;
+    Ok(loaded.map(|loaded| loaded.marks).into_iter().flatten().collect())
 }
 
 async fn written_marks(store: &SqlStore, repository_id: String) -> Result<AgentCommitMarks> {

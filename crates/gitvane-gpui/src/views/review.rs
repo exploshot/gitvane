@@ -1,5 +1,6 @@
 mod checks;
 mod comments;
+mod commits;
 mod file_diff;
 mod loading;
 mod rendering;
@@ -31,7 +32,7 @@ use workspace_runtime::agent_author::PullRequestRef;
 use workspace_runtime::pull_request_snapshot::SnapshotPriority;
 use workspace_runtime::pull_request_sync_coordinator::SyncEvent;
 
-use crate::atoms::ActionHandler;
+use crate::atoms::{ActionHandler, RunOpen};
 use crate::atoms::{
     ButtonKind, RangeAction, action_click, action_press_if, button, flow_width_px, jump_to_row,
     keep_top, muted_text, resize_list, scrolled_rows, split_pane_handle,
@@ -57,13 +58,14 @@ use crate::model::{
     CommentTarget, CommitCard, ComposerSurface, ConstellationSession, DependencyInsightsModel,
     DependencySettled, DiffEffect, DiffLayout, DiffModel, DraftComposer, DraftRecoveryAction,
     HeldComposes, InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange, LoadedReview,
-    LogSubject, MarkChange, OwnershipEffect, OwnershipGapsModel, PendingRow, PreviewFile,
-    PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect,
-    PullRequestBarState, PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect,
-    ReviewCheck, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewRuns,
-    ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SharedReviewFeed, SplitDrag,
-    SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite,
-    UnsavedWork, WriteKey, canvas_centre, failure_detail, files_failure_reportable, node_file,
+    LogSubject, MarkChange, OwnershipEffect, OwnershipGapsModel, PendingRow, PrCommits,
+    PreviewFile, PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction,
+    PullRequestBarEffect, PullRequestBarState, PullRequestBarView, PullRequestCommand,
+    RangeGesture, RangeSource, Rect, ReviewCheck, ReviewDrafts, ReviewGroups, ReviewIntent,
+    ReviewMode, ReviewPanes, ReviewRow, ReviewRuns, ReviewRunsIntent, ReviewSideTab,
+    ReviewStackNav, ReviewTarget, ReviewVerdict, SharedReviewFeed, SplitDrag, SplitSide,
+    StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, UnsavedWork,
+    WriteKey, canvas_centre, failure_detail, files_failure_reportable, node_file,
     ownership_window_start, patch_download_name, prepare_files, read_files, refused, review_waits,
     split_status_diagnostics, thread_slot, unsent_review,
 };
@@ -78,7 +80,7 @@ use crate::molecules::{
 };
 use crate::organisms::{AgentMarkers, CardReview, ReviewNotes, ThreadAction, ThreadIntent};
 use crate::organisms::{
-    BlameTools, CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction,
+    BlameTools, CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, CommitList,
     ComposerBuilder, DependencyLens, DetailPlacement, DiffViewer, FocusAction, HunkAction,
     HunkStepAction, LayoutAction, LfsDownloadAction, NodeCanvas, PendingEdit, PullRequestDetail,
     RepositoryPullRequestsHandler, RerunUi, ReviewAction, ReviewGutters, ReviewHandler,
@@ -187,6 +189,8 @@ pub struct ReviewView {
     messages: Entity<MessageCentre>,
     jobs: Entity<BackgroundJobs>,
     model: ProviderReviewModel,
+    commits: PrCommits,
+    commit_scroll: ScrollHandle,
     drafts: ReviewDrafts,
     thread_compose: Option<ThreadCompose>,
     held_composes: HeldComposes,
@@ -346,6 +350,8 @@ impl ReviewView {
             messages,
             jobs,
             model: ProviderReviewModel::new(target),
+            commits: PrCommits::default(),
+            commit_scroll: ScrollHandle::new(),
             drafts: ReviewDrafts::default(),
             thread_compose: None,
             held_composes: HeldComposes::default(),
@@ -738,6 +744,9 @@ impl ReviewView {
     }
 
     fn toggle_reviewed(&mut self, cx: &mut Context<Self>) {
+        if self.commits.shown().is_some() {
+            return;
+        }
         match self.model.selected_mark_request() {
             Ok((scope, changes)) => {
                 let advance = (self.model.selected_reviewed() == Some(false))
@@ -1015,6 +1024,9 @@ impl ReviewView {
         if mode == self.mode || self.draft_saving() {
             return;
         }
+        if mode == ReviewMode::Constellation {
+            self.commits.show_all();
+        }
         self.keep_draft_composer(cx);
         self.dismiss_ticket(cx);
         self.mode = mode;
@@ -1218,13 +1230,19 @@ impl ReviewView {
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if let Some(commit) = self.commits.shown() {
+            if let Some(index) = commit.step(delta) {
+                self.select_commit_file(index, cx);
+            }
+            return;
+        }
         if let Some(index) = self.model.file_step(delta) {
             self.select(index, cx);
         }
     }
 
     fn step_hunk(&mut self, forward: bool, cx: &mut Context<Self>) {
-        step_hunk(self.model.diff(), &self.scroll, forward);
+        step_hunk(self.shown_diff(), &self.scroll, forward);
         cx.notify();
     }
 
@@ -1845,9 +1863,24 @@ impl ReviewView {
                 self.load_join_gate(cx);
             }
             ReviewAction::ToggleIssue { key, link } => self.toggle_issue(key, link, cx),
+            ReviewAction::SelectFile(index) if self.commits.shown().is_some() => {
+                self.select_commit_file(index, cx)
+            }
             ReviewAction::SelectFile(index) => self.select(index, cx),
+            ReviewAction::ShowCommit(index) => {
+                if !self.draft_saving() {
+                    self.keep_draft_composer(cx);
+                    self.set_mode(ReviewMode::Files, cx);
+                    self.show_commit(index, cx);
+                }
+            }
+            ReviewAction::ShowAllChanges => self.show_all_changes(cx),
             ReviewAction::ToggleDirectory(path) => {
-                if let Err(error) = self.model.toggle_directory(&path) {
+                let toggled = match self.commits.shown_mut() {
+                    Some(commit) => commit.toggle_directory(&path),
+                    None => self.model.toggle_directory(&path),
+                };
+                if let Err(error) = toggled {
                     self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
                 }
             }
@@ -1894,6 +1927,11 @@ impl ReviewView {
                 self.model.set_side_tab(tab);
                 if tab == ReviewSideTab::Checks {
                     self.load_ci(cx);
+                }
+                if tab == ReviewSideTab::Commits {
+                    self.load_commits(cx);
+                } else {
+                    self.show_all_changes(cx);
                 }
             }
             ReviewAction::OpenCheck(check) => match check.log_job() {

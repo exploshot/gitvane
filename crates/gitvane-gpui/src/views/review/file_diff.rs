@@ -38,8 +38,9 @@ impl ReviewView {
         });
     }
 
-    fn load_sources(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let requests = self.model.diff_mut().source_requests();
+    pub(super) fn load_sources(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let requests = self.shown_diff_mut().source_requests();
+        let commit = self.commits.shown().map(|shown| shown.request.clone());
         if requests.is_empty() {
             return;
         }
@@ -51,7 +52,10 @@ impl ReviewView {
                 track_routine(&jobs, &messages, label, loading, |_| JobOutcome::Finished, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
-                    if let DiffEffect::Failed(detail) = view.model.diff_mut().apply_sources(outcome)
+                    if view.commits.shown().map(|shown| &shown.request) != commit.as_ref() {
+                        return;
+                    }
+                    if let DiffEffect::Failed(detail) = view.shown_diff_mut().apply_sources(outcome)
                     {
                         messages.update(cx, |messages, cx| {
                             messages.push(copy::HIGHLIGHT_SOURCE_FAILED, Some(detail), cx)
@@ -70,11 +74,11 @@ impl DiffMediaHost for ReviewView {
     type Slot = ();
 
     fn media_diff(&self, (): ()) -> &DiffModel {
-        self.model.diff()
+        self.shown_diff()
     }
 
     fn media_diff_mut(&mut self, (): ()) -> &mut DiffModel {
-        self.model.diff_mut()
+        self.shown_diff_mut()
     }
 
     fn media_path(&self) -> Option<PathBuf> {
@@ -92,6 +96,9 @@ impl DiffMediaHost for ReviewView {
     }
 
     fn lfs_text_found(&mut self, (): (), cx: &mut Context<Self>) {
-        self.load_local_diff(cx);
+        match self.commits.shown().and_then(|shown| shown.selected()) {
+            Some(index) => self.select_commit_file(index, cx),
+            None => self.load_local_diff(cx),
+        }
     }
 }

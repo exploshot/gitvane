@@ -3,8 +3,10 @@ use std::sync::Arc;
 use gitvane_core::pull_request_snapshots::{SnapshotServiceTarget, execute_snapshot_operation};
 use providers::transport::SpendCaller;
 use shared_errors::Error;
+use shared_types::CommitNode;
 use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pull_request_snapshot::PullRequestSnapshotStatus;
+use workspace_runtime::agent_commit_marks::{AgentCommitMarks, enabled_marks};
 use workspace_runtime::pull_request_snapshot_remote::{
     PullRequestSnapshotOperation, PullRequestSnapshotResult, PullRequestSnapshotUsage,
     SnapshotEvictionReport, SnapshotSyncReport,
@@ -19,6 +21,7 @@ use crate::target::{Local, Target};
 const PIN_COMMAND: &str = "pr.cache.pin";
 const UNPIN_COMMAND: &str = "pr.cache.unpin";
 const SNAPSHOT_COMMAND: &str = "pr.cache.ls";
+const COMMITS_COMMAND: &str = "pr.cache.commits";
 const USAGE_COMMAND: &str = "pr.cache.usage";
 const EVICT_COMMAND: &str = "pr.cache.evict";
 const SNAPSHOT_SYNC_COMMAND: &str = "pr.cache.sync";
@@ -146,6 +149,24 @@ fn pin_output(result: PullRequestSnapshotResult) -> Result<Output, Failure> {
     Output::new(PIN_COMMAND, status, text)
 }
 
+fn commits_output(commits: &[CommitNode], marks: &AgentCommitMarks) -> Result<Output, Failure> {
+    let text = commits
+        .iter()
+        .map(|commit| {
+            let author = views::sanitize(&commit.author.name);
+            let summary = views::sanitize(&commit.summary);
+            let run = marks.get(&commit.sha).map(|mark| format!("\trun {}", mark.run_id.to_hex()));
+            let time = commit.author.timestamp;
+            format!(
+                "{}\t{time}\t{author}\t{summary}{}\n",
+                commit.sha,
+                run.into_iter().collect::<String>()
+            )
+        })
+        .collect();
+    Output::new(COMMITS_COMMAND, &commits, text)
+}
+
 fn operation_output(
     operation: &PullRequestSnapshotOperation,
     result: PullRequestSnapshotResult,
@@ -171,6 +192,9 @@ fn result_output(result: PullRequestSnapshotResult) -> Result<Output, Failure> {
                 detail: NOT_PINNED.to_owned(),
             })?;
             Output::new(SNAPSHOT_COMMAND, &status, manifest_text(&status))
+        }
+        PullRequestSnapshotResult::Commits(commits) => {
+            commits_output(&commits, &Default::default())
         }
         PullRequestSnapshotResult::Evicted(report) => {
             Output::new(EVICT_COMMAND, &report, eviction_text(&report))
@@ -229,5 +253,11 @@ pub async fn operate_local(
         operation.clone(),
     )
     .await?;
-    operation_output(&operation, result)
+    match result {
+        PullRequestSnapshotResult::Commits(commits) => {
+            let marks = enabled_marks(store, local.repository_path()?.to_owned()).await?;
+            commits_output(&commits, &marks)
+        }
+        result => operation_output(&operation, result),
+    }
 }

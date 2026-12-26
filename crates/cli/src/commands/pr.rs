@@ -357,6 +357,11 @@ pub enum PrCacheCommand {
         #[arg(help = "Pull request number; omit to list every cached pull request")]
         number: Option<u64>,
     },
+    #[command(about = "List the commits of a cached pull request, oldest first")]
+    Commits {
+        #[arg(help = "Pull request number")]
+        number: u64,
+    },
     #[command(about = "Pin a pull request snapshot for offline review")]
     Pin {
         #[arg(help = "Pull request number")]
@@ -1010,6 +1015,9 @@ fn cache_operation(command: &PrCacheCommand) -> (PullRequestSnapshotOperation, T
     match command {
         PrCacheCommand::Pin { number, token } => {
             (PullRequestSnapshotOperation::Pin { number: *number }, token.clone())
+        }
+        PrCacheCommand::Commits { number } => {
+            (PullRequestSnapshotOperation::Commits { number: *number }, TokenArgs::default())
         }
         PrCacheCommand::Unpin { number } => {
             (PullRequestSnapshotOperation::Unpin { number: *number }, TokenArgs::default())

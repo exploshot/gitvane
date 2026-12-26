@@ -21,16 +21,16 @@ use crate::element_ids::{
     REVIEW_PROVIDER_PENDING_COMMENT_ID, REVIEW_PROVIDER_PENDING_CONFIRM_ID,
     REVIEW_PROVIDER_PENDING_DELETE_ID, REVIEW_PROVIDER_PENDING_EDIT_ID, REVIEW_PROVIDER_PENDING_ID,
     REVIEW_PROVIDER_PENDING_REQUEST_CHANGES_ID, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
-    REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
-    REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_SIDE_TABS_ID,
-    REVIEW_STACK_CHOICE_ID, REVIEW_STACK_CLOSE_ID, REVIEW_STACK_KEYS_ID, REVIEW_THREADS_CLEAR_ID,
-    REVIEW_THREADS_COLLAPSE_ID, REVIEW_THREADS_COMPOSE_ID, REVIEW_THREADS_EMPTY_SELECTOR,
-    REVIEW_THREADS_EXPAND_ID, REVIEW_THREADS_TOOLBAR_ID, choice_id, review_check_bar_id,
-    review_check_id, review_group_file_id, review_group_id, review_group_notes_id,
-    review_group_section_id, review_pending_body_id, review_pending_cancel_id,
-    review_pending_delete_id, review_pending_edit_id, review_pending_field_id,
-    review_pending_on_file_id, review_pending_recovery_id, review_pending_save_id,
-    review_stack_layer_id, review_thread_filter_id, review_thread_id,
+    REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_COMMITS_ID,
+    REVIEW_SIDE_TAB_OVERVIEW_ID, REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID,
+    REVIEW_SIDE_TABS_ID, REVIEW_STACK_CHOICE_ID, REVIEW_STACK_CLOSE_ID, REVIEW_STACK_KEYS_ID,
+    REVIEW_THREADS_CLEAR_ID, REVIEW_THREADS_COLLAPSE_ID, REVIEW_THREADS_COMPOSE_ID,
+    REVIEW_THREADS_EMPTY_SELECTOR, REVIEW_THREADS_EXPAND_ID, REVIEW_THREADS_TOOLBAR_ID, choice_id,
+    review_check_bar_id, review_check_id, review_group_file_id, review_group_id,
+    review_group_notes_id, review_group_section_id, review_pending_body_id,
+    review_pending_cancel_id, review_pending_delete_id, review_pending_edit_id,
+    review_pending_field_id, review_pending_on_file_id, review_pending_recovery_id,
+    review_pending_save_id, review_stack_layer_id, review_thread_filter_id, review_thread_id,
 };
 use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
@@ -45,7 +45,10 @@ use crate::molecules::{
     toggle_chip, window_layer,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
-use crate::organisms::{ReviewNotes, ci_insights_content, danger_tint_panel, review_notes_block};
+use crate::organisms::{
+    CommitList, ReviewNotes, ci_insights_content, danger_tint_panel, review_commits,
+    review_notes_block,
+};
 use crate::organisms::{ThreadAction, ThreadFace, ThreadIntent, plain_comment_body, thread_header};
 use crate::shortcuts::{REVIEW_NEXT_THREAD_KEY, REVIEW_PREVIOUS_THREAD_KEY};
 use crate::theme::{self, ThemeStyle};
@@ -91,11 +94,17 @@ pub struct ReviewSide<'a> {
     pub ownership: &'a OwnershipRows,
     pub runs: &'a ReviewRuns,
     pub notes: Option<ReviewNotes<'a>>,
+    pub commits: CommitList<'a>,
 }
 
 fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
     let (id, label, count) = match tab {
         ReviewSideTab::Overview => (REVIEW_SIDE_TAB_OVERVIEW_ID, copy::REVIEW_SIDE_OVERVIEW, None),
+        ReviewSideTab::Commits => (
+            REVIEW_SIDE_TAB_COMMITS_ID,
+            copy::REVIEW_SIDE_TAB_COMMITS,
+            props.commits.listed.map(<[_]>::len),
+        ),
         ReviewSideTab::Threads => (
             REVIEW_SIDE_TAB_THREADS_ID,
             copy::REVIEW_SIDE_TAB_THREADS,
@@ -1073,6 +1082,7 @@ pub fn review_side_pane(
     let scroller = || div().flex_1().min_h_0().scroll_y(REVIEW_SIDE_BODY_ID);
     let content = match props.tab {
         ReviewSideTab::Overview => div().flex_1().min_h_0().child(overview).into_any_element(),
+        ReviewSideTab::Commits => review_commits(&props.commits, on_action).into_any_element(),
         ReviewSideTab::Threads => v_flex()
             .flex_1()
             .min_h_0()

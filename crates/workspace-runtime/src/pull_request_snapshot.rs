@@ -600,6 +600,46 @@ pub async fn complete_file_at_head(
         .await
 }
 
+pub async fn commits_at_head(
+    store: &store::SqlStore,
+    key: PullRequestSnapshotKey,
+    head_oid: String,
+) -> Result<Option<Vec<CommitNode>>, Error> {
+    let read = store
+        .read_admitted_pull_request_snapshot_bodies::<CommitNode>(key, move |manifest| {
+            manifest.is_some_and(|manifest| {
+                manifest.head_oid == head_oid
+                    && manifest.resources.iter().any(|state| {
+                        state.resource == SnapshotResource::Commits && is_current(state, &head_oid)
+                    })
+            })
+        })
+        .await?;
+    Ok(read.map(parents_first))
+}
+
+fn parents_first(mut commits: Vec<CommitNode>) -> Vec<CommitNode> {
+    commits.sort_by(|a, b| (b.committer.timestamp, &b.sha).cmp(&(a.committer.timestamp, &a.sha)));
+    let mut waiting: HashMap<String, CommitNode> =
+        commits.iter().map(|commit| (commit.sha.clone(), commit.clone())).collect();
+    let mut ordered = Vec::with_capacity(waiting.len());
+    let mut pending: Vec<String> = commits.into_iter().map(|commit| commit.sha).collect();
+    while let Some(sha) = pending.pop() {
+        let Some(commit) = waiting.get(&sha) else {
+            continue;
+        };
+        let parents: Vec<String> =
+            commit.parents.iter().filter(|parent| waiting.contains_key(*parent)).cloned().collect();
+        if parents.is_empty() {
+            ordered.extend(waiting.remove(&sha));
+        } else {
+            pending.push(sha);
+            pending.extend(parents.into_iter().rev());
+        }
+    }
+    ordered
+}
+
 async fn fetch_files_page(
     store: &store::SqlStore,
     source: &dyn DeltaSource,

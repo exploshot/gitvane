@@ -101,6 +101,7 @@ mod repository_recovery;
 mod repository_row;
 mod repository_settings;
 mod repository_sidebar;
+mod review_commits;
 mod review_notes;
 mod review_preview_dock;
 mod review_send_dialog;
@@ -305,6 +306,7 @@ pub use repository_sidebar::{
     SidebarCursorHandler, SidebarFrame, SidebarKeyHandler, SidebarNavigation, StashDropHandler,
     ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
 };
+pub use review_commits::{CommitList, review_commits};
 pub use review_notes::{ReviewNotes, review_notes_block};
 pub use review_preview_dock::{PreviewDock, review_preview_dock};
 pub use review_send_dialog::review_send_dialog;

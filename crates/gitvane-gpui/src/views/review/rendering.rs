@@ -22,7 +22,7 @@ impl Render for ReviewView {
             let entity = entity.clone();
             Rc::new(move |layout: DiffLayout, cx: &mut App| {
                 entity.update(cx, |view, cx| {
-                    view.model.diff_mut().set_layout(layout);
+                    view.shown_diff_mut().set_layout(layout);
                     cx.notify();
                 })
             })
@@ -43,6 +43,10 @@ impl Render for ReviewView {
                     if view.draft_saving() {
                         return;
                     }
+                    if view.commits.shown().is_some() {
+                        view.show_all_changes(cx);
+                        return;
+                    }
                     view.keep_draft_composer(cx);
                     view.pending_jump = None;
                     view.model.deselect();
@@ -55,7 +59,7 @@ impl Render for ReviewView {
             let entity = entity.clone();
             Rc::new(move |file, hunk, intent, cx: &mut App| {
                 entity.update(cx, |view, cx| {
-                    view.model.diff_mut().fold(file, hunk, intent);
+                    view.shown_diff_mut().fold(file, hunk, intent);
                     cx.notify();
                 })
             })
@@ -82,11 +86,19 @@ impl Render for ReviewView {
             Rc::new(move |cx: &mut App| {
                 entity.update(cx, |view, cx| {
                     let width = flow_width_px(&view.scroll);
-                    let before = view.model.diff().row_heights(width);
-                    view.model.diff_mut().toggle_wrap();
-                    let after = view.model.diff().row_heights(width);
+                    let before = view.shown_diff().row_heights(width);
+                    view.shown_diff_mut().toggle_wrap();
+                    let after = view.shown_diff().row_heights(width);
                     keep_top(&view.scroll, &before, &after);
                     cx.notify();
+                })
+            })
+        };
+        let on_commit_run: RunOpen = {
+            let entity = entity.clone();
+            Rc::new(move |run, cx: &mut App| {
+                entity.update(cx, |view, cx| {
+                    view.handle(ReviewAction::Runs(ReviewRunsIntent::Open(run)), cx)
                 })
             })
         };
@@ -204,23 +216,26 @@ impl Render for ReviewView {
                 entity.update(cx, |view, cx| view.note_action(action, cx))
             })
         };
+        let own = self.commits.shown().is_none();
         let diff = diff_viewer(
             &DiffViewer {
                 tickets,
-                model: self.model.diff(),
+                model: self.shown_diff(),
                 scroll: &self.scroll,
-                hunk_action: hunk_action.as_ref(),
+                hunk_action: hunk_action.as_ref().filter(|_| own),
                 line_action: None,
-                range_action: (self.drafts.can_comment() && self.drafts.composer().is_none())
-                    .then_some(&on_range),
-                composer: composer.as_ref(),
+                range_action: (own
+                    && self.drafts.can_comment()
+                    && self.drafts.composer().is_none())
+                .then_some(&on_range),
+                composer: composer.as_ref().filter(|_| own),
                 focused: self.diff_focused,
                 on_focus: &on_focus,
                 on_close: &on_close,
                 close_focus: &self.close_focus,
                 on_edit: None,
                 tools: None,
-                blame: head.as_deref().map(|revision| BlameTools {
+                blame: head.as_deref().filter(|_| own).map(|revision| BlameTools {
                     revision,
                     on_blame: self.linked.is_some().then_some(&on_blame),
                     on_blame_hover: &on_blame_hover,
@@ -236,14 +251,14 @@ impl Render for ReviewView {
                     model: &self.dependencies,
                     on_token: &on_dependency_token,
                 }),
-                agent_markers: (!note_rows.is_empty()).then_some(AgentMarkers {
+                agent_markers: (own && !note_rows.is_empty()).then_some(AgentMarkers {
                     suggestions: &note_rows,
                     on_open: &on_open_notes,
                     label: None,
                 }),
                 notes: None,
                 on_thread: Some(&on_thread),
-                review_mark: self.model.selected().map(|_| ReviewMarkControl {
+                review_mark: self.model.selected().filter(|_| own).map(|_| ReviewMarkControl {
                     on: self.model.selected_reviewed() == Some(true),
                     available: self.model.selected_reviewed().is_some(),
                     saving: self.saving_marks,
@@ -255,6 +270,7 @@ impl Render for ReviewView {
             &on_layout,
         );
         let header = self.model.header();
+        let listing = self.listing();
         let target = self.model.target();
         let verdicts = ReviewVerdict::ALL
             .map(|verdict| VerdictControl { verdict, blocked: self.model.verdict_block(verdict) });
@@ -615,11 +631,11 @@ impl Render for ReviewView {
                 tree_collapsed,
                 list_hints,
                 side_width,
-                rows: self.model.rows(),
-                file_count: self.model.file_count(),
+                rows: listing.rows,
+                file_count: listing.file_count,
                 changed_total: self.model.changed_file_total(),
                 files_empty: self.model.files_empty(),
-                selected: self.model.selected(),
+                selected: listing.selected,
                 mode: self.mode,
                 step_selected,
                 step_count,
@@ -671,6 +687,16 @@ impl Render for ReviewView {
                     analysis_state: self.constellation.state(),
                     ownership: self.ownership.rows(),
                     runs: &self.agent_runs,
+                    commits: CommitList {
+                        listed: self.commits.listed(),
+                        shown: self.commits.shown().map(|shown| shown.request.sha.as_str()),
+                        head: self.model.head_oid(),
+                        checks: self.model.checks(),
+                        marks: &self.commits.marks,
+                        open_run: on_commit_run.clone(),
+                        scroll: &self.commit_scroll,
+                        now_seconds: chrono::Utc::now().timestamp(),
+                    },
                     notes: shown_review.map(|notes| ReviewNotes {
                         review: notes.review.as_ref(),
                         shown_head: self.model.head_oid(),

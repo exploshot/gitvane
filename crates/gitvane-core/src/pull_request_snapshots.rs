@@ -25,9 +25,9 @@ use workspace_runtime::open_reviews::OpenReviews;
 use workspace_runtime::pull_request_offline::{OfflineSync, OfflineSyncer};
 use workspace_runtime::pull_request_snapshot::{
     DeltaSource, FallbackSource, SNAPSHOT_METADATA_ID, SnapshotFuture, SnapshotMetadata,
-    list_pull_request_snapshots, open_pull_request_snapshot, pin_pull_request_snapshot,
-    read_pull_request_snapshot, run_pull_request_snapshot_sync, snapshot_delta,
-    unpin_pull_request_snapshot,
+    commits_at_head, list_pull_request_snapshots, open_pull_request_snapshot,
+    pin_pull_request_snapshot, read_pull_request_snapshot, run_pull_request_snapshot_sync,
+    snapshot_delta, unpin_pull_request_snapshot,
 };
 use workspace_runtime::pull_request_snapshot_remote::{
     PullRequestSnapshotOperation, PullRequestSnapshotResult, SnapshotSyncFailure,
@@ -120,6 +120,18 @@ pub async fn execute_snapshot_operation(
             read_pull_request_snapshot(&target.store, key)
                 .await
                 .map(PullRequestSnapshotResult::Snapshot)
+        }
+        PullRequestSnapshotOperation::Commits { number } => {
+            let key = snapshot_key(linked, &target.store, number).await?;
+            let head = read_pull_request_snapshot(&target.store, key.clone())
+                .await?
+                .ok_or_else(|| not_cached(store::PULL_REQUEST_SNAPSHOT_TABLE))?
+                .manifest
+                .head_oid;
+            commits_at_head(&target.store, key, head)
+                .await?
+                .map(PullRequestSnapshotResult::Commits)
+                .ok_or_else(|| not_cached(store::PULL_REQUEST_SNAPSHOT_TABLE))
         }
         PullRequestSnapshotOperation::Evict { number: Some(number) } => {
             let key = snapshot_key(linked, &target.store, number).await?;

@@ -68,6 +68,8 @@ pub enum ReviewAction {
     ChooseStack(usize),
     ToggleIssue { key: String, link: bool },
     SelectFile(usize),
+    ShowCommit(usize),
+    ShowAllChanges,
     ToggleDirectory(String),
     PreviousFile,
     NextFile,

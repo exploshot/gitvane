@@ -423,3 +423,10 @@ pub const REVIEW_AGENT_BRIDGE_NOT_LOOKED_UP: &str =
 pub fn review_agent_bridge_lookup_failed(error: &shared_errors::Error) -> String {
     format!("Saved in your messages only; agent lookup failed: {error}")
 }
+pub const REVIEW_SIDE_TAB_COMMITS: &str = "Commits";
+pub const REVIEW_COMMITS_ALL: &str = "All changes";
+pub const REVIEW_COMMITS_LOADING: &str = "Loading commits...";
+pub const REVIEW_COMMITS_FAILED: &str = "Could not read the commits of this pull request";
+pub const REVIEW_COMMITS_EMPTY: &str = "This pull request has no commits";
+pub const REVIEW_COMMIT_UNLINKED: &str =
+    "Open a local clone of this repository to see the changes of one commit";

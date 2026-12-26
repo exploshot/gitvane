@@ -134,7 +134,8 @@ pub fn lease_push_submission_layer(
         Some(remote_path) => {
             upload_layer(&repo, &remote, &branch_ref, local_oid, lfs_allowed)
                 .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
-            lease_push_to_filesystem(&repo, &remote_path, &branch_ref, local_oid, expected_oid)
+            let ref_push = FilesystemPush { branch_ref: &branch_ref, local_oid, expected_oid };
+            lease_push_to_filesystem(&repo, &remote_path, &ref_push, source)
         }
         None => lease_push_over_network(
             &repo,
@@ -290,20 +291,26 @@ fn upload_layer(
         url: push_url(remote)?,
         destination_ref: branch_ref,
         tip: local_oid,
-        advertised: None,
+        advertised: &[],
         allowed: lfs_allowed,
         environment: crate::GitEnvironmentPolicy::ScrubInherited,
     };
     crate::lfs_push::upload_or_refuse(repo, &content, &|| Ok(()))
 }
 
+struct FilesystemPush<'a> {
+    branch_ref: &'a str,
+    local_oid: Oid,
+    expected_oid: Option<Oid>,
+}
+
 fn lease_push_to_filesystem(
     repo: &Repository,
     remote_path: &Path,
-    branch_ref: &str,
-    local_oid: Oid,
-    expected_oid: Option<Oid>,
+    push: &FilesystemPush<'_>,
+    source: &dyn CredentialSource,
 ) -> Result<SubmissionLeasePushOutcome, Error> {
+    let &FilesystemPush { branch_ref, local_oid, expected_oid } = push;
     let remote_repo = Repository::open_bare(remote_path).map_err(|err| {
         git_err(OP_OPEN_FILESYSTEM_REMOTE, err).with_dispatch_phase(DispatchPhase::PreSend)
     })?;
@@ -327,6 +334,8 @@ fn lease_push_to_filesystem(
         }
         PushDecision::Push => {}
     }
+    fetch_for_filesystem(repo, &remote_repo, remote_path, local_oid, source)
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     transfer_objects(repo, &remote_repo, remote_path, local_oid)
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     transaction
@@ -334,6 +343,29 @@ fn lease_push_to_filesystem(
         .map_err(|err| err.with_dispatch_phase(DispatchPhase::PreSend))?;
     transaction.finish().map_err(|err| err.with_dispatch_phase(DispatchPhase::PostSend))?;
     Ok(SubmissionLeasePushOutcome::Pushed)
+}
+
+fn fetch_for_filesystem(
+    repo: &Repository,
+    remote_repo: &Repository,
+    remote_path: &Path,
+    tip: Oid,
+    source: &dyn CredentialSource,
+) -> Result<(), Error> {
+    let advertised = remote_branch_tips(remote_repo)?;
+    let url = remote_path.to_string_lossy();
+    let contents = PushContents { url: &url, source, advertised, pushed: tip };
+    fetch_for_push(repo, crate::GitEnvironmentPolicy::ScrubInherited, contents)
+}
+
+fn remote_branch_tips(remote_repo: &Repository) -> Result<Vec<Oid>, Error> {
+    let tips = remote_repo
+        .references_glob(REMOTE_BRANCH_GLOB)
+        .map_err(transfer_err)?
+        .map(|reference| reference.map(|reference| reference.target()))
+        .collect::<Result<Vec<Option<Oid>>, git2::Error>>()
+        .map_err(transfer_err)?;
+    Ok(tips.into_iter().flatten().collect())
 }
 
 fn filesystem_ref_oid(remote_repo: &Repository, branch_ref: &str) -> Result<Option<Oid>, Error> {
@@ -360,13 +392,8 @@ fn transfer_objects(
     let local_odb = repo.odb().map_err(transfer_err)?;
     let mut walk = repo.revwalk().map_err(transfer_err)?;
     walk.push(tip).map_err(transfer_err)?;
-    let remote_tips = remote_repo
-        .references_glob(REMOTE_BRANCH_GLOB)
-        .map_err(transfer_err)?
-        .map(|reference| reference.map(|reference| reference.target()))
-        .collect::<Result<Vec<Option<Oid>>, git2::Error>>()
-        .map_err(transfer_err)?;
-    for shared_tip in remote_tips.into_iter().flatten().filter(|oid| local_odb.exists(*oid)) {
+    let remote_tips = remote_branch_tips(remote_repo)?;
+    for shared_tip in remote_tips.into_iter().filter(|oid| local_odb.exists(*oid)) {
         walk.hide(shared_tip).map_err(transfer_err)?;
     }
     let mut builder = repo.packbuilder().map_err(transfer_err)?;

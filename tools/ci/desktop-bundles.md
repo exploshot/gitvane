@@ -15,7 +15,7 @@ and `publish` fetches both bundles by digest. Signing secrets reach only that jo
 one call.
 
 A tag build passes `GITVANE_RELEASE_TAG` (`--release-tag`) into the binaries;
-only such a build asks for newer releases (NGG-4404).
+only such a build asks for newer releases.
 
 - linux: `Ci.gpuiLinuxDeb` packs `gitvane-gpui`, desktop entry, icons and the
   AppArmor profile into a `.deb`, installs it in a clean `ubuntu:24.04`, checks

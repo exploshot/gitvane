@@ -52,6 +52,7 @@ pub mod live_jobs;
 pub mod model_providers;
 pub mod multiplan_pull_request;
 pub mod new_pull_request;
+pub mod pull_request_text;
 pub mod notifications;
 pub mod oauth;
 pub mod outbox_provider;

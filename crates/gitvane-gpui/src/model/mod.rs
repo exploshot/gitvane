@@ -163,6 +163,7 @@ mod pull_request_actions;
 mod pull_request_defer;
 mod pull_request_keys;
 mod pull_request_preview;
+mod pull_request_text_form;
 mod pull_requests;
 mod queue;
 mod rebase;
@@ -558,6 +559,7 @@ pub use node_canvas::{
     SceneFrame, UNIT_SCALE, Viewport, ZOOM_STEP_FACTOR, canvas_centre, dashed, hit_test,
     minimap_frame, minimap_shown, route_bounds, step_target, visible_indices,
 };
+pub use pull_request_text_form::{PullRequestTextAction, PullRequestTextForm, TextTarget};
 pub use undo::{UndoConfirmation, UndoModel, undo_request};
 
 pub use gitvane_core::stack_plan::PlanSeed;

@@ -15,6 +15,7 @@ use shared_types::{PrSyncSummary, RefKind};
 use super::operations::{push_failure, push_note};
 use super::{RepositoryEvent, RepositoryView};
 
+use crate::atoms::SharedClickHandler;
 use crate::atoms::{
     ActionHandler, SearchKey, scrolled_rows, search_key, typing_in_field, viewport_rows,
 };
@@ -24,6 +25,7 @@ use crate::element_ids::{
 };
 use crate::jobs::retry_superseded;
 use crate::messages::{MessageKey, MessageKind, MessageSeverity, failure_detail};
+use crate::model::TextTarget;
 use crate::model::times::epoch_seconds;
 use crate::model::{
     EscapeStep, HighlightStep, LinkedIssueKeys, OutboxKey, PrDensity, PrFacet, PreviewAction,
@@ -1420,6 +1422,17 @@ impl RepositoryView {
         let (preview, comparison) =
             self.preview_host.read(cx).panels(model.selected_row().map(|row| row.number));
         let (_, on_issue, _) = self.card_actions(&cx.entity());
+        let on_edit_text = model.selected_row().and_then(|row| {
+            let target = TextTarget {
+                repository: ReviewTarget::from_row(row).repository().ok()?,
+                number: row.number,
+            };
+            let entity = cx.entity();
+            let edit: SharedClickHandler = Rc::new(move |_, _, cx| {
+                entity.update(cx, |view, cx| view.edit_pull_request_text(target.clone(), cx))
+            });
+            Some(edit)
+        });
         match model.selected_row() {
             Some(row) => pull_request_detail(
                 &PullRequestDetail {
@@ -1433,6 +1446,7 @@ impl RepositoryView {
                     conversation: model.conversation(),
                     issues: model.linked_issues().keys_of(row),
                     on_issue: Some(&on_issue),
+                    on_edit_text: on_edit_text.as_ref(),
                     bar: model.bar().view_for(row, true),
                     confirmation: model.bar().confirmation(row),
                     outbox: Some(OutboxConflicts {

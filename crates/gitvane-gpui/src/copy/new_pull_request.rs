@@ -24,3 +24,11 @@ pub const NEW_PR_NEEDS_PUSH: &str =
 pub const JOB_PREPARING_PULL_REQUEST: &str = "Preparing pull request";
 pub const JOB_CREATING_PULL_REQUEST: &str = "Creating pull request";
 pub const JOB_PUSHING_NEW_PULL_REQUEST: &str = "Pushing branch";
+pub const PR_TEXT_EDIT: &str = "Edit title and description";
+pub const PR_TEXT_CHANGED_QUESTION: &str =
+    "The text on the server changed while you were writing. Replace it with yours?";
+pub const PR_TEXT_TAKE_SERVER: &str = "Take the server text";
+pub const PR_TEXT_REPLACE: &str = "Replace it";
+pub const PR_TEXT_UNSURE: &str = "The server did not confirm the new text";
+pub const PR_TEXT_LOAD_FAILED: &str = "Could not read the title and description";
+pub const JOB_LOADING_PR_TEXT: &str = "Reading title and description";

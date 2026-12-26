@@ -444,6 +444,7 @@ impl Render for ReviewView {
                     conversation: None,
                     issues: &[],
                     on_issue: None,
+                    on_edit_text: None,
                     bar: PullRequestBarView {
                         review_open: true,
                         ..self.bar.view_for(row, self.linked.is_some())

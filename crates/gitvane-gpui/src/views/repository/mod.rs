@@ -74,7 +74,6 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
     report_syntax_failures,
 };
-use crate::model::NewPullRequestForm;
 use crate::model::UnsavedWork;
 use crate::model::times::{epoch_seconds, relative_bucket};
 use crate::model::{
@@ -119,6 +118,7 @@ use crate::model::{
     ComposerAction, Revised, Unavailable, diff_read, discard_capture, discard_summary,
     save_required_mutation,
 };
+use crate::model::{NewPullRequestForm, PullRequestTextForm};
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
 use crate::molecules::window_layer;
 use crate::molecules::{
@@ -583,6 +583,7 @@ pub struct RepositoryView {
     local_pull_request_modal: modal_focus::ModalFocus,
     new_pull_request: NewPullRequestForm,
     new_pull_request_modal: modal_focus::ModalFocus,
+    pull_request_text: PullRequestTextForm,
     pull_request_naming: crate::molecules::DialogFocus,
     management: ManagementModel,
     ci: ci::CiView,
@@ -890,6 +891,7 @@ impl RepositoryView {
             local_pull_request_modal: modal_focus::ModalFocus::new(cx),
             new_pull_request: NewPullRequestForm::default(),
             new_pull_request_modal: modal_focus::ModalFocus::new(cx),
+            pull_request_text: PullRequestTextForm::default(),
             pull_request_naming: crate::molecules::DialogFocus::new(cx),
             management: ManagementModel::default(),
             ci: ci::CiView::new(cx),
@@ -991,7 +993,8 @@ impl RepositoryView {
         let mut work = UnsavedWork::of_bar(self.repository_pull_requests.bar());
         let comment = self.triage.holds_comment().then_some(copy::REVIEW_UNSENT_ISSUE_COMMENT);
         let form = self.repository_pull_requests.local_form().holds_text()
-            || self.new_pull_request.holds_text();
+            || self.new_pull_request.holds_text()
+            || self.pull_request_text.holds_text();
         let pull_request = form.then_some(copy::REVIEW_UNSENT_NEW_PULL_REQUEST);
         let prompts = self.context.typed_commands().map(|command| {
             if command == ContextCommand::PastePatch {
@@ -1191,6 +1194,7 @@ impl RepositoryView {
             || self.operations.dialog.is_some()
             || self.repository_pull_requests.local_form().is_open()
             || self.new_pull_request.shown().is_some()
+            || self.pull_request_text.shown().is_some()
             || self.bisect.preview.open
             || self.bisect.result_open
             || self.bisect.stop_stage.is_some()

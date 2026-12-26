@@ -1,4 +1,5 @@
 use gitvane_core::new_pull_request::{PullRequestOffer, PullRequestSubmission};
+use gitvane_core::pull_request_text::{PullRequestText, TextWrite};
 use gitvane_core::repository_pull_requests::RepositoryPullRequests;
 use gitvane_gpui::atoms::{ActionHandler, ClickHandler};
 use gitvane_gpui::copy;
@@ -10,7 +11,10 @@ use gitvane_gpui::model::{
     RepositoryOfflineMarks, RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewBucket,
     ReviewVerdict, SavedField, SavedKind, SavedPullRequests, Suggestion, qualifier_names,
 };
-use gitvane_gpui::model::{NewPullRequestAction, NewPullRequestForm};
+use gitvane_gpui::model::{
+    NewPullRequestAction, NewPullRequestForm, PullRequestTextAction, PullRequestTextForm,
+    TextTarget,
+};
 use gitvane_gpui::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use gitvane_gpui::organisms::{PullRequestRows, SavedHandler, pull_request_browser};
 use gpui::{
@@ -563,6 +567,7 @@ mod stack_layers_detail {
                     conversation: None,
                     issues: &[],
                     on_issue: None,
+                    on_edit_text: None,
                     bar: self.bar.view_for(&self.row, true),
                     confirmation: self.bar.confirmation(&self.row),
                     outbox: None,
@@ -1522,4 +1527,30 @@ fn a_click_on_the_check_mark_asks_for_the_checks_and_nothing_else() {
             RepositoryPullRequestsAction::Bar(Box::new(PullRequestBarAction::OpenChecks)),
         ]
     );
+}
+
+#[test]
+fn a_text_changed_on_the_server_is_asked_about_before_it_is_replaced() {
+    let target = TextTarget {
+        repository: ProviderRepository {
+            connection_id: "connection".to_owned(),
+            remote_id: "1".to_owned(),
+            full_path: "owner/name".to_owned(),
+            web_url: "https://example.com/owner/name".to_owned(),
+            can_write: true,
+        },
+        number: 1,
+    };
+    let text = |title: &str| PullRequestText { title: title.to_owned(), body: String::new() };
+    let mut form = PullRequestTextForm::default();
+    form.receive(target, text("seen"));
+    form.apply(&PullRequestTextAction::Title("mine".to_owned()));
+    assert!(form.begin_save().expect("complete").is_some());
+
+    form.finish_save(Some(TextWrite::Changed(text("theirs"))));
+
+    assert!(form.changed_on_server());
+    assert_eq!(form.shown(), Some(("mine", "")));
+    let (_, seen, new) = form.begin_save().expect("complete").expect("asked again");
+    assert_eq!((seen, new), (text("theirs"), text("mine")));
 }

@@ -5,9 +5,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant, TooltipExt,
-    action_click, action_press_if, badge, caps_title, edit_action, icon_button, label_badge,
-    meta_text, muted_text, surface, text_input,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SharedClickHandler,
+    SurfaceVariant, TooltipExt, action_click, action_press_if, badge, caps_title, edit_action,
+    icon_button, label_badge, meta_text, muted_text, surface, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -61,6 +61,7 @@ pub struct PullRequestDetail<'a> {
     pub conversation: Option<&'a [ConversationComment]>,
     pub issues: &'a [SharedString],
     pub on_issue: Option<&'a IssueOpen>,
+    pub on_edit_text: Option<&'a SharedClickHandler>,
     pub bar: PullRequestBarView,
     pub confirmation: Option<ManagementConfirmation>,
     pub outbox: Option<OutboxConflicts<'a>>,
@@ -447,6 +448,15 @@ pub fn pull_request_detail(
     let side = layout::column(layout::NORMAL).children(side_sections(detail, bar, on_action));
     let read = layout::column(layout::NORMAL)
         .children(description_section(row))
+        .children(detail.on_edit_text.map(|edit| {
+            let edit = Rc::clone(edit);
+            layout::inline(layout::NORMAL).child(crate::atoms::button(
+                ButtonKind::Secondary,
+                crate::element_ids::PR_TEXT_EDIT_ID,
+                copy::PR_TEXT_EDIT,
+                Some(Box::new(move |event, window, cx| edit(event, window, cx))),
+            ))
+        }))
         .children(detail.conversation.and_then(conversation_section))
         .children(
             ReviewTarget::from_row(row)

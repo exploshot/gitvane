@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use gitvane_core::new_pull_request::{PullRequestOffer, PullRequestSubmission};
+use gitvane_core::pull_request_text::{PullRequestText, TextWrite};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context};
 use shared_errors::{Error, Result};
@@ -10,8 +11,8 @@ use workspace_runtime::transport::TransportOperation;
 use super::RepositoryView;
 use crate::atoms::ActionHandler;
 use crate::copy;
-use crate::model::NewPullRequestAction;
-use crate::organisms::new_pull_request_modal;
+use crate::model::{NewPullRequestAction, PullRequestTextAction, TextTarget};
+use crate::organisms::{new_pull_request_modal, pull_request_text_modal};
 
 impl RepositoryView {
     pub(super) fn open_new_pull_request(
@@ -143,6 +144,84 @@ impl RepositoryView {
         });
         new_pull_request_modal(
             &self.new_pull_request,
+            &self.new_pull_request_modal.focus,
+            &self.new_pull_request_modal.scroll,
+            &handler,
+        )
+    }
+
+    pub(super) fn edit_pull_request_text(&mut self, target: TextTarget, cx: &mut Context<Self>) {
+        if self.pull_request_text.reopen(&target) {
+            cx.notify();
+            return;
+        }
+        let reading = self.runtime.read_pull_request_text(target.clone());
+        self.spawn_tracked(
+            copy::JOB_LOADING_PR_TEXT,
+            reading,
+            cx,
+            move |view, outcome: Result<PullRequestText>, cx| {
+                match outcome {
+                    Ok(text) => view.pull_request_text.receive(target, text),
+                    Err(error) => {
+                        view.report_operation_error(copy::PR_TEXT_LOAD_FAILED, &error, cx)
+                    }
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    fn pull_request_text_action(&mut self, action: PullRequestTextAction, cx: &mut Context<Self>) {
+        match action {
+            PullRequestTextAction::Save => self.save_pull_request_text(cx),
+            action => self.pull_request_text.apply(&action),
+        }
+        cx.notify();
+    }
+
+    fn save_pull_request_text(&mut self, cx: &mut Context<Self>) {
+        let (target, seen, new) = match self.pull_request_text.begin_save() {
+            Ok(Some(begun)) => begun,
+            Ok(None) => return,
+            Err(error) => {
+                self.report_operation_error(copy::PR_TEXT_FAILED, &error, cx);
+                return;
+            }
+        };
+        let writing = self.runtime.write_pull_request_text(target, seen, new);
+        self.spawn_tracked(
+            copy::JOB_PR_TEXT,
+            writing,
+            cx,
+            move |view, outcome: Result<TextWrite>, cx| {
+                match outcome {
+                    Ok(written) => {
+                        if written == TextWrite::Unsure {
+                            view.warn(copy::PR_TEXT_UNSURE, None, cx);
+                        }
+                        view.pull_request_text.finish_save(Some(written));
+                        view.load_repository_pull_requests(false, cx);
+                    }
+                    Err(error) => {
+                        view.pull_request_text.finish_save(None);
+                        view.report_operation_error(copy::PR_TEXT_FAILED, &error, cx)
+                    }
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    pub(super) fn pull_request_text_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let view = cx.entity().downgrade();
+        let handler: ActionHandler<PullRequestTextAction> = Rc::new(move |action, cx| {
+            if let Some(view) = view.upgrade() {
+                view.update(cx, |view, cx| view.pull_request_text_action(action, cx));
+            }
+        });
+        pull_request_text_modal(
+            &self.pull_request_text,
             &self.new_pull_request_modal.focus,
             &self.new_pull_request_modal.scroll,
             &handler,

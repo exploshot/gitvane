@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, SharedString, div, px};
+use gpui::{AnyElement, App, Div, FocusHandle, ScrollHandle, SharedString, div, px};
 
 use super::modal_overlay::{ModalSections, ModalShell, modal_bar, modal_shell};
 use crate::atoms::{
@@ -12,8 +12,11 @@ use crate::copy;
 use crate::element_ids::{
     NEW_PR_BASE_ID, NEW_PR_BODY_ID, NEW_PR_CANCEL_ID, NEW_PR_CREATE_ID, NEW_PR_DRAFT_ID,
     NEW_PR_FORM_SELECTOR, NEW_PR_PREVIEW_ID, NEW_PR_PUSH_ID, NEW_PR_SCROLL_ID, NEW_PR_TITLE_ID,
+    PR_TEXT_TAKE_SERVER_ID,
 };
-use crate::model::{NewPullRequestAction, NewPullRequestForm};
+use crate::model::{
+    NewPullRequestAction, NewPullRequestForm, PullRequestTextAction, PullRequestTextForm,
+};
 use crate::molecules::content_layout as layout;
 use crate::molecules::{SelectState, labeled_input, select_row};
 use crate::theme;
@@ -54,7 +57,12 @@ pub fn new_pull_request_modal(
     let fields = layout::column(layout::NORMAL)
         .child(base)
         .child(title)
-        .child(description(form, on_action))
+        .child(description(
+            (form.body(), form.preview()),
+            NewPullRequestAction::Body,
+            NewPullRequestAction::TogglePreview,
+            on_action,
+        ))
         .child(
             layout::inline(layout::NORMAL)
                 .child(toggle(
@@ -89,7 +97,75 @@ pub fn new_pull_request_modal(
             press_if(form.can_create(), action_click(on_action, NewPullRequestAction::Create)),
         ));
     let escape = Rc::clone(on_action);
-    Some(modal_shell(
+    Some(form_modal((focus, scroll), copy::NEW_PR_TITLE, fields, footer, move |cx| {
+        escape(NewPullRequestAction::Escape, cx)
+    }))
+}
+
+pub fn pull_request_text_modal(
+    form: &PullRequestTextForm,
+    focus: &FocusHandle,
+    scroll: &ScrollHandle,
+    on_action: &ActionHandler<PullRequestTextAction>,
+) -> Option<AnyElement> {
+    let (title, body) = form.shown()?;
+    let idle = !form.busy();
+    let changed = form.changed_on_server();
+    let title = labeled_input(
+        copy::NEW_PR_TITLE_FIELD,
+        text_input(
+            NEW_PR_TITLE_ID,
+            title,
+            copy::NEW_PR_TITLE_PLACEHOLDER,
+            edit_action(on_action, PullRequestTextAction::Title),
+        )
+        .autofocus(true),
+    );
+    let fields = layout::column(layout::NORMAL)
+        .child(title)
+        .child(description(
+            (body, form.preview()),
+            PullRequestTextAction::Body,
+            PullRequestTextAction::TogglePreview,
+            on_action,
+        ))
+        .children(changed.then(|| muted_text(copy::PR_TEXT_CHANGED_QUESTION)));
+    let footer = modal_bar()
+        .justify_end()
+        .child(button(
+            ButtonKind::Secondary,
+            NEW_PR_CANCEL_ID,
+            copy::CANCEL,
+            press_if(idle, action_click(on_action, PullRequestTextAction::Cancel)),
+        ))
+        .children(changed.then(|| {
+            button(
+                ButtonKind::Secondary,
+                PR_TEXT_TAKE_SERVER_ID,
+                copy::PR_TEXT_TAKE_SERVER,
+                press_if(idle, action_click(on_action, PullRequestTextAction::TakeServerText)),
+            )
+        }))
+        .child(button(
+            ButtonKind::Primary,
+            NEW_PR_CREATE_ID,
+            if changed { copy::PR_TEXT_REPLACE } else { copy::SAVED_SAVE },
+            press_if(idle, action_click(on_action, PullRequestTextAction::Save)),
+        ));
+    let escape = Rc::clone(on_action);
+    Some(form_modal((focus, scroll), copy::PR_TEXT_EDIT, fields, footer, move |cx| {
+        escape(PullRequestTextAction::Escape, cx)
+    }))
+}
+
+fn form_modal(
+    (focus, scroll): (&FocusHandle, &ScrollHandle),
+    title: &'static str,
+    fields: Div,
+    footer: Div,
+    escape: impl Fn(&mut App) + 'static,
+) -> AnyElement {
+    modal_shell(
         &ModalShell {
             selector: NEW_PR_FORM_SELECTOR,
             width_px: theme::NEW_PR_MODAL_WIDTH_PX,
@@ -97,7 +173,7 @@ pub fn new_pull_request_modal(
             focus,
         },
         ModalSections {
-            header: modal_bar().child(section_title(copy::NEW_PR_TITLE)),
+            header: modal_bar().child(section_title(title)),
             toolbar: div(),
             body: div().flex().flex_1().min_h_0().p_3().child(scrollbar_frame(
                 NEW_PR_SCROLL_ID,
@@ -106,29 +182,34 @@ pub fn new_pull_request_modal(
             )),
             footer,
         },
-        move |_, _, cx| escape(NewPullRequestAction::Escape, cx),
-    ))
+        move |_, _, cx| escape(cx),
+    )
 }
 
-fn description(form: &NewPullRequestForm, on_action: &ActionHandler<NewPullRequestAction>) -> Div {
+fn description<A: Clone + 'static>(
+    (body, preview): (&str, bool),
+    edit: fn(String) -> A,
+    toggle_preview: A,
+    on_action: &ActionHandler<A>,
+) -> Div {
     let switch = button(
         ButtonKind::Secondary,
         NEW_PR_PREVIEW_ID,
-        if form.preview() { copy::NEW_PR_WRITE } else { copy::NEW_PR_PREVIEW },
-        Some(action_click(on_action, NewPullRequestAction::TogglePreview)),
+        if preview { copy::NEW_PR_WRITE } else { copy::NEW_PR_PREVIEW },
+        Some(action_click(on_action, toggle_preview)),
     );
-    let text = if form.preview() {
+    let text = if preview {
         div()
             .h(px(theme::NEW_PR_BODY_HEIGHT_PX))
             .overflow_hidden()
-            .child(offline_markdown(NEW_PR_BODY_ID, form.body().to_owned()))
+            .child(offline_markdown(NEW_PR_BODY_ID, body.to_owned()))
     } else {
         div().child(
             text_input(
                 NEW_PR_BODY_ID,
-                form.body(),
+                body,
                 copy::NEW_PR_BODY_PLACEHOLDER,
-                edit_action(on_action, NewPullRequestAction::Body),
+                edit_action(on_action, edit),
             )
             .multiline(theme::NEW_PR_BODY_HEIGHT_PX)
             .tab_navigates(),

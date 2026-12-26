@@ -239,7 +239,7 @@ pub use model_provider_form::{model_provider_dialog, model_provider_form};
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view, revision_scrubber};
 pub use multiplan_panel::{MultiplanDetailHandlers, PanelHandlers, multiplan_detail};
 pub use name_prompt::{NamePromptIds, name_prompt};
-pub use new_pull_request::new_pull_request_modal;
+pub use new_pull_request::{new_pull_request_modal, pull_request_text_modal};
 pub use node_canvas::{
     CanvasAction, CanvasHandler, CanvasLight, HunkSource, LayerFocus, NodeCanvas, canvas_layers,
     framed_canvas, node_canvas, pan_zoom_action, visible_cards, wire_layer,

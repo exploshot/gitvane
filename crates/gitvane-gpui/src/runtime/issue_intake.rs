@@ -1,8 +1,12 @@
 use super::*;
+use crate::model::TextTarget;
 use gitvane_core::new_pull_request::{
     PullRequestOffer, PullRequestSubmission, offer_pull_request, submit_pull_request,
 };
 use gitvane_core::provider_adapter::NewPullRequest;
+use gitvane_core::pull_request_text::{
+    PullRequestText, TextWrite, read_pull_request_text, write_pull_request_text,
+};
 use shared_types::provider::ProviderRepository;
 
 impl RepositoryRuntime {
@@ -160,6 +164,26 @@ impl RepositoryRuntime {
         self.on_providers(move |providers| async move {
             let environment = providers?.environment;
             submit_pull_request(environment.provider(), repository, &new).await
+        })
+    }
+
+    pub fn read_pull_request_text(&self, target: TextTarget) -> RuntimeFuture<PullRequestText> {
+        self.on_providers(move |providers| async move {
+            let environment = providers?.environment;
+            read_pull_request_text(environment.provider(), &target.repository, target.number).await
+        })
+    }
+
+    pub fn write_pull_request_text(
+        &self,
+        target: TextTarget,
+        seen: PullRequestText,
+        new: PullRequestText,
+    ) -> RuntimeFuture<TextWrite> {
+        self.on_providers(move |providers| async move {
+            let environment = providers?.environment;
+            let TextTarget { repository, number } = target;
+            write_pull_request_text(environment.provider(), repository, number, &seen, new).await
         })
     }
 

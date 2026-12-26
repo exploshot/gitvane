@@ -1660,6 +1660,7 @@ impl PullRequestPanel {
                     conversation: self.conversation.as_deref(),
                     issues: self.linked_issues.keys_of(row),
                     on_issue: on_issue.as_ref(),
+                    on_edit_text: None,
                     bar: self.bar.view_for(row, false),
                     confirmation: self.bar.confirmation(row),
                     outbox: Some(OutboxConflicts {

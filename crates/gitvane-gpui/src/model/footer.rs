@@ -24,7 +24,7 @@ impl FooterBranch {
         let tracking = chip.as_ref().and_then(|chip| chip.tracking);
         Self {
             head: chip
-                .map_or(FooterHead::Detached, |chip| FooterHead::Branch(chip.name, chip.color)),
+                .map_or(FooterHead::Detached, |chip| FooterHead::Branch(chip.label(), chip.color)),
             ahead: tracking.map(|(ahead, _)| ahead),
             behind: tracking.map(|(_, behind)| behind),
             changes,

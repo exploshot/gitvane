@@ -43,7 +43,7 @@ impl RepositoryView {
         };
         let changes = self.working.change_count()?;
         let mut branch = FooterBranch::from_head(
-            HeadChip::of(data, self.working.unborn_label(), Some(changes)),
+            HeadChip::of(data, self.working.unborn_branch(), Some(changes)),
             changes,
         );
         let status = data.fetch_status.listed();

@@ -40,7 +40,7 @@ impl TrackerService {
             blocking_store(move || credentials.load(&validated)).await?.ok_or_else(|| {
                 Error::MissingCredential { host: connection.base_url.clone(), username: None }
             })?;
-        (self.jira_preview_factory)(connection, credential)
+        (self.jira_preview_factory)(connection, credential)?.trusting(self.trust_roots()?)
     }
 
     pub(crate) async fn jira_attachment(
@@ -65,10 +65,10 @@ impl TrackerService {
             }
             TrackerSource::YouTrack => Ok(self
                 .youtrack_client(&connection)?
-                .state_names(&key)
+                .state_options(&key)
                 .await?
                 .into_iter()
-                .map(|name| IssueTransition { id: name.clone(), name })
+                .map(|(transition, _)| transition)
                 .collect()),
         }
     }

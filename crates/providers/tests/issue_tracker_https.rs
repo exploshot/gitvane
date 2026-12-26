@@ -333,7 +333,14 @@ async fn actual_client_preserves_typed_status_outcomes() {
     for status in statuses {
         let outcome = client.issue_preview("PROJ-303").await.unwrap();
         match status {
-            401 | 403 => assert!(matches!(outcome, TrackerIssueOutcome::SignInRequired { .. })),
+            401 => assert!(matches!(outcome, TrackerIssueOutcome::SignInRequired { .. })),
+            403 => assert!(matches!(
+                outcome,
+                TrackerIssueOutcome::Unavailable {
+                    reason: TrackerUnavailableReason::PermissionDenied,
+                    ..
+                }
+            )),
             404 => assert!(matches!(outcome, TrackerIssueOutcome::NotFound { .. })),
             429 => assert!(matches!(
                 outcome,

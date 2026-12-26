@@ -5,8 +5,8 @@ use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gpui::prelude::*;
 use gpui::{
-    AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Stateful,
-    WeakEntity, Window, div,
+    AnyElement, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point,
+    Stateful, WeakEntity, Window, div,
 };
 use shared_errors::Error;
 use shared_types::provider::{
@@ -18,8 +18,12 @@ use tokio::sync::mpsc;
 use workspace_runtime::mutations::MutationOperation;
 
 use super::issue_pill::refusal_line;
-use super::{RepositoryEvent, RepositoryState, RepositorySubview, RepositoryView};
-use crate::atoms::{TextInput, reveal_row, scrolled_rows, scrolled_top, text_input, viewport_rows};
+use super::{
+    RepositoryEvent, RepositoryState, RepositorySubview, RepositoryView, confirmation_overlay,
+};
+use crate::atoms::{
+    ClickHandler, TextInput, reveal_row, scrolled_rows, scrolled_top, text_input, viewport_rows,
+};
 use crate::copy;
 use crate::element_ids::{
     ISSUE_COMMENT_INPUT_ID, ISSUES_INPUT_ID, ISSUES_LIST_ID, ISSUES_PREFIX_INPUT_ID,
@@ -29,12 +33,12 @@ use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
 use crate::messages::{MessageSeverity, ToastAction};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardKey, CardMove, IssueTarget, IssuesAction, IssuesBody, IssuesModel, ProviderReference,
-    failure_detail, near_end,
+    CardKey, CardMove, IssueTarget, IssuesAction, IssuesBody, IssuesModel, ManagementConfirmation,
+    ProviderReference, failure_detail, near_end,
 };
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
-    issue_comment_box, issue_sources, issues_panel,
+    issue_branch_panel, issue_comment_box, issue_sources, issues_panel,
 };
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{ISSUES_LIST_CONTEXT, IssueOpenInProvider, IssueStartWork};
@@ -1069,6 +1073,51 @@ impl RepositoryView {
         operation: MutationOperation,
         cx: &mut Context<Self>,
     ) {
+        self.issue_branch = Some((operation, cx.focus_handle()));
+        cx.notify();
+    }
+
+    pub(super) fn issue_branch_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (operation, focus) = self.issue_branch.as_ref()?;
+        let MutationOperation::CreateBranch { request } = operation else { return None };
+        let data = self.repository_data()?;
+        let trunk = data.trunk();
+        let current = data.current_branch();
+        let text = ManagementConfirmation {
+            title: copy::ISSUE_BRANCH_TITLE,
+            warning: copy::ISSUE_BRANCH_WARNING,
+            confirm: match trunk {
+                Some(_) => copy::ISSUE_BRANCH_FROM_DEFAULT,
+                None => copy::ISSUE_BRANCH_FROM_CURRENT,
+            },
+            subject: copy::issue_branch_base(&request.branch_name, trunk, current),
+        };
+        let from_current = (trunk.is_some() && trunk != current).then(|| {
+            let listener = cx.listener(|view, _, _, cx| view.create_issue_branch(false, cx));
+            Box::new(listener) as ClickHandler
+        });
+        let panel = issue_branch_panel(
+            &text,
+            from_current,
+            Box::new(cx.listener(|view, _, _, cx| view.create_issue_branch(true, cx))),
+            Box::new(cx.listener(|view, _, _, cx| view.close_issue_branch(cx))),
+        );
+        Some(confirmation_overlay(panel, focus, cx, |view, _, cx| view.close_issue_branch(cx)))
+    }
+
+    fn close_issue_branch(&mut self, cx: &mut Context<Self>) {
+        self.issue_branch = None;
+        cx.notify();
+    }
+
+    fn create_issue_branch(&mut self, from_trunk: bool, cx: &mut Context<Self>) {
+        let Some((mut operation, _)) = self.issue_branch.take() else { return };
+        let trunk = self.repository_data().and_then(|data| data.trunk());
+        if let (true, Some(trunk), MutationOperation::CreateBranch { request }) =
+            (from_trunk, trunk, &mut operation)
+        {
+            request.start_point = trunk.to_owned();
+        }
         let created = match &operation {
             MutationOperation::CreateBranch { request } => Some(request.branch_name.clone()),
             _ => None,

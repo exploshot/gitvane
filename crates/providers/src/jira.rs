@@ -23,7 +23,9 @@ use crate::contract::auth::ApiToken;
 use crate::contract::time::Timestamp;
 use crate::credential_store;
 use crate::issue_retry_after;
-use crate::issue_tracker::{ValidatedTrackerConnection, validate_issue_id, validate_prefix};
+use crate::issue_tracker::{
+    TrackerTrustRoots, ValidatedTrackerConnection, validate_issue_id, validate_prefix,
+};
 use crate::transport::tracker;
 use crate::wire;
 
@@ -51,6 +53,7 @@ const KEYCHAIN_SERVICE: &str = "com.gitvane.issue-tracker.jira-cloud.v1";
 const EMAIL_SEPARATOR: u8 = b'\n';
 const MAX_EMAIL_BYTES: usize = 254;
 const MAX_RESPONSE_BYTES: usize = 262_144;
+const MAX_ISSUE_RESPONSE_BYTES: usize = 4_194_304;
 const MAX_JQL_BYTES: usize = 512;
 const MAX_SEARCH_RESULTS: u32 = 50;
 const MAX_FIELD_CHARS: usize = 256;
@@ -333,17 +336,22 @@ impl crate::issue_tracker::PreviewFetcher for JiraClient {
     }
 }
 
+fn transport(certificates: Vec<reqwest::Certificate>) -> Result<Client> {
+    Client::builder()
+        .redirect(Policy::none())
+        .retry(reqwest::retry::never())
+        .timeout(Duration::from_secs(TIMEOUT_SECONDS))
+        .tls_certs_merge(certificates)
+        .build()
+        .map_err(|_| failure("could not initialize Jira transport"))
+}
+
 impl JiraClient {
     pub fn new(connection: ValidatedTrackerConnection, credential: JiraCredential) -> Result<Self> {
         if connection.connection().source != TrackerSource::Jira {
             return Err(wire::invalid(NOT_JIRA_CLOUD));
         }
-        let client = Client::builder()
-            .redirect(Policy::none())
-            .retry(reqwest::retry::never())
-            .timeout(Duration::from_secs(TIMEOUT_SECONDS))
-            .build()
-            .map_err(|_| failure("could not initialize Jira transport"))?;
+        let client = transport(Vec::new())?;
         Ok(Self { connection, credential, client })
     }
 
@@ -356,6 +364,13 @@ impl JiraClient {
             return Err(wire::invalid(NOT_JIRA_CLOUD));
         }
         Ok(Self { connection, credential, client })
+    }
+
+    pub fn trusting(mut self, roots: TrackerTrustRoots) -> Result<Self> {
+        if !roots.certificates.is_empty() {
+            self.client = transport(roots.certificates)?;
+        }
+        Ok(self)
     }
 
     pub fn from_keychain(connection: &TrackerConnection) -> Result<Option<Self>> {
@@ -481,7 +496,7 @@ impl JiraClient {
                 reason,
             });
         }
-        let mut value = match tracker::read_json(response, MAX_RESPONSE_BYTES).await {
+        let mut value = match tracker::read_json(response, MAX_ISSUE_RESPONSE_BYTES).await {
             Ok(value) => value,
             Err(_) => {
                 return Ok(TrackerIssueOutcome::Unavailable {
@@ -535,7 +550,7 @@ impl JiraClient {
             let response = self.request(Method::GET, &endpoint, None).await?;
             let page = tracker::read_json(
                 self.require_status(response, StatusCode::OK).await?,
-                MAX_RESPONSE_BYTES,
+                MAX_ISSUE_RESPONSE_BYTES,
             )
             .await?;
             if page.get("total").and_then(Value::as_u64) != Some(total as u64) {
@@ -1133,9 +1148,74 @@ fn triage_metadata(row: &Value, page: &Value) -> Result<JiraDetails> {
     })
 }
 
-pub fn adf_text(text: &str) -> Value {
-    json!({"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}]})
+fn list_item(line: &str) -> Option<(&'static str, &str)> {
+    let line = line.trim_start();
+    if let Some(item) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
+        return Some(("bulletList", item));
+    }
+    let (number, item) = line.split_once(". ")?;
+    (!number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
+        .then_some(("orderedList", item))
 }
+
+fn inline_text(lines: &[&str]) -> Vec<Value> {
+    let mut content = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        if index > 0 {
+            content.push(json!({"type": "hardBreak"}));
+        }
+        if !line.is_empty() {
+            content.push(json!({"type": "text", "text": line}));
+        }
+    }
+    content
+}
+
+pub fn adf_text(text: &str) -> Value {
+    let mut blocks = Vec::new();
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        if let Some(language) = line.trim_start().strip_prefix("```") {
+            let code: Vec<&str> = lines.by_ref().take_while(|line| line.trim() != "```").collect();
+            let code = code.join("\n");
+            let mut block = json!({"type": "codeBlock", "attrs": {"language": language.trim()}});
+            if !code.is_empty() {
+                block["content"] = json!([{"type": "text", "text": code}]);
+            }
+            blocks.push(block);
+        } else if let Some((kind, first)) = list_item(line) {
+            let mut items = vec![first];
+            while let Some((_, item)) =
+                lines.peek().copied().and_then(list_item).filter(|(next, _)| *next == kind)
+            {
+                items.push(item);
+                lines.next();
+            }
+            let items: Vec<Value> = items
+                .into_iter()
+                .map(|item| {
+                    let paragraph = json!({"type": "paragraph", "content": inline_text(&[item])});
+                    json!({"type": "listItem", "content": [paragraph]})
+                })
+                .collect();
+            blocks.push(json!({"type": kind, "content": items}));
+        } else if !line.trim().is_empty() {
+            let mut paragraph = vec![line];
+            while let Some(line) = lines.next_if(|line| {
+                !line.trim().is_empty()
+                    && !line.trim_start().starts_with("```")
+                    && list_item(line).is_none()
+            }) {
+                paragraph.push(line);
+            }
+            blocks.push(json!({"type": "paragraph", "content": inline_text(&paragraph)}));
+        }
+    }
+    json!({"type": "doc", "version": 1, "content": blocks})
+}
+
+const ADF_BUDGET_BYTES: usize = wire::MAX_PROSE_BYTES - 1024;
+const ADF_SHORTENED_NOTE: &str = "\n\n_Shortened by GitVane._";
 
 fn code_language(node: &Value) -> &str {
     let Some(language) = node.pointer("/attrs/language").and_then(Value::as_str) else {
@@ -1156,7 +1236,12 @@ fn code_language(node: &Value) -> &str {
     }
 }
 
-fn render_code(node: &Value, marker: Option<&str>, output: &mut String) -> Result<()> {
+fn render_code(
+    node: &Value,
+    marker: Option<&str>,
+    output: &mut String,
+    cut: &mut bool,
+) -> Result<()> {
     const MIN_FENCE: usize = 3;
     let mut code = String::new();
     if node.get("content").is_some() {
@@ -1171,8 +1256,9 @@ fn render_code(node: &Value, marker: Option<&str>, output: &mut String) -> Resul
                 Some("hardBreak") => code.push('\n'),
                 _ => return Err(wire::rejected("ADF.codeBlock")),
             }
-            if code.len() > wire::MAX_PROSE_BYTES {
-                return Err(wire::rejected("ADF.codeBlock"));
+            if code.len() > ADF_BUDGET_BYTES {
+                *cut = true;
+                break;
             }
         }
     }
@@ -1193,8 +1279,9 @@ fn render_code(node: &Value, marker: Option<&str>, output: &mut String) -> Resul
         output.push_str(&indent);
         output.push_str(line);
         output.push('\n');
-        if output.len() > wire::MAX_PROSE_BYTES {
-            return Err(wire::rejected("ADF.codeBlock"));
+        if output.len() > ADF_BUDGET_BYTES {
+            *cut = true;
+            break;
         }
     }
     output.push_str(&indent);
@@ -1203,7 +1290,34 @@ fn render_code(node: &Value, marker: Option<&str>, output: &mut String) -> Resul
     Ok(())
 }
 
+fn linked(label: &str, href: Option<&str>) -> Option<String> {
+    let url = reqwest::Url::parse(href?).ok().filter(|url| url.scheme() == "https")?;
+    let target = url.as_str().replace('(', "%28").replace(')', "%29");
+    Some(format!("[{label}]({target})"))
+}
+
+fn inline_node(node: &Value, kind: &str) -> Option<String> {
+    let attribute = |name: &str| node.get("attrs")?.get(name)?.as_str();
+    match kind {
+        "mention" | "status" => attribute("text").map(str::to_owned),
+        "emoji" => attribute("text").or_else(|| attribute("shortName")).map(str::to_owned),
+        "date" => attribute("timestamp")
+            .and_then(|millis| millis.parse::<i64>().ok())
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map(|date| date.format("%Y-%m-%d").to_string()),
+        _ => None,
+    }
+}
+
 pub fn adf_to_markdown(value: &Value) -> Result<String> {
+    let (mut text, cut) = adf_document(value)?;
+    if cut {
+        text.push_str(ADF_SHORTENED_NOTE);
+    }
+    Ok(text)
+}
+
+fn adf_document(value: &Value) -> Result<(String, bool)> {
     fn escape_markdown(text: &str) -> String {
         let mut escaped = String::with_capacity(text.len());
         for character in text.chars() {
@@ -1215,12 +1329,69 @@ pub fn adf_to_markdown(value: &Value) -> Result<String> {
         escaped
     }
 
-    fn render(node: &Value, depth: usize, marker: Option<&str>, output: &mut String) -> Result<()> {
-        if depth > wire::MAX_PATH_SEGMENTS || output.len() > wire::MAX_PROSE_BYTES {
+    fn render(
+        node: &Value,
+        depth: usize,
+        marker: Option<&str>,
+        output: &mut String,
+        cut: &mut bool,
+    ) -> Result<()> {
+        if depth > wire::MAX_PATH_SEGMENTS {
             return Err(wire::rejected("ADF"));
         }
-        if node.get("type").and_then(Value::as_str) == Some("codeBlock") {
-            return render_code(node, marker, output);
+        if output.len() > ADF_BUDGET_BYTES {
+            *cut = true;
+            return Ok(());
+        }
+        let kind = node.get("type").and_then(Value::as_str);
+        match kind {
+            Some("codeBlock") => return render_code(node, marker, output, cut),
+            Some("tableRow") => {
+                let cells = wire::list(node, "content")?;
+                let mut row = String::from("|");
+                for cell in cells {
+                    let mut text = String::new();
+                    render(cell, depth + 1, None, &mut text, cut)?;
+                    row.push_str(&format!(" {} |", text.trim().replace('\n', " ")));
+                }
+                let header = cells
+                    .iter()
+                    .any(|cell| cell.get("type").and_then(Value::as_str) == Some("tableHeader"));
+                if header {
+                    row.push_str("\n|");
+                    row.push_str(&" --- |".repeat(cells.len()));
+                }
+                if !output.is_empty() && !output.ends_with('\n') {
+                    output.push('\n');
+                }
+                output.push_str(&row);
+                output.push('\n');
+                return Ok(());
+            }
+            Some("taskItem" | "decisionItem") => {
+                if !output.is_empty() && !output.ends_with('\n') {
+                    output.push('\n');
+                }
+                let done = node.pointer("/attrs/state").and_then(Value::as_str) == Some("DONE");
+                output.push_str(match (kind, done) {
+                    (Some("taskItem"), true) => "- [x] ",
+                    (Some("taskItem"), false) => "- [ ] ",
+                    _ => "- ",
+                });
+            }
+            Some("rule") => output.push_str("\n---\n"),
+            Some("inlineCard" | "blockCard" | "embedCard") => {
+                let href = node.pointer("/attrs/url").and_then(Value::as_str);
+                if let Some(link) = href.and_then(|url| linked(&escape_markdown(url), href)) {
+                    output.push_str(&link);
+                }
+            }
+            Some(other) => {
+                if let Some(text) = inline_node(node, other) {
+                    output.push_str(&escape_markdown(&text));
+                }
+            }
+            None => {}
         }
         if let Some(text) = node.get("text") {
             let text = text.as_str().ok_or_else(|| wire::rejected("ADF.text"))?;
@@ -1258,7 +1429,7 @@ pub fn adf_to_markdown(value: &Value) -> Result<String> {
             }
             output.push_str(&rendered);
         }
-        match node.get("type").and_then(Value::as_str) {
+        match kind {
             Some("media" | "mediaInline") => {
                 match node.get("attrs").and_then(|attrs| attrs.get("alt")).and_then(Value::as_str) {
                     Some(alt) if !alt.trim().is_empty() => output.push_str(&escape_markdown(alt)),
@@ -1281,9 +1452,7 @@ pub fn adf_to_markdown(value: &Value) -> Result<String> {
         }
         if let Some(content) = node.get("content") {
             let content = content.as_array().ok_or_else(|| wire::rejected("ADF.content"))?;
-            if content.len() > wire::MAX_LIST_ITEMS {
-                return Err(wire::rejected("ADF.content"));
-            }
+            *cut |= content.len() > wire::MAX_LIST_ITEMS;
             let list_type = node.get("type").and_then(Value::as_str);
             let first_number = if list_type == Some("orderedList") {
                 match node.get("attrs") {
@@ -1300,24 +1469,24 @@ pub fn adf_to_markdown(value: &Value) -> Result<String> {
                 ADF_DEFAULT_ORDER
             };
             let list_indent = " ".repeat(marker.map_or(0, str::len));
-            for (index, child) in content.iter().enumerate() {
+            for (index, child) in content.iter().take(wire::MAX_LIST_ITEMS).enumerate() {
                 if list_type == Some("orderedList") {
                     let number = first_number
                         .checked_add(index as u64)
                         .ok_or_else(|| wire::rejected("ADF.attrs.order"))?;
                     let item_marker = format!("{list_indent}{number}. ");
-                    render(child, depth + 1, Some(&item_marker), output)?;
+                    render(child, depth + 1, Some(&item_marker), output, cut)?;
                 } else if list_type == Some("bulletList") {
                     let item_marker = format!("{list_indent}{ADF_BULLET_MARKER}");
-                    render(child, depth + 1, Some(&item_marker), output)?;
+                    render(child, depth + 1, Some(&item_marker), output, cut)?;
                 } else {
-                    render(child, depth + 1, marker, output)?;
+                    render(child, depth + 1, marker, output, cut)?;
                 }
             }
         }
         if matches!(
             node.get("type").and_then(Value::as_str),
-            Some("paragraph" | "heading" | "listItem")
+            Some("paragraph" | "heading" | "listItem" | "taskItem" | "decisionItem")
         ) && !output.ends_with('\n')
         {
             output.push('\n');
@@ -1328,11 +1497,17 @@ pub fn adf_to_markdown(value: &Value) -> Result<String> {
         return Err(wire::rejected("ADF.type"));
     }
     let mut output = String::new();
-    render(value, 0, None, &mut output)?;
-    if output.trim().is_empty() {
-        return Ok(EMPTY_ADF_DOCUMENT.to_owned());
+    let mut cut = false;
+    render(value, 0, None, &mut output, &mut cut)?;
+    if output.len() > ADF_BUDGET_BYTES {
+        let end = (0..=ADF_BUDGET_BYTES).rev().find(|end| output.is_char_boundary(*end));
+        output.truncate(end.ok_or_else(|| wire::rejected("ADF"))?);
+        cut = true;
     }
-    wire::prose_str(output.trim(), "ADF")
+    if output.trim().is_empty() {
+        return Ok((EMPTY_ADF_DOCUMENT.to_owned(), cut));
+    }
+    Ok((wire::prose_str(output.trim(), "ADF")?, cut))
 }
 
 pub fn parse_search_results(
@@ -1362,6 +1537,15 @@ pub fn parse_issue_preview(
     if key != requested {
         return Err(wire::rejected("key"));
     }
+    let page = format!("{}/browse/{key}", connection.base_url.trim_end_matches('/'));
+    let adf_with_link = |value: &Value| -> Result<String> {
+        let (mut text, cut) = adf_document(value)?;
+        if cut {
+            text.push_str(ADF_SHORTENED_NOTE);
+            text.extend(linked("Open in Jira", Some(&page)).map(|link| format!(" {link}")));
+        }
+        Ok(text)
+    };
     let fields = wire::object(value, "fields")?;
     let project = wire::object(fields, "project")?;
     let project_key = wire::text(project, "key")?;
@@ -1381,7 +1565,7 @@ pub fn parse_issue_preview(
     };
     let description = match fields.get("description") {
         None | Some(Value::Null) => None,
-        Some(value) => Some(adf_to_markdown(value)?),
+        Some(value) => Some(adf_with_link(value)?),
     };
     let comment_total = match fields.get("comment") {
         None | Some(Value::Null) => None,
@@ -1395,7 +1579,7 @@ pub fn parse_issue_preview(
                 rows.iter()
                     .take(COMMENT_TOTAL_CAP)
                     .map(|row| {
-                        let body = adf_to_markdown(wire::present(row, "body")?)?;
+                        let body = adf_with_link(wire::present(row, "body")?)?;
                         let author = match row.get("author") {
                             None | Some(Value::Null) => None,
                             Some(value @ Value::Object(_)) => {

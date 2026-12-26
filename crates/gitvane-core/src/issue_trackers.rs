@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
@@ -11,7 +11,8 @@ use providers::contract::auth::ApiToken;
 use providers::issue_tracker::{
     self, OsTrackerCredentialStore, PreviewCache, PreviewFetcher, PreviewGeneration,
     SystemTrackerHttpClient, TrackerAssets, TrackerClient, TrackerCredentialStore,
-    TrackerHttpClient, TrackerIssueFetch, TrackerIssueQuery, ValidatedTrackerConnection,
+    TrackerHttpClient, TrackerIssueFetch, TrackerIssueQuery, TrackerTrustRoots,
+    ValidatedTrackerConnection,
 };
 use providers::jira::{JiraClient, JiraCredential, JiraSearchCursor, OsJiraCredentialStore};
 use shared_errors::{Error, JobCancellationCause};
@@ -670,6 +671,24 @@ impl TrackerService {
         Arc::clone(&self.store)
     }
 
+    fn trust_roots(&self) -> Result<TrackerTrustRoots, Error> {
+        let certificates: BTreeSet<Vec<u8>> = store::list_provider_profiles(&self.store)?
+            .profiles
+            .into_iter()
+            .filter_map(|profile| profile.trusted_root_pem)
+            .map(String::into_bytes)
+            .collect();
+        TrackerTrustRoots::from_pem(certificates.into_iter().collect())
+    }
+
+    fn jira_from_keychain(
+        &self,
+        connection: &TrackerConnection,
+    ) -> Result<Option<JiraClient>, Error> {
+        let client = JiraClient::from_keychain(connection)?;
+        client.map(|client| client.trusting(self.trust_roots()?)).transpose()
+    }
+
     async fn begin_credential_update(
         &self,
         connection_id: &str,
@@ -776,7 +795,12 @@ impl TrackerService {
         let validated = ValidatedTrackerConnection::new(connection)?;
         self.credentials
             .load(&validated)?
-            .map(|token| self.http.client(validated, token)?.with_assets(Arc::clone(&self.assets)))
+            .map(|token| {
+                self.http
+                    .client(validated, token)?
+                    .trusting(self.trust_roots()?)?
+                    .with_assets(Arc::clone(&self.assets))
+            })
             .transpose()
     }
 
@@ -837,12 +861,16 @@ impl TrackerService {
             clients.remove(&canonical.connection_id);
         }
         let client: Option<Arc<dyn PreviewFetcher>> = match credential {
-            Some(PreviewCredential::Jira(credential)) => {
-                Some(Arc::new((self.jira_preview_factory)(&canonical, credential)?)
-                    as Arc<dyn PreviewFetcher>)
-            }
+            Some(PreviewCredential::Jira(credential)) => Some(Arc::new(
+                (self.jira_preview_factory)(&canonical, credential)?
+                    .trusting(self.trust_roots()?)?,
+            )
+                as Arc<dyn PreviewFetcher>),
             Some(PreviewCredential::YouTrack(token)) => Some(Arc::new(
-                self.http.client(validated, token)?.with_assets(Arc::clone(&self.assets))?,
+                self.http
+                    .client(validated, token)?
+                    .trusting(self.trust_roots()?)?
+                    .with_assets(Arc::clone(&self.assets))?,
             )
                 as Arc<dyn PreviewFetcher>),
             None => None,
@@ -992,7 +1020,8 @@ impl TrackerService {
                                 };
                                 match credential {
                                     Some(PreviewCredential::Jira(credential)) => {
-                                        let client = JiraClient::new(validated, credential)?;
+                                        let client = JiraClient::new(validated, credential)?
+                                            .trusting(self.trust_roots()?)?;
                                         match client.list_project_short_names().await {
                                             Ok(names) => Ok(Ok(names)),
                                             Err(error) => Ok(Err(jira_list_failure(&error)?)),
@@ -1250,7 +1279,8 @@ async fn connect_jira_with_credential(
     let client = JiraClient::new(
         ValidatedTrackerConnection::new(&canonical)?,
         JiraCredential::new(credential.email(), credential.token().clone())?,
-    )?;
+    )?
+    .trusting(service.trust_roots()?)?;
     client.verify_account().await?;
     replace_credentialed_connection(
         service,
@@ -2095,7 +2125,7 @@ async fn fetch_issue_list(
         lookup_failures,
     } = fetch;
     if connection.source == TrackerSource::Jira {
-        let jira = match JiraClient::from_keychain(&connection) {
+        let jira = match service.jira_from_keychain(&connection) {
             Err(Error::Validation { reason }) if providers::jira::is_setting_fault(&reason) => {
                 Err(TrackerIssueListFailure::InvalidSetting { reason })
             }
@@ -2392,7 +2422,8 @@ pub async fn jira_read_impl(
     if connection.source != TrackerSource::Jira {
         return Err(invalid(JIRA_CONNECTION_REQUIRED));
     }
-    let client = JiraClient::from_keychain(&connection)?
+    let client = service
+        .jira_from_keychain(&connection)?
         .ok_or(Error::MissingCredential { host: connection.base_url, username: None })?;
     jira_read_with_source(query, &client).await
 }
@@ -2428,13 +2459,13 @@ where
             Ok(Vec::new())
         }
         JiraIssueAction::Comment(body) => {
-            let client = jira_write_client(&connection)?;
+            let client = jira_write_client(service, &connection)?;
             client.comment(&issue_id, &body).await?;
             service.invalidate_connection(&connection_id).await?;
             Ok(Vec::new())
         }
         JiraIssueAction::RemotePrLink { url, title } => {
-            let client = jira_write_client(&connection)?;
+            let client = jira_write_client(service, &connection)?;
             client.remote_pr_link(&issue_id, &url, &title).await?;
             service.invalidate_connection(&connection_id).await?;
             Ok(Vec::new())
@@ -2442,11 +2473,14 @@ where
     }
 }
 
-fn jira_write_client(connection: &TrackerConnection) -> Result<JiraClient, Error> {
+fn jira_write_client(
+    service: &TrackerService,
+    connection: &TrackerConnection,
+) -> Result<JiraClient, Error> {
     if connection.source != TrackerSource::Jira {
         return Err(invalid(JIRA_CONNECTION_REQUIRED));
     }
-    JiraClient::from_keychain(connection)?.ok_or_else(|| Error::MissingCredential {
+    service.jira_from_keychain(connection)?.ok_or_else(|| Error::MissingCredential {
         host: connection.base_url.clone(),
         username: None,
     })

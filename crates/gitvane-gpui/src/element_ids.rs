@@ -1322,6 +1322,12 @@ pub const CODE_NOTES_FIELD_ID: &str = "code-notes-field";
 pub const CODE_NOTES_ADD_ID: &str = "code-notes-add";
 pub const CODE_NOTES_SAVE_ID: &str = "code-notes-save";
 pub const CODE_NOTES_CANCEL_ID: &str = "code-notes-cancel";
+pub const ISSUE_BRANCH_CURRENT_ID: &str = "issue-branch-current";
+pub const ISSUE_BRANCH_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "issue-branch-confirm",
+    cancel_id: "issue-branch-cancel",
+    selector: "issue-branch-confirmation",
+};
 pub const CODE_NOTES_REMOVE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: "code-notes-remove-confirm",
     cancel_id: "code-notes-remove-cancel",

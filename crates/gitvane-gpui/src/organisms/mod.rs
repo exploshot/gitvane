@@ -228,8 +228,8 @@ pub use local_review::{
     LocalReviewHandler, LocalReviewWorkspace, local_review_workspace, review_thread,
 };
 pub use management::{
-    ManagementForm, ManagementHandler, confirmation_card, health_base_picker, management_form,
-    management_panel, management_toolbar,
+    ManagementForm, ManagementHandler, confirmation_card, health_base_picker, issue_branch_panel,
+    management_form, management_panel, management_toolbar,
 };
 pub use message_list::message_list;
 pub use modal_overlay::{

@@ -63,6 +63,22 @@ pub const ISSUES_LINK_FAILED: &str = "Could not link the issue tracker";
 pub const ISSUE_BRANCH_FAILED: &str = "Could not create the issue branch";
 pub const ISSUE_BRANCH_CREATED: &str = "Issue branch created.";
 pub const ISSUE_BRANCH_SWITCH: &str = "Switch to it";
+pub const ISSUE_BRANCH_TITLE: &str = "Create issue branch";
+pub const ISSUE_BRANCH_WARNING: &str = "The new branch holds what its base holds now.";
+pub const ISSUE_BRANCH_FROM_DEFAULT: &str = "Create from default branch";
+pub const ISSUE_BRANCH_FROM_CURRENT: &str = "Create from current checkout";
+const ISSUE_BRANCH_DETACHED: &str = "a detached commit";
+
+pub fn issue_branch_base(branch: &str, trunk: Option<&str>, current: Option<&str>) -> String {
+    let current = match current {
+        Some(current) => current,
+        None => ISSUE_BRANCH_DETACHED,
+    };
+    match trunk {
+        Some(trunk) => format!("{branch} from {trunk} (default). Checked out: {current}."),
+        None => format!("{branch} from {current}, the current checkout."),
+    }
+}
 
 pub fn issue_branch_created(branch: &str, repository: &str) -> String {
     format!("Branch {branch} created in {repository}.")

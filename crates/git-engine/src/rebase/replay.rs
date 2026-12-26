@@ -240,7 +240,7 @@ pub(super) fn checkpoint_commit(
 // Resolving writes files as the person sees them; a later pick compares
 // them with what is stored. NGG-4444.
 fn restore_stored_form(repository: &Repository) -> Result<(), Error> {
-    if !crate::checkout_filters::has_filter_commands(repository)? {
+    if !crate::checkout_filters::has_filter_settings(repository)? {
         return Ok(());
     }
     let mut checkout = git2::build::CheckoutBuilder::new();
@@ -248,6 +248,41 @@ fn restore_stored_form(repository: &Repository) -> Result<(), Error> {
     repository
         .checkout_head(Some(&mut checkout))
         .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))
+}
+
+// The forced reset after a commit must not take edits with it. A file
+// counts when neither as stored nor cleaned it matches the index.
+pub(super) fn require_no_unstaged_edits(repository: &Repository) -> Result<(), Error> {
+    if !crate::checkout_filters::has_filter_settings(repository)? {
+        return Ok(());
+    }
+    let stored = modified_paths(repository)?;
+    if stored.is_empty() {
+        return Ok(());
+    }
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    let cleaned = crate::external_filter::with_clean_filters(repository, environment, || {
+        modified_paths(repository)
+    })?;
+    let edited: Vec<&str> = stored.intersection(&cleaned).map(String::as_str).collect();
+    if edited.is_empty() {
+        return Ok(());
+    }
+    let detail = format!("{UNSTAGED_EDITS_DETAIL}: {}", edited.join(", "));
+    Err(rebase_error(REBASE_EXECUTE_STEP, detail))
+}
+
+fn modified_paths(repository: &Repository) -> Result<std::collections::BTreeSet<String>, Error> {
+    let mut options = git2::DiffOptions::new();
+    options.update_index(false);
+    let diff = repository
+        .diff_index_to_workdir(None, Some(&mut options))
+        .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
+    Ok(diff
+        .deltas()
+        .filter(|delta| delta.status() == git2::Delta::Modified)
+        .filter_map(|delta| delta.new_file().path().map(|path| path.display().to_string()))
+        .collect())
 }
 
 pub(super) fn finish_commit(

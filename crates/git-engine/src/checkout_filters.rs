@@ -46,6 +46,7 @@ const IGNORE_CASE_KEY: &str = "core.ignorecase";
 const WORKTREE_REQUIRED: &str = "filtered checkout requires a working directory";
 const UNSUPPORTED_RECOVERY: &str = "filtered checkout path contains a symlink";
 const FILTER_COMMAND_KEYS: &str = "^filter\\..*\\.(smudge|process)$";
+const FILTER_SETTING_KEYS: &str = "^filter\\..*\\.(clean|smudge|process)$";
 const FILTERABLE_MODES: [git2::FileMode; 2] =
     [git2::FileMode::Blob, git2::FileMode::BlobExecutable];
 const NO_HEAD_ERRORS: [git2::ErrorCode; 2] =
@@ -954,9 +955,16 @@ pub(crate) fn refresh_index(
 }
 
 pub(crate) fn has_filter_commands(repo: &Repository) -> Result<bool, Error> {
+    has_config_entry(repo, FILTER_COMMAND_KEYS)
+}
+
+pub(crate) fn has_filter_settings(repo: &Repository) -> Result<bool, Error> {
+    has_config_entry(repo, FILTER_SETTING_KEYS)
+}
+
+fn has_config_entry(repo: &Repository, pattern: &str) -> Result<bool, Error> {
     let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
-    let mut entries =
-        config.entries(Some(FILTER_COMMAND_KEYS)).map_err(|error| git_err(OPERATION, error))?;
+    let mut entries = config.entries(Some(pattern)).map_err(|error| git_err(OPERATION, error))?;
     Ok(entries.next().transpose().map_err(|error| git_err(OPERATION, error))?.is_some())
 }
 
@@ -977,6 +985,11 @@ pub(crate) fn spawn_filter(
     environment: GitEnvironmentPolicy,
     script: &OsStr,
 ) -> Result<Child, Error> {
+    let source = crate::rebase::private_clone_source(repo)?;
+    let repo = match &source {
+        Some(source) => source,
+        None => repo,
+    };
     filter_command(repo, environment, script)?.stderr(Stdio::piped()).spawn().map_err(io_error)
 }
 

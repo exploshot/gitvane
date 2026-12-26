@@ -453,11 +453,15 @@ impl Checkout {
             } else {
                 fs::rename(staging.path().join(PREPARED_INDEX), index_path)
                     .map_err(|error| io_error(index_path, error))?;
-                let paths = self.paths.iter().map(|path| path.as_os_str().as_bytes());
-                crate::checkout_filters::refresh_stamps(repo, paths);
             }
         }
         Ok(())
+    }
+
+    pub(super) fn release_and_refresh(&mut self, repo: &Repository) {
+        self.lock = None;
+        let paths = self.paths.iter().map(|path| path.as_os_str().as_bytes());
+        crate::checkout_filters::refresh_stamps(repo, paths);
     }
 
     pub(super) fn restore(&self, repo: &Repository) -> Result<(), Error> {

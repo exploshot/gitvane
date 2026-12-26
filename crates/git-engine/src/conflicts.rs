@@ -31,7 +31,9 @@ use shared_types::{
 use crate::{
     GitEnvironmentPolicy,
     conflict_leftovers::marker_lines,
-    external_filter::{FilterUse, commit_index, with_filters},
+    external_filter::{
+        FilterUse, commit_index, require_editable_form, stored_form_filter, with_filters,
+    },
     open_change::IndexLock,
     repository::{
         LinkedWorktreeWriteGuard, core_symlinks_enabled, git_err, open_repository,
@@ -551,6 +553,10 @@ fn conflict_file(
     if submodule {
         return sides_only_conflict(path, conflict, workdir_oid, ConflictSidesOnly::Submodule);
     }
+    if let Some(driver) = stored_form_filter(repo, Path::new(&path))? {
+        let sides = ConflictSidesOnly::StoredForm { driver };
+        return sides_only_conflict(path, conflict, workdir_oid, sides);
+    }
     let worktree = match &content {
         Some(WorkdirContent::File(bytes) | WorkdirContent::Symlink(bytes)) => bytes.len() as u64,
         Some(WorkdirContent::Large { bytes, .. }) => *bytes,
@@ -923,6 +929,7 @@ fn prepare_resolution(
             if entry.is_none() {
                 return Err(conflict_error(path, "merged resolution has no file mode"));
             }
+            require_editable_form(repo, Path::new(path))?;
             Some(content.clone())
         }
         ConflictResolutionChoice::Ours | ConflictResolutionChoice::Theirs => None,

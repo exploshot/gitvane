@@ -537,7 +537,7 @@ pub(super) fn require_clean_checkouts(
 
 // A failed refresh takes the references back. NGG-4444.
 pub(super) fn move_and_refresh(
-    repository: &Repository,
+    repository: &RestackRepository,
     moves: &[BranchMove],
     checkouts: &[CheckedOutBranch],
 ) -> Result<(), Error> {

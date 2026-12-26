@@ -494,24 +494,42 @@ struct Early {
     delayed: BTreeMap<String, BTreeMap<PathBuf, Driver>>,
 }
 
-// A private clone made without the person's settings would store the
-// raw text. NGG-4444.
-pub(crate) fn require_filter_settings(repo: &Repository, path: &Path) -> Result<(), Error> {
+// A private clone shows filtered files as stored, so what is typed there
+// would be filtered twice. LFS keeps pointers as they are. NGG-4444.
+pub(crate) fn stored_form_filter(repo: &Repository, path: &Path) -> Result<Option<String>, Error> {
     let failed = |error| git_err(OPERATION, error);
     let value = repo
         .get_attr_bytes(path, FILTER_SECTION, AttrCheckFlags::FILE_THEN_INDEX)
         .map_err(failed)?;
     let AttrValue::String(driver) = AttrValue::from_bytes(value) else {
-        return Ok(());
+        return Ok(None);
     };
-    let config = repo.config().map_err(failed)?;
-    if !configures_clean(&config, driver).map_err(failed)? && source_cleans(repo, driver)? {
-        return Err(Error::Git {
-            operation: OPERATION,
-            detail: format!("{CLEAN} filter '{driver}' failed: {NOT_CONFIGURED}"),
-        });
+    if !source_cleans(repo, driver)? {
+        return Ok(None);
     }
-    Ok(())
+    let config = repo.config().map_err(failed)?;
+    for setting in [PROCESS, CLEAN] {
+        let key = format!("{FILTER_SECTION}.{driver}.{setting}");
+        let command = optional(config.get_string(&key)).map_err(failed)?;
+        if command.as_deref().and_then(LfsCommand::parse).is_some() {
+            return Ok(None);
+        }
+    }
+    Ok(Some(driver.to_owned()))
+}
+
+pub(crate) fn require_editable_form(repo: &Repository, path: &Path) -> Result<(), Error> {
+    match stored_form_filter(repo, path)? {
+        None => Ok(()),
+        Some(driver) => Err(Error::Git {
+            operation: OPERATION,
+            detail: format!(
+                "'{}' is shown as stored by filter '{driver}': choose ours or theirs, \
+                 edited text would be filtered twice",
+                path.display()
+            ),
+        }),
+    }
 }
 
 pub(crate) fn configures_clean(config: &Config, driver: &str) -> Result<bool, git2::Error> {
@@ -637,12 +655,12 @@ impl Filters<'_> {
         let command = optional(self.config.get_string(&key(action)))?;
         let configured = process.as_deref().or(command.as_deref());
         let lfs = configured.and_then(LfsCommand::parse);
-        let settings_left_behind =
-            direction == FilterDirection::Clean && self.filter_use.stores() && configured.is_none();
-        let settings_left_behind = settings_left_behind
+        let may_be_stored = self.filter_use != FilterUse::Compare
+            && (direction == FilterDirection::Clean || configured.is_some());
+        let in_private_clone = may_be_stored
             && source_cleans(self.repo, driver)
                 .map_err(|error| git2::Error::from_str(&error.to_string()))?;
-        let required = required || settings_left_behind || self.filter_use == FilterUse::Capture;
+        let required = required || in_private_clone || self.filter_use == FilterUse::Capture;
         let driver = Driver { name: driver.to_owned(), required };
         if self.early.collecting {
             return match process {

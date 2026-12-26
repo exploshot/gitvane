@@ -1004,7 +1004,7 @@ fn a_rebase_runs_the_filter_program_and_a_failing_one_keeps_the_checkout() {
 }
 
 #[test]
-fn a_resolution_in_a_filtered_file_is_cleaned_refused_or_stored_as_typed() {
+fn a_filtered_file_in_the_private_clone_offers_only_the_sides() {
     for (configured_before, configured_later) in [(true, false), (false, true), (false, false)] {
         let fixture = Fixture::new();
         let repository = &fixture.repository;
@@ -1028,37 +1028,121 @@ fn a_resolution_in_a_filtered_file_is_cleaned_refused_or_stored_as_typed() {
             Some(&pause),
         )
         .expect("conflicts");
-        let resolved = git_engine::resolve_branch_integration_conflicts(
-            fixture.path(),
-            Some(&source_path),
-            &worktree_path,
-            &request,
-            Some(&pause),
-            &[ConflictResolution {
-                workdir_oid: conflicts[0].workdir_oid.clone(),
-                path: FILE.to_owned(),
-                choice: ConflictResolutionChoice::Merged { content: b"TYPED BY HAND\n".to_vec() },
-            }],
-        );
+        let resolve = |choice| {
+            git_engine::resolve_branch_integration_conflicts(
+                fixture.path(),
+                Some(&source_path),
+                &worktree_path,
+                &request,
+                Some(&pause),
+                &[ConflictResolution {
+                    workdir_oid: conflicts[0].workdir_oid.clone(),
+                    path: FILE.to_owned(),
+                    choice,
+                }],
+            )
+        };
+        let typed = ConflictResolutionChoice::Merged { content: b"TYPED BY HAND\n".to_vec() };
         if configured_later {
-            let refused = resolved.expect_err("settings the clone lacks");
+            let refused = resolve(ConflictResolutionChoice::Theirs).expect_err("no settings");
             assert!(refused.to_string().contains("filter 'upper'"), "{refused}");
             continue;
         }
-        resolved.expect("resolve");
-        git_engine::continue_branch_integration_rebase(
-            fixture.path(),
-            &source_path,
-            &request,
-            pause,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            git_engine::StructuralPolicy::Enabled,
-        )
-        .expect("continue");
+        if configured_before {
+            assert!(conflicts[0].editor.is_none(), "{conflicts:?}");
+            let refused = resolve(typed).expect_err("merged text");
+            assert!(refused.to_string().contains("filter 'upper'"), "{refused}");
+            resolve(ConflictResolutionChoice::Theirs).expect("theirs");
+        } else {
+            resolve(typed).expect("merged text");
+        }
+        let proceed = || {
+            git_engine::continue_branch_integration_rebase(
+                fixture.path(),
+                &source_path,
+                &request,
+                pause.clone(),
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                git_engine::StructuralPolicy::Enabled,
+            )
+        };
+        if configured_before {
+            let file = Path::new(&worktree_path).join(FILE);
+            fs::write(&file, "edited\n").expect("unstaged edit");
+            let refused = proceed().expect_err("unstaged edit");
+            assert!(refused.to_string().contains(FILE), "{refused}");
+            fs::write(&file, "FEATURE\n").expect("undo the edit");
+        }
+        proceed().expect("continue");
         let tree = repository.find_commit(tip(repository, FEATURE)).expect("tip").tree();
         let entry = tree.expect("tree").get_path(Path::new(FILE)).expect("file");
         let blob = repository.find_blob(entry.id()).expect("blob");
-        let stored: &[u8] = if configured_before { b"typed by hand\n" } else { b"TYPED BY HAND\n" };
+        let stored: &[u8] =
+            if configured_before { FEATURE_CONTENT.as_bytes() } else { b"TYPED BY HAND\n" };
         assert_eq!(blob.content(), stored);
     }
+}
+
+#[test]
+fn lfs_content_stored_in_the_private_clone_outlives_it() {
+    const ASSET: &str = "asset.bin";
+    let mut fixture = Fixture::new();
+    let repository = &fixture.repository;
+    let feature_files = [(FILE, FEATURE_CONTENT), (ASSET, "feature asset\n")];
+    let feature = commit(repository, FEATURE, &[fixture.feature], &feature_files, "asset");
+    repository.set_head_detached(fixture.base).expect("neither side checked out");
+    checkout(repository);
+    let main_files = [(FILE, BASE_CONTENT), (ASSET, "main asset\n")];
+    let main = commit(repository, MAIN, &[fixture.base], &main_files, "main asset");
+    let info = repository.path().join("info");
+    fs::create_dir_all(&info).expect("info directory");
+    fs::write(info.join("attributes"), "*.bin filter=lfs\n").expect("attributes");
+    let mut config = repository.config().expect("config");
+    config.set_str("filter.lfs.clean", "git-lfs clean -- %f").expect("clean");
+    config.set_str("filter.lfs.smudge", "git-lfs smudge -- %f").expect("smudge");
+    config.set_bool("filter.lfs.required", true).expect("required");
+    fixture.feature = feature;
+    let repository = &fixture.repository;
+
+    let RebaseConflict { request, worktree_path, source_path, pause, .. } =
+        fixture.rebase_onto(main, false);
+    let conflicts = git_engine::get_branch_integration_conflicts(
+        fixture.path(),
+        Some(&source_path),
+        &worktree_path,
+        &request,
+        Some(&pause),
+    )
+    .expect("conflicts");
+    git_engine::resolve_branch_integration_conflicts(
+        fixture.path(),
+        Some(&source_path),
+        &worktree_path,
+        &request,
+        Some(&pause),
+        &[ConflictResolution {
+            workdir_oid: conflicts[0].workdir_oid.clone(),
+            path: ASSET.to_owned(),
+            choice: ConflictResolutionChoice::Theirs,
+        }],
+    )
+    .expect("theirs");
+    git_engine::continue_branch_integration_rebase(
+        fixture.path(),
+        &source_path,
+        &request,
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("continue");
+
+    assert!(!Path::new(&worktree_path).exists(), "the private clone is gone");
+    let tree = repository.find_commit(tip(repository, FEATURE)).expect("tip").tree();
+    let entry = tree.expect("tree").get_path(Path::new(ASSET)).expect("asset");
+    let pointer = repository.find_blob(entry.id()).expect("blob");
+    let pointer = String::from_utf8(pointer.content().to_vec()).expect("pointer text");
+    let oid = pointer.lines().find_map(|line| line.strip_prefix("oid sha256:")).expect("oid");
+    let object = repository.path().join("lfs/objects").join(&oid[0..2]).join(&oid[2..4]).join(oid);
+    assert_eq!(fs::read(object).expect("stored object"), b"feature asset\n");
 }

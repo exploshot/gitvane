@@ -20,8 +20,8 @@ pub(crate) use recovery::{ensure_no_active_rebase_in, rebase_recovery_metadata_r
 pub use replay::rebase_availability;
 use replay::{
     amend_edit_commit, apply_index, checkpoint_commit, commit_range, encode_rebase_session,
-    finish_commit, head_commit_at, read_rebase_session, replay_plan, validate_rebase_plan,
-    validate_rebase_session, validate_sequencer_path, write_rebase_session,
+    finish_commit, head_commit_at, read_rebase_session, replay_plan, require_no_unstaged_edits,
+    validate_rebase_plan, validate_rebase_session, validate_sequencer_path, write_rebase_session,
 };
 use sequencer::canonical_repository_path;
 pub use sequencer::is_retained_rebase_sequencer_path;
@@ -29,7 +29,7 @@ use sequencer::sequencer_root;
 #[cfg(unix)]
 pub use sequencer::verify_retained_rebase_sequencer_identity;
 use sequencer::{discard_sequencer, invalid_sequencer_path, validate_sequencer_in_root};
-pub(crate) use sequencer::{open_sequencer_repository, source_cleans};
+pub(crate) use sequencer::{open_sequencer_repository, private_clone_source, source_cleans};
 #[cfg(unix)]
 use sequencer::{sequencer_identities, sequencer_identity, unregister_sequencer_identity};
 
@@ -85,6 +85,7 @@ const PRIVATE_SEQUENCER_MARKER_FILE: &str = ".git/.ngg-rebase-sequencer";
 const INHERITED_SETTINGS: &str = "^(filter\\..*|core\\.attributesfile)$";
 const INFO_ATTRIBUTES_FILE: &str = "info/attributes";
 const ORIGIN_REMOTE: &str = "origin";
+const UNSTAGED_EDITS_DETAIL: &str = "stage or undo these edits first";
 const SEQUENCER_MARKER_CONTENT: &str = "ngg-rebase-sequencer-v1";
 const SOURCE_CHANGED_DETAIL: &str = "the source branch or tip changed during rebase";
 const SESSION_VERSION: u32 = 2;
@@ -465,6 +466,7 @@ fn continue_registered(
     register_recovery(source, &path)?;
     match session.phase {
         SessionPhase::Edit => {
+            require_no_unstaged_edits(&repository)?;
             let previous = session
                 .rewritten
                 .last()
@@ -494,6 +496,7 @@ fn continue_registered(
                     sequencer_path: path,
                 });
             }
+            require_no_unstaged_edits(&repository)?;
             let step = session
                 .plan
                 .steps

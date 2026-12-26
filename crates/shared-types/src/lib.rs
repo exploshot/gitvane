@@ -1190,6 +1190,7 @@ pub enum ConflictSidesOnly {
     Large { bytes: u64 },
     Submodule,
     Unreadable { reason: String },
+    StoredForm { driver: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

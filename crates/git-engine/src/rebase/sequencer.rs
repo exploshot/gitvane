@@ -320,6 +320,10 @@ fn inherit_filters(source: &Repository, clone: &Repository) -> Result<(), Error>
         }
         .map_err(failed)?;
     }
+    let storage = crate::lfs_pointer::lfs_storage_root(source)?;
+    local
+        .set_str(crate::lfs_pointer::LFS_STORAGE_CONFIG_KEY, path_to_str(&storage)?)
+        .map_err(failed)?;
     let file_failed = |err: std::io::Error| rebase_error(REBASE_EXECUTE_STEP, err.to_string());
     match fs::read(source.commondir().join(INFO_ATTRIBUTES_FILE)) {
         Ok(attributes) => {
@@ -334,16 +338,24 @@ fn inherit_filters(source: &Repository, clone: &Repository) -> Result<(), Error>
     }
 }
 
-pub(crate) fn source_cleans(clone: &Repository, driver: &str) -> Result<bool, Error> {
+pub(crate) fn private_clone_source(clone: &Repository) -> Result<Option<Repository>, Error> {
     let private = clone
         .workdir()
         .is_some_and(|workdir| workdir.join(PRIVATE_SEQUENCER_MARKER_FILE).is_file());
     if !private {
-        return Ok(false);
+        return Ok(None);
     }
     let failed = |err| rebase_git_error(REBASE_EXECUTE_STEP, err);
     let origin = clone.find_remote(ORIGIN_REMOTE).map_err(failed)?;
-    let source = crate::repository::open_repository_path(Path::new(origin.url().map_err(failed)?))?;
+    let path = Path::new(origin.url().map_err(failed)?);
+    crate::repository::open_repository_path(path).map(Some)
+}
+
+pub(crate) fn source_cleans(clone: &Repository, driver: &str) -> Result<bool, Error> {
+    let Some(source) = private_clone_source(clone)? else {
+        return Ok(false);
+    };
+    let failed = |err| rebase_git_error(REBASE_EXECUTE_STEP, err);
     let config = source.config().map_err(failed)?;
     crate::external_filter::configures_clean(&config, driver).map_err(failed)
 }

@@ -232,10 +232,11 @@ fn a_stopped_merge_with_saved_changes_can_be_ended_from_the_app() {
                 path,
                 state.session().unwrap(),
                 POLICY,
-                &AbortChoice::default(),
+                &AbortChoice { keep_changes: true, ..AbortChoice::default() },
             )
             .unwrap();
             assert!(ended.local_changes.is_none());
+            assert!(ended.discard.discard_id.is_some());
         },
         &["merge", "--abort"],
     );

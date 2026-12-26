@@ -50,6 +50,9 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let decided = prepared.and_then(|prepared| {
+            if let Some(model) = &self.split.model {
+                model.require_listing(&prepared.listing.fingerprint)?;
+            }
             let details = prepared.request.details();
             let step = match self.split.ask.stale_or_declined(run, details.consent)? {
                 Some(stale) => stale,

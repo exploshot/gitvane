@@ -698,7 +698,9 @@ async fn an_unusable_rules_file_is_left_out_with_its_reason() {
 async fn split_answered(raw: &str) -> (Result<SplitSuggestion, Error>, String) {
     let scratch = tempfile::tempdir().expect("scratch");
     let (store, root, server) = stand_in(scratch.path(), raw).await;
-    for (name, content) in [("changed", "one\n"), ("added", "two\n"), (".env", "KEPT_HERE=1\n")] {
+    for (name, content) in
+        [("changed", "[block 1]\n"), ("added", "two\n"), (".env", "KEPT_HERE=1\n")]
+    {
         std::fs::write(root.join(name), content).expect("write");
     }
     let repo = git2::Repository::open(&root).expect("open");
@@ -752,7 +754,7 @@ async fn a_split_suggestion_places_shown_blocks_and_never_sends_a_secret_file() 
             rest: vec![1],
         }
     );
-    assert!(sent.contains("[block 2]") && !sent.contains("KEPT_HERE"), "{sent}");
+    assert!(sent.contains("[block 2 ") && !sent.contains("KEPT_HERE"), "{sent}");
     assert!(sent.contains("Start subjects with the area."), "{sent}");
 }
 

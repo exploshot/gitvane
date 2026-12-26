@@ -12,8 +12,8 @@ use gitvane_core::cli_provider::{
 use gitvane_core::provider_adapter::{ReviewPresence, ReviewSubmission};
 use gitvane_core::review_drafts::{
     AnchorBase, ConnectedAccountIdentity, DraftChange, DraftLines, DraftPlace,
-    REVIEW_DRAFT_BASE_UNFETCHED, REVIEW_DRAFT_STALE_UNDECIDED, ReviewDraftProvider,
-    ReviewProviderFuture, change_review_draft_impl, load_review_draft_impl,
+    REVIEW_DRAFT_BASE_UNFETCHED, REVIEW_DRAFT_COMMIT_GONE, REVIEW_DRAFT_STALE_UNDECIDED,
+    ReviewDraftProvider, ReviewProviderFuture, change_review_draft_impl, load_review_draft_impl,
     reconcile_review_draft_submission_impl, save_review_draft_impl, settle_review_draft,
     submit_review_draft_impl, submit_review_draft_on_file,
 };
@@ -745,4 +745,50 @@ async fn removed_line_comments_move_only_with_a_matching_base_and_head() {
         waiting,
         Err(Error::Validation { reason }) if reason == REVIEW_DRAFT_BASE_UNFETCHED
     ));
+}
+
+#[tokio::test]
+async fn comments_on_a_force_pushed_commit_stay_on_their_file_and_say_so() {
+    let fixture = test_support::init_repo("draft-force-push");
+    std::fs::create_dir_all(Path::new(fixture.path()).join("src")).expect("source directory");
+    let base = committed(&fixture.repo, BASE_TEXT);
+    let gone = committed(&fixture.repo, OLDER_TEXT);
+    fixture.repo.set_head_detached(git2::Oid::from_str(&base).expect("oid")).expect("rewound");
+    let pushed = committed(&fixture.repo, NEWER_TEXT);
+    let directory = tempfile::tempdir().expect("store directory");
+    let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
+    let (local_repository_id, pull_request_id) =
+        seed_pull_request(&sql, Path::new(fixture.path()), &gone, Some(&base)).await;
+    let place = DraftPlace {
+        pull_request_id: pull_request_id.as_str().to_owned(),
+        local_repository_id: local_repository_id.as_str().to_owned(),
+        repo_path: fixture.path().to_owned(),
+        base_oid: Some(base.clone()),
+        head_oid: gone.clone(),
+        anchor_base: AnchorBase::Draft,
+    };
+    let lines = DraftLines {
+        path: REVIEW_PATH.to_owned(),
+        side: shared_types::DiffSide::New,
+        first: 2,
+        line: 2,
+    };
+    let change = DraftChange::Add(lines, INITIAL_COMMENT.to_owned());
+    change_review_draft_impl(&sql, &SystemClock, place, change).await.expect("comment");
+    let (folder, file) = gone.split_at(2);
+    std::fs::remove_file(fixture.repo.path().join("objects").join(folder).join(file))
+        .expect("commit removed");
+    record_pair(&sql, &pull_request_id, &pushed, &base).await;
+
+    let id = pull_request_id.as_str();
+    let said = settle_review_draft(&sql, &SystemClock, fixture.path(), id, Some(&pushed)).await;
+    assert!(matches!(
+        said,
+        Err(Error::Validation { reason }) if reason == REVIEW_DRAFT_COMMIT_GONE
+    ));
+    let draft = load_review_draft_impl(&sql, id).await.expect("draft read").expect("draft kept");
+    assert_eq!(draft.head_oid, pushed);
+    let comment = &draft.comments[0];
+    assert_eq!(comment.path, REVIEW_PATH);
+    assert_eq!(comment.anchor_state, AnchorStateDto::Stale);
 }

@@ -22,6 +22,7 @@ pub const REVIEW_DRAFT_HEAD_MOVED: &str = "The pull request has new commits sinc
 pub const REVIEW_DRAFT_STALE_UNDECIDED: &str = "The code of some pending comments has changed. For each comment marked Stale choose Send on the file (gv: --on-file), or delete it";
 pub const REVIEW_DRAFT_APPROVAL_ON_FILE: &str = "A GitLab approval cannot carry a comment placed on the file. Send the review as a comment and approve it afterwards, or delete the comments marked Stale";
 pub const REVIEW_DRAFT_BASE_UNFETCHED: &str = "The target branch commit of this pull request is not in the local repository, so comments on removed lines cannot be placed. Fetch the repository, then reload the review (gv: fetch, then review draft reconcile)";
+pub const REVIEW_DRAFT_COMMIT_GONE: &str = "The commit some pending comments were written on is no longer available, most likely after a force-push. They stay on their files; send each on the file or delete it";
 pub const REVIEW_DRAFT_CHANGED: &str = "the review draft changed since it was shown";
 pub const REVIEW_DRAFT_LOCKED: &str =
     "The pending comments are locked by an earlier submission. Resolve them in the Pending tab";
@@ -1030,14 +1031,21 @@ impl AnchorReconciliationPlan {
             .collect()
     }
 
-    fn misses_base(&self, workdir: &str) -> Result<bool, Error> {
+    fn unplaced_reason(&self, workdir: &str) -> Result<Option<&'static str>, Error> {
+        for request in self.stale_requests() {
+            if !holds_commit(workdir, &request.previous_oid)? {
+                return Ok(Some(REVIEW_DRAFT_COMMIT_GONE));
+            }
+        }
         let removed = self.anchors.iter().any(|planned| {
             matches!(planned, PlannedAnchor::Stale { request, .. }
                 if request.side == shared_types::DiffSide::Old)
         });
         match &self.base_tip {
-            Some(tip) if removed => Ok(!holds_commit(workdir, tip)?),
-            _ => Ok(false),
+            Some(tip) if removed && !holds_commit(workdir, tip)? => {
+                Ok(Some(REVIEW_DRAFT_BASE_UNFETCHED))
+            }
+            _ => Ok(None),
         }
     }
 
@@ -1588,17 +1596,19 @@ pub async fn settle_review_draft(
     }
     plan.commented_on(commented_base);
     let workdir = workdir.to_owned();
-    let (plan, validated, unfetched) = run_blocking(SETTLE_OPERATION, move || {
-        let unfetched = plan.misses_base(&workdir)?;
+    let (plan, validated, unplaced) = run_blocking(SETTLE_OPERATION, move || {
+        let unplaced = plan.unplaced_reason(&workdir)?;
         let validated = resolve_planned_review_draft_anchors(&workdir, &mut plan)?;
-        Ok((plan, validated, unfetched))
+        Ok((plan, validated, unplaced))
     })
     .await?;
     match apply_review_draft_anchors(store, plan, validated, clock).await {
         Err(Error::Validation { reason }) if reason.starts_with(STALE_ANCHOR_PLAN) => Ok(()),
         Err(error) => Err(error),
-        Ok(_) if unfetched => Err(refused(REVIEW_DRAFT_BASE_UNFETCHED)),
-        Ok(_) => Ok(()),
+        Ok(_) => match unplaced {
+            Some(reason) => Err(refused(reason)),
+            None => Ok(()),
+        },
     }
 }
 

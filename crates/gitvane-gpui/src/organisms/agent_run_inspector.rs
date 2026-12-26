@@ -18,10 +18,10 @@ use crate::element_ids::{
     AGENT_RUN_CHANGE_AGENT_ACCESS_ID, AGENT_RUN_CONFIRMATION, AGENT_RUN_CONSOLE_ID,
     AGENT_RUN_CONSOLE_SELECTOR, AGENT_RUN_EARLIER_ID, AGENT_RUN_FOLLOW_ID,
     AGENT_RUN_HISTORY_LOAD_MORE_ID, AGENT_RUN_INSPECTOR_ID, AGENT_RUN_INSPECTOR_SELECTOR,
-    AGENT_RUN_MISSING_SELECTOR, AGENT_RUN_OPEN_FLOW_ID, AGENT_RUN_OPEN_WORKTREE_ID,
-    AGENT_RUNS_EMPTY_SELECTOR, agent_run_artifact_id, agent_run_console_tab_id,
-    agent_run_detail_tab_id, agent_run_toolbar_id, agent_tool_call_allow_id,
-    agent_tool_call_deny_id,
+    AGENT_RUN_MISSING_SELECTOR, AGENT_RUN_OPEN_FLOW_ID, AGENT_RUN_OPEN_TERMINAL_ID,
+    AGENT_RUN_OPEN_WORKTREE_ID, AGENT_RUNS_EMPTY_SELECTOR, agent_run_artifact_id,
+    agent_run_console_tab_id, agent_run_detail_tab_id, agent_run_toolbar_id,
+    agent_tool_call_allow_id, agent_tool_call_deny_id,
 };
 use crate::messages::escape_control;
 use crate::model::{
@@ -150,7 +150,14 @@ fn facts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
                     action_click(on_action, AgentRunAction::OpenWorktree),
                 )
             });
-            inspector_field_row(label, value, open)
+            let terminal = model.openable_worktree().map(|_| {
+                secondary_button(
+                    AGENT_RUN_OPEN_TERMINAL_ID,
+                    copy::AGENT_RUNS_OPEN_TERMINAL,
+                    action_click(on_action, AgentRunAction::OpenTerminal),
+                )
+            });
+            inspector_field_row(label, value, open).children(terminal)
         }
         copy::AGENT_RUN_FACT_EARLIER => {
             let open = model.earlier_run().map(|earlier| {

@@ -410,6 +410,7 @@ pub const AGENT_RUNS_STEPS_EMPTY: &str = "No recorded steps.";
 pub const AGENT_RUNS_LOG_FILTER_PLACEHOLDER: &str = "Filter log";
 pub const AGENT_RUNS_LOG_NO_MATCHES: &str = "No lines match the filter.";
 pub const AGENT_RUNS_OPEN_WORKTREE: &str = "Open worktree";
+pub const AGENT_RUNS_OPEN_TERMINAL: &str = "Open terminal";
 pub const AGENT_RUNS_OPEN_RUN: &str = "Open run";
 pub const AGENT_RUN_FACT_ID: &str = "Run id";
 pub const AGENT_RUN_FACT_CONFLICT: &str = "Repository busy with";

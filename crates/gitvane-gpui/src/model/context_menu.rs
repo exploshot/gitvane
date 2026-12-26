@@ -380,6 +380,10 @@ super::enum_metadata! {
         CreatePatch => (copy::MENU_CREATE_PATCH, ids::CONTEXT_SLUG_CREATE_PATCH),
         InspectWorktree => (copy::MENU_INSPECT_WORKTREE, ids::CONTEXT_SLUG_INSPECT_WORKTREE),
         OpenWorktreeTab => (copy::MENU_OPEN_WORKTREE_TAB, ids::CONTEXT_SLUG_OPEN_WORKTREE_TAB),
+        OpenWorktreeTerminal => (
+            copy::MENU_OPEN_WORKTREE_TERMINAL,
+            ids::CONTEXT_SLUG_OPEN_WORKTREE_TERMINAL,
+        ),
         RemoveWorktree => (copy::MENU_REMOVE_WORKTREE, ids::CONTEXT_SLUG_REMOVE_WORKTREE),
         RemoveWorktreeWithBranch => (
             copy::MENU_REMOVE_WORKTREE_WITH_BRANCH,
@@ -619,6 +623,7 @@ pub enum ContextEffect {
     AddNote(NoteLine),
     InspectWorktree(String),
     OpenWorktreeTab(usize),
+    OpenWorktreeTerminal(String),
     RemoveWorktree { index: usize, with_branch: bool },
     CompareWorktree { path: String, target: String },
     RunAgentOnWorktree(TaskBase),
@@ -787,7 +792,13 @@ const FILE_GROUPS: &[&[Group]] = &[&[
     &[C::PurgeHistory],
 ]];
 const WORKTREE_GROUPS: &[Group] = &[
-    &[C::InspectWorktree, C::OpenWorktreeTab, C::CompareWorktree, C::RunAgentHere],
+    &[
+        C::InspectWorktree,
+        C::OpenWorktreeTab,
+        C::OpenWorktreeTerminal,
+        C::CompareWorktree,
+        C::RunAgentHere,
+    ],
     &[C::LockWorktree, C::UnlockWorktree],
     &[C::RemoveWorktree, C::RemoveWorktreeWithBranch],
 ];
@@ -1316,6 +1327,9 @@ fn effect_on_mainline(
         }
         (ContextTarget::Worktree { path, branch, .. }, C::RunAgentHere) => {
             ContextEffect::RunAgentOnWorktree(TaskBase::new(path, branch.clone()))
+        }
+        (ContextTarget::Worktree { path, .. }, C::OpenWorktreeTerminal) => {
+            ContextEffect::OpenWorktreeTerminal(path.clone())
         }
         (ContextTarget::Worktree { index, .. }, C::OpenWorktreeTab) => {
             ContextEffect::OpenWorktreeTab(*index)

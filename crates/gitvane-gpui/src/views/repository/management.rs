@@ -215,11 +215,15 @@ impl RepositoryView {
                         Err(refusal) => self.refuse_management(refusal.line(), cx),
                     }
                 } else {
+                    let removed = self.management.removal_path();
                     let plan = match &self.state {
                         RepositoryState::Ready(data) => self.management.confirm(&data.stashes),
                         _ => None,
                     };
                     if let Some(plan) = plan {
+                        if let Some(path) = removed {
+                            cx.emit(RepositoryEvent::WorktreeRemoving(path));
+                        }
                         self.spawn_management_plan(plan, cx);
                     }
                 }
@@ -790,6 +794,10 @@ impl RepositoryView {
             ManagementTab::Subtrees => self.management.subtree_input(),
             other => other.input(),
         }
+    }
+
+    pub fn set_terminal_folders(&mut self, folders: Vec<PathBuf>) {
+        self.management.set_terminal_folders(folders);
     }
 
     pub(super) fn management_form(&self, cx: &mut Context<Self>) -> Option<Div> {

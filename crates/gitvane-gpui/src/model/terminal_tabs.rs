@@ -222,6 +222,11 @@ impl TerminalTabs {
         self.tabs.iter().find(|tab| tab.id == id)
     }
 
+    pub fn in_directory(&self, directory: &Path) -> Option<TerminalTabId> {
+        let here = |tab: &&TerminalTab| tab.directory == directory;
+        self.active().filter(here).or_else(|| self.tabs.iter().find(here)).map(TerminalTab::id)
+    }
+
     fn position(&self, id: TerminalTabId) -> Option<usize> {
         self.tabs.iter().position(|tab| tab.id == id)
     }

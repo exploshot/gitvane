@@ -163,11 +163,6 @@ impl AppShell {
         if path.to_str().is_some_and(is_remote_endpoint) {
             return Some(copy::TERMINAL_UNAVAILABLE_REMOTE);
         }
-        if path.components().any(|component| {
-            component.as_os_str() == std::ffi::OsStr::new(git_engine::AGENT_WORKTREE_DIRECTORY)
-        }) {
-            return Some(copy::TERMINAL_UNAVAILABLE_AGENT_WORKTREE);
-        }
         None
     }
 
@@ -176,7 +171,13 @@ impl AppShell {
         let matches_active_repository = self.terminal_host_agent.as_deref() == Some(directory);
         let matches_elsewhere =
             directory.to_str().is_some_and(|path| self.notices.host_running(path));
-        (matches_active_repository || matches_elsewhere).then_some(copy::TERMINAL_AGENT_RUN_NOTICE)
+        if matches_active_repository || matches_elsewhere {
+            return Some(copy::TERMINAL_AGENT_RUN_NOTICE);
+        }
+        directory
+            .components()
+            .any(|component| component.as_os_str() == git_engine::AGENT_WORKTREE_DIRECTORY)
+            .then_some(copy::TERMINAL_AGENT_FOLDER_NOTICE)
     }
 
     pub(super) fn terminal_panel_open(&self) -> bool {
@@ -211,6 +212,11 @@ impl AppShell {
     }
 
     pub(super) fn sync_terminal_footer(&self, cx: &mut Context<Self>) {
+        if let Some(view) = self.repository_view() {
+            let tabs = self.terminal.tabs.iter();
+            let folders = tabs.map(|tab| tab.directory().to_path_buf()).collect();
+            view.update(cx, |view, _| view.set_terminal_folders(folders));
+        }
         let has_tabs = !self.terminal.tabs.is_empty();
         let unavailable = self.terminal_unavailable_reason();
         let summary = TerminalFooterSummary {
@@ -334,8 +340,56 @@ impl AppShell {
             self.report(reason, Error::Validation { reason: reason.to_owned() }, cx);
             return;
         }
+        let directory = path.to_path_buf();
+        self.spawn_terminal_in(directory, cx);
+    }
+
+    pub(super) fn open_terminal_at(
+        &mut self,
+        repository: &Path,
+        directory: PathBuf,
+        name: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.terminal.question.is_some() {
+            return;
+        }
+        let existing = self.terminal.tabs.in_directory(&directory);
+        let refusal = if repository.to_str().is_some_and(is_remote_endpoint) {
+            Some(copy::TERMINAL_UNAVAILABLE_REMOTE)
+        } else {
+            (existing.is_none() && self.terminal.tabs.is_full()).then_some(copy::TERMINAL_TABS_FULL)
+        };
+        if let Some(reason) = refusal {
+            self.report(reason, Error::Validation { reason: reason.to_owned() }, cx);
+            return;
+        }
+        match existing {
+            Some(id) => self.terminal.tabs.activate(id),
+            None => {
+                if let Some(id) = self.spawn_terminal_in(directory, cx)
+                    && let Some(name) = name
+                {
+                    self.terminal.tabs.rename(id, name);
+                }
+            }
+        }
+        self.terminal.open = true;
+        self.terminal.focus_wanted = true;
+        if self.navigation.page() != ShellPage::Workspace {
+            self.select_page(ShellPage::Workspace, cx);
+        }
+        self.sync_terminal_visibility(cx);
+        cx.notify();
+    }
+
+    fn spawn_terminal_in(
+        &mut self,
+        directory: PathBuf,
+        cx: &mut Context<Self>,
+    ) -> Option<TerminalTabId> {
         let request = TerminalOpenRequest {
-            directory: path.to_path_buf(),
+            directory,
             size: GridSize {
                 columns: theme::TERMINAL_INITIAL_COLUMNS,
                 rows: theme::TERMINAL_INITIAL_ROWS,
@@ -346,11 +400,10 @@ impl AppShell {
             environment: shared_types::child_environment::inherited(),
             shell: None,
         };
-        let Some(id) = self.terminal.tabs.open(request) else {
-            return;
-        };
+        let id = self.terminal.tabs.open(request)?;
         self.report_terminal_start(id, cx);
         self.create_terminal_view(id, cx);
+        Some(id)
     }
 
     fn report_terminal_start(&mut self, id: TerminalTabId, cx: &mut Context<Self>) {

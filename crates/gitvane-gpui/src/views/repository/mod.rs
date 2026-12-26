@@ -289,6 +289,8 @@ pub enum RepositoryEvent {
     OpenChecks(ReviewTarget),
     OpenAgentRun(AgentRunId),
     RunAgentOnWorktree(TaskBase),
+    OpenTerminal(PathBuf),
+    WorktreeRemoving(PathBuf),
     OpenSavedPullRequestView(String),
     WorkingTreeChanged,
     Pushed(PushedRef),

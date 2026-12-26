@@ -460,6 +460,7 @@ pub enum AgentRunAction {
     LoadMoreArtifact,
     LoadMoreHistory,
     OpenWorktree,
+    OpenTerminal,
     NewTask,
     OpenSetup,
     EditTask(TaskField, String),
@@ -1179,6 +1180,10 @@ impl AgentRunsModel {
         (detail.worktree_availability == AgentHistoryWorktreeAvailability::Available)
             .then(|| detail.run.worktree_path.as_ref().map(PathBuf::from))
             .flatten()
+    }
+
+    pub fn terminal_place(&self) -> Option<(PathBuf, String)> {
+        Some((self.openable_worktree()?, run_title(&self.selected_detail()?.run)))
     }
 
     pub fn user_layer_line(&self) -> Option<String> {

@@ -138,6 +138,21 @@ fn removal_needs_confirmation() {
 }
 
 #[test]
+fn removing_a_worktree_with_an_open_terminal_says_that_the_terminal_closes() {
+    let mut model = ManagementModel::default();
+    model.open(ManagementTab::Worktrees);
+    model.set_worktrees(Listing::Listed(vec![worktree("/work/a", false, false, false)]));
+    model.set_leases(Listing::Listed(Vec::new()));
+    model.request_removal(0);
+    assert!(model.consequence_view().lines.is_empty());
+
+    model.set_terminal_folders(vec!["/work/a".into()]);
+
+    assert_eq!(model.consequence_view().lines, [copy::REMOVE_WORKTREE_CLOSES_TERMINAL]);
+    assert_eq!(model.removal_path(), Some("/work/a".into()));
+}
+
+#[test]
 fn stash_actions_dispatch_save_apply_drop() {
     let stashes = vec![stash(0), stash(1)];
     let mut model = ManagementModel::default();

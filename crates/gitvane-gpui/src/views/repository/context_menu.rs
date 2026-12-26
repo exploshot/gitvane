@@ -1016,6 +1016,9 @@ impl RepositoryView {
             ContextEffect::OpenWorktreeTab(index) => {
                 self.management_action(ManagementAction::OpenWorktree(index), cx)
             }
+            ContextEffect::OpenWorktreeTerminal(path) => {
+                cx.emit(RepositoryEvent::OpenTerminal(PathBuf::from(path)))
+            }
             ContextEffect::RemoveWorktree { index, with_branch } => {
                 self.management_action(ManagementAction::Open(ManagementTab::Worktrees), cx);
                 let removal = if with_branch {

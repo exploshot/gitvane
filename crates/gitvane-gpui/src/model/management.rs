@@ -1,5 +1,5 @@
 use std::collections::{BTreeSet, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::{Pixels, Point};
 use shared_errors::Error;
@@ -484,6 +484,7 @@ enum Pending {
 
 #[derive(Debug, Default)]
 pub struct ManagementModel {
+    terminal_folders: Vec<PathBuf>,
     rebind: Option<RebindPlan>,
     subtree_address: Option<(SubtreeFetchPlan, String)>,
     tab: Option<ManagementTab>,
@@ -996,8 +997,28 @@ impl ManagementModel {
     }
 
     pub fn consequence_view(&self) -> ConsequenceView {
-        self.pending
-            .map_or_else(ConsequenceView::none, |pending| self.consequence_view_for(pending))
+        let mut view = self
+            .pending
+            .map_or_else(ConsequenceView::none, |pending| self.consequence_view_for(pending));
+        if self.removal_path().is_some_and(|path| self.terminal_folders.contains(&path)) {
+            view.lines.push(copy::REMOVE_WORKTREE_CLOSES_TERMINAL.into());
+        }
+        view
+    }
+
+    pub fn set_terminal_folders(&mut self, folders: Vec<PathBuf>) {
+        self.terminal_folders = folders;
+    }
+
+    pub fn removal_path(&self) -> Option<PathBuf> {
+        match self.pending? {
+            Pending::RemoveWorktree(index)
+            | Pending::ForceRemoveWorktree(index)
+            | Pending::RemoveWorktreeWithBranch(index) => {
+                self.pending_worktree(index).map(|worktree| PathBuf::from(&worktree.path))
+            }
+            _ => None,
+        }
     }
 
     fn consequence_view_for(&self, pending: Pending) -> ConsequenceView {

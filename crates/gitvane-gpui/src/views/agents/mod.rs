@@ -73,6 +73,14 @@ pub struct AgentWorktreeRequested(pub PathBuf);
 
 impl EventEmitter<AgentWorktreeRequested> for AgentsView {}
 
+pub struct AgentTerminalRequested {
+    pub repository: PathBuf,
+    pub directory: PathBuf,
+    pub name: String,
+}
+
+impl EventEmitter<AgentTerminalRequested> for AgentsView {}
+
 pub struct AgentsView {
     backend: FlowBackend,
     runs_backend: AgentRunBackend,
@@ -872,6 +880,13 @@ impl AgentsView {
             AgentRunAction::OpenWorktree => {
                 if let Some(path) = self.runs.openable_worktree() {
                     cx.emit(AgentWorktreeRequested(path));
+                }
+            }
+            AgentRunAction::OpenTerminal => {
+                if let Some(repository) = self.repository.clone()
+                    && let Some((directory, name)) = self.runs.terminal_place()
+                {
+                    cx.emit(AgentTerminalRequested { repository, directory, name });
                 }
             }
             AgentRunAction::NewTask => {

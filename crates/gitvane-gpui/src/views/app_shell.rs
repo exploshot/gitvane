@@ -92,8 +92,8 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::{
     AccountsRestored, AccountsSettingsRequested, AgentSetupRequested, AgentSetupSettingsRequested,
-    AgentWorktreeRequested, AgentsView, AiHelpSettingsChanged, AppUpdates, ChecksRequested,
-    DashboardEvent, DashboardView, FeedbackView, ForgeCloneEvent, ForgeCloneView,
+    AgentTerminalRequested, AgentWorktreeRequested, AgentsView, AiHelpSettingsChanged, AppUpdates,
+    ChecksRequested, DashboardEvent, DashboardView, FeedbackView, ForgeCloneEvent, ForgeCloneView,
     ForgeWizardRequested, IssueRequested, LocalPullRequestRequested, MultiplanReviewRequested,
     OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged, PullRequestPanel,
     PullRequestsSynced, RepositoryActionRequested, RepositoryEvent, RepositoryHeader,
@@ -910,6 +910,11 @@ impl AppShell {
         .detach();
         cx.subscribe(&agents, |this, _, event: &AgentSetupSettingsRequested, cx| {
             this.open_settings(SettingsDestination::Managed(event.0), cx)
+        })
+        .detach();
+        cx.subscribe(&agents, |this, _, event: &AgentTerminalRequested, cx| {
+            let name = Some(event.name.clone());
+            this.open_terminal_at(&event.repository, event.directory.clone(), name, cx)
         })
         .detach();
         cx.subscribe(&agents, |this, _, event: &AgentWorktreeRequested, cx| {
@@ -1945,6 +1950,13 @@ impl AppShell {
             RepositoryEvent::OpenAgentRun(run) => this.open_agent_run(&watched, *run, None, cx),
             RepositoryEvent::RunAgentOnWorktree(base) => {
                 this.prepare_worktree_run(base.clone(), cx)
+            }
+            RepositoryEvent::OpenTerminal(directory) => {
+                this.open_terminal_at(&watched, directory.clone(), None, cx)
+            }
+            RepositoryEvent::WorktreeRemoving(directory) => {
+                this.close_terminal_tabs_for_repository(directory, cx);
+                cx.notify();
             }
             RepositoryEvent::OpenSavedPullRequestView(id) => this
                 .update_pull_requests(cx, |panel, cx| {

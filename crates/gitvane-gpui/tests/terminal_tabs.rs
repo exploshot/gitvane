@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use gitvane_gpui::model::{TerminalOpenRequest, TerminalTabStatus, TerminalTabs, take_whole_lines};
@@ -34,6 +34,18 @@ fn open_close_activates_the_remaining_tab() {
     tabs.close(second);
     assert_eq!(tabs.len(), 1);
     assert_eq!(tabs.active_id(), Some(first));
+}
+
+#[test]
+fn a_place_finds_its_tab_again_and_prefers_the_active_one() {
+    let mut tabs = TerminalTabs::new();
+    let first = tabs.open(request()).expect("first tab opens");
+    let second = tabs.open(request()).expect("second tab opens");
+
+    assert_eq!(tabs.in_directory(Path::new(".")), Some(second));
+    tabs.activate(first);
+    assert_eq!(tabs.in_directory(Path::new(".")), Some(first));
+    assert_eq!(tabs.in_directory(Path::new("elsewhere")), None);
 }
 
 #[test]

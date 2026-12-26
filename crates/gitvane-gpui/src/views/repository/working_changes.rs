@@ -884,6 +884,10 @@ impl RepositoryView {
         let commit_blocked = self.shown().mutating() || (unfinished.is_none() && refusal.is_some());
         let remote_warning =
             self.noticed.remote_rewrite.as_ref().and_then(crate::model::RemoteRewriteNote::of);
+        let split_available = unfinished.is_none()
+            && !self.composer.amend()
+            && self.shown().has_changes()
+            && !self.shown().mutating();
         let docked = commit_composer(
             summary,
             description,
@@ -901,10 +905,7 @@ impl RepositoryView {
                 commit_blocked,
                 unfinished,
                 identity_absent: self.identity_absent,
-                split_available: unfinished.is_none()
-                    && !self.composer.amend()
-                    && self.shown().has_changes()
-                    && !self.shown().mutating(),
+                split_available,
                 amend_available: head.is_some(),
                 author_editing: self.composer.author_editing(),
                 identity,

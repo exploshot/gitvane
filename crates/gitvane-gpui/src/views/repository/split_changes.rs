@@ -57,6 +57,11 @@ impl RepositoryView {
         self.split.path = self.shown_path();
         self.split.sequence += 1;
         self.split.modal.open();
+        self.load_split(cx);
+        cx.notify();
+    }
+
+    fn load_split(&mut self, cx: &mut Context<Self>) {
         let sequence = self.split.sequence;
         let listing = self.runtime.read_operation(
             self.split.path.clone(),
@@ -68,9 +73,12 @@ impl RepositoryView {
                 return;
             }
             match outcome {
-                Ok(listing) => {
-                    view.split.model = Some(SplitModel::new(listing, view.composer.snapshot()));
-                }
+                Ok(listing) => match &mut view.split.model {
+                    Some(model) => model.relist(listing),
+                    None => {
+                        view.split.model = Some(SplitModel::new(listing, view.composer.snapshot()));
+                    }
+                },
                 Err(error) => {
                     view.split.open = false;
                     view.report_operation_error(copy::SPLIT_LIST_FAILED, &error, cx);
@@ -78,12 +86,11 @@ impl RepositoryView {
             }
             cx.notify();
         });
-        cx.notify();
     }
 
     fn split_action(&mut self, action: SplitAction, cx: &mut Context<Self>) {
         match action {
-            SplitAction::Close => self.split.open = false,
+            SplitAction::Close => self.split.open = self.split.creating,
             SplitAction::Create => self.create_split(cx),
             action => {
                 if let Some(model) = &mut self.split.model
@@ -153,7 +160,12 @@ impl RepositoryView {
                             view.split.open = false;
                             view.open_discard_prompt(prompt, cx)
                         }
-                        _ => view.report_operation_error(copy::SPLIT_FAILED, &error, cx),
+                        _ => {
+                            view.report_operation_error(copy::SPLIT_FAILED, &error, cx);
+                            if current {
+                                view.load_split(cx);
+                            }
+                        }
                     }
                 }
             }

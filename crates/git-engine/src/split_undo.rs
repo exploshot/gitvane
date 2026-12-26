@@ -57,8 +57,10 @@ impl SplitLedger {
 
     // NGG-4381: written before the branch moves, so a crash keeps the step.
     pub(crate) fn record(&mut self, repo: &Repository, commit: Oid) -> Result<(), Error> {
+        let tree = repo.find_commit(commit).map_err(git_error)?.tree_id();
         let message = &mut self.entry.message;
         let split = message.split.as_mut().ok_or_else(|| invalid(MALFORMED_MANIFEST))?;
+        split.trees.push(tree.to_string());
         for tracked in &mut message.refs {
             tracked.after = match &tracked.before {
                 Some(RefValueRecord::Object { .. }) => {
@@ -73,7 +75,10 @@ impl SplitLedger {
         self.publish(repo)
     }
 
-    pub(crate) fn close(mut self, repo: &Repository) -> Result<(), Error> {
+    pub(crate) fn close(mut self, repo: &Repository, index: Option<Oid>) -> Result<(), Error> {
+        if let (Some(split), Some(tree)) = (&mut self.entry.message.split, index) {
+            split.trees.push(tree.to_string());
+        }
         for tracked in &mut self.entry.message.refs {
             tracked.after = read_ref_value(repo, &tracked.name)?;
         }

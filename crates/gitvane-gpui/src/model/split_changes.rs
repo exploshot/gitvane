@@ -57,6 +57,17 @@ impl SplitModel {
         Self { listing, commits: vec![first], selected: BTreeSet::new(), next_key: 1, detailed: 0 }
     }
 
+    pub fn relist(&mut self, listing: SplitBlocks) {
+        for card in &mut self.commits {
+            card.blocks.clear();
+        }
+        if let Some(first) = self.commits.first_mut() {
+            first.blocks.extend(listing.blocks.iter().map(|block| block.number));
+        }
+        self.selected.clear();
+        self.listing = listing;
+    }
+
     pub fn is_empty(&self) -> bool {
         self.listing.blocks.is_empty()
     }

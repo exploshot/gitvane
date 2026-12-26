@@ -13,6 +13,7 @@ use shared_types::{CommitRequest, remote_protocol::RpcTypedFailure};
 
 use crate::GitEnvironmentPolicy;
 use crate::external_filter::{FilterUse, with_filters};
+use crate::open_change::IndexLock;
 use crate::repository::{git_err, open_repository};
 use crate::undo::SplitLedger;
 
@@ -31,6 +32,9 @@ const MEMORY_OBJECT_PRIORITY: i32 = 10;
 const MAX_CHANGED_PATHS: usize = MAX_SPLIT_BLOCKS * 2;
 const HEAD_REF: &str = "HEAD";
 const BISECT_START: &str = "BISECT_START";
+const INDEX_MOVED: &str = "the index changed while splitting; it was left as it is";
+const FILE_DIRECTORY: &str =
+    "a file replaces a directory or the reverse; commit the removal first or together";
 const INVALID_SIGNATURE: &str = "split commit signature is malformed";
 const UNBORN: &str = "split changes requires an existing HEAD commit";
 const UNREPRESENTABLE: &str = "split changes cannot reproduce the original tree; no changes made";
@@ -125,7 +129,7 @@ pub fn create_split_commits(
     let mut ledger = SplitLedger::begin(repo_path, environment, &trees)?;
     let recovery = ledger.id().to_owned();
     let run = Run { path: repo_path, repo: &repo, snapshot: &snapshot, environment, checkpoint };
-    let result = run_commits(run, request, &planned, &mut ledger);
+    let result = run_commits(run, request, &planned, staged, &mut ledger);
     let result = result.map_err(|error| {
         let context = match changed_paths(&repo, &snapshot, &|| Ok(())) {
             Ok(paths) => invalid(&format!(
@@ -137,8 +141,12 @@ pub fn create_split_commits(
         };
         error.with_cleanup(context)
     });
-    let finished = ledger.close(&repo);
-    match (result, finished) {
+    let published = match &result {
+        Ok((_, published)) => *published,
+        Err(_) => None,
+    };
+    let finished = ledger.close(&repo, published);
+    match (result.map(|(outcome, _)| outcome), finished) {
         (Ok(outcome), Ok(())) => Ok(outcome),
         (Err(error), Ok(())) => Err(error),
         (Ok(outcome), Err(error)) => Err(invalid(&format!(
@@ -152,6 +160,7 @@ pub fn create_split_commits(
 struct Progress {
     selected: BTreeSet<u32>,
     expected_head: Oid,
+    expected_index: Oid,
     outcome: SplitOutcome,
 }
 
@@ -167,13 +176,15 @@ fn run_commits(
     run: Run<'_>,
     request: &SplitCommitRequest,
     planned: &[Oid],
+    staged: Oid,
     ledger: &mut SplitLedger,
-) -> Result<SplitOutcome> {
+) -> Result<(SplitOutcome, Option<Oid>)> {
     let Run { path, repo, snapshot, environment, checkpoint } = run;
     let recovery = ledger.id().to_owned();
     let mut progress = Progress {
         selected: BTreeSet::new(),
         expected_head: snapshot.head,
+        expected_index: staged,
         outcome: SplitOutcome {
             commits: Vec::new(),
             rest: Vec::new(),
@@ -191,7 +202,10 @@ fn run_commits(
             }
             let mut selected = progress.selected.clone();
             selected.extend(&commit.blocks);
-            publish_index(repo, planned, snapshot)?;
+            let expected = &mut progress.expected_index;
+            if !publish_index(repo, environment, planned, snapshot, expected)? {
+                return Err(invalid(INDEX_MOVED));
+            }
             let committed = crate::commit::create_recorded_commit(
                 path,
                 &CommitRequest {
@@ -206,6 +220,9 @@ fn run_commits(
             );
             let failure = match committed {
                 Ok(commit) => {
+                    let oid = Oid::from_str(&commit.commit_oid).map_err(failed)?;
+                    progress.expected_index = repo.find_commit(oid).map_err(failed)?.tree_id();
+                    progress.selected = selected;
                     progress.outcome.commits.push(commit);
                     None
                 }
@@ -235,7 +252,6 @@ fn run_commits(
             if !matches {
                 return Err(invalid(HOOK_CHANGED_TREE));
             }
-            progress.selected = selected;
             if progress.outcome.hook_changed_files {
                 return Err(invalid(HOOK_CHANGED_FILES));
             }
@@ -250,22 +266,30 @@ fn run_commits(
             break;
         }
     }
-    let published = publish_index(repo, snapshot.full, snapshot);
-    if let Err(error) = published {
-        return Err(invalid(&format!(
-            "{error}; finished commits retained; hook changed paths: {:?}; recovery entry: {recovery}",
-            progress.outcome.hook_changed_paths
-        )));
-    }
-    restore_unselected_intents(repo, snapshot, &progress.selected)?;
+    let head = repo.head().and_then(|head| head.peel_to_commit()).map_err(failed)?.tree_id();
+    let base = repo.find_tree(snapshot.base).map_err(failed)?;
+    let staged_before = |change: &Change| was_staged(snapshot, &base, change);
+    let target = remaining_tree(repo, snapshot, &progress.selected, head, &staged_before)?;
+    let expected = &mut progress.expected_index;
+    let published = publish_index(repo, environment, target, snapshot, expected)
+        .map_err(|error| {
+            invalid(&format!(
+                "{error}; finished commits retained; hook changed paths: {:?}; recovery entry: {recovery}",
+                progress.outcome.hook_changed_paths
+            ))
+        })?;
     if progress.outcome.stopped.is_none() {
-        let head = repo.head().and_then(|head| head.peel_to_commit()).map_err(failed)?;
-        let reconstructed = remaining_tree(repo, snapshot, &progress.selected, head.tree_id())?;
-        if reconstructed != snapshot.full {
+        let all = remaining_tree(repo, snapshot, &progress.selected, head, &|_| Ok(true))?;
+        let broken = match (published, all == snapshot.full) {
+            (false, _) => Some(INDEX_MOVED),
+            (true, false) => Some(INVARIANT),
+            (true, true) => None,
+        };
+        if let Some(detail) = broken {
             progress.outcome.stopped = Some(Box::new(SplitStop {
                 commit_number: request.plan.commits.len(),
-                failure: RpcTypedFailure::from_error(&invalid(INVARIANT))?,
-                detail: INVARIANT.to_owned(),
+                failure: RpcTypedFailure::from_error(&invalid(detail))?,
+                detail: detail.to_owned(),
             }));
         }
     }
@@ -276,7 +300,7 @@ fn run_commits(
         .filter(|block| !progress.selected.contains(&block.number))
         .map(|block| block.number)
         .collect();
-    Ok(progress.outcome)
+    Ok((progress.outcome, published.then_some(target)))
 }
 
 fn capture(source: &Repository, checkpoint: &dyn Fn() -> Result<()>) -> Result<Snapshot> {
@@ -522,6 +546,7 @@ fn selected_tree(repo: &Repository, snapshot: &Snapshot, selected: &BTreeSet<u32
             index.remove_path(path).map_err(failed)?;
         }
     }
+    refuse_file_directory(snapshot, selected)?;
     for change in &snapshot.changes {
         let content = if let Some(number) = change.whole {
             if !selected.contains(&number) {
@@ -568,14 +593,70 @@ fn selected_tree(repo: &Repository, snapshot: &Snapshot, selected: &BTreeSet<u32
     index.write_tree_to(repo).map_err(failed)
 }
 
+fn holds(change: &Change, selected: &BTreeSet<u32>) -> bool {
+    change.whole.is_some_and(|number| selected.contains(&number))
+        || change.edits.iter().any(|edit| selected.contains(&edit.number))
+}
+
+fn refuse_file_directory(snapshot: &Snapshot, selected: &BTreeSet<u32>) -> Result<()> {
+    let clashes = |path: &Path, other: &Path| {
+        path != other && (path.starts_with(other) || other.starts_with(path))
+    };
+    for added in snapshot.changes.iter().filter(|change| holds(change, selected)) {
+        let Some(path) = added.new_path.as_deref().filter(|_| added.mode != 0) else {
+            continue;
+        };
+        if snapshot.changes.iter().any(|removed| {
+            !holds(removed, selected)
+                && removed.old_path.as_deref().is_some_and(|old| clashes(path, old))
+        }) {
+            return Err(invalid(FILE_DIRECTORY));
+        }
+    }
+    Ok(())
+}
+
+fn tree_file(tree: &git2::Tree<'_>, path: &Path) -> Result<Option<(Oid, u32)>> {
+    match tree.get_path(path) {
+        Ok(entry) if entry.kind() == Some(git2::ObjectType::Tree) => Ok(None),
+        Ok(entry) => Ok(Some((entry.id(), entry.filemode_raw() as u32))),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(failed(error)),
+    }
+}
+
+fn index_file(index: &Index, path: &Path) -> Option<(Oid, u32)> {
+    index
+        .get_path(path, 0)
+        .filter(|entry| !crate::commit::is_intent_to_add(entry))
+        .map(|entry| (entry.id, entry.mode))
+}
+
+fn paths_match(index: &Index, base: &git2::Tree<'_>, change: &Change) -> Result<bool> {
+    for path in [&change.old_path, &change.new_path].into_iter().flatten() {
+        if index_file(index, path) != tree_file(base, path)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn was_staged(snapshot: &Snapshot, base: &git2::Tree<'_>, change: &Change) -> Result<bool> {
+    Ok(!paths_match(&snapshot.original, base, change)?)
+}
+
+// The committed tree plus the open blocks; a path that no longer fits, as
+// after a hook rewrote it, keeps its committed version.
 fn remaining_tree(
     repo: &Repository,
     snapshot: &Snapshot,
     selected: &BTreeSet<u32>,
     committed: Oid,
+    include: &dyn Fn(&Change) -> Result<bool>,
 ) -> Result<Oid> {
     let mut index = Index::new_ext(repo.object_format()).map_err(failed)?;
     index.read_tree(&repo.find_tree(committed).map_err(failed)?).map_err(failed)?;
+    let base = repo.find_tree(snapshot.base).map_err(failed)?;
     let full = repo.find_tree(snapshot.full).map_err(failed)?;
     let mut bytes = 0usize;
     for change in &snapshot.changes {
@@ -583,14 +664,18 @@ fn remaining_tree(
             Some(number) => !selected.contains(&number),
             None => change.edits.iter().any(|edit| !selected.contains(&edit.number)),
         };
-        if !has_rest {
+        if !has_rest || !include(change)? {
             continue;
         }
         if change.whole.is_none() {
             let path = change.new_path.as_ref().ok_or_else(|| invalid(INVARIANT))?;
-            let current = index.get_path(path, 0).ok_or_else(|| invalid(INVARIANT))?;
+            let Some(current) = index.get_path(path, 0) else {
+                continue;
+            };
             let content = blob_bytes(repo, current.id, &mut bytes)?;
-            let completed = complete_hunks(change, selected, &content)?;
+            let Some(completed) = complete_hunks(change, selected, &content) else {
+                continue;
+            };
             let oid = repo.blob(&completed).map_err(failed)?;
             index
                 .add(&crate::discard::index_entry(
@@ -601,56 +686,50 @@ fn remaining_tree(
                 .map_err(failed)?;
             continue;
         }
+        if !paths_match(&index, &base, change)? {
+            continue;
+        }
         if let Some(path) = &change.old_path
             && index.get_path(path, 0).is_some()
         {
             index.remove_path(path).map_err(failed)?;
         }
-        if let Some(path) = &change.new_path {
-            match full.get_path(path) {
-                Ok(entry) => index
-                    .add(&crate::discard::index_entry(
-                        path.as_os_str().as_bytes().to_vec(),
-                        entry.id(),
-                        entry.filemode_raw() as u32,
-                    ))
-                    .map_err(failed)?,
-                Err(error) if error.code() == git2::ErrorCode::NotFound => {}
-                Err(error) => return Err(failed(error)),
-            }
+        if let Some(path) = &change.new_path
+            && let Some((oid, mode)) = tree_file(&full, path)?
+        {
+            index
+                .add(&crate::discard::index_entry(path.as_os_str().as_bytes().to_vec(), oid, mode))
+                .map_err(failed)?;
         }
     }
     index.write_tree_to(repo).map_err(failed)
 }
 
-fn complete_hunks(change: &Change, selected: &BTreeSet<u32>, current: &[u8]) -> Result<Vec<u8>> {
+fn complete_hunks(change: &Change, selected: &BTreeSet<u32>, current: &[u8]) -> Option<Vec<u8>> {
     let mut completed = Vec::new();
     let mut old_offset = 0usize;
     let mut offset = 0usize;
     for edit in &change.edits {
-        let gap = edit.old.start.checked_sub(old_offset).ok_or_else(|| invalid(INVARIANT))?;
-        let gap_end = offset.checked_add(gap).ok_or_else(|| invalid(INVARIANT))?;
-        completed
-            .extend_from_slice(current.get(offset..gap_end).ok_or_else(|| invalid(INVARIANT))?);
+        let gap = edit.old.start.checked_sub(old_offset)?;
+        let gap_end = offset.checked_add(gap)?;
+        completed.extend_from_slice(current.get(offset..gap_end)?);
         let assigned = selected.contains(&edit.number);
         let length = if assigned { edit.new.len() } else { edit.old.len() };
-        let end = gap_end.checked_add(length).ok_or_else(|| invalid(INVARIANT))?;
-        let original = current.get(gap_end..end).ok_or_else(|| invalid(INVARIANT))?;
+        let end = gap_end.checked_add(length)?;
+        let original = current.get(gap_end..end)?;
         if assigned {
             completed.extend_from_slice(original);
         } else {
             if Some(original) != change.before.get(edit.old.clone()) {
-                return Err(invalid(INVARIANT));
+                return None;
             }
-            completed.extend_from_slice(
-                change.after.get(edit.new.clone()).ok_or_else(|| invalid(INVARIANT))?,
-            );
+            completed.extend_from_slice(change.after.get(edit.new.clone())?);
         }
         offset = end;
         old_offset = edit.old.end;
     }
-    completed.extend_from_slice(current.get(offset..).ok_or_else(|| invalid(INVARIANT))?);
-    Ok(completed)
+    completed.extend_from_slice(current.get(offset..)?);
+    Some(completed)
 }
 
 fn listed_paths(repo: &Repository, base: &git2::Tree<'_>) -> Result<BTreeSet<PathBuf>> {
@@ -704,11 +783,7 @@ fn changed_paths(
             )),
             _ => None,
         };
-        let actual = match current.get_path(&path) {
-            Ok(entry) => Some((entry.id(), entry.filemode_raw() as u32)),
-            Err(error) if error.code() == git2::ErrorCode::NotFound => None,
-            Err(error) => return Err(failed(error)),
-        };
+        let actual = tree_file(&current, &path)?;
         if actual != expected {
             changed.push(crate::path_identity::encode(path.as_os_str().as_bytes()));
         }
@@ -802,11 +877,7 @@ fn refuse_partly_staged(
     {
         let file = delta.new_file();
         let path = file.path().ok_or_else(|| invalid(UNSUPPORTED))?;
-        let working = match full.get_path(path) {
-            Ok(entry) => Some((entry.id(), entry.filemode_raw() as u32)),
-            Err(error) if error.code() == git2::ErrorCode::NotFound => None,
-            Err(error) => return Err(failed(error)),
-        };
+        let working = tree_file(full, path)?;
         let selected = if file.exists() { Some((file.id(), file.mode().into())) } else { None };
         if working != selected {
             return Err(invalid(&format!(
@@ -839,11 +910,20 @@ fn head_matches(repo: &Repository, snapshot: &Snapshot, expected: Oid) -> Result
         && repo.refname_to_id(HEAD_REF).map_err(failed)? == expected)
 }
 
-fn publish_index(repo: &Repository, tree: Oid, snapshot: &Snapshot) -> Result<()> {
+// NGG-4381: written only over the state last read, under index.lock.
+fn publish_index(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    tree: Oid,
+    snapshot: &Snapshot,
+    expected: &mut Oid,
+) -> Result<bool> {
     let mut target = Index::new_ext(repo.object_format()).map_err(failed)?;
     target.read_tree(&repo.find_tree(tree).map_err(failed)?).map_err(failed)?;
-    let mut index = repo.index().map_err(failed)?;
-    index.read(true).map_err(failed)?;
+    let (mut index, lock) = IndexLock::take(repo, OPERATION)?;
+    if index.has_conflicts() || crate::commit::staged_tree(repo, failed)?.id() != *expected {
+        return Ok(false);
+    }
     index.clear().map_err(failed)?;
     for entry in target.iter() {
         let path = Path::new(std::ffi::OsStr::from_bytes(&entry.path));
@@ -864,28 +944,9 @@ fn publish_index(repo: &Repository, tree: Oid, snapshot: &Snapshot) -> Result<()
             index.add(&entry).map_err(failed)?;
         }
     }
-    index.write().map_err(failed)
-}
-
-fn restore_unselected_intents(
-    repo: &Repository,
-    snapshot: &Snapshot,
-    selected: &BTreeSet<u32>,
-) -> Result<()> {
-    let mut index = repo.index().map_err(failed)?;
-    index.read(true).map_err(failed)?;
-    for entry in snapshot.original.iter().filter(crate::commit::is_intent_to_add) {
-        let path = Path::new(std::ffi::OsStr::from_bytes(&entry.path));
-        let committed = snapshot.changes.iter().any(|change| {
-            (change.old_path.as_deref() == Some(path) || change.new_path.as_deref() == Some(path))
-                && (change.whole.is_some_and(|number| selected.contains(&number))
-                    || change.edits.iter().any(|edit| selected.contains(&edit.number)))
-        });
-        if !committed {
-            index.add(&entry).map_err(failed)?;
-        }
-    }
-    index.write().map_err(failed)
+    crate::external_filter::commit_index(repo, environment, lock)?;
+    *expected = tree;
+    Ok(true)
 }
 
 type IndexEntries = Vec<(Vec<u8>, u32, Oid, u16, u16)>;

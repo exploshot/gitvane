@@ -253,7 +253,7 @@ fn footer(props: &SplitModal<'_>, on_action: &SplitHandler) -> Div {
             ButtonKind::Ghost,
             SPLIT_CANCEL_ID,
             copy::SPLIT_CANCEL,
-            press(move |_, _, cx| cancel(SplitAction::Close, cx)),
+            press_if(!props.creating, move |_, _, cx| cancel(SplitAction::Close, cx)),
         ))
         .child(button(
             ButtonKind::Primary,

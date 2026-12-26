@@ -91,6 +91,37 @@ impl Fixture {
         std::fs::read(self.repo.path().join("index")).unwrap()
     }
 
+    fn head_content(&self) -> Vec<u8> {
+        let tree = self.repo.find_commit(self.head()).unwrap().tree().unwrap();
+        let entry = tree.get_path(Path::new("file")).unwrap();
+        self.repo.find_blob(entry.id()).unwrap().content().to_vec()
+    }
+
+    fn staged(&self) -> Vec<String> {
+        let mut index = self.repo.index().unwrap();
+        index.read(true).unwrap();
+        let tree = self.repo.find_commit(self.head()).unwrap().tree().unwrap();
+        let diff = self.repo.diff_tree_to_index(Some(&tree), Some(&index), None).unwrap();
+        diff.deltas()
+            .map(|delta| {
+                let path = delta.new_file().path().unwrap().to_str().unwrap();
+                format!("{:?} {path}", delta.status())
+            })
+            .collect()
+    }
+
+    fn undo(&self) -> shared_errors::Result<shared_types::UndoOutcome> {
+        git_engine::apply_undo(
+            self.path(),
+            &shared_types::UndoRequest {
+                entry_id: None,
+                expected_entry_oid: None,
+                confirm_published: false,
+            },
+            GitEnvironmentPolicy::ScrubInherited,
+        )
+    }
+
     fn index_content(&self) -> Vec<u8> {
         let mut index = self.repo.index().unwrap();
         index.read(true).unwrap();
@@ -387,7 +418,7 @@ fn split_refuses_duplicate_unknown_empty_and_stale_plans_before_mutation() {
 }
 
 #[test]
-fn split_keeps_first_commit_and_restages_remainder_when_second_hook_fails() {
+fn split_keeps_first_commit_and_leaves_the_rest_unstaged_when_second_hook_fails() {
     let fixture = Fixture::new(&numbered(3, false));
     fixture.write(&numbered(3, true));
     fixture.hook("pre-commit", "test \"$(git rev-list --count HEAD)\" -lt 2");
@@ -399,7 +430,7 @@ fn split_keeps_first_commit_and_restages_remainder_when_second_hook_fails() {
     assert_eq!(stopped.commit_number, 2);
     assert_eq!(stopped.failure.code().unwrap(), "commit_hook_rejected");
     assert_eq!(fixture.head().to_string(), outcome.commits[0].commit_oid);
-    assert_eq!(fixture.index_content(), numbered(3, true));
+    assert_eq!(fixture.index_content(), fixture.head_content());
     assert!(!outcome.hook_changed_files);
     assert_eq!(files(fixture.root.path()), before);
 }
@@ -416,7 +447,7 @@ fn split_reports_file_edits_by_a_failing_hook_and_keeps_completed_commits() {
     assert_eq!(outcome.stopped.as_ref().unwrap().commit_number, 2);
     assert!(outcome.hook_changed_files);
     assert_eq!(outcome.hook_changed_paths, vec!["file"]);
-    assert_eq!(fixture.index_content(), numbered(3, true));
+    assert_eq!(fixture.index_content(), fixture.head_content());
     assert_eq!(files(fixture.root.path()), expected);
 }
 
@@ -425,7 +456,6 @@ fn split_keeps_finished_commits_when_hooks_change_the_tree_and_reports_file_edit
     for edit in [false, true] {
         let fixture = Fixture::new(&numbered(3, false));
         fixture.write(&numbered(3, true));
-        let original = numbered(3, true);
         fixture.hook(
             "pre-commit",
             if edit { "printf 'hook edit\\n' > file; git add -- file" } else { "git add -- file" },
@@ -440,13 +470,13 @@ fn split_keeps_finished_commits_when_hooks_change_the_tree_and_reports_file_edit
         assert!(outcome.stopped.as_ref().unwrap().detail.contains("changed the planned tree"));
         assert_eq!(outcome.hook_changed_files, edit);
         assert_eq!(outcome.hook_changed_paths, if edit { vec!["file"] } else { vec![] });
-        assert_eq!(fixture.index_content(), original);
+        assert_eq!(fixture.index_content(), fixture.head_content());
         assert_eq!(files(fixture.root.path()), expected);
     }
 }
 
 #[test]
-fn split_signing_failure_returns_a_stopped_result_and_stages_all_blocks() {
+fn split_signing_failure_returns_a_stopped_result_and_leaves_unstaged_blocks_unstaged() {
     let fixture = Fixture::new(&numbered(3, false));
     fixture.write(&numbered(3, true));
     fixture.repo.config().unwrap().set_bool("commit.gpgsign", true).unwrap();
@@ -462,7 +492,7 @@ fn split_signing_failure_returns_a_stopped_result_and_stages_all_blocks() {
     assert_eq!(outcome.rest, vec![1, 2, 3]);
     assert_eq!(outcome.stopped.unwrap().commit_number, 1);
     assert_eq!(fixture.head(), fixture.head);
-    assert_eq!(fixture.index_content(), numbered(3, true));
+    assert_eq!(fixture.index_content(), fixture.head_content());
     assert_eq!(files(fixture.root.path()), before);
 }
 
@@ -711,6 +741,91 @@ fn a_crash_before_the_first_commit_is_undone_in_one_step() {
     assert_eq!(fixture.head(), fixture.head);
     assert_eq!(fixture.index_bytes(), index);
     assert_eq!(files(fixture.root.path()), before);
+}
+
+#[test]
+fn a_file_added_by_a_hook_stays_committed_and_in_the_index() {
+    let fixture = Fixture::new(&numbered(3, false));
+    fixture.write(&numbered(3, true));
+    fixture.hook("pre-commit", "echo made > generated; git add -- generated");
+    let outcome = fixture.create(&fixture.request(vec![vec![1], vec![2]])).unwrap();
+    assert_eq!(outcome.commits.len(), 1);
+    assert_eq!(outcome.rest, vec![2, 3]);
+    assert_eq!(fixture.staged(), Vec::<String>::new());
+    let mut index = fixture.repo.index().unwrap();
+    index.read(true).unwrap();
+    assert!(index.get_path(Path::new("generated"), 0).is_some());
+}
+
+#[test]
+fn open_blocks_are_staged_again_only_for_paths_staged_before() {
+    let fixture = Fixture::new(&numbered(3, false));
+    fixture.write(&numbered(3, true));
+    for name in ["staged", "secret"] {
+        std::fs::write(fixture.root.path().join(name), b"new\n").unwrap();
+    }
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new("staged")).unwrap();
+    index.write().unwrap();
+    let listing = list_split_blocks(fixture.path()).unwrap();
+    let first = listing.blocks.iter().find(|block| block.path == "file").unwrap().number;
+    assert_eq!(listing.blocks.len(), 5);
+    let outcome = fixture.create(&fixture.request(vec![vec![first]])).unwrap();
+    assert!(outcome.stopped.is_none());
+    assert_eq!(outcome.rest.len(), 4);
+    assert_eq!(fixture.staged(), vec!["Added staged"]);
+    assert_eq!(fixture.index_content(), fixture.head_content());
+}
+
+#[test]
+fn undo_works_after_a_split_that_leaves_blocks_and_an_intent_to_add_file() {
+    let fixture = Fixture::new(&numbered(2, false));
+    fixture.write(&numbered(2, true));
+    std::fs::write(fixture.root.path().join("intent"), b"later\n").unwrap();
+    git(&fixture, &["add", "--intent-to-add", "--", "intent"]);
+    let index = fixture.index_bytes();
+    let listing = list_split_blocks(fixture.path()).unwrap();
+    assert_eq!(listing.blocks.len(), 3);
+    let first = listing.blocks.iter().find(|block| block.path == "file").unwrap().number;
+    let outcome = fixture.create(&fixture.request(vec![vec![first]])).unwrap();
+    assert_eq!(outcome.commits.len(), 1);
+    fixture.undo().unwrap();
+    assert_eq!(fixture.head(), fixture.head);
+    assert_eq!(fixture.index_bytes(), index);
+}
+
+#[test]
+fn split_leaves_an_index_that_someone_else_changed() {
+    let fixture = Fixture::new(&numbered(3, false));
+    fixture.write(&numbered(3, true));
+    fixture.hook("pre-commit", "echo theirs > notes; git add -- notes; exit 1");
+    let outcome = fixture.create(&fixture.request(vec![vec![1], vec![2]])).unwrap();
+    assert!(outcome.commits.is_empty());
+    assert!(outcome.stopped.is_some());
+    let mut index = fixture.repo.index().unwrap();
+    index.read(true).unwrap();
+    assert!(index.get_path(Path::new("notes"), 0).is_some());
+    assert!(fixture.undo().is_err());
+}
+
+#[test]
+fn a_file_replacing_a_directory_needs_the_removal_first_or_together() {
+    let fixture = Fixture::new(&numbered(1, false));
+    std::fs::create_dir(fixture.root.path().join("a")).unwrap();
+    std::fs::write(fixture.root.path().join("a/b"), b"inside\n").unwrap();
+    git(&fixture, &["add", "--", "a/b"]);
+    git(&fixture, &["commit", "-qm", "directory"]);
+    std::fs::remove_dir_all(fixture.root.path().join("a")).unwrap();
+    std::fs::write(fixture.root.path().join("a"), b"file\n").unwrap();
+    let listing = list_split_blocks(fixture.path()).unwrap();
+    let number = |path: &str| listing.blocks.iter().find(|b| b.path == path).unwrap().number;
+    let head = fixture.head();
+    assert!(fixture.create(&fixture.request(vec![vec![number("a")]])).is_err());
+    assert_eq!(fixture.head(), head);
+    let plan = vec![vec![number("a/b")], vec![number("a")]];
+    let outcome = fixture.create(&fixture.request(plan)).unwrap();
+    assert!(outcome.stopped.is_none(), "{:?}", outcome.stopped);
+    assert_eq!(outcome.commits.len(), 2);
 }
 
 fn git(fixture: &Fixture, arguments: &[&str]) {

@@ -74,6 +74,7 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
     report_syntax_failures,
 };
+use crate::model::UnsavedWork;
 use crate::model::times::{epoch_seconds, relative_bucket};
 use crate::model::{AgentMarks, GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest, MarkPlan};
 use crate::model::{
@@ -125,6 +126,7 @@ use crate::molecules::{
     find_key, hunk_actions, menu_row, mode_pill, open_on_arrows, overflow_menu, segmented_control,
     switcher_button, switcher_dropdown, switcher_item_id, tab_track, windowed_file_selector,
 };
+use crate::organisms::unsent_confirmation;
 use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, BlameTools, CardHover, CloseAction, CodeSearchOpen,
     CodeSearchReveal, CommandHandler, CommandPanelState, CommitAction, CommitComposer, CommitFocus,
@@ -282,6 +284,7 @@ pub enum RepositoryEvent {
     OpenSavedPullRequestView(String),
     WorkingTreeChanged,
     Pushed(PushedRef),
+    Cleared,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -483,6 +486,7 @@ pub struct RepositoryView {
     conflict_scrolls: ConflictScrolls,
     conflicts_focus: FocusHandle,
     conflicts_leave: ModalFocus,
+    confirming_discard: bool,
     working: WorkingTreeModel,
     inspected: Option<InspectedWorktree>,
     inspected_working: WorkingTreeModel,
@@ -786,6 +790,7 @@ impl RepositoryView {
             conflict_scrolls: ConflictScrolls::default(),
             conflicts_focus: cx.focus_handle(),
             conflicts_leave: ModalFocus::new(cx),
+            confirming_discard: false,
             working: WorkingTreeModel::default(),
             inspected: None,
             inspected_working: WorkingTreeModel::default(),
@@ -969,6 +974,34 @@ impl RepositoryView {
             cx.notify();
         }
         !dirty
+    }
+
+    pub fn guard_unsent_text(&mut self, cx: &mut Context<Self>) -> bool {
+        let clear = UnsavedWork::of_bar(self.repository_pull_requests.bar()).is_empty();
+        if !clear {
+            self.confirming_discard = true;
+            cx.notify();
+        }
+        clear
+    }
+
+    pub(super) fn unsent_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.confirming_discard.then(|| {
+            let work = UnsavedWork::of_bar(self.repository_pull_requests.bar());
+            unsent_confirmation(
+                work.names(),
+                Box::new(cx.listener(|view, _: &ClickEvent, _, cx| {
+                    view.confirming_discard = false;
+                    view.repository_pull_requests.bar_mut().discard_unsent_text();
+                    cx.emit(RepositoryEvent::Cleared);
+                    cx.notify();
+                })),
+                Box::new(cx.listener(|view, _: &ClickEvent, _, cx| {
+                    view.confirming_discard = false;
+                    cx.notify();
+                })),
+            )
+        })
     }
 
     fn close_panels(&mut self, cx: &mut Context<Self>) -> bool {

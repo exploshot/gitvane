@@ -35,7 +35,7 @@ impl ReviewView {
     }
 
     pub(super) fn draft_saving(&self) -> bool {
-        self.drafts.composer().is_some_and(DraftComposer::saving)
+        self.drafts.saving()
     }
 
     pub(super) fn refuse_open_edit(
@@ -60,8 +60,9 @@ impl ReviewView {
         if target.is_some() && self.refuse_open_edit(copy::REVIEW_DRAFT_SAVE_FAILED, cx) {
             return;
         }
-        if let Some(target) = target.filter(|_| self.drafts.can_comment()) {
-            self.drafts.compose(target, surface);
+        let target = target.filter(|_| self.drafts.can_comment());
+        if let (Some(target), Some(head)) = (target, self.current_head()) {
+            self.drafts.compose(target, surface, head);
             self.model.form_mut().close();
             self.drafts_changed();
         }
@@ -156,14 +157,13 @@ impl ReviewView {
 
     pub(super) fn save_draft_comment(&mut self, announce: bool, cx: &mut Context<Self>) {
         let Some(head) = self.current_head() else {
-            self.leaving = false;
-            return;
+            return self.save_failed();
         };
         let base = self.model.request().and_then(|request| request.base_oid.clone());
         let mut save = match self.drafts.begin_save(base, head) {
             Ok(save) => save,
             Err(error) => {
-                self.leaving = false;
+                self.save_failed();
                 return self.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx);
             }
         };
@@ -190,7 +190,7 @@ impl ReviewView {
                     view.drafts.inline_open()
                 }
                 Err(error) => {
-                    view.leaving = false;
+                    view.save_failed();
                     view.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx);
                     false
                 }
@@ -203,6 +203,10 @@ impl ReviewView {
                 cx.emit(ReviewEvent::Cleared);
             }
         });
+    }
+
+    fn save_failed(&mut self) {
+        self.confirming_discard |= std::mem::take(&mut self.leaving);
     }
 
     pub(super) fn delete_draft_comment(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -285,19 +289,28 @@ impl ReviewView {
         }
     }
 
+    pub(super) fn unsaved(&self) -> UnsavedWork {
+        UnsavedWork::of_review(
+            &self.drafts,
+            self.current_head().is_some(),
+            self.thread_compose.as_ref(),
+            self.model.form(),
+            &self.bar,
+        )
+    }
+
     pub(crate) fn guard_unsent_text(&mut self, cx: &mut Context<Self>) -> bool {
-        let thread = self.thread_compose.as_ref().is_some_and(ThreadCompose::unsaved);
-        let draft = self.drafts.unsaved_text();
-        if !thread && !draft {
+        let work = self.unsaved();
+        if work.is_empty() {
             return true;
         }
-        if thread || self.drafts.unkeepable_text() || self.current_head().is_none() {
-            self.confirming_discard = true;
-        } else {
+        if work.saveable() {
             self.leaving = true;
-            if !self.draft_saving() {
+            if !self.drafts.saving() {
                 self.save_draft_comment(true, cx);
             }
+        } else {
+            self.confirming_discard = true;
         }
         cx.notify();
         false
@@ -306,6 +319,8 @@ impl ReviewView {
     pub(super) fn discard_unsent_text(&mut self, cx: &mut Context<Self>) {
         self.confirming_discard = false;
         self.thread_compose = None;
+        self.model.form_mut().close();
+        self.bar.discard_unsent_text();
         self.drafts.drop_unsaved_text();
         self.cancel_draft_composer(cx);
         cx.emit(ReviewEvent::Cleared);

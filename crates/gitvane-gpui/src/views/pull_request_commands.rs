@@ -56,7 +56,7 @@ pub fn pull_request_command_work(
                     &submit,
                     verdict,
                 );
-                if let Some(rows) = route.changed_drafts(shown_drafts)? {
+                if let Some(rows) = route.changed_drafts(&shown_drafts)? {
                     return Ok(PullRequestCommandOutcome::DraftsChanged(rows));
                 }
                 match route {

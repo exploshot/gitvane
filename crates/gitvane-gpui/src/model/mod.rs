@@ -212,6 +212,7 @@ pub mod times;
 mod tooltip;
 pub mod triage;
 mod undo;
+mod unsaved_work;
 mod working_tree;
 mod worktree_health;
 mod worktree_modal;
@@ -747,6 +748,7 @@ pub use thread_ui::{
     ThreadWrite, WriteKey, grouped_threads, thread_slot,
 };
 pub use tooltip::{TooltipCard, TooltipRow};
+pub use unsaved_work::UnsavedWork;
 pub use working_tree::{
     ChangeCounts, HunkAction, StashSelection, WorkingEffect, WorkingGroup, WorkingMutation,
     WorkingRow, WorkingSection, WorkingSelection, WorkingStatus, WorkingTreeModel,

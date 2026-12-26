@@ -332,21 +332,11 @@ impl Render for ReviewView {
             ))
         });
         let unsent_dialog = self.confirming_discard.then(|| {
-            let question = ManagementConfirmation {
-                title: copy::REVIEW_UNSENT_TITLE,
-                warning: copy::REVIEW_UNSENT_WARNING,
-                confirm: copy::REVIEW_UNSENT_DISCARD,
-                subject: copy::REVIEW_UNSENT_SUBJECT.to_owned(),
-            };
-            scrim_modal(labelled_confirmation(
-                REVIEW_UNSENT_CONFIRMATION,
-                &question,
-                &ConsequenceView::none(),
-                (ButtonKind::Secondary, copy::REVIEW_UNSENT_KEEP, None),
-                false,
+            unsent_confirmation(
+                self.unsaved().names(),
                 Box::new(action_click(&on_action, ReviewAction::DiscardUnsentText)),
                 Box::new(action_click(&on_action, ReviewAction::KeepUnsentText)),
-            ))
+            )
         });
         let preview_card = self.preview_card_host(cx);
         let check_log_dialog = self.check_log.detail.0.as_ref().map(|(check, log)| {

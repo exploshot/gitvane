@@ -194,7 +194,7 @@ pub use diff_viewer::{
 };
 pub use discard_confirmation::{
     consequence_confirmation, consequence_confirmation_without_shortcut, danger_panel,
-    danger_tint_panel, discard_confirmation, labelled_confirmation,
+    danger_tint_panel, discard_confirmation, labelled_confirmation, unsent_confirmation,
 };
 pub use discards_modal::{
     DiscardsModal, DiscardsModalHandler, discards_delete_confirmation_panel, discards_modal,

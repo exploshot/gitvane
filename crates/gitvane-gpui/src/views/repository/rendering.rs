@@ -221,6 +221,7 @@ impl Render for RepositoryView {
             .children(self.code_note_confirmation_modal(cx))
             .children(self.discard_prompt_modal(cx))
             .children(self.conflicts_leave_modal(cx))
+            .children(self.unsent_modal(cx))
             .children(self.submodule_modal(cx))
             .children(self.revision_browser_modal(cx))
             .children(self.context_panel(window, cx))

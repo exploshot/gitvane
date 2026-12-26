@@ -173,7 +173,7 @@ pub struct ReviewCommand {
     pub submit: ProviderReviewSubmit,
     pub verdict: ReviewVerdict,
     pub review: WorkspaceReview,
-    pub shown_drafts: usize,
+    pub shown_drafts: Vec<PendingRow>,
 }
 
 impl PullRequestCommand {
@@ -289,7 +289,7 @@ fn review_command(
     row: &PullRequestRowView,
     verdict: ReviewVerdict,
     body: String,
-    shown_drafts: usize,
+    shown_drafts: Vec<PendingRow>,
 ) -> Result<ReviewCommand> {
     let (repository, expected_head) = pinned(row)?;
     Ok(ReviewCommand {
@@ -535,6 +535,23 @@ impl PullRequestBarState {
             posting_comments: std::mem::take(&mut self.posting_comments),
             ..Self::default()
         };
+    }
+
+    pub fn unsent_text(&self) -> Vec<&'static str> {
+        let verdict =
+            (!self.verdict.body().trim().is_empty()).then_some(copy::REVIEW_UNSENT_QUICK_REVIEW);
+        let comment = self
+            .comment_drafts
+            .iter()
+            .any(|(key, draft)| !self.posting_comments.contains(key) && !draft.trim().is_empty())
+            .then_some(copy::REVIEW_UNSENT_PR_COMMENT);
+        verdict.into_iter().chain(comment).collect()
+    }
+
+    pub fn discard_unsent_text(&mut self) {
+        self.verdict.close();
+        self.submitted = None;
+        self.comment_drafts.retain(|key, _| self.posting_comments.contains(key));
     }
 
     pub fn show_sent_drafts(&mut self, revision: u64, rows: Vec<PendingRow>) {
@@ -803,7 +820,7 @@ impl PullRequestBarState {
                         self.verdict
                             .set_approval_without_body(approval_rejects_body(row.provider_kind));
                         self.verdict_revision = self.verdict_revision.wrapping_add(1);
-                        match review_command(row, verdict, String::new(), 0) {
+                        match review_command(row, verdict, String::new(), Vec::new()) {
                             Ok(command) => PullRequestBarEffect::CountDrafts(
                                 self.verdict_revision,
                                 Box::new(command),
@@ -830,7 +847,7 @@ impl PullRequestBarState {
                 {
                     return PullRequestBarEffect::Refused(reason);
                 }
-                let shown = self.verdict.sent_drafts().len();
+                let shown = self.verdict.sent_drafts().to_vec();
                 self.submitted = Some(self.verdict.clone());
                 let command = self
                     .verdict

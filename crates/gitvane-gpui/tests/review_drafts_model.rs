@@ -109,6 +109,7 @@ fn invalid_saved_location_fails_the_draft_without_a_retryable_composer() {
     drafts.compose(
         CommentTarget { path: "a.rs".into(), side: shared_types::DiffSide::New, first: 1, line: 2 },
         ComposerSurface::Diff,
+        "head".into(),
     );
     drafts.composer_mut().unwrap().set_body("keep me".into());
     drafts.begin_save(None, "head".into()).unwrap();
@@ -170,6 +171,7 @@ fn a_failed_save_keeps_the_composer_that_was_locked_while_saving() {
     drafts.compose(
         CommentTarget { path: "a.rs".into(), side: shared_types::DiffSide::New, first: 1, line: 2 },
         ComposerSurface::Diff,
+        "head".into(),
     );
     drafts.composer_mut().unwrap().set_body("keep me".into());
     drafts.begin_save(None, "head".into()).unwrap();
@@ -265,6 +267,7 @@ fn typed_text_of_a_new_comment_or_an_edit_counts_as_unsent() {
     drafts.compose(
         CommentTarget { path: "a.rs".into(), side: shared_types::DiffSide::New, first: 1, line: 2 },
         ComposerSurface::Diff,
+        "head".into(),
     );
     assert!(!drafts.unsaved_text() && !drafts.unsent_comment());
     drafts.composer_mut().unwrap().set_body("keep me".into());
@@ -287,6 +290,7 @@ fn saveable_text_is_stored_before_a_close_and_nothing_is_left_to_ask_about() {
     drafts.compose(
         CommentTarget { path: "a.rs".into(), side: shared_types::DiffSide::New, first: 1, line: 2 },
         ComposerSurface::Diff,
+        "head".into(),
     );
     drafts.composer_mut().unwrap().set_body("keep me".into());
     assert!(drafts.unsaved_text() && !drafts.unkeepable_text());
@@ -299,19 +303,63 @@ fn saveable_text_is_stored_before_a_close_and_nothing_is_left_to_ask_about() {
 }
 
 #[test]
-fn a_quick_review_is_held_when_the_shown_draft_count_is_not_the_sent_one() {
+fn a_quick_review_is_held_unless_exactly_the_shown_drafts_are_sent() {
     let binding = DraftBinding {
         pull_request_id: "pr".to_owned(),
         local_repository_id: "repo".to_owned(),
         repo_path: "/repo".to_owned(),
     };
-    let draft = saved_draft(1);
-    let route = gitvane_gpui::model::snapshot_route(
-        Some(&binding),
-        Some(&draft),
-        &submission(),
-        ReviewVerdict::Approve,
+    let mut draft = saved_draft(1);
+    let route = |draft: &shared_types::review_draft_ipc::ReviewDraftDto| {
+        gitvane_gpui::model::snapshot_route(
+            Some(&binding),
+            Some(draft),
+            &submission(),
+            ReviewVerdict::Approve,
+        )
+    };
+    let shown = route(&draft).sent_rows().unwrap();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(route(&draft).changed_drafts(&shown).unwrap(), None);
+    draft.comments[0].body = "rewritten elsewhere".into();
+    assert!(route(&draft).changed_drafts(&shown).unwrap().is_some());
+}
+
+#[test]
+fn a_typed_review_summary_and_pull_request_comment_count_as_unsent() {
+    use gitvane_gpui::model::{PullRequestBarState, ReviewForm, UnsavedWork};
+    let bar = PullRequestBarState::default();
+    let mut form = ReviewForm::default();
+    let work = |form: &ReviewForm| UnsavedWork::of_review(&ready(), true, None, form, &bar);
+    assert!(work(&form).is_empty());
+    form.open(ReviewVerdict::Comment);
+    form.set_body("half a summary".into());
+    assert_eq!(work(&form).names(), gitvane_gpui::copy::REVIEW_UNSENT_SUMMARY);
+}
+
+#[test]
+fn a_saveable_comment_is_saved_before_the_rest_is_asked_about() {
+    use gitvane_gpui::model::{
+        CommentTarget, ComposerSurface, PullRequestBarState, ReviewForm, ThreadCompose,
+        ThreadComposeKind, UnsavedWork,
+    };
+    let bar = PullRequestBarState::default();
+    let form = ReviewForm::default();
+    let mut reply = ThreadCompose::new(ThreadComposeKind::Conversation, String::new());
+    reply.set_body("unsent reply".into());
+    let mut drafts = ready();
+    drafts.compose(
+        CommentTarget { path: "a.rs".into(), side: shared_types::DiffSide::New, first: 1, line: 2 },
+        ComposerSurface::Diff,
+        "head".into(),
     );
-    assert_eq!(route.changed_drafts(0).unwrap().map(|rows| rows.len()), Some(1));
-    assert_eq!(route.changed_drafts(1).unwrap(), None);
+    drafts.composer_mut().unwrap().set_body("keep me".into());
+    let work = UnsavedWork::of_review(&drafts, true, Some(&reply), &form, &bar);
+    assert!(work.saveable() && !work.is_empty());
+    let save = drafts.begin_save(None, "moved".into()).unwrap();
+    assert_eq!(save.head_oid, "head");
+    assert!(drafts.saving());
+    drafts.finish_save(Ok(saved_draft(1))).unwrap();
+    let work = UnsavedWork::of_review(&drafts, true, Some(&reply), &form, &bar);
+    assert!(!work.saveable() && !work.is_empty());
 }

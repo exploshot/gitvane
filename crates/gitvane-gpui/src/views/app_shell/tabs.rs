@@ -1,14 +1,13 @@
 use super::*;
 
 impl AppShell {
-    fn keeps_open_work(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
-        let refused = self
-            .tabs
-            .get(index)
-            .and_then(OpenRepository::view)
-            .cloned()
-            .is_some_and(|view| !view.update(cx, RepositoryView::guard_conflicts_choices))
-            || self
+    pub(super) fn keeps_open_work(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        let refused =
+            self.tabs.get(index).and_then(OpenRepository::view).cloned().is_some_and(|view| {
+                !view.update(cx, |view, cx| {
+                    view.guard_conflicts_choices(cx) && view.guard_unsent_text(cx)
+                })
+            }) || self
                 .tabs
                 .get(index)
                 .and_then(OpenRepository::review)
@@ -39,6 +38,7 @@ impl AppShell {
         match self.leaving.take() {
             Some(Leaving::Tab(key)) => self.close_tab_for(&key, cx),
             Some(Leaving::Review(key)) => self.close_review(&key, cx),
+            Some(Leaving::Step(from, target)) => self.step_review(&from, *target, cx),
             Some(Leaving::Quit) => {
                 if !self.quit_refused(cx) {
                     cx.defer(|cx| cx.dispatch_action(&quit::QuitApplication));

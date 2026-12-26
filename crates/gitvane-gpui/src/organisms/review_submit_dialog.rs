@@ -69,9 +69,7 @@ fn listed_drafts(title: String, rows: &[PendingRow]) -> Div {
 }
 
 pub fn sent_drafts_summary(rows: &[PendingRow]) -> Div {
-    let listed = rows.len().min(theme::QUICK_REVIEW_LISTED_DRAFTS);
-    listed_drafts(copy::review_drafts_go_along(rows.len()), &rows[..listed])
-        .children((listed < rows.len()).then(|| meta_text(copy::REVIEW_DRAFTS_OPEN_TO_READ)))
+    listed_drafts(copy::review_drafts_go_along(rows.len()), rows)
 }
 
 pub fn review_submit_dialog(

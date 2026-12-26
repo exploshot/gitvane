@@ -18,12 +18,14 @@ pub const REVIEW_PENDING_STALE: &str = "Stale";
 pub const REVIEW_DRAFT_KEPT: &str =
     "Saved as a draft comment. It is not sent until you submit your review.";
 pub const REVIEW_UNSENT_TITLE: &str = "Discard the unfinished text?";
-pub const REVIEW_UNSENT_SUBJECT: &str = "Unfinished text in this review";
-pub const REVIEW_UNSENT_WARNING: &str = "It cannot be kept as a draft. It is lost if you close.";
+pub const REVIEW_UNSENT_SUMMARY: &str = "Review summary";
+pub const REVIEW_UNSENT_QUICK_REVIEW: &str = "Quick review text";
+pub const REVIEW_UNSENT_PR_COMMENT: &str = "Pull request comment";
+pub const REVIEW_UNSENT_COMMENT: &str = "Draft comment";
+pub const REVIEW_UNSENT_WARNING: &str = "This text is not saved. It is lost if you close.";
 pub const REVIEW_UNSENT_DISCARD: &str = "Discard and close";
 pub const REVIEW_UNSENT_KEEP: &str = "Keep editing";
 pub const REVIEW_SUBMIT_DRAFTS_HEADING: &str = "Draft comments sent with this review";
-pub const REVIEW_DRAFTS_OPEN_TO_READ: &str = "Open the review to read them";
 pub const REVIEW_DRAFTS_CHANGED_UNSENT: &str =
     "The review was not sent because its draft comments changed.";
 pub const REVIEW_DRAFTS_COUNT_FAILED: &str = "The draft comments could not be counted";

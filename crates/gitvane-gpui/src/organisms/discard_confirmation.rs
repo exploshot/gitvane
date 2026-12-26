@@ -9,8 +9,9 @@ use crate::atoms::{
     SharedClickHandler, button, focus_ring, muted_text, press_if, secondary_button, section_title,
 };
 use crate::copy;
-use crate::element_ids::ConfirmationIds;
+use crate::element_ids::{ConfirmationIds, REVIEW_UNSENT_CONFIRMATION};
 use crate::model::{ConsequenceView, ManagementConfirmation};
+use crate::organisms::scrim_modal;
 use crate::theme::{self, ThemeStyle};
 
 pub(super) fn warning_slot(id: &'static str, lines: impl IntoIterator<Item = AnyElement>) -> Div {
@@ -88,6 +89,28 @@ pub fn consequence_confirmation(
         on_confirm,
         on_cancel,
     )
+}
+
+pub fn unsent_confirmation(
+    subject: String,
+    on_discard: ClickHandler,
+    on_keep: ClickHandler,
+) -> AnyElement {
+    let question = ManagementConfirmation {
+        title: copy::REVIEW_UNSENT_TITLE,
+        warning: copy::REVIEW_UNSENT_WARNING,
+        confirm: copy::REVIEW_UNSENT_DISCARD,
+        subject,
+    };
+    scrim_modal(labelled_confirmation(
+        REVIEW_UNSENT_CONFIRMATION,
+        &question,
+        &ConsequenceView::none(),
+        (ButtonKind::Secondary, copy::REVIEW_UNSENT_KEEP, None),
+        false,
+        on_discard,
+        on_keep,
+    ))
 }
 
 // NGG-4365: no Ctrl/Cmd+Enter where nothing can be brought back

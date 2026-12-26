@@ -1267,15 +1267,18 @@ impl PullRequestPanel {
                 );
             }
             PullRequestBarEffect::CountDrafts(revision, command) => {
-                if let Some(runtime) = self.runtime.repositories() {
-                    spawn_sent_drafts(
+                match self.runtime.repositories() {
+                    Ok(runtime) => spawn_sent_drafts(
                         revision,
                         *command,
                         runtime,
                         self.messages.clone(),
                         |panel: &mut Self| &mut panel.bar,
                         cx,
-                    )
+                    ),
+                    Err(error) => self.messages.update(cx, |messages, cx| {
+                        messages.push_error(copy::REVIEW_DRAFTS_COUNT_FAILED, &error, cx)
+                    }),
                 }
             }
             PullRequestBarEffect::Refused(reason) => {

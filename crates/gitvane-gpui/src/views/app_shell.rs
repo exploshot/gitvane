@@ -123,6 +123,7 @@ enum ReviewOrigin {
 enum Leaving {
     Tab(TabKey),
     Review(TabKey),
+    Step(TabKey, Box<ReviewTarget>),
     Quit,
 }
 
@@ -1268,6 +1269,12 @@ impl AppShell {
     }
 
     fn step_review(&mut self, from: &TabKey, target: ReviewTarget, cx: &mut Context<Self>) {
+        if let Some(index) = self.tabs.index_of(from)
+            && self.keeps_open_work(index, cx)
+        {
+            self.leaving = Some(Leaving::Step(from.clone(), Box::new(target)));
+            return;
+        }
         let next = TabKey::Review(target.key());
         let shown = self.tabs.index_of(&next);
         let slot = self.tabs.index_of(from).filter(|_| shown.is_none());
@@ -1807,6 +1814,7 @@ impl AppShell {
                 this.dashboard.read(cx).refresh_path(watched.display().to_string())
             }
             RepositoryEvent::Pushed(pushed) => this.follow_push(pushed.clone(), cx),
+            RepositoryEvent::Cleared => this.resume_leaving(cx),
         })
         .detach();
         view

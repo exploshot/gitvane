@@ -39,6 +39,7 @@ pub enum DraftPhase {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingRow {
+    pub id: String,
     pub location: String,
     pub body: String,
     pub stale: bool,
@@ -129,6 +130,7 @@ pub struct DraftComposer {
     surface: ComposerSurface,
     title: String,
     target: CommentTarget,
+    head: String,
     body: String,
     saving: bool,
 }
@@ -199,6 +201,7 @@ impl DraftComposer {
 
 #[derive(Debug, Default)]
 pub struct ReviewDrafts {
+    saving: bool,
     phase: DraftPhase,
     generation: u64,
     binding: Option<DraftBinding>,
@@ -400,7 +403,7 @@ impl ReviewDrafts {
         Ok(Some(DraftRecoveryRequest { binding, review_draft_id, action, repository, number }))
     }
 
-    pub fn compose(&mut self, target: CommentTarget, surface: ComposerSurface) {
+    pub fn compose(&mut self, target: CommentTarget, surface: ComposerSurface, head: String) {
         if self.can_comment() && self.composer.is_none() && self.inline.is_none() {
             self.composer = Some(DraftComposer {
                 surface,
@@ -410,6 +413,7 @@ impl ReviewDrafts {
                     target.line,
                 )),
                 target,
+                head,
                 body: String::new(),
                 saving: false,
             });
@@ -509,7 +513,12 @@ impl ReviewDrafts {
         }
     }
 
+    pub fn saving(&self) -> bool {
+        self.saving
+    }
+
     pub fn begin_save(&mut self, base_oid: Option<String>, head_oid: String) -> Result<DraftSave> {
+        let mut head_oid = head_oid;
         if let Some(reason) = self.save_refusal() {
             return Err(refused(reason));
         }
@@ -520,6 +529,7 @@ impl ReviewDrafts {
                     return Err(refused(copy::REVIEW_DRAFT_BUSY));
                 }
                 composer.saving = true;
+                head_oid.clone_from(&composer.head);
                 DraftCommentEdit::Add(composer.target.clone(), composer.body.clone())
             }
             (None, Some(edit)) => {
@@ -528,11 +538,13 @@ impl ReviewDrafts {
             (None, None) => return Err(refused(copy::REVIEW_DRAFT_NOTHING_TO_SAVE)),
         };
         self.start_mutation();
+        self.saving = true;
         Ok(DraftSave { binding, base_oid, head_oid, anchor_base: AnchorBase::Draft, edit })
     }
 
     pub fn finish_save(&mut self, outcome: Result<ReviewDraftDto>) -> Result<()> {
         self.busy = false;
+        self.saving = false;
         if let Some(composer) = self.composer.as_mut() {
             composer.saving = false;
         }
@@ -622,17 +634,18 @@ impl SubmitRoute {
         Ok(comments.map(|(comment, location)| pending_row(comment, location)).collect())
     }
 
-    pub fn changed_drafts(&self, shown: usize) -> Result<Option<Vec<PendingRow>>> {
+    pub fn changed_drafts(&self, shown: &[PendingRow]) -> Result<Option<Vec<PendingRow>>> {
         if matches!(self, Self::Refused(_)) {
             return Ok(None);
         }
         let rows = self.sent_rows()?;
-        Ok((rows.len() != shown).then_some(rows))
+        Ok((rows != shown).then_some(rows))
     }
 }
 
 fn pending_row(comment: &DraftCommentDto, location: &CommentTarget) -> PendingRow {
     PendingRow {
+        id: comment.id.clone(),
         location: copy::review_pending_location(&location.path, location.first, location.line),
         body: comment.body.clone(),
         stale: comment.anchor_state == AnchorStateDto::Stale,

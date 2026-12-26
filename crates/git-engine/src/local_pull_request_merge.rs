@@ -271,8 +271,8 @@ where
     }
     let merge_request = MergeRequest {
         base: MergeBase::Commits(bases.iter().copied().collect()),
-        ours: MergeSide { tree: base.tree_id(), label: target_branch.clone() },
-        theirs: MergeSide { tree: head.tree_id(), label: pull_request.title.clone() },
+        ours: MergeSide { tree: base.tree_id(), label: target_branch.as_str().into() },
+        theirs: MergeSide { tree: head.tree_id(), label: pull_request.title.as_str().into() },
         options: crate::merge_options::MergeOptions::default(),
     };
     let mut merged = merge_trees(&repository, environment, &merge_request, &no_checkpoint)?;

@@ -16,10 +16,13 @@ use crate::{
     autostash::{AutostashEnd, AutostashFile, apply_autostash, create_autostash},
     commit_writer::{
         CleanUp, CommitDraft, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource,
-        RawIdentity, commit_index, identity, set_date, write_commit_object,
+        RawIdentity, commit_hook_environment, commit_index, identity, set_date,
+        write_commit_object,
     },
+    git_environment::GIT_REFLOG_ACTION_ENV,
     merge_options::MergeOptions,
     native_rebase::refuse_untracked_in_the_way,
+    notes_rewrite::{NotesRewrite, rewrite_notes},
     open_change::OpenChange,
     operation_state::{
         MergeState, StateDirectory, WorktreeRef, quote_shell, remove_branch_state,
@@ -27,7 +30,7 @@ use crate::{
     },
     programs::{
         self, Invocation, Program, ProgramLimits,
-        hooks::{HookCall, HookName, HookOutcome, run_hook},
+        hooks::{HookCall, HookEnvironment, HookName, HookOutcome, run_hook},
     },
     promisor::{attach, object_lookup_error, prepare_checkout},
     ref_transaction::{self, transaction},
@@ -141,8 +144,7 @@ pub(crate) fn start(
         return Err(Error::RebaseInProgress);
     }
     hook(repo, policy, HookName::PreRebase, vec![request.upstream.to_string().into()], None, true)?;
-    let _environment =
-        crate::programs::hooks::HookEnvironment::add([("GIT_SEQUENCE_EDITOR", ":".into())]);
+    let _environment = HookEnvironment::add([("GIT_SEQUENCE_EDITOR", ":".into())]);
     if !autostash {
         require_clean(repo)?;
     }
@@ -572,12 +574,12 @@ impl Session<'_> {
                 .and_then(|builder| builder.write())
                 .map_err(git_failure)?;
             let request = MergeRequest {
-                base: MergeBase::Tree { tree: empty, label: String::new() },
+                base: MergeBase::Tree { tree: empty, label: Vec::new() },
                 ours: MergeSide {
                     tree: self.repo.find_commit(current).map_err(git_failure)?.tree_id(),
-                    label: HEAD.to_owned(),
+                    label: HEAD.into(),
                 },
-                theirs: MergeSide { tree: original.tree_id(), label: oid.to_string() },
+                theirs: MergeSide { tree: original.tree_id(), label: oid.to_string().into() },
                 options: self.merge_options()?,
             };
             let merged = merge_trees(self.repo, self.policy, &request, &|| Ok(()))?;
@@ -587,10 +589,8 @@ impl Session<'_> {
             }
             apply_merge(self.repo, self.policy, current, &merged, IgnoredFiles::Keep)?;
             if !merged.conflicts.is_empty() {
-                let paths: Vec<Vec<u8>> =
-                    merged.conflicts.into_iter().map(|entry| entry.path).collect();
                 self.pass_step()?;
-                return Err(conflict(self.repo, oid, paths)?);
+                return Err(conflict(self.repo, oid, merged.staged_conflict_paths())?);
             }
             return self.recreate(&original);
         }
@@ -797,8 +797,16 @@ impl Session<'_> {
                 self.parents_on(current)?
             };
             let clean_up = self.continuation_cleanup_mode()?;
-            let verb = if self.files.read(APPLY_ORIGIN)?.is_some() { "pick" } else { "continue" };
-            self.commit(message, Some(author), parents, verb, clean_up)?
+            if self.files.read(APPLY_ORIGIN)?.is_some() {
+                self.commit(message, Some(author), parents, "pick", clean_up)?
+            } else {
+                // git writes this one commit in a process of its own, and only
+                // its hooks see these variables. See NGG-4248.
+                let action = format!("{} (continue)", self.action).into();
+                let _author = commit_hook_environment(&author, None);
+                let _action = HookEnvironment::add([(GIT_REFLOG_ACTION_ENV, action)]);
+                self.commit(message, Some(author), parents, "continue", clean_up)?
+            }
         } else {
             current
         };
@@ -1144,16 +1152,16 @@ impl Session<'_> {
                     .treebuilder(None)
                     .and_then(|builder| builder.write())
                     .map_err(git_failure)?;
-                MergeBase::Tree { tree: empty, label: String::new() }
+                MergeBase::Tree { tree: empty, label: Vec::new() }
             } else {
                 MergeBase::Commits(bases)
             };
             let request = MergeRequest {
                 base,
-                ours: MergeSide { tree, label: HEAD.to_owned() },
+                ours: MergeSide { tree, label: HEAD.into() },
                 theirs: MergeSide {
                     tree: self.repo.find_commit(*other).map_err(git_failure)?.tree_id(),
-                    label: labels[index].clone(),
+                    label: labels[index].as_str().into(),
                 },
                 options: self.merge_options()?,
             };
@@ -1161,11 +1169,7 @@ impl Session<'_> {
             if !merged.conflicts.is_empty() {
                 apply_merge(self.repo, self.policy, current, &merged, IgnoredFiles::Keep)?;
                 self.pass_step()?;
-                return Err(conflict(
-                    self.repo,
-                    stopped,
-                    merged.conflicts.into_iter().map(|entry| entry.path).collect(),
-                )?);
+                return Err(conflict(self.repo, stopped, merged.staged_conflict_paths())?);
             }
             tree = merged.tree;
         }
@@ -1287,12 +1291,18 @@ impl Session<'_> {
         let unmoved = self.move_updated_refs(updates);
         if let Some(rewritten) = self.files.read("rewritten-list")? {
             let rewritten = resolve_rewritten_chain(&rewritten)?;
+            for warning in rewrite_notes(self.repo, self.policy, &NotesRewrite::Rebase, &rewritten)
+            {
+                tracing::warn!(%warning, "notes of the rebased commits");
+            }
+            let input: String =
+                rewritten.iter().map(|(old, new)| format!("{old} {new}\n")).collect();
             hook(
                 self.repo,
                 self.policy,
                 HookName::PostRewrite,
                 vec!["rebase".into()],
-                Some(&rewritten),
+                Some(input.as_bytes()),
                 false,
             )?;
         }
@@ -1497,7 +1507,7 @@ fn replay_message(repo: &Repository, commit: &git2::Commit<'_>) -> Result<Vec<u8
     messages::encode_for_commit(repo, messages::decoded_message(commit)?)
 }
 
-fn resolve_rewritten_chain(bytes: &[u8]) -> Result<Vec<u8>, Error> {
+fn resolve_rewritten_chain(bytes: &[u8]) -> Result<Vec<(Oid, Oid)>, Error> {
     let text = std::str::from_utf8(bytes).map_err(|error| failure(&error.to_string()))?;
     let mut entries: Vec<(Oid, Oid)> = Vec::new();
     let mut by_source: HashMap<Oid, usize> = HashMap::new();
@@ -1521,11 +1531,7 @@ fn resolve_rewritten_chain(bytes: &[u8]) -> Result<Vec<u8>, Error> {
             }
         }
     }
-    let mut result = String::new();
-    for (source, target) in entries {
-        result.push_str(&format!("{source} {target}\n"));
-    }
-    Ok(result.into_bytes())
+    Ok(entries)
 }
 
 fn todo_comment(repo: &Repository, bytes: &[u8]) -> Result<String, Error> {

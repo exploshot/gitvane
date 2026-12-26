@@ -14,7 +14,7 @@ use crate::sequence_state::{
     PendingSequence, pending_sequence, refuse_open_sequence, repository_operation_in_progress,
     sequence_head_moved,
 };
-use crate::sequencer::{SequenceProgress, StepAction, pick_todo_line, replay_author};
+use crate::sequencer::{SequenceKind, SequenceProgress, StepAction, pick_todo_line, replay_author};
 
 pub const OPERATION: &str = "cherry_pick";
 const EMPTY_REVISIONS: &str = "cherry-pick requires at least one revision";
@@ -239,10 +239,8 @@ fn run_sequence(
         environment,
         pending,
         multi,
-        action,
+        SequenceKind { action, reflog: REFLOG_TAG, todo_line: pick_todo_line },
         &sequencer_options,
-        REFLOG_TAG,
-        pick_todo_line,
     )?;
     match progress {
         SequenceProgress::Done => {

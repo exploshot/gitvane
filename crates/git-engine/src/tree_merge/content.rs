@@ -71,7 +71,7 @@ pub(crate) enum ConflictStyle {
 
 pub(crate) struct ContentSide<'a> {
     pub(crate) bytes: Option<&'a [u8]>,
-    pub(crate) label: &'a str,
+    pub(crate) label: &'a [u8],
 }
 
 pub(crate) struct ContentMergeRequest<'a> {

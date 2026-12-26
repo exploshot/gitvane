@@ -335,8 +335,8 @@ fn true_merge(
     let base = MergeBase::Commits(bases.iter().copied().collect());
     let request = MergeRequest {
         base,
-        ours: MergeSide { tree: before_commit.tree_id(), label: "HEAD".to_owned() },
-        theirs: MergeSide { tree: target_commit.tree_id(), label: revision.to_owned() },
+        ours: MergeSide { tree: before_commit.tree_id(), label: "HEAD".into() },
+        theirs: MergeSide { tree: target_commit.tree_id(), label: revision.into() },
         options: crate::merge_options::MergeOptions::default(),
     };
     // A no-op checkpoint ignored with_process_limit/with_unattended_processes
@@ -378,12 +378,7 @@ fn true_merge(
     }
     .write(repo)?;
     if still_conflicted {
-        // git lists "# Conflicts:" in pathname order regardless of how the
-        // merge discovered each path (rename handling appends out of
-        // order); see NGG-4248.
-        let mut paths: Vec<Vec<u8>> =
-            merged.staged_conflicts().map(|conflict| conflict.path.clone()).collect();
-        paths.sort();
+        let paths = merged.staged_conflict_paths();
         let mut with_comment = full_message.clone();
         with_comment.extend(conflict_comment(&paths, COMMENT_CHAR));
         write_merge_msg(repo, &with_comment)?;

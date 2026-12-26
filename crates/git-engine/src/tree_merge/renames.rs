@@ -426,7 +426,7 @@ pub(super) fn relocate(
     ctx: &MergeContext<'_>,
     renamed: &mut DetectedRenames,
     base: &FlatEntries,
-    mut sides: [&mut FlatEntries; 2],
+    sides: [&mut FlatEntries; 2],
     trees: [Option<&Tree<'_>>; 2],
     acc: &mut MergeAccumulator,
 ) -> Result<(), Error> {
@@ -440,7 +440,7 @@ pub(super) fn relocate(
     ];
     let [ours, theirs] = &mut directories;
     ours.retain(|directory, _| theirs.remove(directory).is_none());
-    let labels = [ctx.our_label, ctx.their_label];
+    let labels = [ctx.our_label, ctx.their_label].map(path_text);
     for mover in [OURS, THEIRS] {
         let side = other(mover);
         let mut moves: BTreeMap<Vec<u8>, Vec<Vec<u8>>> = BTreeMap::new();
@@ -496,7 +496,7 @@ pub(super) fn relocate(
             let is_conflict = policy == DirectoryRenamePolicy::Conflict;
             if ctx.recording() {
                 let (from, to) = (path_text(old), path_text(&new));
-                let (adder, renamer) = (labels[side], labels[mover]);
+                let (adder, renamer) = (&labels[side], &labels[mover]);
                 acc.messages.push(if is_conflict {
                     format!(
                         "CONFLICT (file location): {from} added in {adder} inside a directory that was renamed in {renamer}, suggesting it should perhaps be moved to {to}.",
@@ -659,7 +659,7 @@ fn follow<'a>(
 ) -> Result<Option<&'a [u8]>, Error> {
     let Rename { side, old, new, base, moved } = *rename;
     let far = other(side);
-    let labels = [ctx.our_label, ctx.their_label];
+    let labels = [ctx.our_label, ctx.their_label].map(path_text);
     let far_flat = sides.flats[far];
     if let Some(far_new) = sides.renames[far].get(old).map(Vec::as_slice) {
         let Some(&far_moved) = far_flat.get(far_new) else {

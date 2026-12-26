@@ -17,7 +17,9 @@ use crate::reset::{bounded_diff_paths, resolve_commit};
 use crate::sequence_state::{
     PendingSequence, pending_sequence, repository_operation_in_progress, sequence_head_moved,
 };
-use crate::sequencer::{SequenceProgress, StepAction, StepOptions, StepResult, run_step};
+use crate::sequencer::{
+    SequenceKind, SequenceProgress, StepAction, StepOptions, StepResult, run_step,
+};
 use crate::tree_merge::{MergeBase, MergeRequest, MergeSide, apply_merge, merge_trees};
 
 const REVERT: &str = "revert_commit";
@@ -136,12 +138,12 @@ pub fn revert_no_commit(
     let request_tree = MergeRequest {
         base: MergeBase::Tree {
             tree: target.tree_id(),
-            label: crate::sequencer::short_oid(target.id()),
+            label: crate::sequencer::short_oid(target.id()).into(),
         },
-        ours: MergeSide { tree: ours_tree_oid, label: "HEAD".to_owned() },
+        ours: MergeSide { tree: ours_tree_oid, label: "HEAD".into() },
         theirs: MergeSide {
             tree: parent.tree_id(),
-            label: crate::sequencer::short_oid(parent.id()),
+            label: crate::sequencer::short_oid(parent.id()).into(),
         },
         options: crate::merge_options::MergeOptions::default(),
     };
@@ -162,8 +164,7 @@ pub fn revert_no_commit(
     )?;
     let mut message = revert_message_bytes(&target, mainline)?;
     if !merged.conflicts.is_empty() {
-        let paths: Vec<Vec<u8>> =
-            merged.conflicts.iter().map(|conflict| conflict.path.clone()).collect();
+        let paths = merged.staged_conflict_paths();
         let comment_config = repo.config().map_err(|error| git_err(REVERT, error))?;
         let comment = crate::commit_writer::comment_string(&comment_config, &message)?;
         message.extend(crate::commit_message::conflict_comment(&paths, &comment));
@@ -293,10 +294,12 @@ fn continue_revert_sequence(
         environment,
         remaining,
         multi,
-        StepAction::Revert { mainline },
+        SequenceKind {
+            action: StepAction::Revert { mainline },
+            reflog: REFLOG_TAG,
+            todo_line: crate::sequencer::revert_todo_line,
+        },
         &sequencer_options,
-        REFLOG_TAG,
-        crate::sequencer::revert_todo_line,
     )?;
     match progress {
         SequenceProgress::Done => head_outcome(repo),

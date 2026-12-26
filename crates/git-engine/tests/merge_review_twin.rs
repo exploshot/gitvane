@@ -2,15 +2,16 @@ use std::path::Path;
 use std::process::Command;
 
 use git_engine::{
-    GitEnvironmentPolicy, MergeOutcome, MergeStatus, StructuralPolicy, reset_branch, start_merge,
+    GitEnvironmentPolicy, MergeOutcome, MergeStatus, StructuralPolicy, add_worktree_from_start,
+    checkout_branch, reset_branch, start_merge,
 };
 use shared_errors::Error;
-use shared_types::{ResetMode, ResetRequest};
+use shared_types::{CheckoutRequest, ResetMode, ResetRequest};
 
 use crate::common::git_twin::{
-    TwinRepos, apply_fixed_environment, assert_child_succeeded, assert_index_matches,
-    assert_refs_match, assert_state_files_match, assert_worktree_matches, child_failure, real_git,
-    real_git_output, spawn_gitvane_child,
+    TwinRepos, apply_fixed_environment, assert_child_succeeded, assert_head_matches,
+    assert_index_matches, assert_refs_match, assert_state_files_match, assert_worktree_matches,
+    child_failure, real_git, real_git_output, spawn_gitvane_child,
 };
 
 const SHELL_HELPERS: &str = r#"
@@ -445,6 +446,77 @@ fn a_tree_with_git_directory_entries_never_reaches_the_disk() {
         assert_index_matches(&twin);
         assert_worktree_matches(&twin);
     }
+}
+
+#[test]
+fn a_filtered_checkout_refuses_git_directory_entries() {
+    if !as_child("a_filtered_checkout_refuses_git_directory_entries") {
+        return;
+    }
+    let entries = [".git", ".GIT", "git~1"].map(|name| [(name, "tree"), (name, "link")]);
+    for (index, (folder, kind)) in entries.concat().into_iter().chain([("..", "tree")]).enumerate()
+    {
+        let twin = TwinRepos::init(&format!("merge-review-evil-filter-{index}"));
+        let entry = match kind {
+            "tree" => format!(r"040000 tree %s\t{folder}\n' $inner"),
+            _ => format!(r"160000 commit %s\t{folder}\n' $(git rev-parse HEAD)"),
+        };
+        build(
+            &twin,
+            &format!(
+                r#"echo '*.f filter=up' > .gitattributes; echo a > a.f; commit base
+                git config filter.up.clean cat; git config filter.up.smudge cat
+                blob=$(echo b | git hash-object -w --stdin)
+                inner=$(printf '100644 blob %s\tplanted\n' "$blob" | git mktree)
+                evil=$({{ git ls-tree HEAD .gitattributes; printf '100644 blob %s\ta.f\n' "$blob"
+                printf '{entry}; }} | git mktree --missing)
+                git branch topic "$(git commit-tree "$evil" -p HEAD -m evil)""#
+            ),
+        );
+        let ours = twin.gitvane_path.to_str().expect("UTF-8 repository");
+        let request = CheckoutRequest { target: "topic".to_owned() };
+        let policy = GitEnvironmentPolicy::HonourCaller;
+        assert!(!real_git_output(&twin.git_path, &["checkout", "topic"]).status.success());
+        checkout_branch(ours, &request, policy).expect_err("an invalid path must refuse");
+        add_worktree_from_start(ours, "linked", "linked", "linked", "topic", policy)
+            .expect_err("an invalid path must refuse in a new checkout too");
+        let mut names: Vec<_> = std::fs::read_dir(&twin.gitvane_path)
+            .expect("repository folder")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, [".git", ".gitattributes", "a.f"], "{folder} as {kind}");
+        assert!(!twin.gitvane_path.join(".git/planted").exists(), "{folder} as {kind}");
+        assert!(!twin.gitvane_path.with_file_name("planted").exists(), "{folder} as {kind}");
+        assert_head_matches(&twin);
+        assert_index_matches(&twin);
+        assert_worktree_matches(&twin);
+    }
+}
+
+#[test]
+fn a_filtered_checkout_never_writes_through_a_symlink() {
+    if !as_child("a_filtered_checkout_never_writes_through_a_symlink") {
+        return;
+    }
+    let twin = TwinRepos::init("merge-review-filter-symlink");
+    for path in [&twin.gitvane_path, &twin.git_path] {
+        std::fs::create_dir(path.with_extension("away")).expect("folder outside the repository");
+    }
+    build(
+        &twin,
+        r#"echo '*.f filter=up' > .gitattributes; echo a > a.f; mkdir in; echo x > in/x.f; commit base
+        git config filter.up.clean cat; git config filter.up.smudge cat
+        git checkout -q -b topic; echo y > in/x.f; echo n > in/n.f; commit topic; git checkout -q main
+        rm -r in; away=$(pwd).away; echo keep > "$away/x.f"; ln -s "$away" in"#,
+    );
+    let ours = twin.gitvane_path.to_str().expect("UTF-8 repository");
+    let request = CheckoutRequest { target: "topic".to_owned() };
+    checkout_branch(ours, &request, GitEnvironmentPolicy::HonourCaller)
+        .expect_err("a symlink in place of the folder must refuse");
+    let outside = twin.gitvane_path.with_extension("away");
+    assert_eq!(std::fs::read(outside.join("x.f")).expect("outside file"), b"keep\n");
+    assert!(!outside.join("n.f").exists());
 }
 
 #[test]

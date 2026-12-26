@@ -27,7 +27,7 @@ pub(crate) struct DriverRequest<'a> {
     pub(crate) ours: &'a [u8],
     pub(crate) theirs: &'a [u8],
     pub(crate) marker_size: u16,
-    pub(crate) labels: [&'a str; 3],
+    pub(crate) labels: [&'a [u8]; 3],
     pub(crate) recursive: bool,
 }
 
@@ -101,9 +101,9 @@ fn substitute(
             Some(b'B') => script.extend_from_slice(file_name(&files.theirs)?),
             Some(b'L') => script.extend_from_slice(request.marker_size.to_string().as_bytes()),
             Some(b'P') => script.extend(quote_shell(request.path)),
-            Some(b'S') => script.extend(quote_shell(request.labels[0].as_bytes())),
-            Some(b'X') => script.extend(quote_shell(request.labels[1].as_bytes())),
-            Some(b'Y') => script.extend(quote_shell(request.labels[2].as_bytes())),
+            Some(b'S') => script.extend(quote_shell(request.labels[0])),
+            Some(b'X') => script.extend(quote_shell(request.labels[1])),
+            Some(b'Y') => script.extend(quote_shell(request.labels[2])),
             Some(b'%') => script.push(b'%'),
             Some(other) => script.extend_from_slice(&[b'%', other]),
             None => script.push(b'%'),

@@ -53,6 +53,8 @@ impl Drop for RemoveDirectory {
     }
 }
 
+const VANISHING_NEIGHBOURS: usize = 32;
+const PRUNES_BESIDE_VANISHING_NEIGHBOURS: usize = 200;
 const EXPECTED_PRIMARY_WORKTREE_COUNT: usize = 1;
 #[cfg(unix)]
 const EXPECTED_WORKTREE_COUNT_WITHOUT_ADMIN: usize = 0;
@@ -1091,6 +1093,33 @@ fn staged_removal_frees_the_repository_before_its_files_and_prune_finishes_an_in
         assert!(checkout.join(README_FILE).is_file());
         assert_eq!(fixture.repo.worktrees().expect("worktrees").len(), 2);
     }
+}
+
+#[test]
+fn prune_skips_a_neighbour_that_vanishes_while_it_looks() {
+    let root = scratch_repo_path("vanishing-neighbour");
+    let fixture = build_fixture_at(root.join("main"));
+    let is_done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !is_done.load(std::sync::atomic::Ordering::Relaxed) {
+                for index in 0..VANISHING_NEIGHBOURS {
+                    let neighbour = root.join(format!("gitvane-worktree-removal-{index}"));
+                    std::fs::create_dir(&neighbour).expect("neighbour");
+                    std::fs::remove_dir(&neighbour).expect("neighbour goes away");
+                }
+            }
+        });
+        let results: Vec<_> = (0..PRUNES_BESIDE_VANISHING_NEIGHBOURS)
+            .map(|_| git_engine::prune_worktrees(repo_path(&fixture)))
+            .collect();
+        is_done.store(true, std::sync::atomic::Ordering::Relaxed);
+        for result in results {
+            let pruned = result.expect("a vanished neighbour does not end the prune");
+            assert!(pruned.unrecovered_staged_paths.is_empty());
+        }
+    });
+    std::fs::remove_dir_all(&root).expect("scratch folder must go away");
 }
 
 #[cfg(unix)]

@@ -76,6 +76,7 @@ mod merge_options;
 mod merge_recovery;
 mod native_rebase;
 pub mod network_timeouts;
+mod notes_rewrite;
 mod object_inspection;
 mod open_change;
 pub use open_change::{completed_while_ending, finish_open_changes, is_ending};

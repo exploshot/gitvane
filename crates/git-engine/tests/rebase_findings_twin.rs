@@ -3,18 +3,21 @@
 use std::{ffi::OsString, fs, os::unix::ffi::OsStringExt, path::Path, process::Command};
 
 use git_engine::{
-    GitEnvironmentPolicy, StructuralPolicy, abort_cherry_pick, abort_native_rebase,
-    continue_native_rebase, run_native_rebase, skip_native_rebase,
+    GitEnvironmentPolicy, StructuralPolicy, abort_cherry_pick, abort_merge, abort_native_rebase,
+    abort_revert, cherry_pick_commits, continue_native_rebase, revert_no_commit, run_native_rebase,
+    skip_native_rebase,
 };
 use shared_errors::Error;
+use shared_types::RevertRequest;
 
 use crate::common::git_twin::{
-    TwinRepos, apply_fixed_environment, assert_head_matches, assert_index_matches,
-    assert_refs_match, assert_worktree_matches, real_git, real_git_output,
+    TwinRepos, apply_fixed_environment, assert_child_succeeded, assert_head_matches,
+    assert_reflog_matches, real_git, real_git_output,
 };
 use crate::common::script_fixture::write_executable;
 use crate::rebase_twin::{
-    assert_all_cases_succeeded, assert_complete_snapshot, commit_file, prepare_repository,
+    assert_all_cases_succeeded, assert_complete_snapshot, assert_replayed_merges_match,
+    assert_results_match, commit_file, prepare_repository,
 };
 
 const CHILD: &str = "GITVANE_REBASE_FINDINGS_CASE";
@@ -49,13 +52,43 @@ const CASES: &[Case] = &[
     ("update-refs-linear", update_refs_linear),
     ("apply-rewritten", apply_rewritten),
     ("apply-signoff", apply_signoff_is_refused),
+    ("notes-every-ref", |twin| notes_follow(twin, &[("notes.rewriteRef", "refs/notes/*")], 4, 4)),
+    ("notes-one-ref", |twin| {
+        notes_follow(twin, &[("notes.rewriteRef", "refs/notes/commits")], 4, 2)
+    }),
+    ("notes-switched-off", |twin| {
+        let off = ("notes.rewrite.rebase", "false");
+        notes_follow(twin, &[("notes.rewriteRef", "refs/notes/*"), off], 2, 2)
+    }),
+    ("notes-other-switch-off", |twin| {
+        let off = ("notes.rewrite.amend", "false");
+        notes_follow(twin, &[("notes.rewriteRef", "refs/notes/*"), off], 4, 4)
+    }),
+    ("notes-outside", |twin| notes_follow(twin, &[("notes.rewriteRef", "commits")], 2, 2)),
+    ("notes-of-the-caller", notes_named_by_the_caller),
+    ("notes-concatenate", |twin| notes_combine(twin, "concatenate", "second\n\nfirst")),
+    ("notes-overwrite", |twin| notes_combine(twin, "Overwrite", "first")),
+    ("notes-ignore", |twin| notes_combine(twin, "ignore", "second")),
+    ("notes-sorted", |twin| notes_combine(twin, "cat_sort_uniq", "first\nsecond")),
+    ("notes-unknown-mode", |twin| notes_combine(twin, "bogus", "second")),
+    ("no-stage-rebase", |twin| conflict_without_stages(twin, "rebase", false)),
+    ("no-stage-rebase-and-conflict", |twin| conflict_without_stages(twin, "rebase", true)),
+    ("no-stage-pick", |twin| conflict_without_stages(twin, "cherry-pick", false)),
+    ("no-stage-pick-and-conflict", |twin| conflict_without_stages(twin, "cherry-pick", true)),
+    ("no-stage-revert", |twin| conflict_without_stages(twin, "revert", false)),
+    ("no-stage-revert-and-conflict", |twin| conflict_without_stages(twin, "revert", true)),
+    ("ignored-pick-abort", |twin| abort_over_ignored(twin, "cherry-pick", "gone")),
+    ("ignored-pick-abort-folder", |twin| abort_over_ignored(twin, "cherry-pick", "gone/kept")),
+    ("ignored-revert-abort", |twin| abort_over_ignored(twin, "revert", "gone")),
+    ("ignored-merge-abort", |twin| abort_over_ignored(twin, "merge", "gone")),
+    ("continue-hook-environment", continue_hook_environment),
 ];
 
 #[test]
 fn rebase_findings_match_stock_git() {
     let Ok(case) = std::env::var(CHILD) else {
         let labels: Vec<String> = CASES.iter().map(|(name, _)| name.to_string()).collect();
-        assert_all_cases_succeeded(CHILD, TEST, &labels, &[], 26);
+        assert_all_cases_succeeded(CHILD, TEST, &labels, &[], 48);
         return;
     };
     let (_, run) = CASES.iter().find(|(name, _)| *name == case).expect("known case");
@@ -104,13 +137,6 @@ fn rebase_in_progress(path: &Path) -> bool {
 fn resolve(path: &Path, name: &str) {
     fs::write(path.join(name), "resolved\n").expect("resolve conflict");
     real_git(path, &["add", "--", name]);
-}
-
-fn assert_results_match(twin: &TwinRepos) {
-    assert_refs_match(twin);
-    assert_head_matches(twin);
-    assert_index_matches(twin);
-    assert_worktree_matches(twin);
 }
 
 fn on_upstream(path: &Path, act: impl Fn(&Path)) {
@@ -187,14 +213,14 @@ fn merges_diverged(twin: &TwinRepos, conflict: bool) {
     let result = start(&twin.gitvane_path);
     assert_eq!(result.is_ok(), finished, "{result:?}");
     if conflict {
-        assert_complete_snapshot(twin);
+        assert_replayed_merges_match(twin);
         both(twin, |path| resolve(path, "file"));
         real_git(&twin.git_path, &["rebase", "--continue"]);
         real_git(&twin.gitvane_path, &["rebase", "--continue"]);
     }
     let base = real_git(&twin.gitvane_path, &["merge-base", "main", "upstream"]);
     assert_eq!(base, real_git(&twin.gitvane_path, &["rev-parse", "upstream"]));
-    assert_complete_snapshot(twin);
+    assert_replayed_merges_match(twin);
 }
 
 fn merges_started_by_git(twin: &TwinRepos) {
@@ -209,7 +235,7 @@ fn merges_started_by_git(twin: &TwinRepos) {
     });
     real_git(&twin.git_path, &["rebase", "--continue"]);
     resume(&twin.gitvane_path).expect("continue a rebase with merges started by git");
-    assert_complete_snapshot(twin);
+    assert_replayed_merges_match(twin);
 }
 
 fn reset_over_untracked(twin: &TwinRepos, flag: &str, blocker: &str, ignored: bool) {
@@ -511,4 +537,213 @@ fn apply_signoff_is_refused(twin: &TwinRepos) {
         real_git(path, &["rebase", "--continue"]);
     });
     assert_complete_snapshot(twin);
+}
+
+fn assert_notes_match(twin: &TwinRepos, commits: usize, other: usize) {
+    assert_results_match(twin);
+    for (reference, expected) in [("commits", commits), ("other", other)] {
+        let listed = real_git(&twin.gitvane_path, &["notes", "--ref", reference, "list"]);
+        assert_eq!(listed.lines().count(), expected, "{reference}: {listed}");
+        assert_reflog_matches(twin, &format!("refs/notes/{reference}"));
+    }
+}
+
+fn noted_history(path: &Path, settings: &[(&str, &str)]) {
+    conflicting_history(path);
+    for (commit, note) in [("main~1", "second"), ("main", "first")] {
+        real_git(path, &["notes", "add", "-m", note, commit]);
+        real_git(path, &["notes", "--ref", "other", "add", "-m", note, commit]);
+    }
+    for (name, value) in settings {
+        real_git(path, &["config", name, value]);
+    }
+}
+
+fn notes_follow(twin: &TwinRepos, settings: &[(&str, &str)], commits: usize, other: usize) {
+    both(twin, |path| noted_history(path, settings));
+    assert!(!git_rebase(&twin.git_path, &[]));
+    assert!(matches!(start(&twin.gitvane_path), Err(Error::RebaseConflict { .. })));
+    both(twin, |path| resolve(path, "file"));
+    real_git(&twin.git_path, &["rebase", "--continue"]);
+    resume(&twin.gitvane_path).expect("continue a rebase of commits with notes");
+    assert_notes_match(twin, commits, other);
+}
+
+fn notes_named_by_the_caller(twin: &TwinRepos) {
+    const REFERENCES: &str = "GIT_NOTES_REWRITE_REF";
+    if std::env::var_os(REFERENCES).is_some() {
+        return notes_follow(twin, &[("notes.rewriteRef", "refs/notes/commits")], 2, 4);
+    }
+    let mut command = Command::new(std::env::current_exe().expect("test executable"));
+    command.args(["--exact", TEST, "--nocapture"]).env(CHILD, "notes-of-the-caller");
+    apply_fixed_environment(&mut command);
+    command.env(REFERENCES, "refs/notes/other:refs/notes/absent");
+    assert_child_succeeded(&command.output().expect("child with its own notes refs"));
+}
+
+fn notes_combine(twin: &TwinRepos, mode: &str, expected: &str) {
+    both(twin, |path| {
+        noted_history(path, &[("notes.rewriteRef", "refs/notes/*"), ("notes.rewriteMode", mode)]);
+        let [topic, gone] = ["main~1", "main"].map(|name| real_git(path, &["rev-parse", name]));
+        assert!(!start_interactive(path, "upstream", &format!("pick {topic}\nfixup {gone}\n")));
+        resolve(path, "file");
+    });
+    real_git(&twin.git_path, &["rebase", "--continue"]);
+    resume(&twin.gitvane_path).expect("continue into the fixup");
+    assert_eq!(real_git(&twin.gitvane_path, &["notes", "show", "main"]), expected);
+    assert_notes_match(twin, 3, 3);
+}
+
+fn conflict_without_stages(twin: &TwinRepos, operation: &str, with_stages: bool) {
+    let commit = |path: &Path, message: &str| {
+        if with_stages {
+            fs::write(path.join("shared"), format!("{message}\n")).expect("write shared");
+        }
+        real_git(path, &["add", "-A"]);
+        real_git(path, &["commit", "-qm", message]);
+    };
+    both(twin, |path| {
+        prepare_repository(path);
+        fs::create_dir(path.join("d")).expect("folder");
+        for name in ["one", "two"] {
+            let lines: Vec<String> = (0..20).map(|line| format!("{name} {line}\n")).collect();
+            fs::write(path.join("d").join(name), lines.concat()).expect("write file");
+        }
+        let added = path.join("d/new");
+        if operation == "revert" {
+            fs::write(&added, "new\n").expect("write new file");
+        }
+        commit(path, "base");
+        real_git(path, &["branch", "upstream"]);
+        if operation == "revert" {
+            fs::remove_file(&added).expect("remove the file");
+        } else {
+            fs::write(&added, "new\n").expect("write new file");
+        }
+        commit(path, "change");
+        if operation != "revert" {
+            real_git(path, &["checkout", "-q", "upstream"]);
+        }
+        for (name, folder) in [("one", "e"), ("two", "g")] {
+            fs::create_dir(path.join(folder)).expect("new folder");
+            real_git(path, &["mv", &format!("d/{name}"), &format!("{folder}/{name}")]);
+        }
+        commit(path, "split");
+        if operation == "rebase" {
+            real_git(path, &["checkout", "-q", "main"]);
+        }
+    });
+    let ours = twin.gitvane_path.to_str().expect("utf-8 path");
+    let change = |name: &str| real_git(&twin.git_path, &["rev-parse", name]);
+    let stopped = match operation {
+        "rebase" => {
+            assert!(!git_rebase(&twin.git_path, &[]));
+            let Err(Error::RebaseConflict { paths, .. }) = start(&twin.gitvane_path) else {
+                panic!("the rebase must stop");
+            };
+            paths
+        }
+        "cherry-pick" => {
+            let commit = change("main");
+            assert!(!git_succeeds(&twin.git_path, &["cherry-pick", &commit]));
+            let outcome = cherry_pick_commits(ours, &[commit], GitEnvironmentPolicy::HonourCaller)
+                .expect("the pick stops with an outcome");
+            let conflict = outcome.conflict.expect("the pick must stop");
+            let listed = conflict.strip_prefix("conflict in: ").expect("conflict detail");
+            let message = |path: &Path| fs::read(path.join(".git/MERGE_MSG")).expect("MERGE_MSG");
+            assert_eq!(message(&twin.gitvane_path), message(&twin.git_path));
+            listed.split(", ").filter(|path| !path.is_empty()).map(str::to_owned).collect()
+        }
+        _ => {
+            let commit = change("main~1");
+            assert!(!git_succeeds(&twin.git_path, &["revert", "--no-commit", &commit]));
+            let request = RevertRequest { commit_oid: commit, mainline_parent_index: None };
+            let policy = GitEnvironmentPolicy::HonourCaller;
+            let Err(Error::RevertConflict { paths, .. }) = revert_no_commit(ours, &request, policy)
+            else {
+                panic!("the revert must stop");
+            };
+            paths
+        }
+    };
+    let unmerged = real_git(&twin.git_path, &["diff", "--name-only", "--diff-filter=U"]);
+    assert_eq!(stopped, unmerged.lines().collect::<Vec<_>>());
+    assert_eq!(stopped.len(), usize::from(with_stages));
+    assert!(twin.gitvane_path.join("d/new").is_file());
+    assert_results_match(twin);
+}
+
+fn abort_over_ignored(twin: &TwinRepos, operation: &str, blocker: &str) {
+    both(twin, |path| {
+        prepare_repository(path);
+        commit_file(path, "gone", "gone\n", "gone");
+        commit_file(path, "file", "base\n", "base");
+        real_git(path, &["checkout", "-qb", "topic"]);
+        commit_file(path, "file", "topic\n", "topic");
+        real_git(path, &["checkout", "-q", "main"]);
+        commit_file(path, "file", "main\n", "main");
+        commit_file(path, "file", "again\n", "again");
+        let change = if operation == "revert" { "main~1" } else { "topic" };
+        assert!(!git_succeeds(path, &[operation, change]));
+        real_git(path, &["rm", "-q", "--cached", "gone"]);
+        fs::remove_file(path.join("gone")).expect("make room");
+        let blocker = path.join(blocker);
+        fs::create_dir_all(blocker.parent().expect("blocker folder")).expect("blocker folder");
+        fs::write(blocker, "ignored\n").expect("ignored file in the way");
+        fs::create_dir_all(path.join(".git/info")).expect("info folder");
+        fs::write(path.join(".git/info/exclude"), "gone\n").expect("exclude");
+    });
+    let ours = twin.gitvane_path.to_str().expect("utf-8 path");
+    let policy = GitEnvironmentPolicy::HonourCaller;
+    let aborted = match operation {
+        "cherry-pick" => abort_cherry_pick(ours, policy).map(drop),
+        "revert" => abort_revert(ours, policy).map(drop),
+        _ => abort_merge(ours, policy).map(drop),
+    };
+    real_git(&twin.git_path, &[operation, "--abort"]);
+    aborted.expect("an ignored file does not stop the abort");
+    let restored = fs::read_to_string(twin.gitvane_path.join("gone")).expect("restored file");
+    assert_eq!(restored, "gone\n");
+    assert_results_match(twin);
+}
+
+fn continue_hook_environment(twin: &TwinRepos) {
+    both(twin, |path| {
+        prepare_repository(path);
+        commit_file(path, "file", "base\n", "base");
+        real_git(path, &["branch", "upstream"]);
+        fs::write(path.join("file"), "topic\n").expect("write topic");
+        let author = "--author=Other <other@example.test>";
+        real_git(path, &["commit", "-qam", "topic", author, "--date=@1700000000 +0200"]);
+        commit_file(path, "last", "last\n", "last");
+        on_upstream(path, |path| commit_file(path, "file", "upstream\n", "upstream"));
+        assert!(!git_rebase(path, &[]));
+        resolve(path, "file");
+        let hooks = path.join(".git/recording-hooks");
+        fs::create_dir(&hooks).expect("hook folder");
+        for name in ["prepare-commit-msg", "post-commit"] {
+            let values = "$GIT_AUTHOR_NAME|$GIT_AUTHOR_EMAIL|$GIT_AUTHOR_DATE|$GIT_REFLOG_ACTION";
+            write_executable(
+                &hooks.join(name),
+                &format!("#!/bin/sh\necho \"{name}|{values}\" >> .git/hook-record\n"),
+            );
+        }
+        real_git(path, &["config", "core.hooksPath", hooks.to_str().expect("utf-8 path")]);
+    });
+    real_git(&twin.git_path, &["rebase", "--continue"]);
+    resume(&twin.gitvane_path).expect("continue with recording hooks");
+    let record = |path: &Path| {
+        let text = fs::read_to_string(path.join(".git/hook-record")).expect("hook record");
+        text.lines().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let (ours, git) = (record(&twin.gitvane_path), record(&twin.git_path));
+    assert_eq!((ours.len(), git.len()), (4, 4), "{ours:?} {git:?}");
+    assert_eq!(ours[..2], git[..2]);
+    let expected = "|Other|other@example.test|@1700000000 +0200|rebase (continue)";
+    assert!(ours[..2].iter().all(|line| line.ends_with(expected)), "{ours:?}");
+    assert!(
+        ours[2..].iter().all(|line| !line.contains("Other") && line.ends_with('|')),
+        "{ours:?}"
+    );
+    assert_results_match(twin);
 }

@@ -23,6 +23,7 @@ use crate::path_identity::encode;
 use crate::promisor::{attach, prepare_checkout};
 use crate::repository::git_err;
 use crate::status::{SparsePatterns, edited_paths};
+use crate::tree_switch::require_valid_paths;
 use crate::validation::is_absent;
 
 const OPERATION: &str = "worktree_update";
@@ -62,6 +63,7 @@ pub(crate) fn update_worktree(
     let diff = repo.diff_tree_to_tree(previous, Some(tree), None).map_err(failed)?;
     let (mut index, lock) = IndexLock::take(repo, OPERATION)?;
     let mut changes = changes(&diff)?;
+    require_valid_paths(repo, changes.keys())?;
     retain_unapplied(&index, &mut changes)?;
     let sparse = SparsePatterns::read(repo, &index)?;
     refuse_lost_work(repo, &changes, &sparse)?;
@@ -80,6 +82,7 @@ pub(crate) fn fill_new_worktree(
     prepare_checkout(repo, environment, &tree)?;
     let (mut index, lock) = IndexLock::take(repo, OPERATION)?;
     let changes = changes(&repo.diff_tree_to_tree(None, Some(&tree), None).map_err(failed)?)?;
+    require_valid_paths(repo, changes.keys())?;
     let sparse = SparsePatterns::read(repo, &index)?;
     Update { repo, previous: None, tree: &tree, changes: &changes, sparse: &sparse }.apply(
         &mut index,

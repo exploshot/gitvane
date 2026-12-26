@@ -1,5 +1,6 @@
 use super::*;
 
+use crate::notes_rewrite::{NotesRewrite, rewrite_notes};
 use crate::programs::hooks::{HookCall, HookName, HookOutcome, run_hook};
 
 const DETACHED_HEAD_DETAIL: &str = "rebasing detached HEAD is unsupported";
@@ -81,6 +82,13 @@ pub(super) fn run_post_rewrite_hook(
     rewritten: &[(String, String)],
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
+    let commits = rewritten
+        .iter()
+        .map(|(old, new)| Ok((validated_oid(old)?, validated_oid(new)?)))
+        .collect::<Result<Vec<_>, Error>>()?;
+    for warning in rewrite_notes(repository, environment, &NotesRewrite::Rebase, &commits) {
+        eprintln!("{warning}");
+    }
     let input: String = rewritten.iter().map(|(old, new)| format!("{old} {new}\n")).collect();
     run_rebase_hook(
         repository,

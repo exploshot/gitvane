@@ -224,7 +224,7 @@ fn file_identity(metadata: &std::fs::Metadata) -> (u64, u64) {
 
 // An index owned by the repository applies the .git, traversal and
 // protectNTFS/protectHFS checks before any file changes. See NGG-4248.
-fn require_valid_paths<'a>(
+pub(crate) fn require_valid_paths<'a>(
     repo: &Repository,
     paths: impl Iterator<Item = &'a Vec<u8>>,
 ) -> Result<(), Error> {
@@ -318,8 +318,8 @@ fn write_merge_reset(
     let sparse = SparsePatterns::read(repo, index)?;
     let (included, excluded) = sparse_split(&sparse, target, &touched, &conflicts)?;
     // git's own `reset --merge` refuses an untracked file in the way of a
-    // path it must write, the same as a checkout; see NGG-4248 (review D
-    // new L2), proof in exp-fixB2/reset_merge_untracked.
+    // path it must write and overwrites an ignored one; see NGG-4248
+    // (review D new L2), proof in exp-fixB2/reset_merge_untracked.
     refuse_untracked_collisions(repo, index, target, &included)?;
     run_forced_checkout(repo, target, &included)?;
     for path in &touched {
@@ -581,7 +581,8 @@ fn refuse_untracked_collisions(
             Some(metadata) if (metadata.is_file() || metadata.is_symlink())
                 && !tracked_files.contains(&(path.to_ascii_lowercase(), file_identity(&metadata)))
         );
-        if collides {
+        let ignored = || repo.status_should_ignore(Path::new(OsStr::from_bytes(path)));
+        if collides && !ignored().map_err(|error| git_err(OPERATION, error))? {
             offenders.push(path.clone());
         }
     }

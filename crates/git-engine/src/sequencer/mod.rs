@@ -114,36 +114,40 @@ fn current_head_oid(repo: &Repository) -> Result<Oid, Error> {
         .map_err(|error| git_err(DRIVE_OPERATION, error))
 }
 
+pub(crate) struct SequenceKind {
+    pub(crate) action: StepAction,
+    pub(crate) reflog: &'static str,
+    pub(crate) todo_line: fn(&Commit<'_>) -> Result<String, Error>,
+}
+
 // NGG-4248 review D2 High: one shared continuation loop.
 pub(crate) fn drive_sequence(
     repo: &Repository,
     policy: GitEnvironmentPolicy,
     mut pending: Vec<Oid>,
     multi: bool,
-    action: StepAction,
+    kind: SequenceKind,
     sequencer_options: &SequencerOptions,
-    reflog: &'static str,
-    todo_line: fn(&Commit<'_>) -> Result<String, Error>,
 ) -> Result<SequenceProgress, Error> {
     while let Some(oid) = pending.first().copied() {
         let remaining = pending[1..].to_vec();
         if multi {
             let head = current_head_oid(repo)?;
-            let todo = build_todo(repo, &pending, todo_line)?;
+            let todo = build_todo(repo, &pending, kind.todo_line)?;
             match sequence_start(repo)? {
                 Some(_) => advance_sequence(repo, head, todo)?,
                 None => begin_sequence(repo, head, todo)?,
             }
         }
         let options = StepOptions {
-            action,
+            action: kind.action,
             commit: !sequencer_options.no_commit,
             drop_empty: sequencer_options.drop_redundant_commits,
             allow_empty: sequencer_options.allow_empty,
             allow_fast_forward: sequencer_options.allow_ff,
             record_origin: sequencer_options.record_origin,
             signoff: sequencer_options.signoff,
-            reflog,
+            reflog: kind.reflog,
             merge_options: sequencer_options.merge_options.clone(),
             gpg_sign: sequencer_options.gpg_sign.clone(),
             allow_rerere_auto: sequencer_options.allow_rerere_auto,

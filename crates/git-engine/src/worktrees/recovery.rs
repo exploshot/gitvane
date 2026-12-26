@@ -1232,7 +1232,9 @@ fn listed_staging_belongs_to_repository(
     name: &str,
     require_proof: bool,
 ) -> Result<bool, Error> {
-    let entry_metadata = std::fs::symlink_metadata(path).map_err(prune_error)?;
+    let Some(entry_metadata) = present(std::fs::symlink_metadata(path))? else {
+        return Ok(false);
+    };
     let mut just_created = false;
     if entry_metadata.is_dir() {
         just_created = match present(std::fs::read_dir(path))? {
@@ -1304,7 +1306,9 @@ pub(super) fn staging_repository_identity_matches(
     if !metadata.is_file() || metadata.len() != expected.len() as u64 {
         return Ok(false);
     }
-    let file = std::fs::File::open(path).map_err(prune_error)?;
+    let Some(file) = present(std::fs::File::open(path))? else {
+        return Ok(false);
+    };
     let opened = file.metadata().map_err(prune_error)?;
     if !opened.is_file() || opened.len() != metadata.len() {
         return Ok(false);

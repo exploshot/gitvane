@@ -7,6 +7,7 @@ use shared_types::SwitchReturnOutcome;
 use crate::{
     GitEnvironmentPolicy,
     commit_message::{clean_message, reflog_subject},
+    notes_rewrite::{NotesRewrite, rewrite_notes},
     open_change::{IndexLock, OpenChange},
     programs::{
         hooks::{
@@ -696,8 +697,9 @@ pub(crate) fn commit_index_at(
     }
     if matches!(request.kind, CommitKind::Amend) {
         let old = expected.ok_or_else(|| failure("cannot amend an unborn HEAD"))?;
-        if let Err(error) = rewrite_notes(repo, policy, old, oid, &draft.committer) {
-            hooks.stderr.extend_from_slice(format!("{error}\n").as_bytes());
+        let identities = NotesRewrite::Amend { author: &draft.author, committer: &draft.committer };
+        for warning in rewrite_notes(repo, policy, &identities, &[(old, oid)]) {
+            hooks.stderr.extend_from_slice(format!("warning: {warning}\n").as_bytes());
         }
         let input = format!("{old} {oid}\n");
         hooks.run(HookName::PostRewrite, vec!["amend".into()], Some(input.as_bytes()), false)?;
@@ -736,7 +738,7 @@ fn return_merge_autostash(
     Ok(returned)
 }
 
-fn commit_hook_environment(author: &RawIdentity, date: Option<&str>) -> HookEnvironment {
+pub(crate) fn commit_hook_environment(author: &RawIdentity, date: Option<&str>) -> HookEnvironment {
     use std::os::unix::ffi::OsStringExt;
     let when = format!("@{} {}", author.seconds, String::from_utf8_lossy(&author.offset));
     HookEnvironment::add(
@@ -898,134 +900,4 @@ fn extra_headers(commit: &git2::Commit<'_>) -> Result<Vec<(String, Vec<u8>)>, Er
 
 fn failure(detail: &str) -> Error {
     Error::Commit { detail: detail.to_owned(), cause: CommitCause::Other }
-}
-
-fn rewrite_notes(
-    repo: &Repository,
-    policy: GitEnvironmentPolicy,
-    old: Oid,
-    new: Oid,
-    who: &RawIdentity,
-) -> Result<(), Error> {
-    let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
-    match config.get_bool("notes.rewrite.amend") {
-        Ok(false) => return Ok(()),
-        Ok(true) => {}
-        Err(error) if error.code() == ErrorCode::NotFound => {}
-        Err(error) => return Err(git_err(OPERATION, error)),
-    }
-    let mode = match optional(&config, "notes.rewriteMode")? {
-        Some(mode) => mode,
-        None => "concatenate".to_owned(),
-    };
-    let mut references = std::collections::BTreeSet::new();
-    for pattern in crate::git_environment::config_values(&config, "notes.rewriteRef")? {
-        if !pattern.starts_with("refs/notes/") {
-            return Err(failure("notes.rewriteRef must be under refs/notes/"));
-        }
-        for reference in
-            repo.references_glob(&pattern).map_err(|error| git_err(OPERATION, error))?
-        {
-            let reference = reference.map_err(|error| git_err(OPERATION, error))?;
-            references
-                .insert(reference.name().map_err(|error| git_err(OPERATION, error))?.to_owned());
-        }
-    }
-    for reference in references {
-        rewrite_note(repo, policy, &reference, (old, new), who, &mode)?;
-    }
-    Ok(())
-}
-
-fn rewrite_note(
-    repo: &Repository,
-    policy: GitEnvironmentPolicy,
-    reference: &str,
-    change: (Oid, Oid),
-    who: &RawIdentity,
-    mode: &str,
-) -> Result<(), Error> {
-    let tip = repo.refname_to_id(reference).map_err(|error| git_err(OPERATION, error))?;
-    let commit = repo.find_commit(tip).map_err(|error| git_err(OPERATION, error))?;
-    let mut index =
-        git2::Index::new_ext(repo.object_format()).map_err(|error| git_err(OPERATION, error))?;
-    index
-        .read_tree(&commit.tree().map_err(|error| git_err(OPERATION, error))?)
-        .map_err(|error| git_err(OPERATION, error))?;
-    let find = |oid: Oid| {
-        let hex = oid.to_string().into_bytes();
-        index.iter().find(|entry| {
-            entry.path.iter().copied().filter(|byte| *byte != b'/').eq(hex.iter().copied())
-        })
-    };
-    let Some(mut source) = find(change.0) else {
-        return Ok(());
-    };
-    if let Some(destination) = find(change.1) {
-        if destination.id == source.id || mode == "ignore" {
-            return Ok(());
-        }
-        let source_blob = repo.find_blob(source.id).map_err(|error| git_err(OPERATION, error))?;
-        let destination_blob =
-            repo.find_blob(destination.id).map_err(|error| git_err(OPERATION, error))?;
-        let mut bytes = destination_blob.content().to_vec();
-        match mode {
-            "overwrite" => bytes = source_blob.content().to_vec(),
-            "concatenate" => {
-                if !bytes.is_empty() && !source_blob.content().is_empty() {
-                    if !bytes.ends_with(b"\n") {
-                        bytes.push(b'\n');
-                    }
-                    bytes.push(b'\n');
-                }
-                bytes.extend_from_slice(source_blob.content());
-            }
-            "cat_sort_uniq" => {
-                bytes.extend_from_slice(b"\n");
-                bytes.extend_from_slice(source_blob.content());
-                let lines = bytes
-                    .split(|byte| *byte == b'\n')
-                    .filter(|line| !line.is_empty())
-                    .map(<[u8]>::to_vec)
-                    .collect::<std::collections::BTreeSet<_>>();
-                bytes = Vec::new();
-                for line in lines {
-                    bytes.extend_from_slice(&line);
-                    bytes.push(b'\n');
-                }
-            }
-            _ => return Err(failure("invalid notes.rewriteMode")),
-        }
-        source.id = repo.blob(&bytes).map_err(|error| git_err(OPERATION, error))?;
-        source.path = destination.path;
-    } else {
-        let hex = change.1.to_string().into_bytes();
-        let mut cursor = hex.iter();
-        for byte in &mut source.path {
-            if *byte != b'/' {
-                *byte = *cursor.next().ok_or_else(|| failure("invalid notes path"))?;
-            }
-        }
-    }
-    index.add(&source).map_err(|error| git_err(OPERATION, error))?;
-    let tree = index.write_tree_to(repo).map_err(|error| git_err(OPERATION, error))?;
-    let draft = CommitDraft {
-        tree,
-        parents: vec![tip],
-        author: RawIdentity::from_commit_author_utf8(&commit)?,
-        committer: who.clone(),
-        message: b"Notes added by 'git commit --amend'\n".to_vec(),
-        encoding: None,
-        extra_headers: Vec::new(),
-        sign: false,
-    };
-    let note = write_commit_object(repo, policy, &draft, None)?;
-    crate::ref_transaction::update(
-        repo,
-        policy,
-        reference,
-        Some(note),
-        tip,
-        "notes: Notes added by 'git commit --amend'",
-    )
 }

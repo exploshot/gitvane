@@ -189,8 +189,8 @@ struct StepTrees<'repo> {
     ours: Tree<'repo>,
     theirs: Tree<'repo>,
     base: Tree<'repo>,
-    theirs_label: String,
-    base_label: String,
+    theirs_label: Vec<u8>,
+    base_label: Vec<u8>,
 }
 
 pub(crate) fn run_step(
@@ -204,7 +204,7 @@ pub(crate) fn run_step(
     checkpoint()?;
     let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
     let head_commit = current_head_commit(repo)?;
-    let trees = step_trees(&head_commit, &commit, &options.action)?;
+    let trees = step_trees(repo, &head_commit, &commit, &options.action)?;
     let worktree_ref = step_worktree_ref(&options.action);
     write_worktree_ref(repo, policy, worktree_ref, oid)?;
     if trees.ours.id() == trees.theirs.id() {
@@ -219,7 +219,7 @@ pub(crate) fn run_step(
     } else {
         let request = MergeRequest {
             base: MergeBase::Tree { tree: trees.base.id(), label: trees.base_label.clone() },
-            ours: MergeSide { tree: trees.ours.id(), label: "HEAD".to_owned() },
+            ours: MergeSide { tree: trees.ours.id(), label: "HEAD".into() },
             theirs: MergeSide { tree: trees.theirs.id(), label: trees.theirs_label.clone() },
             options: options.merge_options.clone(),
         };
@@ -248,8 +248,7 @@ pub(crate) fn run_step(
         return Err(abandon_step(repo, policy, worktree_ref, error));
     }
     if !merged.conflicts.is_empty() {
-        let paths: Vec<Vec<u8>> =
-            merged.conflicts.iter().map(|conflict| conflict.path.clone()).collect();
+        let paths = merged.staged_conflict_paths();
         let mut message = step_message(&commit, &options.action)?;
         let comment = conflict_comment_char(repo, &message)?;
         message.extend(conflict_comment(&paths, &comment));
@@ -387,6 +386,7 @@ fn current_head_commit(repo: &Repository) -> Result<Commit<'_>, Error> {
 }
 
 fn step_trees<'repo>(
+    repo: &Repository,
     head_commit: &Commit<'repo>,
     commit: &Commit<'repo>,
     action: &StepAction,
@@ -409,8 +409,8 @@ fn step_trees<'repo>(
                 ours,
                 theirs: commit.tree().map_err(|error| git_err(OPERATION, error))?,
                 base: parent.tree().map_err(|error| git_err(OPERATION, error))?,
-                theirs_label: messages::commit_label(commit)?,
-                base_label: messages::parent_label(commit)?,
+                theirs_label: messages::commit_label(repo, commit)?,
+                base_label: messages::parent_label(repo, commit)?,
             })
         }
         StepAction::Revert { mainline } => {
@@ -419,8 +419,8 @@ fn step_trees<'repo>(
                 ours,
                 theirs: parent.tree().map_err(|error| git_err(OPERATION, error))?,
                 base: commit.tree().map_err(|error| git_err(OPERATION, error))?,
-                theirs_label: messages::parent_label(commit)?,
-                base_label: messages::commit_label(commit)?,
+                theirs_label: messages::parent_label(repo, commit)?,
+                base_label: messages::commit_label(repo, commit)?,
             })
         }
     }

@@ -28,12 +28,13 @@ pub(super) fn subject_line(commit: &Commit<'_>) -> Result<String, Error> {
     Ok(String::from_utf8_lossy(&crate::commit_message::reflog_subject(&decoded)).into_owned())
 }
 
-pub(super) fn commit_label(commit: &Commit<'_>) -> Result<String, Error> {
-    Ok(format!("{} ({})", abbreviated(commit)?, subject_line(commit)?))
+pub(super) fn commit_label(repo: &Repository, commit: &Commit<'_>) -> Result<Vec<u8>, Error> {
+    let label = format!("{} ({})", abbreviated(commit)?, subject_line(commit)?);
+    encode_for_commit(repo, label.into_bytes())
 }
 
-pub(super) fn parent_label(commit: &Commit<'_>) -> Result<String, Error> {
-    Ok(format!("parent of {}", commit_label(commit)?))
+pub(super) fn parent_label(repo: &Repository, commit: &Commit<'_>) -> Result<Vec<u8>, Error> {
+    Ok([b"parent of ".as_slice(), commit_label(repo, commit)?.as_slice()].concat())
 }
 
 pub(crate) fn pick_todo_line(commit: &Commit<'_>) -> Result<String, Error> {

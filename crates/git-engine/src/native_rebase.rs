@@ -513,9 +513,9 @@ fn restore_staged_entries(
         repo,
         environment,
         &MergeRequest {
-            base: MergeBase::Tree { tree: old_tree.id(), label: "Stash base".to_owned() },
-            ours: MergeSide { tree: rebased_tree.id(), label: "Updated upstream".to_owned() },
-            theirs: MergeSide { tree: staged_tree.id(), label: "Stashed changes".to_owned() },
+            base: MergeBase::Tree { tree: old_tree.id(), label: "Stash base".into() },
+            ours: MergeSide { tree: rebased_tree.id(), label: "Updated upstream".into() },
+            theirs: MergeSide { tree: staged_tree.id(), label: "Stashed changes".into() },
             options: crate::merge_options::MergeOptions::default(),
         },
         &|| Ok(()),

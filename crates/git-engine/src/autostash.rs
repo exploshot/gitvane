@@ -153,9 +153,9 @@ pub(crate) fn apply_autostash(
         .map_err(|error| git_err(OPERATION, error))?;
     prepare_autostash_checkout(repo, policy, &base, &head, &saved)?;
     let request = MergeRequest {
-        base: MergeBase::Tree { tree: base.tree_id(), label: "Stash base".to_owned() },
-        ours: MergeSide { tree: head.tree_id(), label: "Updated upstream".to_owned() },
-        theirs: MergeSide { tree: saved.tree_id(), label: "Stashed changes".to_owned() },
+        base: MergeBase::Tree { tree: base.tree_id(), label: "Stash base".into() },
+        ours: MergeSide { tree: head.tree_id(), label: "Updated upstream".into() },
+        theirs: MergeSide { tree: saved.tree_id(), label: "Stashed changes".into() },
         options: crate::merge_options::MergeOptions::default(),
     };
     let merged = merge_trees(repo, policy, &request, &|| Ok(()))?;

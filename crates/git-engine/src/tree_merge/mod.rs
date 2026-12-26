@@ -36,11 +36,11 @@ const VIRTUAL_BASE_DEPTH_EXCEEDED: &str = "merge base recursion exceeded the dep
 
 pub(crate) struct MergeSide {
     pub(crate) tree: Oid,
-    pub(crate) label: String,
+    pub(crate) label: Vec<u8>,
 }
 
 pub(crate) enum MergeBase {
-    Tree { tree: Oid, label: String },
+    Tree { tree: Oid, label: Vec<u8> },
     Commits(Vec<Oid>),
 }
 
@@ -71,21 +71,27 @@ pub(crate) struct TreeMerge {
 }
 
 impl TreeMerge {
-    pub(crate) fn staged_conflicts(&self) -> impl Iterator<Item = &ConflictStages> {
-        self.conflicts.iter().filter(|conflict| conflict.is_staged())
+    // git lists conflicts in pathname order, whatever order the merge found
+    // them in; see NGG-4248.
+    pub(crate) fn staged_conflict_paths(&self) -> Vec<Vec<u8>> {
+        let staged = self.conflicts.iter().filter(|conflict| conflict.is_staged());
+        let mut paths: Vec<Vec<u8>> = staged.map(|conflict| conflict.path.clone()).collect();
+        paths.sort();
+        paths
     }
 }
 
 type Entry = (Oid, i32);
 type FlatEntries = BTreeMap<Vec<u8>, Entry>;
+type OverlayEntry = (Vec<u8>, Option<Entry>);
 
 struct MergeContext<'a> {
     repo: &'a Repository,
     policy: GitEnvironmentPolicy,
     style: ConflictStyle,
-    our_label: &'a str,
-    their_label: &'a str,
-    base_label: &'a str,
+    our_label: &'a [u8],
+    their_label: &'a [u8],
+    base_label: &'a [u8],
     checkpoint: &'a dyn Fn() -> Result<(), Error>,
     depth: u16,
     options: &'a crate::merge_options::MergeOptions,
@@ -123,11 +129,11 @@ impl<'a> Sources<'a> {
         Self { base: path, ours: path, theirs: path, nested: false }
     }
 
-    fn label(&self, label: &str, name: &[u8]) -> String {
+    fn label(&self, label: &[u8], name: &[u8]) -> Vec<u8> {
         if self.base == self.ours && self.ours == self.theirs {
-            label.to_owned()
+            label.to_vec()
         } else {
-            format!("{label}:{}", path_text(name))
+            [label, name].join(&b':')
         }
     }
 }
@@ -371,7 +377,7 @@ fn resolve_base<'repo>(
     options: &crate::merge_options::MergeOptions,
     depth: u16,
     checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<(Tree<'repo>, String), Error> {
+) -> Result<(Tree<'repo>, Vec<u8>), Error> {
     match base {
         MergeBase::Tree { tree, label } => Ok((find_tree(repo, *tree)?, label.clone())),
         MergeBase::Commits(commits) => {
@@ -389,12 +395,12 @@ fn virtual_base(
     options: &crate::merge_options::MergeOptions,
     depth: u16,
     checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<(Oid, String), Error> {
+) -> Result<(Oid, Vec<u8>), Error> {
     if depth > MAX_VIRTUAL_BASE_DEPTH {
         return Err(Error::Validation { reason: VIRTUAL_BASE_DEPTH_EXCEEDED.to_owned() });
     }
     if commits.is_empty() {
-        return Ok((write_empty_tree(repo)?, String::new()));
+        return Ok((write_empty_tree(repo)?, Vec::new()));
     }
     if commits.len() == 1 {
         return Ok((commit_tree_oid(repo, commits[0])?, short_label(commits[0])));
@@ -427,7 +433,7 @@ fn virtual_base(
         };
         let synthesized = merge_trees_at_depth(repo, policy, &request, depth + 1, checkpoint)?;
         tree_oid = synthesized.tree;
-        label = EMPTY_BASE_LABEL.to_owned();
+        label = EMPTY_BASE_LABEL.into();
     }
     Ok((tree_oid, label))
 }
@@ -445,8 +451,8 @@ fn write_empty_tree(repo: &Repository) -> Result<Oid, Error> {
         .map_err(|error| git_err(OPERATION, error))
 }
 
-fn short_label(oid: Oid) -> String {
-    oid.to_string().chars().take(SHORT_LABEL_LEN).collect()
+fn short_label(oid: Oid) -> Vec<u8> {
+    oid.to_string().bytes().take(SHORT_LABEL_LEN).collect()
 }
 
 fn find_tree(repo: &Repository, oid: Oid) -> Result<Tree<'_>, Error> {
@@ -562,7 +568,7 @@ fn build_overlay_tree(
     baseline: &Tree<'_>,
     overlay: &BTreeMap<Vec<u8>, Option<(Oid, i32)>>,
 ) -> Result<Oid, Error> {
-    let flat: Vec<(Vec<u8>, Option<(Oid, i32)>)> =
+    let flat: Vec<OverlayEntry> =
         overlay.iter().map(|(path, value)| (path.clone(), *value)).collect();
     match overlay_level(repo, Some(baseline), &flat)? {
         Some(oid) => Ok(oid),
@@ -573,7 +579,7 @@ fn build_overlay_tree(
 fn overlay_level(
     repo: &Repository,
     baseline: Option<&Tree<'_>>,
-    entries: &[(Vec<u8>, Option<(Oid, i32)>)],
+    entries: &[OverlayEntry],
 ) -> Result<Option<Oid>, Error> {
     let mut builder = repo.treebuilder(baseline).map_err(|error| git_err(OPERATION, error))?;
     let mut index = 0;
@@ -594,7 +600,7 @@ fn overlay_level(
                     }
                     end += 1;
                 }
-                let children: Vec<(Vec<u8>, Option<(Oid, i32)>)> = entries[index..end]
+                let children: Vec<OverlayEntry> = entries[index..end]
                     .iter()
                     .filter_map(|(path, value)| {
                         split_first_segment(path).map(|(_, rest)| (rest, *value))
@@ -830,9 +836,9 @@ fn handle_conflict(
         (None, None) => return Ok(()),
         (Some(kept), None) | (None, Some(kept)) => {
             let (deleted_in, modified_in) = if entries.ours.is_none() {
-                (ctx.our_label, ctx.their_label)
+                (path_text(ctx.our_label), path_text(ctx.their_label))
             } else {
-                (ctx.their_label, ctx.our_label)
+                (path_text(ctx.their_label), path_text(ctx.our_label))
             };
             let name = path_text(path);
             let message = format!(
@@ -962,7 +968,7 @@ fn merged_file(
     Ok(if clean { FileMerge::Clean(entry) } else { FileMerge::Conflicted(entry) })
 }
 
-fn side_labels(ctx: &MergeContext<'_>, sources: &Sources<'_>) -> [String; 3] {
+fn side_labels(ctx: &MergeContext<'_>, sources: &Sources<'_>) -> [Vec<u8>; 3] {
     [
         sources.label(ctx.base_label, sources.base),
         sources.label(ctx.our_label, sources.ours),
@@ -1169,8 +1175,9 @@ fn settle_directory_clashes(
         let aside = aside_path(&path, label, sides, &acc.result)?;
         if ctx.recording() {
             acc.messages.push(format!(
-                "CONFLICT (file/directory): directory in the way of {} from {label}; moving it to {} instead.",
+                "CONFLICT (file/directory): directory in the way of {} from {}; moving it to {} instead.",
                 path_text(&path),
+                path_text(label),
                 path_text(&aside),
             ));
             let mut recorded = false;
@@ -1201,13 +1208,13 @@ fn directory_prefixes(path: &[u8]) -> Vec<Vec<u8>> {
 
 fn aside_path(
     path: &[u8],
-    label: &str,
+    label: &[u8],
     sides: &[SideView<'_>; 2],
     result: &FlatEntries,
 ) -> Result<Vec<u8>, Error> {
     let mut name = path.to_vec();
     name.push(b'~');
-    name.extend(label.bytes().map(|byte| if byte == b'/' { b'_' } else { byte }));
+    name.extend(label.iter().map(|byte| if *byte == b'/' { b'_' } else { *byte }));
     let mut candidate = name.clone();
     let mut suffix = 0u32;
     while result.contains_key(&candidate)

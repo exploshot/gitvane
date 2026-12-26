@@ -361,8 +361,8 @@ fn rebase_exec_runs_with_no_repository_location_and_cannot_reach_the_outer_repos
 
     let cwd = fs::read_to_string(check_directory.join("cwd.txt")).expect("cwd must be captured");
     assert_eq!(
-        cwd.trim(),
-        repository.workdir().expect("workdir").to_str().expect("utf8 workdir"),
+        std::path::Path::new(cwd.trim()),
+        repository.workdir().expect("workdir"),
         "exec must run with its cwd at the top of the repository workdir"
     );
     let env = fs::read_to_string(check_directory.join("env.txt")).expect("env must be captured");

@@ -243,7 +243,10 @@ pub(super) fn staged_removal_in_progress(staging: &Path) -> Result<bool, Error> 
     if !matches!(observe_removal_directory(staging)?, RemovalObservation::Directory(_)) {
         return Ok(false);
     }
-    match std::fs::File::open(staging).map_err(prune_error)?.try_lock() {
+    let Some(directory) = present(std::fs::File::open(staging))? else {
+        return Ok(false);
+    };
+    match directory.try_lock() {
         Ok(()) => Ok(false),
         Err(std::fs::TryLockError::WouldBlock) => Ok(true),
         Err(std::fs::TryLockError::Error(error)) => Err(prune_error(error)),

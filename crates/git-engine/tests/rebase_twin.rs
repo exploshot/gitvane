@@ -6,9 +6,13 @@ use git_engine::{
 };
 use git2::Repository;
 
-use crate::common::git_twin::{TwinRepos, real_git, real_git_output, spawn_gitvane_child};
-use crate::common::git_version::{Version, case_runs_on_this_git};
+use crate::common::git_twin::{
+    TwinRepos, assert_head_matches, assert_index_matches, assert_refs_match,
+    assert_worktree_matches, real_git, real_git_output, spawn_gitvane_child,
+};
+use crate::common::git_version::{Version, case_runs_on_this_git, running_git_version};
 
+const MERGE_STEPS_NAMED_AS_NOW: Version = (2, 50, 1);
 const LARGE_TODO_COMMITS: usize = 40;
 const LARGE_TODO_SUBJECT_BYTES: usize = 30_000;
 
@@ -84,6 +88,24 @@ pub(super) fn prepare_repository(path: &Path) {
     real_git(path, &["symbolic-ref", "HEAD", "refs/heads/main"]);
     real_git(path, &["config", "core.logAllRefUpdates", "true"]);
     real_git(path, &["config", "core.editor", "true"]);
+}
+
+pub(super) fn assert_results_match(twin: &TwinRepos) {
+    assert_refs_match(twin);
+    assert_head_matches(twin);
+    assert_index_matches(twin);
+    assert_worktree_matches(twin);
+}
+
+// Older git calls a replayed merge "(pick)" in the reflog and counts other
+// lines in rebase-merge/end; the commits are the same. See NGG-4248.
+pub(super) fn assert_replayed_merges_match(twin: &TwinRepos) {
+    if running_git_version() < MERGE_STEPS_NAMED_AS_NOW {
+        eprintln!("comparing the results only: this git names merge steps differently");
+        assert_results_match(twin);
+    } else {
+        assert_complete_snapshot(twin);
+    }
 }
 
 pub(super) fn commit_file(path: &Path, name: &str, content: &str, message: &str) {
@@ -576,5 +598,5 @@ fn rebase_merges_keeps_a_cousin_parent_unless_rebase_cousins_is_set() {
         )
     };
     assert!(result.is_ok(), "{label}: {result:?}");
-    assert_complete_snapshot(&twin);
+    assert_replayed_merges_match(&twin);
 }

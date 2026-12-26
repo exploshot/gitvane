@@ -5,7 +5,7 @@ use std::{
 };
 
 use git2::{Delta, DiffOptions, ErrorCode, FileMode, Oid, Repository, RepositoryState};
-use shared_errors::{Error, RebaseCause, RebasedLeft};
+use shared_errors::{CommitCause, Error, RebaseCause, RebasedLeft};
 use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
 
 use crate::{
@@ -226,10 +226,13 @@ fn run_native_rebase_with_autostash(
         None => vec![upstream_oid],
     };
     match run_with_policy(&mut repo, &arguments, mode, environment, policy) {
-        Err(error) if native_rebase_state(&repo) => {
+        Err(error) if native_rebase_state(&repo) && !commit_not_written(&error) => {
             return Err(translated_step_error(error));
         }
         Err(error) => {
+            if native_rebase_state(&repo) {
+                abort_native_rebase(repo_path, environment)?;
+            }
             if let Some(staged) = staged
                 && !unmerged_index(&repo)?
             {
@@ -700,6 +703,10 @@ fn head_oid(repo: &Repository) -> Result<String, Error> {
 
 fn rebase_error(detail: String) -> Error {
     Error::Rebase { step: OPERATION.to_owned(), detail, cause: RebaseCause::Other }
+}
+
+fn commit_not_written(error: &Error) -> bool {
+    matches!(error, Error::Commit { cause: CommitCause::Other, .. })
 }
 
 fn translated_step_error(error: Error) -> Error {

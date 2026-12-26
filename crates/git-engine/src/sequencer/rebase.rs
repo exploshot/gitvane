@@ -53,6 +53,7 @@ const DETACHED: &str = "detached HEAD";
 const LABEL_PREFIX: &str = "refs/rewritten/";
 const HEAD_BEFORE: &str = "gitvane-head-before";
 const APPLY_ORIGIN: &str = "gitvane-apply-origin";
+const FINISHED_MARKER: &str = "gitvane-finished";
 const UPDATED_REF_SUBJECT: &str = "rewritten during rebase";
 const OUTPUT_LIMIT: usize = 64 * 1024;
 const DEFAULT_TODO_COMMENT: &str = "#";
@@ -190,7 +191,17 @@ pub(crate) fn start(
         return Err(error);
     }
     write_worktree_ref(repo, policy, WorktreeRef::OrigHead, original)?;
-    tree_switch::switch_tree(repo, policy, Some(original), request.onto, IgnoredFiles::Keep)?;
+    // NGG-4248 F5: a refused start checkout must leave no rebase state behind
+    // (git leaves none either), so a later abort cannot discard edits made
+    // after the refusal instead of reporting "no rebase in progress".
+    if let Err(error) =
+        tree_switch::switch_tree(repo, policy, Some(original), request.onto, IgnoredFiles::Keep)
+    {
+        if files.read("autostash")?.is_none() {
+            return Err(crate::worktrees::with_rollback(error, files.remove_all()));
+        }
+        return Err(error);
+    }
     let action = request.action.to_owned();
     let session = Session { repo, policy, files, action };
     session
@@ -218,20 +229,24 @@ pub(crate) fn resume(
     if StateDirectory::open(repo, "rebase-apply").exists() {
         import_apply_session(repo, policy)?;
     }
+    let files = StateDirectory::open(repo, DIRECTORY);
+    if !files.exists() {
+        return Err(failure("no paused rebase"));
+    }
+    if files.read(FINISHED_MARKER)?.is_some() {
+        // NGG-4248 / NGG-4423: finish() already ran before an earlier crash;
+        // redo only the autostash-and-remove tail below, not the stop
+        // checks meant for a step still in progress.
+        finish_cleanup(repo, policy)?;
+        change.complete();
+        return Ok(());
+    }
     {
-        let session = Session {
-            repo,
-            policy,
-            files: StateDirectory::open(repo, DIRECTORY),
-            action: action.to_owned(),
-        };
-        if !session.files.exists() {
-            return Err(failure("no paused rebase"));
-        }
+        let session = Session { repo, policy, files, action: action.to_owned() };
         session.refuse_unsupported_options()?;
         session.recover_checkout()?;
         if skip {
-            reset_hard(repo, policy, head(repo)?)?;
+            reset_hard(repo, policy, head(repo)?, tree_switch::AssumedUnchanged::Restore)?;
             session.clear_stop()?;
         } else {
             session.with_options(|| session.complete_stop())?;
@@ -256,7 +271,7 @@ pub(crate) fn abort(
         // commit moves HEAD; discard it the same way the general abort path
         // below does, instead of refusing the abort over it.
         let change = OpenChange::begin(OPERATION)?;
-        reset_hard(repo, policy, original)?;
+        reset_hard(repo, policy, original, tree_switch::AssumedUnchanged::Restore)?;
         files.remove_all()?;
         remove_branch_state(repo, policy)?;
         remove_worktree_ref(repo, policy, WorktreeRef::RebaseHead)?;
@@ -272,7 +287,7 @@ pub(crate) fn abort(
         }
     }
     let change = OpenChange::begin(OPERATION)?;
-    reset_hard(repo, policy, original)?;
+    reset_hard(repo, policy, original, tree_switch::AssumedUnchanged::Restore)?;
     let session = Session { repo, policy, files, action: action.to_owned() };
     session.restore_head(
         original,
@@ -403,15 +418,18 @@ fn drive(repo: &mut Repository, policy: GitEnvironmentPolicy, action: &str) -> R
             files: StateDirectory::open(repo, DIRECTORY),
             action: action.to_owned(),
         };
+        if session.files.read(FINISHED_MARKER)?.is_some() {
+            drop(session);
+            return finish_cleanup(repo, policy);
+        }
         let bytes = required(&session.files, TODO)?;
         let lines = todo::parse(&bytes, &todo_comment(session.repo, &bytes)?)?;
         let change = OpenChange::begin(OPERATION)?;
         let Some(line) = lines.first() else {
             let unmoved = session.finish()?;
+            session.files.write(FINISHED_MARKER, b"")?;
             drop(session);
-            let result = apply_autostash(repo, policy, AutostashFile::Rebase)?;
-            StateDirectory::open(repo, DIRECTORY).remove_all()?;
-            report_autostash(result)?;
+            finish_cleanup(repo, policy)?;
             change.complete();
             if !unmoved.is_empty() {
                 return Err(failure(&format!("{UNMOVED_REFS}: {}", unmoved.join(", "))));
@@ -547,7 +565,10 @@ impl Session<'_> {
                 if let Err(error) = self.exec(script) {
                     if self.files.read("reschedule-failed-exec")?.is_none() {
                         let bytes = required(&self.files, TODO)?;
-                        self.consume(line, &bytes[line.raw.len()..])?;
+                        let remaining = bytes
+                            .strip_prefix(line.raw.as_slice())
+                            .ok_or_else(|| failure(TODO_CHANGED_DURING_STEP))?;
+                        self.consume(line, remaining)?;
                     }
                     return Err(error);
                 }
@@ -556,7 +577,10 @@ impl Session<'_> {
             Command::Label(label) => self.label(label)?,
             Command::Reset(label) => {
                 let target = self.resolve_label(label)?;
-                reset_hard(self.repo, self.policy, target)?;
+                // NGG-4248 F2: a sequencer reset moves HEAD within the same
+                // rebase, unlike --abort/--skip returning to the caller; keep
+                // assume-unchanged edits the way git does for this step.
+                reset_hard(self.repo, self.policy, target, tree_switch::AssumedUnchanged::Keep)?;
                 self.detach(target, &format!("{} (reset): '{label}'", self.action))?;
             }
             Command::UpdateRef(name) => self.update_ref(name)?,
@@ -1497,9 +1521,23 @@ fn commit_change(repo: &Repository, oid: Oid) -> Result<Option<ChangeId>, Error>
     commit_change_id(repo, &repo.find_commit(oid).map_err(git_failure)?)
 }
 
-fn reset_hard(repo: &Repository, policy: GitEnvironmentPolicy, target: Oid) -> Result<(), Error> {
+// NGG-4248 / NGG-4423: shared tail for a normal finish and for resuming
+// after a crash between writing FINISHED_MARKER and this call running;
+// apply_autostash no-ops once its own state file is gone, never twice.
+fn finish_cleanup(repo: &mut Repository, policy: GitEnvironmentPolicy) -> Result<(), Error> {
+    let result = apply_autostash(repo, policy, AutostashFile::Rebase)?;
+    StateDirectory::open(repo, DIRECTORY).remove_all()?;
+    report_autostash(result)
+}
+
+fn reset_hard(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    target: Oid,
+    assumed: tree_switch::AssumedUnchanged,
+) -> Result<(), Error> {
     refuse_untracked_in_the_way(repo, target)?;
-    tree_switch::reset_worktree_to(repo, policy, target, tree_switch::AssumedUnchanged::Restore)?;
+    tree_switch::reset_worktree_to(repo, policy, target, assumed)?;
     tree_switch::reset_index_to(repo, policy, target)
 }
 
@@ -1569,7 +1607,10 @@ fn resolve_rewritten_chain(bytes: &[u8]) -> Result<Vec<(Oid, Oid)>, Error> {
         let target = parse_oid(target.as_bytes())?;
         let matched = match by_source.get(&source) {
             Some(&index) => vec![index],
-            None => by_target.remove(&source).unwrap_or_default(),
+            None => match by_target.remove(&source) {
+                Some(indexes) => indexes,
+                None => Vec::new(),
+            },
         };
         if matched.is_empty() {
             let index = entries.len();

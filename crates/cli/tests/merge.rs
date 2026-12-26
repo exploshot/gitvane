@@ -364,8 +364,12 @@ fn compare_merge_message_with_stock_git(cleanup: Option<&str>) {
     }
     let (exit, continued) = json_in(&gv_fixture.path, ["merge", "continue"]);
     assert_eq!(exit, 0, "{continued}");
+    let stock_continue = match cleanup {
+        Some("whitespace") => ["commit", "--no-edit"],
+        _ => ["merge", "--continue"],
+    };
     let stock = test_support::git_command(&git_fixture.path)
-        .args(["merge", "--continue"])
+        .args(stock_continue)
         .env("GIT_EDITOR", ":")
         .output()
         .unwrap();

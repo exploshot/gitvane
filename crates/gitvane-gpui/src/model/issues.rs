@@ -393,6 +393,7 @@ struct ProviderEntry {
     origin: IssueOrigin,
     kind: ProviderKind,
     outdated: bool,
+    stored: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -481,6 +482,7 @@ impl ProviderEntry {
             origin: issue.source.into(),
             kind: issue.source,
             outdated: false,
+            stored: None,
         }
     }
 
@@ -489,6 +491,7 @@ impl ProviderEntry {
             return;
         }
         self.preview.details = earlier.preview.details.take();
+        self.stored = earlier.stored;
         self.outdated = earlier.outdated
             || self.preview.updated_at_millis != earlier.preview.updated_at_millis
             || self.preview.comment_count != earlier.preview.comment_count;
@@ -532,7 +535,6 @@ pub struct IssuesModel {
     description_loads: LoadGate,
     provider_detail_loads: LoadGate,
     provider_stored: Option<i64>,
-    detail_stored: Option<(u64, i64)>,
     sign_in: bool,
     failures_reported:
         HashSet<(String, std::result::Result<Discriminant<TrackerIssueListFailure>, String>)>,
@@ -874,7 +876,7 @@ impl IssuesModel {
         let issue = *self.visible().get(index)?;
         if details_complete(issue) {
             let entry = self.provider_entry(issue)?;
-            if !entry.outdated && !self.detail_stored.is_some_and(|(at, _)| at == entry.number) {
+            if !entry.outdated && entry.stored.is_none() {
                 return None;
             }
         }
@@ -896,9 +898,6 @@ impl IssuesModel {
             self.include_provider_reference(repository, issue);
         }
         self.sign_in = false;
-        if self.detail_stored.is_some_and(|(number, _)| number == issue.number) {
-            self.detail_stored = None;
-        }
     }
 
     pub fn apply_stored_detail(&mut self, generation: u64, issue: &ProviderIssue, fetched: i64) {
@@ -915,7 +914,7 @@ impl IssuesModel {
             return;
         }
         entry.preview.details = stored.preview.details;
-        self.detail_stored = Some((issue.number, fetched));
+        entry.stored = Some(fetched);
         self.stale();
     }
 
@@ -938,14 +937,10 @@ impl IssuesModel {
     }
 
     pub fn stored_notice(&self, now_seconds: i64) -> Option<String> {
-        let selected = self
+        let detail = self
             .selected_index()
             .and_then(|index| self.provider_entry(self.visible().get(index)?))
-            .map(|entry| entry.number);
-        let detail = self
-            .detail_stored
-            .filter(|(number, _)| selected == Some(*number))
-            .map(|(_, fetched)| fetched);
+            .and_then(|entry| entry.stored);
         let age = detail.or(self.provider_stored).map(|fetched| stored_age(fetched, now_seconds));
         let local =
             (self.cached_provider || self.cached_tracker).then(|| copy::ISSUES_CACHED.to_owned());

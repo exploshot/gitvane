@@ -1296,6 +1296,19 @@ impl ProviderService {
         Ok(view)
     }
 
+    pub async fn forget_removed_copies(&self) -> Result<(), Error> {
+        let mut accounts = Vec::new();
+        for profile in self.profile_load().await?.profiles {
+            if let Some(id) = self.registered_account_id(&profile).await? {
+                accounts.push(id.as_str().to_owned());
+            }
+        }
+        match store::issue_cache::retain_accounts(&self.sql, accounts).await {
+            Err(Error::IssueCacheUnavailable) => Ok(()),
+            outcome => outcome,
+        }
+    }
+
     pub async fn disconnect(&self, id: &str) -> Result<(), Error> {
         let _mutation = self.mutation_lock.lock().await;
         let (provider_account_id, session) = {
@@ -1318,12 +1331,6 @@ impl ProviderService {
                 }
             }
             return Err(error);
-        }
-        if let Some(account_id) = &provider_account_id {
-            match store::issue_cache::forget_account(&self.sql, account_id).await {
-                Ok(()) | Err(Error::IssueCacheUnavailable) => {}
-                Err(error) => return Err(error),
-            }
         }
         let database = Arc::clone(&self.database);
         let credentials = Arc::clone(&self.credentials);

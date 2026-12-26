@@ -237,8 +237,18 @@ impl CompanionHost {
                         let refreshed =
                             refresh_provider_issue_page(&self.providers, target, None, state).await;
                         let failed = refreshed.is_err();
-                        if let Err(error) = refreshed {
-                            tracing::warn!(code = error.code(), "a phone could not refresh issues");
+                        match refreshed {
+                            Ok(refreshed) => {
+                                if let Some(error) = refreshed.cache_fault {
+                                    tracing::warn!(code = error.code(), "issues were not stored");
+                                }
+                            }
+                            Err(error) => {
+                                tracing::warn!(
+                                    code = error.code(),
+                                    "a phone could not refresh issues"
+                                );
+                            }
                         }
                         turn.finish(failed);
                     }

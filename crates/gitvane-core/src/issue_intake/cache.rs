@@ -56,12 +56,18 @@ fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
 }
 
+#[derive(Debug)]
+pub struct RefreshedIssuePage {
+    pub page: ProviderIssuePage,
+    pub cache_fault: Option<Error>,
+}
+
 pub async fn refresh_provider_issue_page(
     environment: &ProviderEnvironment,
     repository: ProviderRepository,
     cursor: Option<String>,
     state: ProviderIssueState,
-) -> Result<ProviderIssuePage> {
+) -> Result<RefreshedIssuePage> {
     let service = environment.provider();
     let connection = repository.connection_id.clone();
     let (_, account) = service.registered_connected_account_identity(&connection).await?;
@@ -78,12 +84,16 @@ pub async fn refresh_provider_issue_page(
         return Err(invalid(ACCOUNT_CHANGED));
     }
     let page = result?;
-    issue_cache::save(environment.store(), &key, &page).await?;
-    if first {
-        let item = StoredItem::IssueList(state);
-        stored_reads::keep(environment.store(), &service, &repository, &item, ()).await?;
+    let kept = async {
+        issue_cache::save(environment.store(), &key, &page).await?;
+        if first {
+            let item = StoredItem::IssueList(state);
+            stored_reads::keep(environment.store(), service, &repository, &item, ()).await?;
+        }
+        Ok::<(), Error>(())
     }
-    Ok(page)
+    .await;
+    Ok(RefreshedIssuePage { page, cache_fault: kept.err() })
 }
 
 async fn forget_issue_pages(

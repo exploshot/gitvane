@@ -2,7 +2,7 @@ use crate::sql_support::{
     open_store, open_store_with_cache_handle, open_store_with_issue_cache, scratch,
 };
 use shared_types::provider::{ProviderIssuePage, ProviderIssueState};
-use store::issue_cache::{CacheKey, invalidate, load, mark, marks, save};
+use store::issue_cache::{CacheKey, invalidate, load, mark, marks, retain_accounts, save};
 
 fn forge(account: &str, remote_id: &str, cursor: Option<&str>) -> CacheKey {
     CacheKey::Forge {
@@ -68,6 +68,63 @@ fn cached_rows(cache: &store::StoreHandle) -> u64 {
         Err(redb::TableError::TableDoesNotExist(_)) => 0,
         Err(error) => panic!("{error}"),
     }
+}
+
+fn page_digest(format: u8) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(1_u32.to_le_bytes());
+    for part in [&[format][..], &[0], &[]] {
+        digest.update((part.len() as u64).to_le_bytes());
+        digest.update(part);
+    }
+    digest.finalize().to_vec()
+}
+
+fn keep_as_before_the_upgrade(cache: &store::StoreHandle, account: &str, remote_id: &str) {
+    use redb::{ReadableDatabase, ReadableTable, TableDefinition};
+    use sha2::{Digest, Sha256};
+    const ISSUE_KIND: u8 = 5;
+    let values: TableDefinition<&[u8], &[u8]> = TableDefinition::new("issue_cache_v1");
+    let index: TableDefinition<&[u8], u64> = TableDefinition::new("cache_entry_bytes_v1");
+    let totals: TableDefinition<&[u8], u64> = TableDefinition::new("cache_total_bytes_v1");
+    let read = cache.begin_read().unwrap();
+    let (current, value) = {
+        let table = read.open_table(values).unwrap();
+        let (key, value) = table.iter().unwrap().next().expect("a stored page").unwrap();
+        (key.value().to_vec(), value.value().to_vec())
+    };
+    let key = [&current[..32], page_digest(1).as_slice()].concat();
+    let owner = Sha256::digest(["forge", account, remote_id].join("\0").as_bytes()).to_vec();
+    let index_key = [owner.as_slice(), &[ISSUE_KIND], key.as_slice()].concat();
+    let bytes = (key.len() * 2 + value.len() + 33 + 8) as u64;
+    let write = cache.begin_write().unwrap();
+    {
+        let mut table = write.open_table(values).unwrap();
+        table.insert(key.as_slice(), value.as_slice()).unwrap();
+        let mut index = write.open_table(index).unwrap();
+        index.insert(index_key.as_slice(), bytes).unwrap();
+        let mut totals = write.open_table(totals).unwrap();
+        let all = totals.get([].as_slice()).unwrap().map(|total| total.value()).unwrap();
+        totals.insert([].as_slice(), all + bytes).unwrap();
+        totals.insert(owner.as_slice(), bytes).unwrap();
+    }
+    write.commit().unwrap();
+}
+
+#[tokio::test]
+async fn a_page_from_before_the_upgrade_is_saved_again_and_evicted() {
+    let directory = scratch();
+    let (db, cache) = open_store_with_cache_handle(directory.path());
+    let key = forge("a", "project", None);
+    save(&db, &key, &page(None)).await.unwrap();
+    keep_as_before_the_upgrade(&cache, "a", "project");
+    assert_eq!(cached_rows(&cache), 2);
+    save(&db, &key, &page(None)).await.unwrap();
+
+    retain_accounts(&db, Vec::new()).await.unwrap();
+
+    assert_eq!(cached_rows(&cache), 0);
 }
 
 #[cfg(unix)]

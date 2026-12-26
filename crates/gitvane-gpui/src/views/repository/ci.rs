@@ -11,7 +11,7 @@ use providers::contract::identity::ProviderKind;
 use shared_errors::{Error, Result};
 use shared_types::ci_runs::{CiAction, CiJob, CiRunState, CiStep, span_seconds};
 use shared_types::provider::{ProviderJobLog, ProviderRepository};
-use tokio::sync::oneshot;
+use tokio::sync::mpsc;
 
 use super::operations::push_note;
 use super::{RepositoryState, RepositoryView, guarded_destructive_overlay};
@@ -30,7 +30,7 @@ use crate::organisms::{
     check_log_modal, ci_check_state, ci_panel, ci_start_dialog, discard_confirmation,
     pan_zoom_action,
 };
-use crate::runtime::{CiLogRequest, RuntimeFuture};
+use crate::runtime::{CacheFaults, CiLogRequest, RuntimeFuture};
 use crate::theme;
 use crate::views::check_log_pane::{CheckJump, CheckLogHost, CheckLogPane};
 use crate::views::{open_external, spawn_ci_insights};
@@ -112,15 +112,9 @@ impl CheckLogHost for RepositoryView {
             .and_then(|selected| selected.job_by_id(&job_id))
             .filter(|job| !job.state.active())
             .and_then(|job| job.finished_at);
-        let (fault, faults) = oneshot::channel::<Error>();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let Ok(error) = faults.await else { return };
-            let Some(view) = this.upgrade() else { return };
-            view.update(cx, |view, cx| view.report_check_log(copy::CI_LOAD_FAILED, &error, cx));
-        })
-        .detach();
+        let faults = self.cache_faults(cx);
         let request = CiLogRequest { job_id, searched, finished_at };
-        Some(self.runtime.ci_job_log(repository, session, request, fault))
+        Some(self.runtime.ci_job_log(repository, session, request, faults))
     }
 }
 
@@ -196,6 +190,18 @@ impl RepositoryView {
         });
     }
 
+    pub(super) fn cache_faults(&self, cx: &mut Context<Self>) -> CacheFaults {
+        let (faults, mut arrivals) = mpsc::unbounded_channel::<(&'static str, Error)>();
+        let messages = self.messages.clone();
+        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+            while let Some((summary, error)) = arrivals.recv().await {
+                messages.update(cx, |messages, cx| messages.push_error(summary, &error, cx));
+            }
+        })
+        .detach();
+        faults
+    }
+
     fn note_ci_sign_in(&mut self, generation: u64, error: &Error) {
         if sign_in_needed(error) {
             self.ci.model.require_sign_in(generation);
@@ -255,7 +261,9 @@ impl RepositoryView {
         };
         let generation = model.generation();
         let validator = model.validator.clone().filter(|_| quiet);
-        let loading = self.runtime.ci_runs(session, model.applied.clone(), page, validator);
+        let faults = self.cache_faults(cx);
+        let loading =
+            self.runtime.ci_runs(session, model.applied.clone(), page, validator, faults);
         let apply = move |view: &mut Self, outcome: Result<_>, cx: &mut Context<Self>| {
             match outcome {
                 Ok(fetched) => {
@@ -292,7 +300,9 @@ impl RepositoryView {
         let planned = selected.plan.is_some();
         let known = selected.snapshot.clone();
         let reported = known.as_ref().and_then(|known| known.detail.problem.clone());
-        let loading = self.runtime.ci_run(session, id.clone(), known, selected.plan.clone());
+        let plan = selected.plan.clone();
+        let faults = self.cache_faults(cx);
+        let loading = self.runtime.ci_run(session, id.clone(), known, plan, faults);
         let apply = move |view: &mut Self, outcome: Result<CiRunRead>, cx: &mut Context<Self>| {
             match outcome {
                 Ok(read) => {

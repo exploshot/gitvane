@@ -402,8 +402,9 @@ impl RepositoryView {
         let runtime = self.runtime.clone();
         let source = repository.clone();
         let state = self.issues.provider_state();
+        let faults = self.cache_faults(cx);
         let reading = retry_superseded(move || {
-            runtime.provider_issue_page(source.clone(), cursor.clone(), state)
+            runtime.provider_issue_page(source.clone(), cursor.clone(), state, faults.clone())
         });
         self.spawn_loading(
             copy::JOB_LOADING_PROVIDER_ISSUES,
@@ -853,7 +854,8 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let (pages, mut arrivals) = mpsc::unbounded_channel();
-        let reading = self.runtime.provider_issue_detail(repository, number, pages);
+        let faults = self.cache_faults(cx);
+        let reading = self.runtime.provider_issue_detail(repository, number, pages, faults);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             while let Some(issue) = arrivals.recv().await {
                 let Some(view) = this.upgrade() else { break };

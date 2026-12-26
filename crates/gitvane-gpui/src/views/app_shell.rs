@@ -1158,7 +1158,24 @@ impl AppShell {
         }
     }
 
+    fn forget_removed_copies(&self, cx: &mut Context<Self>) {
+        let Some(runtime) = &self.repository_runtime else {
+            return;
+        };
+        let forgetting = runtime.forget_removed_copies();
+        let messages = self.messages.clone();
+        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+            if let Err(error) = forgetting.await {
+                messages.update(cx, |messages, cx| {
+                    messages.push_error(copy::STORED_COPY_SWEEP_FAILED, &error, cx)
+                });
+            }
+        })
+        .detach();
+    }
+
     fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
+        self.forget_removed_copies(cx);
         if let Some(backend) = self.backend.clone() {
             self.watch_account_hints(&backend, cx);
         }

@@ -10,6 +10,7 @@ pub use store::issue_cache::Stored;
 use crate::provider_service::ProviderService;
 
 pub const LOG_TAIL_BYTES: usize = 256 * 1024;
+pub const LOG_LINE_OVERHEAD_BYTES: usize = 32;
 
 const ITEM_UNREADABLE: &str = "The stored copy cannot be named";
 const CLOCK_UNAVAILABLE: &str = "System clock is unavailable";
@@ -92,7 +93,7 @@ pub fn bounded_log(mut log: ProviderJobLog) -> (bool, ProviderJobLog) {
         .iter()
         .rev()
         .take_while(|line| {
-            held += line.text.len();
+            held += line.text.len() + LOG_LINE_OVERHEAD_BYTES;
             held <= LOG_TAIL_BYTES
         })
         .count();

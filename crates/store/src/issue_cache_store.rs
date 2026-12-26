@@ -106,8 +106,18 @@ pub(crate) fn remove(cache: &StoreHandle, scope: &[u8], prefix: &[u8]) -> Result
     })
 }
 
+pub(crate) fn tracker_scopes(connection_id: &str) -> [Vec<u8>; 2] {
+    PURGED_SCOPES.map(|kind| scope(&[kind, connection_id]))
+}
+
 pub(crate) fn purge_connection(cache: &StoreHandle, connection_id: &str) -> Result<()> {
-    PURGED_SCOPES.iter().try_for_each(|&kind| remove(cache, &scope(&[kind, connection_id]), &[]))
+    tracker_scopes(connection_id).iter().try_for_each(|scope| remove(cache, scope, &[]))
+}
+
+pub(crate) fn retain(cache: &StoreHandle, scopes: &[Vec<u8>]) -> Result<()> {
+    write(cache, |transaction| {
+        cache_retention::retain_scopes(transaction, ISSUE_CACHE_KIND, scopes)
+    })
 }
 
 fn fences(cache: &StoreHandle) -> Result<Vec<Fence>> {

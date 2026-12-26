@@ -1,6 +1,11 @@
 use super::*;
+use crate::copy;
 
 impl RepositoryRuntime {
+    pub fn forget_removed_copies(&self) -> RuntimeFuture<()> {
+        self.on_provider(|provider| async move { provider.forget_removed_copies().await })
+    }
+
     pub fn reread_provider_accounts(&self) -> RuntimeFuture<ProviderAccountListing> {
         self.on_providers(
             |providers| async move { providers?.environment.provider().restore().await },
@@ -254,9 +259,16 @@ impl RepositoryRuntime {
         repository: ProviderRepository,
         cursor: Option<String>,
         state: ProviderIssueState,
+        faults: CacheFaults,
     ) -> RuntimeFuture<ProviderIssuePage> {
         self.on_providers(move |providers| async move {
-            refresh_provider_issue_page(&providers?.environment, repository, cursor, state).await
+            let environment = providers?.environment;
+            let refreshed =
+                refresh_provider_issue_page(&environment, repository, cursor, state).await?;
+            if let Some(error) = refreshed.cache_fault {
+                report_fault(&faults, copy::STORED_COPY_WRITE_FAILED, error)?;
+            }
+            Ok(refreshed.page)
         })
     }
 
@@ -265,6 +277,7 @@ impl RepositoryRuntime {
         repository: ProviderRepository,
         number: u64,
         pages: mpsc::UnboundedSender<ProviderIssue>,
+        faults: CacheFaults,
     ) -> RuntimeFuture<ProviderIssue> {
         self.on_providers(move |providers| async move {
             let environment = providers?.environment;
@@ -274,14 +287,17 @@ impl RepositoryRuntime {
                 pages.send(issue).map_err(|_| comment_pages_closed())
             })
             .await?;
-            stored_reads::keep(
+            if let Err(error) = stored_reads::keep(
                 environment.store(),
                 provider,
                 &repository,
                 &StoredItem::Issue(number),
                 &issue,
             )
-            .await?;
+            .await
+            {
+                report_fault(&faults, copy::STORED_COPY_WRITE_FAILED, error)?;
+            }
             Ok(issue)
         })
     }

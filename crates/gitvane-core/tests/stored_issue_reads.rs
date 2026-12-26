@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use gitvane_core::issue_intake::refresh_provider_issue_page;
 use gitvane_core::provider_environment::ProviderEnvironment;
+use gitvane_core::provider_service::ProviderService;
 use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, SpendCaller};
 use reqwest::{Request, StatusCode, header::HeaderMap};
 use serde_json::{Value, json};
@@ -11,7 +12,7 @@ use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderIssuePage, ProviderIssueState, ProviderKind,
     ProviderProfile, ProviderRepository, ProviderTokenKind,
 };
-use store::issue_cache::{self, CacheKey};
+use store::issue_cache::{self, CacheKey, Stored};
 
 const CONNECTION: &str = "github|https://api.github.com:443|1";
 
@@ -52,9 +53,9 @@ fn profile() -> ProviderProfile {
     }
 }
 
-#[tokio::test]
-async fn an_expired_sign_in_keeps_the_stored_issue_list() {
-    let directory = tempfile::tempdir().expect("data directory");
+async fn restored_with_cache(
+    directory: &tempfile::TempDir,
+) -> (Arc<store::SqlStore>, ProviderService) {
     let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("SQL store"));
     let (cache, _) = store::open_cache_store(directory.path(), &store::CacheInstance::gui())
         .expect("cache store");
@@ -66,6 +67,31 @@ async fn an_expired_sign_in_keeps_the_stored_issue_list() {
         SpendCaller::ManualRefresh,
     )
     .await;
+    (sql, service)
+}
+
+#[tokio::test]
+async fn copies_of_an_account_that_is_gone_are_deleted() {
+    let directory = tempfile::tempdir().expect("data directory");
+    let (sql, service) = restored_with_cache(&directory).await;
+    let account = service.connected_account_id(CONNECTION).await.expect("account");
+    let copy = Stored { fetched_at_millis: 1, value: 7_u64 };
+    for owner in [account.as_str(), "gone"] {
+        issue_cache::save_read(&sql, owner, "42", "item", &copy).await.expect("stored copy");
+    }
+
+    service.forget_removed_copies().await.expect("sweep");
+
+    let kept = issue_cache::load_read::<u64>(&sql, &account, "42", "item").await.expect("kept");
+    assert!(kept.is_some());
+    let gone = issue_cache::load_read::<u64>(&sql, "gone", "42", "item").await.expect("gone");
+    assert!(gone.is_none());
+}
+
+#[tokio::test]
+async fn an_expired_sign_in_keeps_the_stored_issue_list() {
+    let directory = tempfile::tempdir().expect("data directory");
+    let (sql, service) = restored_with_cache(&directory).await;
     let account = service.connected_account_id(CONNECTION).await.expect("account");
     let key = CacheKey::Forge {
         account,

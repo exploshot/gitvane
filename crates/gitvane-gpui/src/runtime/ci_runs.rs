@@ -7,11 +7,11 @@ use gitvane_core::stored_reads::{StoredLog, bounded_log, now_millis, sign_in_nee
 use providers::transport::conditional::ConditionalFetch;
 use shared_types::ci_runs::{CiAction, CiRunDetail, CiRunFilter, CiRunPage, CiRunSnapshot, CiStep};
 use shared_types::provider::ProviderJobLogLine;
-use tokio::sync::oneshot;
 
 use crate::model::times::{MILLIS_PER_SECOND, stored_age, stored_notice};
 
 use super::*;
+use crate::copy;
 
 pub struct CiLogRequest {
     pub job_id: String,
@@ -68,21 +68,23 @@ impl RepositoryRuntime {
         filter: CiRunFilter,
         page: u32,
         validator: Option<String>,
+        faults: CacheFaults,
     ) -> RuntimeFuture<ConditionalFetch<CiRunPage>> {
         self.on_providers(move |providers| async move {
             let environment = providers?.environment;
             let fetched = session.runs(&filter, page, validator.as_deref()).await?;
             if let ConditionalFetch::Fresh { value, .. } = &fetched
                 && page <= 1
-            {
-                stored_reads::keep(
+                && let Err(error) = stored_reads::keep(
                     environment.store(),
                     environment.provider(),
                     session.source(),
                     &StoredItem::CiRuns(filter),
                     value,
                 )
-                .await?;
+                .await
+            {
+                report_fault(&faults, copy::STORED_COPY_WRITE_FAILED, error)?;
             }
             Ok(fetched)
         })
@@ -94,21 +96,23 @@ impl RepositoryRuntime {
         id: String,
         known: Option<Box<CiRunSnapshot>>,
         plan: Option<CiPlan>,
+        faults: CacheFaults,
     ) -> RuntimeFuture<CiRunRead> {
         self.on_providers(move |providers| async move {
             let environment = providers?.environment;
             let read = session.run(&id, known.as_deref(), plan).await?;
             if let CiRunRead::Fresh { snapshot, .. } = &read
                 && snapshot.detail.problem.is_none()
-            {
-                stored_reads::keep(
+                && let Err(error) = stored_reads::keep(
                     environment.store(),
                     environment.provider(),
                     session.source(),
                     &StoredItem::CiRun(id),
                     &snapshot.detail,
                 )
-                .await?;
+                .await
+            {
+                report_fault(&faults, copy::STORED_COPY_WRITE_FAILED, error)?;
             }
             Ok(read)
         })
@@ -119,15 +123,22 @@ impl RepositoryRuntime {
         repository: ProviderRepository,
         session: Option<Arc<CiSession>>,
         request: CiLogRequest,
-        fault: oneshot::Sender<Error>,
+        faults: CacheFaults,
     ) -> RuntimeFuture<ProviderJobLog> {
         self.on_providers(move |providers| async move {
             let environment = providers?.environment;
             let (sql, service) = (environment.store(), environment.provider());
             let CiLogRequest { job_id, searched, finished_at } = request;
             let item = StoredItem::CiLog(job_id.clone());
-            let stored: Option<Stored<StoredLog>> =
-                stored_reads::load(sql, service, &repository, &item).await?;
+            let loaded: Result<Option<Stored<StoredLog>>> =
+                stored_reads::load(sql, service, &repository, &item).await;
+            let stored = match loaded {
+                Ok(stored) => stored,
+                Err(error) => {
+                    report_fault(&faults, copy::STORED_COPY_READ_FAILED, error)?;
+                    None
+                }
+            };
             let stored = match stored {
                 Some(stored)
                     if searched.is_none()
@@ -152,14 +163,18 @@ impl RepositoryRuntime {
                     if searched.is_none() {
                         let (cut, tail) = bounded_log(log.clone());
                         let kept = (finished_at, cut, tail);
-                        stored_reads::keep(sql, service, &repository, &item, kept).await?;
+                        if let Err(error) =
+                            stored_reads::keep(sql, service, &repository, &item, kept).await
+                        {
+                            report_fault(&faults, copy::STORED_COPY_WRITE_FAILED, error)?;
+                        }
                     }
                     Ok(log)
                 }
                 Err(error) => match stored {
                     Some(stored) => {
                         let log = stored_job_log(stored, Some(&error))?;
-                        fault.send(error)?;
+                        report_fault(&faults, copy::CI_LOAD_FAILED, error)?;
                         Ok(log)
                     }
                     None => Err(error),

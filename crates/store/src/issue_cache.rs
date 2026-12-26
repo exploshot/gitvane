@@ -10,6 +10,7 @@ use crate::durable_engine::DurableEngine;
 use crate::engine::{ISSUE_MARKS, RecordKey, WriteSet};
 use crate::error::{store_err, store_failure};
 use crate::issue_cache_store::{self, Fence, cache_key, scope};
+use crate::issue_tracker::list_tracker_connections;
 use crate::{SqlStore, StoreHandle, TrackerPreviewVersion};
 
 const OPERATION: &str = "issue_cache";
@@ -19,7 +20,7 @@ const INVALID: &str = "issue page does not match cache scope";
 const STALE: &str = "issue tracker connection changed";
 const TRACKER: &str = issue_cache_store::TRACKER_SCOPE;
 const FORGE: &str = "forge";
-const FORGE_PAGE_FORMAT: u8 = 1;
+const FORGE_PAGE_FORMAT: u8 = 2;
 const READ: &str = "read";
 
 #[derive(Debug, Clone)]
@@ -128,9 +129,12 @@ pub async fn save_read<T: Serialize>(
     blocking(store, move |cache| issue_cache_store::put(cache, &scope, None, &key, &value)).await
 }
 
-pub async fn forget_account(store: &SqlStore, account: &str) -> Result<()> {
-    let scope = account_scope(account);
-    blocking(store, move |cache| issue_cache_store::remove(cache, &scope, &[])).await
+pub async fn retain_accounts(store: &SqlStore, accounts: Vec<String>) -> Result<()> {
+    let mut keep: Vec<Vec<u8>> = accounts.iter().map(|account| account_scope(account)).collect();
+    for connection in list_tracker_connections(store)? {
+        keep.extend(issue_cache_store::tracker_scopes(&connection.connection_id));
+    }
+    blocking(store, move |cache| issue_cache_store::retain(cache, &keep)).await
 }
 
 fn tracker_prefix(id: &str) -> RecordKey {

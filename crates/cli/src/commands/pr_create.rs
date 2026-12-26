@@ -1,3 +1,4 @@
+use crate::interrupted;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -191,6 +192,7 @@ pub(crate) async fn preview_or_create(
         return Output::new(preview_command, &preview, text);
     };
     require_confirmation(&token, &binding)?;
+    interrupted::reaching(interrupted::PROVIDER);
     let created = prepared
         .with_requests(requests)
         .create(sql, |operation| local.stack_mutation(MutationInterruption::Unsupported, operation))

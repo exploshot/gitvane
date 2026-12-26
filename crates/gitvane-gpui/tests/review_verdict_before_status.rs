@@ -64,6 +64,7 @@ pub(super) fn files_stage() -> ProviderReviewDetail {
         comments: ProviderCommentPage {
             items: Vec::new(),
             pending_review: None,
+            unread_reviews: 0,
             next_cursor: None,
         },
         checks: check_page(),
@@ -135,8 +136,12 @@ fn unknown_write_access_still_offers_to_dismiss_a_review() {
     summary.review_state = Some(ProviderReviewState::Approved);
     summary.path = None;
     summary.line = None;
-    let page =
-        ProviderCommentPage { items: vec![summary], pending_review: None, next_cursor: None };
+    let page = ProviderCommentPage {
+        items: vec![summary],
+        pending_review: None,
+        unread_reviews: 0,
+        next_cursor: None,
+    };
 
     model.apply_comments(generation, Ok(page)).unwrap();
 
@@ -154,6 +159,7 @@ fn thread_stepping_skips_threads_hidden_by_a_filter() {
     let page = ProviderCommentPage {
         items: vec![comment("person"), bot],
         pending_review: None,
+        unread_reviews: 0,
         next_cursor: None,
     };
     model.apply_comments(generation, Ok(page)).unwrap();
@@ -181,6 +187,7 @@ fn stored_threads_show_until_the_live_threads_replace_them() {
     let page = ProviderCommentPage {
         items: vec![comment("live")],
         pending_review: None,
+        unread_reviews: 0,
         next_cursor: None,
     };
     model.apply_comments(generation, Ok(page)).unwrap();
@@ -259,6 +266,7 @@ fn pending_review_submission_refuses_a_moved_head() {
                     commit_oid: HEAD.into(),
                     body: "review".into(),
                 }),
+                unread_reviews: 0,
                 next_cursor: None,
             }),
         )

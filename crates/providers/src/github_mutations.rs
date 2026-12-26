@@ -24,7 +24,6 @@ use crate::wire;
 use shared_types::DiffSide;
 use shared_types::provider::ProviderThreadAnchor;
 
-const REVIEW_HEAD_CHANGED: &str = "review head changed";
 const MAX_NODE_ID_BYTES: usize = 256;
 const NODE_ID_EXTRA_BYTES: &[u8] = b"_-=";
 const INVALID_INPUT_SUFFIX: &str = "is not a valid mutation input";
@@ -258,7 +257,7 @@ impl GithubAdapter {
         if head_oid == expected_head {
             Ok(id)
         } else {
-            Err(Error::ReviewHeadChanged { reason: REVIEW_HEAD_CHANGED.to_owned() }
+            Err(Error::ReviewHeadChanged { reason: wire::REVIEW_HEAD_CHANGED.to_owned() }
                 .with_dispatch_phase(DispatchPhase::PreSend))
         }
     }

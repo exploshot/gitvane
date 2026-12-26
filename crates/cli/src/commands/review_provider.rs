@@ -1,3 +1,4 @@
+use crate::interrupted;
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -260,6 +261,7 @@ where
     T: Serialize + Clone + Send + 'static,
     Fut: std::future::Future<Output = Result<T, Error>>,
 {
+    interrupted::reaching(interrupted::PROVIDER);
     guarded_provider_write(sql, expected_link, cached, write, |operation| {
         local.stack_mutation(MutationInterruption::Unsupported, operation)
     })

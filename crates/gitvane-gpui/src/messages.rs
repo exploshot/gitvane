@@ -131,7 +131,7 @@ pub fn failure_detail(error: &Error) -> String {
     ) {
         return detail;
     }
-    if let Error::CredentialStoreUnavailable { reason } = error {
+    if let Error::CredentialStoreUnavailable { reason } = root_cause(error) {
         copy::credential_note(*reason).to_owned()
     } else if is_endpoint_unsupported(error) {
         copy::REMOTE_REPOSITORY_UNSUPPORTED.to_owned()
@@ -191,6 +191,16 @@ fn output_note(sentence: &str, output: &str) -> String {
 fn plain_line(text: &str) -> String {
     let line = copy::hide_home(&text.split_whitespace().collect::<Vec<_>>().join(" "));
     middle_ellipsis(&redact_tool_text_credentials(&line), theme::MESSAGE_NOTE_CHARS)
+}
+
+fn sign_on_action(error: &Error) -> Option<ToastAction> {
+    match root_cause(error) {
+        Error::ProviderSignOnRequired { url: Some(url), .. } => {
+            let url = url.clone();
+            Some(ToastAction::new(copy::OPEN_SIGN_ON_PAGE, move |_, cx| cx.open_url(&url)))
+        }
+        _ => None,
+    }
 }
 
 fn root_cause(error: &Error) -> &Error {
@@ -763,12 +773,16 @@ impl MessageCentre {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
-        if let Error::CredentialStoreUnavailable { reason } = error
+        if let Error::CredentialStoreUnavailable { reason } = root_cause(error)
             && reason.is_unanswered()
         {
             self.push_keychain(*reason, cx);
         } else if !is_superseded(error) {
             let detail = failure_detail(error);
+            let action = match (sign_on_action(error), action) {
+                (Some(sign_on), Some(action)) => Some(sign_on.beside(action)),
+                (sign_on, action) => sign_on.or(action),
+            };
             self.push_noted(summary, &failure_note(error), &detail, action, cx);
         }
     }

@@ -120,6 +120,7 @@ const REVIEW_CHECKS_FAILURE_GROUP: &str = "review-checks-failure:";
 const REVIEW_STATUS_DIAGNOSTICS_GROUP: &str = "review-status-diagnostics:";
 const REVIEW_DEPENDENCIES_GROUP: &str = "review-dependencies:";
 const REVIEW_FILES_CAPPED_GROUP: &str = "review-files-capped:";
+const REVIEW_COMMENTS_CAPPED_GROUP: &str = "review-comments-capped:";
 const REVIEW_IMAGE_UNLINKED_GROUP: &str = "review-image-unlinked:";
 const STATUS_RELOAD_LIMIT: u32 = 2;
 const LOCAL_REVIEW_FILES_FALLBACK: &str =
@@ -631,11 +632,19 @@ impl ReviewView {
             copy::JOB_LOADING_REVIEW_COMMENTS,
             loading,
             cx,
-            move |view, outcome, cx| match view.model.apply_comments(generation, outcome) {
-                Ok(refusals) => refusals
-                    .into_iter()
-                    .for_each(|(summary, refusal)| view.report(summary, &refusal, cx)),
-                Err(error) => view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx),
+            move |view, outcome, cx| {
+                if let Ok(page) = &outcome
+                    && page.unread_reviews > 0
+                {
+                    let line = copy::review_comments_capped(page.unread_reviews);
+                    view.notice_once(REVIEW_COMMENTS_CAPPED_GROUP, line, cx);
+                }
+                match view.model.apply_comments(generation, outcome) {
+                    Ok(refusals) => refusals
+                        .into_iter()
+                        .for_each(|(summary, refusal)| view.report(summary, &refusal, cx)),
+                    Err(error) => view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx),
+                }
             },
         );
     }

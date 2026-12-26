@@ -22,7 +22,7 @@ use std::time::Duration;
 use tokio::time::{Instant, sleep};
 
 const CODEX_CREDENTIAL_FILE: &str = "auth.json";
-const CLAUDE_CREDENTIAL_FILE: &str = ".credentials.json";
+pub(crate) const CLAUDE_CREDENTIAL_FILE: &str = ".credentials.json";
 const CLAUDE_ACCOUNT_FILE: &str = ".claude.json";
 const JSON_OBJECT_START: u8 = b'{';
 const MAX_LOGIN_EMAIL_BYTES: usize = 254;
@@ -848,7 +848,7 @@ fn plausible_email(email: &str) -> bool {
         })
 }
 
-fn classify(found: Result<Option<String>>) -> LoginEmail {
+pub(crate) fn classify(found: Result<Option<String>>) -> LoginEmail {
     match found {
         Ok(None) => LoginEmail::Absent,
         Ok(Some(email)) if plausible_email(&email) => LoginEmail::Known(email),

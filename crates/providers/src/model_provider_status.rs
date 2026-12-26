@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::net::IpAddr;
 use std::path::Path;
 use std::time::Duration;
@@ -15,6 +16,8 @@ const CODEX_CONFIG_DIRECTORY: &str = "CODEX_HOME";
 const CLAUDE_PROGRAM: &str = "claude";
 const CODEX_PROGRAM: &str = "codex";
 const ENV_EXECUTABLE: &str = "/usr/bin/env";
+const TERMINAL_PATH: &str = "PATH=\"$PATH\"";
+const PERSONAL_VARIABLES: &str = "HOME=\"$HOME\" USER=\"$USER\" LOGNAME=\"$LOGNAME\"";
 const MODEL_PROVIDER_PROBE_TASK_FAILED: &str = "model provider probe task failed";
 
 pub async fn next_probe_result(
@@ -40,19 +43,25 @@ fn subscription_command(
 
 pub fn terminal_login_command(tool: AccountToolKind, profile: &Path) -> Result<String> {
     let (environment, program, arguments) = subscription_command(tool)?;
-    let stand_in = agents::keychain_stand_in(profile)?;
-    let stand_in =
-        stand_in.to_str().ok_or(Error::AgentRun { reason: AgentRunError::Persistence })?;
-    let stand_in = quoted(stand_in);
-    let profile = profile.to_str().ok_or(Error::AgentRun { reason: AgentRunError::Persistence })?;
-    let profile = quoted(profile);
-    Ok(format!(
-        "{ENV_EXECUTABLE} -i PATH={stand_in}:\"$PATH\" HOME={profile} XDG_CONFIG_HOME={profile} {environment}={profile} {program} {arguments}"
-    ))
+    let variables = match tool {
+        AccountToolKind::ClaudeCode => {
+            let mut variables = vec![PERSONAL_VARIABLES.to_owned()];
+            for (key, value) in agents::claude_config_environment(profile)? {
+                variables.push(format!("{}={}", key.to_string_lossy(), quoted(&value)?));
+            }
+            variables.join(" ")
+        }
+        _ => {
+            let profile = quoted(profile.as_os_str())?;
+            format!("HOME={profile} XDG_CONFIG_HOME={profile} {environment}={profile}")
+        }
+    };
+    Ok(format!("{ENV_EXECUTABLE} -i {TERMINAL_PATH} {variables} {program} {arguments}"))
 }
 
-fn quoted(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
+fn quoted(value: &OsStr) -> Result<String> {
+    let value = value.to_str().ok_or(Error::AgentRun { reason: AgentRunError::Persistence })?;
+    Ok(format!("'{}'", value.replace('\'', "'\\''")))
 }
 
 pub fn endpoint_allowed(raw: &str) -> bool {

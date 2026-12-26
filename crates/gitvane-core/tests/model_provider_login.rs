@@ -75,65 +75,53 @@ fn login_environment_contains_only_path_profile_and_browser_handoff_values() {
     let browser_helper = std::env::current_exe().expect("helper");
     let browser_socket = profile.join("browser/socket");
     let discovered_paths = cli_search_paths().expect("CLI search paths");
-    let mut expected_path =
-        vec![root.path().join(".keychain-stand-in"), Path::new("/bin").to_path_buf()];
+    let mut expected_path = vec![Path::new("/bin").to_path_buf()];
     expected_path.extend(discovered_paths);
-    for (tool, config_key) in
-        [(AccountToolKind::ClaudeCode, "CLAUDE_CONFIG_DIR"), (AccountToolKind::Codex, "CODEX_HOME")]
-    {
-        let environment = login_environment(
-            tool,
-            profile,
-            Path::new("/bin/sh"),
-            &browser_socket,
-            &browser_helper,
-        )
-        .expect("login environment");
-        assert_eq!(environment.len(), 6);
-        let keys = environment.iter().map(|(key, _)| key.as_os_str()).collect::<Vec<_>>();
-        assert_eq!(
-            keys,
-            vec![
-                std::ffi::OsStr::new("PATH"),
-                std::ffi::OsStr::new("HOME"),
-                std::ffi::OsStr::new("XDG_CONFIG_HOME"),
-                std::ffi::OsStr::new(config_key),
-                std::ffi::OsStr::new("BROWSER"),
-                std::ffi::OsStr::new("GITVANE_BROWSER_SOCKET"),
-            ]
-        );
-        for (key, value) in environment {
-            if key == "PATH" {
-                assert_eq!(std::env::split_paths(&value).collect::<Vec<_>>(), expected_path);
-            } else if key == "BROWSER" {
-                assert_eq!(value.as_os_str(), browser_helper.as_os_str());
-            } else if key == "GITVANE_BROWSER_SOCKET" {
-                assert_eq!(value.as_os_str(), browser_socket.as_os_str());
-            } else {
-                assert_eq!(value.as_os_str(), profile.as_os_str());
-            }
+    let environment = login_environment(
+        AccountToolKind::Codex,
+        profile,
+        Path::new("/bin/sh"),
+        &browser_socket,
+        &browser_helper,
+    )
+    .expect("login environment");
+    let keys = environment.iter().map(|(key, _)| key.as_os_str()).collect::<Vec<_>>();
+    assert_eq!(
+        keys,
+        ["PATH", "HOME", "XDG_CONFIG_HOME", "CODEX_HOME", "BROWSER", "GITVANE_BROWSER_SOCKET"]
+    );
+    for (key, value) in environment {
+        if key == "PATH" {
+            assert_eq!(std::env::split_paths(&value).collect::<Vec<_>>(), expected_path);
+        } else if key == "BROWSER" {
+            assert_eq!(value.as_os_str(), browser_helper.as_os_str());
+        } else if key == "GITVANE_BROWSER_SOCKET" {
+            assert_eq!(value.as_os_str(), browser_socket.as_os_str());
+        } else {
+            assert_eq!(value.as_os_str(), profile.as_os_str());
         }
     }
 }
 
 #[test]
-fn a_sign_in_cannot_reach_the_keychain() {
+fn a_claude_sign_in_keeps_the_persons_home_and_the_accounts_folder() {
     let root = tempfile::tempdir().expect("profile root");
+    let profile = root.path().join("account-1");
     let environment = login_environment(
         AccountToolKind::ClaudeCode,
-        &root.path().join("account-1"),
+        &profile,
         Path::new("/bin/sh"),
         &root.path().join("socket"),
         &std::env::current_exe().expect("helper"),
     )
     .expect("login environment");
-    let path = environment.iter().find(|(key, _)| key == "PATH").expect("PATH");
-    let first = std::env::split_paths(&path.1).next().expect("first directory");
-    let answer = std::process::Command::new(first.join("security"))
-        .args(["find-generic-password", "-s", "Claude Code-credentials"])
-        .status()
-        .expect("the stand-in answers");
-    assert_eq!(answer.code(), Some(44));
+    let value = |name: &str| {
+        environment.iter().find(|(key, _)| key == name).map(|(_, value)| value.clone())
+    };
+    assert_eq!(value("HOME"), std::env::var_os("HOME"));
+    assert_eq!(value("CLAUDE_CONFIG_DIR"), Some(profile.clone().into_os_string()));
+    let path = value("PATH").expect("PATH");
+    assert!(std::env::split_paths(&path).all(|directory| !directory.starts_with(root.path())));
 }
 
 #[test]

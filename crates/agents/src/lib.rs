@@ -21,8 +21,8 @@ pub use worker::{
     start_owned_worker,
 };
 mod child_io;
+mod claude_account;
 mod host_process;
-mod keychain_stand_in;
 pub use child_io::{
     CapturedOutput, ChildCapture, ChildCaptureError, ChildCaptureOptions, ChildIoWait,
     PROCESS_CONTROL_INTERVAL, capture_child,
@@ -61,7 +61,9 @@ pub use process::{
 };
 mod vendor_auth_probe;
 
-pub use keychain_stand_in::{keychain_stand_in, path_with_keychain_stand_in};
+pub use claude_account::{
+    claude_account_environment, claude_config_environment, claude_sign_in, claude_sign_out,
+};
 pub use model_lanes::{checked_profile_directory, ensure_key_profile_directory};
 pub use vendor_auth_probe::{
     CodexCredentialLock, CodexLoginStamp, CredentialPublication, VendorSignIn, codex_login_stamp,

@@ -407,6 +407,7 @@ fn mutate_prepared(
     let signed_in_disk = match &mutation {
         AccountRegistryMutation::Remove(account) => {
             remove_stored_key(&store, expected_revision.clone(), account)?;
+            sign_out_claude_account(&store, profile_root, account)?;
             antigravity_account_disk(&store, profile_root, account)?
         }
         _ => None,
@@ -443,6 +444,25 @@ fn antigravity_account_disk(
     };
     let disk = antigravity::account_disk(&profile_root.join(profile.directory_name()))?;
     Ok(disk.map(|disk| (disk, profile.clone())))
+}
+
+fn sign_out_claude_account(
+    store: &SqlStore,
+    profile_root: &Path,
+    account: &AccountId,
+) -> Result<()> {
+    let registry = store.load_configured_account_registry()?;
+    let Some(profile) = registry.accounts().iter().find(|profile| {
+        &profile.id == account
+            && profile.tool == AccountToolKind::ClaudeCode
+            && matches!(&profile.credential, AccountCredentialReference::SubscriptionProfile)
+    }) else {
+        return Ok(());
+    };
+    let Some(program) = tool_executable(profile.tool)? else {
+        return Ok(());
+    };
+    agents::claude_sign_out(&program, &profile_root.join(profile.directory_name()))
 }
 
 fn remove_stored_key(store: &SqlStore, revision: String, account: &AccountId) -> Result<()> {
@@ -601,6 +621,11 @@ fn sign_in_state(
     profile_root: &Path,
     directory: &Path,
 ) -> Result<agents::VendorSignIn> {
+    if tool == AccountToolKind::ClaudeCode
+        && let Some(program) = tool_executable(tool)?
+    {
+        return agents::claude_sign_in(&program, profile_root, directory);
+    }
     if tool != AccountToolKind::Antigravity {
         return agents::vendor_sign_in(tool, profile_root, directory);
     }
@@ -878,14 +903,17 @@ pub fn login_environment(
     let path =
         std::env::join_paths(std::iter::once(directory.to_path_buf()).chain(cli_launch_paths()?))
             .map_err(|_| Error::ModelProviderLoginUnavailable)?;
-    let path = agents::path_with_keychain_stand_in(profile, &path)?;
-    let profile = profile.as_os_str().to_os_string();
-    let mut environment = vec![
-        (OsString::from("PATH"), path),
-        (OsString::from("HOME"), profile.clone()),
-        (OsString::from("XDG_CONFIG_HOME"), profile.clone()),
-        (OsString::from(config_key), profile),
-    ];
+    let mut environment = vec![(OsString::from("PATH"), path)];
+    if tool == AccountToolKind::ClaudeCode {
+        environment.extend(agents::claude_account_environment(profile)?);
+    } else {
+        let profile = profile.as_os_str().to_os_string();
+        environment.extend([
+            (OsString::from("HOME"), profile.clone()),
+            (OsString::from("XDG_CONFIG_HOME"), profile.clone()),
+            (OsString::from(config_key), profile),
+        ]);
+    }
     if executable_file(helper)
         && helper.to_str().is_some_and(|path| {
             !path

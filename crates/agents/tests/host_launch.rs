@@ -32,7 +32,8 @@ const INHERITED_NAMES: &[&str] = &[
     "NIX_SSL_CERT_FILE",
     "SSL_CERT_DIR",
 ];
-const ALLOWED_NAMES: &[&str] = &["PATH", "GIT_DIR", "GIT_WORK_TREE", CLAUDE_CONFIG_DIR_KEY];
+const ALLOWED_NAMES: &[&str] =
+    &["PATH", "GIT_DIR", "GIT_WORK_TREE", CLAUDE_CONFIG_DIR_KEY, "ANTHROPIC_CONFIG_DIR"];
 
 fn spec_with_environment(environment: Vec<(String, String)>) -> GuestCommandSpec {
     GuestCommandSpec {
@@ -60,10 +61,8 @@ async fn host_cli_environment_carries_no_key_and_only_allowed_names() {
     let (_root, repo) = git_fixtures::repository();
     git_fixtures::commit_file_at(&repo, "file.txt", "content");
     let worktree = repo.workdir().expect("workdir").canonicalize().expect("canonical worktree");
-    let accounts = tempfile::tempdir().expect("accounts");
-    let profile = accounts.path().join("claude").to_str().expect("profile").to_owned();
     let mut spec = spec_with_environment(vec![
-        (CLAUDE_CONFIG_DIR_KEY.to_owned(), profile),
+        (CLAUDE_CONFIG_DIR_KEY.to_owned(), "/accounts/alice/claude".to_owned()),
         ("ANTHROPIC_API_KEY".to_owned(), "leaked-key".to_owned()),
         ("GITVANE_EGRESS_ACCOUNT_ID".to_owned(), "acct-1".to_owned()),
     ]);
@@ -157,7 +156,7 @@ async fn claude_key_run_keeps_value_in_environment_and_uses_private_config() {
         .expect("Claude key environment");
     assert_key_environment(&environment, &credential, "ANTHROPIC_API_KEY", CLAUDE_CONFIG_DIR_KEY);
     assert!(environment.contains(&("ANTHROPIC_BASE_URL".into(), BASE_URL.into())));
-    assert_eq!(spec.arguments, Vec::<String>::new());
+    assert_eq!(spec.arguments.first().map(String::as_str), Some("--settings"));
 }
 
 #[tokio::test]

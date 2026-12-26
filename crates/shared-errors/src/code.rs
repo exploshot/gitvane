@@ -267,6 +267,7 @@ define_error_codes! {
     Error::ModelProviderLoginFailed => "model_provider_login_failed", Unavailable,
     Error::ModelProviderLoginRejected { .. } => "model_provider_login_rejected", Unavailable,
     Error::ModelProviderLoginTimedOut => "model_provider_login_timed_out", Unavailable,
+    Error::ModelSignInHostOnly => "model_sign_in_host_only", Refused,
     Error::ModelProviderLoginBusy => "model_provider_login_busy", Busy,
     Error::ModelProviderLoginCancelled => "model_provider_login_cancelled", Refused,
     Error::ModelProviderLoginBrowserUnavailable => "model_provider_login_browser_unavailable", Unavailable,

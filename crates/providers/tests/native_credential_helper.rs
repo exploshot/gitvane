@@ -515,6 +515,31 @@ fn a_socket_in_a_folder_others_can_write_is_refused() {
 }
 
 #[test]
+fn cancelling_ends_the_wait_for_a_cache_daemon_at_once() {
+    let temp = tempfile::tempdir().unwrap();
+    if !isolated_test(temp.path()) {
+        return;
+    }
+    let fixture = Fixture::new(temp.path());
+    break_the_cache_program(&fixture.root);
+    std::fs::set_permissions(&fixture.root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let socket = fixture.root.join("socket");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let helper = format!("cache --socket {}", socket.display());
+    let source = fixture.source(&[&helper]);
+    let guard = source.operation_guard();
+    let silent = std::thread::spawn(move || {
+        let (client, _) = listener.accept().unwrap();
+        drop(guard);
+        client
+    });
+    let started = std::time::Instant::now();
+    assert!(source.credential(&request_for(HOST_URL)).is_err());
+    assert!(started.elapsed() < Duration::from_secs(3));
+    drop(silent.join().unwrap());
+}
+
+#[test]
 fn a_cache_daemon_that_dribbles_its_answer_has_one_time_limit() {
     let temp = tempfile::tempdir().unwrap();
     if !isolated_test(temp.path()) {

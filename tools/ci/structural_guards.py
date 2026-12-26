@@ -39,10 +39,26 @@ GV_TEXTS_LEFT = {
 }
 GIT_NAME = r'(?:[^"\n]*/)?git(?:-lfs)?'
 GIT_STARTERS = r'(?:\bcommand\(|\bCommand(?:Builder)?::new\(|\bprogram:)\s*(?:OsStr::new\(\s*)?'
-GIT_LITERAL_START = re.compile(GIT_STARTERS + '"' + GIT_NAME + '[" ]')
-GIT_CONSTANT = re.compile(r'const (\w+): &str = "' + GIT_NAME + '";')
+GIT_LITERAL_START = re.compile(GIT_STARTERS + '"(' + GIT_NAME + ')[" ]')
 GIT_SCRIPT_START = re.compile(r'(?m)(?:^|[;&|(]|\bcommand -v\b|\bexec\b)[ \t]*git(?:-lfs)?[ \t]+\S')
+GIT_PATH_VALUE = re.compile(r'(?:/|\{[^}]*\}/)(?:[^"\s]*/)?git(?:-lfs)?')
+GIT_FILE_VALUE = re.compile(r'(?:[^\s]*/)?git(?:-lfs)?')
+GIT_SHELL_VALUE = re.compile(r'(?:^|[;&|({`]|\$\(|\\n|\bexec\b|\bcommand -v\b|\bthen\b|\bdo\b)'
+                             r'\s*(?:[^\s"\';|&=]*/)?git(?:-lfs)?(?=[\s;|&)\\]|$)')
+GIT_SHELL_LINE = re.compile(r'\b(?:ba|da|z)?sh\s+-l?c\s.*\bgit(?:-lfs)?\b')
+RUST_STRING = r'"((?:[^"\\]|\\.)*)"'
+RUST_NAME = r'(?:\w+::)*(\w+)'
+RUST_LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+RUST_CONSTANT = re.compile(r'\b(?:const|static)\s+(\w+)\s*:\s*&(?:\'static\s+)?str\s*=\s*(?:r#*)?'
+                           + RUST_STRING)
+JOINED_ARGUMENT = re.compile(r'\.(?:join|push)\(\s*(?:' + RUST_STRING + '|' + RUST_NAME + r')\s*\)')
+SHELL_FLAGS = ('-c', '-lc')
+SHELL_ARGUMENT = r'\s*\)?\s*(?:,|\.arg\()\s*&?\s*(?:' + RUST_STRING + '|' + RUST_NAME + ')'
 GIT_START_EXEMPT = 'crates/test-support/'
+GIT_START_ALLOWED = {
+    ('crates/daemon/src/worker_catalog.rs', '/bin/git'):
+        'the git of the guest image; it runs inside the agent microVM, never on the host',
+}
 RAW_OPEN = re.compile(r'(?:br|cr|r)(#*)"')
 
 
@@ -330,20 +346,47 @@ def tree_reader(root):
     return (lambda path: (root / path).read_text()), listing
 
 
+def git_starts_in_rust(source, constants):
+    found = GIT_LITERAL_START.findall(source)
+    for name, value in constants.items():
+        if GIT_FILE_VALUE.fullmatch(value):
+            found += [value for _ in re.finditer(GIT_STARTERS + r'&?(?:\w+::)*' + name + r'\b', source)]
+    for value in RUST_LITERAL.findall(source):
+        if GIT_PATH_VALUE.fullmatch(value) or GIT_SHELL_LINE.search(value):
+            found.append(value)
+    for literal, name in JOINED_ARGUMENT.findall(source):
+        value = constants.get(name, '') if name else literal
+        if GIT_FILE_VALUE.fullmatch(value):
+            found.append(value)
+    flags = ['"' + flag + '"' for flag in SHELL_FLAGS]
+    flags += [r'\b' + name + r'\b' for name, value in constants.items() if value in SHELL_FLAGS]
+    for flag in flags:
+        for literal, name in re.findall('(?:' + flag + ')' + SHELL_ARGUMENT, source):
+            value = constants.get(name, '') if name else literal
+            if GIT_SHELL_VALUE.search(value):
+                found.append(value)
+    return found
+
+
 def check_git_starts(read, listing):
     paths = [path for path in listing if '/src/' in path and path.endswith(('.rs', '.sh'))
              and not path.startswith(GIT_START_EXEMPT)]
     problems = [] if paths else ['no sources to check for started git programs']
-    for path in paths:
-        source = read(path)
+    sources = {path: read(path) for path in paths}
+    constants = {}
+    for path, source in sources.items():
+        if path.endswith('.rs'):
+            constants.setdefault(path.split('/src/')[0], {}).update(RUST_CONSTANT.findall(source))
+    for path, source in sources.items():
         if path.endswith('.sh'):
-            found = GIT_SCRIPT_START.search(source)
+            found = [match.group(0).strip() for match in GIT_SCRIPT_START.finditer(source)]
         else:
-            found = GIT_LITERAL_START.search(source) or any(
-                re.search(GIT_STARTERS + '&?' + name + r'\b', source)
-                for name in GIT_CONSTANT.findall(source))
-        if found:
-            problems.append(f'{path}: starts git or git-lfs; GitVane uses its own libraries')
+            found = git_starts_in_rust(source, constants.get(path.split('/src/')[0], {}))
+        allowed = {text for allowed_path, text in GIT_START_ALLOWED if allowed_path == path}
+        problems += [f'{path}: starts git or git-lfs ({text}); GitVane uses its own libraries'
+                     for text in sorted(set(found) - allowed)]
+        problems += [f'{path}: the allowed git start {text} is gone; drop it from the list'
+                     for text in sorted(allowed - set(found))]
     return problems
 
 

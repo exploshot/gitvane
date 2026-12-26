@@ -15,6 +15,7 @@ use crate::validation::validated_oid;
 pub(crate) const LFS_POINTER_PREFIX: &[u8] = b"version https://git-lfs.github.com/spec/v1\n";
 pub(crate) const LFS_POINTER_MAX_BYTES: usize = 1024;
 const LFS_OID_HEX_LEN: usize = 64;
+const READ_PART_BYTES: usize = 64 * 1024;
 const LFS_OID_PREFIX: &str = "sha256:";
 const LFS_DEFAULT_DIR_NAME: &str = "lfs";
 const LFS_OBJECTS_DIR_NAME: &str = "objects";
@@ -312,6 +313,26 @@ pub(crate) fn object_matches(path: &Path, object: &LfsObject) -> Result<bool, Er
                 && format!("{:x}", Sha256::digest(&bytes)) == *object.oid.as_str())
         }
     }
+}
+
+pub fn lfs_file_to_send(repo_path: &str, object: &LfsObject) -> Result<Option<File>, Error> {
+    let path = lfs_object_path(&open_repository(repo_path)?, object.oid())?;
+    let LocatedObject::Found(mut file) = locate_lfs_object(&path)? else { return Ok(None) };
+    let failed = |error| lfs_object_error(&path, error);
+    if file.metadata().map_err(failed)?.len() != object.size {
+        return Ok(None);
+    }
+    let mut digest = Sha256::new();
+    let mut part = vec![0; READ_PART_BYTES];
+    loop {
+        let read = file.read(&mut part).map_err(failed)?;
+        if read == 0 {
+            break;
+        }
+        digest.update(&part[..read]);
+    }
+    let is_whole = format!("{:x}", digest.finalize()) == object.oid();
+    Ok(is_whole.then_some(file))
 }
 
 pub fn store_lfs_object(repo_path: &str, object: &LfsObject, bytes: &[u8]) -> Result<(), Error> {

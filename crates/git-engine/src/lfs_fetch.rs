@@ -128,6 +128,15 @@ pub trait LfsObjectSource: Send + Sync {
     ) -> Result<FailedObjects, Error>;
 
     fn left_as_pointers(&self, repo_path: &Path, files: Vec<LeftPointer>);
+
+    fn upload(
+        &self,
+        _server: &Arc<LfsServer>,
+        _objects: &[LfsObject],
+        _stopped: &AtomicBool,
+    ) -> Result<FailedObjects, Error> {
+        Err(refused(LfsDownloadRefusal::TransferUnsupported))
+    }
 }
 
 static OBJECT_SOURCE: OnceLock<Arc<dyn LfsObjectSource>> = OnceLock::new();
@@ -218,7 +227,10 @@ fn normalized(pattern: &str) -> String {
     normalized
 }
 
-fn tracked_config(repo: &Repository, targets: &[(PathBuf, Oid)]) -> Result<Option<Config>, Error> {
+pub(crate) fn tracked_config(
+    repo: &Repository,
+    targets: &[(PathBuf, Oid)],
+) -> Result<Option<Config>, Error> {
     let target = targets.iter().find(|(path, _)| path == Path::new(LFS_CONFIG_FILE));
     let content = match target {
         Some((_, id)) => Some(committed_config(repo, *id)?),
@@ -502,7 +514,7 @@ impl LfsFetches {
     }
 }
 
-fn repository_root(repo: &Repository) -> &Path {
+pub(crate) fn repository_root(repo: &Repository) -> &Path {
     match repo.workdir() {
         Some(root) => root,
         None => repo.path(),
@@ -514,6 +526,13 @@ fn fetch_objects(
     missing: &[LfsObject],
     is_cancelled: &dyn Fn() -> bool,
 ) -> Result<FailedObjects, Error> {
+    with_source(is_cancelled, |source, stopped| source.fetch(server, missing, stopped))
+}
+
+pub(crate) fn with_source(
+    is_cancelled: &dyn Fn() -> bool,
+    work: impl FnOnce(&dyn LfsObjectSource, &AtomicBool) -> Result<FailedObjects, Error> + Send,
+) -> Result<FailedObjects, Error> {
     let source = OBJECT_SOURCE.get().ok_or_else(|| failed(NO_SOURCE))?;
     let stopped = AtomicBool::new(false);
     thread::scope(|scope| {
@@ -521,7 +540,7 @@ fn fetch_objects(
         let stopped = &stopped;
         let worker = scope.spawn(move || {
             let _running = running;
-            source.fetch(server, missing, stopped)
+            work(source.as_ref(), stopped)
         });
         while matches!(ended.recv_timeout(WAIT_STEP), Err(RecvTimeoutError::Timeout)) {
             if is_cancelled() {

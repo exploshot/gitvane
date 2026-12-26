@@ -1,18 +1,22 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
+use std::fs::File;
 use std::io::Read;
 use std::net::SocketAddr;
+use std::os::unix::fs::FileExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use futures_util::stream;
 use git_engine::{
     ClientCertificate, ConnectionSettings, GitCredential, HttpSettings, LfsHop, LfsObject,
     LfsServer, TransferAgent,
 };
 use openssl::pkey::PKey;
 use reqwest::header::{
-    ACCEPT, AUTHORIZATION, CONTENT_TYPE, COOKIE, HeaderName, HeaderValue, LOCATION,
+    ACCEPT, AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HeaderName, HeaderValue, LOCATION,
     WWW_AUTHENTICATE,
 };
 use reqwest::redirect::Policy;
@@ -28,6 +32,8 @@ use super::{
 };
 
 const HTTP: &str = "http";
+const OCTET_STREAM: &str = "application/octet-stream";
+const UPLOAD_PART_BYTES: u64 = 64 * 1024;
 const HTTPS: &str = "https";
 const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ANSWER_HEADERS: usize = 64;
@@ -171,8 +177,110 @@ struct Call {
     method: Method,
     url: Url,
     headers: Headers,
-    body: Option<Vec<u8>>,
+    body: Option<Payload>,
     timeout: Duration,
+}
+
+enum Payload {
+    Bytes(Vec<u8>),
+    File(UploadContent),
+}
+
+pub struct UploadContent {
+    file: Arc<File>,
+    size: u64,
+    sent: Arc<AtomicU64>,
+    counted: Arc<AtomicU64>,
+}
+
+impl UploadContent {
+    pub fn new(file: File, size: u64, sent: Arc<AtomicU64>) -> Self {
+        Self { file: Arc::new(file), size, sent, counted: Arc::default() }
+    }
+
+    fn body(&self) -> reqwest::Body {
+        self.sent.fetch_sub(self.counted.swap(0, Ordering::Relaxed), Ordering::Relaxed);
+        let (file, size) = (Arc::clone(&self.file), self.size);
+        let (sent, counted) = (Arc::clone(&self.sent), Arc::clone(&self.counted));
+        let parts = stream::try_unfold(0_u64, move |offset| {
+            let part = read_part(&file, offset, size);
+            if let Ok(Some((part, _))) = &part {
+                let length = part.len() as u64;
+                sent.fetch_add(length, Ordering::Relaxed);
+                counted.fetch_add(length, Ordering::Relaxed);
+            }
+            std::future::ready(part)
+        });
+        reqwest::Body::wrap_stream(parts)
+    }
+}
+
+fn read_part(file: &File, offset: u64, size: u64) -> std::io::Result<Option<(Vec<u8>, u64)>> {
+    let wanted = (size - offset).min(UPLOAD_PART_BYTES);
+    if wanted == 0 {
+        return Ok(None);
+    }
+    let mut part = vec![0; wanted as usize];
+    file.read_exact_at(&mut part, offset)?;
+    Ok(Some((part, offset + wanted)))
+}
+
+#[derive(Clone, Copy)]
+enum Direction {
+    Download,
+    Upload,
+}
+
+struct Batched<'o> {
+    objects: &'o [LfsObject],
+    url: Url,
+    response: BatchResponseBody,
+    answers: HashMap<String, BatchResponseObject>,
+    signed: Headers,
+    headers: Headers,
+}
+
+impl Batched<'_> {
+    fn own<'a>(
+        &self,
+        server: &'a LfsServer,
+        agent: Option<&'a TransferAgent>,
+        authorization: &Authorization,
+    ) -> Result<Own<'a>> {
+        Ok(Own {
+            server,
+            agent,
+            signed: self.signed.clone(),
+            is_account: matches!(authorization, Authorization::Account(_)),
+            headers: self.headers.clone(),
+        })
+    }
+}
+
+pub struct PlannedUpload {
+    pub upload: DownloadAction,
+    pub verify: Option<DownloadAction>,
+}
+
+pub type PlannedUploads = Vec<(LfsObject, Result<Option<PlannedUpload>>)>;
+
+fn invalid(server: &Url) -> Error {
+    refusal(host_of(server), LfsDownloadRefusal::AnswerInvalid)
+}
+
+fn with_media_type(mut headers: Headers) -> Headers {
+    for name in [CONTENT_TYPE, ACCEPT] {
+        headers.retain(|(known, _)| *known != name);
+        headers.push((name, HeaderValue::from_static(LFS_MEDIA_TYPE)));
+    }
+    headers
+}
+
+fn accepted(response: &Response) -> Result<()> {
+    match status_refusal(response.status()) {
+        Some(reason) => Err(refusal(host_of(response.url()), reason)),
+        None => Ok(()),
+    }
 }
 
 pub struct LfsConnection {
@@ -192,42 +300,85 @@ impl LfsConnection {
         authorization: &Authorization,
         objects: &[LfsObject],
     ) -> Result<PlannedDownloads> {
-        let mut waiting = vec![objects];
+        let agents = self.server.agents();
+        let parts = self.batched(authorization, objects, Direction::Download).await?;
         let mut planned = Vec::with_capacity(objects.len());
+        for mut part in parts {
+            let name = part.response.transfer.as_deref();
+            let agent = agents.iter().find(|agent| name == Some(agent.name()));
+            let own = part.own(&self.server, agent, authorization)?;
+            planned.extend(part.objects.iter().map(|object| {
+                let answer = part.answers.remove(object.oid()).ok_or_else(|| invalid(&part.url));
+                let answered =
+                    answer.and_then(|answer| planned_download(&own, &part.url, object, answer));
+                (object.clone(), answered)
+            }));
+        }
+        Ok(planned)
+    }
+
+    pub async fn plan_uploads(
+        &self,
+        authorization: &Authorization,
+        objects: &[LfsObject],
+    ) -> Result<PlannedUploads> {
+        let parts = self.batched(authorization, objects, Direction::Upload).await?;
+        let mut planned = Vec::with_capacity(objects.len());
+        for mut part in parts {
+            if !part.response.is_basic_sha256() {
+                return Err(invalid(&part.url));
+            }
+            let own = part.own(&self.server, None, authorization)?;
+            planned.extend(part.objects.iter().map(|object| {
+                let answer = part.answers.remove(object.oid()).ok_or_else(|| invalid(&part.url));
+                let answered =
+                    answer.and_then(|answer| planned_upload(&own, &part.url, object, answer));
+                (object.clone(), answered)
+            }));
+        }
+        Ok(planned)
+    }
+
+    async fn batched<'o>(
+        &self,
+        authorization: &Authorization,
+        objects: &'o [LfsObject],
+        direction: Direction,
+    ) -> Result<Vec<Batched<'o>>> {
+        let mut waiting = vec![objects];
+        let mut answered = Vec::new();
         while let Some(part) = waiting.pop() {
-            match self.request(authorization, part).await? {
-                Some(answers) => planned.extend(answers),
+            match self.request(authorization, part, direction).await? {
+                Some(batched) => answered.push(batched),
                 None => {
                     let (first, second) = part.split_at(part.len() / 2);
                     waiting.extend([second, first]);
                 }
             }
         }
-        Ok(planned)
+        Ok(answered)
     }
 
-    async fn request(
+    async fn request<'o>(
         &self,
         authorization: &Authorization,
-        objects: &[LfsObject],
-    ) -> Result<Option<PlannedDownloads>> {
+        objects: &'o [LfsObject],
+        direction: Direction,
+    ) -> Result<Option<Batched<'o>>> {
         let server = authorization.server(&self.server)?;
         let host = host_of(server);
-        let invalid = || refusal(host, LfsDownloadRefusal::AnswerInvalid);
-        let agents = self.server.agents();
-        let body = BatchRequestBody::download(objects, agents.iter().map(TransferAgent::name));
-        let body = serde_json::to_vec(&body).map_err(|_| invalid())?;
-        let may_sign_in = self.server.may_sign_in() && !self.server.is_permitted_storage(server);
-        let signed = if may_sign_in { authorization.headers()? } else { Headers::new() };
-        let mut headers = signed.clone();
-        for name in [CONTENT_TYPE, ACCEPT] {
-            headers.push((name, HeaderValue::from_static(LFS_MEDIA_TYPE)));
-        }
+        let agents = self.server.agents().iter().map(TransferAgent::name);
+        let body = match direction {
+            Direction::Download => BatchRequestBody::download(objects, agents),
+            Direction::Upload => BatchRequestBody::upload(objects),
+        };
+        let body = serde_json::to_vec(&body).map_err(|_| invalid(server))?;
+        let signed = self.signed(server, authorization)?;
         let call = Call {
             method: Method::POST,
             url: batch_url(server),
-            headers,
-            body: Some(body),
+            headers: with_media_type(signed.clone()),
+            body: Some(Payload::Bytes(body)),
             timeout: RESPONSE_HEADER_TIMEOUT,
         };
         let mut response = self.send(LfsHop::Server, call).await?;
@@ -243,33 +394,69 @@ impl LfsConnection {
         let mut answer = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|error| unreachable(host, &error))? {
             if answer.len() + chunk.len() > MAX_ANSWER_BYTES {
-                return Err(invalid());
+                return Err(invalid(server));
             }
             answer.extend_from_slice(&chunk);
         }
-        let answer: BatchResponseBody = serde_json::from_slice(&answer).map_err(|_| invalid())?;
+        let mut answer: BatchResponseBody =
+            serde_json::from_slice(&answer).map_err(|_| invalid(server))?;
         if !answer.is_sha256() {
-            return Err(invalid());
+            return Err(invalid(server));
         }
-        let agent = agents.iter().find(|agent| answer.transfer.as_deref() == Some(agent.name()));
-        let mut answers: HashMap<_, _> =
-            answer.objects.into_iter().map(|answer| (answer.oid.clone(), answer)).collect();
+        let answers = std::mem::take(&mut answer.objects)
+            .into_iter()
+            .map(|answer| (answer.oid.clone(), answer))
+            .collect();
         let settings = self.server.http_settings(server, LfsHop::Server)?;
-        let own = Own {
-            server: &self.server,
-            agent,
+        Ok(Some(Batched {
+            objects,
+            url: server.clone(),
+            response: answer,
+            answers,
             signed,
-            is_account: matches!(authorization, Authorization::Account(_)),
             headers: user_headers(server, &settings)?,
+        }))
+    }
+
+    fn signed(&self, server: &Url, authorization: &Authorization) -> Result<Headers> {
+        if self.server.may_sign_in() && !self.server.is_permitted_storage(server) {
+            authorization.headers()
+        } else {
+            Ok(Headers::new())
+        }
+    }
+
+    pub async fn upload(
+        &self,
+        action: &DownloadAction,
+        object: &LfsObject,
+        content: UploadContent,
+    ) -> Result<()> {
+        let mut headers = action.headers.clone();
+        if headers.iter().all(|(name, _)| *name != CONTENT_TYPE) {
+            headers.push((CONTENT_TYPE, HeaderValue::from_static(OCTET_STREAM)));
+        }
+        headers.push((CONTENT_LENGTH, HeaderValue::from(object.size())));
+        let call = Call {
+            method: Method::PUT,
+            url: action.href.clone(),
+            headers,
+            body: Some(Payload::File(content)),
+            timeout: download_timeout(object.size()),
         };
-        let planned = objects.iter().map(|object| {
-            let planned = answers
-                .remove(object.oid())
-                .ok_or_else(invalid)
-                .and_then(|answer| planned_download(&own, server, object, answer));
-            (object.clone(), planned)
-        });
-        Ok(Some(planned.collect()))
+        accepted(&self.send(LfsHop::Storage, call).await?)
+    }
+
+    pub async fn verify(&self, action: &DownloadAction, object: &LfsObject) -> Result<()> {
+        let body = serde_json::json!({ "oid": object.oid(), "size": object.size() });
+        let call = Call {
+            method: Method::POST,
+            url: action.href.clone(),
+            headers: with_media_type(action.headers.clone()),
+            body: Some(Payload::Bytes(body.to_string().into_bytes())),
+            timeout: RESPONSE_HEADER_TIMEOUT,
+        };
+        accepted(&self.send(LfsHop::Storage, call).await?)
     }
 
     pub async fn download(
@@ -306,11 +493,17 @@ impl LfsConnection {
             for (name, value) in &headers {
                 request = request.header(name, value);
             }
-            if let Some(body) = &body {
-                request = request.body(body.clone());
+            let mut wait = RESPONSE_HEADER_TIMEOUT;
+            match &body {
+                Some(Payload::Bytes(bytes)) => request = request.body(bytes.clone()),
+                Some(Payload::File(content)) => {
+                    wait = timeout;
+                    request = request.body(content.body());
+                }
+                None => {}
             }
             let host = host_of(&url);
-            let response = tokio::time::timeout(RESPONSE_HEADER_TIMEOUT, request.send())
+            let response = tokio::time::timeout(wait, request.send())
                 .await
                 .map_err(|_| refusal(host, LfsDownloadRefusal::TimedOut))?
                 .map_err(|error| unreachable(host, &error))?;
@@ -318,7 +511,7 @@ impl LfsConnection {
             let Some(next) = next else { return Ok(response) };
             if next.origin() != url.origin() {
                 hop = LfsHop::Redirected;
-                headers.retain(|(name, _)| [CONTENT_TYPE, ACCEPT].contains(name));
+                headers.retain(|(name, _)| [CONTENT_TYPE, CONTENT_LENGTH, ACCEPT].contains(name));
             }
             url = next;
             redirects += 1;
@@ -585,28 +778,58 @@ struct Own<'a> {
     headers: Headers,
 }
 
+fn checked_answer(server: &Url, object: &LfsObject, answer: &BatchResponseObject) -> Result<()> {
+    if let Some(error) = &answer.error {
+        return Err(refusal(host_of(server), error.refusal()));
+    }
+    if answer.size.is_some_and(|size| size != object.size()) {
+        return Err(invalid(server));
+    }
+    Ok(())
+}
+
 fn planned_download(
     own: &Own<'_>,
     server: &Url,
     object: &LfsObject,
-    answer: BatchResponseObject,
+    mut answer: BatchResponseObject,
 ) -> Result<PlannedDownload> {
-    let host = host_of(server);
-    let invalid = || refusal(host, LfsDownloadRefusal::AnswerInvalid);
-    if let Some(error) = answer.error {
-        return Err(refusal(host, error.refusal()));
-    }
-    if answer.size.is_some_and(|size| size != object.size()) {
-        return Err(invalid());
-    }
+    checked_answer(server, object, &answer)?;
     let action = answer
         .actions
+        .take()
         .and_then(|actions| actions.download)
-        .ok_or_else(|| refusal(host, LfsDownloadRefusal::NotOnServer))?;
+        .ok_or_else(|| refusal(host_of(server), LfsDownloadRefusal::NotOnServer))?;
     if let Some(agent) = own.agent {
         return Ok(PlannedDownload::Agent(agent.clone(), action));
     }
-    let href = checked_href(&action.href).ok_or_else(invalid)?;
+    checked_action(own, server, answer.authenticated, action).map(PlannedDownload::Basic)
+}
+
+fn planned_upload(
+    own: &Own<'_>,
+    server: &Url,
+    object: &LfsObject,
+    mut answer: BatchResponseObject,
+) -> Result<Option<PlannedUpload>> {
+    checked_answer(server, object, &answer)?;
+    let Some(actions) = answer.actions.take() else { return Ok(None) };
+    let Some(upload) = actions.upload else { return Ok(None) };
+    let checked = |action| checked_action(own, server, answer.authenticated, action);
+    Ok(Some(PlannedUpload {
+        upload: checked(upload)?,
+        verify: actions.verify.map(checked).transpose()?,
+    }))
+}
+
+fn checked_action(
+    own: &Own<'_>,
+    server: &Url,
+    authenticated: Option<bool>,
+    action: BatchResponseAction,
+) -> Result<DownloadAction> {
+    let host = host_of(server);
+    let href = checked_href(&action.href).ok_or_else(|| invalid(server))?;
     if href.scheme() == HTTP && server.scheme() != HTTP {
         return Err(refusal(host_of(&href), LfsDownloadRefusal::StorageAddressRefused));
     }
@@ -623,10 +846,9 @@ fn planned_download(
         if headers.iter().any(is_ours) {
             return Err(refusal(host_of(&href), LfsDownloadRefusal::StorageHeadersRefused));
         }
-    } else if answer.authenticated != Some(true)
-        && headers.iter().all(|(name, _)| *name != AUTHORIZATION)
+    } else if authenticated != Some(true) && headers.iter().all(|(name, _)| *name != AUTHORIZATION)
     {
         headers.extend(own.signed.iter().filter(|(name, _)| *name == AUTHORIZATION).cloned());
     }
-    Ok(PlannedDownload::Basic(DownloadAction { href, headers }))
+    Ok(DownloadAction { href, headers })
 }

@@ -58,6 +58,16 @@ impl LfsObjectSource for UndownloadedObjects {
         Err(Error::LfsDownload { host: None, reason: LfsDownloadRefusal::RemoteWorkspace })
     }
 
+    fn upload(
+        &self,
+        server: &Arc<LfsServer>,
+        objects: &[LfsObject],
+        stopped: &AtomicBool,
+    ) -> Result<FailedObjects> {
+        let access = Access { interactive: false, link: None, known: None };
+        crate::lfs_push::upload(access, server, objects, stopped, &|_| {})
+    }
+
     fn left_as_pointers(&self, repo_path: &Path, files: Vec<LeftPointer>) {
         tracing::warn!(files = ?left_pointer_lines(&files), "Git LFS files stayed pointers");
         let named = files
@@ -106,14 +116,16 @@ pub struct LfsTransfer {
     pub objects: usize,
     pub bytes: u64,
     received: Arc<AtomicU64>,
+    pub sends: bool,
     cancelled: AtomicBool,
     failure: Mutex<Option<Error>>,
     finished: AtomicBool,
 }
 
 impl LfsTransfer {
-    fn new(repository: &str, objects: &[LfsObject]) -> Self {
+    pub(crate) fn new(repository: &str, objects: &[LfsObject], sends: bool) -> Self {
         Self {
+            sends,
             repository: repository.into(),
             objects: objects.len(),
             bytes: objects.iter().map(LfsObject::size).fold(0, u64::saturating_add),
@@ -141,7 +153,7 @@ impl LfsTransfer {
         failure.clone().map_or(Ok(()), Err)
     }
 
-    fn settle(&self, fetched: &Result<FailedObjects>) -> Result<()> {
+    pub(crate) fn settle(&self, fetched: &Result<FailedObjects>) -> Result<()> {
         let failure = match fetched {
             Ok(failed) => failed.first().map(|(_, error)| error.clone()),
             Err(error) => Some(error.clone()),
@@ -156,7 +168,7 @@ impl LfsTransfer {
     }
 }
 
-struct Finish<'a>(&'a LfsTransfer);
+pub(crate) struct Finish<'a>(pub(crate) &'a LfsTransfer);
 
 impl Drop for Finish<'_> {
     fn drop(&mut self) {
@@ -238,22 +250,56 @@ impl CheckoutObjects {
             let run = run_agent(server, agent, waiting, stop);
             return runtime.block_on(racing_cancel(&stop, CHECKOUT_DOWNLOADS, run));
         }
-        let helper = GitConfigCredentialSource::with_interaction(
-            server.repo_path().into(),
-            self.interactive,
-        );
-        let guard = helper.operation_guard();
-        let helper: Arc<dyn CredentialSource> = Arc::new(helper);
-        thread::scope(|scope| {
-            let (running, ended) = mpsc::channel::<()>();
-            scope.spawn(move || release_when_cancelled(guard, stop, &ended));
-            let _running = running;
-            let mut session = Session::open(self, server, helper, &runtime, stop)?;
-            let failed = session.fetch_all(objects)?;
-            *self.known() = Some((Arc::downgrade(server), session.authorization));
-            Ok(failed)
-        })
+        let access = Access {
+            interactive: self.interactive,
+            link: Some(&self.open_store),
+            known: self.known_for(server),
+        };
+        let (failed, authorization) =
+            signed_in(access, server, &runtime, stop, |session| session.fetch_all(objects))?;
+        *self.known() = Some((Arc::downgrade(server), authorization));
+        Ok(failed)
     }
+}
+
+pub(crate) struct Access<'a> {
+    pub(crate) interactive: bool,
+    pub(crate) link: Option<&'a Arc<StoreOpener>>,
+    pub(crate) known: Option<Arc<Authorization>>,
+}
+
+pub(crate) fn signed_in<T>(
+    access: Access<'_>,
+    server: &Arc<LfsServer>,
+    runtime: &Runtime,
+    stop: Stop<'_>,
+    work: impl FnOnce(&mut Session<'_>) -> Result<T>,
+) -> Result<(T, Arc<Authorization>)> {
+    let helper =
+        GitConfigCredentialSource::with_interaction(server.repo_path().into(), access.interactive);
+    let guard = helper.operation_guard();
+    let helper: Arc<dyn CredentialSource> = Arc::new(helper);
+    let credentials = match access.link {
+        Some(open_store) => {
+            let (metadata, _) =
+                git_engine::repository_metadata_with_common_pin(server.repo_path())?;
+            let open_store = Arc::clone(open_store);
+            linked_repository_source(
+                Box::new(move || open_store()),
+                metadata.common().to_path_buf(),
+                helper,
+            )
+        }
+        None => helper,
+    };
+    thread::scope(|scope| {
+        let (running, ended) = mpsc::channel::<()>();
+        scope.spawn(move || release_when_cancelled(guard, stop, &ended));
+        let _running = running;
+        let mut session = Session::open(server, credentials, access.known, runtime, stop)?;
+        let done = work(&mut session)?;
+        Ok((done, session.authorization))
+    })
 }
 
 fn release_when_cancelled(
@@ -276,12 +322,23 @@ impl LfsObjectSource for CheckoutObjects {
         objects: &[LfsObject],
         stopped: &AtomicBool,
     ) -> Result<FailedObjects> {
-        let transfer = Arc::new(LfsTransfer::new(server.repo_path(), objects));
+        let transfer = Arc::new(LfsTransfer::new(server.repo_path(), objects, false));
         let _finish = Finish(&transfer);
         (self.reports.started)(Arc::clone(&transfer));
         let fetched = self.fetch_from(server, objects, Stop { stopped, transfer: &transfer });
         transfer.settle(&fetched)?;
         fetched
+    }
+
+    fn upload(
+        &self,
+        server: &Arc<LfsServer>,
+        objects: &[LfsObject],
+        stopped: &AtomicBool,
+    ) -> Result<FailedObjects> {
+        let access =
+            Access { interactive: self.interactive, link: Some(&self.open_store), known: None };
+        crate::lfs_push::upload(access, server, objects, stopped, &self.reports.started)
     }
 
     fn left_as_pointers(&self, repo_path: &Path, files: Vec<LeftPointer>) {
@@ -290,9 +347,9 @@ impl LfsObjectSource for CheckoutObjects {
 }
 
 #[derive(Clone, Copy)]
-struct Stop<'a> {
-    stopped: &'a AtomicBool,
-    transfer: &'a LfsTransfer,
+pub(crate) struct Stop<'a> {
+    pub(crate) stopped: &'a AtomicBool,
+    pub(crate) transfer: &'a LfsTransfer,
 }
 
 impl LfsProgress for Stop<'_> {
@@ -334,9 +391,9 @@ enum Stage {
     Asked,
 }
 
-struct Session<'a> {
+pub(crate) struct Session<'a> {
     server: &'a Arc<LfsServer>,
-    connection: LfsConnection,
+    pub(crate) connection: LfsConnection,
     runtime: &'a Runtime,
     stop: Stop<'a>,
     credentials: Arc<dyn CredentialSource>,
@@ -347,29 +404,23 @@ struct Session<'a> {
 
 impl<'a> Session<'a> {
     fn open(
-        objects: &CheckoutObjects,
         server: &'a Arc<LfsServer>,
-        helper: Arc<dyn CredentialSource>,
+        credentials: Arc<dyn CredentialSource>,
+        known: Option<Arc<Authorization>>,
         runtime: &'a Runtime,
         stop: Stop<'a>,
     ) -> Result<Self> {
-        let (metadata, _) = git_engine::repository_metadata_with_common_pin(server.repo_path())?;
-        let open_store = Arc::clone(&objects.open_store);
         let mut session = Self {
             server,
             connection: LfsConnection::new(Arc::clone(server)),
             runtime,
             stop,
-            credentials: linked_repository_source(
-                Box::new(move || open_store()),
-                metadata.common().to_path_buf(),
-                helper,
-            ),
+            credentials,
             authorization: Arc::new(Authorization::Anonymous),
             stage: Stage::Stored,
             sign_in_failure: None,
         };
-        match objects.known_for(server) {
+        match known {
             Some(known) => {
                 if matches!(*known, Authorization::Ssh(_)) {
                     session.stage = Stage::Ssh;
@@ -480,11 +531,22 @@ impl<'a> Session<'a> {
     }
 
     fn plan(&mut self, objects: &[LfsObject]) -> Result<PlannedDownloads> {
+        self.signed(async |connection, authorization| connection.plan(authorization, objects).await)
+    }
+
+    pub(crate) fn repo_path(&self) -> &str {
+        self.server.repo_path()
+    }
+
+    pub(crate) fn signed<T>(
+        &mut self,
+        request: impl AsyncFn(&LfsConnection, &Authorization) -> Result<T>,
+    ) -> Result<T> {
         if matches!(&*self.authorization, Authorization::Ssh(access) if access.is_expired()) {
             self.sign_in_over_ssh(Stage::Ssh)?;
         }
         loop {
-            let planned = self.block_on(self.connection.plan(&self.authorization, objects));
+            let planned = self.block_on(request(&self.connection, &self.authorization));
             match planned {
                 Err(refused) if is_sign_in_refusal(&refused) => {
                     if !self.after_refusal()? {

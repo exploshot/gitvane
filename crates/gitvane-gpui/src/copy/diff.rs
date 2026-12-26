@@ -60,6 +60,7 @@ pub const IMAGE_LFS_NOT_DOWNLOADED: &str =
 pub const IMAGE_LFS_DAMAGED: &str = "This Git LFS object is damaged";
 pub const LFS_DOWNLOADING: &str = "Downloading";
 pub const LFS_DOWNLOAD_JOB_LABEL: &str = "Download Git LFS file";
+pub const LFS_UPLOAD_JOB_LABEL: &str = "Upload Git LFS files";
 pub const LFS_DOWNLOAD_FAILED: &str = "Could not download the Git LFS file";
 
 pub fn lfs_download_label(bytes: u64) -> String {

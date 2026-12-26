@@ -52,7 +52,9 @@ pub fn install() -> Result<(), Error> {
         Box::new(|| Ok(Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?))),
         std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
         LfsReports {
-            started: Box::new(|transfer| announce(transfer.objects, transfer.bytes)),
+            started: Box::new(|transfer| {
+                announce(transfer.sends, transfer.objects, transfer.bytes)
+            }),
             left: Box::new(|_, files| remember(files)),
         },
     )
@@ -100,10 +102,11 @@ fn shell_word(text: &str) -> String {
     format!("{QUOTE}{}{QUOTE}", text.replace(QUOTE, QUOTED_QUOTE))
 }
 
-fn announce(objects: usize, bytes: u64) {
+fn announce(sends: bool, objects: usize, bytes: u64) {
     if std::io::stderr().is_terminal() {
         let size = bytes.div_ceil(BYTES_PER_MEBIBYTE);
-        eprintln!("downloading {objects} Git LFS files ({size} MiB)");
+        let direction = if sends { "uploading" } else { "downloading" };
+        eprintln!("{direction} {objects} Git LFS files ({size} MiB)");
     }
 }
 

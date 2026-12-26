@@ -21,6 +21,7 @@ use crate::{
     GitEnvironmentPolicy,
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme},
     git_environment::{config_values, optional_config, spawn_error},
+    lfs_push,
     managed_review::{MAX_ADVERTISED_REFS, MAX_ADVERTISEMENT_BYTES},
     pre_push_hook,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
@@ -1761,6 +1762,18 @@ fn push_named_branch_with_checkpoint(
     let refspec =
         validated_push_refspec(&format!("{refspec_prefix}{upload_source}:{destination_ref}"))?;
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
+    if !target.skip_lfs_push {
+        let content = lfs_push::LfsPush {
+            remote_name: Some(&remote_name),
+            url: &session.url,
+            destination_ref: &destination_ref,
+            tip: local_oid,
+            advertised: advertised_oid,
+            environment,
+        };
+        let asked = || checkpoint(TransportCheckpointPhase::PushBeforeUpload);
+        lfs_push::upload_before_push(&repo, &content, &asked)?;
+    }
     let warning = if target.no_verify {
         None
     } else {
@@ -1941,6 +1954,16 @@ pub(crate) fn push_commit_to_url(
         });
     }
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
+    let content = lfs_push::LfsPush {
+        remote_name: None,
+        url: &session.url,
+        destination_ref,
+        tip: oid,
+        advertised: advertised_oid,
+        environment,
+    };
+    let asked = || checkpoint(TransportCheckpointPhase::PushBeforeUpload);
+    lfs_push::upload_before_push(repo, &content, &asked)?;
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     let push_result = {
         let (mut callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Push)?;
@@ -2424,6 +2447,18 @@ pub(crate) fn force_push_ref_under_lease(
         .to_string();
     let context = SshContext::new(repo, GitEnvironmentPolicy::ScrubInherited);
     let session = RemoteSession::open(&url, source, RemoteIntent::Push, context)
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+    let content = lfs_push::LfsPush {
+        remote_name: remote
+            .name()
+            .map_err(|error| git_err(OP_PUSH, error).with_dispatch_phase(DispatchPhase::PreSend))?,
+        url: &url,
+        destination_ref: branch_ref,
+        tip: source_oid,
+        advertised: None,
+        environment: GitEnvironmentPolicy::ScrubInherited,
+    };
+    lfs_push::upload_before_push(repo, &content, &|| Ok(()))
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     {

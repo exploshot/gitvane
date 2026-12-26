@@ -326,6 +326,15 @@ pub fn push_subtree_with_remote(
         )?;
     } else {
         transport_checkpoint(crate::TransportCheckpointPhase::PushBeforeUpload)?;
+        let content = crate::lfs_push::LfsPush {
+            remote_name: None,
+            url: &address,
+            destination_ref: &destination,
+            tip: split,
+            advertised: None,
+            environment,
+        };
+        crate::lfs_push::upload_before_push(&repo, &content, checkpoint)?;
         push_split_ref(PUSH_OPERATION, &repo, &address, &format!("{split}:{destination}"))?;
     }
     checkpoint()?;

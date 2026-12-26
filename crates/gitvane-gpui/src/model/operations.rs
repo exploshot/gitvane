@@ -98,6 +98,9 @@ pub enum OperationAction {
     Resume(usize),
     RecoverContinue(usize),
     RecoverAbort(usize),
+    SessionAbort(usize),
+    ConfirmSessionAbort,
+    CancelSessionAbort,
     Undo,
     Redo,
     ConfirmUndo,
@@ -514,6 +517,32 @@ pub fn recovery_plan(
     Ok(OperationPlan { operations: vec![operation], job, failure })
 }
 
+pub fn session_abort_plan(
+    sessions: &[BranchIntegrationSession],
+    index: usize,
+) -> Result<OperationPlan, OperationRefusal> {
+    let session = sessions
+        .get(index)
+        .filter(|session| session.unavailable_reason.is_none())
+        .ok_or(OperationRefusal::SessionUnavailable)?;
+    let request = session.request.clone();
+    let operation = match (session.pause.clone(), session.source_worktree_path.clone()) {
+        (Some(pause), Some(source_worktree_path)) => {
+            MutationOperation::AbortBranchIntegrationRebase { source_worktree_path, request, pause }
+        }
+        (None, None) => MutationOperation::AbortBranchIntegrationMerge {
+            worktree_path: session.worktree_path.clone(),
+            request,
+        },
+        _ => return Err(OperationRefusal::SessionUnavailable),
+    };
+    Ok(OperationPlan {
+        operations: vec![operation],
+        job: copy::JOB_ABORTING,
+        failure: copy::ABORT_FAILED,
+    })
+}
+
 impl OperationPlan {
     pub fn with_merge_message(mut self, written: Option<String>) -> Self {
         for operation in &mut self.operations {
@@ -807,6 +836,7 @@ pub struct OperationsModel {
     pub rebase: Option<RebaseDraft>,
     pub replacement: Option<RebaseDraft>,
     pub abort_confirmation: Option<usize>,
+    pub session_abort: Option<usize>,
     pub confirming_abort: bool,
     pub build_epoch: u32,
     conflicts_epoch: u64,
@@ -835,6 +865,7 @@ impl OperationsModel {
         self.dialog = None;
         self.conflicts_leave_confirm = false;
         self.abort_confirmation = None;
+        self.session_abort = None;
         self.confirming_abort = false;
         self.discard_rebase();
     }

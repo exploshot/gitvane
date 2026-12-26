@@ -33,10 +33,11 @@ use crate::element_ids::{
     REBASE_CANCEL_ID, REBASE_HEAD_ID, REBASE_KEEP_ID, REBASE_NEXT_ID, REBASE_PANEL_SELECTOR,
     REBASE_PREVIEW_SELECTOR, REBASE_PREVIOUS_ID, REBASE_REPLACE_ID, REBASE_REPLACEMENT_SELECTOR,
     REBASE_UPSTREAM_ID, RECOVERIES_PANEL_SELECTOR, SCROLL_FRAME_SUFFIX,
-    SEQUENCE_ABORT_CONFIRMATION, SESSIONS_PANEL_SELECTOR, conflict_file_id, conflict_hunk_id,
-    conflict_hunk_line_id, conflict_overview_tick_id, conflict_pane_id,
-    conflict_pick_lines_selector, integration_choice_id, operation_button_id, recovery_abort_id,
-    recovery_close_id, recovery_continue_id, session_resume_id,
+    SEQUENCE_ABORT_CONFIRMATION, SESSION_ABORT_CONFIRMATION, SESSIONS_PANEL_SELECTOR,
+    conflict_file_id, conflict_hunk_id, conflict_hunk_line_id, conflict_overview_tick_id,
+    conflict_pane_id, conflict_pick_lines_selector, integration_choice_id, operation_button_id,
+    recovery_abort_id, recovery_close_id, recovery_continue_id, session_abort_id,
+    session_resume_id,
 };
 use crate::model::{
     BoundsField, ConflictCase, ConflictFile, ConflictSide, ConflictsModel, ConsequenceView,
@@ -205,25 +206,53 @@ fn moved_commits(dialog: &IntegrationDialog, on_action: &ActionHandler<Operation
 fn recovery_panel(selector: &'static str, title: &'static str, rows: Vec<Div>) -> Div {
     panel_frame(selector).child(section_title(title)).children(rows)
 }
-pub fn recovered_sessions(rows: &[SessionRow], on_action: &ActionHandler<OperationAction>) -> Div {
+pub fn recovered_sessions(
+    rows: &[SessionRow],
+    confirming: Option<usize>,
+    on_action: &ActionHandler<OperationAction>,
+) -> Div {
     recovery_panel(
         SESSIONS_PANEL_SELECTOR,
         copy::SESSIONS_TITLE,
-        rows.iter()
-            .map(|row| {
-                let control = if row.resumable {
-                    text_action(
-                        session_resume_id(row.index),
-                        copy::RESUME,
-                        press(action_click(on_action, OperationAction::Resume(row.index))),
-                    )
-                    .into_any_element()
-                } else {
-                    muted_text(copy::SESSION_UNAVAILABLE).into_any_element()
-                };
-                recovery_row(SharedString::from(row.label.clone()), vec![control])
-            })
-            .collect(),
+        rows.iter().map(|row| session_block(row, confirming, on_action)).collect(),
+    )
+}
+
+fn session_block(
+    row: &SessionRow,
+    confirming: Option<usize>,
+    on_action: &ActionHandler<OperationAction>,
+) -> Div {
+    let controls = if row.resumable {
+        vec![
+            text_action(
+                session_resume_id(row.index),
+                copy::RESUME,
+                press(action_click(on_action, OperationAction::Resume(row.index))),
+            )
+            .into_any_element(),
+            text_action(
+                session_abort_id(row.index),
+                copy::OPS_ABORT,
+                press(action_click(on_action, OperationAction::SessionAbort(row.index))),
+            )
+            .into_any_element(),
+        ]
+    } else {
+        vec![muted_text(copy::SESSION_UNAVAILABLE).into_any_element()]
+    };
+    v_flex().child(recovery_row(SharedString::from(row.label.clone()), controls)).children(
+        (confirming == Some(row.index)).then(|| {
+            discard_confirmation(
+                SESSION_ABORT_CONFIRMATION,
+                copy::SESSION_ABORT_TITLE,
+                &row.label,
+                copy::SESSION_ABORT_WARNING,
+                copy::REBASE_ABORT_CONFIRM,
+                Box::new(action_click(on_action, OperationAction::ConfirmSessionAbort)),
+                Box::new(action_click(on_action, OperationAction::CancelSessionAbort)),
+            )
+        }),
     )
 }
 
@@ -704,7 +733,15 @@ pub fn conflicts_panel(
     let Some(selected) = model.selected() else {
         return panel_frame(CONFLICTS_PANEL_SELECTOR)
             .child(header)
-            .child(empty_state(copy::CONFLICTS_EMPTY, None, CONFLICTS_EMPTY_SELECTOR))
+            .child(empty_state(
+                if model.can_submit() {
+                    copy::CONFLICTS_ONLY_CONTINUE
+                } else {
+                    copy::CONFLICTS_EMPTY
+                },
+                None,
+                CONFLICTS_EMPTY_SELECTOR,
+            ))
             .child(layout::row(layout::LOOSE).child(conflict_submit(model, on_action)).child(
                 text_action(
                     CONFLICTS_CLOSE_ID,

@@ -28,7 +28,7 @@ use crate::model::{
     ReorderOutcome, ReorderReason, StepMove, classify_results, discard_capture, discard_summary,
     ends_conflicts, finish_plan, integration_leftover, merge_local_changes,
     mutation_unavailable_reason, recovery_plan, recovery_rows, reorder_block, save_required_plan,
-    session_from_outcome, session_rows, submit_plan, syntax_language,
+    session_abort_plan, session_from_outcome, session_rows, submit_plan, syntax_language,
 };
 use crate::organisms::{
     conflicts_leave_modal, conflicts_panel, integration_dialog, operations_toolbar, paused_rebases,
@@ -79,6 +79,7 @@ impl RepositoryView {
             match outcome {
                 Ok(sessions) => {
                     view.operations.sessions = sessions;
+                    view.operations.session_abort = None;
                 }
                 Err(error) => view.report_operation_error(copy::SESSIONS_LOAD_FAILED, &error, cx),
             }
@@ -120,6 +121,14 @@ impl RepositoryView {
             OperationAction::Resume(index) => {
                 if let Some(session) = self.operations.sessions.get(index).cloned() {
                     self.replace_conflicts(ConflictScope::Session(Box::new(session)), cx);
+                }
+            }
+            OperationAction::SessionAbort(index) => self.operations.session_abort = Some(index),
+            OperationAction::CancelSessionAbort => self.operations.session_abort = None,
+            OperationAction::ConfirmSessionAbort => {
+                if let Some(index) = self.operations.session_abort.take() {
+                    let plan = session_abort_plan(&self.operations.sessions, index);
+                    self.run_plan(Some(plan), cx);
                 }
             }
             OperationAction::RecoverContinue(index) => {
@@ -1169,6 +1178,7 @@ impl RepositoryView {
             });
             let fresh = fresh.cloned();
             view.operations.sessions = sessions;
+            view.operations.session_abort = None;
             let shown = view.operations.conflicts.as_ref().map(ConflictsModel::scope);
             if shown != Some(&ConflictScope::Session(open)) {
                 return;
@@ -1539,7 +1549,11 @@ impl RepositoryView {
             ));
         }
         if !self.operations.sessions.is_empty() {
-            panels.push(recovered_sessions(&session_rows(&self.operations.sessions), &handler));
+            panels.push(recovered_sessions(
+                &session_rows(&self.operations.sessions),
+                self.operations.session_abort,
+                &handler,
+            ));
         }
         panels
     }

@@ -7,7 +7,7 @@ use gitvane_gpui::model::{
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
     OperationRefusal, OperationsModel, RebaseDraft, ReorderOutcome, ReorderReason, RepositoryData,
     StepMove, classify_results, ends_conflicts, finish_plan, merge_local_changes,
-    mutation_unavailable_reason, recovery_plan, submit_plan,
+    mutation_unavailable_reason, recovery_plan, session_abort_plan, submit_plan,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::history_reorder::{
@@ -391,6 +391,37 @@ fn a_solved_session_rebase_submits_only_the_continue() {
         plan.operations.as_slice(),
         [MutationOperation::ContinueBranchIntegrationRebase { .. }]
     ));
+}
+
+// see NGG-4439
+#[test]
+fn a_recovered_session_aborts_its_own_kind_of_integration() {
+    let sessions = [
+        session(
+            BranchIntegrationOperation::Rebase,
+            Some(pause()),
+            Some("/worktrees/source".to_owned()),
+            None,
+        ),
+        session(BranchIntegrationOperation::Merge, None, None, None),
+        session(
+            BranchIntegrationOperation::Merge,
+            None,
+            None,
+            Some(WorktreeUnavailableReason::Missing),
+        ),
+    ];
+    let abort = |index| session_abort_plan(&sessions, index).map(|plan| plan.operations);
+
+    assert!(matches!(
+        abort(0).expect("rebase").as_slice(),
+        [MutationOperation::AbortBranchIntegrationRebase { .. }]
+    ));
+    assert!(matches!(
+        abort(1).expect("merge").as_slice(),
+        [MutationOperation::AbortBranchIntegrationMerge { .. }]
+    ));
+    assert_eq!(abort(2).unwrap_err(), OperationRefusal::SessionUnavailable);
 }
 
 #[test]

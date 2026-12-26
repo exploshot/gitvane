@@ -92,9 +92,13 @@ pub const BLOCK_REBASE_LIMIT: &str = "Too many commits to rebase";
 pub const SESSIONS_TITLE: &str = "Recovered integrations";
 pub const RECOVERIES_TITLE: &str = "Paused rebases";
 pub const SESSION_UNAVAILABLE: &str = "Worktree unavailable";
+pub const SESSION_ABORT_TITLE: &str = "Abort this integration?";
+pub const SESSION_ABORT_WARNING: &str = "Conflicts solved so far are discarded. The branches stay where they were before the integration.";
 
 pub const CONFLICTS_TITLE: &str = "Resolve conflicts";
 pub const CONFLICTS_EMPTY: &str = "No conflicted files";
+pub const CONFLICTS_ONLY_CONTINUE: &str =
+    "Every conflict is solved. Only Continue is left: press Apply resolutions.";
 pub const CONFLICT_OURS: &str = "Ours";
 pub const CONFLICT_THEIRS: &str = "Theirs";
 pub const CONFLICT_RESULT: &str = "Result";

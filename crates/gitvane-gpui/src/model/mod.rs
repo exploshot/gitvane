@@ -572,8 +572,8 @@ pub use operations::{
     OperationAction, OperationContext, OperationOutcome, OperationPlan, OperationRefusal,
     OperationsModel, RebaseTyped, RecoveryRow, SessionRow, block_line, classify_results,
     ends_conflicts, finish_plan, integration_commits_line, integration_label, integration_leftover,
-    integration_slug, merge_local_changes, recovery_plan, recovery_rows, session_from_outcome,
-    session_rows, submit_plan,
+    integration_slug, merge_local_changes, recovery_plan, recovery_rows, session_abort_plan,
+    session_from_outcome, session_rows, submit_plan,
 };
 pub use outbox_conflicts::{OutboxConflictView, OutboxIntent, OutboxKey, OutboxList, review_waits};
 pub use ownership_gaps::{

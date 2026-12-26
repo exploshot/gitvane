@@ -902,6 +902,11 @@ pub const SEQUENCE_ABORT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: "sequence-abort-cancel",
     selector: "sequence-abort-confirmation",
 };
+pub const SESSION_ABORT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "session-abort-confirm",
+    cancel_id: "session-abort-cancel",
+    selector: "session-abort-confirmation",
+};
 pub const BISECT_STOP_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: "bisect-stop-confirm",
     cancel_id: "bisect-stop-cancel",
@@ -1074,6 +1079,7 @@ prefixed_id!(recovery_continue_id, RECOVERY_CONTINUE_PREFIX = "recovery-continue
 prefixed_id!(recovery_abort_id, RECOVERY_ABORT_PREFIX = "recovery-abort-", usize);
 prefixed_id!(recovery_close_id, RECOVERY_CLOSE_PREFIX = "recovery-close-", usize);
 prefixed_id!(session_resume_id, SESSION_RESUME_PREFIX = "session-resume-", usize);
+prefixed_id!(session_abort_id, SESSION_ABORT_PREFIX = "session-abort-", usize);
 prefixed_id!(conflict_file_id, CONFLICT_FILE_PREFIX = "conflict-file-", usize);
 formatted_id!(conflict_hunk_id(index: usize, slug: &str) -> SharedString, "{CONFLICT_HUNK_PREFIX}{index}-{slug}");
 formatted_id!(conflict_pick_lines_selector(side: &str) -> String, "{CONFLICT_PICK_LINES_PREFIX}{side}");

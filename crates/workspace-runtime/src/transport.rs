@@ -19,6 +19,8 @@ mod wire;
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const PEER_UNRESOLVED: &str = "team document sync has no resolved peer";
 const RESULT_MISMATCH: &str = "repository transport response does not match its operation";
+const SOURCE_NOT_GRANTED: &str =
+    "the submodule address changed after it was checked; start the update again";
 const SETTLEMENT_OPERATION: &str = "repository_mutation";
 #[derive(Debug, Clone)]
 pub enum TransportOperation {
@@ -116,6 +118,12 @@ impl TransportResult {
         )
     }
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubmoduleSource {
+    Granted(String),
+    NetworkOnly,
+}
+
 pub struct TransportRequest {
     pub path: PathBuf,
     pub operation: TransportOperation,
@@ -155,6 +163,7 @@ pub struct TransportAuthority {
     vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
     data_dir: PathBuf,
     process_limit: Option<std::time::Duration>,
+    submodule_source: Option<SubmoduleSource>,
 }
 impl TransportAuthority {
     pub fn new(
@@ -172,10 +181,15 @@ impl TransportAuthority {
             vault,
             data_dir,
             process_limit: None,
+            submodule_source: None,
         }
     }
     pub fn with_process_limit(mut self, limit: Option<std::time::Duration>) -> Self {
         self.process_limit = limit;
+        self
+    }
+    pub fn with_submodule_source(mut self, source: Option<SubmoduleSource>) -> Self {
+        self.submodule_source = source;
         self
     }
     pub fn with_publication_admission(mut self, admission: Arc<RepositoryAdmission>) -> Self {
@@ -213,6 +227,7 @@ where
         vault,
         data_dir,
         process_limit,
+        submodule_source,
     } = authority;
     let team_peer = match &operation {
         TransportOperation::TeamDocumentSync { request } => Some(TeamPeer {
@@ -285,7 +300,12 @@ where
                             credentials.as_ref(),
                             &context,
                             environment,
-                            DispatchScope { data_dir: &data_dir, team_peer, vault: vault.as_ref() },
+                            DispatchScope {
+                                data_dir: &data_dir,
+                                team_peer,
+                                vault: vault.as_ref(),
+                                submodule_source: submodule_source.as_ref(),
+                            },
                             &checkpoint,
                         );
                         if let Some(pending) = pending.take() {
@@ -393,6 +413,25 @@ struct DispatchScope<'a> {
     data_dir: &'a Path,
     team_peer: Option<TeamPeer>,
     vault: &'a dyn team_docs::KeyVault,
+    submodule_source: Option<&'a SubmoduleSource>,
+}
+
+fn granted_submodule_source<'a>(
+    path: &str,
+    submodule_path: &str,
+    source: Option<&'a SubmoduleSource>,
+) -> Result<Option<&'a str>, Error> {
+    match source {
+        None => Ok(None),
+        Some(SubmoduleSource::Granted(folder)) => Ok(Some(folder.as_str())),
+        Some(SubmoduleSource::NetworkOnly) => {
+            let address = git_engine::submodule_fetch_source(path, submodule_path)?;
+            if git_engine::remote_credential_identity(&address)?.is_none() {
+                return Err(Error::Validation { reason: SOURCE_NOT_GRANTED.to_owned() });
+            }
+            Ok(None)
+        }
+    }
 }
 
 fn dispatch_transport(
@@ -404,7 +443,7 @@ fn dispatch_transport(
     scope: DispatchScope<'_>,
     authority: &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<TransportResult, Error> {
-    let DispatchScope { data_dir, team_peer, vault } = scope;
+    let DispatchScope { data_dir, team_peer, vault, submodule_source } = scope;
     authority(git_engine::TransportCheckpointPhase::BeforeDispatch)?;
     let abort_conflicts = matches!(&operation, TransportOperation::PullAbortingConflicts { .. });
     let changes = match &operation {
@@ -442,10 +481,11 @@ fn dispatch_transport(
                 std::path::Path::new(path),
                 std::path::Path::new(&submodule_path),
             )?;
+            let granted = granted_submodule_source(path, &submodule_path, submodule_source)?;
             git_engine::update_submodule_with_credentials(
                 path,
                 &submodule_path,
-                None,
+                granted,
                 credentials,
                 authority,
             )

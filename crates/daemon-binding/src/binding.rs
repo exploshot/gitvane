@@ -43,7 +43,7 @@ use workspace_runtime::repository_operation::remote_job_id;
 pub use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::repository_registry::RegisteredRepository;
 use workspace_runtime::transport::{
-    TransportAuthority, TransportOperation, execute_admitted_guarded_transport,
+    SubmoduleSource, TransportAuthority, TransportOperation, execute_admitted_guarded_transport,
 };
 use workspace_runtime::worker_control::{
     listed_worker, request_worker_stop, worker_owner_present, worker_stop_requested,
@@ -75,6 +75,7 @@ use providers_remote::{
 use serde::Serialize;
 use shared_errors::{AgentRunError, Error, Result, RunHostUnavailableReason};
 use shared_types::endpoint::{FILE_SCHEME, parse_repository_endpoint};
+use shared_types::is_relative_address;
 use shared_types::remote_catalog::{
     CatalogMethod, GrantedRepository, MAX_GRANTED_REPOSITORIES, RepositoryGrants,
 };

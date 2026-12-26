@@ -590,7 +590,22 @@ impl DaemonReadBinding {
     ) -> Result<Option<(GrantOperation, String)>> {
         let url = match operation {
             RepositoryOperation::Transport(TransportOperation::AddSubmodule { request }) => {
-                Some(request.url.clone())
+                let resolved = submodule_address(destination, &request.url)?;
+                Some(request.resolved_url.get_or_insert(resolved).clone())
+            }
+            RepositoryOperation::Transport(TransportOperation::UpdateSubmodule {
+                submodule_path,
+            }) => {
+                let repository = submodule_repository(destination, submodule_path)?;
+                Some(git_engine::submodule_fetch_source(repository, submodule_path)?)
+            }
+            RepositoryOperation::Mutation(MutationOperation::SetSubmoduleUrl {
+                url,
+                resolved_url,
+                ..
+            }) => {
+                let resolved = submodule_address(destination, url)?;
+                Some(resolved_url.get_or_insert(resolved).clone())
             }
             RepositoryOperation::Transport(TransportOperation::AddSubtree { request }) => {
                 Some(subtree_source_url(
@@ -616,13 +631,7 @@ impl DaemonReadBinding {
             RepositoryOperation::Mutation(MutationOperation::UpdateSubmoduleToRecordedCommit {
                 submodule_path,
             }) => {
-                let path = destination.admission.canonical();
-                workspace_runtime::subproject_path::validate_subproject_path(
-                    path,
-                    Path::new(submodule_path),
-                )?;
-                let repository =
-                    path.to_str().ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?;
+                let repository = submodule_repository(destination, submodule_path)?;
                 Some(
                     git_engine::submodule_update_source(repository, submodule_path)?
                         .ok_or_else(|| refusal(LOCAL_SOURCE_REFUSED))?,
@@ -1011,4 +1020,21 @@ async fn drain_counter(drained: &Notify, counter: &AtomicUsize) {
         }
         notified.await;
     }
+}
+
+fn repository_text(destination: &Grant) -> Result<&str> {
+    destination.admission.canonical().to_str().ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))
+}
+
+fn submodule_repository<'a>(destination: &'a Grant, submodule_path: &str) -> Result<&'a str> {
+    workspace_runtime::subproject_path::validate_subproject_path(
+        destination.admission.canonical(),
+        Path::new(submodule_path),
+    )?;
+    repository_text(destination)
+}
+
+fn submodule_address(destination: &Grant, address: &str) -> Result<String> {
+    let resolved = git_engine::submodule_address(repository_text(destination)?, address)?;
+    Ok(resolved.as_str().to_owned())
 }

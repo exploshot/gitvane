@@ -13,7 +13,8 @@ use shared_types::{
     SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata,
     SubmoduleOpenFailure, SubmodulePin, SubmodulePresence, SubmoduleRefusal, SubmoduleUrlScheme,
     SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest, SubtreePushRequest,
-    Worktree, WorktreeRemoveWithBranchRequest, WorktreeUnavailableReason,
+    Worktree, WorktreeRemoveWithBranchRequest, WorktreeUnavailableReason, is_relative_address,
+    resolve_address,
 };
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::team_document_sync::TeamDocumentSyncRequest;
@@ -283,6 +284,7 @@ super::enum_metadata! {
         NoSplitCommit => (copy::REFUSAL_NO_SPLIT_COMMIT,),
         SubtreeSpec => (copy::REFUSAL_SUBTREE_SPEC,),
         SubmoduleSpec => (copy::REFUSAL_SUBMODULE_SPEC,),
+        SubmoduleAddress => (copy::REFUSAL_SUBMODULE_ADDRESS,),
         TeamDocumentSpec => (copy::REFUSAL_TEAM_DOCUMENT_SPEC,),
         PushBranchRequired => (copy::REFUSAL_SUBTREE_PUSH_BRANCH,),
         RemoteSpec => (copy::REFUSAL_REMOTE_SPEC,),
@@ -800,12 +802,12 @@ impl ManagementModel {
 
     pub fn submodule_inspector(&self) -> Option<SubmoduleInspectorView> {
         let (index, entry, checkout) = self.inspected()?;
-        Some(inspector_view(index, entry, checkout))
+        Some(inspector_view(index, entry, checkout, self.address_base()))
     }
 
     pub fn inspector_copy(&self, field: usize) -> Option<String> {
         let (_, entry, checkout) = self.inspected()?;
-        inspector_fields(entry, checkout).into_iter().nth(field)?.copy
+        inspector_fields(entry, checkout, self.address_base()).into_iter().nth(field)?.copy
     }
 
     pub fn set_subtrees(&mut self, listing: Listing<SubtreeListing>) {
@@ -1577,17 +1579,35 @@ impl ManagementModel {
         self.submodule_form.as_ref()
     }
 
+    fn address_base(&self) -> Option<&str> {
+        self.submodules.as_ref()?.listed()?.address_base.as_deref()
+    }
+
+    pub fn submodule_address_preview(&self) -> Option<String> {
+        self.submodule_form.as_ref()?;
+        let written = self.drafts[PRIMARY_FIELD].trim();
+        is_relative_address(written).then(|| resolution_line(self.address_base(), written))
+    }
+
     pub fn submit_submodule_form(&self) -> Result<SubmoduleSubmission, ManagementRefusal> {
         let url = self.drafts[PRIMARY_FIELD].trim().to_owned();
         if url.is_empty() {
             return Err(ManagementRefusal::SubmoduleSpec);
         }
+        let resolved_url = if is_relative_address(&url) {
+            let resolved = resolve_address(self.address_base(), &url)
+                .map_err(|_| ManagementRefusal::SubmoduleAddress)?;
+            Some(resolved.as_str().to_owned())
+        } else {
+            None
+        };
         match self.submodule_form.as_ref() {
             Some(SubmoduleForm::Address { path }) => {
                 Ok(SubmoduleSubmission::Address(ManagementPlan {
                     operation: MutationOperation::SetSubmoduleUrl {
                         submodule_path: path.clone(),
                         url,
+                        resolved_url,
                     },
                     job: copy::JOB_CHANGING_SUBMODULE_URL,
                     failure: copy::SUBMODULE_URL_FAILED,
@@ -1603,6 +1623,7 @@ impl ManagementModel {
                     url,
                     path: path.to_owned(),
                     branch: (!branch.is_empty()).then(|| branch.to_owned()),
+                    resolved_url,
                 };
                 Ok(SubmoduleSubmission::Add(RequestPlan {
                     request: TransportOperation::AddSubmodule { request },
@@ -2216,6 +2237,21 @@ fn submodule_row(index: usize, entry: &SubmoduleEntry) -> ManagementRow {
     }
 }
 
+fn resolution_line(base: Option<&str>, written: &str) -> String {
+    match resolve_address(base, written) {
+        Ok(resolved) => resolved.as_str().to_owned(),
+        Err(_) => copy::SUBMODULE_ADDRESS_UNRESOLVED.to_owned(),
+    }
+}
+
+fn resolved_field(metadata: &SubmoduleMetadata, base: Option<&str>) -> Option<InspectorField> {
+    let SubmoduleMetadata::Configured { url: Some(url), .. } = metadata else {
+        return None;
+    };
+    is_relative_address(&url.display)
+        .then(|| plain_field(copy::SUBMODULE_FIELD_RESOLVED, resolution_line(base, &url.display)))
+}
+
 fn plain_field(label: &'static str, text: impl Into<String>) -> InspectorField {
     InspectorField { label, value: text.into(), copy: None }
 }
@@ -2359,9 +2395,15 @@ fn inspector_actions(
     .collect()
 }
 
-fn inspector_fields(entry: &SubmoduleEntry, checkout: &SubmoduleCheckout) -> Vec<InspectorField> {
-    [url_field(&entry.metadata), pin_field(copy::SUBMODULE_FIELD_HEAD_PIN, &entry.head_pin)]
+fn inspector_fields(
+    entry: &SubmoduleEntry,
+    checkout: &SubmoduleCheckout,
+    address_base: Option<&str>,
+) -> Vec<InspectorField> {
+    [url_field(&entry.metadata)]
         .into_iter()
+        .chain(resolved_field(&entry.metadata, address_base))
+        .chain([pin_field(copy::SUBMODULE_FIELD_HEAD_PIN, &entry.head_pin)])
         .chain(index_pin_fields(&entry.index_pin))
         .chain([plain_field(copy::SUBMODULE_FIELD_PRESENCE, presence_line(&entry.presence))])
         .chain(checkout_fields(checkout))
@@ -2372,6 +2414,7 @@ fn inspector_view(
     index: usize,
     entry: &SubmoduleEntry,
     checkout: &SubmoduleCheckout,
+    address_base: Option<&str>,
 ) -> SubmoduleInspectorView {
     let subtitle = match &entry.metadata {
         SubmoduleMetadata::Configured { name, .. } => copy::declared_name(name),
@@ -2380,7 +2423,7 @@ fn inspector_view(
     SubmoduleInspectorView {
         path: entry.path.clone(),
         subtitle,
-        fields: inspector_fields(entry, checkout),
+        fields: inspector_fields(entry, checkout, address_base),
         actions: inspector_actions(index, entry, checkout),
         head_pin: match &entry.head_pin {
             SubmodulePin::Pinned { oid } => Some(oid.clone()),

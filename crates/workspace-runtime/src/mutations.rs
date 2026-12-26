@@ -435,6 +435,7 @@ pub enum MutationOperation {
     SetSubmoduleUrl {
         submodule_path: String,
         url: String,
+        resolved_url: Option<String>,
     },
     RemoveSubmodule {
         submodule_path: String,
@@ -2104,12 +2105,12 @@ fn dispatch_mutation(
             git_engine::sync_submodule_url(path, &submodule_path)
                 .map(MutationResult::SyncSubmoduleUrl)
         }
-        MutationOperation::SetSubmoduleUrl { submodule_path, url } => {
+        MutationOperation::SetSubmoduleUrl { submodule_path, url, resolved_url } => {
             crate::subproject_path::validate_subproject_path(
                 Path::new(path),
                 Path::new(&submodule_path),
             )?;
-            git_engine::set_submodule_url(path, &submodule_path, &url)
+            git_engine::set_submodule_url(path, &submodule_path, &url, resolved_url.as_deref())
                 .map(MutationResult::SetSubmoduleUrl)
         }
         MutationOperation::UpdateSubmoduleToRecordedCommit { submodule_path } => {

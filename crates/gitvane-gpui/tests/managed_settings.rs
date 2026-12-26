@@ -358,6 +358,7 @@ fn engine_rows_disable_push_on_a_detached_head() {
             entries: Vec::new(),
             truncation: None,
             issues: Vec::new(),
+            address_base: None,
         }),
         subtrees: Listing::Listed(SubtreeListing {
             entries: Vec::new(),

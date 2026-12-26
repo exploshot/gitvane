@@ -109,6 +109,7 @@ fn data() -> RepositoryData {
             entries: vec![submodule("vendor/lib", Some("lib")), submodule("vendor/raw", None)],
             truncation: None,
             issues: Vec::new(),
+            address_base: None,
         }),
         subtrees: Listing::Listed(SubtreeListing {
             entries: vec![subtree("crates/shared"), subtree("docs/theme")],

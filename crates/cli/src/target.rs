@@ -1767,7 +1767,8 @@ impl Local {
                 };
             }
             TransportOperation::AddSubmodule { request } => {
-                return match git_engine::remote_credential_identity(&request.url)? {
+                let address = git_engine::submodule_address(path, &request.url)?;
+                return match git_engine::remote_credential_identity(address.as_str())? {
                     Some(remote) => {
                         Ok(Some(Arc::new(token.source(remote, git_engine::RemoteIntent::Fetch)?)))
                     }

@@ -364,6 +364,7 @@ pub use stack::{
 };
 
 pub mod submodule;
+pub mod submodule_address;
 
 pub use submodule::{
     LeftBehind, SubmoduleAddRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleDirtyUnknown,
@@ -371,6 +372,8 @@ pub use submodule::{
     SubmoduleIssueReason, SubmoduleListing, SubmoduleMetadata, SubmoduleOpenFailure, SubmodulePin,
     SubmodulePresence, SubmoduleRefusal, SubmoduleTruncation, SubmoduleUrl, SubmoduleUrlScheme,
 };
+
+pub use submodule_address::{address_without_secrets, is_relative_address, resolve_address};
 
 pub mod subtree;
 

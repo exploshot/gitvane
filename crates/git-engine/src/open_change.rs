@@ -82,6 +82,13 @@ impl IndexLock {
     }
 }
 
+pub(crate) fn require_not_ending(operation: &'static str) -> Result<(), Error> {
+    if is_ending() {
+        return Err(Error::Git { operation, detail: STOPPING.to_owned() });
+    }
+    Ok(())
+}
+
 pub fn is_ending() -> bool {
     ENDING.load(Ordering::SeqCst)
 }

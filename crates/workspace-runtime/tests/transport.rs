@@ -210,6 +210,7 @@ async fn a_submodule_add_runs_through_the_guarded_transport() {
             url: source_path.to_str().unwrap().to_owned(),
             path: "vendor/lib".to_owned(),
             branch: Some("main".to_owned()),
+            resolved_url: None,
         },
     };
     let wire = serde_json::to_string(&add).unwrap();

@@ -159,6 +159,8 @@ pub const JOB_ADDING_SUBMODULE: &str = "Adding submodule";
 pub const SUBMODULE_ADD_FAILED: &str = "Could not add the submodule";
 pub const JOB_CHANGING_SUBMODULE_URL: &str = "Changing submodule address";
 pub const SUBMODULE_URL_FAILED: &str = "Could not change the submodule address";
+pub const REFUSAL_SUBMODULE_ADDRESS: &str =
+    "This relative address cannot be resolved against the remote";
 pub const REFUSAL_SUBMODULE_SPEC: &str = "Enter an address and a folder";
 pub const SUBMODULE_UPDATE: &str = "Update";
 pub const SUBMODULE_OPEN: &str = "Open";
@@ -205,6 +207,8 @@ const DIRTY_UNTRACKED: &str = "untracked";
 pub const SUBMODULE_DIRTY_UNKNOWN: &str = "Dirty state unknown";
 pub const SUBMODULE_AVAILABLE: &str = "Available";
 pub const SUBMODULE_FIELD_URL: &str = "URL";
+pub const SUBMODULE_FIELD_RESOLVED: &str = "Resolves to";
+pub const SUBMODULE_ADDRESS_UNRESOLVED: &str = "nothing yet";
 pub const SUBMODULE_FIELD_HEAD_PIN: &str = "HEAD pin";
 pub const SUBMODULE_FIELD_INDEX_PIN: &str = "Index pin";
 pub const SUBMODULE_FIELD_BASE: &str = "Base";

@@ -115,6 +115,8 @@ mod stack_contract;
 mod stack_resolution_tier_contract;
 #[path = "../stack_submission_contract.rs"]
 mod stack_submission_contract;
+#[path = "../submodule_address.rs"]
+mod submodule_address;
 #[path = "../tag_push_contract.rs"]
 mod tag_push_contract;
 #[path = "../team_membership.rs"]

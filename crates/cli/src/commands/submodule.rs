@@ -8,6 +8,7 @@ use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{
     LeftBehind, SubmoduleAddRequest, SubmoduleCheckout, SubmoduleHead, SubmoduleListing,
+    SubmoduleMetadata, SubmoduleUrlScheme, is_relative_address, resolve_address,
 };
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -34,6 +35,7 @@ const SET_URL_COMPLETE: &str = "Changed the URL of submodule";
 const UPDATE_COMPLETE: &str = "Updated submodule";
 const REMOVE_COMPLETE: &str = "Removed submodule";
 const CHECKOUT_COMPLETE: &str = "Checked out submodule commit in";
+const RESOLVED_ADDRESS: &str = "Resolved address";
 const MORE_HISTORY: &str = "More history available; raise --limit.\n";
 const HEAD_UNAVAILABLE: &str = "submodule has no checked-out head";
 const TOKEN_MCP_UNSUPPORTED: &str = "token flags are unavailable for MCP submodule updates";
@@ -214,18 +216,21 @@ pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Resul
             add(target, url, path, branch, &token).await
         }
         SubmoduleCommand::SetUrl { path, url } => {
+            let resolved_url = announce_resolved(target, &url, SET_URL_COMMAND).await?;
             mutate(target, path, SET_URL_COMMAND, SET_URL_COMPLETE, mcp, |submodule_path| {
-                MutationOperation::SetSubmoduleUrl { submodule_path, url }
+                MutationOperation::SetSubmoduleUrl { submodule_path, url, resolved_url }
             })
             .await
         }
         SubmoduleCommand::Sync { path } => {
+            announce_recorded(target, &path, SYNC_URL_COMMAND).await?;
             mutate(target, path, SYNC_URL_COMMAND, SYNC_URL_COMPLETE, mcp, |submodule_path| {
                 MutationOperation::SyncSubmoduleUrl { submodule_path }
             })
             .await
         }
         SubmoduleCommand::Update { path, token } => {
+            announce_recorded(target, &path, UPDATE_COMMAND).await?;
             if mcp {
                 if token.selected() {
                     return Err(
@@ -298,6 +303,47 @@ async fn update(target: &Target, path: String, token: &TokenArgs) -> Result<Outp
     )
 }
 
+async fn listing(target: &Target, command: &'static str) -> Result<SubmoduleListing, Failure> {
+    let result = target.read(ReadOperation::Submodules {}).await?;
+    expect_read!(&result, Submodules(listing), command);
+    Ok(listing.clone())
+}
+
+fn announce(base: Option<&str>, written: &str) -> Result<String, Failure> {
+    let resolved = resolve_address(base, written)?;
+    eprintln!("{RESOLVED_ADDRESS}: {}", crate::output::terminal_safe_field(resolved.as_str()));
+    Ok(resolved.as_str().to_owned())
+}
+
+async fn announce_resolved(
+    target: &Target,
+    written: &str,
+    command: &'static str,
+) -> Result<Option<String>, Failure> {
+    if !is_relative_address(written) {
+        return Ok(None);
+    }
+    let listing = listing(target, command).await?;
+    announce(listing.address_base.as_deref(), written).map(Some)
+}
+
+async fn announce_recorded(
+    target: &Target,
+    path: &str,
+    command: &'static str,
+) -> Result<(), Failure> {
+    let submodule_path = target.subproject_path_argument(path)?;
+    let listing = listing(target, command).await?;
+    let recorded = listing.entries.iter().find(|entry| entry.path == submodule_path);
+    if let Some(SubmoduleMetadata::Configured { url: Some(url), .. }) =
+        recorded.map(|entry| &entry.metadata)
+        && url.scheme == SubmoduleUrlScheme::Relative
+    {
+        announce(listing.address_base.as_deref(), &url.display)?;
+    }
+    Ok(())
+}
+
 async fn add(
     target: &Target,
     url: String,
@@ -306,7 +352,8 @@ async fn add(
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
     let path = target.subproject_path_argument(&path)?;
-    let request = SubmoduleAddRequest { url, path: path.clone(), branch };
+    let resolved_url = announce_resolved(target, &url, ADD_COMMAND).await?;
+    let request = SubmoduleAddRequest { url, path: path.clone(), branch, resolved_url };
     let response = target.transport(TransportOperation::AddSubmodule { request }, token).await?;
     expect_variant!(response.result, TransportResult::AddSubmodule(()), ADD_COMMAND);
     transported(

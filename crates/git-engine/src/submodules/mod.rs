@@ -1,4 +1,5 @@
 mod add;
+mod address;
 mod dirty;
 mod gitdir_metadata;
 pub(crate) mod gitmodules;
@@ -7,6 +8,7 @@ mod metadata;
 mod safe_read;
 
 pub use add::{add_submodule, set_submodule_url};
+pub use address::{submodule_address, submodule_fetch_source};
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,7 +27,7 @@ use shared_types::{
     SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
     SubmoduleInspection, SubmoduleIssue, SubmoduleIssueReason, SubmoduleListing, SubmoduleMetadata,
     SubmoduleOpenFailure, SubmodulePin, SubmodulePresence, SubmoduleRefusal, SubmoduleTruncation,
-    SubmoduleUrl,
+    SubmoduleUrl, is_relative_address,
 };
 
 use crate::GitEnvironmentPolicy;
@@ -65,7 +67,6 @@ const NOT_CONFIGURED_REASON: &str = "submodule is not declared in .gitmodules";
 const SUBMODULE_INIT_OPERATION: &str = "submodule_init";
 const SUBMODULE_SYNC_OPERATION: &str = "submodule_sync";
 const SUBMODULE_UPDATE_OPERATION: &str = "submodule_update";
-const RELATIVE_URL_PREFIXES: [&str; 2] = ["./", "../"];
 const SUBMODULE_CHECKOUT_OPERATION: &str = "submodule_checkout";
 const SUBMODULE_COMMIT_INVALID_REASON: &str = "submodule commit id is not a valid object id";
 const SUBMODULE_REMOVE_OPERATION: &str = "submodule_remove";
@@ -166,6 +167,7 @@ where
             entries: Vec::new(),
             truncation: Some(SubmoduleTruncation::MetadataBudgetExhausted),
             issues: Vec::new(),
+            address_base: None,
         }),
         outcome => outcome,
     }
@@ -209,7 +211,12 @@ fn scan_submodules(
         )?);
     }
 
-    Ok(SubmoduleListing { entries, truncation: discovery.truncation, issues: discovery.issues })
+    Ok(SubmoduleListing {
+        entries,
+        truncation: discovery.truncation,
+        issues: discovery.issues,
+        address_base: address::address_base(&repository)?,
+    })
 }
 
 pub fn inspect_submodule<F>(
@@ -279,6 +286,13 @@ pub fn init_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let mut submodule = repository
         .find_submodule(&configured.name)
         .map_err(|error| git_err(SUBMODULE_INIT_OPERATION, error))?;
+    let relative = submodule
+        .url()
+        .map_err(|error| git_err(SUBMODULE_INIT_OPERATION, error))?
+        .is_some_and(is_relative_address);
+    if relative {
+        return address::record_missing_url(&repository, &submodule, &configured.name);
+    }
     submodule.init(false).map_err(|error| git_err(SUBMODULE_INIT_OPERATION, error))
 }
 
@@ -332,6 +346,10 @@ fn configured_name(
 
 // local .git/config sync only; remote fetch stays out of scope.
 pub fn sync_submodule_url(repo_path: &str, path: &str) -> Result<(), Error> {
+    sync_pinned_url(repo_path, path, None)
+}
+
+fn sync_pinned_url(repo_path: &str, path: &str, pin: Option<&str>) -> Result<(), Error> {
     let repository = open_repository(repo_path)?;
     let workdir = canonical_workdir(&repository)?;
     let Some(exact) = normalized_path(path) else {
@@ -349,23 +367,7 @@ pub fn sync_submodule_url(repo_path: &str, path: &str) -> Result<(), Error> {
     if let Some(store) = &store {
         require_store_of_folder(store, &folder)?;
     }
-    // git2's sync() only overwrites an existing config entry.
-    submodule.init(false).map_err(|error| git_err(SUBMODULE_SYNC_OPERATION, error))?;
-    submodule.sync().map_err(|error| git_err(SUBMODULE_SYNC_OPERATION, error))?;
-    let Some(store) = store else {
-        return Ok(());
-    };
-    let config = store.join(STORE_CONFIG_FILE);
-    let modules = repository.path().join(SUBMODULE_MODULES_DIR);
-    let real =
-        |path: &Path| path.canonicalize().map_err(|error| repository_directory_error(path, error));
-    if !real(&config)?.starts_with(real(&modules)?) {
-        return Err(Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() });
-    }
-    let url = resolved_submodule_url(&repository, &submodule)?;
-    Config::open(&config)
-        .and_then(|mut config| config.set_str(ORIGIN_URL_CONFIG_KEY, &url))
-        .map_err(|error| git_err(SUBMODULE_SYNC_OPERATION, error))
+    address::publish_url(&repository, &mut submodule, &name, &exact, store.as_deref(), pin)
 }
 
 pub fn checkout_submodule_commit(
@@ -975,10 +977,34 @@ fn resolved_submodule_url(
         .url()
         .map_err(failed)?
         .ok_or_else(|| Error::Validation { reason: SUBMODULE_URL_MISSING_REASON.to_owned() })?;
-    if !RELATIVE_URL_PREFIXES.iter().any(|prefix| url.starts_with(prefix)) {
+    if !is_relative_address(url) {
         return Ok(url.to_owned());
     }
-    repository.submodule_resolve_url(url).map_err(failed)
+    address::resolved_address(repository, url).map(|resolved| resolved.as_str().to_owned())
+}
+
+fn child_remote_name(child: &Repository) -> Result<String, Error> {
+    let head = match child.head() {
+        Ok(head) if head.is_branch() => head,
+        Ok(_) => return Ok(SUBMODULE_DEFAULT_REMOTE.to_owned()),
+        Err(error) if error.code() == ErrorCode::UnbornBranch => {
+            return Ok(SUBMODULE_DEFAULT_REMOTE.to_owned());
+        }
+        Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+    };
+    let name = head
+        .name()
+        .map_err(|_| Error::Validation { reason: SUBMODULE_REMOTE_NAME_INVALID.to_string() })?;
+    match child.branch_upstream_remote(name) {
+        Ok(remote) => remote
+            .as_str()
+            .map(str::to_owned)
+            .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error)),
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            Ok(SUBMODULE_DEFAULT_REMOTE.to_owned())
+        }
+        Err(error) => Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+    }
 }
 
 fn require_owned_child_gitdir(
@@ -1266,28 +1292,7 @@ pub fn submodule_update_source(repo_path: &str, path: &str) -> Result<Option<Str
     require_owned_child_gitdir(&repository, &workdir, &exact)?;
     match submodule.open() {
         Ok(child) => {
-            let remote_name = match child.head() {
-                Ok(head) if head.is_branch() => {
-                    let name = head.name().map_err(|_| Error::Validation {
-                        reason: SUBMODULE_REMOTE_NAME_INVALID.to_string(),
-                    })?;
-                    match child.branch_upstream_remote(name) {
-                        Ok(remote) => remote
-                            .as_str()
-                            .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?
-                            .to_owned(),
-                        Err(error) if error.code() == ErrorCode::NotFound => {
-                            SUBMODULE_DEFAULT_REMOTE.to_owned()
-                        }
-                        Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
-                    }
-                }
-                Ok(_) => SUBMODULE_DEFAULT_REMOTE.to_owned(),
-                Err(error) if error.code() == ErrorCode::UnbornBranch => {
-                    SUBMODULE_DEFAULT_REMOTE.to_owned()
-                }
-                Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
-            };
+            let remote_name = child_remote_name(&child)?;
             match child.find_remote(&remote_name) {
                 Ok(remote) => {
                     let url =

@@ -4,7 +4,7 @@ use git_engine::{MissingCredentialSource, TransportCheckpointPhase};
 use git2::{Oid, Repository};
 use shared_errors::Error;
 use shared_types::SubmoduleAddRequest;
-use test_support::{commit_path, isolate_ambient_git_config, signature};
+use test_support::{commit_path, isolate_ambient_git_config, signature, write_and_stage};
 
 const FOLDER: &str = "vendor/lib";
 const MODULES: &str = ".git/modules/vendor/lib";
@@ -58,6 +58,7 @@ impl Fixture {
             url: self.text("source"),
             path: path.to_owned(),
             branch: branch.map(str::to_owned),
+            resolved_url: None,
         };
         git_engine::add_submodule(
             &self.text("parent"),
@@ -113,7 +114,7 @@ fn a_failed_add_leaves_nothing_behind() {
     fixture.assert_nothing_left();
 
     let checked_out = fixture.path("parent").join(FOLDER).join(FILE);
-    let stop_after_checkout = |_| {
+    let stop_after_checkout = |_: TransportCheckpointPhase| {
         if checked_out.exists() {
             return Err(Error::Validation { reason: "stopped".to_owned() });
         }
@@ -156,7 +157,8 @@ fn a_changed_address_reaches_the_configuration_and_the_child() {
         child.find_remote("origin").unwrap().url().unwrap().to_owned()
     };
 
-    git_engine::set_submodule_url(&fixture.text("parent"), FOLDER, &fixture.text("other")).unwrap();
+    git_engine::set_submodule_url(&fixture.text("parent"), FOLDER, &fixture.text("other"), None)
+        .unwrap();
 
     assert_eq!(configured(), fixture.text("other"));
     assert_eq!(origin(), fixture.text("other"));
@@ -164,7 +166,8 @@ fn a_changed_address_reaches_the_configuration_and_the_child() {
     let text = std::fs::read_to_string(&declarations).unwrap();
     assert!(text.contains(&fixture.text("other")));
     assert!(
-        git_engine::set_submodule_url(&fixture.text("parent"), FOLDER, "--upload-pack=x").is_err()
+        git_engine::set_submodule_url(&fixture.text("parent"), FOLDER, "--upload-pack=x", None)
+            .is_err()
     );
     assert_eq!(std::fs::read_to_string(&declarations).unwrap(), text);
 
@@ -174,4 +177,101 @@ fn a_changed_address_reaches_the_configuration_and_the_child() {
 
     assert_eq!(configured(), fixture.text("source"));
     assert_eq!(origin(), fixture.text("source"));
+}
+
+#[test]
+fn work_staged_and_files_made_during_the_download_are_kept() {
+    let fixture = Fixture::new();
+    let parent = fixture.path("parent");
+    let checked_out = parent.join(FOLDER).join(FILE);
+    let meanwhile = |_: TransportCheckpointPhase| {
+        if checked_out.exists() {
+            write_and_stage(&fixture.parent(), "staged.txt", "staged");
+        }
+        Ok(())
+    };
+
+    fixture.add_checked(FOLDER, None, &meanwhile).unwrap();
+
+    let index = fixture.parent().index().unwrap();
+    assert!(index.get_path(Path::new("staged.txt"), 0).is_some());
+    assert!(index.get_path(Path::new(FOLDER), 0).is_some());
+}
+
+#[test]
+fn a_cancelled_add_leaves_edits_and_neighbours_alone() {
+    let fixture = Fixture::new();
+    let parent = fixture.path("parent");
+    let checked_out = parent.join(FOLDER).join(FILE);
+    let neighbour = parent.join("vendor/neighbour.txt");
+    let cancel = |_: TransportCheckpointPhase| {
+        if checked_out.exists() {
+            std::fs::write(parent.join(DECLARATIONS), "# mine\n").unwrap();
+            std::fs::write(&neighbour, "mine").unwrap();
+            return Err(Error::Validation { reason: "stopped".to_owned() });
+        }
+        Ok(())
+    };
+
+    assert!(fixture.add_checked(FOLDER, None, &cancel).is_err());
+
+    assert_eq!(std::fs::read_to_string(parent.join(DECLARATIONS)).unwrap(), "# mine\n");
+    assert_eq!(std::fs::read_to_string(&neighbour).unwrap(), "mine");
+    assert!(!parent.join(FOLDER).exists());
+    assert!(!parent.join(MODULES).exists());
+}
+
+#[test]
+fn unstaged_declarations_and_a_folder_differing_only_in_case_are_refused() {
+    let fixture = Fixture::new();
+    let parent = fixture.path("parent");
+    fixture.parent().config().unwrap().set_bool("core.ignorecase", true).unwrap();
+    fixture.add(FOLDER, None).unwrap();
+    std::fs::remove_dir_all(parent.join(FOLDER)).unwrap();
+    std::fs::remove_dir_all(parent.join(".git/modules")).unwrap();
+
+    assert!(fixture.add("Vendor/Lib", None).is_err());
+
+    let declarations = parent.join(DECLARATIONS);
+    let mut text = std::fs::read_to_string(&declarations).unwrap();
+    text.push_str("# unstaged\n");
+    std::fs::write(&declarations, &text).unwrap();
+    assert!(fixture.add("vendor/second", None).is_err());
+    std::fs::remove_file(&declarations).unwrap();
+    assert!(fixture.add("vendor/second", None).is_err());
+    assert!(!declarations.exists());
+}
+
+#[test]
+fn a_relative_address_stays_relative_in_the_declarations_only() {
+    let fixture = Fixture::new();
+    let request = |resolved_url: Option<String>| SubmoduleAddRequest {
+        url: "../source".to_owned(),
+        path: FOLDER.to_owned(),
+        branch: None,
+        resolved_url,
+    };
+    let add = |request: SubmoduleAddRequest| {
+        git_engine::add_submodule(
+            &fixture.text("parent"),
+            &request,
+            &MissingCredentialSource,
+            &|_, _| Ok(()),
+            &|_| Ok(()),
+        )
+    };
+    assert!(add(request(None)).is_err());
+    fixture.parent().remote("origin", &fixture.text("app.git")).unwrap();
+    assert!(add(request(Some(fixture.text("other")))).is_err());
+    fixture.assert_nothing_left();
+
+    add(request(Some(fixture.text("source")))).unwrap();
+
+    let parent = fixture.path("parent");
+    let text = std::fs::read_to_string(parent.join(DECLARATIONS)).unwrap();
+    assert!(text.contains("url = ../source"));
+    let configured = fixture.parent().config().unwrap().get_string(CONFIG_KEY).unwrap();
+    assert_eq!(configured, fixture.text("source"));
+    let child = Repository::open(parent.join(FOLDER)).unwrap();
+    assert_eq!(child.find_remote("origin").unwrap().url().unwrap(), fixture.text("source"));
 }

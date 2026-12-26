@@ -71,6 +71,7 @@ pub fn repository_data(branches: Vec<shared_types::BranchRef>) -> RepositoryData
             entries: Vec::new(),
             truncation: None,
             issues: Vec::new(),
+            address_base: None,
         }),
         subtrees: Listing::Listed(SubtreeListing {
             entries: Vec::new(),

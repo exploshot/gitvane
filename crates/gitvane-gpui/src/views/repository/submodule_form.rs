@@ -15,6 +15,7 @@ impl RepositoryView {
         Some(submodule_form_dialog(
             form,
             self.management.drafts(),
+            self.management.submodule_address_preview(),
             &self.submodule_form_focus,
             &self.management_handler(cx),
             &self.draft_edit_handler(cx),

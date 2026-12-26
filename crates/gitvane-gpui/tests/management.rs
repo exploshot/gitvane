@@ -282,6 +282,7 @@ fn submodule_model(presence: SubmodulePresence) -> ManagementModel {
         entries: vec![submodule_entry(presence)],
         truncation: None,
         issues: Vec::new(),
+        address_base: None,
     }));
     model
 }
@@ -660,6 +661,7 @@ fn submodule_checkout_targets_the_selected_commit_after_confirmation() {
             entries: vec![other, entry],
             truncation: None,
             issues: Vec::new(),
+            address_base: None,
         })
     };
     model.set_submodules(listing(submodule_entry(SubmodulePresence::Present)));

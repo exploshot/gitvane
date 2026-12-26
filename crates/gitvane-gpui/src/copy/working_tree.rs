@@ -27,19 +27,6 @@ pub const WORKING_FILTER_PLACEHOLDER: &str = "Filter files";
 pub const JOB_IGNORING: &str = "Ignoring file";
 pub const IGNORE_FAILED: &str = "Could not ignore the file";
 pub const COMPOSER_BUSY: &str = "Another change is still running";
-pub const COMMIT_UNSETTLED: &str = "The connection dropped during the commit. Check the history of \
-     this branch once it is back; your message is kept";
-pub const COMMIT_ARRIVED: &str = "The commit was made before the connection dropped";
-pub const COMMIT_ARRIVED_NOT_PUSHED: &str =
-    "The commit was made before the connection dropped; it has not been pushed";
-pub const COMMIT_MISSING: &str = "The commit was not made; your message is still in the box";
-pub const COMMIT_UNCLEAR: &str = "The connection dropped during the commit and the branch shows \
-     something else. Check its history before committing again";
-pub const PUSH_UNSETTLED: &str = "The connection dropped during the push. Once it is back, fetch \
-     and check the remote branch";
-pub const PUSH_ARRIVED: &str = "The push reached the remote before the connection dropped";
-pub const PUSH_MISSING: &str = "The remote-tracking branch does not show the push. Fetch to check, \
-     then push again";
 pub const COMPOSER_AMEND_HEAD_UNKNOWN: &str = "The commit to amend is unknown";
 pub const COMPOSER_AMEND_HEAD_CHANGED: &str =
     "HEAD moved since amend was enabled; toggle amend again to target the current commit";

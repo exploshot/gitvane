@@ -19,7 +19,7 @@ use crate::events::{
 };
 use futures_util::{FutureExt, SinkExt, StreamExt, future::BoxFuture};
 use serde::{Serialize, de::DeserializeOwned};
-use shared_errors::{Error, ErrorClass, MessageAudience, RemoteCloneRefusal, Result};
+use shared_errors::{Error, MessageAudience, RemoteCloneRefusal, Result};
 use shared_types::remote_catalog::{CatalogMethod, RepositoryGrants};
 use shared_types::remote_clone::MAX_CLONE_PROGRESS_BYTES;
 use shared_types::remote_codec::{
@@ -46,7 +46,7 @@ use tokio_tungstenite::tungstenite::http::StatusCode;
 
 use crate::connection::{
     self, AuthSecret, Cancellation, ENDPOINT, HANDSHAKE_TIMEOUT, Heartbeat, HeartbeatTick,
-    REQUEST_BUFFER_COPIES, Socket, TICK, TransportLimits, send, transport,
+    REQUEST_BUFFER_COPIES, Socket, TICK, TransportLimits, send, transport, waits_while_connected,
 };
 use crate::host_paths::HostPaths;
 
@@ -224,7 +224,7 @@ impl Drop for ActiveRequests {
 
 struct ActiveRequest {
     cancellation: Cancellation,
-    deadline: Instant,
+    deadline: Option<Instant>,
     cancelled_at: Option<Instant>,
     is_read: bool,
     task: JoinHandle<Result<()>>,
@@ -587,8 +587,11 @@ impl<H: ReadHandler> RemoteServer<H> {
                                         let active_cancellation = cancellation.clone();
                                         let request_id = request.id;
                                         let is_read = request.method == RpcMethod::RepositoryRead;
-                                        let deadline = Instant::now() + self.limits.request_timeout;
-                                        let mutation_deadline = deadline + self.limits.request_timeout;
+                                        let deadline = (!waits_while_connected(request.method))
+                                            .then(|| Instant::now() + self.limits.request_timeout);
+                                        let expiry = deadline
+                                            .filter(|_| !is_read)
+                                            .map(|deadline| deadline + self.limits.request_timeout);
                                         let handler = Arc::clone(&self.handler);
                                         let codec = binding.clone();
                                         let response_bytes = self.limits.response_bytes;
@@ -600,12 +603,11 @@ impl<H: ReadHandler> RemoteServer<H> {
                                         let task = tokio::spawn(async move {
                                             let id = request.id;
                                             let execution = std::panic::AssertUnwindSafe(Box::pin(handler.execute(request.clone(), cancellation))).catch_unwind();
-                                            let output = if is_read {
-                                                execution.await.map_err(|_| transport("remote read handler failed"))
-                                            } else {
-                                                timeout_at(mutation_deadline, execution).await
+                                            let output = match expiry {
+                                                None => execution.await.map_err(|_| transport("remote handler failed")),
+                                                Some(expiry) => timeout_at(expiry, execution).await
                                                     .map_err(|_| transport("remote mutation handler timed out"))
-                                                    .and_then(|result| result.map_err(|_| transport("remote mutation handler failed")))
+                                                    .and_then(|result| result.map_err(|_| transport("remote mutation handler failed"))),
                                             }.and_then(|value| value);
                                             let response = match output {
                                                 Ok(output) if handler.matches_result(&request.params, &output) => RpcResponse::Success(RpcSuccess {
@@ -664,7 +666,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                             return Err(transport("request chunks timed out"));
                         }
                         for request in active.0.values_mut() {
-                            if now >= request.deadline {
+                            if request.deadline.is_some_and(|deadline| now >= deadline) {
                                 ActiveRequests::request_cancellation(request, now);
                             }
                         }
@@ -798,23 +800,6 @@ fn failure(
                 typed: None,
             });
         }
-    }
-    if matches!(
-        method,
-        RpcMethod::RepositoryMutation
-            | RpcMethod::RepositoryJobCancel
-            | RpcMethod::RepositoryTransport
-            | RpcMethod::RepositoryConflictDispatch
-    ) && !matches!(&error, Error::LfsDownload { .. })
-        && matches!(error.class(), ErrorClass::Transport | ErrorClass::Internal)
-    {
-        return Ok(RpcFailure {
-            code: RpcFailureCode::OutcomeUnknown,
-            message: ProtocolText::from_diagnostic(&error.user_message(MessageAudience::Remote))?,
-            data: None,
-            typed: None,
-            git_exit: None,
-        });
     }
     let typed = RpcTypedFailure::from_error(&error)?;
     let message = ProtocolText::from_diagnostic(&error.user_message(MessageAudience::Remote))?;

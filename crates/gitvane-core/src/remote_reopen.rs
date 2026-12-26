@@ -1265,13 +1265,15 @@ impl SessionRemoteReopener {
         );
         let host_lock = self.host_lock(&location)?;
         let _host = host_lock.lock().await;
-        match self.session(event.endpoint())? {
-            Some(closed) => self.discard_session(&closed, &location).await?,
-            None => {
-                if let Some(live) = self.host_session(&location)? {
-                    return live.catalog()?.ok_or(RemoteConnectError::InvalidCatalog);
-                }
+        if let Some(closed) = self.session(event.endpoint())? {
+            self.discard_session(&closed, &location).await?;
+        }
+        match self.host_session(&location)? {
+            Some(live) if !live.ended() => {
+                return self.restore_displaced(event, &live, &location).await;
             }
+            Some(ended) => self.discard_session(&ended, &location).await?,
+            None => {}
         }
         let session = match self.connector.connect(intent.clone()).await {
             Ok(session) => session,
@@ -1283,8 +1285,35 @@ impl SessionRemoteReopener {
         if session.catalog()?.is_none() {
             return Err(shutdown_after(session, RemoteConnectError::InvalidCatalog).await);
         }
-        self.adopt(location, Arc::clone(&session), intent).await?;
-        session.catalog()?.ok_or(RemoteConnectError::InvalidCatalog)
+        self.adopt(location.clone(), Arc::clone(&session), intent).await?;
+        self.restore_displaced(event, &session, &location).await
+    }
+
+    async fn restore_displaced(
+        &self,
+        event: &RemoteRepositoryEvent,
+        host: &Arc<dyn RemoteSession>,
+        location: &RemoteRecentLocation,
+    ) -> std::result::Result<RemoteConnectionCatalog, RemoteConnectError> {
+        let waiting: Vec<(RemoteRecentLocation, ProtocolText)> = self
+            .state()?
+            .displaced
+            .get(&host_key(location))
+            .into_iter()
+            .flatten()
+            .map(|known| (known.location.clone(), known.label.clone()))
+            .collect();
+        let mut failure = None;
+        for (lost, label) in waiting {
+            let path = lost.remote_path.clone();
+            if let Err(error) = self.attach_repository(lost, host, label, path).await {
+                failure.get_or_insert(error);
+            }
+        }
+        let catalog = host.catalog()?.ok_or(RemoteConnectError::InvalidCatalog)?;
+        let Some(failure) = failure else { return Ok(catalog) };
+        self.events.publish(&event.clone().reconnected(catalog))?;
+        Err(failure)
     }
 
     fn evict_session(&self, session: &Arc<dyn RemoteSession>) -> Result<bool> {

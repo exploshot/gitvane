@@ -336,7 +336,6 @@ pub enum MessageKind {
     LfsDownloadFailed,
     TerminalInputRejected,
     KeychainUnavailable,
-    InterruptedWrite,
 }
 
 impl MessageKind {

@@ -8,8 +8,8 @@ use crate::recover_lock;
 use providers_remote::Cancellation;
 use shared_errors::{Error, RemoteConnectError};
 use shared_types::remote_connect::{
-    ReconnectRefusal, RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason,
-    RemoteRepositoryEvent, RemoteRepositoryEventKind,
+    RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason, RemoteRepositoryEvent,
+    RemoteRepositoryEventKind,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, mpsc};
@@ -54,10 +54,12 @@ pub fn catalog_key(catalog: &RemoteConnectionCatalog) -> SessionKey {
 }
 
 pub fn reconnectable(error: &RemoteConnectError) -> bool {
+    if error.is_timeout() {
+        return false;
+    }
     match error.without_diagnostics() {
         RemoteConnectError::CleanupFailed { primary, .. } => reconnectable(primary),
         RemoteConnectError::Io { .. }
-        | RemoteConnectError::Timeout { .. }
         | RemoteConnectError::Exited { .. }
         | RemoteConnectError::SessionFailed { .. }
         | RemoteConnectError::HostUnreachable { .. }
@@ -65,16 +67,6 @@ pub fn reconnectable(error: &RemoteConnectError) -> bool {
         | RemoteConnectError::Tunnel(_)
         | RemoteConnectError::Protocol(Error::RemotePeerClosed) => true,
         _ => false,
-    }
-}
-
-fn refusal(error: &RemoteConnectError) -> ReconnectRefusal {
-    match error.without_diagnostics() {
-        RemoteConnectError::CleanupFailed { primary, .. } => refusal(primary),
-        RemoteConnectError::HostKeyChanged { .. } => ReconnectRefusal::HostKeyChanged,
-        RemoteConnectError::HostKeyUnverified { .. } => ReconnectRefusal::HostKeyUnverified,
-        RemoteConnectError::AuthenticationRefused { .. } => ReconnectRefusal::SignInRefused,
-        _ => ReconnectRefusal::Other,
     }
 }
 
@@ -418,7 +410,12 @@ async fn supervise_loss(
             _ = retry.now.notified() => {}
             _ = pause => {}
         }
-        let (next, announced) = match target.reconnect(&event, intent.clone()).await {
+        let attempt = tokio::select! {
+            biased;
+            _ = retry.abandoned.cancelled() => return,
+            attempt = target.reconnect(&event, intent.clone()) => attempt,
+        };
+        let (next, announced) = match attempt {
             Ok(catalog) => (None, event.clone().reconnected(catalog)),
             Err(error) if reconnectable(&error) => {
                 failed = failed.saturating_add(1);
@@ -426,8 +423,7 @@ async fn supervise_loss(
             }
             Err(error) => {
                 tracing::warn!(%error, "remote reconnect refused");
-                let announced = event.clone().reconnect_failed(refusal(&error), error.to_string());
-                (Some(None), announced)
+                (Some(None), event.clone().reconnect_failed(error.to_string()))
             }
         };
         if let Err(error) = events.publish(&announced) {

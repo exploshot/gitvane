@@ -216,7 +216,6 @@ mod history_sidebar;
 mod host;
 mod insights;
 mod integrations;
-mod interrupted;
 mod issue_pill;
 mod issues;
 mod lfs_push;
@@ -662,13 +661,17 @@ impl RepositoryView {
 
 impl Drop for RepositoryView {
     fn drop(&mut self) {
-        self.drafts.borrow_mut().keep(self.path.clone(), &self.composer);
+        self.keep_draft();
         self.close_inspection();
         self.bisect.run.request_stop();
     }
 }
 
 impl RepositoryView {
+    pub(crate) fn keep_draft(&self) {
+        self.drafts.borrow_mut().keep(self.path.clone(), &self.composer);
+    }
+
     pub(super) fn pane_style(width: f32) -> StyleRefinement {
         StyleRefinement::default().flex_none().w(px(width)).h_full()
     }

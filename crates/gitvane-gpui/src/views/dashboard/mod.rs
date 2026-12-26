@@ -497,7 +497,6 @@ impl DashboardView {
     ) {
         let subject = request.destination().final_segment().to_owned();
         let transport = request.url().transport();
-        let unsettled = copy::clone_unsettled(request.destination().as_str());
         let starting = remote.start_clone(&endpoint, request);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -549,16 +548,12 @@ impl DashboardView {
                     completion.as_ref(),
                     cx,
                 );
-                match completion {
-                    None => Notice::reopen(unsettled, None).deliver(&messages, cx),
-                    completion => {
-                        deliver_unsuccessful_clone(&messages, completion, None, transport, cx)
-                    }
-                }
+                deliver_unsuccessful_clone(&messages, completion, None, transport, cx);
             }
             Err(error) if is_outcome_unknown(&error) => {
                 settle_clone_job(&jobs, &messages, id, JobOutcome::Failed, None, cx);
-                Notice::reopen(unsettled, None).deliver(&messages, cx);
+                Notice::reopen(copy::outcome_unknown(copy::JOB_CLONING), None)
+                    .deliver(&messages, cx);
             }
             Err(error) => {
                 settle_clone_job(&jobs, &messages, id, JobOutcome::Failed, None, cx);

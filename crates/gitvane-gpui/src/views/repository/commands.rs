@@ -450,12 +450,7 @@ impl RepositoryView {
             return true;
         }
         if outcome.as_ref().err().is_some_and(is_outcome_unknown) {
-            if plan.kind == CommandKind::Push {
-                let expected = self.expected_push(plan);
-                self.hold_interrupted(expected, copy::PUSH_UNSETTLED, cx);
-                return true;
-            }
-            self.warn(copy::TRANSPORT_OUTCOME_UNKNOWN, None, cx);
+            self.warn(copy::outcome_unknown(plan.kind.job()), None, cx);
             return true;
         }
         if outcome.as_ref().is_ok_and(|report| report.fetched)

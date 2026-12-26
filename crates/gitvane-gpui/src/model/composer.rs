@@ -1,4 +1,3 @@
-use gitvane_core::interrupted_write::InterruptedWrite;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -394,7 +393,6 @@ pub fn message_notices(insights: &MessageInsights) -> Vec<Notice> {
 #[derive(Debug, Default)]
 pub struct CommitDrafts {
     drafts: HashMap<PathBuf, ComposerModel>,
-    interrupted: HashMap<PathBuf, (String, InterruptedWrite, bool)>,
 }
 
 impl CommitDrafts {
@@ -410,24 +408,9 @@ impl CommitDrafts {
         self.drafts.remove(path)
     }
 
-    pub fn interrupted(&self, path: &Path) -> Option<&(String, InterruptedWrite, bool)> {
-        self.interrupted.get(path)
-    }
-
-    pub fn hold(&mut self, path: PathBuf, key: String, write: InterruptedWrite, then_push: bool) {
-        self.interrupted.insert(path, (key, write, then_push));
-    }
-
-    pub fn settled(&mut self, path: &Path) {
-        self.interrupted.remove(path);
-    }
-
     pub fn relocate(&mut self, from: &Path, to: &Path) {
         if let Some(draft) = self.drafts.remove(from) {
             self.drafts.insert(to.to_path_buf(), draft);
-        }
-        if let Some(write) = self.interrupted.remove(from) {
-            self.interrupted.insert(to.to_path_buf(), write);
         }
     }
 

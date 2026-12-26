@@ -11,8 +11,8 @@ use gitvane_core::remote_repository_events::{RepositoryEventHub, RepositoryEvent
 use shared_errors::{RemoteConnectError, RemoteConnectPhase};
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
 use shared_types::remote_connect::{
-    ReconnectRefusal, RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason,
-    RemoteRepositoryEvent, RemoteRepositoryEventKind,
+    RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason, RemoteRepositoryEvent,
+    RemoteRepositoryEventKind,
 };
 use shared_types::remote_protocol::{
     HandshakeNonce, JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId,
@@ -149,10 +149,7 @@ async fn a_refused_sign_in_says_why_and_is_not_tried_again() {
         seen.push(next_event(&mut supervised.observed).await);
     }
     assert!(seen.len() >= 3);
-    assert!(matches!(
-        seen[2].event(),
-        RemoteRepositoryEventKind::ReconnectFailed { refusal: ReconnectRefusal::SignInRefused, .. }
-    ));
+    assert!(matches!(seen[2].event(), RemoteRepositoryEventKind::ReconnectFailed { .. }));
     tokio::time::sleep(RECONNECT_MAX_DELAY * 3).await;
     assert_eq!(target.calls.load(Ordering::SeqCst), 1);
 }

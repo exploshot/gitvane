@@ -41,8 +41,12 @@ pub const PULL_UP_TO_DATE: &str = "Already up to date";
 pub const PULL_PAUSED: &str = "Pull paused for conflict resolution";
 pub const PULL_CANCELLED: &str = "Pull cancelled";
 pub const PULL_LEFT_LOCAL_CHANGES: &str = "Pulled, with your uncommitted changes set aside";
-pub const TRANSPORT_OUTCOME_UNKNOWN: &str =
-    "The remote connection dropped before the result arrived; the view was reloaded";
+pub fn outcome_unknown(operation: &str) -> String {
+    format!(
+        "{operation}: no answer. It may still be running on the remote computer. Check the history \
+         before you do it again."
+    )
+}
 pub const PULL_CANCEL_FAILED: &str = "Could not cancel the pull";
 pub const COMMAND_CANCEL_PULL: &str = "Cancel pull";
 pub const PULL_REBASE_HINT: &str =

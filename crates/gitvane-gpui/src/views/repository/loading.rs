@@ -263,7 +263,6 @@ impl RepositoryView {
             self.load_branch_protection(cx);
             self.load_divergence(cx);
         }
-        self.settle_interrupted(true, cx);
         cx.notify();
     }
 
@@ -663,7 +662,6 @@ impl RepositoryView {
                 }
                 self.follow_head(cx);
                 self.finish_first_page(cx);
-                self.settle_interrupted(false, cx);
             }
             PageEffect::Retry { before: false } => self.load_page(cx),
             PageEffect::Retry { before: true } => self.load_before(cx),

@@ -668,7 +668,7 @@ impl AppShell {
     fn carry_draft(&self, index: usize, successor: &Path, cx: &mut Context<Self>) {
         let Some(open) = self.tabs.get(index) else { return };
         if let Some(view) = open.view() {
-            view.update(cx, |view, _| view.release_draft());
+            view.read(cx).keep_draft();
         }
         if let Some(previous) = open.path() {
             self.drafts.borrow_mut().relocate(previous, successor);
@@ -683,10 +683,14 @@ impl AppShell {
                 reason: RemoteDisconnectReason::TransportLost,
                 cause,
             } => (copy::REMOTE_CONNECTION_LOST, cause.as_ref().map(copy::remote_loss_detail)),
-            RemoteRepositoryEventKind::ReconnectFailed { refusal, detail } => {
-                (copy::reconnect_refused(*refusal), Some(detail.clone()))
+            RemoteRepositoryEventKind::ReconnectFailed { detail }
+                if self.has_tab_on_host(event.endpoint()) =>
+            {
+                (copy::REMOTE_RECONNECT_FAILED, Some(detail.clone()))
             }
-            RemoteRepositoryEventKind::Reconnected { .. } => {
+            RemoteRepositoryEventKind::Reconnected { .. }
+                if !self.has_tab_on_host(event.endpoint()) =>
+            {
                 return self.messages.update(cx, |messages, cx| messages.dismiss_key(&key, cx));
             }
             _ => return,

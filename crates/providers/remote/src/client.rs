@@ -49,6 +49,7 @@ use tokio_tungstenite::tungstenite::http::StatusCode;
 use crate::connection::{
     self, AuthSecret, CLIENT_URL, CancelOnDrop, Cancellation, HANDSHAKE_TIMEOUT, Heartbeat,
     HeartbeatTick, REQUEST_BUFFER_COPIES, Socket, TICK, TransportLimits, send, transport,
+    waits_while_connected,
 };
 
 const CLOSE_UNANSWERED: &str = "remote peer did not finish closing the session";
@@ -113,7 +114,7 @@ struct Pending<P, R> {
     cancellation: Cancellation,
     cancel_sent: bool,
     attempted: Arc<AtomicU64>,
-    deadline: Instant,
+    deadline: Option<Instant>,
     bytes: usize,
     _slot: OwnedSemaphorePermit,
     _bytes: OwnedSemaphorePermit,
@@ -376,7 +377,7 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
                 cancellation,
                 cancel_sent: false,
                 attempted: Arc::clone(&attempted),
-                deadline: Instant::now(),
+                deadline: None,
                 bytes: reservation as usize,
                 _slot: slot,
                 _bytes: budget,
@@ -555,7 +556,8 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                                 return Err(transport("request identifier growth exceeds reservation"));
                             }
                             if entry.bytes > limits.buffered_bytes - bytes { return Err(transport("client request byte capacity exhausted")); }
-                            entry.deadline = Instant::now() + limits.request_timeout;
+                            entry.deadline = (!waits_while_connected(entry.request.method))
+                                .then(|| Instant::now() + limits.request_timeout);
                             bytes += entry.bytes;
                             entry.attempted.store(entry.request.id.value(), Ordering::Release);
                             if let Some(sender) = entry.id_sender.take() {
@@ -585,7 +587,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                     release_admitted(&mut parked, (&granted, &released), &mut event_order, &welcome, &streams)?;
                     for entry in pending.values_mut() {
                         let now = Instant::now();
-                        if now >= entry.deadline {
+                        if entry.deadline.is_some_and(|deadline| now >= deadline) {
                             entry.cancellation.request();
                             if let Some(reply) = entry.reply.take() { let _closed_receiver = reply.send(unavailable_response(&entry.request, true, transport("remote read timed out"))); }
                         }
@@ -599,7 +601,9 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                             send(&mut socket, connection::message(frame)?).await?;
                             entry.cancel_sent = true;
                         }
-                        if entry.cancel_sent && now >= entry.deadline + HANDSHAKE_TIMEOUT {
+                        if entry.cancel_sent
+                            && entry.deadline.is_some_and(|deadline| now >= deadline + HANDSHAKE_TIMEOUT)
+                        {
                             return Err(peer_closed(loss_limit));
                         }
                     }

@@ -44,7 +44,6 @@ pub mod gitvane_account;
 pub mod guarded_pull_request;
 pub mod guest_layers;
 pub mod inbox_filters;
-pub mod interrupted_write;
 pub mod issue_intake;
 pub mod issue_previews;
 pub mod issue_references;

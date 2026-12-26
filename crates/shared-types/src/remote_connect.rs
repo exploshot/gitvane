@@ -330,14 +330,6 @@ impl RemoteConnectionCatalog {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub enum ReconnectRefusal {
-    HostKeyChanged,
-    HostKeyUnverified,
-    SignInRefused,
-    Other,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub enum RemoteDisconnectReason {
     Requested,
     TransportLost,
@@ -379,7 +371,6 @@ pub struct RemoteLossCause {
 pub enum RemoteRepositoryEventKind {
     Reconnecting,
     ReconnectFailed {
-        refusal: ReconnectRefusal,
         detail: String,
     },
     Reconnected {
@@ -425,8 +416,8 @@ impl RemoteRepositoryEvent {
         self.event = RemoteRepositoryEventKind::Reconnecting;
         self
     }
-    pub fn reconnect_failed(mut self, refusal: ReconnectRefusal, detail: String) -> Self {
-        self.event = RemoteRepositoryEventKind::ReconnectFailed { refusal, detail };
+    pub fn reconnect_failed(mut self, detail: String) -> Self {
+        self.event = RemoteRepositoryEventKind::ReconnectFailed { detail };
         self
     }
     pub fn reconnected(mut self, catalog: RemoteConnectionCatalog) -> Self {

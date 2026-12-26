@@ -460,15 +460,7 @@ fn reconnect_remaps_every_repository_of_the_old_host_by_its_catalog_label() {
             Some(Path::new(after.endpoint()).to_path_buf())
         );
         assert_eq!(board.health(Path::new(after.endpoint())), None);
-        let absent = reconnected_repository(path, "absent", &event);
-        if before.endpoint() == event.endpoint() {
-            assert!(matches!(
-                absent,
-                Err(Error::RemoteCall { code: "remote_connect_invalid_catalog", .. })
-            ));
-        } else {
-            assert_eq!(absent.unwrap(), None);
-        }
+        assert_eq!(reconnected_repository(path, "absent", &event).unwrap(), None);
     }
     let unrelated = &other.repositories()[0];
     assert_eq!(

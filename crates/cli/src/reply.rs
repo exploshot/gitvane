@@ -7,7 +7,9 @@ use shared_errors::{
     CredentialStoreUnavailableReason, DiscardRejection, Error, ErrorClass, MicroVmRefusal,
     ModelKeyRefusal, RemoteCloneRefusal, SwitchMutationRefusal,
 };
-use shared_types::ipc_refusal::{IpcRefusal, refusal};
+use shared_types::ipc_refusal::{
+    IpcBisectRefusal, IpcBranchIntegrationRefusal, IpcRefusal, refusal,
+};
 use shared_types::remote_clone::CloneFailure;
 use shared_types::remote_protocol::{RpcErrorResponse, RpcFailure, RpcFailureCode};
 use std::error::Error as StdError;
@@ -106,8 +108,28 @@ const BISECT_NEXT_STEPS: &str = "; use gv bisect start, or use git bisect run fo
 const CHECKED_OUT_NEXT_STEPS: &str =
     ": run gv reset <branch> <rev> --mode hard --expected-oid <current tip>";
 const MODEL_LOGIN_NEXT_STEPS: &str = ", or run gv account model login <account-id>";
+const REGRANT_NEXT_STEPS: &str = "; run `gv repo grant regrant <path>` to grant access";
 const AI_HELP_OFF_NEXT_STEPS: &str = "; configure it with gv ai set";
 const AI_HELP_CONSENT_NEXT_STEPS: &str = "; run gv ai consent <repository>";
+
+fn remote_next_steps(code: &str, refused: Option<&IpcRefusal>) -> &'static str {
+    match (code, refused) {
+        ("rebase_conflict" | "merge_conflict", _) => CONFLICTS_NEXT_STEPS,
+        ("repository_identity_changed", _) => REGRANT_NEXT_STEPS,
+        ("agent_run_subscription_refresh_failed", _) => MODEL_LOGIN_NEXT_STEPS,
+        ("ai_help_consent_required", _) => AI_HELP_CONSENT_NEXT_STEPS,
+        (_, Some(IpcRefusal::Bisect { reason: IpcBisectRefusal::RunRequiresOwnWorktree })) => {
+            BISECT_NEXT_STEPS
+        }
+        (
+            _,
+            Some(IpcRefusal::BranchIntegration {
+                reason: IpcBranchIntegrationRefusal::CheckedOutElsewhere,
+            }),
+        ) => CHECKED_OUT_NEXT_STEPS,
+        _ => "",
+    }
+}
 
 fn with_error_hint(error: &Error, message: String) -> String {
     match error {
@@ -207,7 +229,8 @@ impl From<Error> for Failure {
 
 impl From<&Error> for Failure {
     fn from(error: &Error) -> Self {
-        Self::Remote { code: error.code(), class: error.class(), message: error.to_string() }
+        let message = with_error_hint(error, error.to_string());
+        Self::Remote { code: error.code(), class: error.class(), message }
     }
 }
 
@@ -470,6 +493,7 @@ impl Failure {
                 task_id: refusal.task_id.clone(),
             });
         }
+        let refused = error.typed.as_deref().and_then(|typed| typed.refusal()).cloned();
         let (code, class) = match error.typed {
             Some(typed) => match (typed.code(), typed.class()) {
                 (Ok(code), Ok(class)) => (code, class),
@@ -481,7 +505,9 @@ impl Failure {
             },
             None => remote_code(error.code),
         };
-        Self::Remote { code, class, message: error.message.as_str().to_owned() }
+        let next_steps = remote_next_steps(code, refused.as_ref());
+        let message = format!("{}{next_steps}", error.message.as_str());
+        Self::Remote { code, class, message }
     }
 
     pub fn settle<T>(

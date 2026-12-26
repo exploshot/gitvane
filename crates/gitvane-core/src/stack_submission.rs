@@ -32,7 +32,7 @@ pub const PREVIEW_COMMAND: &str = "preview_stack_submission";
 pub const CONFIRM_COMMAND: &str = "confirm_stack_submission";
 pub const STACK_NOT_FOUND: &str = "stack is not present in the local store; stacks from before the \
      storage-engine migration (S5) were not carried over";
-const LOCKS_UNCHECKED: &str = "could not check locks";
+const LOCKS_UNCHECKED: &str = "Git LFS: could not check locks";
 const STACK_OPERATION_NOT_FOUND: &str = "stack operation is not present in the local store";
 const REPOSITORY_NOT_CACHED: &str = "bound provider repository is not cached";
 const OPEN_REQUEST_PAGE_LIMIT: &str = "the repository has too many open change requests to match";

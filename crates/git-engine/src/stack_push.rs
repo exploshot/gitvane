@@ -263,18 +263,19 @@ pub fn upload_submission_content(
     remote_name: &str,
     actions: &[StackSubmissionAction],
     lfs_allowed: &[LfsAllowance],
-) -> Result<Vec<PushWarning>, Error> {
+) -> Result<Option<PushWarning>, Error> {
     let repo = open_repository(repo_path)?;
     let remote = find_remote(&repo, &validated_remote_name(remote_name)?)?;
-    let mut warnings = Vec::new();
+    let mut unchecked = None;
     for action in actions {
         let StackSubmissionAction::LeasePush { layer, .. } = action else { continue };
         let branch_name = validated_branch_name(&layer.branch_name)?;
         let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
         let local_oid = canonical_oid(&layer.tip_oid, NON_CANONICAL_OID)?;
-        warnings.extend(upload_layer(&repo, &remote, &branch_ref, local_oid, lfs_allowed)?);
+        let layer_unchecked = upload_layer(&repo, &remote, &branch_ref, local_oid, lfs_allowed)?;
+        unchecked = unchecked.or(layer_unchecked);
     }
-    Ok(warnings)
+    Ok(unchecked)
 }
 
 fn upload_layer(

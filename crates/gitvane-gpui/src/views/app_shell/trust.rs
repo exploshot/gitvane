@@ -33,18 +33,30 @@ impl AppShell {
         let Err(error) = git_engine::discover_repository_root(path, false) else {
             return false;
         };
-        let Error::RepositoryForeignOwner { path: refused, owner, trust } = &error else {
+        let Error::RepositoryForeignOwner { path: refused, owner, trust } = error else {
             return false;
         };
+        self.ask_trust(path, refused, owner, trust, cx);
+        true
+    }
+
+    pub(super) fn ask_trust(
+        &mut self,
+        requested: &Path,
+        refused: PathBuf,
+        owner: String,
+        trust: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
         self.trust.question = trust.as_ref().map(|folder| Question {
-            requested: path.to_path_buf(),
+            requested: requested.to_path_buf(),
             refused: refused.clone(),
             folder: folder.clone(),
             owner: owner.clone(),
         });
+        let error = Error::RepositoryForeignOwner { path: refused, owner, trust };
         self.report(copy::OPEN_FAILED, error, cx);
         cx.notify();
-        true
     }
 
     fn trust_folder(&mut self, cx: &mut Context<Self>) {

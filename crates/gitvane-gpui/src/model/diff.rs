@@ -2089,21 +2089,22 @@ impl DiffModel {
             .position(|row| matches!(row, DiffRow::Thread { block, .. } if block.id == thread))
     }
 
-    pub fn reveal_file(&mut self, title: &str) -> FileLocation {
-        let named =
-            |shown: &str| shown == title || (title.ends_with('/') && shown.starts_with(title));
-        let listed = self.entries.iter().find(|entry| named(entry.title.as_ref()));
-        if let Some(path) = listed.map(|entry| entry.path.clone()) {
+    pub fn reveal_file(&mut self, path: &str) -> FileLocation {
+        let named = |shown: &str| shown == path || (path.ends_with('/') && shown.starts_with(path));
+        let listed = self.entries.iter().find(|entry| named(entry.path.as_ref()));
+        if let Some(listed) = listed.map(|entry| entry.path.clone()) {
             let before = self.focused();
-            self.focus = Some(path);
+            self.focus = Some(listed);
             if self.focused() != before {
                 self.present();
             }
         }
-        let row = self
-            .rows
-            .iter()
-            .position(|row| matches!(row, DiffRow::File(header) if named(&header.title)));
+        let file =
+            self.files.iter().position(|file| named(&current_path(&file.old_path, &file.new_path)));
+        let row = file.and_then(|file| {
+            let headers = self.rows.iter().enumerate();
+            headers.filter(|(_, row)| matches!(row, DiffRow::File(_))).nth(file).map(|(row, _)| row)
+        });
         match (row, self.status) {
             (Some(row), _) => FileLocation::Row(row),
             (None, DiffStatus::Loading | DiffStatus::TooLarge) => FileLocation::Pending,

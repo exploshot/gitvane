@@ -93,8 +93,8 @@ impl CompareFiles {
         &self.entries
     }
 
-    pub fn position(&self, title: &str) -> Option<usize> {
-        self.entries.iter().position(|entry| entry.title.as_ref() == title)
+    pub fn position(&self, path: &str) -> Option<usize> {
+        self.entries.iter().position(|entry| entry.path.as_ref() == path)
     }
 
     pub fn path(&self, index: usize) -> Option<&str> {

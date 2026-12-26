@@ -1,4 +1,5 @@
 use super::{DETACHED_HEAD, plural};
+use shared_types::text_safety::escape_control;
 
 pub const HISTORY_SCOPE_DETACHED: &str = "History list is unavailable";
 pub const SIDEBAR_COLLAPSE: &str = "Collapse Explorer";

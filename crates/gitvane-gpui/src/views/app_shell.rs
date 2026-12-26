@@ -449,6 +449,10 @@ impl AppShell {
                     this.return_to_clone_dialog(path, cx);
                 }
             }
+            DashboardEvent::ForeignOwner { requested, refused, owner, trust } => {
+                let (refused, owner, trust) = (refused.clone(), owner.clone(), trust.clone());
+                this.ask_trust(requested, refused, owner, trust, cx);
+            }
             DashboardEvent::OpenedRemote { endpoint, reconnect } => {
                 this.open_remote_repository(endpoint.clone(), reconnect.clone(), cx);
                 if std::mem::take(&mut this.return_to_clone) {

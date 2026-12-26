@@ -1440,7 +1440,11 @@ pub fn trust_folder(folder: &Path) -> Result<(), Error> {
     let mut present = false;
     match global.multivar(SAFE_DIRECTORY_KEY, None) {
         Ok(entries) => entries
-            .for_each(|entry| present |= entry.value_bytes() == value.as_bytes())
+            .for_each(|entry| {
+                present = entry.has_value()
+                    && !entry.value_bytes().is_empty()
+                    && (present || entry.value_bytes() == value.as_bytes());
+            })
             .map_err(failed)?,
         Err(error) if error.code() == ErrorCode::NotFound => {}
         Err(error) => return Err(failed(error)),

@@ -31,8 +31,13 @@ const NOT_JIRA_CLOUD: &str = "connection is not Jira Cloud";
 const INVALID_EMAIL: &str = "invalid Jira account email";
 const INVALID_CREDENTIALS: &str = "invalid Jira credentials";
 const INVALID_KEYCHAIN: &str = "invalid Jira keychain record";
-const SETTING_FAULTS: [&str; 4] =
-    [NOT_JIRA_CLOUD, INVALID_EMAIL, INVALID_CREDENTIALS, INVALID_KEYCHAIN];
+const SETTING_FAULTS: [&str; 5] = [
+    NOT_JIRA_CLOUD,
+    INVALID_EMAIL,
+    INVALID_CREDENTIALS,
+    INVALID_KEYCHAIN,
+    crate::contract::auth::MALFORMED_TOKEN,
+];
 
 pub fn is_setting_fault(reason: &str) -> bool {
     SETTING_FAULTS.contains(&reason)

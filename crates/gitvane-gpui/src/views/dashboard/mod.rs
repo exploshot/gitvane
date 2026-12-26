@@ -572,9 +572,14 @@ impl DashboardView {
             mark_opening(&this, true, cx);
             let outcome = track(&jobs, &messages, copy::JOB_OPENING_REPOSITORY, opening, cx).await;
             mark_opening(&this, false, cx);
-            if matches!(outcome, Err(Error::RepositoryForeignOwner { .. })) {
-                return ask_to_trust(&this, PathBuf::from(&path), cx);
-            }
+            let outcome = match outcome {
+                Err(Error::RepositoryForeignOwner { path: refused, owner, trust }) => {
+                    let requested = PathBuf::from(&path);
+                    let event = DashboardEvent::ForeignOwner { requested, refused, owner, trust };
+                    return ask_to_trust(&this, event, cx);
+                }
+                outcome => outcome,
+            };
             let opened = outcome.as_ref().ok().cloned();
             if let Some(notice) = finish_row_open(&runtime, &path, source, outcome) {
                 notice.deliver(&messages, cx);
@@ -1153,9 +1158,9 @@ fn mark_opening(view: &WeakEntity<DashboardView>, started: bool, cx: &mut AsyncA
     }
 }
 
-fn ask_to_trust(view: &WeakEntity<DashboardView>, path: PathBuf, cx: &mut AsyncApp) {
+fn ask_to_trust(view: &WeakEntity<DashboardView>, event: DashboardEvent, cx: &mut AsyncApp) {
     if let Some(view) = view.upgrade() {
-        view.update(cx, |_, cx| cx.emit(DashboardEvent::Opened(path)));
+        view.update(cx, |_, cx| cx.emit(event));
     }
 }
 
@@ -1178,7 +1183,10 @@ async fn open_and_report(
                 view.update(cx, |view, cx| view.set_current(opened, cx));
             }
         }
-        Err(Error::RepositoryForeignOwner { .. }) => ask_to_trust(view, path, cx),
+        Err(Error::RepositoryForeignOwner { path: refused, owner, trust }) => {
+            let event = DashboardEvent::ForeignOwner { requested: path, refused, owner, trust };
+            ask_to_trust(view, event, cx);
+        }
         Err(error) => Notice::failure(copy::OPEN_FAILED, &error).deliver(messages, cx),
     }
 }
@@ -1233,6 +1241,7 @@ fn finish_reopen(
 
 pub enum DashboardEvent {
     Opened(PathBuf),
+    ForeignOwner { requested: PathBuf, refused: PathBuf, owner: String, trust: Option<PathBuf> },
     OpenedRemote { endpoint: PathBuf, reconnect: String },
     OpenClone,
     ConnectAccount,

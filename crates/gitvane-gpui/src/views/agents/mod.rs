@@ -31,6 +31,7 @@ use crate::flow_backend::FlowBackend;
 use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, escape_control, failure_detail,
+    guest_image_refused,
 };
 use crate::model::times::epoch_seconds;
 use crate::model::{
@@ -431,6 +432,12 @@ impl AgentsView {
                             && view.start_question.offer(start, &error)
                         {
                             cx.notify();
+                            return;
+                        }
+                        if guest_image_refused(&error) {
+                            view.messages.update(cx, |messages, cx| {
+                                messages.push_error(job.failure, &error, cx)
+                            });
                             return;
                         }
                         let (kind, detail) = if job.flow {

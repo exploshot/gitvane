@@ -1012,15 +1012,29 @@ impl GuestLayerCache {
         }
     }
 
+    fn records_layer(&self, name: &str, digest: &str, bytes: u64) -> Result<bool> {
+        Ok(self
+            .installed()?
+            .iter()
+            .any(|layer| layer.name == name && layer.sha256 == digest && layer.bytes == bytes))
+    }
+
+    pub fn layer_on_disk(&self, name: &str, digest: &str, bytes: u64) -> Result<bool> {
+        if !self.records_layer(name, digest, bytes)? {
+            return Ok(false);
+        }
+        match std::fs::symlink_metadata(self.object_path(digest)?) {
+            Ok(file) => Ok(file.is_file() && file.len() == bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(_) => Err(unavailable()),
+        }
+    }
+
     pub fn verified_layer(&self, name: &str, digest: &str, bytes: u64) -> Result<Option<PathBuf>> {
         if !valid_layer_name(name) || !valid_digest(digest) || bytes == 0 {
             return Err(invalid());
         }
-        let installed = self.installed()?;
-        if !installed
-            .iter()
-            .any(|layer| layer.name == name && layer.sha256 == digest && layer.bytes == bytes)
-        {
+        if !self.records_layer(name, digest, bytes)? {
             return Ok(None);
         }
         let path = self.object_path(digest)?;

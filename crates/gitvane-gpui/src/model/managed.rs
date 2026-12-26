@@ -518,17 +518,26 @@ fn terms_action() -> ManagedAction {
     )
 }
 
-fn missing_tool(tool: AccountToolKind) -> (String, Vec<ManagedAction>) {
+fn missing_tool(
+    snapshot: &ModelProviderSnapshot,
+    tool: AccountToolKind,
+) -> (String, Vec<ManagedAction>) {
     let install = match tool {
         AccountToolKind::ClaudeCode => copy::MODEL_CLAUDE_INSTALL,
         AccountToolKind::Codex => copy::MODEL_CODEX_INSTALL,
         AccountToolKind::Antigravity => {
+            let (state, download) =
+                if snapshot.antigravity == AntigravityAvailability::LauncherRequired {
+                    (
+                        copy::MODEL_ANTIGRAVITY_LAUNCHER_REQUIRED,
+                        copy::MODEL_ANTIGRAVITY_DOWNLOAD_LAUNCHER,
+                    )
+                } else {
+                    (copy::MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED, copy::MODEL_ANTIGRAVITY_DOWNLOAD)
+                };
             return (
-                copy::MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED.to_owned(),
-                vec![
-                    action(copy::MODEL_ANTIGRAVITY_DOWNLOAD, ManagedCommand::DownloadAntigravity),
-                    terms_action(),
-                ],
+                state.to_owned(),
+                vec![action(download, ManagedCommand::DownloadAntigravity), terms_action()],
             );
         }
     };
@@ -593,7 +602,11 @@ fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile
             }
         }
         Some(false) => {
-            let (state, actions) = missing_tool(tile.tool);
+            let (mut state, actions) = missing_tool(snapshot, tile.tool);
+            if antigravity && snapshot.package_access_lacking {
+                state = [state.as_str(), copy::MODEL_ANTIGRAVITY_NO_PACKAGE_ACCESS]
+                    .join(copy::DOT_SEPARATOR);
+            }
             let detail = [tile.description, state.as_str()].join(copy::DOT_SEPARATOR);
             return row(tile.id, name, detail, actions);
         }

@@ -4,6 +4,7 @@ use shared_types::{DiscardCaptureOutcome, SwitchReturnOutcome, SwitchReturnStatu
 pub use shared_types::{MergeCleanup, MergeOutcome, MergeStatus};
 use std::collections::BTreeSet;
 use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
 
 use crate::StructuralPolicy;
 use crate::autostash::{self, AutostashEnd, AutostashFile};
@@ -11,6 +12,7 @@ use crate::commit_message::conflict_comment;
 use crate::commit_writer::{
     CleanUp, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource, commit_index,
 };
+use crate::discard::index_entry;
 use crate::git_environment::{GIT_REFLOG_ACTION_ENV, GitEnvironmentPolicy};
 use crate::open_change::OpenChange;
 use crate::operation_state::MergeState;
@@ -482,8 +484,18 @@ pub(crate) fn tree_merge_from_index(
             clean.add(&entry).map_err(|error| git_err(MERGE, error))?;
         }
     }
+    let TreeMerge { tree, conflicts, messages } = unresolved;
+    let marked = repo.find_tree(tree).map_err(|error| git_err(MERGE, error))?;
+    for entry in index.iter().filter(|entry| entry.flags & INDEX_STAGE_MASK != 0) {
+        let path = std::path::Path::new(std::ffi::OsStr::from_bytes(&entry.path));
+        if let Some(found) = crate::tree_switch::optional_tree_entry(&marked, path)?
+            && found.kind() != Some(git2::ObjectType::Tree)
+        {
+            let entry = index_entry(entry.path.clone(), found.id(), found.filemode() as u32);
+            clean.add(&entry).map_err(|error| git_err(MERGE, error))?;
+        }
+    }
     let tree = clean.write_tree_to(repo).map_err(|error| git_err(MERGE, error))?;
-    let TreeMerge { conflicts, messages, .. } = unresolved;
     let mut conflicts: Vec<_> =
         conflicts.into_iter().filter(|conflict| !conflict.is_staged()).collect();
     for conflict in index.conflicts().map_err(|error| git_err(MERGE, error))? {
@@ -531,7 +543,7 @@ pub fn continue_merge(
     index.read(true).map_err(|error| git_err(MERGE, error))?;
     if index.has_conflicts() {
         let resolved = if policy.is_enabled() {
-            structural_replay::resolve_merge_conflicts(&repo, &mut index)?
+            structural_replay::resolve_untouched_merge_conflicts(&repo, &mut index)?
         } else {
             Vec::new()
         };

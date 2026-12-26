@@ -6,6 +6,10 @@ use std::path::Path;
 use test_support::commit_file_at;
 
 const PATH: &str = "sample.rs";
+const OPEN_PATH: &str = "open.rs";
+const MOVED_PATH: &str = "foo";
+const MOVED_BELOW_PATH: &str = "foo/a";
+const MOVED_ASIDE_PATH: &str = "bar";
 const BRANCH: &str = "theirs";
 const CORPUS: &str = "tests/fixtures/stack_restack_source";
 const MERGE_MESSAGE_FILE: &str = "MERGE_MSG";
@@ -14,6 +18,7 @@ const MERGE_MESSAGE_SEEN: &str = "merge-message-seen";
 const REPLACEMENT_MESSAGE: &str = "replacement merge message\n";
 const CONTINUE_MERGE_HOOK_PATH: &str = "hooks/pre-commit";
 const HOOK_FAILURE: &str = "pre-commit hook refused";
+const REBASE_SESSION_FILE: &str = ".git/ngg-rebase-session.json";
 const RESOLVED_CONTENT: &str = "fn resolved() {}\n";
 
 fn refreshed_index(repo: &Repository) -> Index {
@@ -244,4 +249,144 @@ fn continue_merge_replaces_merge_message_atomically_and_restores_it_on_failure()
     let mut entries_after = merge.git_directory_entries();
     assert!(entries_after.remove(std::ffi::OsStr::new(MERGE_MESSAGE_SEEN)));
     assert_eq!(entries_after, entries_before);
+}
+
+#[test]
+fn a_file_left_in_conflict_stays_when_another_resolves() {
+    common::configure_real_structural_helper();
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join(CORPUS).join("rs_adjacent_functions");
+    let content = |side| std::fs::read_to_string(cases.join(format!("{side}.rs"))).unwrap();
+    let (directory, repo) = test_support::repository();
+    commit_file_at(&repo, PATH, &content("base"));
+    commit_file_at(&repo, OPEN_PATH, "const VALUE: i32 = 1;\n");
+    let original_head = repo.head().unwrap().name().unwrap().to_owned();
+    repo.branch(BRANCH, &repo.head().unwrap().peel_to_commit().unwrap(), false).unwrap();
+    commit_file_at(&repo, PATH, &content("ours"));
+    commit_file_at(&repo, OPEN_PATH, "const VALUE: i32 = 2;\n");
+    repo.set_head(&format!("refs/heads/{BRANCH}")).unwrap();
+    repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    commit_file_at(&repo, PATH, &content("theirs"));
+    commit_file_at(&repo, OPEN_PATH, "const VALUE: i32 = 3;\n");
+    repo.set_head(&original_head).unwrap();
+    repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+
+    let outcome = start_merge(
+        directory.path().to_str().unwrap(),
+        BRANCH,
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap();
+
+    assert_eq!(outcome.structurally_resolved_paths, [PATH]);
+    let open = std::fs::read_to_string(directory.path().join(OPEN_PATH)).unwrap();
+    assert!(open.contains("<<<<<<<"), "{open}");
+    assert!(refreshed_index(&repo).has_conflicts());
+}
+
+#[test]
+fn continue_merge_keeps_a_file_edited_by_hand() {
+    common::configure_real_structural_helper();
+    let (directory, repo) = scenario("rs_adjacent_functions");
+    let path = directory.path().to_str().unwrap();
+    let environment = git_engine::GitEnvironmentPolicy::ScrubInherited;
+    start_merge(path, BRANCH, false, None, environment, git_engine::StructuralPolicy::Disabled)
+        .unwrap();
+    std::fs::write(directory.path().join(PATH), RESOLVED_CONTENT).unwrap();
+
+    let continued =
+        continue_merge(path, None, environment, git_engine::StructuralPolicy::Enabled).unwrap();
+
+    assert!(continued.structurally_resolved_paths.is_empty());
+    assert_eq!(std::fs::read_to_string(directory.path().join(PATH)).unwrap(), RESOLVED_CONTENT);
+    assert!(refreshed_index(&repo).has_conflicts());
+}
+
+fn commit_move(repo: &Repository, to: &str, sample: &str) {
+    let workdir = repo.workdir().unwrap();
+    let content = std::fs::read_to_string(workdir.join(MOVED_PATH)).unwrap();
+    std::fs::remove_file(workdir.join(MOVED_PATH)).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(MOVED_PATH)).unwrap();
+    index.write().unwrap();
+    std::fs::create_dir_all(workdir.join(to).parent().unwrap()).unwrap();
+    std::fs::write(workdir.join(to), content).unwrap();
+    test_support::stage(repo, to);
+    commit_file_at(repo, PATH, sample);
+}
+
+#[test]
+fn a_conflicted_name_that_became_a_directory_does_not_end_the_merge() {
+    common::configure_real_structural_helper();
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join(CORPUS).join("rs_adjacent_functions");
+    let content = |side| std::fs::read_to_string(cases.join(format!("{side}.rs"))).unwrap();
+    let (directory, repo) = test_support::repository();
+    commit_file_at(&repo, PATH, &content("base"));
+    commit_file_at(&repo, MOVED_PATH, "const MOVED: i32 = 1;\n");
+    let original_head = repo.head().unwrap().name().unwrap().to_owned();
+    repo.branch(BRANCH, &repo.head().unwrap().peel_to_commit().unwrap(), false).unwrap();
+    commit_move(&repo, MOVED_BELOW_PATH, &content("ours"));
+    repo.set_head(&format!("refs/heads/{BRANCH}")).unwrap();
+    repo.checkout_head(Some(CheckoutBuilder::new().force().remove_untracked(true))).unwrap();
+    commit_move(&repo, MOVED_ASIDE_PATH, &content("theirs"));
+    repo.set_head(&original_head).unwrap();
+    repo.checkout_head(Some(CheckoutBuilder::new().force().remove_untracked(true))).unwrap();
+
+    let outcome = start_merge(
+        directory.path().to_str().unwrap(),
+        BRANCH,
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap();
+
+    assert!(matches!(outcome.status, MergeStatus::Conflicted));
+    assert_eq!(outcome.structurally_resolved_paths, [PATH]);
+}
+
+#[test]
+fn continue_rebase_keeps_a_file_edited_by_hand() {
+    common::configure_real_structural_helper();
+    let (directory, repo) = scenario("rs_adjacent_functions");
+    repo.config().unwrap().set_str("user.name", "Rebase Fixture").unwrap();
+    repo.config().unwrap().set_str("user.email", "rebase@example.invalid").unwrap();
+    let path = directory.path().to_str().unwrap();
+    let environment = git_engine::GitEnvironmentPolicy::ScrubInherited;
+    let upstream = repo.revparse_single(BRANCH).unwrap().id().to_string();
+    let head = repo.head().unwrap().target().unwrap().to_string();
+    let plan = git_engine::build_rebase_plan(path, &upstream, &head).unwrap();
+    let stopped = git_engine::execute_rebase_plan(
+        path,
+        plan,
+        environment,
+        git_engine::StructuralPolicy::Disabled,
+    )
+    .unwrap_err();
+    let shared_errors::Error::RebaseConflict { sequencer_path, .. } = stopped else {
+        panic!("expected a conflict, got {stopped:?}");
+    };
+    std::fs::write(sequencer_path.join(PATH), RESOLVED_CONTENT).unwrap();
+    let state: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(sequencer_path.join(REBASE_SESSION_FILE)).unwrap())
+            .unwrap();
+    let pause = shared_types::RebasePause {
+        sequencer_path: sequencer_path.to_str().unwrap().to_owned(),
+        edit_commit_oid: state["edit_commit_oid"].as_str().unwrap().to_owned(),
+        next_step_index: state["next_step_index"].as_u64().unwrap().try_into().unwrap(),
+    };
+
+    let error = git_engine::continue_rebase_plan(
+        path,
+        pause,
+        environment,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap_err();
+
+    assert!(matches!(error, shared_errors::Error::RebaseConflict { .. }), "{error:?}");
+    assert_eq!(std::fs::read_to_string(sequencer_path.join(PATH)).unwrap(), RESOLVED_CONTENT);
 }

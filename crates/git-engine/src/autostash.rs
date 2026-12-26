@@ -131,7 +131,12 @@ pub(crate) fn create_autostash(
     let stash = write_commit_object(repo, policy, &draft, None)?;
     atomic_write::publish(&to.path(repo), format!("{stash}\n").as_bytes(), true)
         .map_err(|error| failure(&error.to_string()))?;
-    tree_switch::reset_worktree_to(repo, policy, head.tree_id())?;
+    tree_switch::reset_worktree_to(
+        repo,
+        policy,
+        head.tree_id(),
+        tree_switch::AssumedUnchanged::Keep,
+    )?;
     tree_switch::reset_index_to(repo, policy, head.tree_id())?;
     change.complete();
     Ok(Some(stash))

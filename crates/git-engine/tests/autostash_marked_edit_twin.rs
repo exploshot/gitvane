@@ -149,6 +149,7 @@ fn merge_autostash_keeps_a_present_sparse_excluded_edit() {
         real_git(path, &["sparse-checkout", "init", "--cone"]);
         real_git(path, &["config", "index.sparse", "true"]);
         real_git(path, &["sparse-checkout", "set", "-q", "included"]);
+        fs::create_dir_all(path.join("excluded")).expect("remake excluded dir");
         fs::write(path.join("excluded/marked.txt"), "local edit must survive\n")
             .expect("write marked edit");
         fs::write(path.join("included/dirty.txt"), "forces a real autostash\n")

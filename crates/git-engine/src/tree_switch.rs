@@ -325,13 +325,14 @@ pub(crate) fn reset_worktree_to(
     repo: &Repository,
     policy: GitEnvironmentPolicy,
     tree: Oid,
+    assumed: AssumedUnchanged,
 ) -> Result<(), Error> {
     attach(repo, policy)?;
     let target_tree = find_tree(repo, tree)?;
     prepare_checkout(repo, policy, &target_tree)?;
     let change = OpenChange::begin(OPERATION)?;
     let reset = |index: &mut Index| -> Result<bool, Error> {
-        let touched = hard_reset_touched_paths(repo, &target_tree, index)?;
+        let touched = hard_reset_touched_paths(repo, &target_tree, index, assumed)?;
         require_valid_paths(repo, touched.iter())?;
         let sparse = SparsePatterns::read(repo, index)?;
         let (included, excluded) = sparse_split(&sparse, &target_tree, &touched, &BTreeSet::new())?;
@@ -428,7 +429,7 @@ pub(crate) fn reset_to(
         ResetKind::Soft => {}
         ResetKind::Mixed => reset_index_to(repo, policy, target)?,
         ResetKind::Hard => {
-            reset_worktree_to(repo, policy, target)?;
+            reset_worktree_to(repo, policy, target, AssumedUnchanged::Restore)?;
             reset_index_to(repo, policy, target)?;
         }
         ResetKind::Merge => reset_merge(repo, policy, target)?,
@@ -563,10 +564,17 @@ fn merge_touched_paths(target: &Tree<'_>, index: &Index) -> Result<(PathSet, Pat
     Ok((conflicts, changed))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AssumedUnchanged {
+    Keep,
+    Restore,
+}
+
 fn hard_reset_touched_paths(
     repo: &Repository,
     target: &Tree<'_>,
     index: &Index,
+    assumed: AssumedUnchanged,
 ) -> Result<BTreeSet<Vec<u8>>, Error> {
     let mut touched = index_diff_paths(repo, target, index)?;
     let mut options = git2::DiffOptions::new();
@@ -581,18 +589,32 @@ fn hard_reset_touched_paths(
             touched.insert(entry.path.clone());
         }
     }
-    // git never writes a skip-worktree or assume-unchanged path during a
-    // hard reset; it trusts the worktree and only updates the index.
-    // NGG-4248 (review M H1).
-    retain_unmarked(index, &mut touched);
+    keep_hidden_edits(repo, target, index, assumed, &mut touched)?;
     Ok(touched)
 }
 
-fn retain_unmarked(index: &Index, touched: &mut BTreeSet<Vec<u8>>) {
-    touched.retain(|path| match index.get_path(Path::new(OsStr::from_bytes(path)), 0) {
-        Some(entry) => !crate::merge_cleanup::is_hidden(&entry),
-        None => true,
-    });
+fn keep_hidden_edits(
+    repo: &Repository,
+    target: &Tree<'_>,
+    index: &Index,
+    assumed: AssumedUnchanged,
+    touched: &mut BTreeSet<Vec<u8>>,
+) -> Result<(), Error> {
+    let changed = index_diff_paths(repo, target, index)?;
+    let mut blocking = Vec::new();
+    for path in crate::discard::marked_changes(repo, index)? {
+        let skipped = index
+            .get_path(Path::new(OsStr::from_bytes(&path)), 0)
+            .is_some_and(|entry| entry.flags_extended & SKIP_WORKTREE_FLAG != 0);
+        if changed.contains(&path) {
+            blocking.push(path);
+        } else if skipped || assumed == AssumedUnchanged::Keep {
+            touched.remove(&path);
+        } else {
+            touched.insert(path);
+        }
+    }
+    refuse_if_any(blocking)
 }
 
 fn refuse_unstaged_edit_within(

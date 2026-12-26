@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use shared_types::{
     BranchIntegrationOperation, BranchIntegrationSession, ConflictBlob, ConflictHunk,
-    ConflictResolution, ConflictResolutionChoice, DiffLineOrigin, MergeConflict,
+    ConflictResolution, ConflictResolutionChoice, ConflictSidesOnly, DiffLineOrigin, MergeConflict,
 };
 
 use super::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, text_emphases};
@@ -704,6 +704,25 @@ fn content(blob: &Option<ConflictBlob>) -> Option<&[u8]> {
     blob.as_ref().map(|blob| blob.content.as_slice())
 }
 
+fn note(text: String) -> PaneText {
+    PaneText::Lines(vec![PaneLine {
+        number: None,
+        origin: DiffLineOrigin::Context,
+        text,
+        emphasis: Emphasis::default(),
+    }])
+}
+
+fn side_note(sides: &ConflictSidesOnly, blob: &ConflictBlob) -> String {
+    match sides {
+        ConflictSidesOnly::Large { bytes } => copy::conflict_large_file(*bytes),
+        ConflictSidesOnly::Submodule => copy::conflict_submodule(&blob.oid),
+        ConflictSidesOnly::Unreadable { reason } => {
+            copy::conflict_unreadable(&shared_types::text_safety::sanitize(reason))
+        }
+    }
+}
+
 fn file(conflict: &MergeConflict) -> ConflictFile {
     let language = syntax_language(&conflict.path);
     let editor = ResultEditor::new(conflict);
@@ -715,9 +734,20 @@ fn file(conflict: &MergeConflict) -> ConflictFile {
         verified.iter().map(|hunk| (hunk.ours_start, hunk.ours_end)).collect();
     let theirs: Vec<(usize, usize)> =
         verified.iter().map(|hunk| (hunk.theirs_start, hunk.theirs_end)).collect();
-    let ancestor = pane(language, content(&conflict.ancestor), &[], DiffLineOrigin::Context);
-    let ours = pane(language, content(&conflict.ours), &ours, DiffLineOrigin::Deletion);
-    let theirs = pane(language, content(&conflict.theirs), &theirs, DiffLineOrigin::Addition);
+    let [ancestor, ours, theirs] = match &conflict.sides_only {
+        Some(sides) => {
+            let shown = |blob: &Option<ConflictBlob>| match blob {
+                Some(blob) => note(side_note(sides, blob)),
+                None => PaneText::Absent,
+            };
+            [PaneText::Absent, shown(&conflict.ours), shown(&conflict.theirs)]
+        }
+        None => [
+            pane(language, content(&conflict.ancestor), &[], DiffLineOrigin::Context),
+            pane(language, content(&conflict.ours), &ours, DiffLineOrigin::Deletion),
+            pane(language, content(&conflict.theirs), &theirs, DiffLineOrigin::Addition),
+        ],
+    };
     let hunk_panes = verified
         .iter()
         .map(|hunk| HunkPanes {

@@ -252,7 +252,10 @@ async fn host_key_address_separates_headers_and_queues_authenticated_requests() 
         }
         assert!(slow.len() > streams.len());
         let mut byte = [0];
-        match slow[0].read(&mut byte).await {
+        let evicted = tokio::time::timeout(ADMISSION_TIMEOUT, slow[0].read(&mut byte))
+            .await
+            .expect("oldest pending header leaves before its own timeout");
+        match evicted {
             Ok(length) => assert_eq!(length, 0),
             Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset),
         }
@@ -282,9 +285,7 @@ async fn host_key_address_separates_headers_and_queues_authenticated_requests() 
         drop(queued);
         address.close().await.expect("join listener");
     };
-    tokio::time::timeout(ADMISSION_TIMEOUT, exercise)
-        .await
-        .expect("admission before header timeout");
+    tokio::time::timeout(SOCKET_TIMEOUT, exercise).await.expect("queued requests are served");
 }
 
 struct SpendingFixture;

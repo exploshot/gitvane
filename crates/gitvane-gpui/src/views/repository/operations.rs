@@ -641,6 +641,7 @@ impl RepositoryView {
         let request = self.session_request();
         let retry_operations = operations.clone();
         let retry_path = path.clone();
+        let before = self.rewritten_from(&path, &operations);
         let working = self.runtime.mutate_all(path, operations);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -678,7 +679,11 @@ impl RepositoryView {
                                 .as_ref()
                                 .is_some_and(|shown| shown.scope() == scope)
                         });
+                        let completed = matches!(outcome, OperationOutcome::Completed);
                         view.finish_plan_outcome(outcome, job, discard, ends, integrated, cx);
+                        if completed {
+                            view.announce_branches_above(before, cx);
+                        }
                     }
                     Err(error) if gitvane_core::remote_routing::is_outcome_unknown(&error) => {
                         view.warn(copy::outcome_unknown(job), Some(error.to_string()), cx);
@@ -711,6 +716,8 @@ impl RepositoryView {
                             save_required_plan(&error, job, failure, &retry_operations, retry_path);
                         match prompt {
                             Some(prompt) if view.discard_prompt.is_none() => {
+                                view.reload(cx);
+                                view.reread_conflicts(cx);
                                 view.open_discard_prompt(prompt, cx)
                             }
                             _ => {

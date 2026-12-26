@@ -3141,6 +3141,50 @@
         }
       }
     },
+    "lockNoPasscode" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This iPhone has no passcode, so the app lock has no effect."
+          }
+        }
+      }
+    },
+    "runsUnknown" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "More runs: %lld. Update the phone app to see them."
+          }
+        }
+      }
+    },
+    "updateComputer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update GitVane on the computer."
+          }
+        }
+      }
+    },
+    "updatePhoneApp" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update the phone app."
+          }
+        }
+      }
+    },
     "pairingOtherVersion" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5162,7 +5206,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rights are changed only in GitVane on the computer. The phone learns a change when it uses the right."
+            "value" : "Rights are changed only in GitVane on the computer. The phone learns a change when it connects or uses the right."
           }
         }
       }
@@ -6262,7 +6306,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The computer holds no text difference for this file. It can be binary, empty or too large."
+            "value" : "The computer holds no text difference for this file. It can be binary, stored in Git LFS, empty or too large."
           }
         }
       }

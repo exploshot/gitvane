@@ -159,3 +159,32 @@ fn binary_and_large_files_return_typed_refusals() {
         );
     }
 }
+
+#[test]
+fn a_name_that_is_not_utf8_stays_in_the_file_list_under_its_identity() {
+    let (temp, repo) = test_support::repository();
+    let mut index = repo.index().unwrap();
+    let mut entry = git2::IndexEntry {
+        ctime: git2::IndexTime::new(0, 0),
+        mtime: git2::IndexTime::new(0, 0),
+        dev: 0,
+        ino: 0,
+        mode: 0o100_644,
+        uid: 0,
+        gid: 0,
+        file_size: 0,
+        id: repo.blob(CONTENT.as_bytes()).unwrap(),
+        flags: 0,
+        flags_extended: 0,
+        path: NEW_PATH.as_bytes().to_vec(),
+    };
+    index.add(&entry).unwrap();
+    entry.path = b"bad\xff.txt".to_vec();
+    index.add(&entry).unwrap();
+    index.write().unwrap();
+
+    let listed = git_engine::list_files(temp.path().to_str().unwrap(), None, &[]).unwrap();
+
+    assert_eq!(listed, [NEW_PATH, "git-raw-path:626164ff2e747874"]);
+    assert_eq!(git_engine::readable_path(&listed[1]).as_deref(), Some("bad\u{fffd}.txt"));
+}

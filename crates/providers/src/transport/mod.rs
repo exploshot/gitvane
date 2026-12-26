@@ -1,7 +1,7 @@
 use exchange::{
-    confirmed_outcome, decode_body, encode_request, endpoint_absent, oversized_response,
-    provider_error, rate_limited_refusal, read_post_commit_fault, stack_absent, transport_error,
-    transport_fault, uncertain_decode_detail, write_outcome_for,
+    confirmed_outcome, decode_body, encode_request, endpoint_absent, log_absent,
+    oversized_response, provider_error, rate_limited_refusal, read_post_commit_fault, stack_absent,
+    transport_error, transport_fault, uncertain_decode_detail, write_outcome_for,
 };
 pub use graphql::{
     GitHubConversationProbeRequest, GitHubGraphQlRequest, GitHubHoverReviewRequest,
@@ -840,7 +840,7 @@ impl ApiClient {
         let url = self.credential.origin().resolve(segments, &[])?;
         let response =
             self.request_expecting(Method::GET, url.clone(), None, BodyExpectation::Opaque).await?;
-        if endpoint_absent(response.status) {
+        if log_absent(response.status) {
             return Ok(CapabilityOutcome::unavailable(capability));
         }
         // GitHub job logs 302 to a signed, non-origin-fixed URL.
@@ -851,7 +851,7 @@ impl ApiClient {
                 .send(unauthenticated_get(&target))
                 .await
                 .map_err(|fault| fault.error)?;
-            if endpoint_absent(redirected.status) {
+            if log_absent(redirected.status) {
                 return Ok(CapabilityOutcome::unavailable(capability));
             }
             self.check_status(&target, &redirected)?;

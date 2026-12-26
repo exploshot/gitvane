@@ -58,6 +58,10 @@ pub fn mutation_request(operation: &MutationOperation) -> Result<RepositoryOpera
         | MutationOperation::AmendCommit { .. } => {
             Ok(RepositoryOperation::Mutation(operation.clone()))
         }
+        MutationOperation::KeepConflictMarkers { operation: inner } => {
+            mutation_request(inner)?;
+            Ok(RepositoryOperation::Mutation(operation.clone()))
+        }
         _ => Err(unsupported()),
     }
 }

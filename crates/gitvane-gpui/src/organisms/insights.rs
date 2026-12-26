@@ -218,6 +218,7 @@ fn churn_panel(frame: &Frame, ready: Option<&InsightsReady>) -> Div {
         vec![
             meta_text(ready.churn_summary.clone()).into_any_element(),
             churn_legend().into_any_element(),
+            meta_text(copy::INSIGHTS_MERGE_NOTE).into_any_element(),
         ]
     });
     dashboard_panel(

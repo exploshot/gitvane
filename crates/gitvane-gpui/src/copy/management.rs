@@ -158,8 +158,8 @@ pub const SUBMODULE_SYNC_URL_FAILED: &str = "Could not sync the submodule URL";
 pub const SUBMODULE_UPDATE_FAILED: &str = "Could not update the submodule";
 pub const SUBMODULE_REMOVE_FAILED: &str = "Could not remove the submodule";
 pub const REMOVE_SUBMODULE_TITLE: &str = "Remove this submodule?";
-pub const REMOVE_SUBMODULE_WARNING: &str =
-    "The local checkout and configuration entries are removed. Parent history is not rewritten.";
+pub const REMOVE_SUBMODULE_WARNING: &str = "The local checkout and configuration entries are removed, which cannot be undone here. \
+     Parent history is not rewritten.";
 
 pub fn checkout_submodule_subject(path: &str, short_oid: &str) -> String {
     format!("{path} \u{2192} {short_oid}")

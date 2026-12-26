@@ -18,7 +18,7 @@ pub const GITLAB_PRIVATE_TOKEN_HEADER: &str = "private-token";
 
 const ERASED_BYTE: u8 = 0;
 const BEARER_PREFIX: &str = "Bearer ";
-const MALFORMED_TOKEN: &str = "provider API token is empty or malformed";
+pub(crate) const MALFORMED_TOKEN: &str = "provider API token is empty or malformed";
 const UNBINDABLE_TOKEN: &str = "provider API token cannot be encoded as a request header";
 const BEARER_REQUIRED: &str = "this provider requires bearer API authentication";
 const CROSS_ORIGIN_CREDENTIAL: &str =

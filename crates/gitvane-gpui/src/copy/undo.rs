@@ -1,4 +1,4 @@
-use shared_errors::UndoRejection;
+use shared_errors::{UndoRejection, undo_limits};
 use shared_types::{UndoKind, UndoOutcome, UndoStep, text_safety::sanitize};
 
 pub const UNDO_LABEL: &str = "Undo";
@@ -11,6 +11,7 @@ pub const UNDO_JOB: &str = "Undoing Git step";
 pub const REDO_JOB: &str = "Redoing Git step";
 pub const UNDO_FAILED: &str = "Could not undo the Git step.";
 pub const REDO_FAILED: &str = "Could not redo the Git step.";
+pub const REDO_ENDS_NOTE: &str = "The next commit or branch step ends Redo.";
 pub const UNDO_FILES_WARNING: &str =
     "This step may change files and the index. Other local changes are kept.";
 pub const UNDO_REMOTE_NOTE: &str = "These branches contained the commits at the last fetch. The commits stay there. Your branch may be behind. This does not push.";
@@ -72,12 +73,49 @@ pub fn undo_result(outcome: &UndoOutcome, redo: bool) -> String {
     text
 }
 
+fn ref_target(value: &str) -> String {
+    if let Some(branch) = value.strip_prefix("refs/heads/") {
+        format!("branch {branch}")
+    } else if let Some(tag) = value.strip_prefix("refs/tags/") {
+        format!("tag {tag}")
+    } else {
+        crate::model::short_oid(value)
+    }
+}
+
+fn ref_moved(name: &str, expected: Option<&str>, actual: Option<&str>) -> String {
+    let head = name == "HEAD";
+    let subject = if head {
+        "The checkout".to_owned()
+    } else if let Some(branch) = name.strip_prefix("refs/heads/") {
+        format!("Branch {branch}")
+    } else if let Some(tag) = name.strip_prefix("refs/tags/") {
+        format!("Tag {tag}")
+    } else {
+        name.to_owned()
+    };
+    let now = match actual {
+        None => "was deleted".to_owned(),
+        Some(value) if value.starts_with("refs/") => format!("is now on {}", ref_target(value)),
+        Some(value) => format!("now points at {}", ref_target(value)),
+    };
+    let remedy = match expected {
+        None => "delete it".to_owned(),
+        Some(value) if head => format!("check out {}", ref_target(value)),
+        Some(value) if actual.is_none() => format!("create it again at {}", ref_target(value)),
+        Some(value) => format!("set it back to {}", ref_target(value)),
+    };
+    format!("{subject} {now} since this step. Nothing changed; to try again, first {remedy}.")
+}
+
 pub fn undo_rejection(reason: &UndoRejection) -> String {
     let text = match reason {
-        UndoRejection::NothingToUndo => "There is nothing to undo.".to_owned(),
+        UndoRejection::NothingToUndo => {
+            format!("There is nothing to undo ({}).", undo_limits())
+        }
         UndoRejection::NothingToRedo => "There is nothing to redo.".to_owned(),
-        UndoRejection::RefMoved { name, .. } => {
-            format!("{name} moved since this step. Nothing changed.")
+        UndoRejection::RefMoved { name, expected, actual } => {
+            ref_moved(name, expected.as_deref(), actual.as_deref())
         }
         UndoRejection::OperationInProgress => UNDO_OPERATION_IN_PROGRESS.to_owned(),
         UndoRejection::LocalChanges { paths, total } => {

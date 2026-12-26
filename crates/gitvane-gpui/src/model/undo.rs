@@ -67,6 +67,9 @@ impl UndoModel {
                 _ => copy::UNDO_UNAVAILABLE.to_owned(),
             },
             Some(Ok(_)) => match self.step(redo) {
+                Ok(step) if redo => {
+                    format!("{}. {}", copy::undo_step(step, redo), copy::REDO_ENDS_NOTE)
+                }
                 Ok(step) => copy::undo_step(step, redo),
                 Err(reason) => copy::undo_rejection(&reason),
             },

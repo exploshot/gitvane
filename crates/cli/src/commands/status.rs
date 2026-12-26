@@ -1,11 +1,12 @@
 use crate::data_dir;
-use crate::quote::push_quoted;
+use crate::quote::{display_names, push_path};
 use crate::reply::{Failure, Output, expect_read};
 use crate::target::{PathDisplay, Target};
 use crate::views;
 use serde::Serialize;
 use shared_types::profile_writer::ProfileWriterState;
 use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
+use std::collections::BTreeMap;
 use store::engine::MetricsSnapshot;
 use workspace_runtime::profile_writer::derive_profile_writer_state;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -22,6 +23,8 @@ const LINE_END: char = '\n';
 struct StatusReport<'a> {
     #[serde(flatten)]
     result: &'a ReadResult,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    display_names: BTreeMap<&'a str, String>,
     profile_writer: ProfileWriterState,
     #[serde(skip_serializing_if = "Option::is_none")]
     engine_metrics: Option<MetricsSnapshot>,
@@ -42,7 +45,11 @@ pub async fn run(target: &Target, short: bool) -> Result<Output, Failure> {
             text.push_str(&views::engine_metrics(metrics));
         }
     }
-    Output::new(COMMAND, &StatusReport { result: &result, profile_writer, engine_metrics }, text)
+    let display_names = display_names(
+        status.entries.iter().flat_map(|entry| entry.orig_path.iter().chain([&entry.path])),
+    );
+    let report = StatusReport { result: &result, display_names, profile_writer, engine_metrics };
+    Output::new(COMMAND, &report, text)
 }
 
 fn short_text(status: &RepositoryStatus, paths: &PathDisplay) -> Result<String, Failure> {
@@ -51,10 +58,10 @@ fn short_text(status: &RepositoryStatus, paths: &PathDisplay) -> Result<String, 
         text.extend(short_columns(entry));
         text.push(COLUMN_SEPARATOR);
         if let Some(original) = &entry.orig_path {
-            push_quoted(&mut text, &directory_path(paths, original)?, true);
+            push_path(&mut text, original, &directory_path(paths, original)?, true);
             text.push_str(views::RENAME_ARROW);
         }
-        push_quoted(&mut text, &directory_path(paths, &entry.path)?, true);
+        push_path(&mut text, &entry.path, &directory_path(paths, &entry.path)?, true);
         text.push(LINE_END);
     }
     Ok(text)

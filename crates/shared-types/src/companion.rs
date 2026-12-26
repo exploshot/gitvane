@@ -100,6 +100,16 @@ impl CompanionCapability {
     ];
 }
 
+pub const COMPANION_PROTOCOL: u32 = 1;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct CompanionRuns {
+    pub runs: Vec<CompanionRun>,
+    #[serde(skip)]
+    pub unknown: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompanionDevice {
@@ -115,6 +125,8 @@ pub struct CompanionDevice {
 #[serde(rename_all = "camelCase")]
 pub struct CompanionDeviceInfo {
     pub host: String,
+    #[serde(default)]
+    pub protocol: u32,
     #[serde(deserialize_with = "known_capabilities")]
     pub capabilities: BTreeSet<CompanionCapability>,
     pub relay: Option<String>,
@@ -240,18 +252,20 @@ struct RunNames {
     kind: Announced<RunKind>,
 }
 
-fn known_runs<'de, D>(deserializer: D) -> std::result::Result<Vec<CompanionRun>, D::Error>
+fn known_runs<'de, D>(deserializer: D) -> std::result::Result<CompanionRuns, D::Error>
 where
     D: Deserializer<'de>,
 {
-    let mut runs = Vec::new();
+    let mut listed = CompanionRuns::default();
     for value in Vec::<serde_json::Value>::deserialize(deserializer)? {
         let names = RunNames::deserialize(&value).map_err(D::Error::custom)?;
         if matches!((names.state, names.kind), (Announced::Known(_), Announced::Known(_))) {
-            runs.push(CompanionRun::deserialize(value).map_err(D::Error::custom)?);
+            listed.runs.push(CompanionRun::deserialize(value).map_err(D::Error::custom)?);
+        } else {
+            listed.unknown = listed.unknown.saturating_add(1);
         }
     }
-    Ok(runs)
+    Ok(listed)
 }
 
 pub fn valid_relay_scheme(relay: &str) -> bool {
@@ -360,6 +374,8 @@ pub enum CompanionRequest {
     Device {
         #[serde(default, deserialize_with = "known_capabilities")]
         knows: BTreeSet<CompanionCapability>,
+        #[serde(default)]
+        protocol: u32,
     },
     WatchRun {
         run_id: AgentRunId,
@@ -921,7 +937,7 @@ pub enum CompanionReply {
     },
     Runs {
         #[serde(deserialize_with = "known_runs")]
-        runs: Vec<CompanionRun>,
+        runs: CompanionRuns,
     },
     Reviews {
         reviews: Vec<CompanionReview>,

@@ -50,6 +50,7 @@ struct ActiveSession {
 enum SessionState {
     Active(ActiveSession),
     Disconnected,
+    Removed,
 }
 
 pub struct OAuthSessionParts {
@@ -149,6 +150,12 @@ impl OAuthSession {
         Ok(())
     }
 
+    pub async fn remove(&self) -> Result<()> {
+        self.retire().await?;
+        *self.state.lock().await = SessionState::Removed;
+        Ok(())
+    }
+
     pub async fn disconnect(&self) -> Result<()> {
         let _serialized = self.rotation.lock().await;
         let _account_lock = match &self.parts.refresh_lock {
@@ -157,7 +164,7 @@ impl OAuthSession {
         };
         let mut state = self.state.lock().await;
         self.parts.credentials.disconnect(&self.parts.scope)?;
-        *state = SessionState::Disconnected;
+        *state = SessionState::Removed;
         Ok(())
     }
 
@@ -184,6 +191,7 @@ impl OAuthSession {
         match state {
             SessionState::Active(active) => Ok(active),
             SessionState::Disconnected => Err(reconnect_required(&self.parts.scope)),
+            SessionState::Removed => Err(Error::ProviderAccountDisconnected),
         }
     }
 

@@ -3,7 +3,7 @@ use shared_types::commit_suggestion::CommitSuggestionHintKind;
 
 use super::*;
 use crate::element_ids::{KEY_A, KEY_C};
-use crate::model::{RangeKey, WorkingRow};
+use crate::model::{DiscardSaveRequired, RangeKey, WorkingRow};
 
 impl RepositoryView {
     pub(super) fn load_identity(&mut self, cx: &mut Context<Self>) {
@@ -126,10 +126,10 @@ impl RepositoryView {
             return;
         };
         let side = row.group;
-        let title = row.entry.title.clone();
+        let path = row.entry.path.clone();
         self.supersede_reveal();
         self.open_diff(cx);
-        self.pending_file = Some(title);
+        self.pending_file = Some(path);
         self.clear_selection();
         self.load_working_diff(side, cx);
         self.select_dependency_file();
@@ -314,6 +314,7 @@ impl RepositoryView {
         let target = self.working_target();
         let path = self.shown_path();
         let retry_operations = operations.clone();
+        let before = self.rewritten_from(&path, &operations);
         let running = self.runtime.mutate_all(path.clone(), operations);
         self.spawn_tracked(job, running, cx, move |view, outcome, cx| {
             view.load_undo_steps(cx);
@@ -333,6 +334,7 @@ impl RepositoryView {
                         );
                     }
                     view.finish_mutation(action, path, cx);
+                    view.announce_branches_above(before, cx);
                 }
                 Err(error) if is_outcome_unknown(&error) => {
                     let line = if action.is_some() {
@@ -352,6 +354,7 @@ impl RepositoryView {
                         follow,
                         path.clone(),
                     );
+                    let prompt = prompt.map(|prompt| DiscardSaveRequired { action, ..prompt });
                     match (current || action.is_some(), prompt) {
                         (true, Some(prompt)) if view.discard_prompt.is_none() => {
                             view.open_discard_prompt(prompt, cx)

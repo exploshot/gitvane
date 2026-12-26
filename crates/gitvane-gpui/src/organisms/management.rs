@@ -120,7 +120,7 @@ fn action_rows(tab: ManagementTab, rows: &[ManagementRow], on_action: &Managemen
             &entry.actions,
             |label| management_action_id(index, label),
             on_action,
-            matches!(tab, ManagementTab::BranchHealth | ManagementTab::Subtrees),
+            true,
         )
     }))
 }
@@ -132,13 +132,18 @@ fn health_cell(width: f32, text: SharedString) -> Div {
 }
 
 fn health_line(label: SharedString, status: SharedString, numbers: [SharedString; 4]) -> Div {
-    layout::inline(layout::NORMAL)
-        .child(layout::flexible().truncate().child(label))
-        .child(health_cell(theme::HEALTH_STATUS_WIDTH_PX, status))
-        .children(
-            numbers
-                .into_iter()
-                .map(|text| health_cell(theme::HEALTH_NUMBER_WIDTH_PX, text).text_right()),
+    layout::column(layout::COMPACT)
+        .child(
+            layout::inline(layout::NORMAL)
+                .child(layout::flexible().truncate().child(label))
+                .child(health_cell(theme::HEALTH_STATUS_WIDTH_PX, status).text_right()),
+        )
+        .child(
+            layout::inline(layout::NORMAL).justify_end().children(
+                numbers
+                    .into_iter()
+                    .map(|text| health_cell(theme::HEALTH_NUMBER_WIDTH_PX, text).text_right()),
+            ),
         )
 }
 

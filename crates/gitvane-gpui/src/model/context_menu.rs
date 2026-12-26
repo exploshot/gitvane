@@ -999,7 +999,7 @@ fn acted_count(target: &ContextTarget, command: ContextCommand) -> Option<usize>
     };
     match command {
         C::CopyPath => Some(chosen.all.len()),
-        C::StashFiles | C::StashUntrackedFiles => Some(stash.paths.len()),
+        C::StashFiles | C::StashUntrackedFiles => Some(stash.files),
         C::RestoreFile => Some(chosen.restorable.len()),
         C::StageFile | C::UnstageFile => Some(chosen.moving),
         C::IgnoreFile => Some(chosen.ignorable),

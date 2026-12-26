@@ -579,7 +579,7 @@ impl RepositoryView {
                 if let Some(kind) = data.operation() {
                     match finish_plan(kind, action, None) {
                         Err(OperationRefusal::NoMergeSession) => {
-                            self.spawn_merge_finish(action, cx)
+                            self.spawn_merge_finish(action, None, cx)
                         }
                         plan => self.run_plan(Some(plan), cx),
                     }
@@ -765,6 +765,7 @@ impl RepositoryView {
                         });
                         let completed = matches!(outcome, OperationOutcome::Completed);
                         if completed
+                            && retry_path == view.path
                             && retry_operations.iter().any(|operation| {
                                 matches!(
                                     operation,
@@ -871,9 +872,13 @@ impl RepositoryView {
         }
     }
 
-    fn spawn_merge_finish(&mut self, action: OperationAction, cx: &mut Context<Self>) {
+    pub(super) fn spawn_merge_finish(
+        &mut self,
+        action: OperationAction,
+        message: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let reading = self.runtime.merge_token(self.path.clone());
-        let typed = self.composer.typed_message();
         let failure = match action {
             OperationAction::Abort => copy::ABORT_FAILED,
             _ => copy::CONTINUE_FAILED,
@@ -882,7 +887,7 @@ impl RepositoryView {
             match outcome {
                 Ok(token) => {
                     let plan = finish_plan(OperationKind::Merge, action, token)
-                        .map(|plan| plan.with_merge_message(typed));
+                        .map(|plan| plan.with_merge_message(message));
                     view.run_plan(Some(plan), cx);
                 }
                 Err(error) => view.report_operation_error(failure, &error, cx),

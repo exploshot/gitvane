@@ -173,3 +173,16 @@ fn commit_works_beside_a_cherry_pick_sequence_left_open() {
     assert_eq!(exit, 0);
     common::assert_success(&reply, "commit", "createCommit");
 }
+
+#[test]
+fn commit_works_during_a_bisect() {
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    fs::write(fixture.repo.path().join("BISECT_LOG"), "").unwrap();
+    test_support::write_and_stage(&fixture.repo, NEW_FILE, "content\n");
+
+    let (exit, reply) = json_in(&fixture.path, ["commit", "-m", MESSAGE]);
+
+    assert_eq!(exit, 0);
+    common::assert_success(&reply, "commit", "createCommit");
+}

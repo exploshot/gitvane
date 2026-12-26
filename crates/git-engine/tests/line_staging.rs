@@ -330,3 +330,38 @@ fn a_deleted_file_behind_a_link_to_outside_leaves_other_parts_stageable() {
 
     assert_eq!(entry(&repo), Some((0o100644, b"one\ntwo\n".to_vec())));
 }
+
+#[test]
+fn a_part_of_a_new_file_is_not_executable_without_file_modes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (directory, repo) = repository_with_base();
+    repo.config().unwrap().set_bool("core.filemode", false).unwrap();
+    let path = directory.path().to_str().unwrap();
+    let file = directory.path().join(FRESH);
+    std::fs::write(&file, b"one\ntwo\n").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    git_engine::stage_hunk(path, &selected(path, false, &[b"one\n"])).unwrap();
+
+    assert_eq!(entry(&repo), Some((0o100644, b"one\n".to_vec())));
+}
+
+#[test]
+fn staged_lines_of_an_intent_to_add_file_are_no_longer_only_intended() {
+    let (directory, repo) = repository_with_base();
+    let path = directory.path().to_str().unwrap();
+    std::fs::write(directory.path().join(FRESH), b"one\ntwo\n").unwrap();
+    let paths = [FRESH.to_owned()];
+    let mut policy = git_engine::SystemIndexLockWait;
+    git_engine::intent_to_add_paths_with_retry(path, &paths, &mut policy, || Ok(())).unwrap();
+
+    git_engine::stage_hunk(path, &selected(path, false, &[b"one\n"])).unwrap();
+
+    let mut index = repo.index().unwrap();
+    index.read(true).unwrap();
+    let staged = index.get_path(Path::new(FRESH), 0).unwrap();
+    let intended = git2::IndexEntryExtendedFlag::INTENT_TO_ADD.bits();
+    assert_eq!(staged.flags_extended & intended, 0);
+    assert_eq!(entry(&repo), Some((0o100644, b"one\n".to_vec())));
+}

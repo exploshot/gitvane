@@ -96,7 +96,7 @@ pub fn message_subject_too_long(limit: usize) -> String {
 
 pub fn composer_unfinished_line(operation: &str, takes_message: bool) -> String {
     let message = if takes_message {
-        "with the message typed here, or Git's own when there is none"
+        "with the message shown here, or Git's own when there is none"
     } else {
         "and keeps its own message"
     };

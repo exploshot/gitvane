@@ -515,10 +515,10 @@ pub fn recovery_plan(
 }
 
 impl OperationPlan {
-    pub fn with_merge_message(mut self, typed: Option<String>) -> Self {
+    pub fn with_merge_message(mut self, written: Option<String>) -> Self {
         for operation in &mut self.operations {
             if let MutationOperation::ContinueMerge { message, .. } = operation {
-                message.clone_from(&typed);
+                message.clone_from(&written);
             }
         }
         self

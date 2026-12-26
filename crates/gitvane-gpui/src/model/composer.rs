@@ -250,8 +250,8 @@ impl ComposerModel {
         self.snapshot().message()
     }
 
-    pub fn typed_message(&self) -> Option<String> {
-        Some(self.message()).filter(|message| self.message_typed && !message.trim().is_empty())
+    pub fn written_message(&self) -> Option<String> {
+        Some(self.message()).filter(|message| !message.trim().is_empty())
     }
 
     pub fn snapshot(&self) -> ComposerSnapshot {

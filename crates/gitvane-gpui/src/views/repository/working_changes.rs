@@ -557,11 +557,17 @@ impl RepositoryView {
     }
 
     pub(super) fn submit_commit(&mut self, cx: &mut Context<Self>) {
-        if self.unfinished_operation().is_some() {
+        if let Some(kind) = self.unfinished_operation() {
             if self.shown().mutating() {
                 return push_note(&self.messages, copy::COMPOSER_BUSY, None, cx);
             }
-            return self.operation_action(OperationAction::Continue, cx);
+            let action = OperationAction::Continue;
+            return match kind {
+                OperationKind::Merge => {
+                    self.spawn_merge_finish(action, self.composer.written_message(), cx)
+                }
+                _ => self.operation_action(action, cx),
+            };
         }
         let action = if self.composer.push_after() {
             ComposerAction::CommitAndPush

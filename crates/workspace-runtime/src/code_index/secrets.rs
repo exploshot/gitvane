@@ -176,7 +176,11 @@ const EXPRESSION_MARKS: [char; 4] = ['[', '<', '$', '&'];
 const ASSIGNMENTS: [char; 2] = ['=', ':'];
 
 pub fn is_secret_path(path: &str) -> bool {
-    let path = path.to_ascii_lowercase();
+    let path = match git_engine::readable_path(path) {
+        Some(name) => name,
+        None => path.to_owned(),
+    }
+    .to_ascii_lowercase();
     path.rsplit(PATH_SEPARATOR).next().is_some_and(|name| {
         let ends_with = |suffixes: &[&str]| suffixes.iter().any(|suffix| path.ends_with(suffix));
         SECRET_FILE_NAMES.contains(&name)

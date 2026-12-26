@@ -35,16 +35,30 @@ pub fn readable_path(identity: &str) -> Option<String> {
         .starts_with(RAW_PATH_PREFIX)
         .then(|| decode(identity).ok())
         .flatten()
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .map(|bytes| visible(&bytes))
 }
 
-pub fn marked_name(name: &str) -> String {
-    format!("{} {NAME_NOT_UTF8}", escape_control(name))
+fn visible(bytes: &[u8]) -> String {
+    bytes
+        .utf8_chunks()
+        .map(|chunk| {
+            let shown: String =
+                chunk.invalid().iter().map(|byte| format!("\\x{byte:02x}")).collect();
+            format!("{}{shown}", chunk.valid())
+        })
+        .collect()
+}
+
+pub fn marked_name(identity: &str, name: &str) -> String {
+    match decode(identity) {
+        Ok(bytes) if std::str::from_utf8(&bytes).is_ok() => escape_control(name),
+        Ok(_) | Err(_) => format!("{} {NAME_NOT_UTF8}", escape_control(name)),
+    }
 }
 
 pub fn shown_path(identity: &str) -> String {
     match readable_path(identity) {
-        Some(name) => marked_name(&name),
+        Some(name) => marked_name(identity, &name),
         None => escape_control(identity),
     }
 }

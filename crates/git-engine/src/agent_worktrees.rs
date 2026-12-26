@@ -595,7 +595,7 @@ pub fn inspect_agent_worktree_pinned(
     }
     read_marker(&repo, identity, run_id)?;
     let path_text = path.to_str().ok_or_else(invalid_request)?;
-    let state = worktree_state(&repo, &worktree).map_err(|_| changed(run_id))?;
+    let state = worktree_state(&repo, &worktree)?;
     if state.worktree.prunable || state.worktree.unavailable_reason.is_some() {
         return Err(changed(run_id));
     }
@@ -614,7 +614,7 @@ pub fn inspect_agent_worktree_pinned(
     {
         return Err(changed(run_id));
     }
-    let ignored = worktree_ignored_path_count(&linked, false).map_err(|_| changed(run_id))?;
+    let ignored = worktree_ignored_path_count(&linked, false)?;
     let dirty = !state.status.entries.is_empty() || ignored > 0;
     root.check(run_id)?;
     #[cfg(unix)]

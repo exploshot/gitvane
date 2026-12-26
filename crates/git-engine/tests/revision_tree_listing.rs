@@ -154,3 +154,26 @@ fn manifest_listing_prunes_committed_node_modules_without_failing_the_entries_bu
         listing.entries_walked
     );
 }
+
+#[test]
+fn a_tree_listing_keeps_names_that_are_not_utf8() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = git2::Repository::init(directory.path()).unwrap();
+    let blob = repository.blob(b"content\n").unwrap();
+    let mut inner = repository.treebuilder(None).unwrap();
+    inner.insert("in.txt", blob, 0o100_644).unwrap();
+    let inner = inner.write().unwrap();
+    let mut outer = repository.treebuilder(None).unwrap();
+    outer.insert(&b"bad\xff.txt"[..], blob, 0o100_644).unwrap();
+    outer.insert(&b"dir\xfe"[..], inner, 0o040_000).unwrap();
+    let tree = repository.find_tree(outer.write().unwrap()).unwrap();
+    let author = git2::Signature::now("Author", "author@example.invalid").unwrap();
+    repository.commit(Some("HEAD"), &author, &author, "names", &tree, &[]).unwrap();
+
+    let listed =
+        git_engine::list_tree(directory.path().to_str().unwrap(), "HEAD", None, true).unwrap();
+
+    let shown: Vec<String> =
+        listed.iter().map(|entry| git_engine::shown_path(&entry.path)).collect();
+    assert_eq!(shown, [r"bad\xff.txt (name not UTF-8)", r"dir\xfe/in.txt (name not UTF-8)"]);
+}

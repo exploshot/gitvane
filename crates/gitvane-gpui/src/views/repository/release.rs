@@ -116,6 +116,7 @@ impl RepositoryView {
             return None;
         }
         let handler: ReleaseHandler = Self::bind(&cx.entity(), Self::release_action);
-        Some(release_panel(&self.release, &handler))
+        let linking = self.repository_pull_requests.is_loading();
+        Some(release_panel(&self.release, linking, &handler))
     }
 }

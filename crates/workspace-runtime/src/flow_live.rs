@@ -1071,6 +1071,7 @@ impl LiveFlowRunner {
                 RuntimeAuthorArtifact::Unavailable {
                     reason: AuthorArtifactUnavailableReason::WorktreeMissing
                         | AuthorArtifactUnavailableReason::WorktreeChanged
+                        | AuthorArtifactUnavailableReason::Unreadable
                         | AuthorArtifactUnavailableReason::Uncommitted { .. }
                 }
             )

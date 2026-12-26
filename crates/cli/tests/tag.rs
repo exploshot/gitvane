@@ -215,3 +215,27 @@ fn tag_create_refuses_an_unknown_revision_before_creating_a_tag() {
     assert!(reply["message"].as_str().unwrap().contains(UNKNOWN_REVISION));
     assert!(fixture.repo.find_reference("refs/tags/missing").is_err());
 }
+
+#[test]
+fn tag_delete_that_fails_here_still_says_the_remote_tag_is_gone() {
+    let fixture = common::repository();
+    let remote = tempfile::tempdir().unwrap();
+    git2::Repository::init_bare(remote.path()).unwrap();
+    let commit = fixture.repo.find_object(fixture.head, None).unwrap();
+    fixture.repo.tag_lightweight("v1.0", &commit, false).unwrap();
+    fixture.repo.remote("origin", remote.path().to_str().unwrap()).unwrap();
+    let pushed = Command::new("git")
+        .args(["push", "origin", "refs/tags/v1.0"])
+        .current_dir(&fixture.path)
+        .output()
+        .unwrap();
+    assert!(pushed.status.success(), "{}", String::from_utf8_lossy(&pushed.stderr));
+    std::fs::write(fixture.repo.path().join("refs/tags/v1.0.lock"), "").unwrap();
+
+    let result = common::gv_in(&fixture.path, ["tag", "delete", "v1.0", "--remote", "origin"]);
+
+    assert!(!result.status.success());
+    let shown = [result.stdout, result.stderr].concat();
+    let shown = String::from_utf8_lossy(&shown);
+    assert!(shown.contains("Deleted refs/tags/v1.0 at origin too."), "{shown}");
+}

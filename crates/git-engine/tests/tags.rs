@@ -48,6 +48,35 @@ fn list_tags_returns_annotated_and_lightweight_tags_in_name_order_not_creation_o
     assert_eq!(listed, [ANNOTATED_TAG, LIGHTWEIGHT_TAG]);
 }
 
+#[test]
+fn above_the_limit_the_newest_tags_are_listed() {
+    let fixture = Fixture::new("tag-list-limit");
+    let head = fixture.repo.find_commit(fixture.head_oid).unwrap();
+    let later = git2::Signature::new(
+        TAGGER_NAME,
+        TAGGER_EMAIL,
+        &git2::Time::new(head.time().seconds() + 1, 0),
+    )
+    .unwrap();
+    let newer = fixture
+        .repo
+        .commit(None, &later, &later, "newer", &head.tree().unwrap(), &[&head])
+        .unwrap();
+    let older: String = (0..=git_engine::TAG_LIST_LIMIT)
+        .map(|index| format!("{} refs/tags/a{index:06}\n", fixture.head_oid))
+        .collect();
+    std::fs::write(
+        fixture.repo.path().join("packed-refs"),
+        format!("{older}{newer} refs/tags/z-newest\n"),
+    )
+    .unwrap();
+
+    let listed = list_tags(fixture.path(), GitEnvironmentPolicy::ScrubInherited).unwrap();
+
+    assert!(listed.len() > git_engine::TAG_LIST_LIMIT);
+    assert!(listed.iter().any(|name| name == "z-newest"));
+}
+
 #[cfg(unix)]
 #[test]
 fn signed_tag_signer_ignores_daemon_identity_and_dates() {

@@ -309,6 +309,7 @@ pub struct AppShell {
     store: Option<Arc<SqlStore>>,
     backend: Option<ManagedBackend>,
     account_watch: Option<gpui::Task<()>>,
+    token_expiry_checked: HashSet<(String, chrono::NaiveDate)>,
     notices: notifications::NoticeState,
     palette: CommandPalette,
     palette_scroll: ScrollHandle,
@@ -422,6 +423,7 @@ impl AppShell {
             store: None,
             backend: None,
             account_watch: None,
+            token_expiry_checked: HashSet::new(),
             notices: notifications::NoticeState::default(),
             palette: CommandPalette::default(),
             palette_scroll: ScrollHandle::new(),
@@ -810,7 +812,7 @@ impl AppShell {
         let store_handle = Arc::clone(&store);
         self.load_palette_uses(&store, cx);
         self.watch_account_hints(&backend, cx);
-        self.watch_token_expiry(backend.clone(), cx);
+        self.watch_token_expiry(cx);
         let shared_backend = backend.clone();
         let flow_backend = backend.flow_backend();
         let agent_run_backend = backend.agent_run_backend();
@@ -1135,6 +1137,7 @@ impl AppShell {
         if let Some(backend) = self.backend.clone() {
             self.watch_account_hints(&backend, cx);
         }
+        self.check_token_expiry(cx);
         self.relink_open_repositories(cx);
         self.reload_unavailable_reviews(cx);
         if let Some(forge) = self.forge_clone.clone() {

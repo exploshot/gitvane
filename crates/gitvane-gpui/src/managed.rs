@@ -1,7 +1,9 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use chrono::NaiveDate;
 use gitvane_core::ai_help::{
     self, AiHelpAskResponse, AiHelpOverview, AiHelpPreparedRequest, AiHelpTestReport,
     LocalAiHelpSearch, RepositoryClone,
@@ -51,7 +53,6 @@ use workspace_runtime::agent_run_launch::cli_search_paths_without_shell;
 use workspace_runtime::agent_runs::show_repository_choice;
 use workspace_runtime::explain_answers::ExplainAnswers;
 use workspace_runtime::gitvane_account::{GitVaneAccountService, WatchHints};
-use workspace_runtime::operational_settings::{app_settings, update_app_settings};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::space_presence::SpacePresence;
@@ -896,39 +897,37 @@ impl ManagedBackend {
         })
     }
 
-    pub fn token_expiry_warnings(&self) -> RuntimeFuture<Vec<TokenExpiryWarning>> {
+    pub fn token_expiry_warnings(
+        &self,
+        checked: HashSet<(String, NaiveDate)>,
+    ) -> RuntimeFuture<Vec<((String, NaiveDate), Option<TokenExpiryWarning>)>> {
         let store = Arc::clone(&self.store);
         run_on(&self.handle, async move {
             let today = chrono::Local::now().date_naive();
-            let checked = app_settings(&store)?.token_expiry_checked_on;
-            if checked == Some(today.to_string()) {
-                return Ok(Vec::new());
-            }
             let listing = provider_accounts::list(&store)?;
-            let mut warnings = Vec::new();
-            let mut unread = false;
+            let mut read = Vec::new();
             for account in expiring_accounts(&listing) {
+                let key = (account.connection_id.clone(), today);
+                if checked.contains(&key) {
+                    continue;
+                }
                 let day = match read_token_expiry(&store, &account.connection_id).await {
                     Ok(day) => day,
                     Err(error) => {
                         tracing::warn!(%error, "token expiry not read");
-                        unread = true;
                         continue;
                     }
                 };
-                let Some(day) = day else { continue };
-                if let Some(summary) = token_expiry_warning(&day, today)? {
+                let mut warning = None;
+                if let Some(day) = day
+                    && let Some(summary) = token_expiry_warning(&day, today)?
+                {
                     let login = account.login.clone();
-                    warnings.push(TokenExpiryWarning { login, summary, day });
+                    warning = Some(TokenExpiryWarning { login, summary, day });
                 }
+                read.push((key, warning));
             }
-            if !unread {
-                update_app_settings(&store, |settings| {
-                    settings.token_expiry_checked_on = Some(today.to_string());
-                    Ok(())
-                })?;
-            }
-            Ok(warnings)
+            Ok(read)
         })
     }
 

@@ -489,13 +489,18 @@ pub fn stage_update(tools: &dyn BundleTools, request: UpdateRequest) -> Result<S
         .and_then(|()| tools.copy(&image_app, &staged))
         .and_then(|()| require_bundle(tools, &staged, &request));
     let detached = tools.detach(&mount);
+    remove_if_present(&request.work.join(DISK_IMAGE))?;
     if let Err(error) = copied {
         remove_if_present(&staged)?;
         return Err(error);
     }
     detached?;
-    remove_if_present(&request.work.join(DISK_IMAGE))?;
     Ok(StagedUpdate { request, staged })
+}
+
+pub fn discard_staged(update: &StagedUpdate) -> Result<()> {
+    let _alone = lock_install(&update.request.app)?;
+    remove_if_present(&update.staged)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -550,7 +555,10 @@ pub fn swap_update(
     let previous = sibling(app, PREVIOUS_APP)?;
     let store_copy = work.join(STORE_COPY);
     remove_if_present(&store_copy)?;
-    copy_durable_store(data, &store_copy)?;
+    if let Err(error) = copy_durable_store(data, &store_copy) {
+        remove_if_present(&store_copy)?;
+        return Err(error);
+    }
     remove_if_present(&previous)?;
     let record = UpdateRecord { app: app.clone(), version: version.clone(), process, starts: 0 };
     write_json(work, RECORD_FILE, &record)?;

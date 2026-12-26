@@ -7,9 +7,9 @@ use std::sync::atomic::AtomicBool;
 
 use agents::{LeaseService, SystemLeaseClock};
 use gitvane_core::app_install::{
-    BundleInfo, BundleTools, Starting, Startup, UpdateNotice, UpdateRequest, download_update,
-    go_back_to_copy, recover_update, set_aside_folder, stage_update, start_failed, store_opened,
-    swap_update, take_notice, try_update_again,
+    BundleInfo, BundleTools, Starting, Startup, UpdateNotice, UpdateRequest, discard_staged,
+    download_update, go_back_to_copy, recover_update, set_aside_folder, stage_update, start_failed,
+    store_opened, swap_update, take_notice, try_update_again,
 };
 use providers::app_releases::ReleaseSource;
 use sha2::{Digest, Sha256};
@@ -103,7 +103,7 @@ fn request(folder: &Path, installed_tag: &str) -> std::io::Result<UpdateRequest>
 }
 
 #[test]
-fn only_a_matching_newer_gitvane_is_staged() -> std::io::Result<()> {
+fn only_a_matching_newer_gitvane_is_staged() -> Outcome {
     let folder = tempfile::tempdir()?;
     let staged = folder.path().join(".GitVane.update.app");
     let foreign = FakeTools { identifier: "dev.other.app", ..GOOD };
@@ -115,8 +115,11 @@ fn only_a_matching_newer_gitvane_is_staged() -> std::io::Result<()> {
     fs::write(wrong_sum.work.join("GitVane.dmg"), b"changed")?;
     assert!(stage_update(&GOOD, wrong_sum).is_err());
     assert!(!staged.exists());
-    assert!(stage_update(&GOOD, request(folder.path(), "v0.1.0")?).is_ok());
+    assert!(!folder.path().join("updates/GitVane.dmg").exists());
+    let ready = stage_update(&GOOD, request(folder.path(), "v0.1.0")?)?;
     assert!(staged.exists());
+    discard_staged(&ready)?;
+    assert!(!staged.exists());
     Ok(())
 }
 

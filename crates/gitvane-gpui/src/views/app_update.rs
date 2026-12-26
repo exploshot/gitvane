@@ -6,8 +6,8 @@ use std::time::SystemTime;
 
 use gitvane_core::app_install::{
     BundleTools, InstallBlock, MacTools, StagedUpdate, UPDATES_DIRECTORY, UpdateNotice,
-    UpdateRequest, download_update, install_place, keep_notice, require_no_other_program,
-    require_no_runs, stage_update, swap_update, take_notice,
+    UpdateRequest, discard_staged, download_update, install_place, keep_notice,
+    require_no_other_program, require_no_runs, stage_update, swap_update, take_notice,
 };
 use gitvane_core::app_update::{
     AvailableUpdate, UpdateCheck, automatic_check, awaits_stable, change_update_preferences,
@@ -442,7 +442,14 @@ impl Global for PendingInstall {}
 
 pub fn withdraw_install(cx: &mut App) {
     if cx.has_global::<PendingInstall>() {
-        cx.remove_global::<PendingInstall>();
+        let PendingInstall { update, handle, .. } = cx.remove_global::<PendingInstall>();
+        handle.spawn_blocking(move || discard_update(&update));
+    }
+}
+
+fn discard_update(update: &StagedUpdate) {
+    if let Err(error) = discard_staged(update) {
+        tracing::warn!(%error, "the next install removes the staged app");
     }
 }
 
@@ -461,6 +468,7 @@ fn swap_and_relaunch(data: &Path, update: &StagedUpdate) -> Result<()> {
         if let Err(lost) = keep_notice(data, &notice) {
             tracing::error!(%error, %lost, "the failed update could not be recorded");
         }
+        discard_update(update);
     }
     MacTools.launch(&update.request.app)
 }

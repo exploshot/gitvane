@@ -9,7 +9,7 @@ use shared_types::provider::{
 
 use crate::copy;
 use crate::model::review_actions::MAX_REVIEW_BODY_BYTES;
-use crate::model::{ReviewThread, ReviewThreadState};
+use crate::model::{DraftComposer, ReviewThread, ReviewThreadState};
 
 pub const REACTIONS: [ProviderReaction; 8] = [
     ProviderReaction::ThumbsUp,
@@ -363,8 +363,22 @@ impl HeldComposes {
         }
     }
 
+    pub fn refill(&mut self, composer: Option<&mut DraftComposer>) {
+        let Some(composer) = composer.filter(|composer| composer.body().is_empty()) else {
+            return;
+        };
+        let kind = composer.thread_kind();
+        if let Some(index) = self.0.iter().position(|held| held.kind == kind) {
+            composer.set_body(self.0.remove(index).body);
+        }
+    }
+
     pub fn titles(&self) -> impl Iterator<Item = &'static str> {
         self.0.iter().map(ThreadCompose::title)
+    }
+
+    pub fn bodies(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(ThreadCompose::body)
     }
 
     pub fn clear(&mut self) {

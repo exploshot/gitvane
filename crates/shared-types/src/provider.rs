@@ -461,6 +461,16 @@ pub struct ProviderChangedFile {
     pub binary: Option<bool>,
     pub patch: Option<String>,
     pub blob_oid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch_gap: Option<ProviderPatchGap>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderPatchGap {
+    Collapsed,
+    TooLarge,
+    ReadLimit,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -805,6 +815,8 @@ pub struct ProviderCommentPage {
     pub items: Vec<ProviderReviewComment>,
     pub pending_review: Option<ProviderPendingReview>,
     pub next_cursor: Option<String>,
+    #[serde(default)]
+    pub unread_reviews: usize,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -997,11 +1009,13 @@ pub struct ProviderReviewerCandidate {
     pub name: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct ProviderMergeOptions {
     pub mode: ProviderMergeMode,
     pub methods: Vec<ProviderMergeMethod>,
     pub admin_direct: bool,
+    pub fast_forward: bool,
+    pub read_only: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

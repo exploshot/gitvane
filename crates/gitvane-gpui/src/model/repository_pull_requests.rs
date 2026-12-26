@@ -299,8 +299,8 @@ impl PrDensity {
 
     pub fn row_height_px(self) -> f32 {
         match self {
-            Self::Comfortable => theme::ROW_H_THREE_PX,
-            Self::Compact => theme::ROW_H_PX,
+            Self::Comfortable => theme::sized(theme::ROW_H_THREE_PX),
+            Self::Compact => theme::sized(theme::ROW_H_PX),
         }
     }
 }
@@ -497,6 +497,20 @@ pub fn sync_outcome(summary: &PrSyncSummary) -> SyncOutcome {
         PrSyncSummary::Unsupported => 0,
     };
     SyncOutcome { notice, reload, failed, skipped }
+}
+
+pub fn unsent_review(report: &ReplayReport, key: &str) -> Option<&'static str> {
+    let ours = |other: &String| other == key;
+    if report.sent.iter().any(ours) {
+        None
+    } else if report.uncertain.iter().any(ours) {
+        Some(copy::REVIEW_UNKNOWN)
+    } else if report.conflicts.iter().any(|(other, _)| ours(other)) || !report.uncertain.is_empty()
+    {
+        Some(copy::REVIEW_KEPT)
+    } else {
+        Some(copy::REVIEW_UNCONFIRMED)
+    }
 }
 
 pub fn replay_held(report: ReplayReport) -> Result<()> {
@@ -976,6 +990,12 @@ impl RepositoryPullRequestsModel {
 
     pub fn repository(&self) -> Option<&ProviderRepository> {
         self.repository.as_ref()
+    }
+
+    pub fn reference_urls(&self) -> Option<ReferenceUrls> {
+        let repository = self.repository.as_ref()?;
+        let kind = self.accounts.provider_kinds.get(&repository.connection_id)?;
+        Some(ReferenceUrls::new(*kind, &repository.web_url))
     }
 
     pub fn admits(&self, generation: u64) -> bool {

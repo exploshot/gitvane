@@ -13,6 +13,8 @@ pub mod agent_run_setup;
 pub mod agent_tooling;
 pub mod ai_help;
 pub mod antigravity;
+pub mod app_install;
+pub mod app_instance;
 pub mod app_update;
 pub mod automatic_reviews;
 pub mod browser;

@@ -6,6 +6,9 @@ use shared_types::{DestructiveOperation, OperationConsequence, RemoteRewrite};
 
 fn consequence(remote_rewrite: RemoteRewrite) -> OperationConsequence {
     OperationConsequence {
+        signatures: Default::default(),
+        branches_above: Vec::new(),
+        landed: Vec::new(),
         operation: DestructiveOperation::DropCommit { commit_oid: "a".repeat(40) },
         discarded_commits: Vec::new(),
         deleted_refs: Vec::new(),

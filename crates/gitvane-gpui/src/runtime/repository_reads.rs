@@ -1,4 +1,6 @@
 use super::*;
+use crate::model::CompareBasis;
+use git_engine::LogFilter;
 
 fn remote_workspace<'a>(
     session: &Arc<DashboardSession>,
@@ -33,6 +35,7 @@ impl RepositoryRuntime {
             };
             let page = index_page(
                 &read,
+                &session.index_progress(),
                 request.cursor.as_ref(),
                 request.limit,
                 request.pinned_sha.as_deref(),
@@ -69,6 +72,7 @@ impl RepositoryRuntime {
             let read = |operation| session.load(path.clone(), operation);
             reveal_window(
                 &read,
+                &session.index_progress(),
                 snapshot.as_deref(),
                 &revision,
                 pinned_sha.as_deref(),
@@ -112,7 +116,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Vec<String>> {
         self.on_session(move |session| async move {
             let read = |operation| session.load(path.clone(), operation);
-            unreachable_commits(&read, &shas, seed_filter.as_ref()).await
+            unreachable_commits(&read, &session.index_progress(), &shas, seed_filter.as_ref()).await
         })
     }
 
@@ -308,6 +312,7 @@ impl RepositoryRuntime {
         old_sha: String,
         new_sha: String,
         limit: Option<String>,
+        basis: CompareBasis,
     ) -> RuntimeFuture<RangeSummary> {
         self.on_session(move |session| async move {
             let old_sha = resolve_revision(&session, &path, old_sha).await?;
@@ -315,6 +320,20 @@ impl RepositoryRuntime {
             let ancestry = ReadOperation::IsAncestor {
                 ancestor_sha: old_sha.clone(),
                 descendant_sha: new_sha.clone(),
+            };
+            let (basis, old_sha) = match basis {
+                CompareBasis::SinceSplit => {
+                    let split = ReadOperation::ResolveMergeBase {
+                        base_sha: old_sha.clone(),
+                        head_sha: new_sha.clone(),
+                    };
+                    match session.load(path.clone(), split).await {
+                        Ok(split) => (basis, split.into_resolve_merge_base()?),
+                        Err(Error::RevisionNotFound { .. }) => (CompareBasis::Unrelated, old_sha),
+                        Err(error) => return Err(error),
+                    }
+                }
+                CompareBasis::Direct | CompareBasis::Unrelated => (basis, old_sha),
             };
             let target = DiffTarget::TreeToTree { old_sha, new_sha };
             let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
@@ -327,7 +346,7 @@ impl RepositoryRuntime {
                     diff_path_matches(file.old_path.as_deref(), file.new_path.as_deref(), &limit)
                 });
             }
-            Ok(RangeSummary { target, files, old_is_ancestor })
+            Ok(RangeSummary { basis, target, files, old_is_ancestor })
         })
     }
 
@@ -348,17 +367,36 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         request: HistorySearchRequest,
+        found: HistoryHits,
     ) -> RuntimeFuture<HistorySearchOutcome> {
         self.on_session(move |session| async move {
             if let Some((base, head)) = commit_range(&request.pattern) {
                 let base = resolve_revision(&session, &path, base.to_owned()).await?;
                 let head = resolve_revision(&session, &path, head.to_owned()).await?;
-                return history_range(&session, path, base, head).await;
+                let range = LogFilter::default();
+                return history_log(&session, path, vec![base], vec![head], range).await;
             }
-            session
-                .load(path, ReadOperation::HistorySearch { request })
-                .await?
-                .into_history_search()
+            session.search_history(path, request, found).await
+        })
+    }
+
+    pub fn filtered_history(
+        &self,
+        path: PathBuf,
+        filter: LogFilter,
+    ) -> RuntimeFuture<HistorySearchOutcome> {
+        self.on_session_read(move |session| async move {
+            let refs = session.load(path.clone(), ReadOperation::BranchRefs {}).await?;
+            let head = session.load(path.clone(), ReadOperation::ResolveHeadCommit {}).await?;
+            let mut tips: Vec<String> = refs
+                .into_branches()?
+                .into_iter()
+                .map(|branch| branch.target_sha)
+                .chain(head.into_resolve_head_commit()?)
+                .collect();
+            tips.sort();
+            tips.dedup();
+            history_log(&session, path, Vec::new(), tips, filter).await
         })
     }
 

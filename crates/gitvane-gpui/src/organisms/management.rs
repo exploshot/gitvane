@@ -11,7 +11,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_HEALTH_BASE_ID,
+    DISCARD_CONFIRMATION, ISSUE_BRANCH_CONFIRMATION, ISSUE_BRANCH_CURRENT_ID,
+    MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_HEALTH_BASE_ID,
     MANAGEMENT_HEALTH_HEADER_SELECTOR, MANAGEMENT_OPTION_ID, MANAGEMENT_PANEL_SELECTOR,
     MANAGEMENT_REFRESH_ID, MANAGEMENT_SECONDARY_ID, MANAGEMENT_SUBMIT_ID,
     MANAGEMENT_SUBTREE_FORM_ID, MANAGEMENT_SUBTREES_INCOMPLETE_ID, management_action_id,
@@ -120,7 +121,7 @@ fn action_rows(tab: ManagementTab, rows: &[ManagementRow], on_action: &Managemen
             &entry.actions,
             |label| management_action_id(index, label),
             on_action,
-            matches!(tab, ManagementTab::BranchHealth | ManagementTab::Subtrees),
+            true,
         )
     }))
 }
@@ -132,13 +133,18 @@ fn health_cell(width: f32, text: SharedString) -> Div {
 }
 
 fn health_line(label: SharedString, status: SharedString, numbers: [SharedString; 4]) -> Div {
-    layout::inline(layout::NORMAL)
-        .child(layout::flexible().truncate().child(label))
-        .child(health_cell(theme::HEALTH_STATUS_WIDTH_PX, status))
-        .children(
-            numbers
-                .into_iter()
-                .map(|text| health_cell(theme::HEALTH_NUMBER_WIDTH_PX, text).text_right()),
+    layout::column(layout::COMPACT)
+        .child(
+            layout::inline(layout::NORMAL)
+                .child(layout::flexible().truncate().child(label))
+                .child(health_cell(theme::HEALTH_STATUS_WIDTH_PX, status).text_right()),
+        )
+        .child(
+            layout::inline(layout::NORMAL).justify_end().children(
+                numbers
+                    .into_iter()
+                    .map(|text| health_cell(theme::HEALTH_NUMBER_WIDTH_PX, text).text_right()),
+            ),
         )
 }
 
@@ -289,6 +295,7 @@ pub fn management_form(
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .justify_end()
                 .gap_2()
                 .children(spec.secondary.iter().enumerate().map(|(index, (label, action))| {
@@ -321,6 +328,28 @@ pub fn confirmation_card(
         text,
         consequence,
         (ButtonKind::Danger, copy::CANCEL, None),
+        true,
+        on_confirm,
+        on_cancel,
+    )
+}
+
+pub fn issue_branch_panel(
+    text: &ManagementConfirmation,
+    from_current: Option<ClickHandler>,
+    on_confirm: ClickHandler,
+    on_cancel: ClickHandler,
+) -> Div {
+    let alternative = from_current.map(|on_click| {
+        let label = copy::ISSUE_BRANCH_FROM_CURRENT;
+        button(ButtonKind::Secondary, ISSUE_BRANCH_CURRENT_ID, label, Some(on_click))
+            .into_any_element()
+    });
+    labelled_confirmation(
+        ISSUE_BRANCH_CONFIRMATION,
+        text,
+        &ConsequenceView::none(),
+        (ButtonKind::Primary, copy::CANCEL, alternative),
         true,
         on_confirm,
         on_cancel,

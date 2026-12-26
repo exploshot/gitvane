@@ -44,8 +44,9 @@ pub const REVIEW_DRAFT_SAVING: &str = "Saving\u{2026}";
 pub const REVIEW_DRAFT_PLACEHOLDER: &str = "Write the comment";
 pub const REVIEW_DRAFT_BODY_REQUIRED: &str = "Write a comment before saving";
 pub use gitvane_core::review_drafts::{
-    REVIEW_DRAFT_APPROVAL_ON_FILE, REVIEW_DRAFT_BASE_UNFETCHED, REVIEW_DRAFT_HEAD_MOVED,
-    REVIEW_DRAFT_LINE_INVALID, REVIEW_DRAFT_LOCKED, REVIEW_DRAFT_STALE_UNDECIDED,
+    REVIEW_DRAFT_APPROVAL_ON_FILE, REVIEW_DRAFT_BASE_UNFETCHED, REVIEW_DRAFT_COMMIT_GONE,
+    REVIEW_DRAFT_HEAD_MOVED, REVIEW_DRAFT_LINE_INVALID, REVIEW_DRAFT_LOCKED,
+    REVIEW_DRAFT_STALE_UNDECIDED,
 };
 pub fn review_pending_count(count: usize) -> String {
     super::plural(count, "pending comment", "pending comments")
@@ -98,6 +99,7 @@ pub const REVIEW_UNSENT_AGENT_TASK: &str = "Agent task";
 pub const REVIEW_UNSENT_FLOW_TEXT: &str = "Flow text";
 pub const REVIEW_UNSENT_PULL_REQUEST_TEXT: &str = "Pull request title and description";
 pub const REVIEW_UNSENT_NEW_PULL_REQUEST: &str = "New pull request";
+pub const REVIEW_UNSENT_CREATING_PULL_REQUEST: &str = "A pull request that is being created";
 pub const REVIEW_UNSENT_MESSAGE_REWRITE: &str = "Commit message rewrite";
 pub const REVIEW_UNSENT_PATCH: &str = "Pasted patch";
 pub const CONFLICT_CHOICES_LOST: &str = "Conflict choices were not kept";

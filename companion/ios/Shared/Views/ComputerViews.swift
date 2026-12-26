@@ -14,6 +14,7 @@ struct ComputersView: View {
                 .surfaceRow()
             } footer: {
                 Text(.computersFooter)
+                if !DeviceOwnerCheck.hasPasscode { Text(.lockNoPasscode) }
             }
         }
         .page()
@@ -102,6 +103,9 @@ struct ComputerView: View {
                 Button { app.use(computer) } label: { Text(.connectAgain) }
             } else if host == nil {
                 Button { app.use(computer) } label: { Text(.useComputer) }
+            }
+            if let advice = host?.updateAdvice {
+                Text(advice).font(.footnote).foregroundStyle(Palette.warning)
             }
         }
         .surfaceRow()

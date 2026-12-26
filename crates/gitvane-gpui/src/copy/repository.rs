@@ -1,4 +1,5 @@
 use super::{DETACHED_HEAD, plural};
+use shared_types::text_safety::escape_control;
 
 pub const HISTORY_SCOPE_DETACHED: &str = "History list is unavailable";
 pub const SIDEBAR_COLLAPSE: &str = "Collapse Explorer";
@@ -35,6 +36,11 @@ pub const SIDEBAR_COUNT_UNKNOWN: &str = "—";
 pub const SECTION_COUNT_UNAVAILABLE: &str = "?";
 pub const SECTION_COUNT_LOADING: &str = "…";
 pub const BRANCH_NO_UPSTREAM: &str = "No upstream configured";
+pub const UPSTREAM_GONE: &str = "upstream not on the remote";
+
+pub fn upstream_gone(upstream: &str) -> String {
+    format!("{upstream} (not on the remote)")
+}
 pub const SECTION_REMOTE_HOST: &str = "Remote host";
 pub const HOST_SPECS_UNKNOWN: &str = "Host specs not requested yet";
 pub const HOST_SPECS_UNAVAILABLE: &str = "Host specs unavailable";
@@ -132,6 +138,10 @@ pub const COMPARE_NEW_PLACEHOLDER: &str = "New SHA or ref";
 pub const COMPARE_PATH_PLACEHOLDER: &str = "Limit to path (optional)";
 pub const HISTORY_FIND_PLACEHOLDER: &str = "Find commits by message, author or SHA";
 pub const CODE_SEARCH_PLACEHOLDER: &str = "Search added or removed code, or list a range A..B";
+pub const COMMIT_FILTER_SCOPE: &str = "Filter";
+pub const FILTER_SEARCH_PLACEHOLDER: &str = "author: since: until: path:";
+pub const FILTER_ALL_BRANCHES: &str = "All branches";
+pub const FILTER_NEEDS_PREFIX: &str = "Start with author:, since:, until: or path:";
 pub const FIND_PREVIOUS: &str = "Previous match";
 pub const FIND_NEXT: &str = "Next match";
 pub const FIND_CLOSE: &str = "Clear find";
@@ -168,7 +178,9 @@ pub fn compare_subject(old: &str, new: &str, path: Option<&str>) -> String {
 }
 
 pub const COMPARE_OLD_IS_ANCESTOR: &str = "first is an ancestor of second";
-pub const COMPARE_OLD_NOT_ANCESTOR: &str = "first is not an ancestor of second";
+pub const COMPARE_SINCE_SPLIT: &str = "Changes since they split";
+pub const COMPARE_DIRECT: &str = "Difference between the two";
+pub const COMPARE_UNRELATED: &str = "No shared history: difference between the two";
 pub const COMPARE_ANCESTRY_FAILED: &str =
     "Could not determine whether the first revision is an ancestor";
 pub const SEARCH_FIELD_CLEAR: &str = "Clear";
@@ -318,3 +330,23 @@ pub const GRAPH_HEAT_FILES_CHANGED: &str = "Files changed";
 pub const GRAPH_INSIGHTS_CLEAR: &str = "Clear";
 pub const GRAPH_INSIGHTS_NONE: &str = "No commits in this date range";
 pub const GRAPH_INSIGHTS_RANGE_INVALID: &str = "The selected date range is not valid";
+
+pub const TRUST_FOLDER_TITLE: &str = "Trust this folder?";
+pub const TRUST_FOLDER_WARNING: &str = "Git settings and hooks in a folder can run programs as you. \
+     Trust it only if you know who put it there. This adds the folder to safe.directory in your \
+     Git settings.";
+pub const TRUST_FOLDER_CONFIRM: &str = "Trust this folder";
+pub const TRUST_FOLDER_FAILED: &str = "The folder could not be trusted";
+
+pub fn trust_folder_subject(
+    folder: &std::path::Path,
+    refused: &std::path::Path,
+    owner: &str,
+) -> String {
+    let shown = |path: &std::path::Path| escape_control(&path.to_string_lossy());
+    if folder == refused {
+        format!("{} belongs to {owner}.", shown(folder))
+    } else {
+        format!("{} belongs to {owner}. Trusting allows {}.", shown(refused), shown(folder))
+    }
+}

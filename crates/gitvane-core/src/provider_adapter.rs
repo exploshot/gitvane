@@ -28,7 +28,11 @@ use providers::github_mutations::{
 use providers::github_review_comment::{
     GithubCommentDetail, GithubReviewThread, GithubThreadDetail,
 };
-use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize, GitlabDraftNote};
+pub(crate) use providers::gitlab::holds_quick_action;
+use providers::gitlab::{
+    GITLAB_QUICK_ACTION_REFUSED, GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize,
+    GitlabDraftNote, TokenExpiryDay, is_quick_action_line,
+};
 use providers::oauth::config::OAuthClientConfig;
 use providers::oauth::secret::OAuthCredentialStore;
 use providers::oauth::session::{
@@ -45,18 +49,19 @@ use providers::transport::{
     pagination::{Page, PageCursor},
     refresh::{MAX_REFRESH_CONCURRENCY, MIN_REFRESH_INTERVAL_SECONDS, RefreshLimiter},
 };
-use shared_errors::Error;
+use shared_errors::{DispatchPhase, Error};
 use shared_types::provider::{
     ProviderAccount, ProviderActor, ProviderChangedFile, ProviderCheck, ProviderCheckDiagnostic,
-    ProviderCheckPage, ProviderCommentKind, ProviderCommentPage, ProviderCompatibility,
-    ProviderDeleteCommentRequest, ProviderDismissReviewRequest, ProviderEditCommentRequest,
-    ProviderFilePage, ProviderIssue, ProviderIssueCommentOutcome, ProviderIssueCommentRequest,
-    ProviderKind, ProviderMinimizeChange, ProviderMinimizeClassifier, ProviderMinimizeRequest,
-    ProviderNewThreadRequest, ProviderPendingReview, ProviderProfile, ProviderPullRequestAction,
-    ProviderPullRequestActionReceipt, ProviderReactRequest, ProviderReaction, ProviderReplyRequest,
-    ProviderRepository, ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewComment,
-    ProviderReviewReceipt, ProviderStartPendingRequest, ProviderSubmitPendingRequest,
-    ProviderThreadAnchor, ProviderTokenKind,
+    ProviderCheckPage, ProviderCommentKind, ProviderCommentPage, ProviderCommentPermissions,
+    ProviderCompatibility, ProviderDeleteCommentRequest, ProviderDismissReviewRequest,
+    ProviderEditCommentRequest, ProviderFilePage, ProviderIssue, ProviderIssueCommentOutcome,
+    ProviderIssueCommentRequest, ProviderKind, ProviderMinimizeChange, ProviderMinimizeClassifier,
+    ProviderMinimizeRequest, ProviderNewThreadRequest, ProviderPendingReview, ProviderProfile,
+    ProviderPullRequestAction, ProviderPullRequestActionReceipt, ProviderReactRequest,
+    ProviderReaction, ProviderReplyRequest, ProviderRepository, ProviderResolveThreadRequest,
+    ProviderReviewAction, ProviderReviewComment, ProviderReviewReceipt,
+    ProviderStartPendingRequest, ProviderSubmitPendingRequest, ProviderThreadAnchor,
+    ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -74,6 +79,8 @@ use crate::pull_requests::sync_pull_requests_impl;
 use crate::review_drafts::ConnectedAccountIdentity;
 pub use crate::stack_convert::provider_kind_to_stored as stored_provider_kind;
 
+const CHECK_LOG_NOT_OFFERED: &str =
+    "job logs of a check are not offered here; open the check in the browser";
 const CHECK_VALIDATOR_MALFORMED: &str = "check validator is not a runs and statuses pair";
 const UNCONDITIONAL_NOT_MODIFIED: &str = "unconditional request answered not modified";
 const CHECK_VALIDATOR_DELIMITER: char = '\n';
@@ -96,7 +103,7 @@ const READ_ONLY_OAUTH: &str = "This account is connected with read-only OAuth pe
 const GITLAB_APPROVAL_BODY_UNSUPPORTED: &str =
     "GitLab approvals do not include comments. Send the comment separately.";
 const GITLAB_CHANGES_UNSUPPORTED: &str =
-    "This GitLab adapter does not support request-changes reviews.";
+    "GitVane cannot request changes on GitLab; comment on the merge request instead.";
 const GITLAB_VERDICT_UNSUPPORTED: &str =
     "This GitLab adapter does not support that review verdict.";
 const GITLAB_EMPTY_REVIEW: &str = "A GitLab review needs a comment";
@@ -108,10 +115,10 @@ const UNMINIMIZE_UNAVAILABLE: &str = "Restoring a minimized comment is not avail
 const CONFIRMED_COMMENT_DETAIL: &str = "The provider confirmed the comment change";
 const CONFIRMED_REVIEW_DETAIL: &str = "The provider confirmed the review";
 const CONFIRMED_MERGE_DETAIL: &str = "The provider confirmed the merge";
-const AUTO_MERGE_ENABLED: &str = "GitHub enabled auto-merge";
-const AUTO_MERGE_DISABLED: &str = "GitHub disabled auto-merge";
-const MERGE_ENQUEUED: &str = "GitHub added the pull request to the merge queue";
-const MERGE_DEQUEUED: &str = "GitHub removed the pull request from the merge queue";
+const AUTO_MERGE_ENABLED: &str = "Auto-merge is enabled";
+const AUTO_MERGE_DISABLED: &str = "Auto-merge is disabled";
+const MERGE_ENQUEUED: &str = "Added to the merge queue or train";
+const MERGE_DEQUEUED: &str = "Removed from the merge queue";
 const CONFIRMED_CLOSE_DETAIL: &str = "The provider confirmed the pull request is closed";
 const CONFIRMED_REOPEN_DETAIL: &str = "The provider confirmed the pull request is reopened";
 const CONFIRMED_MARK_READY_DETAIL: &str = "The provider confirmed the pull request is ready";
@@ -130,7 +137,7 @@ const GITLAB_REVIEW_PAGE_REPEATED: &str = "GitLab diff pagination repeated a pag
 const GITLAB_REVIEW_PAGE_LIMIT: &str = "GitLab diff exceeds the review page limit";
 const GITLAB_REVIEW_BASE_MISSING: &str = "GitLab inline review requires the saved diff base";
 const MAX_GITLAB_REVIEW_FILE_PAGES: usize = 100;
-const QUICK_ACTION_PREFIX: char = '/';
+const GITLAB_LINE_ONLY: &str = "Comment on a line, or a range on one side of the diff";
 const LINE_SEPARATOR: &str = "\n";
 
 pub fn gitlab_approval_decision(
@@ -443,6 +450,13 @@ impl Adapter {
         match self {
             Self::GitHub(_) | Self::Forgejo(_) => Ok(TokenWriteAccess::Granted),
             Self::GitLab(adapter) => adapter.token_write_access().await,
+        }
+    }
+
+    pub async fn token_expiry(&self) -> Result<Option<TokenExpiryDay>, Error> {
+        match self {
+            Self::GitHub(_) | Self::Forgejo(_) => Ok(None),
+            Self::GitLab(adapter) => adapter.token_expiry().await,
         }
     }
 
@@ -929,7 +943,9 @@ impl Adapter {
         let outcome = match self {
             Self::GitHub(adapter) => adapter.job_log(repository, check_id, search_query).await?,
             Self::GitLab(adapter) => adapter.job_log(repository, check_id, search_query).await?,
-            Self::Forgejo(_) => return Err(Error::ProviderJobLogUnavailable),
+            Self::Forgejo(_) => {
+                return Err(refusal(identity::ProviderKind::Forgejo, CHECK_LOG_NOT_OFFERED));
+            }
         };
         match outcome {
             CapabilityOutcome::Available(log) => Ok(log),
@@ -939,11 +955,12 @@ impl Adapter {
 }
 
 fn unsupported(kind: identity::ProviderKind) -> Error {
-    Error::Provider {
-        provider: kind.label().to_string(),
-        detail: providers::contract::capability::UNSUPPORTED_CAPABILITY.to_string(),
-    }
-    .with_dispatch_phase(shared_errors::DispatchPhase::PreSend)
+    refusal(kind, providers::contract::capability::UNSUPPORTED_CAPABILITY)
+}
+
+fn refusal(kind: identity::ProviderKind, detail: &str) -> Error {
+    Error::Provider { provider: kind.label().to_string(), detail: detail.to_string() }
+        .with_dispatch_phase(shared_errors::DispatchPhase::PreSend)
 }
 
 fn diff_status(kind: domain::FileChangeKind) -> shared_types::DiffFileStatus {
@@ -970,6 +987,7 @@ fn file_dto(value: domain::ChangedFile) -> ProviderChangedFile {
         binary: value.binary,
         patch: value.patch,
         blob_oid: value.blob_oid,
+        patch_gap: value.patch_gap,
     }
 }
 
@@ -979,6 +997,7 @@ fn thread_dtos(threads: &[GithubReviewThread]) -> Result<Vec<ProviderReviewComme
         reviews: Vec::new(),
         pending_review: None,
         issue_comments: Vec::new(),
+        unread_reviews: 0,
     })
 }
 
@@ -1285,6 +1304,7 @@ async fn submit_viewer_pending_review(
     if pending.commit_oid != expected_head {
         return Err(invalid(PENDING_REVIEW_HEAD_MISMATCH));
     }
+    let mut written = false;
     for comment in &comments {
         if pending_review_holds(threads, &pending.review_id, comment) {
             continue;
@@ -1304,10 +1324,12 @@ async fn submit_viewer_pending_review(
                 ReviewThreadDraft { path: &comment.path, anchor: &anchor, body: &comment.body },
                 Some(&pending.review_id),
             )
-            .await?;
+            .await
+            .map_err(|source| partial_review_error(source, written))?;
         if matches!(outcome, domain::WriteOutcome::Uncertain { .. }) {
             return Ok(receipt(outcome, CONFIRMED_COMMENT_DETAIL, |node| Some(node.id)));
         }
+        written = true;
     }
     let body = Some(body.as_str()).filter(|body| !body.trim().is_empty());
     Ok(receipt(
@@ -1320,7 +1342,8 @@ async fn submit_viewer_pending_review(
                 verdict,
                 body,
             )
-            .await?,
+            .await
+            .map_err(|source| partial_review_error(source, written))?,
         CONFIRMED_REVIEW_DETAIL,
         |node| Some(node.id),
     ))
@@ -1341,7 +1364,7 @@ pub async fn submit_review(
     match adapter {
         Adapter::GitHub(adapter) => {
             let GithubConversation { threads, pending_review, .. } =
-                adapter.conversation(&repository, number).await?;
+                unsent(adapter.conversation(&repository, number).await)?;
             match pending_review {
                 Some(pending) => {
                     submit_viewer_pending_review(
@@ -1355,7 +1378,7 @@ pub async fn submit_review(
                             body,
                             comments,
                         },
-                        pending_review_dto(pending)?,
+                        unsent(pending_review_dto(pending))?,
                         &threads,
                     )
                     .await
@@ -1608,9 +1631,6 @@ pub async fn write_review_comment(
         return Err(invalid(READ_ONLY_OAUTH));
     }
     adapter.capabilities().require(write.capability())?;
-    if matches!(adapter, Adapter::GitLab(_)) {
-        return Err(unsupported(identity::ProviderKind::GitLab));
-    }
     match &write {
         ProviderCommentWrite::Edit(ProviderEditCommentRequest { kind, .. })
         | ProviderCommentWrite::Delete(ProviderDeleteCommentRequest { kind, .. })
@@ -1630,6 +1650,9 @@ pub async fn write_review_comment(
     let repository = repository_identity(adapter.scope(), write.repository())?;
     if let ProviderCommentWrite::Reply(request) = &write {
         require_reply_head(adapter, &repository, request).await?;
+    }
+    if let Adapter::GitLab(gitlab) = adapter {
+        return write_gitlab_comment(gitlab, &repository, write).await;
     }
     let mut review_id = None;
     if let Some(target) = write.target() {
@@ -1761,6 +1784,86 @@ async fn require_reply_head(
     } else {
         Err(Error::ReviewHeadChanged { reason: REVIEW_HEAD_CHANGED.to_owned() })
     }
+}
+
+async fn write_gitlab_comment(
+    gitlab: &GitlabAdapter,
+    repository: &identity::RepositoryIdentity,
+    write: ProviderCommentWrite,
+) -> Result<ProviderReviewReceipt, Error> {
+    let number = write.number();
+    let body = match &write {
+        ProviderCommentWrite::Reply(request) => Some(&request.body),
+        ProviderCommentWrite::Edit(request) => Some(&request.body),
+        ProviderCommentWrite::NewThread(request) => Some(&request.body),
+        ProviderCommentWrite::IssueComment(request) => Some(&request.body),
+        _ => None,
+    };
+    if body.is_some_and(|body| holds_quick_action(body)) {
+        return Err(invalid(GITLAB_QUICK_ACTION_REFUSED));
+    }
+    let outcome = match write {
+        ProviderCommentWrite::Reply(request) => {
+            gitlab
+                .reply_to_discussion(repository, number, &request.thread_id, &request.body)
+                .await?
+        }
+        ProviderCommentWrite::Resolve(request) => {
+            gitlab
+                .set_discussion_resolved(repository, number, &request.thread_id, request.resolved)
+                .await?
+        }
+        ProviderCommentWrite::Edit(request)
+            if request.kind == ProviderCommentKind::ReviewThreadComment =>
+        {
+            gitlab
+                .edit_merge_request_note(repository, number, &request.comment_id, &request.body)
+                .await?
+        }
+        ProviderCommentWrite::Delete(request)
+            if request.kind == ProviderCommentKind::ReviewThreadComment =>
+        {
+            gitlab.delete_merge_request_note(repository, number, &request.comment_id).await?
+        }
+        ProviderCommentWrite::IssueComment(request) => {
+            gitlab.create_merge_request_note(repository, number, &request.body).await?
+        }
+        ProviderCommentWrite::NewThread(request) => {
+            let ProviderThreadAnchor::Line { side, line, start_line, start_side } = request.anchor
+            else {
+                return Err(invalid(GITLAB_LINE_ONLY));
+            };
+            if start_side.is_some_and(|start| start != side) {
+                return Err(invalid(GITLAB_LINE_ONLY));
+            }
+            let draft = domain::DraftComment {
+                path: request.path,
+                side: match side {
+                    DiffSide::Old => domain::DiffSide::Original,
+                    DiffSide::New => domain::DiffSide::Modified,
+                },
+                start_line,
+                line,
+                body: request.body,
+            };
+            let note = unsent(
+                gitlab_inline_notes(
+                    gitlab,
+                    repository,
+                    number,
+                    None,
+                    &request.expected_head,
+                    vec![draft],
+                )
+                .await,
+            )?
+            .pop()
+            .ok_or_else(|| invalid(GITLAB_EMPTY_REVIEW))?;
+            gitlab.create_discussion(repository, number, note).await?
+        }
+        _ => return Err(unsupported(identity::ProviderKind::GitLab)),
+    };
+    Ok(receipt(outcome, CONFIRMED_COMMENT_DETAIL, Some))
 }
 
 async fn write_forgejo_comment(
@@ -1952,16 +2055,6 @@ fn normalized_note_body(text: &str) -> String {
         .to_owned()
 }
 
-pub(crate) fn holds_quick_action(text: &str) -> bool {
-    text.lines().any(is_quick_action_line)
-}
-
-fn is_quick_action_line(line: &str) -> bool {
-    let mut characters = line.trim_start().chars();
-    characters.next() == Some(QUICK_ACTION_PREFIX)
-        && characters.next().is_some_and(|character| character.is_ascii_alphabetic())
-}
-
 pub async fn server_clock_seconds(adapter: &Adapter) -> Result<Option<i64>, Error> {
     match adapter {
         Adapter::GitHub(_) | Adapter::Forgejo(_) => Ok(None),
@@ -2116,18 +2209,20 @@ async fn submit_gitlab_review(
 ) -> Result<ProviderReviewReceipt, Error> {
     let GitlabReview { number, expected_base, expected_head, verdict, body, comments } = review;
     let mut notes = if comments.is_empty() {
-        adapter.verified_review_head(repository, number, &expected_head).await?;
+        unsent(adapter.verified_review_head(repository, number, &expected_head).await)?;
         Vec::new()
     } else {
-        gitlab_inline_notes(
-            adapter,
-            repository,
-            number,
-            expected_base.as_deref(),
-            &expected_head,
-            comments,
-        )
-        .await?
+        unsent(
+            gitlab_inline_notes(
+                adapter,
+                repository,
+                number,
+                Some(expected_base.as_deref().ok_or_else(|| invalid(GITLAB_REVIEW_BASE_MISSING))?),
+                &expected_head,
+                comments,
+            )
+            .await,
+        )?
     };
     if !body.is_empty() {
         notes.push(GitlabDraftNote::body(&body)?);
@@ -2225,7 +2320,6 @@ async fn gitlab_inline_notes(
     expected_head: &str,
     comments: Vec<domain::DraftComment>,
 ) -> Result<Vec<GitlabDraftNote>, Error> {
-    let expected_base = expected_base.ok_or_else(|| invalid(GITLAB_REVIEW_BASE_MISSING))?;
     let version =
         adapter.review_diff_version(repository, number, expected_head, expected_base).await?;
     let paths = gitlab_changed_paths(adapter, repository, number, &comments).await?;
@@ -2242,6 +2336,10 @@ async fn gitlab_inline_notes(
             )
         })
         .collect()
+}
+
+fn unsent<T>(read: Result<T, Error>) -> Result<T, Error> {
+    read.map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))
 }
 
 fn partial_review_error(source: Error, prior_write_confirmed: bool) -> Error {
@@ -2895,6 +2993,7 @@ async fn github_comment_page(
 fn github_page(mut conversation: GithubConversation) -> Result<ProviderCommentPage, Error> {
     let pending_review = conversation.pending_review.take().map(pending_review_dto);
     Ok(ProviderCommentPage {
+        unread_reviews: conversation.unread_reviews,
         items: conversation_dtos(conversation)?,
         pending_review: pending_review.transpose()?,
         next_cursor: None,
@@ -2976,16 +3075,29 @@ fn gitlab_comment_page(page: Page<domain::ReviewThread>) -> Result<ProviderComme
     for thread in page.items {
         for comment in thread.comments {
             let issue_note = comment.issue_note;
+            let own = thread.viewer_authored.contains(&comment.id);
             let mut item = comment_dto(comment, Some(thread.id.clone()), Some(thread.resolved));
             if issue_note {
                 item.kind = Some(ProviderCommentKind::IssueComment);
             }
+            item.node_id = Some(item.id.clone());
+            item.viewer_can_reply = Some(thread.replyable);
+            item.viewer_can_resolve = Some(thread.resolvable);
+            item.permissions = Some(ProviderCommentPermissions {
+                update: own,
+                delete: own,
+                react: false,
+                minimize: false,
+                unminimize: false,
+                did_author: own,
+            });
             items.push(item);
         }
     }
     Ok(ProviderCommentPage {
         items,
         pending_review: None,
+        unread_reviews: 0,
         next_cursor: page.next.map(|url| url.to_string()),
     })
 }

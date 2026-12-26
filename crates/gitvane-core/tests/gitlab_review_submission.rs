@@ -195,16 +195,22 @@ mod reconcile_tests {
     use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
     use providers::contract::dto::{DiffSide, DraftComment, ReviewVerdict};
     use providers::contract::identity::{
-        AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
+        AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
+        RepositoryIdentity, RepositoryLocator,
     };
     use providers::transport::origin::InstanceOrigin;
+    use providers::transport::pagination::PageCursor;
     use providers::transport::{
         ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
     };
     use reqwest::header::{DATE, HeaderMap, HeaderValue};
     use reqwest::{Method, Request, StatusCode};
     use serde_json::{Value, json};
-    use shared_types::provider::{ProviderRepository, ProviderStartPendingRequest};
+    use shared_types::provider::{
+        ProviderCommentKind, ProviderDeleteCommentRequest, ProviderEditCommentRequest,
+        ProviderReplyRequest, ProviderRepository, ProviderResolveThreadRequest,
+        ProviderStartPendingRequest,
+    };
 
     const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const OTHER_HEAD: &str = "dddddddddddddddddddddddddddddddddddddddd";
@@ -643,5 +649,100 @@ mod reconcile_tests {
         let requests = held.transport.requests.lock().unwrap();
         assert_eq!(requests.len(), 4);
         assert!(requests.iter().all(|request| request.method() == Method::GET));
+    }
+
+    #[tokio::test]
+    async fn gitlab_comments_carry_controls_and_write_to_their_discussion() {
+        let note = |id: u64, author: u64| {
+            json!({"id": id, "author": {"id": author, "username": USERNAME}, "body": INLINE_BODY,
+                "created_at": CREATED, "resolvable": true, "resolved": true})
+        };
+        let discussion = json!({"id": "d1", "notes": [note(1, 1), note(2, 9)]});
+        let gitlab = fixture(
+            ProviderKind::GitLab,
+            vec![
+                response(json!([discussion.clone()])),
+                merge_request(HEAD, TARGET_PROJECT_ID),
+                response(note(3, 1)),
+                response(discussion),
+                response(note(1, 1)),
+                response(Value::Null),
+            ],
+        );
+        let identity = RepositoryIdentity::new(
+            gitlab.adapter.scope().clone(),
+            RemoteRepositoryId::from_number(TARGET_PROJECT_ID),
+            RepositoryLocator::parse("group/project").unwrap(),
+        );
+        let page = gitlab.adapter.comments(&identity, 7, PageCursor::First).await.unwrap();
+        let grants: Vec<_> = page
+            .items
+            .iter()
+            .map(|item| item.permissions.as_ref().map(|permissions| permissions.delete))
+            .collect();
+        assert_eq!(grants, [Some(true), Some(false)]);
+        assert!(page.items.iter().all(|item| item.viewer_can_resolve == Some(true)));
+
+        let repository = || gitlab.repository.clone();
+        let comment = || (ProviderCommentKind::ReviewThreadComment, "1".to_owned());
+        let writes = [
+            ProviderCommentWrite::Reply(ProviderReplyRequest {
+                repository: repository(),
+                number: 7,
+                thread_id: "d1".into(),
+                root_comment_id: "1".into(),
+                body: INLINE_BODY.into(),
+                expected_head: HEAD.into(),
+            }),
+            ProviderCommentWrite::Resolve(ProviderResolveThreadRequest {
+                repository: repository(),
+                number: 7,
+                thread_id: "d1".into(),
+                resolved: true,
+            }),
+            ProviderCommentWrite::Edit(ProviderEditCommentRequest {
+                repository: repository(),
+                number: 7,
+                kind: comment().0,
+                comment_id: comment().1,
+                body: INLINE_BODY.into(),
+            }),
+            ProviderCommentWrite::Delete(ProviderDeleteCommentRequest {
+                repository: repository(),
+                number: 7,
+                kind: comment().0,
+                comment_id: comment().1,
+            }),
+        ];
+        for write in writes {
+            assert!(write_review_comment(&gitlab.adapter, true, write).await.unwrap().confirmed);
+        }
+        let quick = ProviderCommentWrite::Edit(ProviderEditCommentRequest {
+            repository: repository(),
+            number: 7,
+            kind: comment().0,
+            comment_id: comment().1,
+            body: "/merge".into(),
+        });
+        assert!(write_review_comment(&gitlab.adapter, true, quick).await.is_err());
+        let sent: Vec<_> = gitlab
+            .transport
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| request.method() != Method::GET)
+            .map(|request| (request.method().clone(), request.url().path().to_owned()))
+            .collect();
+        let under = |tail: &str| format!("{MERGE_REQUEST_PATH}/{tail}");
+        assert_eq!(
+            sent,
+            [
+                (Method::POST, under("discussions/d1/notes")),
+                (Method::PUT, under("discussions/d1")),
+                (Method::PUT, under("notes/1")),
+                (Method::DELETE, under("notes/1")),
+            ]
+        );
     }
 }

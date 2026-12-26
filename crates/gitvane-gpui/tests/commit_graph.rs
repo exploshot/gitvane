@@ -126,6 +126,24 @@ fn code_search_results_map_to_a_status_and_stale_runs_are_dropped() {
     assert_eq!(search.status(), CodeSearchStatus::Failed);
 }
 
+#[test]
+fn a_new_search_replaces_the_running_one_and_shows_only_its_own_hits() {
+    let mut search = CodeSearchModel::default();
+    let (first, _) = search.begin(true, "need").unwrap();
+    search.add_hit(first, outcome(1, false).hits.remove(0));
+    assert!(search.begin(true, " need ").is_none());
+    assert_eq!(search.hits().len(), 1);
+    let (second, request) = search.begin(true, "needle").unwrap();
+    assert_eq!(request.pattern, "needle");
+    search.add_hit(first, outcome(1, false).hits.remove(0));
+    assert!(search.hits().is_empty());
+    search.add_hit(second, outcome(1, false).hits.remove(0));
+    assert_eq!((search.status(), search.hits().len()), (CodeSearchStatus::Searching, 1));
+    assert_eq!(search.apply(first, Ok(outcome(5, false))), CodeSearchEffect::Stale);
+    assert_eq!(search.apply(second, Ok(outcome(2, false))), CodeSearchEffect::Applied);
+    assert_eq!(search.hits().len(), 2);
+}
+
 fn found_at(path: &str) -> CodeSearchReport {
     CodeSearchReport {
         hits: vec![CodeSearchHit {
@@ -159,6 +177,16 @@ fn an_older_current_file_answer_never_replaces_a_newer_one() {
 
 fn expired() -> Error {
     Error::GraphCursorExpired { snapshot_id: SNAPSHOT.to_owned() }
+}
+
+#[test]
+fn several_picked_commits_are_applied_oldest_first() {
+    let model = loaded(5);
+    let selected = [sha(1), sha(3), sha(0)];
+    let order: Vec<_> =
+        model.oldest_first(&selected).unwrap().into_iter().map(|pick| pick.sha).collect();
+    assert_eq!(order, [sha(3), sha(1), sha(0)]);
+    assert!(model.oldest_first(&[sha(1), sha(9)]).is_none());
 }
 
 #[test]
@@ -396,6 +424,7 @@ fn ref_of(name: &str, kind: RefKind, is_head: bool, upstream: bool, target: usiz
         target_sha: sha(target),
         is_head,
         upstream: upstream.then(|| format!("origin/{name}")),
+        upstream_gone: None,
         ahead: 0,
         behind: 0,
     }

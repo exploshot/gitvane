@@ -2,8 +2,11 @@ use gitvane_gpui::element_ids::{
     GRAPH_LIST_SELECTOR, KEY_ESCAPE, STASH_PAGE_SELECTOR, VIEW_HISTORY_ID, compare_file_id,
     ref_row_selector,
 };
+use gitvane_gpui::model::CompareBasis;
+use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
 use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
+use std::sync::Arc;
 use tokio::runtime::Runtime;
 
 use crate::{git_fixture, repository_mount, support};
@@ -183,4 +186,41 @@ fn history_tab_and_escape_return_from_stash_to_graph() {
         });
         assert!(view.read_with(&*window, |view, _| view.diff_paths().is_empty()));
     }
+}
+
+#[test]
+fn branches_that_went_apart_can_show_only_the_changes_since_they_split() {
+    let root = tempfile::tempdir().expect("root");
+    let repository = repository_mount::init_repository(root.path());
+    let file = |name: &str| vec![(name.to_owned(), format!("{name}\n"))];
+    repository_mount::commit_files(&repository, &file("base.rs"), "baseline");
+    git_fixture::git(&repository, &["branch", "other"]);
+    repository_mount::commit_files(&repository, &file("ours.rs"), "ours");
+    git_fixture::git(&repository, &["branch", "ours"]);
+    git_fixture::git(&repository, &["checkout", "--quiet", "other"]);
+    repository_mount::commit_files(&repository, &file("theirs.rs"), "theirs");
+    let tokio = Runtime::new().expect("tokio runtime");
+    let data = tempfile::tempdir().expect("data");
+    let database = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
+    let session = support::open_session(&tokio, database);
+    let repository =
+        tokio.block_on(session.open_repository(repository.clone())).expect("opened repository");
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), session);
+    let paths = |basis| {
+        let compared = runtime.compare_files(
+            repository.clone(),
+            "ours".to_owned(),
+            "other".to_owned(),
+            None,
+            basis,
+        );
+        let summary = tokio.block_on(compared).expect("comparison");
+        summary
+            .files
+            .into_iter()
+            .filter_map(|file| file.new_path.or(file.old_path))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(paths(CompareBasis::SinceSplit), ["theirs.rs"]);
+    assert_eq!(paths(CompareBasis::Direct).len(), 2);
 }

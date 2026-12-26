@@ -47,7 +47,7 @@ pub enum SwitchMutationRefusal {
 }
 
 const CARRY_RULED_OUT: &str = "carry possible: false";
-const IGNORED_IN_THE_WAY_ADVICE: &str = "Move the ignored files before retrying.";
+const IGNORED_IN_THE_WAY_ADVICE: &str = "Move or delete the ignored files, then retry.";
 const UNTRACKED_IN_THE_WAY_ADVICE: &str = "Untracked files cannot be carried along: stash them with \
      the other changes and leave them stashed, or cancel.";
 

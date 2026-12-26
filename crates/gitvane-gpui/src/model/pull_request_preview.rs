@@ -145,6 +145,8 @@ pub enum PreviewAction {
     CancelEdit,
     Start,
     Stop,
+    UseCheckoutFile,
+    OpenBrowser,
     Refresh,
     Close,
     Show,
@@ -180,6 +182,8 @@ pub struct PreviewPanelView {
     pub can_refresh: bool,
     pub can_close: bool,
     pub retry: bool,
+    pub can_use_checkout: bool,
+    pub can_browse: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -202,6 +206,8 @@ pub fn unavailable_line(reason: PreviewUnavailable) -> &'static str {
         PreviewUnavailable::Workspace => copy::PREVIEW_UNAVAILABLE_WORKSPACE,
         PreviewUnavailable::GuestRuntime => copy::PREVIEW_UNAVAILABLE_GUEST_RUNTIME,
         PreviewUnavailable::GuestCommand => copy::PREVIEW_UNAVAILABLE_GUEST_COMMAND,
+        PreviewUnavailable::Running => copy::PREVIEW_UNAVAILABLE_RUNNING,
+        PreviewUnavailable::StartCommand => copy::PREVIEW_UNAVAILABLE_START_COMMAND,
         PreviewUnavailable::Storage => copy::PREVIEW_UNAVAILABLE_STORAGE,
         PreviewUnavailable::Kvm => copy::PREVIEW_PREFLIGHT_KVM,
         PreviewUnavailable::UserNamespaces => copy::PREVIEW_PREFLIGHT_USERNS,
@@ -245,6 +251,7 @@ fn failure_line(failure: PreviewFailure) -> &'static str {
         PreviewFailure::Guest => copy::PREVIEW_FAILURE_GUEST,
         PreviewFailure::Cleanup => copy::PREVIEW_FAILURE_CLEANUP,
         PreviewFailure::Unknown => copy::PREVIEW_FAILURE_UNKNOWN,
+        PreviewFailure::TimeLimit => copy::PREVIEW_FAILURE_TIME_LIMIT,
     }
 }
 
@@ -310,6 +317,7 @@ pub fn preview_rejection_line(rejection: PreviewRejection) -> &'static str {
         PreviewRejection::InvalidPort => copy::PREVIEW_REJECTED_PORT,
         PreviewRejection::InvalidRequirement => copy::PREVIEW_REJECTED_ENVIRONMENT,
         PreviewRejection::InvalidConfiguration => copy::PREVIEW_REJECTED_FILE,
+        PreviewRejection::UnknownStartCommand => copy::PREVIEW_UNAVAILABLE_START_COMMAND,
         PreviewRejection::UnsupportedVersion => copy::PREVIEW_REJECTED_VERSION,
         PreviewRejection::ConfigurationTooLarge => copy::PREVIEW_REJECTED_SIZE,
         _ => copy::PREVIEW_EXPORT_REJECTED,
@@ -547,6 +555,13 @@ impl PreviewModel {
         self.busy = true;
     }
 
+    pub fn begin_use_checkout(&mut self) -> Option<PreviewIdentity> {
+        let opened = self.idle_opened().filter(|opened| startable(&opened.session))?;
+        let identity = opened.checkout_offered.then(|| opened.identity.clone())?;
+        self.busy = true;
+        Some(identity)
+    }
+
     pub fn begin_start(&mut self) -> Option<PreviewIdentity> {
         let request = self.startable_identity()?.clone();
         self.busy = true;
@@ -574,7 +589,7 @@ impl PreviewModel {
     }
 
     pub fn begin_stop(&mut self) -> Option<(PreviewIdentity, u64)> {
-        let opened = self.idle_opened()?;
+        let opened = if self.starting { self.opened()? } else { self.idle_opened()? };
         let generation = stoppable(&opened.session)?.generation;
         let request = (opened.identity.clone(), generation);
         self.busy = true;
@@ -762,7 +777,14 @@ impl PreviewModel {
                 view.can_export = !self.busy && pending.is_none();
                 view.can_configure = self.configurable().is_some();
                 view.can_start = self.startable_identity().is_some();
+                let used = opened.foreign_commands;
+                if used {
+                    view.commands.push(copy::PREVIEW_CHECKOUT_COMMANDS.to_owned());
+                }
                 view.notice = match pending {
+                    Some(PreviewApproval::Configuration) if used => {
+                        Some(copy::PREVIEW_CHECKOUT_APPROVAL_REQUIRED)
+                    }
                     Some(PreviewApproval::Configuration) => Some(copy::PREVIEW_APPROVAL_REQUIRED),
                     Some(PreviewApproval::Hosts) => Some(copy::PREVIEW_HOSTS_REQUIRED),
                     None if launchable(settings) => None,
@@ -783,8 +805,10 @@ impl PreviewModel {
                 !self.busy && opened.preconditions.iter().any(|reason| reason.is_image());
             view.installing = self.installing;
         }
+        view.can_use_checkout = !self.busy && opened.checkout_offered && startable(&opened.session);
+        view.can_browse = cfg!(target_os = "linux") && !self.busy && self.live_page().is_some();
         if let Some(session) = session_of(&opened.session) {
-            view.can_stop = !self.busy && session_active(session);
+            view.can_stop = (!self.busy || self.starting) && session_active(session);
             view.can_clean = !self.busy && !session_active(session) && cleanup_pending(session);
             view.phase = Some(phase_line(session.phase));
             view.endpoint = session.endpoint.clone();

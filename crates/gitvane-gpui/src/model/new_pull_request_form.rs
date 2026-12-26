@@ -39,13 +39,14 @@ pub enum NewPullRequestAction {
     Escape,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 struct Typed {
     title: Option<String>,
     body: Option<String>,
     reviewers: Vec<String>,
     labels: Vec<String>,
     draft: bool,
+    preview: bool,
 }
 
 impl Typed {
@@ -61,15 +62,16 @@ impl Typed {
 pub struct NewPullRequestForm {
     open: bool,
     busy: bool,
+    creating: bool,
     offer: Option<PullRequestOffer>,
     typed: Typed,
     kept: BTreeMap<(Vec<String>, String), Typed>,
     already_open: Option<(u64, String)>,
-    preview: bool,
     base_menu: bool,
     target_menu: bool,
     reviewer_draft: String,
     reviewer_found: Vec<ProviderReviewerCandidate>,
+    reviewer_unmatched: bool,
     label_draft: String,
 }
 
@@ -80,6 +82,10 @@ impl NewPullRequestForm {
 
     pub fn busy(&self) -> bool {
         self.busy
+    }
+
+    pub fn creating(&self) -> bool {
+        self.creating
     }
 
     pub fn title(&self) -> &str {
@@ -103,7 +109,7 @@ impl NewPullRequestForm {
     }
 
     pub fn preview(&self) -> bool {
-        self.preview
+        self.typed.preview
     }
 
     pub fn base_menu(&self) -> bool {
@@ -130,6 +136,10 @@ impl NewPullRequestForm {
         self.reviewer_found
             .iter()
             .filter(|candidate| !self.typed.reviewers.contains(&candidate.login))
+    }
+
+    pub fn reviewer_unmatched(&self) -> bool {
+        self.reviewer_unmatched
     }
 
     pub fn labels(&self) -> &[String] {
@@ -185,7 +195,7 @@ impl NewPullRequestForm {
             held => {
                 let typed = std::mem::take(&mut self.typed);
                 if let Some(held) = held
-                    && typed.holds_text()
+                    && typed != Typed::default()
                 {
                     self.kept.insert(self::target(held), typed);
                 }
@@ -194,6 +204,7 @@ impl NewPullRequestForm {
                 }
                 self.reviewer_draft.clear();
                 self.reviewer_found.clear();
+                self.reviewer_unmatched = false;
                 self.label_draft.clear();
             }
         }
@@ -208,16 +219,23 @@ impl NewPullRequestForm {
     pub fn apply(&mut self, action: &NewPullRequestAction) {
         use NewPullRequestAction as Action;
         match action {
-            Action::Title(title) if title != self.title() => self.typed.title = Some(title.clone()),
-            Action::Body(body) if body != self.body() => self.typed.body = Some(body.clone()),
+            Action::Title(title) if title != self.title() => {
+                let prefilled = self.offer.as_ref().is_some_and(|offer| offer.title == *title);
+                self.typed.title = (!prefilled).then(|| title.clone());
+            }
+            Action::Body(body) if body != self.body() => {
+                let prefilled = self.offer.as_ref().is_some_and(|offer| offer.body == *body);
+                self.typed.body = (!prefilled).then(|| body.clone());
+            }
             Action::SetBaseMenu(open) => self.base_menu = *open,
             Action::SetTargetMenu(open) => self.target_menu = *open,
             Action::OpenExisting => self.open = false,
             Action::ToggleDraft => self.typed.draft = !self.typed.draft,
-            Action::TogglePreview => self.preview = !self.preview,
+            Action::TogglePreview => self.typed.preview = !self.typed.preview,
             Action::EditReviewer(draft) => {
                 self.reviewer_draft.clone_from(draft);
                 self.reviewer_found.clear();
+                self.reviewer_unmatched = false;
             }
             Action::PickReviewer(login) => self.choose_reviewer(login.clone()),
             Action::AddReviewer => {
@@ -242,11 +260,9 @@ impl NewPullRequestForm {
                 self.base_menu = false;
                 self.target_menu = false;
             }
-            Action::Escape | Action::Push => self.open = self.busy,
-            Action::Cancel if !self.busy => self.close(),
+            Action::Cancel | Action::Escape | Action::Push => self.open = self.busy,
             Action::Title(_)
             | Action::Body(_)
-            | Action::Cancel
             | Action::Base(_)
             | Action::Target(_)
             | Action::Create => {}
@@ -262,6 +278,7 @@ impl NewPullRequestForm {
 
     pub fn found_reviewers(&mut self, query: &str, found: Vec<ProviderReviewerCandidate>) {
         if self.reviewer_draft.trim() == query {
+            self.reviewer_unmatched = found.is_empty();
             self.reviewer_found = found;
         }
     }
@@ -277,6 +294,7 @@ impl NewPullRequestForm {
 
     pub fn finish_work(&mut self) {
         self.busy = false;
+        self.creating = false;
     }
 
     pub fn discard(&mut self) {
@@ -294,6 +312,7 @@ impl NewPullRequestForm {
         let body = self.body().to_owned();
         let draft = self.typed.draft;
         Ok(self.begin_work().map(|offer| {
+            self.creating = true;
             let new = NewPullRequest {
                 source: offer.head_branch,
                 fork: offer.fork,
@@ -307,7 +326,7 @@ impl NewPullRequestForm {
     }
 
     pub fn settle(&mut self, submission: &PullRequestSubmission) {
-        self.busy = false;
+        self.finish_work();
         match submission {
             PullRequestSubmission::Opened(_) => self.close(),
             PullRequestSubmission::AlreadyOpen { number, web_url } => {
@@ -321,6 +340,7 @@ impl NewPullRequestForm {
         self.typed.reviewers.push(login);
         self.reviewer_draft.clear();
         self.reviewer_found.clear();
+        self.reviewer_unmatched = false;
     }
 
     fn choose_label(&mut self, label: String) {

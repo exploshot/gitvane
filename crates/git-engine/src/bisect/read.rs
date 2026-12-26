@@ -21,6 +21,9 @@ const BISECT_MARKER_CONTENT: &str = "gitvane-bisect-worktree\nformat: 1\n";
 
 const BISECT_START_FILE: &str = "BISECT_START";
 const BISECT_LOG_FILE: &str = "BISECT_LOG";
+const SKIP_LABEL: &str = "skip";
+const LOG_COMMAND_PREFIX: &[u8] = b"git bisect ";
+const LOG_START_PREFIX: &[u8] = b"git bisect start";
 const BISECT_TERMS_FILE: &str = "BISECT_TERMS";
 const BISECT_NAMES_FILE: &str = "BISECT_NAMES";
 const BISECT_HEAD_FILE: &str = "BISECT_HEAD";
@@ -155,6 +158,37 @@ pub(super) fn read_bounded_bisect_file(
         });
     }
     Ok(Some(buffer))
+}
+
+pub(super) fn log_without_last_answer(
+    repo: &Repository,
+    terms: &BisectTerms,
+) -> Result<Vec<u8>, Error> {
+    let log = read_bounded_bisect_file(repo, BISECT_LOG_FILE, BISECT_LOG_MAX_BYTES)?
+        .ok_or(Error::Bisect { reason: BisectRejection::NotRunning })?;
+    let mut lines: Vec<&[u8]> = log.split_inclusive(|&byte| byte == b'\n').collect();
+    let last = lines
+        .iter()
+        .rposition(|line| {
+            line.starts_with(LOG_COMMAND_PREFIX) && !line.starts_with(LOG_START_PREFIX)
+        })
+        .ok_or(Error::Bisect { reason: BisectRejection::NothingToTakeBack })?;
+    lines.truncate(last);
+    while lines.last().is_some_and(|line| {
+        logged_mark(line).is_some_and(|(label, _)| {
+            label == terms.bad || label == terms.good || label == SKIP_LABEL
+        })
+    }) {
+        lines.pop();
+    }
+    Ok(lines.concat())
+}
+
+pub(super) fn logged_mark(line: &[u8]) -> Option<(&str, Oid)> {
+    let rest = line.strip_prefix(b"# ")?;
+    let end = rest.iter().position(|&byte| byte == b']')?;
+    let (label, oid) = std::str::from_utf8(&rest[..end]).ok()?.split_once(": [")?;
+    Some((label, Oid::from_str(oid).ok()?))
 }
 
 pub(super) fn read_bisect_terms(repo: &Repository) -> Result<BisectTerms, Error> {

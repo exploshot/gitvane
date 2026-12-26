@@ -8,7 +8,7 @@ use shared_types::account_registry::AccountId;
 use shared_types::agent_tooling::ModelField;
 use shared_types::automatic_review::{
     AutomaticReviewSettings, AutomaticReviewState, FindingConcern, FindingState, MAX_DAILY_REVIEWS,
-    ReviewFinding, ReviewSkip, ReviewStrictness, StoredAutomaticReview,
+    REVIEW_RUNS, ReviewFinding, ReviewSkip, ReviewStrictness, StoredAutomaticReview,
 };
 use shared_types::multiplan::ProviderPrIdentity;
 use shared_types::{DiffSide, RepositoryAgentChoice};
@@ -95,6 +95,14 @@ const fn concern_rank(concern: FindingConcern) -> u8 {
         FindingConcern::Design => 1,
         FindingConcern::Style => 2,
     }
+}
+
+pub fn review_cost_line(settings: &AutomaticReviewSettings, accounts: &[RunAccount]) -> String {
+    let runs = u32::from(settings.daily_limit) * u32::from(REVIEW_RUNS);
+    let chosen = accounts.iter().filter(|account| {
+        settings.account.as_ref().map_or(account.automatic, |id| *id == account.id)
+    });
+    copy::review_cost_line(runs, &copy::account_run_limits(chosen))
 }
 
 pub struct NoteGroups<'a> {

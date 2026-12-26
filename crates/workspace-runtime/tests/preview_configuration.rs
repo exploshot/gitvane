@@ -60,7 +60,7 @@ fn detects_each_supported_project_family_at_the_exact_revision() {
     let mut checked = 0;
     for (marker, contents, toolchain) in cases {
         let (directory, repository) = fixture();
-        let revision = commit(&repository, &[(marker, contents)]);
+        let revision = commit(&repository, &[(marker, contents), ("main.py", "app = None")]);
         let PreviewConfigurationOutcome::Draft(draft) = source(directory.path(), &revision) else {
             panic!("expected a detected draft for {marker}");
         };
@@ -80,6 +80,19 @@ fn detects_each_supported_project_family_at_the_exact_revision() {
         detected += 1;
     }
     assert_eq!(checked, detected * 2);
+}
+
+#[test]
+fn an_uncommitted_file_in_the_checkout_never_supplies_the_commands() {
+    let (directory, repository) = fixture();
+    let revision = commit(&repository, &[("package.json", "{\"scripts\":{\"dev\":\"vite\"}}")]);
+    let file = directory.path().join(".gitvane/preview.yaml");
+    std::fs::create_dir_all(directory.path().join(".gitvane")).expect("directory");
+    std::fs::write(file, yaml(".")).expect("uncommitted file");
+    let PreviewConfigurationOutcome::Draft(draft) = source(directory.path(), &revision) else {
+        panic!("expected a draft");
+    };
+    assert_eq!(draft.source, PreviewConfigurationSource::Detected);
 }
 
 #[test]

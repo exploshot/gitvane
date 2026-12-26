@@ -193,7 +193,8 @@ impl Render for RepositoryView {
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
             .child(self.toolbar(compact, cx))
-            .children(self.operations_toolbar(cx).or_else(|| self.bisect_bar(cx)))
+            .children(self.operations_toolbar(cx))
+            .children(self.bisect_bar(cx))
             .children(self.management_toolbar(cx))
             .child(body)
             .children(self.bisect_preview_modal(cx))
@@ -230,6 +231,7 @@ impl Render for RepositoryView {
             .children(self.discards_delete_modal(cx))
             .children(self.code_notes_modal(cx))
             .children(self.code_note_confirmation_modal(cx))
+            .children(self.issue_branch_modal(cx))
             .children(self.discard_prompt_modal(cx))
             .children(self.conflicts_leave_modal(cx))
             .children(self.unsent_modal(cx))

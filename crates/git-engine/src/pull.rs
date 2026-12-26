@@ -380,11 +380,14 @@ fn pull_branch_with_conflict_policy(
         return Ok(outcome);
     }
     checkpoint(TransportCheckpointPhase::FetchBeforeTipUpdate)?;
-    let target = repo
-        .find_reference(&tracking)
-        .map_err(|err| git_err(PULL, err))?
-        .peel_to_commit()
-        .map_err(|err| git_err(PULL, err))?;
+    let tracked = match repo.find_reference(&tracking) {
+        Ok(found) => found,
+        Err(err) if err.code() == ErrorCode::NotFound => {
+            return Ok(refused(outcome, PullRefusalReason::UpstreamGone));
+        }
+        Err(err) => return Err(git_err(PULL, err)),
+    };
+    let target = tracked.peel_to_commit().map_err(|err| git_err(PULL, err))?;
     outcome.target_oid = Some(target.id().to_string());
     if let Some(expected) = &request.target
         && expected.expected_oid != target.id().to_string()
@@ -481,6 +484,7 @@ fn pull_branch_with_conflict_policy(
             outcome.status = PullStatus::FastForwarded;
             return Ok(outcome);
         }
+        crate::partial_history::require_common_history(&repo, previous, target.id())?;
         match repo.merge_base(previous, target.id()) {
             Ok(_) => {}
             Err(err) if err.code() == ErrorCode::NotFound => {

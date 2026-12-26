@@ -137,7 +137,7 @@ fn rows(host: &ContextHost, items: &MenuItems, on_action: &ContextHandler) -> Di
         let separator = item.separated.then(menu_separator);
         let row = reason_menu_row(
             context_item_id(item.command.slug()),
-            SharedString::from(item.label()),
+            SharedString::from(host.item_label(item)),
             item.reason.map(SharedString::from),
             item.checked.then(|| SharedString::from(copy::MENU_CHECK_MARK)).or(shortcut.clone()),
             item.command.danger(),
@@ -251,7 +251,7 @@ pub fn reword_modal(
         consequence.lines.iter().cloned().map(|line| muted_text(line).into_any_element()),
     );
     let actions = prompt_actions(on_action)
-        .h(px(theme::BUTTON_H_PX))
+        .h(px(theme::sized(theme::BUTTON_H_PX)))
         .items_center()
         .child(div().flex_1())
         .children(consequence.prefer_revert.then(|| revert_action(on_action)));

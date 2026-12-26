@@ -53,7 +53,7 @@ pub enum AgentRunError {
     #[error("model account credential is unavailable")]
     AccountCredentialUnavailable,
     #[error(
-        "the model account sign-in expired and could not be renewed; sign in again in Settings, Model providers, or run gv account model login <account-id>"
+        "the model account sign-in expired and could not be renewed; sign in again in Settings, Model providers"
     )]
     SubscriptionRefreshFailed,
     #[error("agent run {run_id} exhausted its limit attempts after {attempts} starts")]

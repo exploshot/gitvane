@@ -1,9 +1,54 @@
 use gpui::Keystroke;
 
-use super::CardMove;
+use workspace_runtime::mutations::HeadState;
+
+use super::{CardMove, short_oid};
+use crate::copy;
 use crate::element_ids::{
     KEY_DOWN, KEY_END, KEY_F10, KEY_HOME, KEY_MENU, KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_SPACE, KEY_UP,
 };
+
+const NAMED_PICKS: usize = 8;
+
+#[derive(Debug, Clone)]
+pub struct PickCommit {
+    pub sha: String,
+    pub summary: String,
+    pub merge: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Picks {
+    pub commits: Vec<PickCommit>,
+    pub target: String,
+    pub head: HeadState,
+}
+
+impl Picks {
+    pub fn revisions(&self) -> Vec<String> {
+        self.commits.iter().map(|commit| commit.sha.clone()).collect()
+    }
+
+    pub fn has_merge(&self) -> bool {
+        self.commits.iter().any(|commit| commit.merge)
+    }
+
+    pub fn question(&self) -> String {
+        let name = |commit: &PickCommit| {
+            copy::confirm_commit_subject(&short_oid(&commit.sha), &commit.summary)
+        };
+        let listed: Vec<_> = self.commits.iter().map(name).collect();
+        let merges: Vec<_> = self.commits.iter().filter(|commit| commit.merge).map(name).collect();
+        let merges = (!merges.is_empty())
+            .then(|| copy::pick_merges(&copy::named_picks(&merges, NAMED_PICKS, ", ")));
+        let lines = [
+            Some(copy::pick_heading(self.commits.len(), &self.target)),
+            Some(copy::named_picks(&listed, NAMED_PICKS, "\n")),
+            merges,
+        ];
+        lines.into_iter().flatten().collect::<Vec<_>>().join("\n")
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectionGesture {

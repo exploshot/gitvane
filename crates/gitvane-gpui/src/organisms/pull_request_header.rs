@@ -175,14 +175,20 @@ pub fn pull_request_header<A: Clone + 'static>(
                 .items_start()
                 .child(
                     layout::inline(layout::NORMAL)
-                        .h(px(theme::CONTROL_H_PX))
+                        .h(px(theme::sized(theme::CONTROL_H_PX)))
                         .child(section_title(title))
                         .children(count.map(|count| count_badge(count.to_string()))),
                 )
                 .child(layout::flexible().child(search))
-                .child(layout::inline(layout::NORMAL).h(px(theme::CONTROL_H_PX)).child(sync))
+                .child(
+                    layout::inline(layout::NORMAL)
+                        .h(px(theme::sized(theme::CONTROL_H_PX)))
+                        .child(sync),
+                )
                 .children(overflow(more, on_action).map(|menu| {
-                    layout::inline(layout::NORMAL).h(px(theme::CONTROL_H_PX)).child(menu)
+                    layout::inline(layout::NORMAL)
+                        .h(px(theme::sized(theme::CONTROL_H_PX)))
+                        .child(menu)
                 })),
         )
         .child(

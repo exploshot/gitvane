@@ -18,6 +18,7 @@ fn branch(full_name: &str) -> BranchRef {
         target_sha: TARGET_SHA.to_owned(),
         is_head: false,
         upstream: None,
+        upstream_gone: None,
         ahead: 0,
         behind: 0,
     }

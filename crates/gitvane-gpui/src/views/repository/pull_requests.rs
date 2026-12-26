@@ -16,7 +16,7 @@ use super::operations::{push_failure, push_note};
 use super::{RepositoryEvent, RepositoryView};
 
 use crate::atoms::{
-    ActionHandler, SearchKey, scrolled_rows, search_key, typing_in_field, viewport_rows,
+    ActionHandler, SearchKey, reveal_row, scrolled_rows, search_key, typing_in_field, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -27,9 +27,9 @@ use crate::messages::{MessageKey, MessageKind, MessageSeverity, failure_detail};
 use crate::model::TextTarget;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    EscapeStep, HighlightStep, LinkedIssueKeys, OutboxKey, PrDensity, PrFacet, PreviewAction,
-    PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand, PullRequestKey,
-    PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsAction,
+    EscapeStep, HighlightStep, LinkedIssueKeys, OutboxIntent, OutboxKey, PrDensity, PrFacet,
+    PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand,
+    PullRequestKey, PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsAction,
     RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, ReviewTarget,
     ReviewVerdict, ReviewerPool, escape_step, local_listing_error, near_end, sync_outcome,
 };
@@ -50,6 +50,7 @@ use crate::views::{
     spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search, spawn_sent_drafts,
 };
 use providers::avatar::AvatarOrigin;
+use workspace_runtime::pull_request_checkout::PULL_REQUEST_HEAD_MOVED;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
 impl RepositoryView {
@@ -1027,6 +1028,17 @@ impl RepositoryView {
         }
     }
 
+    fn reveal_pull_request_cursor(&self) {
+        let model = &self.repository_pull_requests;
+        let Some(cursor) = model.selected_row() else {
+            return;
+        };
+        if let Some(index) = model.shown_rows().iter().position(|row| row.key == cursor.key) {
+            let row_px = PrDensity::current().row_height_px();
+            reveal_row(&self.pull_requests_scroll, index, row_px);
+        }
+    }
+
     fn suggestion_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         let model = &mut self.repository_pull_requests;
         if !model.suggestions_open() {
@@ -1068,6 +1080,7 @@ impl RepositoryView {
             PullRequestKey::Move(movement) => {
                 if self.repository_pull_requests.select_cursor(movement).is_some() {
                     self.pr_stack = crate::model::ReviewStackNav::Pending;
+                    self.reveal_pull_request_cursor();
                     load_when_settled(
                         self,
                         |view| &mut view.pr_selection_settle,
@@ -1084,9 +1097,10 @@ impl RepositoryView {
 
     pub(super) fn load_outbox(&mut self, cx: &mut Context<Self>) {
         let model = &self.repository_pull_requests;
-        let Some(row) = model.selected_row().filter(|row| {
-            model.offline().get(&row.number).is_some_and(|mark| mark.has_conflicts())
-        }) else {
+        let Some(row) = model
+            .selected_row()
+            .filter(|row| model.offline().get(&row.number).is_some_and(|mark| mark.has_outbox()))
+        else {
             self.outbox.clear();
             return;
         };
@@ -1105,6 +1119,13 @@ impl RepositoryView {
                 Err(error) => view.report_operation_error(copy::OUTBOX_LOAD_FAILED, &error, cx),
             }
         });
+    }
+
+    fn outbox_intent(&mut self, intent: OutboxIntent, cx: &mut Context<Self>) {
+        if let Some(operation) = self.outbox.apply(intent, cx) {
+            self.resolve_outbox(operation, cx);
+        }
+        cx.notify();
     }
 
     fn resolve_outbox(&mut self, operation: PullRequestSnapshotOperation, cx: &mut Context<Self>) {
@@ -1378,6 +1399,9 @@ impl RepositoryView {
                 (self.jobs.clone(), self.messages.clone()),
                 |view: &mut Self| view.repository_pull_requests.bar_mut(),
                 move |view: &mut Self, error: &Error, cx: &mut Context<Self>| {
+                    if is_checkout && head_moved(error) {
+                        view.reload_repository_pull_requests(cx);
+                    }
                     is_checkout && view.switch_blocked(None, error, cx)
                 },
                 move |view: &mut Self, delivered, cx| {
@@ -1414,10 +1438,8 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let entity = cx.entity();
-        let on_outbox: ActionHandler<PullRequestSnapshotOperation> =
-            Rc::new(move |operation, cx| {
-                entity.update(cx, |view, cx| view.resolve_outbox(operation, cx))
-            });
+        let on_outbox: ActionHandler<OutboxIntent> =
+            Rc::new(move |intent, cx| entity.update(cx, |view, cx| view.outbox_intent(intent, cx)));
         let model = &self.repository_pull_requests;
         let (preview, comparison) =
             self.preview_host.read(cx).panels(model.selected_row().map(|row| row.number));
@@ -1460,4 +1482,8 @@ impl RepositoryView {
     fn pull_requests_handler(&self, cx: &mut Context<Self>) -> RepositoryPullRequestsHandler {
         Self::bind(&cx.entity(), Self::pull_requests_action)
     }
+}
+
+fn head_moved(error: &Error) -> bool {
+    matches!(error, Error::Validation { reason } if reason == PULL_REQUEST_HEAD_MOVED)
 }

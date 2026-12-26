@@ -54,6 +54,7 @@ fn compact_is_refused_while_a_peer_holds_the_engine_open() {
     let (code, refused) = gv_store(directory.path(), &["store", "compact"]);
     assert_ne!(code, 0, "{refused}");
     assert_eq!(refused["status"], "failure");
+    assert!(refused.to_string().contains("GitVane is open"), "{refused}");
     peer.close().unwrap();
     let (code, compacted) = gv_store(directory.path(), &["store", "compact"]);
     assert_eq!(code, 0, "{compacted}");

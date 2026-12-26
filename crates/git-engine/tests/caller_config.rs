@@ -649,3 +649,69 @@ fn configuration_readers_reuse_the_open_handle() {
         assert!(audit.reloads.is_empty(), "{name}: {:?}", audit.reloads);
     }
 }
+
+const TRUSTED_FOLDER: &str = "GITVANE_TEST_TRUSTED_FOLDER";
+const TRUST_CHILD: &str = "caller_config::trust_folder_child";
+
+#[test]
+#[ignore = "isolated child reads HOME from its own environment"]
+fn trust_folder_child() {
+    let folder = std::env::var_os(TRUSTED_FOLDER).unwrap();
+    git_engine::trust_folder(std::path::Path::new(&folder)).unwrap();
+    git_engine::trust_folder(std::path::Path::new(&folder)).unwrap();
+}
+
+#[test]
+fn trusting_a_folder_adds_it_beside_the_folders_already_trusted() {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join(".gitconfig");
+    std::fs::write(&file, "[safe]\n\tdirectory = /already/trusted\n").unwrap();
+    let folder = home.path().join("someone-elses");
+
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", TRUST_CHILD, "--ignored"])
+        .env("HOME", home.path())
+        .env(TRUSTED_FOLDER, &folder)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let config = git2::Config::open(&file).unwrap();
+    let mut trusted = Vec::new();
+    config
+        .multivar("safe.directory", None)
+        .unwrap()
+        .for_each(|entry| trusted.push(entry.value().unwrap().to_owned()))
+        .unwrap();
+    assert_eq!(trusted, ["/already/trusted", folder.to_str().unwrap()]);
+}
+
+#[test]
+fn a_folder_that_would_trust_more_than_itself_is_never_written() {
+    let refused = ["*", "/srv/share/*", "relative", "/srv/a\nb", "/srv/a\rb"];
+    for folder in refused {
+        assert!(git_engine::trust_folder(std::path::Path::new(folder)).is_err(), "{folder:?}");
+    }
+}
+
+#[test]
+fn trust_is_offered_only_for_the_folder_that_would_then_open() {
+    let root = tempfile::tempdir().unwrap();
+    let outer = root.path().canonicalize().unwrap().join("outer");
+    let repository = git2::Repository::init(&outer).unwrap();
+    let bare = outer.join("mirror.git");
+    git2::Repository::init_bare(&bare).unwrap();
+    let linked = outer.join("linked");
+    std::fs::create_dir(&linked).unwrap();
+    std::fs::write(linked.join(".git"), "gitdir: ../.git\n").unwrap();
+    let offered = |start: &std::path::Path, refused: &std::path::Path| {
+        git_engine::trustable_folder(start, refused).unwrap()
+    };
+
+    assert_eq!(offered(&outer, &outer.join(".git")), Some(outer.clone()));
+    assert_eq!(offered(&bare, &bare), Some(bare.clone()));
+    assert_eq!(offered(&bare, &outer), None);
+    assert_eq!(offered(&linked, &linked), None);
+    repository.config().unwrap().set_str("core.worktree", "/elsewhere").unwrap();
+    assert_eq!(offered(&outer, &outer), None);
+}

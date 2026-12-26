@@ -59,6 +59,8 @@ fn checked(session: PreviewSessionOutcome, preconditions: Vec<PreviewUnavailable
     model.begin_open(NUMBER).expect("the target is known");
     let state = PreviewReviewState {
         identity: identity(),
+        foreign_commands: false,
+        checkout_offered: false,
         settings: None,
         session,
         preconditions,
@@ -144,6 +146,7 @@ fn changed(kind: DiffFileStatus, path: &str, previous: Option<&str>) -> PreviewF
         binary: None,
         patch: None,
         blob_oid: None,
+        patch_gap: None,
     })
 }
 
@@ -225,6 +228,8 @@ fn the_configuration_form_starts_from_the_proposal_and_keeps_a_refused_value() {
     let mut model = opened(PreviewSessionOutcome::Absent);
     let state = PreviewReviewState {
         identity: identity(),
+        foreign_commands: false,
+        checkout_offered: false,
         settings: Some(configured()),
         session: PreviewSessionOutcome::Absent,
         preconditions: Vec::new(),

@@ -86,7 +86,7 @@ fn search_input(state: &Entity<InputState>) -> Input {
 }
 
 fn plain_input(state: &Entity<InputState>) -> Input {
-    Styled::h(Input::new(state), px(theme::CONTROL_H_PX))
+    Styled::h(Input::new(state), px(theme::sized(theme::CONTROL_H_PX)))
         .bg(rgb(theme::palette().surface))
         .w_full()
         .type_primary()

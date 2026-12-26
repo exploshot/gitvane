@@ -175,6 +175,20 @@ pub async fn edit(
     open(service, dashboard, path, pull_request_id, revision).await
 }
 
+pub async fn use_checkout(
+    service: Arc<PreviewService>,
+    dashboard: Arc<DashboardSession>,
+    path: PathBuf,
+    identity: PreviewIdentity,
+) -> Result<PreviewReview> {
+    let pull_request_id = identity.pull_request_id.clone();
+    let revision = identity.revision.clone();
+    preview_edit_result(
+        service.use_checkout_configuration(repository_text(&path)?, identity).await?,
+    )?;
+    open(service, dashboard, path, pull_request_id, revision).await
+}
+
 pub async fn copy_configuration(
     service: Arc<PreviewService>,
     dashboard: Arc<DashboardSession>,

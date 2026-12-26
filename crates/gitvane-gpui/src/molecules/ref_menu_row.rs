@@ -17,7 +17,7 @@ fn current_pill() -> Div {
     let color = theme::palette().success;
     layout::inline(px(theme::CHIP_GAP_PX))
         .flex_none()
-        .h(px(theme::REF_CHIP_HEIGHT_PX))
+        .h(px(theme::sized(theme::REF_CHIP_HEIGHT_PX)))
         .px(px(theme::CHIP_PADDING_X_PX))
         .rounded(px(theme::RADIUS_SM_PX))
         .border_1()
@@ -63,14 +63,14 @@ pub fn ref_menu_row(
         .flex_none()
         .h(px(theme::GRAPH_MENU_ROW_HEIGHT_PX))
         .px(px(theme::SPACE_8_PX))
-        .text_size(px(theme::TYPE_CAPTION_PX))
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .text_color(rgb(palette.text))
         .child(icon_sized(ref_glyph(entry.kind), IconSize::Chip, text))
         .child(
             v_flex().flex_1().min_w_0().child(div().truncate().child(title)).child(
                 div()
                     .truncate()
-                    .text_size(px(theme::TYPE_CAPTION_PX))
+                    .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
                     .text_color(rgb(palette.text_muted))
                     .child(SharedString::from(detail)),
             ),
@@ -97,7 +97,7 @@ pub fn ref_menu_row(
             row.child(
                 div()
                     .flex_none()
-                    .text_size(px(theme::TEXT_10_PX))
+                    .text_size(px(theme::sized(theme::TEXT_10_PX)))
                     .text_color(rgb(palette.text_muted))
                     .child(copy::GRAPH_REF_MENU_READ_ONLY),
             )

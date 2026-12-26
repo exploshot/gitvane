@@ -16,7 +16,7 @@ fn tone_color(tone: StatTone) -> u32 {
 
 fn stat_value(value: impl Into<SharedString>) -> Div {
     div()
-        .text_size(px(theme::TYPE_STAT_PX))
+        .text_size(px(theme::sized(theme::TYPE_STAT_PX)))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(theme::palette().text))
         .child(value.into())

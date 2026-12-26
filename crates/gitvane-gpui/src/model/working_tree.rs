@@ -192,6 +192,7 @@ fn paths_of<'a>(rows: impl IntoIterator<Item = &'a Rc<WorkingRow>>) -> Vec<Strin
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkingChoice {
     pub restorable: Vec<String>,
+    pub kept: Vec<WorkingGroup>,
     pub all: Vec<String>,
     pub moving: usize,
     pub ignorable: usize,
@@ -200,6 +201,7 @@ pub struct WorkingChoice {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StashSelection {
     pub paths: Vec<String>,
+    pub files: usize,
     pub untracked: bool,
 }
 
@@ -682,7 +684,12 @@ impl WorkingTreeModel {
         )
         .len();
         let ignorable = paths_of(chosen.iter().copied().filter(|row| row.group.can_ignore())).len();
-        WorkingChoice { restorable, moving, ignorable, all: paths_of(chosen) }
+        let kept = chosen
+            .iter()
+            .map(|row| row.group)
+            .filter(|group| *group != WorkingGroup::Unstaged)
+            .collect();
+        WorkingChoice { restorable, kept, moving, ignorable, all: paths_of(chosen) }
     }
 
     pub fn toggle(&self, index: usize) -> Option<WorkingMutation> {
@@ -841,6 +848,7 @@ impl WorkingTreeModel {
 
     pub fn stash_selection(&self, index: usize) -> StashSelection {
         let chosen = self.chosen(index);
+        let files = chosen.iter().map(|row| &row.path).collect::<BTreeSet<_>>().len();
         let mut paths = BTreeSet::new();
         let mut untracked = false;
         for row in chosen {
@@ -848,7 +856,7 @@ impl WorkingTreeModel {
             paths.extend(row.orig_path.clone());
             untracked = untracked || row.group == WorkingGroup::Untracked;
         }
-        StashSelection { paths: paths.into_iter().collect(), untracked }
+        StashSelection { paths: paths.into_iter().collect(), files, untracked }
     }
 
     pub fn move_target(&self, movement: CardMove) -> Option<usize> {
@@ -857,9 +865,15 @@ impl WorkingTreeModel {
         visible.get(cursor_target(movement, current, visible.len())?).copied()
     }
 
+    pub fn listed_sections(&self) -> impl Iterator<Item = &WorkingSection> {
+        self.sections.iter().filter(|section| {
+            section.count > 0
+                || (section.group == WorkingGroup::Unstaged && self.bulk_count(section.group) > 0)
+        })
+    }
+
     pub fn list_position(&self, index: usize) -> Option<usize> {
-        self.sections
-            .iter()
+        self.listed_sections()
             .flat_map(|section| {
                 let files = section.files.iter().map(|(file, _)| Some(*file));
                 std::iter::once(None).chain(files)

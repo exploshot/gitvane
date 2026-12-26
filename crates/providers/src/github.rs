@@ -1253,7 +1253,7 @@ impl GithubAdapter {
     ) -> Result<WriteOutcome<ReviewSummary>> {
         let draft = draft.validated()?;
         let expected_head = wire::commit_oid(expected_head, "expected_head")?;
-        let current = self.change_request(repository, number).await?;
+        let current = pre_send(self.change_request(repository, number).await)?;
         if current.head_oid != expected_head
             || draft.commit_oid.as_ref().is_some_and(|oid| oid != &expected_head)
         {
@@ -1284,7 +1284,7 @@ impl GithubAdapter {
                 Ok(payload)
             })
             .collect::<Result<Vec<_>>>()?;
-        let mut path = self.repository_path(repository).await?;
+        let mut path = pre_send(self.repository_path(repository).await)?;
         path.extend(["pulls".into(), positive_number(number)?, "reviews".into()]);
         let outcome = self.client.post(&borrow_path(&path),
             json!({"body":draft.body,"event":event,"commit_id":expected_head,"comments":comments})).await?;
@@ -2143,6 +2143,10 @@ pub fn parse_change_request(
         draft: wire::optional_flag(value, "draft")? == Some(true),
         author: login_or_ghost(value, "user")?,
         from_fork: source.repository_id != target.repository_id,
+        maintainers_can_edit: match wire::optional_flag(value, "maintainer_can_modify")? {
+            Some(flag) => Some(flag),
+            None => wire::optional_flag(value, "allow_maintainer_edit")?,
+        },
         head_oid,
         base_oid: target.commit_oid.clone(),
         changed_files: wire::optional_count(value, "changed_files")?,
@@ -2261,6 +2265,9 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
         patch,
         supplied_patch: None,
         blob_oid: wire::optional_commit_oid(value, "sha")?,
+        patch_gap: (wire::optional_flag(value, crate::forgejo::FILE_TOO_LARGE_FIELD)?
+            == Some(true))
+        .then_some(shared_types::provider::ProviderPatchGap::ReadLimit),
     })
 }
 

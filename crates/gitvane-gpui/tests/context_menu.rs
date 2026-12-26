@@ -36,6 +36,7 @@ fn remote_branch() -> BranchRef {
         target_sha: HEAD_OID.to_owned(),
         is_head: false,
         upstream: None,
+        upstream_gone: None,
         ahead: 0,
         behind: 0,
     }
@@ -123,6 +124,7 @@ fn commit(parents: usize) -> ContextTarget {
         parent_labels: (0..parents).map(|index| format!("parent-{index}")).collect(),
         summary: String::new(),
         body: None,
+        picks: None,
         remote_branch: Some("refs/remotes/origin/feature".to_owned()),
         has_remote: true,
         primary: Some(PrimaryRef { id: "refs/heads/feature".to_owned(), view: RefView::default() }),
@@ -301,12 +303,12 @@ fn revert_uses_the_first_parent_for_merges_and_refuses_roots() {
     let plain = effect(&commit(SINGLE_PARENT), ContextCommand::Revert, head).expect("revert");
     assert!(matches!(
         plan_operation(plain),
-        MutationOperation::RevertCommit { request } if request.mainline_parent_index.is_none()
+        MutationOperation::RevertCommit { request, .. } if request.mainline_parent_index.is_none()
     ));
     let merge = effect(&commit(MERGE_PARENTS), ContextCommand::Revert, head).expect("revert");
     assert!(matches!(
         plan_operation(merge),
-        MutationOperation::RevertCommit { request } if request.mainline_parent_index == Some(1)
+        MutationOperation::RevertCommit { request, .. } if request.mainline_parent_index == Some(1)
     ));
 }
 

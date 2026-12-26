@@ -107,6 +107,12 @@ pub const UPDATE_SKIP_ID: &str = "update-skip";
 pub const UPDATE_PRIMARY_ID: &str = "update-primary";
 pub const UPDATE_CLOSE_ID: &str = "update-close";
 pub const UPDATE_COPY_PROFILE_ID: &str = "update-copy-profile";
+pub const UPDATE_TRY_AGAIN_ID: &str = "update-try-again";
+pub const UPDATE_RETRY_ID: &str = "update-retry";
+pub const UPDATE_QUIT_ID: &str = "update-quit";
+pub const UPDATE_GO_BACK_ID: &str = "update-go-back";
+pub const UPDATE_CHANNEL_ROW_SELECTOR: &str = "update-channel-row";
+formatted_id!(update_channel_id(index: usize) -> String, "update-channel-{index}");
 pub const UPDATE_AUTOMATIC_ID: &str = "settings-update-automatic";
 pub const UPDATE_CHECK_ID: &str = "settings-update-check";
 pub const UPDATE_CHECK_ROW_SELECTOR: &str = "settings-update-check-row";
@@ -192,6 +198,7 @@ pub const SOURCE_BACK_ID: &str = "source-back";
 pub const SOURCE_LIST_ID: &str = "source-list";
 pub const SOURCE_EMPTY_SELECTOR: &str = "source-empty";
 pub const FILE_LIST_TRUNCATED_SELECTOR: &str = "file-list-truncated";
+pub const FILE_SELECTOR_ID: &str = "file-selector";
 pub const SOURCE_PARENT_ID: &str = "source-parent";
 pub const SOURCE_CONNECT_ID: &str = "source-connect";
 pub const SOURCE_NO_SESSION_SELECTOR: &str = "source-no-session";
@@ -525,6 +532,8 @@ pub const REPOSITORY_SWITCHER_ID: &str = "repository-switcher";
 pub const BACK_TO_PARENT_ID: &str = "repository-back-to-parent";
 pub const REPOSITORY_OPEN_ID: &str = "repository-switcher-open";
 pub const REPOSITORY_DASHBOARD_ID: &str = "repository-switcher-dashboard";
+pub const HISTORY_CUT_SELECTOR: &str = "history-cut";
+pub const HISTORY_CUT_UNSHALLOW_ID: &str = "history-cut-unshallow";
 pub const SWITCHER_EMPTY_SELECTOR: &str = "switcher-empty";
 pub const SWITCHER_TITLE_SELECTOR: &str = "switcher-title";
 pub const BRANCH_SWITCHER_ID: &str = "branch-switcher";
@@ -536,6 +545,7 @@ pub const REPOSITORY_TOOLBAR_SELECTOR: &str = "repository-toolbar";
 pub const REPOSITORY_CENTRE_SELECTOR: &str = "repository-centre";
 pub const REPOSITORY_SIDEBAR_SELECTOR: &str = "repository-sidebar";
 pub const REPOSITORY_SIDEBAR_SCROLL_ID: &str = "repository-sidebar-scroll";
+pub const REPOSITORY_SIDEBAR_CURSOR_ID: &str = "repository-sidebar-cursor";
 pub const SIDEBAR_TOGGLE_ID: &str = "sidebar-toggle";
 pub const SIDEBAR_NEW_BRANCH_ID: &str = "sidebar-new-branch";
 pub const SIDEBAR_HEAD_CHIP_ID: &str = "sidebar-head-chip";
@@ -763,6 +773,8 @@ const DIFF_CONTEXT_PREFIX: &str = "diff-context-";
 const DIFF_CONTEXT_UP: &str = "up";
 const DIFF_CONTEXT_DOWN: &str = "down";
 const DIFF_CONTEXT_LESS: &str = "less";
+const DIFF_CONTEXT_WHOLE_LINE: &str = "whole";
+const DIFF_CONTEXT_WHOLE_OLD_LINE: &str = "whole-old";
 const DIFF_CONTEXT_FOLD: &str = "fold";
 const DIFF_CONTEXT_FOLD_ALL: &str = "fold-all";
 
@@ -786,6 +798,8 @@ pub fn diff_context_selector(intent: ContextIntent, file: usize, gap: usize) -> 
         ContextIntent::Less => DIFF_CONTEXT_LESS,
         ContextIntent::Fold => DIFF_CONTEXT_FOLD,
         ContextIntent::FoldAll => DIFF_CONTEXT_FOLD_ALL,
+        ContextIntent::WholeLine { old: true } => DIFF_CONTEXT_WHOLE_OLD_LINE,
+        ContextIntent::WholeLine { old: false } => DIFF_CONTEXT_WHOLE_LINE,
     };
     format!("{DIFF_CONTEXT_PREFIX}{kind}-{file}-{gap}")
 }
@@ -906,6 +920,7 @@ pub const BISECT_BAR_SELECTOR: &str = "bisect-bar";
 pub const BISECT_GOOD_BUTTON_ID: &str = "bisect-bar-good";
 pub const BISECT_BAD_BUTTON_ID: &str = "bisect-bar-bad";
 pub const BISECT_SKIP_BUTTON_ID: &str = "bisect-bar-skip";
+pub const BISECT_TAKE_BACK_BUTTON_ID: &str = "bisect-take-back";
 pub const BISECT_OPEN_BUTTON_ID: &str = "bisect-bar-open";
 pub const BISECT_VIEW_RESULT_BUTTON_ID: &str = "bisect-bar-view-result";
 pub const BISECT_STOP_BUTTON_ID: &str = "bisect-bar-stop";
@@ -955,6 +970,8 @@ pub const COMMAND_TAGS_ID: &str = "command-tags";
 pub const COMMAND_NO_VERIFY_ID: &str = "command-no-verify";
 pub const COMMAND_POLICY_ID: &str = "command-policy";
 pub const COMMAND_SUBMIT_ID: &str = "command-submit";
+pub const COMMAND_PUSH_UPSTREAM_ID: &str = "command-push-upstream";
+pub const COMMAND_PUSH_NEW_ID: &str = "command-push-new";
 pub const COMMAND_CANCEL_ID: &str = "command-cancel";
 pub const COMMAND_CANCEL_PULL_ID: &str = "command-cancel-pull";
 pub const COMMAND_RETRY_ID: &str = "command-retry";
@@ -1283,6 +1300,7 @@ pub const WORKTREES_CREATE_BRANCH_ID: &str = "worktrees-create-branch";
 pub const WORKTREES_CREATE_FROM_ID: &str = "worktrees-create-from";
 pub const WORKTREES_CREATE_SUBMIT_ID: &str = "worktrees-create-submit";
 pub const WORKTREES_CREATE_CANCEL_ID: &str = "worktrees-create-cancel";
+pub const WORKTREES_CREATE_OPEN_ID: &str = "worktrees-create-open";
 pub const WORKTREES_ROW_PREFIX: &str = "worktrees-row-";
 pub const WORKTREE_CELL_PATH: &str = "path";
 pub const WORKTREE_ACTION_OPEN: &str = "open";
@@ -1308,6 +1326,12 @@ pub const CODE_NOTES_FIELD_ID: &str = "code-notes-field";
 pub const CODE_NOTES_ADD_ID: &str = "code-notes-add";
 pub const CODE_NOTES_SAVE_ID: &str = "code-notes-save";
 pub const CODE_NOTES_CANCEL_ID: &str = "code-notes-cancel";
+pub const ISSUE_BRANCH_CURRENT_ID: &str = "issue-branch-current";
+pub const ISSUE_BRANCH_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "issue-branch-confirm",
+    cancel_id: "issue-branch-cancel",
+    selector: "issue-branch-confirmation",
+};
 pub const CODE_NOTES_REMOVE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: "code-notes-remove-confirm",
     cancel_id: "code-notes-remove-cancel",
@@ -1493,6 +1517,7 @@ pub const CONTEXT_SLUG_DELETE_FOLDER_REMOTE_BRANCHES: &str = "delete-folder-remo
 pub const CONTEXT_SLUG_DELETE_TAG: &str = "delete-tag";
 pub const CONTEXT_SLUG_SET_UPSTREAM: &str = "set-upstream";
 pub const CONTEXT_SLUG_PUSH: &str = "push";
+pub const CONTEXT_SLUG_PUSH_TAG: &str = "push-tag";
 pub const CONTEXT_SLUG_PULL: &str = "pull";
 pub const CONTEXT_SLUG_CREATE_TAG: &str = "create-tag";
 pub const CONTEXT_SLUG_CREATE_BRANCH: &str = "create-branch";
@@ -1706,6 +1731,7 @@ pub const DEPENDENCIES_TABLE_ID: &str = "dependencies-table";
 pub const DEPENDENCIES_PART_HEADER: &str = "header";
 pub const DEPENDENCIES_PART_GROUP: &str = "group";
 pub const DEPENDENCIES_PART_MENU: &str = "menu";
+pub const DEPENDENCIES_PART_REVEAL: &str = "menu-reveal";
 pub const DEPENDENCIES_PART_FACET_LABEL: &str = "facet-label";
 pub const DEPENDENCIES_PART_MENU_OPEN: &str = "menu-open";
 pub const DEPENDENCIES_PART_MENU_COPY: &str = "menu-copy";
@@ -2023,6 +2049,7 @@ pub const AUTOMATIC_REVIEW_LIMIT_ID: &str = "automatic-review-limit";
 pub const AUTOMATIC_REVIEW_FORGET_ID: &str = "automatic-review-forget";
 pub const REVIEW_ANALYSIS_EMPTY_SELECTOR: &str = "review-analysis-empty";
 pub const REVIEW_STACK_CLOSE_ID: &str = "review-stack-close";
+pub const REVIEW_STACK_KEYS_ID: &str = "review-stack-keys";
 pub const REVIEW_STACK_CHOICE_ID: &str = "review-stack-choice";
 pub const REVIEW_OPEN_RUN_ID: &str = "review-open-run";
 pub const REVIEW_STACK_LINK_ID: &str = "review-stack-link";
@@ -2195,6 +2222,10 @@ pub const REPO_PR_VIEW_NAMING_CANCEL_ID: &str = "repo-pr-view-naming-cancel";
 pub const REPO_PR_LOCAL_TITLE_ID: &str = "repo-pr-local-title";
 pub const NEW_PR_FORM_SELECTOR: &str = "new-pr-form";
 pub const NEW_PR_SCROLL_ID: &str = "new-pr-scroll";
+pub const NEW_PR_REVIEWER_CHIPS_ID: &str = "new-pr-reviewer-chips";
+pub const NEW_PR_LABEL_CHIPS_ID: &str = "new-pr-label-chips";
+pub const NEW_PR_PREVIEW_SCROLL_ID: &str = "new-pr-preview-scroll";
+pub const NEW_PR_PEOPLE_ID: &str = "new-pr-people";
 pub const NEW_PR_BASE_ID: &str = "new-pr-base";
 pub const NEW_PR_TITLE_ID: &str = "new-pr-title";
 pub const NEW_PR_BODY_ID: &str = "new-pr-body";
@@ -2299,6 +2330,8 @@ pub const PR_PREVIEW_INSTALL_ID: &str = "pr-preview-install";
 pub const PR_PREVIEW_STOP_ID: &str = "pr-preview-stop";
 pub const PR_PREVIEW_REFRESH_ID: &str = "pr-preview-refresh";
 pub const PR_PREVIEW_CLOSE_ID: &str = "pr-preview-close";
+pub const PR_PREVIEW_CHECKOUT_ID: &str = "pr-preview-use-checkout";
+pub const PR_PREVIEW_BROWSER_ID: &str = "pr-preview-open-browser";
 pub const PR_PREVIEW_BASE_PANEL_SELECTOR: &str = "pr-preview-base-panel";
 pub const PR_PREVIEW_BASE_SUFFIX: &str = "base";
 pub const PR_PREVIEW_COMPARISON_SELECTOR: &str = "pr-preview-comparison";
@@ -2697,6 +2730,7 @@ prefixed_id!(
 prefixed_id!(agent_tooling_server_id, AGENT_TOOLING_SERVER_PREFIX = "agent-tooling-server-", &str);
 pub const AGENT_RUNS_RAIL_EMPTY_SELECTOR: &str = "agent-runs-rail-empty";
 pub const AGENT_RUN_OPEN_FLOW_ID: &str = "agent-run-open-flow";
+pub const AGENT_RUN_EARLIER_ID: &str = "agent-run-open-earlier";
 
 prefixed_id!(agent_run_detail_tab_id, AGENT_RUN_DETAIL_TAB_PREFIX = "agent-run-detail-tab-", &str);
 pub const AGENT_RUN_GROUP_PREFIX: &str = "agent-run-group-";
@@ -2926,3 +2960,7 @@ pub const TERMINAL_QUIT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: TERMINAL_QUIT_CANCEL_ID,
     selector: TERMINAL_QUIT_SELECTOR,
 };
+
+pub const COMPARE_BASIS_ID: &str = "compare-basis";
+pub const COMMIT_FILTER_SCOPE_ID: &str = "find-scope-filter";
+pub const CONTEXT_SIGN_TAG_ID: &str = "context-sign-tag";

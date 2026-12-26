@@ -1,4 +1,4 @@
-use git2::{ErrorCode, Repository};
+use git2::{ErrorCode, Repository, RepositoryState};
 use shared_errors::{CommitCause, Error};
 use shared_types::{CommitIdentity, CommitOutcome, CommitRequest, Signature};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -13,6 +13,8 @@ use crate::repository::{git_err, open_repository};
 
 const EMPTY_MESSAGE: &str = "commit message must not be empty or contain NUL";
 const INVALID_SIGNATURE: &str = "commit signature is malformed";
+const ACTIVE_MAILBOX: &str =
+    "`git am` is in progress; finish it with `git am --continue` or `git am --abort`";
 const UNBORN_AMEND: &str = "cannot amend an unborn HEAD";
 const MAX_OFFSET_MINUTES: i32 = 23 * 60 + 59;
 const WORKDIR_REQUIRED: &str = "commit requires a repository worktree";
@@ -190,6 +192,9 @@ fn write_commit(
     let repo = crate::caller_config::open(repo_path, environment)?;
     if repo.workdir().is_none() {
         return Err(commit_error(WORKDIR_REQUIRED));
+    }
+    if repo.state() == RepositoryState::ApplyMailbox {
+        return Err(commit_error(ACTIVE_MAILBOX));
     }
     let snapshot = HeadSnapshot::read(&repo)?;
     let head = snapshot

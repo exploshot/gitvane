@@ -31,7 +31,7 @@ pub fn sidebar_header(
     layout::inline(px(theme::SPACE_4_PX))
         .debug_selector(|| SIDEBAR_HEADER_SELECTOR.to_owned())
         .flex_none()
-        .h(px(theme::SIDEBAR_HEADER_HEIGHT_PX))
+        .h(px(theme::sized(theme::SIDEBAR_HEADER_HEIGHT_PX)))
         .px(px(theme::CHIP_GAP_PX))
         .border_b_1()
         .border_color(rgb(theme::palette().border))
@@ -48,7 +48,7 @@ pub fn sidebar_header(
                     layout::flexible()
                         .id(SIDEBAR_NAME_ID)
                         .truncate()
-                        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+                        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
                         .font_weight(FontWeight::SEMIBOLD)
                         .when_some(path, |name, path| {
                             name.hint(SharedString::from(copy::home_relative(path)))

@@ -1,14 +1,16 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::time::{Duration, Instant};
 
 use shared_errors::{Error, Result};
 use shared_types::{CommitRange, GraphCursor, GraphPage, GraphSeedFilter, HistoryIndexStatus};
+use tokio::sync::watch;
 
 use crate::reads::{ReadOperation, ReadResult};
 
 pub const REVEAL_WINDOW_ROWS: u32 = 128;
 pub const REVEAL_LEAD_ROWS: u64 = 32;
-pub const INDEX_PROGRESS_POLL_INTERVAL: Duration = Duration::from_millis(2);
+pub const INDEX_PROGRESS_FALLBACK: Duration = Duration::from_millis(100);
 pub const INDEX_REOPEN_LIMIT: u32 = 3;
 pub const INDEX_SETTLE_DEADLINE: Duration = Duration::from_secs(120);
 
@@ -19,6 +21,19 @@ const WINDOW_MISSES_COMMIT: &str = "history window does not contain the revealed
 const WINDOW_LAYOUT_MISMATCH: &str = "history window layout does not match its commits";
 const INDEX_NOT_SETTLED: &str = "history index did not settle before the deadline";
 const CURSOR_POSITION_INVALID: &str = "history cursor position is not a row number";
+
+pub type IndexChanges = Option<watch::Receiver<HashMap<String, u64>>>;
+
+async fn index_moved(changes: &mut IndexChanges) {
+    let fallback = tokio::time::sleep(INDEX_PROGRESS_FALLBACK);
+    match changes {
+        Some(changes) => tokio::select! {
+            Ok(()) = changes.changed() => {}
+            () = fallback => {}
+        },
+        None => fallback.await,
+    }
+}
 
 #[derive(Debug)]
 pub enum RevealOutcome {
@@ -74,13 +89,19 @@ where
     }
 }
 
-async fn wait_indexed<R, F>(read: &R, snapshot: &str, rows: u64) -> Result<HistoryIndexStatus>
+async fn wait_indexed<R, F>(
+    read: &R,
+    changes: &IndexChanges,
+    snapshot: &str,
+    rows: u64,
+) -> Result<HistoryIndexStatus>
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
     let deadline = tokio::time::Instant::now() + INDEX_SETTLE_DEADLINE;
     let waiting = Instant::now();
+    let mut changes = changes.clone();
     loop {
         let progress = read(ReadOperation::CommitIndexProgress { snapshot: snapshot.to_owned() })
             .await?
@@ -103,16 +124,22 @@ where
                 detail: INDEX_NOT_SETTLED.to_owned(),
             });
         }
-        tokio::time::sleep(INDEX_PROGRESS_POLL_INTERVAL).await;
+        index_moved(&mut changes).await;
     }
 }
 
-async fn settled_position<R, F>(read: &R, snapshot: &str, sha: &str) -> Result<Option<u64>>
+async fn settled_position<R, F>(
+    read: &R,
+    changes: &IndexChanges,
+    snapshot: &str,
+    sha: &str,
+) -> Result<Option<u64>>
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
     let mut index_settled = false;
+    let mut changes = changes.clone();
     let deadline = tokio::time::Instant::now() + INDEX_SETTLE_DEADLINE;
     loop {
         let position = read(ReadOperation::CommitPosition {
@@ -135,13 +162,14 @@ where
                 detail: INDEX_NOT_SETTLED.to_owned(),
             });
         } else {
-            tokio::time::sleep(INDEX_PROGRESS_POLL_INTERVAL).await;
+            index_moved(&mut changes).await;
         }
     }
 }
 
 pub async fn reveal_window<R, F>(
     read: &R,
+    changes: &IndexChanges,
     known: Option<&str>,
     revision: &str,
     pinned_sha: Option<&str>,
@@ -163,7 +191,7 @@ where
         let range = match unpinned {
             Some(range) => range,
             None => {
-                let Some(position) = settled_position(read, &snapshot, &sha).await? else {
+                let Some(position) = settled_position(read, changes, &snapshot, &sha).await? else {
                     return Ok((sha, RevealOutcome::Unreachable));
                 };
                 read(ReadOperation::CommitRange {
@@ -189,6 +217,7 @@ where
 
 pub async fn unreachable_commits<R, F>(
     read: &R,
+    changes: &IndexChanges,
     shas: &[String],
     seed_filter: Option<&GraphSeedFilter>,
 ) -> Result<Vec<String>>
@@ -199,7 +228,7 @@ where
     at_snapshot(read, None, seed_filter, |snapshot| async move {
         let mut unreachable = Vec::new();
         for sha in shas {
-            if settled_position(read, &snapshot, sha).await?.is_none() {
+            if settled_position(read, changes, &snapshot, sha).await?.is_none() {
                 unreachable.push(sha.clone());
             }
         }
@@ -210,6 +239,7 @@ where
 
 pub async fn index_page<R, F>(
     read: &R,
+    changes: &IndexChanges,
     cursor: Option<&GraphCursor>,
     limit: u32,
     pinned_sha: Option<&str>,
@@ -221,7 +251,7 @@ where
 {
     let fetch = |snapshot: String, start: u64| async move {
         let window_end = start.saturating_add(u64::from(limit));
-        wait_indexed(read, &snapshot, window_end.saturating_add(1)).await?;
+        wait_indexed(read, changes, &snapshot, window_end.saturating_add(1)).await?;
         let pinned_sha = pinned_sha.map(str::to_owned);
         read(ReadOperation::CommitRange { snapshot, start, count: limit, pinned_sha })
             .await?

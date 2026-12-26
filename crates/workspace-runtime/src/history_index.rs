@@ -261,8 +261,11 @@ fn history_store_key(
     };
     normalized_filter.hidden_refs.sort();
     normalized_filter.hidden_refs.dedup();
-    let identity = serde_json::to_vec(&(canonical_repo, repository_id, normalized_filter))
+    let path = canonical_repo.to_str().ok_or_else(|| invalid("history path is not UTF-8"))?;
+    let cut = git_engine::history_cut(path)?;
+    let mut identity = serde_json::to_vec(&(canonical_repo, repository_id, normalized_filter))
         .map_err(|error| invalid(error.to_string()))?;
+    identity.extend(cut.join(" ").bytes());
     Ok(store::commit_index_identity(&identity))
 }
 
@@ -2270,7 +2273,7 @@ impl HistoryIndexService {
                 RepositoryActivity::Unavailable { reason: ActivityUnavailableReason::Cache }
             });
         }
-        crate::repository_insights::summarize(
+        let mut activity = crate::repository_insights::summarize(
             crate::repository_insights::ActivityCoverage {
                 snapshot: status.snapshot,
                 indexed_count: coverage.indexed_count,
@@ -2288,7 +2291,19 @@ impl HistoryIndexService {
             query,
             &days,
             matches,
-        )
+        )?;
+        drop(entries);
+        if let RepositoryActivity::Ready { largest, matches, .. } = &mut activity {
+            let path = admission
+                .repository_key()
+                .to_str()
+                .ok_or_else(|| invalid("repository path is not valid UTF-8"))?;
+            git_engine::apply_author_mailmap(path, largest)?;
+            if let Some(matches) = matches {
+                git_engine::apply_author_mailmap(path, &mut matches.commits)?;
+            }
+        }
+        Ok(activity)
     }
 
     pub fn message_insights_sample(

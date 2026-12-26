@@ -1,12 +1,17 @@
+use crate::interrupted::Reach;
 use crate::views;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use gitvane_core::remote_connections::remote_code;
+use gitvane_core::review_drafts::{REVIEW_DRAFT_BASE_UNFETCHED, REVIEW_DRAFT_STALE_UNDECIDED};
 use serde::Serialize;
 use shared_errors::{
-    AsError, CredentialStoreUnavailableReason, Error, ErrorClass, MicroVmRefusal, ModelKeyRefusal,
-    RemoteCloneRefusal, SwitchMutationRefusal,
+    AgentRunError, AiHelpRefusal, AsError, BisectRejection, BranchIntegrationRejection,
+    CONFLICT_MARKERS_CODE, CredentialStoreUnavailableReason, DiscardRejection, Error, ErrorClass,
+    MicroVmRefusal, ModelKeyRefusal, RemoteCloneRefusal, StackRejection, SwitchMutationRefusal,
 };
-use shared_types::ipc_refusal::{IpcRefusal, refusal};
+use shared_types::ipc_refusal::{
+    IpcBisectRefusal, IpcBranchIntegrationRefusal, IpcRefusal, refusal,
+};
 use shared_types::remote_clone::CloneFailure;
 use shared_types::remote_protocol::{RpcErrorResponse, RpcFailure, RpcFailureCode};
 use std::error::Error as StdError;
@@ -40,6 +45,7 @@ const INCOMPLETE_MESSAGE: &str = "command did not complete";
 const LIVE_CLEANUP_FAILED: &str = "live controller cleanup failed";
 const REVISION_FILE_NOT_FOUND_CODE: &str = "revision_file_not_found";
 const CLONE_FAILURE_CODE: &str = "remote_clone";
+const CONFLICT_MARKERS_NEXT_STEPS: &str = "; `--keep-markers` goes on with them";
 const REBASE_CONFLICT_CODE: &str = "rebase_conflict";
 const REBASE_CONFLICT_NEXT_STEPS: &str = "; next: gv conflicts list, gv conflicts resolve, \
     then gv rebase continue, skip or abort";
@@ -83,6 +89,8 @@ fn with_next_steps(code: &str, message: String) -> String {
         format!("{message}{AGENT_RUN_CHOICE_NEXT_STEPS}")
     } else if code == AGENT_RUN_FORK_CONFIRMATION_CODE {
         format!("{message}{AGENT_RUN_FORK_CONFIRMATION_NEXT_STEPS}")
+    } else if code == CONFLICT_MARKERS_CODE {
+        format!("{message}{CONFLICT_MARKERS_NEXT_STEPS}")
     } else {
         message
     }
@@ -99,11 +107,66 @@ pub fn with_files_in_the_way_hint(failure: Failure) -> Failure {
     }
 }
 
+const CONFLICTS_NEXT_STEPS: &str = ", or run `gv conflicts list` to see them all";
+const BISECT_NEXT_STEPS: &str = "; use gv bisect start, or use git bisect run for a bisect \
+     started elsewhere or in the main checkout";
+const CHECKED_OUT_NEXT_STEPS: &str =
+    ": run gv reset <branch> <rev> --mode hard --expected-oid <current tip>";
+const MODEL_LOGIN_NEXT_STEPS: &str = ", or run gv account model login <account-id>";
+const FETCH_NEXT_STEPS: &str = "; run `gv fetch`";
+const UNSHALLOW_NEXT_STEPS: &str = "; run `gv fetch --unshallow`";
+const SEND_ON_FILE_NEXT_STEPS: &str = "; with gv: --on-file <comment-id>";
+const RECONCILE_NEXT_STEPS: &str = "; run `gv fetch`, then `gv review draft reconcile`";
+const ENQUEUE_NEXT_STEPS: &str = "; `gv pr enqueue` adds it back";
+const PRUNE_NEXT_STEPS: &str = "; run gv worktree prune, after gv worktree unlock if it is locked";
+const REGRANT_NEXT_STEPS: &str = "; run `gv repo grant regrant <path>` to grant access";
+const AI_HELP_OFF_NEXT_STEPS: &str = "; configure it with gv ai set";
+const AI_HELP_CONSENT_NEXT_STEPS: &str = "; run gv ai consent <repository>";
+
+pub(crate) fn stack_next_steps(reason: &StackRejection) -> String {
+    match reason {
+        StackRejection::LandTrunkUnavailable { .. }
+        | StackRejection::LandLayerNotOnTrunk { .. } => FETCH_NEXT_STEPS.to_owned(),
+        StackRejection::LandLayerCarriesLower { stack_id, .. } => format!(
+            "; run `gv stack restack {stack_id}`, `gv stack submit-preview {stack_id}`, \
+             `gv stack submit`, then `gv stack land-preview {stack_id}`"
+        ),
+        StackRejection::RestackTrunkBehind { branch_name, .. } => {
+            format!("; run `gv stack update <stack> --mark-merged {branch_name}`")
+        }
+        StackRejection::LandQueueRemoved { .. } => ENQUEUE_NEXT_STEPS.to_owned(),
+        _ => String::new(),
+    }
+}
+
+fn remote_next_steps(code: &str, refused: Option<&IpcRefusal>) -> &'static str {
+    match (code, refused) {
+        ("rebase_conflict" | "merge_conflict", _) => CONFLICTS_NEXT_STEPS,
+        ("history_not_here", _) => UNSHALLOW_NEXT_STEPS,
+        ("repository_identity_changed", _) => REGRANT_NEXT_STEPS,
+        ("agent_run_subscription_refresh_failed", _) => MODEL_LOGIN_NEXT_STEPS,
+        ("ai_help_consent_required", _) => AI_HELP_CONSENT_NEXT_STEPS,
+        (_, Some(IpcRefusal::Bisect { reason: IpcBisectRefusal::RunRequiresOwnWorktree })) => {
+            BISECT_NEXT_STEPS
+        }
+        (
+            _,
+            Some(IpcRefusal::BranchIntegration {
+                reason: IpcBranchIntegrationRefusal::CheckedOutElsewhere,
+            }),
+        ) => CHECKED_OUT_NEXT_STEPS,
+        _ => "",
+    }
+}
+
 fn with_error_hint(error: &Error, message: String) -> String {
     match error {
         Error::ModelKeyRefused { reason: ModelKeyRefusal::NotChosen } => {
             format!("{message}{MODEL_KEY_NOT_CHOSEN_NEXT_STEPS}")
         }
+        Error::SwitchMutationRefused {
+            reason: SwitchMutationRefusal::FilesInTheWay { ignored, .. }, ..
+        } if !ignored.is_empty() => message,
         Error::SwitchMutationRefused {
             reason:
                 SwitchMutationRefusal::FilesInTheWay { .. }
@@ -113,6 +176,46 @@ fn with_error_hint(error: &Error, message: String) -> String {
         Error::CredentialStoreUnavailable {
             reason: CredentialStoreUnavailableReason::Unopenable,
         } => format!("{message}{}", sign_in_file_hint()),
+        Error::RebaseConflict { .. } | Error::MergeConflict { .. } => {
+            format!("{message}{CONFLICTS_NEXT_STEPS}")
+        }
+        Error::RepositoryIdentityChanged { path } => {
+            format!("{message}; run `gv repo grant regrant {}` to grant access", path.display())
+        }
+        Error::DiscardInterrupted { id, .. } => {
+            format!("{message}; `gv discard restore {id}` brings it back")
+        }
+        Error::Discard { reason: DiscardRejection::ForeignClone { id } } => {
+            format!("{message}; `gv discard delete {id}` removes it")
+        }
+        Error::Bisect { reason: BisectRejection::RunRequiresOwnWorktree } => {
+            format!("{message}{BISECT_NEXT_STEPS}")
+        }
+        Error::BranchIntegration {
+            reason: BranchIntegrationRejection::CheckedOutElsewhere { .. },
+        } => format!("{message}{CHECKED_OUT_NEXT_STEPS}"),
+        Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => {
+            format!("{message}{MODEL_LOGIN_NEXT_STEPS}")
+        }
+        Error::AiHelp { reason: AiHelpRefusal::Off } => {
+            format!("{message}{AI_HELP_OFF_NEXT_STEPS}")
+        }
+        Error::AiHelp { reason: AiHelpRefusal::ConsentRequired } => {
+            format!("{message}{AI_HELP_CONSENT_NEXT_STEPS}")
+        }
+        Error::HistoryNotHere => format!("{message}{UNSHALLOW_NEXT_STEPS}"),
+        Error::Stack { reason } => format!("{message}{}", stack_next_steps(reason)),
+        Error::BranchNotPushed { remote, branch } => {
+            format!("{message}; run `gv push {remote} {branch}`")
+        }
+        Error::Validation { reason } if reason.starts_with(REVIEW_DRAFT_STALE_UNDECIDED) => {
+            format!("{message}{SEND_ON_FILE_NEXT_STEPS}")
+        }
+        Error::Validation { reason } if reason.contains(REVIEW_DRAFT_BASE_UNFETCHED) => {
+            format!("{message}{RECONCILE_NEXT_STEPS}")
+        }
+        Error::ProviderSignOnRequired { url: Some(url), .. } => format!("{message}; open {url}"),
+        error if error.needs_worktree_prune() => format!("{message}{PRUNE_NEXT_STEPS}"),
         _ => message,
     }
 }
@@ -170,7 +273,8 @@ impl From<Error> for Failure {
 
 impl From<&Error> for Failure {
     fn from(error: &Error) -> Self {
-        Self::Remote { code: error.code(), class: error.class(), message: error.to_string() }
+        let message = with_error_hint(error, error.to_string());
+        Self::Remote { code: error.code(), class: error.class(), message }
     }
 }
 
@@ -328,7 +432,7 @@ impl Failure {
             {
                 EXIT_GIT_PATHSPEC_UNMATCHED
             }
-            Self::GitProcess { exit_code, .. } => *exit_code,
+            Self::GitProcess { error, .. } => exit_code(error.class()),
             Self::Settlement { primary, .. } => primary.exit_code(),
             Self::PushUpstream { source } => source.exit_code(),
             Self::PartialActions { source, .. } => source.exit_code(),
@@ -353,6 +457,17 @@ impl Failure {
             Self::PartialActions { source, .. } => source.warning(),
             Self::MicroVmRefused { source, .. } => source.warning(),
             Self::Clone { .. } | Self::CloneCheckout { .. } | Self::CloneCancelled => None,
+        }
+    }
+
+    pub fn git_exit_code(&self) -> Option<u8> {
+        match self {
+            Self::GitProcess { exit_code, .. } => Some(*exit_code),
+            Self::Settlement { primary, .. } => primary.git_exit_code(),
+            Self::PushUpstream { source } => source.git_exit_code(),
+            Self::PartialActions { source, .. } => source.git_exit_code(),
+            Self::MicroVmRefused { source, .. } => source.git_exit_code(),
+            _ => None,
         }
     }
 
@@ -433,6 +548,7 @@ impl Failure {
                 task_id: refusal.task_id.clone(),
             });
         }
+        let refused = error.typed.as_deref().and_then(|typed| typed.refusal()).cloned();
         let (code, class) = match error.typed {
             Some(typed) => match (typed.code(), typed.class()) {
                 (Ok(code), Ok(class)) => (code, class),
@@ -444,7 +560,9 @@ impl Failure {
             },
             None => remote_code(error.code),
         };
-        Self::Remote { code, class, message: error.message.as_str().to_owned() }
+        let next_steps = remote_next_steps(code, refused.as_ref());
+        let message = format!("{}{next_steps}", error.message.as_str());
+        Self::Remote { code, class, message }
     }
 
     pub fn settle<T>(
@@ -641,6 +759,8 @@ pub enum Reply {
         command: &'static str,
         result: serde_json::Value,
         #[serde(skip_serializing_if = "Option::is_none")]
+        exit_code: Option<u8>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         warning: Option<String>,
     },
     #[serde(rename = "failure")]
@@ -662,6 +782,8 @@ pub enum Reply {
         #[serde(skip_serializing_if = "Option::is_none")]
         micro_vm_refusal: Option<MicroVmRefusal>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        git_exit_code: Option<u8>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         warning: Option<String>,
     },
     #[serde(rename = "failure")]
@@ -672,6 +794,8 @@ pub enum Reply {
         message: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         micro_vm_refusal: Option<MicroVmRefusal>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        git_exit_code: Option<u8>,
         command: &'static str,
         result: serde_json::Value,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -688,6 +812,7 @@ impl Reply {
                 class: failure.class().as_str(),
                 message: failure.message(),
                 micro_vm_refusal: failure.micro_vm_refusal(),
+                git_exit_code: failure.git_exit_code(),
                 command: output.command,
                 result: output.result.clone(),
                 warning: output.warning.clone(),
@@ -707,6 +832,7 @@ impl Reply {
                 schema_version: SCHEMA_VERSION,
                 command: output.command,
                 result: output.result.clone(),
+                exit_code: output.exit_status.filter(|status| *status != EXIT_SUCCESS),
                 warning: output.warning.clone(),
             },
         }
@@ -719,7 +845,20 @@ impl Reply {
             class: failure.class().as_str(),
             message: failure.message(),
             micro_vm_refusal: failure.micro_vm_refusal(),
+            git_exit_code: failure.git_exit_code(),
             warning: failure.warning().map(str::to_owned),
+        }
+    }
+
+    pub fn interrupted(reach: Reach) -> Self {
+        Self::Incomplete {
+            schema_version: SCHEMA_VERSION,
+            code: INCOMPLETE_CODE,
+            class: ErrorClass::Transport.as_str(),
+            message: reach.message,
+            command: reach.command,
+            result: serde_json::Value::Null,
+            warning: None,
         }
     }
 

@@ -65,7 +65,7 @@ pub const JOB_RECOVERING_SUBMISSION: &str = "Recovering submission";
 pub const STACK_RECOVER_FAILED: &str = "Could not recover the submission";
 pub const STACK_RECOVERED: &str = "Submission recovered";
 pub const STACK_ADOPT_BIND_WARNING: &str = "Stack adopted, pull requests not linked";
-pub const STACK_CREDENTIAL_WARNING: &str = "Credential warning during stack submission";
+pub const STACK_CREDENTIAL_WARNING: &str = "Warning during stack submission";
 pub const STACK_CONFIRM_IMPORT_TITLE: &str = "Import these stacks?";
 pub const STACK_CONFIRM_IMPORT_WARNING: &str = "Branches moved into an imported stack leave their existing stack, and a stack left empty is removed.";
 pub const STACK_IMPORT_UNVERIFIED: &str = "Some imported branches could not be verified";
@@ -859,7 +859,7 @@ pub fn stack_mark_merged_subject(branch: &str, head: &str, trunk: &str) -> Strin
 }
 
 pub fn stack_land_target(trunk: &str) -> String {
-    format!("Onto {trunk}")
+    format!("Onto {trunk}. Landing cannot be undone here.")
 }
 
 pub fn stack_push_step(branch: &str) -> String {
@@ -940,3 +940,6 @@ pub fn stack_anchor_next(explanation: &str, next: &str) -> String {
 pub fn stack_candidate_addition(parent: &str) -> String {
     format!("Adds 1 branch on {parent}")
 }
+pub const STACK_ACTION_OPEN_STACK: &str = "Open stack";
+pub const BRANCHES_KEPT_OLD: &str = "Other branches still have the old commits";
+pub const BRANCHES_ABOVE_FAILED: &str = "Could not check the branches built on this one";

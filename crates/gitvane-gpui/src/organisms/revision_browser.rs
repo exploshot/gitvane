@@ -167,7 +167,8 @@ fn file_body(path: &str, text: &str, line: Option<usize>) -> Div {
 fn list(props: &RevisionBrowser<'_>, on_action: &RevisionBrowserHandler) -> Div {
     let model = props.model;
     let total = model.row_count();
-    let window = scrolled_rows(props.scroll, total, theme::REVISION_BROWSER_ROW_HEIGHT_PX);
+    let window =
+        scrolled_rows(props.scroll, total, theme::sized(theme::REVISION_BROWSER_ROW_HEIGHT_PX));
     let rows = window
         .clone()
         .filter_map(|position| Some(row(position, &model.row(position)?, on_action)))
@@ -178,7 +179,7 @@ fn list(props: &RevisionBrowser<'_>, on_action: &RevisionBrowserHandler) -> Div 
             props.scroll,
             total,
             window,
-            theme::REVISION_BROWSER_ROW_HEIGHT_PX,
+            theme::sized(theme::REVISION_BROWSER_ROW_HEIGHT_PX),
             rows,
         )
         .flex_1()
@@ -190,7 +191,7 @@ fn row(position: usize, entry: &BrowserRow, on_action: &RevisionBrowserHandler) 
     let palette = theme::palette();
     pressable(
         layout::inline(px(theme::SPACE_12_PX))
-            .h(px(theme::REVISION_BROWSER_ROW_HEIGHT_PX))
+            .h(px(theme::sized(theme::REVISION_BROWSER_ROW_HEIGHT_PX)))
             .px(px(theme::SPACE_12_PX))
             .type_secondary()
             .child(div().flex_none().child(mono_text(entry.path.clone(), palette.text)))

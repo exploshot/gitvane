@@ -1,5 +1,5 @@
 use gitvane_gpui::copy;
-use gitvane_gpui::messages::{command_failure, failure_detail, failure_headline, failure_note};
+use gitvane_gpui::messages::{command_failure, failure_detail, failure_note};
 use gitvane_gpui::model::files_failure_reportable;
 use shared_errors::{
     CommitCause, Error, PreviewSourceUnavailableReason, SSH_HOST_KEY_OPERATION, TransportCause,
@@ -196,12 +196,11 @@ fn a_failed_command_shows_the_next_step_and_keeps_git_output_in_the_details() {
 #[test]
 fn an_unreadable_folder_is_named() {
     let error = Error::PreviewSourceUnavailable {
-        path: "/srv/locked".into(),
+        path: "/srv/locked/.git".into(),
         reason: PreviewSourceUnavailableReason::PermissionDenied,
     };
-    assert!(failure_detail(&error).contains("/srv/locked"));
-    assert_eq!(failure_headline("Open failed", &error), copy::folder_unreadable("/srv/locked"));
-    assert!(copy::folder_denied("/srv/locked").contains("/srv/locked"));
+    assert_eq!(failure_detail(&error), copy::folder_denied("/srv/locked"));
+    assert!(!failure_detail(&error).contains(".git"));
 }
 
 #[test]

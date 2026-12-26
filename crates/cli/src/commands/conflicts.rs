@@ -7,7 +7,8 @@ use clap::{Args, Subcommand};
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{
-    ConflictBlob, ConflictHunk, ConflictResolution, ConflictResolutionChoice, MergeConflict,
+    ConflictBlob, ConflictHunk, ConflictResolution, ConflictResolutionChoice, ConflictSidesOnly,
+    MergeConflict,
 };
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -49,6 +50,8 @@ struct CliMergeConflict<'a> {
     ours: Option<CliConflictBlob<'a>>,
     theirs: Option<CliConflictBlob<'a>>,
     hunks: Vec<CliConflictHunk<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sides_only: Option<&'a ConflictSidesOnly>,
 }
 
 #[derive(Serialize)]
@@ -163,6 +166,7 @@ impl<'a> From<&'a MergeConflict> for CliMergeConflict<'a> {
             ours: conflict.ours.as_ref().map(CliConflictBlob::from),
             theirs: conflict.theirs.as_ref().map(CliConflictBlob::from),
             hunks: conflict.hunks.iter().map(CliConflictHunk::from).collect(),
+            sides_only: conflict.sides_only.as_ref(),
         }
     }
 }

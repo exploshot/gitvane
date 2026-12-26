@@ -9,7 +9,7 @@ use shared_types::{
     CommitOutcome, IntegrationLeftover, MergeRecoveryToken, MergeStatus, RebaseAction,
     RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase, SwitchReturnOutcome,
 };
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::mutations::{HeadState, MutationOperation, MutationResult};
 
 use super::conflicts::{ConflictScope, ConflictSide, ConflictsModel, HunkPick};
 use super::rebase::{BoundsField, PageMove, RebaseDraft, StepMove};
@@ -154,11 +154,9 @@ pub struct IntegrationRefs<'a> {
     pub target: &'a str,
 }
 
-pub fn cherry_pick_plan(commit: &str) -> OperationPlan {
+pub fn cherry_pick_plan(revisions: Vec<String>, expected_head: Option<HeadState>) -> OperationPlan {
     OperationPlan {
-        operations: vec![MutationOperation::CherryPickCommits {
-            revisions: vec![commit.to_owned()],
-        }],
+        operations: vec![MutationOperation::CherryPickCommits { revisions, expected_head }],
         job: copy::JOB_CHERRY_PICKING,
         failure: copy::CHERRY_PICK_FAILED,
     }
@@ -199,7 +197,7 @@ impl<'a> OperationContext<'a> {
 
     pub fn cherry_pick(&self) -> Result<OperationPlan, OperationRefusal> {
         let commit = self.selected_commit.ok_or(OperationRefusal::NoCommit)?;
-        Ok(cherry_pick_plan(commit))
+        Ok(cherry_pick_plan(vec![commit.to_owned()], None))
     }
 
     pub fn rebase_bounds(&self) -> Result<(String, String), OperationRefusal> {
@@ -516,6 +514,17 @@ pub fn recovery_plan(
     Ok(OperationPlan { operations: vec![operation], job, failure })
 }
 
+impl OperationPlan {
+    pub fn with_merge_message(mut self, written: Option<String>) -> Self {
+        for operation in &mut self.operations {
+            if let MutationOperation::ContinueMerge { message, .. } = operation {
+                message.clone_from(&written);
+            }
+        }
+        self
+    }
+}
+
 pub fn integration_leftover(result: &MutationResult) -> Option<&IntegrationLeftover> {
     match result {
         MutationResult::ContinueBranchIntegrationMerge(outcome)
@@ -705,6 +714,7 @@ pub fn ends_conflicts(
     target: &Path,
     scope: &ConflictScope,
 ) -> bool {
+    let operation = operation.guarded();
     match (operation, scope) {
         (
             MutationOperation::ResolveBranchIntegrationConflicts { worktree_path, request, .. }
@@ -797,7 +807,7 @@ pub struct OperationsModel {
     pub build_epoch: u32,
     conflicts_epoch: u64,
     lost_choices: Vec<String>,
-    pub job: Option<(u64, OperationKind, Option<OpenSequence>)>,
+    pub job: Option<(u64, OperationKind, Option<OpenSequence>, bool)>,
 }
 
 impl OperationsModel {

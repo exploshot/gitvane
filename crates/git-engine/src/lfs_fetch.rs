@@ -17,7 +17,7 @@ use crate::external_filter::quoted;
 use crate::git_environment::optional_config;
 use crate::lfs_pointer::{LfsObject, lfs_storage_root, store_object, stored_object};
 use crate::lfs_server::{LfsPermission, LfsServer, configured_file_addresses};
-use crate::remotes::{fetch_url, filesystem_remote_path};
+use crate::remotes::{fetch_url, filesystem_remote_path, remote_base};
 use crate::repository::git_err;
 use crate::status::SparsePatterns;
 use crate::validation::is_absent;
@@ -612,7 +612,7 @@ fn copy_from_local_remotes(
 }
 
 pub(crate) fn local_source(repo: &Repository, address: &str) -> Result<Option<Repository>, Error> {
-    match filesystem_remote_path(address, repo.workdir())? {
+    match filesystem_remote_path(address, Some(remote_base(repo)))? {
         Some(path) => Repository::open(path).map(Some).map_err(git_failure),
         None => Ok(None),
     }

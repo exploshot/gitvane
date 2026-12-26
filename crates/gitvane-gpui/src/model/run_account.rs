@@ -1,6 +1,9 @@
 use gitvane_core::agent_run_setup::run_account_profiles;
 use gitvane_core::antigravity::AntigravityAvailability;
-use shared_types::account_registry::{AccountId, AccountRegistry, AccountToolKind};
+use shared_errors::{Error, Result};
+use shared_types::account_registry::{
+    AccountId, AccountProfile, AccountRegistry, AccountToolKind, KeyAccountUse, RunSpendingLimit,
+};
 use workspace_runtime::flows::FlowAgent;
 
 use crate::copy;
@@ -9,6 +12,24 @@ use crate::copy;
 pub struct RunAccount {
     pub id: AccountId,
     pub name: String,
+    pub limit: Option<RunSpendingLimit>,
+    pub automatic: bool,
+}
+
+impl RunAccount {
+    pub fn of(account: &AccountProfile, missing: Option<&'static str>) -> Result<Self> {
+        Ok(Self {
+            id: account.id.clone(),
+            name: copy::run_account_name(account, missing),
+            limit: account
+                .run_spending_limit()
+                .map_err(|reason| Error::AccountRegistry { reason })?,
+            automatic: matches!(
+                account.key_account_use,
+                KeyAccountUse::WhenNeeded | KeyAccountUse::First
+            ),
+        })
+    }
 }
 
 fn unavailable(antigravity: AntigravityAvailability) -> Option<&'static str> {
@@ -23,13 +44,13 @@ fn unavailable(antigravity: AntigravityAvailability) -> Option<&'static str> {
 pub fn run_accounts(
     registry: &AccountRegistry,
     antigravity: AntigravityAvailability,
-) -> Vec<RunAccount> {
+) -> Result<Vec<RunAccount>> {
     run_account_profiles(registry)
         .map(|account| {
             let missing = (account.tool == AccountToolKind::Antigravity)
                 .then(|| unavailable(antigravity))
                 .flatten();
-            RunAccount { id: account.id.clone(), name: copy::run_account_name(account, missing) }
+            RunAccount::of(account, missing)
         })
         .collect()
 }

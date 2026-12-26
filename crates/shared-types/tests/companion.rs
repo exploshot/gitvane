@@ -2,9 +2,9 @@ use std::net::SocketAddr;
 
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::companion::{
-    CompanionCapability, CompanionPullRequest, CompanionReply, CompanionRequest,
-    CompanionReviewSummary, MAX_DEVICE_ADDRESSES, MAX_PAIRING_ADDRESSES, bounded_host_addresses,
-    pairing_addresses, valid_relay_scheme,
+    COMPANION_PROTOCOL, CompanionCapability, CompanionPullRequest, CompanionReply,
+    CompanionRequest, CompanionReviewSummary, MAX_DEVICE_ADDRESSES, MAX_PAIRING_ADDRESSES,
+    bounded_host_addresses, pairing_addresses, valid_relay_scheme,
 };
 use shared_types::text_safety::revealed;
 
@@ -84,7 +84,7 @@ fn a_device_answer_and_request_with_an_unknown_right_are_still_read() {
     assert_eq!(Vec::from_iter(device.capabilities), [CompanionCapability::CancelRuns]);
 
     let asked = |json: &str| match serde_json::from_str(json).unwrap() {
-        CompanionRequest::Device { knows } => Vec::from_iter(knows),
+        CompanionRequest::Device { knows, .. } => Vec::from_iter(knows),
         _ => panic!("not a device request"),
     };
     assert_eq!(asked(r#"{"type":"device"}"#), []);
@@ -111,7 +111,7 @@ fn a_newer_computers_names_are_left_out_and_nothing_else_fails() {
     let CompanionReply::Runs { runs } = serde_json::from_str(&listed).unwrap() else {
         panic!("not a run list");
     };
-    assert_eq!(runs.len(), 1);
+    assert_eq!((runs.runs.len(), runs.unknown), (1, 1));
     let broken = listed.replace("\"revision\":1", "\"revision\":\"one\"");
     assert!(serde_json::from_str::<CompanionReply>(&broken).is_err());
 }
@@ -148,4 +148,20 @@ fn only_a_plain_https_relay_is_taken() {
     ] {
         assert!(!valid_relay_scheme(relay), "{relay}");
     }
+}
+
+#[test]
+fn a_side_without_a_version_is_read_as_the_oldest_and_refused_nothing() {
+    let asked = serde_json::from_str(r#"{"type":"device"}"#).unwrap();
+    assert!(matches!(asked, CompanionRequest::Device { protocol: 0, .. }));
+    let answer = r#"{"type":"device","device":{"host":"Desk",
+        "capabilities":[],"relay":null,"addresses":[]}}"#;
+    let CompanionReply::Device { device } = serde_json::from_str(answer).unwrap() else {
+        panic!("not a device answer");
+    };
+    assert_eq!(device.protocol, 0);
+    let mut newer = device;
+    newer.protocol = COMPANION_PROTOCOL;
+    let sent = serde_json::to_value(CompanionReply::Device { device: newer }).unwrap();
+    assert_eq!(sent["device"]["protocol"], COMPANION_PROTOCOL);
 }

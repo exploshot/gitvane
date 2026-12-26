@@ -110,6 +110,7 @@ fn run_merge(
         let head_ref = repo.head().map_err(|error| git_err(MERGE, error))?;
         head_ref.peel_to_commit().map_err(|error| git_err(MERGE, error))?.id()
     };
+    crate::partial_history::require_common_history(&repo, before, target)?;
     // git writes ORIG_HEAD before any later refusal (ff-only, unrelated
     // histories, local changes, hooks) and even when already up to date;
     // see NGG-4248.

@@ -52,6 +52,8 @@ pub enum LfsDownloadRefusal {
     StoreUnsafe,
     #[error("the disk is full")]
     StoreFull,
+    #[error("the list of Git LFS files that were not downloaded could not be saved")]
+    LeftListNotKept,
     #[error(
         "the remote workspace names a Git LFS server; permission is required for this download"
     )]

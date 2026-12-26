@@ -245,24 +245,24 @@ impl RepositoryView {
         let Some(file) = self.detail_mut().select(index) else {
             return;
         };
-        let (title, path) = (file.title.clone(), file.path.to_string());
+        let path = file.path.clone();
         self.detail_mut().inspection_mut().close();
         self.dismiss_blame_card();
         self.dismiss_issue_card();
         self.sync_blame(cx);
         self.open_diff(cx);
         if self.comparing() {
-            match self.range_files().and_then(|range| range.position(&title)) {
+            match self.range_files().and_then(|range| range.position(&path)) {
                 Some(index) => self.select_compare_file(index, cx),
-                None => self.scroll_to_file(&title, cx),
+                None => self.scroll_to_file(&path, cx),
             }
         } else if self.diff.scope() == DiffScope::Scrolling
-            && matches!(self.shown_diff_mut().reveal_file(&title), FileLocation::Row(_))
+            && matches!(self.shown_diff_mut().reveal_file(&path), FileLocation::Row(_))
         {
-            self.scroll_to_file(&title, cx);
+            self.scroll_to_file(&path, cx);
         } else {
-            self.pending_file = Some(title);
-            self.load_commit_file(path, cx);
+            self.pending_file = Some(path.clone());
+            self.load_commit_file(path.to_string(), cx);
         }
         self.select_dependency_file();
         cx.notify();
@@ -316,8 +316,8 @@ impl RepositoryView {
         if slot == DiffSlot::History {
             self.load_code_notes(cx);
             self.show_untracked_when_tracked_empty(cx);
-            if let Some(title) = self.pending_file.take() {
-                self.scroll_to_file(&title, cx);
+            if let Some(path) = self.pending_file.take() {
+                self.scroll_to_file(&path, cx);
             }
         } else {
             self.local_review.select_file(self.review_diff.focused());
@@ -343,7 +343,7 @@ impl RepositoryView {
     ) {
         let refused = match intent {
             ContextIntent::Less => self.shown_diff_mut().less_context(file, gap),
-            ContextIntent::Fold | ContextIntent::FoldAll => {
+            ContextIntent::Fold | ContextIntent::FoldAll | ContextIntent::WholeLine { .. } => {
                 self.shown_diff_mut().fold(file, gap, intent);
                 Ok(())
             }
@@ -402,20 +402,21 @@ impl RepositoryView {
         );
     }
 
-    pub(super) fn show_loaded_file(&mut self, title: &str, cx: &mut Context<Self>) {
-        self.scroll_to_file(title, cx);
+    pub(super) fn show_loaded_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.scroll_to_file(path, cx);
         self.load_sources(self.shown_slot(), cx);
     }
 
-    fn scroll_to_file(&mut self, title: &str, cx: &mut Context<Self>) {
-        match self.shown_diff_mut().reveal_file(title) {
+    fn scroll_to_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        match self.shown_diff_mut().reveal_file(path) {
             FileLocation::Row(row) => {
                 let heights = self.shown_diff().row_heights(flow_width_px(&self.diff_scroll));
                 jump_to_row(&self.diff_scroll, &heights, row)
             }
             FileLocation::Pending => {}
             FileLocation::Missing => {
-                push_note(&self.messages, copy::DETAIL_FILE_NOT_IN_DIFF, Some(title.to_owned()), cx)
+                let name = git_engine::shown_path(path);
+                push_note(&self.messages, copy::DETAIL_FILE_NOT_IN_DIFF, Some(name), cx)
             }
         }
     }
@@ -535,6 +536,7 @@ impl RepositoryView {
         let summary_for_preview = (target == WorkingTarget::Current)
             .then(|| outcome.as_ref().ok().map(open_summary_from_status))
             .flatten();
+        let toolbar_height = self.held_toolbar_height(cx);
         match self.working_model_mut(target).apply(generation, outcome) {
             WorkingEffect::Failed(error) => {
                 let failure = WorktreeFailure::classify(&error);
@@ -556,11 +558,14 @@ impl RepositoryView {
                 }
                 if target == WorkingTarget::Inspected {
                     self.select_first_inspected(cx);
+                } else {
+                    self.sync_operation_job(cx);
                 }
                 self.dismiss_worktree_messages(&[path_text], cx);
                 self.load_working_stats(generation, target, cx);
                 if target == WorkingTarget::Current {
                     self.expect_head_move(previous_head, cx);
+                    self.forget_ended_conflicts(cx);
                     self.refresh_coupling(cx);
                     self.load_ownership_gaps(cx);
                     if let Some(summary) = summary_for_preview {
@@ -572,6 +577,7 @@ impl RepositoryView {
             WorkingEffect::Unavailable => self.dismiss_worktree_messages(&[path_text], cx),
             WorkingEffect::Stale => return,
         }
+        self.keep_rows_under_toolbar(toolbar_height, cx);
         self.sync_graph_worktrees();
         cx.notify();
     }

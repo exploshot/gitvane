@@ -8,6 +8,7 @@ use git2::{Commit, ErrorCode, Mailmap, ObjectType, Oid, Repository};
 use regex::bytes::Regex;
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
+use shared_types::repository_insights::ActivityCommit;
 
 use crate::git_environment::{optional_config, readable_repo_config};
 use crate::graph_pages::{LogFilter, validate_log_filter};
@@ -864,6 +865,19 @@ pub(crate) fn log_mailmap(repo: &Repository) -> Result<Option<Mailmap>, Error> {
         return Ok(None);
     }
     repo.mailmap().map(Some).map_err(|error| git_err(LOG_OPERATION, error))
+}
+
+pub fn apply_author_mailmap(repo_path: &str, rows: &mut [ActivityCommit]) -> Result<(), Error> {
+    let repo = crate::repository::open_repository(repo_path)?;
+    let Some(mailmap) = log_mailmap(&repo)? else { return Ok(()) };
+    for row in rows {
+        let oid = crate::validation::parse_repository_oid(&repo, &row.sha)
+            .map_err(|error| git_err(LOG_OPERATION, error))?;
+        let commit = repo.find_commit(oid).map_err(|error| git_err(LOG_OPERATION, error))?;
+        let author = log_author(&commit, Some(&mailmap))?;
+        row.author = String::from_utf8_lossy(author.name_bytes()).into_owned();
+    }
+    Ok(())
 }
 
 pub(crate) fn log_author(

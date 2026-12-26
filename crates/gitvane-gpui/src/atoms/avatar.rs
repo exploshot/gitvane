@@ -68,7 +68,7 @@ pub fn avatar(initials: impl Into<SharedString>, size_px: f32) -> Avatar {
             linear_color_stop(rgb(palette.accent), 0.0),
             linear_color_stop(rgb(palette.blue), 1.0),
         ))
-        .text_size(px(theme::TEXT_10_PX))
+        .text_size(px(theme::sized(theme::TEXT_10_PX)))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgb(palette.on_accent));
     Avatar { base, initials: initials.into(), source: None }

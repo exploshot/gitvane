@@ -245,10 +245,14 @@ async fn assert_blocked_as_changed(fixture: &Fixture, run_id: AgentRunId) {
     assert_eq!(blocked.failure, Some(RunFailure::WorktreeChanged));
 }
 
-async fn assert_runner_lost(fixture: &Fixture, run_id: AgentRunId) -> store::AgentRunRecord {
+async fn assert_ended(
+    fixture: &Fixture,
+    run_id: AgentRunId,
+    failure: RunFailure,
+) -> store::AgentRunRecord {
     let settled = stored(fixture, run_id).await;
     assert_eq!(settled.run.state, RunState::Failed);
-    assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
+    assert_eq!(settled.run.failure, Some(failure));
     assert_eq!(settled.run.disposition, WorktreeDisposition::RetainedUnknown);
     settled
 }
@@ -266,7 +270,7 @@ async fn exact_orphan_identity_is_recovered_and_dirty_worktree_retained() {
     std::fs::write(&artifact, CLEANUP_DIRTY_FILE).expect("dirty artifact");
     let report = with_guest_runner(&fixture).reconcile().await.expect("recovered orphan");
     assert_eq!((report.examined, report.settled), (1, 3));
-    let settled = assert_runner_lost(&fixture, run_id).await;
+    let settled = assert_ended(&fixture, run_id, RunFailure::AppClosed).await;
     assert_eq!(settled.run.worktree_id, Some(worktree_id));
     assert_eq!(settled.worktree_admin_identity, Some(orphan.admin_identity));
     assert!(artifact.exists());
@@ -440,7 +444,7 @@ async fn a_run_whose_lease_holder_was_killed_settles_after_restart() {
     kill(holder);
     let report = with_guest_runner(&fixture).reconcile().await.expect("restart reconciliation");
     assert_eq!((report.examined, report.settled), (1, 2));
-    assert_runner_lost(&fixture, run_id).await;
+    assert_ended(&fixture, run_id, RunFailure::AppClosed).await;
     assert!(checkout.join(CLEANUP_DIRTY_FILE).exists());
 }
 
@@ -459,7 +463,7 @@ async fn lost_handle_with_dead_runner_settles_after_fence() {
     assert_eq!(blocked.failure, Some(RunFailure::StopUnconfirmed));
     held.release().expect("released owner lease");
     services.reconcile().await.expect("reconciled released owner");
-    assert_runner_lost(&fixture, run_id).await;
+    assert_ended(&fixture, run_id, RunFailure::RunnerLost).await;
     let successor = hold_run_lease(&fixture.scope, &fixture.path, run_id);
     assert!(successor.grant().record().fence().get() > fence);
 }
@@ -510,4 +514,46 @@ async fn mailbox_mode_write_refuses_revoked_repository_without_change() {
         Err(Error::RepositoryNotInSession { .. })
     ));
     assert_eq!(bus.run_mailboxes(run_id).await.expect("unchanged mailboxes"), before);
+}
+
+#[tokio::test]
+async fn a_kept_worktree_in_use_is_not_discarded() {
+    let fixture = fixture().await;
+    let ActiveWorktreeRun { record, checkout } = started_run(&fixture).await;
+
+    let refused = fixture.services.discard_kept_worktree(record.run.run_id).await;
+
+    assert!(matches!(refused, Err(Error::WorktreeRemoveLocked { .. })), "{refused:?}");
+    assert!(checkout.exists());
+}
+
+#[tokio::test]
+async fn only_a_worktree_with_nothing_of_its_own_is_discarded() {
+    let fixture = fixture().await;
+    let ActiveWorktreeRun { record, checkout } = started_run(&fixture).await;
+    let record = apply_transition(&fixture.store, &record, &RunTransition::Completed).await;
+    let retain = RunTransition::Cleanup(WorktreeDisposition::RetainedDirty);
+    let record = apply_transition(&fixture.store, &record, &retain).await;
+    let run_id = record.run.run_id;
+
+    let refused = fixture.services.discard_kept_worktree(run_id).await;
+    assert!(matches!(refused, Err(Error::WorktreeRemoveDirty { .. })), "{refused:?}");
+    assert!(checkout.join(CLEANUP_DIRTY_FILE).exists());
+
+    std::fs::remove_file(checkout.join(CLEANUP_DIRTY_FILE)).expect("clean worktree");
+    let repository = git2::Repository::open(&checkout).expect("worktree repository");
+    let base = repository.head().and_then(|head| head.peel_to_commit()).expect("base commit");
+    let author = git2::Signature::now("Agent", "agent@example.invalid").expect("signature");
+    let tree = base.tree().expect("base tree");
+    let made = repository
+        .commit(Some("HEAD"), &author, &author, "agent commit", &tree, &[&base])
+        .expect("commit only in the worktree");
+    let refused = fixture.services.discard_kept_worktree(run_id).await;
+    assert!(matches!(refused, Err(Error::WorktreeRemoveDirty { .. })), "{refused:?}");
+
+    let made = repository.find_commit(made).expect("agent commit");
+    repository.branch("kept-by-a-person", &made, false).expect("holding branch");
+    let run = fixture.services.discard_kept_worktree(run_id).await.expect("discarded");
+    assert_eq!(run.disposition, WorktreeDisposition::Removed);
+    assert!(!checkout.exists());
 }

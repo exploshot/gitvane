@@ -356,6 +356,24 @@ fn marker_text(
     Ok(text)
 }
 
+fn leading_port(text: &str) -> Option<u16> {
+    let value = text.trim_start_matches([' ', '=', ':']);
+    let digits: String = value.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok().filter(|port| *port != 0)
+}
+
+fn script_port(script: &str) -> Option<u16> {
+    ["--port", " -p "].into_iter().find_map(|flag| leading_port(script.split_once(flag)?.1))
+}
+
+fn config_port(config: &str) -> Option<u16> {
+    let ports = config.lines().filter_map(|line| {
+        let key = line.trim_start();
+        Some((line.len() - key.len(), leading_port(key.strip_prefix("port:")?)?))
+    });
+    ports.min_by_key(|(indent, _)| *indent).map(|(_, port)| port)
+}
+
 fn detect_project(
     reader: &RevisionBlobReader<'_>,
     root: &str,
@@ -395,13 +413,21 @@ fn detect_project(
         } else {
             command("npx", &["--yes", manager, "run", script])
         };
-        let port = if ["vite.config.ts", "vite.config.js", "svelte.config.js", "svelte.config.ts"]
+        let vite = ["vite.config.ts", "vite.config.js", "svelte.config.js", "svelte.config.ts"]
             .into_iter()
-            .any(has)
-        {
-            VITE_PORT
-        } else {
-            NODE_PORT
+            .filter(|name| has(name))
+            .collect::<Vec<_>>();
+        let mut port =
+            scripts.get(script).and_then(serde_json::Value::as_str).and_then(script_port);
+        for name in &vite {
+            if port.is_none() {
+                port = marker_text(reader, root, name)?.as_deref().and_then(config_port);
+            }
+        }
+        let port = match port {
+            Some(port) => port,
+            None if vite.is_empty() => NODE_PORT,
+            None => VITE_PORT,
         };
         (NODE_TOOLCHAIN, install, start, port)
     } else if has("manage.py") {
@@ -416,27 +442,27 @@ fn detect_project(
             .ok_or(PreviewRejection::InvalidConfiguration)?;
         let manifest: toml::Value =
             toml::from_str(&text).map_err(|_| PreviewRejection::InvalidConfiguration)?;
-        if project_dependency(&manifest, "django") {
-            (
-                PYTHON_TOOLCHAIN,
-                command("python3", &["-m", "pip", "install", "-e", "."]),
-                command("python3", &["-m", "django", "runserver", "0.0.0.0:8000"]),
-                DJANGO_PORT,
-            )
-        } else if project_dependency(&manifest, "uvicorn") {
+        let entry =
+            |name: &str| matches!(reader.path_entry_exists(&root_path(root, name)), Ok(true));
+        if project_dependency(&manifest, "uvicorn") && entry("main.py") {
             (
                 PYTHON_TOOLCHAIN,
                 command("python3", &["-m", "pip", "install", "-e", "."]),
                 command("python3", &["-m", "uvicorn", "main:app", "--host", "0.0.0.0"]),
                 DJANGO_PORT,
             )
-        } else if project_dependency(&manifest, "flask") {
+        } else if project_dependency(&manifest, "flask") && (entry("app.py") || entry("wsgi.py")) {
             (
                 PYTHON_TOOLCHAIN,
                 command("python3", &["-m", "pip", "install", "-e", "."]),
                 command("python3", &["-m", "flask", "run", "--host", "0.0.0.0"]),
                 FLASK_PORT,
             )
+        } else if ["django", "uvicorn", "flask"]
+            .into_iter()
+            .any(|name| project_dependency(&manifest, name))
+        {
+            return Err(PreviewRejection::UnknownStartCommand);
         } else {
             return Ok(None);
         }
@@ -479,9 +505,14 @@ fn detect(
         };
         roots.entry(root).or_default().insert(name);
     }
+    let mut refusal = PreviewRejection::NoProjectDetected;
     for (root, names) in roots {
-        validate_preview_path(&root)?;
-        if let Some(proposal) = detect_project(reader, &root, &names, managed_image)? {
+        let detected = validate_preview_path(&root)
+            .and_then(|()| detect_project(reader, &root, &names, managed_image));
+        if let Err(rejection) = &detected {
+            refusal = *rejection;
+        }
+        if let Ok(Some(proposal)) = detected {
             let layers = vec![PreviewProposalLayer {
                 scope: ConfigurationScope::Repository,
                 proposal: proposal.clone(),
@@ -494,7 +525,42 @@ fn detect(
             });
         }
     }
-    Err(PreviewRejection::NoProjectDetected)
+    Err(refusal)
+}
+
+fn file_draft(
+    reader: &RevisionBlobReader<'_>,
+    text: &str,
+    managed_image: &dyn Fn(&str) -> Option<String>,
+    context: &ResolutionContext,
+) -> Result<PreviewConfigurationDraft, PreviewRejection> {
+    let draft = parse_preview_yaml(text, managed_image, context)?;
+    for layer in &draft.layers {
+        if !reader
+            .directory_exists(&layer.proposal.project_root)
+            .map_err(|_| PreviewRejection::ProjectRootUnavailable)?
+        {
+            return Err(PreviewRejection::ProjectRootUnavailable);
+        }
+    }
+    Ok(draft)
+}
+
+pub fn checkout_configuration(
+    repository_path: &str,
+    revision: &str,
+    context: &ResolutionContext,
+    managed_image: &dyn Fn(&str) -> Option<String>,
+) -> shared_errors::Result<Option<Result<PreviewConfigurationDraft, PreviewRejection>>> {
+    let source = RevisionBlobSource::open(repository_path)?;
+    let reader = source.revision(revision)?;
+    if reader.path_entry_exists(CONFIG_YAML)? || reader.path_entry_exists(CONFIG_YML)? {
+        return Ok(None);
+    }
+    Ok(match git_engine::read_preview_configuration_file(repository_path) {
+        Ok(text) => text.map(|text| file_draft(&reader, &text, managed_image, context)),
+        Err(rejection) => Some(Err(rejection)),
+    })
 }
 
 pub fn preview_configuration(
@@ -534,19 +600,10 @@ pub fn preview_configuration(
             let text = match (yaml, yml) {
                 (Some(_), Some(_)) => return Err(PreviewRejection::InvalidConfiguration),
                 (Some(text), None) | (None, Some(text)) => Some(text),
-                (None, None) => git_engine::read_preview_configuration_file(repository_path)?,
+                (None, None) => None,
             };
             if let Some(text) = text {
-                let draft = parse_preview_yaml(&text, managed_image, context)?;
-                for layer in &draft.layers {
-                    if !reader
-                        .directory_exists(&layer.proposal.project_root)
-                        .map_err(|_| PreviewRejection::ProjectRootUnavailable)?
-                    {
-                        return Err(PreviewRejection::ProjectRootUnavailable);
-                    }
-                }
-                return Ok(draft);
+                return file_draft(&reader, &text, managed_image, context);
             }
         }
         detect(&reader, managed_image, context)
@@ -603,6 +660,9 @@ fn configuration_outcome(
         }
         Err(PreviewRejection::MissingImage) => {
             PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::GuestImage)
+        }
+        Err(PreviewRejection::UnknownStartCommand) => {
+            PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::StartCommand)
         }
         Err(rejection) => PreviewConfigurationOutcome::Rejected(rejection),
     }

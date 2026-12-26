@@ -40,7 +40,7 @@ fn occurrences_find_add_and_remove_but_not_a_move_within_one_file() {
         pattern: NEEDLE.into(),
         path: None,
     };
-    let result = search_history(path, &request, |_| Ok(())).unwrap();
+    let result = search_history(path, &request, |_, _| Ok(())).unwrap();
     assert_eq!(result.examined, EXPECTED_COMMITS);
     assert_eq!(result.hits.len(), 2);
     assert_eq!(
@@ -51,7 +51,7 @@ fn occurrences_find_add_and_remove_but_not_a_move_within_one_file() {
     let regex = search_history(
         path,
         &HistorySearchRequest { mode: HistorySearchMode::ChangedLines, ..request },
-        |_| Ok(()),
+        |_, _| Ok(()),
     )
     .unwrap();
     assert_eq!(regex.examined, EXPECTED_COMMITS);
@@ -92,7 +92,7 @@ fn git_log_s_needle_and_g_needle_match_edited_rename_path_filters() {
                     pattern: NEEDLE.into(),
                     path: selected_path.map(str::to_owned),
                 },
-                |_| Ok(()),
+                |_, _| Ok(()),
             )
             .unwrap();
             assert_eq!(result.examined, RENAME_COMMITS);
@@ -125,7 +125,7 @@ fn progress_callback_cancels_before_scanning_more_commits() {
             pattern: NEEDLE.into(),
             path: None,
         },
-        |_| {
+        |_, _| {
             checkpoints.set(checkpoints.get() + 1);
             Err(Error::Validation { reason: "cancelled".into() })
         },

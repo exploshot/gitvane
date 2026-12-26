@@ -168,6 +168,10 @@ impl AgentsView {
                 Err(error) => StartedRun { run, cancelled: false, cancel_error: Some(error) },
             })
         });
+        let earlier = match &start {
+            Some(PendingAgentStart::Rerun { run_id, .. }) => Some(*run_id),
+            _ => None,
+        };
         let mut job = RunsJob::new(
             Some(copy::JOB_STARTING_AGENT_RUN),
             copy::AGENT_RUNS_START_FAILED,
@@ -190,6 +194,9 @@ impl AgentsView {
                 on_started(view);
                 let run_id = started.run.run_id;
                 view.runs.apply_run(started.run);
+                if let Some(earlier) = earlier {
+                    view.runs.note_rerun(run_id, earlier);
+                }
                 view.runs.select(run_id);
                 view.reload_runs(cx);
                 view.load_detail(run_id, false, cx);

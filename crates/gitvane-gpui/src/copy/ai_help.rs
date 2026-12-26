@@ -268,3 +268,5 @@ pub fn ai_help_answer_note(facts: &AiHelpAnswerFacts) -> Option<(String, String)
         .collect();
     (!summary.is_empty()).then(|| (summary.join(", "), full.join("\n")))
 }
+pub const AI_HELP_OFF_DETAIL: &str = "AI help is off. Turn it on in Settings > AI help.";
+pub const AI_HELP_CONSENT_DETAIL: &str = "This address, model and account need your consent for this repository. Start again to be asked.";

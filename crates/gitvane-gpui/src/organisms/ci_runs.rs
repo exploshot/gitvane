@@ -151,7 +151,7 @@ fn run_row(run: &CiRun, picked: bool, on_action: &ActionHandler<CiViewAction>) -
     .collect::<Vec<_>>()
     .join("  ");
     let row = div()
-        .h(px(theme::CI_ROW_HEIGHT_PX))
+        .h(px(theme::sized(theme::CI_ROW_HEIGHT_PX)))
         .px_2()
         .flex()
         .items_center()
@@ -191,7 +191,7 @@ fn run_list(props: &CiPanel<'_>, on_action: &ActionHandler<CiViewAction>) -> Div
         let (line, detail) = model.empty_lines();
         return column.child(empty_state(line, detail, CI_EMPTY_SELECTOR));
     }
-    let window = scrolled_rows(props.list_scroll, total, theme::CI_ROW_HEIGHT_PX);
+    let window = scrolled_rows(props.list_scroll, total, theme::sized(theme::CI_ROW_HEIGHT_PX));
     let picked = model.selected.as_ref().map(|selected| selected.id.as_str());
     let rows = window
         .clone()
@@ -205,7 +205,7 @@ fn run_list(props: &CiPanel<'_>, on_action: &ActionHandler<CiViewAction>) -> Div
                 props.list_scroll,
                 total,
                 window,
-                theme::CI_ROW_HEIGHT_PX,
+                theme::sized(theme::CI_ROW_HEIGHT_PX),
                 rows,
             )
             .flex_1()

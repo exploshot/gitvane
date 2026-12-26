@@ -20,7 +20,8 @@ const TRANSFER_BUFFER_BYTES: usize = 16 * 1024;
 const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
 const BAD_GATEWAY_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
-const PROBE_DEADLINE: Duration = Duration::from_secs(15);
+const PROBE_QUIET_LIMIT: Duration = Duration::from_secs(15);
+const PROBE_LIMIT: Duration = Duration::from_secs(120);
 const PROBE_INTERVAL: Duration = Duration::from_millis(150);
 const ADMISSION_DISCONNECT_GRACE: Duration = Duration::from_millis(200);
 const RESPONSE_READ_TIMEOUT: Duration = Duration::from_millis(100);
@@ -36,7 +37,6 @@ const HTTP_EARLY_HINTS: u16 = 103;
 const MAX_INFORMATIONAL_HEADS: usize = 8;
 const CAPABILITY_BYTES: usize = 32;
 const OS_ASSIGNED_PORT: u16 = 0;
-const MAX_PROBES: usize = 64;
 const BOOTSTRAP_PATH: &str = "/__gitvane_preview_bootstrap/";
 const CAPABILITY_COOKIE: &str = "__gitvane_preview_capability";
 const FORBIDDEN_RESPONSE: &[u8] =
@@ -226,21 +226,23 @@ impl PreviewForwarder {
         Ok(format!("{}{BOOTSTRAP_PATH}{token}", self.endpoint()))
     }
 
-    pub fn probe(&self, route: &str) -> Result<()> {
+    pub fn probe(&self, route: &str, output: &dyn Fn() -> Option<u64>) -> Result<()> {
         if !route.starts_with('/') || route.contains('\r') || route.contains('\n') {
             return Err(failure());
         }
-        let deadline = Instant::now() + PROBE_DEADLINE;
-        for _ in 0..MAX_PROBES {
-            if self.probe_once(route).is_ok() {
-                return Ok(());
+        let started = Instant::now();
+        let mut heard = (started, 0);
+        while self.probe_once(route).is_err() {
+            let received = output().ok_or_else(failure)?;
+            if received != heard.1 {
+                heard = (Instant::now(), received);
             }
-            if Instant::now() >= deadline {
+            if heard.0.elapsed() >= PROBE_QUIET_LIMIT || started.elapsed() >= PROBE_LIMIT {
                 return Err(failure());
             }
             thread::sleep(PROBE_INTERVAL);
         }
-        Err(failure())
+        Ok(())
     }
 
     pub fn probe_once(&self, route: &str) -> Result<()> {
@@ -261,8 +263,10 @@ impl PreviewForwarder {
         write!(guest, "GET {route} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
             .map_err(|_| failure())?;
         set_guest_read_timeout(&*guest, PROBE_TIMEOUT)?;
+        let deadline = Instant::now() + PROBE_TIMEOUT;
+        let in_time = || Instant::now() < deadline;
         let mut status = String::new();
-        BufReader::new(guest)
+        BufReader::new(Gated { inner: guest, open: &in_time })
             .take(MAX_STATUS_LINE_BYTES)
             .read_line(&mut status)
             .map_err(|_| failure())?;
@@ -382,7 +386,21 @@ fn admit_authenticated_connection(
     Ok(())
 }
 
-fn set_guest_read_timeout(stream: &dyn VmStream, timeout: Duration) -> Result<()> {
+pub(super) struct Gated<'a, R> {
+    pub(super) inner: R,
+    pub(super) open: &'a dyn Fn() -> bool,
+}
+
+impl<R: Read> Read for Gated<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if !(self.open)() {
+            return Err(std::io::ErrorKind::ConnectionAborted.into());
+        }
+        self.inner.read(buffer)
+    }
+}
+
+pub(super) fn set_guest_read_timeout(stream: &dyn VmStream, timeout: Duration) -> Result<()> {
     let descriptor = guest_descriptor(stream)?;
     let value = libc::timeval {
         tv_sec: timeout.as_secs().try_into().map_err(|_| failure())?,

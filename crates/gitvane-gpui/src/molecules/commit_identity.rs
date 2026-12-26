@@ -23,14 +23,14 @@ pub fn commit_identity(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(theme::DETAIL_IDENTITY_NAME_TEXT_PX))
+                        .text_size(px(theme::sized(theme::DETAIL_IDENTITY_NAME_TEXT_PX)))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(palette.text))
                         .child(author.clone()),
                 )
                 .child(
                     div()
-                        .text_size(px(theme::TEXT_DETAIL_PX))
+                        .text_size(px(theme::sized(theme::TEXT_DETAIL_PX)))
                         .text_color(rgb(palette.text_muted))
                         .child(committed.clone()),
                 ),

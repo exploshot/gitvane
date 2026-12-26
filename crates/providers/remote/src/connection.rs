@@ -5,7 +5,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use shared_errors::{Error, Result};
 use shared_types::remote_protocol::{
-    MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MIN_FRAME_BYTES, RpcOperation,
+    MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MIN_FRAME_BYTES, RpcMethod, RpcOperation,
 };
 use subtle::ConstantTimeEq;
 use tokio::net::UnixStream;
@@ -29,6 +29,10 @@ const MAX_BUFFERED_BYTES: usize = 128 * 1024 * 1024;
 const SECRET_BYTES: usize = 32;
 const BEARER_PREFIX: &[u8] = b"Bearer ";
 const HEX: &[u8] = b"0123456789abcdef";
+
+pub(crate) fn waits_while_connected(method: RpcMethod) -> bool {
+    matches!(method, RpcMethod::RepositoryMutation | RpcMethod::RepositoryTransport)
+}
 
 pub(crate) type Socket = WebSocketStream<UnixStream>;
 

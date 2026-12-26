@@ -381,6 +381,10 @@ pub fn preview(preview: &StackPreview, show_before: bool, show_verdicts: bool) -
         text.push_str(&leaving(branch_name));
         text.push('\n');
     }
+    if let Some(sentence) = preview.signatures.sentence() {
+        text.push_str(&sentence);
+        text.push('\n');
+    }
     if show_verdicts {
         let rows = preview
             .nodes

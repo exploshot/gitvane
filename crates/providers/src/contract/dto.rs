@@ -54,6 +54,7 @@ pub struct ChangeRequest {
     pub source: BranchAnchor,
     pub target: BranchAnchor,
     pub from_fork: bool,
+    pub maintainers_can_edit: Option<bool>,
     pub head_oid: String,
     pub base_oid: Option<String>,
     pub changed_files: Option<u64>,
@@ -161,6 +162,7 @@ pub struct ChangedFile {
     pub patch: Option<String>,
     pub supplied_patch: Option<String>,
     pub blob_oid: Option<String>,
+    pub patch_gap: Option<shared_types::provider::ProviderPatchGap>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,6 +202,9 @@ pub struct ReviewThread {
     pub resolved: bool,
     pub anchor: Option<CommentAnchor>,
     pub comments: Vec<ReviewComment>,
+    pub resolvable: bool,
+    pub replyable: bool,
+    pub viewer_authored: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

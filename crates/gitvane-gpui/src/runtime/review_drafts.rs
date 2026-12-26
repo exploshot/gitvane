@@ -29,7 +29,7 @@ use super::{RepositoryRuntime, RuntimeFuture, repository_text, run_on};
 use crate::copy;
 use crate::model::{
     DraftBinding, DraftCommentEdit, DraftRecoveryAction, DraftRecoveryRequest, DraftSave,
-    DraftSnapshot, DraftSubmit, PullRequestCheckoutTarget,
+    DraftSnapshot, DraftSubmit,
 };
 
 fn draft_change(edit: DraftCommentEdit) -> DraftChange {
@@ -71,22 +71,21 @@ async fn settle_drafts(
     let stale = draft.comments.iter().any(|c| c.anchor_state == AnchorStateDto::Stale);
     let needed = stale.then_some(draft.head_oid.as_str());
     let shown = shown_head.filter(|shown| needed != Some(*shown));
+    let mut shown_missing = false;
     for head in needed.into_iter().chain(shown) {
         let fetched = ensure_pull_request_head(
             Arc::clone(&session),
             PathBuf::from(&binding.repo_path),
-            PullRequestCheckoutTarget {
-                connection_id: connection_id.clone(),
-                number,
-                head_branch: None,
-                expected_head: head.to_owned(),
-            },
+            &connection_id,
+            number,
+            head.to_owned(),
         )
         .await;
         match fetched {
-            Err(Error::RevisionNotFound { .. } | Error::ReviewHeadChanged { .. })
-                if needed == Some(head) && shown.is_some() => {}
-            other => other.map_err(commit_missing)?,
+            Err(Error::RevisionNotFound { .. } | Error::ReviewHeadChanged { .. }) => {
+                shown_missing |= shown == Some(head);
+            }
+            other => other?,
         }
     }
     let DraftBinding { pull_request_id, repo_path, .. } = binding;
@@ -96,6 +95,11 @@ async fn settle_drafts(
         settle_review_draft(store, &SystemClock, repo_path, pull_request_id, shown_head).await;
     fetched?;
     settled.map_err(commit_missing)?;
+    if shown_missing {
+        return Err(Error::ReviewHeadChanged {
+            reason: copy::REVIEW_DRAFT_COMMIT_MISSING.to_owned(),
+        });
+    }
     load_review_draft_impl(store, pull_request_id).await
 }
 
@@ -159,12 +163,9 @@ impl RepositoryRuntime {
             ensure_pull_request_head(
                 session,
                 PathBuf::from(&save.binding.repo_path),
-                PullRequestCheckoutTarget {
-                    connection_id: review.connection_id,
-                    number: review.number,
-                    head_branch: None,
-                    expected_head: save.head_oid.clone(),
-                },
+                &review.connection_id,
+                review.number,
+                save.head_oid.clone(),
             )
             .await
             .map_err(commit_missing)?;

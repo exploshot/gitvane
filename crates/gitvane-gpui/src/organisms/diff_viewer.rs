@@ -15,19 +15,19 @@ use crate::atoms::{
     LineFlow, LineLayers, RangeAction, TokenHover, TooltipExt, decorated_diff_line, diff_line,
     flow_list, flow_top, flow_width_px, flow_window, focus_ring, hscrollbar, icon_button,
     icon_sized, jump_to_row, muted_text, press, press_if, pressable, range_background, ranged,
-    scrolled_rows, secondary_button, text_input, virtual_list,
+    scrolled_rows, secondary_button, text_action, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
-    DIFF_BLAME_ID, DIFF_BLAME_UNAVAILABLE_ID, DIFF_BLOCK_ID, DIFF_CLOSE_ID, DIFF_EDIT_ID,
-    DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_FOLD_ALL_ID, DIFF_HEADER_SELECTOR, DIFF_HISTORY_ID,
-    DIFF_HUNK_SELECTOR, DIFF_LAYOUT_SPLIT_ID, DIFF_LAYOUT_UNIFIED_ID, DIFF_LESS_ALL_ID,
-    DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_MODE_FILE_ID, DIFF_MORE_ID, DIFF_NEXT_HUNK_ID,
-    DIFF_PATH_ID, DIFF_PINNED_SELECTOR, DIFF_PREVIOUS_HUNK_ID, DIFF_WHITESPACE_ID, DIFF_WRAP_ID,
-    FILE_VIEW_ID, FILE_VIEW_INPUT_SELECTOR, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR,
-    KEY_ESCAPE, REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_context_id, diff_line_id,
-    diff_line_selector, diff_more_selected, diff_note_marker_id, diff_ticket_id, file_revert_id,
-    hunk_revert_id, lfs_download_id,
+    COMPARE_BASIS_ID, DIFF_BLAME_ID, DIFF_BLAME_UNAVAILABLE_ID, DIFF_BLOCK_ID, DIFF_CLOSE_ID,
+    DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_FOLD_ALL_ID, DIFF_HEADER_SELECTOR,
+    DIFF_HISTORY_ID, DIFF_HUNK_SELECTOR, DIFF_LAYOUT_SPLIT_ID, DIFF_LAYOUT_UNIFIED_ID,
+    DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_MODE_FILE_ID, DIFF_MORE_ID,
+    DIFF_NEXT_HUNK_ID, DIFF_PATH_ID, DIFF_PINNED_SELECTOR, DIFF_PREVIOUS_HUNK_ID,
+    DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID, FILE_VIEW_INPUT_SELECTOR, INSPECTION_LIST_ID,
+    INSPECTION_LIST_SELECTOR, KEY_ESCAPE, REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id,
+    diff_context_id, diff_line_id, diff_line_selector, diff_more_selected, diff_note_marker_id,
+    diff_ticket_id, file_revert_id, hunk_revert_id, lfs_download_id,
 };
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, CodeNotesModel, ContextIntent,
@@ -147,6 +147,11 @@ pub struct DiffTools<'a> {
     pub on_whitespace: &'a FocusAction,
 }
 
+pub struct Relation<'a> {
+    pub label: &'static str,
+    pub switch: Option<(&'static str, &'a FocusAction)>,
+}
+
 pub struct DiffViewer<'a> {
     pub model: &'a DiffModel,
     pub scroll: &'a ScrollHandle,
@@ -171,7 +176,7 @@ pub struct DiffViewer<'a> {
     pub on_thread: Option<&'a ThreadAction>,
     pub tickets: Option<TicketLinks<'a>>,
     pub review_mark: Option<ReviewMarkControl<'a>>,
-    pub relation: Option<&'static str>,
+    pub relation: Option<Relation<'a>>,
     pub on_lfs_download: &'a LfsDownloadAction,
 }
 
@@ -274,7 +279,7 @@ fn pinned_header(text: SharedString) -> Div {
         .top_0()
         .left_0()
         .right_0()
-        .h(px(theme::ROW_H_DENSE_PX))
+        .h(px(theme::sized(theme::ROW_H_DENSE_PX)))
         .flex()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
@@ -312,13 +317,13 @@ fn lfs_row(
 }
 
 fn block_slice(index: usize, slice: usize, rows: usize, content: impl IntoElement) -> Div {
-    let remaining = rows.saturating_sub(slice) as f32 * theme::ROW_H_DENSE_PX;
+    let remaining = rows.saturating_sub(slice) as f32 * theme::sized(theme::ROW_H_DENSE_PX);
     div().relative().w_full().h_full().child(
         div().absolute().top_0().left_0().right_0().h(px(remaining)).overflow_hidden().child(
             div()
                 .id((DIFF_BLOCK_ID, index - slice))
                 .relative()
-                .top(px(-(slice as f32) * theme::ROW_H_DENSE_PX))
+                .top(px(-(slice as f32) * theme::sized(theme::ROW_H_DENSE_PX)))
                 .child(content),
         ),
     )
@@ -435,7 +440,8 @@ fn body_line(
         line_flow(props),
     )
     .when(in_range, |row| row.bg(rgb(range_background(origin))))
-    .children(agent_marker(view, split_old, props));
+    .children(agent_marker(view, split_old, props))
+    .children(whole_line_action(view, props));
     let content = with_notes(content, view, split_old, props);
     match active_blame(props).filter(|_| split_old != Some(true)) {
         Some(tools) => gutter_row(blame_gutter(view, tools), content)
@@ -444,6 +450,24 @@ fn body_line(
             }),
         None => content,
     }
+}
+
+fn whole_line_action(view: &DiffLineView, props: &DiffViewer) -> Option<Stateful<Div>> {
+    let (file, old, number) = view.line_key();
+    let line = usize::try_from(number.filter(|_| view.clipped)?).ok()?;
+    let intent = ContextIntent::WholeLine { old };
+    let show = Rc::clone(props.on_context);
+    Some(
+        text_action(
+            diff_context_id(intent, file, line),
+            copy::DIFF_SHOW_WHOLE_LINE,
+            press(move |_, _, cx| {
+                cx.stop_propagation();
+                show(file, line, intent, cx)
+            }),
+        )
+        .flex_none(),
+    )
 }
 
 fn line(view: &DiffLineView, old: bool, props: &DiffViewer) -> AnyElement {
@@ -563,7 +587,7 @@ fn row(
                 *slice,
                 theme::DIFF_COMPOSER_ROWS,
                 div()
-                    .h(px(theme::DIFF_COMPOSER_ROWS as f32 * theme::ROW_H_DENSE_PX))
+                    .h(px(theme::DIFF_COMPOSER_ROWS as f32 * theme::sized(theme::ROW_H_DENSE_PX)))
                     .child(build()),
             )
             .into_any_element(),
@@ -1016,14 +1040,20 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
         .border_color(rgb(theme::palette().border))
         .child(measure_layer(model.header_bounds()))
         .child(div().flex().flex_1().min_w_0().children(path))
-        .children(props.relation.map(|relation| {
+        .children(props.relation.as_ref().map(|relation| {
             div()
                 .min_w_0()
                 .truncate()
                 .type_secondary()
                 .text_color(rgb(theme::palette().text_muted))
-                .child(relation)
+                .child(relation.label)
         }))
+        .children(props.relation.as_ref().and_then(|relation| relation.switch).map(
+            |(label, switch)| {
+                let switch = Rc::clone(switch);
+                secondary_button(COMPARE_BASIS_ID, label, move |_, _, cx| switch(cx)).flex_none()
+            },
+        ))
         .children(model.file_stats_at(top).map(stat_cells))
         .children(props.on_edit.filter(|_| !compact).map(|edit| {
             let edit = Rc::clone(edit);
@@ -1119,9 +1149,16 @@ fn inspection_list(
     window: Range<usize>,
     rows: Vec<AnyElement>,
 ) -> AnyElement {
-    virtual_list(INSPECTION_LIST_ID, scroll, total, window, theme::ROW_H_DENSE_PX, rows)
-        .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
-        .into_any_element()
+    virtual_list(
+        INSPECTION_LIST_ID,
+        scroll,
+        total,
+        window,
+        theme::sized(theme::ROW_H_DENSE_PX),
+        rows,
+    )
+    .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
+    .into_any_element()
 }
 
 fn inspection_body(tools: DiffTools) -> AnyElement {
@@ -1136,7 +1173,8 @@ fn inspection_body(tools: DiffTools) -> AnyElement {
         }
         InspectionStatus::Ready => {
             let total = inspection.len();
-            let window = scrolled_rows(tools.inspection_scroll, total, theme::ROW_H_DENSE_PX);
+            let window =
+                scrolled_rows(tools.inspection_scroll, total, theme::sized(theme::ROW_H_DENSE_PX));
             let rows = inspection
                 .visible(window.clone())
                 .iter()
@@ -1167,7 +1205,7 @@ fn blame_file_body(tools: BlameTools, scroll: &ScrollHandle) -> AnyElement {
         return notice_body(copy::INSPECTION_NO_LINES, None);
     }
     let total = blame.len();
-    let window = scrolled_rows(scroll, total, theme::ROW_H_DENSE_PX);
+    let window = scrolled_rows(scroll, total, theme::sized(theme::ROW_H_DENSE_PX));
     let rows =
         blame.visible(window.clone()).iter().map(|line| blame_file_row(tools, line)).collect();
     inspection_list(scroll, total, window, rows)

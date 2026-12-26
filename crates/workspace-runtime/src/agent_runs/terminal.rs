@@ -516,6 +516,18 @@ impl RunServices {
         }
     }
 
+    pub(super) async fn hand_off_unread_end(
+        &self,
+        run_id: AgentRunId,
+        settle_by_exit: bool,
+        failure: RunFailure,
+    ) {
+        if settle_by_exit {
+            self.pending_terminal_settlements.lock().await.insert(run_id);
+        }
+        self.hand_off_terminal_recovery(run_id, failure).await;
+    }
+
     pub(super) async fn hand_off_terminal_recovery(&self, run_id: AgentRunId, failure: RunFailure) {
         let mut pending = self.terminal_recovery.lock().await;
         match pending.entry(run_id) {

@@ -27,11 +27,18 @@ pub const PR_TEXT_REPLACE: &str = "Replace it";
 pub const PR_TEXT_UNSURE: &str = "The server did not confirm the new text";
 pub const PR_TEXT_LOAD_FAILED: &str = "Could not read the title and description";
 pub const JOB_LOADING_PR_TEXT: &str = "Reading title and description";
+pub fn pull_request_source(branch: &str) -> String {
+    format!("From branch {branch}")
+}
+pub fn pull_request_people_need_write(repository: &str) -> String {
+    format!("Reviewers and labels need write access to {repository}")
+}
+pub const NEW_PR_NO_LABELS: &str = "This repository has no labels";
+pub const NEW_PR_NO_REVIEWER_MATCH: &str = "No account matches";
 pub const NEW_PR_REVIEWERS_FIELD: &str = "Reviewers";
 pub const NEW_PR_LABELS_FIELD: &str = "Labels";
-pub const NEW_PR_REQUESTS_FAILED: &str =
-    "The pull request is open, but reviewers or labels were not set";
-pub const JOB_REQUESTING_NEW_PULL_REQUEST: &str = "Setting reviewers and labels";
+pub const NEW_PR_TEMPLATE_UNREADABLE: &str =
+    "The repository's template could not be read and is left out";
 pub const NEW_PR_PUSH: &str = "Push branch first";
 pub const NEW_PR_OPEN_PUSH: &str = "Open push";
 pub const NEW_PR_REMOVE: &str = "Remove";
@@ -42,20 +49,18 @@ pub const NEW_PR_UNSURE: &str =
     "The server did not confirm the pull request. Create looks for it before trying again";
 
 pub fn pull_request_already_open(number: u64) -> String {
-    format!(
-        "A pull request for this branch is already open (#{number}). The text, reviewers and \
-         labels of this form were not sent"
-    )
+    format!("Already open as #{number}: nothing from this form was sent")
 }
 
 pub fn base_names_from(target: &str, source: &str) -> String {
-    format!(
-        "{target} has no remote here: base branches, template and commit messages come from \
-         {source}"
-    )
+    format!("{target} has no remote: branches and template come from {source}")
 }
 
 pub fn requests_not_set(reviewers: &[String], labels: &[String]) -> String {
-    format!("Reviewers: {}; labels: {}", reviewers.join(", "), labels.join(", "))
+    format!(
+        "The pull request is open, but these were not set. Reviewers: {}; labels: {}",
+        reviewers.join(", "),
+        labels.join(", ")
+    )
 }
 pub const JOB_SEARCHING_REVIEWERS: &str = "Searching reviewers";

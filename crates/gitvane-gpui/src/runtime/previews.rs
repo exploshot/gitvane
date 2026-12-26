@@ -94,6 +94,16 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn preview_use_checkout(
+        &self,
+        path: PathBuf,
+        identity: PreviewIdentity,
+    ) -> RuntimeFuture<PreviewReview> {
+        self.preview_operation(move |service, dashboard| {
+            preview_host::use_checkout(service, dashboard, path, identity)
+        })
+    }
+
     pub fn preview_kept_place(&self, identity: PreviewIdentity) -> RuntimeFuture<Option<String>> {
         self.preview_operation(move |service, _| preview_host::kept_place(service, identity))
     }

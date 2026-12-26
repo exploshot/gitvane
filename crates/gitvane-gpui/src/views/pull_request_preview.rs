@@ -409,6 +409,32 @@ impl PullRequestPreviewHost {
                     );
                 }
             }
+            PreviewAction::UseCheckoutFile => {
+                if let Some(identity) = model.begin_use_checkout() {
+                    self.finish_preview(
+                        run,
+                        copy::JOB_CONFIGURING_PREVIEW,
+                        copy::PREVIEW_CONFIGURE_FAILED,
+                        runtime.preview_use_checkout(path, identity),
+                        PreviewModel::apply_open,
+                        cx,
+                    );
+                }
+            }
+            PreviewAction::OpenBrowser => {
+                if let Some((identity, generation)) = model.live_page() {
+                    self.spawn_tracked(
+                        copy::JOB_OPENING_PREVIEW_PAGE,
+                        runtime.preview_page_address(identity, generation),
+                        cx,
+                        |view, address, cx| {
+                            let url = address.map(|address| address.map(|(url, _)| url));
+                            let failed = copy::PREVIEW_LINK_FAILED;
+                            open_external(url, failed, &view.messages, None, cx);
+                        },
+                    );
+                }
+            }
             PreviewAction::Stop => {
                 if let Some((identity, generation)) = model.begin_stop() {
                     self.finish_preview(

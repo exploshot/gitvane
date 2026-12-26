@@ -97,6 +97,7 @@ fn conflict(path: &str, ours: Option<ConflictBlob>, theirs: Option<ConflictBlob>
             theirs_label: String::new(),
         }],
         editor: None,
+        sides_only: None,
     }
 }
 
@@ -131,6 +132,7 @@ fn editable_conflict() -> MergeConflict {
             ours_provenance: Vec::new(),
             theirs_provenance: Vec::new(),
         }),
+        sides_only: None,
     }
 }
 
@@ -1066,7 +1068,7 @@ fn undo_toolbar_bounds_stay_fixed_while_loading_disabled_and_enabled() {
         }));
         assert_eq!(
             view.0.tooltip(true),
-            "Redo: Soft reset “test\\nstep”: feature/\\u{202e}x goes from ae8ef5a to 8e42d65 and 2 more"
+            "Redo: Soft reset “test\\nstep”: feature/\\u{202e}x goes from ae8ef5a to 8e42d65 and 2 more. The next commit or branch step ends Redo."
         );
         step.kind = shared_types::UndoKind::DeleteBranch;
         step.label.clear();
@@ -1202,4 +1204,43 @@ fn git_undo_redo_keys_work_outside_inputs_and_leave_inputs_and_modals_alone() {
         });
         undo_jobs_idle(window, &dashboard);
     }
+}
+
+#[test]
+fn keeping_markers_does_not_resolve_an_integration_a_second_time() {
+    let request = request(BranchIntegrationOperation::Merge);
+    let operations = [
+        MutationOperation::ResolveBranchIntegrationConflicts {
+            source_worktree_path: None,
+            worktree_path: "/integration".to_owned(),
+            request: request.clone(),
+            pause: None,
+            resolutions: Vec::new(),
+        },
+        MutationOperation::ContinueBranchIntegrationMerge {
+            worktree_path: "/integration".to_owned(),
+            request,
+        },
+    ];
+    let error = Error::ConflictMarkers {
+        files: vec![shared_errors::MarkedFile { path: "a.txt".to_owned(), lines: vec![1] }],
+    };
+
+    let prompt = gitvane_gpui::model::save_required_plan(
+        &error,
+        "job",
+        "failure",
+        &operations,
+        "/repository".into(),
+    )
+    .expect("markers must be asked about");
+
+    let gitvane_gpui::model::DiscardRetry::Plan(plan) = prompt.retry else {
+        panic!("a plan must be retried");
+    };
+    assert!(
+        matches!(plan.operations.as_slice(), [MutationOperation::KeepConflictMarkers { .. }]),
+        "{:?}",
+        plan.operations
+    );
 }

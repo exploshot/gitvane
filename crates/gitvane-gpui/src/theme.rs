@@ -392,6 +392,10 @@ pub fn palette() -> Palette {
     CURRENT.with(Cell::get)
 }
 
+pub fn sized(standard_px: f32) -> f32 {
+    standard_px * (palette().font_size_px / f32::from(DEFAULT_UI_FONT_SIZE_PX))
+}
+
 #[derive(Clone, Copy)]
 struct SyntaxTone {
     dark: u32,
@@ -751,6 +755,7 @@ pub const WORKTREE_OVERLAP_HINT_MAX_PARTNERS: usize = 4;
 pub const WORKTREE_OVERLAP_NAME_MAX_CHARS: usize = 80;
 pub const CHECK_LOG_LIST_FALLBACK_PX: f32 = CHECK_LOG_MODAL_WIDTH_PX;
 pub const CHECK_LOG_LINE_MAX_CHARS: usize = 2000;
+pub const DIFF_LINE_MAX_CHARS: usize = 2000;
 pub const MONO_ADVANCE_EM: f32 = 0.61;
 pub const HSCROLLBAR_HEIGHT_PX: f32 = 6.0;
 pub const HSCROLLBAR_MIN_THUMB_PX: f32 = 24.0;
@@ -787,6 +792,7 @@ pub const PR_REVIEWER_SUGGESTIONS_WIDTH_PX: f32 = 320.0;
 pub const PR_QUERY_SUGGESTION_AVATAR_PX: f32 = 16.0;
 pub const TOAST_WIDTH_PX: f32 = 384.0;
 pub const SPACE_32_PX: f32 = 32.0;
+pub const NOTICE_SIZE_PX: (f32, f32) = (480.0, 200.0);
 pub const TOAST_RIGHT_OFFSET_PX: f32 = 16.0;
 pub const TOAST_STATUS_BAR_GAP_PX: f32 = 16.0;
 pub const MESSAGE_HEADLINE_MAX_LINES: usize = 3;
@@ -884,6 +890,7 @@ pub const MONO_FONT_FAMILY: &str =
 pub const JOB_HISTORY_LIMIT: usize = 32;
 pub const JOB_ROUTINE_VISIBLE_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 pub const CODE_INDEX_QUIET_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+pub const CONFLICT_CHOICES_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(500);
 pub const CODE_SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(150);
 pub const JOB_STARTED_COMPLETED_UNITS: u32 = 0;
 pub const REPO_PR_SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
@@ -926,7 +933,7 @@ pub const DEPENDENCY_CONFIG_MODAL_WIDTH_PX: f32 = 860.0;
 pub const DEPENDENCY_PROJECT_RISK_HEIGHT_PX: f32 = 240.0;
 pub const DEPENDENCY_CONFIG_BODY_MAX_HEIGHT_PX: f32 = 420.0;
 pub const CONSENT_LABEL_WIDTH_PX: f32 = 140.0;
-pub const MANAGEMENT_OVERLAY_WIDTH_PX: f32 = 520.0;
+pub const MANAGEMENT_OVERLAY_WIDTH_PX: f32 = PANE_DETAIL_MIN_PX;
 pub const HEALTH_STATUS_WIDTH_PX: f32 = 136.0;
 pub const HEALTH_NUMBER_WIDTH_PX: f32 = 44.0;
 pub const PALETTE_WIDTH_PX: f32 = 520.0;
@@ -1002,6 +1009,10 @@ const BRANCH_HASH_OFFSET: u64 = 0xcbf29ce484222325;
 const BRANCH_HASH_PRIME: u64 = 0x100000001b3;
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 pub const REMOTE_BRANCH_PREFIX: &str = "refs/remotes/";
+
+pub fn local_branch_ref(name: &str) -> String {
+    format!("{LOCAL_BRANCH_PREFIX}{name}")
+}
 
 pub fn branch_name(name: &str) -> &str {
     let local = name.strip_prefix(LOCAL_BRANCH_PREFIX);
@@ -1282,9 +1293,10 @@ pub const AI_HELP_LOADING_HEIGHT_PX: f32 = 360.0;
 pub const AI_HELP_LOADING_ROWS: usize = 6;
 pub const PR_SKELETON_ROWS: usize = 8;
 pub const REPO_PR_LOCAL_MODAL_HEIGHT_PX: f32 = 360.0;
-pub const NEW_PR_MODAL_WIDTH_PX: f32 = 640.0;
+pub const NEW_PR_MODAL_WIDTH_PX: f32 = 720.0;
+pub const NEW_PR_CHIP_NAME_WIDTH_PX: f32 = 160.0;
 pub const NEW_PR_MODAL_HEIGHT_PX: f32 = 560.0;
-pub const NEW_PR_BODY_HEIGHT_PX: f32 = 220.0;
+pub const NEW_PR_BODY_HEIGHT_PX: f32 = 160.0;
 pub const REPO_PR_LOCAL_MAX_HEIGHT_FRACTION: f32 = 0.5;
 pub const PR_DETAIL_SKELETON_LINES: usize = 6;
 pub const REPOSITORY_SKELETON_SIDEBAR_ROWS: usize = 14;
@@ -1493,11 +1505,11 @@ pub const AGENT_METRICS_THROUGHPUT_DAYS: usize = 14;
 
 pub trait ThemeStyle: Styled + Sized {
     fn type_primary(self) -> Self {
-        self.text_size(px(TYPE_ROW_PRIMARY_PX))
+        self.text_size(px(sized(TYPE_ROW_PRIMARY_PX)))
     }
 
     fn type_secondary(self) -> Self {
-        self.text_size(px(TYPE_ROW_SECONDARY_PX))
+        self.text_size(px(sized(TYPE_ROW_SECONDARY_PX)))
     }
 
     fn radius_sm(self) -> Self {
@@ -1592,8 +1604,9 @@ pub const TERMINAL_PANEL_MAX_PX: f32 = 900.0;
 pub const TERMINAL_PANEL_DEFAULT_PX: f32 = 280.0;
 pub const TERMINAL_PANEL_MAX_STAGE_FRACTION: f32 = 0.6;
 pub const TERMINAL_MAX_WHEEL_REPORTS: u32 = 16;
+pub const TERMINAL_ENDED_AT_ONCE_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
 pub const TERMINAL_INITIAL_COLUMNS: u16 = 80;
 pub const TERMINAL_INITIAL_ROWS: u16 = 24;
 pub const TERMINAL_INITIAL_CELL_WIDTH_PX: u16 = 8;
 pub const TERMINAL_INITIAL_CELL_HEIGHT_PX: u16 = 18;
-pub const TERMINAL_FOOTER_BUTTON_WIDTH_PX: f32 = 96.0;
+pub const TERMINAL_FOOTER_BUTTON_WIDTH_PX: f32 = 128.0;

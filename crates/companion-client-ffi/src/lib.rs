@@ -8,7 +8,7 @@ use companion_client::{PairedComputer as CorePairedComputer, PairedHost};
 use shared_errors::{CompanionRejection, Error as CoreError, TransportCause};
 use shared_types::check_outcome::CheckOutcome as CoreCheckOutcome;
 use shared_types::companion::{
-    CompanionAction as CoreAction, CompanionActionRecord as CoreActionRecord,
+    COMPANION_PROTOCOL, CompanionAction as CoreAction, CompanionActionRecord as CoreActionRecord,
     CompanionAgentOptions as CoreAgentOptions, CompanionAgentPlace as CoreAgentPlace,
     CompanionAgentTask as CoreAgentTask, CompanionAgentWork as CoreAgentWork,
     CompanionAgentWrite as CoreAgentWrite, CompanionAnchor as CoreAnchor,
@@ -71,6 +71,8 @@ pub enum CompanionError {
     InvalidKey,
     #[error("the computer's address is invalid")]
     InvalidAddress,
+    #[error("the code is from another version of GitVane")]
+    OtherVersion,
     #[error("this is not the computer this phone paired with")]
     WrongComputer,
 }
@@ -82,11 +84,11 @@ fn map_error(error: CoreError) -> CompanionError {
             CompanionError::NotConnected
         }
         CoreError::Companion {
-            reason:
-                CompanionRejection::NoAddress
-                | CompanionRejection::LinkInvalid
-                | CompanionRejection::LinkUnsupported,
+            reason: CompanionRejection::NoAddress | CompanionRejection::LinkInvalid,
         } => CompanionError::InvalidAddress,
+        CoreError::Companion { reason: CompanionRejection::LinkUnsupported } => {
+            CompanionError::OtherVersion
+        }
         CoreError::Companion { reason: CompanionRejection::MalformedRequest } => {
             CompanionError::RequestTooLarge
         }
@@ -210,6 +212,17 @@ impl From<CoreCapability> for CompanionCapability {
 }
 
 #[uniffi::export]
+pub fn companion_protocol() -> u32 {
+    COMPANION_PROTOCOL
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionRunList {
+    pub runs: Vec<CompanionRun>,
+    pub unknown: u32,
+}
+
+#[uniffi::export]
 pub fn companion_capabilities() -> Vec<CompanionCapability> {
     CoreCapability::ALL.into_iter().map(CompanionCapability::from).collect()
 }
@@ -221,6 +234,7 @@ fn capability_list(capabilities: &BTreeSet<CoreCapability>) -> Vec<CompanionCapa
 #[derive(uniffi::Record)]
 pub struct CompanionDeviceInfo {
     pub host: String,
+    pub version: u32,
     pub capabilities: Vec<CompanionCapability>,
     pub relay: Option<String>,
     pub addresses: Vec<String>,
@@ -230,6 +244,7 @@ impl From<CoreDeviceInfo> for CompanionDeviceInfo {
     fn from(device: CoreDeviceInfo) -> Self {
         Self {
             host: device.host,
+            version: device.protocol,
             capabilities: capability_list(&device.capabilities),
             relay: device.relay,
             addresses: device.addresses.iter().map(SocketAddr::to_string).collect(),
@@ -2148,9 +2163,10 @@ impl CompanionClient {
         Ok(worktrees.into_iter().map(CompanionWorktree::from).collect())
     }
 
-    pub async fn runs(&self, repository: String) -> Result<Vec<CompanionRun>, CompanionError> {
-        let runs = self.core.runs(repository).await.map_err(map_error)?;
-        runs.into_iter().map(to_companion_run).collect()
+    pub async fn runs(&self, repository: String) -> Result<CompanionRunList, CompanionError> {
+        let listed = self.core.runs(repository).await.map_err(map_error)?;
+        let runs = listed.runs.into_iter().map(to_companion_run).collect::<Result<_, _>>()?;
+        Ok(CompanionRunList { runs, unknown: listed.unknown })
     }
 
     pub async fn approvals(&self) -> Result<Vec<CompanionApproval>, CompanionError> {

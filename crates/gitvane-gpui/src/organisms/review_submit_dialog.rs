@@ -4,8 +4,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, ScrollRegion, SurfaceVariant, meta_text, section_title, steady_scrollbar_frame,
-    surface,
+    ActionHandler, ScrollRegion, SurfaceVariant, meta_text, muted_text, section_title,
+    steady_scrollbar_frame, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -32,13 +32,15 @@ pub struct ReviewSubmitDialog<'a, A = ReviewAction> {
     pub body: &'a str,
     pub submitting: bool,
     pub blocked: Option<&'static str>,
+    pub note: Option<&'static str>,
 }
 
 pub fn review_submit_panel<A: Clone + 'static>(
     dialog: &ReviewSubmitDialog<'_, A>,
     on_action: &ActionHandler<A>,
 ) -> Div {
-    surface(SurfaceVariant::Menu).gap_2().child(section_title(dialog.title)).child(draft_editor(
+    let titled = surface(SurfaceVariant::Menu).gap_2().child(section_title(dialog.title));
+    titled.children(dialog.note.map(muted_text)).child(draft_editor(
         DraftEditor {
             field: REVIEW_SUBMIT_BODY_ID.into(),
             save_id: REVIEW_SUBMIT_CONFIRM_ID.into(),

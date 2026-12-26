@@ -95,7 +95,7 @@ fn clock_notice(line: &'static str, detail: Option<&'static str>, sha: Option<&s
                 .px(px(theme::SPACE_16_PX))
                 .pb(px(theme::SPACE_12_PX))
                 .font_family(theme::MONO_FONT_FAMILY)
-                .text_size(px(theme::TYPE_CAPTION_PX))
+                .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
                 .text_color(rgb(palette.text_secondary))
                 .child(SharedString::from(sha.to_owned()))
         }))
@@ -136,6 +136,7 @@ fn detail_row(
                     .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
                         context(index, event.position, cx)
                     })
+                    .when(model.selected() == Some(index), |row| row.aria_active_descendant())
                 }))
                 .into_any_element()
         }
@@ -164,7 +165,7 @@ fn file_list(props: &CommitDetail, actions: &DetailActions) -> AnyElement {
         return notice(copy::DETAIL_NO_FILES, None);
     }
     let total = model.row_count();
-    let heights = RowHeights::uniform(total, theme::COMMIT_ROW_HEIGHT_PX);
+    let heights = RowHeights::uniform(total, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
     let leading = flow_leading_px(props.scroll, theme::DETAIL_LIST_CHILD_INDEX);
     let window = flow_window_after(props.scroll, &heights, leading);
     let rows = model
@@ -185,7 +186,7 @@ fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
         .debug_selector(|| DETAIL_FILES_EYEBROW_SELECTOR.to_owned())
         .px(px(theme::SPACE_16_PX))
         .pt(px(theme::SPACE_12_PX))
-        .text_size(px(theme::TYPE_CAPTION_PX))
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(theme::palette().text_muted))
         .child(copy::DETAIL_FILES_EYEBROW);

@@ -1534,3 +1534,129 @@ fn remote_rename_matches_a_quoted_commented_differently_cased_fetch_key() {
         RENAME_RELOCATED_FETCH_REFSPEC,
     );
 }
+
+#[test]
+fn a_tag_at_a_file_remote_is_found_and_deleted_there_only_at_the_seen_oid() {
+    let fixture = BareRemoteFixture::new(DELETE_FIXTURE);
+    let remote_path = fixture.remote.path().to_str().unwrap();
+    fixture.local.remote_set_url(ORIGIN, &format!("file://{remote_path}")).unwrap();
+    let head = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    fixture.remote.reference("refs/tags/v1", head, true, "tag").unwrap();
+    let source = CountingCredentialSource::default();
+    let tip = git_engine::remote_tip(
+        repo_path(&fixture),
+        ORIGIN,
+        "refs/tags/v1",
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("the remote holds the tag");
+    assert_eq!(tip, head.to_string());
+    let request = DeleteRemoteBranchRequest {
+        remote_name: ORIGIN.to_string(),
+        branch_name: "refs/tags/v1".to_string(),
+        expected_remote_oid: Some(tip),
+    };
+    delete_remote_branch(
+        repo_path(&fixture),
+        &request,
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("the tag must be deleted at the remote");
+    assert!(fixture.remote.find_reference("refs/tags/v1").is_err());
+}
+
+fn shallow_at(source: &git2::Repository, cut: Oid) -> (tempfile::TempDir, git2::Repository) {
+    let (directory, local) = test_support::repository();
+    let tree = source.find_commit(cut).unwrap().tree().unwrap();
+    for oid in [cut, tree.id(), tree.get_name("a").unwrap().id()] {
+        let odb = source.odb().unwrap();
+        let object = odb.read(oid).unwrap();
+        local.odb().unwrap().write(object.kind(), object.data()).unwrap();
+    }
+    local.reference(TRACKING_REF, cut, true, FIXTURE_REFLOG).unwrap();
+    std::fs::write(local.commondir().join("shallow"), format!("{cut}\n")).unwrap();
+    let url = format!("file://{}", source.workdir().unwrap().display());
+    local.remote(ORIGIN, &url).unwrap();
+    (directory, local)
+}
+
+#[test]
+fn a_shallow_repository_stays_shallow_until_the_full_history_is_asked() {
+    let (_source_directory, source) = test_support::repository();
+    let branch = Some(MAIN_REF);
+    let first = test_support::commit_blobs(&source, branch, None, &[("a", "one")], "one");
+    let cut = test_support::commit_blobs(&source, branch, Some(first), &[("a", "two")], "two");
+    let (directory, _local) = shallow_at(&source, cut);
+    let tip = test_support::commit_blobs(&source, branch, Some(cut), &[("a", "three")], "three");
+    let path = directory.path().to_str().unwrap();
+    let credentials = CountingCredentialSource::default();
+    let environment = git_engine::GitEnvironmentPolicy::HonourCaller;
+
+    fetch_remote(path, &fetch_request(), &credentials, environment).unwrap();
+
+    assert_eq!(git_engine::history_cut(path).unwrap(), [cut.to_string()]);
+    let reopened = git2::Repository::open(path).unwrap();
+    assert!(reopened.find_commit(tip).is_ok() && reopened.find_commit(first).is_err());
+
+    git_engine::unshallow_remote(
+        path,
+        &fetch_request(),
+        &credentials,
+        &|| false,
+        &|_| Ok(()),
+        environment,
+    )
+    .unwrap();
+
+    assert!(git_engine::history_cut(path).unwrap().is_empty());
+    let reopened = git2::Repository::open(path).unwrap();
+    assert_eq!(reopened.merge_base(tip, first).unwrap(), first);
+}
+
+#[test]
+fn a_local_fetch_brings_the_history_of_a_topic_older_than_the_cut() {
+    let (_source_directory, source) = test_support::repository();
+    let branch = Some(MAIN_REF);
+    let first = test_support::commit_blobs(&source, branch, None, &[("a", "one")], "one");
+    let cut = test_support::commit_blobs(&source, branch, Some(first), &[("a", "two")], "two");
+    let (directory, _local) = shallow_at(&source, cut);
+    let topic = test_support::commit_blobs(&source, None, Some(first), &[("b", "topic")], "topic");
+    let parents = [&source.find_commit(cut).unwrap(), &source.find_commit(topic).unwrap()];
+    let signature = test_signature();
+    let tree = parents[0].tree().unwrap();
+    let merge = source.commit(branch, &signature, &signature, "merge", &tree, &parents).unwrap();
+    let path = directory.path().to_str().unwrap();
+    let credentials = CountingCredentialSource::default();
+    let environment = git_engine::GitEnvironmentPolicy::HonourCaller;
+
+    fetch_remote(path, &fetch_request(), &credentials, environment).unwrap();
+
+    assert_eq!(git_engine::history_cut(path).unwrap(), [cut.to_string()]);
+    let reopened = git2::Repository::open(path).unwrap();
+    assert!([merge, topic, first].iter().all(|oid| reopened.find_commit(*oid).is_ok()));
+}
+
+#[test]
+fn a_commit_graph_in_the_source_does_not_bring_history_from_before_the_cut() {
+    let (source_directory, source) = test_support::repository();
+    let branch = Some(MAIN_REF);
+    let first = test_support::commit_blobs(&source, branch, None, &[("a", "one")], "one");
+    let cut = test_support::commit_blobs(&source, branch, Some(first), &[("a", "two")], "two");
+    let (directory, _local) = shallow_at(&source, cut);
+    let tip = test_support::commit_blobs(&source, branch, Some(cut), &[("a", "three")], "three");
+    let written = test_support::git_command(source_directory.path())
+        .args(["commit-graph", "write", "--reachable"])
+        .status()
+        .unwrap();
+    assert!(written.success() && source.path().join("objects/info/commit-graph").exists());
+    let path = directory.path().to_str().unwrap();
+    let credentials = CountingCredentialSource::default();
+    let environment = git_engine::GitEnvironmentPolicy::HonourCaller;
+
+    fetch_remote(path, &fetch_request(), &credentials, environment).unwrap();
+
+    let reopened = git2::Repository::open(path).unwrap();
+    assert!(reopened.find_commit(tip).is_ok() && reopened.find_commit(first).is_err());
+}

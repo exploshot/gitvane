@@ -32,3 +32,24 @@ fn switch_without_flags_names_the_blocking_file_and_suggests_stashing() {
     assert!(message.contains(TRACKED), "{message}");
     assert!(message.contains("gv stash save"), "{message}");
 }
+
+#[test]
+fn switch_blocked_by_an_ignored_file_does_not_suggest_stashing() {
+    let fixture = common::repository();
+    common::configure_committer(&fixture.repo);
+    create_topic_branch(&fixture);
+    test_support::git(&fixture.path, &["switch", "-q", "topic"]);
+    std::fs::write(fixture.path.join("build.log"), "topic\n").unwrap();
+    test_support::git(&fixture.path, &["add", "build.log"]);
+    test_support::git(&fixture.path, &["commit", "-qm", "log"]);
+    test_support::git(&fixture.path, &["switch", "-q", "-"]);
+    std::fs::write(fixture.repo.path().join("info/exclude"), "build.log\n").unwrap();
+    std::fs::write(fixture.path.join("build.log"), "local\n").unwrap();
+
+    let (_, reply) = json_in(&fixture.path, ["switch", "topic"]);
+
+    assert_failure(&reply, "switch_mutation_refused", "refused");
+    let message = reply["message"].as_str().unwrap();
+    assert!(message.contains("Move or delete the ignored files"), "{message}");
+    assert!(!message.contains("gv stash save"), "{message}");
+}

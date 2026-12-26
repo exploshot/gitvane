@@ -27,3 +27,18 @@ fn metadata_snapshot_tracks_head_refs_and_deletions_without_history_traversal() 
     assert!(!removed.truncated);
     Ok(())
 }
+
+#[test]
+fn the_watch_token_changes_when_a_nested_branch_moves() -> TestResult {
+    let (directory, repo) = test_support::repository();
+    let path = directory.path().to_str().ok_or("non-UTF8 fixture path")?;
+    let signature = git2::Signature::now("Fixture", "fixture@example.test")?;
+    let first = test_support::commit_path(&repo, "file.txt", "one\n", "first", &signature);
+    let second = test_support::commit_path(&repo, "file.txt", "two\n", "second", &signature);
+    repo.reference("refs/heads/topic/nested", first, false, "fixture")?;
+    let before = git_engine::get_watch_token(path)?;
+    assert_eq!(git_engine::get_watch_token(path)?, before);
+    repo.reference("refs/heads/topic/nested", second, true, "fixture")?;
+    assert_ne!(git_engine::get_watch_token(path)?, before);
+    Ok(())
+}

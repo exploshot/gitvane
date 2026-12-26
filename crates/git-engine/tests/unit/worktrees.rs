@@ -56,3 +56,42 @@ fn branch_worktree_add_waits_for_checkout_reservation() {
     operation.join().expect("add thread");
     assert_eq!(repository.worktrees().expect("registered worktrees").len(), 1);
 }
+
+fn half_made_add(
+    admin_files: &[(&str, &str)],
+    gitlink: Option<&str>,
+) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let (directory, repository) = reservation_fixture();
+    let admin = repository.commondir().join("worktrees").join("half");
+    let target = directory.path().join("half-target");
+    std::fs::create_dir_all(&admin).expect("admin directory");
+    std::fs::create_dir(&target).expect("target directory");
+    for (name, contents) in admin_files {
+        std::fs::write(admin.join(name), contents).expect("admin file");
+    }
+    if let Some(contents) = gitlink {
+        let contents = contents.replace("ADMIN", admin.to_str().expect("admin path"));
+        std::fs::write(target.join(".git"), contents).expect("gitlink");
+    }
+    super::creation::remove_unlinked_partial_add(&admin, &target).expect("cleanup");
+    (directory, admin, target)
+}
+
+#[test]
+fn a_half_made_add_leaves_neither_folder_nor_registration() {
+    for (admin_files, gitlink) in [
+        (&[("commondir", "../..\n")][..], Some("")),
+        (&[("commondir", "../..\n"), ("gitdir", "")][..], Some("gitdir: ADMIN/\n")),
+        (&[][..], None),
+    ] {
+        let (_directory, admin, target) = half_made_add(admin_files, gitlink);
+        assert!(!admin.exists(), "{admin_files:?}");
+        assert!(!target.exists(), "{admin_files:?}");
+    }
+}
+
+#[test]
+fn a_registration_that_is_not_provably_ours_stays() {
+    let (_directory, admin, _target) = half_made_add(&[("commondir", "../..\n")], None);
+    assert!(admin.join("commondir").exists());
+}

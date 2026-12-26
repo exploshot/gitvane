@@ -346,7 +346,7 @@ impl JobContext {
         Ok(lock(&self.record.state)?.cancellation.is_some())
     }
 
-    pub fn complete_transport_cancellation(&self) -> Result<(), Error> {
+    pub fn complete_transport_cancellation(&self) -> Result<Error, Error> {
         if !self.record.kind.is_transport() {
             return Err(invalid("only transport mutations have cooperative cancellation"));
         }
@@ -356,7 +356,7 @@ impl JobContext {
             .ok_or_else(|| invalid("transport cancellation was not requested"))?;
         state.progress.phase =
             JobPhase::Cancelled { reason, point: JobCancellationPoint::ReadCheckpoint };
-        Ok(())
+        Ok(cancelled_error(&state.progress.job, reason))
     }
 
     pub fn complete_safe_point_cancellation(&self) -> Result<(), Error> {

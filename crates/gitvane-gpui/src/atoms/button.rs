@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ClickHandler, IconName, IconSize, TooltipExt, control_chrome, icon_sized, named, press,
+    ClickHandler, IconName, IconSize, TooltipExt, control, control_chrome, icon_sized, press,
     pressable,
 };
 use crate::theme::{self, ThemeStyle};
@@ -48,32 +48,30 @@ pub fn button(
     };
     let label = label.into();
     let label_selector = selector.clone();
-    named(
-        pressable(
-            div()
-                .flex()
-                .items_center()
-                .min_h(px(theme::BUTTON_H_PX))
-                .px(px(theme::SPACE_12_PX))
-                .rounded(px(theme::RADIUS_XL_PX))
-                .border_1()
-                .text_size(px(theme::BUTTON_TEXT_PX))
-                .font_weight(weight)
-                .border_color(border)
-                .bg(background)
-                .text_color(rgb(text))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(label.clone())
-                        .debug_selector(move || format!("{label_selector}-label")),
-                ),
-            id,
-            on_click,
-        ),
+    control(
+        div()
+            .flex()
+            .items_center()
+            .min_h(px(theme::sized(theme::BUTTON_H_PX)))
+            .px(px(theme::SPACE_12_PX))
+            .rounded(px(theme::RADIUS_XL_PX))
+            .border_1()
+            .text_size(px(theme::sized(theme::BUTTON_TEXT_PX)))
+            .font_weight(weight)
+            .border_color(border)
+            .bg(background)
+            .text_color(rgb(text))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(label.clone())
+                    .debug_selector(move || format!("{label_selector}-label")),
+            ),
+        id,
         Role::Button,
         label,
+        on_click,
     )
     .debug_selector(move || selector.to_string())
 }
@@ -101,14 +99,12 @@ pub fn text_action(
     let id: ElementId = id.into();
     let selector = id.clone();
     let label = label.into();
-    named(
-        pressable(
-            div().type_primary().text_color(rgb(theme::palette().accent)).child(label.clone()),
-            id,
-            on_click,
-        ),
+    control(
+        div().type_primary().text_color(rgb(theme::palette().accent)).child(label.clone()),
+        id,
         Role::Button,
         label,
+        on_click,
     )
     .debug_selector(move || selector.to_string())
 }
@@ -163,7 +159,7 @@ fn control_surface(
                 .px(px(theme::SPACE_8_PX))
                 .py(px(theme::SPACE_4_PX))
                 .rounded(px(theme::RADIUS_SM_PX))
-                .text_size(px(theme::TYPE_ROW_PRIMARY_PX))
+                .text_size(px(theme::sized(theme::TYPE_ROW_PRIMARY_PX)))
                 .child(control_glyph(&id, glyph))
                 .children(label),
             id,

@@ -1,8 +1,8 @@
-use super::{render_table, sanitize};
+use super::{render_table, sanitize, short_sha};
 use crate::reply::Failure;
 use crate::target::PathDisplay;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use shared_types::MergeConflict;
+use shared_types::{ConflictBlob, ConflictSidesOnly, MergeConflict};
 
 const LIST_TITLE: &str = "Merge conflicts";
 const LIST_HEADERS: [&str; 2] = ["PATH", "HUNKS"];
@@ -46,10 +46,8 @@ pub fn list(
         .iter()
         .map(|conflict| Ok((sanitize(&paths.path(&conflict.path)?), conflict)))
         .collect::<Result<Vec<_>, Failure>>()?;
-    let rows = entries
-        .iter()
-        .map(|(path, conflict)| [path.clone(), conflict.hunks.len().to_string()])
-        .collect();
+    let rows =
+        entries.iter().map(|(path, conflict)| [path.clone(), hunks_cell(conflict)]).collect();
     let mut output = render_table(LIST_TITLE, LIST_HEADERS, rows);
     for (path, conflict) in entries {
         for (index, hunk) in conflict.hunks.iter().enumerate() {
@@ -70,6 +68,29 @@ pub fn list(
     }
     render_structural_paths(&mut output, structurally_resolved_paths, paths)?;
     Ok(output)
+}
+
+fn hunks_cell(conflict: &MergeConflict) -> String {
+    let side = |blob: &Option<ConflictBlob>| match blob {
+        Some(blob) => short_sha(&blob.oid),
+        None => EMPTY_SIDE.to_owned(),
+    };
+    match &conflict.sides_only {
+        None => conflict.hunks.len().to_string(),
+        Some(ConflictSidesOnly::Large { bytes }) => {
+            format!("large file, {bytes} bytes: --ours or --theirs")
+        }
+        Some(ConflictSidesOnly::Submodule) => {
+            format!(
+                "submodule: {OURS}={} {THEIRS}={}",
+                side(&conflict.ours),
+                side(&conflict.theirs)
+            )
+        }
+        Some(ConflictSidesOnly::Unreadable { reason }) => {
+            format!("unreadable: {}", sanitize(reason))
+        }
+    }
 }
 
 fn render_structural_paths(

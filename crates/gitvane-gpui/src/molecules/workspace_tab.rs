@@ -118,7 +118,7 @@ pub fn workspace_tab(
                 .gap(px(theme::SPACE_6_PX))
                 .h_full()
                 .px_2()
-                .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+                .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
                 .text_color(rgb(color))
                 .child(icon(props.icon, color))
                 .when(show_label, |member| {
@@ -151,7 +151,7 @@ pub fn workspace_tab(
         .flex()
         .flex_1()
         .items_center()
-        .h(px(theme::CONTROL_H_LG_PX))
+        .h(px(theme::sized(theme::CONTROL_H_LG_PX)))
         .min_w(px(theme::TAB_MIN_WIDTH_PX))
         .max_w(px(max_width))
         .rounded(px(theme::RADIUS_FULL_PX))
@@ -177,7 +177,7 @@ pub fn workspace_tab(
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .size(px(theme::CONTROL_H_SM_PX))
+                        .size(px(theme::sized(theme::CONTROL_H_SM_PX)))
                         .mr_1()
                         .rounded(px(theme::RADIUS_MD_PX))
                         .opacity(if props.current {

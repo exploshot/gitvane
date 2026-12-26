@@ -185,3 +185,30 @@ fn shallow_boundary_preserves_real_parent_ids_without_traversing_missing_history
     assert_eq!(merge.parents.len(), 2);
     assert!(merge.parents.iter().any(|parent| !actual.iter().any(|node| &node.sha == parent)));
 }
+
+#[test]
+fn a_renamed_file_adds_and_deletes_no_lines() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().to_str().unwrap();
+    let repository = git2::Repository::init(path).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.invalid").unwrap();
+    let mut index = repository.index().unwrap();
+    std::fs::write(directory.path().join("old.txt"), "one\ntwo\nthree\n").unwrap();
+    for (from, to) in [(None, "old.txt"), (Some("old.txt"), "new.txt")] {
+        if let Some(from) = from {
+            std::fs::rename(directory.path().join(from), directory.path().join(to)).unwrap();
+            index.remove_path(std::path::Path::new(from)).unwrap();
+        }
+        index.add_path(std::path::Path::new(to)).unwrap();
+        let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+        let parent = repository.head().ok().map(|head| head.peel_to_commit().unwrap());
+        let parents = parent.iter().collect::<Vec<_>>();
+        repository.commit(Some("HEAD"), &signature, &signature, to, &tree, &parents).unwrap();
+    }
+    let snapshot = capture_commit_history_snapshot(path, None, || Ok(())).unwrap();
+    let mut nodes = git_engine::get_commit_graph(path).unwrap();
+    nodes.retain(|node| node.summary == "new.txt");
+    assert_eq!(nodes.len(), 1);
+    let churn = git_engine::commit_churn(&snapshot, &nodes, || Ok(())).unwrap();
+    assert_eq!(churn, vec![(0, 0)]);
+}

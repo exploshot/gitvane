@@ -1,12 +1,17 @@
 use super::git::loss_text;
+use super::transport::TokenArgs;
 use crate::commands::revision::resolve_revision;
-use crate::reply::{Failure, Output, expect_mutation, expect_read};
+use crate::reply::{Failure, Output, expect_mutation, expect_read, expect_variant};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
-use shared_types::{DestructiveOperation, TagAnnotation, TagCreateRequest};
+use shared_types::{
+    DeleteRemoteBranchRequest, DestructiveOperation, TAG_REF_PREFIX, TagAnnotation,
+    TagCreateRequest,
+};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 const LIST_ABOUT: &str = "List tags";
 const DELETE_ABOUT: &str = "Delete a tag";
@@ -15,6 +20,8 @@ const LIST_COMMAND: &str = "tag.list";
 const DELETE_COMMAND: &str = "tag.delete";
 const CREATE_COMMAND: &str = "tag.create";
 const DEFAULT_TARGET: &str = "HEAD";
+const REF_NOT_FOUND_CODE: &str = "git_ref_not_found";
+const KEPT_AT_REMOTES: &str = "A remote that has this tag brings it back with the next fetch; --remote-name deletes it there too.";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum TagCommand {
@@ -24,6 +31,10 @@ pub enum TagCommand {
     Delete {
         #[arg(help = "Tag to delete", value_parser = crate::parse_text)]
         name: String,
+        #[arg(help = "Delete the tag at this remote too", long, value_name = "REMOTE", value_parser = crate::parse_text)]
+        remote_name: Option<String>,
+        #[command(flatten)]
+        token: TokenArgs,
     },
     #[command(about = CREATE_ABOUT)]
     Create {
@@ -43,15 +54,12 @@ pub async fn run(command: TagCommand, target: &Target) -> Result<Output, Failure
         TagCommand::List => {
             let result = target.read(ReadOperation::Tags {}).await?;
             expect_read!(&result, Tags(tags), LIST_COMMAND);
-            Output::new(LIST_COMMAND, &result, views::tags(tags))
+            let truncated = tags.len() == git_engine::TAG_LIST_LIMIT;
+            let output = Output::new(LIST_COMMAND, &result, views::tags(tags))?;
+            Ok(output.with_warning(truncated.then(|| git_engine::TAGS_TRUNCATED_NOTICE.to_owned())))
         }
-        TagCommand::Delete { name } => {
-            let operation = DestructiveOperation::DeleteTag { name: name.clone() };
-            let loss = loss_text(target, operation).await;
-            let result = target.mutate(MutationOperation::DeleteTag { name: name.clone() }).await?;
-            expect_mutation!(&result, DeleteTag(()), DELETE_COMMAND);
-            let output = Output::new(DELETE_COMMAND, &result, views::tag_deleted(&name))?;
-            Ok(output.with_warning(Some(loss)))
+        TagCommand::Delete { name, remote_name, token } => {
+            delete(target, name, remote_name, &token).await
         }
         TagCommand::Create { name, target: revision, message, sign } => {
             create(target, name, revision, message, sign).await
@@ -76,4 +84,68 @@ async fn create(
     let result = target.mutate(MutationOperation::CreateTag { request }).await?;
     expect_mutation!(&result, CreateTag(outcome), CREATE_COMMAND);
     Output::new(CREATE_COMMAND, &result, views::tag_created(outcome))
+}
+
+async fn delete(
+    target: &Target,
+    name: String,
+    remote_name: Option<String>,
+    token: &TokenArgs,
+) -> Result<Output, Failure> {
+    let note = match remote_name {
+        Some(remote) => delete_at_remote(target, &name, remote, token).await?,
+        None => KEPT_AT_REMOTES.to_owned(),
+    };
+    let loss = loss_text(target, DestructiveOperation::DeleteTag { name: name.clone() }).await;
+    let result = target.mutate(MutationOperation::DeleteTag { name: name.clone() }).await?;
+    expect_mutation!(&result, DeleteTag(_), DELETE_COMMAND);
+    let output = Output::new(DELETE_COMMAND, &result, views::tag_deleted(&name))?;
+    Ok(output.with_warning(Some(format!("{loss}\n{note}"))))
+}
+
+async fn delete_at_remote(
+    target: &Target,
+    name: &str,
+    remote_name: String,
+    token: &TokenArgs,
+) -> Result<String, Failure> {
+    let result = target.read(ReadOperation::TagObject { name: name.to_owned() }).await?;
+    expect_read!(&result, TagObject(local), DELETE_COMMAND);
+    let reference = format!("{TAG_REF_PREFIX}{name}");
+    let at_remote = match tip(target, &remote_name, &reference, token).await {
+        Ok(object) => object,
+        Err(failure) if failure.code() == REF_NOT_FOUND_CODE => {
+            return Ok(format!("{remote_name} had no tag {name}."));
+        }
+        Err(failure) => return Err(failure),
+    };
+    if at_remote != *local {
+        let reason = format!(
+            "the tag {name} at {remote_name} is another object ({at_remote}) than the local one ({local}); nothing was deleted"
+        );
+        return Err(shared_errors::Error::Validation { reason }.into());
+    }
+    let done = format!("Deleted {reference} at {remote_name} too.");
+    let request = DeleteRemoteBranchRequest {
+        remote_name,
+        branch_name: reference,
+        expected_remote_oid: Some(at_remote),
+    };
+    target.transport(TransportOperation::DeleteRemoteBranch { request }, token).await?;
+    Ok(done)
+}
+
+async fn tip(
+    target: &Target,
+    remote_name: &str,
+    reference: &str,
+    token: &TokenArgs,
+) -> Result<String, Failure> {
+    let operation = TransportOperation::RemoteTip {
+        remote_name: remote_name.to_owned(),
+        branch_name: reference.to_owned(),
+    };
+    let response = target.transport(operation, token).await?;
+    expect_variant!(&response.result, TransportResult::RemoteTip(oid), DELETE_COMMAND);
+    Ok(oid.clone())
 }

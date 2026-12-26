@@ -1,10 +1,12 @@
 use super::*;
 use crate::model::TextTarget;
 use crate::views::pull_request_text::{edit_text_click, pull_request_text_view};
+use shared_types::provider::ProviderKind;
 
 impl Render for ReviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         report_syntax_failures(&self.messages, cx);
+        self.stack_focus.follow(self.stack_open, window, cx);
         let text_editor = pull_request_text_view(self, window, cx);
         let visible = self.visible_files();
         self.model.protect_files(visible);
@@ -283,6 +285,7 @@ impl Render for ReviewView {
                 body: compose.body(),
                 submitting: compose.saving(),
                 blocked: compose.block(),
+                note: None,
             }),
             (None, Some(composer), _) => Some(ReviewSubmitDialog {
                 title: composer.title(),
@@ -296,11 +299,16 @@ impl Render for ReviewView {
                 body: composer.body(),
                 submitting: composer.saving(),
                 blocked: composer.block(),
+                note: None,
             }),
             (None, None, Some(verdict)) => Some(ReviewSubmitDialog {
                 title: verdict.dialog_title(),
                 placeholder: copy::REVIEW_BODY_PLACEHOLDER,
-                confirm_label: copy::REVIEW_SUBMIT_CONFIRM,
+                confirm_label: if form.waiting() {
+                    copy::REVIEW_SUBMIT_SECOND
+                } else {
+                    copy::REVIEW_SUBMIT_CONFIRM
+                },
                 busy_label: copy::REVIEW_SUBMIT_CONFIRM,
                 confirm: ReviewAction::SubmitReview,
                 cancel: ReviewAction::CancelSubmit,
@@ -309,6 +317,7 @@ impl Render for ReviewView {
                 body: form.body(),
                 submitting: false,
                 blocked: form.block().or_else(|| self.model.verdict_block(verdict)),
+                note: form.waiting().then_some(copy::REVIEW_WAITING),
             }),
             (None, None, None) => None,
         };
@@ -348,9 +357,11 @@ impl Render for ReviewView {
         });
         let preview_card = self.preview_card_host(cx);
         let check_log_dialog = self.check_log.detail.0.as_ref().map(|(check, log)| {
+            let mut subject = LogSubject::from(check);
+            subject.rerunnable &= self.model.target().provider_kind != Some(ProviderKind::Forgejo);
             check_log_modal(
                 &CheckLogModal {
-                    subject: &LogSubject::from(check),
+                    subject: &subject,
                     log: log.as_ref(),
                     rerun: RerunUi {
                         in_flight: check

@@ -16,6 +16,7 @@ const INVALID_REQUEST: &str = "repository transport request exceeds its text or 
 #[serde(tag = "operation", content = "parameters", rename_all = "camelCase", deny_unknown_fields)]
 enum WireOperation {
     Fetch { request: FetchRequest },
+    Unshallow { request: FetchRequest },
     UpdateSubmodule { submodule_path: String },
     Pull { request: PullRequest },
     PullWithChanges { request: PullRequest, changes: shared_types::SwitchWithChangesRequest },
@@ -36,7 +37,7 @@ fn text_valid(value: &str, limit: usize) -> bool {
 
 pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
     let valid = match operation {
-        TransportOperation::Fetch { request } => {
+        TransportOperation::Fetch { request } | TransportOperation::Unshallow { request } => {
             text_valid(&request.remote_name, MAX_NAME_BYTES)
                 && !request.refspecs.is_empty()
                 && request.refspecs.len() <= MAX_REFSPECS
@@ -116,6 +117,9 @@ impl From<&TransportOperation> for WireOperation {
     fn from(value: &TransportOperation) -> Self {
         match value {
             TransportOperation::Fetch { request } => Self::Fetch { request: request.clone() },
+            TransportOperation::Unshallow { request } => {
+                Self::Unshallow { request: request.clone() }
+            }
             TransportOperation::UpdateSubmodule { submodule_path } => {
                 Self::UpdateSubmodule { submodule_path: submodule_path.clone() }
             }
@@ -164,6 +168,7 @@ impl<'de> Deserialize<'de> for TransportOperation {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let operation = match WireOperation::deserialize(deserializer)? {
             WireOperation::Fetch { request } => Self::Fetch { request },
+            WireOperation::Unshallow { request } => Self::Unshallow { request },
             WireOperation::UpdateSubmodule { submodule_path } => {
                 Self::UpdateSubmodule { submodule_path }
             }

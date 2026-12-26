@@ -28,7 +28,7 @@ fn run_field(
             FLOW_RUN_TITLE_ID,
             copy::FLOW_RUN_TITLE_LABEL,
             copy::FLOW_RUN_TITLE_PLACEHOLDER,
-            theme::CONTROL_H_PX,
+            theme::sized(theme::CONTROL_H_PX),
         ),
         RunField::Brief => (
             FLOW_RUN_BRIEF_ID,
@@ -40,7 +40,7 @@ fn run_field(
             FLOW_RUN_BRANCH_ID,
             copy::FLOW_RUN_BRANCH_LABEL,
             copy::FLOW_RUN_BRANCH_LABEL,
-            theme::CONTROL_H_PX,
+            theme::sized(theme::CONTROL_H_PX),
         ),
         RunField::Plan => (
             FLOW_RUN_PLAN_ID,

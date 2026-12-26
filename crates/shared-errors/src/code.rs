@@ -16,6 +16,8 @@ pub const PROVIDER_NOT_FOUND_CODE: &str = "provider_not_found";
 pub const PROVIDER_NOT_FOUND_STATUS: u16 = 404;
 pub const PEER_DATABASE_NEWER_CODE: &str = "peer_database_newer";
 pub const JOB_CANCELLED_CODE: &str = "job_cancelled";
+pub const PUSH_REJECTED_CODE: &str = "push_rejected";
+pub const PUSH_NAME_MISMATCH_CODE: &str = "push_name_mismatch";
 pub const JOB_SUPERSEDED_CODE: &str = "job_superseded";
 pub const REMOTE_PROTOCOL_VERSION_MISMATCH_CODE: &str = "remote_protocol_version_mismatch";
 const REPOSITORY_NOT_FOUND_CODE: &str = "repository_not_found";
@@ -203,6 +205,7 @@ define_error_codes! {
     Error::FeedbackDeliveryUncertain { .. } => "feedback_delivery_uncertain", Transport,
     Error::ReviewHeadChanged { .. } => "review_head_changed", InvalidInput,
     Error::ProviderAccountNotConnected => "provider_account_not_connected", InvalidInput,
+    Error::ProviderAccountDisconnected => "provider_account_disconnected", Refused,
     Error::OAuthCallbackUnmatched => "oauth_callback_unmatched", InvalidInput,
     Error::ProviderPageRepeated => "provider_page_repeated", InvalidInput,
     Error::ProviderResponseOversized { .. } => "provider_response_oversized", InvalidInput,
@@ -210,6 +213,9 @@ define_error_codes! {
     Error::ProviderNativeStackMissing { .. } => "provider_native_stack_missing", NotFound,
     Error::DiffRangeMalformed => "diff_range_malformed", InvalidInput,
     Error::StackCandidateStale => "stack_candidate_stale", InvalidInput,
+    Error::HistoryNotHere => "history_not_here", InvalidInput,
+    Error::HistoryStillCut => "history_still_cut", Unavailable,
+    Error::ContentNotCloned => "content_not_cloned", InvalidInput,
     Error::RelayWatch { reason: RelayWatchError::Unauthorized } => "relay_watch_unauthorized", Credential,
     Error::RelayWatch { reason: RelayWatchError::InvalidConfiguration } => "relay_watch_invalid_configuration", InvalidInput,
     Error::RelayWatch { .. } => "relay_watch", Transport,
@@ -220,6 +226,7 @@ define_error_codes! {
     Error::RelaySpace { reason: RelaySpaceError::Busy } => "relay_space_busy", Busy,
     Error::RelaySpace { .. } => "relay_space", Refused,
     Error::PasswordManager { .. } => "password_manager", Refused,
+    Error::ConflictMarkers { .. } => "conflict_markers", Refused,
     Error::Discard { reason: DiscardRejection::EntryNotFound { .. } } => "discard_not_found", NotFound,
     Error::Discard { reason: DiscardRejection::SaveRequired { .. } } => "discard_save_required", Refused,
     Error::Discard { .. } => "discard", Refused,
@@ -524,6 +531,8 @@ define_error_codes! {
     Error::Companion { reason: CompanionRejection::HostUnavailable } => "companion_host_unavailable", Unavailable,
     Error::Companion { reason: CompanionRejection::ActionUnconfirmed } => "companion_action_unconfirmed", Transport,
     Error::Companion { reason: CompanionRejection::HostRefused } => "companion_host_refused", Refused,
+    Error::Companion { reason: CompanionRejection::HostStarting } => "companion_host_starting", Unavailable,
+    Error::Companion { reason: CompanionRejection::HostBusy } => "companion_host_busy", Busy,
     Error::TeamDocument { reason: TeamDocumentRejection::Encode } => "team_document_encode", Internal,
     Error::TeamDocument { reason: TeamDocumentRejection::Decode } => "team_document_decode", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::Mutation } => "team_document_mutation", Internal,
@@ -595,6 +604,7 @@ define_error_codes! {
     Error::ReviewDraftCleanupIncomplete { .. } => "review_draft_cleanup_incomplete", Conflict,
     Error::Authentication { .. } | Error::SshKeyRejected { .. } => "authentication", Credential,
     Error::ProviderPermissionDenied { .. } => "provider_permission_denied", Refused,
+    Error::ProviderSignOnRequired { .. } => "provider_sign_on_required", Refused,
     Error::Transport { cause: TransportCause::Dns, .. } => "transport_dns", Transport,
     Error::Transport { cause: TransportCause::Unreachable, .. } => "transport_unreachable", Transport,
     Error::Transport { cause: TransportCause::ConnectionRefused, .. } => "transport_connection_refused", Transport,
@@ -612,7 +622,7 @@ define_error_codes! {
     Error::TrackerCommentTooLarge { .. } => "tracker_comment_too_large", InvalidInput,
     Error::FeedbackLogUnavailable { .. } => "feedback_log_unavailable", Unavailable,
     Error::FeedbackSnapshotFailed { .. } => "feedback_snapshot_failed", Unavailable,
-    Error::Validation { .. } => "validation", InvalidInput,
+    Error::Validation { .. } | Error::BranchNotPushed { .. } => "validation", InvalidInput,
     Error::SettingsFile { .. } => "settings_file", InvalidInput,
     Error::SettingsEdit { reason: SettingsEditRejection::UnknownKey, .. } => "settings_edit_unknown_key", NotFound,
     Error::SettingsEdit { reason: SettingsEditRejection::WrongScope, .. } => "settings_edit_wrong_scope", InvalidInput,
@@ -725,6 +735,7 @@ define_error_codes! {
     Error::IssueCacheAlreadyAttached => "issue_cache_already_attached", Internal,
     Error::ExplainAnswersKept { .. } => "explain_answers_kept", Internal,
     Error::RepositoryNotFound { .. } => REPOSITORY_NOT_FOUND_CODE, NotFound,
+    Error::RepositoryForeignOwner { .. } => "repository_foreign_owner", Refused,
     Error::RepositoryAlreadyExists { .. } => "repository_already_exists", Refused,
     Error::MergeCleanupValidation { .. } => "merge_cleanup_validation", Refused,
     Error::MergeCleanupRecovery { .. } => "merge_cleanup_recovery", Refused,
@@ -805,7 +816,8 @@ define_error_codes! {
     Error::MergeDriverFailed { .. } => "merge_driver_failed", Refused,
     Error::PushNonFastForward { .. } => "push_non_fast_forward", Conflict,
     Error::PushOverwriteRefused { .. } => "push_overwrite_refused", Conflict,
-    Error::PushRejected { .. } => "push_rejected", Conflict,
+    Error::PushRejected { .. } => PUSH_REJECTED_CODE, Conflict,
+    Error::PushNameMismatch { .. } => PUSH_NAME_MISMATCH_CODE, InvalidInput,
     Error::PushHookRejected { .. } => "push_hook_rejected", Refused,
     Error::ReferenceTransactionHookRejected { .. } => "reference_transaction_hook_rejected", Refused,
     Error::RemoteBranchDeleteRefused { .. } => "remote_branch_delete_refused", Refused,
@@ -837,6 +849,7 @@ define_error_codes! {
     Error::LfsDownload { reason: LfsDownloadRefusal::TooManyWaiting, .. } => "lfs_download_too_many_waiting", Busy,
     Error::LfsDownload { reason: LfsDownloadRefusal::StoreUnsafe, .. } => "lfs_download_store_unsafe", Refused,
     Error::LfsDownload { reason: LfsDownloadRefusal::StoreFull, .. } => "lfs_download_store_full", Unavailable,
+    Error::LfsDownload { reason: LfsDownloadRefusal::LeftListNotKept, .. } => "lfs_download_left_list_not_kept", Internal,
     Error::LfsDownload { reason: LfsDownloadRefusal::RemoteNeedsConsent, .. } => "lfs_download_remote_needs_consent", Refused,
     Error::LfsDownload { reason: LfsDownloadRefusal::RemoteInsideNeedsConsent, .. } => "lfs_download_remote_inside_needs_consent", Refused,
     Error::LfsDownload { reason: LfsDownloadRefusal::RemoteWorkspace, .. } => "lfs_download_remote_workspace", Refused,
@@ -922,6 +935,7 @@ define_error_codes! {
     Error::WorktreeStagedDeletionFailed { .. } => "worktree_staged_deletion_failed", Internal,
     Error::WorktreeBranchCheckedOut { .. } => "worktree_branch_checked_out", Refused,
     Error::WorktreePathRegistered { .. } => "worktree_path_registered", Refused,
+    Error::WorktreeAddRefused { .. } => "worktree_add_refused", Refused,
     Error::RevertRefused { .. } => "revert_refused", Refused,
     Error::RevertMainlineRequired { .. } => "revert_mainline_required", Refused,
     Error::RevertConflict { .. } => "revert_conflict", Conflict,
@@ -989,6 +1003,6 @@ define_error_codes! {
     Error::Explain { reason: crate::ExplainRefusal::NothingToExplain } => "explain_nothing_to_explain", Refused,
     Error::Explain { reason: crate::ExplainRefusal::SelectionChanged } => "explain_selection_changed", Refused,
     Error::Explain { reason: crate::ExplainRefusal::RangeNotExpressible } => "explain_range_not_expressible", Refused,
-    Error::Explain { reason: crate::ExplainRefusal::EverythingLeftOut } => "explain_everything_left_out", Refused,
+    Error::Explain { reason: crate::ExplainRefusal::EverythingLeftOut { .. } } => "explain_everything_left_out", Refused,
     Error::AiHelpModel { .. } => "ai_help_model_failed", Refused,
 }

@@ -43,7 +43,12 @@ pub fn pull_request_command_work(
                 reason: copy::PR_ACTION_NO_REPOSITORY.to_owned(),
             })?;
             let checkout = runtime.checkout_pull_request(path.to_path_buf(), target);
-            Ok(Box::pin(async move { checkout.await.map(|()| PullRequestCommandOutcome::Done) }))
+            Ok(Box::pin(async move {
+                Ok(match checkout.await?.note() {
+                    Some(note) => PullRequestCommandOutcome::Noted(note),
+                    None => PullRequestCommandOutcome::Done,
+                })
+            }))
         }
         PullRequestCommand::Review(command) => {
             let ReviewCommand { submit, verdict, review, shown_drafts } = *command;
@@ -71,7 +76,7 @@ pub fn pull_request_command_work(
                     SubmitRoute::Plain => {
                         let repository = submit.repository.clone();
                         let number = submit.number;
-                        let pull_request_id = runtime.queue_provider_review(submit).await?;
+                        let (pull_request_id, _) = runtime.queue_provider_review(submit).await?;
                         let report = runtime
                             .replay_pull_request_outbox(repository, pull_request_id, number)
                             .await?;
@@ -138,6 +143,7 @@ pub fn spawn_pull_request_command<V: 'static>(
         if !blocked {
             messages.update(cx, |messages, cx| match outcome {
                 Ok(PullRequestCommandOutcome::Done) => {}
+                Ok(PullRequestCommandOutcome::Noted(note)) => messages.push_warning(note, cx),
                 Ok(PullRequestCommandOutcome::DraftsChanged(_)) => {
                     if !reopened {
                         messages.push_warning(copy::REVIEW_DRAFTS_CHANGED_UNSENT, cx)

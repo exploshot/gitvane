@@ -1,9 +1,10 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
+use shared_errors::Error;
 use shared_types::{
     BranchIntegrationOperation, BranchIntegrationSession, ConflictBlob, ConflictHunk,
-    ConflictResolution, ConflictResolutionChoice, DiffLineOrigin, MergeConflict,
+    ConflictResolution, ConflictResolutionChoice, ConflictSidesOnly, DiffLineOrigin, MergeConflict,
 };
 
 use super::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, text_emphases};
@@ -14,7 +15,7 @@ use crate::theme::CONFLICT_HISTORY_LIMIT;
 
 const LINE_BREAK: char = '\n';
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConflictSide {
     Ours,
     Theirs,
@@ -45,6 +46,12 @@ pub enum ConflictScope {
     Stash(String),
     Worktree(PathBuf),
     Session(Box<BranchIntegrationSession>),
+}
+
+type SideStamp = Option<(String, u32)>;
+
+fn stamp(blob: &Option<ConflictBlob>) -> SideStamp {
+    blob.as_ref().map(|blob| (blob.oid.clone(), blob.mode))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,13 +87,14 @@ pub struct ConflictFile {
     pub case: ConflictCase,
     pub ancestor_present: bool,
     workdir_oid: Option<String>,
+    sides: [SideStamp; 3],
     titles: [String; 2],
     hunk: usize,
     hunk_panes: Vec<HunkPanes>,
     pub unverified: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct LineSelection {
     pub ours: Vec<bool>,
     pub theirs: Vec<bool>,
@@ -102,7 +110,7 @@ impl LineSelection {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub enum HunkChoice {
     Side(ConflictSide),
     Both(ConflictSide),
@@ -149,7 +157,7 @@ pub struct ResultEditor {
     edited: Option<HandEdit>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 struct HandEdit {
     text: String,
     places: Vec<Option<Range<usize>>>,
@@ -180,6 +188,19 @@ fn shared_length<'a>(
 }
 
 impl HandEdit {
+    fn fits(&self, blocks: usize) -> bool {
+        self.places.len() == blocks
+            && self
+                .places
+                .iter()
+                .flatten()
+                .try_fold(0, |end, place| {
+                    (place.start >= end && self.text.get(place.clone()).is_some())
+                        .then_some(place.end)
+                })
+                .is_some()
+    }
+
     fn retype(&mut self, text: String) {
         let start =
             shared_length(self.text.split_inclusive(LINE_BREAK), text.split_inclusive(LINE_BREAK));
@@ -342,6 +363,19 @@ impl ResultEditor {
             Some(Some(HunkChoice::Lines(selection))) => Some(selection),
             _ => None,
         }
+    }
+
+    fn accepts(&self, picks: &[Option<HunkChoice>], edited: Option<&HandEdit>) -> bool {
+        picks.len() == self.picks.len()
+            && picks.iter().enumerate().all(|(hunk, pick)| match pick {
+                Some(HunkChoice::Lines(selection)) => {
+                    self.lines(hunk).is_some_and(|(ours, theirs)| {
+                        selection.ours.len() == ours.len() && selection.theirs.len() == theirs.len()
+                    })
+                }
+                _ => true,
+            })
+            && edited.is_none_or(|edit| edit.fits(self.ranges.len()))
     }
 
     fn composed(&self) -> HandEdit {
@@ -525,7 +559,7 @@ fn titles_of(conflict: &MergeConflict) -> [String; 2] {
     titles
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 struct FileChoiceSnapshot {
     choice: Option<ConflictSide>,
     hunk: usize,
@@ -624,6 +658,17 @@ impl ConflictFile {
         }
     }
 
+    fn fits(&self, snapshot: &FileChoiceSnapshot) -> bool {
+        match (&self.editor, &snapshot.picks) {
+            (Some(editor), Some(picks)) => {
+                snapshot.hunk < editor.hunks().max(1)
+                    && editor.accepts(picks, snapshot.edited.as_ref())
+            }
+            (None, None) => snapshot.hunk == 0 && snapshot.edited.is_none(),
+            _ => false,
+        }
+    }
+
     fn restore_choice(&mut self, snapshot: &FileChoiceSnapshot) {
         self.choice = snapshot.choice;
         self.hunk = snapshot.hunk;
@@ -634,6 +679,14 @@ impl ConflictFile {
             editor.edited.clone_from(&snapshot.edited);
         }
     }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct KeptChoice {
+    path: String,
+    workdir_oid: Option<String>,
+    sides: [SideStamp; 3],
+    choice: FileChoiceSnapshot,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -704,6 +757,25 @@ fn content(blob: &Option<ConflictBlob>) -> Option<&[u8]> {
     blob.as_ref().map(|blob| blob.content.as_slice())
 }
 
+fn note(text: String) -> PaneText {
+    PaneText::Lines(vec![PaneLine {
+        number: None,
+        origin: DiffLineOrigin::Context,
+        text,
+        emphasis: Emphasis::default(),
+    }])
+}
+
+fn side_note(sides: &ConflictSidesOnly, blob: &ConflictBlob) -> String {
+    match sides {
+        ConflictSidesOnly::Large { bytes } => copy::conflict_large_file(*bytes),
+        ConflictSidesOnly::Submodule => copy::conflict_submodule(&blob.oid),
+        ConflictSidesOnly::Unreadable { reason } => {
+            copy::conflict_unreadable(&shared_types::text_safety::sanitize(reason))
+        }
+    }
+}
+
 fn file(conflict: &MergeConflict) -> ConflictFile {
     let language = syntax_language(&conflict.path);
     let editor = ResultEditor::new(conflict);
@@ -715,9 +787,20 @@ fn file(conflict: &MergeConflict) -> ConflictFile {
         verified.iter().map(|hunk| (hunk.ours_start, hunk.ours_end)).collect();
     let theirs: Vec<(usize, usize)> =
         verified.iter().map(|hunk| (hunk.theirs_start, hunk.theirs_end)).collect();
-    let ancestor = pane(language, content(&conflict.ancestor), &[], DiffLineOrigin::Context);
-    let ours = pane(language, content(&conflict.ours), &ours, DiffLineOrigin::Deletion);
-    let theirs = pane(language, content(&conflict.theirs), &theirs, DiffLineOrigin::Addition);
+    let [ancestor, ours, theirs] = match &conflict.sides_only {
+        Some(sides) => {
+            let shown = |blob: &Option<ConflictBlob>| match blob {
+                Some(blob) => note(side_note(sides, blob)),
+                None => PaneText::Absent,
+            };
+            [PaneText::Absent, shown(&conflict.ours), shown(&conflict.theirs)]
+        }
+        None => [
+            pane(language, content(&conflict.ancestor), &[], DiffLineOrigin::Context),
+            pane(language, content(&conflict.ours), &ours, DiffLineOrigin::Deletion),
+            pane(language, content(&conflict.theirs), &theirs, DiffLineOrigin::Addition),
+        ],
+    };
     let hunk_panes = verified
         .iter()
         .map(|hunk| HunkPanes {
@@ -741,6 +824,7 @@ fn file(conflict: &MergeConflict) -> ConflictFile {
         case: ConflictCase::of(conflict),
         ancestor_present: conflict.ancestor.is_some(),
         workdir_oid: conflict.workdir_oid.clone(),
+        sides: [stamp(&conflict.ancestor), stamp(&conflict.ours), stamp(&conflict.theirs)],
         titles: titles_of(conflict),
         hunk: 0,
     }
@@ -831,6 +915,40 @@ impl ConflictsModel {
 
     pub fn has_choices(&self) -> bool {
         self.files.iter().any(ConflictFile::has_choice)
+    }
+
+    pub fn kept_choices(&self) -> Result<Option<String>, Error> {
+        let kept: Vec<KeptChoice> = self
+            .files
+            .iter()
+            .filter(|file| file.has_choice())
+            .map(|file| KeptChoice {
+                path: file.path.clone(),
+                workdir_oid: file.workdir_oid.clone(),
+                sides: file.sides.clone(),
+                choice: file.choice_snapshot(),
+            })
+            .collect();
+        (!kept.is_empty())
+            .then(|| serde_json::to_string(&kept))
+            .transpose()
+            .map_err(|error| Error::Validation { reason: error.to_string() })
+    }
+
+    pub fn restore_choices(&mut self, kept: &str) -> Result<(), Error> {
+        let kept: Vec<KeptChoice> = serde_json::from_str(kept)
+            .map_err(|error| Error::Validation { reason: error.to_string() })?;
+        for file in self.files.iter_mut().filter(|file| !file.has_choice()) {
+            if let Some(saved) = kept.iter().find(|saved| {
+                saved.path == file.path
+                    && saved.workdir_oid == file.workdir_oid
+                    && saved.sides == file.sides
+                    && file.fits(&saved.choice)
+            }) {
+                file.restore_choice(&saved.choice);
+            }
+        }
+        Ok(())
     }
 
     pub fn carry_choices(&mut self, previous: &Self) -> Vec<String> {

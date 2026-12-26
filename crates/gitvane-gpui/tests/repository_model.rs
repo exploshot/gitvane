@@ -24,6 +24,7 @@ fn branch(name: &str, kind: RefKind, remote: Option<&str>, head: bool, ahead: u3
         target_sha: "0".repeat(40),
         is_head: head,
         upstream: None,
+        upstream_gone: None,
         ahead,
         behind: 0,
     }
@@ -88,8 +89,16 @@ fn data() -> RepositoryData {
         ],
         tags: Listing::Listed(vec!["v2".to_owned(), "v1".to_owned()]),
         remotes: vec![
-            RemoteEntry { name: "origin".to_owned(), sanitized_url: "u".to_owned() },
-            RemoteEntry { name: "backup".to_owned(), sanitized_url: "b".to_owned() },
+            RemoteEntry {
+                name: "origin".to_owned(),
+                sanitized_url: "u".to_owned(),
+                for_pull_request: false,
+            },
+            RemoteEntry {
+                name: "backup".to_owned(),
+                sanitized_url: "b".to_owned(),
+                for_pull_request: false,
+            },
         ],
         stashes: vec![stash(0, "wip login"), stash(1, "experiment")],
         worktrees: Listing::Listed(vec![
@@ -460,15 +469,7 @@ fn reconnect_remaps_every_repository_of_the_old_host_by_its_catalog_label() {
             Some(Path::new(after.endpoint()).to_path_buf())
         );
         assert_eq!(board.health(Path::new(after.endpoint())), None);
-        let absent = reconnected_repository(path, "absent", &event);
-        if before.endpoint() == event.endpoint() {
-            assert!(matches!(
-                absent,
-                Err(Error::RemoteCall { code: "remote_connect_invalid_catalog", .. })
-            ));
-        } else {
-            assert_eq!(absent.unwrap(), None);
-        }
+        assert_eq!(reconnected_repository(path, "absent", &event).unwrap(), None);
     }
     let unrelated = &other.repositories()[0];
     assert_eq!(

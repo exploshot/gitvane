@@ -17,6 +17,11 @@ pub const MARKDOWN_REMOTE_IMAGE_BLOCKED: &str = "Pictures in release notes are n
 static HOME: LazyLock<Option<std::path::PathBuf>> =
     LazyLock::new(|| std::env::var_os(HOME_VARIABLE).map(std::path::PathBuf::from));
 
+pub fn as_sentence(text: &str) -> String {
+    let first = text.chars().next().into_iter().flat_map(char::to_uppercase);
+    first.chain(text.chars().skip(1)).chain(['.']).collect()
+}
+
 pub fn home_relative(path: impl AsRef<std::path::Path>) -> String {
     let path = path.as_ref();
     let below = HOME
@@ -61,15 +66,4 @@ pub fn model_disabled_running(running: usize) -> String {
         super::DOT_SEPARATOR,
         super::model_count(running, super::MODEL_RUNNING)
     )
-}
-
-pub fn settings_invalid_detail(
-    path: impl std::fmt::Display,
-    line: Option<u32>,
-    reason: &str,
-) -> String {
-    match line {
-        Some(line) => format!("{path}:{line}: {reason}"),
-        None => format!("{path}: {reason}"),
-    }
 }

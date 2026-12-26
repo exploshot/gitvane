@@ -116,7 +116,7 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
         .on_drop::<RebaseDrag>(on_drop)
         .child(
             layout::inline(layout::LOOSE)
-                .h(gpui::px(theme::ROW_H_PX))
+                .h(gpui::px(theme::sized(theme::ROW_H_PX)))
                 .child(div().w(px(theme::REBASE_ACTION_WIDTH_PX)).flex_shrink_0().child(
                     dropdown_host(
                         rebase_step_id(row.index),

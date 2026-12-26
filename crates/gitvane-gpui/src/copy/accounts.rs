@@ -98,7 +98,7 @@ pub const ACCOUNT_FORM_INCOMPLETE: &str = "The connection form is incomplete";
 pub const ACCOUNT_FORM_GROUP: &str = "settings-account-form";
 #[cfg(target_os = "macos")]
 pub const ACCOUNT_CREDENTIAL_WAITING: &str = "macOS is asking whether GitVane may read your saved \
-    sign-in. Choose Always Allow. This comes once after each update of a test version.";
+    sign-in. Choose Always Allow. This comes once after each update.";
 #[cfg(not(target_os = "macos"))]
 pub const ACCOUNT_CREDENTIAL_WAITING: &str = "Your keyring is asking before GitVane may read your \
     saved sign-in. Answer it, for example with your keyring password.";
@@ -216,3 +216,13 @@ pub fn credential_note(reason: CredentialStoreUnavailableReason) -> &'static str
 }
 
 pub const ACCOUNT_GITVANE_WATCH_FAILED: &str = "GitVane account updates stopped";
+
+pub const TOKEN_EXPIRED: &str = "Token expired or revoked";
+pub const TOKEN_EXPIRES_SOON: &str = "Token expires soon";
+pub const TOKEN_EXPIRY_UNKNOWN: &str = "Token expiry date unknown";
+pub const TOKEN_EXPIRY_UNREAD: &str = "Token expiry not read";
+pub const TOKEN_REPLACE_STEP: &str = "Create a new token and sign in again.";
+
+pub fn token_expires(day: impl std::fmt::Display) -> String {
+    format!("Token expires {day}")
+}

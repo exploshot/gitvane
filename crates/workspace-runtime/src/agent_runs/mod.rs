@@ -104,6 +104,7 @@ mod dispatch;
 mod egress;
 mod inbox;
 mod isolation;
+mod kept;
 mod live_log;
 mod output;
 mod queries;
@@ -121,6 +122,7 @@ pub use choice::{
 pub use egress::*;
 use inbox::*;
 pub use isolation::IsolationPreflight;
+pub use kept::KeptRow;
 use live_log::{LiveLog, LiveLogs, LogStream};
 pub use output::*;
 

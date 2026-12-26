@@ -221,8 +221,11 @@ async fn remote_session_remotes_resolve_connected_ci_repository() {
         SpendCaller::Cli,
     )
     .await;
-    let remotes =
-        vec![RemoteEntry { name: "origin".to_owned(), sanitized_url: REMOTE_URL.to_owned() }];
+    let remotes = vec![RemoteEntry {
+        name: "origin".to_owned(),
+        sanitized_url: REMOTE_URL.to_owned(),
+        for_pull_request: false,
+    }];
     assert_eq!(remotes.len(), 1);
     let linked = gitvane_cli::commands::insights::linked_remote_account(&sql, &service, &remotes)
         .await

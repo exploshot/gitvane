@@ -147,7 +147,7 @@ fn attachment_rows(form: &FeedbackForm, props: &FeedbackDialogProps) -> Vec<AnyE
 
 fn log_preview(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div {
     let lines = form.log_lines();
-    let window = scrolled_rows(props.log_scroll, lines.len(), theme::LOG_ROW_PX);
+    let window = scrolled_rows(props.log_scroll, lines.len(), theme::sized(theme::LOG_ROW_PX));
     let rows = lines[window.clone()]
         .iter()
         .map(|line| log_row(SharedString::from(line.clone())).into_any_element())
@@ -165,7 +165,7 @@ fn log_preview(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div {
                 props.log_scroll,
                 lines.len(),
                 window,
-                theme::LOG_ROW_PX,
+                theme::sized(theme::LOG_ROW_PX),
                 rows,
             )),
     )

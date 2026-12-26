@@ -191,8 +191,8 @@ pub use dependency_sidebar::{DependencySidebar, dependency_sidebar};
 pub use diff_viewer::{
     AgentMarkers, BlameTools, ChoiceAction, CloseAction, ComposerBuilder, DependencyLens,
     DiffTools, DiffViewer, FileText, FocusAction, HunkAction, HunkStepAction, LayoutAction,
-    LfsDownloadAction, LineAction, LineMenuAction, LineNotes, ModeAction, ReviewMarkControl,
-    diff_viewer, revert_hunk_action, step_hunk,
+    LfsDownloadAction, LineAction, LineMenuAction, LineNotes, ModeAction, Relation,
+    ReviewMarkControl, diff_viewer, revert_hunk_action, step_hunk,
 };
 pub use discard_confirmation::{
     consequence_confirmation, consequence_confirmation_without_shortcut, danger_panel,
@@ -228,8 +228,8 @@ pub use local_review::{
     LocalReviewHandler, LocalReviewWorkspace, local_review_workspace, review_thread,
 };
 pub use management::{
-    ManagementForm, ManagementHandler, confirmation_card, health_base_picker, management_form,
-    management_panel, management_toolbar,
+    ManagementForm, ManagementHandler, confirmation_card, health_base_picker, issue_branch_panel,
+    management_form, management_panel, management_toolbar,
 };
 pub use message_list::message_list;
 pub use modal_overlay::{
@@ -295,7 +295,8 @@ pub use repository_pull_requests::{
 pub use repository_recovery::{RecoveryHandlers, RecoveryNotice, repository_recovery};
 pub use repository_row::{RepositoryRowHandlers, repository_row};
 pub use repository_settings::{
-    RepositorySettingsHandler, lfs_address_group, repository_settings_panel, tracker_group,
+    RepositorySettingsHandler, agent_kept_group, lfs_address_group, repository_settings_panel,
+    tracker_group,
 };
 pub use repository_sidebar::{
     FetchRemote, OpenHeaderMenu, RowAction, SectionActionHandler, SelectRef, SidebarActions,

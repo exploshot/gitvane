@@ -35,6 +35,24 @@ pub const PR_REVIEWER_READ_ONLY: &str = "You need write access to request review
 pub const PR_ACTION_BUTTON_SQUASH: &str = "Squash and merge";
 pub const PR_ACTION_BUTTON_REBASE: &str = "Rebase and merge";
 pub const PR_ACTION_MERGE_METHODS: &str = "Merge method";
+pub const PR_FAST_FORWARD_MERGE: &str = "Fast-forward merge";
+pub const PR_MERGE_WHEN_PIPELINE: &str = "Merge when pipeline succeeds";
+pub const PR_SQUASH_WHEN_PIPELINE: &str = "Squash when pipeline succeeds";
+pub const PR_CANCEL_AUTO_MERGE: &str = "Cancel auto-merge";
+pub const PR_ADD_TO_TRAIN: &str = "Add to merge train";
+pub const PR_GITLAB_TRAIN_WARNING: &str =
+    "GitLab adds the merge request to the merge train, which merges it after its pipeline passes.";
+pub const PR_SKIP_TRAIN: &str = "Merge now, past the train";
+pub const PR_SKIP_TRAIN_SQUASH: &str = "Squash and merge now, past the train";
+pub const PR_SKIP_TRAIN_WARNING: &str = "GitLab merges at once, without testing this change together with the changes on the merge \
+     train. The target branch may break.";
+pub const PR_GITLAB_MERGE_WARNING: &str = "GitLab merges the merge request into its target branch.";
+pub const PR_GITLAB_AUTO_WARNING: &str =
+    "GitLab merges the merge request when the pipeline succeeds. This may happen immediately.";
+pub const PR_GITLAB_CANCEL_WARNING: &str =
+    "GitLab stops waiting for the pipeline and leaves the merge request open.";
+pub const PR_TOKEN_READ_ONLY: &str =
+    "This account's token is read-only; connect it again with write access to act here.";
 pub const PR_ADMIN_MERGE: &str = "Merge as admin";
 pub const PR_ADMIN_MERGE_SQUASH: &str = "Squash and merge as admin";
 pub const PR_ADMIN_MERGE_REBASE: &str = "Rebase and merge as admin";
@@ -202,5 +220,5 @@ pub const PR_DISABLE_WARNING: &str =
 pub const PR_ENQUEUE_WARNING: &str =
     "GitHub will use the queue’s merge method and merge when the required checks pass.";
 pub const PR_DEQUEUE_WARNING: &str = "GitHub will remove this pull request from the merge queue.";
-pub const PR_SCHEDULE_JOB: &str = "Updating GitHub merge settings";
-pub const PR_SCHEDULE_FAILED: &str = "Could not update GitHub merge settings";
+pub const PR_SCHEDULE_JOB: &str = "Updating merge settings";
+pub const PR_SCHEDULE_FAILED: &str = "Could not update merge settings";

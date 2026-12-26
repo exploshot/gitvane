@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use shared_errors::{AgentRunError, CompanionRejection, Error, FlowRejection, Result};
+use shared_errors::{
+    AgentRunError, CompanionRejection, Error, FlowRejection, Result, RunHostUnavailableReason,
+};
 use shared_types::account_registry::{AccountId, AccountRegistry, AccountToolKind};
 use shared_types::agent_runtime::{AgentRun, AgentRunId};
 use shared_types::companion::{
@@ -326,6 +328,12 @@ pub(super) fn agent_refusal(error: Error) -> Error {
         }
         Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }
         | Error::RepositoryLeaseBusy { .. } => CompanionRejection::RepositoryBusy,
+        Error::AgentRunHostUnavailable { reason: RunHostUnavailableReason::Starting } => {
+            CompanionRejection::HostStarting
+        }
+        Error::AgentRunHostUnavailable { reason: RunHostUnavailableReason::StoreBusy } => {
+            CompanionRejection::HostBusy
+        }
         Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }
         | Error::Flow { reason: FlowRejection::ExecutionChanged } => {
             CompanionRejection::StateChanged

@@ -37,7 +37,7 @@ pub fn order_circle(order: u32) -> Div {
         .rounded_full()
         .bg(palette.accent_bg.rgba())
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_size(px(theme::TYPE_CAPTION_PX))
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(palette.accent))
         .child(SharedString::from(order.to_string()))

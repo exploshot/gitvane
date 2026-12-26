@@ -81,6 +81,7 @@ pub use graph_insights::{
     CachedCommitHeat, GraphDateBins, get_commit_heat, graph_date_map, graph_date_selection,
     put_commit_heat,
 };
+mod conflict_choices;
 mod dependency_inventory_cache;
 mod dependency_policy;
 mod explain_cache;
@@ -105,9 +106,10 @@ mod repository_command_options;
 mod repository_settings;
 mod settings_file;
 pub use settings_file::{
-    SETTINGS_FILE_NAME, SavedSettings, SettingsMigrationFailure, SettingsMigrationReport,
-    configured_microvm_scratch_root_in, global_path as global_settings_path,
-    repository_path as repository_settings_path,
+    SETTINGS_FILE_NAME, SavedSettings, SettingsCondition, SettingsMigrationFailure,
+    SettingsMigrationReport, aside_path as settings_aside_path, configured_microvm_scratch_root_in,
+    global_path as global_settings_path, repository_path as repository_settings_path,
+    settings_condition, start_default_settings,
 };
 mod pull_request_issue_links;
 mod pull_request_snapshot;
@@ -131,8 +133,11 @@ pub use automatic_review::{
     mark_review_finding_not_useful, put_default_review_settings, put_repository_review_settings,
     reopen_automatic_review, start_automatic_review, update_automatic_review, with_user_marks,
 };
+pub use conflict_choices::{get_conflict_choices, put_conflict_choices};
 pub use dependency_policy::{get_dependency_policy_state, update_dependency_policy_state};
-pub use durable_engine::DURABLE_ENGINE_FILE_NAME;
+pub use durable_engine::{
+    DURABLE_ENGINE_FILE_NAME, copy_durable_store, durable_store_holders, restore_durable_store,
+};
 pub use legacy_state_notice::{
     LEGACY_STATE_FILE_NAME, LEGACY_STATE_MARKER_FILE_NAME, LegacyStateDiscarded,
     legacy_state_present, take_legacy_state_notice,

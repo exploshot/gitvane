@@ -1,4 +1,5 @@
 use super::*;
+use crate::jobs::is_endpoint_unsupported;
 
 impl RepositoryView {
     pub fn set_recents(&mut self, recents: Vec<RowView>, cx: &mut Context<Self>) {
@@ -122,7 +123,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         self.open_probe.mark(REPOSITORY_APPLY_LOAD_EVENT);
-        let toolbar_height = self.first_visible_anchor().map(|_| self.operation_toolbar_height(cx));
+        let toolbar_height = self.held_toolbar_height(cx);
         self.data_revision += 1;
         self.state = match self.loads.resolve(generation, outcome) {
             LoadEffect::Stale => return,
@@ -248,11 +249,7 @@ impl RepositoryView {
                 RepositoryState::Failed(detail)
             }
         };
-        if let Some(toolbar_height) = toolbar_height {
-            let toolbar_shift = self.operation_toolbar_height(cx) - toolbar_height;
-            let offset = self.graph_scroll.offset();
-            self.graph_scroll.set_offset(gpui::point(offset.x, offset.y - px(toolbar_shift)));
-        }
+        self.keep_rows_under_toolbar(toolbar_height, cx);
         self.sync_graph_worktrees();
         self.sync_operation_job(cx);
         self.refresh_fetch_status(cx);
@@ -342,9 +339,33 @@ impl RepositoryView {
     }
 
     fn apply_listings(&mut self, listings: DeferredListings, cx: &mut Context<Self>) {
-        let DeferredListings { tags, worktrees, submodules } = listings;
+        let DeferredListings { tags, worktrees, submodules, history_cut, push_target } = listings;
+        if !push_target.as_ref().is_err_and(is_superseded) {
+            self.commands.set_push_target(push_target);
+        }
+        match history_cut {
+            Ok(cut) => self.shallow = !cut.is_empty(),
+            Err(error) if is_superseded(&error) || is_endpoint_unsupported(&error) => {}
+            Err(error) => self.report_operation_error(copy::HISTORY_CUT_LOAD_FAILED, &error, cx),
+        }
         let repository = Some(self.repository_label.clone());
+        let truncated = tags.listed().is_some_and(|tags| tags.len() == git_engine::TAG_LIST_LIMIT);
         self.messages.update(cx, |messages, cx| {
+            if truncated {
+                let key = MessageKey {
+                    group: git_engine::TAGS_TRUNCATED_NOTICE.to_owned(),
+                    kind: MessageKind::RepositoryTagsFailed,
+                    code: repository.as_ref().map(ToString::to_string),
+                };
+                let severity = MessageSeverity::Warning;
+                messages.push_keyed_severity(
+                    key,
+                    severity,
+                    git_engine::TAGS_TRUNCATED_NOTICE,
+                    None,
+                    cx,
+                );
+            }
             let reports = [
                 (
                     TAGS_MESSAGE_GROUP,
@@ -372,6 +393,12 @@ impl RepositoryView {
             }
         });
         let superseded = tags.superseded() || worktrees.superseded() || submodules.superseded();
+        if let (RepositoryState::Ready(data), Some(now)) = (&self.state, submodules.listed())
+            && let Some(earlier) = data.submodules.listed()
+        {
+            let moved = now.repinned(earlier);
+            self.report_left_behind(moved, cx);
+        }
         self.data_revision += 1;
         let RepositoryState::Ready(data) = &mut self.state else {
             return;
@@ -486,7 +513,9 @@ impl RepositoryView {
             self.open_probe.first_page_applied();
             self.reorder_due = true;
             if self.watch_settled {
-                self.refresh_working(cx);
+                if !std::mem::take(&mut self.working_early) {
+                    self.refresh_working(cx);
+                }
                 self.load_listings(cx);
             }
             self.load_deferred_open(cx);
@@ -745,7 +774,7 @@ impl RepositoryView {
     }
 
     fn first_visible_anchor(&self) -> Option<ScrollAnchor> {
-        let row = scrolled_top(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
+        let row = scrolled_top(&self.graph_scroll, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         if self.graph_scroll.offset().y >= px(0.0) {
             return None;
         }
@@ -754,14 +783,27 @@ impl RepositoryView {
         Some(ScrollAnchor { sha, row })
     }
 
+    pub(super) fn held_toolbar_height(&self, cx: &App) -> Option<f32> {
+        self.first_visible_anchor().map(|_| self.operation_toolbar_height(cx))
+    }
+
+    pub(super) fn keep_rows_under_toolbar(&self, held: Option<f32>, cx: &App) {
+        if let Some(held) = held {
+            let shift = self.operation_toolbar_height(cx) - held;
+            let offset = self.graph_scroll.offset();
+            self.graph_scroll.set_offset(gpui::point(offset.x, offset.y - px(shift)));
+        }
+    }
+
     pub(super) fn held_anchor(&self) -> Option<ScrollAnchor> {
         let first = self.first_visible_anchor()?;
         self.selected_anchor().or(Some(first))
     }
 
     pub(super) fn selected_anchor(&self) -> Option<ScrollAnchor> {
-        let top = scrolled_top(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
-        let shown = top..top + viewport_rows(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
+        let top = scrolled_top(&self.graph_scroll, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
+        let shown =
+            top..top + viewport_rows(&self.graph_scroll, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         let sha = self.graph_selected.clone()?;
         let row = self.graph.display_index(&sha).filter(|row| shown.contains(row))?;
         Some(ScrollAnchor { sha, row })
@@ -771,7 +813,8 @@ impl RepositoryView {
         let Some(row) = self.graph.display_index(&anchor.sha) else {
             return;
         };
-        let shift = px((row as f32 - anchor.row as f32) * theme::COMMIT_ROW_HEIGHT_PX);
+        let shift =
+            px((row as f32 - anchor.row as f32) * theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         self.graph_scroll.set_offset(gpui::point(px(0.0), self.graph_scroll.offset().y - shift));
     }
 
@@ -792,6 +835,7 @@ impl RepositoryView {
         self.ownership_subscription = None;
         self.ownership.reset();
         self.cancel_flights(cx);
+        self.working_early = false;
         self.forget_worktree_reads(cx);
         self.divergence_requested.clear();
         self.diff.reset();
@@ -846,6 +890,14 @@ impl RepositoryView {
             self.refresh_working(cx);
             self.load_listings(cx);
         }
+        self.read_working_early(cx);
+    }
+
+    pub(super) fn read_working_early(&mut self, cx: &mut Context<Self>) {
+        if self.open_deferred && !matches!(self.state, RepositoryState::Unavailable(_)) {
+            self.working_early = true;
+            self.refresh_working(cx);
+        }
     }
 
     pub(crate) fn refresh_impact(
@@ -853,6 +905,7 @@ impl RepositoryView {
         impact: &RepositoryWatchImpact,
         cx: &mut Context<Self>,
     ) {
+        self.working_early &= !impact.touches_checkout();
         if self.background {
             self.held_impact.merge(impact.clone());
             return;

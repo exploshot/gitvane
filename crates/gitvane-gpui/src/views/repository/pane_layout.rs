@@ -225,6 +225,7 @@ impl RepositoryView {
         let on_mode: ModeAction = Self::bind(&entity, Self::set_diff_mode);
         let on_history = Self::view_action(&entity, Self::toggle_history);
         let on_blame = Self::view_action(&entity, Self::toggle_blame);
+        let on_switch_basis = Self::view_action(&entity, Self::switch_compare_basis);
         let on_blame_hover = Self::blame_hover_action(&entity);
         let picture_of = |email: &str| self.graph.picture_of(email);
         let blame_card = self.blame_card_host(cx);
@@ -311,10 +312,13 @@ impl RepositoryView {
             relation: self
                 .range_files()
                 .filter(|_| self.shown_slot() == DiffSlot::History)
-                .and_then(CompareFiles::old_is_ancestor)
-                .map(|ancestor| match ancestor {
-                    true => copy::COMPARE_OLD_IS_ANCESTOR,
-                    false => copy::COMPARE_OLD_NOT_ANCESTOR,
+                .and_then(|range| Some((range.old_is_ancestor()?, range.basis()?)))
+                .map(|(ancestor, basis)| match ancestor {
+                    true => Relation { label: copy::COMPARE_OLD_IS_ANCESTOR, switch: None },
+                    false => Relation {
+                        label: basis.label(),
+                        switch: basis.other().map(|other| (other.label(), &on_switch_basis)),
+                    },
                 }),
             on_lfs_download: &on_lfs_download,
         };
@@ -674,7 +678,7 @@ impl RepositoryView {
             .justify_between()
             .gap(px(theme::SPACE_8_PX))
             .px(px(theme::SPACE_8_PX))
-            .min_h(px(theme::CONTROL_H_LG_PX))
+            .min_h(px(theme::sized(theme::CONTROL_H_LG_PX)))
             .child(start)
             .child(self.toolbar_actions(compact, cx))
     }
@@ -691,12 +695,14 @@ impl RepositoryView {
             FindScope::Files if files > 0 => {
                 copy::find_counter(Some(self.code_search.selected()), files).into()
             }
-            FindScope::Commits | FindScope::Files | FindScope::History => SharedString::default(),
+            FindScope::Commits | FindScope::Files | FindScope::History | FindScope::Filtered => {
+                SharedString::default()
+            }
         };
         let stepping = match scope {
             FindScope::Commits => !found.is_empty(),
             FindScope::Files => files > 0,
-            FindScope::History => false,
+            FindScope::History | FindScope::Filtered => false,
         };
         let on_find_key = cx.listener(|this, event: &KeyDownEvent, window, cx| {
             match find_key(&event.keystroke) {
@@ -710,6 +716,7 @@ impl RepositoryView {
                         FindScope::Commits => this.step_find(forward, cx),
                         FindScope::Files => this.submit_file_search(cx),
                         FindScope::History => this.run_code_search(cx),
+                        FindScope::Filtered => this.run_filtered_history(cx),
                     }
                 }
                 None if this.code_search.scope() == FindScope::Files => {
@@ -765,6 +772,17 @@ impl RepositoryView {
                             }),
                         )
                         .hint(copy::CODE_SEARCH_PLACEHOLDER),
+                    )
+                    .child(
+                        mode_pill(
+                            COMMIT_FILTER_SCOPE_ID,
+                            copy::COMMIT_FILTER_SCOPE,
+                            scope == FindScope::Filtered,
+                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.select_find_scope(FindScope::Filtered, cx)
+                            }),
+                        )
+                        .hint(copy::FILTER_SEARCH_PLACEHOLDER),
                     ),
                 find_counter,
                 stepping,
@@ -970,6 +988,7 @@ impl RepositoryView {
         let branch_drop = self.branch_drop_wiring(&entity);
         let on_agent_run: RunOpen = Self::view_run(&entity);
         let branch_target = self.management.branch_form_sha();
+        let on_command: CommandHandler = Self::bind(&entity, Self::command_action);
         let history = commit_graph(
             &CommitGraph {
                 model: &self.graph,
@@ -1007,8 +1026,10 @@ impl RepositoryView {
                 }),
                 bisect: self.bisect_marks(),
                 agent_marks: &self.agent_marks,
+                shallow: self.shallow,
             },
             &CommitGraphHandlers {
+                on_command: &on_command,
                 on_select: &on_commit,
                 on_menu: &on_menu,
                 on_uncommitted: &on_uncommitted,
@@ -1056,9 +1077,9 @@ impl RepositoryView {
         let window = scrolled_rows(
             &self.graph_scroll,
             self.graph.display_len(),
-            theme::COMMIT_ROW_HEIGHT_PX,
+            theme::sized(theme::COMMIT_ROW_HEIGHT_PX),
         );
-        let viewport = viewport_rows(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
+        let viewport = viewport_rows(&self.graph_scroll, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         let settled = self.revealing.is_none();
         if self.graph.wants_more(window.end, viewport, self.find.query(), settled) {
             self.load_page(cx);

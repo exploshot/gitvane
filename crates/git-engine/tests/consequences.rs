@@ -250,6 +250,22 @@ fn rewrite_range(fixture: &Fixture) -> DestructiveOperation {
 }
 
 #[test]
+fn a_rewrite_names_empty_and_lower_stacked_branches() {
+    let fixture = Fixture::new("rewrite-stacked");
+    for (name, at) in
+        [("lower", fixture.middle), ("empty-child", fixture.tip), ("below", fixture.base)]
+    {
+        fixture.repo.branch(name, &fixture.repo.find_commit(at).unwrap(), false).unwrap();
+    }
+    let tagged = fixture.repo.find_object(fixture.tip, None).unwrap();
+    fixture.repo.tag_lightweight("v1", &tagged, false).unwrap();
+    let operation = rewrite_range(&fixture);
+    let preview = preview_destructive_operation(fixture.repo_path(), &operation, &|| Ok(()))
+        .expect("preview");
+    assert_eq!(preview.branches_above, ["empty-child", "lower"]);
+}
+
+#[test]
 fn rewrite_counts_multiple_remotes_and_ignores_missing_reference() {
     let fixture = Fixture::new("rewrite-remotes");
     for (remote, tip) in [("origin", fixture.middle), ("fork", fixture.tip)] {

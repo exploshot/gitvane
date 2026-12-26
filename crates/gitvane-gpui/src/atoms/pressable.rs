@@ -8,6 +8,7 @@ use gpui::{
     Role, SharedString, Stateful, Window, rgb,
 };
 
+use crate::element_ids::{KEY_ENTER, KEY_SPACE};
 use crate::theme;
 
 pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -46,6 +47,17 @@ pub fn named(element: Stateful<Div>, role: Role, name: impl Into<SharedString>) 
     element.role(role).aria_label(name)
 }
 
+pub fn control(
+    element: Div,
+    id: impl Into<ElementId>,
+    role: Role,
+    name: impl Into<SharedString>,
+    on_click: Option<ClickHandler>,
+) -> Stateful<Div> {
+    let enabled = on_click.is_some();
+    named(pressable(element, id, on_click), role, name).when(enabled, keyboard_row)
+}
+
 pub fn action_click<A: Clone + 'static>(
     handler: &ActionHandler<A>,
     action: A,
@@ -79,7 +91,8 @@ pub fn control_chrome(button: Stateful<Div>, enabled: bool) -> Stateful<Div> {
 }
 
 pub fn focus_ring(button: Stateful<Div>, focus: &FocusHandle) -> Stateful<Div> {
-    button.track_focus(focus).focus_visible(|style| style.shadow(vec![theme::focus_ring_shadow()]))
+    own_activation(button.track_focus(focus))
+        .focus_visible(|style| style.shadow(vec![theme::focus_ring_shadow()]))
 }
 
 pub fn keyboard_row(row: Stateful<Div>) -> Stateful<Div> {
@@ -87,7 +100,21 @@ pub fn keyboard_row(row: Stateful<Div>) -> Stateful<Div> {
 }
 
 pub fn tab_reachable(button: Stateful<Div>) -> Stateful<Div> {
-    button
+    focus_stop(own_activation(button))
+}
+
+fn own_activation(button: Stateful<Div>) -> Stateful<Div> {
+    button.on_key_down(|event, _, cx| {
+        let stroke = &event.keystroke;
+        let activates = matches!(stroke.key.as_str(), KEY_ENTER | KEY_SPACE);
+        if activates && !stroke.modifiers.modified() {
+            cx.stop_propagation();
+        }
+    })
+}
+
+pub fn focus_stop(element: Stateful<Div>) -> Stateful<Div> {
+    element
         .focusable()
         .tab_stop(true)
         .focus_visible(|style| style.shadow(vec![theme::focus_ring_shadow()]))
@@ -110,7 +137,9 @@ impl FocusRing {
     }
 
     pub fn wrap(&self, button: Stateful<Div>, id: &SharedString, cx: &App) -> Stateful<Div> {
-        focus_ring(button, &self.handle(id, cx))
+        let handle = self.handle(id, cx);
+        focus_ring(button, &handle)
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&handle, cx))
     }
 
     pub fn wrap_static(&self, button: Stateful<Div>, id: &'static str, cx: &App) -> Stateful<Div> {

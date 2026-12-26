@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    fs::{self, File},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, OnceLock, Weak},
 };
@@ -8,13 +9,45 @@ use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::Result;
 
 use crate::engine::{
-    DEFAULT_COMMIT_LIMITS, Engine, Keyspace, Record, RecordKey, RecordVersion, ResilientEngine,
-    Snapshot, WriteSet,
+    DEFAULT_COMMIT_LIMITS, Engine, Keyspace, PeerDirectory, Record, RecordKey, RecordVersion,
+    ResilientEngine, Snapshot, WriteSet, format_marker_path,
 };
 use crate::error::store_failure;
 use crate::sql::subjects::STORE_SUBJECT;
 
 pub const DURABLE_ENGINE_FILE_NAME: &str = "durable.engine.redb";
+const RESTORING_SUFFIX: &str = ".restoring";
+const NOT_RESTORED: &str = "store copy not restored";
+
+fn durable_path(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join(DURABLE_ENGINE_FILE_NAME)
+}
+
+pub fn copy_durable_store(app_data_dir: &Path, destination: &Path) -> Result<()> {
+    registry_open(&durable_path(app_data_dir))?.copy_to(destination)
+}
+
+pub fn durable_store_holders(app_data_dir: &Path) -> Result<Vec<u32>> {
+    let peers = PeerDirectory::beside(&durable_path(app_data_dir)).read()?;
+    Ok(peers.into_iter().map(|peer| peer.process_id).collect())
+}
+
+pub fn restore_durable_store(app_data_dir: &Path, copy: &Path, backup: &Path) -> Result<()> {
+    let failed = |_| store_failure("restore", STORE_SUBJECT, NOT_RESTORED);
+    let current = durable_path(app_data_dir);
+    let marker = format_marker_path(&current);
+    let mut staging = current.clone().into_os_string();
+    staging.push(RESTORING_SUFFIX);
+    fs::copy(copy, &staging).map_err(failed)?;
+    File::open(&staging).and_then(|file| file.sync_all()).map_err(failed)?;
+    fs::create_dir_all(backup).map_err(failed)?;
+    fs::hard_link(&current, durable_path(backup)).map_err(failed)?;
+    if marker.try_exists().map_err(failed)? {
+        fs::rename(&marker, format_marker_path(&durable_path(backup))).map_err(failed)?;
+    }
+    fs::rename(&staging, &current).map_err(failed)?;
+    File::open(app_data_dir).and_then(|folder| folder.sync_all()).map_err(failed)
+}
 
 type EngineRegistry = HashMap<PathBuf, Weak<Engine>>;
 

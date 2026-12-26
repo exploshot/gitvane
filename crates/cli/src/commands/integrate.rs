@@ -259,12 +259,13 @@ fn preview_text(preview: &BranchIntegrationPreview, now: i64) -> String {
 
 async fn integrate(target: &Target, request: BranchIntegrationRequest) -> Result<Output, Failure> {
     if request.operation == BranchIntegrationOperation::Rebase {
-        super::git::warn_rewrite(
+        super::git::warn_rewrite_of(
             target,
             shared_types::DestructiveOperation::RewriteRange {
                 upstream_oid: Some(request.expected_target_oid.clone()),
                 head_oid: request.expected_source_oid.clone(),
             },
+            Some(&request.source_ref),
             true,
         )
         .await?;

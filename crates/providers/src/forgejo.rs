@@ -5,6 +5,7 @@ use reqwest::Url;
 use serde_json::{Value, json};
 use shared_errors::{Error, Result};
 use shared_types::IssueRelation;
+use shared_types::ci_runs::{CiRunFilter, CiRunState};
 use shared_types::forge_repository::ForgeRepositoryQuery;
 use shared_types::provider::{
     ProviderIssue, ProviderIssueState, ProviderMergeMethod, ProviderMergeMode,
@@ -26,6 +27,7 @@ use crate::github::{
 use crate::provider_issues::{github_issue, referenced_issue};
 use crate::transport::{
     ApiClient,
+    conditional::ConditionalFetch,
     origin::{FORGEJO_REST_SUFFIX, InstanceOrigin},
     pagination::{Page, PageCursor},
 };
@@ -36,6 +38,8 @@ const INVALID_FORGEJO_ORIGINS: &str = "Forgejo API origin must match the web ori
 const UNKNOWN_DRAFT_PREFIX: &str =
     "the title carries no known draft prefix. Change the title on the Forgejo page.";
 const DRAFT_TITLE_ONLY: &str = "the title is only a draft prefix. Give the pull request a title.";
+const NO_FAILED_RUN: &str =
+    "Forgejo has no failed Actions run for this head. An outside check is rerun where it runs.";
 const LABELS_NOT_SET: &str = "Forgejo did not set these labels";
 const LABEL_SEPARATOR: &str = ", ";
 const SCHEDULED_MERGE_EVENT: &str = "pull_scheduled_merge";
@@ -246,11 +250,7 @@ impl ForgejoAdapter {
         body: &str,
         draft: bool,
     ) -> Result<WriteOutcome<ChangeRequest>> {
-        let title = if draft && pre_send(ready_title(title))?.is_none() {
-            format!("{DRAFT_TITLE_PREFIX}{title}")
-        } else {
-            title.to_owned()
-        };
+        let title = pre_send(retitled(title.to_owned(), draft))?;
         self.rest
             .create_change_request(repository, source_branch, target_branch, &title, body, draft)
             .await
@@ -265,11 +265,7 @@ impl ForgejoAdapter {
         body: &str,
         draft: bool,
     ) -> Result<WriteOutcome<ChangeRequest>> {
-        let title = if draft && pre_send(ready_title(title))?.is_none() {
-            format!("{DRAFT_TITLE_PREFIX}{title}")
-        } else {
-            title.to_owned()
-        };
+        let title = pre_send(retitled(title.to_owned(), draft))?;
         self.rest
             .create_fork_change_request(repository, head, target_branch, &title, body, draft)
             .await
@@ -327,6 +323,7 @@ impl ForgejoAdapter {
             mode: if ready { ProviderMergeMode::Direct } else { ProviderMergeMode::Blocked },
             methods,
             admin_direct: false,
+            ..Default::default()
         })
     }
 
@@ -344,6 +341,9 @@ impl ForgejoAdapter {
         let (pull, current) = pre_send(self.pull_at(repository, number, expected_head).await)?;
         let client = self.client();
         match request {
+            ActionRequest::RerunFailed => {
+                self.rerun_failed_runs(repository, &current.head_oid).await
+            }
             ActionRequest::Shared => pre_send(Err(unsupported_action())),
             ActionRequest::Merge(method) => {
                 let path = extended(&pull, &["merge"]);
@@ -396,6 +396,46 @@ impl ForgejoAdapter {
         }
     }
 
+    async fn rerun_failed_runs(
+        &self,
+        repository: &RepositoryIdentity,
+        head: &str,
+    ) -> Result<WriteOutcome<()>> {
+        let filter = CiRunFilter {
+            commit: Some(head.to_owned()),
+            state: Some(CiRunState::Failure),
+            ..CiRunFilter::default()
+        };
+        let listed = pre_send(self.ci_runs(repository, &filter, 1, None).await)?;
+        let ConditionalFetch::Fresh { value, .. } = listed else {
+            return pre_send(Err(wire::rejected("workflow run list")));
+        };
+        if value.runs.is_empty() {
+            return pre_send(Err(wire::invalid(NO_FAILED_RUN)));
+        }
+        let total = value.runs.len();
+        let mut faulted = None;
+        for (restarted, run) in value.runs.iter().enumerate() {
+            let stopped = match self.ci_rerun(repository, &run.id).await {
+                Ok(WriteOutcome::Confirmed(())) => continue,
+                Ok(WriteOutcome::ConfirmedWithFault { fault, .. }) => {
+                    faulted = Some(fault);
+                    continue;
+                }
+                Ok(outcome) if restarted == 0 => return Ok(outcome),
+                Err(error) if restarted == 0 => return Err(error),
+                Ok(WriteOutcome::Uncertain { detail }) => detail,
+                Err(error) => error.to_string(),
+            };
+            let detail = format!("Restarted {restarted} of {total} runs, then: {stopped}");
+            return Ok(WriteOutcome::Uncertain { detail });
+        }
+        Ok(match faulted {
+            Some(fault) => WriteOutcome::ConfirmedWithFault { value: (), fault },
+            None => WriteOutcome::Confirmed(()),
+        })
+    }
+
     pub async fn assignable_reviewers(
         &self,
         repository: &RepositoryIdentity,
@@ -432,6 +472,7 @@ enum ActionRequest {
     SetLabels(Vec<String>),
     Draft(bool),
     Text { title: String, body: String },
+    RerunFailed,
 }
 
 impl ActionRequest {
@@ -462,8 +503,8 @@ impl ActionRequest {
             },
             ProviderPullRequestAction::MarkReady => Self::Draft(false),
             ProviderPullRequestAction::ConvertToDraft => Self::Draft(true),
-            ProviderPullRequestAction::RerunFailedChecks
-            | ProviderPullRequestAction::RerunJob { .. }
+            ProviderPullRequestAction::RerunFailedChecks => Self::RerunFailed,
+            ProviderPullRequestAction::RerunJob { .. }
             | ProviderPullRequestAction::EnableAutoMerge { .. }
             | ProviderPullRequestAction::DisableAutoMerge
             | ProviderPullRequestAction::Enqueue

@@ -164,6 +164,13 @@ pub struct DiffLineView {
     pub text: SharedString,
     pub emphasis: Emphasis,
     pub run_head: bool,
+    pub clipped: bool,
+}
+
+impl DiffLineView {
+    pub fn line_key(&self) -> (usize, bool, Option<u32>) {
+        (self.file, self.new_lineno.is_none(), self.new_lineno.or(self.old_lineno))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -555,8 +562,15 @@ pub fn uasset_preview(
 
 pub(super) fn path_title(old_path: &Option<String>, new_path: &Option<String>) -> String {
     match (old_path, new_path) {
-        (Some(old), Some(new)) if old != new => format!("{old}{}{new}", copy::SPACED_ARROW),
-        _ => current_path(old_path, new_path),
+        (Some(old), Some(new)) if old != new => {
+            format!(
+                "{}{}{}",
+                git_engine::shown_path(old),
+                copy::SPACED_ARROW,
+                git_engine::shown_path(new)
+            )
+        }
+        _ => git_engine::shown_path(&current_path(old_path, new_path)),
     }
 }
 
@@ -640,6 +654,25 @@ fn revert_blocked(file: &DiffFile) -> Option<&'static str> {
         Some(LfsBlobStatus::NotDownloaded { .. }) => Some(copy::FILE_REVERT_NOT_DOWNLOADED),
         Some(LfsBlobStatus::Damaged { .. }) => Some(copy::IMAGE_LFS_DAMAGED),
         Some(LfsBlobStatus::Found { .. }) | None => None,
+    }
+}
+
+fn clip_long_lines(rows: &mut [DiffRow], whole: &BTreeSet<(usize, bool, Option<u32>)>) {
+    for row in rows {
+        let views = match row {
+            DiffRow::Unified(view) => [Some(view), None],
+            DiffRow::Split { old, new } => [old.as_mut(), new.as_mut()],
+            _ => continue,
+        };
+        for view in views.into_iter().flatten() {
+            let cut = view.text.char_indices().nth(theme::DIFF_LINE_MAX_CHARS);
+            if let Some((end, _)) = cut
+                && !whole.contains(&view.line_key())
+            {
+                view.text = SharedString::from(view.text[..end].to_owned());
+                view.clipped = true;
+            }
+        }
     }
 }
 
@@ -789,6 +822,7 @@ fn line_view(
         origin: line.origin,
         text: SharedString::from(line_text(line).to_owned()),
         run_head: false,
+        clipped: false,
     }
 }
 
@@ -1095,6 +1129,7 @@ pub struct DiffModel {
     subject: Option<String>,
     chosen: HashMap<(usize, usize), BTreeSet<u32>>,
     folded: BTreeSet<(usize, usize)>,
+    whole_lines: BTreeSet<(usize, bool, Option<u32>)>,
     contexts: Vec<Option<Vec<ContextGap>>>,
     context_token: u64,
     threads: Vec<Arc<ReviewThread>>,
@@ -1135,6 +1170,7 @@ impl Default for DiffModel {
             subject: None,
             chosen: HashMap::new(),
             folded: BTreeSet::new(),
+            whole_lines: BTreeSet::new(),
             contexts: Vec::new(),
             context_token: 0,
             threads: Vec::new(),
@@ -1387,6 +1423,7 @@ impl DiffModel {
         self.downloading_lfs.clear();
         self.chosen.clear();
         self.folded.clear();
+        self.whole_lines.clear();
         self.range.clear();
         self.contexts.clear();
         self.supersede()
@@ -1445,6 +1482,7 @@ impl DiffModel {
     fn present(&mut self) {
         self.files = self.selected_files();
         self.folded.clear();
+        self.whole_lines.clear();
         self.chosen.clear();
         self.range.clear();
         self.less_all_context();
@@ -1664,15 +1702,16 @@ impl DiffModel {
     }
 
     pub fn wrap_columns(&self, list_px: f32) -> Option<usize> {
-        self.flow.columns(self.text_width_px(list_px), theme::TYPE_ROW_SECONDARY_PX)
+        self.flow.columns(self.text_width_px(list_px), theme::sized(theme::TYPE_ROW_SECONDARY_PX))
     }
 
     pub fn row_heights(&self, list_px: f32) -> Rc<RowHeights> {
-        self.flow.heights(theme::ROW_H_DENSE_PX, self.wrap_columns(list_px))
+        self.flow.heights(theme::sized(theme::ROW_H_DENSE_PX), self.wrap_columns(list_px))
     }
 
     pub fn max_hscroll(&self, list_px: f32) -> f32 {
-        self.flow.max_scroll(theme::TYPE_ROW_SECONDARY_PX, self.text_width_px(list_px))
+        self.flow
+            .max_scroll(theme::sized(theme::TYPE_ROW_SECONDARY_PX), self.text_width_px(list_px))
     }
 
     fn composer_hunk(&self, files: &[Arc<DiffFile>]) -> Option<(usize, usize)> {
@@ -1693,6 +1732,7 @@ impl DiffModel {
         let mut rows =
             weave_threads(rows, files, &self.threads, &self.thread_ui, self.composer.as_ref());
         hide_folded(&mut rows, &self.folded);
+        clip_long_lines(&mut rows, &self.whole_lines);
         rows
     }
 
@@ -1711,6 +1751,12 @@ impl DiffModel {
         match intent {
             ContextIntent::Fold => self.toggle_hunk_fold(file, hunk),
             ContextIntent::FoldAll => self.toggle_all_folds(),
+            ContextIntent::WholeLine { old } => {
+                if let Ok(line) = u32::try_from(hunk) {
+                    self.whole_lines.insert((file, old, Some(line)));
+                    self.reflow();
+                }
+            }
             ContextIntent::Expand(_) | ContextIntent::Less => {}
         }
     }
@@ -2082,21 +2128,22 @@ impl DiffModel {
             .position(|row| matches!(row, DiffRow::Thread { block, .. } if block.id == thread))
     }
 
-    pub fn reveal_file(&mut self, title: &str) -> FileLocation {
-        let named =
-            |shown: &str| shown == title || (title.ends_with('/') && shown.starts_with(title));
-        let listed = self.entries.iter().find(|entry| named(entry.title.as_ref()));
-        if let Some(path) = listed.map(|entry| entry.path.clone()) {
+    pub fn reveal_file(&mut self, path: &str) -> FileLocation {
+        let named = |shown: &str| shown == path || (path.ends_with('/') && shown.starts_with(path));
+        let listed = self.entries.iter().find(|entry| named(entry.path.as_ref()));
+        if let Some(listed) = listed.map(|entry| entry.path.clone()) {
             let before = self.focused();
-            self.focus = Some(path);
+            self.focus = Some(listed);
             if self.focused() != before {
                 self.present();
             }
         }
-        let row = self
-            .rows
-            .iter()
-            .position(|row| matches!(row, DiffRow::File(header) if named(&header.title)));
+        let file =
+            self.files.iter().position(|file| named(&current_path(&file.old_path, &file.new_path)));
+        let row = file.and_then(|file| {
+            let headers = self.rows.iter().enumerate();
+            headers.filter(|(_, row)| matches!(row, DiffRow::File(_))).nth(file).map(|(row, _)| row)
+        });
         match (row, self.status) {
             (Some(row), _) => FileLocation::Row(row),
             (None, DiffStatus::Loading | DiffStatus::TooLarge) => FileLocation::Pending,

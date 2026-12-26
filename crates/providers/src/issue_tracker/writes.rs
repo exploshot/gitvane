@@ -1,7 +1,8 @@
 use reqwest::{Response, StatusCode, header::AUTHORIZATION, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 use shared_errors::{Error, Result};
-use shared_types::{NewTrackerIssue, TrackerFieldUpdate, TrackerLinkType};
+use shared_types::text_safety::is_bidi_control;
+use shared_types::{IssueTransition, NewTrackerIssue, TrackerFieldUpdate, TrackerLinkType};
 
 use super::{
     REQUEST_CAPACITY_UNAVAILABLE, REQUEST_LIMIT, TrackerClient, failure, read_body,
@@ -17,6 +18,7 @@ const MAX_FIELD_VALUE_BYTES: usize = 128;
 const MAX_DURATION_BYTES: usize = 64;
 const MAX_WORK_TEXT_BYTES: usize = 1024;
 const SUMMARY_NAME: &str = "summary";
+const FIELD_NAME: &str = "field name";
 const DURATION_NAME: &str = "duration";
 const WORK_TEXT_NAME: &str = "work text";
 const JSON_CONTENT_TYPE: &str = "application/json";
@@ -25,9 +27,15 @@ const PRIORITY_FIELD: &str = "Priority";
 const TYPE_FIELD: &str = "Type";
 const ASSIGNEE_FIELD: &str = "Assignee";
 const MAX_STATE_VALUES: usize = 128;
-const PROJECT_CUSTOM_FIELDS_SELECTION: &str = "field(name),bundle(values(name))";
+const EVENT_STATE_SEPARATOR: char = '@';
+const STATE_SELECTION: &str = "customFields(name,$type,possibleEvents(id,presentation),value(name),\
+projectCustomField(bundle(values(name))))";
+const TEXT_KIND: &str = "TextIssueCustomField";
+const STATE_MACHINE_KIND: &str = "StateMachineIssueCustomField";
+const EVENT_KIND: &str = "Event";
+const TRACKER_NAME: &str = "YouTrack";
+const MAX_REFUSAL_CHARS: usize = 500;
 const STATE_VALUES_REJECTED: &str = "state values";
-const ISSUE_KEY_SEPARATOR: char = '-';
 const STATE_KIND: &str = "StateIssueCustomField";
 const ENUM_KIND: &str = "SingleEnumIssueCustomField";
 const USER_KIND: &str = "SingleUserIssueCustomField";
@@ -85,26 +93,38 @@ fn single_line<'a>(value: &'a str, limit: usize, name: &str) -> Result<&'a str> 
     Ok(value)
 }
 
-pub fn parse_state_names(value: &Value) -> Result<Vec<String>> {
-    let fields = wire::root_list(value, "customFields")?;
+pub fn parse_state_options(issue: &Value) -> Result<Vec<(IssueTransition, bool)>> {
     let mut state = None;
-    for row in fields {
-        if wire::text(wire::object(row, "field")?, "name")? == STATE_FIELD {
+    for row in wire::list(issue, "customFields")? {
+        if wire::text(row, "name")? == STATE_FIELD {
             state = Some(row);
             break;
         }
     }
     let state = state.ok_or_else(|| wire::rejected(STATE_VALUES_REJECTED))?;
-    let values = wire::list(wire::object(state, "bundle")?, "values")?;
+    let event = wire::text(state, "$type")? == STATE_MACHINE_KIND;
+    let (values, label) = if event {
+        (wire::list(state, "possibleEvents")?, "presentation")
+    } else {
+        let bundle = wire::object(wire::object(state, "projectCustomField")?, "bundle")?;
+        (wire::list(bundle, "values")?, "name")
+    };
     if values.len() > MAX_STATE_VALUES {
         return Err(wire::rejected(STATE_VALUES_REJECTED));
     }
+    let current =
+        if event { wire::text(wire::object(state, "value")?, "name")? } else { String::new() };
     values
         .iter()
         .map(|row| {
-            let name = wire::text(row, "name")?;
+            let name = wire::text(row, label)?;
             single_line(&name, MAX_FIELD_VALUE_BYTES, STATE_FIELD)?;
-            Ok(name)
+            let id = if event {
+                format!("{}{EVENT_STATE_SEPARATOR}{current}", wire::text(row, "id")?)
+            } else {
+                name.clone()
+            };
+            Ok((IssueTransition { id, name }, event))
         })
         .collect()
 }
@@ -133,7 +153,7 @@ fn update_fields(update: &TrackerFieldUpdate) -> Result<Vec<Value>> {
     Ok(fields)
 }
 
-fn creation_body(issue: &NewTrackerIssue) -> Result<Value> {
+pub fn creation_body(issue: &NewTrackerIssue) -> Result<Value> {
     validate_prefix(&issue.project_key)?;
     let summary = single_line(&issue.summary, MAX_SUMMARY_BYTES, SUMMARY_NAME)?;
     let mut fields = Vec::new();
@@ -145,6 +165,13 @@ fn creation_body(issue: &NewTrackerIssue) -> Result<Value> {
     }
     if let Some(assignee) = &issue.assignee {
         fields.push(assignee_field(assignee)?);
+    }
+    for (name, value) in &issue.list_fields {
+        fields.push(named_field(name, ENUM_KIND, value)?);
+    }
+    for (name, value) in &issue.text_fields {
+        let name = single_line(name, MAX_FIELD_VALUE_BYTES, FIELD_NAME)?;
+        fields.push(json!({ "name": name, "$type": TEXT_KIND, "value": { "text": value } }));
     }
     let mut body = json!({
         "project": { "shortName": issue.project_key },
@@ -169,39 +196,44 @@ impl TrackerClient {
         Ok(())
     }
 
-    pub async fn state_names(&self, issue_id: &str) -> Result<Vec<String>> {
+    pub async fn state_options(&self, issue_id: &str) -> Result<Vec<(IssueTransition, bool)>> {
         validate_issue_id(issue_id)?;
-        let (project, _) =
-            issue_id.split_once(ISSUE_KEY_SEPARATOR).ok_or_else(|| invalid(WRITE_REJECTED))?;
-        validate_prefix(project)?;
         let _permit =
             REQUEST_LIMIT.acquire().await.map_err(|_| failure(REQUEST_CAPACITY_UNAVAILABLE))?;
-        let url =
-            self.connection.endpoint(&format!("api/admin/projects/{project}/customFields"))?;
+        let url = self.connection.endpoint(&format!("api/issues/{issue_id}"))?;
         let response = self
             .client
             .get(url)
             .header(AUTHORIZATION, self.token.bearer_header_value()?)
-            .query(&[("fields", PROJECT_CUSTOM_FIELDS_SELECTION)])
+            .query(&[("fields", STATE_SELECTION)])
             .send()
             .await
             .map_err(|_| failure(WRITE_UNREACHABLE))?;
         let body = read_body(self.checked(response)?)
             .await
             .map_err(|_| failure(WRITE_RESPONSE_INVALID))?;
-        parse_state_names(&body)
+        parse_state_options(&body)
     }
 
-    pub async fn transition_issue(&self, issue_id: &str, state: &str) -> Result<()> {
-        let admitted = self.state_names(issue_id).await?;
-        if !admitted.iter().any(|name| name == state) {
+    pub async fn transition_issue(&self, issue_id: &str, id: &str) -> Result<()> {
+        let offered = self.state_options(issue_id).await?;
+        let Some((option, event)) = offered.into_iter().find(|(option, _)| option.id == id) else {
             return Err(invalid(STATE_NOT_ADMITTED));
-        }
-        self.update_issue_fields(
-            issue_id,
-            &TrackerFieldUpdate { state: Some(state.to_owned()), ..TrackerFieldUpdate::default() },
-        )
-        .await
+        };
+        let Some((event_id, _)) = option.id.split_once(EVENT_STATE_SEPARATOR).filter(|_| event)
+        else {
+            let update =
+                TrackerFieldUpdate { state: Some(option.name), ..TrackerFieldUpdate::default() };
+            return self.update_issue_fields(issue_id, &update).await;
+        };
+        let field = json!({
+            "name": STATE_FIELD,
+            "$type": STATE_MACHINE_KIND,
+            "event": { "id": event_id, "$type": EVENT_KIND },
+        });
+        let body = json!({ "customFields": [field] });
+        self.post(&format!("api/issues/{issue_id}"), ISSUE_ID_ONLY, &body).await?;
+        Ok(())
     }
 
     pub async fn update_issue_fields(
@@ -284,14 +316,20 @@ impl TrackerClient {
             .send()
             .await
             .map_err(|_| failure(WRITE_UNREACHABLE))?;
+        if response.status() == StatusCode::BAD_REQUEST {
+            return Err(refusal(response).await);
+        }
         self.checked(response)
     }
 
     fn checked(&self, response: Response) -> Result<Response> {
         match response.status() {
             status if status.is_success() => Ok(response),
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            StatusCode::UNAUTHORIZED => {
                 Err(Error::Authentication { host: self.connection.host()?, username: None })
+            }
+            StatusCode::FORBIDDEN => {
+                Err(Error::ProviderPermissionDenied { provider: TRACKER_NAME.to_owned() })
             }
             StatusCode::NOT_FOUND => Err(Error::RecordNotFound {
                 table: NOT_FOUND_TABLE,
@@ -303,5 +341,25 @@ impl TrackerClient {
             }),
             _ => Err(failure(WRITE_FAILED)),
         }
+    }
+}
+
+async fn refusal(response: Response) -> Error {
+    let body = match read_body(response).await {
+        Ok(body) => body,
+        Err(_) => return invalid(WRITE_REJECTED),
+    };
+    let words: String = ["error_description", "error"]
+        .into_iter()
+        .filter_map(|key| body.get(key).and_then(Value::as_str))
+        .take(1)
+        .flat_map(str::chars)
+        .filter(|c| !c.is_control() && !is_bidi_control(*c))
+        .take(MAX_REFUSAL_CHARS)
+        .collect();
+    if words.is_empty() {
+        invalid(WRITE_REJECTED)
+    } else {
+        invalid(&format!("{WRITE_REJECTED}: {words}"))
     }
 }

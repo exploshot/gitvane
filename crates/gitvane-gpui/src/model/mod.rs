@@ -656,7 +656,7 @@ pub use repository::{
     unavailable_reason, watch_start_effect, with_saved_views, with_worktree_overlaps,
     with_worktree_readouts,
 };
-pub use repository::{TrackerIndex, tracker_index};
+pub use repository::{TAG_REF_PREFIX, TrackerIndex, tracker_index};
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
     MenuAction, MenuChoice, MenuItem, PULL_POLICIES, RepositoryShortcut, SwitcherMenu,

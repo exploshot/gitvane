@@ -292,8 +292,8 @@ impl RepositoryView {
         };
         let top = row_scroll_offset_px(row);
         let offset = -f32::from(self.graph_scroll.offset().y);
-        if top >= offset && top + theme::COMMIT_ROW_HEIGHT_PX <= offset + previous {
-            reveal_row(&self.graph_scroll, row, theme::COMMIT_ROW_HEIGHT_PX);
+        if top >= offset && top + theme::sized(theme::COMMIT_ROW_HEIGHT_PX) <= offset + previous {
+            reveal_row(&self.graph_scroll, row, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         }
     }
 

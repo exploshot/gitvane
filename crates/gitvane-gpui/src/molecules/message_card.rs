@@ -56,7 +56,7 @@ pub fn message_text(text: SharedString) -> Div {
 pub fn message_detail(text: SharedString) -> Div {
     message_text(text)
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_size(px(theme::TYPE_CAPTION_PX))
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .text_color(rgb(theme::palette().text_secondary))
 }
 
@@ -74,7 +74,7 @@ pub fn message_dismiss(
             .flex_none()
             .items_center()
             .justify_center()
-            .size(px(theme::CONTROL_H_SM_PX))
+            .size(px(theme::sized(theme::CONTROL_H_SM_PX)))
             .rounded(px(theme::RADIUS_SM_PX)),
         id,
         press(on_dismiss),

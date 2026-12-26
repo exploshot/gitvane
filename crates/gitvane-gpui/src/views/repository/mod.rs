@@ -123,7 +123,7 @@ use crate::model::{
     ComposerAction, Revised, Unavailable, diff_read, discard_capture, discard_summary,
     save_required_mutation,
 };
-use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
+use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout, TAG_REF_PREFIX};
 use crate::molecules::window_layer;
 use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
@@ -175,7 +175,6 @@ const SUBTREES_MESSAGE_GROUP: &str = "repository-subtrees";
 const COMPARE_MESSAGE_GROUP: &str = "repository-compare";
 const COMPARE_OLD_REF_PICKER: &str = "compare-old-ref-picker";
 const COMPARE_NEW_REF_PICKER: &str = "compare-new-ref-picker";
-const COMPARE_TAG_REF_PREFIX: &str = "refs/tags/";
 const REPOSITORY_UNAVAILABLE_GROUP: &str = "repository-unavailable";
 const WORKING_STATS_GROUP_SUFFIX: &str = ":working-stats";
 const SECONDS_PER_MINUTE: i32 = 60;
@@ -752,7 +751,7 @@ impl RepositoryView {
             graph_insights: GraphInsights::default(),
             graph_heat: GraphHeat::default(),
             agent_marks: AgentMarks::default(),
-            files_focus: cx.focus_handle(),
+            files_focus: cx.focus_handle().tab_stop(true),
             graph_selected: None,
             graph_members: CommitSelection::default(),
             graph_columns: GraphColumns::default(),
@@ -781,7 +780,7 @@ impl RepositoryView {
             dependency_card: CommitCard::default(),
             blame_card: CommitCard::default(),
             stack_pr_card: CommitCard::default(),
-            rows_focus: cx.focus_handle(),
+            rows_focus: cx.focus_handle().tab_stop(true),
             graph_menu: None,
             graph_menu_highlight: MenuHighlight::default(),
             graph_hover: None,
@@ -939,7 +938,7 @@ impl RepositoryView {
             stack_plan: StackPlanModel::default(),
             issues: Revised::default(),
             triage: Revised::default(),
-            issues_list_focus: cx.focus_handle(),
+            issues_list_focus: cx.focus_handle().tab_stop(true),
             issues_scroll: ScrollHandle::new(),
             issue_detail_scroll: ScrollHandle::new(),
             issues_activation: None,
@@ -952,7 +951,7 @@ impl RepositoryView {
             preview_host,
             outbox: OutboxList::default(),
             local_review: LocalReviewModel::default(),
-            pull_requests_focus: cx.focus_handle(),
+            pull_requests_focus: cx.focus_handle().tab_stop(true),
             list_keys: PullRequestKeys::default(),
             working_keys: PullRequestKeys::default(),
             management_focus: cx.focus_handle(),
@@ -1484,7 +1483,7 @@ impl RepositoryView {
         }
         self.switcher_menu = None;
         self.show_subview(RepositorySubview::History, cx);
-        reveal_row(&self.graph_scroll, row, theme::COMMIT_ROW_HEIGHT_PX);
+        reveal_row(&self.graph_scroll, row, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         self.management.open_branch_form(sha);
         cx.notify();
     }

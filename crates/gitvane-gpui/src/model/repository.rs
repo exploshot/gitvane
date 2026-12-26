@@ -28,7 +28,7 @@ const REMOTE_ID_PREFIX: &str = "remote:";
 const REMOTE_REF_PREFIX: &str = "refs/remotes/";
 const REMOTE_NAME_ID_PREFIX: &str = "remote-name:";
 const TAG_ID_PREFIX: &str = "tag:";
-pub(super) const TAG_REF_PREFIX: &str = "refs/tags/";
+pub use shared_types::TAG_REF_PREFIX;
 const STASH_ID_PREFIX: &str = "stash:";
 const WORKTREE_ID_PREFIX: &str = "worktree:";
 const SUBMODULE_ID_PREFIX: &str = "submodule:";

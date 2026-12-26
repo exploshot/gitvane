@@ -51,7 +51,7 @@ pub fn panel_title(title: &'static str, extras: Vec<AnyElement>) -> AnyElement {
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+                .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(SharedString::from(title)),
         )
@@ -67,7 +67,7 @@ pub fn panel(selector: &'static str, header: AnyElement, body: Option<AnyElement
         .child(
             gpui_base::h_flex()
                 .flex_none()
-                .h(px(theme::PANEL_HEADER_H_PX))
+                .h(px(theme::sized(theme::PANEL_HEADER_H_PX)))
                 .px(px(theme::SPACE_8_PX))
                 .when(has_body, |header| {
                     header.border_b_1().border_color(rgb(theme::palette().panel_border))

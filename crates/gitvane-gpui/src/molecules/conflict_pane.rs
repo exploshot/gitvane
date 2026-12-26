@@ -27,9 +27,9 @@ pub fn conflict_file_row(
         .flex()
         .items_center()
         .w_full()
-        .h(px(theme::ROW_H_DENSE_PX))
+        .h(px(theme::sized(theme::ROW_H_DENSE_PX)))
         .gap(px(theme::SPACE_6_PX))
-        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
         .child(status_code(StatusCode::Conflicted))
         .child(
             div().flex_1().min_w_0().truncate().font_family(theme::MONO_FONT_FAMILY).child(label),
@@ -63,7 +63,7 @@ pub fn conflict_pane(
         Some(PaneText::Lines(lines)) => {
             let total = lines.len().min(theme::CONFLICT_PANE_MAX_LINES);
             let omitted = lines.len() - total;
-            let heights = RowHeights::uniform(total, theme::ROW_H_DENSE_PX);
+            let heights = RowHeights::uniform(total, theme::sized(theme::ROW_H_DENSE_PX));
             let window = if omitted == 0 {
                 flow_window(scroll, &heights)
             } else {

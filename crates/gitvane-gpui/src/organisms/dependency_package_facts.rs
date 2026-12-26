@@ -66,7 +66,7 @@ pub(super) fn comparison_section(blocks: &[(&'static str, Vec<String>)]) -> Opti
 fn version_row(row: &VersionRowView) -> AnyElement {
     let palette = theme::palette();
     layout::inline(layout::NORMAL)
-        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
         .child(
             div()
                 .w(px(theme::DEPENDENCY_DETAIL_KEY_PX))
@@ -76,7 +76,7 @@ fn version_row(row: &VersionRowView) -> AnyElement {
         )
         .child(
             mono_text(SharedString::from(row.version.clone()), palette.text)
-                .text_size(px(theme::TEXT_DETAIL_PX)),
+                .text_size(px(theme::sized(theme::TEXT_DETAIL_PX))),
         )
         .children(row.age_days.map(|days| {
             div().text_color(rgb(palette.text_faint)).child(copy::dependency_age_ago(days))

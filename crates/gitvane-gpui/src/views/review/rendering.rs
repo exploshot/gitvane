@@ -5,6 +5,7 @@ use crate::views::pull_request_text::{edit_text_click, pull_request_text_view};
 impl Render for ReviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         report_syntax_failures(&self.messages, cx);
+        self.stack_focus.follow(self.stack_open, window, cx);
         let text_editor = pull_request_text_view(self, window, cx);
         let visible = self.visible_files();
         self.model.protect_files(visible);

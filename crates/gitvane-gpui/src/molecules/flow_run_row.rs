@@ -22,7 +22,7 @@ fn text(value: impl Into<SharedString>) -> SharedString {
 
 fn frame() -> Div {
     layout::inline(px(theme::SPACE_8_PX))
-        .h(px(theme::ROW_H_PX))
+        .h(px(theme::sized(theme::ROW_H_PX)))
         .px(px(theme::SPACE_12_PX))
         .type_primary()
 }

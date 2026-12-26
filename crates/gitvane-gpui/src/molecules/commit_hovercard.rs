@@ -166,7 +166,7 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
         div()
             .max_h(px(theme::COMMIT_CARD_BODY_MAX_HEIGHT_PX))
             .scroll_y_fit(COMMIT_CARD_BODY_ID)
-            .text_size(px(theme::TYPE_CAPTION_PX))
+            .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
             .text_color(rgb(palette.text_secondary))
             .child(body.clone())
     });
@@ -184,12 +184,12 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
     let status = copied.then(|| {
         div()
             .debug_selector(|| COMMIT_CARD_STATUS_SELECTOR.to_owned())
-            .text_size(px(theme::TEXT_10_PX))
+            .text_size(px(theme::sized(theme::TEXT_10_PX)))
             .text_color(rgb(palette.text_secondary))
             .child(copy::COMMIT_CARD_COPIED)
     });
     let content = v_flex()
-        .text_size(px(theme::TYPE_CAPTION_PX))
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .children(body)
         .child(
             layout::column(px(theme::SPACE_8_PX))

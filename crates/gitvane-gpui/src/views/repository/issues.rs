@@ -54,7 +54,8 @@ type JiraWritten = (&'static str, Box<dyn FnOnce(&mut IssuesModel, &IssueTarget)
 pub(super) fn shift_issue_scroll(handle: &gpui::ScrollHandle, before: usize, after: usize) {
     if before != after {
         let offset = handle.offset();
-        let y = f32::from(offset.y) + (before as f32 - after as f32) * theme::ROW_H_PX;
+        let y =
+            f32::from(offset.y) + (before as f32 - after as f32) * theme::sized(theme::ROW_H_PX);
         handle.set_offset(gpui::point(offset.x, gpui::px(y.min(0.0))));
     }
 }
@@ -262,8 +263,8 @@ impl RepositoryView {
             return;
         }
         let total = self.issues.visible_count();
-        let window = scrolled_rows(&self.issues_scroll, total, theme::ROW_H_PX);
-        let viewport = viewport_rows(&self.issues_scroll, theme::ROW_H_PX);
+        let window = scrolled_rows(&self.issues_scroll, total, theme::sized(theme::ROW_H_PX));
+        let viewport = viewport_rows(&self.issues_scroll, theme::sized(theme::ROW_H_PX));
         if !near_end(total, window.end, viewport) || !self.issues.can_load_more() {
             return;
         }
@@ -500,7 +501,7 @@ impl RepositoryView {
     }
 
     fn issue_anchor(&self) -> Option<(usize, IssueTarget)> {
-        let top = scrolled_top(&self.issues_scroll, theme::ROW_H_PX);
+        let top = scrolled_top(&self.issues_scroll, theme::sized(theme::ROW_H_PX));
         if top == 0 || self.triage.open {
             return None;
         }
@@ -1269,7 +1270,7 @@ impl RepositoryView {
                         && view.issues.can_follow_cursor()
                         && let Some(i) = next.and_then(|key| view.issues.position_of(&key))
                     {
-                        reveal_row(&view.issues_scroll, i, theme::ROW_H_PX);
+                        reveal_row(&view.issues_scroll, i, theme::sized(theme::ROW_H_PX));
                         view.issues_action(IssuesAction::SelectIssue(i), cx);
                     }
                 }
@@ -1342,7 +1343,7 @@ impl RepositoryView {
                 self.issue_card.dismiss();
                 self.issues.move_cursor(movement);
                 if let Some(index) = self.issues.cursor_index() {
-                    reveal_row(&self.issues_scroll, index, theme::ROW_H_PX);
+                    reveal_row(&self.issues_scroll, index, theme::sized(theme::ROW_H_PX));
                     load_when_settled(
                         self,
                         |view| &mut view.issue_selection_settle,
@@ -1354,7 +1355,7 @@ impl RepositoryView {
             }
             Some(CardKey::Select) => {
                 if let Some(index) = self.issues.cursor_index() {
-                    reveal_row(&self.issues_scroll, index, theme::ROW_H_PX);
+                    reveal_row(&self.issues_scroll, index, theme::sized(theme::ROW_H_PX));
                     self.issues_action(IssuesAction::SelectIssue(index), cx);
                 }
             }

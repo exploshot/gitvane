@@ -129,7 +129,7 @@ fn route_row(
         button.min_w_0().hint(full).into_any_element()
     };
     layout::inline(layout::NORMAL)
-        .h(px(theme::PREVIEW_ROUTES_ROW_HEIGHT_PX))
+        .h(px(theme::sized(theme::PREVIEW_ROUTES_ROW_HEIGHT_PX)))
         .overflow_hidden()
         .children(
             routes.incomplete.then(|| muted_text(copy::PREVIEW_ROUTES_INCOMPLETE).flex_none()),

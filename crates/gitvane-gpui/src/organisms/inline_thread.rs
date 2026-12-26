@@ -69,7 +69,7 @@ fn hunk_rows(block: &ThreadBlock, tickets: Option<TicketLinks>) -> Vec<Div> {
                 let id = || diff_ticket_id(block.id, line.old_lineno, line.new_lineno);
                 tickets.comment_wrap(id, &line.text, emphasis)
             });
-            div().h(px(theme::ROW_H_DENSE_PX)).flex().child(decorated_diff_line(
+            div().h(px(theme::sized(theme::ROW_H_DENSE_PX))).flex().child(decorated_diff_line(
                 &[line.old_lineno, line.new_lineno],
                 Some(line.origin),
                 false,

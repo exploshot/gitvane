@@ -18,7 +18,11 @@ pub fn detail_header(header: DetailHeader) -> Div {
     let DetailHeader { key, title, state, actions, close, page } = header;
     let title = div()
         .min_w_0()
-        .text_size(px(if page { theme::TYPE_PAGE_TITLE_PX } else { theme::TYPE_PANE_TITLE_PX }))
+        .text_size(px(if page {
+            theme::sized(theme::TYPE_PAGE_TITLE_PX)
+        } else {
+            theme::sized(theme::TYPE_PANE_TITLE_PX)
+        }))
         .line_height(gpui::relative(theme::DETAIL_SUBJECT_LINE_HEIGHT))
         .font_weight(FontWeight::SEMIBOLD)
         .child(title);
@@ -26,7 +30,7 @@ pub fn detail_header(header: DetailHeader) -> Div {
         let beside_title = |part: AnyElement| {
             h_flex()
                 .flex_none()
-                .h(px(theme::TYPE_PAGE_TITLE_PX * theme::DETAIL_SUBJECT_LINE_HEIGHT))
+                .h(px(theme::sized(theme::TYPE_PAGE_TITLE_PX) * theme::DETAIL_SUBJECT_LINE_HEIGHT))
                 .child(part)
         };
         return h_flex()

@@ -49,7 +49,8 @@ fn material_lines(details: &AiHelpRequestDetails) -> Vec<String> {
 
 fn material_file_list(details: &AiHelpRequestDetails, scroll: &ScrollHandle) -> Div {
     let lines = material_lines(details);
-    let window = scrolled_rows(scroll, lines.len(), theme::AI_HELP_CONSENT_FILE_ROW_PX);
+    let window =
+        scrolled_rows(scroll, lines.len(), theme::sized(theme::AI_HELP_CONSENT_FILE_ROW_PX));
     let rows = window
         .clone()
         .zip(&lines[window.clone()])
@@ -74,7 +75,7 @@ fn material_file_list(details: &AiHelpRequestDetails, scroll: &ScrollHandle) -> 
             scroll,
             lines.len(),
             window,
-            theme::AI_HELP_CONSENT_FILE_ROW_PX,
+            theme::sized(theme::AI_HELP_CONSENT_FILE_ROW_PX),
             rows,
         ))
 }

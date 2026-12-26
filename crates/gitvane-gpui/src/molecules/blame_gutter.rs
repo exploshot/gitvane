@@ -32,7 +32,7 @@ fn annotation(commit: &BlameCommit, picture: Option<AvatarSource>) -> Div {
         .flex_1()
         .min_w_0()
         .gap(px(theme::SPACE_6_PX))
-        .text_size(px(theme::TYPE_CAPTION_PX))
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .child(
             div()
                 .flex_none()

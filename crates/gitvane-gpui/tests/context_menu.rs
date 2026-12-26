@@ -302,12 +302,12 @@ fn revert_uses_the_first_parent_for_merges_and_refuses_roots() {
     let plain = effect(&commit(SINGLE_PARENT), ContextCommand::Revert, head).expect("revert");
     assert!(matches!(
         plan_operation(plain),
-        MutationOperation::RevertCommit { request } if request.mainline_parent_index.is_none()
+        MutationOperation::RevertCommit { request, .. } if request.mainline_parent_index.is_none()
     ));
     let merge = effect(&commit(MERGE_PARENTS), ContextCommand::Revert, head).expect("revert");
     assert!(matches!(
         plan_operation(merge),
-        MutationOperation::RevertCommit { request } if request.mainline_parent_index == Some(1)
+        MutationOperation::RevertCommit { request, .. } if request.mainline_parent_index == Some(1)
     ));
 }
 

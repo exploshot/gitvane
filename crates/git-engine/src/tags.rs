@@ -118,15 +118,23 @@ pub fn delete_tag(
     repo_path: &str,
     tag_name: &str,
     environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
+) -> Result<String, Error> {
     validated_tag_name(tag_name)?;
     let repo = crate::caller_config::open(repo_path, environment)?;
     let name = format!("{TAG_REFERENCE_PREFIX}{tag_name}");
     let mut transaction = transaction(&repo, environment, DELETE_TAG)?;
     transaction.lock_ref(&name)?;
-    repo.find_reference(&name).map_err(|err| git_err(DELETE_TAG, err))?;
+    let object = repo.refname_to_id(&name).map_err(|err| git_err(DELETE_TAG, err))?;
     transaction.remove(&name)?;
-    transaction.finish()
+    transaction.finish().map(|()| object.to_string())
+}
+
+pub fn tag_object(repo_path: &str, tag_name: &str) -> Result<String, Error> {
+    validated_tag_name(tag_name)?;
+    open_repository(repo_path)?
+        .refname_to_id(&format!("{TAG_REFERENCE_PREFIX}{tag_name}"))
+        .map(|object| object.to_string())
+        .map_err(|err| git_err(LIST_TAGS, err))
 }
 
 fn git_command(

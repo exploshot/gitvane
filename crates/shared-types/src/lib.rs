@@ -1789,6 +1789,8 @@ pub struct PushRequest {
     pub lfs_allowed: Vec<LfsAllowance>,
 }
 
+pub const TAG_REF_PREFIX: &str = "refs/tags/";
+
 pub fn branch_push_ref(branch_name: &str) -> String {
     if branch_name.starts_with("refs/") {
         format!("refs/heads/{branch_name}")
@@ -2275,6 +2277,18 @@ pub struct OperationConsequence {
     pub remote_rewrite: Option<RemoteRewrite>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loss: Option<DeletionLoss>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branches_above: Vec<String>,
+}
+
+pub fn branches_above_sentence(branches: &[String]) -> Option<String> {
+    let mut named = branches.iter().take(MAX_NAMED_BRANCHES).cloned().collect::<Vec<_>>();
+    if branches.len() > MAX_NAMED_BRANCHES {
+        named.push(format!("{} more", branches.len() - MAX_NAMED_BRANCHES));
+    }
+    (!named.is_empty()).then(|| {
+        format!("Branches built on rewritten commits keep the old ones: {}.", named.join(", "))
+    })
 }
 
 impl OperationConsequence {
@@ -2290,6 +2304,7 @@ impl OperationConsequence {
             blockers: Vec::new(),
             remote_rewrite: None,
             loss: None,
+            branches_above: Vec::new(),
         }
     }
 

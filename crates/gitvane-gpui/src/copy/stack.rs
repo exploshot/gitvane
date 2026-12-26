@@ -940,3 +940,6 @@ pub fn stack_anchor_next(explanation: &str, next: &str) -> String {
 pub fn stack_candidate_addition(parent: &str) -> String {
     format!("Adds 1 branch on {parent}")
 }
+pub const STACK_ACTION_OPEN_STACK: &str = "Open stack";
+pub const BRANCHES_KEPT_OLD: &str = "Other branches still have the old commits";
+pub const BRANCHES_ABOVE_FAILED: &str = "Could not check the branches built on this one";

@@ -12,6 +12,7 @@ use crate::model::{RunGroup, run_kind_label, run_state_label, run_state_tone, ru
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
+const REVEAL_SUFFIX: &str = "-controls";
 const ROW_GROUP: &str = "agent-run-row";
 
 fn state_kind(state: RunState) -> StatusKind {
@@ -69,10 +70,15 @@ pub fn agent_run_row(
                 .child(
                     muted_text(run_kind_label(run.kind))
                         .truncate()
-                        .text_size(px(theme::TYPE_CAPTION_PX)),
+                        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX))),
                 ),
         )
-        .child(hover_reveal(div().flex_none(), ROW_GROUP, selected).child(trailing))
+        .child(hover_reveal(
+            SharedString::from(format!("{id}{REVEAL_SUFFIX}")),
+            div().flex_none().child(trailing),
+            ROW_GROUP,
+            selected,
+        ))
         .child(
             v_flex()
                 .flex_none()

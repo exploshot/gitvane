@@ -162,7 +162,7 @@ fn body(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div {
         };
     }
     let total = visible.len();
-    let window = scrolled_rows(props.scroll, total, theme::SUBMODULE_ROW_HEIGHT_PX);
+    let window = scrolled_rows(props.scroll, total, theme::sized(theme::SUBMODULE_ROW_HEIGHT_PX));
     let rows = window
         .clone()
         .filter_map(|position| {
@@ -176,7 +176,7 @@ fn body(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div {
             props.scroll,
             total,
             window,
-            theme::SUBMODULE_ROW_HEIGHT_PX,
+            theme::sized(theme::SUBMODULE_ROW_HEIGHT_PX),
             rows,
         )
         .flex_1(),
@@ -193,7 +193,7 @@ fn commit_row(
     let selected = props.history.selected() == Some(node.sha.as_str());
     let pinned = |pin: &Option<String>| pin.as_deref() == Some(node.sha.as_str());
     let row = layout::inline(layout::NORMAL)
-        .h(px(theme::SUBMODULE_ROW_HEIGHT_PX))
+        .h(px(theme::sized(theme::SUBMODULE_ROW_HEIGHT_PX)))
         .px_3()
         .child(subject_text(layout::flexible(), node.summary.clone(), selected))
         .children(props.history.refs_at(&node.sha).map(|refs| {

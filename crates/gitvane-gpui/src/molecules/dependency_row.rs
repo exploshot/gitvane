@@ -2,20 +2,21 @@ use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FontWeight, MouseButton, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, FontWeight, MouseButton, Role, SharedString, Stateful, div, px, rgb};
 
 use shared_types::PolicyKind;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ChipSize, IconButtonKind, IconName, IconSize, action_press,
     action_press_if, badge, count_badge, hover_reveal, icon_button, icon_sized, meta_text,
-    mono_text, outline_chip, press, pressable, ring_dot,
+    mono_text, named, outline_chip, press, pressable, ring_dot,
 };
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_PART_GROUP, DEPENDENCIES_PART_HEADER, DEPENDENCIES_PART_MENU,
     DEPENDENCIES_PART_MENU_COPY, DEPENDENCIES_PART_MENU_OPEN, DEPENDENCIES_PART_MENU_POLICY,
-    DEPENDENCY_STATUS_COLUMN_SELECTOR, dependencies_part_id, dependencies_row_id,
+    DEPENDENCIES_PART_REVEAL, DEPENDENCY_STATUS_COLUMN_SELECTOR, dependencies_part_id,
+    dependencies_row_id,
 };
 use crate::model::{
     DependencyAction, DependencyColumn, DependencyDeltaRowView, DependencyGroupView,
@@ -114,10 +115,10 @@ fn column_frame(spec: &ColumnSpec) -> Div {
 
 fn row_frame() -> Div {
     layout::inline(layout::NORMAL)
-        .h(px(theme::ROW_H_PX))
+        .h(px(theme::sized(theme::ROW_H_PX)))
         .w_full()
         .px(px(theme::SPACE_12_PX))
-        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
 }
 
 fn empty_cell() -> Div {
@@ -127,7 +128,7 @@ fn empty_cell() -> Div {
 fn version_text(text: Option<&str>, color: u32) -> Div {
     match text {
         Some(text) => mono_text(SharedString::from(text.to_owned()), color)
-            .text_size(px(theme::TEXT_DETAIL_PX))
+            .text_size(px(theme::sized(theme::TEXT_DETAIL_PX)))
             .font_features(theme::tabular_figures()),
         None => empty_cell(),
     }
@@ -238,12 +239,12 @@ fn menu_trigger(
     row: &DependencyInventoryRowView,
     menu_action: DependencyAction,
     on_action: &ActionHandler<DependencyAction>,
-) -> Div {
+) -> impl IntoElement {
     let key = row.key;
     let open = row.menu_open;
     let toggle = Rc::clone(on_action);
     let trigger = div().flex_none().flex().items_center();
-    hover_reveal(trigger, ROW_GROUP, row.selected || open).child(icon_button(
+    let trigger = trigger.child(icon_button(
         dependencies_part_id(DEPENDENCIES_PART_MENU, key),
         IconName::Ellipsis,
         copy::DEPENDENCY_ROW_MENU_LABEL,
@@ -253,7 +254,13 @@ fn menu_trigger(
             let action = if open { DependencyAction::CloseRowMenu } else { menu_action };
             toggle(action, cx)
         }),
-    ))
+    ));
+    hover_reveal(
+        dependencies_part_id(DEPENDENCIES_PART_REVEAL, key),
+        trigger,
+        ROW_GROUP,
+        row.selected || open,
+    )
 }
 
 pub fn dependency_tree_fold(row: &TreeRowView) -> Div {
@@ -320,6 +327,8 @@ pub fn inventory_row(
             }),
         ),
     );
+    let pressed = named(pressed, Role::ListItem, row.name.clone())
+        .when(row.selected, |line| line.aria_active_descendant());
     let dismiss = Rc::clone(on_action);
     dropdown_host(
         tree.map_or_else(
@@ -352,7 +361,7 @@ pub fn dependency_table_header(
                 .flex()
                 .items_center()
                 .gap_1()
-                .text_size(px(theme::TYPE_CAPTION_PX))
+                .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(palette.text_faint))
                 .child(if tree_mode && spec.column == DependencyColumn::Manifest {
@@ -367,7 +376,7 @@ pub fn dependency_table_header(
                 action_press_if(!tree_mode, on_action, DependencyAction::SortBy(spec.column)),
             )
         }))
-        .child(div().flex_none().w(px(theme::CONTROL_H_SM_PX)))
+        .child(div().flex_none().w(px(theme::sized(theme::CONTROL_H_SM_PX))))
 }
 
 pub fn dependency_group_row(
@@ -458,6 +467,8 @@ pub fn dependency_delta_row(
         dependencies_row_id(row.key),
         action_press(on_action, DependencyAction::SelectRow(row.key)),
     );
+    let pressed = named(pressed, Role::ListItem, row.name.clone())
+        .when(row.selected, |line| line.aria_active_descendant());
     graph_row_states(pressed, row.selected, false, false, false)
 }
 

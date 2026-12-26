@@ -41,7 +41,7 @@ fn note(text: &'static str, selector: &'static str) -> Div {
     div()
         .debug_selector(move || selector.to_owned())
         .mt(px(theme::SPACE_8_PX))
-        .text_size(px(theme::TYPE_CAPTION_PX))
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .text_color(rgb(theme::palette().text_secondary))
         .child(text)
 }
@@ -96,7 +96,7 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
         .pt(px(theme::SPACE_16_PX))
         .child(
             div()
-                .text_size(px(theme::TYPE_TITLE_PX))
+                .text_size(px(theme::sized(theme::TYPE_TITLE_PX)))
                 .line_height(relative(theme::DETAIL_SUBJECT_LINE_HEIGHT))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(palette.text))
@@ -118,7 +118,7 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
             layout::column(px(theme::SPACE_4_PX))
                 .mt(px(theme::SPACE_12_PX))
                 .font_family(theme::MONO_FONT_FAMILY)
-                .text_size(px(theme::TYPE_CAPTION_PX))
+                .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
                 .child(
                     row(DETAIL_COMMIT_ROW_SELECTOR)
                         .child(

@@ -497,15 +497,18 @@ fn candidate(
         target_commit_count,
         moved_commit_ids: source_commits(repo, source_oid, target_oid)?,
         remote_rewrite: if include_warning && rebase_reason.is_none() {
-            Some(crate::consequences::remote_rewrite(
-                repo_path.to_str().ok_or_else(|| Error::Validation {
-                    reason: NON_UTF8_SESSION_PATH.to_owned(),
-                })?,
-                repo,
-                (source_ref, source_oid),
-                &[target_oid],
-                &|| Ok(()),
-            )?)
+            Some(
+                crate::consequences::remote_rewrite(
+                    repo_path.to_str().ok_or_else(|| Error::Validation {
+                        reason: NON_UTF8_SESSION_PATH.to_owned(),
+                    })?,
+                    repo,
+                    (source_ref, source_oid),
+                    &[target_oid],
+                    &|| Ok(()),
+                )?
+                .0,
+            )
         } else {
             None
         },

@@ -126,7 +126,7 @@ impl RepositoryView {
                         .listed()
                         .into_iter()
                         .flatten()
-                        .map(|tag| format!("{COMPARE_TAG_REF_PREFIX}{tag}")),
+                        .map(|tag| format!("{TAG_REF_PREFIX}{tag}")),
                 )
                 .map(|reference| (reference.clone(), Pick::Reference(reference)))
                 .collect(),

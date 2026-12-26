@@ -292,6 +292,7 @@ pub fn reset_hard_consequence(
         truncated: commits_truncated || paths_truncated,
         blockers: Vec::new(),
         loss: None,
+        branches_above: Vec::new(),
     })
 }
 

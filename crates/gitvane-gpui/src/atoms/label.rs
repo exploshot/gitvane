@@ -25,7 +25,7 @@ pub fn clamped_text(
 
 pub fn caps_title(text: &str) -> Div {
     div()
-        .text_size(px(theme::TYPE_CAPTION_PX))
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(theme::palette().text_muted))
         .child(SharedString::from(text.to_uppercase()))
@@ -49,7 +49,7 @@ pub fn steady_hint(text: impl Into<SharedString>) -> Div {
 
 pub fn mono_text(text: impl Into<SharedString>, color: u32) -> Div {
     div()
-        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
         .font_family(theme::MONO_FONT_FAMILY)
         .text_color(rgb(color))
         .child(text.into())

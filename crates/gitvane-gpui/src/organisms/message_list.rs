@@ -60,7 +60,7 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>, cx: &App) -> Div 
         .map(|detail| message_detail(detail).into_any_element());
     let footer = layout::inline(px(theme::SPACE_6_PX))
         .justify_between()
-        .text_size(px(theme::TYPE_CAPTION_PX))
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .text_color(rgb(palette.text_muted))
         .child(
             div().debug_selector(move || time_selector).child(message_label(row.head.at, &Local)),
@@ -134,7 +134,7 @@ pub fn message_list(
         .debug_selector(|| MESSAGE_LIST_SELECTOR.to_owned())
         .max_h(px(max_height_px))
         .p(px(theme::SPACE_8_PX))
-        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
         .text_color(rgb(palette.text))
         .child(
             gpui_base::h_flex()
@@ -143,7 +143,7 @@ pub fn message_list(
                 .pb(px(theme::SPACE_6_PX))
                 .child(
                     div()
-                        .text_size(px(theme::TYPE_CAPTION_PX))
+                        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(palette.text_muted))
                         .child(SharedString::from(copy::MESSAGES_TITLE.to_uppercase())),

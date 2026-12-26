@@ -660,9 +660,12 @@ pub fn abort_merge(
         DETACHED_HEAD_EXPRESSION,
         Some(pre_abort_head),
     )?;
-    let local_changes = apply_pending_merge_autostash(&mut repo, environment)?;
-    crate::operation_state::remove_branch_state(&repo, environment)?;
+    // NGG-4248 review C L1: clear the merge markers before popping the
+    // autostash (which removes MERGE_AUTOSTASH itself either way), so a
+    // crash in between leaves "not merging", never a stale MERGE_HEAD.
+    crate::operation_state::clear_branch_state(&repo, environment, true)?;
     remove_structural_merge_record(&repo)?;
+    let local_changes = apply_pending_merge_autostash(&mut repo, environment)?;
     change.complete();
     Ok(MergeOutcome {
         local_changes,

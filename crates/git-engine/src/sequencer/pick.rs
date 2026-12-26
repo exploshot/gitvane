@@ -272,6 +272,10 @@ pub(crate) fn run_step(
         return Ok(StepResult::Skipped);
     }
     let draft = step_commit_draft(repo, policy, &commit, &head_commit, &options)?;
+    // NGG-4248 review C M3: save it before attempting the commit, so a
+    // signing error or a prepare-commit-msg refusal still leaves MERGE_MSG
+    // for --continue, matching CHERRY_PICK_HEAD/REVERT_HEAD staying too.
+    write_merge_message(repo, &draft.message)?;
     let written = with_sequencer_overrides(repo, &options, || commit_index(repo, policy, draft))?;
     Ok(StepResult::Committed(written.oid))
 }
@@ -290,6 +294,8 @@ fn commit_empty_step(
     }
     let mut draft = step_commit_draft(repo, policy, commit, head_commit, options)?;
     draft.allow_empty = true;
+    // NGG-4248 review C M3: same as the non-empty commit path above.
+    write_merge_message(repo, &draft.message)?;
     let written = with_sequencer_overrides(repo, options, || commit_index(repo, policy, draft))?;
     Ok(StepResult::Committed(written.oid))
 }

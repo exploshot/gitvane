@@ -4,8 +4,8 @@ use std::{ffi::OsString, fs, os::unix::ffi::OsStringExt, path::Path, process::Co
 
 use git_engine::{
     GitEnvironmentPolicy, StructuralPolicy, abort_cherry_pick, abort_merge, abort_native_rebase,
-    abort_revert, cherry_pick_commits, continue_native_rebase, revert_no_commit, run_native_rebase,
-    skip_native_rebase,
+    abort_revert, cherry_pick_commits, continue_cherry_pick, continue_native_rebase,
+    revert_no_commit, run_native_rebase, skip_native_rebase,
 };
 use shared_errors::Error;
 use shared_types::RevertRequest;
@@ -82,13 +82,21 @@ const CASES: &[Case] = &[
     ("ignored-revert-abort", |twin| abort_over_ignored(twin, "revert", "gone")),
     ("ignored-merge-abort", |twin| abort_over_ignored(twin, "merge", "gone")),
     ("continue-hook-environment", continue_hook_environment),
+    ("merge-step-untracked-redo", merge_step_untracked_redo),
+    ("exec-appended-pick", exec_appended_pick_is_not_dropped),
+    ("edit-stop-merge-refuses-amend", edit_stop_merge_refuses_amend),
+    ("cherry-pick-hook-keeps-merge-message", cherry_pick_hook_refusal_keeps_merge_message),
+    ("fixup-chain-rewrites-every-source", fixup_chain_rewrites_every_source),
+    ("edit-stop-extra-staged-refuses", edit_stop_extra_staged_change_refuses_continue),
+    ("fold-redo-does-not-double", fold_redo_does_not_double_the_message),
+    ("detached-abort-before-any-pick", detached_abort_discards_a_dirty_tree_before_any_pick),
 ];
 
 #[test]
 fn rebase_findings_match_stock_git() {
     let Ok(case) = std::env::var(CHILD) else {
         let labels: Vec<String> = CASES.iter().map(|(name, _)| name.to_string()).collect();
-        assert_all_cases_succeeded(CHILD, TEST, &labels, &[], 48);
+        assert_all_cases_succeeded(CHILD, TEST, &labels, &[], 56);
         return;
     };
     let (_, run) = CASES.iter().find(|(name, _)| *name == case).expect("known case");
@@ -744,6 +752,262 @@ fn continue_hook_environment(twin: &TwinRepos) {
     assert!(
         ours[2..].iter().all(|line| !line.contains("Other") && line.ends_with('|')),
         "{ours:?}"
+    );
+    assert_results_match(twin);
+}
+
+// NGG-4248 review C H1: a merge step that fails between writing its state
+// and finishing the worktree switch must redo the merge on continue, not
+// silently commit HEAD's own tree as a false merge of the side branch.
+fn merge_step_untracked_redo(twin: &TwinRepos) {
+    both(twin, |path| {
+        prepare_repository(path);
+        commit_file(path, "file", "base\n", "base");
+        real_git(path, &["branch", "upstream"]);
+        commit_file(path, "file", "mainwork\n", "mainwork");
+        real_git(path, &["checkout", "-qb", "side", "upstream"]);
+        commit_file(path, "newfile", "sidecontent\n", "sidework");
+        real_git(path, &["checkout", "-q", "main"]);
+        real_git(path, &["merge", "-q", "--no-ff", "side", "-m", "Merge side"]);
+        on_upstream(path, |path| commit_file(path, "file", "upstream-change\n", "upstream"));
+    });
+    let [mainwork, sidework, merge_oid] =
+        ["main~1", "side", "main"].map(|name| real_git(&twin.git_path, &["rev-parse", name]));
+    let todo = format!(
+        "label onto\nreset onto\npick {mainwork}\nlabel mainwork-new\nreset onto\n\
+         pick {sidework}\nlabel side-new\nreset mainwork-new\nbreak\nmerge -C {merge_oid} side-new\n"
+    );
+    both(twin, |path| assert!(!start_interactive(path, "upstream", &todo)));
+    both(twin, |path| resolve(path, "file"));
+    assert!(git_succeeds(&twin.git_path, &["rebase", "--continue"]));
+    resume(&twin.gitvane_path).expect("paused at break before the merge step");
+    assert!(!twin.gitvane_path.join("newfile").exists());
+    both(twin, |path| fs::write(path.join("newfile"), "blocker\n").expect("untracked blocker"));
+    assert!(!git_succeeds(&twin.git_path, &["rebase", "--continue"]));
+    assert!(resume(&twin.gitvane_path).is_err(), "the untracked file must block the merge step");
+    assert!(!git_succeeds(&twin.git_path, &["rebase", "--continue"]));
+    assert!(resume(&twin.gitvane_path).is_err(), "continuing must redo the merge, not skip it");
+    both(twin, |path| fs::remove_file(path.join("newfile")).expect("remove the blocker"));
+    real_git(&twin.git_path, &["rebase", "--continue"]);
+    resume(&twin.gitvane_path).expect("the merge step is redone once the blocker is gone");
+    assert!(!rebase_in_progress(&twin.gitvane_path));
+    assert_eq!(
+        fs::read(twin.gitvane_path.join("newfile")).expect("side's file must survive the redo"),
+        b"sidecontent\n"
+    );
+    assert_replayed_merges_match(twin);
+}
+
+// NGG-4248 review C M1: an exec script that appends to the todo must not be
+// silently dropped by a stale, pre-step copy of the todo bytes.
+fn exec_appended_pick_is_not_dropped(twin: &TwinRepos) {
+    both(twin, |path| {
+        prepare_repository(path);
+        commit_file(path, "file", "base\n", "base");
+        real_git(path, &["branch", "upstream"]);
+        commit_file(path, "file", "topic\n", "topic");
+        real_git(path, &["checkout", "-qb", "sidework", "upstream"]);
+        commit_file(path, "extra", "extra\n", "extra-not-in-todo");
+        real_git(path, &["checkout", "-q", "main"]);
+    });
+    let topic = real_git(&twin.git_path, &["rev-parse", "main"]);
+    let extra = real_git(&twin.git_path, &["rev-parse", "sidework"]);
+    let todo = format!(
+        "pick {topic}\nbreak\nexec sh -c 'echo \"pick {extra}\" >> .git/rebase-merge/git-rebase-todo'\n"
+    );
+    both(twin, |path| assert!(start_interactive(path, "upstream", &todo)));
+    real_git(&twin.git_path, &["rebase", "--continue"]);
+    resume(&twin.gitvane_path).expect("the exec-appended pick is not dropped");
+    assert!(!rebase_in_progress(&twin.gitvane_path));
+    assert_results_match(twin);
+}
+
+// NGG-4248 review C M2: a merge started by hand during an edit stop must
+// refuse continue rather than silently amend away its second parent.
+fn edit_stop_merge_refuses_amend(twin: &TwinRepos) {
+    both(twin, |path| {
+        prepare_repository(path);
+        commit_file(path, "file", "base\n", "base");
+        real_git(path, &["branch", "upstream"]);
+        commit_file(path, "file", "topic\n", "topic");
+        real_git(path, &["checkout", "-qb", "other", "upstream"]);
+        commit_file(path, "file", "other\n", "other");
+        real_git(path, &["checkout", "-q", "main"]);
+    });
+    let topic = real_git(&twin.git_path, &["rev-parse", "main"]);
+    let other = real_git(&twin.git_path, &["rev-parse", "other"]);
+    let todo = format!("edit {topic}\n");
+    both(twin, |path| assert!(start_interactive(path, "upstream", &todo)));
+    both(twin, |path| {
+        assert!(!git_succeeds(path, &["merge", "--no-edit", &other]));
+        resolve(path, "file");
+    });
+    assert!(!git_succeeds(&twin.git_path, &["rebase", "--continue"]));
+    assert!(resume(&twin.gitvane_path).is_err());
+    assert_eq!(real_git(&twin.gitvane_path, &["rev-parse", "HEAD"]), topic);
+    assert!(twin.gitvane_path.join(".git/MERGE_HEAD").exists());
+    assert_results_match(twin);
+}
+
+// NGG-4248 review C M3: a hook refusal on a clean pick must still leave
+// MERGE_MSG so a later continue can finish the commit (cherry_pick.rs:97).
+fn cherry_pick_hook_refusal_keeps_merge_message(twin: &TwinRepos) {
+    both(twin, |path| {
+        prepare_repository(path);
+        commit_file(path, "file", "base\n", "base");
+        commit_file(path, "topic", "topic\n", "topic");
+    });
+    let topic = real_git(&twin.git_path, &["rev-parse", "main"]);
+    both(twin, |path| {
+        real_git(path, &["checkout", "-q", "main~1"]);
+        let hooks = path.join(".git/refusing-hooks");
+        fs::create_dir(&hooks).expect("hook folder");
+        write_executable(
+            &hooks.join("prepare-commit-msg"),
+            "#!/bin/sh\n[ ! -f .git/refuse ] || exit 1\n",
+        );
+        real_git(path, &["config", "core.hooksPath", hooks.to_str().expect("utf-8 path")]);
+        fs::write(path.join(".git/refuse"), "").expect("refuse marker");
+    });
+    assert!(!git_succeeds(&twin.git_path, &["cherry-pick", &topic]));
+    let ours = twin.gitvane_path.to_str().expect("utf-8 path");
+    let policy = GitEnvironmentPolicy::HonourCaller;
+    assert!(cherry_pick_commits(ours, &[topic.clone()], policy).is_err());
+    assert!(twin.gitvane_path.join(".git/CHERRY_PICK_HEAD").exists());
+    assert_eq!(
+        fs::read(twin.gitvane_path.join(".git/MERGE_MSG")).expect("gitvane MERGE_MSG"),
+        fs::read(twin.git_path.join(".git/MERGE_MSG")).expect("git MERGE_MSG"),
+    );
+    both(twin, |path| fs::remove_file(path.join(".git/refuse")).expect("remove marker"));
+    real_git(&twin.git_path, &["cherry-pick", "--continue"]);
+    continue_cherry_pick(ours, policy).expect("MERGE_MSG lets the commit finish");
+    assert_results_match(twin);
+}
+
+// NGG-4248 review C M4: a chain of fixups must rewrite every source commit
+// to the final oid, not silently drop a sibling sharing the same target.
+fn fixup_chain_rewrites_every_source(twin: &TwinRepos) {
+    both(twin, |path| {
+        prepare_repository(path);
+        commit_file(path, "file", "base\n", "base");
+        real_git(path, &["branch", "upstream"]);
+        commit_file(path, "a", "a\n", "A");
+        commit_file(path, "x", "x\n", "X");
+        commit_file(path, "y", "y\n", "Y");
+        let hooks = path.join(".git/recording-hooks");
+        fs::create_dir(&hooks).expect("hook folder");
+        write_executable(&hooks.join("post-rewrite"), "#!/bin/sh\ncat > .git/rewritten-record\n");
+        real_git(path, &["config", "core.hooksPath", hooks.to_str().expect("utf-8 path")]);
+    });
+    let [a, x, y] =
+        ["main~2", "main~1", "main"].map(|name| real_git(&twin.git_path, &["rev-parse", name]));
+    let todo = format!("pick {a}\nfixup {x}\nfixup {y}\n");
+    both(twin, |path| assert!(start_interactive(path, "upstream", &todo)));
+    let record = |path: &Path| -> Vec<String> {
+        let mut lines: Vec<String> = fs::read_to_string(path.join(".git/rewritten-record"))
+            .expect("post-rewrite input")
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        lines.sort();
+        lines
+    };
+    let (ours, git) = (record(&twin.gitvane_path), record(&twin.git_path));
+    assert_eq!(ours.len(), 3, "{ours:?}");
+    assert_eq!(ours, git);
+    let final_oids: std::collections::BTreeSet<&str> =
+        ours.iter().map(|line| line.split_whitespace().nth(1).expect("target oid")).collect();
+    assert_eq!(final_oids.len(), 1, "every source must land on the same final commit: {ours:?}");
+    assert_results_match(twin);
+}
+
+// NGG-4248 review C L3: once the user's own commit moves HEAD past the
+// recorded edit stop, further staged changes must refuse continue rather
+// than restamp them with the stale saved author and message.
+fn edit_stop_extra_staged_change_refuses_continue(twin: &TwinRepos) {
+    both(twin, |path| {
+        prepare_repository(path);
+        commit_file(path, "file", "base\n", "base");
+        real_git(path, &["branch", "upstream"]);
+        commit_file(path, "file", "topic\n", "topic");
+    });
+    let topic = real_git(&twin.git_path, &["rev-parse", "main"]);
+    let todo = format!("edit {topic}\n");
+    both(twin, |path| assert!(start_interactive(path, "upstream", &todo)));
+    both(twin, |path| {
+        commit_file(path, "extra", "extra\n", "own extra commit");
+        fs::write(path.join("more"), "more\n").expect("write extra file");
+        real_git(path, &["add", "more"]);
+    });
+    assert!(!git_succeeds(&twin.git_path, &["rebase", "--continue"]));
+    assert!(resume(&twin.gitvane_path).is_err());
+    assert_results_match(twin);
+}
+
+// NGG-4248 review C L4: redoing a squash that was already folded in must be
+// a no-op, not a second concatenation of the replayed message.
+fn fold_redo_does_not_double_the_message(twin: &TwinRepos) {
+    both(twin, |path| {
+        prepare_repository(path);
+        commit_file(path, "file", "base\n", "base");
+        commit_file(path, "other", "obase\n", "other base");
+        real_git(path, &["branch", "upstream"]);
+        commit_file(path, "file", "first\n", "first");
+        commit_file(path, "other", "second\n", "second");
+        on_upstream(path, |path| commit_file(path, "file", "upstream\n", "upstream"));
+    });
+    let [first, second] =
+        ["main~1", "main"].map(|name| real_git(&twin.git_path, &["rev-parse", name]));
+    let todo = format!("pick {first}\nsquash {second}\nbreak\n");
+    both(twin, |path| assert!(!start_interactive(path, "upstream", &todo)));
+    both(twin, |path| resolve(path, "file"));
+    assert!(git_succeeds(&twin.git_path, &["rebase", "--continue"]));
+    resume(&twin.gitvane_path).expect("the pick, squash and break land cleanly");
+    assert!(rebase_in_progress(&twin.gitvane_path));
+    let expected = real_git(&twin.gitvane_path, &["log", "-1", "--format=%B"]);
+    let todo_path = twin.gitvane_path.join(".git/rebase-merge/git-rebase-todo");
+    let mut replayed = fs::read(&todo_path).expect("paused todo");
+    let mut reinserted = format!("squash {second}\n").into_bytes();
+    reinserted.append(&mut replayed);
+    fs::write(&todo_path, reinserted).expect("reinsert the already-applied squash");
+    resume(&twin.gitvane_path).expect("the redo is a no-op, not a second fold");
+    assert_eq!(real_git(&twin.gitvane_path, &["log", "-1", "--format=%B"]), expected);
+    assert!(!rebase_in_progress(&twin.gitvane_path));
+    assert_results_match(twin);
+}
+
+// NGG-4248 review C L5: a dirty tree left before any pick ever ran must not
+// block an abort back to the original, unmoved HEAD.
+fn detached_abort_discards_a_dirty_tree_before_any_pick(twin: &TwinRepos) {
+    both(twin, |path| {
+        prepare_repository(path);
+        commit_file(path, "file", "base\n", "base");
+        real_git(path, &["branch", "upstream"]);
+        commit_file(path, "file", "topic\n", "topic");
+        let topic = real_git(path, &["rev-parse", "HEAD"]);
+        real_git(path, &["checkout", "-q", "--detach", &topic]);
+    });
+    let topic = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
+    both(twin, |path| {
+        let editor = path.join(".git/todo-editor");
+        write_executable(&editor, "#!/bin/sh\nprintf 'break\\n' > \"$1\"\n");
+        let mut command = Command::new("git");
+        command.arg("-C").arg(path).args(["rebase", "-i", "--onto", &topic, "upstream"]);
+        apply_fixed_environment(&mut command);
+        command.env("GIT_SEQUENCE_EDITOR", &editor);
+        assert!(command.output().expect("git rebase -i").status.success());
+        fs::write(path.join("file"), "dirty\n").expect("dirty the tree");
+    });
+    assert_eq!(real_git(&twin.git_path, &["rev-parse", "HEAD"]), topic);
+    real_git(&twin.git_path, &["rebase", "--abort"]);
+    let ours = twin.gitvane_path.to_str().expect("utf-8 path");
+    abort_native_rebase(ours, GitEnvironmentPolicy::HonourCaller)
+        .expect("a dirty tree before any pick must not block the abort");
+    assert!(!rebase_in_progress(&twin.gitvane_path));
+    assert_eq!(real_git(&twin.gitvane_path, &["rev-parse", "HEAD"]), topic);
+    assert_eq!(
+        fs::read_to_string(twin.gitvane_path.join("file")).expect("restored file"),
+        "topic\n"
     );
     assert_results_match(twin);
 }

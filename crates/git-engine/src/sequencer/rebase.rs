@@ -75,6 +75,11 @@ const NEEDS_EDITOR: &str =
 const BECAME_EMPTY: &str = "has no changes left here; continue the rebase to leave it out";
 const UNMOVED_REFS: &str =
     "the rebase is complete, but these branches changed meanwhile and were not moved";
+const AMEND_DURING_MERGE: &str =
+    "rebase cannot continue: finish or abort the in-progress merge before editing this commit";
+const STAGED_AFTER_OWN_COMMIT: &str =
+    "rebase cannot continue: commit or discard the changes staged after your own commit";
+const TODO_CHANGED_DURING_STEP: &str = "git-rebase-todo changed unexpectedly during the step";
 
 pub(crate) struct Start<'a> {
     pub upstream: Oid,
@@ -247,8 +252,11 @@ pub(crate) fn abort(
     let original = read_oid(&files, "orig-head")?;
     let name = read_text(&files, "head-name")?;
     if head_name(repo)? == name && head(repo)? == original && files.read("autostash")?.is_none() {
-        require_clean(repo)?;
+        // NGG-4248 review C L5: a failed exec can dirty the tree before any
+        // commit moves HEAD; discard it the same way the general abort path
+        // below does, instead of refusing the abort over it.
         let change = OpenChange::begin(OPERATION)?;
+        reset_hard(repo, policy, original)?;
         files.remove_all()?;
         remove_branch_state(repo, policy)?;
         remove_worktree_ref(repo, policy, WorktreeRef::RebaseHead)?;
@@ -411,7 +419,14 @@ fn drive(repo: &mut Repository, policy: GitEnvironmentPolicy, action: &str) -> R
             return Ok(());
         };
         let pause = session.with_options(|| session.execute(line))?;
-        session.consume(line, &bytes[line.raw.len()..])?;
+        // NGG-4248 review C M1: re-read the todo after the step, so an exec
+        // script or hook that appended to it is not overwritten by the
+        // bytes read before the step ran.
+        let refreshed = required(&session.files, TODO)?;
+        let remaining = refreshed
+            .strip_prefix(line.raw.as_slice())
+            .ok_or_else(|| failure(TODO_CHANGED_DURING_STEP))?;
+        session.consume(line, remaining)?;
         if pause {
             session.files.remove_file(HEAD_BEFORE)?;
             change.complete();
@@ -765,14 +780,25 @@ impl Session<'_> {
         if unstaged.deltas().next().is_some() {
             return Err(failure("rebase cannot continue: you have unstaged changes"));
         }
+        let staged = self.staged_change(&index)?;
         let merge = MergeState::read(self.repo)?;
-        let changed = merge.is_some() || self.staged_change(&index)?;
+        let head_before =
+            self.files.read(HEAD_BEFORE)?.map(|value| parse_oid(&value)).transpose()?;
+        // NGG-4248 review C H1: a merge step can write state before the
+        // worktree is switched; redo it when nothing landed since, rather
+        // than committing HEAD's own tree as a false merge of the side.
+        if merge.is_some() && !staged && head_before == Some(current) {
+            return self.clear_stop();
+        }
         let amend = self.files.read("amend")?.map(|value| parse_oid(&value)).transpose()?;
-        if !changed
-            && amend.is_none()
-            && self.files.read(HEAD_BEFORE)?.map(|value| parse_oid(&value)).transpose()?
-                == Some(current)
-        {
+        // NGG-4248 review C M2: an external merge started during an edit
+        // stop must not be silently folded into the edited commit, which
+        // would drop the merge's second parent without notice.
+        if amend == Some(current) && merge.is_some() {
+            return Err(failure(AMEND_DURING_MERGE));
+        }
+        let changed = merge.is_some() || staged;
+        if !changed && amend.is_none() && head_before == Some(current) {
             let todo_bytes = required(&self.files, TODO)?;
             let todo = todo::parse(&todo_bytes, &todo_comment(self.repo, &todo_bytes)?)?;
             if let Some(Line {
@@ -783,6 +809,12 @@ impl Session<'_> {
             {
                 return self.clear_stop();
             }
+        }
+        // NGG-4248 review C L3: HEAD moved past the recorded stop through
+        // the user's own commit; do not restamp more staged work with the
+        // stale saved message and author.
+        if changed && amend.is_some() && amend != Some(current) && merge.is_none() {
+            return Err(failure(STAGED_AFTER_OWN_COMMIT));
         }
         let new = if changed {
             let message = required(&self.files, "message")?;
@@ -862,6 +894,12 @@ impl Session<'_> {
 
     fn fold(&self, oid: Oid, squash: bool, replace_message: bool) -> Result<(), Error> {
         let current = head(self.repo)?;
+        // NGG-4248 review C L4: mirrors pick()'s own guard so a crash after
+        // the squash/fixup commit but before consume() does not fold the
+        // same commit's message in twice on retry.
+        if self.was_rewritten(oid, current)? {
+            return Ok(());
+        }
         let previous = self.repo.find_commit(current).map_err(git_failure)?;
         let commit = self.repo.find_commit(oid).map_err(git_failure)?;
         let mut message = replay_message(self.repo, &previous)?;
@@ -1173,7 +1211,15 @@ impl Session<'_> {
             }
             tree = merged.tree;
         }
-        tree_switch::switch_tree(self.repo, self.policy, Some(current), tree, IgnoredFiles::Keep)?;
+        // NGG-4248 review C H1: git overwrites an ignored file in the way
+        // of a rebase merge step rather than stopping for it.
+        tree_switch::switch_tree(
+            self.repo,
+            self.policy,
+            Some(current),
+            tree,
+            IgnoredFiles::Overwrite,
+        )?;
         let new = self.commit_step(stopped, message, author, parents, "merge")?;
         if let Some(original) = original {
             self.rewritten(original, new)?;
@@ -1511,25 +1557,30 @@ fn resolve_rewritten_chain(bytes: &[u8]) -> Result<Vec<(Oid, Oid)>, Error> {
     let text = std::str::from_utf8(bytes).map_err(|error| failure(&error.to_string()))?;
     let mut entries: Vec<(Oid, Oid)> = Vec::new();
     let mut by_source: HashMap<Oid, usize> = HashMap::new();
-    let mut by_target: HashMap<Oid, usize> = HashMap::new();
+    // NGG-4248 review C M4: a target can be shared by several still-open
+    // entries at once (pick A, fixup X, fixup Y all land on one commit in
+    // turn), so a single index per target silently dropped the others.
+    let mut by_target: HashMap<Oid, Vec<usize>> = HashMap::new();
     for line in text.lines() {
         let (source, target) =
             line.split_once(' ').ok_or_else(|| failure("invalid rewrite mapping"))?;
         let source = parse_oid(source.as_bytes())?;
         let target = parse_oid(target.as_bytes())?;
-        match by_source.get(&source).or_else(|| by_target.get(&source)).copied() {
-            Some(index) => {
-                by_target.remove(&entries[index].1);
-                entries[index].1 = target;
-                by_target.insert(target, index);
-            }
-            None => {
-                let index = entries.len();
-                by_source.insert(source, index);
-                by_target.insert(target, index);
-                entries.push((source, target));
-            }
+        let matched = match by_source.get(&source) {
+            Some(&index) => vec![index],
+            None => by_target.remove(&source).unwrap_or_default(),
+        };
+        if matched.is_empty() {
+            let index = entries.len();
+            by_source.insert(source, index);
+            by_target.entry(target).or_default().push(index);
+            entries.push((source, target));
+            continue;
         }
+        for &index in &matched {
+            entries[index].1 = target;
+        }
+        by_target.entry(target).or_default().extend(matched);
     }
     Ok(entries)
 }

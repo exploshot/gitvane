@@ -2,8 +2,8 @@ use std::path::Path;
 use std::process::Command;
 
 use git_engine::{
-    GitEnvironmentPolicy, MergeOutcome, MergeStatus, StructuralPolicy, add_worktree_from_start,
-    checkout_branch, reset_branch, start_merge,
+    GitEnvironmentPolicy, MergeOutcome, MergeStatus, StructuralPolicy, abort_merge,
+    add_worktree_from_start, checkout_branch, reset_branch, start_merge,
 };
 use shared_errors::Error;
 use shared_types::{CheckoutRequest, ResetMode, ResetRequest};
@@ -400,6 +400,28 @@ fn an_autostash_keeps_a_directory_that_became_a_file() {
     assert!(matches!(outcome.status, MergeStatus::Merged), "{outcome:?}");
     assert_worktree_matches(&twin);
     assert_eq!(std::fs::read(twin.gitvane_path.join("a")).expect("stashed file"), b"file\n");
+}
+
+// NGG-4248 review C L1: aborting a conflicted merge must still restore the
+// autostash, not lose it to a window opened by clearing state too early.
+#[test]
+fn merge_abort_restores_the_autostash() {
+    if !as_child("merge_abort_restores_the_autostash") {
+        return;
+    }
+    let twin = TwinRepos::init("merge-review-abort-autostash");
+    build(&twin, TEXT_CONFLICT);
+    build(&twin, "git config merge.autoStash true; echo local > local; git add local");
+    let control = real_git_output(&twin.git_path, &["merge", "--no-edit", "topic"]);
+    assert!(!control.status.success(), "the merge must conflict");
+    real_git(&twin.git_path, &["merge", "--abort"]);
+    let outcome = merge_topic(&twin.gitvane_path).expect("GitVane merge");
+    assert!(matches!(outcome.status, MergeStatus::Conflicted), "{outcome:?}");
+    let ours = twin.gitvane_path.to_str().expect("utf-8 path");
+    abort_merge(ours, GitEnvironmentPolicy::HonourCaller).expect("abort restores the autostash");
+    assert!(!twin.gitvane_path.join(".git/MERGE_HEAD").exists());
+    assert_worktree_matches(&twin);
+    assert_eq!(std::fs::read(twin.gitvane_path.join("local")).expect("restored stash"), b"local\n");
 }
 
 fn hard_reset(path: &Path, target: &str) -> Result<(), Error> {

@@ -373,6 +373,26 @@ fn session_conflict_submit_resolves_then_continues_the_matching_flow() {
     );
 }
 
+// see NGG-4439
+#[test]
+fn a_solved_session_rebase_submits_only_the_continue() {
+    let solved = session(
+        BranchIntegrationOperation::Rebase,
+        Some(pause()),
+        Some("/worktrees/source".to_owned()),
+        None,
+    );
+    let model = ConflictsModel::new(ConflictScope::Session(Box::new(solved)), &[]);
+
+    let plan = submit_plan(&model).expect("continue alone");
+
+    assert!(model.can_submit());
+    assert!(matches!(
+        plan.operations.as_slice(),
+        [MutationOperation::ContinueBranchIntegrationRebase { .. }]
+    ));
+}
+
 #[test]
 fn rebase_draft_cycles_actions_and_reorders_steps() {
     let mut draft = RebaseDraft::new(plan()).expect("draft");

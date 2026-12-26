@@ -1651,7 +1651,7 @@ fn require_active_rebase_conflict(
     sequencer_path: &str,
     request: &BranchIntegrationRequest,
     pause: &RebasePause,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     if request.operation != BranchIntegrationOperation::Rebase
         || !same_path(Path::new(&pause.sequencer_path), Path::new(sequencer_path))?
     {
@@ -1659,16 +1659,20 @@ fn require_active_rebase_conflict(
     }
     require_registered_integration_rebase(repo_path, source_worktree_path, request, pause)?;
     let recoveries = list_rebase_recoveries(source_worktree_path)?;
-    if !recoveries.entries.iter().any(|entry| {
-        matches!(entry,
-            RebaseRecoveryEntry::Available(recovery)
-                if recovery.phase == RebaseRecoveryPhase::Conflict
-                    && recovery.execution.pause.as_ref() == Some(pause)
-        )
-    }) {
-        return Err(Error::Validation { reason: REBASE_CONFLICT_NOT_REGISTERED.to_owned() });
-    }
-    Ok(())
+    let conflicting = recoveries.entries.iter().find_map(|entry| match entry {
+        RebaseRecoveryEntry::Available(recovery)
+            if recovery.execution.pause.as_ref() == Some(pause) =>
+        {
+            let conflicting = recovery.phase == RebaseRecoveryPhase::Conflict;
+            (conflicting || recovery.can_continue).then_some(conflicting)
+        }
+        _ => None,
+    });
+    conflicting.ok_or_else(conflict_not_registered)
+}
+
+fn conflict_not_registered() -> Error {
+    Error::Validation { reason: REBASE_CONFLICT_NOT_REGISTERED.to_owned() }
 }
 
 pub fn get_branch_integration_conflicts(
@@ -1678,9 +1682,10 @@ pub fn get_branch_integration_conflicts(
     request: &BranchIntegrationRequest,
     pause: Option<&RebasePause>,
 ) -> Result<Vec<MergeConflict>, Error> {
-    with_conflict_session(repo_path, source_worktree_path, sequencer_path, request, pause, || {
-        crate::get_merge_conflicts(sequencer_path)
-    })
+    let read = |conflicting: bool| {
+        if conflicting { crate::get_merge_conflicts(sequencer_path) } else { Ok(Vec::new()) }
+    };
+    with_conflict_session(repo_path, source_worktree_path, sequencer_path, request, pause, read)
 }
 
 pub fn resolve_branch_integration_conflicts(
@@ -1691,9 +1696,13 @@ pub fn resolve_branch_integration_conflicts(
     pause: Option<&RebasePause>,
     resolutions: &[ConflictResolution],
 ) -> Result<(), Error> {
-    with_conflict_session(repo_path, source_worktree_path, sequencer_path, request, pause, || {
+    let resolve = |conflicting: bool| {
+        if !conflicting {
+            return Err(conflict_not_registered());
+        }
         crate::resolve_merge_conflicts(sequencer_path, resolutions)
-    })
+    };
+    with_conflict_session(repo_path, source_worktree_path, sequencer_path, request, pause, resolve)
 }
 
 fn with_conflict_session<T>(
@@ -1702,16 +1711,17 @@ fn with_conflict_session<T>(
     sequencer_path: &str,
     request: &BranchIntegrationRequest,
     pause: Option<&RebasePause>,
-    action: impl FnOnce() -> Result<T, Error>,
+    action: impl FnOnce(bool) -> Result<T, Error>,
 ) -> Result<T, Error> {
     match (source_worktree_path, pause) {
         (Some(source), Some(pause)) => {
-            require_active_rebase_conflict(repo_path, source, sequencer_path, request, pause)?;
-            with_admitted_worktree(Path::new(source), OPERATION, action)
+            let conflicting =
+                require_active_rebase_conflict(repo_path, source, sequencer_path, request, pause)?;
+            with_admitted_worktree(Path::new(source), OPERATION, || action(conflicting))
         }
         (None, None) => {
             require_merge_session(repo_path, sequencer_path, request)?;
-            action()
+            action(true)
         }
         _ => Err(Error::Validation { reason: INVALID_CONFLICT_SESSION.to_owned() }),
     }

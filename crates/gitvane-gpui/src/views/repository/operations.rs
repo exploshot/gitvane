@@ -1140,9 +1140,44 @@ impl RepositoryView {
 
     fn reread_conflicts(&mut self, cx: &mut Context<Self>) {
         let open = self.operations.conflicts.as_ref().map(ConflictsModel::scope).cloned();
-        if let Some(scope) = open {
-            self.open_conflicts(scope, cx);
+        match open {
+            Some(ConflictScope::Session(session)) if session.pause.is_some() => {
+                self.reread_session(session, cx)
+            }
+            Some(scope) => self.open_conflicts(scope, cx),
+            None => {}
         }
+    }
+
+    // see NGG-4439: a refused later pick leaves the panel with an old pause.
+    fn reread_session(&mut self, open: Box<BranchIntegrationSession>, cx: &mut Context<Self>) {
+        let loading = self.runtime.read_operation(
+            self.path.clone(),
+            ReadOperation::BranchIntegrationSessions {},
+            ReadResult::into_branch_integration_sessions,
+        );
+        self.spawn_loading(copy::JOB_LOADING_SESSIONS, loading, cx, move |view, outcome, cx| {
+            let sessions = match outcome {
+                Ok(sessions) => sessions,
+                Err(error) => {
+                    return view.report_operation_error(copy::SESSIONS_LOAD_FAILED, &error, cx);
+                }
+            };
+            let fresh = sessions.iter().find(|fresh| {
+                fresh.request == open.request
+                    && fresh.source_worktree_path == open.source_worktree_path
+            });
+            let fresh = fresh.cloned();
+            view.operations.sessions = sessions;
+            let shown = view.operations.conflicts.as_ref().map(ConflictsModel::scope);
+            if shown != Some(&ConflictScope::Session(open)) {
+                return;
+            }
+            match fresh {
+                Some(session) => view.open_conflicts(ConflictScope::Session(Box::new(session)), cx),
+                None => view.operations.close_conflicts(),
+            }
+        });
     }
 
     fn open_conflicts(&mut self, scope: ConflictScope, cx: &mut Context<Self>) {

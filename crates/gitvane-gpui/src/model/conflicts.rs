@@ -896,6 +896,11 @@ impl ConflictsModel {
         &self.files
     }
 
+    pub fn can_submit(&self) -> bool {
+        !self.files.is_empty()
+            || matches!(&self.scope, ConflictScope::Session(session) if session.pause.is_some())
+    }
+
     pub fn selected(&self) -> Option<&ConflictFile> {
         self.files.get(self.selected)
     }

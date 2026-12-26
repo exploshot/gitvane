@@ -630,10 +630,7 @@ fn conflict_submit(
         ButtonKind::Primary,
         CONFLICTS_SUBMIT_ID,
         copy::CONFLICT_SUBMIT,
-        press_if(
-            !model.files().is_empty(),
-            action_click(on_action, OperationAction::SubmitConflicts),
-        ),
+        press_if(model.can_submit(), action_click(on_action, OperationAction::SubmitConflicts)),
     )
 }
 

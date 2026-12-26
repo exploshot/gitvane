@@ -603,22 +603,14 @@ pub fn finish_plan(
 }
 
 pub fn submit_plan(conflicts: &ConflictsModel) -> Result<OperationPlan, OperationRefusal> {
-    let resolutions = conflicts.resolutions()?;
     let operations = match conflicts.scope() {
         ConflictScope::Repository | ConflictScope::Stash(_) | ConflictScope::Worktree(_) => {
-            vec![MutationOperation::ResolveConflicts { resolutions }]
+            vec![MutationOperation::ResolveConflicts { resolutions: conflicts.resolutions()? }]
         }
         ConflictScope::Session(session) => {
             if session.unavailable_reason.is_some() {
                 return Err(OperationRefusal::SessionUnavailable);
             }
-            let resolve = MutationOperation::ResolveBranchIntegrationConflicts {
-                source_worktree_path: session.source_worktree_path.clone(),
-                worktree_path: session.worktree_path.clone(),
-                request: session.request.clone(),
-                pause: session.pause.clone(),
-                resolutions,
-            };
             let resume = match (&session.pause, &session.source_worktree_path) {
                 (Some(pause), Some(source)) => MutationOperation::ContinueBranchIntegrationRebase {
                     source_worktree_path: source.clone(),
@@ -631,7 +623,19 @@ pub fn submit_plan(conflicts: &ConflictsModel) -> Result<OperationPlan, Operatio
                     request: session.request.clone(),
                 },
             };
-            vec![resolve, resume]
+            // see NGG-4439: a refused signature leaves only Continue to do.
+            if session.pause.is_some() && conflicts.files().is_empty() {
+                vec![resume]
+            } else {
+                let resolve = MutationOperation::ResolveBranchIntegrationConflicts {
+                    source_worktree_path: session.source_worktree_path.clone(),
+                    worktree_path: session.worktree_path.clone(),
+                    request: session.request.clone(),
+                    pause: session.pause.clone(),
+                    resolutions: conflicts.resolutions()?,
+                };
+                vec![resolve, resume]
+            }
         }
     };
     Ok(OperationPlan {

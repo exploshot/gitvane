@@ -110,6 +110,32 @@ pub(super) fn prepare(repo: &Repository, config: &Config, url: &str) -> Result<(
     Err(Error::RemoteTransport { reason: SSH_IDENTITY_UNAVAILABLE })
 }
 
+pub(super) fn offered_keys(
+    config: &SshConfig,
+    url: &str,
+    repository_directory: &Path,
+) -> Result<Vec<String>, Error> {
+    let destination = checked_destination(url)?;
+    let original_host = after_userinfo(&destination);
+    let mut names = Vec::new();
+    for identity in config.identities() {
+        let Some(path) = expand_identity(identity, config, original_host, repository_directory)?
+        else {
+            continue;
+        };
+        if let Some(name) = path.file_name()
+            && identity_usable(&path)?
+        {
+            names.push(name.to_string_lossy().escape_debug().to_string());
+        }
+    }
+    Ok(names)
+}
+
+pub(super) fn agent_available() -> bool {
+    std::env::var_os(SSH_AGENT_VARIABLE).is_some_and(|socket| !socket.is_empty())
+}
+
 fn identity_usable(path: &Path) -> Result<bool, Error> {
     let metadata = match std::fs::metadata(path) {
         Ok(metadata) => metadata,
@@ -129,10 +155,6 @@ fn identity_usable(path: &Path) -> Result<bool, Error> {
 fn identity_skipped(error: &std::io::Error) -> bool {
     matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied)
         || error.raw_os_error() == Some(libc::ENOTDIR)
-}
-
-fn agent_available() -> bool {
-    std::env::var_os(SSH_AGENT_VARIABLE).is_some_and(|socket| !socket.is_empty())
 }
 
 pub fn ssh_login_user(request: &CredentialRequest) -> Result<String, Error> {

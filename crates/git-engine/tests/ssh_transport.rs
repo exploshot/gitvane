@@ -1862,3 +1862,28 @@ fn unattended_ssh_refuses_overridden_security_key_filter() {
         assert!(!fetched.try_exists().unwrap());
     }
 }
+
+#[test]
+fn a_rejected_key_names_the_host_and_the_offered_key_without_its_folder() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let key = temp.path().join("deploy_key");
+    std::fs::write(&key, "key").unwrap();
+    let ssh = script(
+        &temp.path().join("denied-ssh"),
+        &format!(
+            "#!/bin/sh\ncase \" $* \" in\n*\" -G \"*) printf 'hostname example.test\\nuser git\\n\
+             port 22\\nidentityfile %s\\n' '{}' ;;\n\
+             *) echo 'git@example.test: Permission denied (publickey).' >&2; exit 255 ;;\nesac\n",
+            key.display()
+        ),
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", ssh) };
+    unsafe { std::env::set_var("GIT_SSH_VARIANT", "ssh") };
+    let error = fetch(&repo).unwrap_err().to_string();
+    assert!(error.contains("'example.test'") && error.contains("deploy_key"), "{error}");
+    assert!(!error.contains(temp.path().to_str().unwrap()), "{error}");
+}

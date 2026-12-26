@@ -528,6 +528,7 @@ impl ProgressGate {
 fn transfer_failure(error: &Error) -> CloneFailure {
     match error {
         Error::Authentication { .. }
+        | Error::SshKeyRejected { .. }
         | Error::MissingCredential { .. }
         | Error::CredentialHelper { .. }
         | Error::AccountRefused { .. } => CloneFailure::AuthenticationRejected,

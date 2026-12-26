@@ -1112,7 +1112,9 @@ fn deliver_unsuccessful_clone(
         }
         Some(CloneCompletion::Failed { failure, detail }) => {
             let detail = detail.map(|text| text.as_str().to_owned());
-            let next_step = failure == CloneFailure::HostKeyUntrusted;
+            let next_step = failure == CloneFailure::HostKeyUntrusted
+                || (failure == CloneFailure::AuthenticationRejected
+                    && transport == CloneTransport::Ssh);
             let summary = copy::clone_failure(failure, transport);
             let notice = Notice { next_step, ..Notice::reopen(summary, detail) };
             match accounts {

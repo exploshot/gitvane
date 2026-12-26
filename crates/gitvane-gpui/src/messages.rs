@@ -141,6 +141,7 @@ fn next_step_reason(error: &Error) -> Option<&'static str> {
         }
         Error::Transport { .. } => Some(copy::REASON_UNREACHABLE),
         Error::Authentication { .. } => Some(copy::REASON_SIGN_IN),
+        Error::SshKeyRejected { .. } => Some(copy::REASON_SSH_KEY),
         _ => None,
     }
 }

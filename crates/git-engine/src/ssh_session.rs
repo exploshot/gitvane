@@ -3,6 +3,7 @@ use std::ffi::{CString, OsStr, OsString};
 use std::io::{Read, Seek};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -17,8 +18,8 @@ use shared_types::automatic_fetch::UNATTENDED_ENVIRONMENT;
 use super::TransportCheckpointPhase;
 use super::remote_urls::{NO_SUCH_REMOTE, REPOSITORY_ENVIRONMENT};
 use super::ssh_identity::{
-    SshConfig, command_timeout, host_and_port, prepare, repository_directory, ssh_config,
-    ssh_url_options,
+    SshConfig, agent_available, command_timeout, host_and_port, offered_keys, prepare,
+    repository_directory, ssh_config, ssh_url_options,
 };
 use crate::GitEnvironmentPolicy;
 use crate::capped_output::read_capped_output;
@@ -183,6 +184,24 @@ impl<'a> SshSession<'a> {
         })
     }
 
+    fn offered_keys(&self, url: &str) -> Result<Vec<String>, Error> {
+        let directory = match &self.cwd {
+            Some(cwd) => PathBuf::from(OsStr::from_bytes(cwd.as_bytes())),
+            None => std::env::current_dir().map_err(|_| transport_failed())?,
+        };
+        let line = OsStr::from_bytes(self.command.as_bytes());
+        let mut query = if self.command_is_shell {
+            let mut script = line.to_os_string();
+            script.push(SHELL_ARGUMENTS);
+            let mut query = shared_types::child_environment::command(SHELL);
+            query.arg(SHELL_COMMAND_FLAG).arg(script).arg(SSH);
+            query
+        } else {
+            shared_types::child_environment::command(line)
+        };
+        offered_keys(&ssh_config(&mut query, url)?, url, &directory)
+    }
+
     pub(crate) fn exec(&self) -> SshExec<'_> {
         let mut supervision = self.supervision.borrow_mut();
         supervision.stderr.clear();
@@ -219,7 +238,14 @@ impl<'a> SshSession<'a> {
                 Some(Error::RemoteTransport { reason: TRANSPORT_PROGRAM_MISSING })
             }
             Some(_) => {
-                Some(classify_network_error(classify_failure(operation, &supervision.stderr), url))
+                let failed = classify_failure(operation, &supervision.stderr);
+                Some(match classify_network_error(failed, url) {
+                    Error::Authentication { host, username } => {
+                        let advice = key_advice(&host, self.offered_keys(url));
+                        Error::SshKeyRejected { host, username, advice }
+                    }
+                    other => other,
+                })
             }
         }
     }
@@ -660,6 +686,23 @@ fn host_key_failure(error: &Error, url: &str) -> Option<Error> {
         )
     };
     Some(Error::Git { operation: SSH_HOST_KEY_OPERATION, detail })
+}
+
+fn key_advice(host: &str, keys: Result<Vec<String>, Error>) -> String {
+    let agent = if agent_available() { " and any key in the SSH agent" } else { "" };
+    let tried = match keys {
+        Ok(names) if !names.is_empty() => {
+            format!("Keys offered: {}{agent}.", names.join(", "))
+        }
+        Ok(_) if agent.is_empty() => "No SSH key was found on this computer.".to_owned(),
+        Ok(_) => "No key file was found; only keys in the SSH agent were offered.".to_owned(),
+        Err(_) => "Which keys were offered could not be read.".to_owned(),
+    };
+    format!(
+        "'{host}' did not accept an SSH key. {tried} Create one with 'ssh-keygen -t ed25519' or \
+         add yours to the SSH agent, register it with your account on the host, then try again, \
+         or use an HTTPS address instead."
+    )
 }
 
 fn typed_host<'a>(url: &'a str, host: &str) -> Option<&'a str> {

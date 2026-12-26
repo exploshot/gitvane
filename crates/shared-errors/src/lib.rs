@@ -1083,6 +1083,9 @@ pub enum Error {
     #[error("authentication for '{host}' failed; check credentials and repository access")]
     Authentication { host: String, username: Option<String> },
 
+    #[error("{advice}")]
+    SshKeyRejected { host: String, username: Option<String>, advice: String },
+
     #[error("{provider} denied access")]
     ProviderPermissionDenied { provider: String },
 

@@ -488,14 +488,14 @@ impl DaemonReadBinding {
         Ok((runner, store))
     }
 
-    pub async fn has_running_work(&self) -> Result<bool> {
+    pub async fn has_running_work(&self, finishing: bool) -> Result<bool> {
         if self.lifecycle.jobs.load(Ordering::Acquire) > 0
             || Arc::strong_count(&self.lifecycle.flow_runners) > 1
         {
             return Ok(true);
         }
         match self.run_host()?.current() {
-            Ok((runs, _)) => runs.has_running_work().await,
+            Ok((runs, _)) => runs.has_running_work(finishing).await,
             Err(Error::AgentRunHostUnavailable { reason }) => {
                 Ok(reason == RunHostUnavailableReason::Starting)
             }

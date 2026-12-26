@@ -4,6 +4,8 @@ use std::{
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     sync::Mutex,
+    thread,
+    time::Duration,
 };
 
 use rustix::{
@@ -11,6 +13,7 @@ use rustix::{
     io::Errno,
 };
 use shared_errors::Error;
+use shared_types::text_safety::is_bidi_control;
 
 use super::metrics::{MetricsSnapshot, PeerMetrics};
 use crate::{
@@ -27,6 +30,7 @@ const PEER_SUBJECT: &str = "engine_peer_metrics";
 const MAX_SELF_LOCK_ATTEMPTS: u32 = 16;
 const SELF_LOCK_CONTENDED: &str = "peer lock path kept changing under this process";
 const PROCESS_WORD: &str = "process";
+const HOLDER_RECHECK_PAUSE: Duration = Duration::from_millis(5);
 
 static PUBLISHING: Mutex<()> = Mutex::new(());
 
@@ -114,8 +118,11 @@ impl PeerDirectory {
     }
 
     pub(super) fn other_programs(&self) -> Result<Vec<String>, Error> {
-        let others = self.processes()?.into_iter().filter(|other| *other != std::process::id());
-        Ok(others.map(described).collect())
+        let seen = self.processes()?;
+        thread::sleep(HOLDER_RECHECK_PAUSE);
+        let still = self.processes()?;
+        let others = seen.into_iter().filter(|other| *other != std::process::id());
+        Ok(others.filter(|other| still.contains(other)).map(described).collect())
     }
 
     fn sweep(&self) -> Result<Vec<PathBuf>, Error> {
@@ -196,7 +203,8 @@ fn program_name(process: u32) -> Option<String> {
 }
 
 fn printable(name: &str) -> Option<String> {
-    let name: String = name.trim().chars().filter(|character| !character.is_control()).collect();
+    let visible = |character: &char| !character.is_control() && !is_bidi_control(*character);
+    let name: String = name.trim().chars().filter(visible).collect();
     (!name.is_empty()).then_some(name)
 }
 

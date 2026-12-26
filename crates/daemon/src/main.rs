@@ -678,7 +678,7 @@ async fn until_unused(
         tokio::select! {
             Some(()) = finish.recv() => lifetime.finish(),
             () = tokio::time::sleep(lifetime.check_interval()) => {
-                let busy = working(binding).await;
+                let busy = working(binding, lifetime.is_finishing()).await;
                 let connected = Arc::strong_count(clients) > 1;
                 if lifetime.ends(connected, busy) {
                     return;
@@ -687,8 +687,8 @@ async fn until_unused(
         }
     }
 }
-async fn working(binding: &DaemonReadBinding) -> bool {
-    match binding.has_running_work().await {
+async fn working(binding: &DaemonReadBinding, finishing: bool) -> bool {
+    match binding.has_running_work(finishing).await {
         Ok(working) => working,
         Err(error) => {
             eprintln!("{IDLE_CHECK_FAILED}: {error}");

@@ -578,6 +578,7 @@ fn preview_unavailable_reason(error: &Error) -> Option<PreviewUnavailable> {
     match error {
         Error::Store { .. }
         | Error::StoreBusy { .. }
+        | Error::StoreHeldByOtherVersion { .. }
         | Error::StoreClosed
         | Error::StoreWriteConflict { .. } => Some(PreviewUnavailable::Storage),
         Error::RepositoryPathUnavailable { .. }

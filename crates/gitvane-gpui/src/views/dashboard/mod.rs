@@ -738,7 +738,10 @@ impl DashboardView {
         let removing = self.runtime.remove_recent(path);
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match removing.await {
-            Ok(RemovedRecent { entry, answers_kept }) => {
+            Ok(RemovedRecent { entry, answers_kept, places_kept }) => {
+                if let Some(error) = places_kept {
+                    Notice::failure(copy::PREVIEW_PLACE_KEPT, &error).deliver(&messages, cx);
+                }
                 if let Some(error) = answers_kept {
                     Notice::failure(copy::AI_HELP_ANSWERS_KEPT, &error).deliver(&messages, cx);
                 }

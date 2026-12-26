@@ -25,7 +25,7 @@ use shared_types::preview::{
     PreviewUnavailable, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
-use store::{LocalDirectoryPath, RecordId, SqlStore};
+use store::{LocalDirectoryPath, RecordId, SqlStore, StoredPreviewPlace};
 use tokio::sync::{OnceCell, watch};
 
 use crate::blocking::run_blocking;
@@ -38,6 +38,7 @@ use crate::repository_scope::{RepositoryScope, repository_identity_from_director
 const INVALID_REQUEST: &str = "invalid preview request";
 const PREVIEW_REPOSITORY_JOB: &str = "preview-repository";
 const PREVIEW_ROUTE_JOB: &str = "preview-route-index";
+const PREVIEW_PLACE_OPERATION: &str = "preview-place";
 const MAX_CACHED_ROUTE_INDEXES: usize = 4;
 pub const PREVIEW_LIVENESS_UNKNOWN: &str =
     "preview guest liveness cannot be proven; resources were retained";
@@ -279,6 +280,24 @@ pub fn prepare_preview_workspace_recorded(
         };
     }
     Ok(workspace)
+}
+
+pub async fn forget_preview_places(store: Arc<SqlStore>, repository_path: String) -> Result<()> {
+    run_blocking(PREVIEW_PLACE_OPERATION, move || {
+        let identity = identity_of_present_repository(&repository_path);
+        let named = identity.as_ref().ok().and_then(Option::as_deref);
+        store.forget_preview_places(&repository_path, named)?;
+        identity.map(|_| ())
+    })
+    .await
+}
+
+fn identity_of_present_repository(repository_path: &str) -> Result<Option<String>> {
+    if !Path::new(repository_path).is_dir() {
+        return Ok(None);
+    }
+    let common = git_engine::repository_identity(repository_path)?;
+    Ok(Some(repository_identity_from_directory(&common)?.as_str().to_owned()))
 }
 
 #[derive(Clone)]
@@ -1015,6 +1034,27 @@ impl PreviewService {
         let prior = self.settings(target.clone())?.map(|settings| settings.proposal_sha256);
         let layer = PreviewProposalLayer { scope: ConfigurationScope::Repository, proposal };
         self.save_proposals(target, vec![layer], ResolutionContext::default(), prior).map(|_| ())
+    }
+
+    pub async fn kept_place(&self, identity: PreviewIdentity) -> Result<Option<String>> {
+        let store = Arc::clone(&self.store);
+        run_blocking(PREVIEW_PLACE_OPERATION, move || store.preview_place(&identity)).await
+    }
+
+    pub async fn keep_place(
+        &self,
+        repository_path: &str,
+        identity: PreviewIdentity,
+        route: String,
+    ) -> Result<()> {
+        let store = Arc::clone(&self.store);
+        let place = StoredPreviewPlace {
+            repository_path: repository_path.to_owned(),
+            repository_identity: identity.repository_identity,
+            pull_request_id: identity.pull_request_id,
+            route,
+        };
+        run_blocking(PREVIEW_PLACE_OPERATION, move || store.keep_preview_place(&place)).await
     }
 
     pub async fn file_routes(

@@ -109,6 +109,8 @@ mod peer_metrics_processes;
 mod pr_inbox_filters;
 #[path = "../preview.rs"]
 mod preview;
+#[path = "../preview_place.rs"]
+mod preview_place;
 #[path = "../provider_profiles.rs"]
 mod provider_profiles;
 #[path = "../provider_refresh_lock.rs"]

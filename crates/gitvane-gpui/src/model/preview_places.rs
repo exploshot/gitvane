@@ -1,10 +1,30 @@
-use std::collections::HashMap;
-
-use gpui::Global;
+use providers::feedback::redact_for_remote;
 use shared_types::preview::PreviewIdentity;
 use workspace_runtime::preview_routes::shared_route;
 
 use crate::{copy, theme};
+
+const STORED_SEGMENT_LIMIT: usize = 16;
+const TOKEN_MIN_CHARS: usize = 16;
+
+fn token_like(run: &str) -> bool {
+    run.len() >= TOKEN_MIN_CHARS
+        && run.bytes().any(|byte| byte.is_ascii_digit())
+        && run.bytes().any(|byte| byte.is_ascii_alphabetic())
+}
+
+pub fn storable_route(route: &str) -> bool {
+    let dashed_hex = route.split('/').any(|segment| {
+        let joined = segment.replace('-', "");
+        token_like(&joined) && joined.bytes().all(|byte| byte.is_ascii_hexdigit())
+    });
+    !dashed_hex
+        && !route.split(|character: char| !character.is_ascii_alphanumeric()).any(token_like)
+        && route.split('/').count() <= STORED_SEGMENT_LIMIT
+        && route
+            .split('/')
+            .all(|segment| redact_for_remote(segment).is_ok_and(|kept| kept == segment))
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PreviewViewport {
@@ -35,22 +55,27 @@ impl PreviewViewport {
 }
 
 #[derive(Debug, Default)]
-pub struct PreviewPlaces(HashMap<(String, String), String>);
-
-impl Global for PreviewPlaces {}
-
-fn pull_request(identity: &PreviewIdentity) -> (String, String) {
-    (identity.repository_identity.clone(), identity.pull_request_id.clone())
-}
+pub struct PreviewPlaces(Option<(String, String)>);
 
 impl PreviewPlaces {
-    pub fn remember(&mut self, identity: &PreviewIdentity, route: &str) {
-        if shared_route(route) {
-            self.0.insert(pull_request(identity), route.to_owned());
+    pub fn load(&mut self, identity: &PreviewIdentity, stored: Option<String>) {
+        if self.place(identity).is_none()
+            && let Some(route) = stored
+        {
+            self.remember(identity, &route);
         }
     }
 
+    pub fn remember(&mut self, identity: &PreviewIdentity, route: &str) -> bool {
+        let changed = shared_route(route) && self.place(identity) != Some(route);
+        if changed {
+            self.0 = Some((identity.pull_request_id.clone(), route.to_owned()));
+        }
+        changed
+    }
+
     pub fn place(&self, identity: &PreviewIdentity) -> Option<&str> {
-        self.0.get(&pull_request(identity)).map(String::as_str)
+        let (pull_request, route) = self.0.as_ref()?;
+        (*pull_request == identity.pull_request_id).then_some(route)
     }
 }

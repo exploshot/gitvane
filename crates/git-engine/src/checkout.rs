@@ -17,7 +17,7 @@ use shared_types::{
 
 use crate::{
     branch_hygiene::BRANCH_HYGIENE_MAX_WALK_COMMITS,
-    discard::replaced_by_decomposed_name,
+    discard::replaced_by_folded_name,
     merge_cleanup::{SubmoduleStatus, linked_worktree_has_changes},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
@@ -849,7 +849,7 @@ pub(crate) fn require_no_folded_names_replaced(
         }
     };
     let diff = repo.diff_tree_to_tree(head.as_ref(), Some(&tree), None).map_err(failed)?;
-    let replaced = replaced_by_decomposed_name(repo, &diff)?;
+    let replaced = replaced_by_folded_name(repo, &diff)?;
     if replaced.is_empty() {
         return Ok(());
     }

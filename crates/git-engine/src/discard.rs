@@ -220,7 +220,7 @@ pub(crate) fn standing(repo: &Repository, path: &[u8]) -> Result<BTreeSet<Vec<u8
     Ok(files)
 }
 
-pub(crate) fn replaced_by_decomposed_name(
+pub(crate) fn replaced_by_folded_name(
     repo: &Repository,
     diff: &Diff<'_>,
 ) -> Result<BTreeSet<Vec<u8>>, Error> {

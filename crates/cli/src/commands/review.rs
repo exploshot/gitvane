@@ -86,7 +86,7 @@ const OLD_HELP: &str = "Anchor the new thread to the old side of the diff";
 const LOCAL_ABOUT: &str = "Manage local review quality gates";
 const AUTO_ABOUT: &str = "Manage automatic reviews of pull requests";
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ListedDraftComment {
     id: String,
@@ -96,42 +96,74 @@ struct ListedDraftComment {
     stale: bool,
 }
 
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DraftListing {
+    revision: String,
+    verdict: String,
+    body: String,
+    comments: Vec<ListedDraftComment>,
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SubmitPreview {
     request: SubmitReviewDraftRequest,
-    comments: Vec<ListedDraftComment>,
+    #[serde(flatten)]
+    listing: DraftListing,
     confirmation_token: String,
 }
 
-pub fn submit_preview(
-    request: SubmitReviewDraftRequest,
-    revision: String,
-    comments: Vec<store::StoredDraftComment>,
-) -> Result<Output, Failure> {
-    let comments: Vec<_> = comments
+async fn draft_listing(
+    sql: &store::SqlStore,
+    common: &Path,
+    draft_id: &str,
+) -> Result<DraftListing, Error> {
+    follow_recorded_head(sql, &SystemClock, draft_id).await?;
+    let draft = require_draft_for_checkout_impl(sql, common, draft_id).await?;
+    let comments = sql.list_draft_comments(draft.id.clone()).await?;
+    let revision = store::review_draft_revision(&draft, &comments)?;
+    let comments = comments
         .into_iter()
         .map(|stored| ListedDraftComment {
             id: stored.comment.id.as_str().to_owned(),
             path: stored.comment.path.as_str().to_owned(),
             line: stored.comment.line_start,
-            text: stored.comment.body.lines().take(1).collect(),
+            text: stored.comment.body,
             stale: stored.anchor_state == store::AnchorState::Stale,
         })
         .collect();
-    let mut text = format!("#{}\n", request.number);
-    for comment in &comments {
-        let path = views::sanitize(&comment.path);
-        let line = views::sanitize(&comment.text);
-        text.push_str(&format!("{path}:{}\t{line}", comment.line));
-        if comment.stale {
-            text.push_str(&format!("\tstale ({})", views::sanitize(&comment.id)));
-        }
-        text.push('\n');
+    let verdict = draft.verdict.as_str().to_owned();
+    Ok(DraftListing { revision, verdict, body: draft.body, comments })
+}
+
+fn push_listed(text: &mut String, head: &str, body: &str) {
+    let mut lines = body.lines().map(views::sanitize);
+    match lines.next() {
+        Some(first) => text.push_str(&format!("{head}\t{first}\n")),
+        None => text.push_str(&format!("{head}\n")),
     }
-    let confirmation_token = confirmation_token(&(request.clone(), revision))?;
+    for line in lines {
+        text.push_str(&format!("\t{line}\n"));
+    }
+}
+
+fn submit_preview(
+    request: SubmitReviewDraftRequest,
+    listing: DraftListing,
+    confirmation_token: String,
+) -> Result<Output, Failure> {
+    let mut text = format!("#{}\nverdict\t{}\n", request.number, listing.verdict);
+    push_listed(&mut text, "summary", &listing.body);
+    for comment in &listing.comments {
+        let mut head = format!("{}:{}", views::sanitize(&comment.path), comment.line);
+        if comment.stale {
+            head.push_str(&format!(" stale ({})", views::sanitize(&comment.id)));
+        }
+        push_listed(&mut text, &head, &comment.text);
+    }
     text.push_str(&format!("confirm\t{confirmation_token}\n"));
-    let preview = SubmitPreview { request, comments, confirmation_token };
+    let preview = SubmitPreview { request, listing, confirmation_token };
     Output::new(SUBMIT_PREVIEW_COMMAND, &preview, text)
 }
 
@@ -649,14 +681,28 @@ pub async fn run(
             let common = local.admission()?.common().to_path_buf();
             let draft_id = &request.review_draft_id;
             super::review_lifecycle::fetch_base(&sql, local, draft_id, &on_file).await?;
-            follow_recorded_head(&sql, &SystemClock, draft_id).await?;
-            let draft = require_draft_for_checkout_impl(&sql, &common, draft_id).await?;
-            let comments = sql.list_draft_comments(draft.id.clone()).await?;
-            let revision = store::review_draft_revision(&draft, &comments)?;
-            let Some(confirm) = confirm else {
-                return submit_preview(request, revision, comments);
+            let listing = {
+                let sql = Arc::clone(&sql);
+                let (common, draft_id) = (common.clone(), draft_id.clone());
+                local
+                    .stack_mutation(MutationInterruption::Unsupported, move |_, context| {
+                        context.checkpoint()?;
+                        gitvane_core::stack_journal::block_on(draft_listing(
+                            &sql, &common, &draft_id,
+                        ))
+                    })
+                    .await?
             };
-            require_confirmation(&confirm, &(request.clone(), revision.clone()))?;
+            let mut chosen = on_file.clone();
+            chosen.sort();
+            chosen.dedup();
+            let revision = listing.revision.clone();
+            let shown = (request.clone(), revision.clone(), chosen);
+            let Some(confirm) = confirm else {
+                let token = confirmation_token(&shown)?;
+                return submit_preview(request, listing, token);
+            };
+            require_confirmation(&confirm, &shown)?;
             let connection =
                 linked.connect(&sql, token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
             let sql = Arc::clone(&sql);

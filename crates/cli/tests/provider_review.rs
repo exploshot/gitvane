@@ -970,3 +970,148 @@ async fn a_shown_review_names_agent_runs_as_not_available_for_an_unreadable_repo
     assert_eq!(output.result["request"]["number"], 7);
     assert!(output.text.contains("agent runs not available\t"), "{}", output.text);
 }
+
+struct PendingReview {
+    fixture: common::Fixture,
+    data_dir: std::path::PathBuf,
+    draft: store::ReviewDraftRecord,
+    comment: store::DraftCommentRecord,
+}
+
+fn pending_review() -> PendingReview {
+    let fixture = common::repository();
+    fixture.repo.remote("origin", "https://github.com/owner/repo.git").unwrap();
+    let data_dir = fixture.temp.path().join("app-data");
+    let sql = store::open_peer_sql_store(&data_dir).unwrap();
+    let profile = common::github_profile("github|https://api.github.com:443|1", "1", "tester");
+    store::put_provider_profile(&sql, &profile).unwrap();
+    let scope = gitvane_core::provider_commands::profile_scope(&profile).unwrap();
+    let reference = providers::contract::credential_owner::CredentialOwner::for_api(&scope)
+        .reference()
+        .unwrap();
+    let oid = store::CommitOid::parse(&fixture.head.to_string()).unwrap();
+    let common_dir = git_engine::repository_identity(fixture.path.to_str().unwrap()).unwrap();
+    let local_id = store::RecordId::generate().unwrap();
+    let pull_request_id = store::RecordId::generate().unwrap();
+    let draft = store::ReviewDraftRecord {
+        id: store::RecordId::generate().unwrap(),
+        pull_request_id: pull_request_id.clone(),
+        local_repository_id: local_id.clone(),
+        worktree_id: None,
+        base_oid: oid.clone(),
+        head_oid: oid.clone(),
+        state: store::OutboxState::Queued,
+        verdict: store::ReviewDraftVerdict::Commented,
+        body: "summary text".to_owned(),
+        updated_at: 1,
+    };
+    let comment = store::DraftCommentRecord {
+        id: store::RecordId::generate().unwrap(),
+        review_draft_id: draft.id.clone(),
+        path: store::RepoRelativePath::parse("tracked.txt").unwrap(),
+        side: store::DiffSide::Modified,
+        line_start: 1,
+        line_end: 1,
+        context_hash: "0".repeat(64),
+        body: "first line\nsecond line".to_owned(),
+        anchor_head_oid: oid.clone(),
+        updated_at: 1,
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let registered = sql
+            .register_pull_request_cache(store::PullRequestCacheRegistration {
+                credential_reference: store::CredentialReference::parse(&reference).unwrap(),
+                login: Some("tester".to_owned()),
+                ..common::github_cache_registration("1", "42", "owner/repo")
+            })
+            .await
+            .unwrap();
+        sql.seed_repository(store::RepositoryRecord {
+            id: local_id,
+            canonical_git_dir: store::LocalDirectoryPath::parse(common_dir.to_str().unwrap())
+                .unwrap(),
+            display_name: "fixture".to_owned(),
+            last_opened_at: 1,
+            pinned_rank: None,
+        })
+        .await
+        .unwrap();
+        sql.upsert_pull_request(store::PullRequestRecord {
+            id: pull_request_id,
+            provider_repository_id: registered.repository.id,
+            remote_pull_request_id: "7".to_owned(),
+            number: 7,
+            title: "fixture review".to_owned(),
+            state: store::PullRequestState::Open,
+            head_oid: oid.clone(),
+            fetched_at: 1,
+            base_oid: Some(oid),
+            author: None,
+            labels: None,
+            review_decision: None,
+            provider_updated_at: None,
+            facts: Default::default(),
+            display: Default::default(),
+        })
+        .await
+        .unwrap();
+        sql.save_review_draft(draft.clone(), vec![comment.clone()], None).await.unwrap();
+    });
+    drop(runtime);
+    drop(sql);
+    PendingReview { fixture, data_dir, draft, comment }
+}
+
+#[test]
+fn gv_review_submit_lists_the_draft_and_refuses_the_token_of_an_older_listing() {
+    let review = pending_review();
+    let payload = json!({
+        "reviewDraftId": review.draft.id.as_str(),
+        "repository": {
+            "connectionId": "github|https://api.github.com:443|1",
+            "remoteId": "42",
+            "fullPath": "owner/repo",
+            "webUrl": "https://github.com/owner/repo",
+            "canWrite": true
+        },
+        "number": 7
+    })
+    .to_string();
+    let submit = ["review", "submit", "--payload", &payload];
+    let show = ["review", "draft", "show", "--pull-request-id"];
+    let shown = |review: &PendingReview| -> Value {
+        let arguments = [&show[..], &[review.draft.pull_request_id.as_str()]].concat();
+        let output = invoke(&review.fixture, &arguments, true);
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["result"].clone()
+    };
+    let before = shown(&review);
+
+    let listed = invoke(&review.fixture, &submit, true);
+    assert_eq!(listed.status.code(), Some(0), "{}", String::from_utf8_lossy(&listed.stdout));
+    let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(listed["command"], "review.submit-preview");
+    assert_eq!(listed["result"]["verdict"], "commented");
+    assert_eq!(listed["result"]["body"], "summary text");
+    assert_eq!(listed["result"]["comments"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["result"]["comments"][0]["path"], "tracked.txt");
+    assert_eq!(listed["result"]["comments"][0]["text"], "first line\nsecond line");
+    assert_eq!(shown(&review), before);
+
+    let sql = store::open_peer_sql_store(&review.data_dir).unwrap();
+    let edited = store::DraftCommentRecord { body: "changed".to_owned(), ..review.comment.clone() };
+    let revision = before["revision"].as_str().unwrap().to_owned();
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(sql.save_review_draft(review.draft.clone(), vec![edited], Some(revision)))
+        .unwrap();
+    drop(sql);
+
+    let token = listed["result"]["confirmationToken"].as_str().unwrap().to_owned();
+    let confirm = [&submit[..], &["--confirm", &token]].concat();
+    let refused = invoke(&review.fixture, &confirm, true);
+    assert_eq!(refused.status.code(), Some(2));
+    let refused: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert!(refused["message"].as_str().unwrap().contains("another submission"), "{refused}");
+    assert_eq!(shown(&review)["state"], before["state"]);
+}

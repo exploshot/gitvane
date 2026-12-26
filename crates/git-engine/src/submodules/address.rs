@@ -41,8 +41,7 @@ fn upstream_remote(repository: &Repository) -> Result<Option<String>, Error> {
     let head = match repository.head() {
         Ok(head) if head.is_branch() => head,
         Ok(_) => return Ok(None),
-        Err(error) if error.code() == ErrorCode::UnbornBranch => return Ok(None),
-        Err(error) => return Err(failed(error)),
+        Err(_) => return Ok(None),
     };
     let Ok(branch) = head.name() else {
         return Ok(None);

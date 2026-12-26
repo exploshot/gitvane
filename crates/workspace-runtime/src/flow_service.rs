@@ -131,7 +131,7 @@ fn multiplan_revision(store: &store::SqlStore, package: &FlowPackage) -> Result<
 }
 
 pub struct FlowService {
-    store: Arc<store::SqlStore>,
+    pub(crate) store: Arc<store::SqlStore>,
     runner: Arc<dyn FlowNodeRunner>,
     admission: Option<Arc<RemoteAdmission>>,
 }

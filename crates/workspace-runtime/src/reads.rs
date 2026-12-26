@@ -1799,8 +1799,9 @@ fn dispatch_read(
         ReadOperation::ResolveRepositoryProviderLink {} => {
             git_engine::list_remotes(path).map(ReadResult::ResolveRepositoryProviderLink)
         }
-        ReadOperation::ReleasePlan { .. } => {
-            Err(Error::Flow { reason: shared_errors::FlowRejection::ReleaseNotAvailableHere })
+        ReadOperation::ReleasePlan { request } => {
+            git_engine::release_preview(path, &request, environment)
+                .map(|preview| ReadResult::ReleasePlan(Box::new(preview)))
         }
         ReadOperation::RejectedPush { request, list_limit } => {
             let source = services.remote_credentials.as_deref().ok_or(Error::RemoteTransport {

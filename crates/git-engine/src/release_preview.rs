@@ -1,0 +1,455 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use git2::{ErrorCode, Index, MergeOptions, Oid, Repository};
+use shared_errors::{Error, ReleaseRejection};
+use shared_types::agent_runtime::IsolationClass;
+use shared_types::release_flow::{
+    FlowReleaseSettings, MAX_RELEASE_CONFLICT_PATHS, MAX_RELEASE_PREVIEW_COMMITS, PromotionChange,
+    PromotionMode, ReleaseAction, ReleaseAddress, ReleaseBlock, ReleaseCommit, ReleaseCommitList,
+    ReleaseObject, ReleasePlan, ReleasePlanRequest, ReleasePlanStep, ReleasePreview,
+    ReleasePushHook, ReleasePushRef, ReleaseTagState,
+};
+use shared_types::text_safety::is_invisible_format;
+
+use crate::GitEnvironmentPolicy;
+use crate::pre_push_hook::hook_installed;
+use crate::push_target::push_address_digest;
+use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
+use crate::remotes::{list_remote_push_urls, list_remotes};
+use crate::repository::{git_err, open_repository};
+use crate::worktrees::list_worktrees;
+
+const OPERATION: &str = "release_preview";
+const PRE_PUSH_HOOK: &str = "pre-push";
+const TAG_REF_PREFIX: &str = "refs/tags/";
+const FIRST_VERSION_TAG: &str = "v0.1.0";
+const VERSION_PREFIX: char = 'v';
+const VERSION_SEPARATOR: char = '.';
+const MEMORY_BACKEND_PRIORITY: i32 = 1_000;
+const UNKNOWN_FIRST_STEP: &str = "the first release step is not in the list";
+const NO_REMOTE: &str = "the release names no remote";
+
+#[derive(Clone)]
+enum Tip {
+    Known(Oid),
+    Produced(String),
+}
+
+impl Tip {
+    fn object(&self) -> ReleaseObject {
+        match self {
+            Self::Known(oid) => ReleaseObject::Known(oid.to_string()),
+            Self::Produced(node) => ReleaseObject::ProducedBy(node.clone()),
+        }
+    }
+}
+
+struct Preview<'repo> {
+    repo: &'repo Repository,
+    path: &'repo str,
+    environment: GitEnvironmentPolicy,
+    isolation: IsolationClass,
+    remote: String,
+    tag_name: String,
+    tips: BTreeMap<String, Tip>,
+    targets: BTreeSet<String>,
+    tag: Option<Tip>,
+    steps: Vec<ReleasePlanStep>,
+    blocks: Vec<ReleaseBlock>,
+    commits: Vec<ReleaseCommitList>,
+}
+
+fn fail(error: git2::Error) -> Error {
+    git_err(OPERATION, error)
+}
+
+fn reference(repo: &Repository, name: &str) -> Result<Option<Oid>, Error> {
+    match repo.refname_to_id(name) {
+        Ok(oid) => Ok(Some(oid)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(fail(error)),
+    }
+}
+
+fn contains(repo: &Repository, tip: Oid, commit: Oid) -> Result<bool, Error> {
+    Ok(tip == commit || repo.graph_descendant_of(tip, commit).map_err(fail)?)
+}
+
+fn shown(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control() && !is_invisible_format(*c)).collect()
+}
+
+fn version(tag: &str) -> Option<(bool, [u64; 3])> {
+    let number = tag.strip_prefix(VERSION_PREFIX);
+    let mut parts = match number {
+        Some(number) => number,
+        None => tag,
+    }
+    .split(VERSION_SEPARATOR)
+    .map(|part| part.parse::<u64>().ok());
+    let found = [parts.next()??, parts.next()??, parts.next()??];
+    parts.next().is_none().then_some((number.is_some(), found))
+}
+
+fn next_tag(repo: &Repository) -> Result<String, Error> {
+    let names = repo.tag_names(None).map_err(fail)?;
+    let mut highest = None;
+    for name in names.iter() {
+        let name = name.map_err(fail)?;
+        if let Some((prefixed, parts)) = name.and_then(version) {
+            highest = highest.max(Some((parts, prefixed)));
+        }
+    }
+    let Some(([major, minor, patch], prefixed)) = highest else {
+        return Ok(FIRST_VERSION_TAG.to_owned());
+    };
+    let prefix = if prefixed { "v" } else { "" };
+    Ok(format!("{prefix}{major}.{minor}.{}", patch.saturating_add(1)))
+}
+
+impl Preview<'_> {
+    fn block(&mut self, node: &str, reason: ReleaseRejection) {
+        self.blocks.push(ReleaseBlock { node_id: node.to_owned(), reason });
+    }
+
+    fn step(&mut self, node: &str, action: ReleaseAction) {
+        self.steps.push(ReleasePlanStep { node_id: node.to_owned(), action });
+    }
+
+    fn tracked(&self, branch: &str) -> Result<Option<Oid>, Error> {
+        reference(self.repo, &format!("{REMOTE_BRANCH_REF_PREFIX}{}/{branch}", self.remote))
+    }
+
+    fn tip(&mut self, node: &str, branch: &str) -> Result<Option<Tip>, Error> {
+        if let Some(tip) = self.tips.get(branch) {
+            return Ok(Some(tip.clone()));
+        }
+        let local = reference(self.repo, &format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"))?;
+        let found = match (local, self.tracked(branch)?) {
+            (None, None) => {
+                self.block(node, ReleaseRejection::BranchMissing { branch: branch.to_owned() });
+                return Ok(None);
+            }
+            (Some(only), None) | (None, Some(only)) => only,
+            (Some(local), Some(remote)) => {
+                if contains(self.repo, remote, local)? {
+                    remote
+                } else if contains(self.repo, local, remote)? {
+                    local
+                } else {
+                    let reason = ReleaseRejection::Diverged {
+                        branch: branch.to_owned(),
+                        local: local.to_string(),
+                        remote: remote.to_string(),
+                    };
+                    self.block(node, reason);
+                    return Ok(None);
+                }
+            }
+        };
+        let tip = Tip::Known(found);
+        self.tips.insert(branch.to_owned(), tip.clone());
+        Ok(Some(tip))
+    }
+
+    fn range(&self, base: Option<Oid>, head: Oid) -> Result<(Vec<ReleaseCommit>, u32), Error> {
+        let mut walk = self.repo.revwalk().map_err(fail)?;
+        walk.push(head).map_err(fail)?;
+        if let Some(base) = base {
+            walk.hide(base).map_err(fail)?;
+        }
+        let mut listed = Vec::new();
+        let mut total = 0_u32;
+        for oid in walk {
+            let oid = oid.map_err(fail)?;
+            total = total.saturating_add(1);
+            if listed.len() < MAX_RELEASE_PREVIEW_COMMITS {
+                let commit = self.repo.find_commit(oid).map_err(fail)?;
+                let summary = match commit.summary_bytes() {
+                    Some(bytes) => shown(&String::from_utf8_lossy(bytes)),
+                    None => String::new(),
+                };
+                listed.push(ReleaseCommit { oid: oid.to_string(), summary });
+            }
+        }
+        Ok((listed, total))
+    }
+
+    fn address(&self, push: bool) -> Result<ReleaseAddress, Error> {
+        let shown_url = if push {
+            list_remote_push_urls(self.path)?
+                .into_iter()
+                .find(|entry| entry.name == self.remote)
+                .map(|entry| entry.sanitized_url)
+        } else {
+            list_remotes(self.path)?
+                .into_iter()
+                .find(|entry| entry.name == self.remote)
+                .map(|entry| entry.sanitized_url)
+        }
+        .ok_or_else(|| Error::Validation { reason: NO_REMOTE.to_owned() })?;
+        let digest = push_address_digest(self.path, &self.remote, self.environment)?;
+        Ok(ReleaseAddress { remote: self.remote.clone(), shown_url: shown(&shown_url), digest })
+    }
+
+    fn conflicts(index: &Index) -> Result<(Vec<String>, u32), Error> {
+        let mut paths = Vec::new();
+        let mut omitted = 0_u32;
+        for conflict in index.conflicts().map_err(fail)? {
+            let conflict = conflict.map_err(fail)?;
+            let Some(entry) = conflict.our.or(conflict.their).or(conflict.ancestor) else {
+                continue;
+            };
+            if paths.len() < MAX_RELEASE_CONFLICT_PATHS {
+                paths.push(shown(&String::from_utf8_lossy(&entry.path)));
+            } else {
+                omitted = omitted.saturating_add(1);
+            }
+        }
+        Ok((paths, omitted))
+    }
+
+    fn merge(&self, base: Oid, source: Oid, commits: u32) -> Result<PromotionChange, Error> {
+        let ours = self.repo.find_commit(base).map_err(fail)?;
+        let theirs = self.repo.find_commit(source).map_err(fail)?;
+        let options = MergeOptions::new();
+        let mut index = self.repo.merge_commits(&ours, &theirs, Some(&options)).map_err(fail)?;
+        if index.has_conflicts() {
+            let (paths, omitted) = Self::conflicts(&index)?;
+            return Ok(PromotionChange::Conflict { paths, omitted, commits });
+        }
+        let tree = index.write_tree_to(self.repo).map_err(fail)?.to_string();
+        Ok(PromotionChange::Merge { tree, commits })
+    }
+
+    fn checked_out(&mut self, node: &str, branch: &str) -> Result<(), Error> {
+        let holder = list_worktrees(self.path)?
+            .into_iter()
+            .find(|tree| !tree.prunable && tree.branch_name.as_deref() == Some(branch));
+        if let Some(tree) = holder {
+            let reason =
+                ReleaseRejection::TargetCheckedOut { branch: branch.to_owned(), path: tree.path };
+            self.block(node, reason);
+        }
+        Ok(())
+    }
+
+    fn promote(
+        &mut self,
+        node: &str,
+        from: &str,
+        to: &str,
+        mode: PromotionMode,
+    ) -> Result<(), Error> {
+        let (Some(source), Some(base)) = (self.tip(node, from)?, self.tip(node, to)?) else {
+            self.step(node, ReleaseAction::Undecided {});
+            return Ok(());
+        };
+        let (Tip::Known(source_oid), Tip::Known(base_oid)) = (&source, &base) else {
+            self.tips.insert(to.to_owned(), Tip::Produced(node.to_owned()));
+            self.targets.insert(to.to_owned());
+            self.step(node, ReleaseAction::Undecided {});
+            return Ok(());
+        };
+        let (source_oid, base_oid) = (*source_oid, *base_oid);
+        let change = if contains(self.repo, base_oid, source_oid)? {
+            PromotionChange::Nothing {}
+        } else {
+            self.checked_out(node, to)?;
+            let (listed, commits) = self.range(Some(base_oid), source_oid)?;
+            self.commits.push(ReleaseCommitList {
+                node_id: node.to_owned(),
+                ref_name: format!("{LOCAL_BRANCH_REF_PREFIX}{to}"),
+                commits: listed,
+                total: commits,
+            });
+            match mode {
+                PromotionMode::MergeCommit => self.merge(base_oid, source_oid, commits)?,
+                PromotionMode::FastForwardOnly if contains(self.repo, source_oid, base_oid)? => {
+                    PromotionChange::FastForward { commits }
+                }
+                PromotionMode::FastForwardOnly => {
+                    let reason = ReleaseRejection::NotFastForward {
+                        from: from.to_owned(),
+                        to: to.to_owned(),
+                    };
+                    self.block(node, reason);
+                    self.step(node, ReleaseAction::Undecided {});
+                    return Ok(());
+                }
+            }
+        };
+        match change {
+            PromotionChange::Nothing {} => {}
+            PromotionChange::FastForward { .. } => {
+                self.tips.insert(to.to_owned(), source.clone());
+                self.targets.insert(to.to_owned());
+            }
+            PromotionChange::Merge { .. } | PromotionChange::Conflict { .. } => {
+                self.tips.insert(to.to_owned(), Tip::Produced(node.to_owned()));
+                self.targets.insert(to.to_owned());
+            }
+        }
+        let local_before = reference(self.repo, &format!("{LOCAL_BRANCH_REF_PREFIX}{to}"))?
+            .map(|oid| oid.to_string());
+        let action = ReleaseAction::Promote {
+            source_ref: format!("{LOCAL_BRANCH_REF_PREFIX}{from}"),
+            source: source.object(),
+            target_ref: format!("{LOCAL_BRANCH_REF_PREFIX}{to}"),
+            local_before,
+            base: base.object(),
+            change,
+        };
+        self.step(node, action);
+        Ok(())
+    }
+
+    fn tag(&mut self, node: &str, branch: &str, message: Option<String>) -> Result<(), Error> {
+        let Some(target) = self.tip(node, branch)? else {
+            self.step(node, ReleaseAction::Undecided {});
+            return Ok(());
+        };
+        let name = self.tag_name.clone();
+        let full = format!("{TAG_REF_PREFIX}{name}");
+        if !git2::Reference::is_valid_name(&full) {
+            return Err(Error::Validation { reason: format!("tag name '{name}' is invalid") });
+        }
+        let mut state = ReleaseTagState::Create {};
+        if let Some(object) = reference(self.repo, &full)? {
+            let commit = self
+                .repo
+                .find_object(object, None)
+                .and_then(|found| found.peel_to_commit())
+                .map_err(fail)?;
+            if matches!(&target, Tip::Known(oid) if *oid == commit.id()) {
+                state = ReleaseTagState::KeepLocal { object: object.to_string() };
+            } else {
+                let reason =
+                    ReleaseRejection::TagExists { tag: name.clone(), object: object.to_string() };
+                self.block(node, reason);
+            }
+        }
+        self.tag = Some(target.clone());
+        let action = ReleaseAction::Tag { name, target: target.object(), message, state };
+        self.step(node, action);
+        Ok(())
+    }
+
+    fn push(&mut self, node: &str) -> Result<(), Error> {
+        let mut refs = Vec::new();
+        for branch in &self.targets {
+            let before = self.tracked(branch)?;
+            let Some(tip) = self.tips.get(branch) else {
+                continue;
+            };
+            let commits = match tip {
+                Tip::Known(oid) if Some(*oid) == before => continue,
+                Tip::Known(oid) => self.range(before, *oid)?.1,
+                Tip::Produced(_) => 0,
+            };
+            refs.push(ReleasePushRef {
+                ref_name: format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"),
+                before: before.map(|oid| oid.to_string()),
+                after: tip.object(),
+                commits,
+            });
+        }
+        if let Some(target) = &self.tag {
+            refs.push(ReleasePushRef {
+                ref_name: format!("{TAG_REF_PREFIX}{}", self.tag_name),
+                before: None,
+                after: target.object(),
+                commits: 0,
+            });
+        }
+        let hook = hook_installed(self.repo, self.environment, PRE_PUSH_HOOK)?
+            .then_some(ReleasePushHook { lfs: None });
+        let address = self.address(true)?;
+        self.step(node, ReleaseAction::Push { address, refs, hook });
+        Ok(())
+    }
+}
+
+fn release_remote(request: &ReleasePlanRequest) -> Result<String, Error> {
+    request
+        .steps
+        .iter()
+        .find_map(|step| match &step.settings {
+            FlowReleaseSettings::Fetch { remote }
+            | FlowReleaseSettings::Promote { remote, .. }
+            | FlowReleaseSettings::Push { remote } => Some(remote.clone()),
+            FlowReleaseSettings::Tag { .. } | FlowReleaseSettings::Command { .. } => None,
+        })
+        .ok_or_else(|| Error::Validation { reason: NO_REMOTE.to_owned() })
+}
+
+pub fn release_preview(
+    path: &str,
+    request: &ReleasePlanRequest,
+    environment: GitEnvironmentPolicy,
+) -> Result<ReleasePreview, Error> {
+    let first = request
+        .steps
+        .iter()
+        .position(|step| step.node_id == request.first_node_id)
+        .ok_or_else(|| Error::Validation { reason: UNKNOWN_FIRST_STEP.to_owned() })?;
+    let repo = open_repository(path)?;
+    let odb = repo.odb().map_err(fail)?;
+    let _kept_in_memory = odb.add_new_mempack_backend(MEMORY_BACKEND_PRIORITY).map_err(fail)?;
+    let suggested = next_tag(&repo)?;
+    let tag_name = match &request.tag_name {
+        Some(name) => name.clone(),
+        None => suggested.clone(),
+    };
+    let mut preview = Preview {
+        repo: &repo,
+        path,
+        environment,
+        isolation: match request.isolation {
+            Some(isolation) => isolation,
+            None => IsolationClass::MicroVm,
+        },
+        remote: release_remote(request)?,
+        tag_name,
+        tips: BTreeMap::new(),
+        targets: BTreeSet::new(),
+        tag: None,
+        steps: Vec::new(),
+        blocks: Vec::new(),
+        commits: Vec::new(),
+    };
+    for step in request.steps.iter().skip(first) {
+        let node = step.node_id.as_str();
+        match &step.settings {
+            FlowReleaseSettings::Fetch { .. } => {
+                let address = preview.address(false)?;
+                preview.step(node, ReleaseAction::Fetch { address });
+            }
+            FlowReleaseSettings::Promote { from, to, mode, .. } => {
+                preview.promote(node, from, to, *mode)?;
+            }
+            FlowReleaseSettings::Tag { branch, message } => {
+                preview.tag(node, branch, message.clone())?;
+            }
+            FlowReleaseSettings::Push { .. } => preview.push(node)?,
+            FlowReleaseSettings::Command { branch, command, timeout_secs } => {
+                let action = match preview.tip(node, branch)? {
+                    Some(tip) => ReleaseAction::Command {
+                        command: command.clone(),
+                        commit: tip.object(),
+                        isolation: preview.isolation,
+                        timeout_secs: *timeout_secs,
+                    },
+                    None => ReleaseAction::Undecided {},
+                };
+                preview.step(node, action);
+            }
+        }
+    }
+    Ok(ReleasePreview {
+        plan: ReleasePlan { steps: preview.steps },
+        blocks: preview.blocks,
+        commits: preview.commits,
+        suggested_tag: Some(suggested),
+    })
+}

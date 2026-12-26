@@ -9,12 +9,16 @@ use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowLimits, FlowNode, FlowNodeSettings, FlowNodeType, FlowPosition,
     FlowSimulation, FlowSimulationEvent,
 };
+use shared_types::release_flow::{FlowReleaseSettings, PromotionMode};
 
 use crate::flow_execution::{
     OUTCOME_ACCEPTED, OUTCOME_CHANGES_NEEDED, OUTCOME_COMPLETED, OUTCOME_FAILED, OUTCOME_PASSED,
 };
 
 pub const FLOW_SCHEMA_VERSION: u32 = 1;
+pub const RELEASE_FLOW_ID: &str = "release";
+const RELEASE_FLOW_NAME: &str = "Release";
+const RELEASE_REMOTE: &str = "origin";
 pub const MAX_FLOW_NODES: usize = 60;
 pub const MAX_FLOW_EDGES: usize = 180;
 pub const MAX_FLOW_STEPS: u32 = 500;
@@ -521,8 +525,81 @@ pub fn built_in_definition() -> FlowDefinition {
     }
 }
 
+pub fn release_definition() -> FlowDefinition {
+    let promote = |from: &str, to: &str| FlowReleaseSettings::Promote {
+        remote: RELEASE_REMOTE.to_owned(),
+        from: from.to_owned(),
+        to: to.to_owned(),
+        mode: PromotionMode::FastForwardOnly,
+    };
+    let steps = [
+        (
+            "fetch",
+            FlowNodeType::ReleaseFetch,
+            "Fetch",
+            FlowReleaseSettings::Fetch { remote: RELEASE_REMOTE.to_owned() },
+        ),
+        ("staging", FlowNodeType::ReleasePromote, "Promote to staging", promote("dev", "staging")),
+        ("main", FlowNodeType::ReleasePromote, "Promote to main", promote("staging", "main")),
+        (
+            "tag",
+            FlowNodeType::ReleaseTag,
+            "Create tag",
+            FlowReleaseSettings::Tag { branch: "main".to_owned(), message: None },
+        ),
+        (
+            "push",
+            FlowNodeType::ReleasePush,
+            "Push",
+            FlowReleaseSettings::Push { remote: RELEASE_REMOTE.to_owned() },
+        ),
+    ];
+    let mut nodes = vec![("package", FlowNodeType::PackageReceived, "Package received", None)];
+    nodes.extend(
+        steps.into_iter().map(|(id, kind, label, release)| (id, kind, label, Some(release))),
+    );
+    nodes.push(("cleanup", FlowNodeType::DeliveryCleanup, "Cleanup", None));
+    let nodes: Vec<_> = nodes
+        .into_iter()
+        .zip(0..)
+        .map(|((id, kind, label, release), column)| FlowNode {
+            id: id.to_owned(),
+            kind,
+            label: label.to_owned(),
+            position: FlowPosition { x: BUILTIN_ORIGIN_X + column * BUILTIN_COLUMN_PITCH, y: 80 },
+            settings: FlowNodeSettings {
+                release,
+                ..default_settings(kind, BUILTIN_MAX_PARALLEL_AGENTS)
+            },
+        })
+        .collect();
+    let edges = nodes
+        .windows(2)
+        .map(|pair| FlowEdge {
+            from: pair[0].id.clone(),
+            to: pair[1].id.clone(),
+            outcome: outcomes(pair[0].kind).concat(),
+        })
+        .collect();
+    FlowDefinition {
+        version: FLOW_SCHEMA_VERSION,
+        id: RELEASE_FLOW_ID.to_owned(),
+        name: RELEASE_FLOW_NAME.to_owned(),
+        limits: FlowLimits {
+            max_parallel_agents: BUILTIN_MAX_PARALLEL_AGENTS,
+            max_steps: BUILTIN_MAX_STEPS,
+        },
+        nodes,
+        edges,
+    }
+}
+
 pub async fn ensure_builtin(sql: &store::SqlStore) -> Result<()> {
-    let built_in = built_in_definition();
+    ensure_stored(sql, built_in_definition()).await?;
+    ensure_stored(sql, release_definition()).await
+}
+
+async fn ensure_stored(sql: &store::SqlStore, built_in: FlowDefinition) -> Result<()> {
     match sql.get_flow(built_in.id.clone()).await {
         Ok(_) => Ok(()),
         Err(Error::Flow { reason: FlowRejection::NotFound }) => {

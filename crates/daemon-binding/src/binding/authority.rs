@@ -589,6 +589,9 @@ impl DaemonReadBinding {
         operation: &mut RepositoryOperation,
     ) -> Result<Option<(GrantOperation, String)>> {
         let url = match operation {
+            RepositoryOperation::Transport(TransportOperation::AddSubmodule { request }) => {
+                Some(request.url.clone())
+            }
             RepositoryOperation::Transport(TransportOperation::AddSubtree { request }) => {
                 Some(subtree_source_url(
                     destination,

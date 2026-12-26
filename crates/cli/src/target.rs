@@ -251,7 +251,8 @@ fn announce_reach(operation: &TransportOperation) {
         | TransportOperation::Unshallow { .. }
         | TransportOperation::PullSubtree { .. }
         | TransportOperation::AddSubtree { .. }
-        | TransportOperation::UpdateSubmodule { .. } => interrupted::reaching(interrupted::FETCH),
+        | TransportOperation::UpdateSubmodule { .. }
+        | TransportOperation::AddSubmodule { .. } => interrupted::reaching(interrupted::FETCH),
         TransportOperation::RemoteTip { .. } | TransportOperation::TeamDocumentSync { .. } => {}
     }
 }
@@ -1761,6 +1762,14 @@ impl Local {
                 )? {
                     Some(remote) => {
                         Ok(Some(Arc::new(token.source(remote, git_engine::RemoteIntent::Push)?)))
+                    }
+                    None => Ok(None),
+                };
+            }
+            TransportOperation::AddSubmodule { request } => {
+                return match git_engine::remote_credential_identity(&request.url)? {
+                    Some(remote) => {
+                        Ok(Some(Arc::new(token.source(remote, git_engine::RemoteIntent::Fetch)?)))
                     }
                     None => Ok(None),
                 };

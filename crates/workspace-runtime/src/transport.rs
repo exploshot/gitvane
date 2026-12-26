@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, JobId,
-    PullOutcome, PullRequest, PullStatus, PushOutcome, PushRequest, SubtreeAddRequest,
-    SubtreeEntry, SubtreePullRequest, SubtreePushOutcome, SubtreePushRequest,
+    PullOutcome, PullRequest, PullStatus, PushOutcome, PushRequest, SubmoduleAddRequest,
+    SubtreeAddRequest, SubtreeEntry, SubtreePullRequest, SubtreePushOutcome, SubtreePushRequest,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,6 +25,7 @@ pub enum TransportOperation {
     Fetch { request: FetchRequest },
     Unshallow { request: FetchRequest },
     UpdateSubmodule { submodule_path: String },
+    AddSubmodule { request: SubmoduleAddRequest },
     Pull { request: PullRequest },
     PullWithChanges { request: PullRequest, changes: shared_types::SwitchWithChangesRequest },
     PullAbortingConflicts { request: PullRequest },
@@ -42,6 +43,7 @@ pub enum TransportOperation {
 pub enum TransportResult {
     Fetch(FetchOutcome),
     UpdateSubmodule(()),
+    AddSubmodule(()),
     Pull(PullOutcome),
     Push(PushOutcome),
     PushRefspec(PushOutcome),
@@ -63,6 +65,7 @@ impl TransportOperation {
             Self::Fetch { .. } => "fetch_remote",
             Self::Unshallow { .. } => "unshallow_remote",
             Self::UpdateSubmodule { .. } => "update_submodule_to_recorded_commit",
+            Self::AddSubmodule { .. } => "add_submodule",
             Self::Pull { .. } => "pull_pausing_conflicts",
             Self::PullWithChanges { .. } => "pull_with_changes",
             Self::PullAbortingConflicts { .. } => "pull_branch",
@@ -81,6 +84,7 @@ impl TransportResult {
     crate::result_accessors::result_accessors!(RESULT_MISMATCH;
         into_fetch_remote => Fetch: FetchOutcome,
         into_update_submodule => UpdateSubmodule: (),
+        into_add_submodule => AddSubmodule: (),
         into_pull_branch => Pull: PullOutcome,
         into_delete_remote_branch => DeleteRemoteBranch: DeleteRemoteBranchOutcome,
         into_push_branch => Push: PushOutcome,
@@ -97,6 +101,7 @@ impl TransportResult {
             (Self::Fetch(_), TransportOperation::Fetch { .. })
                 | (Self::Fetch(_), TransportOperation::Unshallow { .. })
                 | (Self::UpdateSubmodule(_), TransportOperation::UpdateSubmodule { .. })
+                | (Self::AddSubmodule(_), TransportOperation::AddSubmodule { .. })
                 | (Self::Pull(_), TransportOperation::Pull { .. })
                 | (Self::Pull(_), TransportOperation::PullAbortingConflicts { .. })
                 | (Self::Pull(_), TransportOperation::PullWithChanges { .. })
@@ -445,6 +450,20 @@ fn dispatch_transport(
                 authority,
             )
             .map(TransportResult::UpdateSubmodule)
+        }
+        TransportOperation::AddSubmodule { request } => {
+            crate::subproject_path::validate_subproject_path(
+                std::path::Path::new(path),
+                std::path::Path::new(&request.path),
+            )?;
+            git_engine::add_submodule(
+                path,
+                &request,
+                credentials,
+                &|completed, total| context.report(completed, total),
+                authority,
+            )
+            .map(TransportResult::AddSubmodule)
         }
         TransportOperation::DeleteRemoteBranch { request } => {
             git_engine::delete_remote_branch_with_checkpoint(

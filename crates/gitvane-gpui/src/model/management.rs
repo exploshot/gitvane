@@ -9,8 +9,8 @@ use shared_types::{
     BranchHealthReason, BranchHealthRow, BranchHygieneEntry, BranchHygieneReport,
     BranchHygieneVerdict, BranchRef, BranchRemovalRequest, DestructiveOperation, RefKind,
     RemoteEntry, StashApplyRequest, StashDropRequest, StashEntry, StashPopRequest,
-    StashSaveRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead,
-    SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata,
+    StashSaveRequest, SubmoduleAddRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry,
+    SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata,
     SubmoduleOpenFailure, SubmodulePin, SubmodulePresence, SubmoduleRefusal, SubmoduleUrlScheme,
     SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest, SubtreePushRequest,
     Worktree, WorktreeRemoveWithBranchRequest, WorktreeUnavailableReason,
@@ -205,6 +205,10 @@ pub enum ManagementAction {
     ToggleSubtreeForm,
     CopySubtreeSplit(usize),
     CopySubtreeLastSync(usize),
+    OpenSubmoduleAdd,
+    OpenSubmoduleAddress(usize),
+    SubmitSubmoduleForm,
+    CloseSubmoduleForm,
     Confirm,
     Cancel,
 }
@@ -278,6 +282,7 @@ super::enum_metadata! {
         SubtreeIndex => (copy::REFUSAL_SUBTREE_INDEX,),
         NoSplitCommit => (copy::REFUSAL_NO_SPLIT_COMMIT,),
         SubtreeSpec => (copy::REFUSAL_SUBTREE_SPEC,),
+        SubmoduleSpec => (copy::REFUSAL_SUBMODULE_SPEC,),
         TeamDocumentSpec => (copy::REFUSAL_TEAM_DOCUMENT_SPEC,),
         PushBranchRequired => (copy::REFUSAL_SUBTREE_PUSH_BRANCH,),
         RemoteSpec => (copy::REFUSAL_REMOTE_SPEC,),
@@ -413,6 +418,18 @@ pub type TeamDocumentNamePlan = RequestPlan<String>;
 pub type SubtreePushPlan = RequestPlan<SubtreePushRequest>;
 pub type SubtreeFetchPlan = RequestPlan<TransportOperation>;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubmoduleForm {
+    Add,
+    Address { path: String },
+}
+
+#[derive(Debug, Clone)]
+pub enum SubmoduleSubmission {
+    Add(SubtreeFetchPlan),
+    Address(ManagementPlan),
+}
+
 #[derive(Debug, Clone)]
 pub enum SubtreeSubmission {
     Fetch(SubtreeFetchPlan),
@@ -493,6 +510,7 @@ pub struct ManagementModel {
     option_enabled: bool,
     branch_form: Option<String>,
     subtree_draft: Option<SubtreeDraft>,
+    submodule_form: Option<SubmoduleForm>,
     worktrees: Option<Listing<Vec<Worktree>>>,
     leases: Option<Listing<Vec<AgentWorktreeLease>>>,
     leases_reading: bool,
@@ -586,6 +604,7 @@ impl ManagementModel {
         self.option_enabled = false;
         self.branch_form = None;
         self.subtree_draft = None;
+        self.submodule_form = None;
     }
 
     pub fn open_branch_form(&mut self, sha: String) {
@@ -1542,6 +1561,59 @@ impl ManagementModel {
         stashes.get(index).map(pop_stash_plan)
     }
 
+    pub fn open_submodule_add(&mut self) {
+        self.clear_drafts();
+        self.submodule_form = Some(SubmoduleForm::Add);
+    }
+
+    pub fn open_submodule_address(&mut self, index: usize) {
+        if let Some(path) = self.submodule_path(index) {
+            self.clear_drafts();
+            self.submodule_form = Some(SubmoduleForm::Address { path });
+        }
+    }
+
+    pub fn submodule_form(&self) -> Option<&SubmoduleForm> {
+        self.submodule_form.as_ref()
+    }
+
+    pub fn submit_submodule_form(&self) -> Result<SubmoduleSubmission, ManagementRefusal> {
+        let url = self.drafts[PRIMARY_FIELD].trim().to_owned();
+        if url.is_empty() {
+            return Err(ManagementRefusal::SubmoduleSpec);
+        }
+        match self.submodule_form.as_ref() {
+            Some(SubmoduleForm::Address { path }) => {
+                Ok(SubmoduleSubmission::Address(ManagementPlan {
+                    operation: MutationOperation::SetSubmoduleUrl {
+                        submodule_path: path.clone(),
+                        url,
+                    },
+                    job: copy::JOB_CHANGING_SUBMODULE_URL,
+                    failure: copy::SUBMODULE_URL_FAILED,
+                }))
+            }
+            Some(SubmoduleForm::Add) => {
+                let path = self.drafts[SECONDARY_FIELD].trim();
+                if path.is_empty() {
+                    return Err(ManagementRefusal::SubmoduleSpec);
+                }
+                let branch = self.drafts[TERTIARY_FIELD].trim();
+                let request = SubmoduleAddRequest {
+                    url,
+                    path: path.to_owned(),
+                    branch: (!branch.is_empty()).then(|| branch.to_owned()),
+                };
+                Ok(SubmoduleSubmission::Add(RequestPlan {
+                    request: TransportOperation::AddSubmodule { request },
+                    job: copy::JOB_ADDING_SUBMODULE,
+                    failure: copy::SUBMODULE_ADD_FAILED,
+                }))
+            }
+            None => Err(ManagementRefusal::SubmoduleSpec),
+        }
+    }
+
     pub fn submodule_plan(&self, action: ManagementAction) -> Option<ManagementPlan> {
         let (operation, job, failure) = match action {
             ManagementAction::InitSubmodule(index) => (
@@ -2272,7 +2344,10 @@ fn inspector_actions(
         }
     };
     let openable = matches!(checkout, SubmoduleCheckout::Available { .. });
+    let declared = matches!(entry.metadata, SubmoduleMetadata::Configured { .. });
     [
+        declared
+            .then_some((ManagementAction::OpenSubmoduleAddress(index), copy::SUBMODULE_CHANGE_URL)),
         uninitialised.then_some((ManagementAction::InitSubmodule(index), copy::SUBMODULE_INIT)),
         present.then_some((ManagementAction::SyncSubmoduleUrl(index), copy::SUBMODULE_SYNC_URL)),
         present.then_some((ManagementAction::UpdateSubmodule(index), copy::SUBMODULE_UPDATE)),

@@ -3,8 +3,8 @@ use crate::team_document_sync::TeamDocumentSyncRequest;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use shared_errors::Error;
 use shared_types::{
-    DeleteRemoteBranchRequest, FetchRequest, PullRequest, PushRequest, SubtreeAddRequest,
-    SubtreePullRequest, SubtreePushRequest,
+    DeleteRemoteBranchRequest, FetchRequest, PullRequest, PushRequest, SubmoduleAddRequest,
+    SubtreeAddRequest, SubtreePullRequest, SubtreePushRequest,
 };
 
 const MAX_NAME_BYTES: usize = 255;
@@ -18,6 +18,7 @@ enum WireOperation {
     Fetch { request: FetchRequest },
     Unshallow { request: FetchRequest },
     UpdateSubmodule { submodule_path: String },
+    AddSubmodule { request: SubmoduleAddRequest },
     Pull { request: PullRequest },
     PullWithChanges { request: PullRequest, changes: shared_types::SwitchWithChangesRequest },
     PullAbortingConflicts { request: PullRequest },
@@ -45,6 +46,11 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
         }
         TransportOperation::UpdateSubmodule { submodule_path } => {
             text_valid(submodule_path, MAX_REFSPEC_BYTES)
+        }
+        TransportOperation::AddSubmodule { request } => {
+            text_valid(&request.path, MAX_REFSPEC_BYTES)
+                && text_valid(&request.url, MAX_REFSPEC_BYTES)
+                && request.branch.as_deref().is_none_or(|branch| text_valid(branch, MAX_NAME_BYTES))
         }
         TransportOperation::Pull { request }
         | TransportOperation::PullAbortingConflicts { request }
@@ -123,6 +129,9 @@ impl From<&TransportOperation> for WireOperation {
             TransportOperation::UpdateSubmodule { submodule_path } => {
                 Self::UpdateSubmodule { submodule_path: submodule_path.clone() }
             }
+            TransportOperation::AddSubmodule { request } => {
+                Self::AddSubmodule { request: request.clone() }
+            }
             TransportOperation::Pull { request } => Self::Pull { request: request.clone() },
             TransportOperation::PullWithChanges { request, changes } => {
                 Self::PullWithChanges { request: request.clone(), changes: changes.clone() }
@@ -172,6 +181,7 @@ impl<'de> Deserialize<'de> for TransportOperation {
             WireOperation::UpdateSubmodule { submodule_path } => {
                 Self::UpdateSubmodule { submodule_path }
             }
+            WireOperation::AddSubmodule { request } => Self::AddSubmodule { request },
             WireOperation::Pull { request } => Self::Pull { request },
             WireOperation::PullWithChanges { request, changes } => {
                 Self::PullWithChanges { request, changes }

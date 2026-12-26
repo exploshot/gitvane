@@ -1,9 +1,12 @@
+mod add;
 mod dirty;
 mod gitdir_metadata;
 pub(crate) mod gitmodules;
 mod limits;
 mod metadata;
 mod safe_read;
+
+pub use add::{add_submodule, set_submodule_url};
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -914,29 +917,38 @@ fn check_out_recorded(submodule: &Submodule<'_>, isolated: bool) -> Result<(), E
         .ok_or_else(|| Error::Validation { reason: SUBMODULE_INDEX_MISSING_REASON.to_owned() })?;
     let child = submodule.open().map_err(failed)?;
     let commit = child.find_commit(recorded).map_err(failed)?;
-    let environment = GitEnvironmentPolicy::ScrubInherited;
     let _change = crate::open_change::OpenChange::begin(SUBMODULE_UPDATE_OPERATION)?;
+    materialize_commit(&child, &commit, isolated)?;
+    child.set_head_detached(recorded).map_err(failed)
+}
+
+fn materialize_commit(
+    child: &Repository,
+    commit: &git2::Commit<'_>,
+    isolated: bool,
+) -> Result<(), Error> {
+    let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
+    let environment = GitEnvironmentPolicy::ScrubInherited;
     if isolated {
-        check_out_without_filters(&child, &commit)?;
+        check_out_without_filters(child, commit)
     } else if child.index().map_err(failed)?.is_empty() {
         let tree = commit.tree().map_err(failed)?;
         crate::checkout_filters::materialize_from(
-            &child,
+            child,
             None,
             &tree,
             environment,
             &[],
             &BTreeSet::new(),
-        )?;
+        )
     } else {
         crate::checkout::safe_checkout(
-            &child,
+            child,
             commit.as_object(),
-            &recorded.to_string(),
+            &commit.id().to_string(),
             environment,
-        )?;
+        )
     }
-    child.set_head_detached(recorded).map_err(failed)
 }
 
 pub fn submodule_credential_identity(
@@ -1563,6 +1575,7 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let discovery = discover(&repository, &workdir, checkpoint)?;
     let configured = configured_entry(&discovery, &exact)?;
     let name = configured.name.clone();
+    let committed = discovery.head_gitlinks.contains_key(&exact);
     require_gitmodules_section_present(&workdir, &exact, &name, checkpoint)?;
 
     let mut resolver = Resolver::new(&workdir);
@@ -1629,6 +1642,9 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     index
         .remove_path(Path::new(&exact))
         .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
+    if !committed {
+        add::unstage_declaration(&repository, &workdir, &mut index, &rewritten_gitmodules)?;
+    }
     index.write().map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
 
     let owning_modules = module_roots(&repository)

@@ -200,6 +200,9 @@ impl ReadHandler for DaemonReadBinding {
         let source_guard = self.mutation_source_grant(&session, &grant, &mut request.params)?;
         if let Some((_, canonical)) = &source_guard {
             match &mut request.params {
+                RepositoryOperation::Transport(TransportOperation::AddSubmodule { request }) => {
+                    request.url = canonical.clone()
+                }
                 RepositoryOperation::Transport(TransportOperation::AddSubtree { request }) => {
                     pin_subtree_source(
                         canonical,

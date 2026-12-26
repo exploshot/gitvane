@@ -15,9 +15,9 @@ use crate::element_ids::{
     MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_HEALTH_BASE_ID,
     MANAGEMENT_HEALTH_HEADER_SELECTOR, MANAGEMENT_OPTION_ID, MANAGEMENT_PANEL_SELECTOR,
     MANAGEMENT_REFRESH_ID, MANAGEMENT_SECONDARY_ID, MANAGEMENT_SUBMIT_ID,
-    MANAGEMENT_SUBTREE_FORM_ID, MANAGEMENT_SUBTREES_INCOMPLETE_ID, management_action_id,
-    management_field_id, management_health_base_item_id, management_notice_selector,
-    management_row_id, management_tab_id,
+    MANAGEMENT_SUBMODULE_ADD_ID, MANAGEMENT_SUBTREE_FORM_ID, MANAGEMENT_SUBTREES_INCOMPLETE_ID,
+    management_action_id, management_field_id, management_health_base_item_id,
+    management_notice_selector, management_row_id, management_tab_id,
 };
 use crate::model::{
     ConsequenceView, DraftEdit, HealthTableRow, ManagementAction, ManagementBody,
@@ -78,7 +78,7 @@ pub fn management_panel(
                     .flex()
                     .flex_shrink_0()
                     .gap_3()
-                    .children(section_action(tab, form.is_some(), on_action))
+                    .children(section_actions(tab, form.is_some(), on_action))
                     .child(text_action(
                         MANAGEMENT_CLOSE_ID,
                         copy::MANAGE_CLOSE,
@@ -91,23 +91,31 @@ pub fn management_panel(
         .child(management_rows(tab, body, on_action))
 }
 
-fn section_action(
+fn section_actions(
     tab: ManagementTab,
     form_open: bool,
     on_action: &ManagementHandler,
-) -> Option<Stateful<Div>> {
+) -> Vec<Stateful<Div>> {
+    let action = |id, label, action| text_action(id, label, press(action_click(on_action, action)));
     match tab {
-        ManagementTab::Submodules => Some(text_action(
-            MANAGEMENT_REFRESH_ID,
-            copy::MANAGEMENT_REFRESH,
-            press(action_click(on_action, ManagementAction::RefreshSubmodules)),
-        )),
-        ManagementTab::Subtrees => Some(text_action(
+        ManagementTab::Submodules => vec![
+            action(
+                MANAGEMENT_SUBMODULE_ADD_ID,
+                copy::SUBMODULE_ADD,
+                ManagementAction::OpenSubmoduleAdd,
+            ),
+            action(
+                MANAGEMENT_REFRESH_ID,
+                copy::MANAGEMENT_REFRESH,
+                ManagementAction::RefreshSubmodules,
+            ),
+        ],
+        ManagementTab::Subtrees => vec![action(
             MANAGEMENT_SUBTREE_FORM_ID,
             if form_open { copy::CANCEL } else { copy::ACTION_ADD_SUBTREE },
-            press(action_click(on_action, ManagementAction::ToggleSubtreeForm)),
-        )),
-        _ => None,
+            ManagementAction::ToggleSubtreeForm,
+        )],
+        _ => Vec::new(),
     }
 }
 

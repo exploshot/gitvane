@@ -432,6 +432,10 @@ pub enum MutationOperation {
     UpdateSubmoduleToRecordedCommit {
         submodule_path: String,
     },
+    SetSubmoduleUrl {
+        submodule_path: String,
+        url: String,
+    },
     RemoveSubmodule {
         submodule_path: String,
     },
@@ -566,6 +570,7 @@ pub enum MutationResult {
 
     InitSubmodule(()),
     SyncSubmoduleUrl(()),
+    SetSubmoduleUrl(()),
     UpdateSubmoduleToRecordedCommit(()),
     RemoveSubmodule(()),
     CheckoutSubmoduleCommit(()),
@@ -764,6 +769,7 @@ impl MutationOperation {
             Self::RenameRemote { .. } => "rename_remote",
             Self::InitSubmodule { .. } => "init_submodule",
             Self::SyncSubmoduleUrl { .. } => "sync_submodule_url",
+            Self::SetSubmoduleUrl { .. } => "set_submodule_url",
             Self::UpdateSubmoduleToRecordedCommit { .. } => "update_submodule_to_recorded_commit",
             Self::RemoveSubmodule { .. } => "remove_submodule",
             Self::CheckoutSubmoduleCommit { .. } => "checkout_submodule_commit",
@@ -889,6 +895,7 @@ impl MutationResult {
         into_rename_remote => RenameRemote: git_engine::RemoteMutationOutcome,
         into_init_submodule => InitSubmodule: (),
         into_sync_submodule_url => SyncSubmoduleUrl: (),
+        into_set_submodule_url => SetSubmoduleUrl: (),
         into_update_submodule_to_recorded_commit => UpdateSubmoduleToRecordedCommit: (),
         into_remove_submodule => RemoveSubmodule: (),
         into_checkout_submodule_commit => CheckoutSubmoduleCommit: (),
@@ -1028,6 +1035,7 @@ impl MutationResult {
                 | (Self::RenameRemote(_), MutationOperation::RenameRemote { .. })
                 | (Self::InitSubmodule(_), MutationOperation::InitSubmodule { .. })
                 | (Self::SyncSubmoduleUrl(_), MutationOperation::SyncSubmoduleUrl { .. })
+                | (Self::SetSubmoduleUrl(_), MutationOperation::SetSubmoduleUrl { .. })
                 | (
                     Self::UpdateSubmoduleToRecordedCommit(_),
                     MutationOperation::UpdateSubmoduleToRecordedCommit { .. },
@@ -2095,6 +2103,14 @@ fn dispatch_mutation(
             )?;
             git_engine::sync_submodule_url(path, &submodule_path)
                 .map(MutationResult::SyncSubmoduleUrl)
+        }
+        MutationOperation::SetSubmoduleUrl { submodule_path, url } => {
+            crate::subproject_path::validate_subproject_path(
+                Path::new(path),
+                Path::new(&submodule_path),
+            )?;
+            git_engine::set_submodule_url(path, &submodule_path, &url)
+                .map(MutationResult::SetSubmoduleUrl)
         }
         MutationOperation::UpdateSubmoduleToRecordedCommit { submodule_path } => {
             crate::subproject_path::validate_subproject_path(

@@ -238,6 +238,7 @@ mod split_changes;
 mod split_suggestion;
 mod stack;
 mod stack_plan;
+mod submodule_form;
 mod submodule_modal;
 mod switch_dialog;
 mod tracked;
@@ -649,6 +650,7 @@ pub struct RepositoryView {
     code_notes: code_notes::CodeNotesState,
     issue_branch: Option<(workspace_runtime::mutations::MutationOperation, FocusHandle)>,
     submodule_modal: modal_focus::ModalFocus,
+    submodule_form_focus: FocusHandle,
     rejected_push: rejected_push::RejectedPushState,
     revision_browser: revision_browser::RevisionBrowserState,
     workers: workers::WorkersState,
@@ -974,6 +976,7 @@ impl RepositoryView {
             code_notes: code_notes::CodeNotesState::new(cx),
             issue_branch: None,
             submodule_modal: modal_focus::ModalFocus::new(cx),
+            submodule_form_focus: cx.focus_handle(),
             rejected_push: rejected_push::RejectedPushState::new(cx),
             revision_browser: revision_browser::RevisionBrowserState::new(cx),
             workers: workers::WorkersState::new(),
@@ -1246,6 +1249,7 @@ impl RepositoryView {
             || self.branch_review.is_open()
             || self.context.is_open()
             || self.submodule_modal_open()
+            || self.management.submodule_form().is_some()
             || self.discards_modal_open()
             || self.split_modal_open()
             || self.code_notes_open()

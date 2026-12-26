@@ -6,7 +6,9 @@ use crate::views;
 use clap::Subcommand;
 use serde::Serialize;
 use shared_errors::Error;
-use shared_types::{LeftBehind, SubmoduleCheckout, SubmoduleHead, SubmoduleListing};
+use shared_types::{
+    LeftBehind, SubmoduleAddRequest, SubmoduleCheckout, SubmoduleHead, SubmoduleListing,
+};
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -18,13 +20,17 @@ const INSPECT_COMMAND: &str = "submodule.inspect";
 const UNCHECKED_SUBMODULES: &str = "submodules could not be checked";
 const MODULES_FILE: &str = ".gitmodules";
 const INIT_COMMAND: &str = "submodule.init";
-const SYNC_URL_COMMAND: &str = "submodule.sync-url";
+const SYNC_URL_COMMAND: &str = "submodule.sync";
+const ADD_COMMAND: &str = "submodule.add";
+const SET_URL_COMMAND: &str = "submodule.set-url";
 const UPDATE_COMMAND: &str = "submodule.update";
 const LOG_COMMAND: &str = "submodule.log";
 const CHECKOUT_COMMAND: &str = "submodule.checkout";
 const REMOVE_COMMAND: &str = "submodule.remove";
 const INIT_COMPLETE: &str = "Initialized submodule";
 const SYNC_URL_COMPLETE: &str = "Synchronized submodule URL";
+const ADD_COMPLETE: &str = "Added submodule";
+const SET_URL_COMPLETE: &str = "Changed the URL of submodule";
 const UPDATE_COMPLETE: &str = "Updated submodule";
 const REMOVE_COMPLETE: &str = "Removed submodule";
 const CHECKOUT_COMPLETE: &str = "Checked out submodule commit in";
@@ -44,6 +50,8 @@ struct SubmoduleMutationData {
 enum SubmoduleMutationOutcome {
     Initialized,
     UrlSynchronized,
+    Added,
+    UrlChanged,
     UpdatedToRecordedCommit,
     CommitCheckedOut,
     Removed,
@@ -54,6 +62,8 @@ enum SubmoduleMutationOutcome {
 enum SubmoduleMutationOperation {
     InitSubmodule,
     SyncSubmoduleUrl,
+    AddSubmodule,
+    SetSubmoduleUrl,
     UpdateSubmoduleToRecordedCommit,
     CheckoutSubmoduleCommit,
     RemoveSubmodule,
@@ -79,8 +89,26 @@ pub enum SubmoduleCommand {
         #[arg(help = "Submodule path", value_parser = crate::parse_text)]
         path: String,
     },
+    #[command(about = "Add a submodule; staged, not committed")]
+    Add {
+        #[arg(help = "Repository address, as for clone", value_parser = crate::parse_text)]
+        url: String,
+        #[arg(help = "Folder inside the repository", value_parser = crate::parse_text)]
+        path: String,
+        #[arg(help = "Branch to check out and record", long, short, value_parser = crate::parse_text)]
+        branch: Option<String>,
+        #[command(flatten)]
+        token: TokenArgs,
+    },
+    #[command(about = "Change the address of a submodule")]
+    SetUrl {
+        #[arg(help = "Submodule path", value_parser = crate::parse_text)]
+        path: String,
+        #[arg(help = "Repository address, as for clone", value_parser = crate::parse_text)]
+        url: String,
+    },
     #[command(about = "Synchronize a submodule URL from .gitmodules")]
-    SyncUrl {
+    Sync {
         #[arg(help = "Submodule path", value_parser = crate::parse_text)]
         path: String,
     },
@@ -182,7 +210,16 @@ pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Resul
             })
             .await
         }
-        SubmoduleCommand::SyncUrl { path } => {
+        SubmoduleCommand::Add { url, path, branch, token } => {
+            add(target, url, path, branch, &token).await
+        }
+        SubmoduleCommand::SetUrl { path, url } => {
+            mutate(target, path, SET_URL_COMMAND, SET_URL_COMPLETE, mcp, |submodule_path| {
+                MutationOperation::SetSubmoduleUrl { submodule_path, url }
+            })
+            .await
+        }
+        SubmoduleCommand::Sync { path } => {
             mutate(target, path, SYNC_URL_COMMAND, SYNC_URL_COMPLETE, mcp, |submodule_path| {
                 MutationOperation::SyncSubmoduleUrl { submodule_path }
             })
@@ -251,15 +288,48 @@ async fn update(target: &Target, path: String, token: &TokenArgs) -> Result<Outp
         )
         .await?;
     expect_variant!(response.result, TransportResult::UpdateSubmodule(()), UPDATE_COMMAND);
-    let reply = SubmoduleMutationReply {
-        operation: SubmoduleMutationOperation::UpdateSubmoduleToRecordedCommit,
-        data: SubmoduleMutationData {
-            path: submodule_path.clone(),
-            outcome: SubmoduleMutationOutcome::UpdatedToRecordedCommit,
-        },
-    };
-    let human = format!("{UPDATE_COMPLETE} {}\n", views::sanitize(&submodule_path));
-    Ok(Output::new(UPDATE_COMMAND, &reply, human)?.with_warning(response.warning))
+    transported(
+        UPDATE_COMMAND,
+        UPDATE_COMPLETE,
+        SubmoduleMutationOperation::UpdateSubmoduleToRecordedCommit,
+        SubmoduleMutationOutcome::UpdatedToRecordedCommit,
+        submodule_path,
+        response.warning,
+    )
+}
+
+async fn add(
+    target: &Target,
+    url: String,
+    path: String,
+    branch: Option<String>,
+    token: &TokenArgs,
+) -> Result<Output, Failure> {
+    let path = target.subproject_path_argument(&path)?;
+    let request = SubmoduleAddRequest { url, path: path.clone(), branch };
+    let response = target.transport(TransportOperation::AddSubmodule { request }, token).await?;
+    expect_variant!(response.result, TransportResult::AddSubmodule(()), ADD_COMMAND);
+    transported(
+        ADD_COMMAND,
+        ADD_COMPLETE,
+        SubmoduleMutationOperation::AddSubmodule,
+        SubmoduleMutationOutcome::Added,
+        path,
+        response.warning,
+    )
+}
+
+fn transported(
+    command: &'static str,
+    complete: &'static str,
+    operation: SubmoduleMutationOperation,
+    outcome: SubmoduleMutationOutcome,
+    path: String,
+    warning: Option<String>,
+) -> Result<Output, Failure> {
+    let human = format!("{complete} {}\n", views::sanitize(&path));
+    let reply = SubmoduleMutationReply { operation, data: SubmoduleMutationData { path, outcome } };
+    Ok(Output::new(command, &reply, human)?.with_warning(warning))
 }
 
 async fn mutate(
@@ -284,6 +354,9 @@ async fn mutate(
             SubmoduleMutationOperation::SyncSubmoduleUrl,
             SubmoduleMutationOutcome::UrlSynchronized,
         ),
+        (MutationResult::SetSubmoduleUrl(_), SET_URL_COMMAND) => {
+            (SubmoduleMutationOperation::SetSubmoduleUrl, SubmoduleMutationOutcome::UrlChanged)
+        }
         (MutationResult::UpdateSubmoduleToRecordedCommit(_), UPDATE_COMMAND) => (
             SubmoduleMutationOperation::UpdateSubmoduleToRecordedCommit,
             SubmoduleMutationOutcome::UpdatedToRecordedCommit,

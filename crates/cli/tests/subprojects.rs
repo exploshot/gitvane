@@ -108,7 +108,7 @@ fn submodule_list_inspect_init_sync_update_and_remove_share_runtime_operations()
         .unwrap()
         .set_str("submodule.vendor/lib.url", "https://example.invalid/old")
         .unwrap();
-    let human = gv_in(&parent.path, ["submodule", "sync-url", SUBMODULE_PATH]);
+    let human = gv_in(&parent.path, ["submodule", "sync", SUBMODULE_PATH]);
     assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
     assert!(String::from_utf8(human.stdout).unwrap().contains(SUBMODULE_PATH));
     let configured = git2::Config::open(&parent.repo.path().join("config"))
@@ -116,9 +116,9 @@ fn submodule_list_inspect_init_sync_update_and_remove_share_runtime_operations()
         .get_string("submodule.vendor/lib.url")
         .unwrap();
     assert_eq!(configured, remote.path.to_str().unwrap());
-    let (exit, synced) = json_in(&parent.path, ["submodule", "sync-url", SUBMODULE_PATH]);
+    let (exit, synced) = json_in(&parent.path, ["submodule", "sync", SUBMODULE_PATH]);
     assert_eq!(exit, 0, "{synced}");
-    assert_submodule_mutation(&synced, "submodule.sync-url", "syncSubmoduleUrl", "urlSynchronized");
+    assert_submodule_mutation(&synced, "submodule.sync", "syncSubmoduleUrl", "urlSynchronized");
 
     std::fs::write(remote.path.join(REMOTE_FILE), REMOTE_SECOND).unwrap();
     let newer_commit = commit(&remote.repo, REMOTE_FILE, SECOND_COMMIT);
@@ -378,4 +378,33 @@ fn local_mcp_submodule_update_refuses_ungranted_clone_source() {
     assert!(child.wait().unwrap().success());
     assert_eq!(destination.repo.head().unwrap().target(), original_head);
     assert!(!destination.path.join(SUBMODULE_PATH).exists());
+}
+
+#[test]
+fn submodule_add_set_url_and_sync_work_without_a_git_program() {
+    let remote = remote_repository();
+    let other = remote_repository();
+    let parent = common::repository();
+    let address = remote.path.to_str().unwrap();
+    let changed = other.path.to_str().unwrap();
+
+    let (exit, added) = json_in(&parent.path, ["submodule", "add", address, SUBMODULE_PATH]);
+    assert_eq!(exit, 0, "{added}");
+    assert_submodule_mutation(&added, "submodule.add", "addSubmodule", "added");
+    assert!(parent.path.join(SUBMODULE_PATH).join(REMOTE_FILE).exists());
+    let index = Repository::open(&parent.path).unwrap().index().unwrap();
+    assert!(index.get_path(Path::new(SUBMODULE_PATH), 0).is_some());
+
+    let (exit, taken) = json_in(&parent.path, ["submodule", "add", address, SUBMODULE_PATH]);
+    assert_ne!(exit, 0, "{taken}");
+
+    let (exit, set) = json_in(&parent.path, ["submodule", "set-url", SUBMODULE_PATH, changed]);
+    assert_eq!(exit, 0, "{set}");
+    assert_submodule_mutation(&set, "submodule.set-url", "setSubmoduleUrl", "urlChanged");
+
+    let (exit, synced) = json_in(&parent.path, ["submodule", "sync", SUBMODULE_PATH]);
+    assert_eq!(exit, 0, "{synced}");
+    let config = Repository::open(&parent.path).unwrap().config().unwrap();
+    let key = format!("submodule.{SUBMODULE_PATH}.url");
+    assert_eq!(config.snapshot().unwrap().get_str(&key).unwrap(), changed);
 }

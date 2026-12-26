@@ -687,20 +687,30 @@ pub async fn withdraw_ai_help_consent(
         let Some(saved) = saved.into_iter().find(|saved| saved.id == consent) else {
             return Ok(None);
         };
-        let Ok(directory) = saved.repository_directory else {
-            return Ok(Some(ForgottenAnswers::All));
+        let forgotten = match (saved.repository_directory, saved.consent) {
+            (
+                Ok(directory),
+                Ok(StoredAiHelpConsent { directory_identity, service_identity, .. }),
+            ) => {
+                let (clone, service) = (&directory_identity, &service_identity);
+                store::set_ai_help_consent(&listing, &directory, clone, service, false, now_ms()?)?;
+                ForgottenAnswers::Repository(directory)
+            }
+            (directory, _) => {
+                store::forget_ai_help_consent(&listing, &consent)?;
+                match directory {
+                    Ok(directory) => ForgottenAnswers::Repository(directory),
+                    Err(_) => ForgottenAnswers::All,
+                }
+            }
         };
-        if let Ok(StoredAiHelpConsent { directory_identity, service_identity, .. }) = saved.consent
-        {
-            let (clone, service) = (&directory_identity, &service_identity);
-            store::set_ai_help_consent(&listing, &directory, clone, service, false, now_ms()?)?;
-        }
-        Ok(Some(ForgottenAnswers::Repository(directory)))
+        Ok(Some(forgotten))
     })
     .await?;
     let Some(forgotten) = forgotten else {
         return Ok(false);
     };
     forget_answers(answers, forgotten).await?;
-    forget_ai_help_consent(store, id).await
+    forget_ai_help_consent(store, id).await?;
+    Ok(true)
 }

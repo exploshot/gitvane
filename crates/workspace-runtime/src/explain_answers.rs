@@ -17,17 +17,16 @@ pub enum ForgottenAnswers {
     Repository(String),
 }
 
-fn belongs_to(repository_id: &str, folder: &Path, identity: Option<&Path>) -> Result<bool> {
+fn belongs_to(repository_id: &str, folder: &Path, identity: Option<&Path>) -> bool {
     let repository = Path::new(repository_id);
     match identity {
-        Some(identity) => Ok(identity == repository),
-        None if repository.starts_with(folder) => Ok(true),
-        None => git_engine::registers_linked_worktree(repository, folder),
+        Some(identity) => identity == repository,
+        None => repository.starts_with(folder),
     }
 }
 
 impl ExplainAnswers {
-    fn forget_where(&self, forget: impl Fn(&str) -> Result<bool>) -> Result<()> {
+    fn forget_where(&self, forget: impl Fn(&str) -> bool) -> Result<()> {
         let forgotten = match self {
             Self::Open(engine) => store::forget_explain_answers(engine, forget),
             Self::File(app_data_dir) => store::forget_saved_explain_answers(app_data_dir, forget),
@@ -37,7 +36,7 @@ impl ExplainAnswers {
 
     pub fn forget(&self, forgotten: &ForgottenAnswers) -> Result<()> {
         match forgotten {
-            ForgottenAnswers::All => self.forget_where(|_| Ok(true)),
+            ForgottenAnswers::All => self.forget_where(|_| true),
             ForgottenAnswers::Repository(directory) if is_remote_endpoint(directory) => Ok(()),
             ForgottenAnswers::Repository(directory) => {
                 let identity = git_engine::repository_identity(directory).ok();

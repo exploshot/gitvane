@@ -135,7 +135,7 @@ fn forgetting_a_repository_keeps_the_answers_of_the_others() {
     let other = ExplainAnswerKey { repository_id: "other".to_owned(), ..key("commit:0") };
     put_explain_answer(&engine, &key("commit:0"), &answer(1), 1).unwrap();
     put_explain_answer(&engine, &other, &answer(1), 1).unwrap();
-    forget_explain_answers(&engine, |id| Ok(id == "repo")).unwrap();
+    forget_explain_answers(&engine, |id| id == "repo").unwrap();
     assert!(!has(&engine, "commit:0"));
     assert_eq!(get_explain_answer(&engine, &other).unwrap(), Some(answer(1)));
 }

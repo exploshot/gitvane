@@ -1060,9 +1060,11 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
                 let forgotten = ForgottenAnswers::Repository(entry.path.clone());
                 let removed =
                     store.remove_recent_repository(entry.profile.into(), entry.path).await?;
-                ExplainAnswers::File(data_dir::app_data_dir()?).forget(&forgotten)?;
+                let kept = data_dir::app_data_dir()
+                    .and_then(|directory| ExplainAnswers::File(directory).forget(&forgotten));
                 let text = format!("{}\n", views::sanitize(&removed.path));
-                Output::new(RECENT_REMOVE_COMMAND, &removed, text)
+                Ok(Output::new(RECENT_REMOVE_COMMAND, &removed, text)?
+                    .with_warning(kept.err().map(|error| error.to_string())))
             }
             RecentCommand::Relocate { entry, to } => {
                 let canonical = workspace_runtime::dashboard_session::relocate_recent(

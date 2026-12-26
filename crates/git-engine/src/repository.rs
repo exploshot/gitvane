@@ -937,39 +937,6 @@ pub fn linked_worktree_registration_intact(common: &Path, workdir: &Path) -> Res
     ))
 }
 
-fn lexically_resolved(path: &Path) -> PathBuf {
-    path.components().fold(PathBuf::new(), |mut resolved, component| {
-        if component == std::path::Component::ParentDir {
-            resolved.pop();
-        } else {
-            resolved.push(component);
-        }
-        resolved
-    })
-}
-
-pub fn registers_linked_worktree(common: &Path, workdir: &Path) -> Result<bool, Error> {
-    let worktrees = common.join(WORKTREES_DIRECTORY_NAME);
-    let failed = |error| repository_directory_error(&worktrees, error);
-    let entries = match std::fs::read_dir(&worktrees) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(failed(error)),
-    };
-    let pointer = workdir.join(GIT_DIRECTORY_ENTRY);
-    for entry in entries {
-        let administrative = entry.map_err(failed)?.path();
-        let recorded = admission_file(&administrative.join(WORKTREE_BACK_POINTER_FILE_NAME))?;
-        if let AdmissionFile::Bytes(bytes) = recorded
-            && let Ok(text) = std::str::from_utf8(&bytes)
-            && lexically_resolved(&administrative.join(text.trim_end())) == pointer
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 impl RepositoryMetadata {
     pub fn unchanged_on_disk(&self, workdir: &Path) -> Result<bool, Error> {
         let workdir_unchanged = match self.workdir_identity {

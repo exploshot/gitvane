@@ -25,7 +25,7 @@ const DJANGO_PORT: u16 = 8000;
 const FLASK_PORT: u16 = 5000;
 const NODE_TOOLCHAIN: &str = "node";
 const PYTHON_TOOLCHAIN: &str = "python";
-const MARKERS: [&str; 17] = [
+const MARKERS: [&str; 14] = [
     "package.json",
     "package-lock.json",
     "pnpm-lock.yaml",

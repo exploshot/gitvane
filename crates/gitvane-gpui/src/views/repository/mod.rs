@@ -1554,6 +1554,10 @@ impl RepositoryView {
                 },
                 command_options_ready: self.remote_host.is_some()
                     || self.commands.options().is_some(),
+                push_hint: self.commands.push_hint(match &self.state {
+                    RepositoryState::Ready(data) => data.current_branch(),
+                    _ => None,
+                }),
                 compact,
                 remote_host: self.remote_host.clone(),
                 open_menu: self.toolbar_menu,
@@ -1564,6 +1568,8 @@ impl RepositoryView {
                         repository: data,
                         no_verify: self.commands.push_no_verify(),
                         pull_outcome: self.commands.pull_outcome_for(data.current_branch()),
+                        push_target: self.commands.push_target(data.current_branch()),
+                        push_question: self.commands.push_question(),
                     }),
                     _ => None,
                 }),

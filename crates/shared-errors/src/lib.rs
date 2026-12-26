@@ -1235,6 +1235,11 @@ pub enum Error {
     )]
     PushRejected { remote_name: String, rejections: Vec<PushRejection> },
 
+    #[error(
+        "branch {branch} tracks {upstream_branch}; push.default=simple refuses the name mismatch"
+    )]
+    PushNameMismatch { branch: String, upstream_branch: String },
+
     #[error("the reference-transaction hook refused the update{}", hook_output_display(stderr))]
     ReferenceTransactionHookRejected { stderr: String },
 
@@ -1855,9 +1860,10 @@ mod code;
 pub use code::{
     BACKGROUND_RESERVE_CODE, ERROR_CODES, ErrorClass, JOB_CANCELLED_CODE, JOB_SUPERSEDED_CODE,
     PEER_DATABASE_NEWER_CODE, PROVIDER_FAILURE_CODE, PROVIDER_NOT_FOUND_CODE,
-    PROVIDER_NOT_FOUND_STATUS, PROVIDER_RESPONSE_FAILURE_CODE, RATE_LIMITED_CODE,
-    REMOTE_PROTOCOL_VERSION_MISMATCH_CODE, SECONDARY_RATE_LIMITED_CODE, canonical_error_code,
-    error_class_for_code, is_repository_unavailable_code,
+    PROVIDER_NOT_FOUND_STATUS, PROVIDER_RESPONSE_FAILURE_CODE, PUSH_NAME_MISMATCH_CODE,
+    PUSH_REJECTED_CODE, RATE_LIMITED_CODE, REMOTE_PROTOCOL_VERSION_MISMATCH_CODE,
+    SECONDARY_RATE_LIMITED_CODE, canonical_error_code, error_class_for_code,
+    is_repository_unavailable_code,
 };
 
 mod relay_watch;

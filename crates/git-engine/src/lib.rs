@@ -360,7 +360,8 @@ pub use pull::{
     pull_branch_with_checkpoint, pull_remote_name, range_has_merge,
 };
 pub use push_target::{
-    configured_push_target, publish_push_target, push_address_digest, reject_push_mapped_remote,
+    branch_push_target, configured_push_target, publish_push_target, push_address_digest,
+    reject_push_mapped_remote,
 };
 #[cfg(unix)]
 pub use rebase::verify_retained_rebase_sequencer_directory;

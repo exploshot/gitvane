@@ -871,7 +871,13 @@ fn branch_tracking(trackers: &TrackerIndex, branch: &BranchRef) -> (u32, u32, To
                     Some((branch.ahead, branch.behind)),
                 ),
             ),
-            None => (0, 0, branch_card(full_name, BranchLink::Untracked, None)),
+            None => match &branch.upstream_gone {
+                Some(gone) => {
+                    let gone = copy::upstream_gone(gone);
+                    (0, 0, branch_card(full_name, BranchLink::Upstream(&gone), None))
+                }
+                None => (0, 0, branch_card(full_name, BranchLink::Untracked, None)),
+            },
         };
     }
     if matches!(branch.kind, RefKind::Tag) {
@@ -916,7 +922,7 @@ fn branch_row(
         behind,
         readout: None,
         tooltip: Some(tooltip),
-        meta: None,
+        meta: branch.upstream_gone.is_some().then(|| copy::UPSTREAM_GONE.to_owned()),
         overlap_hint: None,
     }
 }

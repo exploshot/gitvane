@@ -1,5 +1,7 @@
 pub use gitvane_core::review_checkout::default_remote_name;
-use shared_errors::{Error, Result};
+use std::path::PathBuf;
+
+use shared_errors::{Error, PUSH_NAME_MISMATCH_CODE, Result};
 use shared_types::{
     CommitMoveDirection, FetchOutcome, FetchRequest, PullOutcome, PullPolicy, PullRefusalReason,
     PullRequest, PullStatus, PushOutcome, PushRefspecRequest, PushWarning, RemoteEntry,
@@ -17,6 +19,8 @@ use crate::element_ids;
 use crate::messages::MessageSeverity;
 use crate::model::unavailable_reason;
 use crate::shortcuts;
+
+const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 
 type Planned<T> = std::result::Result<T, CommandRefusal>;
 
@@ -257,6 +261,7 @@ pub enum CommandAction {
     TogglePrune,
     ToggleTags,
     ToggleNoVerify,
+    PushAs(PushName),
     SetPolicy(PullPolicy),
     Submit,
     Close,
@@ -332,6 +337,30 @@ impl CommandReport {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PushName {
+    Upstream,
+    New,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushQuestion {
+    pub remote: String,
+    pub upstream: String,
+    pub local: String,
+    pub path: PathBuf,
+    pub no_verify: bool,
+}
+
+impl PushQuestion {
+    pub fn destination(&self, name: PushName) -> &str {
+        match name {
+            PushName::Upstream => &self.upstream,
+            PushName::New => &self.local,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct CommandPlan {
     pub kind: CommandKind,
@@ -340,9 +369,37 @@ pub struct CommandPlan {
     branch: Option<String>,
     remotes: Vec<String>,
     policy: Option<PullPolicy>,
+    follow: bool,
+    shown: Option<(String, String)>,
 }
 
 impl CommandPlan {
+    pub fn skips_hooks(&self) -> bool {
+        matches!(&self.operation, TransportOperation::PushRefspec { request } if request.no_verify)
+    }
+
+    pub fn follows_target(&self) -> bool {
+        self.follow
+    }
+
+    pub fn aim(&mut self, target: PushRefspecRequest) -> bool {
+        let source = target.source_branch.strip_prefix(LOCAL_BRANCH_REF_PREFIX);
+        let seen = self.shown.as_ref().is_none_or(|(remote, destination)| {
+            *remote == target.remote_name && *destination == target.destination_branch
+        });
+        let TransportOperation::PushRefspec { request } = &mut self.operation else {
+            return false;
+        };
+        if source != self.branch.as_deref() || !seen {
+            return false;
+        }
+        request.remote_name.clone_from(&target.remote_name);
+        request.destination_branch = target.destination_branch;
+        self.remote = Some(target.remote_name);
+        self.follow = false;
+        true
+    }
+
     pub fn cancellable(&self) -> bool {
         self.kind == CommandKind::Pull
             || matches!(self.operation, TransportOperation::Unshallow { .. })
@@ -400,7 +457,15 @@ impl CommandPlan {
 
     fn push_report(&self, outcome: PushOutcome) -> Result<CommandReport> {
         require(self.remote.as_deref() == Some(outcome.remote_name.as_str()))?;
-        require(self.branch.as_deref() == Some(outcome.branch_name.as_str()))?;
+        let TransportOperation::PushRefspec { request } = &self.operation else {
+            return Err(invalid_outcome());
+        };
+        let destination = request.destination_branch.as_str();
+        let pushed = outcome.branch_name.as_str();
+        require(
+            destination == pushed
+                || destination.strip_prefix(LOCAL_BRANCH_REF_PREFIX) == Some(pushed),
+        )?;
         require(valid_oid(&outcome.local_oid) && valid_oid(&outcome.remote_oid))?;
         require(outcome.advertised_remote_oid.as_deref().is_none_or(valid_oid))?;
         let warnings = push_warning_lines(&outcome.warnings);
@@ -443,6 +508,7 @@ pub fn push_warning_lines(warnings: &[PushWarning]) -> Vec<String> {
 fn refusal_line(reason: PullRefusalReason) -> &'static str {
     match reason {
         PullRefusalReason::MissingUpstream => copy::REFUSAL_MISSING_UPSTREAM,
+        PullRefusalReason::UpstreamGone => copy::REFUSAL_UPSTREAM_GONE,
         PullRefusalReason::DetachedHead => copy::REFUSAL_DETACHED_HEAD,
         PullRefusalReason::DirtyWorktree => copy::REFUSAL_DIRTY_WORKTREE,
         PullRefusalReason::OperationInProgress => copy::REFUSAL_OPERATION_IN_PROGRESS,
@@ -518,6 +584,9 @@ pub struct CommandsModel {
     pull_job: Option<u64>,
     pull_outcome: Option<(String, Vec<SharedString>)>,
     push_no_verify: bool,
+    push_remote_picked: bool,
+    push_target: Option<Result<PushRefspecRequest>>,
+    push_question: Option<PushQuestion>,
 }
 
 impl CommandsModel {
@@ -531,6 +600,77 @@ impl CommandsModel {
 
     pub fn draft(&self) -> &RepositoryCommandOptions {
         &self.draft
+    }
+
+    pub fn set_push_target(&mut self, target: Result<PushRefspecRequest>) {
+        self.push_target = Some(target);
+    }
+
+    pub fn push_target(&self, branch: Option<&str>) -> Option<(&str, &str)> {
+        match &self.push_target {
+            Some(Ok(target))
+                if !self.push_remote_picked
+                    && target.source_branch.strip_prefix(LOCAL_BRANCH_REF_PREFIX) == branch =>
+            {
+                Some((target.remote_name.as_str(), target.destination_branch.as_str()))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn push_hint(&self, branch: Option<&str>) -> Option<String> {
+        match self.push_target.as_ref()? {
+            Ok(target) if target.source_branch.strip_prefix(LOCAL_BRANCH_REF_PREFIX) != branch => {
+                None
+            }
+            Ok(target) => Some(copy::push_to_hint(&copy::remote_ref(
+                &target.remote_name,
+                &target.destination_branch,
+            ))),
+            Err(error) if error.code() == PUSH_NAME_MISMATCH_CODE => {
+                Some(copy::PUSH_ASKS_NAME.to_owned())
+            }
+            Err(error) => Some(error.to_string()),
+        }
+    }
+
+    pub fn push_question(&self) -> Option<&PushQuestion> {
+        self.push_question.as_ref()
+    }
+
+    pub fn reopen_push(&mut self, no_verify: bool) -> Planned<()> {
+        self.open = None;
+        self.toggle(CommandKind::Push)?;
+        self.push_no_verify = no_verify;
+        Ok(())
+    }
+
+    pub fn ask_push_name(&mut self, question: PushQuestion) -> Planned<()> {
+        self.reopen_push(question.no_verify)?;
+        self.draft.push_remote = Some(question.remote.clone());
+        self.push_question = Some(question);
+        Ok(())
+    }
+
+    pub fn answer_push_name(
+        &mut self,
+        name: PushName,
+        remotes: &[RemoteEntry],
+    ) -> Option<Planned<(PathBuf, CommandPlan)>> {
+        let question = self.push_question.clone()?;
+        let mut options = self.draft.clone();
+        options.push_remote = Some(question.remote.clone());
+        let no_verify = self.push_no_verify;
+        let branch = Some(question.local.as_str());
+        Some(self.plan_with(CommandKind::Push, &options, no_verify, remotes, branch).map(
+            |mut plan| {
+                if let TransportOperation::PushRefspec { request } = &mut plan.operation {
+                    request.destination_branch = branch_push_ref(question.destination(name));
+                }
+                self.close();
+                (question.path.clone(), plan)
+            },
+        ))
     }
 
     pub fn push_remote<'a>(&'a self, remotes: &'a [RemoteEntry]) -> Option<&'a str> {
@@ -601,10 +741,13 @@ impl CommandsModel {
     pub fn close(&mut self) {
         self.open = None;
         self.push_no_verify = false;
+        self.push_question = None;
     }
 
     pub fn toggle(&mut self, kind: CommandKind) -> Planned<()> {
         self.push_no_verify = false;
+        self.push_remote_picked = false;
+        self.push_question = None;
         if self.open == Some(kind) {
             self.open = None;
             return Ok(());
@@ -621,7 +764,11 @@ impl CommandsModel {
         let name = name.name.clone();
         match self.open {
             Some(CommandKind::Fetch) => self.draft.fetch_remote = Some(name),
-            Some(CommandKind::Push) => self.draft.push_remote = Some(name),
+            Some(CommandKind::Push) => {
+                self.draft.push_remote = Some(name);
+                self.push_remote_picked = true;
+                self.push_question = None;
+            }
             Some(CommandKind::Pull) | None => {}
         }
         Ok(())
@@ -651,7 +798,25 @@ impl CommandsModel {
         let kind = self.open?;
         let draft = self.draft.clone();
         let no_verify = self.push_no_verify;
-        Some(self.plan_with(kind, &draft, no_verify, remotes, branch).map(|plan| {
+        let follow = kind == CommandKind::Push && !self.push_remote_picked;
+        let mut sent = draft.clone();
+        let mut shown = None;
+        if follow {
+            let target = self.push_target(branch);
+            if let Some((remote, _)) = target {
+                sent.push_remote = Some(remote.to_owned());
+            }
+            let destination = match target {
+                Some((_, destination)) => Some(destination.to_owned()),
+                None => branch.map(str::to_owned),
+            };
+            shown = default_remote_name(remotes, sent.push_remote.as_deref())
+                .map(str::to_owned)
+                .zip(destination);
+        }
+        Some(self.plan_with(kind, &sent, no_verify, remotes, branch).map(|mut plan| {
+            plan.follow = follow;
+            plan.shown = shown;
             self.options = Some(draft.clone());
             self.open = None;
             self.push_no_verify = false;
@@ -680,7 +845,9 @@ impl CommandsModel {
         branch: Option<&str>,
     ) -> Planned<CommandPlan> {
         let options = self.options.clone().ok_or(CommandRefusal::OptionsUnavailable)?;
-        self.plan_with(kind, &options, false, remotes, branch)
+        let mut plan = self.plan_with(kind, &options, false, remotes, branch)?;
+        plan.follow = kind == CommandKind::Push;
+        Ok(plan)
     }
 
     pub fn unshallow(
@@ -741,6 +908,8 @@ fn fetch_plan(remote_name: String, prune: bool, download_tags: bool) -> CommandP
         branch: None,
         remotes: Vec::new(),
         policy: None,
+        follow: false,
+        shown: None,
     }
 }
 
@@ -775,6 +944,8 @@ fn build_plan(
                 branch: branch.map(str::to_owned),
                 remotes: remotes.iter().map(|remote| remote.name.clone()).collect(),
                 policy: Some(options.pull_policy),
+                follow: false,
+                shown: None,
             })
         }
         CommandKind::Push => {
@@ -799,6 +970,8 @@ fn build_plan(
                 branch: Some(branch_name),
                 remotes: Vec::new(),
                 policy: None,
+                follow: false,
+                shown: None,
             })
         }
     }

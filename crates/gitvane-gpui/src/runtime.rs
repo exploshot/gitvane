@@ -126,6 +126,7 @@ use shared_errors::{
     Error, InvalidRequestSite, JobCancellationCause, Result, RunHostUnavailableReason,
 };
 use shared_types::DependencyInsightSettings;
+use shared_types::PushRefspecRequest;
 use shared_types::RepositoryAgentChoice;
 use shared_types::WorktreeStateRead;
 use shared_types::agent_bus::BusReviewBridge;
@@ -748,6 +749,19 @@ pub struct DeferredListings {
     pub worktrees: Listing<Vec<Worktree>>,
     pub submodules: Listing<SubmoduleListing>,
     pub history_cut: Result<Vec<String>>,
+    pub push_target: Result<PushRefspecRequest>,
+}
+
+async fn read_push_target(
+    session: &Arc<DashboardSession>,
+    path: &Path,
+    branch: Option<String>,
+) -> Result<PushRefspecRequest> {
+    let remembered = session.command_options(path.to_path_buf()).await?.push_remote;
+    session
+        .load(path.to_path_buf(), ReadOperation::BranchPushTarget { branch, remembered })
+        .await?
+        .into_branch_push_target()
 }
 
 async fn read_listing<T: Send + 'static>(
@@ -1935,9 +1949,19 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn push_target(
+        &self,
+        path: PathBuf,
+        branch: Option<String>,
+    ) -> ReadFuture<PushRefspecRequest> {
+        self.on_session_started(move |session| async move {
+            read_push_target(&session, &path, branch).await
+        })
+    }
+
     pub fn load_listings(&self, path: PathBuf) -> ReadFuture<DeferredListings> {
         self.on_session_started(move |session| async move {
-            let (tags, worktrees, submodules, history_cut) = tokio::join!(
+            let (tags, worktrees, submodules, history_cut, push_target) = tokio::join!(
                 in_background_lane(read_listing(
                     &session,
                     &path,
@@ -1957,8 +1981,9 @@ impl RepositoryRuntime {
                         .await?
                         .into_history_cut()
                 }),
+                in_background_lane(read_push_target(&session, &path, None)),
             );
-            Ok(DeferredListings { tags, worktrees, submodules, history_cut })
+            Ok(DeferredListings { tags, worktrees, submodules, history_cut, push_target })
         })
     }
 

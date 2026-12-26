@@ -343,7 +343,10 @@ impl RepositoryView {
     }
 
     fn apply_listings(&mut self, listings: DeferredListings, cx: &mut Context<Self>) {
-        let DeferredListings { tags, worktrees, submodules, history_cut } = listings;
+        let DeferredListings { tags, worktrees, submodules, history_cut, push_target } = listings;
+        if !push_target.as_ref().is_err_and(is_superseded) {
+            self.commands.set_push_target(push_target);
+        }
         match history_cut {
             Ok(cut) => self.shallow = !cut.is_empty(),
             Err(error) if is_superseded(&error) || is_endpoint_unsupported(&error) => {}

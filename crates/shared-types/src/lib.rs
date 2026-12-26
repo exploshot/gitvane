@@ -559,6 +559,7 @@ pub struct BranchRef {
     pub target_sha: String,
     pub is_head: bool,
     pub upstream: Option<String>,
+    pub upstream_gone: Option<String>,
     pub ahead: u32,
     pub behind: u32,
 }

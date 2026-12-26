@@ -42,6 +42,7 @@ pub enum PullStatus {
 #[serde(rename_all = "camelCase")]
 pub enum PullRefusalReason {
     MissingUpstream,
+    UpstreamGone,
     DetachedHead,
     DirtyWorktree,
     OperationInProgress,

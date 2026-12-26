@@ -16,13 +16,14 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     COMMAND_CANCEL_ID, COMMAND_CANCEL_PULL_ID, COMMAND_NO_VERIFY_ID, COMMAND_PANEL_SELECTOR,
-    COMMAND_POLICY_ID, COMMAND_PRUNE_ID, COMMAND_REMOTE_ID, COMMAND_RETRY_ID, COMMAND_SUBMIT_ID,
-    COMMAND_TAGS_ID, REMOTE_HOST_SELECTOR, TOOLBAR_COMPACT_COMMANDS_ID, command_choice_id,
-    command_options_id, command_run_id, toolbar_action_id, toolbar_menu_item_id,
+    COMMAND_POLICY_ID, COMMAND_PRUNE_ID, COMMAND_PUSH_NEW_ID, COMMAND_PUSH_UPSTREAM_ID,
+    COMMAND_REMOTE_ID, COMMAND_RETRY_ID, COMMAND_SUBMIT_ID, COMMAND_TAGS_ID, REMOTE_HOST_SELECTOR,
+    TOOLBAR_COMPACT_COMMANDS_ID, command_choice_id, command_options_id, command_run_id,
+    toolbar_action_id, toolbar_menu_item_id,
 };
 use crate::model::{
-    CommandAction, CommandKind, MenuAction, PULL_POLICIES, RefRowKind, ToolbarAction, ToolbarMenu,
-    ToolbarReadiness, default_remote_name, policy_hint, policy_label,
+    CommandAction, CommandKind, MenuAction, PULL_POLICIES, PushName, PushQuestion, RefRowKind,
+    ToolbarAction, ToolbarMenu, ToolbarReadiness, default_remote_name, policy_hint, policy_label,
 };
 use crate::molecules::{
     DropdownAlign, dropdown_host, ghost_split, open_on_arrows, option_row, radio_row,
@@ -46,11 +47,14 @@ pub struct CommandPanelState<'a> {
     pub repository: &'a crate::model::RepositoryData,
     pub no_verify: bool,
     pub pull_outcome: &'a [SharedString],
+    pub push_target: Option<(&'a str, &'a str)>,
+    pub push_question: Option<&'a PushQuestion>,
 }
 
 pub struct ToolbarState<'a> {
     pub readiness: ToolbarReadiness,
     pub command_options_ready: bool,
+    pub push_hint: Option<String>,
     pub compact: bool,
     pub remote_host: Option<String>,
     pub open_menu: Option<ToolbarMenu>,
@@ -147,7 +151,10 @@ fn command_run_button(
         command_run_id(kind.slug()),
         glyph,
         Some(SharedString::from(label)),
-        tooltip(label, Some(kind.shortcut_id()), state),
+        match state.push_hint.as_deref().filter(|_| kind == CommandKind::Push) {
+            Some(hint) => tooltip(&copy::with_hint(label, hint), Some(kind.shortcut_id()), state),
+            None => tooltip(label, Some(kind.shortcut_id()), state),
+        },
         state.idle_with_options(),
         action_click(on_action, CommandAction::Run(kind)),
     )
@@ -306,7 +313,10 @@ fn command_panel(
         CommandKind::Push => draft.push_remote.as_deref(),
         CommandKind::Pull => None,
     };
-    let chosen = default_remote_name(&panel.repository.remotes, remembered);
+    let chosen = match panel.push_target.filter(|_| kind == CommandKind::Push) {
+        Some((remote, _)) => Some(remote),
+        None => default_remote_name(&panel.repository.remotes, remembered),
+    };
     let groups: Vec<Div> = match kind {
         CommandKind::Fetch => vec![
             remote_group(panel, chosen, state, handlers),
@@ -369,6 +379,7 @@ fn command_panel(
         .child(meta_text(match kind {
             CommandKind::Fetch => copy::FETCH_HINT,
             CommandKind::Pull => copy::PULL_HINT,
+            CommandKind::Push if panel.push_question.is_some() => copy::PUSH_ASKS_NAME,
             CommandKind::Push => copy::PUSH_HINT,
         }))
         .children(detached_line(panel).map(meta_text))
@@ -389,17 +400,36 @@ fn command_panel(
                     ),
                     COMMAND_CANCEL_ID,
                 ))
-                .child(state.focusable(
-                    button(
-                        ButtonKind::Primary,
-                        COMMAND_SUBMIT_ID,
-                        copy::command_submit(kind.label(), submit_remote),
-                        action_press(on_action, CommandAction::Submit),
-                    ),
-                    COMMAND_SUBMIT_ID,
-                )),
+                .children(submit_buttons(panel, submit_remote, state, on_action)),
         )
         .into_any_element()
+}
+
+fn submit_buttons(
+    panel: &CommandPanelState,
+    submit_remote: Option<&str>,
+    state: &ToolbarState,
+    on_action: &CommandHandler,
+) -> Vec<Stateful<Div>> {
+    let submit = |id: &'static str, label: String, action: CommandAction| {
+        state.focusable(button(ButtonKind::Primary, id, label, action_press(on_action, action)), id)
+    };
+    match panel.push_question {
+        Some(question) => {
+            [(COMMAND_PUSH_UPSTREAM_ID, PushName::Upstream), (COMMAND_PUSH_NEW_ID, PushName::New)]
+                .into_iter()
+                .map(|(id, name)| {
+                    let target = copy::remote_ref(&question.remote, question.destination(name));
+                    submit(id, copy::push_as(name, &target), CommandAction::PushAs(name))
+                })
+                .collect()
+        }
+        None => vec![submit(
+            COMMAND_SUBMIT_ID,
+            copy::command_submit(panel.kind.label(), submit_remote),
+            CommandAction::Submit,
+        )],
+    }
 }
 
 fn detached_line(panel: &CommandPanelState) -> Option<&'static str> {
@@ -411,12 +441,19 @@ fn detached_line(panel: &CommandPanelState) -> Option<&'static str> {
 }
 
 fn ref_pair(panel: &CommandPanelState, chosen: Option<&str>) -> Option<Div> {
-    let branch = panel.repository.current_branch()?;
+    let branch = match panel.push_question {
+        Some(question) => question.local.as_str(),
+        None => panel.repository.current_branch()?,
+    };
     let color = |name: &str| Some(panel.repository.branch_color(name));
     let target = match panel.kind {
         CommandKind::Fetch => None,
         CommandKind::Pull => panel.repository.current_upstream().map(str::to_owned),
-        CommandKind::Push => chosen.map(|remote| copy::remote_ref(remote, branch)),
+        CommandKind::Push if panel.push_question.is_some() => None,
+        CommandKind::Push => match panel.push_target {
+            Some((remote, destination)) => Some(copy::remote_ref(remote, destination)),
+            None => chosen.map(|remote| copy::remote_ref(remote, branch)),
+        },
     };
     Some(
         layout::inline(px(theme::SPACE_8_PX))

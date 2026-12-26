@@ -17,6 +17,8 @@ use crate::repository::{git_err, open_repository};
 
 const EMPTY_MESSAGE: &str = "commit message must not be empty or contain NUL";
 const INVALID_SIGNATURE: &str = "commit signature is malformed";
+const ACTIVE_MAILBOX: &str =
+    "`git am` is in progress; finish it with `git am --continue` or `git am --abort`";
 const ACTIVE_OPERATION: &str = "repository has an active operation or unresolved conflicts";
 pub const EMPTY_INDEX: &str = "index has no changes relative to HEAD";
 const UNBORN_AMEND: &str = "cannot amend an unborn HEAD";
@@ -150,7 +152,12 @@ fn write_commit(
     validated_signature(&request.author)?;
     let repo = crate::caller_config::open(repo_path, environment)?;
     let index = repo.index().map_err(|err| git_err("repo_index", err))?;
-    if repo.state() != RepositoryState::Clean || index.has_conflicts() {
+    if repo.state() == RepositoryState::ApplyMailbox {
+        return Err(commit_error(ACTIVE_MAILBOX));
+    }
+    if !matches!(repo.state(), RepositoryState::Clean | RepositoryState::Bisect)
+        || index.has_conflicts()
+    {
         return Err(commit_error(ACTIVE_OPERATION));
     }
     let head = head_commit(&repo)?;

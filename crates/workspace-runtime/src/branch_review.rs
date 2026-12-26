@@ -537,9 +537,12 @@ impl BranchReview {
             .iter()
             .filter(|open| open.id == thread)
             .flat_map(|open| open.anchors.iter())
-            .find(|anchor| anchor.anchor.head_oid == head);
+            .find(|anchor| anchor.is_unreadable() || anchor.anchor.head_oid == head);
         match placed {
-            Some(anchor) if matches!(anchor.outcome, LocalReviewAnchorOutcome::Orphaned { .. }) => {
+            Some(anchor)
+                if !anchor.is_unreadable()
+                    && matches!(anchor.outcome, LocalReviewAnchorOutcome::Orphaned { .. }) =>
+            {
                 Err(Error::LocalReviewRefused { reason: LocalReviewRefusal::ThreadOrphaned })
             }
             Some(_) => Ok(()),

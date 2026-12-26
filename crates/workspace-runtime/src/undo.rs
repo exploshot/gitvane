@@ -273,6 +273,10 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
             &request.branch_name,
             vec![request.branch_name.clone()],
         )),
+        MutationOperation::PromoteBranch { request } => {
+            let branch = request.target_ref.trim_start_matches(LOCAL_BRANCH_PREFIX).to_owned();
+            Some(branch_scope(UndoKind::Merge, &branch, vec![branch.clone()]))
+        }
         MutationOperation::FastForwardBranch { request } => Some(branch_scope(
             UndoKind::Merge,
             &request.branch_name,

@@ -73,6 +73,7 @@ pub(crate) fn definition() -> FlowDefinition {
                     concurrency: Some(1),
                     workspace: Some("isolated".to_owned()),
                     max_attempts: None,
+                    release: None,
                 },
             },
             FlowNode {
@@ -122,6 +123,7 @@ pub(crate) fn execution(
             plan: None,
             multiplan_approval: None,
         },
+        release: None,
         multiplan_build_local_pr_id: None,
         plan: Vec::new(),
         state,
@@ -606,4 +608,116 @@ fn flow_run_migration_pairs_author_runs_and_rejects_unpaired_pull_requests() {
     let legacy = legacy_execution_json(&["author-a"], &["pr-a", "pr-b"]);
     let (_directory, path) = legacy_run_migration(&legacy.to_string());
     assert!(matches!(Engine::open(&path, DEFAULT_COMMIT_LIMITS), Err(Error::Store { .. })));
+}
+
+#[tokio::test]
+async fn old_execution_without_release_still_loads() {
+    use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, FLOW_EXECUTIONS, RecordKey};
+    let directory = scratch();
+    let store = open_store(directory.path());
+    let flow = seeded_flow(&store).await;
+    let original =
+        execution(&flow, "old-release-contract".into(), 1, FlowExecutionState::Completed);
+    store.admit_flow_execution(original.clone(), false, |_| Ok(())).await.expect("store old run");
+    let engine = Engine::open(store.database_path(), DEFAULT_COMMIT_LIMITS).expect("engine");
+    let snapshot = engine.snapshot().expect("snapshot");
+    let record = snapshot
+        .get(&FLOW_EXECUTIONS, &RecordKey::new().text(&original.id))
+        .expect("record")
+        .expect("stored run");
+    let stored = serde_json::to_value(record.value).expect("stored payload");
+    let payload: serde_json::Value =
+        serde_json::from_str(stored["execution_json"].as_str().expect("json")).expect("payload");
+    assert!(payload.get("release").is_none());
+    drop(snapshot);
+    engine.close().expect("close engine");
+    let loaded = store.get_flow_execution(original.id.clone()).await.expect("load old run");
+    assert!(loaded.release.is_none());
+    assert_eq!(loaded, original);
+}
+
+#[tokio::test]
+async fn release_approvals_and_effects_are_append_only_and_tag_is_immutable() {
+    use shared_types::release_flow::{
+        FlowReleaseSettings, ReleaseAction, ReleaseApproval, ReleaseEffect, ReleasePlan,
+        ReleasePlanStep, ReleaseResult, ReleaseRun,
+    };
+    let directory = scratch();
+    let store = open_store(directory.path());
+    let mut flow = definition();
+    flow.nodes[1].kind = FlowNodeType::ReleaseFetch;
+    flow.nodes[1].settings = FlowNodeSettings {
+        release: Some(FlowReleaseSettings::Fetch { remote: "origin".into() }),
+        ..FlowNodeSettings::default()
+    };
+    flow.edges.retain(|edge| edge.outcome != "failed");
+    store.create_flow(flow.clone()).await.expect("release flow");
+    store.save_flow_version(flow.id.clone(), |_| Ok(())).await.expect("release version");
+    let mut original =
+        execution(&flow, "release-append-only".into(), 1, FlowExecutionState::Unavailable);
+    original.release = Some(Box::new(ReleaseRun {
+        tag_name: Some("v1.0.0".into()),
+        approvals: vec![ReleaseApproval {
+            plan: ReleasePlan {
+                steps: vec![ReleasePlanStep {
+                    node_id: "worker".into(),
+                    action: ReleaseAction::Undecided {},
+                }],
+            },
+            digest: "d".repeat(64),
+            approved_at_ms: 1,
+            commands: Vec::new(),
+        }],
+        results: vec![ReleaseResult {
+            node_id: "worker".into(),
+            at_ms: 2,
+            effect: ReleaseEffect::Fetched { remote: "origin".into(), updated_refs: 1 },
+        }],
+    }));
+    store.admit_flow_execution(original.clone(), false, |_| Ok(())).await.expect("initial release");
+    let mut refused = 0;
+    for alteration in 0..8 {
+        let mut changed = original.clone();
+        changed.revision = 1;
+        let release = changed.release.as_mut().expect("release");
+        match alteration {
+            0 => release.approvals.clear(),
+            1 => release.approvals[0].digest = "e".repeat(64),
+            2 => release.results.clear(),
+            3 => release.results[0].at_ms += 1,
+            4 => release.tag_name = Some("v2.0.0".into()),
+            5 => release.tag_name = None,
+            6 => release.approvals[0].plan.steps.clear(),
+            7 => changed.release = None,
+            _ => unreachable!(),
+        }
+        assert!(matches!(
+            store.update_flow_execution(changed, 0).await,
+            Err(Error::Flow { reason: FlowRejection::ExecutionChanged })
+        ));
+        assert_eq!(
+            store.get_flow_execution(original.id.clone()).await.expect("unchanged"),
+            original
+        );
+        refused += 1;
+    }
+    assert_eq!(refused, 8);
+    let mut extended = original.clone();
+    extended.revision = 1;
+    let release = extended.release.as_mut().expect("release");
+    release.approvals.push(release.approvals[0].clone());
+    release.results.push(ReleaseResult {
+        node_id: "worker".into(),
+        at_ms: 3,
+        effect: ReleaseEffect::Fetched { remote: "origin".into(), updated_refs: 0 },
+    });
+    assert_eq!(store.update_flow_execution(extended.clone(), 0).await.expect("append"), extended);
+    let mut retrofitted = execution(&flow, "no-release".into(), 1, FlowExecutionState::Unavailable);
+    store.admit_flow_execution(retrofitted.clone(), false, |_| Ok(())).await.expect("non release");
+    retrofitted.revision = 1;
+    retrofitted.release = original.release;
+    assert!(matches!(
+        store.update_flow_execution(retrofitted, 0).await,
+        Err(Error::Flow { reason: FlowRejection::ExecutionChanged })
+    ));
 }

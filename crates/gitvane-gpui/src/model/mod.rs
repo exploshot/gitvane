@@ -170,6 +170,7 @@ mod rebase;
 mod recency_cache;
 mod ref_folders;
 mod release;
+mod release_start;
 mod remote_host;
 mod remote_workers;
 mod repository;
@@ -425,7 +426,9 @@ pub use find::{FindState, next_hit};
 pub use flow_canvas::{
     DragOutcome, FlowCanvasSession, FlowPort, flow_card_height, flow_ports, flow_scene,
 };
-pub use flow_edits::{FLOW_NODE_KINDS, FlowStepper, StepperState, flow_kind_label, stepper_state};
+pub use flow_edits::{
+    FLOW_NODE_KINDS, FlowStepper, ReleaseField, StepperState, flow_kind_label, stepper_state,
+};
 pub use flow_library::{
     CanvasView, FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_name,
     flow_version_label,
@@ -565,6 +568,9 @@ pub use node_canvas::{
     minimap_frame, minimap_shown, route_bounds, step_target, visible_indices,
 };
 pub use pull_request_text_form::{PullRequestTextAction, PullRequestTextForm, TextTarget};
+pub use release_start::{
+    ReleaseStartAction, ReleaseStartModel, ReleaseStepRow, ReleaseSubject, release_conflict,
+};
 pub use undo::{UndoConfirmation, UndoModel, undo_request};
 
 pub use gitvane_core::stack_plan::PlanSeed;

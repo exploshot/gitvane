@@ -46,6 +46,9 @@ pub fn settle_read(result: RepositoryResult, operation: &ReadOperation) -> Resul
 
 pub fn mutation_request(operation: &MutationOperation) -> Result<RepositoryOperation> {
     match operation {
+        MutationOperation::PromoteBranch { .. } => {
+            Err(Error::Flow { reason: shared_errors::FlowRejection::ReleaseNotAvailableHere })
+        }
         MutationOperation::StoreLfsObject { .. }
         | MutationOperation::StageFile { .. }
         | MutationOperation::UnstageFile { .. }

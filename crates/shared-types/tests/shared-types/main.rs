@@ -127,3 +127,6 @@ mod feedback;
 
 #[path = "../unit/validation_helpers.rs"]
 mod validation_helpers;
+
+#[path = "../release_contract.rs"]
+mod release_contract;

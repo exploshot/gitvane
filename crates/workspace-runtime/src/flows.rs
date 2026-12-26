@@ -9,12 +9,21 @@ use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowLimits, FlowNode, FlowNodeSettings, FlowNodeType, FlowPosition,
     FlowSimulation, FlowSimulationEvent,
 };
+use shared_types::release_flow::{FlowReleaseSettings, PromotionMode};
 
 use crate::flow_execution::{
     OUTCOME_ACCEPTED, OUTCOME_CHANGES_NEEDED, OUTCOME_COMPLETED, OUTCOME_FAILED, OUTCOME_PASSED,
 };
 
 pub const FLOW_SCHEMA_VERSION: u32 = 1;
+pub const RELEASE_FLOW_ID: &str = "release";
+const RELEASE_FLOW_NAME: &str = "Release";
+const RELEASE_REMOTE: &str = "origin";
+const RELEASE_SOURCE_BRANCH: &str = "dev";
+const RELEASE_STAGE_BRANCH: &str = "staging";
+const RELEASE_BRANCH: &str = "main";
+const RELEASE_COMMAND: &str = "make test";
+const RELEASE_COMMAND_TIMEOUT_SECS: u64 = 600;
 pub const MAX_FLOW_NODES: usize = 60;
 pub const MAX_FLOW_EDGES: usize = 180;
 pub const MAX_FLOW_STEPS: u32 = 500;
@@ -104,6 +113,11 @@ pub(crate) fn valid_position(position: &FlowPosition) -> bool {
 
 pub fn outcomes(kind: FlowNodeType) -> &'static [&'static str] {
     match kind {
+        FlowNodeType::ReleaseFetch
+        | FlowNodeType::ReleasePromote
+        | FlowNodeType::ReleaseTag
+        | FlowNodeType::ReleasePush
+        | FlowNodeType::ReleaseCommand => &[OUTCOME_COMPLETED],
         FlowNodeType::PackageReceived => &["received"],
         FlowNodeType::AgentsPlan | FlowNodeType::DeliveryHarvest => &[OUTCOME_COMPLETED],
         FlowNodeType::AgentsRun => &[OUTCOME_COMPLETED, OUTCOME_FAILED],
@@ -126,7 +140,13 @@ fn valid_id(value: &str) -> bool {
 }
 
 pub(crate) fn validate_settings(node: &FlowNode, max_parallel_agents: u32) -> Result<()> {
+    if node.kind.is_release() {
+        return crate::release_validation::settings(node);
+    }
     let settings = &node.settings;
+    if settings.release.is_some() {
+        return Err(rejected(FlowRejection::Settings));
+    }
     let valid = match node.kind {
         FlowNodeType::AgentsRun => {
             let concurrency =
@@ -277,7 +297,12 @@ pub fn validate(definition: &FlowDefinition) -> Result<()> {
     if triggers != 1 {
         return Err(rejected(FlowRejection::Trigger));
     }
-    if !definition.nodes.iter().any(|node| node.kind == FlowNodeType::AgentsRun) {
+    crate::release_validation::definition(definition)?;
+    if !definition
+        .nodes
+        .iter()
+        .any(|node| node.kind == FlowNodeType::AgentsRun || node.kind.is_release())
+    {
         return Err(rejected(FlowRejection::Worker));
     }
     let mut wired = HashSet::new();
@@ -447,7 +472,37 @@ pub fn default_settings(kind: FlowNodeType, concurrency: u32) -> FlowNodeSetting
             max_attempts: Some(BUILTIN_MAX_ATTEMPTS),
             ..FlowNodeSettings::default()
         },
+        FlowNodeType::ReleaseFetch => {
+            released(FlowReleaseSettings::Fetch { remote: RELEASE_REMOTE.to_owned() })
+        }
+        FlowNodeType::ReleasePromote => {
+            released(promotion(RELEASE_SOURCE_BRANCH, RELEASE_STAGE_BRANCH))
+        }
+        FlowNodeType::ReleaseTag => {
+            released(FlowReleaseSettings::Tag { branch: RELEASE_BRANCH.to_owned(), message: None })
+        }
+        FlowNodeType::ReleasePush => {
+            released(FlowReleaseSettings::Push { remote: RELEASE_REMOTE.to_owned() })
+        }
+        FlowNodeType::ReleaseCommand => released(FlowReleaseSettings::Command {
+            branch: RELEASE_BRANCH.to_owned(),
+            command: RELEASE_COMMAND.to_owned(),
+            timeout_secs: RELEASE_COMMAND_TIMEOUT_SECS,
+        }),
         _ => FlowNodeSettings::default(),
+    }
+}
+
+fn released(release: FlowReleaseSettings) -> FlowNodeSettings {
+    FlowNodeSettings { release: Some(release), ..FlowNodeSettings::default() }
+}
+
+fn promotion(from: &str, to: &str) -> FlowReleaseSettings {
+    FlowReleaseSettings::Promote {
+        remote: RELEASE_REMOTE.to_owned(),
+        from: from.to_owned(),
+        to: to.to_owned(),
+        mode: PromotionMode::FastForwardOnly,
     }
 }
 
@@ -505,8 +560,68 @@ pub fn built_in_definition() -> FlowDefinition {
     }
 }
 
+pub fn release_definition() -> FlowDefinition {
+    let steps = [
+        ("fetch", FlowNodeType::ReleaseFetch, "Fetch", None),
+        (
+            "staging",
+            FlowNodeType::ReleasePromote,
+            "Promote to staging",
+            Some(promotion(RELEASE_SOURCE_BRANCH, RELEASE_STAGE_BRANCH)),
+        ),
+        (
+            "main",
+            FlowNodeType::ReleasePromote,
+            "Promote to main",
+            Some(promotion(RELEASE_STAGE_BRANCH, RELEASE_BRANCH)),
+        ),
+        ("tag", FlowNodeType::ReleaseTag, "Create tag", None),
+        ("push", FlowNodeType::ReleasePush, "Push", None),
+    ];
+    let mut nodes = vec![("package", FlowNodeType::PackageReceived, "Package received", None)];
+    nodes.extend(steps);
+    nodes.push(("cleanup", FlowNodeType::DeliveryCleanup, "Cleanup", None));
+    let nodes: Vec<_> = nodes
+        .into_iter()
+        .zip(0..)
+        .map(|((id, kind, label, release), column)| FlowNode {
+            id: id.to_owned(),
+            kind,
+            label: label.to_owned(),
+            position: FlowPosition { x: BUILTIN_ORIGIN_X + column * BUILTIN_COLUMN_PITCH, y: 80 },
+            settings: match release {
+                Some(release) => released(release),
+                None => default_settings(kind, BUILTIN_MAX_PARALLEL_AGENTS),
+            },
+        })
+        .collect();
+    let edges = nodes
+        .windows(2)
+        .map(|pair| FlowEdge {
+            from: pair[0].id.clone(),
+            to: pair[1].id.clone(),
+            outcome: outcomes(pair[0].kind).concat(),
+        })
+        .collect();
+    FlowDefinition {
+        version: FLOW_SCHEMA_VERSION,
+        id: RELEASE_FLOW_ID.to_owned(),
+        name: RELEASE_FLOW_NAME.to_owned(),
+        limits: FlowLimits {
+            max_parallel_agents: BUILTIN_MAX_PARALLEL_AGENTS,
+            max_steps: BUILTIN_MAX_STEPS,
+        },
+        nodes,
+        edges,
+    }
+}
+
 pub async fn ensure_builtin(sql: &store::SqlStore) -> Result<()> {
-    let built_in = built_in_definition();
+    ensure_stored(sql, built_in_definition()).await?;
+    ensure_stored(sql, release_definition()).await
+}
+
+async fn ensure_stored(sql: &store::SqlStore, built_in: FlowDefinition) -> Result<()> {
     match sql.get_flow(built_in.id.clone()).await {
         Ok(_) => Ok(()),
         Err(Error::Flow { reason: FlowRejection::NotFound }) => {

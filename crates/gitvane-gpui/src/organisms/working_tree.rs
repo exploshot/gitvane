@@ -234,6 +234,7 @@ pub fn working_tree(props: &WorkingTree, filter: Div, actions: &WorkingActions) 
     };
     surface(SurfaceVariant::Standard)
         .flex_1()
+        .min_h(px(theme::WORKING_TREE_MIN_HEIGHT_PX))
         .child(
             panel_header(props.title.clone()).debug_selector(|| WORKING_TITLE_SELECTOR.to_owned()),
         )

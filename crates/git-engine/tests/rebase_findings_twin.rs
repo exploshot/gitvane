@@ -90,13 +90,15 @@ const CASES: &[Case] = &[
     ("edit-stop-extra-staged-refuses", edit_stop_extra_staged_change_refuses_continue),
     ("fold-redo-does-not-double", fold_redo_does_not_double_the_message),
     ("detached-abort-before-any-pick", detached_abort_discards_a_dirty_tree_before_any_pick),
+    ("reset-keeps-assume-unchanged", reset_keeps_assume_unchanged_edit),
+    ("exec-shortens-todo", exec_shortens_todo_without_panicking),
 ];
 
 #[test]
 fn rebase_findings_match_stock_git() {
     let Ok(case) = std::env::var(CHILD) else {
         let labels: Vec<String> = CASES.iter().map(|(name, _)| name.to_string()).collect();
-        assert_all_cases_succeeded(CHILD, TEST, &labels, &[], 56);
+        assert_all_cases_succeeded(CHILD, TEST, &labels, &[], 58);
         return;
     };
     let (_, run) = CASES.iter().find(|(name, _)| *name == case).expect("known case");
@@ -1011,4 +1013,51 @@ fn detached_abort_discards_a_dirty_tree_before_any_pick(twin: &TwinRepos) {
         "topic\n"
     );
     assert_results_match(twin);
+}
+
+// NGG-4248 F2: a sequencer "reset" step inside a rebase with merges must
+// keep an assume-unchanged edit the way git does, not restore it from the
+// commit the reset lands on.
+fn reset_keeps_assume_unchanged_edit(twin: &TwinRepos) {
+    both(twin, |path| {
+        prepare_repository(path);
+        commit_file(path, "marked", "committed\n", "base");
+        real_git(path, &["branch", "upstream"]);
+        real_git(path, &["checkout", "-qb", "side"]);
+        commit_file(path, "side", "side\n", "side");
+        real_git(path, &["checkout", "-q", "main"]);
+        commit_file(path, "main", "main\n", "main change");
+        real_git(path, &["merge", "-q", "--no-ff", "-m", "Merge branch 'side'", "side"]);
+        on_upstream(path, |path| commit_file(path, "elsewhere", "upstream\n", "upstream"));
+        real_git(path, &["config", "rebase.rebaseMerges", "true"]);
+        real_git(path, &["update-index", "--assume-unchanged", "marked"]);
+        fs::write(path.join("marked"), "hidden edit\n").expect("hide a local edit");
+    });
+    assert!(git_rebase(&twin.git_path, &["--rebase-merges"]), "a clean merge replay");
+    let result = start(&twin.gitvane_path);
+    assert!(result.is_ok(), "{result:?}");
+    assert!(!rebase_in_progress(&twin.gitvane_path));
+    let expected = fs::read_to_string(twin.git_path.join("marked")).expect("git's marked contents");
+    assert_eq!(expected, "hidden edit\n");
+    assert_eq!(
+        fs::read_to_string(twin.gitvane_path.join("marked")).expect("GitVane's marked contents"),
+        expected
+    );
+}
+
+// NGG-4248 F7: an exec script that shortens git-rebase-todo below the
+// length of its own line and exits non-zero must fail cleanly, not panic.
+fn exec_shortens_todo_without_panicking(twin: &TwinRepos) {
+    let path = &twin.gitvane_path;
+    prepare_repository(path);
+    commit_file(path, "file", "base\n", "base");
+    real_git(path, &["branch", "upstream"]);
+    commit_file(path, "file", "topic\n", "topic");
+    let topic = real_git(path, &["rev-parse", "main"]);
+    let todo = format!(
+        "pick {topic}\nbreak\nexec sh -c 'printf \"\" > .git/rebase-merge/git-rebase-todo; exit 1'\n"
+    );
+    assert!(start_interactive(path, "upstream", &todo), "git pauses cleanly at break");
+    let error = resume(path).expect_err("a todo shortened mid-exec must not panic");
+    assert!(matches!(error, Error::Git { .. }), "{error:?}");
 }

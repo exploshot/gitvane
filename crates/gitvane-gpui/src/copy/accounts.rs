@@ -98,7 +98,7 @@ pub const ACCOUNT_FORM_INCOMPLETE: &str = "The connection form is incomplete";
 pub const ACCOUNT_FORM_GROUP: &str = "settings-account-form";
 #[cfg(target_os = "macos")]
 pub const ACCOUNT_CREDENTIAL_WAITING: &str = "macOS is asking whether GitVane may read your saved \
-    sign-in. Choose Always Allow. This comes once after each update of a test version.";
+    sign-in. Choose Always Allow. This comes once after each update.";
 #[cfg(not(target_os = "macos"))]
 pub const ACCOUNT_CREDENTIAL_WAITING: &str = "Your keyring is asking before GitVane may read your \
     saved sign-in. Answer it, for example with your keyring password.";

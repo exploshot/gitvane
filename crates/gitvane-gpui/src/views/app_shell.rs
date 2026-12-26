@@ -2,6 +2,7 @@ mod rendering;
 mod source_dialog;
 mod tabs;
 mod terminal;
+mod trust;
 
 mod account_watch;
 mod lfs_questions;
@@ -271,6 +272,7 @@ pub struct AppShell {
     review_origins: HashMap<TabKey, ReviewOrigin>,
     leaving: Option<PendingLeave>,
     asking_before_quit: bool,
+    trust: trust::FolderTrust,
     clone_address: String,
     review_panes: Entity<ReviewPanes>,
     session_save_failed: bool,
@@ -383,6 +385,7 @@ impl AppShell {
             review_origins: HashMap::new(),
             leaving: None,
             asking_before_quit: false,
+            trust: trust::FolderTrust::new(cx),
             clone_address: String::new(),
             review_panes: cx.new(|_| ReviewPanes::default()),
             session_save_failed: false,
@@ -445,6 +448,10 @@ impl AppShell {
                 {
                     this.return_to_clone_dialog(path, cx);
                 }
+            }
+            DashboardEvent::ForeignOwner { requested, refused, owner, trust } => {
+                let (refused, owner, trust) = (refused.clone(), owner.clone(), trust.clone());
+                this.ask_trust(requested, refused, owner, trust, cx);
             }
             DashboardEvent::OpenedRemote { endpoint, reconnect } => {
                 this.open_remote_repository(endpoint.clone(), reconnect.clone(), cx);
@@ -2041,6 +2048,9 @@ impl AppShell {
             Ok(display) => display,
             Err(error) => return self.report(copy::OPEN_FAILED, error, cx),
         };
+        if self.refuse_foreign_folder(&path, cx) {
+            return;
+        }
         let label = SharedString::from(display.name.clone());
         self.navigation.reveal(ShellPage::Workspace);
         self.sync_dashboard_refresh(cx);

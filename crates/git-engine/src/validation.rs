@@ -548,7 +548,7 @@ pub(crate) fn nearest_existing_ancestor(path: &Path) -> Result<PathBuf, Error> {
 
 fn canonical_repository_workdir(repo: &Repository) -> Result<PathBuf, Error> {
     let workdir = repo.workdir().ok_or_else(|| Error::Validation {
-        reason: "repository has no working directory".to_string(),
+        reason: shared_errors::BARE_REPOSITORY_SENTENCE.to_owned(),
     })?;
     workdir.canonicalize().map_err(|err| Error::Validation {
         reason: format!("repository root cannot be canonicalized: {err}"),

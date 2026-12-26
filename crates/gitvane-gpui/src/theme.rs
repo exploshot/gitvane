@@ -1004,6 +1004,10 @@ const BRANCH_HASH_PRIME: u64 = 0x100000001b3;
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 pub const REMOTE_BRANCH_PREFIX: &str = "refs/remotes/";
 
+pub fn local_branch_ref(name: &str) -> String {
+    format!("{LOCAL_BRANCH_PREFIX}{name}")
+}
+
 pub fn branch_name(name: &str) -> &str {
     let local = name.strip_prefix(LOCAL_BRANCH_PREFIX);
     let remote = name.strip_prefix(REMOTE_BRANCH_PREFIX).and_then(|remote| remote.split_once('/'));

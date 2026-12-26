@@ -335,12 +335,13 @@ impl RepositoryView {
             cx.notify();
             return;
         }
-        let Some(title) = self.diff.file_titles().nth(index).cloned() else {
+        let Some(entry) = self.diff.file_entries().get(index) else {
             push_note(&self.messages, copy::DETAIL_FILE_NOT_IN_DIFF, None, cx);
             return;
         };
+        let path = entry.path.clone();
         self.compare_file = Some(index);
-        self.show_loaded_file(&title, cx);
+        self.show_loaded_file(&path, cx);
         self.select_dependency_file();
         cx.notify();
     }

@@ -28,6 +28,32 @@ pub const WORK_BRANCH_PREFIX: &str = "issue/";
 const WORK_SLUG_LIMIT: usize = 48;
 const WORK_SLUG_FALLBACK: &str = "work";
 const SLUG_SEPARATOR: char = '-';
+const COMBINING_MARKS: std::ops::RangeInclusive<char> = '\u{300}'..='\u{36f}';
+const COMBINING_DIAERESIS: char = '\u{308}';
+const TRANSLITERATIONS: [(&str, &str); 22] = [
+    ("ä", "ae"),
+    ("ö", "oe"),
+    ("ü", "ue"),
+    ("ß", "ss"),
+    ("æ", "ae"),
+    ("œ", "oe"),
+    ("àáâãåāăą", "a"),
+    ("çćč", "c"),
+    ("ďđ", "d"),
+    ("èéêëēėęě", "e"),
+    ("ğ", "g"),
+    ("ìíîïīįı", "i"),
+    ("łĺľ", "l"),
+    ("ñńň", "n"),
+    ("òóôõøōő", "o"),
+    ("ŕř", "r"),
+    ("śšş", "s"),
+    ("ťţ", "t"),
+    ("ùúûūůűų", "u"),
+    ("ýÿ", "y"),
+    ("źżž", "z"),
+    ("þ", "th"),
+];
 const KEY_SEPARATOR: char = '-';
 pub const PROVIDER_ISSUE_PREFIX: char = '#';
 const INVALID_ISSUE_ID: &str = "issue id is not a tracker key";
@@ -114,6 +140,14 @@ pub fn work_branch_name(issue_id: &str, summary: &str) -> Result<String> {
     for character in summary.chars().flat_map(char::to_lowercase) {
         if character.is_ascii_alphanumeric() {
             slug.push(character);
+        } else if let Some((_, plain)) =
+            TRANSLITERATIONS.iter().find(|(letters, _)| letters.contains(character))
+        {
+            slug.push_str(plain);
+        } else if character == COMBINING_DIAERESIS && slug.ends_with(['a', 'o', 'u']) {
+            slug.push('e');
+        } else if COMBINING_MARKS.contains(&character) {
+            continue;
         } else if !slug.ends_with(SLUG_SEPARATOR) && !slug.is_empty() {
             slug.push(SLUG_SEPARATOR);
         }

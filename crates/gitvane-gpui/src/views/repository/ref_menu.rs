@@ -144,7 +144,7 @@ impl RepositoryView {
         self.switch_to_ref(&entry.id, true, cx);
     }
 
-    fn switch_to_ref(&mut self, full_name: &str, reveal: bool, cx: &mut Context<Self>) {
+    pub(super) fn switch_to_ref(&mut self, full_name: &str, reveal: bool, cx: &mut Context<Self>) {
         let RepositoryState::Ready(data) = &self.state else {
             return;
         };

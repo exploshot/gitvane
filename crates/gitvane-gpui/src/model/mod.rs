@@ -572,7 +572,8 @@ pub use node_canvas::{
 pub use pull_request_text_form::{PullRequestTextAction, PullRequestTextForm, TextTarget};
 pub use quit_agreement::QuitAgreement;
 pub use release_start::{
-    ReleaseStartAction, ReleaseStartModel, ReleaseStepRow, ReleaseSubject, release_conflict,
+    ReleaseAsk, ReleaseStartAction, ReleaseStartModel, ReleaseStepRow, ReleaseStop,
+    ReleaseStopRequest, ReleaseSubject, release_conflict,
 };
 pub use undo::{UndoConfirmation, UndoModel, undo_request};
 

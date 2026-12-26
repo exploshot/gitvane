@@ -345,7 +345,7 @@ async fn previewed(
     Ok((preview, digest))
 }
 
-fn put_backs(execution: &FlowExecution) -> Result<Vec<ReleaseResult>> {
+pub fn put_backs(execution: &FlowExecution) -> Result<Vec<ReleaseResult>> {
     let run = execution
         .release
         .as_deref()

@@ -11,7 +11,7 @@ use tokio::runtime::Handle;
 use workspace_runtime::agent_runs::IsolationPreflight;
 use workspace_runtime::{flow_library, flow_service};
 
-use crate::model::{FlowDecision, FlowListing, ReleaseSubject};
+use crate::model::{FlowDecision, FlowListing, ReleaseStopRequest, ReleaseSubject};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
 #[derive(Clone)]
@@ -74,6 +74,15 @@ impl FlowBackend {
     ) -> RuntimeFuture<FlowExecution> {
         match &self.engine {
             Some(engine) => engine.release_approve(subject, path, tag_name, digest, commands),
+            None => run_on(&self.handle, async {
+                Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+            }),
+        }
+    }
+
+    pub fn release_close(&self, request: ReleaseStopRequest) -> RuntimeFuture<FlowExecution> {
+        match &self.engine {
+            Some(engine) => engine.release_close(request),
             None => run_on(&self.handle, async {
                 Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
             }),

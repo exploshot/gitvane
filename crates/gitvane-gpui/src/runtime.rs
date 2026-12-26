@@ -31,7 +31,7 @@ use crate::instrumentation::{
     GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
     REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
 };
-use crate::model::ReleaseSubject;
+use crate::model::{ReleaseStopRequest, ReleaseSubject};
 use git_engine::{GitEnvironmentPolicy, LeftPointer, LfsFile, LfsPermission};
 use gitvane_core::account_email_logins::{
     CachedAccountEmails, cached_account_emails, refresh_account_emails,
@@ -1604,6 +1604,15 @@ impl RepositoryRuntime {
                     service.resume_release(&host, id, revision, Some(digest), commands).await
                 }
             }
+        })
+    }
+
+    pub fn release_close(&self, request: ReleaseStopRequest) -> RuntimeFuture<FlowExecution> {
+        let remote = self.remote.is_some();
+        self.on_session(move |session| async move {
+            let ReleaseStopRequest { id, revision, path, put_back } = request;
+            let (service, host) = release_service(&session, remote, &path)?;
+            service.close_release(id, revision, put_back, &host).await
         })
     }
 

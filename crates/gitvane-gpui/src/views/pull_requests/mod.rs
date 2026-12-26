@@ -1715,6 +1715,7 @@ impl PullRequestPanel {
 impl Render for PullRequestPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.saved_dialog.follow_inside(self.saved.dialog_open(), window, cx);
+        let text_editor = pull_request_text_view(self, window, cx);
         let pr_search = search_state(
             &mut self.search,
             copy::REPO_PR_SEARCH_PLACEHOLDER,
@@ -1730,7 +1731,6 @@ impl Render for PullRequestPanel {
             |view, query| view.multiplan.set_nearby_query(query),
         );
         let revision = if self.multiplan.selected { self.revision_row(window, cx) } else { None };
-        let text_editor = pull_request_text_view(self, window, cx);
         let saved_menu = self.saved_menu_panel(window, cx);
         let defer_modal = self.defer_modal(cx);
         if let Some(host) = &self.preview_host {

@@ -247,7 +247,7 @@ impl RepositoryView {
         });
     }
 
-    fn refuse_command(&mut self, refusal: CommandRefusal, cx: &mut Context<Self>) {
+    pub(super) fn refuse_command(&mut self, refusal: CommandRefusal, cx: &mut Context<Self>) {
         self.warn(refusal.line(), None, cx);
     }
 
@@ -280,7 +280,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn spawn_command(
+    pub(super) fn spawn_command(
         &mut self,
         plans: Vec<CommandPlan>,
         save: Option<RepositoryCommandOptions>,

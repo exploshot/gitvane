@@ -3,6 +3,7 @@ use super::*;
 impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         report_syntax_failures(&self.messages, cx);
+        let text_editor = pull_request_text_view(self, window, cx);
         self.prepare_ci(window, cx);
         let render_started = Instant::now();
         if self.dependency_config_focus_pending {
@@ -94,7 +95,6 @@ impl Render for RepositoryView {
         {
             window.focus(&self.root_focus, cx);
         }
-        let text_editor = pull_request_text_view(self, window, cx);
         self.undo_modal.take_focus(window, cx);
         if self.undo.confirmation.is_none() && self.undo_modal.focus.contains_focused(window, cx) {
             window.focus(&self.root_focus, cx);

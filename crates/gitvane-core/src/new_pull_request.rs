@@ -270,21 +270,11 @@ pub(crate) fn offered_text(
 ) -> Result<Text> {
     let path = path_text(checkout)?;
     let refs = git_engine::list_branch_refs(path)?;
-    let published = |remote: &str| -> Vec<(&str, &str)> {
-        let prefix = format!("refs/remotes/{remote}/");
-        refs.iter()
-            .filter(|branch| matches!(branch.kind, RefKind::RemoteBranch))
-            .filter_map(|branch| {
-                let name = branch.full_name.strip_prefix(&prefix)?;
-                (name != REMOTE_HEAD).then_some((name, branch.target_sha.as_str()))
-            })
-            .collect()
-    };
     let tip = |branches: &[(&str, &str)], wanted: &str| {
         branches.iter().find(|(name, _)| *name == wanted).map(|(_, oid)| (*oid).to_owned())
     };
-    let bases_published = published(base_remote);
-    let remote_tip = tip(&published(head_remote), head);
+    let bases_published = published_on(&refs, base_remote);
+    let remote_tip = tip(&published_on(&refs, head_remote), head);
     let local = refs
         .iter()
         .find(|branch| matches!(branch.kind, RefKind::LocalBranch) && branch.name == head)
@@ -320,6 +310,17 @@ pub(crate) fn offered_text(
     let template = pull_request_template(path, &base_oid, kind)?;
     let (title, body) = pull_request_text(head, &messages, template);
     Ok(Text { title, body, bases, head_state })
+}
+
+fn published_on<'a>(refs: &'a [BranchRef], remote: &str) -> Vec<(&'a str, &'a str)> {
+    let prefix = format!("refs/remotes/{remote}/");
+    refs.iter()
+        .filter(|branch| matches!(branch.kind, RefKind::RemoteBranch))
+        .filter_map(|branch| {
+            let name = branch.full_name.strip_prefix(&prefix)?;
+            (name != REMOTE_HEAD).then_some((name, branch.target_sha.as_str()))
+        })
+        .collect()
 }
 
 fn commit_messages(path: &str, base_oid: &str, head_oid: &str) -> Result<Vec<String>> {

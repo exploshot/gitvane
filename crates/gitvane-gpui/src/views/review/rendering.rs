@@ -3,6 +3,7 @@ use super::*;
 impl Render for ReviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         report_syntax_failures(&self.messages, cx);
+        let text_editor = pull_request_text_view(self, window, cx);
         let visible = self.visible_files();
         self.model.protect_files(visible);
         let check_log_find = self.prepare_check_log(window, cx);
@@ -323,7 +324,6 @@ impl Render for ReviewView {
             )
         });
         let on_preview_hover = Self::preview_card_hover(cx);
-        let text_editor = pull_request_text_view(self, window, cx);
         let lfs_consent = self.lfs_consent.as_mut().map(|question| question.render(window, cx));
         let install_dialog = self.install_confirm.then(|| {
             scrim_modal(discard_confirmation(

@@ -307,6 +307,7 @@ pub fn failure_line(failure: &RunFailure) -> String {
         | RunFailure::RunnerStageFailed { .. }
         | RunFailure::RunnerFailed => copy::AGENT_RUN_FAILURE_RUNNER,
         RunFailure::AppClosed => copy::AGENT_RUN_FAILURE_APP_CLOSED,
+        RunFailure::AppClosedLeftoversEnded => copy::AGENT_RUN_FAILURE_LEFTOVERS_ENDED,
         RunFailure::RunnerExitCode { code } => return copy::agent_runs_runner_exit(*code),
         RunFailure::EgressSocketStalled => copy::AGENT_RUN_FAILURE_EGRESS_STALLED,
         RunFailure::LimitAttemptsExhausted => copy::AGENT_RUN_FAILURE_ATTEMPTS_EXHAUSTED,
@@ -1145,10 +1146,13 @@ impl AgentRunsModel {
     }
 
     pub fn note_rerun(&mut self, run_id: AgentRunId, earlier: AgentRunId) {
-        let closed = self
-            .runs
-            .iter()
-            .any(|run| run.run_id == earlier && run.failure == Some(RunFailure::AppClosed));
+        let closed = self.runs.iter().any(|run| {
+            run.run_id == earlier
+                && matches!(
+                    run.failure,
+                    Some(RunFailure::AppClosed | RunFailure::AppClosedLeftoversEnded)
+                )
+        });
         if closed {
             self.earlier_runs.insert(run_id, earlier);
         }

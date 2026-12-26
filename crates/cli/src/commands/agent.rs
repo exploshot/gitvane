@@ -163,6 +163,8 @@ const AGENT_CLI_EXITED_LABEL: &str = "agent-cli-exited";
 const CLI_EXIT_DIAGNOSTIC_LABEL: &str = "diagnostic";
 const CLI_STDERR_TAIL_LABEL: &str = "stderr-tail";
 const RELAY_END_LABEL: &str = "relay-end";
+const LEFTOVERS_ENDED_LABEL: &str = "The run stopped when GitVane closed. Processes it had left \
+    running were ended. Its log and changes are kept.";
 const APP_CLOSED_LABEL: &str = "The run stopped when GitVane closed. Its log and changes are kept.";
 const INBOX_RELAY_EXITED_LABEL: &str = "inbox-relay-exited";
 const EGRESS_DENIED_OVERFLOW_LABEL: &str = "egress-denied-overflow";
@@ -1843,6 +1845,9 @@ fn detail_text(detail: &AgentRunDetail) -> String {
         }
         Some(shared_types::agent_runtime::RunFailure::SubscriptionRefreshFailed) => {
             lines.push(AgentRunError::SubscriptionRefreshFailed.to_string());
+        }
+        Some(shared_types::agent_runtime::RunFailure::AppClosedLeftoversEnded) => {
+            lines.push(LEFTOVERS_ENDED_LABEL.to_owned());
         }
         Some(shared_types::agent_runtime::RunFailure::AppClosed) => {
             lines.push(APP_CLOSED_LABEL.to_owned());

@@ -389,6 +389,8 @@ pub const AGENT_RUN_FAILURE_INBOX: &str = "Inbox delivery failed";
 pub const AGENT_RUN_FAILURE_USER_LAYER: &str = "Layer base incompatible";
 pub const AGENT_RUN_FAILURE_BUNDLE_MISMATCH: &str = "Staged bundle mismatch";
 pub const AGENT_RUN_FAILURE_RUNNER: &str = "Runner failed";
+pub const AGENT_RUN_FAILURE_LEFTOVERS_ENDED: &str = "The run stopped when GitVane closed. \
+    Processes it had left running were ended. Its log and changes are kept.";
 pub const AGENT_RUN_FAILURE_APP_CLOSED: &str = "The run stopped when GitVane closed. Its log and \
     changes are kept. Run again starts anew and does not continue this run.";
 pub const AGENT_RUN_FAILURE_EGRESS_STALLED: &str = "Network egress stalled";

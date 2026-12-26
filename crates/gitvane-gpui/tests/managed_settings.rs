@@ -600,8 +600,8 @@ fn the_anonymous_choice_survives_a_restart_and_a_sent_draft() {
 #[test]
 fn an_access_token_close_to_its_end_is_warned_about() {
     let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 26).unwrap();
-    let warned = |day| token_expiry_warning(day, today).unwrap();
-    assert_eq!(warned("2026-12-30"), Some(copy::TOKEN_EXPIRES_SOON));
-    assert_eq!(warned("2026-12-26"), Some(copy::TOKEN_EXPIRED));
-    assert_eq!(warned("2027-03-01"), None);
+    let warned = |days| token_expiry_warning(today + chrono::Days::new(days), today);
+    assert_eq!(warned(4), Some(copy::TOKEN_EXPIRES_SOON));
+    assert_eq!(warned(0), Some(copy::TOKEN_EXPIRED));
+    assert_eq!(warned(60), None);
 }

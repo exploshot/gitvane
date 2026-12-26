@@ -27,28 +27,23 @@ impl AppShell {
         let Some(backend) = &self.backend else {
             return;
         };
-        let reading = backend.token_expiry_warnings(self.token_expiry_checked.clone());
+        let reading = backend.token_expiry_warnings();
         cx.spawn(async move |this, cx| {
             let outcome = reading.await;
             let Some(shell) = this.upgrade() else { return };
-            shell.update(cx, |shell, cx| {
-                let read = match outcome {
-                    Ok(read) => read,
-                    Err(error) => return shell.report(copy::TOKEN_EXPIRY_UNREAD, error, cx),
-                };
-                for (key, warning) in read {
-                    let first = shell.token_expiry_checked.insert(key);
-                    let Some(warning) = warning.filter(|_| first) else { continue };
-                    shell.messages.update(cx, |messages, cx| {
+            shell.update(cx, |shell, cx| match outcome {
+                Ok(warnings) => shell.messages.update(cx, |messages, cx| {
+                    for warning in warnings {
                         messages.push_severity(
                             MessageSeverity::Warning,
                             format!("{}: {}", warning.login, warning.summary),
-                            Some(copy::token_expiry_step(&warning.day)),
+                            Some(warning.step),
                             None,
                             cx,
                         );
-                    });
-                }
+                    }
+                }),
+                Err(error) => shell.report(copy::TOKEN_EXPIRY_UNREAD, error, cx),
             });
         })
         .detach();

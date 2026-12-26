@@ -412,11 +412,19 @@ impl ForgejoAdapter {
         if value.runs.is_empty() {
             return pre_send(Err(wire::invalid(NO_FAILED_RUN)));
         }
-        for run in value.runs {
-            let outcome = self.ci_rerun(repository, &run.id).await?;
-            if !matches!(outcome, WriteOutcome::Confirmed(())) {
-                return Ok(outcome);
-            }
+        let total = value.runs.len();
+        for (restarted, run) in value.runs.iter().enumerate() {
+            let stopped = match self.ci_rerun(repository, &run.id).await {
+                Ok(WriteOutcome::Confirmed(()) | WriteOutcome::ConfirmedWithFault { .. }) => {
+                    continue;
+                }
+                Ok(outcome) if restarted == 0 => return Ok(outcome),
+                Err(error) if restarted == 0 => return Err(error),
+                Ok(WriteOutcome::Uncertain { detail }) => detail,
+                Err(error) => error.to_string(),
+            };
+            let detail = format!("Restarted {restarted} of {total} runs, then: {stopped}");
+            return Ok(WriteOutcome::Uncertain { detail });
         }
         Ok(WriteOutcome::Confirmed(()))
     }

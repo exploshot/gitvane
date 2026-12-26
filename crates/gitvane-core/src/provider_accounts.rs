@@ -557,7 +557,7 @@ impl Session {
         Ok(Self { store, adapter: restored.adapter })
     }
 
-    pub async fn token_expiry(&self) -> Result<Option<String>> {
+    pub async fn token_expiry(&self) -> Result<Option<providers::gitlab::TokenExpiryDay>> {
         self.adapter.token_expiry().await
     }
 

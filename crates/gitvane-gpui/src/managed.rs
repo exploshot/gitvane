@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -67,8 +67,8 @@ use crate::model::{
     AccountRequest, CommandKind, CommandReport, CommandsModel, DetectedTrackerBindings,
     EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ModelLogin, TrackerRequest, about_rows,
     companion_rows, consent_rows, fetch_outcome_rows, git_account_rows, guest_layer_rows,
-    layer_rows, model_provider_rows, note_token_expiry, note_token_expiry_unread,
-    push_outcome_rows, repository_engine_rows, token_expiry_warning, tracker_rows,
+    layer_rows, model_provider_rows, note_token_expiry, push_outcome_rows, repository_engine_rows,
+    token_expiry_warning, tracker_rows,
 };
 use crate::remote::RemoteRuntime;
 use crate::runtime::companion::CompanionRuntime;
@@ -125,8 +125,12 @@ impl SignInSink for AccountSink {
 pub struct TokenExpiryWarning {
     pub login: String,
     pub summary: &'static str,
-    pub day: String,
+    pub step: String,
 }
+
+type TokenExpiries = HashMap<String, (NaiveDate, Option<NaiveDate>)>;
+
+const REFUSED_TOKEN_STATUS: u16 = 401;
 
 fn expiring_accounts(listing: &SavedAccounts) -> impl Iterator<Item = &ProviderAccount> {
     listing
@@ -139,7 +143,10 @@ fn expiring_accounts(listing: &SavedAccounts) -> impl Iterator<Item = &ProviderA
         .map(|saved| &saved.account)
 }
 
-async fn read_token_expiry(store: &Arc<SqlStore>, connection_id: &str) -> Result<Option<String>> {
+async fn read_token_expiry(
+    store: &Arc<SqlStore>,
+    connection_id: &str,
+) -> Result<Option<NaiveDate>> {
     let read = async {
         let session = provider_accounts::Session::open(Arc::clone(store), connection_id, None);
         session.await?.token_expiry().await
@@ -264,6 +271,7 @@ pub struct ManagedBackend {
     sign_in: Option<Arc<SignInRegistry>>,
     gitvane_account: std::result::Result<SpaceBackend, String>,
     logins: Arc<LoginBook>,
+    token_expiries: Arc<tokio::sync::Mutex<TokenExpiries>>,
 }
 
 #[derive(Default)]
@@ -333,6 +341,7 @@ impl ManagedBackend {
             sign_in: None,
             gitvane_account: Err(copy::ACCOUNT_GITVANE_UNAVAILABLE.to_owned()),
             logins: Arc::default(),
+            token_expiries: Arc::default(),
         }
     }
 
@@ -897,37 +906,49 @@ impl ManagedBackend {
         })
     }
 
-    pub fn token_expiry_warnings(
-        &self,
-        checked: HashSet<(String, NaiveDate)>,
-    ) -> RuntimeFuture<Vec<((String, NaiveDate), Option<TokenExpiryWarning>)>> {
+    pub fn token_expiry_warnings(&self) -> RuntimeFuture<Vec<TokenExpiryWarning>> {
         let store = Arc::clone(&self.store);
+        let expiries = Arc::clone(&self.token_expiries);
         run_on(&self.handle, async move {
             let today = chrono::Local::now().date_naive();
             let listing = provider_accounts::list(&store)?;
-            let mut read = Vec::new();
+            expiries
+                .lock()
+                .await
+                .retain(|id, _| expiring_accounts(&listing).any(|one| one.connection_id == *id));
+            let mut warnings = Vec::new();
             for account in expiring_accounts(&listing) {
-                let key = (account.connection_id.clone(), today);
-                if checked.contains(&key) {
+                let id = &account.connection_id;
+                if expiries.lock().await.get(id).is_some_and(|(checked, _)| *checked == today) {
                     continue;
                 }
-                let day = match read_token_expiry(&store, &account.connection_id).await {
+                let expires = match read_token_expiry(&store, id).await {
                     Ok(day) => day,
+                    Err(Error::ProviderResponse { status_code: REFUSED_TOKEN_STATUS, .. }) => {
+                        Some(today)
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "token expiry not read");
                         continue;
                     }
                 };
-                let mut warning = None;
-                if let Some(day) = day
-                    && let Some(summary) = token_expiry_warning(&day, today)?
-                {
-                    let login = account.login.clone();
-                    warning = Some(TokenExpiryWarning { login, summary, day });
+                let before = expiries.lock().await.insert(id.clone(), (today, expires));
+                if before.is_some_and(|(checked, _)| checked == today) {
+                    continue;
                 }
-                read.push((key, warning));
+                if let Some(day) = expires
+                    && let Some(summary) = token_expiry_warning(day, today)
+                {
+                    let step = if day > today {
+                        format!("{}. {}", copy::token_expires(day), copy::TOKEN_REPLACE_STEP)
+                    } else {
+                        copy::TOKEN_REPLACE_STEP.to_owned()
+                    };
+                    let login = account.login.clone();
+                    warnings.push(TokenExpiryWarning { login, summary, step });
+                }
             }
-            Ok(read)
+            Ok(warnings)
         })
     }
 
@@ -943,6 +964,7 @@ impl ManagedBackend {
         let companion = self.companion.clone();
         let cache = self.cache.clone();
         let logins = Arc::clone(&self.logins);
+        let expiries = Arc::clone(&self.token_expiries);
         let repository = repository.map(Path::to_path_buf);
         run_on(&self.handle, async move {
             match page {
@@ -950,12 +972,10 @@ impl ManagedBackend {
                     let listed = Arc::clone(&store);
                     let listing = blocking(move || provider_accounts::list(&listed)).await?;
                     let mut rows = git_account_rows(&listing);
-                    for account in expiring_accounts(&listing) {
-                        let id = &account.connection_id;
-                        match read_token_expiry(&store, id).await {
-                            Ok(Some(day)) => note_token_expiry(&mut rows, id, &day),
-                            Ok(None) => {}
-                            Err(_) => note_token_expiry_unread(&mut rows, id),
+                    let today = chrono::Local::now().date_naive();
+                    for (id, (_, expires)) in expiries.lock().await.iter() {
+                        if let Some(day) = expires {
+                            note_token_expiry(&mut rows, id, *day, today);
                         }
                     }
                     Ok(rows)

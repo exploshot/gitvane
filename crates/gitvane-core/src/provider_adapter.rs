@@ -28,9 +28,10 @@ use providers::github_mutations::{
 use providers::github_review_comment::{
     GithubCommentDetail, GithubReviewThread, GithubThreadDetail,
 };
+pub(crate) use providers::gitlab::holds_quick_action;
 use providers::gitlab::{
     GITLAB_QUICK_ACTION_REFUSED, GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize,
-    GitlabDraftNote, is_quick_action_line,
+    GitlabDraftNote, TokenExpiryDay, is_quick_action_line,
 };
 use providers::oauth::config::OAuthClientConfig;
 use providers::oauth::secret::OAuthCredentialStore;
@@ -452,7 +453,7 @@ impl Adapter {
         }
     }
 
-    pub async fn token_expiry(&self) -> Result<Option<String>, Error> {
+    pub async fn token_expiry(&self) -> Result<Option<TokenExpiryDay>, Error> {
         match self {
             Self::GitHub(_) | Self::Forgejo(_) => Ok(None),
             Self::GitLab(adapter) => adapter.token_expiry().await,
@@ -2051,10 +2052,6 @@ fn normalized_note_body(text: &str) -> String {
         .join(LINE_SEPARATOR)
         .trim()
         .to_owned()
-}
-
-pub(crate) fn holds_quick_action(text: &str) -> bool {
-    text.lines().any(is_quick_action_line)
 }
 
 pub async fn server_clock_seconds(adapter: &Adapter) -> Result<Option<i64>, Error> {

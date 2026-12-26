@@ -61,8 +61,11 @@ pub const GITLAB_UNAVAILABLE_CAPABILITIES: [Capability; 4] = [
 ];
 
 const MERGE_PIPELINE_REFS: [&str; 2] = ["merge", "train"];
+pub use chrono::NaiveDate as TokenExpiryDay;
+
 const GITLAB_DRAFT_PREFIX: &str = "Draft: ";
 const QUICK_ACTION_PREFIX: char = '/';
+const CODE_FENCE: &str = "```";
 pub const GITLAB_QUICK_ACTION_REFUSED: &str =
     "GitLab would run a line that starts with / as a command. Change that line and send again.";
 const MINIMUM_VERSION_SEPARATOR: &str = ".";
@@ -215,14 +218,7 @@ pub struct GitlabDraftNote {
 
 impl GitlabDraftNote {
     pub fn body(text: &str) -> Result<Self> {
-        ReviewDraft {
-            body: text.into(),
-            verdict: ReviewVerdict::Commented,
-            commit_oid: None,
-            comments: Vec::new(),
-        }
-        .validated()?;
-        Ok(Self { payload: json!({"note":text}) })
+        Ok(Self { payload: json!({"note":note_body(text)?}) })
     }
 
     pub fn inline(
@@ -542,7 +538,7 @@ impl GitlabAdapter {
         Ok(access)
     }
 
-    pub async fn token_expiry(&self) -> Result<Option<String>> {
+    pub async fn token_expiry(&self) -> Result<Option<TokenExpiryDay>> {
         if self.client.session().is_some() {
             return Ok(None);
         }
@@ -553,11 +549,9 @@ impl GitlabAdapter {
             }) => return Ok(None),
             Err(other) => return Err(other),
         };
-        let day = wire::optional_text(&value, TOKEN_EXPIRY_FIELD)?;
-        if day.as_deref().is_some_and(|day| day.parse::<chrono::NaiveDate>().is_err()) {
-            return Err(wire::rejected(TOKEN_EXPIRY_FIELD));
-        }
-        Ok(day)
+        wire::optional_text(&value, TOKEN_EXPIRY_FIELD)?
+            .map(|day| day.parse().map_err(|_| wire::rejected(TOKEN_EXPIRY_FIELD)))
+            .transpose()
     }
 
     fn access_from_scopes<'a>(scopes: impl IntoIterator<Item = &'a str>) -> TokenWriteAccess {
@@ -1591,8 +1585,7 @@ impl GitlabAdapter {
         number: u64,
         note: GitlabDraftNote,
     ) -> Result<WriteOutcome<String>> {
-        let body = note.payload["note"].as_str().ok_or_else(|| wire::rejected("note"))?;
-        let payload = json!({ "body": note_body(body)?, "position": note.payload["position"] });
+        let payload = json!({ "body": note.payload["note"], "position": note.payload["position"] });
         let path = self.merge_request_path(repository, number, &["discussions"])?;
         map_write(self.client.post(&borrow_path(&path), payload).await?, |value| {
             Ok(parse_discussion(value)?.id)
@@ -2130,7 +2123,8 @@ fn strip_draft_marker(title: &str) -> Option<&str> {
 }
 
 fn draft_title(title: String, draft: bool) -> Result<String> {
-    match (strip_draft_marker(&title).is_some(), draft) {
+    let lowered = title.trim_start().to_ascii_lowercase();
+    match (GITLAB_DRAFT_MARKERS.iter().any(|marker| lowered.starts_with(marker)), draft) {
         (false, true) => Ok(format!("{GITLAB_DRAFT_PREFIX}{title}")),
         (true, false) => Err(Error::Validation { reason: GITLAB_TITLE_MARKS_DRAFT.to_owned() }),
         (true, true) | (false, false) => Ok(title),
@@ -2138,14 +2132,29 @@ fn draft_title(title: String, draft: bool) -> Result<String> {
 }
 
 fn refuse_quick_action(text: &str) -> Result<()> {
-    if text.lines().any(is_quick_action_line) {
+    if holds_quick_action(text) {
         return Err(Error::Validation { reason: GITLAB_QUICK_ACTION_REFUSED.to_owned() });
     }
     Ok(())
 }
 
+pub fn holds_quick_action(text: &str) -> bool {
+    let (mut fenced, mut hidden) = (false, false);
+    for line in text.lines() {
+        if line.starts_with(CODE_FENCE) {
+            (fenced, hidden) = (!fenced, false);
+        } else if is_quick_action_line(line) {
+            if !fenced {
+                return true;
+            }
+            hidden = true;
+        }
+    }
+    hidden
+}
+
 pub fn is_quick_action_line(line: &str) -> bool {
-    let mut characters = line.trim_start().chars();
+    let mut characters = line.chars();
     characters.next() == Some(QUICK_ACTION_PREFIX)
         && characters.next().is_some_and(|character| character.is_ascii_alphabetic())
 }
@@ -2181,7 +2190,8 @@ fn set_text_action(
     let title = wire::bounded_text(title, "title")?;
     let title = draft_title(title, wire::flag(current, "draft")?)?;
     let description = validate_outgoing_description(body)?;
-    if wire::optional_raw(current, "description")? != Some(body) {
+    let saved = wire::optional_raw(current, "description")?.map(|text| text.replace("\r\n", "\n"));
+    if saved != Some(body.replace("\r\n", "\n")) {
         refuse_quick_action(&description)?;
     }
     let payload = json!({ "title": title, "description": description });

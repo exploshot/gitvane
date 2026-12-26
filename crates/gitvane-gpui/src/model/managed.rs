@@ -354,33 +354,29 @@ fn unavailable_detail(entry: &SavedAccountUnavailable) -> String {
     }
 }
 
-fn append_detail(row: &mut ManagedRow, note: &str) {
-    if let ManagedDetail::Text(detail) = &mut row.detail {
-        detail.push_str(copy::ACCOUNT_DETAIL_SEPARATOR);
-        detail.push_str(note);
-    }
-}
-
-pub fn note_token_expiry(rows: &mut [ManagedRow], connection_id: &str, day: &str) {
+pub fn note_token_expiry(
+    rows: &mut [ManagedRow],
+    connection_id: &str,
+    day: NaiveDate,
+    today: NaiveDate,
+) {
     for row in rows.iter_mut().filter(|row| row.id == connection_id) {
-        append_detail(row, &copy::token_expires(day));
+        if let ManagedDetail::Text(detail) = &mut row.detail {
+            detail.push_str(copy::ACCOUNT_DETAIL_SEPARATOR);
+            if day <= today {
+                detail.push_str(copy::TOKEN_EXPIRED);
+            } else {
+                detail.push_str(&copy::token_expires(day));
+            }
+        }
     }
 }
 
-pub fn token_expiry_warning(day: &str, today: NaiveDate) -> Result<Option<&'static str>> {
-    let expires = day.parse::<NaiveDate>().map_err(|error| Error::Validation {
-        reason: format!("{}: {error}", copy::TOKEN_EXPIRY_INVALID),
-    })?;
-    Ok(match (expires - today).num_days() {
+pub fn token_expiry_warning(day: NaiveDate, today: NaiveDate) -> Option<&'static str> {
+    match (day - today).num_days() {
         ..=0 => Some(copy::TOKEN_EXPIRED),
         1..=TOKEN_EXPIRY_WARNING_DAYS => Some(copy::TOKEN_EXPIRES_SOON),
         _ => None,
-    })
-}
-
-pub fn note_token_expiry_unread(rows: &mut [ManagedRow], connection_id: &str) {
-    for row in rows.iter_mut().filter(|row| row.id == connection_id) {
-        append_detail(row, copy::TOKEN_EXPIRY_UNREAD);
     }
 }
 

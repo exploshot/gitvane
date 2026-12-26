@@ -217,15 +217,11 @@ pub fn credential_note(reason: CredentialStoreUnavailableReason) -> &'static str
 
 pub const ACCOUNT_GITVANE_WATCH_FAILED: &str = "GitVane account updates stopped";
 
-pub const TOKEN_EXPIRED: &str = "Token expired";
+pub const TOKEN_EXPIRED: &str = "Token expired or revoked";
 pub const TOKEN_EXPIRES_SOON: &str = "Token expires soon";
 pub const TOKEN_EXPIRY_UNREAD: &str = "Token expiry not read";
-pub const TOKEN_EXPIRY_INVALID: &str = "The token expiry date is not a date";
+pub const TOKEN_REPLACE_STEP: &str = "Create a new token and sign in again.";
 
-pub fn token_expiry_step(day: &str) -> String {
-    format!("Token expires {day}. Create a new token and sign in again.")
-}
-
-pub fn token_expires(day: &str) -> String {
+pub fn token_expires(day: impl std::fmt::Display) -> String {
     format!("Token expires {day}")
 }

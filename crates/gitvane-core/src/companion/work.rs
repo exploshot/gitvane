@@ -333,7 +333,7 @@ impl RepositoryJob {
         let operation = MutationOperation::CreateCommit { request };
         let committed = self
             .mutate(operation, move |path| {
-                let status = workspace_runtime::status_cache::current_status(path)?;
+                let status = git_engine::get_repository_status(path)?;
                 if !status.entries.iter().any(is_staged) {
                     return Err(rejected(CompanionRejection::NothingStaged));
                 }
@@ -765,14 +765,14 @@ pub(super) fn list_id(root: &str, status: &RepositoryStatus) -> Result<String> {
 }
 
 fn same_files(path: &str, seen: &str) -> Result<()> {
-    if list_id(path, &workspace_runtime::status_cache::current_status(path)?)? != seen {
+    if list_id(path, &git_engine::get_repository_status(path)?)? != seen {
         return Err(rejected(CompanionRejection::StateChanged));
     }
     Ok(())
 }
 
 fn same_file(path: &str, key: &str) -> Result<()> {
-    listed_entry(path, &workspace_runtime::status_cache::current_status(path)?, key).map(drop)
+    listed_entry(path, &git_engine::get_repository_status(path)?, key).map(drop)
 }
 
 pub(super) fn listed_entry<'a>(

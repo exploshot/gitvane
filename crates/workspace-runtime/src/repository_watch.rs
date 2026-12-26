@@ -1152,17 +1152,8 @@ fn run_events(
         return Ok(());
     }
     while !stop.load(Ordering::Acquire) {
-        if availability_checked.elapsed() >= REPOSITORY_AVAILABILITY_CHECK_INTERVAL {
-            availability_checked = std::time::Instant::now();
-            if repository_unavailable(&mut event)? {
-                event.sequence = event
-                    .sequence
-                    .checked_add(1)
-                    .ok_or_else(|| invalid("repository watcher event sequence exhausted"))?;
-                emit(event.clone())?;
-                stop.store(true, Ordering::Release);
-                return Ok(());
-            }
+        if ended_unavailable(&mut availability_checked, &mut event, &emit, &stop)? {
+            return Ok(());
         }
         match receiver.recv_timeout(worker.policy.max_window) {
             Ok(()) => {
@@ -1187,13 +1178,24 @@ fn run_events(
                     last_emit.map(|emitted| emitted.elapsed()),
                     worker.policy.min_emit_gap,
                 )
-                .max(status_pause(&worker)?)
+                .max(status_pause(&worker, &topology_changed)?)
                 {
-                    if stop.load(Ordering::Acquire) {
+                    if stop.load(Ordering::Acquire)
+                        || ended_unavailable(&mut availability_checked, &mut event, &emit, &stop)?
+                    {
                         return Ok(());
                     }
                     match receiver.recv_timeout(wait.min(worker.policy.max_window)) {
-                        Ok(()) => register_new_directories(&mut worker, &emit, &mut event, &stop)?,
+                        Ok(()) => {
+                            register_new_directories(&mut worker, &emit, &mut event, &stop)?;
+                            reconcile_or_terminal(
+                                &mut worker,
+                                &topology_changed,
+                                &emit,
+                                &mut event,
+                                &stop,
+                            )?;
+                        }
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
                         Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
                     }
@@ -1246,8 +1248,39 @@ fn run_events(
     Ok(())
 }
 
-fn status_pause(worker: &RecoveryWorker) -> Result<Option<Duration>, Error> {
-    let touched = lock(&worker.pending_impact)?.checkouts.clone();
+fn ended_unavailable(
+    checked: &mut std::time::Instant,
+    event: &mut RepositoryWatchEvent,
+    emit: &EmitInvalidation,
+    stop: &AtomicBool,
+) -> Result<bool, Error> {
+    if checked.elapsed() < REPOSITORY_AVAILABILITY_CHECK_INTERVAL {
+        return Ok(false);
+    }
+    *checked = std::time::Instant::now();
+    if !repository_unavailable(event)? {
+        return Ok(false);
+    }
+    event.sequence = event
+        .sequence
+        .checked_add(1)
+        .ok_or_else(|| invalid("repository watcher event sequence exhausted"))?;
+    emit(event.clone())?;
+    stop.store(true, Ordering::Release);
+    Ok(true)
+}
+
+fn status_pause(
+    worker: &RecoveryWorker,
+    topology_changed: &AtomicBool,
+) -> Result<Option<Duration>, Error> {
+    let (repository, touched) = {
+        let pending = lock(&worker.pending_impact)?;
+        (pending.repository, pending.checkouts.clone())
+    };
+    if repository || topology_changed.load(Ordering::Acquire) {
+        return Ok(None);
+    }
     if touched.is_empty() {
         return crate::status_cache::read_pause(&worker.root);
     }

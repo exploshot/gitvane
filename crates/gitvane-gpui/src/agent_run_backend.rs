@@ -180,14 +180,14 @@ impl AgentRunBackend {
     pub fn accounts(&self) -> RuntimeFuture<Vec<RunAccount>> {
         self.with_blocking(|store, data_dir| {
             let registry = store.load_configured_account_registry()?;
-            Ok(run_accounts(&registry, antigravity::availability(data_dir)?))
+            run_accounts(&registry, antigravity::availability(data_dir)?)
         })
     }
 
     pub fn account_preference_question(&self) -> RuntimeFuture<Option<AccountPreferenceQuestion>> {
         self.with_blocking(|store, _data_dir| {
             let registry = store.load_configured_account_registry()?;
-            let key_accounts: Vec<AccountId> = registry
+            let key_accounts: Vec<RunAccount> = registry
                 .accounts()
                 .iter()
                 .filter(|account| {
@@ -196,8 +196,8 @@ impl AgentRunBackend {
                         && account.key_account_use == KeyAccountUse::Unasked
                         && account_usable(account)
                 })
-                .map(|account| account.id.clone())
-                .collect();
+                .map(|account| RunAccount::of(account, None))
+                .collect::<Result<_>>()?;
             if key_accounts.is_empty() {
                 return Ok(None);
             }

@@ -122,7 +122,9 @@ use providers::contract::time::SystemClock;
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::lfs::LfsProgress;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
-use shared_errors::{Error, JobCancellationCause, Result, RunHostUnavailableReason};
+use shared_errors::{
+    Error, InvalidRequestSite, JobCancellationCause, Result, RunHostUnavailableReason,
+};
 use shared_types::DependencyInsightSettings;
 use shared_types::RepositoryAgentChoice;
 use shared_types::WorktreeStateRead;
@@ -190,7 +192,7 @@ use tokio::task::JoinHandle;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_commit_marks::{LoadedCommitMarks, agent_commit_marks};
 use workspace_runtime::agent_leases::parse_agent_lease_id;
-use workspace_runtime::agent_runs::{IsolationPreflight, RunServices};
+use workspace_runtime::agent_runs::{IsolationPreflight, KeptRow, RunServices};
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::build_window::{DueBuildReport, run_all_due_builds};
@@ -1603,6 +1605,25 @@ impl RepositoryRuntime {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
             Ok(active_agent_runs(&cell, &session, path).await?.len())
+        })
+    }
+
+    pub fn kept_worktrees(&self, path: PathBuf) -> RuntimeFuture<Vec<KeptRow>> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            let path = path
+                .into_os_string()
+                .into_string()
+                .map_err(|_| Error::invalid_agent_run(InvalidRequestSite::PathNotUtf8))?;
+            resolve_run_services(&cell, &session)?.kept_worktrees(path).await
+        })
+    }
+
+    pub fn discard_kept_worktree(&self, run_id: AgentRunId) -> RuntimeFuture<()> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            resolve_run_services(&cell, &session)?.discard_kept_worktree(run_id).await?;
+            Ok(())
         })
     }
 

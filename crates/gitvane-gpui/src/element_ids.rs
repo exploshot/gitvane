@@ -2712,6 +2712,7 @@ prefixed_id!(
 prefixed_id!(agent_tooling_server_id, AGENT_TOOLING_SERVER_PREFIX = "agent-tooling-server-", &str);
 pub const AGENT_RUNS_RAIL_EMPTY_SELECTOR: &str = "agent-runs-rail-empty";
 pub const AGENT_RUN_OPEN_FLOW_ID: &str = "agent-run-open-flow";
+pub const AGENT_RUN_EARLIER_ID: &str = "agent-run-open-earlier";
 
 prefixed_id!(agent_run_detail_tab_id, AGENT_RUN_DETAIL_TAB_PREFIX = "agent-run-detail-tab-", &str);
 pub const AGENT_RUN_GROUP_PREFIX: &str = "agent-run-group-";

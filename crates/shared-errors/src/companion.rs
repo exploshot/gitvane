@@ -142,6 +142,10 @@ pub enum CompanionRejection {
     ActionUnconfirmed,
     #[error("the computer refused the request for a reason this app does not know")]
     HostRefused,
+    #[error("GitVane on the computer is still starting; try again in a moment")]
+    HostStarting,
+    #[error("GitVane on the computer is busy; try again")]
+    HostBusy,
     #[error("this worktree is kept; remove it on the computer")]
     WorktreeProtected,
     #[error("a copy of the changes cannot be saved; discard on the computer")]

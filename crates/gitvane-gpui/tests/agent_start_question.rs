@@ -2,12 +2,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gitvane_gpui::agent_run_backend::AgentRunBackend;
-use gitvane_gpui::model::{AgentStartQuestion, AgentStartQuestionModel, PendingAgentStart};
+use gitvane_gpui::model::{
+    AccountPreferenceQuestion, AgentStartQuestion, AgentStartQuestionModel, PendingAgentStart,
+    RunAccount, account_preference_body, review_cost_line,
+};
 use shared_errors::{AgentRunError, Error};
 use shared_types::AgentRunId;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
+    RunSpendingLimit,
 };
+use shared_types::automatic_review::AutomaticReviewSettings;
 use store::AccountRegistryMutation;
 
 const RUN_BYTE: u8 = 9;
@@ -139,13 +144,12 @@ async fn answering_the_account_preference_question_moves_only_the_chosen_account
         .await
         .expect("question loaded")
         .expect("a question is asked");
-    assert_eq!(question.key_accounts, vec![key_account_id.clone()]);
+    let asked: Vec<AccountId> =
+        question.key_accounts.into_iter().map(|account| account.id).collect();
+    assert_eq!(asked, vec![key_account_id.clone()]);
     assert!(question.has_subscription);
 
-    backend
-        .set_account_preference(question.key_accounts, KeyAccountUse::First)
-        .await
-        .expect("preference saved");
+    backend.set_account_preference(asked, KeyAccountUse::First).await.expect("preference saved");
 
     let registry = store.load_configured_account_registry().expect("registry reloaded");
     let accounts = registry.accounts();
@@ -162,4 +166,24 @@ async fn answering_the_account_preference_question_moves_only_the_chosen_account
         None,
         "answering the question once must not ask again for the same account"
     );
+}
+
+#[test]
+fn the_key_question_and_the_review_setting_name_the_amounts() {
+    let account = RunAccount {
+        id: AccountId::try_from("key-account".to_owned()).expect("account id"),
+        name: "Work key".to_owned(),
+        limit: Some(RunSpendingLimit::UsdCents(250)),
+        automatic: true,
+    };
+    let body = account_preference_body(&AccountPreferenceQuestion {
+        key_accounts: vec![account.clone()],
+        has_subscription: false,
+    });
+    assert!(body.contains("Work key: at most $2.50 per run."), "{body}");
+    assert!(body.contains("no total limit over several runs"), "{body}");
+    let settings = AutomaticReviewSettings { daily_limit: 7, ..AutomaticReviewSettings::off() };
+    let line = review_cost_line(&settings, &[account]);
+    assert!(line.starts_with("At most 14 agent runs a day"), "{line}");
+    assert!(line.ends_with("Work key: at most $2.50 per run."), "{line}");
 }

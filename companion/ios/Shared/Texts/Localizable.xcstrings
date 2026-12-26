@@ -4175,6 +4175,17 @@
         }
       }
     },
+    "refusedHostBusy" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitVane on the computer is busy. Try again."
+          }
+        }
+      }
+    },
     "refusedHostRefused" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4182,6 +4193,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The computer turned the request down. Check GitVane on the computer."
+          }
+        }
+      }
+    },
+    "refusedHostStarting" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitVane on the computer is still starting. Try again in a moment."
           }
         }
       }

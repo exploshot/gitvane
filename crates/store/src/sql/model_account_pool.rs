@@ -102,6 +102,8 @@ pub(crate) fn binding_key(run_id: &str, generation: i64) -> RecordKey {
     RecordKey::new().text(run_id).i64(generation)
 }
 
+pub(crate) const SUBSCRIPTION_CLI_LANE: &str = "subscription_cli";
+
 fn account_index_key(binding: &StoredModelPoolBinding) -> Option<RecordKey> {
     binding.taken_at_ms.map(|taken_at_ms| {
         RecordKey::new()
@@ -555,7 +557,7 @@ impl SqlStore {
             return Err(persistence());
         }
         let lane = match lane {
-            ModelLane::SubscriptionCli => "subscription_cli",
+            ModelLane::SubscriptionCli => SUBSCRIPTION_CLI_LANE,
             ModelLane::ApiKey => "api_key",
             ModelLane::LocalInference => "local_inference",
         };

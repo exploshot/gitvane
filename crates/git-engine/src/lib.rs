@@ -169,14 +169,16 @@ pub use agent_snapshot::{
     reconcile_microvm_worktree_gitdir, stage_microvm_worktree_gitdir,
 };
 pub use agent_worktrees::{
-    AGENT_WORKTREE_DIRECTORY, AgentWorktreeIdentity, AgentWorktreeInspection,
-    GUEST_SETUP_MERGE_BUILDING, GUEST_SETUP_MERGE_DELETE, GUEST_SETUP_MERGE_INSTALL,
-    GUEST_SETUP_MERGE_NEXT, GUEST_SETUP_MERGE_OLD, GUEST_SETUP_MERGE_READY,
-    GUEST_SETUP_MERGE_SETTLED, GUEST_SETUP_MERGE_STAGE_PREFIX, agent_worktree_path,
-    committed_agent_worktree_head, create_agent_worktree, create_private_builder_worktree,
-    identify_agent_worktree, inspect_agent_worktree, inspect_agent_worktree_pinned,
-    position_agent_worktree, recover_agent_worktree_microvm_gitdir, refuse_filtered_agent_worktree,
-    remove_clean_agent_worktree, validate_agent_worktree_directory,
+    AGENT_WORKTREE_DIRECTORY, AgentWorktreeHoldings, AgentWorktreeIdentity,
+    AgentWorktreeInspection, GUEST_SETUP_MERGE_BUILDING, GUEST_SETUP_MERGE_DELETE,
+    GUEST_SETUP_MERGE_INSTALL, GUEST_SETUP_MERGE_NEXT, GUEST_SETUP_MERGE_OLD,
+    GUEST_SETUP_MERGE_READY, GUEST_SETUP_MERGE_SETTLED, GUEST_SETUP_MERGE_STAGE_PREFIX,
+    agent_worktree_holdings, agent_worktree_path, committed_agent_worktree_head,
+    create_agent_worktree, create_private_builder_worktree, identify_agent_worktree,
+    inspect_agent_worktree, inspect_agent_worktree_pinned, position_agent_worktree,
+    recover_agent_worktree_microvm_gitdir, refuse_filtered_agent_worktree,
+    remove_clean_agent_worktree, remove_unheld_agent_worktree, uncommitted_agent_worktree_files,
+    validate_agent_worktree_directory,
 };
 pub use archive::{ArchiveFormat, MAX_ARCHIVE_BYTES, archive_tree};
 pub use bisect::{

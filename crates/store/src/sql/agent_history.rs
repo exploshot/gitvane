@@ -451,6 +451,11 @@ fn run_blocked_by_microvm(snapshot: &Snapshot, run_id: &str) -> Result<bool> {
     Ok(false)
 }
 
+fn run_keeps_worktree(snapshot: &Snapshot, run_id: &str) -> Result<bool> {
+    let run = snapshot.get(&AGENT_RUNS, &run_key(run_id))?.ok_or_else(unavailable)?.value;
+    Ok(run.worktree_path.as_deref().is_some_and(|path| Path::new(path).exists()))
+}
+
 fn retained_run_candidates(
     snapshot: &Snapshot,
     states: &RunStates,
@@ -472,7 +477,7 @@ fn retained_run_candidates(
         if position >= overflow && updated_at >= cutoff {
             break;
         }
-        if !run_blocked_by_microvm(snapshot, run_id)? {
+        if !run_blocked_by_microvm(snapshot, run_id)? && !run_keeps_worktree(snapshot, run_id)? {
             candidates.push(run_id.clone());
         }
         if candidates.len() >= wanted {

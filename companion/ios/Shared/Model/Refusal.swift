@@ -66,6 +66,8 @@ enum Refusal {
         "companion_busy": .linkBusy,
         "companion_host_unavailable": .refusedHostUnavailable,
         "companion_host_refused": .refusedHostRefused,
+        "companion_host_starting": .refusedHostStarting,
+        "companion_host_busy": .refusedHostBusy,
         "agent_tooling_call_not_waiting": .refusedCallNotWaiting,
         repositoryBusy: .refusedRepositoryBusy,
         "companion_operation_in_progress": .refusedOperationInProgress,

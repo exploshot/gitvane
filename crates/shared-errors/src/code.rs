@@ -526,6 +526,8 @@ define_error_codes! {
     Error::Companion { reason: CompanionRejection::HostUnavailable } => "companion_host_unavailable", Unavailable,
     Error::Companion { reason: CompanionRejection::ActionUnconfirmed } => "companion_action_unconfirmed", Transport,
     Error::Companion { reason: CompanionRejection::HostRefused } => "companion_host_refused", Refused,
+    Error::Companion { reason: CompanionRejection::HostStarting } => "companion_host_starting", Unavailable,
+    Error::Companion { reason: CompanionRejection::HostBusy } => "companion_host_busy", Busy,
     Error::TeamDocument { reason: TeamDocumentRejection::Encode } => "team_document_encode", Internal,
     Error::TeamDocument { reason: TeamDocumentRejection::Decode } => "team_document_decode", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::Mutation } => "team_document_mutation", Internal,

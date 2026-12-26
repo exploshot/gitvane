@@ -1,17 +1,18 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::SharedString;
 use shared_errors::{
-    AgentRunOutputInvalidCause, AgentStreamRejection, AgentToolingRejection, Error, Result,
+    AgentRunOutputInvalidCause, AgentStreamRejection, AgentToolingRejection, Error,
+    ModelKeyRefusal, Result,
 };
 use shared_types::account_registry::AccountId;
 use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
 };
 use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsage};
-use shared_types::agent_runtime::{AgentRunReplay, IsolationClass};
+use shared_types::agent_runtime::{AgentRunReplay, IsolationClass, WorktreeDisposition};
 use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::flow::FlowExecution;
 use shared_types::microvm::EgressDenyReason;
@@ -21,7 +22,9 @@ use shared_types::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, RepositoryAgentChoice,
     RunFailure, RunKind, RunState, RunStepKind, RunStepState,
 };
-use workspace_runtime::agent_author::AuthorPublishOutcome;
+use workspace_runtime::agent_author::{
+    AuthorArtifactUnavailableReason, AuthorPublishOutcome, AuthorPublishRefusal,
+};
 use workspace_runtime::agent_runs::{AgentRunsUnavailableReason, repository_unavailable_reason};
 
 use super::agent_start_question::StartAnswer;
@@ -512,21 +515,30 @@ fn keep_loaded(fresh: &mut AgentRunDetail, held: AgentRunDetail) {
 pub type ControlRequest = (AgentRunId, u64, RunControl);
 pub type HistoryRequest = (AgentRunId, Option<u64>, Option<String>);
 
-pub fn publish_notice(outcome: &AuthorPublishOutcome) -> (MessageSeverity, &'static str) {
-    match outcome {
+pub fn publish_notice(outcome: &AuthorPublishOutcome) -> (MessageSeverity, String) {
+    let text = match outcome {
         AuthorPublishOutcome::Published { .. } => {
-            (MessageSeverity::Info, copy::AGENT_RUNS_PUBLISHED)
+            return (MessageSeverity::Info, copy::AGENT_RUNS_PUBLISHED.to_owned());
         }
-        AuthorPublishOutcome::ProjectionPending { .. } => {
-            (MessageSeverity::Warning, copy::AGENT_RUNS_PUBLISH_PENDING)
+        AuthorPublishOutcome::ProjectionPending { .. } => copy::AGENT_RUNS_PUBLISH_PENDING,
+        AuthorPublishOutcome::Unavailable {
+            reason: AuthorArtifactUnavailableReason::Uncommitted { files },
+        } => {
+            let files: Vec<String> = files.iter().map(|file| escape_control(file)).collect();
+            return (MessageSeverity::Warning, copy::agent_runs_publish_uncommitted(&files));
         }
-        AuthorPublishOutcome::Unavailable { .. } => {
-            (MessageSeverity::Warning, copy::AGENT_RUNS_PUBLISH_UNAVAILABLE)
-        }
-        AuthorPublishOutcome::Refused { .. } => {
-            (MessageSeverity::Warning, copy::AGENT_RUNS_PUBLISH_REFUSED)
-        }
-    }
+        AuthorPublishOutcome::Unavailable { .. } => copy::AGENT_RUNS_PUBLISH_UNAVAILABLE,
+        AuthorPublishOutcome::Refused { reason } => match reason {
+            AuthorPublishRefusal::Busy => copy::AGENT_RUNS_PUBLISH_BUSY,
+            AuthorPublishRefusal::Changed => copy::AGENT_RUNS_PUBLISH_CHANGED,
+            AuthorPublishRefusal::AlreadyExists => copy::AGENT_RUNS_PUBLISH_EXISTS,
+            AuthorPublishRefusal::Merged => copy::AGENT_RUNS_PUBLISH_MERGED,
+            AuthorPublishRefusal::Missing => copy::AGENT_RUNS_PUBLISH_MISSING,
+            AuthorPublishRefusal::Corrupt => copy::AGENT_RUNS_PUBLISH_CORRUPT,
+            AuthorPublishRefusal::RevisionExhausted => copy::AGENT_RUNS_PUBLISH_EXHAUSTED,
+        },
+    };
+    (MessageSeverity::Warning, text.to_owned())
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -557,6 +569,7 @@ pub struct AgentRunsModel {
     flow: Option<(AgentRunId, FlowExecution)>,
     model_pool: Option<(AgentRunId, ModelPoolObservability)>,
     mode: AgentsMode,
+    earlier_runs: HashMap<AgentRunId, AgentRunId>,
     runs: Vec<AgentRun>,
     selected: Option<AgentRunId>,
     pinned: Option<AgentRunId>,
@@ -588,6 +601,7 @@ impl Default for AgentRunsModel {
             flow: None,
             model_pool: None,
             mode: AgentsMode::default(),
+            earlier_runs: HashMap::new(),
             runs: Vec::new(),
             selected: None,
             pinned: None,
@@ -673,6 +687,19 @@ fn tokens_label(tokens: RunTokenUsage) -> String {
         RunTokenUsage::NotReported => None,
     };
     copy::or_not_reported(total, copy::agent_runs_tokens)
+}
+
+pub(super) fn cost_label<'a>(
+    cost: Option<u64>,
+    rows: impl IntoIterator<Item = &'a AgentTypeRunStats>,
+) -> Option<String> {
+    let mut rows = rows.into_iter().filter(|row| row.run_count > 0).peekable();
+    let included =
+        rows.peek().is_some() && rows.all(|row| row.subscription_run_count == row.run_count);
+    match cost {
+        Some(micros) => Some(copy::agent_runs_cost_usd(micros)),
+        None => included.then(|| copy::AGENT_RUNS_COST_INCLUDED.to_owned()),
+    }
 }
 
 pub(super) fn usage_totals(rows: &[AgentTypeRunStats]) -> (Option<u64>, Option<u64>) {
@@ -1117,6 +1144,29 @@ impl AgentRunsModel {
         held.next_artifact_id = page.next_artifact_id;
     }
 
+    pub fn note_rerun(&mut self, run_id: AgentRunId, earlier: AgentRunId) {
+        let closed = self
+            .runs
+            .iter()
+            .any(|run| run.run_id == earlier && run.failure == Some(RunFailure::AppClosed));
+        if closed {
+            self.earlier_runs.insert(run_id, earlier);
+        }
+    }
+
+    pub fn earlier_run(&self) -> Option<AgentRunId> {
+        let earlier = self.earlier_runs.get(&self.selected?).copied()?;
+        let kept = self.runs.iter().any(|run| {
+            run.run_id == earlier
+                && run.worktree_path.as_deref().is_some_and(|path| Path::new(path).exists())
+                && !matches!(
+                    run.disposition,
+                    WorktreeDisposition::None | WorktreeDisposition::Removed
+                )
+        });
+        kept.then_some(earlier)
+    }
+
     pub fn openable_worktree(&self) -> Option<PathBuf> {
         let detail = self.selected_detail()?;
         (detail.worktree_availability == AgentHistoryWorktreeAvailability::Available)
@@ -1384,13 +1434,29 @@ impl AgentRunsModel {
             .selected_detail()
             .and_then(|detail| detail.repository_conflict_run_id)
             .map(|other| (copy::AGENT_RUN_FACT_CONFLICT, short_id(other)));
-        let reason =
-            run.failure.is_some().then(|| (copy::AGENT_RUN_FACT_REASON, state_reason(run)));
+        let reason = run.failure.as_ref().map(|failure| {
+            let reason = state_reason(run);
+            let spent = matches!(
+                failure,
+                RunFailure::ModelAccountRefused { refusal: ModelKeyRefusal::SpendingLimit }
+            )
+            .then(|| tokens_label(self.tokens_of(run.run_id)));
+            let reason = match spent {
+                Some(tokens) => copy::agent_runs_spent(&reason, &tokens),
+                None => reason,
+            };
+            (copy::AGENT_RUN_FACT_REASON, reason)
+        });
+        let earlier = self.earlier_run().map(|earlier| {
+            let text = copy::agent_runs_earlier_changes(&short_id(earlier));
+            (copy::AGENT_RUN_FACT_EARLIER, text)
+        });
         [id, kind, repository]
             .into_iter()
             .chain(flow)
             .chain(conflict)
             .chain(reason)
+            .chain(earlier)
             .chain(trailing)
             .collect()
     }
@@ -1442,7 +1508,7 @@ impl AgentRunsModel {
         let parts: Vec<String> = tokens
             .map(copy::agent_runs_tokens)
             .into_iter()
-            .chain(cost.map(copy::agent_runs_cost_usd))
+            .chain(cost_label(cost, &stats.by_agent_type))
             .collect();
         (!parts.is_empty()).then(|| parts.join(copy::DOT_SEPARATOR))
     }

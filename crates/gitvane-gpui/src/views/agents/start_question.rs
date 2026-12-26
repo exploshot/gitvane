@@ -17,7 +17,8 @@ use crate::element_ids::{
     AGENT_ACCESS_ON_THIS_COMPUTER_ID,
 };
 use crate::model::{
-    AgentRunAction, AgentStartQuestion, PendingAgentStart, StartAnswer, repository_name, short_oid,
+    AgentRunAction, AgentStartQuestion, PendingAgentStart, StartAnswer, account_preference_body,
+    repository_name, short_oid,
 };
 use crate::organisms::{
     AgentAccessModal, AgentAccessOption, agent_access_modal, repository_access_options,
@@ -102,15 +103,14 @@ impl AgentsView {
                 question.can_confirm = true;
             }
             AgentStartQuestion::AccountPreference(preference) => {
-                let (options, prompt): (&[AgentAccessOption], &str) = if preference.has_subscription
-                {
-                    (&ACCOUNT_PREFERENCE_BOTH_OPTIONS, copy::ACCOUNT_PREFERENCE_BOTH_BODY)
+                let options: &[AgentAccessOption] = if preference.has_subscription {
+                    &ACCOUNT_PREFERENCE_BOTH_OPTIONS
                 } else {
-                    (&ACCOUNT_PREFERENCE_SOLO_OPTIONS, copy::ACCOUNT_PREFERENCE_SOLO_BODY)
+                    &ACCOUNT_PREFERENCE_SOLO_OPTIONS
                 };
                 question.selector = ACCOUNT_PREFERENCE_MODAL_SELECTOR;
                 question.title = copy::ACCOUNT_PREFERENCE_TITLE;
-                question.body = Some(prompt.to_owned());
+                question.body = Some(account_preference_body(preference));
                 question.options = options;
             }
         }
@@ -186,7 +186,8 @@ impl AgentsView {
             self.start_question.cancel();
             return;
         };
-        let work = self.runs_backend.set_account_preference(question.key_accounts, key_account_use);
+        let accounts = question.key_accounts.into_iter().map(|account| account.id).collect();
+        let work = self.runs_backend.set_account_preference(accounts, key_account_use);
         self.runs_job(
             RunsJob::new(
                 Some(copy::JOB_SAVING_AGENT_ACCESS),

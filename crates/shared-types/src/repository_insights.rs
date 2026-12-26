@@ -161,6 +161,8 @@ pub struct AgentTypeRunStats {
     pub measured_usage_count: u64,
     pub cost_micros_usd: Option<u64>,
     pub measured_cost_count: u64,
+    #[serde(default)]
+    pub subscription_run_count: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

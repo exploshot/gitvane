@@ -261,7 +261,7 @@ pub use agent_setup::{
 };
 pub use agent_start_question::{
     AccountPreferenceQuestion, AgentStartQuestion, AgentStartQuestionModel, PendingAgentStart,
-    StartAnswer,
+    StartAnswer, account_preference_body,
 };
 pub use agent_task_draft::{
     AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,
@@ -276,7 +276,7 @@ pub use automatic_review::{
     LoadedReview, NoteAction, NoteGroups, NoticeScope, ReviewFeed, ReviewNotice,
     ReviewSettingsAction, ReviewSettingsForm, ReviewSettingsLoad, ReviewSettingsSave,
     ReviewSettingsScope, SharedReviewFeed, announce_review_change, note_groups, note_markers,
-    note_status, review_notice,
+    note_status, review_cost_line, review_notice,
 };
 pub use bisect::{
     BisectBarAction, BisectBarView, BisectCommitRef, BisectMarkKind, BisectMarks, BisectModel,

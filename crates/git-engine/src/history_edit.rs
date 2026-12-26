@@ -87,6 +87,7 @@ pub fn preview_drop_commit(
         blockers,
         loss: None,
         branches_above: Vec::new(),
+        landed: Vec::new(),
     })
 }
 

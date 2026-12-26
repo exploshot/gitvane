@@ -257,6 +257,11 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
             &request.branch_name,
             vec![request.branch_name.clone()],
         )),
+        MutationOperation::RemoveWorktreeWithBranch { request, .. } => Some(branch_scope(
+            UndoKind::DeleteBranch,
+            &request.branch_name,
+            vec![request.branch_name.clone()],
+        )),
         MutationOperation::FastForwardBranch { request } => Some(branch_scope(
             UndoKind::Merge,
             &request.branch_name,
@@ -317,7 +322,6 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
         | MutationOperation::RemoveWorktree { .. }
         | MutationOperation::RemoveWorktreeRegistration { .. }
         | MutationOperation::WorktreeLock { .. }
-        | MutationOperation::RemoveWorktreeWithBranch { .. }
         | MutationOperation::PruneWorktrees { .. }
         | MutationOperation::StartBisect { .. }
         | MutationOperation::StepBisect { .. }

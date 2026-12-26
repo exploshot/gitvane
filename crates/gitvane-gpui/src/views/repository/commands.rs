@@ -5,8 +5,11 @@ use std::time::{Duration, SystemTime};
 
 use gitvane_core::remote_routing::is_outcome_unknown;
 use gpui::{App, AsyncApp, Context, Entity, SharedString, WeakEntity};
-use shared_errors::{Error, Result, StackRejection};
-use shared_types::{FetchRequest, JobId, PullStatus, RemoteEntry, RepositoryCommandOptions};
+use shared_errors::{Error, PUSH_NAME_MISMATCH_CODE, Result, StackRejection};
+use shared_types::{
+    FetchRequest, JobId, PullStatus, PushRefspecRequest, RefKind, RemoteEntry,
+    RepositoryCommandOptions,
+};
 use workspace_runtime::jobs::{named_job_for_request, named_job_for_scope};
 use workspace_runtime::transport::TransportResult;
 
@@ -21,8 +24,8 @@ use crate::messages::{
     MessageCentre, MessageSeverity, ToastAction, command_failure, deliver_from_task,
 };
 use crate::model::{
-    CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, command_unavailable,
-    repository_name,
+    CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, PushQuestion,
+    command_unavailable, repository_name,
 };
 use crate::organisms::RemoteHandler;
 use crate::runtime::RepositoryRuntime;
@@ -166,6 +169,41 @@ impl RepositoryView {
         });
     }
 
+    fn show_changed_target(
+        &mut self,
+        plan: &CommandPlan,
+        target: PushRefspecRequest,
+        cx: &mut Context<Self>,
+    ) {
+        self.commands.set_push_target(Ok(target));
+        if let Err(refusal) = self.commands.reopen_push(plan.skips_hooks()) {
+            self.refuse_command(refusal, cx);
+        }
+        self.warn(copy::PUSH_TARGET_CHANGED, None, cx);
+        cx.notify();
+    }
+
+    fn push_question(&self, path: &Path, plan: &CommandPlan) -> Option<PushQuestion> {
+        let RepositoryState::Ready(data) = &self.state else {
+            return None;
+        };
+        let local = data.branches.iter().find(|branch| {
+            matches!(branch.kind, RefKind::LocalBranch)
+                && Some(branch.name.as_str()) == plan.branch()
+        })?;
+        let tracked = local.upstream.as_deref().or(local.upstream_gone.as_deref())?;
+        data.remotes.iter().find_map(|remote| {
+            let upstream = tracked.strip_prefix(&remote.name)?.strip_prefix('/')?;
+            Some(PushQuestion {
+                remote: remote.name.clone(),
+                upstream: upstream.to_owned(),
+                local: local.name.clone(),
+                path: path.to_path_buf(),
+                plan: plan.clone(),
+            })
+        })
+    }
+
     pub(super) fn command_context(&self) -> Option<(Vec<RemoteEntry>, Option<String>)> {
         match &self.state {
             RepositoryState::Ready(data) => {
@@ -206,6 +244,11 @@ impl RepositoryView {
             CommandAction::TogglePrune => self.commands.toggle_prune(),
             CommandAction::ToggleTags => self.commands.toggle_tags(),
             CommandAction::ToggleNoVerify => self.commands.toggle_no_verify(),
+            CommandAction::PushAs(name) => match self.commands.answer_push_name(name) {
+                Some(Ok((path, plan))) => self.spawn_command_at(path, vec![plan], None, cx),
+                Some(Err(refusal)) => self.refuse_command(refusal, cx),
+                None => {}
+            },
             CommandAction::SetPolicy(policy) => self.commands.set_policy(policy),
             CommandAction::Close => self.commands.close(),
             CommandAction::Retry => self.reload_remotes(cx),
@@ -368,14 +411,23 @@ impl RepositoryView {
             }
             let mut settled = Vec::new();
             let mut rebased = false;
-            for plan in plans {
+            for mut plan in plans {
                 let step = TransportStep {
                     runtime: &runtime,
                     path: &path,
                     pull_job,
                     scheduler_job: scheduler_job.as_ref(),
                 };
-                let (outcome, warning) = step.run(&plan, &jobs, &messages, cx).await;
+                let (outcome, warning) = match step.aim(&mut plan).await {
+                    Ok(None) => step.run(&plan, &jobs, &messages, cx).await,
+                    Ok(Some(target)) => {
+                        if let Some(view) = this.upgrade() {
+                            view.update(cx, |view, cx| view.show_changed_target(&plan, target, cx));
+                        }
+                        break;
+                    }
+                    Err(error) => (Err(error), None),
+                };
                 rebased |= matches!(&outcome, Ok(TransportResult::Pull(pull))
                     if matches!(pull.status, PullStatus::Rebased));
                 let stop = (outcome.is_err() && plan.kind != CommandKind::Fetch)
@@ -534,6 +586,15 @@ impl RepositoryView {
                     self.explain_rejected_push(path.to_path_buf(), plan.clone(), cx);
                     return false;
                 }
+                if error.code() == PUSH_NAME_MISMATCH_CODE
+                    && let Some(question) = self.push_question(path, plan)
+                {
+                    if let Err(refusal) = self.commands.ask_push_name(question) {
+                        self.refuse_command(refusal, cx);
+                    }
+                    cx.notify();
+                    return false;
+                }
                 let remote = plan.remote().filter(|_| plan.kind == CommandKind::Fetch);
                 self.report_command_failure(plan.kind.failure(&error), remote, &error, cx);
                 error.code() == Error::HistoryStillCut.code()
@@ -569,6 +630,15 @@ struct TransportStep<'a> {
 }
 
 impl TransportStep<'_> {
+    async fn aim(&self, plan: &mut CommandPlan) -> Result<Option<PushRefspecRequest>> {
+        if !plan.follows_target() {
+            return Ok(None);
+        }
+        let branch = plan.branch().map(str::to_owned);
+        let target = self.runtime.push_target(self.path.to_path_buf(), branch).await?;
+        Ok((!plan.aim(target.clone())).then_some(target))
+    }
+
     async fn run(
         &self,
         plan: &CommandPlan,

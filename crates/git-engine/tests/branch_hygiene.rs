@@ -11,8 +11,8 @@ use git_engine::BranchHygieneLimits;
 use git2::{Oid, Repository};
 use shared_errors::Error;
 use shared_types::{
-    BranchContentEquivalence, BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict,
-    BranchWorktreeCleanliness,
+    BranchContentEquivalence, BranchContentVerdict, BranchHygieneEntry, BranchHygieneReport,
+    BranchHygieneVerdict, BranchWorktreeCleanliness,
 };
 use test_support::commit_blob_tree;
 
@@ -873,4 +873,36 @@ open('feature.txt', 'w', encoding='utf-16').write(text)" "$@"; }
         assert_eq!(cleanliness, expected, "{scenario}");
     }
     assert!(unavailable > 0 && dirty > 0 && dirty + unavailable < scenarios.len());
+}
+
+#[test]
+fn a_gone_branch_with_unclassified_content_keeps_its_unique_commits() {
+    let scratch = init_repo("hygiene-gone-unclassified");
+    let repo = &scratch.repo;
+    let root = root_commit(repo);
+    let first = commit_with_files(repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    let tip = commit_with_files(
+        repo,
+        first,
+        SECOND_FEATURE_MESSAGE,
+        &[(SECOND_FEATURE_FILE, SECOND_FEATURE_CONTENT)],
+    );
+    let base_tip = commit_with_files(repo, root, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    set_branch(repo, BASE_BRANCH, base_tip);
+    set_branch(repo, WIP_BRANCH, tip);
+    let mut config = repo.config().unwrap();
+    config.set_str(&format!("branch.{WIP_BRANCH}.remote"), REMOTE_NAME).unwrap();
+    config.set_str(&format!("branch.{WIP_BRANCH}.merge"), GONE_MERGE_REF).unwrap();
+    let bounded = BranchHygieneLimits::bounded(MAX_BRANCHES, MAX_WORKTREES, 1).unwrap();
+
+    let report = classify_local_branches(scratch.path(), BASE_BRANCH, bounded).unwrap();
+
+    assert!(matches!(
+        &entry(&report, WIP_BRANCH).verdict,
+        BranchHygieneVerdict::Gone {
+            content: BranchContentVerdict::Unclassified { .. },
+            unique_content: Some(_),
+            ..
+        }
+    ));
 }

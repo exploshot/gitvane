@@ -168,9 +168,11 @@ fn people(
     if !offer.repository.can_write {
         return muted_text(copy::pull_request_people_need_write(&offer.repository.full_path));
     }
+    let no_labels = |why: &'static str| labeled_input(copy::NEW_PR_LABELS_FIELD, muted_text(why));
     let labels = match &offer.labels {
+        Ok(found) if found.is_empty() => no_labels(copy::NEW_PR_NO_LABELS),
         Ok(_) => labels(form, on_action),
-        Err(_) => muted_text(copy::NEW_PR_LABELS_UNAVAILABLE),
+        Err(_) => no_labels(copy::NEW_PR_LABELS_UNAVAILABLE),
     };
     layout::row(layout::NORMAL)
         .items_start()
@@ -204,6 +206,7 @@ fn reviewers(form: &NewPullRequestForm, on_action: &ActionHandler<NewPullRequest
     chosen(
         (copy::NEW_PR_REVIEWERS_FIELD, NEW_PR_REVIEWER_REMOVE_PREFIX, NEW_PR_REVIEWER_CHIPS_ID),
         form.reviewers(),
+        form.reviewer_unmatched().then_some(copy::NEW_PR_NO_REVIEWER_MATCH),
         NewPullRequestAction::RemoveReviewer,
         on_action,
     )
@@ -236,6 +239,7 @@ fn labels(form: &NewPullRequestForm, on_action: &ActionHandler<NewPullRequestAct
     chosen(
         (copy::NEW_PR_LABELS_FIELD, NEW_PR_LABEL_REMOVE_PREFIX, NEW_PR_LABEL_CHIPS_ID),
         form.labels(),
+        None,
         NewPullRequestAction::RemoveLabel,
         on_action,
     )
@@ -245,20 +249,25 @@ fn labels(form: &NewPullRequestForm, on_action: &ActionHandler<NewPullRequestAct
 fn chosen(
     (title, remove_prefix, chips_id): (&'static str, &'static str, &'static str),
     names: &[String],
+    note: Option<&'static str>,
     remove: fn(String) -> NewPullRequestAction,
     on_action: &ActionHandler<NewPullRequestAction>,
 ) -> Div {
-    let chips = layout::wrap(layout::NORMAL).children(names.iter().map(|name| {
-        layout::inline(layout::COMPACT)
-            .child(muted_text(name.clone()).max_w(px(theme::NEW_PR_CHIP_NAME_WIDTH_PX)).truncate())
-            .child(icon_button(
-                verdict_id(remove_prefix, name),
-                IconName::Minus,
-                copy::NEW_PR_REMOVE,
-                IconButtonKind::Compact,
-                action_press_if(true, on_action, remove(name.clone())),
-            ))
-    }));
+    let chips = layout::wrap(layout::NORMAL)
+        .children(names.iter().map(|name| {
+            layout::inline(layout::COMPACT)
+                .child(
+                    muted_text(name.clone()).max_w(px(theme::NEW_PR_CHIP_NAME_WIDTH_PX)).truncate(),
+                )
+                .child(icon_button(
+                    verdict_id(remove_prefix, name),
+                    IconName::Minus,
+                    copy::NEW_PR_REMOVE,
+                    IconButtonKind::Compact,
+                    action_press_if(true, on_action, remove(name.clone())),
+                ))
+        }))
+        .children(note.map(muted_text));
     layout::column(layout::COMPACT).child(
         layout::inline(layout::NORMAL)
             .h(px(theme::sized(theme::CONTROL_H_SM_PX)))

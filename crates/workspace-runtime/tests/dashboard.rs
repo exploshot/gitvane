@@ -104,6 +104,7 @@ fn branch(name: &str, kind: RefKind, is_head: bool, upstream: Option<&str>) -> B
         target_sha: "a".repeat(40),
         is_head,
         upstream: upstream.map(str::to_owned),
+        upstream_gone: None,
         ahead: 2,
         behind: 1,
     }

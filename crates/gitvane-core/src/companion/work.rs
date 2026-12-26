@@ -625,7 +625,9 @@ fn pulled(status: PullStatus, reason: Option<PullRefusalReason>) -> Result<()> {
         | PullStatus::Rebased => return Ok(()),
         PullStatus::Paused | PullStatus::Cancelled => CompanionRejection::RepositoryOutcomeUnknown,
         PullStatus::Refused => match reason {
-            Some(PullRefusalReason::MissingUpstream) => CompanionRejection::NoUpstream,
+            Some(PullRefusalReason::MissingUpstream | PullRefusalReason::UpstreamGone) => {
+                CompanionRejection::NoUpstream
+            }
             Some(PullRefusalReason::DetachedHead) => CompanionRejection::DetachedHead,
             Some(PullRefusalReason::DirtyWorktree) => CompanionRejection::LocalChangesInTheWay,
             Some(PullRefusalReason::OperationInProgress) => CompanionRejection::OperationInProgress,

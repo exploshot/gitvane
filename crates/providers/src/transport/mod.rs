@@ -977,16 +977,27 @@ fn provider_message(body: &[u8]) -> Option<String> {
 
 fn refusal_text(value: &Value) -> Option<String> {
     let field = value.get("message").or_else(|| value.get("error"))?;
-    let text = match field.as_str() {
+    let mut text = match field.as_str() {
         Some(text) => text.to_owned(),
         None => field.to_string(),
     };
+    let entries = value.get("errors").and_then(Value::as_array);
+    for entry in entries.into_iter().flatten().filter_map(refusal_entry) {
+        text = format!("{text}: {entry}");
+    }
     Some(
         text.chars()
             .filter(|character| !character.is_control() && !is_bidi_control(*character))
             .take(WRITE_REFUSAL_DETAIL_MAX_CHARS)
             .collect(),
     )
+}
+
+fn refusal_entry(entry: &Value) -> Option<String> {
+    match entry.as_str().or_else(|| entry.get("message")?.as_str()) {
+        Some(text) => Some(text.to_owned()),
+        None => Some(format!("{} {}", entry.get("field")?.as_str()?, entry.get("code")?.as_str()?)),
+    }
 }
 
 fn missing_native_stack(response: &HttpResponse) -> Result<bool> {

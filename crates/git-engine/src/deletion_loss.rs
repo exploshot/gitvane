@@ -8,6 +8,7 @@ use shared_errors::{Error, Result};
 use shared_types::{DeletionLoss, DestructiveOperation, OperationConsequence};
 
 use crate::branch_containment::range_walk;
+use crate::branch_hygiene::landed_note;
 use crate::checkout::{branch_merge_status, remote_branch_merge_status};
 use crate::consequences::MAX_CONSEQUENCE_ENTRIES;
 use crate::discard::unsavable_count;
@@ -95,10 +96,17 @@ fn branches(
         let branch = repo.find_branch(&lookup, kind).map_err(failed)?;
         let tip = branch.get().peel_to_commit().map_err(failed)?.id();
         tips.push(tip);
-        let one = match remote {
+        let mut one = match remote {
             Some(_) => remote_branch_merge_status(repo, tip, &full_name, OPERATION)?,
             None => branch_merge_status(repo, &branch, OPERATION)?.0,
         };
+        if remote.is_none()
+            && one == Some(false)
+            && let Some(note) = landed_note(repo, name)?
+        {
+            preview.landed.push(note);
+            one = Some(true);
+        }
         merged = match (merged, one) {
             (Some(false), _) | (_, Some(false)) => Some(false),
             (Some(true), Some(true)) => Some(true),

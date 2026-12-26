@@ -293,6 +293,7 @@ pub fn reset_hard_consequence(
         blockers: Vec::new(),
         loss: None,
         branches_above: Vec::new(),
+        landed: Vec::new(),
     })
 }
 

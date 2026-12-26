@@ -242,6 +242,7 @@ pub fn revert_commit_consequence(
         blockers,
         loss: None,
         branches_above: Vec::new(),
+        landed: Vec::new(),
     })
 }
 

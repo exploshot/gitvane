@@ -1050,3 +1050,27 @@ fn removing_a_worktree_keeps_its_backup_when_an_old_ledger_entry_is_unreadable()
     assert_eq!(restored.status, shared_types::DiscardRestoreStatus::Applied);
     assert_eq!(std::fs::read_to_string(fixture.path.join(README_FILE)).unwrap(), "local change\n");
 }
+
+#[test]
+fn a_squash_landed_worktree_branch_is_removable_and_its_commits_are_counted() {
+    let fixture = build_fixture("remove-landed");
+    let worktree_path = add_feature_worktree(&fixture);
+    let linked = Repository::open(&worktree_path).unwrap();
+    for (repo, message) in [(&linked, "work"), (&fixture.repo, "work (#7)")] {
+        test_support::commit_path(repo, AHEAD_FILE, "ahead\n", message, &test_signature());
+    }
+    let preview = git_engine::preview_worktree_removal_with_branch(
+        repo_path(&fixture),
+        &removal_request(&worktree_path),
+    )
+    .unwrap();
+    assert_eq!((preview.discarded_commits.len(), preview.landed.len()), (1, 1));
+    git_engine::remove_worktree_with_branch(
+        repo_path(&fixture),
+        &removal_request(&worktree_path),
+        0,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_err());
+}

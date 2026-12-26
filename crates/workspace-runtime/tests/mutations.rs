@@ -1070,3 +1070,42 @@ async fn continuing_an_integration_rebase_checks_the_sequencer_checkout() {
 
     assert!(matches!(refused, Err(Error::ConflictMarkers { .. })), "{refused:?}");
 }
+
+#[tokio::test]
+async fn removing_a_worktree_with_its_branch_can_be_undone_for_the_branch() {
+    let (_root, path, scope, scheduler) = fixture();
+    let repository = git2::Repository::open(&path).unwrap();
+    let head = repository.head().unwrap().peel_to_commit().unwrap();
+    let add = MutationOperation::AddWorktree {
+        name: "linked".into(),
+        worktree_path: "linked".into(),
+        branch_name: "topic".into(),
+        placement: git_engine::WorktreePlacement::ContainedInRepository,
+    };
+    let added = execute_mutation(Arc::clone(&scope), &scheduler, path.clone(), add, None)
+        .await
+        .unwrap()
+        .into_add_worktree()
+        .unwrap();
+    let remove = MutationOperation::RemoveWorktreeWithBranch {
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: Vec::new(),
+        request: shared_types::WorktreeRemoveWithBranchRequest {
+            worktree_path: added.worktree.path,
+            branch_name: "topic".into(),
+        },
+        force: 0,
+    };
+    execute_mutation(Arc::clone(&scope), &scheduler, path.clone(), remove, None).await.unwrap();
+    let request = shared_types::UndoRequest {
+        entry_id: None,
+        expected_entry_oid: None,
+        confirm_published: false,
+    };
+    let undo = MutationOperation::Undo { request };
+
+    execute_mutation(scope, &scheduler, path, undo, None).await.unwrap();
+
+    let restored = repository.find_branch("topic", git2::BranchType::Local).unwrap();
+    assert_eq!(restored.get().target(), Some(head.id()));
+}

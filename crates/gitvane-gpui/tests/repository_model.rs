@@ -24,6 +24,7 @@ fn branch(name: &str, kind: RefKind, remote: Option<&str>, head: bool, ahead: u3
         target_sha: "0".repeat(40),
         is_head: head,
         upstream: None,
+        upstream_gone: None,
         ahead,
         behind: 0,
     }

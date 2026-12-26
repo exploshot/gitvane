@@ -51,6 +51,7 @@ pub fn branch(name: &str, is_head: bool, oid: &str) -> shared_types::BranchRef {
         target_sha: oid.to_owned(),
         is_head,
         upstream: None,
+        upstream_gone: None,
         ahead: 0,
         behind: 0,
     }

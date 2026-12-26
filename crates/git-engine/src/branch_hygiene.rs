@@ -25,6 +25,7 @@ use crate::stack_merge_detection::{
     BoundedCommitWalk, PreparedUpstreamHistory, StackMergeDetector, UpstreamContentContainment,
     UpstreamHistory, WalkedCommit,
 };
+use crate::validation::validated_oid;
 use crate::worktrees::{current_worktree_path, directory_missing, list_worktrees};
 
 pub const BRANCH_HYGIENE_MAX_BRANCHES: usize = 5_000;
@@ -33,6 +34,8 @@ pub const BRANCH_HYGIENE_MAX_WALK_COMMITS: usize = 5_000;
 pub const BRANCH_REMOVAL_BACKUP_REF_PREFIX: &str = "refs/ngg/branch-removal/";
 
 const OPERATION: &str = "branch_hygiene";
+const LANDED_HEAD_BASE: &str = "HEAD";
+const SHORT_OID_LENGTH: usize = 7;
 const CLASSIFIER_REVISION: u32 = 1;
 const GRAFTS_PATH: &str = "info/grafts";
 const WORKTREE_ADMIN_TIME_OPERATION: &str = "worktree_admin_time";
@@ -255,6 +258,55 @@ pub struct LocalBranchScan {
     unresolved: Vec<UnresolvedBranch>,
     bindings: BTreeMap<String, Vec<BranchWorktreeBinding>>,
     limits: BranchHygieneLimits,
+}
+
+pub(crate) fn landed_note(
+    repository: &Repository,
+    branch_name: &str,
+) -> Result<Option<String>, Error> {
+    let failed = |err| git_err(OPERATION, err);
+    let Some(path) = repository.workdir().and_then(Path::to_str) else {
+        return Ok(None);
+    };
+    let defaults = crate::branches::default_branch_names(repository)?;
+    let mut bases = vec![LANDED_HEAD_BASE.to_owned()];
+    for remote in repository.branches(Some(BranchType::Remote)).map_err(failed)? {
+        let (remote, _) = remote.map_err(failed)?;
+        let name = remote.get().name().map_err(failed)?;
+        let short = name
+            .strip_prefix(REMOTE_BRANCH_REF_PREFIX)
+            .and_then(|tail| tail.split_once(REMOTE_PATH_SEPARATOR));
+        if short.is_some_and(|(_, short)| defaults.iter().any(|default| default == short)) {
+            bases.push(name.to_owned());
+        }
+    }
+    for base in bases {
+        let evidence =
+            match classify_local_branch(path, &base, branch_name, BranchHygieneLimits::standard())?
+            {
+                BranchHygieneVerdict::Landed { evidence }
+                | BranchHygieneVerdict::Gone {
+                    content: BranchContentVerdict::Landed { evidence },
+                    ..
+                } => evidence,
+                _ => continue,
+            };
+        let Some(landing) = evidence.matched.last() else {
+            continue;
+        };
+        let oid = &landing.upstream_commit_oid;
+        let commit = repository.find_commit(validated_oid(oid)?).map_err(failed)?;
+        let message = String::from_utf8_lossy(commit.message_bytes());
+        let subject: String = message.lines().take(1).collect();
+        let merge = match evidence.equivalence {
+            BranchContentEquivalence::PatchIdentity => "rebase merge",
+            _ => "squash merge",
+        };
+        return Ok(Some(format!(
+            "{branch_name} landed by {merge} as {oid:.SHORT_OID_LENGTH$} \"{subject}\"."
+        )));
+    }
+    Ok(None)
 }
 
 pub fn scan_local_branches(
@@ -555,8 +607,8 @@ fn classify_listed_branch(
     }
 }
 
-fn is_diverged_from_base(content: &BranchContentVerdict) -> bool {
-    matches!(content, BranchContentVerdict::Diverged { .. })
+fn is_contained_in_base(content: &BranchContentVerdict) -> bool {
+    matches!(content, BranchContentVerdict::Landed { .. } | BranchContentVerdict::Superseded { .. })
 }
 
 fn gone_unique_content(
@@ -564,7 +616,7 @@ fn gone_unique_content(
     branch: &ListedBranch,
     content: &BranchContentVerdict,
 ) -> Result<Option<BranchGoneUniqueContentEvidence>, Error> {
-    if !is_diverged_from_base(content) {
+    if is_contained_in_base(content) {
         return Ok(None);
     }
     if branch_tip_reachable_from_other_ref(repository, branch)? {

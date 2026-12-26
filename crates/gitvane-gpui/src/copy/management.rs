@@ -516,7 +516,10 @@ pub fn blocker_checked_out_elsewhere(worktree_path: &str) -> String {
 }
 
 pub fn blocker_unmerged(branch_name: &str, checked_ref: &str) -> String {
-    format!("{branch_name} is not merged into {checked_ref}.")
+    format!(
+        "{branch_name} is not merged into {checked_ref}. Merge it first, or remove only the \
+         worktree and keep the branch."
+    )
 }
 
 pub fn blocker_outside_rewritable_range(oid: &str) -> String {

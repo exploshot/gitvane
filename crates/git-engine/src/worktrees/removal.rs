@@ -799,6 +799,9 @@ pub fn preview_worktree_removal_with_branch(
         blockers,
         loss: None,
         branches_above: Vec::new(),
+        landed: crate::branch_hygiene::landed_note(&repo, &request.branch_name)?
+            .into_iter()
+            .collect(),
     })
 }
 
@@ -935,6 +938,7 @@ fn worktree_removal_blockers(
     let branch_name = branch_name.to_string();
     match merged {
         Some(true) => {}
+        Some(false) if crate::branch_hygiene::landed_note(repo, &branch_name)?.is_some() => {}
         Some(false) => {
             blockers.push(ConsequenceBlocker::BranchUnmerged { branch_name, checked_ref });
         }

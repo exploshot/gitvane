@@ -602,3 +602,42 @@ fn branch_delete_preserves_branch_rebasing_in_missing_detached_worktree() {
     std::fs::create_dir_all(fixture.local.path().join(LEFTOVER_SNAPSHOT)).unwrap();
     delete(&fixture, TOPIC, true).unwrap();
 }
+
+fn squash_topic_into_head(fixture: &BareRemoteFixture) -> Oid {
+    let repo = &fixture.local;
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    let base = repo.head().unwrap().peel_to_commit().unwrap();
+    let mut builder = repo.treebuilder(Some(&base.tree().unwrap())).unwrap();
+    builder.insert(OTHER_FILE, repo.blob(b"topic\n").unwrap(), 0o100644).unwrap();
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let topic = repo
+        .commit(Some(TOPIC_REF), &signature, &signature, "topic work", &tree, &[&base])
+        .unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, "topic work (#7)", &tree, &[&base]).unwrap();
+    topic
+}
+
+#[test]
+fn a_squash_merged_branch_counts_as_merged_and_can_be_deleted() {
+    let fixture = BareRemoteFixture::new("squash-landed");
+    squash_topic_into_head(&fixture);
+    let names = [TOPIC.to_owned()];
+    assert!(unmerged_branches(repo_path(&fixture), &names, &|| Ok(())).unwrap().is_empty());
+    delete(&fixture, TOPIC, false).unwrap();
+}
+
+#[test]
+fn a_commit_after_the_squash_keeps_the_branch() {
+    let fixture = BareRemoteFixture::new("squash-then-more");
+    let squashed = squash_topic_into_head(&fixture);
+    let repo = &fixture.local;
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    let parent = repo.find_commit(squashed).unwrap();
+    let mut builder = repo.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+    builder.insert("only-here.txt", repo.blob(b"more\n").unwrap(), 0o100644).unwrap();
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    repo.commit(Some(TOPIC_REF), &signature, &signature, "more", &tree, &[&parent]).unwrap();
+    let names = [TOPIC.to_owned()];
+    assert_eq!(unmerged_branches(repo_path(&fixture), &names, &|| Ok(())).unwrap(), [TOPIC]);
+    assert!(matches!(delete(&fixture, TOPIC, false), Err(Error::BranchMutationRefused { .. })));
+}

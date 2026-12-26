@@ -708,7 +708,7 @@ pub use settings::{
 };
 pub use shell_chrome::{
     ChromeAction, HostLookupReports, RemoteHealth, RemoteHealthBoard, ShellHistory, TabStatus,
-    WindowControlAction, reconnected_repository,
+    WindowControlAction, reconnected_repository, shares_remote_host,
 };
 pub use shell_entries::{RepositoryDisplay, repository_display};
 pub use sidebar_focus::{

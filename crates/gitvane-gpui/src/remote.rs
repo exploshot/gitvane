@@ -91,7 +91,7 @@ pub struct RemoteRuntime {
     host_specs_probe: HostSpecsProbe,
     resource_dir_failure: Option<String>,
     known_hosts_failure: Option<String>,
-    _reconnect: ReconnectSupervision,
+    reconnect: ReconnectSupervision,
 }
 
 impl RemoteRuntime {
@@ -145,7 +145,7 @@ impl RemoteRuntime {
             host_specs_probe,
             resource_dir_failure,
             known_hosts_failure: None,
-            _reconnect: reconnect,
+            reconnect,
         }
     }
 
@@ -246,6 +246,10 @@ impl RemoteRuntime {
         });
         let subscription = self.session(endpoint)?.subscribe_worker_output(send)?;
         Ok(WorkerOutput { subscription, events })
+    }
+
+    pub fn reconnection(&self) -> &ReconnectSupervision {
+        &self.reconnect
     }
 
     pub fn subscribe_repository_events(&self) -> RepositoryEvents {

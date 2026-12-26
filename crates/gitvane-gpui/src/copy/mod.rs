@@ -76,7 +76,9 @@ mod undo;
 mod working_tree;
 mod worktrees_modal;
 
-use shared_types::remote_connect::{RemoteLossCause, RemoteLossLimit, RemoteLossSide};
+use shared_types::remote_connect::{
+    ReconnectRefusal, RemoteLossCause, RemoteLossLimit, RemoteLossSide,
+};
 
 pub use accounts::*;
 pub use agent_channels::*;
@@ -193,6 +195,24 @@ pub const REMOTE_RUNTIME_UNAVAILABLE: &str =
     "No remote connection is available to restart the watcher";
 pub const REMOTE_WATCH_STOPPED: &str = "Remote repository changes are no longer tracked";
 pub const REMOTE_CONNECTION_LOST: &str = "Remote connection lost";
+pub const REMOTE_RECONNECT: &str = "Reconnect";
+pub fn reconnect_refused(refusal: ReconnectRefusal) -> &'static str {
+    match refusal {
+        ReconnectRefusal::HostKeyChanged => {
+            "The host key changed. Check that this is the right computer, correct known_hosts, \
+             then reconnect"
+        }
+        ReconnectRefusal::HostKeyUnverified => {
+            "The host key could not be verified. Accept it with ssh in a terminal, then reconnect"
+        }
+        ReconnectRefusal::SignInRefused => {
+            "Sign-in was refused. Unlock or add your SSH key, then reconnect"
+        }
+        ReconnectRefusal::Other => {
+            "The connection could not be restored. Resolve the cause below, then reconnect"
+        }
+    }
+}
 pub fn remote_loss_detail(cause: &RemoteLossCause) -> String {
     let side = match cause.side {
         RemoteLossSide::TunnelSsh => "The SSH tunnel ended",

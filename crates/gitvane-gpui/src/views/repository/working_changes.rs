@@ -1,3 +1,4 @@
+use gitvane_core::remote_routing::is_outcome_unknown;
 use shared_types::commit_suggestion::CommitSuggestionHintKind;
 
 use super::*;
@@ -313,6 +314,7 @@ impl RepositoryView {
         let target = self.working_target();
         let path = self.shown_path();
         let retry_operations = operations.clone();
+        let expected = action.and_then(|action| self.expected_commit(&path, action));
         let running = self.runtime.mutate_all(path.clone(), operations);
         self.spawn_tracked(job, running, cx, move |view, outcome, cx| {
             view.load_undo_steps(cx);
@@ -332,6 +334,9 @@ impl RepositoryView {
                         );
                     }
                     view.finish_mutation(action, path, cx);
+                }
+                Err(error) if action.is_some() && is_outcome_unknown(&error) => {
+                    view.hold_interrupted(expected, copy::COMMIT_UNSETTLED, cx);
                 }
                 Err(error) => {
                     let prompt = save_required_mutation(

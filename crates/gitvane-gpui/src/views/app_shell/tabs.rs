@@ -319,6 +319,22 @@ impl AppShell {
         self.attach_reviews(cx);
         self.show_tabs(cx);
         self.persist_tabs(cx);
+        self.abandon_closed_reconnects(cx);
+    }
+
+    fn abandon_closed_reconnects(&self, cx: &mut Context<Self>) {
+        let Some(remote) = self.remote_runtime() else { return };
+        let abandoned = remote.reconnection().abandon_unless(|lost| {
+            self.tabs
+                .tabs()
+                .iter()
+                .filter_map(OpenRepository::path)
+                .any(|open| crate::model::shares_remote_host(lost, open))
+        });
+        for session in abandoned {
+            let key = MessageKey::bare(session, MessageKind::RemoteConnectionLost);
+            self.messages.update(cx, |messages, cx| messages.dismiss_key(&key, cx));
+        }
     }
 
     fn report_host_lookups(&mut self, cx: &mut Context<Self>) {

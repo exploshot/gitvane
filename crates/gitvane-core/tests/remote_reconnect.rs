@@ -4,15 +4,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gitvane_core::remote_reconnect::{
-    Intents, RECONNECT_ATTEMPTS, ReconnectSupervision, ReconnectTarget, catalog_key,
+    Intents, RECONNECT_MAX_DELAY, ReconnectSupervision, ReconnectTarget, catalog_key,
 };
 use gitvane_core::remote_reopen::SessionFuture;
 use gitvane_core::remote_repository_events::{RepositoryEventHub, RepositoryEvents};
 use shared_errors::{RemoteConnectError, RemoteConnectPhase};
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
 use shared_types::remote_connect::{
-    RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason, RemoteRepositoryEvent,
-    RemoteRepositoryEventKind,
+    ReconnectRefusal, RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason,
+    RemoteRepositoryEvent, RemoteRepositoryEventKind,
 };
 use shared_types::remote_protocol::{
     HandshakeNonce, JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId,
@@ -138,11 +138,10 @@ async fn transport_loss_announces_reconnecting_then_reconnected() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn exhausted_reconnect_republishes_the_original_disconnect() {
-    let failures = (0..RECONNECT_ATTEMPTS)
-        .map(|_| Err(RemoteConnectError::Exited { phase: RemoteConnectPhase::Launch, code: None }))
-        .collect();
-    let target = ScriptedTarget::new(failures);
+async fn a_refused_sign_in_says_why_and_is_not_tried_again() {
+    let refused =
+        RemoteConnectError::AuthenticationRefused { phase: RemoteConnectPhase::Authentication };
+    let target = ScriptedTarget::new(vec![Err(refused)]);
     let mut supervised = supervised(&target);
     supervised.hub.publish(&supervised.lost).unwrap();
     let mut seen = Vec::new();
@@ -150,7 +149,10 @@ async fn exhausted_reconnect_republishes_the_original_disconnect() {
         seen.push(next_event(&mut supervised.observed).await);
     }
     assert!(seen.len() >= 3);
-    assert!(matches!(seen[1].event(), RemoteRepositoryEventKind::Reconnecting));
-    assert!(matches!(seen[2].event(), RemoteRepositoryEventKind::Disconnected { .. }));
-    assert_eq!(target.calls.load(Ordering::SeqCst), RECONNECT_ATTEMPTS);
+    assert!(matches!(
+        seen[2].event(),
+        RemoteRepositoryEventKind::ReconnectFailed { refusal: ReconnectRefusal::SignInRefused, .. }
+    ));
+    tokio::time::sleep(RECONNECT_MAX_DELAY * 3).await;
+    assert_eq!(target.calls.load(Ordering::SeqCst), 1);
 }

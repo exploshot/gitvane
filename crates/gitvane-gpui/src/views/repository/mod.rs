@@ -216,6 +216,7 @@ mod history_sidebar;
 mod host;
 mod insights;
 mod integrations;
+mod interrupted;
 mod issue_pill;
 mod issues;
 mod lfs_push;

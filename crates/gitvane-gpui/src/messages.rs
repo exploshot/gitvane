@@ -336,6 +336,7 @@ pub enum MessageKind {
     LfsDownloadFailed,
     TerminalInputRejected,
     KeychainUnavailable,
+    InterruptedWrite,
 }
 
 impl MessageKind {
@@ -994,11 +995,11 @@ impl MessageCentre {
         &mut self,
         key: MessageKey,
         summary: impl Into<SharedString>,
-        detail: String,
+        detail: impl Into<Option<String>>,
         action: ToastAction,
         cx: &mut Context<Self>,
     ) {
-        let detail = Some(escape_control(&detail));
+        let detail = detail.into().map(|detail| escape_control(&detail));
         let origin = MessageOrigin::keyed(key, None);
         self.publish(origin, MessageSeverity::Error, summary.into(), detail, Some(action), cx);
     }

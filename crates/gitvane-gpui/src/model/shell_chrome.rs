@@ -106,7 +106,8 @@ impl RemoteHealthBoard {
             RemoteRepositoryEventKind::Reconnecting => {
                 self.observed.insert(endpoint.to_owned(), RemoteHealth::Reconnecting);
             }
-            RemoteRepositoryEventKind::Disconnected { .. } => {
+            RemoteRepositoryEventKind::Disconnected { .. }
+            | RemoteRepositoryEventKind::ReconnectFailed { .. } => {
                 self.observed.insert(endpoint.to_owned(), RemoteHealth::Disconnected);
             }
             RemoteRepositoryEventKind::Reconnected { catalog } => {
@@ -137,6 +138,16 @@ impl RemoteHealthBoard {
     pub fn health(&self, path: &Path) -> Option<RemoteHealth> {
         path.to_str().and_then(|endpoint| self.observed.get(endpoint)).copied()
     }
+}
+
+pub fn shares_remote_host(lost: &str, open: &Path) -> bool {
+    matches!(
+        (open.to_str().map(parse_repository_endpoint), parse_repository_endpoint(lost)),
+        (
+            Some(Ok(RepositoryEndpoint::Remote { host: open, .. })),
+            Ok(RepositoryEndpoint::Remote { host: lost, .. }),
+        ) if open == lost
+    )
 }
 
 pub fn reconnected_repository(

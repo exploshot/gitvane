@@ -653,6 +653,7 @@ impl AppShell {
         }
         for (index, path) in replacements {
             self.retire_tab_messages(index, cx);
+            self.carry_draft(index, &path, cx);
             let open = self.tabs.get_mut(index).ok_or_else(|| {
                 gitvane_core::live_jobs::connection_failure(
                     shared_errors::RemoteConnectError::InvalidEvent,
@@ -664,19 +665,38 @@ impl AppShell {
         Ok(())
     }
 
+    fn carry_draft(&self, index: usize, successor: &Path, cx: &mut Context<Self>) {
+        let Some(open) = self.tabs.get(index) else { return };
+        if let Some(view) = open.view() {
+            view.update(cx, |view, _| view.release_draft());
+        }
+        if let Some(previous) = open.path() {
+            self.drafts.borrow_mut().relocate(previous, successor);
+        }
+    }
+
     fn report_connection_loss(&self, event: &RemoteRepositoryEvent, cx: &mut Context<Self>) {
-        let RemoteRepositoryEventKind::Disconnected {
-            reason: RemoteDisconnectReason::TransportLost,
-            cause,
-        } = event.event()
-        else {
-            return;
+        let session = event.session_id().as_str().to_owned();
+        let key = MessageKey::bare(&session, MessageKind::RemoteConnectionLost);
+        let (summary, detail) = match event.event() {
+            RemoteRepositoryEventKind::Disconnected {
+                reason: RemoteDisconnectReason::TransportLost,
+                cause,
+            } => (copy::REMOTE_CONNECTION_LOST, cause.as_ref().map(copy::remote_loss_detail)),
+            RemoteRepositoryEventKind::ReconnectFailed { refusal, detail } => {
+                (copy::reconnect_refused(*refusal), Some(detail.clone()))
+            }
+            RemoteRepositoryEventKind::Reconnected { .. } => {
+                return self.messages.update(cx, |messages, cx| messages.dismiss_key(&key, cx));
+            }
+            _ => return,
         };
-        let session = event.session_id().as_str();
-        let key = MessageKey::bare(session, MessageKind::RemoteConnectionLost);
-        let detail = cause.as_ref().map(copy::remote_loss_detail);
+        let Some(remote) = self.remote_runtime() else { return };
+        let action = ToastAction::new(copy::REMOTE_RECONNECT, move |_, _| {
+            remote.reconnection().retry_now(&session)
+        });
         self.messages.update(cx, |messages, cx| {
-            messages.push_keyed(key, copy::REMOTE_CONNECTION_LOST, detail, cx)
+            messages.push_keyed_with_action(key, summary, detail, action, cx)
         });
     }
 

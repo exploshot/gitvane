@@ -6,20 +6,21 @@ use std::time::Duration;
 
 use crate::recover_lock;
 use providers_remote::Cancellation;
-use shared_errors::RemoteConnectError;
+use shared_errors::{Error, RemoteConnectError};
 use shared_types::remote_connect::{
-    RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason, RemoteRepositoryEvent,
-    RemoteRepositoryEventKind,
+    ReconnectRefusal, RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason,
+    RemoteRepositoryEvent, RemoteRepositoryEventKind,
 };
 use tokio::runtime::Handle;
-use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
+use tokio::sync::{Notify, mpsc};
+use tokio::task::{JoinHandle, JoinSet};
 
 use crate::remote_reopen::SessionFuture;
 use crate::remote_repository_events::{RepositoryEventHub, RepositoryEventSubscription};
 
-pub const RECONNECT_ATTEMPTS: usize = 3;
 pub const RECONNECT_DELAY: Duration = Duration::from_millis(500);
+pub const RECONNECT_MAX_DELAY: Duration = Duration::from_secs(60);
+const RECONNECT_DOUBLINGS: u32 = 7;
 pub const RECONNECT_EVENT_CAPACITY: usize = 16;
 pub const MAX_PENDING_RECONNECT_EVENTS: usize = RECONNECT_EVENT_CAPACITY * 2;
 
@@ -53,13 +54,37 @@ pub fn catalog_key(catalog: &RemoteConnectionCatalog) -> SessionKey {
 }
 
 pub fn reconnectable(error: &RemoteConnectError) -> bool {
-    matches!(
-        error.without_diagnostics(),
+    match error.without_diagnostics() {
+        RemoteConnectError::CleanupFailed { primary, .. } => reconnectable(primary),
         RemoteConnectError::Io { .. }
-            | RemoteConnectError::Timeout { .. }
-            | RemoteConnectError::Exited { .. }
-            | RemoteConnectError::SessionFailed { .. }
-    )
+        | RemoteConnectError::Timeout { .. }
+        | RemoteConnectError::Exited { .. }
+        | RemoteConnectError::SessionFailed { .. }
+        | RemoteConnectError::HostUnreachable { .. }
+        | RemoteConnectError::LauncherExited
+        | RemoteConnectError::Tunnel(_)
+        | RemoteConnectError::Protocol(Error::RemotePeerClosed) => true,
+        _ => false,
+    }
+}
+
+fn refusal(error: &RemoteConnectError) -> ReconnectRefusal {
+    match error.without_diagnostics() {
+        RemoteConnectError::CleanupFailed { primary, .. } => refusal(primary),
+        RemoteConnectError::HostKeyChanged { .. } => ReconnectRefusal::HostKeyChanged,
+        RemoteConnectError::HostKeyUnverified { .. } => ReconnectRefusal::HostKeyUnverified,
+        RemoteConnectError::AuthenticationRefused { .. } => ReconnectRefusal::SignInRefused,
+        _ => ReconnectRefusal::Other,
+    }
+}
+
+pub fn reconnect_delay(failed: u32) -> Duration {
+    match failed.checked_sub(1) {
+        None => Duration::ZERO,
+        Some(doublings) => RECONNECT_DELAY
+            .saturating_mul(1 << doublings.min(RECONNECT_DOUBLINGS))
+            .min(RECONNECT_MAX_DELAY),
+    }
 }
 
 pub struct ReconnectQueue<T> {
@@ -278,39 +303,6 @@ pub async fn drain_reconnects<F, Fut>(
     }
 }
 
-pub enum ReconnectOutcome<C> {
-    Connected(C),
-    Exhausted,
-    Failed(RemoteConnectError),
-    Stopped,
-}
-
-pub async fn drive_reconnect<C, F, Fut>(
-    stop: &Cancellation,
-    halted: impl Fn() -> bool,
-    mut connect: F,
-) -> ReconnectOutcome<C>
-where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = ConnectResult<C>>,
-{
-    for attempt in 0..RECONNECT_ATTEMPTS {
-        if stop.requested() || halted() {
-            return ReconnectOutcome::Stopped;
-        }
-        tokio::select! {
-            _ = stop.cancelled() => return ReconnectOutcome::Stopped,
-            _ = tokio::time::sleep(RECONNECT_DELAY * attempt as u32) => {}
-        }
-        match connect().await {
-            Ok(connected) => return ReconnectOutcome::Connected(connected),
-            Err(error) if reconnectable(&error) => {}
-            Err(error) => return ReconnectOutcome::Failed(error),
-        }
-    }
-    ReconnectOutcome::Exhausted
-}
-
 pub trait ReconnectTarget: Send + Sync + 'static {
     fn reconnect<'a>(
         &'a self,
@@ -319,8 +311,23 @@ pub trait ReconnectTarget: Send + Sync + 'static {
     ) -> SessionFuture<'a, RemoteConnectionCatalog>;
 }
 
+#[derive(Default)]
+struct Retry {
+    now: Notify,
+    abandoned: Cancellation,
+}
+
+struct LostRepository {
+    key: SessionKey,
+    endpoint: String,
+    retry: Arc<Retry>,
+}
+
+type Lost = Arc<Mutex<Vec<LostRepository>>>;
+
 pub struct ReconnectSupervision {
     stop: Cancellation,
+    lost: Lost,
     worker: JoinHandle<()>,
     _subscription: RepositoryEventSubscription,
 }
@@ -339,16 +346,46 @@ impl ReconnectSupervision {
         let subscription = events.subscribe(Arc::new(move |event: &RemoteRepositoryEvent| {
             intake.route(event.clone(), &|_| Ok(()), &|announced| announcements.publish(&announced))
         }));
-        let worker_stop = stop.clone();
+        let lost = Lost::default();
+        let tracked = Arc::clone(&lost);
+        let mut retries = JoinSet::new();
         let worker = runtime.spawn(drain_reconnects(receiver, queue, move |event, intent| {
-            let outcome = (Arc::clone(&target), events.clone(), worker_stop.clone());
-            async move {
-                let (target, events, stop) = outcome;
-                supervise_loss(target.as_ref(), &events, &stop, event, intent).await;
-                ControlFlow::Continue(())
-            }
+            let retry = Arc::new(Retry::default());
+            let key = session_key(&event);
+            recover_lock(&tracked).push(LostRepository {
+                key: key.clone(),
+                endpoint: event.endpoint().to_owned(),
+                retry: Arc::clone(&retry),
+            });
+            let (target, events, tracked) =
+                (Arc::clone(&target), events.clone(), Arc::clone(&tracked));
+            while retries.try_join_next().is_some() {}
+            retries.spawn(async move {
+                supervise_loss(target.as_ref(), &events, &retry, event, intent).await;
+                recover_lock(&tracked).retain(|lost| lost.key != key);
+            });
+            std::future::ready(ControlFlow::Continue(()))
         }));
-        Self { stop, worker, _subscription: subscription }
+        Self { stop, lost, worker, _subscription: subscription }
+    }
+
+    pub fn retry_now(&self, session_id: &str) {
+        for lost in recover_lock(&self.lost).iter().filter(|lost| lost.key.0 == session_id) {
+            lost.retry.now.notify_one();
+        }
+    }
+
+    pub fn abandon_unless(&self, open: impl Fn(&str) -> bool) -> Vec<String> {
+        let mut abandoned = Vec::new();
+        recover_lock(&self.lost).retain(|lost| {
+            let keep = open(&lost.endpoint);
+            if !keep {
+                lost.retry.abandoned.request();
+                abandoned.push(lost.key.0.clone());
+            }
+            keep
+        });
+        abandoned
     }
 }
 
@@ -362,22 +399,43 @@ impl Drop for ReconnectSupervision {
 async fn supervise_loss(
     target: &dyn ReconnectTarget,
     events: &RepositoryEventHub,
-    stop: &Cancellation,
+    retry: &Retry,
     event: RemoteRepositoryEvent,
     intent: RemoteConnectIntent,
 ) {
-    let outcome =
-        drive_reconnect(stop, || false, || target.reconnect(&event, intent.clone())).await;
-    let settled = match outcome {
-        ReconnectOutcome::Connected(catalog) => events.publish(&event.reconnected(catalog)),
-        ReconnectOutcome::Exhausted => events.publish(&event),
-        ReconnectOutcome::Failed(error) => {
-            tracing::warn!(%error, "remote reconnect failed");
-            events.publish(&event)
+    let mut delay = Some(reconnect_delay(0));
+    let mut failed = 0u32;
+    loop {
+        let pause = async move {
+            match delay {
+                Some(delay) => tokio::time::sleep(delay).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = retry.abandoned.cancelled() => return,
+            _ = retry.now.notified() => {}
+            _ = pause => {}
         }
-        ReconnectOutcome::Stopped => Ok(()),
-    };
-    if let Err(error) = settled {
-        tracing::warn!(%error, "remote reconnect event delivery failed");
+        let (next, announced) = match target.reconnect(&event, intent.clone()).await {
+            Ok(catalog) => (None, event.clone().reconnected(catalog)),
+            Err(error) if reconnectable(&error) => {
+                failed = failed.saturating_add(1);
+                (Some(Some(reconnect_delay(failed))), event.clone().reconnecting())
+            }
+            Err(error) => {
+                tracing::warn!(%error, "remote reconnect refused");
+                let announced = event.clone().reconnect_failed(refusal(&error), error.to_string());
+                (Some(None), announced)
+            }
+        };
+        if let Err(error) = events.publish(&announced) {
+            tracing::warn!(%error, "remote reconnect event delivery failed");
+        }
+        match next {
+            Some(next) => delay = next,
+            None => return,
+        }
     }
 }

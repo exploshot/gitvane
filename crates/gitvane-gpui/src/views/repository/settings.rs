@@ -22,7 +22,8 @@ use crate::model::{
     repository_name,
 };
 use crate::organisms::{
-    RepositorySettingsHandler, automatic_review_settings_group, repository_settings_panel,
+    RepositorySettingsHandler, automatic_review_settings_group, lfs_address_group,
+    repository_settings_panel,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::runtime::{RuntimeFuture, is_remote_path};
@@ -104,6 +105,7 @@ impl RepositoryView {
             RepositorySettingsAction::SetToolPermission(group, permission) => {
                 self.set_tool_permission(group, permission, cx);
             }
+            RepositorySettingsAction::ForgetLfsAddress => self.forget_lfs_address(cx),
             RepositorySettingsAction::SetAgentNotes(allowed) => self.set_agent_notes(allowed, cx),
         }
         cx.notify();
@@ -120,6 +122,7 @@ impl RepositoryView {
         self.settings.open(tab);
         match tab {
             RepositorySettingsTab::General => {
+                self.load_lfs_address(cx);
                 let reading = self.runtime.repository_settings(self.path.clone());
                 self.spawn_settings_read(
                     copy::JOB_LOADING_SETTINGS,
@@ -137,6 +140,32 @@ impl RepositoryView {
             RepositorySettingsTab::Rules => {}
         }
         self.management.close();
+    }
+
+    fn load_lfs_address(&mut self, cx: &mut Context<Self>) {
+        if !is_remote_path(&self.path) {
+            return;
+        }
+        self.spawn_settings_read(
+            copy::JOB_LOADING_SETTINGS,
+            copy::LFS_ADDRESS_LOAD_FAILED,
+            self.runtime.confirmed_lfs_address(self.path.clone()),
+            stored(RepositorySettingsModel::set_lfs_address),
+            cx,
+        );
+    }
+
+    fn forget_lfs_address(&mut self, cx: &mut Context<Self>) {
+        self.spawn_settings_read(
+            copy::JOB_FORGETTING_LFS_ADDRESS,
+            copy::LFS_ADDRESS_FORGET_FAILED,
+            self.runtime.forget_lfs_address(self.path.clone()),
+            |model, _| {
+                model.set_lfs_address(None);
+                Ok(())
+            },
+            cx,
+        );
     }
 
     fn load_grants(&mut self, cx: &mut Context<Self>) {
@@ -435,6 +464,11 @@ impl RepositoryView {
             let on_review: ActionHandler<ReviewSettingsAction> =
                 Rc::new(move |action, cx| handler(RepositorySettingsAction::Reviews(action), cx));
             automatic_review_settings_group(&self.settings.reviews, &on_review)
+        } else if tab == RepositorySettingsTab::General {
+            let on_action = self.settings_handler(cx);
+            body.as_ref()
+                .zip(self.settings.lfs_address_row())
+                .map(|(body, row)| lfs_address_group(&row, body.row_count(), &on_action))
         } else {
             body.as_ref().and_then(|body| self.integrations_sections(body.row_count(), cx))
         };

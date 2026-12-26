@@ -92,6 +92,7 @@ pub mod version;
 pub mod worktree;
 
 use crate::GlobalArgs;
+use crate::lfs_checkout::{load_remote_files, naming_left_files};
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
@@ -251,7 +252,7 @@ const SPACE_ABOUT: &str = "Share reviews through end-to-end encrypted spaces";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
 const LAYER_ABOUT: &str = "Inspect, fetch, build and manage guest layers";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
-const LFS_ABOUT: &str = "Download Git LFS objects into the local object store";
+const LFS_ABOUT: &str = "Download Git LFS files";
 const CHECKS_ABOUT: &str = "Configure repository local checks";
 const CI_ABOUT: &str = "List, inspect, start, cancel and rerun CI runs";
 const FLOW_ABOUT: &str = "Manage orchestration flow definitions";
@@ -914,14 +915,14 @@ where
     Close: FnOnce(Target) -> Closed,
     Closed: Future<Output = Result<(), shared_errors::Error>>,
 {
-    Box::pin(run_with_placement_and_close(
+    Box::pin(naming_left_files(run_with_placement_and_close(
         command,
         global,
         git_engine::WorktreePlacement::UserChosenPath,
         None,
         false,
         close,
-    ))
+    )))
 }
 
 pub(crate) fn run_with_placement(
@@ -931,7 +932,14 @@ pub(crate) fn run_with_placement(
     lease: Option<Arc<RepositoryLeaseHandoff>>,
     mcp: bool,
 ) -> Pin<Box<impl Future<Output = Result<Output, Failure>>>> {
-    Box::pin(run_with_placement_and_close(command, global, placement, lease, mcp, Target::close))
+    Box::pin(naming_left_files(run_with_placement_and_close(
+        command,
+        global,
+        placement,
+        lease,
+        mcp,
+        Target::close,
+    )))
 }
 
 async fn run_with_placement_and_close<Close, Closed>(
@@ -1104,6 +1112,9 @@ where
         }
     };
     let output = dispatch(command, &target, global, placement, mcp).await;
+    if output.is_ok() && target.has_changed_remote() {
+        Box::pin(load_remote_files(&target, mcp)).await;
+    }
     let closed = close(target).await;
     match insights_command {
         Some(insights::InsightsCommand::Messages) => {

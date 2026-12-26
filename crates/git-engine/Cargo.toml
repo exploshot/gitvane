@@ -26,6 +26,7 @@ git2 = { workspace = true, features = ["vendored-libgit2"] }
 encoding_rs = { workspace = true }
 flate2 = { workspace = true }
 jiff = { workspace = true }
+percent-encoding = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 tracing = { workspace = true }

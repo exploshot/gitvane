@@ -1,31 +1,19 @@
-use std::process::{Command, Output, Stdio};
-
-use git2::ErrorCode;
+use git2::{Config, ErrorCode, ObjectType};
 use shared_errors::Error;
 
 use super::is_filesystem_url;
-use super::ssh_session::{classify_failure, transport_failed};
-use crate::credentials::{RemoteIdentity, RemoteScheme};
-use crate::git_environment::config_values;
+use crate::{
+    GitEnvironmentPolicy,
+    credentials::{RemoteIdentity, RemoteScheme},
+    repository::git_err,
+};
 
-const GIT: &str = "git";
-const LS_REMOTE: &str = "ls-remote";
+const VALUE_NOT_UTF8: &str = "configuration value is not UTF-8";
 const REMOTE: &str = "remote";
-const GET_URL: &str = "get-url";
-const GET_URL_FLAG: &str = "--get-url";
-const ALL_URLS_FLAG: &str = "--all";
-const PUSH_URLS_FLAG: &str = "--push";
-const GIT_DIRECTORY_FLAG: &str = "-C";
-const GIT_TERMINAL_PROMPT: &str = "GIT_TERMINAL_PROMPT";
-const PROMPT_DISABLED: &str = "0";
-const ARGUMENT_END: &str = "--";
 const CONFIG: &str = "config";
-const GIT_NO_REPLACE_OBJECTS: &str = "GIT_NO_REPLACE_OBJECTS";
-const REPLACEMENTS_DISABLED: &str = "1";
-const CONFIG_BLOB_FLAG: &str = "--blob";
-const CONFIG_NO_INCLUDES_FLAG: &str = "--no-includes";
-const CONFIG_GET_FLAG: &str = "--get";
-const CONFIG_KEY_ABSENT: i32 = 1;
+const URL_PREFIX: &str = "url.";
+const INSTEAD_OF: &str = ".insteadof";
+const PUSH_INSTEAD_OF: &str = ".pushinsteadof";
 pub(super) const REPOSITORY_ENVIRONMENT: [&str; 14] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -38,34 +26,31 @@ pub(super) const REPOSITORY_ENVIRONMENT: [&str; 14] = [
     "GIT_CONFIG",
     "GIT_PREFIX",
     "GIT_GRAFT_FILE",
-    GIT_NO_REPLACE_OBJECTS,
+    "GIT_NO_REPLACE_OBJECTS",
     "GIT_REPLACE_REF_BASE",
     "GIT_SHALLOW_FILE",
 ];
 pub(super) const NO_SUCH_REMOTE: &str = "no such remote";
 const MULTIPLE_PUSH_URLS_UNSUPPORTED: &str = "SSH push has multiple configured push URLs";
 const SSH_REMOTE_URL_INVALID: &str = "SSH remote URL configuration is invalid";
-const REMOTE_URL_LINE_END: char = '\n';
 
 pub(crate) fn is_ssh(url: &str) -> Result<bool, Error> {
     Ok(!is_filesystem_url(url) && RemoteIdentity::parse(url)?.scheme() == RemoteScheme::Ssh)
 }
 
-pub(super) fn effective_fetch_url(
+pub(crate) fn effective_fetch_url(
     repo_path: &str,
     remote_name: &str,
-    environment: crate::GitEnvironmentPolicy,
+    environment: GitEnvironmentPolicy,
 ) -> Result<String, Error> {
-    let urls = match configured_urls(repo_path, remote_name, false, environment) {
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    let config = repo.config().map_err(|error| git_err(REMOTE, error))?;
+    let urls = match configured_urls(&config, remote_name, false) {
         Ok(urls) => urls,
         Err(Error::Git { operation: REMOTE, detail })
-            if environment == crate::GitEnvironmentPolicy::HonourCaller
-                && detail == NO_SUCH_REMOTE =>
+            if environment == GitEnvironmentPolicy::HonourCaller && detail == NO_SUCH_REMOTE =>
         {
-            let mut command = git(repo_path, environment)?;
-            command.arg(LS_REMOTE).arg(GET_URL_FLAG).arg(ARGUMENT_END).arg(remote_name);
-            let output = run_url_lookup(&mut command, LS_REMOTE)?;
-            parse_urls(output.stdout)?
+            vec![rewrite_or_original(&config, remote_name, false)?]
         }
         Err(error) => return Err(error),
     };
@@ -74,130 +59,139 @@ pub(super) fn effective_fetch_url(
 
 pub(super) fn rewritten_url(
     repo_path: &str,
-    environment: crate::GitEnvironmentPolicy,
+    environment: GitEnvironmentPolicy,
     url: &str,
 ) -> Result<String, Error> {
-    let mut command = git(repo_path, environment)?;
-    command.arg(LS_REMOTE).arg(GET_URL_FLAG).arg(ARGUMENT_END).arg(url);
-    let output = run_url_lookup(&mut command, LS_REMOTE)?;
-    let urls = parse_urls(output.stdout)?;
-    urls.into_iter().next().ok_or(Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID })
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    let config = repo.config().map_err(|error| git_err(REMOTE, error))?;
+    rewrite_or_original(&config, url, false)
 }
 
 pub(crate) fn blob_config_url(
     repo_path: &str,
-    environment: crate::GitEnvironmentPolicy,
+    environment: GitEnvironmentPolicy,
     blob: &str,
     key: &str,
 ) -> Result<Option<String>, Error> {
-    let mut command = git(repo_path, environment)?;
-    command.env(GIT_NO_REPLACE_OBJECTS, REPLACEMENTS_DISABLED);
-    command.arg(CONFIG).arg(CONFIG_BLOB_FLAG).arg(blob);
-    command.arg(CONFIG_NO_INCLUDES_FLAG).arg(CONFIG_GET_FLAG).arg(key);
-    let output = command.stdin(Stdio::null()).output().map_err(|_| transport_failed())?;
-    match output.status.code() {
-        Some(0) => Ok(parse_urls(output.stdout)?.into_iter().next()),
-        Some(CONFIG_KEY_ABSENT) => Ok(None),
-        _ => Err(classify_failure(CONFIG, &output.stderr)),
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    let oid = crate::validation::parse_repository_oid(&repo, blob)
+        .map_err(|error| git_err(CONFIG, error))?;
+    let odb = repo.odb().map_err(|error| git_err(CONFIG, error))?;
+    let object = odb.read(oid).map_err(|error| git_err(CONFIG, error))?;
+    if object.kind() != ObjectType::Blob {
+        return Err(Error::Validation { reason: "configuration object is not a blob".to_owned() });
+    }
+    let contents = String::from_utf8_lossy(object.data());
+    let replaced = matches!(contents, std::borrow::Cow::Owned(_));
+    let config = Config::create_from_str(&contents).map_err(|error| git_err(CONFIG, error))?;
+    match config.get_string(key) {
+        Ok(value) if replaced && value.contains(char::REPLACEMENT_CHARACTER) => {
+            Err(Error::Git { operation: CONFIG, detail: VALUE_NOT_UTF8.to_owned() })
+        }
+        Ok(value) => {
+            validate_url(&value)?;
+            Ok(Some(value))
+        }
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(CONFIG, error)),
     }
 }
 
 pub(super) fn effective_push_url(
     repo_path: &str,
     remote_name: &str,
-    environment: crate::GitEnvironmentPolicy,
+    environment: GitEnvironmentPolicy,
 ) -> Result<String, Error> {
-    let urls = match configured_urls(repo_path, remote_name, true, environment) {
-        Ok(urls) => urls,
-        Err(Error::Git { operation: REMOTE, detail })
-            if environment == crate::GitEnvironmentPolicy::HonourCaller
-                && detail == NO_SUCH_REMOTE =>
-        {
-            caller_push_urls(repo_path, remote_name, environment)?
-        }
-        Err(error) => return Err(error),
-    };
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    let config = repo.config().map_err(|error| git_err(REMOTE, error))?;
+    let urls = configured_urls(&config, remote_name, true)?;
     if urls.len() != 1 {
         return Err(Error::RemoteTransport { reason: MULTIPLE_PUSH_URLS_UNSUPPORTED });
     }
     urls.into_iter().next().ok_or(Error::RemoteTransport { reason: MULTIPLE_PUSH_URLS_UNSUPPORTED })
 }
 
-fn caller_push_urls(
-    repo_path: &str,
-    remote_name: &str,
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<Vec<String>, Error> {
-    let repository = crate::caller_config::open(repo_path, environment)?;
-    let remote = repository.find_remote(remote_name).map_err(|error| match error.code() {
-        ErrorCode::NotFound => Error::Git { operation: REMOTE, detail: NO_SUCH_REMOTE.to_owned() },
-        _ => crate::repository::git_err(REMOTE, error),
-    })?;
-    let config = repository.config().map_err(|error| crate::repository::git_err(CONFIG, error))?;
-    let mut configured = config_values(&config, &format!("remote.{remote_name}.pushurl"))?;
-    if configured.is_empty() {
-        configured = config_values(&config, &format!("remote.{remote_name}.url"))?;
+fn configured_urls(config: &Config, remote: &str, push: bool) -> Result<Vec<String>, Error> {
+    let mut urls =
+        if push { values(config, &format!("remote.{remote}.pushurl"))? } else { Vec::new() };
+    let explicit_push = !urls.is_empty();
+    if urls.is_empty() {
+        urls = values(config, &format!("remote.{remote}.url"))?;
     }
-    if configured.len() > 1 {
-        return Err(Error::RemoteTransport { reason: MULTIPLE_PUSH_URLS_UNSUPPORTED });
+    if urls.is_empty() {
+        return Err(Error::Git { operation: REMOTE, detail: NO_SUCH_REMOTE.to_owned() });
     }
-    Ok(vec![super::push_url(&remote)?.to_owned()])
+    urls.into_iter().map(|url| rewrite_or_original(config, &url, push && !explicit_push)).collect()
 }
 
-fn configured_urls(
-    repo_path: &str,
-    remote_name: &str,
-    push: bool,
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<Vec<String>, Error> {
-    let mut command = git(repo_path, environment)?;
-    command.arg(REMOTE).arg(GET_URL).arg(ALL_URLS_FLAG);
-    if push {
-        command.arg(PUSH_URLS_FLAG);
+fn values(config: &Config, key: &str) -> Result<Vec<String>, Error> {
+    let mut entries = match config.multivar(key, None) {
+        Ok(entries) => entries,
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(git_err(REMOTE, error)),
+    };
+    let mut values = Vec::new();
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(|error| git_err(REMOTE, error))?;
+        if !entry.has_value() {
+            return Err(Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID });
+        }
+        let value = entry.value().map_err(|error| git_err(REMOTE, error))?;
+        if value.is_empty() {
+            values.clear();
+        } else {
+            validate_url(value)?;
+            values.push(value.to_owned());
+        }
     }
-    command.arg(ARGUMENT_END).arg(remote_name);
-    let output = run_url_lookup(&mut command, REMOTE)?;
-    if push && output.stdout.iter().all(|byte| *byte == b'\n') {
-        return configured_urls(repo_path, remote_name, false, environment);
-    }
-    parse_urls(output.stdout)
+    Ok(values)
 }
 
-fn parse_urls(stdout: Vec<u8>) -> Result<Vec<String>, Error> {
-    let urls = String::from_utf8(stdout)
-        .map_err(|_| Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID })?;
-    if !urls.ends_with(REMOTE_URL_LINE_END) {
+fn rewritten(config: &Config, url: &str, push: bool) -> Result<Option<String>, Error> {
+    let suffix = if push { PUSH_INSTEAD_OF } else { INSTEAD_OF };
+    let mut entries = config.entries(None).map_err(|error| git_err(REMOTE, error))?;
+    let mut best: Option<(usize, String)> = None;
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(|error| git_err(REMOTE, error))?;
+        let key = entry.name().map_err(|error| git_err(REMOTE, error))?;
+        let Some(base) = key.strip_prefix(URL_PREFIX).and_then(|key| key.strip_suffix(suffix))
+        else {
+            continue;
+        };
+        if !entry.has_value() {
+            return Err(Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID });
+        }
+        let prefix = entry.value().map_err(|error| git_err(REMOTE, error))?;
+        if let Some(rest) = url.strip_prefix(prefix)
+            && best.as_ref().is_none_or(|(length, _)| prefix.len() > *length)
+        {
+            best = Some((prefix.len(), format!("{base}{rest}")));
+        }
+    }
+    Ok(best.map(|(_, url)| url))
+}
+
+fn rewrite_or_original(config: &Config, url: &str, push: bool) -> Result<String, Error> {
+    validate_url(url)?;
+    let rewritten = if push {
+        match rewritten(config, url, true)? {
+            Some(url) => Some(url),
+            None => rewritten(config, url, false)?,
+        }
+    } else {
+        rewritten(config, url, false)?
+    };
+    let result = match rewritten {
+        Some(url) => url,
+        None => url.to_owned(),
+    };
+    validate_url(&result)?;
+    Ok(result)
+}
+
+fn validate_url(url: &str) -> Result<(), Error> {
+    if url.is_empty() || url.chars().any(char::is_control) {
         return Err(Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID });
     }
-    urls.lines()
-        .map(|url| {
-            if url.is_empty() || url.chars().any(char::is_control) {
-                return Err(Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID });
-            }
-            Ok(url.to_owned())
-        })
-        .collect()
-}
-
-fn git(repo_path: &str, environment: crate::GitEnvironmentPolicy) -> Result<Command, Error> {
-    let mut command = shared_types::child_environment::command(GIT);
-    command.arg(GIT_DIRECTORY_FLAG).arg(repo_path).env(GIT_TERMINAL_PROMPT, PROMPT_DISABLED);
-    for variable in REPOSITORY_ENVIRONMENT {
-        command.env_remove(variable);
-    }
-    let repository = crate::repository::open_repository(repo_path)?;
-    crate::git_environment::select_repository_location_with_optional_worktree(
-        &mut command,
-        &repository,
-        environment,
-    )?;
-    Ok(command)
-}
-
-fn run_url_lookup(command: &mut Command, operation: &'static str) -> Result<Output, Error> {
-    let output = command.stdin(Stdio::null()).output().map_err(|_| transport_failed())?;
-    if !output.status.success() {
-        return Err(classify_failure(operation, &output.stderr));
-    }
-    Ok(output)
+    Ok(())
 }

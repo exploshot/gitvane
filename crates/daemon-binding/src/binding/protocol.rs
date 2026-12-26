@@ -403,6 +403,7 @@ impl ReadHandler for DaemonReadBinding {
             _ => Arc::clone(&admission),
         };
         let source_scope = Arc::clone(&scope);
+        let uploader = Arc::clone(&session);
         let checkpoint = move || {
             ensure_active(&session)?;
             operation_guard.checkpoint()?;
@@ -454,22 +455,28 @@ impl ReadHandler for DaemonReadBinding {
                     .await
                     .map(RepositoryResult::Read)
                 }
-                RepositoryOperation::Mutation(operation) => execute_admitted_guarded_mutation(
-                    scope,
-                    &self.scheduler,
-                    admission,
-                    gate,
-                    workspace_runtime::mutations::AdmittedMutationRequest {
-                        operation,
-                        job: Some(job.clone()),
-                        environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
-                        submodule_source,
-                        data_dir: self.data_dir.path()?.to_path_buf(),
-                    },
-                    checkpoint,
-                )
-                .await
-                .map(RepositoryResult::Mutation),
+                RepositoryOperation::Mutation(operation) => {
+                    let upload = self.lfs_uploads.reserve(&uploader, &admission, &operation)?;
+                    let result = execute_admitted_guarded_mutation(
+                        scope,
+                        &self.scheduler,
+                        admission,
+                        gate,
+                        workspace_runtime::mutations::AdmittedMutationRequest {
+                            operation,
+                            job: Some(job.clone()),
+                            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                            submodule_source,
+                            data_dir: self.data_dir.path()?.to_path_buf(),
+                        },
+                        checkpoint,
+                    )
+                    .await;
+                    if let Some(upload) = upload {
+                        self.lfs_uploads.settle(upload, &uploader, &result);
+                    }
+                    result.map(RepositoryResult::Mutation)
+                }
                 RepositoryOperation::Settings(operation) => {
                     let store = self.settings_store().await?;
                     workspace_runtime::repository_settings::execute_admitted_guarded_set(

@@ -98,22 +98,6 @@ pub(crate) fn select_repository_location(
     Ok(())
 }
 
-pub(crate) fn select_repository_location_with_optional_worktree(
-    command: &mut Command,
-    repository: &Repository,
-    environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
-    remove_repository_location(command);
-    apply_environment_policy(command, environment);
-    let git_dir = crate::repository::subprocess_git_directory(repository)?;
-    command.env(GIT_DIR_ENV, git_dir);
-    if let Some(workdir) = repository.workdir() {
-        command.env(GIT_WORK_TREE_ENV, workdir);
-    }
-    crate::repository::apply_subprocess_repository_selection(command);
-    Ok(())
-}
-
 pub(crate) fn select_repository_location_without_selection(
     command: &mut Command,
     environment: GitEnvironmentPolicy,

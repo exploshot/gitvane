@@ -1,0 +1,44 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use shared_errors::Result;
+use shared_types::endpoint::is_remote_endpoint;
+use store::engine::Engine;
+
+#[derive(Clone)]
+pub enum ExplainAnswers {
+    Open(Arc<Engine>),
+    File(PathBuf),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForgottenAnswers {
+    All,
+    Repository(String),
+}
+
+fn belongs_to(repository_id: &str, folder: &Path, identity: Option<&Path>) -> bool {
+    let repository = Path::new(repository_id);
+    identity.map_or_else(|| repository.starts_with(folder), |identity| identity == repository)
+}
+
+impl ExplainAnswers {
+    fn forget_where(&self, forget: impl Fn(&str) -> bool) -> Result<()> {
+        match self {
+            Self::Open(engine) => store::forget_explain_answers(engine, forget),
+            Self::File(app_data_dir) => store::forget_saved_explain_answers(app_data_dir, forget),
+        }
+    }
+
+    pub fn forget(&self, forgotten: &ForgottenAnswers) -> Result<()> {
+        match forgotten {
+            ForgottenAnswers::All => self.forget_where(|_| true),
+            ForgottenAnswers::Repository(directory) if is_remote_endpoint(directory) => Ok(()),
+            ForgottenAnswers::Repository(directory) => {
+                let identity = git_engine::repository_identity(directory).ok();
+                let folder = Path::new(directory);
+                self.forget_where(|id| belongs_to(id, folder, identity.as_deref()))
+            }
+        }
+    }
+}

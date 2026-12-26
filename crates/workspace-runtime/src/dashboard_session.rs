@@ -23,6 +23,7 @@ use crate::credential_settlement::{CredentialSettlement, settle_credentials_off_
 use crate::dashboard::{DashboardFailure, DashboardFuture, DashboardPolicy, DashboardService};
 use crate::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
 use crate::dashboard_source::{RemoteSessionsProvider, RuntimeDashboardSource, StatusMemo};
+use crate::explain_answers::{ExplainAnswers, ForgottenAnswers};
 use crate::grant_restoration::{EntryRestoration, GrantRestoration};
 use crate::graph_cache::GraphCacheService;
 use crate::history_index::HistoryIndexService;
@@ -890,7 +891,17 @@ impl DashboardSession {
         }
     }
 
+    async fn forget_explain_answers(&self, path: &str) -> Result<()> {
+        let engine =
+            self.services.graph_cache.as_ref().and_then(|cache| cache.cache_engine_handle());
+        let Some(engine) = engine else { return Ok(()) };
+        let forgotten = ForgottenAnswers::Repository(path.to_owned());
+        run_blocking(SESSION_OPERATION, move || ExplainAnswers::Open(engine).forget(&forgotten))
+            .await
+    }
+
     pub async fn remove_recent(&self, path: &str) -> Result<RecentRepositoryEntry> {
+        self.forget_explain_answers(path).await?;
         if let Some(row) = self.service.snapshot().unrecorded(path) {
             return Ok(row.entry.clone());
         }

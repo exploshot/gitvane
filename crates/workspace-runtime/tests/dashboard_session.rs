@@ -1,3 +1,4 @@
+use shared_types::explain::StoredExplainAnswer;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
@@ -8,6 +9,7 @@ use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, PROVIDER_PROFILES, RecordKey,
 use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase, UnavailableReason};
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::recent_repositories::{LiveLocations, RemoteSessions};
 
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
 const OPENED_ROWS: usize = 1;
@@ -298,4 +300,51 @@ async fn mutate_refuses_a_repository_that_was_never_opened() {
 
     assert!(refused.is_err());
     assert!(!index_holds(&repository, TRACKED_FILE));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_repository_deletes_its_saved_explain_answers() {
+    let root = tempfile::tempdir().expect("root");
+    let engine = Arc::new(store::open_cache_engine(root.path()).expect("cache"));
+    let session = DashboardSession::open_with_cache(
+        Arc::new(store::open_app_sql_store(root.path()).expect("store")),
+        RecentRepositoryProfile::Development,
+        Arc::new(UnsupportedRemoteReopener),
+        Arc::new(|| Ok((RemoteSessions::process_without_sessions(), LiveLocations::new()))),
+        Arc::new(store::open_in_memory().expect("graph cache")),
+        Some(Arc::clone(&engine)),
+    )
+    .expect("session");
+    let mut opened = Vec::new();
+    for name in ["removed", "kept"] {
+        let repository = root.path().join(name);
+        git2::Repository::init(&repository).expect("repository");
+        let path = repository.to_str().expect("UTF-8");
+        let identity = git_engine::repository_identity(path).expect("identity");
+        let key = store::ExplainAnswerKey {
+            repository_id: identity.to_str().expect("UTF-8").to_owned(),
+            service: "service".to_owned(),
+            account: String::new(),
+            scope: "commit:sha".to_owned(),
+            model: "model".to_owned(),
+            language: "en".to_owned(),
+            prompt: "prompt".to_owned(),
+        };
+        let answer = StoredExplainAnswer {
+            spans: Vec::new(),
+            model: "model".to_owned(),
+            language: "en".to_owned(),
+            set_at_ms: 1,
+            facts: Default::default(),
+        };
+        store::put_explain_answer(&engine, &key, &answer, 1).expect("save");
+        let canonical = session.open_repository(repository).await.expect("open");
+        opened.push((canonical.to_str().expect("UTF-8").to_owned(), key));
+    }
+
+    session.remove_recent(&opened[0].0).await.expect("remove");
+
+    let saved = |key| store::get_explain_answer(&engine, key).expect("read").is_some();
+    assert!(!saved(&opened[0].1));
+    assert!(saved(&opened[1].1));
 }

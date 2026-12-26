@@ -48,6 +48,7 @@ pub mod dependency_reads;
 pub mod descriptor_limit;
 pub mod diff_stats_cache;
 pub mod dispatch_backoff;
+pub mod explain_answers;
 pub mod file_hotspots;
 pub mod file_inspection;
 pub mod flow_edit;

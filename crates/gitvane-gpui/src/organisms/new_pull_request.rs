@@ -54,8 +54,9 @@ pub fn new_pull_request_modal(
             .collect(),
         on_action,
     );
-    let already_open =
-        form.already_open().map(|(number, _)| muted_text(copy::pull_request_already_open(number)));
+    let already_open = form
+        .already_open()
+        .map(|(number, _)| muted_text(copy::pull_request_already_open(number)).truncate());
     let base = select_row(
         NEW_PR_BASE_ID,
         copy::NEW_PR_BASE_FIELD,
@@ -81,10 +82,9 @@ pub fn new_pull_request_modal(
         )
         .autofocus(true),
     );
-    let borrowed_names = offer
-        .borrowed_from
-        .as_deref()
-        .map(|source| muted_text(copy::base_names_from(&offer.repository.full_path, source)));
+    let borrowed_names = offer.borrowed_from.as_deref().map(|source| {
+        muted_text(copy::base_names_from(&offer.repository.full_path, source)).truncate()
+    });
     let fields = layout::column(layout::NORMAL)
         .children(already_open)
         .child(

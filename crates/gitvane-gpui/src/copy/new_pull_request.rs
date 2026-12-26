@@ -47,17 +47,11 @@ pub const NEW_PR_UNSURE: &str =
     "The server did not confirm the pull request. Create looks for it before trying again";
 
 pub fn pull_request_already_open(number: u64) -> String {
-    format!(
-        "A pull request for this branch is already open (#{number}). The text, reviewers and \
-         labels of this form were not sent"
-    )
+    format!("Already open as #{number}: nothing from this form was sent")
 }
 
 pub fn base_names_from(target: &str, source: &str) -> String {
-    format!(
-        "{target} has no remote here: base branches, template and commit messages come from \
-         {source}"
-    )
+    format!("{target} has no remote: branches and template come from {source}")
 }
 
 pub fn requests_not_set(reviewers: &[String], labels: &[String]) -> String {

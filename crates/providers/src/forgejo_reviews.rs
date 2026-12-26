@@ -14,7 +14,7 @@ use crate::github::{
     borrow_path, carries_no_review, login_or_ghost, map_write, parse_review, positive_number,
     pre_send, present_commit_oid,
 };
-use crate::github_conversation::{GithubConversation, parse_issue_comment, truncated};
+use crate::github_conversation::{GithubConversation, parse_issue_comment};
 use crate::github_mutations::{MutatedNode, ReviewThreadDraft, comment_body};
 use crate::github_review_comment::{
     GithubCommentDetail, GithubReviewComment, GithubReviewThread, GithubThreadDetail,
@@ -30,7 +30,6 @@ const PENDING_REVIEW_ELSEWHERE: &str = "You have an unsent review on the Forgejo
 const COMMENT_ID_UNREAD: &str = "the comment id could not be read";
 const REVIEW_REQUESTS: usize = 4;
 const MAX_COMMENTED_REVIEWS: usize = 500;
-const COMMENTED_REVIEWS_SUBJECT: &str = "commented reviews";
 const REVIEWS_SEGMENT: &str = "reviews";
 const COMMENTS_SEGMENT: &str = "comments";
 const ISSUES_SEGMENT: &str = "issues";
@@ -97,9 +96,8 @@ impl ForgejoAdapter {
             review.node_id = Some(review.id.clone());
             reviews.push(review);
         }
-        if commented.len() > MAX_COMMENTED_REVIEWS {
-            return Err(truncated(COMMENTED_REVIEWS_SUBJECT, MAX_COMMENTED_REVIEWS));
-        }
+        let unread_reviews = commented.len().saturating_sub(MAX_COMMENTED_REVIEWS);
+        commented.drain(..unread_reviews);
         let comments: Vec<(ReviewVerdict, Value)> = stream::iter(commented)
             .map(|(verdict, path)| async move {
                 Ok::<_, Error>((verdict, self.client().get(&borrow_path(&path)).await?))
@@ -111,6 +109,7 @@ impl ForgejoAdapter {
             threads: self.review_threads(&comments)?,
             reviews,
             pending_review: None,
+            unread_reviews,
             issue_comments: issue_comments
                 .items
                 .iter()
@@ -190,7 +189,8 @@ impl ForgejoAdapter {
         expected_head: &str,
         draft: ReviewDraft,
     ) -> Result<WriteOutcome<ReviewSummary>> {
-        let (path, payload) = self.checked_review(repository, number, expected_head, draft).await?;
+        let checked = self.checked_review(repository, number, expected_head, draft).await;
+        let (path, payload) = pre_send(checked)?;
         map_write(self.client().post(&borrow_path(&path), payload).await?, parse_review)
     }
 

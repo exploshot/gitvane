@@ -45,7 +45,7 @@ use providers::transport::{
     pagination::{Page, PageCursor},
     refresh::{MAX_REFRESH_CONCURRENCY, MIN_REFRESH_INTERVAL_SECONDS, RefreshLimiter},
 };
-use shared_errors::Error;
+use shared_errors::{DispatchPhase, Error};
 use shared_types::provider::{
     ProviderAccount, ProviderActor, ProviderChangedFile, ProviderCheck, ProviderCheckDiagnostic,
     ProviderCheckPage, ProviderCommentKind, ProviderCommentPage, ProviderCompatibility,
@@ -979,6 +979,7 @@ fn thread_dtos(threads: &[GithubReviewThread]) -> Result<Vec<ProviderReviewComme
         reviews: Vec::new(),
         pending_review: None,
         issue_comments: Vec::new(),
+        unread_reviews: 0,
     })
 }
 
@@ -1285,6 +1286,7 @@ async fn submit_viewer_pending_review(
     if pending.commit_oid != expected_head {
         return Err(invalid(PENDING_REVIEW_HEAD_MISMATCH));
     }
+    let mut written = false;
     for comment in &comments {
         if pending_review_holds(threads, &pending.review_id, comment) {
             continue;
@@ -1304,10 +1306,12 @@ async fn submit_viewer_pending_review(
                 ReviewThreadDraft { path: &comment.path, anchor: &anchor, body: &comment.body },
                 Some(&pending.review_id),
             )
-            .await?;
+            .await
+            .map_err(|source| partial_review_error(source, written))?;
         if matches!(outcome, domain::WriteOutcome::Uncertain { .. }) {
             return Ok(receipt(outcome, CONFIRMED_COMMENT_DETAIL, |node| Some(node.id)));
         }
+        written = true;
     }
     let body = Some(body.as_str()).filter(|body| !body.trim().is_empty());
     Ok(receipt(
@@ -1320,7 +1324,8 @@ async fn submit_viewer_pending_review(
                 verdict,
                 body,
             )
-            .await?,
+            .await
+            .map_err(|source| partial_review_error(source, written))?,
         CONFIRMED_REVIEW_DETAIL,
         |node| Some(node.id),
     ))
@@ -1341,7 +1346,7 @@ pub async fn submit_review(
     match adapter {
         Adapter::GitHub(adapter) => {
             let GithubConversation { threads, pending_review, .. } =
-                adapter.conversation(&repository, number).await?;
+                unsent(adapter.conversation(&repository, number).await)?;
             match pending_review {
                 Some(pending) => {
                     submit_viewer_pending_review(
@@ -1355,7 +1360,7 @@ pub async fn submit_review(
                             body,
                             comments,
                         },
-                        pending_review_dto(pending)?,
+                        unsent(pending_review_dto(pending))?,
                         &threads,
                     )
                     .await
@@ -2116,18 +2121,20 @@ async fn submit_gitlab_review(
 ) -> Result<ProviderReviewReceipt, Error> {
     let GitlabReview { number, expected_base, expected_head, verdict, body, comments } = review;
     let mut notes = if comments.is_empty() {
-        adapter.verified_review_head(repository, number, &expected_head).await?;
+        unsent(adapter.verified_review_head(repository, number, &expected_head).await)?;
         Vec::new()
     } else {
-        gitlab_inline_notes(
-            adapter,
-            repository,
-            number,
-            expected_base.as_deref(),
-            &expected_head,
-            comments,
-        )
-        .await?
+        unsent(
+            gitlab_inline_notes(
+                adapter,
+                repository,
+                number,
+                expected_base.as_deref(),
+                &expected_head,
+                comments,
+            )
+            .await,
+        )?
     };
     if !body.is_empty() {
         notes.push(GitlabDraftNote::body(&body)?);
@@ -2242,6 +2249,10 @@ async fn gitlab_inline_notes(
             )
         })
         .collect()
+}
+
+fn unsent<T>(read: Result<T, Error>) -> Result<T, Error> {
+    read.map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))
 }
 
 fn partial_review_error(source: Error, prior_write_confirmed: bool) -> Error {
@@ -2895,6 +2906,7 @@ async fn github_comment_page(
 fn github_page(mut conversation: GithubConversation) -> Result<ProviderCommentPage, Error> {
     let pending_review = conversation.pending_review.take().map(pending_review_dto);
     Ok(ProviderCommentPage {
+        unread_reviews: conversation.unread_reviews,
         items: conversation_dtos(conversation)?,
         pending_review: pending_review.transpose()?,
         next_cursor: None,
@@ -2986,6 +2998,7 @@ fn gitlab_comment_page(page: Page<domain::ReviewThread>) -> Result<ProviderComme
     Ok(ProviderCommentPage {
         items,
         pending_review: None,
+        unread_reviews: 0,
         next_cursor: page.next.map(|url| url.to_string()),
     })
 }

@@ -127,6 +127,9 @@ impl ApiClient {
             if listed.is_empty() {
                 return Ok(None);
             }
+            if let Some(demand) = self.sign_on_demand(headers) {
+                return Ok(Some(demand));
+            }
             let rate_limited = listed
                 .iter()
                 .any(|error| graphql_error_category(error) == GRAPHQL_ERROR_RATE_LIMITED);

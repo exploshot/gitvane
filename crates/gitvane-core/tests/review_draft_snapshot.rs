@@ -18,7 +18,7 @@ use gitvane_core::review_drafts::{
     submit_review_draft_impl, submit_review_draft_on_file,
 };
 use providers::contract::time::{Clock, SystemClock};
-use shared_errors::{Error, Result};
+use shared_errors::{DispatchPhase, Error, RateLimitKind, Result, TransportCause};
 use shared_types::provider::{ProviderRepository, ProviderReviewReceipt};
 use shared_types::review_draft_ipc::{
     AnchorStateDto, DraftCommentDto, ReviewDraftReconciliationStatus, ReviewDraftVerdictDto,
@@ -161,9 +161,48 @@ async fn submission_uses_the_draft_and_comments_saved_immediately_before_the_tra
 }
 
 #[tokio::test]
-async fn typed_refusals_return_the_submission_to_queued() {
-    submission_snapshot(Some(Error::ReviewHeadChanged { reason: "head moved".into() })).await;
-    submission_snapshot(Some(Error::ProviderAccountNotConnected)).await;
+async fn only_what_surely_wrote_nothing_returns_the_submission_to_queued() {
+    let provider = || "GitHub".to_owned();
+    let answered = |status_code| Error::ProviderResponse {
+        provider: provider(),
+        status_code,
+        detail: "answer".into(),
+    };
+    let denied = || Error::ProviderPermissionDenied { provider: provider() };
+    let after = |error: Error| error.with_dispatch_phase(DispatchPhase::PostSend);
+    let limited = Error::RateLimited {
+        provider: provider(),
+        kind: RateLimitKind::Primary,
+        detail: "limit".into(),
+        reset_at: None,
+    };
+    let offline = Error::Transport {
+        host: HOST.to_owned(),
+        username: None,
+        cause: TransportCause::Unreachable,
+    };
+    let cases = [
+        (Error::ReviewHeadChanged { reason: "head moved".into() }, OutboxState::Queued),
+        (Error::ProviderAccountNotConnected, OutboxState::Queued),
+        (after(denied()), OutboxState::Queued),
+        (after(answered(401)), OutboxState::Queued),
+        (after(limited), OutboxState::Queued),
+        (
+            after(Error::ProviderSignOnRequired { provider: provider(), url: None }),
+            OutboxState::Queued,
+        ),
+        (offline.with_dispatch_phase(DispatchPhase::PreSend), OutboxState::Queued),
+        (answered(401), OutboxState::Queued),
+        (after(answered(502)), OutboxState::Uncertain),
+        (after(answered(408)), OutboxState::Uncertain),
+        (after(Error::Validation { reason: "read back".into() }), OutboxState::Uncertain),
+        (Error::ReviewPartiallySubmitted { source: Box::new(denied()) }, OutboxState::Uncertain),
+    ];
+    assert!(cases.iter().any(|(_, state)| *state == OutboxState::Queued));
+    assert!(cases.iter().any(|(_, state)| *state == OutboxState::Uncertain));
+    for (error, state) in cases {
+        submission_snapshot(Some((error, state))).await;
+    }
 }
 
 async fn seed_pull_request(
@@ -235,7 +274,7 @@ async fn seed_pull_request(
     (local_repository_id, pull_request_id)
 }
 
-async fn submission_snapshot(error: Option<Error>) {
+async fn submission_snapshot(refusal: Option<(Error, OutboxState)>) {
     let directory = tempfile::tempdir().expect("fixture directory");
     let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("fixture store"));
     let (local_repository_id, pull_request_id) =
@@ -335,16 +374,14 @@ async fn submission_snapshot(error: Option<Error>) {
     };
     let provider = CapturingProvider {
         submission: Mutex::new(None),
-        error: error.clone(),
+        error: refusal.as_ref().map(|(error, _)| error.clone()),
         holds_inline: None,
     };
     let result = submit_review_draft_impl(&sql, &provider, &clock, request).await;
-    if let Some(error) = error {
+    if let Some((error, state)) = refusal {
         assert_eq!(result.unwrap_err().code(), error.code());
-        assert_eq!(
-            sql.find_review_draft(draft_id).await.unwrap().unwrap().state,
-            OutboxState::Queued
-        );
+        let persisted = sql.find_review_draft(draft_id).await.unwrap().unwrap();
+        assert_eq!(persisted.state, state, "{error:?}");
         return;
     }
     let receipt = result.expect("draft submitted");

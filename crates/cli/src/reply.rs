@@ -1,6 +1,7 @@
 use crate::views;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use gitvane_core::remote_connections::remote_code;
+use gitvane_core::review_drafts::{REVIEW_DRAFT_BASE_UNFETCHED, REVIEW_DRAFT_STALE_UNDECIDED};
 use serde::Serialize;
 use shared_errors::{
     AgentRunError, AiHelpRefusal, AsError, BisectRejection, BranchIntegrationRejection,
@@ -109,6 +110,8 @@ const CHECKED_OUT_NEXT_STEPS: &str =
     ": run gv reset <branch> <rev> --mode hard --expected-oid <current tip>";
 const MODEL_LOGIN_NEXT_STEPS: &str = ", or run gv account model login <account-id>";
 const FETCH_NEXT_STEPS: &str = "; run `gv fetch`";
+const SEND_ON_FILE_NEXT_STEPS: &str = "; with gv: --on-file <comment-id>";
+const RECONCILE_NEXT_STEPS: &str = "; run `gv fetch`, then `gv review draft reconcile`";
 const ENQUEUE_NEXT_STEPS: &str = "; `gv pr enqueue` adds it back";
 const PRUNE_NEXT_STEPS: &str = "; run gv worktree prune, after gv worktree unlock if it is locked";
 const REGRANT_NEXT_STEPS: &str = "; run `gv repo grant regrant <path>` to grant access";
@@ -195,6 +198,13 @@ fn with_error_hint(error: &Error, message: String) -> String {
         Error::BranchNotPushed { remote, branch } => {
             format!("{message}; run `gv push {remote} {branch}`")
         }
+        Error::Validation { reason } if reason.starts_with(REVIEW_DRAFT_STALE_UNDECIDED) => {
+            format!("{message}{SEND_ON_FILE_NEXT_STEPS}")
+        }
+        Error::Validation { reason } if reason.contains(REVIEW_DRAFT_BASE_UNFETCHED) => {
+            format!("{message}{RECONCILE_NEXT_STEPS}")
+        }
+        Error::ProviderSignOnRequired { url: Some(url), .. } => format!("{message}; open {url}"),
         error if error.needs_worktree_prune() => format!("{message}{PRUNE_NEXT_STEPS}"),
         _ => message,
     }

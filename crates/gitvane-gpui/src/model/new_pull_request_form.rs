@@ -1,11 +1,15 @@
 use std::collections::BTreeSet;
 
-use gitvane_core::new_pull_request::{PullRequestOffer, PullRequestSubmission};
+use gitvane_core::new_pull_request::{
+    PullRequestOffer, PullRequestRequests, PullRequestSubmission,
+};
 use gitvane_core::provider_adapter::NewPullRequest;
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderRepository;
 
 use crate::copy;
+
+const NAME_SEPARATOR: char = ',';
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NewPullRequestAction {
@@ -13,6 +17,8 @@ pub enum NewPullRequestAction {
     Body(String),
     SetBaseMenu(bool),
     Base(String),
+    Reviewers(String),
+    Labels(String),
     ToggleDraft,
     TogglePreview,
     Push,
@@ -30,6 +36,8 @@ pub struct NewPullRequestForm {
     body: String,
     title_typed: bool,
     body_typed: bool,
+    reviewers: String,
+    labels: String,
     draft: bool,
     preview: bool,
     base_menu: bool,
@@ -53,6 +61,18 @@ impl NewPullRequestForm {
         &self.body
     }
 
+    pub fn reviewers(&self) -> &str {
+        &self.reviewers
+    }
+
+    pub fn labels(&self) -> &str {
+        &self.labels
+    }
+
+    pub fn requests(&self) -> PullRequestRequests {
+        PullRequestRequests { reviewers: names(&self.reviewers), labels: names(&self.labels) }
+    }
+
     pub fn draft(&self) -> bool {
         self.draft
     }
@@ -66,7 +86,7 @@ impl NewPullRequestForm {
     }
 
     pub fn holds_text(&self) -> bool {
-        self.title_typed || self.body_typed
+        self.title_typed || self.body_typed || !self.reviewers.is_empty() || !self.labels.is_empty()
     }
 
     pub fn unsure(&self) -> bool {
@@ -87,6 +107,10 @@ impl NewPullRequestForm {
             self.body.clone_from(&offer.body);
             self.body_typed = false;
         }
+        if !same {
+            self.reviewers.clear();
+            self.labels.clear();
+        }
         self.offer = Some(offer);
         self.open = true;
         self.busy = false;
@@ -103,6 +127,8 @@ impl NewPullRequestForm {
                 self.body_typed |= *body != self.body;
                 self.body.clone_from(body);
             }
+            NewPullRequestAction::Reviewers(typed) => self.reviewers.clone_from(typed),
+            NewPullRequestAction::Labels(typed) => self.labels.clone_from(typed),
             NewPullRequestAction::SetBaseMenu(open) => self.base_menu = *open,
             NewPullRequestAction::ToggleDraft => self.draft = !self.draft,
             NewPullRequestAction::TogglePreview => self.preview = !self.preview,
@@ -154,7 +180,7 @@ impl NewPullRequestForm {
     pub fn settle(&mut self, submission: PullRequestSubmission) {
         self.busy = false;
         match submission {
-            PullRequestSubmission::Opened => self.close(),
+            PullRequestSubmission::Opened(_) => self.close(),
             PullRequestSubmission::Unsure => {
                 self.unsure.extend(self.offer.as_ref().map(target));
             }
@@ -165,6 +191,15 @@ impl NewPullRequestForm {
         let unsure = std::mem::take(&mut self.unsure);
         *self = Self { unsure, ..Self::default() };
     }
+}
+
+fn names(typed: &str) -> Vec<String> {
+    typed
+        .split(NAME_SEPARATOR)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn target(offer: &PullRequestOffer) -> (String, String) {

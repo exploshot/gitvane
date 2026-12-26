@@ -11,8 +11,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     NEW_PR_BASE_ID, NEW_PR_BODY_ID, NEW_PR_CANCEL_ID, NEW_PR_CREATE_ID, NEW_PR_DRAFT_ID,
-    NEW_PR_FORM_SELECTOR, NEW_PR_PREVIEW_ID, NEW_PR_PUSH_ID, NEW_PR_SCROLL_ID, NEW_PR_TITLE_ID,
-    PR_TEXT_TAKE_SERVER_ID,
+    NEW_PR_FORM_SELECTOR, NEW_PR_LABELS_ID, NEW_PR_PREVIEW_ID, NEW_PR_PUSH_ID, NEW_PR_REVIEWERS_ID,
+    NEW_PR_SCROLL_ID, NEW_PR_TITLE_ID, PR_TEXT_TAKE_SERVER_ID,
 };
 use crate::model::{
     NewPullRequestAction, NewPullRequestForm, PullRequestTextAction, PullRequestTextForm,
@@ -62,6 +62,24 @@ pub fn new_pull_request_modal(
             NewPullRequestAction::Body,
             NewPullRequestAction::TogglePreview,
             on_action,
+        ))
+        .child(labeled_input(
+            copy::NEW_PR_REVIEWERS_FIELD,
+            text_input(
+                NEW_PR_REVIEWERS_ID,
+                form.reviewers(),
+                copy::NEW_PR_NAMES_PLACEHOLDER,
+                edit_action(on_action, NewPullRequestAction::Reviewers),
+            ),
+        ))
+        .child(labeled_input(
+            copy::NEW_PR_LABELS_FIELD,
+            text_input(
+                NEW_PR_LABELS_ID,
+                form.labels(),
+                copy::NEW_PR_NAMES_PLACEHOLDER,
+                edit_action(on_action, NewPullRequestAction::Labels),
+            ),
         ))
         .child(
             layout::inline(layout::NORMAL)

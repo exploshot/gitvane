@@ -1,7 +1,8 @@
 use super::*;
 use crate::model::TextTarget;
 use gitvane_core::new_pull_request::{
-    PullRequestOffer, PullRequestSubmission, offer_pull_request, submit_pull_request,
+    PullRequestOffer, PullRequestRequests, PullRequestSubmission, offer_pull_request,
+    request_on_provider, submit_pull_request,
 };
 use gitvane_core::provider_adapter::NewPullRequest;
 use gitvane_core::pull_request_text::{
@@ -164,6 +165,18 @@ impl RepositoryRuntime {
         self.on_providers(move |providers| async move {
             let environment = providers?.environment;
             submit_pull_request(environment.provider(), repository, &new).await
+        })
+    }
+
+    pub fn request_for_pull_request(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+        requests: PullRequestRequests,
+    ) -> RuntimeFuture<()> {
+        self.on_providers(move |providers| async move {
+            let environment = providers?.environment;
+            request_on_provider(environment.provider(), repository, number, &requests).await
         })
     }
 

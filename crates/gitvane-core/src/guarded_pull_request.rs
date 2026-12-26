@@ -16,7 +16,7 @@ use workspace_runtime::multiplan_actions::link_pull_request;
 use crate::cli_provider::{
     CreatedPullRequest, HeadlessConnection, LinkedAccount, PullRequestCreation,
 };
-use crate::new_pull_request::offered_text;
+use crate::new_pull_request::{PullRequestRequests, offered_text};
 use crate::repository_provider_links::{
     ORIGIN_REMOTE_NAME, RemoteBranchReviewSnapshotOutcome, RepositoryLinkDiscovery,
     provider_origin_port, remote_matches_repository, repository_link_discovery,
@@ -28,6 +28,7 @@ pub const REPOSITORY_MISMATCH: &str =
     "provider review repository does not match the linked checkout";
 const REMOTE_REF_PREFIX: &str = "refs/remotes";
 const DISCOVERY_OPERATION: &str = "pull_request_remote_discovery";
+const REQUESTS_NOT_SET: &str = "reviewers or labels were not set";
 const DESCRIPTION_OPERATION: &str = "pull_request_description";
 const SNAPSHOT_OPERATION: &str = "pull_request_remote_branch_snapshot";
 
@@ -92,6 +93,7 @@ pub struct PreparedPullRequest {
     canonical_git_dir: PathBuf,
     remote_name: String,
     plan_link: Option<PlanLink>,
+    requests: PullRequestRequests,
 }
 
 pub struct PlanLink {
@@ -218,7 +220,15 @@ impl PreparedPullRequest {
             body: proposal.body,
             draft: proposal.draft,
         };
-        Ok(Self { linked, connection, creation, canonical_git_dir, remote_name, plan_link: None })
+        Ok(Self {
+            linked,
+            connection,
+            creation,
+            canonical_git_dir,
+            remote_name,
+            plan_link: None,
+            requests: PullRequestRequests::default(),
+        })
     }
 
     pub async fn describe_from_repository(&mut self, checkout: &Path) -> Result<()> {
@@ -232,6 +242,11 @@ impl PreparedPullRequest {
         })
         .await?;
         Ok(())
+    }
+
+    pub fn with_requests(mut self, requests: PullRequestRequests) -> Self {
+        self.requests = requests;
+        self
     }
 
     pub fn with_plan_link(mut self, plan_link: PlanLink) -> Self {
@@ -265,10 +280,25 @@ impl PreparedPullRequest {
             expected_link,
             cached,
             move || async move {
-                let created = self
+                let mut created = self
                     .linked
                     .create_pull_request(&write_sql, &self.connection, &self.creation)
                     .await?;
+                if let Some(number) = created.number
+                    && !self.requests.is_empty()
+                    && let Err(error) = self
+                        .linked
+                        .request_for(
+                            &write_sql,
+                            &self.connection,
+                            number,
+                            &self.creation.head_oid,
+                            &self.requests,
+                        )
+                        .await
+                {
+                    created.detail = Some(format!("{REQUESTS_NOT_SET}: {error}"));
+                }
                 if let (Some(plan), Some(remote_id)) = (self.plan_link, created.remote_id.clone()) {
                     link_pull_request(
                         &write_sql,

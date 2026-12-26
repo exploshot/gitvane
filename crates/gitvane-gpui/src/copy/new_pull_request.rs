@@ -32,3 +32,9 @@ pub const PR_TEXT_REPLACE: &str = "Replace it";
 pub const PR_TEXT_UNSURE: &str = "The server did not confirm the new text";
 pub const PR_TEXT_LOAD_FAILED: &str = "Could not read the title and description";
 pub const JOB_LOADING_PR_TEXT: &str = "Reading title and description";
+pub const NEW_PR_REVIEWERS_FIELD: &str = "Reviewers";
+pub const NEW_PR_LABELS_FIELD: &str = "Labels";
+pub const NEW_PR_NAMES_PLACEHOLDER: &str = "Names, separated by commas";
+pub const NEW_PR_REQUESTS_FAILED: &str =
+    "The pull request is open, but reviewers or labels were not set";
+pub const JOB_REQUESTING_NEW_PULL_REQUEST: &str = "Setting reviewers and labels";

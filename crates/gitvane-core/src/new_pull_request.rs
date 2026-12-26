@@ -1,9 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use git_engine::{RevisionBlobSource, StackRepository};
+use providers::contract::dto::WriteOutcome;
 use providers::contract::identity;
 use shared_errors::{CodeIndexSkip, DispatchPhase, Error, Result};
-use shared_types::provider::{ProviderKind, ProviderRepository};
+use shared_types::provider::{ProviderKind, ProviderPullRequestAction, ProviderRepository};
 use shared_types::text_safety::is_bidi_control;
 use shared_types::{BranchRef, RefKind};
 use store::SqlStore;
@@ -11,8 +12,10 @@ use workspace_runtime::blocking::run_blocking;
 
 use crate::cli_provider::{LinkedAccount, LinkedAccountLookup, find_linked_account};
 use crate::guarded_pull_request::{discover_remotes, linked_remote_name};
-use crate::provider_adapter::NewPullRequest;
-use crate::provider_service::{ProviderService, open_pull_request_on_provider};
+use crate::provider_adapter::{Adapter, NewPullRequest, repository_identity};
+use crate::provider_service::{
+    ProviderService, change_standing_on_provider, open_pull_request_on_provider,
+};
 use crate::repository_provider_links::{RepositoryLinkDiscovery, provider_origin_port};
 
 pub const MAX_PULL_REQUEST_BODY_BYTES: usize = 65_536;
@@ -21,6 +24,8 @@ const TEXT_OPERATION: &str = "new_pull_request_text";
 const MERGE_BASE_WALK_COMMITS: usize = 1;
 const REMOTE_HEAD: &str = "HEAD";
 const DETACHED_BASE: &str = "the chosen base branch is not on the server";
+const UNCONFIRMED_REQUEST: &str = "the server did not confirm reviewers or labels";
+const READ_ONLY_REQUEST: &str = "the account may not set reviewers or labels";
 const MISSING_HEAD: &str = "the branch to open the pull request from no longer exists";
 
 const GITHUB_TEMPLATES: &[&str] = &[
@@ -60,7 +65,7 @@ pub struct PullRequestOffer {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PullRequestSubmission {
-    Opened,
+    Opened(u64),
     Unsure,
 }
 
@@ -288,14 +293,66 @@ pub fn creation_outcome_unknown(error: &Error) -> bool {
     )
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PullRequestRequests {
+    pub reviewers: Vec<String>,
+    pub labels: Vec<String>,
+}
+
+impl PullRequestRequests {
+    pub fn is_empty(&self) -> bool {
+        self.reviewers.is_empty() && self.labels.is_empty()
+    }
+
+    fn actions(&self) -> impl Iterator<Item = ProviderPullRequestAction> {
+        let reviewers = (!self.reviewers.is_empty()).then(|| {
+            ProviderPullRequestAction::RequestReviewers { reviewers: self.reviewers.clone() }
+        });
+        let labels = (!self.labels.is_empty())
+            .then(|| ProviderPullRequestAction::SetLabels { labels: self.labels.clone() });
+        reviewers.into_iter().chain(labels)
+    }
+}
+
+pub(crate) async fn send_requests(
+    adapter: &Adapter,
+    repository: &identity::RepositoryIdentity,
+    number: u64,
+    head: &str,
+    requests: &PullRequestRequests,
+) -> Result<()> {
+    for action in requests.actions() {
+        let outcome = adapter.pull_request_action(repository, number, head, &action).await?;
+        if matches!(outcome, WriteOutcome::Uncertain { .. }) {
+            return Err(invalid(UNCONFIRMED_REQUEST));
+        }
+    }
+    Ok(())
+}
+
+pub async fn request_on_provider(
+    provider: &ProviderService,
+    repository: ProviderRepository,
+    number: u64,
+    requests: &PullRequestRequests,
+) -> Result<()> {
+    let standing = change_standing_on_provider(provider, repository.clone(), number).await?;
+    let connection = provider.connection(&repository.connection_id).await?;
+    if !connection.can_review() {
+        return Err(invalid(READ_ONLY_REQUEST));
+    }
+    let identity = repository_identity(connection.adapter.scope(), &repository)?;
+    send_requests(&connection.adapter, &identity, number, &standing.change.head_oid, requests).await
+}
+
 pub async fn submit_pull_request(
     provider: &ProviderService,
     repository: ProviderRepository,
     new: &NewPullRequest,
 ) -> Result<PullRequestSubmission> {
     match open_pull_request_on_provider(provider, repository, new).await {
-        Ok(true) => Ok(PullRequestSubmission::Opened),
-        Ok(false) => Ok(PullRequestSubmission::Unsure),
+        Ok(Some(number)) => Ok(PullRequestSubmission::Opened(number)),
+        Ok(None) => Ok(PullRequestSubmission::Unsure),
         Err(error) if creation_outcome_unknown(&error) => {
             tracing::warn!(code = error.code(), "a pull request was not confirmed");
             Ok(PullRequestSubmission::Unsure)

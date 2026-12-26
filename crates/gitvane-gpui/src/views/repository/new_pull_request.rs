@@ -1,11 +1,14 @@
 use std::rc::Rc;
 
-use gitvane_core::new_pull_request::{PullRequestOffer, PullRequestSubmission};
+use gitvane_core::new_pull_request::{
+    PullRequestOffer, PullRequestRequests, PullRequestSubmission,
+};
 use gitvane_core::pull_request_text::{PullRequestText, TextWrite};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context};
 use shared_errors::{Error, Result};
 use shared_types::PushRequest;
+use shared_types::provider::ProviderRepository;
 use workspace_runtime::transport::TransportOperation;
 
 use super::RepositoryView;
@@ -111,7 +114,8 @@ impl RepositoryView {
                 return;
             }
         };
-        let creating = self.runtime.submit_pull_request(repository, new);
+        let requests = self.new_pull_request.requests();
+        let creating = self.runtime.submit_pull_request(repository.clone(), new);
         self.spawn_tracked(
             copy::JOB_CREATING_PULL_REQUEST,
             creating,
@@ -123,6 +127,11 @@ impl RepositoryView {
                         if submission == PullRequestSubmission::Unsure {
                             view.warn(copy::NEW_PR_UNSURE, None, cx);
                         }
+                        if let PullRequestSubmission::Opened(number) = submission
+                            && !requests.is_empty()
+                        {
+                            view.request_for_new_pull_request(repository, number, requests, cx);
+                        }
                         view.load_repository_pull_requests(false, cx);
                     }
                     Err(error) => {
@@ -131,6 +140,27 @@ impl RepositoryView {
                     }
                 }
                 cx.notify();
+            },
+        );
+    }
+
+    fn request_for_new_pull_request(
+        &mut self,
+        repository: ProviderRepository,
+        number: u64,
+        requests: PullRequestRequests,
+        cx: &mut Context<Self>,
+    ) {
+        let asking = self.runtime.request_for_pull_request(repository, number, requests);
+        self.spawn_tracked(
+            copy::JOB_REQUESTING_NEW_PULL_REQUEST,
+            asking,
+            cx,
+            move |view, outcome: Result<()>, cx| {
+                if let Err(error) = outcome {
+                    view.report_operation_error(copy::NEW_PR_REQUESTS_FAILED, &error, cx);
+                }
+                view.load_repository_pull_requests(false, cx);
             },
         );
     }

@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use clap::Args;
 use gitvane_core::guarded_pull_request::{PreparedPullRequest, PullRequestProposal};
+use gitvane_core::new_pull_request::PullRequestRequests;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, ErrorClass};
@@ -35,6 +36,10 @@ const TITLE_HELP: &str = "Pull request title";
 const BODY_HELP: &str = "Pull request description";
 const BODY_FILE_HELP: &str = "Read the pull request description from this file";
 const DRAFT_HELP: &str = "Open the pull request as a draft";
+const TEMPLATE_HELP: &str =
+    "Describe from the repository's template, else from the commit messages";
+const REVIEWER_HELP: &str = "Request this reviewer; repeat for several";
+const LABEL_HELP: &str = "Set this label; repeat for several";
 const REMOTE_HELP: &str = "Git remote that holds the head branch";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,6 +51,8 @@ struct PullRequestCreateBinding {
     draft: bool,
     repository: String,
     content_digest: String,
+    reviewers: Vec<String>,
+    labels: Vec<String>,
 }
 
 #[derive(Debug, Args, PartialEq, Eq)]
@@ -72,6 +79,12 @@ pub struct PullRequestCreateArgs {
     pub title: String,
     #[arg(long, value_parser = crate::parse_path, conflicts_with = "body", help = BODY_FILE_HELP)]
     pub body_file: Option<PathBuf>,
+    #[arg(long, conflicts_with_all = ["body", "body_file"], help = TEMPLATE_HELP)]
+    pub template: bool,
+    #[arg(long = "reviewer", value_parser = crate::parse_text, help = REVIEWER_HELP)]
+    pub reviewers: Vec<String>,
+    #[arg(long = "label", value_parser = crate::parse_text, help = LABEL_HELP)]
+    pub labels: Vec<String>,
     #[command(flatten)]
     pub write: PullRequestCreateWriteArgs,
 }
@@ -135,9 +148,14 @@ pub async fn run(
         draft: args.write.draft,
     };
     let canonical_git_dir = local.admission()?.common().to_path_buf();
-    let prepared =
+    let mut prepared =
         PreparedPullRequest::prepare(sql, linked, token, canonical_git_dir, None, proposal).await?;
-    preview_or_create(PREVIEW_COMMAND, CREATE_COMMAND, local, sql, prepared, args.write.confirm)
+    if args.template {
+        prepared.describe_from_repository(local.path()).await?;
+    }
+    let requests = PullRequestRequests { reviewers: args.reviewers, labels: args.labels };
+    let confirm = args.write.confirm;
+    preview_or_create(PREVIEW_COMMAND, CREATE_COMMAND, local, sql, prepared, requests, confirm)
         .await
 }
 
@@ -147,6 +165,7 @@ pub(crate) async fn preview_or_create(
     local: &Local,
     sql: &Arc<store::SqlStore>,
     prepared: PreparedPullRequest,
+    requests: PullRequestRequests,
     confirm: Option<String>,
 ) -> Result<Output, Failure> {
     let creation = prepared.creation();
@@ -157,6 +176,8 @@ pub(crate) async fn preview_or_create(
         draft: creation.draft,
         repository: prepared.repository().to_owned(),
         content_digest: content_digest(&creation.title, &creation.body),
+        reviewers: requests.reviewers.clone(),
+        labels: requests.labels.clone(),
     };
     let Some(token) = confirm else {
         let token = confirmation_token(&binding)?;
@@ -171,6 +192,7 @@ pub(crate) async fn preview_or_create(
     };
     require_confirmation(&token, &binding)?;
     let created = prepared
+        .with_requests(requests)
         .create(sql, |operation| local.stack_mutation(MutationInterruption::Unsupported, operation))
         .await?;
     let confirmed = created.confirmed;

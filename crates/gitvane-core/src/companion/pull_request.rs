@@ -517,7 +517,7 @@ impl CompanionHost {
             let confirmed = open_pull_request_on_provider(provider, repository, &new)
                 .await
                 .map_err(creation_failure)?;
-            if !confirmed {
+            if confirmed.is_none() {
                 return Err(rejected(CompanionRejection::OutcomeUnknown));
             }
             Ok(())

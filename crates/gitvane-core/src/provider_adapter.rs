@@ -1417,7 +1417,7 @@ pub async fn open_pull_request(
     can_write: bool,
     repository: &ProviderRepository,
     new: &NewPullRequest,
-) -> Result<bool, Error> {
+) -> Result<Option<u64>, Error> {
     if !can_write {
         return Err(invalid(READ_ONLY_OAUTH));
     }
@@ -1428,9 +1428,10 @@ pub async fn open_pull_request(
     Ok(match outcome {
         domain::WriteOutcome::Confirmed(created)
         | domain::WriteOutcome::ConfirmedWithFault { value: created, .. } => {
-            created.source.ref_name == *source && created.target.ref_name == *target
+            (created.source.ref_name == *source && created.target.ref_name == *target)
+                .then_some(created.number)
         }
-        domain::WriteOutcome::Uncertain { .. } => false,
+        domain::WriteOutcome::Uncertain { .. } => None,
     })
 }
 

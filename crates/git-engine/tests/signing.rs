@@ -480,7 +480,7 @@ fn a_refused_signature_moves_nothing_and_continue_signs() {
 
     let refused = reword_all(directory.path(), &repo, base);
 
-    assert!(matches!(refused, Err(Error::SigningFailed { .. })), "{refused:?}");
+    assert!(matches!(refused, Err(Error::Commit { .. })), "{refused:?}");
     assert_eq!(repo.head().expect("head").target(), Some(before));
     let mut entries = git_engine::list_rebase_recoveries(path).expect("recoveries").entries;
     assert_eq!(entries.len(), 1);

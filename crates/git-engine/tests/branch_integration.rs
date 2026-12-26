@@ -526,6 +526,53 @@ fn rebase_resolution_rejects_session_replacement_after_conflict_read() {
     );
 }
 
+// see NGG-4439
+#[test]
+fn a_refused_signature_keeps_the_solved_integrate_rebase() {
+    let fixture = Fixture::new();
+    let RebaseConflict { request, worktree_path, source_path, pause, .. } =
+        fixture.start_rebase(false);
+    let signer = fixture.directory.path().join("fake-gpg");
+    let script = include_str!("fixtures/fake_signer.sh");
+    let refusal = "#!/bin/sh\n[ -e \"$0.refuse\" ] && exit 1\n";
+    fs::write(&signer, script.replacen("#!/bin/sh\n", refusal, 1)).expect("signer");
+    fs::set_permissions(&signer, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .expect("executable");
+    let refuse = fixture.directory.path().join("fake-gpg.refuse");
+    fs::write(&refuse, "").expect("refuse");
+    let mut config = fixture.repository.config().expect("config");
+    config.set_str("user.signingkey", "fixture-key").expect("key");
+    config.set_str("gpg.program", signer.to_str().expect("program path")).expect("program");
+    config.set_bool("commit.gpgsign", true).expect("signing");
+    let conflicts = git_engine::get_merge_conflicts(&worktree_path).expect("conflicts");
+    git_engine::resolve_merge_conflicts(
+        &worktree_path,
+        &[ConflictResolution {
+            workdir_oid: conflicts[0].workdir_oid.clone(),
+            path: FILE.to_owned(),
+            choice: ConflictResolutionChoice::Theirs,
+        }],
+    )
+    .expect("resolve");
+    let proceed = || {
+        git_engine::continue_branch_integration_rebase(
+            fixture.path(),
+            &source_path,
+            &request,
+            pause.clone(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
+        )
+    };
+
+    let refused = proceed();
+
+    assert!(matches!(refused, Err(Error::Commit { .. })), "{refused:?}");
+    fs::remove_file(refuse).expect("allow");
+    let outcome = proceed().expect("continue signs");
+    assert!(matches!(outcome, BranchIntegrationOutcome::Applied { .. }), "{outcome:?}");
+}
+
 #[test]
 fn interrupted_rebase_continue_cleans_session_refs_before_pruning() {
     let fixture = Fixture::new();

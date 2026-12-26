@@ -258,6 +258,9 @@ pub(crate) fn run(
                 detail: PROGRAM_CANCELLED.to_owned(),
             });
         }
+        if matches!(role, ProgramRole::Signer) {
+            crate::external_filter::cancellation()?;
+        }
         if let Some(checkpoint) = checkpoint {
             checkpoint()?;
         }

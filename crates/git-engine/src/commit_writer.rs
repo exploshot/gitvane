@@ -268,7 +268,6 @@ pub(crate) fn rewrite_commit(
     write_signed_by(target, source, policy, &draft, None)
 }
 
-/// Signs what was replayed under `tips`, moves them and returns old to new ids.
 pub(crate) fn sign_rewritten(
     repo: &Repository,
     policy: GitEnvironmentPolicy,
@@ -292,7 +291,8 @@ pub(crate) fn sign_rewritten(
     for oid in walk {
         let original = repo.find_commit(oid.map_err(failed)?).map_err(failed)?;
         let remapped = original.parent_ids().any(|parent| moved.contains_key(&parent));
-        if !remapped && original.header_field_bytes("gpgsig").is_ok() {
+        let signed = |header| original.header_field_bytes(header).is_ok();
+        if !remapped && (signed("gpgsig") || signed("gpgsig-sha256")) {
             continue;
         }
         let parents = original

@@ -1090,6 +1090,16 @@ pub fn continue_branch_integration_rebase(
                 });
             }
             Err(error) => {
+                // see NGG-4439: a rebase that can continue keeps what was solved.
+                let kept =
+                    list_rebase_recoveries(source_worktree_path)?.entries.iter().any(|entry| {
+                        matches!(entry, RebaseRecoveryEntry::Available(recovery)
+                        if recovery.can_continue && recovery.execution.pause.as_ref()
+                            .is_some_and(|open| open.sequencer_path == pause.sequencer_path))
+                    });
+                if kept {
+                    return Err(error);
+                }
                 let cleanup = abort_rebase(source_worktree_path, pause.clone())
                     .and_then(|_| cleanup_rebase_session(source_worktree_path, pause, environment))
                     .and_then(|()| open_repository(repo_path))

@@ -20,7 +20,7 @@ pub(crate) use recovery::{ensure_no_active_rebase_in, rebase_recovery_metadata_r
 pub use replay::rebase_availability;
 use replay::{
     amend_edit_commit, apply_index, checkpoint_commit, commit_range, encode_rebase_session,
-    finish_commit, head_commit_at, read_rebase_session, replay_plan, unpick, validate_rebase_plan,
+    finish_commit, head_commit_at, read_rebase_session, replay_plan, validate_rebase_plan,
     validate_rebase_session, validate_sequencer_path, write_rebase_session,
 };
 use sequencer::canonical_repository_path;
@@ -606,6 +606,10 @@ fn finish_session(
     let execution = result.map_err(|error| match error {
         Error::Rebase { step, detail, cause } => Error::Rebase {
             step,
+            cause,
+            detail: format!("{detail}; {RETAINED_SEQUENCER_HINT}: {}", path.display()),
+        },
+        Error::Commit { detail, cause } => Error::Commit {
             cause,
             detail: format!("{detail}; {RETAINED_SEQUENCER_HINT}: {}", path.display()),
         },

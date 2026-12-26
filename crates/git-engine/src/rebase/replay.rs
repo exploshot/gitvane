@@ -268,7 +268,7 @@ pub(super) fn finish_commit(
     write_rebase_session(repository, session)
 }
 
-pub(super) fn unpick(repository: &Repository) -> Result<(), Error> {
+fn unpick(repository: &Repository) -> Result<(), Error> {
     let head = head_commit_at(repository, REBASE_EXECUTE_STEP)?;
     repository
         .reset(head.as_object(), git2::ResetType::Hard, None)

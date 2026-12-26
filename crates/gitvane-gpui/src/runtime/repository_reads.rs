@@ -385,7 +385,7 @@ impl RepositoryRuntime {
         path: PathBuf,
         filter: LogFilter,
     ) -> RuntimeFuture<HistorySearchOutcome> {
-        self.on_session(move |session| async move {
+        self.on_session_read(move |session| async move {
             let refs = session.load(path.clone(), ReadOperation::BranchRefs {}).await?;
             let head = session.load(path.clone(), ReadOperation::ResolveHeadCommit {}).await?;
             let mut tips: Vec<String> = refs

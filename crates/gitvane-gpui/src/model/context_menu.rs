@@ -1839,7 +1839,8 @@ impl ContextMenu {
     pub fn signing(&self) -> Option<(ContextCommand, TagSigning)> {
         let open = self.open.as_ref()?;
         let command = open.prompt.as_ref()?.command;
-        Some((command, open.sign?))
+        let tagging = matches!(command, C::CreateTag | C::CreateAnnotatedTag);
+        Some((command, open.sign.filter(|_| tagging)?))
     }
 
     pub fn toggle_sign(&mut self) {

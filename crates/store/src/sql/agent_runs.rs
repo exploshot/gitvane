@@ -1326,15 +1326,10 @@ impl SqlStore {
         let mut at_work = Vec::new();
         for run in all_runs(&snapshot)? {
             let record = run_record(run)?;
-            let works = match record.run.state {
-                RunState::Preparing
-                | RunState::Running
-                | RunState::Pausing
-                | RunState::Cancelling => true,
-                RunState::Idle => record.owner_instance_id.is_some(),
-                _ => false,
-            };
-            if works {
+            if matches!(
+                record.run.state,
+                RunState::Preparing | RunState::Running | RunState::Pausing | RunState::Cancelling
+            ) {
                 at_work.push(record);
             }
         }

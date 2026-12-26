@@ -4,6 +4,7 @@ use std::io::{ErrorKind, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -19,9 +20,16 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentBusRejection, Error, Result};
 use shared_types::child_environment::command;
-use store::{APP_IDENTIFIER, copy_durable_store, durable_store_holders, restore_durable_store};
+use store::{
+    APP_IDENTIFIER, AgentRunRecord, copy_durable_store, durable_store_holders,
+    restore_durable_store,
+};
 
 use workspace_runtime::app_data::DATA_DIR_ENV_VAR;
+use workspace_runtime::repository_lease_admin::inspect_live_run_repository_lease;
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
 
 use crate::app_update::tag_version;
 
@@ -317,16 +325,35 @@ pub fn store_holders(tools: &dyn BundleTools, data: &Path, process: u32) -> Resu
     Ok(names.join(", "))
 }
 
+fn worker_lives(record: &AgentRunRecord) -> Result<bool> {
+    let common = Path::new(&record.run.repository_id);
+    if !common.try_exists().map_err(files)? {
+        return Ok(false);
+    }
+    let root = git_engine::discover_repository_root(common, false)?;
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&root)?;
+    scope.grant_repository_identity(identity, &root, GrantSource::HostConfiguration)?;
+    let admission = Arc::new(scope.admit(&root)?);
+    Ok(inspect_live_run_repository_lease(scope, admission, record.run.run_id)?.is_some())
+}
+
 pub fn require_no_runs(data: &Path) -> Result<()> {
-    let store = store::open_peer_sql_store(data)?;
-    let names: Vec<String> = store
-        .agent_runs_at_work()?
-        .into_iter()
-        .map(|record| match record.run.display_name.or(record.run.ticket_ref) {
+    let mut names = Vec::new();
+    for record in store::open_peer_sql_store(data)?.agent_runs_at_work()? {
+        if !worker_lives(&record)? {
+            continue;
+        }
+        let repository = match &record.source_worktree_path {
+            Some(path) => path,
+            None => &record.run.repository_id,
+        };
+        let name = match record.run.display_name.or(record.run.ticket_ref) {
             Some(name) => name,
             None => record.run.run_id.to_hex(),
-        })
-        .collect();
+        };
+        names.push(format!("{name} in {repository}"));
+    }
     match names.is_empty() {
         true => Ok(()),
         false => Err(refused(&format!("{RUNS_AT_WORK}: {}", names.join(", ")))),

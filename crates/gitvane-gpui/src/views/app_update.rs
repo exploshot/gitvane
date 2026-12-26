@@ -257,8 +257,9 @@ impl AppUpdates {
         let staging = run_on(&self.handle, async move {
             download_update(&ReleaseSource::github(), &request, &cancelled).await?;
             run_blocking("app_update_stage", move || {
+                let staged = stage_update(&MacTools, request)?;
                 require_no_runs(&store)?;
-                stage_update(&MacTools, request)
+                Ok(staged)
             })
             .await
         });

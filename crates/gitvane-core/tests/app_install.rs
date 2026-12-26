@@ -2,8 +2,10 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use agents::{LeaseService, SystemLeaseClock};
 use gitvane_core::app_install::{
     BundleInfo, BundleTools, Starting, Startup, UpdateNotice, UpdateRequest, download_update,
     go_back_to_copy, recover_update, set_aside_folder, stage_update, start_failed, store_opened,
@@ -18,6 +20,10 @@ use shared_types::agent_runtime::{
 };
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
 use store::{APP_IDENTIFIER, AgentRunRecord, open_app_sql_store};
+use workspace_runtime::lease_gate::LeaseMutationAdmission;
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
 
 const IMAGE: &[u8] = b"image";
 
@@ -307,12 +313,12 @@ async fn a_cut_download_leaves_no_file() -> std::result::Result<(), Box<dyn std:
     Ok(())
 }
 
-fn queued_run() -> Result<AgentRunRecord> {
+fn queued_run(repository_id: String) -> Result<AgentRunRecord> {
     Ok(AgentRunRecord {
         run: AgentRun {
             run_id: AgentRunId::from_bytes([7; 16]),
             run_group_id: RunGroupId::new("update-tests".to_owned())?,
-            repository_id: "repository:update".to_owned(),
+            repository_id,
             display_name: Some("fix-login".to_owned()),
             provider: None,
             ticket_ref: None,
@@ -343,14 +349,27 @@ fn queued_run() -> Result<AgentRunRecord> {
 }
 
 #[test]
-fn a_run_at_work_holds_the_update_back() -> Outcome {
+fn a_run_holds_the_update_only_while_its_worker_lives() -> Outcome {
     let folder = tempfile::tempdir()?;
-    let data = folder.path();
+    let data = folder.path().canonicalize()?;
     fs::create_dir_all(data.join("GitVane.app"))?;
-    let staged = stage_update(&GOOD, request(data, "v0.1.0")?)?;
+    let staged = stage_update(&GOOD, request(&data, "v0.1.0")?)?;
+    let checkout = data.join("checkout");
+    git2::Repository::init(&checkout)?;
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&checkout)?;
+    scope.grant_repository_identity(identity, &checkout, GrantSource::UserDialog)?;
+    let admission = Arc::new(scope.admit(&checkout)?);
+    let common = admission.common().to_path_buf();
+    let repository_id = common.to_string_lossy().into_owned();
+    let queued = queued_run(repository_id.clone())?;
+    let worktree =
+        common.join(git_engine::AGENT_WORKTREE_DIRECTORY).join(queued.run.run_id.to_hex());
+    let leases = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock))?);
+    let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
+    let worker = gate.acquire_run_lease(Arc::clone(&admission), "worker", "task", &worktree)?;
     let runtime = tokio::runtime::Builder::new_current_thread().build()?;
-    let store = open_app_sql_store(data)?;
-    let queued = queued_run()?;
+    let store = open_app_sql_store(&data)?;
     runtime.block_on(store.insert_agent_run(queued.clone()))?;
     let mut preparing = queued.clone();
     preparing.run.state = RunState::Preparing;
@@ -381,8 +400,11 @@ fn a_run_at_work_holds_the_update_back() -> Outcome {
         1,
     ))?;
     drop(store);
-    let held = swap_update(&GOOD, data, &staged, std::process::id());
-    assert!(matches!(held, Err(Error::Validation { reason }) if reason.contains("fix-login")));
+    let held = swap_update(&GOOD, &data, &staged, std::process::id());
+    let named = format!("fix-login in {repository_id}");
+    assert!(matches!(held, Err(Error::Validation { reason }) if reason.contains(&named)));
     assert!(!data.join(".GitVane.previous.app").exists());
+    drop(worker);
+    swap_update(&GOOD, &data, &staged, std::process::id())?;
     Ok(())
 }

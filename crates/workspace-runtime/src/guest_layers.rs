@@ -318,6 +318,11 @@ pub async fn fetch_with_progress(
     let (operation, _fetching) = tokio::task::spawn_blocking(move || {
         let cache = GuestLayerCache::new(&root)?;
         let operation = cache.fetch_operation()?;
+        let mut wanted = Vec::new();
+        for artifact in ARTIFACTS {
+            wanted.push(pinned_artifact(architecture, artifact)?.oci_digest().to_owned());
+        }
+        cache.sweep_partial_downloads(&wanted)?;
         let mut markers = vec![cache.mark_fetching(fetch_pin.oci_digest())?];
         if name_owned != "base" {
             markers.push(
@@ -518,6 +523,7 @@ async fn fetch_base(
 ) -> Result<GuestManifest> {
     if let (Some(manifest), _) = current_base_view_off_runtime(data_dir, architecture, pin).await? {
         install_base_from_view_off_runtime(data_dir, &manifest, operation).await?;
+        cache.clear_staging(pin.oci_digest())?;
         return Ok(manifest);
     }
     let staging = staging_off_runtime(data_dir, pin.oci_digest()).await?;
@@ -555,7 +561,10 @@ fn settle_staging<T>(cache: &GuestLayerCache, digest: &str, outcome: Result<T>) 
         &outcome,
         Err(Error::MicroVmRefused {
             reason: MicroVmRefusal::GuestLayerFetchFailed(failure), ..
-        }) if *failure != GuestFetchFailure::ResponseMalformed
+        }) if !matches!(
+            failure,
+            GuestFetchFailure::ResponseMalformed | GuestFetchFailure::StagingWrite
+        )
     );
     if !resumable {
         cache.clear_staging(digest)?;

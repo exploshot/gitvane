@@ -691,7 +691,35 @@ impl GuestLayerCache {
         if !valid_digest(artifact_digest) {
             return Err(invalid());
         }
-        self.root.remove_tree(&Path::new(STAGING_DIRECTORY).join(artifact_digest))
+        let staged = Path::new(STAGING_DIRECTORY).join(artifact_digest);
+        if self.root.path_exists(&staged)? {
+            self.root.remove_tree(&staged)?;
+        }
+        Ok(())
+    }
+
+    pub fn sweep_partial_downloads(&self, wanted: &[String]) -> Result<()> {
+        if !self.root.path_exists(Path::new(STAGING_DIRECTORY))? {
+            return Ok(());
+        }
+        for entry in self.root.entries(Path::new(STAGING_DIRECTORY))? {
+            let entry = entry.map_err(|_| unavailable())?;
+            let digest = entry.file_name().to_str().map_err(|_| invalid())?;
+            if !valid_digest(digest) || wanted.iter().any(|kept| kept == digest) {
+                continue;
+            }
+            let lock = self.root.open(
+                &Path::new(STAGING_LOCK_DIRECTORY).join(digest),
+                OFlags::RDWR | OFlags::CREATE,
+                true,
+            )?;
+            match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+                Ok(()) => self.clear_staging(digest)?,
+                Err(rustix::io::Errno::AGAIN) => {}
+                Err(_) => return Err(unavailable()),
+            }
+        }
+        Ok(())
     }
 
     fn staged_file(&self, staged: &Path, name: &str) -> Result<PathBuf> {
@@ -1236,12 +1264,10 @@ impl GuestLayerCache {
     }
 
     fn remove_partial_downloads(&self) -> Result<()> {
-        match self.root.remove_tree(Path::new(STAGING_DIRECTORY)) {
-            Err(Error::MicroVmRefused {
-                reason: MicroVmRefusal::GuestLayerUnavailable, ..
-            }) => Ok(()),
-            removed => removed,
+        if self.root.path_exists(Path::new(STAGING_DIRECTORY))? {
+            self.root.remove_tree(Path::new(STAGING_DIRECTORY))?;
         }
+        Ok(())
     }
 
     fn prune_unlocked(
@@ -1355,7 +1381,6 @@ impl GuestLayerCache {
     pub fn remove_all(&self) -> Result<usize> {
         let _operation = self.operation_lock(FlockOperation::LockExclusive)?;
         let _lock = self.exclusive_lock()?;
-        self.remove_partial_downloads()?;
         let base_view_lock = match self.base_view_write_lock() {
             Ok(lock) => Some(lock),
             Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestBaseViewInUse, .. }) => None,

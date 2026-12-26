@@ -11,7 +11,6 @@ use workspace_runtime::jobs::{named_job_for_request, named_job_for_scope};
 use workspace_runtime::transport::TransportResult;
 
 use super::lfs_push::LfsResend;
-use super::operations::push_note;
 use super::{LoadKind, PushedRef, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::{
@@ -278,7 +277,9 @@ impl RepositoryView {
                     messages.push_next_step(failure.summary, failure.detail, None, cx)
                 });
             } else {
-                push_note(&self.messages, failure.summary, Some(failure.detail), cx);
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_noted(failure.summary, &failure.note, &failure.detail, None, cx)
+                });
             }
         }
         cx.notify();

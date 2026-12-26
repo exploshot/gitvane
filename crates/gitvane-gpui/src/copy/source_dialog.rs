@@ -98,10 +98,6 @@ pub fn clone_hint_forge_unrecognised(transport: &str) -> String {
     format!("{transport} · forge not recognised")
 }
 
-pub fn clone_url_invalid(error: &impl std::fmt::Display) -> String {
-    format!("Not a cloneable URL: {error}")
-}
-
 pub const CLONE_CHECKOUT_FAILED: &str = "The repository was cloned, but its files could not be checked out. Open it and retry the checkout.";
 
 pub const CLONE_SSH_KEY_REJECTED: &str = "The clone did not finish: the SSH key was not accepted.";

@@ -1,7 +1,8 @@
-use gitvane_gpui::messages::{command_failure, failure_detail};
+use gitvane_gpui::copy;
+use gitvane_gpui::messages::{command_failure, failure_detail, failure_note};
 use gitvane_gpui::model::files_failure_reportable;
 use shared_errors::{
-    Error, PreviewSourceUnavailableReason, SSH_HOST_KEY_OPERATION, TransportCause,
+    CommitCause, Error, PreviewSourceUnavailableReason, SSH_HOST_KEY_OPERATION, TransportCause,
 };
 
 const CACHED_FILES: usize = 3;
@@ -134,7 +135,7 @@ fn retry_times_require_a_positive_future_reset() {
 
 #[test]
 fn local_validation_keeps_its_own_failure_detail() {
-    use gitvane_gpui::{copy, messages::failure_detail, model::provider_failure_detail};
+    use gitvane_gpui::{messages::failure_detail, model::provider_failure_detail};
 
     let error = Error::Validation { reason: copy::PR_STATE_NOT_QUERYABLE.to_owned() };
     assert_eq!(provider_failure_detail(&error, 1_800_000_000), None);
@@ -152,7 +153,7 @@ fn local_validation_keeps_its_own_failure_detail() {
 #[test]
 fn a_rejected_sign_in_and_a_missing_right_are_named() {
     use gitvane_core::pr_fact_refresh::PrFactRefreshOutcome;
-    use gitvane_gpui::{copy, messages::failure_detail};
+    use gitvane_gpui::messages::failure_detail;
 
     for (status_code, reason) in [
         (401, copy::PR_SYNC_REASON_CREDENTIAL),
@@ -199,4 +200,27 @@ fn an_unreadable_folder_is_named() {
         reason: PreviewSourceUnavailableReason::PermissionDenied,
     };
     assert!(failure_detail(&error).contains("/srv/locked"));
+}
+
+#[test]
+fn hook_output_shows_one_bounded_line_and_keeps_the_rest_in_the_details() {
+    let detail = format!("first line\ncheck.sh {}\n\n---\n", "x".repeat(4000));
+    let error = Error::Commit { detail, cause: CommitCause::Other };
+    let note = failure_note(&error);
+    assert!(note.starts_with(copy::COMMIT_STOPPED));
+    assert!(note.contains("check.sh") && !note.contains("first line"));
+    assert!(note.len() < 300);
+    assert!(failure_detail(&error).contains("first line"));
+}
+
+#[test]
+fn a_reason_is_its_own_text_and_foreign_text_stays_in_the_details() {
+    let reason = "remote request exceeds the limit".to_owned();
+    assert_eq!(failure_note(&Error::Validation { reason: reason.clone() }), reason);
+    let home = std::env::var("HOME").expect("home");
+    let spaced = Error::Validation { reason: format!("path={home}/John Smith/x\ndenied") };
+    assert!(!failure_note(&spaced).contains(&home));
+    assert!(!failure_note(&spaced).contains('\n'));
+    let foreign = Error::RemoteConnection { message: "server said no".to_owned() };
+    assert_eq!(failure_note(&foreign), copy::REASON_IN_DETAILS);
 }

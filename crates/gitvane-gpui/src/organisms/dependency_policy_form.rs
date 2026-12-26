@@ -7,7 +7,7 @@ use shared_types::{PolicyKind, PolicyScope, WAIVER_MAX_DAYS};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, FocusWire, TextInput, action_press, action_press_if, button,
-    caps_title, dialog_actions, meta_text, muted_text, stepper, text_input, toggle,
+    caps_title, dialog_actions, meta_text, muted_text, steady_hint, stepper, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -211,7 +211,7 @@ pub fn dependency_policy_form(
             (!form.advisories.is_empty())
                 .then(|| waiver_fieldset(form, (focus, &typed), on_action)),
         )
-        .child(meta_text(SharedString::from(form.hint.clone())))
+        .child(steady_hint(SharedString::from(form.hint.clone())))
         .child(dialog_actions(
             ring.wrap_static(
                 button(

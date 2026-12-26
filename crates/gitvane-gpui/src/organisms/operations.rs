@@ -624,6 +624,56 @@ fn conflict_section(min_width_px: f32) -> Div {
     v_flex().flex_1().min_w(px(min_width_px)).h(px(theme::CONFLICT_HUNKS_HEIGHT_PX))
 }
 
+fn hunk_sections(
+    selected: &ConflictFile,
+    editor: &ResultEditor,
+    scrolls: &ConflictScrolls,
+    on_action: &ActionHandler<OperationAction>,
+) -> Vec<Div> {
+    vec![
+        conflict_section(theme::CONFLICT_HUNKS_MIN_WIDTH_PX)
+            .child(section_title(copy::CONFLICT_HUNKS_HEADING))
+            .child(
+                scrollbar_frame(
+                    (ElementId::from(CONFLICT_HUNK_LIST_ID), SCROLL_FRAME_SUFFIX),
+                    &scrolls.hunks,
+                    v_flex().id(CONFLICT_HUNK_LIST_ID).children(hunk_rows(
+                        editor,
+                        selected.hunk_cursor(),
+                        selected.title(ConflictSide::Ours),
+                        selected.title(ConflictSide::Theirs),
+                        on_action,
+                    )),
+                )
+                .flex_1()
+                .min_h_0(),
+            ),
+        conflict_section(theme::CONFLICT_LINE_PICKER_MIN_WIDTH_PX)
+            .debug_selector(|| CONFLICT_LINE_PICKER_SECTION_SELECTOR.to_owned())
+            .child(layout::row(layout::COMPACT).min_w_0().children(
+                [ConflictSide::Ours, ConflictSide::Theirs].map(|side| {
+                    let slug = match side {
+                        ConflictSide::Ours => CONFLICT_PANE_OURS_SLUG,
+                        ConflictSide::Theirs => CONFLICT_PANE_THEIRS_SLUG,
+                    };
+                    let title = copy::conflict_pick_lines(selected.title(side));
+                    layout::flexible()
+                        .id(SharedString::from(conflict_pick_lines_selector(slug)))
+                        .truncate()
+                        .debug_selector(move || conflict_pick_lines_selector(slug))
+                        .hint(title.clone())
+                        .child(section_title(title))
+                }),
+            ))
+            .child(div().flex_1().min_h_0().children(hunk_line_picker(
+                editor,
+                selected.hunk_cursor(),
+                &scrolls.lines,
+                on_action,
+            ))),
+    ]
+}
+
 pub fn conflicts_panel(
     model: &ConflictsModel,
     on_action: &ActionHandler<OperationAction>,
@@ -749,6 +799,14 @@ pub fn conflicts_panel(
                 ))
                 .child(conflict_submit(model, on_action)),
         );
+    let marked = selected.editor.as_ref().filter(|editor| editor.hunks() > 0);
+    let picking = match marked {
+        Some(editor) => hunk_sections(selected, editor, scrolls, on_action),
+        None => vec![
+            conflict_section(theme::CONFLICT_HUNKS_MIN_WIDTH_PX)
+                .child(muted_text(copy::CONFLICT_NO_MARKERS)),
+        ],
+    };
     panel_frame(CONFLICTS_PANEL_SELECTOR)
         .child(header)
         .child(case_notice(selected, sides_swapped))
@@ -769,62 +827,7 @@ pub fn conflicts_panel(
                 )),
         )
         .child(toolbar)
-        .child(
-            layout::wrap(layout::LOOSE)
-                .flex_none()
-                .child(
-                    conflict_section(theme::CONFLICT_HUNKS_MIN_WIDTH_PX)
-                        .child(section_title(copy::CONFLICT_HUNKS_HEADING))
-                        .child(
-                            scrollbar_frame(
-                                (ElementId::from(CONFLICT_HUNK_LIST_ID), SCROLL_FRAME_SUFFIX),
-                                &scrolls.hunks,
-                                v_flex().id(CONFLICT_HUNK_LIST_ID).children(
-                                    selected.editor.iter().flat_map(|editor| {
-                                        hunk_rows(
-                                            editor,
-                                            selected.hunk_cursor(),
-                                            selected.title(ConflictSide::Ours),
-                                            selected.title(ConflictSide::Theirs),
-                                            on_action,
-                                        )
-                                    }),
-                                ),
-                            )
-                            .flex_1()
-                            .min_h_0(),
-                        ),
-                )
-                .child(
-                    conflict_section(theme::CONFLICT_LINE_PICKER_MIN_WIDTH_PX)
-                        .debug_selector(|| CONFLICT_LINE_PICKER_SECTION_SELECTOR.to_owned())
-                        .child(layout::row(layout::COMPACT).min_w_0().children(
-                            [ConflictSide::Ours, ConflictSide::Theirs].map(|side| {
-                                let slug = match side {
-                                    ConflictSide::Ours => CONFLICT_PANE_OURS_SLUG,
-                                    ConflictSide::Theirs => CONFLICT_PANE_THEIRS_SLUG,
-                                };
-                                let title = copy::conflict_pick_lines(selected.title(side));
-                                layout::flexible()
-                                    .id(SharedString::from(conflict_pick_lines_selector(slug)))
-                                    .truncate()
-                                    .debug_selector(move || conflict_pick_lines_selector(slug))
-                                    .hint(title.clone())
-                                    .child(section_title(title))
-                            }),
-                        ))
-                        .child(div().flex_1().min_h_0().children(
-                            selected.editor.as_ref().and_then(|editor| {
-                                hunk_line_picker(
-                                    editor,
-                                    selected.hunk_cursor(),
-                                    &scrolls.lines,
-                                    on_action,
-                                )
-                            }),
-                        )),
-                ),
-        )
+        .child(layout::wrap(layout::LOOSE).flex_none().children(picking))
 }
 
 pub fn conflicts_leave_modal(

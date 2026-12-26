@@ -554,7 +554,7 @@ pub enum PullRequestHeadSource {
     Unknown {},
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PullRequestBranchRequest {
     pub number: u64,

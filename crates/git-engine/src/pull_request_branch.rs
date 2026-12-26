@@ -21,7 +21,7 @@ const APPEND_ONLY: &str = "^$";
 const ANY_VALUE: &str = ".*";
 const GIT_SUFFIX: &str = ".git";
 const WEB_SCHEME_PREFIX: &str = "http";
-const REMOTE_TAKEN: &str = "a remote already has the name GitVane uses for this fork";
+const REMOTE_TAKEN: &str = "is a remote GitVane did not finish or did not add; rename or remove it";
 const INVALID_HEAD: &str = "the pull request head cannot be checked out";
 const BRANCH_DIVERGED: &str = "local branches for this pull request are already taken";
 
@@ -161,7 +161,7 @@ fn fork_remote(
         let wanted = normalized_remote_identity(url);
         let same = held == url || (wanted.is_some() && normalized_remote_identity(held) == wanted);
         if ours != Some(true) || !same {
-            return Err(Error::Validation { reason: REMOTE_TAKEN.to_owned() });
+            return Err(Error::Validation { reason: format!("{name} {REMOTE_TAKEN}") });
         }
         let mut config = local_config(repo)?;
         if !config_values(&config, &key("fetch"))?.contains(&refspec) {
@@ -169,7 +169,7 @@ fn fork_remote(
         }
     } else {
         if add_remote(path, &name, url)?.exit_code != 0 {
-            return Err(Error::Validation { reason: REMOTE_TAKEN.to_owned() });
+            return Err(Error::Validation { reason: format!("{name} {REMOTE_TAKEN}") });
         }
         let mut config = local_config(repo)?;
         config.set_multivar(&key("fetch"), ANY_VALUE, &refspec).map_err(failure)?;

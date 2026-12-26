@@ -87,7 +87,7 @@ pub(crate) fn changes_in_the_way(
     picked: &[(Oid, usize)],
 ) -> Result<Option<String>, Error> {
     let failed = |error| git_err(IN_THE_WAY_OPERATION, error);
-    let head = crate::commit::head_commit(repo)?;
+    let head = crate::staging::head_commit(repo)?;
     let tree = head.map(|head| head.tree()).transpose().map_err(failed)?;
     let staged = repo.diff_tree_to_index(tree.as_ref(), None, None).map_err(failed)?;
     let mut blocking: BTreeSet<Vec<u8>> = staged

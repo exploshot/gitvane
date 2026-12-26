@@ -533,6 +533,8 @@ pub fn blocker_merge_commit(oid: &str) -> String {
 pub const PRUNE_WORKTREES_NEXT_STEP: &str = "Use Prune worktrees.";
 
 pub const SUBMODULES_LEFT_GROUP: &str = "submodules-left";
+pub const SUBMODULES_CHANGED: &str =
+    "Submodules changed meanwhile, so not all of them were updated.";
 
 pub fn submodules_left(behind: &[String], alone: &[String]) -> Option<String> {
     let parts: Vec<String> = [

@@ -331,7 +331,7 @@ fn git_date(signature: &Signature) -> String {
     )
 }
 
-pub(crate) fn head_commit(repo: &Repository) -> Result<Option<git2::Commit<'_>>, Error> {
+fn head_commit(repo: &Repository) -> Result<Option<git2::Commit<'_>>, Error> {
     match repo.head() {
         Ok(head) => head.peel_to_commit().map(Some).map_err(|err| git_err("head_commit", err)),
         Err(err) if err.code() == ErrorCode::UnbornBranch => Ok(None),

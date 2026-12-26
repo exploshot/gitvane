@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::endpoint::is_remote_endpoint;
 use store::engine::Engine;
 
@@ -17,22 +17,27 @@ pub enum ForgottenAnswers {
     Repository(String),
 }
 
-fn belongs_to(repository_id: &str, folder: &Path, identity: Option<&Path>) -> bool {
+fn belongs_to(repository_id: &str, folder: &Path, identity: Option<&Path>) -> Result<bool> {
     let repository = Path::new(repository_id);
-    identity.map_or_else(|| repository.starts_with(folder), |identity| identity == repository)
+    match identity {
+        Some(identity) => Ok(identity == repository),
+        None if repository.starts_with(folder) => Ok(true),
+        None => git_engine::registers_linked_worktree(repository, folder),
+    }
 }
 
 impl ExplainAnswers {
-    fn forget_where(&self, forget: impl Fn(&str) -> bool) -> Result<()> {
-        match self {
+    fn forget_where(&self, forget: impl Fn(&str) -> Result<bool>) -> Result<()> {
+        let forgotten = match self {
             Self::Open(engine) => store::forget_explain_answers(engine, forget),
             Self::File(app_data_dir) => store::forget_saved_explain_answers(app_data_dir, forget),
-        }
+        };
+        forgotten.map_err(|error| Error::ExplainAnswersKept { detail: error.to_string() })
     }
 
     pub fn forget(&self, forgotten: &ForgottenAnswers) -> Result<()> {
         match forgotten {
-            ForgottenAnswers::All => self.forget_where(|_| true),
+            ForgottenAnswers::All => self.forget_where(|_| Ok(true)),
             ForgottenAnswers::Repository(directory) if is_remote_endpoint(directory) => Ok(()),
             ForgottenAnswers::Repository(directory) => {
                 let identity = git_engine::repository_identity(directory).ok();

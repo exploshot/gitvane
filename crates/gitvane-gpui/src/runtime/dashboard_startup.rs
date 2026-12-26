@@ -7,6 +7,7 @@ use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::dashboard_reopen::RemoteReopener;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::dashboard_source::RemoteSessionsProvider;
+use workspace_runtime::explain_answers::ExplainAnswers;
 
 pub fn open_dashboard_session(
     store: Arc<store::SqlStore>,
@@ -20,8 +21,13 @@ pub fn open_dashboard_session(
         Ok(engine) => (Some(Arc::new(engine)), None),
         Err(error) => (None, Some(error)),
     };
+    let answers = match &engine {
+        Some(engine) => ExplainAnswers::Open(Arc::clone(engine)),
+        None => ExplainAnswers::File(data_dir.to_path_buf()),
+    };
     let session =
         DashboardSession::open_with_cache(store, profile, reopener, sessions, cache, engine)?
+            .with_explain_answers(answers)
             .with_code_index(Arc::new(CodeIndexService::new(data_dir.to_path_buf())));
     Ok((session, failure))
 }

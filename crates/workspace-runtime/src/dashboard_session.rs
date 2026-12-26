@@ -103,11 +103,17 @@ pub struct ProviderAccounts {
     pub unavailable: Vec<store::ProviderProfileFailure>,
 }
 
+pub struct RemovedRecent {
+    pub entry: RecentRepositoryEntry,
+    pub answers_kept: Option<Error>,
+}
+
 pub struct DashboardSession {
     store: Arc<store::SqlStore>,
     scope: Arc<RepositoryScope>,
     scheduler: Arc<GitScheduler>,
     services: ReadServices,
+    explain_answers: Option<ExplainAnswers>,
     gate: Arc<dyn MutationAdmission>,
     profile: RecentRepositoryProfile,
     service: DashboardService,
@@ -322,6 +328,7 @@ impl DashboardSession {
             scope,
             scheduler,
             services,
+            explain_answers: None,
             gate,
             profile,
             service,
@@ -337,6 +344,11 @@ impl DashboardSession {
 
     pub fn with_code_index(mut self, code_index: Arc<CodeIndexService>) -> Self {
         self.services.code_index = Some(code_index);
+        self
+    }
+
+    pub fn with_explain_answers(mut self, answers: ExplainAnswers) -> Self {
+        self.explain_answers = Some(answers);
         self
     }
 
@@ -892,16 +904,18 @@ impl DashboardSession {
     }
 
     async fn forget_explain_answers(&self, path: &str) -> Result<()> {
-        let engine =
-            self.services.graph_cache.as_ref().and_then(|cache| cache.cache_engine_handle());
-        let Some(engine) = engine else { return Ok(()) };
+        let Some(answers) = self.explain_answers.clone() else { return Ok(()) };
         let forgotten = ForgottenAnswers::Repository(path.to_owned());
-        run_blocking(SESSION_OPERATION, move || ExplainAnswers::Open(engine).forget(&forgotten))
-            .await
+        run_blocking(SESSION_OPERATION, move || answers.forget(&forgotten)).await
     }
 
-    pub async fn remove_recent(&self, path: &str) -> Result<RecentRepositoryEntry> {
-        self.forget_explain_answers(path).await?;
+    pub async fn remove_recent(&self, path: &str) -> Result<RemovedRecent> {
+        let entry = self.remove_recent_entry(path).await?;
+        let answers_kept = self.forget_explain_answers(path).await.err();
+        Ok(RemovedRecent { entry, answers_kept })
+    }
+
+    async fn remove_recent_entry(&self, path: &str) -> Result<RecentRepositoryEntry> {
         if let Some(row) = self.service.snapshot().unrecorded(path) {
             return Ok(row.entry.clone());
         }

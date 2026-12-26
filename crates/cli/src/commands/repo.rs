@@ -1058,9 +1058,9 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
             }
             RecentCommand::Remove { entry } => {
                 let forgotten = ForgottenAnswers::Repository(entry.path.clone());
-                ExplainAnswers::File(data_dir::app_data_dir()?).forget(&forgotten)?;
                 let removed =
                     store.remove_recent_repository(entry.profile.into(), entry.path).await?;
+                ExplainAnswers::File(data_dir::app_data_dir()?).forget(&forgotten)?;
                 let text = format!("{}\n", views::sanitize(&removed.path));
                 Output::new(RECENT_REMOVE_COMMAND, &removed, text)
             }

@@ -32,6 +32,7 @@ use workspace_runtime::dashboard::{
 use workspace_runtime::dashboard_actions::{RecentAction, recent_actions};
 use workspace_runtime::dashboard_filter::RecentFilter;
 use workspace_runtime::dashboard_reopen::ReopenOutcome;
+use workspace_runtime::dashboard_session::RemovedRecent;
 
 use crate::atoms::{FocusRing, SearchInput};
 use crate::copy;
@@ -733,25 +734,30 @@ impl DashboardView {
         let removing = self.runtime.remove_recent(path);
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match removing.await {
-            Ok(entry) => match this.upgrade() {
-                Some(view) => {
-                    view.update(cx, |view, cx| {
-                        view.pinned.remove(&entry.path);
-                        view.model.queue.retain(|item| {
-                            !matches!(&item.target, QueueTarget::Repository(path)
+            Ok(RemovedRecent { entry, answers_kept }) => {
+                if let Some(error) = answers_kept {
+                    Notice::failure(copy::AI_HELP_ANSWERS_KEPT, &error).deliver(&messages, cx);
+                }
+                match this.upgrade() {
+                    Some(view) => {
+                        view.update(cx, |view, cx| {
+                            view.pinned.remove(&entry.path);
+                            view.model.queue.retain(|item| {
+                                !matches!(&item.target, QueueTarget::Repository(path)
                                 | QueueTarget::Reconnect(path)
                                 | QueueTarget::Relocate(path) if *path == entry.path)
+                            });
+                            cx.notify();
                         });
-                        cx.notify();
-                    });
-                    removed(cx);
-                    let action = undo_action(this.clone(), messages.clone(), entry, repin);
-                    messages.update(cx, |messages, cx| {
-                        messages.confirm_with_action(copy::REMOVED_FROM_RECENTS, action, cx)
-                    });
+                        removed(cx);
+                        let action = undo_action(this.clone(), messages.clone(), entry, repin);
+                        messages.update(cx, |messages, cx| {
+                            messages.confirm_with_action(copy::REMOVED_FROM_RECENTS, action, cx)
+                        });
+                    }
+                    None => Notice::removed_without_undo(entry).deliver(&messages, cx),
                 }
-                None => Notice::removed_without_undo(entry).deliver(&messages, cx),
-            },
+            }
             Err(error) => Notice::failure(copy::REMOVE_FAILED, &error).deliver(&messages, cx),
         })
         .detach();

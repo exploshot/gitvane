@@ -1,3 +1,4 @@
+use shared_errors::Error;
 use shared_types::explain::StoredExplainAnswer;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
@@ -8,6 +9,7 @@ use std::time::Duration;
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, PROVIDER_PROFILES, RecordKey, WriteSet};
 use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase, UnavailableReason};
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+use workspace_runtime::explain_answers::ExplainAnswers;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::recent_repositories::{LiveLocations, RemoteSessions};
 
@@ -147,12 +149,12 @@ async fn removed_recent_is_returned_and_restored_to_the_front() {
     assert_eq!(settled_rows(&session, opened.len()).await.rows.len(), opened.len());
 
     let removed = session.remove_recent(&opened[0]).await.expect("remove");
-    assert_eq!(removed.path, opened[0]);
+    assert_eq!(removed.entry.path, opened[0]);
     let after_remove = settled_rows(&session, opened.len() - 1).await;
     let paths: Vec<&str> = after_remove.rows.iter().map(|row| row.path()).collect();
     assert_eq!(paths, vec![opened[1].as_str()]);
 
-    session.restore_recent(removed).await.expect("restore");
+    session.restore_recent(removed.entry).await.expect("restore");
     let after_restore = settled_rows(&session, opened.len()).await;
     let paths: Vec<&str> = after_restore.rows.iter().map(|row| row.path()).collect();
     assert_eq!(paths, vec![opened[0].as_str(), opened[1].as_str()]);
@@ -314,7 +316,8 @@ async fn removing_a_repository_deletes_its_saved_explain_answers() {
         Arc::new(store::open_in_memory().expect("graph cache")),
         Some(Arc::clone(&engine)),
     )
-    .expect("session");
+    .expect("session")
+    .with_explain_answers(ExplainAnswers::Open(Arc::clone(&engine)));
     let mut opened = Vec::new();
     for name in ["removed", "kept"] {
         let repository = root.path().join(name);
@@ -347,4 +350,23 @@ async fn removing_a_repository_deletes_its_saved_explain_answers() {
     let saved = |key| store::get_explain_answer(&engine, key).expect("read").is_some();
     assert!(!saved(&opened[0].1));
     assert!(saved(&opened[1].1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repository_is_removed_even_when_its_saved_answers_cannot_be_deleted() {
+    let root = tempfile::tempdir().expect("root");
+    std::fs::write(store::cache_engine_path(root.path()), "not a cache").expect("broken cache");
+    let session = session_over(root.path())
+        .with_explain_answers(ExplainAnswers::File(root.path().to_path_buf()));
+    let repository = root.path().join("repository");
+    git2::Repository::init(&repository).expect("repository");
+    let canonical = session.open_repository(repository).await.expect("open");
+    let path = canonical.to_str().expect("UTF-8").to_owned();
+    settled_rows(&session, OPENED_ROWS).await;
+
+    let removed = session.remove_recent(&path).await.expect("remove");
+
+    assert_eq!(removed.entry.path, path);
+    assert!(matches!(removed.answers_kept, Some(Error::ExplainAnswersKept { .. })));
+    assert!(settled_rows(&session, 0).await.rows.is_empty());
 }

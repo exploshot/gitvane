@@ -80,10 +80,13 @@ pub fn record_explain_answer_use(
     })
 }
 
-pub fn forget_explain_answers(engine: &Engine, forget: impl Fn(&str) -> bool) -> Result<()> {
+pub fn forget_explain_answers(
+    engine: &Engine,
+    forget: impl Fn(&str) -> Result<bool>,
+) -> Result<()> {
     engine.update(|snapshot, writes| {
         for repository in snapshot.keys_in_prefix(&EXPLAIN_ANSWER_USES, &RecordKey::new())? {
-            if forget(&repository.single_text()?) {
+            if forget(&repository.single_text()?)? {
                 forget_repository(writes, &repository)?;
             }
         }
@@ -93,7 +96,7 @@ pub fn forget_explain_answers(engine: &Engine, forget: impl Fn(&str) -> bool) ->
 
 pub fn forget_saved_explain_answers(
     app_data_dir: &Path,
-    forget: impl Fn(&str) -> bool,
+    forget: impl Fn(&str) -> Result<bool>,
 ) -> Result<()> {
     if !cache_engine_path(app_data_dir).is_file() {
         return Ok(());

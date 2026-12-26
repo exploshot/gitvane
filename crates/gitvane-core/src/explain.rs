@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{AsError, Error, ExplainRefusal, Result};
 use shared_types::ai_help::{
     AiHelpAnswerFacts, AiHelpConsentState, AiHelpFunction, AiHelpService, AiHelpSettings,
-    MaterialOmission,
+    MaterialOmission, StoredAiHelpConsent,
 };
 use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::explain::{
@@ -648,9 +648,7 @@ pub async fn save_explain_answer(
 }
 
 async fn forget_answers(answers: ExplainAnswers, forgotten: ForgottenAnswers) -> Result<()> {
-    blocking(move || answers.forget(&forgotten))
-        .await
-        .map_err(|error| Error::ExplainAnswersKept { detail: error.to_string() })
+    blocking(move || answers.forget(&forgotten)).await
 }
 
 pub async fn save_ai_help_settings(
@@ -684,16 +682,25 @@ pub async fn withdraw_ai_help_consent(
 ) -> Result<bool> {
     let listing = Arc::clone(&store);
     let consent = id.clone();
-    let saved = blocking(move || {
-        Ok(store::list_ai_help_consents(&listing)?.into_iter().find(|saved| saved.id == consent))
+    let forgotten = blocking(move || {
+        let saved = store::list_ai_help_consents(&listing)?;
+        let Some(saved) = saved.into_iter().find(|saved| saved.id == consent) else {
+            return Ok(None);
+        };
+        let Ok(directory) = saved.repository_directory else {
+            return Ok(Some(ForgottenAnswers::All));
+        };
+        if let Ok(StoredAiHelpConsent { directory_identity, service_identity, .. }) = saved.consent
+        {
+            let (clone, service) = (&directory_identity, &service_identity);
+            store::set_ai_help_consent(&listing, &directory, clone, service, false, now_ms()?)?;
+        }
+        Ok(Some(ForgottenAnswers::Repository(directory)))
     })
     .await?;
-    let withdrawn = forget_ai_help_consent(store, id).await?;
-    let forgotten = match saved.map(|saved| saved.repository_directory) {
-        Some(Ok(directory)) => ForgottenAnswers::Repository(directory),
-        Some(Err(_)) => ForgottenAnswers::All,
-        None => return Ok(withdrawn),
+    let Some(forgotten) = forgotten else {
+        return Ok(false);
     };
     forget_answers(answers, forgotten).await?;
-    Ok(withdrawn)
+    forget_ai_help_consent(store, id).await
 }

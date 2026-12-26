@@ -11,6 +11,7 @@ use workspace_runtime::dashboard::{
     DashboardFuture, DashboardPolicy, DashboardService, DashboardSource, RetryPolicy,
 };
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
+use workspace_runtime::dashboard_session::RemovedRecent;
 use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::repository_watch_hub::RepositoryWatchHub;
 
@@ -65,9 +66,11 @@ impl RepositoryActions for IdleActions {
         Box::pin(async move { Ok((path, None)) })
     }
 
-    fn remove(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry> {
+    fn remove(&self, path: String) -> RuntimeFuture<RemovedRecent> {
         Box::pin(async move {
-            Ok(RecentRepositoryEntry { path, opened_at: 1, availability: None, remote: None })
+            let entry =
+                RecentRepositoryEntry { path, opened_at: 1, availability: None, remote: None };
+            Ok(RemovedRecent { entry, answers_kept: None })
         })
     }
 

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use gitvane_gpui::model::{TerminalOpenRequest, TerminalTabStatus, TerminalTabs};
+use gitvane_gpui::model::{TerminalOpenRequest, TerminalTabStatus, TerminalTabs, take_whole_lines};
 use gitvane_terminal::{GridSize, KeyCode, KeyModifiers, KeyPress, Session};
 
 const POLL_BUDGET: Duration = Duration::from_secs(5);
@@ -105,4 +105,16 @@ fn a_running_foreground_program_makes_the_tab_busy() {
         tabs.tab(id).expect("tab exists").is_busy(),
         "a running foreground program was not detected as busy"
     );
+}
+
+#[test]
+fn small_scroll_deltas_add_up_to_whole_lines_and_keep_the_rest() {
+    let (mut remainder, mut total) = (0.0, 0);
+    for _ in 0..8 {
+        let (lines, rest) = take_whole_lines(remainder, 0.25);
+        remainder = rest;
+        total += lines;
+    }
+    assert_eq!((total, remainder), (2, 0.0));
+    assert_eq!(take_whole_lines(0.5, -2.0), (-1, -0.5));
 }

@@ -535,7 +535,8 @@ mod lifecycle {
         let controller = fixture.session.shared.controller.lock().clone().unwrap();
         let group = crate::foreground::foreground_group(controller.as_fd()).unwrap().unwrap();
         assert_ne!(group, fixture.session.shared.child_pid);
-        assert!(fixture.session.running_program().unwrap().is_some());
+        let program = fixture.session.running_program().unwrap();
+        assert!(matches!(program.as_deref(), Some("sh" | "bash" | "dash")), "{program:?}");
         assert_eq!(
             fixture.session.working_directory().unwrap(),
             fixture.directory.path().canonicalize().unwrap()

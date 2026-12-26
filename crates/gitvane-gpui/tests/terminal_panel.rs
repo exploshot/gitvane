@@ -4,8 +4,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gitvane_gpui::element_ids::{
-    RAIL_FEEDBACK_ID, TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_FOOTER_TOGGLE_ID,
-    TERMINAL_PANEL_SELECTOR, TERMINAL_PASTE_SELECTOR, TERMINAL_QUIT_CONFIRMATION, tab_close_id,
+    COMPOSER_SUMMARY_ID, RAIL_FEEDBACK_ID, REVIEW_UNSENT_CONFIRMATION,
+    TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_FOOTER_TOGGLE_ID, TERMINAL_PANEL_SELECTOR,
+    TERMINAL_PASTE_SELECTOR, TERMINAL_QUIT_CONFIRMATION, tab_close_id,
     terminal_footer_tab_count_id, terminal_surface_content_id, terminal_tab_close_id,
 };
 use gitvane_gpui::model::TerminalOpenRequest;
@@ -287,6 +288,45 @@ fn quitting_with_a_busy_terminal_asks_first() {
             && support::bounds(window, TERMINAL_CLOSE_TAB_CONFIRMATION.selector.to_owned())
                 .is_none()
     });
+}
+
+#[test]
+fn one_quit_question_lists_unsent_text_and_running_programs_and_cancel_keeps_both() {
+    let (tokio, root) = fixture();
+    let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
+    let tracker: Rc<RefCell<Vec<Session>>> = Rc::new(RefCell::new(Vec::new()));
+    let (_shell, _dashboard, window) = repository_mount::mount_with_terminal_sessions(
+        &mut cx,
+        &tokio,
+        root.path(),
+        Rc::clone(&tracker),
+    );
+
+    repository_mount::wait_until(window, "the commit composer never appeared", |window| {
+        support::bounds(window, COMPOSER_SUMMARY_ID.to_owned()).is_some()
+    });
+    click_support::click(window, COMPOSER_SUMMARY_ID.to_owned());
+    window.simulate_input("half a message");
+    click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
+    repository_mount::wait_until(window, "the terminal session was never tracked", |_window| {
+        !tracker.borrow().is_empty()
+    });
+    let session = tracker.borrow()[0].clone();
+    make_busy(&session);
+
+    for _ in 0..2 {
+        window.dispatch_action(QuitApplication);
+        repository_mount::wait_until(window, "the quit question never appeared", |window| {
+            support::bounds(window, TERMINAL_QUIT_CONFIRMATION.selector.to_owned()).is_some()
+        });
+        assert!(support::bounds(window, REVIEW_UNSENT_CONFIRMATION.selector.to_owned()).is_none());
+        click_support::click(window, TERMINAL_QUIT_CONFIRMATION.cancel_id.to_owned());
+        repository_mount::wait_until(window, "the quit question never went away", |window| {
+            support::bounds(window, TERMINAL_QUIT_CONFIRMATION.selector.to_owned()).is_none()
+        });
+        assert!(matches!(session.running_program(), Ok(Some(_))), "cancel ended the program");
+    }
 }
 
 #[test]

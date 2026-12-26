@@ -180,3 +180,25 @@ fn scrollback_search_keyboard_stack_and_sync_deadline_are_bounded() {
     screen.begin_sync();
     assert!(screen.sync_held());
 }
+
+#[test]
+fn an_address_wrapped_over_two_rows_is_one_link() {
+    let mut screen = Screen::new(crate::session::GridSize { columns: 20, ..crate::size() });
+    crate::feed(&mut screen, b"https://example.test/a/long/path");
+    let address =
+        crate::links::TerminalLinkKind::WebAddress("https://example.test/a/long/path".to_owned());
+    for (line, columns) in [(0, (0, 20)), (1, (0, 12))] {
+        let links = screen.links_in_line(line);
+        let web: Vec<_> = links.iter().filter(|link| link.kind == address).collect();
+        assert_eq!(web.len(), 1, "row {line}");
+        assert_eq!((web[0].start_column, web[0].end_column), columns);
+    }
+}
+
+#[test]
+fn blank_looking_fillers_in_a_paste_are_asked_about() {
+    for hidden in ['\u{115F}', '\u{1160}', '\u{2800}', '\u{FFF9}', '\u{FFFB}'] {
+        let text = format!("ls{hidden}");
+        assert!(crate::paste::needs_confirmation(&text, false).is_some(), "{hidden:?}");
+    }
+}

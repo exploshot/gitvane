@@ -1005,15 +1005,24 @@ impl AgentsView {
             copy::FLOWS_LOAD_FAILED,
             copy::FLOWS_LOAD_GROUP,
         );
-        self.run(job, work, cx);
+        self.run(job, work, None, cx);
         self.load_accounts(cx);
     }
 
-    fn run(&mut self, job: RunsJob, work: RuntimeFuture<FlowListing>, cx: &mut Context<Self>) {
+    fn run(
+        &mut self,
+        job: RunsJob,
+        work: RuntimeFuture<FlowListing>,
+        sent: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.runs_job(
             job,
             work,
-            |view, listing, cx| {
+            move |view, listing, cx| {
+                if let Some(sent) = &sent {
+                    view.model.clear_sent(sent);
+                }
                 if listing.opened.is_some() && view.model.holds_edits() {
                     view.warn(copy::FLOW_CREATED_NOT_OPENED.to_owned(), cx);
                 }
@@ -1204,16 +1213,20 @@ impl AgentsView {
         if !self.model.can_create() {
             return;
         }
-        let work = self.backend.create(self.model.text(FlowField::NewName).to_owned());
-        self.run(RunsJob::action(copy::JOB_CREATING_FLOW, copy::FLOWS_CREATE_FAILED), work, cx);
+        let name = self.model.text(FlowField::NewName).to_owned();
+        let work = self.backend.create(name.clone());
+        let job = RunsJob::action(copy::JOB_CREATING_FLOW, copy::FLOWS_CREATE_FAILED);
+        self.run(job, work, Some(name), cx);
     }
 
     fn submit_import(&mut self, cx: &mut Context<Self>) {
         if !self.model.can_import() {
             return;
         }
-        let work = self.backend.import_yaml(self.model.text(FlowField::ImportText).to_owned());
-        self.run(RunsJob::action(copy::JOB_IMPORTING_FLOW, copy::FLOWS_IMPORT_FAILED), work, cx);
+        let text = self.model.text(FlowField::ImportText).to_owned();
+        let work = self.backend.import_yaml(text.clone());
+        let job = RunsJob::action(copy::JOB_IMPORTING_FLOW, copy::FLOWS_IMPORT_FAILED);
+        self.run(job, work, Some(text), cx);
     }
 
     fn pick_import(&mut self, cx: &mut Context<Self>) {
@@ -1411,6 +1424,7 @@ impl AgentsView {
                 self.run(
                     RunsJob::action(copy::JOB_DUPLICATING_FLOW, copy::FLOWS_DUPLICATE_FAILED),
                     work,
+                    None,
                     cx,
                 );
             }
@@ -1421,7 +1435,7 @@ impl AgentsView {
                     (copy::JOB_RESTORING_FLOW, copy::FLOWS_RESTORE_FAILED)
                 };
                 let work = self.backend.set_archived(id, archived);
-                self.run(RunsJob::action(label, failure), work, cx);
+                self.run(RunsJob::action(label, failure), work, None, cx);
             }
         }
         self.sync_preflight(cx);

@@ -402,3 +402,18 @@ fn a_new_pull_request_title_survive_escape() {
     form.close();
     assert!(!form.holds_text());
 }
+
+#[test]
+fn a_cancelled_inbox_comment_is_gone_and_a_kept_one_stays_with_its_tracker() {
+    use gitvane_gpui::model::triage::IssueComments;
+    let mut comments = IssueComments::default();
+    assert!(comments.open("one", "ABC-1").is_empty());
+    comments.cancel();
+    assert!(!comments.holds("cancelled"));
+
+    comments.open("one", "ABC-1");
+    comments.keep("for the first tracker");
+    assert!(comments.open("two", "ABC-1").is_empty());
+    comments.keep("");
+    assert_eq!(comments.open("one", "ABC-1"), "for the first tracker");
+}

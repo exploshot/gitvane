@@ -54,6 +54,9 @@ impl ReviewView {
                     match applied {
                         Ok(true) => {
                             view.refresh_check_detail(cx);
+                            if view.commits.head_moved(view.model.head_oid()) {
+                                view.leave_commit();
+                            }
                             view.select(0, cx);
                             view.sync_blame(cx);
                             view.constellation.set_drawable(HashSet::new());

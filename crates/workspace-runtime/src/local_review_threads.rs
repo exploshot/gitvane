@@ -19,6 +19,7 @@ use crate::local_review_import::{
 };
 
 const NO_CURRENT_ANCHOR: &str = "no anchor for the current head";
+pub(crate) const FILE_GONE: &str = "file no longer in the diff";
 
 // Kept on this computer only: a shared document can claim any author and place.
 fn own_digest(
@@ -52,17 +53,36 @@ pub(crate) fn keep_own_at(
     Ok(())
 }
 
-fn placed_at(
+fn recorded(
+    store: &SqlStore,
+    scope: &ReviewScope,
     thread: &ReviewThread,
-    head: &str,
-) -> Result<(ReviewAnchor, LocalReviewAnchorOutcome)> {
-    if let Some(placed) = thread.anchors.iter().find(|candidate| candidate.anchor.head_oid == head)
-    {
-        return Ok((placed.anchor.clone(), placed.outcome.clone()));
+    anchor: &ReviewAnchor,
+) -> Result<bool> {
+    for comment in &thread.comments {
+        let written = (comment.id.as_str(), comment.body.as_str());
+        if store::is_own_review_comment(store, &own_digest(scope, &thread.id, written, anchor))? {
+            return Ok(true);
+        }
     }
-    let stale = thread.anchors.first().ok_or_else(malformed_record)?;
-    let outcome = LocalReviewAnchorOutcome::Orphaned { reason: NO_CURRENT_ANCHOR.to_owned() };
-    Ok((stale.anchor.clone(), outcome))
+    Ok(false)
+}
+
+// Another member's anchor never takes the place of one recorded here.
+pub(crate) fn preferred_anchor<'thread>(
+    store: &SqlStore,
+    scope: &ReviewScope,
+    thread: &ReviewThread,
+    anchors: impl Iterator<Item = &'thread ThreadAnchor>,
+) -> Result<Option<(&'thread ThreadAnchor, bool)>> {
+    let mut first = None;
+    for placed in anchors {
+        if recorded(store, scope, thread, &placed.anchor)? {
+            return Ok(Some((placed, true)));
+        }
+        first = first.or(Some(placed));
+    }
+    Ok(first.map(|placed| (placed, false)))
 }
 
 fn document_refusal(reason: &TeamDocumentRejection) -> Option<LocalReviewThreadRefusal> {
@@ -85,42 +105,6 @@ fn document_refusal(reason: &TeamDocumentRejection) -> Option<LocalReviewThreadR
 
 fn refused(reason: LocalReviewThreadRefusal) -> LocalReviewThreadMutationOutcome {
     LocalReviewThreadMutationOutcome::Refused { reason }
-}
-
-fn shared_thread(
-    thread: ReviewThread,
-    head: &str,
-    is_own: impl Fn(&str, (&str, &str), &ReviewAnchor) -> Result<bool>,
-) -> Result<LocalReviewThread> {
-    let (anchor, anchor_outcome) = placed_at(&thread, head)?;
-    let comments = thread
-        .comments
-        .into_iter()
-        .map(|comment| {
-            let meta = comment.meta.ok_or_else(malformed_record)?;
-            let author = match meta.kind {
-                LocalReviewAuthor::Human
-                    if !is_own(&thread.id, (&comment.id, &comment.body), &anchor)? =>
-                {
-                    LocalReviewAuthor::Unverified
-                }
-                known => known,
-            };
-            Ok(LocalReviewComment {
-                author,
-                id: comment.id,
-                body: comment.body,
-                created_at: meta.created_at,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(LocalReviewThread {
-        id: thread.id,
-        anchor,
-        anchor_outcome,
-        comments,
-        resolved: thread.resolved,
-    })
 }
 
 pub struct ReviewThreads<'a> {
@@ -223,7 +207,7 @@ impl<'a> ReviewThreads<'a> {
         }
         let known = self.document.threads()?;
         if let Some(thread) = known.iter().find(|thread| thread.id == request.thread_id) {
-            let (anchor, _) = placed_at(thread, &self.record.head_oid)?;
+            let (anchor, _) = self.placed(thread)?;
             let written = (request.comment_id.as_str(), request.body.as_str());
             self.remember(&request.thread_id, written, &anchor, &request.author)?;
         }
@@ -277,17 +261,60 @@ impl<'a> ReviewThreads<'a> {
         Ok(places.collect())
     }
 
+    fn placed(&self, thread: &ReviewThread) -> Result<(ReviewAnchor, LocalReviewAnchorOutcome)> {
+        let head = &self.record.head_oid;
+        let current = thread.anchors.iter().filter(|placed| placed.anchor.head_oid == *head);
+        if let Some((placed, _)) = preferred_anchor(self.store, &self.scope, thread, current)? {
+            return Ok((placed.anchor.clone(), placed.outcome.clone()));
+        }
+        let (stale, _) = preferred_anchor(self.store, &self.scope, thread, thread.anchors.iter())?
+            .ok_or_else(malformed_record)?;
+        let outcome = LocalReviewAnchorOutcome::Orphaned { reason: NO_CURRENT_ANCHOR.to_owned() };
+        Ok((stale.anchor.clone(), outcome))
+    }
+
     fn read(
         &self,
         thread: ReviewThread,
         changed: &[(DiffSide, String)],
     ) -> Result<LocalReviewThread> {
-        shared_thread(thread, &self.record.head_oid, |thread_id, comment, anchor| {
-            let in_diff = changed
-                .iter()
-                .any(|(side, path)| *side == anchor.side && *path == anchor.file_path);
-            let digest = own_digest(&self.scope, thread_id, comment, anchor);
-            Ok(in_diff && store::is_own_review_comment(self.store, &digest)?)
+        let (anchor, placed_outcome) = self.placed(&thread)?;
+        let in_diff =
+            changed.iter().any(|(side, path)| *side == anchor.side && *path == anchor.file_path);
+        let anchor_outcome = if in_diff {
+            placed_outcome
+        } else {
+            LocalReviewAnchorOutcome::Orphaned { reason: FILE_GONE.to_owned() }
+        };
+        let comments = thread
+            .comments
+            .into_iter()
+            .map(|comment| {
+                let meta = comment.meta.ok_or_else(malformed_record)?;
+                let written = (comment.id.as_str(), comment.body.as_str());
+                let digest = own_digest(&self.scope, &thread.id, written, &anchor);
+                let author = match meta.kind {
+                    LocalReviewAuthor::Human
+                        if !store::is_own_review_comment(self.store, &digest)? =>
+                    {
+                        LocalReviewAuthor::Unverified
+                    }
+                    known => known,
+                };
+                Ok(LocalReviewComment {
+                    author,
+                    id: comment.id,
+                    body: comment.body,
+                    created_at: meta.created_at,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(LocalReviewThread {
+            id: thread.id,
+            anchor,
+            anchor_outcome,
+            comments,
+            resolved: thread.resolved,
         })
     }
 

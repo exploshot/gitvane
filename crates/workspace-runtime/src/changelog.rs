@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub use shared_types::{ChangelogEntry, ChangelogGroup, ChangelogReport};
 
@@ -24,7 +24,9 @@ const MARKDOWN_TICKETS_OPEN: &str = " [";
 const MARKDOWN_TICKETS_CLOSE: &str = "]";
 const MARKDOWN_LINE_END: &str = "\n";
 const MARKDOWN_PARAGRAPH_END: &str = "\n\n";
-const PULL_REQUEST_OPEN: &str = " (#";
+const PULL_REQUEST_OPENS: [&str; 2] = [" (#", " (!"];
+const GITHUB_MERGE_SUBJECT: &str = "Merge pull request #";
+const GITLAB_MERGE_FOOTER: &str = "See merge request ";
 const MARKDOWN_ESCAPE: char = '\\';
 
 pub fn group_commits(
@@ -35,7 +37,14 @@ pub fn group_commits(
     let mut grouped = BTreeMap::<(String, Option<String>), Vec<ChangelogEntry>>::new();
     let mut breaking_changes = Vec::new();
     let only_merges = commits.iter().all(|commit| commit.is_merge);
-    for commit in commits.into_iter().filter(|commit| only_merges || !commit.is_merge) {
+    let squashed = commits
+        .iter()
+        .filter(|commit| !commit.is_merge)
+        .filter_map(|commit| commit.message.lines().next())
+        .filter_map(|subject| subject.trim().rsplit_once(' '))
+        .map(|(_, reference)| reference.to_owned())
+        .collect::<BTreeSet<_>>();
+    for commit in commits {
         let subject = match commit.message.lines().next() {
             Some(line) => line.trim(),
             None => "",
@@ -50,9 +59,20 @@ pub fn group_commits(
             })
             .map(|note| note.trim().to_owned());
         let breaking = bang || breaking_note.is_some();
+        let reference = commit
+            .is_merge
+            .then(|| merged_reference(&commit.message))
+            .flatten()
+            .filter(|reference| !squashed.contains(reference));
+        if commit.is_merge && !only_merges && !breaking && reference.is_none() {
+            continue;
+        }
         let entry = ChangelogEntry {
             oid: commit.oid,
-            subject: description.to_owned(),
+            subject: match reference {
+                Some(reference) => format!("{} {reference}", merge_title(&commit.message)),
+                None => description.to_owned(),
+            },
             breaking,
             breaking_note,
             ticket_keys: ticket_keys(&commit.message),
@@ -103,6 +123,34 @@ fn parse_header(subject: &str, is_merge: bool) -> (&str, Option<&str>, &str, boo
         return (OTHER_TYPE, None, subject, false);
     }
     (kind, scope, description, bang)
+}
+
+fn merged_reference(message: &str) -> Option<String> {
+    let github = message
+        .strip_prefix(GITHUB_MERGE_SUBJECT)
+        .and_then(|rest| rest.split_whitespace().next())
+        .map(|number| ('#', number));
+    let gitlab = || {
+        let footer = message.lines().find_map(|line| line.strip_prefix(GITLAB_MERGE_FOOTER))?;
+        footer.trim().rsplit_once('!').map(|(_, number)| ('!', number))
+    };
+    let (mark, number) = github.or_else(gitlab)?;
+    number.bytes().all(|byte| byte.is_ascii_digit()).then(|| format!("({mark}{number})"))
+}
+
+fn merge_title(message: &str) -> &str {
+    let mut lines = message.lines().map(str::trim);
+    let subject = lines.next();
+    let title = lines.find(|line| {
+        ![GITLAB_MERGE_FOOTER, BREAKING_CHANGE, BREAKING_CHANGE_HYPHEN]
+            .iter()
+            .any(|footer| line.starts_with(footer))
+            && !line.is_empty()
+    });
+    match title.or(subject) {
+        Some(line) => line,
+        None => "",
+    }
 }
 
 fn ticket_keys(message: &str) -> Vec<String> {
@@ -189,9 +237,11 @@ fn render_markdown(
 }
 
 fn push_subject(markdown: &mut String, subject: &str) {
-    let numbered = subject.rfind(PULL_REQUEST_OPEN).filter(|open| {
-        subject[open + PULL_REQUEST_OPEN.len()..].strip_suffix(')').is_some_and(|number| {
-            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+    let numbered = PULL_REQUEST_OPENS.iter().find_map(|mark| {
+        subject.rfind(mark).filter(|open| {
+            subject[open + mark.len()..].strip_suffix(')').is_some_and(|number| {
+                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+            })
         })
     });
     let (text, number) = subject.split_at(match numbered {

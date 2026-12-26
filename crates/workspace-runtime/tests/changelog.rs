@@ -92,3 +92,25 @@ fn merges_are_left_out_unless_alone_and_pull_request_numbers_stay() {
     let merged = group_commits("v1", "v2", vec![commit("Merge branch side", true)]);
     assert_eq!(merged.groups.len(), 1);
 }
+
+#[test]
+fn merges_that_break_or_alone_name_a_pull_request_are_kept() {
+    let commit = |message: &str, is_merge: bool| ChangelogCommit {
+        oid: message.to_owned(),
+        message: message.to_owned(),
+        is_merge,
+    };
+    let report = group_commits(
+        "v1",
+        "v2",
+        vec![
+            commit("fix: tidy", false),
+            commit("Merge pull request #12 from a/b\n\nNew view\n\nBREAKING CHANGE: x", true),
+            commit("Merge branch 'c'\n\nFaster list\n\nSee merge request g/p!7", true),
+            commit("Merge branch 'd'\n\nBREAKING-CHANGE: y", true),
+        ],
+    );
+    assert!(report.markdown.contains("- New view (#12)\n"));
+    assert!(report.markdown.contains("- Faster list (!7)\n"));
+    assert_eq!(report.breaking_changes.len(), 2);
+}

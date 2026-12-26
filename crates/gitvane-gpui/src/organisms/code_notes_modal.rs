@@ -132,6 +132,7 @@ fn compose_body(
         NoteTarget::File => Some(copy::WHOLE_FILE.to_owned()),
         NoteTarget::Edit(_) => None,
     };
+    let refused = model.refusal().is_some();
     let submit = Rc::clone(on_action);
     let cancel = Rc::clone(on_action);
     v_flex()
@@ -144,16 +145,18 @@ fn compose_body(
         .on_action(move |_: &CancelDialog, _, cx| cancel(CodeNotesAction::Back, cx))
         .children(place.map(meta_text))
         .child(
-            text_input(
-                CODE_NOTES_FIELD_ID,
-                &composer.text,
-                copy::CODE_NOTES_PLACEHOLDER,
-                edit_action(on_action, CodeNotesAction::Type),
-            )
-            .multiline(theme::CODE_NOTES_FIELD_HEIGHT_PX)
-            .tab_navigates()
-            .readonly(composer.saving.is_some() || model.refusal().is_some())
-            .autofocus(true),
+            div().when(refused, |field| field.opacity(theme::DISABLED_OPACITY)).child(
+                text_input(
+                    CODE_NOTES_FIELD_ID,
+                    &composer.text,
+                    copy::CODE_NOTES_PLACEHOLDER,
+                    edit_action(on_action, CodeNotesAction::Type),
+                )
+                .multiline(theme::CODE_NOTES_FIELD_HEIGHT_PX)
+                .tab_navigates()
+                .readonly(composer.saving.is_some() || refused)
+                .autofocus(true),
+            ),
         )
         .child(muted_text(audience(model)))
 }

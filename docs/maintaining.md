@@ -27,7 +27,7 @@ A green "Dagger verification" on a pull request proves nothing: anyone can add a
 
 ## The first check of a contribution
 
-`.github/workflows/pr-checks.yml` runs on GitHub's hosted `ubuntu-latest` runners when someone opens or updates a pull request from a fork. A pull request from a branch of this repository does not start it: our own builds never use GitHub's machines. For a contributor from outside, each run waits for your approval (see the settings below). Look at the changed files first and never approve a run when the pull request touches `.github/`: approving starts every workflow the pull request brings, also one it has added for our own runners. It reads only `contents`, gets no secret, no environment, no tailnet, no broker and no engine lease: it provisions its own throwaway Dagger engine through Docker, the same way a workstation without `.env.dagger` does. Each job times out at 90 minutes; the 30 minute limit of our own runs stays as it is.
+`.github/workflows/pr-checks.yml` runs on GitHub's hosted `ubuntu-latest` runners when someone opens or updates a pull request from a fork. A pull request from a branch of this repository does not start it: our own builds never use GitHub's machines. For a contributor from outside, each run waits for your approval (see the settings below). Look at the changed files first and never approve a run when the pull request touches `.github/`: approving starts every workflow the pull request brings, also one it has added for our own runners. It reads only `contents` and gets no secret, no environment and no access to our network or build machines: it provisions its own throwaway Dagger engine through Docker, the same way a workstation without `.env.dagger` does. Each job times out at 90 minutes; the 30 minute limit of our own runs stays as it is.
 
 It runs at most eight jobs side by side: musl clippy, the credential attribute tests, format with the tool tests and licences, and clippy and the tests for five groups of packages. Every package of the workspace is in exactly one group, and `tools/ci/touched_lanes.py --packages` picks its test targets. Each job is sized for 4 CPUs, 15 GiB of memory and an empty cache, with two compile jobs. These times are not measured on GitHub's 4 CPU machines yet. Only this workflow passes `--outside-minutes`. The musl daemon tests and the root-only storage test run only through "Verify a contribution" above.
 
@@ -58,12 +58,12 @@ It is informational only, never the proof for landing: the pull request's own br
 | Actions, General | "Require approval for all external contributors". Approve only when the pull request does not touch `.github/`; see the section above. |
 | Actions, General | Workflow permissions: read repository contents only |
 | Security | Private vulnerability reporting: on. `SECURITY.md` sends people there |
-| Environment `ci` | Deployment branches and tags: `main` and `v*`. Secrets: `DAGGER_BROKER_URL`, `DAGGER_BROKER_TOKEN`, `GUEST_IMAGE_DEV_REGISTRY`, `TS_OAUTH_SECRET` and the `APPLE_*` secrets |
-| Environment `release` | Deployment tags: `v*`, a required reviewer. Secrets: `TS_OAUTH_SECRET`, `GUEST_IMAGE_DEV_REGISTRY` |
+| Environment `ci` | Deployment branches and tags: `main` and `v*`. Holds the secrets the workflows read from it |
+| Environment `release` | Deployment tags: `v*`, a required reviewer. Holds the secrets of the publish job |
 | Environment `verified` | Deployment branches: `main`. No secrets |
 | Secrets, Actions | No repository secrets. They would reach every branch |
 | Rules, branches | Apply `.github/rulesets/verified-protected-branches.json` |
-| Rules, tags | Before the repository is public: restrict creating, updating and deleting tags `v*` to the owner. A `v*` tag starts a job on our runner with the secrets of `ci`, and anyone with write access could push one |
+| Rules, tags | Restrict creating, updating and deleting tags `v*` to the owner. A `v*` tag starts a job on our runner with the secrets of `ci`, and anyone with write access could push one |
 
 ## The guard on our runners
 
@@ -80,7 +80,7 @@ Set `ACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/runner-job-guard.sh` in the environmen
 A refused job shows no reason on GitHub: no log and no message. The sign is a failure after a few seconds with no step run. Each refused job uses up a runner for about 40 seconds.
 Use the runner label configured in `.github/workflows/verify.yml` in the trial below.
 
-Try it on the real runner before the repository is public, and again after every update of the runner image:
+Try it on the real runner before it serves the public repository, and again after every update of the runner image:
 
 1. Push a branch `guard-trial` with this file as `.github/workflows/guard-trial.yml`:
 

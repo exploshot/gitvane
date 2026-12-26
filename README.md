@@ -1,18 +1,20 @@
 # GitVane
 
-GitVane is a native desktop Git client with pull request review built in. It runs on your computer, works on your local repositories and comes with `gv`, a command-line client on the same core.
+GitVane is a native desktop Git client with pull request review built in. It runs on your computer, works on your local repositories and has `gv`, a command-line client on the same core.
 
 ## Status
 
-GitVane is pre-release (version `0.1.0`). Test builds are for trying the app, not for work on code you cannot afford to lose. Expect changes to settings, file formats and commands before 1.0.
+GitVane is pre-release: the packages are `0.1.0` beta versions. Test builds are for trying the app, not for work on code you cannot afford to lose. Expect changes to settings, file formats and commands before 1.0.
 
 **Works now:** local Git workflows (commit graph, history search, staging of files, hunks and lines, branches, tags, stashes, remotes, submodules, worktrees, interactive rebase, conflict resolution, recovery after an interrupted operation), pull request review on GitHub, GitLab and Forgejo, stacks, dependency insights and `gv`.
 
 **Not there yet:**
 
 - Windows: no build.
-- macOS: Apple silicon only. Test builds may not be notarised, so the first start needs a manual step (see below).
-- Linux: x86_64 only. The package is a Debian `.deb`; there is no AppImage.
+- macOS: Apple silicon only, and the app is not signed by Apple (see below).
+- Linux: the package is an x86_64 Debian `.deb` without `gv`; there is no AppImage.
+- No automatic update.
+- Parts of GitVane, commit, merge and rebase among them, still run the `git` program, so Git has to be installed.
 - Hosted sign-in and remote repositories over SSH are not yet checked against every host in a release test.
 - GitLab browser sign-in on macOS needs an app link handler that the macOS bundle does not declare yet. Use a token there.
 - Agents are experimental and change often. A microVM needs hardware virtualization.
@@ -22,36 +24,38 @@ GitVane is pre-release (version `0.1.0`). Test builds are for trying the app, no
 
 Packages are on the [releases page](https://github.com/exploshot/gitvane/releases). To build them from source, see [`docs/install-testers.md`](docs/install-testers.md).
 
-Every package comes with a `SHA256SUMS` file. Check the download before you open it, in the folder where you saved it:
+Every release has a `SHA256SUMS` file. Check the download before you open it, in the folder where you saved it:
 
 ```sh
-sha256sum -c SHA256SUMS      # Linux
-shasum -a 256 -c SHA256SUMS  # macOS
+sha256sum -c --ignore-missing SHA256SUMS      # Linux
+shasum -a 256 -c --ignore-missing SHA256SUMS  # macOS
 ```
 
 ### macOS
 
-Requires Apple silicon and macOS 13.0 or later.
+Requires Apple silicon, macOS 13.0 or later and Git (`xcode-select --install`).
+
+The app has an ad hoc signature only, not one from Apple, so macOS 15 and later block it:
 
 1. Open `GitVane.dmg` and drag `GitVane.app` to `Applications`.
-2. Start GitVane once. macOS 15 and later block an app that is not notarised at its first start.
+2. Try to start GitVane once and close the message.
 3. Open **System Settings**, **Privacy & Security**, and choose **Open Anyway** for GitVane. Confirm, then start it again.
 
-Do this only for a download you have checked with `SHA256SUMS`.
+macOS asks for this again after every update. Do it only for a download you have checked with `SHA256SUMS`.
 
 ### Linux
 
 Requires x86_64, a graphical session and a Secret Service on the session D-Bus (for example `gnome-keyring`) for stored sign-in tokens. Tested on Ubuntu 24.04.
 
 ```sh
-sudo apt install ./gitvane_*_amd64.deb
+sudo apt install git ./gitvane_*_amd64.deb
 ```
 
 Add `--reinstall` if `apt` says that the same version is already installed.
 
 ### NixOS and Nix
 
-The flake in this repository defines the desktop app as a package on Linux:
+The flake in this repository builds the desktop app on Linux. It needs Nix 2.27 or later with flakes enabled:
 
 ```sh
 nix run github:exploshot/gitvane#gitvane-gpui
@@ -61,14 +65,14 @@ The first build takes a long time and a lot of disk space.
 
 ### Updates
 
-A release build asks GitHub once a day whether a newer version exists and shows a small note at the bottom of the window. The request carries no account and nothing about you or your computer, and you can switch it off in the settings. GitVane never installs anything by itself: install the new package over the old one. Test versions may ask for keychain access again after an update.
+A release build asks GitHub shortly after start and once a day whether a newer version exists, and shows a small note at the bottom of the window. The request carries no account and nothing about you or your computer; you can switch it off in the settings. GitVane installs nothing by itself: install the new package over the old one. Test versions may ask for keychain access again after an update.
 
 ## Privacy
 
-- GitVane sends no telemetry, usage data or crash reports. It has no analytics code.
+- No telemetry, usage data or crash reports are collected.
 - Repositories, caches and settings stay on your computer.
 - Provider tokens are stored in the keychain of your operating system.
-- GitVane contacts only the hosts you connect (GitHub, GitLab, Forgejo, YouTrack, Jira Cloud), the model account you connect for agents, github.com for the daily version check, and, if you use a shared space, its relay. Advisory lookups for dependencies go online only when you set them to online.
+- GitVane contacts the remotes of your repositories and their LFS storage, the hosts you connect (GitHub, GitLab, Forgejo, YouTrack, Jira Cloud), their picture hosts (Gravatar for GitLab and Forgejo), the model service or agent account you set up, GitHub for the version check and the agent machine images, and the relay of a shared space. Advisory lookups for dependencies go online only when you set them to online.
 - Feedback is sent only when you send it, to our help desk. You choose the fields and attachments. Logs are redacted and previewed before they leave your computer.
 
 ## Shared spaces (optional)
@@ -84,7 +88,7 @@ Before 1.0, only the newest version gets fixes.
 
 ## Contribute
 
-Read [`CONTRIBUTING.md`](CONTRIBUTING.md). Every commit needs a `Signed-off-by` line (`git commit -s`) under the [Developer Certificate of Origin](https://developercertificate.org/). A maintainer starts the first check of an outside pull request by hand, so it can take a while.
+Read [`CONTRIBUTING.md`](CONTRIBUTING.md). Every commit needs a `Signed-off-by` line (`git commit -s`) under the [Developer Certificate of Origin](https://developercertificate.org/). Checks of an outside pull request start only after a maintainer approves them, so they can take a while.
 
 ## Getting started
 

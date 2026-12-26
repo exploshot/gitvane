@@ -286,6 +286,7 @@ fn upload_layer(
     local_oid: Oid,
     lfs_allowed: &[LfsAllowance],
 ) -> Result<Option<PushWarning>, Error> {
+    crate::promisor::attach(repo, crate::GitEnvironmentPolicy::ScrubInherited)?;
     let content = crate::lfs_push::LfsPush {
         remote_name: remote.name().map_err(|error| git_err(OP_OPEN_FILESYSTEM_REMOTE, error))?,
         url: push_url(remote)?,
@@ -314,6 +315,8 @@ fn lease_push_to_filesystem(
     let remote_repo = Repository::open_bare(remote_path).map_err(|err| {
         git_err(OP_OPEN_FILESYSTEM_REMOTE, err).with_dispatch_phase(DispatchPhase::PreSend)
     })?;
+    fetch_for_filesystem(repo, &remote_repo, remote_path, local_oid, source)
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     let mut transaction =
         transaction(&remote_repo, crate::GitEnvironmentPolicy::ScrubInherited, OP_LOCK_REMOTE_REF)
             .map_err(|err| err.with_dispatch_phase(DispatchPhase::PreSend))?;
@@ -334,8 +337,6 @@ fn lease_push_to_filesystem(
         }
         PushDecision::Push => {}
     }
-    fetch_for_filesystem(repo, &remote_repo, remote_path, local_oid, source)
-        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     transfer_objects(repo, &remote_repo, remote_path, local_oid)
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     transaction

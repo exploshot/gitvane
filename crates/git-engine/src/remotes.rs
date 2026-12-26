@@ -3121,14 +3121,18 @@ fn fetch_before_lease(
     session: &RemoteSession<'_>,
     source: &dyn CredentialSource,
     leased: &LeasedRef<'_>,
+    decide: &impl Fn(Option<Oid>) -> Result<PushDecision, Error>,
 ) -> Result<Vec<Oid>, Error> {
     let environment = GitEnvironmentPolicy::ScrubInherited;
     if !is_partial(repo, environment)? {
         return Ok(Vec::new());
     }
-    advertised_branch_oid(remote, leased.branch_ref, session, RemoteIntent::Push)?;
+    let observed = advertised_branch_oid(remote, leased.branch_ref, session, RemoteIntent::Push)?;
     session.authenticated()?;
     let advertised = advertised_tips(remote)?;
+    if !matches!(decide(observed)?, PushDecision::Push) {
+        return Ok(advertised);
+    }
     let contents = PushContents {
         url: &session.url,
         source,
@@ -3144,7 +3148,7 @@ pub(crate) fn force_push_ref_under_lease(
     remote: &mut Remote<'_>,
     source: &dyn CredentialSource,
     leased: &LeasedRef<'_>,
-    decide: impl FnOnce(Option<Oid>) -> Result<PushDecision, Error>,
+    decide: impl Fn(Option<Oid>) -> Result<PushDecision, Error>,
 ) -> Result<AdvertisedPush, Error> {
     let &LeasedRef { branch_ref, source_oid, lfs_allowed } = leased;
     validated_push_refspec(&format!("{FORCE_REFSPEC_PREFIX}{branch_ref}:{branch_ref}"))
@@ -3156,7 +3160,7 @@ pub(crate) fn force_push_ref_under_lease(
     let context = SshContext::new(repo, GitEnvironmentPolicy::ScrubInherited);
     let session = RemoteSession::open(&url, source, RemoteIntent::Push, context)
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
-    let advertised = fetch_before_lease(repo, remote, &session, source, leased)
+    let advertised = fetch_before_lease(repo, remote, &session, source, leased, &decide)
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     let content = lfs_push::LfsPush {
         remote_name: remote

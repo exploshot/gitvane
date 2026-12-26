@@ -264,8 +264,9 @@ pub const ACCOUNT_PREFERENCE_KEY_FIRST_LABEL: &str = "API key first";
 pub const ACCOUNT_PREFERENCE_ALLOW_LABEL: &str = "Agents may use it";
 pub const ACCOUNT_PREFERENCE_DENY_LABEL: &str = "Only when I choose it for a run";
 
-pub const ACCOUNT_PREFERENCE_NO_TOTAL_LIMIT: &str = "There is no total limit over several runs. \
-    Change the limit per run in Settings, Model providers.";
+pub const ACCOUNT_PREFERENCE_NO_TOTAL_LIMIT: &str = "Outside flows there is no total limit over \
+    several runs; a flow run has a total limit of its own. Change the limit per run in Settings, \
+    Model providers.";
 
 pub fn account_run_limits<'a>(accounts: impl Iterator<Item = &'a RunAccount>) -> String {
     let lines: Vec<String> = accounts
@@ -391,8 +392,8 @@ pub const AGENT_RUN_FAILURE_RUNNER: &str = "Runner failed";
 pub const AGENT_RUN_FAILURE_APP_CLOSED: &str = "The run stopped when GitVane closed. Its log and \
     changes are kept. Run again starts anew and does not continue this run.";
 pub const AGENT_RUN_FAILURE_EGRESS_STALLED: &str = "Network egress stalled";
-pub const AGENT_RUN_FAILURE_ATTEMPTS_EXHAUSTED: &str = "Every attempt stopped at the account's \
-    limit (spending, rate or quota). The limit per run is in Settings, Model providers.";
+pub const AGENT_RUN_FAILURE_ATTEMPTS_EXHAUSTED: &str =
+    "Every attempt stopped at the account's rate or quota limit.";
 pub const AGENT_RUN_FAILURE_STOP_UNCONFIRMED: &str = "Stop was not confirmed";
 pub const AGENT_RUN_FAILURE_PERSISTENCE: &str = "GitVane could not read or save the state of \
     this run. Open the Output tab, then choose Run again.";
@@ -425,6 +426,8 @@ pub const AGENT_RUNS_PUBLISH_CHANGED: &str = "The pull request changed since thi
     Start a revision run with Revise with agent on the pull request.";
 pub const AGENT_RUNS_PUBLISH_EXISTS: &str = "The pull request of this run exists already, with \
     another result. Start a revision run with Revise with agent on that pull request.";
+pub const AGENT_RUNS_PUBLISH_MERGED: &str =
+    "The pull request of this run is already merged. Start a new run for further changes.";
 pub const AGENT_RUNS_PUBLISH_MISSING: &str = "The pull request of this run no longer exists.";
 pub const AGENT_RUNS_PUBLISH_CORRUPT: &str =
     "The stored pull request is closed or cannot be read, so it was not changed.";

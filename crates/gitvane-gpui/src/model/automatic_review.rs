@@ -99,9 +99,9 @@ const fn concern_rank(concern: FindingConcern) -> u8 {
 
 pub fn review_cost_line(settings: &AutomaticReviewSettings, accounts: &[RunAccount]) -> String {
     let runs = u32::from(settings.daily_limit) * u32::from(REVIEW_RUNS);
-    let chosen = accounts
-        .iter()
-        .filter(|account| settings.account.as_ref().is_none_or(|id| *id == account.id));
+    let chosen = accounts.iter().filter(|account| {
+        settings.account.as_ref().map_or(account.automatic, |id| *id == account.id)
+    });
     copy::review_cost_line(runs, &copy::account_run_limits(chosen))
 }
 

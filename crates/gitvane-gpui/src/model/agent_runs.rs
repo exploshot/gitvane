@@ -4,14 +4,15 @@ use std::path::PathBuf;
 
 use gpui::SharedString;
 use shared_errors::{
-    AgentRunOutputInvalidCause, AgentStreamRejection, AgentToolingRejection, Error, Result,
+    AgentRunOutputInvalidCause, AgentStreamRejection, AgentToolingRejection, Error,
+    ModelKeyRefusal, Result,
 };
 use shared_types::account_registry::AccountId;
 use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
 };
 use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsage};
-use shared_types::agent_runtime::{AgentRunReplay, IsolationClass};
+use shared_types::agent_runtime::{AgentRunReplay, IsolationClass, WorktreeDisposition};
 use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::flow::FlowExecution;
 use shared_types::microvm::EgressDenyReason;
@@ -531,6 +532,7 @@ pub fn publish_notice(outcome: &AuthorPublishOutcome) -> (MessageSeverity, Strin
             AuthorPublishRefusal::Busy => copy::AGENT_RUNS_PUBLISH_BUSY,
             AuthorPublishRefusal::Changed => copy::AGENT_RUNS_PUBLISH_CHANGED,
             AuthorPublishRefusal::AlreadyExists => copy::AGENT_RUNS_PUBLISH_EXISTS,
+            AuthorPublishRefusal::Merged => copy::AGENT_RUNS_PUBLISH_MERGED,
             AuthorPublishRefusal::Missing => copy::AGENT_RUNS_PUBLISH_MISSING,
             AuthorPublishRefusal::Corrupt => copy::AGENT_RUNS_PUBLISH_CORRUPT,
             AuthorPublishRefusal::RevisionExhausted => copy::AGENT_RUNS_PUBLISH_EXHAUSTED,
@@ -691,7 +693,7 @@ pub(super) fn cost_label<'a>(
     cost: Option<u64>,
     rows: impl IntoIterator<Item = &'a AgentTypeRunStats>,
 ) -> Option<String> {
-    let mut rows = rows.into_iter().peekable();
+    let mut rows = rows.into_iter().filter(|row| row.run_count > 0).peekable();
     let included =
         rows.peek().is_some() && rows.all(|row| row.subscription_run_count == row.run_count);
     match cost {
@@ -1153,7 +1155,16 @@ impl AgentRunsModel {
     }
 
     pub fn earlier_run(&self) -> Option<AgentRunId> {
-        self.earlier_runs.get(&self.selected?).copied()
+        let earlier = self.earlier_runs.get(&self.selected?).copied()?;
+        let kept = self.runs.iter().any(|run| {
+            run.run_id == earlier
+                && run.worktree_path.is_some()
+                && !matches!(
+                    run.disposition,
+                    WorktreeDisposition::None | WorktreeDisposition::Removed
+                )
+        });
+        kept.then_some(earlier)
     }
 
     pub fn openable_worktree(&self) -> Option<PathBuf> {
@@ -1425,8 +1436,11 @@ impl AgentRunsModel {
             .map(|other| (copy::AGENT_RUN_FACT_CONFLICT, short_id(other)));
         let reason = run.failure.as_ref().map(|failure| {
             let reason = state_reason(run);
-            let spent = (*failure == RunFailure::LimitAttemptsExhausted)
-                .then(|| tokens_label(self.tokens_of(run.run_id)));
+            let spent = matches!(
+                failure,
+                RunFailure::ModelAccountRefused { refusal: ModelKeyRefusal::SpendingLimit }
+            )
+            .then(|| tokens_label(self.tokens_of(run.run_id)));
             let reason = match spent {
                 Some(tokens) => copy::agent_runs_spent(&reason, &tokens),
                 None => reason,

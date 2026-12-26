@@ -144,13 +144,12 @@ async fn answering_the_account_preference_question_moves_only_the_chosen_account
         .await
         .expect("question loaded")
         .expect("a question is asked");
-    assert_eq!(question.key_accounts, vec![key_account_id.clone()]);
+    let asked: Vec<AccountId> =
+        question.key_accounts.into_iter().map(|account| account.id).collect();
+    assert_eq!(asked, vec![key_account_id.clone()]);
     assert!(question.has_subscription);
 
-    backend
-        .set_account_preference(question.key_accounts, KeyAccountUse::First)
-        .await
-        .expect("preference saved");
+    backend.set_account_preference(asked, KeyAccountUse::First).await.expect("preference saved");
 
     let registry = store.load_configured_account_registry().expect("registry reloaded");
     let accounts = registry.accounts();
@@ -175,6 +174,7 @@ fn the_key_question_and_the_review_setting_name_the_amounts() {
         id: AccountId::try_from("key-account".to_owned()).expect("account id"),
         name: "Work key".to_owned(),
         limit: Some(RunSpendingLimit::UsdCents(250)),
+        automatic: true,
     };
     let body = account_preference_body(&AccountPreferenceQuestion {
         key_accounts: vec![account.clone()],

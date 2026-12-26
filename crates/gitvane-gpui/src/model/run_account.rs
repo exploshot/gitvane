@@ -2,7 +2,7 @@ use gitvane_core::agent_run_setup::run_account_profiles;
 use gitvane_core::antigravity::AntigravityAvailability;
 use shared_errors::Result;
 use shared_types::account_registry::{
-    AccountId, AccountProfile, AccountRegistry, AccountToolKind, RunSpendingLimit,
+    AccountId, AccountProfile, AccountRegistry, AccountToolKind, KeyAccountUse, RunSpendingLimit,
 };
 use workspace_runtime::flows::FlowAgent;
 
@@ -13,6 +13,7 @@ pub struct RunAccount {
     pub id: AccountId,
     pub name: String,
     pub limit: Option<RunSpendingLimit>,
+    pub automatic: bool,
 }
 
 impl RunAccount {
@@ -21,6 +22,10 @@ impl RunAccount {
             id: account.id.clone(),
             name: copy::run_account_name(account, missing),
             limit: account.run_spending_limit()?,
+            automatic: matches!(
+                account.key_account_use,
+                KeyAccountUse::WhenNeeded | KeyAccountUse::First
+            ),
         })
     }
 }

@@ -73,6 +73,7 @@ pub enum AuthorPublishOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AuthorPublishRefusal {
     AlreadyExists,
+    Merged,
     Changed,
     Missing,
     Busy,
@@ -653,6 +654,9 @@ pub fn publish_author_artifact(
             {
                 value
             }
+            Some(value) if value.state == LocalPullRequestState::Merged => {
+                return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Merged });
+            }
             Some(_) => {
                 return Ok(AuthorPublishOutcome::Refused {
                     reason: AuthorPublishRefusal::AlreadyExists,
@@ -702,8 +706,8 @@ pub fn publish_author_artifact(
             None => {
                 return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Missing });
             }
-            Some(value) if value.state != LocalPullRequestState::Open => {
-                return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Corrupt });
+            Some(value) if value.state == LocalPullRequestState::Merged => {
+                return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Merged });
             }
             Some(value)
                 if value.head_oid == head_oid

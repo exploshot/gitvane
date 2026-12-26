@@ -475,6 +475,14 @@ impl ReviewDrafts {
         edited || self.composer.as_ref().is_some_and(DraftComposer::written)
     }
 
+    pub fn unkeepable_text(&self) -> bool {
+        let body = match (&self.composer, &self.inline) {
+            (Some(composer), _) => Some(composer.body.as_str()),
+            (None, edit) => edit.as_ref().map(|edit| edit.buffer.as_str()),
+        };
+        self.unsaved_text() && body.and_then(body_refusal).is_some()
+    }
+
     pub fn drop_unsaved_text(&mut self) {
         self.composer = None;
         self.inline = None;

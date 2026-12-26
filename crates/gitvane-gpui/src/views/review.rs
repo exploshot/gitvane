@@ -53,18 +53,18 @@ use crate::messages::{
 use crate::model::RepositoryPullRequestsAction;
 use crate::model::{
     BlameCommit, BlameModel, CanvasBounds, CardTarget, CheckLog, CiInsightsBody, CommentRef,
-    CommentTarget, CommitCard, ComposerSurface, ConstellationSession, DependencyInsightsModel,
-    DependencySettled, DiffEffect, DiffLayout, DiffModel, DraftComposer, DraftRecoveryAction,
-    InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange, LoadedReview, LogSubject,
-    MarkChange, OwnershipEffect, OwnershipGapsModel, PendingRow, PreviewFile, PreviewRuntimeState,
-    ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
-    PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewCheck,
-    ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewRuns, ReviewSideTab,
-    ReviewStackNav, ReviewTarget, ReviewVerdict, SharedReviewFeed, SplitDrag, SplitSide,
-    StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
-    canvas_centre, failure_detail, files_failure_reportable, node_file, ownership_window_start,
-    patch_download_name, prepare_files, read_files, refused, replay_held, split_status_diagnostics,
-    thread_slot,
+    CommentTarget, CommitCard, ComposerSurface, ConsequenceView, ConstellationSession,
+    DependencyInsightsModel, DependencySettled, DiffEffect, DiffLayout, DiffModel, DraftComposer,
+    DraftRecoveryAction, InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange, LoadedReview,
+    LogSubject, ManagementConfirmation, MarkChange, OwnershipEffect, OwnershipGapsModel,
+    PendingRow, PreviewFile, PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction,
+    PullRequestBarEffect, PullRequestBarState, PullRequestBarView, PullRequestCommand,
+    RangeGesture, RangeSource, Rect, ReviewCheck, ReviewDrafts, ReviewGroups, ReviewIntent,
+    ReviewMode, ReviewPanes, ReviewRuns, ReviewSideTab, ReviewStackNav, ReviewTarget,
+    ReviewVerdict, SharedReviewFeed, SplitDrag, SplitSide, StatusEffect, SubmitRoute,
+    ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail,
+    files_failure_reportable, node_file, ownership_window_start, patch_download_name,
+    prepare_files, read_files, refused, replay_held, split_status_diagnostics, thread_slot,
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
@@ -82,9 +82,9 @@ use crate::organisms::{
     HunkStepAction, LayoutAction, LfsDownloadAction, NodeCanvas, PendingEdit, PullRequestDetail,
     RepositoryPullRequestsHandler, RerunUi, ReviewAction, ReviewGutters, ReviewHandler,
     ReviewMarkControl, ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl,
-    check_log_modal, diff_viewer, discard_confirmation, node_canvas, pull_request_detail,
-    pull_request_detail_loading, revert_hunk_action, review_preview_dock, review_submit_dialog,
-    review_workspace, scrim_modal, stack_modal, step_hunk,
+    check_log_modal, diff_viewer, discard_confirmation, labelled_confirmation, node_canvas,
+    pull_request_detail, pull_request_detail_loading, revert_hunk_action, review_preview_dock,
+    review_submit_dialog, review_workspace, scrim_modal, stack_modal, step_hunk,
 };
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
@@ -138,6 +138,7 @@ enum Advance {
 
 pub enum ReviewEvent {
     Closed,
+    Cleared,
     OpenRepository,
     OpenReview(ReviewTarget),
     StepReview(ReviewTarget),
@@ -185,7 +186,7 @@ pub struct ReviewView {
     thread_compose: Option<ThreadCompose>,
     confirming_pending_delete: bool,
     confirming_discard: bool,
-    keep_failed: bool,
+    leaving: bool,
     threads_writing: HashSet<WriteKey>,
     scroll: ScrollHandle,
     pending_jump: Option<PendingJump>,
@@ -325,7 +326,7 @@ impl ReviewView {
             thread_compose: None,
             confirming_pending_delete: false,
             confirming_discard: false,
-            keep_failed: false,
+            leaving: false,
             threads_writing: HashSet::new(),
             scroll: ScrollHandle::new(),
             pending_jump: None,

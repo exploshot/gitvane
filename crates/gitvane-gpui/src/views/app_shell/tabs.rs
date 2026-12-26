@@ -20,15 +20,37 @@ impl AppShell {
         refused
     }
 
-    pub(super) fn quit_or_ask(&mut self, cx: &mut Context<Self>) {
+    fn quit_refused(&mut self, cx: &mut Context<Self>) -> bool {
         let open = self.tabs.tabs().len();
-        if !(0..open).any(|index| self.keeps_open_work(index, cx)) {
+        let refused = (0..open).any(|index| self.keeps_open_work(index, cx));
+        if refused {
+            self.leaving = Some(Leaving::Quit);
+        }
+        refused
+    }
+
+    pub(super) fn quit_or_ask(&mut self, cx: &mut Context<Self>) {
+        if !self.quit_refused(cx) {
             cx.propagate();
+        }
+    }
+
+    pub(super) fn resume_leaving(&mut self, cx: &mut Context<Self>) {
+        match self.leaving.take() {
+            Some(Leaving::Tab(key)) => self.close_tab_for(&key, cx),
+            Some(Leaving::Review(key)) => self.close_review(&key, cx),
+            Some(Leaving::Quit) => {
+                if !self.quit_refused(cx) {
+                    cx.defer(|cx| cx.dispatch_action(&quit::QuitApplication));
+                }
+            }
+            None => {}
         }
     }
 
     pub(super) fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.keeps_open_work(index, cx) {
+            self.leaving = self.tabs.get(index).map(|open| Leaving::Tab(open.key()));
             return;
         }
         self.retire_tab_messages(index, cx);

@@ -19,9 +19,9 @@ pub const REVIEW_DRAFT_KEPT: &str =
     "Saved as a draft comment. It is not sent until you submit your review.";
 pub const REVIEW_UNSENT_TITLE: &str = "Discard the unfinished text?";
 pub const REVIEW_UNSENT_SUBJECT: &str = "Unfinished text in this review";
-pub const REVIEW_UNSENT_WARNING: &str =
-    "It cannot be kept as a draft. It is lost if you discard it.";
-pub const REVIEW_UNSENT_DISCARD: &str = "Discard text";
+pub const REVIEW_UNSENT_WARNING: &str = "It cannot be kept as a draft. It is lost if you close.";
+pub const REVIEW_UNSENT_DISCARD: &str = "Discard and close";
+pub const REVIEW_UNSENT_KEEP: &str = "Keep editing";
 pub const REVIEW_SUBMIT_DRAFTS_HEADING: &str = "Draft comments sent with this review";
 pub const REVIEW_DRAFTS_NEED_REVIEW: &str =
     "This pull request has draft comments. Open the review to see them before you submit.";

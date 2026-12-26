@@ -156,12 +156,16 @@ impl ReviewView {
 
     pub(super) fn save_draft_comment(&mut self, announce: bool, cx: &mut Context<Self>) {
         let Some(head) = self.current_head() else {
+            self.leaving = false;
             return;
         };
         let base = self.model.request().and_then(|request| request.base_oid.clone());
         let mut save = match self.drafts.begin_save(base, head) {
             Ok(save) => save,
-            Err(error) => return self.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx),
+            Err(error) => {
+                self.leaving = false;
+                return self.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx);
+            }
         };
         if let DraftCommentEdit::Add(target, _) = &save.edit
             && let Some(merge_base) = self.model.merge_base_of(&target.path)
@@ -174,7 +178,6 @@ impl ReviewView {
             let added = view.drafts.composer().is_some();
             let resave = match view.drafts.finish_save(outcome) {
                 Ok(()) => {
-                    view.keep_failed = false;
                     if announce {
                         view.messages.update(cx, |messages, cx| {
                             messages.push(copy::REVIEW_DRAFT_KEPT, None, cx)
@@ -187,7 +190,7 @@ impl ReviewView {
                     view.drafts.inline_open()
                 }
                 Err(error) => {
-                    view.keep_failed = true;
+                    view.leaving = false;
                     view.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx);
                     false
                 }
@@ -196,6 +199,8 @@ impl ReviewView {
             view.reload_drafts_if_pending(cx);
             if resave {
                 view.save_draft_comment(announce, cx);
+            } else if std::mem::take(&mut view.leaving) {
+                cx.emit(ReviewEvent::Cleared);
             }
         });
     }
@@ -286,15 +291,13 @@ impl ReviewView {
         if !thread && !draft {
             return true;
         }
-        let keepable = !thread
-            && !self.keep_failed
-            && !self.draft_saving()
-            && self.drafts.save_refusal().is_none()
-            && self.current_head().is_some();
-        if keepable {
-            self.save_draft_comment(true, cx);
-        } else {
+        if thread || self.drafts.unkeepable_text() || self.current_head().is_none() {
             self.confirming_discard = true;
+        } else {
+            self.leaving = true;
+            if !self.draft_saving() {
+                self.save_draft_comment(true, cx);
+            }
         }
         cx.notify();
         false
@@ -302,10 +305,10 @@ impl ReviewView {
 
     pub(super) fn discard_unsent_text(&mut self, cx: &mut Context<Self>) {
         self.confirming_discard = false;
-        self.keep_failed = false;
         self.thread_compose = None;
         self.drafts.drop_unsaved_text();
         self.cancel_draft_composer(cx);
+        cx.emit(ReviewEvent::Cleared);
     }
 
     pub(super) fn submit(&mut self, cx: &mut Context<Self>) {

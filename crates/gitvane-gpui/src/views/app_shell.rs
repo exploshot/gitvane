@@ -120,6 +120,12 @@ enum ReviewOrigin {
     Page(ShellPage),
 }
 
+enum Leaving {
+    Tab(TabKey),
+    Review(TabKey),
+    Quit,
+}
+
 enum TabContent {
     Open(Entity<RepositoryView>),
     Deferred,
@@ -246,6 +252,7 @@ pub struct AppShell {
     foreign_active: Option<String>,
     last_repository: Option<PathBuf>,
     review_origins: HashMap<TabKey, ReviewOrigin>,
+    leaving: Option<Leaving>,
     review_panes: Entity<ReviewPanes>,
     session_save_failed: bool,
     automatic_fetch_settings_failed: bool,
@@ -349,6 +356,7 @@ impl AppShell {
             foreign_active: None,
             last_repository: None,
             review_origins: HashMap::new(),
+            leaving: None,
             review_panes: cx.new(|_| ReviewPanes::default()),
             session_save_failed: false,
             automatic_fetch_settings_failed: false,
@@ -898,6 +906,7 @@ impl AppShell {
         self.close_tab_for(key, cx);
         if self.tabs.index_of(key).is_some() {
             self.review_origins.extend(origin.map(|origin| (key.clone(), origin)));
+            self.leaving = Some(Leaving::Review(key.clone()));
             return;
         }
         match origin {
@@ -1199,6 +1208,7 @@ impl AppShell {
         let event_key = key.clone();
         cx.subscribe(&view, move |this, review, event: &ReviewEvent, cx| match event {
             ReviewEvent::Closed => this.close_review(&event_key, cx),
+            ReviewEvent::Cleared => this.resume_leaving(cx),
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
             ReviewEvent::ShowRepository(repository) => this.show_repository(repository, cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),

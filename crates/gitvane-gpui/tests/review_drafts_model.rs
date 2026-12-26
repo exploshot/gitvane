@@ -279,3 +279,21 @@ fn a_reply_or_edit_is_unsent_only_after_it_was_typed_in() {
     compose.set_body("changed".into());
     assert!(compose.unsaved());
 }
+
+#[test]
+fn saveable_text_is_stored_before_a_close_and_nothing_is_left_to_ask_about() {
+    use gitvane_gpui::model::{CommentTarget, ComposerSurface};
+    let mut drafts = ready();
+    drafts.compose(
+        CommentTarget { path: "a.rs".into(), side: shared_types::DiffSide::New, first: 1, line: 2 },
+        ComposerSurface::Diff,
+    );
+    drafts.composer_mut().unwrap().set_body("keep me".into());
+    assert!(drafts.unsaved_text() && !drafts.unkeepable_text());
+    drafts.begin_save(None, "head".into()).unwrap();
+    drafts.finish_save(Ok(saved_draft(1))).unwrap();
+    assert!(!drafts.unsaved_text());
+    drafts.begin_inline_edit(0);
+    drafts.set_inline_buffer(String::new());
+    assert!(drafts.unsaved_text() && drafts.unkeepable_text());
+}

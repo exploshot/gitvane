@@ -1,6 +1,6 @@
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
+use std::collections::{BTreeMap, BTreeSet, btree_map};
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -32,6 +32,7 @@ use crate::ref_ledger::DISCARD_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 use crate::reset::diff_paths;
 use crate::sequence_state::{pending_sequence, repository_operation_in_progress};
+use crate::tree_switch::INDEX_STAGES;
 use crate::validation::is_absent;
 use crate::worktree_file::{Durability, Standing, replace};
 
@@ -220,20 +221,22 @@ pub(crate) fn standing(repo: &Repository, path: &[u8]) -> Result<BTreeSet<Vec<u8
     Ok(files)
 }
 
-pub(crate) fn replaced_by_decomposed_name(
+pub(crate) fn replaced_by_folded_name(
     repo: &Repository,
     diff: &Diff<'_>,
 ) -> Result<BTreeSet<Vec<u8>>, Error> {
     let index = repo.index().map_err(git_error)?;
     let renamed = tracked_files_removed(repo, &index, diff)?;
     let mut replaced = BTreeSet::new();
+    let mut listings = Listings::new();
     for added in diff.deltas().map(|delta| delta.new_file()).filter(DiffFile::exists) {
-        let Some(path) = added.path_bytes().filter(|path| !path.is_ascii()) else {
+        let Some(path) = added.path_bytes() else {
             continue;
         };
         for file in standing(repo, path)? {
             let relative = Path::new(OsStr::from_bytes(&file));
-            if index.get_path(relative, 0).is_none()
+            if !INDEX_STAGES.iter().any(|&stage| index.get_path(relative, stage).is_some())
+                && !(path.is_ascii() && is_listed_exactly(repo, relative, &mut listings)?)
                 && !renamed.contains(&file_identity(repo, relative)?)
                 && !(file == path && is_unchanged(repo, relative, added.id())?)
             {
@@ -251,12 +254,15 @@ fn tracked_files_removed(
 ) -> Result<BTreeSet<(u64, u64)>, Error> {
     let root = workdir(repo)?;
     let mut removed = BTreeSet::new();
-    for delta in diff.deltas().filter(|delta| delta.status() == Delta::Deleted) {
-        let Some(path) = delta.old_file().path_bytes().filter(|path| !path.is_ascii()) else {
+    let gone = |status| matches!(status, Delta::Deleted | Delta::Conflicted);
+    for delta in diff.deltas().filter(|delta| gone(delta.status())) {
+        let Some(path) = delta.old_file().path_bytes() else {
             continue;
         };
         let relative = Path::new(OsStr::from_bytes(path));
-        let is_tracked = index.get_path(relative, 0).is_some_and(|entry| entry.path == path);
+        let is_tracked = INDEX_STAGES
+            .iter()
+            .any(|&stage| index.get_path(relative, stage).is_some_and(|entry| entry.path == path));
         let stands = occupant(root, relative)?
             .is_some_and(|(found, metadata)| found == relative && !metadata.is_dir());
         if is_tracked && stands {
@@ -264,6 +270,33 @@ fn tracked_files_removed(
         }
     }
     Ok(removed)
+}
+
+type Listings = BTreeMap<PathBuf, BTreeSet<OsString>>;
+
+fn is_listed_exactly(
+    repo: &Repository,
+    relative: &Path,
+    listings: &mut Listings,
+) -> Result<bool, Error> {
+    let mut directory = workdir(repo)?.to_path_buf();
+    for component in relative.components() {
+        let names = match listings.entry(directory.clone()) {
+            btree_map::Entry::Occupied(known) => known.into_mut(),
+            btree_map::Entry::Vacant(unread) => unread.insert(
+                fs::read_dir(&directory)
+                    .and_then(|entries| {
+                        entries.map(|entry| entry.map(|entry| entry.file_name())).collect()
+                    })
+                    .map_err(|error| io_error(relative, error))?,
+            ),
+        };
+        if !names.contains(component.as_os_str()) {
+            return Ok(false);
+        }
+        directory.push(component);
+    }
+    Ok(true)
 }
 
 fn file_identity(repo: &Repository, relative: &Path) -> Result<(u64, u64), Error> {

@@ -191,7 +191,7 @@ impl LoadedReview {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoteAction {
-    GoTo { path: String, line: Option<u32> },
+    GoTo { path: String, side: DiffSide, line: u32 },
     NotUseful(String),
     ReviewAgain,
 }

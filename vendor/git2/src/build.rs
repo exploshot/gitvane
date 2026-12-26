@@ -626,6 +626,13 @@ impl<'cb> CheckoutBuilder<'cb> {
         self
     }
 
+    /// The paths that limit this checkout; `None` when it writes everything
+    /// or matches them as patterns.
+    pub fn literal_paths(&self) -> Option<&[CString]> {
+        let literal = self.checkout_opts & raw::GIT_CHECKOUT_DISABLE_PATHSPEC_MATCH as u32 != 0;
+        (literal && !self.paths.is_empty()).then_some(self.paths.as_slice())
+    }
+
     /// Copies the options as a dry run; `None` when they already are one.
     pub fn checkout_probe(&self) -> Option<CheckoutBuilder<'_>> {
         if self.checkout_opts & raw::GIT_CHECKOUT_DRY_RUN as u32 != 0 {

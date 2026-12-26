@@ -7,6 +7,9 @@ const MIN_GATED_CHECKOUT_CALLS: usize = 10;
 const CHECKOUT_METHODS: [&str; 3] = ["checkout_tree", "checkout_index", "checkout_head"];
 const CHECKOUT_GATE: &str = "require_unfiltered_checkout";
 const CHECKOUT_GATE_MODULE: &str = "checkout_filters.rs";
+const FILTERED_WRITER: &str = "materialize_from";
+const CASE_CHECKS: [&str; 2] = ["require_no_folded_names_replaced", "replaced_by_folded_name"];
+const STASH_WRITES: [&str; 2] = ["stash_apply", "stash_pop"];
 const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 18] = [
     ("init.rs", 1),
     ("repository.rs", 13),
@@ -33,13 +36,28 @@ struct RepositoryCalls {
     direct_opens: Vec<String>,
     gated_checkouts: usize,
     ungated_checkouts: Vec<String>,
+    case_checks: usize,
+    checked_writers: usize,
+    stash_writes: usize,
 }
 
 impl<'ast> Visit<'ast> for RepositoryCalls {
+    fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
+        let checks_before = self.case_checks;
+        syn::visit::visit_item_fn(self, function);
+        let writer = function.sig.ident == CHECKOUT_GATE || function.sig.ident == FILTERED_WRITER;
+        if writer && self.case_checks > checks_before {
+            self.checked_writers += 1;
+        }
+    }
+
     fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
         if let syn::Expr::Path(path) = call.func.as_ref() {
             let segments: Vec<_> =
                 path.path.segments.iter().map(|part| part.ident.to_string()).collect();
+            if segments.last().is_some_and(|name| CASE_CHECKS.contains(&name.as_str())) {
+                self.case_checks += 1;
+            }
             if let [.., owner, name] = segments.as_slice()
                 && owner == "Repository"
             {
@@ -55,6 +73,9 @@ impl<'ast> Visit<'ast> for RepositoryCalls {
 
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         let name = call.method.to_string();
+        if STASH_WRITES.contains(&name.as_str()) {
+            self.stash_writes += 1;
+        }
         if CHECKOUT_METHODS.contains(&name.as_str()) {
             if gated_checkout_receiver(&call.receiver) {
                 self.gated_checkouts += 1;
@@ -133,4 +154,19 @@ fn every_libgit2_checkout_requires_the_shared_filter_gate() {
         gated += calls.gated_checkouts;
     }
     assert!(gated >= MIN_GATED_CHECKOUT_CALLS);
+}
+
+#[test]
+fn every_libgit2_write_checks_for_names_folded_by_the_disk() {
+    let mut checked_writers = 0;
+    let mut stash_writes = 0;
+    for (module, calls) in repository_calls() {
+        if module == CHECKOUT_GATE_MODULE {
+            checked_writers += calls.checked_writers;
+        }
+        assert!(calls.stash_writes == 0 || calls.case_checks > 0, "{module}");
+        stash_writes += calls.stash_writes;
+    }
+    assert_eq!(checked_writers, 2);
+    assert!(stash_writes > 0);
 }

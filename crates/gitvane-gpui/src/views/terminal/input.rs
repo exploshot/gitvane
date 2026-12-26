@@ -144,6 +144,13 @@ fn is_previous_tab_shortcut(keystroke: &Keystroke) -> bool {
 }
 
 fn page_scroll(keystroke: &Keystroke) -> Option<ScrollBy> {
+    if is_command(keystroke) {
+        return match keystroke.key.as_str() {
+            "up" => Some(ScrollBy::Top),
+            "down" => Some(ScrollBy::Bottom),
+            _ => None,
+        };
+    }
     if !keystroke.modifiers.shift {
         return None;
     }

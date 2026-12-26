@@ -11,7 +11,7 @@ use shared_types::{
     SwitchWithChangesRequest,
 };
 
-use crate::discard::replaced_by_decomposed_name;
+use crate::discard::replaced_by_folded_name;
 use crate::external_filter::filtered_statuses;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
@@ -159,7 +159,7 @@ fn blockers(
             paths.push(path.to_owned());
         }
     }
-    for file in replaced_by_decomposed_name(repo, &diff)? {
+    for file in replaced_by_folded_name(repo, &diff)? {
         let file = String::from_utf8(file)
             .map_err(|error| Error::Validation { reason: format!("{NON_UTF8_PATH}: {error}") })?;
         let ignored =

@@ -21,7 +21,9 @@ use crate::{
     GitEnvironmentPolicy,
     checkout_filters::restoring_on_failure,
     conflicts::{ConflictPathsError, conflicted_index_paths},
-    discard::{changed_from, has_content, index_entry, marked_changes, standing},
+    discard::{
+        changed_from, has_content, index_entry, marked_changes, replaced_by_folded_name, standing,
+    },
     external_filter::{FilterUse, filtered_statuses, with_clean_filters, with_filters},
     open_change::OpenChange,
     path_identity::encode,
@@ -395,6 +397,12 @@ fn apply_without_conflict(
     }
     refuse_overwritten_local_changes(operation, repository, stash_oid)?;
     let (written, marked) = paths_written_by_apply(operation, filters, stash_oid)?;
+    let replaced = replaced_by_folded_name(filters, &written)?;
+    if !replaced.is_empty() {
+        let paths = replaced.iter().map(|path| String::from_utf8_lossy(path).into_owned());
+        let refusal = StashMutationRefusal::UntrackedFilesReplaced { paths: paths.collect() };
+        return Err(refused(operation, refusal));
+    }
     let staged_commits = stash_index_commits(operation, filters, stash_oid)?;
     let aside = StagedAside::begin(operation, repository, filters, staged_commits, &written)?;
     let conflicts = Rc::new(RefCell::new(BTreeSet::new()));

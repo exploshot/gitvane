@@ -1,14 +1,24 @@
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::explain::StoredExplainAnswer;
 
 use crate::engine::{
     EXPLAIN_ANSWER_LAST_USE, EXPLAIN_ANSWER_USES, EXPLAIN_ANSWERS, Engine, RecordKey, Snapshot,
     WriteSet,
 };
+use crate::error::store_failure;
 
 pub const EXPLAIN_ANSWERS_PER_REPOSITORY_BUDGET: usize = 200;
 pub const EXPLAIN_ANSWER_REPOSITORIES_BUDGET: usize = 64;
 const USE_RESOLUTION_MS: i64 = 60 * 60 * 1000;
+const MISSING_LAST_USE_OPERATION: &str = "evict_repository_overflow";
+
+fn missing_last_use(key: &RecordKey) -> Error {
+    store_failure(
+        MISSING_LAST_USE_OPERATION,
+        EXPLAIN_ANSWER_LAST_USE.name(),
+        &format!("no last-use record for {key:?}"),
+    )
+}
 
 fn repository_prefix(repository_id: &str) -> RecordKey {
     RecordKey::new().text(repository_id)
@@ -74,12 +84,7 @@ pub fn record_explain_answer_use(
         if !repository_recent {
             writes.put(&EXPLAIN_ANSWER_USES, &repository_key, &now_ms)?;
         }
-        let answer_recent = snapshot
-            .get(&EXPLAIN_ANSWER_LAST_USE, &answer_key)?
-            .is_some_and(|used| now_ms.saturating_sub(used.value) < USE_RESOLUTION_MS);
-        if !answer_recent {
-            writes.put(&EXPLAIN_ANSWER_LAST_USE, &answer_key, &now_ms)?;
-        }
+        writes.put(&EXPLAIN_ANSWER_LAST_USE, &answer_key, &now_ms)?;
         Ok(())
     })
 }
@@ -105,10 +110,11 @@ fn evict_repository_overflow(
         return Ok(());
     }
     let mut ranked = Vec::with_capacity(entries.len());
-    for (key, record) in entries {
+    for (key, _) in entries {
         let last_use = snapshot
             .get(&EXPLAIN_ANSWER_LAST_USE, &key)?
-            .map_or(record.value.set_at_ms, |used| used.value);
+            .ok_or_else(|| missing_last_use(&key))?
+            .value;
         ranked.push((last_use, key));
     }
     ranked.sort_by_key(|(last_use, _)| *last_use);

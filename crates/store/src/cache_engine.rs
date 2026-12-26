@@ -22,10 +22,6 @@ pub fn open_cache_engine(app_data_dir: &Path) -> Result<Engine> {
     open_rebuildable_engine(&cache_engine_path(&rebuildable_directory(app_data_dir)?))
 }
 
-pub fn open_in_memory_cache_engine() -> Result<Engine> {
-    Engine::open_on_backend(redb::backends::InMemoryBackend::new(), DEFAULT_COMMIT_LIMITS)
-}
-
 pub(crate) fn rebuildable_directory(app_data_dir: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(app_data_dir)
         .map_err(store_err("create_directory", CACHE_ENGINE_SUBJECT))?;

@@ -176,9 +176,16 @@ fn explain_material_from_diff(
         if !matches_filter {
             continue;
         }
-        let Some(candidate) = crate::ai_help::material_candidate_for_file(file) else { continue };
+        let Some(mut candidate) = crate::ai_help::material_candidate_for_file(file) else {
+            continue;
+        };
         if !matches!(candidate.omission, Some(MaterialOmission::SecretLooking)) {
-            known_paths.push(path);
+            known_paths.push(path.clone());
+        }
+        if file.binary && candidate.omission.is_none() {
+            candidate.content =
+                format!("{path} changed; it is a binary file, its content is not shown")
+                    .into_bytes();
         }
         material.push(candidate);
     }

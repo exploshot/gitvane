@@ -1,8 +1,15 @@
 use shared_types::explain::StoredExplainAnswer;
+use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
 use store::{
     EXPLAIN_ANSWERS_PER_REPOSITORY_BUDGET, get_explain_answer, put_explain_answer,
     record_explain_answer_use,
 };
+
+const ENGINE_FILE: &str = "engine.redb";
+
+fn open(directory: &tempfile::TempDir) -> Engine {
+    Engine::open(&directory.path().join(ENGINE_FILE), DEFAULT_COMMIT_LIMITS).expect("open engine")
+}
 
 fn answer(set_at_ms: i64) -> StoredExplainAnswer {
     StoredExplainAnswer {
@@ -13,13 +20,14 @@ fn answer(set_at_ms: i64) -> StoredExplainAnswer {
     }
 }
 
-fn has(engine: &store::engine::Engine, scope_key: &str) -> bool {
+fn has(engine: &Engine, scope_key: &str) -> bool {
     get_explain_answer(engine, "repo", "service", scope_key, "model-a", "en").unwrap().is_some()
 }
 
 #[test]
 fn a_repository_settles_at_the_budget_and_a_refreshed_entry_survives() {
-    let engine = store::open_in_memory_cache_engine().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let engine = open(&directory);
     let population = EXPLAIN_ANSWERS_PER_REPOSITORY_BUDGET;
     assert!(population >= 2);
 
@@ -70,7 +78,8 @@ fn a_repository_settles_at_the_budget_and_a_refreshed_entry_survives() {
 
 #[test]
 fn a_read_often_entry_survives_eviction_without_being_rewritten() {
-    let engine = store::open_in_memory_cache_engine().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let engine = open(&directory);
     let population = EXPLAIN_ANSWERS_PER_REPOSITORY_BUDGET;
     assert!(population >= 2);
 

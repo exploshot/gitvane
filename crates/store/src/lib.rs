@@ -275,7 +275,7 @@ pub use cache_compaction::{
 pub use cache_engine::{
     CACHE_ENGINE_FILE_NAME, RebuildableEngine, cache_engine_metrics, cache_engine_path,
     cache_engine_peer_metrics, compact_cache_engine, inspect_cache_engine, open_cache_engine,
-    open_in_memory_cache_engine, verify_cache_engine,
+    verify_cache_engine,
 };
 pub use cache_roles::{
     CacheCleanup, CacheCleanupResidue, CacheInstance, CacheRole, compact_cache_store,

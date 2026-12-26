@@ -214,9 +214,80 @@ async fn a_commit_with_only_binary_files_names_them_without_content() {
         .iter()
         .find(|candidate| candidate.path == "image.png")
         .expect("binary candidate");
-    assert_eq!(candidate.content, vec![0]);
+    assert!(candidate.content != vec![0_u8]);
+    let text = String::from_utf8(candidate.content.clone()).expect("utf8");
+    assert!(text.contains("image.png"));
+    assert!(text.contains("binary"));
     assert_eq!(candidate.omission, None);
     assert!(gathered.known_paths.contains(&"image.png".to_owned()));
+}
+
+async fn local_ai_help_store(scratch: &std::path::Path) -> Arc<store::SqlStore> {
+    let store = Arc::new(store::open_app_sql_store(scratch).expect("store"));
+    let settings = shared_types::ai_help::AiHelpSettings {
+        service: shared_types::ai_help::AiHelpService::Local {
+            address: "http://localhost:11434/v1".to_owned(),
+        },
+        models: shared_types::ai_help::AiHelpModelAssignment::Shared { model: "llama3".to_owned() },
+    };
+    gitvane_core::ai_help::set_ai_help_settings(Arc::clone(&store), settings)
+        .await
+        .expect("set ai help settings");
+    store
+}
+
+#[tokio::test]
+async fn a_commit_with_only_binary_files_is_explainable_by_file_names_through_prepare() {
+    let (_directory, path) = repository_path();
+    std::fs::write(path.join(".gitignore"), "ignored.bin\n").expect("gitignore");
+    std::fs::write(path.join("ignored.bin"), [0_u8, 1, 2]).expect("ignored binary");
+    std::fs::write(path.join("shown.bin"), [0_u8, 3, 4]).expect("shown binary");
+
+    let repo = Repository {
+        commits: HashMap::from([("sha".to_owned(), commit_node("sha", vec!["parent"]))]),
+        files: vec![
+            diff_file(
+                Some("shown.bin"),
+                Some("shown.bin"),
+                DiffFileStatus::Modified,
+                true,
+                Vec::new(),
+            ),
+            diff_file(
+                Some("ignored.bin"),
+                Some("ignored.bin"),
+                DiffFileStatus::Modified,
+                true,
+                Vec::new(),
+            ),
+        ],
+        expected_target: Some(DiffTarget::TreeToTree {
+            old_sha: "parent".to_owned(),
+            new_sha: "sha".to_owned(),
+        }),
+        ..Default::default()
+    };
+    let material = gather_explain_material(path.clone(), request("sha"), read_fn(repo))
+        .await
+        .expect("gathered");
+
+    let scratch = tempfile::tempdir().expect("ai-help store scratch");
+    let store = local_ai_help_store(scratch.path()).await;
+    let prepared = gitvane_core::explain::prepare_explain(Arc::clone(&store), material)
+        .await
+        .expect("prepared");
+    let details = prepared.details();
+
+    assert!(details.included.contains(&"shown.bin".to_owned()));
+    assert!(details.prompt.contains("shown.bin"));
+    assert!(details.prompt.contains("binary"));
+    assert!(!details.prompt.contains("ignored.bin"));
+    assert!(
+        details
+            .omitted
+            .iter()
+            .any(|entry| entry.path == "ignored.bin" && entry.reason == MaterialOmission::Ignored)
+    );
 }
 
 #[tokio::test]

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use git2::{Config, Repository};
 use percent_encoding::percent_decode_str;
 use shared_errors::{Error, LfsDownloadRefusal};
+use shared_types::LfsAllowance;
 use url::Url;
 
 use crate::GitEnvironmentPolicy;
@@ -39,6 +40,7 @@ const TRANSFER_PATH: &str = "path";
 const TRANSFER_ARGUMENTS: &str = "args";
 const TRANSFER_DIRECTION: &str = "direction";
 const UPLOAD: &str = "upload";
+const LOCKS_VERIFY: &str = "locksverify";
 const BASIC_TRANSFERS_ONLY: &str = "basictransfersonly";
 const PARALLEL_TRANSFERS: &str = "concurrenttransfers";
 const DEFAULT_PARALLEL_TRANSFERS: u32 = 8;
@@ -113,6 +115,14 @@ impl LfsPermission {
                 reason: LfsDownloadRefusal::RemoteInsideNeedsConsent,
             } => Some(Self::Workspace { address: address.clone(), is_inside: true }),
             _ => None,
+        }
+    }
+
+    pub fn allowed_for_push(allowance: &LfsAllowance) -> Self {
+        match allowance {
+            LfsAllowance::Server(origin) => Self::Server(origin.clone()),
+            LfsAllowance::ServerInside(origin) => Self::ServerInside(origin.clone()),
+            LfsAllowance::Storage(origin) => Self::Storage(origin.clone()),
         }
     }
 
@@ -321,6 +331,7 @@ struct Transfers {
     agents: Vec<TransferAgent>,
     standalone: Option<TransferAgent>,
     parallel: u32,
+    locks_verify: Option<bool>,
 }
 
 pub struct LfsServer {
@@ -329,7 +340,7 @@ pub struct LfsServer {
     remote_name: Option<String>,
     place: Place,
     named_by: NamedBy,
-    permission: Option<LfsPermission>,
+    permissions: Vec<LfsPermission>,
     http: HttpConfig,
     transfers: Transfers,
     push_url: Option<String>,
@@ -351,19 +362,21 @@ impl LfsServer {
     ) -> Result<Arc<Self>, Error> {
         let name = remote_name(repo, config)?;
         let destination = LfsDestination { remote_name: name.as_deref(), push_url: None };
-        Self::towards(repo, repo_path, (config, tracked), &destination, permission, environment)
+        let permissions = permission.into_iter().collect();
+        Self::towards(repo, repo_path, (config, tracked), &destination, permissions, environment)
     }
 
     pub(crate) fn resolve_for_upload(
         repo: &Repository,
         repo_path: &str,
-        config: &Config,
-        tracked: Option<&Config>,
+        (config, tracked): (&Config, Option<&Config>),
         destination: &LfsDestination<'_>,
+        allowed: &[LfsAllowance],
         environment: GitEnvironmentPolicy,
     ) -> Result<Arc<Self>, Error> {
         let configs = (config, tracked);
-        Self::towards(repo, repo_path, configs, destination, None, environment)
+        let permissions = allowed.iter().map(LfsPermission::allowed_for_push).collect();
+        Self::towards(repo, repo_path, configs, destination, permissions, environment)
     }
 
     fn towards(
@@ -371,7 +384,7 @@ impl LfsServer {
         repo_path: &str,
         (config, tracked): (&Config, Option<&Config>),
         destination: &LfsDestination<'_>,
-        permission: Option<LfsPermission>,
+        permissions: Vec<LfsPermission>,
         environment: GitEnvironmentPolicy,
     ) -> Result<Arc<Self>, Error> {
         let remote_name = destination.remote_name.map(str::to_owned);
@@ -389,11 +402,13 @@ impl LfsServer {
                 && transfers.standalone.is_none()
             {
                 let origin = lfs_origin(&address.url);
-                let is_permitted = matches!(
-                    &permission,
-                    Some(LfsPermission::Server(allowed) | LfsPermission::ServerInside(allowed))
-                        if *allowed == origin
-                );
+                let is_permitted = permissions.iter().any(|permission| {
+                    matches!(
+                        permission,
+                        LfsPermission::Server(allowed) | LfsPermission::ServerInside(allowed)
+                            if *allowed == origin
+                    )
+                });
                 if !is_permitted {
                     let reason = LfsDownloadRefusal::RepositoryNamesOtherServer;
                     return Err(refused(Some(&origin), reason));
@@ -409,7 +424,7 @@ impl LfsServer {
             remote_name,
             place,
             named_by,
-            permission,
+            permissions,
             transfers,
             push_url: destination.push_url.map(str::to_owned),
         }))
@@ -428,6 +443,10 @@ impl LfsServer {
 
     pub fn standalone_agent(&self) -> Option<&TransferAgent> {
         self.transfers.standalone.as_ref()
+    }
+
+    pub fn verifies_locks(&self) -> Option<bool> {
+        self.transfers.locks_verify
     }
 
     pub fn parallel_transfers(&self) -> u32 {
@@ -466,11 +485,14 @@ impl LfsServer {
     }
 
     pub fn is_permitted_storage(&self, url: &Url) -> bool {
-        let is_allowed = matches!(
-            &self.permission,
-            Some(LfsPermission::ServerInside(allowed) | LfsPermission::Storage(allowed))
-                if *allowed == lfs_origin(url)
-        );
+        let origin = lfs_origin(url);
+        let is_allowed = self.permissions.iter().any(|permission| {
+            matches!(
+                permission,
+                LfsPermission::ServerInside(allowed) | LfsPermission::Storage(allowed)
+                    if *allowed == origin
+            )
+        });
         is_allowed && !self.is_own(url)
     }
 
@@ -611,6 +633,7 @@ impl Transfers {
         let mut programs: BTreeMap<String, Program> = BTreeMap::new();
         let (mut standalone, mut ssh, mut parallel) =
             (Closest::default(), Closest::default(), Closest::default());
+        let mut locks_verify = Closest::default();
         let mut is_basic_only = false;
         let mut entries = config.entries(Some(LFS_ENTRIES)).map_err(failed)?;
         while let Some(entry) = entries.next() {
@@ -646,6 +669,7 @@ impl Transfers {
             match (key, pattern) {
                 (STANDALONE_TRANSFER, _) => standalone.offer(closeness, value),
                 (SSH_TRANSFER, _) => ssh.offer(closeness, value),
+                (LOCKS_VERIFY, _) => locks_verify.offer(closeness, value),
                 (PARALLEL_TRANSFERS, None) => parallel.offer(closeness, value),
                 (BASIC_TRANSFERS_ONLY, None) => {
                     is_basic_only = Config::parse_bool(value).map_err(failed)?;
@@ -681,7 +705,11 @@ impl Transfers {
                 .get(),
             None => DEFAULT_PARALLEL_TRANSFERS,
         };
-        Ok(Self { agents, standalone, parallel })
+        let locks_verify = match locks_verify.value {
+            Some(value) => Some(Config::parse_bool(value).map_err(failed)?),
+            None => None,
+        };
+        Ok(Self { agents, standalone, parallel, locks_verify })
     }
 }
 
@@ -693,18 +721,25 @@ pub(crate) fn configured_file_addresses(
     Ok(configured.into_iter().filter(|url| is_filesystem_url(url)).collect())
 }
 
-pub(crate) fn names_push_address(
+pub(crate) enum PushAddress {
+    User(String),
+    Repository,
+    Remote,
+}
+
+pub(crate) fn push_address(
     config: &Config,
     tracked: Option<&Config>,
     remote_name: Option<&str>,
-) -> Result<bool, Error> {
-    if named_url(config, remote_name, true)?.is_some() {
-        return Ok(true);
+) -> Result<PushAddress, Error> {
+    if let Some(url) = named_url(config, remote_name, true)? {
+        return Ok(PushAddress::User(url));
     }
-    match tracked {
-        Some(tracked) => Ok(named_url(tracked, remote_name, true)?.is_some()),
-        None => Ok(false),
-    }
+    let named = match tracked {
+        Some(tracked) => named_url(tracked, remote_name, true)?.is_some(),
+        None => false,
+    };
+    Ok(if named { PushAddress::Repository } else { PushAddress::Remote })
 }
 
 fn named_url(

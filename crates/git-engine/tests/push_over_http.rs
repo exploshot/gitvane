@@ -152,7 +152,11 @@ fn push_one_commit_with_progress(
     let server = std::thread::spawn(move || serve(server));
     let result = git_engine::push_branch_with_progress(
         worktree.to_str().expect("utf8 path"),
-        &PushRequest { remote_name: "origin".into(), branch_name: "main".into() },
+        &PushRequest {
+            remote_name: "origin".into(),
+            branch_name: "main".into(),
+            lfs_allowed: Vec::new(),
+        },
         &Credentials::default(),
         &|_| Ok(()),
         progress,
@@ -225,7 +229,11 @@ fn a_bare_repository_can_push() {
 
     git_engine::push_branch(
         bare_path.to_str().expect("utf8 path"),
-        &PushRequest { remote_name: "origin".into(), branch_name: "main".into() },
+        &PushRequest {
+            remote_name: "origin".into(),
+            branch_name: "main".into(),
+            lfs_allowed: Vec::new(),
+        },
         &Credentials::default(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )

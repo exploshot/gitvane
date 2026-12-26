@@ -1530,6 +1530,7 @@ impl Published {
             destination_branch: BRANCH.to_owned(),
             expected_remote_oid: None,
             no_verify: false,
+            lfs_allowed: Vec::new(),
         };
         push_refspec_with_checkpoint(
             self.fixture.root().to_str().unwrap(),

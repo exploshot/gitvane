@@ -366,6 +366,7 @@ pub async fn push(
                 destination_branch,
                 expected_remote_oid,
                 no_verify,
+                lfs_allowed: Vec::new(),
             };
             (request, Some(push_branch_refs(target).await?))
         }
@@ -386,6 +387,7 @@ pub async fn push(
                 destination_branch: configured.destination_branch,
                 expected_remote_oid,
                 no_verify,
+                lfs_allowed: Vec::new(),
             };
             (request, None)
         }
@@ -446,6 +448,7 @@ pub async fn push_all_remotes(
             destination_branch,
             expected_remote_oid: expected_remote_oid.clone(),
             no_verify,
+            lfs_allowed: Vec::new(),
         };
         let attempt = async {
             if remote.name != configured.remote_name {

@@ -1763,10 +1763,20 @@ pub struct FetchOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum LfsAllowance {
+    Server(String),
+    ServerInside(String),
+    Storage(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct PushRequest {
     pub remote_name: String,
     pub branch_name: String,
+    #[serde(default)]
+    pub lfs_allowed: Vec<LfsAllowance>,
 }
 
 pub fn branch_push_ref(branch_name: &str) -> String {
@@ -1790,6 +1800,8 @@ pub struct PushRefspecRequest {
     pub expected_remote_oid: Option<String>,
     #[serde(default)]
     pub no_verify: bool,
+    #[serde(default)]
+    pub lfs_allowed: Vec<LfsAllowance>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

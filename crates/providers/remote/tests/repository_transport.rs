@@ -140,6 +140,7 @@ fn operations() -> [TransportOperation; 3] {
             request: PushRequest {
                 remote_name: "origin".to_owned(),
                 branch_name: "main".to_owned(),
+                lfs_allowed: Vec::new(),
             },
         },
     ]

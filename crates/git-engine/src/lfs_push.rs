@@ -1,17 +1,18 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use git2::{Config, DiffOptions, ErrorCode, Object, ObjectType, Oid, Repository, Tree};
 use shared_errors::{Error, LfsDownloadRefusal, PushRejection};
+use shared_types::LfsAllowance;
 
 use crate::GitEnvironmentPolicy;
 use crate::command_failure::printable;
 use crate::git_environment::optional_config;
-use crate::lfs_fetch::{FailedObjects, repository_root, tracked_config, with_source};
-use crate::lfs_pointer::{LfsObject, committed_pointer, store_object, stored_object};
-use crate::lfs_server::{LfsDestination, LfsServer, names_push_address};
-use crate::remotes::filesystem_remote_path;
+use crate::lfs_fetch::{repository_root, tracked_config, with_source};
+use crate::lfs_pointer::{LfsObject, committed_pointer, store_object_file, verified_object_file};
+use crate::lfs_server::{LfsDestination, LfsServer, PushAddress, push_address};
+use crate::remotes::{filesystem_remote_path, rewritten_configured_url};
 use crate::repository::git_err;
 
 const OPERATION: &str = "lfs_push";
@@ -23,8 +24,16 @@ const MAX_NAMED_FILES: usize = 20;
 const SHORT_OID_CHARS: usize = 12;
 const NOT_UTF8: &str = "the repository path is not valid UTF-8";
 const TOO_MANY: &str = "the push holds more Git LFS files than one push can check";
-const NO_LFS_SERVER: &str =
-    "the server did not accept the Git LFS upload request; it may not support Git LFS";
+const UPLOAD_NOT_ACCEPTED: &str =
+    "the server did not accept the Git LFS upload; it may not support Git LFS";
+const NEXT_TRANSFER: &str = "GitVane cannot upload with the configured Git LFS transfer; push with \
+    a pre-push hook that uploads, or remove lfs.standalonetransferagent and lfs.sshtransfer";
+const NEXT_SIGN_IN: &str = "the Git LFS server asks for Negotiate or NTLM sign-in, which GitVane \
+    does not support; push with a pre-push hook that uploads, or use an SSH remote";
+const HOOK_LEFT_CONTENT: &str =
+    "the pre-push hook ran, but the server still lacks Git LFS content of these commits";
+const LOCKS_UNSUPPORTED: &str =
+    "lfs.locksverify is set, but the server does not support Git LFS locking";
 
 pub(crate) struct LfsPush<'a> {
     pub(crate) remote_name: Option<&'a str>,
@@ -32,6 +41,7 @@ pub(crate) struct LfsPush<'a> {
     pub(crate) destination_ref: &'a str,
     pub(crate) tip: Oid,
     pub(crate) advertised: Option<Oid>,
+    pub(crate) allowed: &'a [LfsAllowance],
     pub(crate) environment: GitEnvironmentPolicy,
 }
 
@@ -51,38 +61,104 @@ fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
 }
 
-pub(crate) fn upload_before_push(
+pub(crate) struct Unsent {
+    reason: Error,
+    query: Option<(Arc<LfsServer>, Vec<LfsObject>)>,
+}
+
+impl Unsent {
+    fn unasked(reason: Error) -> Self {
+        Self { reason, query: None }
+    }
+
+    pub(crate) fn refusal(self, push: &LfsPush<'_>) -> Error {
+        let next = match &self.reason {
+            Error::LfsDownload { reason: LfsDownloadRefusal::TransferUnsupported, .. } => {
+                Some(NEXT_TRANSFER)
+            }
+            Error::LfsDownload { reason: LfsDownloadRefusal::SignInUnsupported, .. } => {
+                Some(NEXT_SIGN_IN)
+            }
+            _ => None,
+        };
+        match next {
+            Some(next) => rejected(push, vec![next.to_owned()]),
+            None => self.reason,
+        }
+    }
+
+    pub(crate) fn checked_after_hook(
+        self,
+        push: &LfsPush<'_>,
+        checkpoint: Checkpoint<'_>,
+    ) -> Result<(), Error> {
+        let Some((server, objects)) = self.query else { return Ok(()) };
+        let is_cancelled = || checkpoint().is_err();
+        let asked = with_source(&is_cancelled, |source, stopped| {
+            source.missing(&server, &objects, stopped)
+        });
+        checkpoint()?;
+        match asked {
+            Ok(missing) if !missing.is_empty() => {
+                Err(rejected(push, vec![HOOK_LEFT_CONTENT.to_owned()]))
+            }
+            Ok(_) => Ok(()),
+            Err(error) => {
+                tracing::warn!(%error, "the Git LFS server was not asked after the pre-push hook");
+                Ok(())
+            }
+        }
+    }
+}
+
+pub(crate) fn upload_or_refuse(
     repo: &Repository,
     push: &LfsPush<'_>,
     checkpoint: Checkpoint<'_>,
 ) -> Result<(), Error> {
-    let skips = std::env::var(SKIP_VARIABLE)
-        .is_ok_and(|value| Config::parse_bool(value).is_ok_and(|skips| skips));
-    if skips {
-        return Ok(());
+    match upload_before_push(repo, push, checkpoint)? {
+        Some(unsent) => Err(unsent.refusal(push)),
+        None => Ok(()),
     }
-    let pushed = pushed_pointers(repo, push, checkpoint)?;
-    if pushed.is_empty() {
-        return Ok(());
-    }
-    let config = repo.config().map_err(failed)?;
-    let tracked = tracked_config(repo, &[])?;
-    let absent = match local_destination(repo, push, (&config, tracked.as_ref()))? {
-        Some(destination) => copied_to(repo, &destination, &pushed, checkpoint)?,
-        None => sent_to_server(repo, push, (&config, tracked.as_ref()), &pushed, checkpoint)?,
-    };
-    if absent.is_empty() || allows_incomplete(&config, tracked.as_ref())? {
-        return Ok(());
-    }
-    Err(missing_content(push, &pushed, &absent))
 }
 
-fn pushed_pointers(
+pub(crate) fn upload_before_push(
     repo: &Repository,
     push: &LfsPush<'_>,
     checkpoint: Checkpoint<'_>,
-) -> Result<BTreeMap<String, Pushed>, Error> {
-    let mut found = Found { repo, seen: HashSet::new(), pushed: BTreeMap::new() };
+) -> Result<Option<Unsent>, Error> {
+    let skips = std::env::var(SKIP_VARIABLE)
+        .is_ok_and(|value| Config::parse_bool(value).is_ok_and(|skips| skips));
+    if skips {
+        return Ok(None);
+    }
+    let found = pushed_pointers(repo, push, checkpoint)?;
+    if found.pushed.is_empty() {
+        return Ok(None);
+    }
+    let config = repo.config().map_err(failed)?;
+    let tracked = tracked_config(repo, &[])?;
+    let configs = (&config, tracked.as_ref());
+    let absent = match local_destination(repo, push, configs)? {
+        Some(destination) => copied_to(repo, &destination, &found.pushed, checkpoint)?,
+        None => match sent_to_server(repo, push, configs, &found, checkpoint)? {
+            Sent::Done(absent) => absent,
+            Sent::Not(unsent) => return Ok(Some(unsent)),
+        },
+    };
+    if absent.is_empty() || allows_incomplete(&config, tracked.as_ref())? {
+        return Ok(None);
+    }
+    Err(missing_content(push, &found.pushed, &absent))
+}
+
+fn pushed_pointers<'repo>(
+    repo: &'repo Repository,
+    push: &LfsPush<'_>,
+    checkpoint: Checkpoint<'_>,
+) -> Result<Found<'repo>, Error> {
+    let mut found =
+        Found { repo, seen: HashSet::new(), pushed: BTreeMap::new(), paths: BTreeSet::new() };
     let tip = peeled_tag(repo, push.tip)?;
     match tip.kind() {
         Some(ObjectType::Commit) => {
@@ -102,7 +178,7 @@ fn pushed_pointers(
         }
         _ => found.blob(tip.id(), Path::new(push.destination_ref), None)?,
     }
-    Ok(found.pushed)
+    Ok(found)
 }
 
 fn peeled_tag(repo: &Repository, id: Oid) -> Result<Object<'_>, Error> {
@@ -142,6 +218,7 @@ struct Found<'repo> {
     repo: &'repo Repository,
     seen: HashSet<Oid>,
     pushed: BTreeMap<String, Pushed>,
+    paths: BTreeSet<PathBuf>,
 }
 
 impl Found<'_> {
@@ -184,8 +261,9 @@ impl Found<'_> {
         let Some(pointer) = committed_pointer(&odb, id)? else { return Ok(()) };
         let object = LfsObject::named_by(&pointer);
         let key = object.oid().to_owned();
+        self.paths.insert(path.to_path_buf());
         self.pushed.insert(key, Pushed { object, path: path.to_path_buf(), commit });
-        if self.pushed.len() > MAX_PUSHED_OBJECTS {
+        if self.pushed.len() > MAX_PUSHED_OBJECTS || self.paths.len() > MAX_PUSHED_OBJECTS {
             return Err(invalid(TOO_MANY));
         }
         Ok(())
@@ -197,13 +275,22 @@ fn local_destination(
     push: &LfsPush<'_>,
     (config, tracked): (&Config, Option<&Config>),
 ) -> Result<Option<Repository>, Error> {
-    if names_push_address(config, tracked, push.remote_name)? {
-        return Ok(None);
-    }
-    match filesystem_remote_path(push.url, repo.workdir())? {
+    let url = match push_address(config, tracked, push.remote_name)? {
+        PushAddress::User(url) => {
+            let path = repository_path(repo)?;
+            rewritten_configured_url(path, push.environment, &url)?
+        }
+        PushAddress::Repository => return Ok(None),
+        PushAddress::Remote => push.url.to_owned(),
+    };
+    match filesystem_remote_path(&url, repo.workdir())? {
         Some(path) => Repository::open(path).map(Some).map_err(failed),
         None => Ok(None),
     }
+}
+
+fn repository_path(repo: &Repository) -> Result<&str, Error> {
+    repository_root(repo).to_str().ok_or_else(|| invalid(NOT_UTF8))
 }
 
 fn copied_to(
@@ -214,38 +301,84 @@ fn copied_to(
 ) -> Result<Vec<String>, Error> {
     let mut absent = Vec::new();
     for (oid, Pushed { object, .. }) in pushed {
-        checkpoint()?;
-        match stored_object(repo, object)? {
-            Some(content) => store_object(destination, object, &content)?,
-            None if stored_object(destination, object)?.is_some() => {}
+        match verified_object_file(repo, object, checkpoint)? {
+            Some(file) => store_object_file(destination, object, &file, checkpoint)?,
+            None if verified_object_file(destination, object, checkpoint)?.is_some() => {}
             None => absent.push(oid.clone()),
         }
     }
     Ok(absent)
 }
 
+enum Sent {
+    Done(Vec<String>),
+    Not(Unsent),
+}
+
+fn cannot_upload(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::LfsDownload {
+            reason: LfsDownloadRefusal::TransferUnsupported
+                | LfsDownloadRefusal::SignInUnsupported
+                | LfsDownloadRefusal::RepositoryNamesOtherServer
+                | LfsDownloadRefusal::RepositoryServerInside
+                | LfsDownloadRefusal::StorageNeedsConsent,
+            ..
+        }
+    )
+}
+
 fn sent_to_server(
     repo: &Repository,
     push: &LfsPush<'_>,
-    (config, tracked): (&Config, Option<&Config>),
-    pushed: &BTreeMap<String, Pushed>,
+    configs: (&Config, Option<&Config>),
+    found: &Found<'_>,
+    checkpoint: Checkpoint<'_>,
+) -> Result<Sent, Error> {
+    let destination = LfsDestination { remote_name: push.remote_name, push_url: Some(push.url) };
+    let resolved = LfsServer::resolve_for_upload(
+        repo,
+        repository_path(repo)?,
+        configs,
+        &destination,
+        push.allowed,
+        push.environment,
+    );
+    let server = match resolved {
+        Ok(server) => server,
+        Err(error) if cannot_upload(&error) => return Ok(Sent::Not(Unsent::unasked(error))),
+        Err(error) => return Err(explained(push, error)),
+    };
+    if server.standalone_agent().is_some() {
+        let reason = LfsDownloadRefusal::TransferUnsupported;
+        let error = Error::LfsDownload { host: None, reason };
+        return Ok(Sent::Not(Unsent::unasked(error)));
+    }
+    let objects: Vec<_> = found.pushed.values().map(|pushed| pushed.object.clone()).collect();
+    match uploaded(push, &server, &objects, &found.paths, checkpoint) {
+        Ok(absent) => Ok(Sent::Done(absent)),
+        Err(error) if cannot_upload(&error) => {
+            Ok(Sent::Not(Unsent { reason: error, query: Some((server, objects)) }))
+        }
+        Err(error) => Err(explained(push, error)),
+    }
+}
+
+fn uploaded(
+    push: &LfsPush<'_>,
+    server: &Arc<LfsServer>,
+    objects: &[LfsObject],
+    paths: &BTreeSet<PathBuf>,
     checkpoint: Checkpoint<'_>,
 ) -> Result<Vec<String>, Error> {
-    let path = repository_root(repo).to_str().ok_or_else(|| invalid(NOT_UTF8))?;
-    let destination = LfsDestination { remote_name: push.remote_name, push_url: Some(push.url) };
-    let server =
-        LfsServer::resolve_for_upload(repo, path, config, tracked, &destination, push.environment)?;
-    if server.standalone_agent().is_some() {
-        return Err(Error::LfsDownload {
-            host: None,
-            reason: LfsDownloadRefusal::TransferUnsupported,
-        });
-    }
-    let objects: Vec<_> = pushed.values().map(|pushed| pushed.object.clone()).collect();
-    let sent = upload(&server, &objects, checkpoint);
+    refuse_locked(push, server, paths, checkpoint)?;
+    let is_cancelled = || checkpoint().is_err();
+    let sent =
+        with_source(&is_cancelled, |source, stopped| source.upload(server, objects, stopped));
     checkpoint()?;
     let mut absent = Vec::new();
-    for (object, error) in sent.map_err(|error| explained(push, error))? {
+    for (object, error) in sent? {
         match error {
             Error::LfsDownload { reason: LfsDownloadRefusal::NotOnServer, .. } => {
                 absent.push(object.oid().to_owned());
@@ -256,19 +389,48 @@ fn sent_to_server(
     Ok(absent)
 }
 
-fn upload(
+fn refuse_locked(
+    push: &LfsPush<'_>,
     server: &Arc<LfsServer>,
-    objects: &[LfsObject],
+    paths: &BTreeSet<PathBuf>,
     checkpoint: Checkpoint<'_>,
-) -> Result<FailedObjects, Error> {
+) -> Result<(), Error> {
+    let required = server.verifies_locks();
+    if required == Some(false) {
+        return Ok(());
+    }
     let is_cancelled = || checkpoint().is_err();
-    with_source(&is_cancelled, |source, stopped| source.upload(server, objects, stopped))
+    let asked = with_source(&is_cancelled, |source, stopped| {
+        source.foreign_locks(server, push.destination_ref, stopped)
+    });
+    checkpoint()?;
+    let locks = match asked {
+        Ok(Some(locks)) => locks,
+        Ok(None) if required.is_none() => return Ok(()),
+        Ok(None) => return Err(rejected(push, vec![LOCKS_UNSUPPORTED.to_owned()])),
+        Err(Error::LfsDownload { reason: LfsDownloadRefusal::AccessRefused, .. })
+            if required.is_none() =>
+        {
+            tracing::warn!("the Git LFS locks may not be read with this sign-in");
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
+    let held = locks.iter().filter(|lock| paths.contains(Path::new(&lock.path)));
+    let reasons: Vec<_> = held
+        .take(MAX_NAMED_FILES)
+        .map(|lock| {
+            let (path, owner) = (printable(&lock.path), printable(&lock.owner));
+            format!("{path} is locked by {owner}")
+        })
+        .collect();
+    if reasons.is_empty() { Ok(()) } else { Err(rejected(push, reasons)) }
 }
 
 fn explained(push: &LfsPush<'_>, error: Error) -> Error {
     match error {
         Error::LfsDownload { reason: LfsDownloadRefusal::StorageRefused, .. } => {
-            rejected(push, vec![NO_LFS_SERVER.to_owned()])
+            rejected(push, vec![UPLOAD_NOT_ACCEPTED.to_owned()])
         }
         error => error,
     }

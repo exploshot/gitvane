@@ -260,9 +260,10 @@ fn upload_to_path(
         destination_ref: branch_ref,
         tip: local_oid,
         advertised: None,
+        allowed: &[],
         environment: crate::GitEnvironmentPolicy::ScrubInherited,
     };
-    crate::lfs_push::upload_before_push(repo, &content, &|| Ok(()))
+    crate::lfs_push::upload_or_refuse(repo, &content, &|| Ok(()))
 }
 
 fn lease_push_to_filesystem(

@@ -1,5 +1,5 @@
 use std::fs::{File, OpenOptions};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, LfsDownloadRefusal};
 use shared_types::LfsPreviewUse;
 
+use crate::atomic_write::sync_file;
 use crate::lfs_fetch::MAX_FETCHED_BYTES;
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
@@ -315,24 +316,72 @@ pub(crate) fn object_matches(path: &Path, object: &LfsObject) -> Result<bool, Er
     }
 }
 
-pub fn lfs_file_to_send(repo_path: &str, object: &LfsObject) -> Result<Option<File>, Error> {
-    let path = lfs_object_path(&open_repository(repo_path)?, object.oid())?;
+pub fn lfs_file_to_send(
+    repo_path: &str,
+    object: &LfsObject,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Option<File>, Error> {
+    verified_object_file(&open_repository(repo_path)?, object, checkpoint)
+}
+
+pub(crate) fn verified_object_file(
+    repo: &Repository,
+    object: &LfsObject,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Option<File>, Error> {
+    let path = lfs_object_path(repo, object.oid())?;
     let LocatedObject::Found(mut file) = locate_lfs_object(&path)? else { return Ok(None) };
     let failed = |error| lfs_object_error(&path, error);
     if file.metadata().map_err(failed)?.len() != object.size {
         return Ok(None);
     }
+    let found = copied_in_parts(&mut file, &mut std::io::sink(), &path, checkpoint)?;
+    Ok((found == object.oid()).then_some(file))
+}
+
+pub(crate) fn store_object_file(
+    repo: &Repository,
+    object: &LfsObject,
+    mut source: &File,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
+    if verified_object_file(repo, object, checkpoint)?.is_some() {
+        return Ok(());
+    }
+    let path = lfs_object_path(repo, object.oid())?;
+    let directory = ensure_safe_object_directories(&lfs_storage_root(repo)?, object.oid())?;
+    retire_stale_write_attempts(&directory)?;
+    let written = |error| store_write_error(&path, error);
+    source.seek(SeekFrom::Start(0)).map_err(written)?;
+    let mut temporary = tempfile::Builder::new()
+        .prefix(LFS_WRITE_PREFIX)
+        .tempfile_in(&directory)
+        .map_err(written)?;
+    let found = copied_in_parts(&mut source, temporary.as_file_mut(), &path, checkpoint)?;
+    if found != object.oid() {
+        return Err(Error::LfsDownload { host: None, reason: LfsDownloadRefusal::ContentMismatch });
+    }
+    sync_file(temporary.as_file()).map_err(written)?;
+    temporary.persist(&path).map(drop).map_err(|error| store_write_error(&path, error.error))
+}
+
+fn copied_in_parts(
+    source: &mut impl Read,
+    target: &mut impl Write,
+    path: &Path,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<String, Error> {
     let mut digest = Sha256::new();
     let mut part = vec![0; READ_PART_BYTES];
     loop {
-        let read = file.read(&mut part).map_err(failed)?;
+        checkpoint()?;
+        let read = source.read(&mut part).map_err(|error| lfs_object_error(path, error))?;
         if read == 0 {
-            break;
+            return Ok(format!("{:x}", digest.finalize()));
         }
         digest.update(&part[..read]);
+        target.write_all(&part[..read]).map_err(|error| store_write_error(path, error))?;
     }
-    let is_whole = format!("{:x}", digest.finalize()) == object.oid();
-    Ok(is_whole.then_some(file))
 }
 
 pub fn store_lfs_object(repo_path: &str, object: &LfsObject, bytes: &[u8]) -> Result<(), Error> {

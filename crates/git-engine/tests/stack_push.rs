@@ -882,6 +882,7 @@ fn stack_push_and_rejected_push_agree_on_remote_commit_loss() {
                 expected_remote_oid: None,
                 skip_lfs_push: false,
                 no_verify: false,
+                lfs_allowed: Vec::new(),
             },
             git_engine::PUSH_LOSS_LIST_LIMIT,
             &RefusingCredentialSource,

@@ -1593,6 +1593,7 @@ impl ManagementModel {
                 remote_url: target.remote_url,
                 git_ref: target.git_ref,
                 configured_remote: None,
+                lfs_allowed: Vec::new(),
             },
             job: copy::JOB_PUSHING_SUBTREE,
             failure: copy::SUBTREE_PUSH_FAILED,

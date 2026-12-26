@@ -137,6 +137,30 @@ pub trait LfsObjectSource: Send + Sync {
     ) -> Result<FailedObjects, Error> {
         Err(refused(LfsDownloadRefusal::TransferUnsupported))
     }
+
+    fn missing(
+        &self,
+        _server: &Arc<LfsServer>,
+        _objects: &[LfsObject],
+        _stopped: &AtomicBool,
+    ) -> Result<Vec<LfsObject>, Error> {
+        Err(refused(LfsDownloadRefusal::TransferUnsupported))
+    }
+
+    fn foreign_locks(
+        &self,
+        _server: &Arc<LfsServer>,
+        _ref_name: &str,
+        _stopped: &AtomicBool,
+    ) -> Result<Option<Vec<LfsLock>>, Error> {
+        Err(refused(LfsDownloadRefusal::TransferUnsupported))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LfsLock {
+    pub path: String,
+    pub owner: String,
 }
 
 static OBJECT_SOURCE: OnceLock<Arc<dyn LfsObjectSource>> = OnceLock::new();
@@ -529,10 +553,10 @@ fn fetch_objects(
     with_source(is_cancelled, |source, stopped| source.fetch(server, missing, stopped))
 }
 
-pub(crate) fn with_source(
+pub(crate) fn with_source<T: Send>(
     is_cancelled: &dyn Fn() -> bool,
-    work: impl FnOnce(&dyn LfsObjectSource, &AtomicBool) -> Result<FailedObjects, Error> + Send,
-) -> Result<FailedObjects, Error> {
+    work: impl FnOnce(&dyn LfsObjectSource, &AtomicBool) -> Result<T, Error> + Send,
+) -> Result<T, Error> {
     let source = OBJECT_SOURCE.get().ok_or_else(|| failed(NO_SOURCE))?;
     let stopped = AtomicBool::new(false);
     thread::scope(|scope| {

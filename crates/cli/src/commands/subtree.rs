@@ -96,8 +96,13 @@ pub async fn run(command: SubtreeCommand, target: &Target, mcp: bool) -> Result<
             require_mcp_remote_source(target, mcp, PUSH_COMMAND, &prefix, &remote_url)?;
             let view_prefix = prefix.clone();
             let view_remote = remote_url.clone();
-            let request =
-                SubtreePushRequest { prefix, remote_url, git_ref, configured_remote: None };
+            let request = SubtreePushRequest {
+                prefix,
+                remote_url,
+                git_ref,
+                configured_remote: None,
+                lfs_allowed: Vec::new(),
+            };
             let response =
                 target.transport(TransportOperation::PushSubtree { request }, &token).await?;
             let result = &response.result;

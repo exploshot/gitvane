@@ -266,7 +266,9 @@ pub use image_blob::{
 };
 pub use incremental_graph_layout::IncrementalGraphLayout;
 pub use lfs_endpoint::{LfsEndpointSource, lfs_endpoint_source, remote_workspace_lfs_endpoint};
-pub use lfs_fetch::{FailedObjects, LeftPointer, LfsFile, LfsObjectSource, configure_lfs_objects};
+pub use lfs_fetch::{
+    FailedObjects, LeftPointer, LfsFile, LfsLock, LfsObjectSource, configure_lfs_objects,
+};
 pub use lfs_fill::{fill_lfs_pointers, fill_stored_lfs_object};
 pub use lfs_pointer::{
     LfsObject, lfs_file_to_send, lfs_object_is_stored, lfs_object_to_download, store_lfs_object,

@@ -151,6 +151,10 @@ enum HookLocation {
     Executable(PathBuf),
 }
 
+pub(crate) fn is_effective(repo: &Repository) -> Result<bool, Error> {
+    hook_installed(repo, HOOK_NAME)
+}
+
 pub(crate) fn hook_installed(repo: &Repository, name: &str) -> Result<bool, Error> {
     Ok(matches!(lookup_hook(repo, name)?, HookLocation::Executable(_)))
 }

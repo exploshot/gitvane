@@ -184,6 +184,12 @@ impl RepositoryView {
                     Err(refusal) => self.refuse_command(refusal, cx),
                 }
             }
+            CommandAction::Unshallow => {
+                match self.commands.unshallow(&remotes, branch.as_deref()) {
+                    Ok(plan) => self.spawn_command(vec![plan], None, cx),
+                    Err(refusal) => self.refuse_command(refusal, cx),
+                }
+            }
             CommandAction::CancelPull => {
                 if let Some(job) = self.commands.pull_job() {
                     self.jobs.update(cx, |jobs, cx| jobs.cancel(job, cx));

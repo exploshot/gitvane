@@ -23,6 +23,7 @@ const SETTLEMENT_OPERATION: &str = "repository_mutation";
 #[derive(Debug, Clone)]
 pub enum TransportOperation {
     Fetch { request: FetchRequest },
+    Unshallow { request: FetchRequest },
     UpdateSubmodule { submodule_path: String },
     Pull { request: PullRequest },
     PullWithChanges { request: PullRequest, changes: shared_types::SwitchWithChangesRequest },
@@ -60,6 +61,7 @@ impl TransportOperation {
     pub fn command_name(&self) -> &'static str {
         match self {
             Self::Fetch { .. } => "fetch_remote",
+            Self::Unshallow { .. } => "unshallow_remote",
             Self::UpdateSubmodule { .. } => "update_submodule_to_recorded_commit",
             Self::Pull { .. } => "pull_pausing_conflicts",
             Self::PullWithChanges { .. } => "pull_with_changes",
@@ -93,6 +95,7 @@ impl TransportResult {
         matches!(
             (self, operation),
             (Self::Fetch(_), TransportOperation::Fetch { .. })
+                | (Self::Fetch(_), TransportOperation::Unshallow { .. })
                 | (Self::UpdateSubmodule(_), TransportOperation::UpdateSubmodule { .. })
                 | (Self::Pull(_), TransportOperation::Pull { .. })
                 | (Self::Pull(_), TransportOperation::PullAbortingConflicts { .. })
@@ -412,6 +415,10 @@ fn dispatch_transport(
             environment,
         )
         .map(TransportResult::Fetch),
+        TransportOperation::Unshallow { request } => {
+            git_engine::unshallow_remote(path, &request, credentials, authority, environment)
+                .map(TransportResult::Fetch)
+        }
         TransportOperation::UpdateSubmodule { submodule_path } => {
             crate::subproject_path::validate_subproject_path(
                 std::path::Path::new(path),

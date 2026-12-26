@@ -74,6 +74,7 @@ pub const INSPECTION_NO_LINES: &str = "This file has no lines";
 pub const BLAME_LINE_NUMBER_OVERFLOW: &str = "A blame line number exceeds the supported range";
 pub const BLAME_LINES_OUT_OF_ORDER: &str = "The blame lines are not numbered in order";
 pub const BLAME_THIS_COMMIT: &str = "This commit";
+pub const BLAME_BEFORE_HISTORY: &str = "Older than the history here";
 pub const BLAME_SHOW_COMMIT: &str = "Show commit";
 pub const BLAME_NEEDS_TARGET: &str = "Blame needs a selected file at a known commit";
 pub const BLAME_NEEDS_REPOSITORY: &str = "Blame needs this repository cloned locally";

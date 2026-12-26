@@ -323,7 +323,28 @@ impl RepositoryView {
         );
     }
 
+    fn load_history_cut(&mut self, cx: &mut Context<Self>) {
+        let loading = self.runtime.read_operation(
+            self.path.clone(),
+            ReadOperation::HistoryCut {},
+            ReadResult::into_history_cut,
+        );
+        self.spawn_loading(copy::JOB_LOADING_HISTORY_CUT, loading, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(cut) => {
+                    view.history_cut = cut.into_iter().collect();
+                    cx.notify();
+                }
+                Err(error) if is_superseded(&error) || is_endpoint_unsupported(&error) => {}
+                Err(error) => {
+                    view.report_operation_error(copy::HISTORY_CUT_LOAD_FAILED, &error, cx)
+                }
+            }
+        });
+    }
+
     pub(super) fn load_listings(&mut self, cx: &mut Context<Self>) {
+        self.load_history_cut(cx);
         if self.coalesced(LoadKind::Listings) {
             return;
         }

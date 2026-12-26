@@ -14,6 +14,7 @@ const PICTURE_URL: &str = "https://avatars.example.test/u/1";
 
 fn blame_line(number: usize, sha: &str) -> FileBlameLine {
     FileBlameLine {
+        before_history: false,
         number,
         content: String::new(),
         sha: sha.to_owned(),

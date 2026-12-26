@@ -831,6 +831,13 @@ async fn with_configured_refspecs(
                 session.read(path.to_path_buf(), read).await?.into_configured_fetch_refspecs()?;
             Ok(TransportOperation::Fetch { request })
         }
+        TransportOperation::Unshallow { mut request } if request.refspecs.is_empty() => {
+            let read =
+                ReadOperation::ConfiguredFetchRefspecs { remote_name: request.remote_name.clone() };
+            request.refspecs =
+                session.read(path.to_path_buf(), read).await?.into_configured_fetch_refspecs()?;
+            Ok(TransportOperation::Unshallow { request })
+        }
         operation => Ok(operation),
     }
 }

@@ -210,6 +210,8 @@ define_error_codes! {
     Error::ProviderNativeStackMissing { .. } => "provider_native_stack_missing", NotFound,
     Error::DiffRangeMalformed => "diff_range_malformed", InvalidInput,
     Error::StackCandidateStale => "stack_candidate_stale", InvalidInput,
+    Error::HistoryNotHere => "history_not_here", InvalidInput,
+    Error::ContentNotCloned => "content_not_cloned", InvalidInput,
     Error::RelayWatch { reason: RelayWatchError::Unauthorized } => "relay_watch_unauthorized", Credential,
     Error::RelayWatch { reason: RelayWatchError::InvalidConfiguration } => "relay_watch_invalid_configuration", InvalidInput,
     Error::RelayWatch { .. } => "relay_watch", Transport,

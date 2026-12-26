@@ -93,6 +93,7 @@ pub use revert_file::{MAX_REVERT_FILE_BYTES, revert_file};
 mod path_identity;
 mod pathspecs;
 pub use pathspecs::rooted_pathspec_magic;
+mod partial_history;
 mod pre_push_hook;
 mod preview_configuration_export;
 mod preview_snapshot;
@@ -377,7 +378,7 @@ pub use remotes::{
     missing_review_commits, push_branch, push_branch_with_checkpoint, push_branch_with_progress,
     push_refspec_with_checkpoint, push_refspec_with_progress, rejected_push,
     remote_credential_identity, remote_tip, remove_remote, rename_remote, show_remote,
-    ssh_login_user,
+    ssh_login_user, unshallow_remote,
 };
 pub use repository::{
     RepositoryMetadata, configure_repository_selection, discover_repository_root,
@@ -617,4 +618,5 @@ pub use managed_review::{
 pub use managed_review_commits::{ManagedReviewCommitDelta, managed_review_commit_nodes_since};
 
 mod push_loss;
+pub use partial_history::{explain_missing_content, history_cut};
 pub use push_loss::{PUSH_LOSS_EXPANDED_LIMIT, PUSH_LOSS_LIST_LIMIT, PUSH_LOSS_MAX_COMMITS};

@@ -1423,3 +1423,39 @@ fn a_push_applies_a_push_rule_that_matches_its_own_result_once() {
     .unwrap();
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), tip);
 }
+
+#[test]
+fn a_shallow_repository_stays_shallow_until_the_full_history_is_asked() {
+    let (source_directory, source) = test_support::repository();
+    let branch = Some(MAIN_REF);
+    let first = test_support::commit_blobs(&source, branch, None, &[("a", "one")], "one");
+    let cut = test_support::commit_blobs(&source, branch, Some(first), &[("a", "two")], "two");
+    let (directory, local) = test_support::repository();
+    let tree = source.find_commit(cut).unwrap().tree().unwrap();
+    for oid in [cut, tree.id(), tree.get_name("a").unwrap().id()] {
+        let odb = source.odb().unwrap();
+        let object = odb.read(oid).unwrap();
+        local.odb().unwrap().write(object.kind(), object.data()).unwrap();
+    }
+    local.reference(TRACKING_REF, cut, true, FIXTURE_REFLOG).unwrap();
+    std::fs::write(local.commondir().join("shallow"), format!("{cut}\n")).unwrap();
+    let url = format!("file://{}", source_directory.path().display());
+    local.remote(ORIGIN, &url).unwrap();
+    let tip = test_support::commit_blobs(&source, branch, Some(cut), &[("a", "three")], "three");
+    let path = directory.path().to_str().unwrap();
+    let credentials = CountingCredentialSource::default();
+    let environment = git_engine::GitEnvironmentPolicy::HonourCaller;
+
+    fetch_remote(path, &fetch_request(), &credentials, environment).unwrap();
+
+    assert_eq!(git_engine::history_cut(path).unwrap(), [cut.to_string()]);
+    let reopened = git2::Repository::open(path).unwrap();
+    assert!(reopened.find_commit(tip).is_ok() && reopened.find_commit(first).is_err());
+
+    git_engine::unshallow_remote(path, &fetch_request(), &credentials, &|_| Ok(()), environment)
+        .unwrap();
+
+    assert!(git_engine::history_cut(path).unwrap().is_empty());
+    let reopened = git2::Repository::open(path).unwrap();
+    assert_eq!(reopened.merge_base(tip, first).unwrap(), first);
+}

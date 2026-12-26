@@ -477,6 +477,7 @@ fn pull_branch_with_conflict_policy(
             outcome.status = PullStatus::FastForwarded;
             return Ok(outcome);
         }
+        crate::partial_history::require_common_history(&repo, previous, target.id())?;
         match repo.merge_base(previous, target.id()) {
             Ok(_) => {}
             Err(err) if err.code() == ErrorCode::NotFound => {

@@ -1686,7 +1686,7 @@ impl Local {
             .to_str()
             .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
         let (name, intent) = match operation {
-            TransportOperation::Fetch { request } => {
+            TransportOperation::Fetch { request } | TransportOperation::Unshallow { request } => {
                 (Some(request.remote_name.clone()), git_engine::RemoteIntent::Fetch)
             }
             TransportOperation::UpdateSubmodule { submodule_path } => {

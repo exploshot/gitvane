@@ -626,7 +626,9 @@ impl RemoteSession for HeadlessSession {
             let ended = Cancellation::clone(&token);
             let fetch = matches!(
                 operation,
-                RepositoryOperation::Transport(TransportOperation::Fetch { .. })
+                RepositoryOperation::Transport(
+                    TransportOperation::Fetch { .. } | TransportOperation::Unshallow { .. }
+                )
             );
             let _writing = (write && !fetch).then_some(token);
             let gone = || {

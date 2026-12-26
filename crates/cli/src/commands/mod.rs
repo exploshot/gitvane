@@ -786,6 +786,8 @@ pub enum Command {
         prune: bool,
         #[arg(help = "Do not fetch tags", long)]
         no_tags: bool,
+        #[arg(help = "Fetch the full history of a shallow repository", long)]
+        unshallow: bool,
         #[command(flatten)]
         token: transport::TokenArgs,
     },
@@ -1396,8 +1398,9 @@ async fn dispatch(
         Command::CherryPick { args } => Box::pin(cherry_pick::run(args, target)).await,
         Command::Rebase { command } => Box::pin(rebase::run(command, target)).await,
         Command::Conflicts { command } => Box::pin(conflicts::run(command, target)).await,
-        Command::Fetch { remote_name, prune, no_tags, token } => {
-            Box::pin(transport::fetch(target, remote_name, prune, no_tags, &token)).await
+        Command::Fetch { remote_name, prune, no_tags, unshallow, token } => {
+            let options = transport::FetchOptions { prune, no_tags, unshallow };
+            Box::pin(transport::fetch(target, remote_name, options, &token)).await
         }
         Command::Pull { policy, changes, token } => {
             Box::pin(transport::pull(target, policy, changes, &token)).await

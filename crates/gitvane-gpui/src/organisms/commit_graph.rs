@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
 use gitvane_core::issue_references::ReferenceBinding;
@@ -8,16 +8,21 @@ use gpui::{
     px,
 };
 
-use crate::atoms::{ClickHandler, RunOpen, ScrollRegion, scrolled_rows, virtual_list};
+use crate::atoms::{
+    ClickHandler, RunOpen, ScrollRegion, action_click, meta_text, scrolled_rows, secondary_button,
+    virtual_list,
+};
 use crate::copy;
 use crate::element_ids::{
     GRAPH_EMPTY_SELECTOR, GRAPH_LIST_ID, GRAPH_LIST_SELECTOR, GRAPH_MENU_ID, GRAPH_MENU_SELECTOR,
+    HISTORY_CUT_SELECTOR, HISTORY_CUT_UNSHALLOW_ID,
 };
 use crate::model::{
-    AgentMarks, BisectMarks, BranchCardView, CommitCardView, CommitRowView, CommitSelection,
-    DisplayRail, GraphColumns, GraphHeat, GraphHover, GraphModel, GraphRefView, GraphRow,
-    ReorderGate, SelectionGesture, WorktreeRowView,
+    AgentMarks, BisectMarks, BranchCardView, CommandAction, CommitCardView, CommitRowView,
+    CommitSelection, DisplayRail, GraphColumns, GraphHeat, GraphHover, GraphModel, GraphRefView,
+    GraphRow, ReorderGate, SelectionGesture, WorktreeRowView,
 };
+use crate::molecules::content_layout as layout;
 use crate::molecules::{
     BranchDropWiring, BranchNameDraft, ColumnGestureHandler, CommitHovercard, CommitRowHandlers,
     CommitRowState, ContextRequest, DismissHandler, HashAction, InsightsToggle, IssueHover,
@@ -26,6 +31,7 @@ use crate::molecules::{
     ref_menu_row, uncommitted_row,
 };
 use crate::organisms::graph_insights::{GraphInsightsProps, graph_insights};
+use crate::organisms::repository_commands::CommandHandler;
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -70,9 +76,11 @@ pub struct CommitGraph<'a> {
     pub branch_draft: Option<(&'a str, BranchNameDraft<'a>)>,
     pub bisect: Option<&'a BisectMarks>,
     pub agent_marks: &'a AgentMarks,
+    pub cut: &'a HashSet<String>,
 }
 
 pub struct CommitGraphHandlers<'a> {
+    pub on_command: &'a CommandHandler,
     pub on_select: &'a CommitSelect,
     pub on_menu: &'a CommitAction,
     pub on_uncommitted: &'a UncommittedSelect,
@@ -191,6 +199,7 @@ fn commit_item(
             }),
             bisect: props.bisect.and_then(|marks| marks.get(view.sha.as_ref())),
             agent: props.agent_marks.slot(&view.sha),
+            cut: props.cut.contains(view.sha.as_ref()),
         },
         props.columns,
         menu,
@@ -300,5 +309,21 @@ pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div 
         .child(graph_column_header(props.columns, handlers.on_column, toggle.as_ref()))
         .children(strip)
         .child(body)
+        .children((!props.cut.is_empty()).then(|| history_cut_row(handlers.on_command)))
         .children(branch_panel(props, handlers))
+}
+
+fn history_cut_row(on_command: &CommandHandler) -> Div {
+    layout::row(px(theme::SPACE_8_PX))
+        .debug_selector(|| HISTORY_CUT_SELECTOR.to_owned())
+        .flex_none()
+        .px(px(theme::SPACE_16_PX))
+        .py(px(theme::SPACE_6_PX))
+        .justify_between()
+        .child(meta_text(copy::HISTORY_CUT_ROW))
+        .child(secondary_button(
+            HISTORY_CUT_UNSHALLOW_ID,
+            copy::COMMAND_UNSHALLOW,
+            action_click(on_command, CommandAction::Unshallow),
+        ))
 }

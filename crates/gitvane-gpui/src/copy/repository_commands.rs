@@ -271,3 +271,9 @@ pub fn push_locks_unchecked(host: Option<&str>, reason: &str) -> String {
         None => format!("Could not check locks: {reason}"),
     }
 }
+
+pub const COMMAND_UNSHALLOW: &str = "Fetch full history";
+pub const HISTORY_CUT_ROW: &str = "Older commits are not here: this repository is shallow";
+pub const HISTORY_CUT_MARK: &str = "Older commits are not here";
+pub const JOB_LOADING_HISTORY_CUT: &str = "Checking where the history starts";
+pub const HISTORY_CUT_LOAD_FAILED: &str = "Could not check where the history starts";

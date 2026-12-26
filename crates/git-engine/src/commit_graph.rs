@@ -155,7 +155,7 @@ fn graph_window(
 ) -> Result<CommitGraphBuild, Error> {
     let repo = open_captured_repository(snapshot.repository_id(), REPOSITORY_ID_OPERATION)?;
     let mut cached = HashMap::new();
-    for node in cached_nodes {
+    for node in cached_nodes.into_iter().filter(|node| !node.parents.is_empty()) {
         crate::validation::parse_repository_oid(&repo, &node.sha)
             .map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
         if cached.insert(node.sha.clone(), node).is_some() {

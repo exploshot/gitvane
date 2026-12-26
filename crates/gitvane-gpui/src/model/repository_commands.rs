@@ -236,6 +236,7 @@ pub enum RepositoryShortcut {
 pub enum CommandAction {
     Run(CommandKind),
     CancelPull,
+    Unshallow,
     Options(CommandKind),
     TogglePrune,
     ToggleTags,
@@ -654,6 +655,18 @@ impl CommandsModel {
     ) -> Planned<CommandPlan> {
         let options = self.options.clone().ok_or(CommandRefusal::OptionsUnavailable)?;
         self.plan_with(kind, &options, false, remotes, branch)
+    }
+
+    pub fn unshallow(
+        &mut self,
+        remotes: &[RemoteEntry],
+        branch: Option<&str>,
+    ) -> Planned<CommandPlan> {
+        let mut plan = self.run(CommandKind::Fetch, remotes, branch)?;
+        if let TransportOperation::Fetch { request } = plan.operation {
+            plan.operation = TransportOperation::Unshallow { request };
+        }
+        Ok(plan)
     }
 
     pub fn push_to(

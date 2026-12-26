@@ -386,6 +386,7 @@ fn try_transport_undo_scope(
             Some(scope)
         }
         TransportOperation::Fetch { .. }
+        | TransportOperation::Unshallow { .. }
         | TransportOperation::UpdateSubmodule { .. }
         | TransportOperation::Push { .. }
         | TransportOperation::PushRefspec { .. }

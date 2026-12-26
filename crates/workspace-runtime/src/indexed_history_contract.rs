@@ -382,6 +382,7 @@ impl ReadOperation {
             | Self::DiffStats { .. }
             | Self::DiffFile { .. }
             | Self::LfsFilesLeft { .. }
+            | Self::HistoryCut { .. }
             | Self::LfsDownloadInfo { .. }
             | Self::ImageBlob { .. }
             | Self::UassetSummary { .. }
@@ -961,6 +962,7 @@ impl ReadResult {
                 | Self::DiffStats(_)
                 | Self::DiffFile(_)
                 | Self::LfsFilesLeft(_)
+                | Self::HistoryCut(_)
                 | Self::LfsDownloadInfo(_)
                 | Self::ImageBlob(_)
                 | Self::UassetSummary(_)

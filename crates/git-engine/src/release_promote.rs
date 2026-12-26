@@ -246,13 +246,18 @@ pub fn promote_branch(
         PromoteBranchChange::PutBack { to } => {
             let short = branch(&request.target_ref)?;
             crate::ref_transaction::refuse_checked_out_branch(&repo, short)?;
-            let mut reference = repo.find_reference(&request.target_ref).map_err(fail)?;
-            match to {
-                Some(to) => {
-                    reference.set_target(parsed(to)?, REFLOG_MESSAGE).map_err(fail)?;
-                }
-                None => reference.delete().map_err(fail)?,
-            }
+            let name = &request.target_ref;
+            let held = current
+                .ok_or_else(|| rejected(ReleaseRejection::Moved { ref_name: name.clone() }))?;
+            let earlier = to.as_deref().map(parsed).transpose()?;
+            crate::ref_transaction::update(
+                &repo,
+                environment,
+                name,
+                earlier,
+                held,
+                REFLOG_MESSAGE,
+            )?;
             Ok(PromoteBranchOutcome::Moved { before, after: to.clone() })
         }
     }

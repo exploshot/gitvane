@@ -2,7 +2,7 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{IconName, IconSize, icon_sized, press, pressable, ref_chip};
+use crate::atoms::{IconName, IconSize, TooltipExt, icon_sized, press, pressable, ref_chip};
 use crate::copy;
 use crate::element_ids::SIDEBAR_HEAD_CHIP_ID;
 use crate::model::{HeadChip, RefRowKind};
@@ -18,9 +18,10 @@ pub fn head_chip(
 ) -> Stateful<Div> {
     let palette = theme::palette();
     let status = chip.status();
+    let clean = chip.changes == Some(0) && !chip.unborn;
     let status_color = match chip.changes {
-        None => palette.text_muted,
-        Some(0) => palette.success,
+        Some(0) if clean => palette.success,
+        None | Some(0) => palette.text_muted,
         Some(_) => palette.warning,
     };
     let frame = layout::inline(px(theme::SPACE_8_PX))
@@ -46,10 +47,10 @@ pub fn head_chip(
                 .flex_none()
                 .ml_auto()
                 .text_color(rgb(status_color))
-                .when(chip.changes == Some(0), |status| {
+                .when(clean, |status| {
                     status.child(icon_sized(IconName::Check, IconSize::Branch, status_color))
                 })
                 .child(SharedString::from(status)),
         );
-    pressable(frame, SIDEBAR_HEAD_CHIP_ID, press(on_click))
+    pressable(frame, SIDEBAR_HEAD_CHIP_ID, press(on_click)).hint(chip.label())
 }

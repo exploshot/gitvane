@@ -172,21 +172,19 @@ pub struct HeadChip {
     pub name: String,
     pub tracking: Option<(u32, u32)>,
     pub changes: Option<usize>,
+    pub unborn: bool,
 }
 
 impl HeadChip {
-    pub fn of(
-        data: &RepositoryData,
-        unborn: Option<String>,
-        changes: Option<usize>,
-    ) -> Option<Self> {
+    pub fn of(data: &RepositoryData, unborn: Option<&str>, changes: Option<usize>) -> Option<Self> {
         let Some(head) = data.head_branch() else {
             return unborn.map(|name| Self {
-                color: data.branch_color(&name),
+                color: data.branch_color(name),
                 id: BRANCH_ID_PREFIX.to_owned(),
-                name,
+                name: name.to_owned(),
                 tracking: None,
                 changes,
+                unborn: true,
             });
         };
         Some(Self {
@@ -199,11 +197,17 @@ impl HeadChip {
                 .filter(|_| !data.uncounted.contains(&head.full_name))
                 .map(|_| (head.ahead, head.behind)),
             changes,
+            unborn: false,
         })
+    }
+
+    pub fn label(&self) -> String {
+        if self.unborn { copy::unborn_branch_label(&self.name) } else { self.name.clone() }
     }
 
     pub fn status(&self) -> String {
         match self.changes {
+            None | Some(0) if self.unborn => copy::HISTORY_EMPTY.to_owned(),
             None => copy::SIDEBAR_COUNT_UNKNOWN.to_owned(),
             Some(0) => copy::SIDEBAR_HEAD_CLEAN.to_owned(),
             Some(count) => copy::change_count(count),

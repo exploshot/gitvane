@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
+use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     ChangeCounts, CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal,
-    DiffModel, HunkAction, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
+    DiffModel, HeadChip, HunkAction, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
     WorkingTreeModel,
 };
 use shared_errors::Error;
@@ -509,4 +510,19 @@ fn three_selected_files_are_staged_in_one_operation() {
         paths(&plan),
         [(true, ":(literal)a.rs,:(literal)b.rs,:(literal)c[1].rs".to_owned())]
     );
+}
+
+#[test]
+fn a_branch_without_commits_keeps_its_name_and_says_so_beside_it() {
+    let chip = HeadChip {
+        color: 0,
+        id: String::new(),
+        name: "master".to_owned(),
+        tracking: None,
+        changes: Some(0),
+        unborn: true,
+    };
+    assert_eq!(chip.name, "master");
+    assert_eq!(chip.status(), copy::HISTORY_EMPTY);
+    assert_eq!(chip.label(), copy::unborn_branch_label("master"));
 }

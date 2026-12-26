@@ -550,9 +550,12 @@ impl WorkingTreeModel {
         self.rebuild();
     }
 
+    pub fn unborn_branch(&self) -> Option<&str> {
+        self.head.as_deref().filter(|_| self.head_sha.is_none())
+    }
+
     pub fn unborn_label(&self) -> Option<String> {
-        let unborn = self.head.as_deref().filter(|_| self.head_sha.is_none());
-        unborn.map(copy::unborn_branch_label)
+        self.unborn_branch().map(copy::unborn_branch_label)
     }
 
     pub fn head_sha(&self) -> Option<&str> {

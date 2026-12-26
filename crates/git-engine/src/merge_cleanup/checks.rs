@@ -109,7 +109,7 @@ fn checkout_has_changes(
     repo.set_config(&config).map_err(git_error)?;
     let mut index = repo.index().map_err(git_error)?;
     let mut options = DiffOptions::new();
-    options.ignore_submodules(submodules == SubmoduleStatus::Ignore);
+    options.ignore_submodules(submodules == SubmoduleStatus::Ignore).update_index(false);
     let staged = repo
         .diff_tree_to_index(head_tree(&repo)?.as_ref(), Some(&index), Some(&mut options))
         .map_err(git_error)?;

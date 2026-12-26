@@ -193,7 +193,7 @@ fn files(
     let workdir =
         repo.workdir().ok_or_else(|| Error::Validation { reason: OPERATION.to_owned() })?;
     let mut options = DiffOptions::new();
-    options.include_untracked(false).disable_pathspec_match(true);
+    options.include_untracked(false).disable_pathspec_match(true).update_index(false);
     for path in paths {
         let spec = validated_pathspec(path)?;
         if !spec.is_empty() {

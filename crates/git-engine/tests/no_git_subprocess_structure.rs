@@ -14,6 +14,10 @@ const PROCESS_BUILDER: [&str; 2] = ["child_environment", "command"];
 const ARGUMENT_PARSER: &str = "clap";
 const SHELL_SCRIPT_FLAGS: [&str; 4] = ["-c", "-lc", "-ec", "-ic"];
 const PROGRAM_FIELDS: [&str; 2] = ["program", "script"];
+const PROGRAM_TYPES: [&str; 5] = ["Path", "PathBuf", "OsStr", "OsString", "String"];
+const PROGRAM_CONSTRUCTORS: [&str; 2] = ["new", "from"];
+const PROGRAM_CONVERSIONS: [&str; 3] = ["to_owned", "to_string", "into"];
+const ENV_PROGRAM: &str = "env";
 const EXEC_FUNCTIONS: [&str; 11] = [
     "execl",
     "execle",
@@ -65,6 +69,12 @@ fn names_git(program: &str) -> bool {
         .file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| name == "git" || name.starts_with("git-") && name != REBASE_TODO_FILE)
+}
+
+fn literal_git(value: &syn::Expr) -> Option<String> {
+    let syn::Expr::Lit(literal) = value else { return None };
+    let syn::Lit::Str(text) = &literal.lit else { return None };
+    Some(text.value()).filter(|text| names_git(text))
 }
 
 fn script_starts_git(script: &str) -> bool {
@@ -181,6 +191,7 @@ struct Source<'a> {
     workspace: &'a Values,
     locals: Vec<Values>,
     literals: Vec<Vec<String>>,
+    env_depths: BTreeSet<usize>,
     starts: usize,
     offenders: Vec<String>,
 }
@@ -298,6 +309,11 @@ impl Source<'_> {
 
     fn offend_program(&mut self, program: &syn::Expr) {
         let texts = self.texts(program, &RefCell::default());
+        let runs_env =
+            |text: &String| Path::new(text).file_name().is_some_and(|name| name == ENV_PROGRAM);
+        if texts.iter().any(runs_env) {
+            self.env_depths.insert(self.literals.len());
+        }
         self.offenders
             .extend(texts.into_iter().filter(|text| names_git(text) || script_starts_git(text)));
     }
@@ -316,11 +332,13 @@ impl Source<'_> {
         self.locals.push(locals.0);
         self.literals.push(Vec::new());
         visit(self);
+        let runs_env = self.env_depths.remove(&self.literals.len());
         self.locals.pop();
         let literals = self.literals.pop().expect("the function's own literals");
-        if literals.iter().any(|text| SHELL_SCRIPT_FLAGS.contains(&text.as_str())) {
-            self.offenders.extend(literals.into_iter().filter(|text| script_starts_git(text)));
-        }
+        let runs_script = literals.iter().any(|text| SHELL_SCRIPT_FLAGS.contains(&text.as_str()));
+        self.offenders.extend(literals.into_iter().filter(|text| {
+            runs_env && names_git(text) || (runs_env || runs_script) && script_starts_git(text)
+        }));
     }
 
     fn remember(&mut self, value: &syn::Expr) {
@@ -367,12 +385,22 @@ impl<'ast> Visit<'ast> for Source<'_> {
         {
             self.start(call.args.first());
         }
+        if let syn::Expr::Path(path) = call.func.as_ref()
+            && let [.., owner, name] = self.names.full_path(&path.path).as_slice()
+            && PROGRAM_TYPES.contains(&owner.as_str())
+            && PROGRAM_CONSTRUCTORS.contains(&name.as_str())
+        {
+            self.offenders.extend(call.args.first().and_then(literal_git));
+        }
         syn::visit::visit_expr_call(self, call);
     }
 
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         if call.method == "exec" && call.args.is_empty() {
             self.start(None);
+        }
+        if PROGRAM_CONVERSIONS.iter().any(|conversion| call.method == conversion) {
+            self.offenders.extend(literal_git(&call.receiver));
         }
         syn::visit::visit_expr_method_call(self, call);
     }
@@ -429,6 +457,7 @@ fn scan(sources: &[(String, String)]) -> Scan {
             workspace: &workspace,
             locals: Vec::new(),
             literals: Vec::new(),
+            env_depths: BTreeSet::new(),
             starts: 0,
             offenders: Vec::new(),
         };
@@ -509,6 +538,14 @@ fn every_way_to_start_git_is_found() {
         "fn run() { rustix::runtime::execve(\"git\", arguments, environment); }",
         "fn run() { libc::posix_spawn(\"git\"); }",
         "fn run() { start(Invocation::Direct { program: OsStr::new(\"git\") }); }",
+        "fn run() { start(Path::new(\"git\")); }",
+        "fn run() { start(std::path::PathBuf::from(\"/usr/bin/git-lfs\")); }",
+        "fn run() { start(String::from(\"git\")); }",
+        "fn run() { start(String::from(\"git-lfs\")); }",
+        "fn run() { start(\"git\".to_owned()); }",
+        "fn run() { start(\"git-lfs\".to_string()); }",
+        "fn run() { Command::new(\"env\").arg(\"git\"); }",
+        "fn run() { Command::new(\"/usr/bin/env\").args([\"-i\", \"git-lfs\"]); }",
     ];
     let mut missed = Vec::new();
     for source in planted {

@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use git2::{Delta, Diff, DiffFile, FileMode, ObjectType, Oid, Repository, Sort, Tree};
+use git2::{Delta, Diff, DiffFile, DiffOptions, FileMode, ObjectType, Oid, Repository, Sort, Tree};
 use shared_errors::Error;
 use shared_types::{DiffTarget, MissingContents};
 
@@ -36,7 +36,9 @@ pub fn fetch_missing_contents(
     let fetched = match contents {
         MissingContents::Commit { revision } => request.commit(revision)?,
         MissingContents::Diff { target } => request.diff(target)?,
-        MissingContents::History { revision, path } => request.history(revision, path)?,
+        MissingContents::History { revision, path } => {
+            request.history(revision, path.as_deref())?
+        }
     };
     u32::try_from(fetched)
         .map_err(|error| Error::Validation { reason: format!("{OPERATION}: {error}") })
@@ -101,17 +103,21 @@ impl<'a> Request<'a> {
         };
         let trees = self.trees(old.into_iter().chain(new))?;
         let (old, new) = (self.tree(old)?, self.tree(new)?);
+        let mut read_only = DiffOptions::new();
+        read_only.update_index(false);
         let diff = match target {
             DiffTarget::TreeToTree { .. } | DiffTarget::EmptyTreeToTree { .. } => {
                 self.repo.diff_tree_to_tree(old.as_ref(), new.as_ref(), None)
             }
             DiffTarget::TreeToWorkdir { .. } => {
-                self.repo.diff_tree_to_workdir_with_index(old.as_ref(), None)
+                self.repo.diff_tree_to_workdir_with_index(old.as_ref(), Some(&mut read_only))
             }
             DiffTarget::TreeToIndex { .. } | DiffTarget::IndexToHead => {
                 self.repo.diff_tree_to_index(old.as_ref(), None, None)
             }
-            DiffTarget::WorkdirToIndex => self.repo.diff_index_to_workdir(None, None),
+            DiffTarget::WorkdirToIndex => {
+                self.repo.diff_index_to_workdir(None, Some(&mut read_only))
+            }
         }
         .map_err(failed)?;
         let new_is_workdir =
@@ -126,7 +132,7 @@ impl<'a> Request<'a> {
         Ok(trees + self.fetch(wanted)?)
     }
 
-    fn history(&self, revision: &str, path: &str) -> Result<usize, Error> {
+    fn history(&self, revision: &str, path: Option<&str>) -> Result<usize, Error> {
         let mut walk = self.repo.revwalk().map_err(failed)?;
         walk.set_sorting(Sort::TOPOLOGICAL).map_err(failed)?;
         let tip = self.repo.revparse_single(revision).map_err(failed)?;
@@ -136,8 +142,10 @@ impl<'a> Request<'a> {
             commits.push(self.repo.find_commit(oid.map_err(failed)?).map_err(failed)?);
         }
         let trees = self.fetch(commits.iter().map(git2::Commit::tree_id).collect())?;
-        let mut tracked =
-            BTreeSet::from([validated_diff_path(path)?.as_os_str().as_encoded_bytes().to_vec()]);
+        let mut tracked = path
+            .map(validated_diff_path)
+            .transpose()?
+            .map(|path| BTreeSet::from([path.as_os_str().as_encoded_bytes().to_vec()]));
         let mut wanted = BTreeSet::new();
         for commit in &commits {
             if (self.demand.cancelled)() {
@@ -155,7 +163,13 @@ impl<'a> Request<'a> {
                     .repo
                     .diff_tree_to_tree(parent.as_ref(), current.as_ref(), None)
                     .map_err(failed)?;
-                follow(&diff, &mut tracked, &mut wanted)?;
+                match tracked.as_mut() {
+                    Some(tracked) => follow(&diff, tracked, &mut wanted)?,
+                    None => diff.deltas().for_each(|delta| {
+                        collect(&mut wanted, &delta.old_file());
+                        collect(&mut wanted, &delta.new_file());
+                    }),
+                }
             }
         }
         Ok(trees + self.fetch(wanted)?)

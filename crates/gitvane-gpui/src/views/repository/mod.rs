@@ -487,6 +487,7 @@ pub struct RepositoryView {
     conflict_scrolls: ConflictScrolls,
     conflicts_focus: FocusHandle,
     conflicts_leave: ModalFocus,
+    conflicts_leave_resumes: bool,
     confirming_discard: bool,
     working: WorkingTreeModel,
     inspected: Option<InspectedWorktree>,
@@ -792,6 +793,7 @@ impl RepositoryView {
             conflict_scrolls: ConflictScrolls::default(),
             conflicts_focus: cx.focus_handle(),
             conflicts_leave: ModalFocus::new(cx),
+            conflicts_leave_resumes: false,
             confirming_discard: false,
             working: WorkingTreeModel::default(),
             inspected: None,
@@ -972,11 +974,20 @@ impl RepositoryView {
     pub fn guard_conflicts_choices(&mut self, cx: &mut Context<Self>) -> bool {
         let dirty = self.operations.conflicts.as_ref().is_some_and(ConflictsModel::has_choices);
         if dirty {
+            self.conflicts_leave_resumes = false;
             self.operations.conflicts_leave_confirm = true;
             self.conflicts_leave.open();
             cx.notify();
         }
         !dirty
+    }
+
+    pub fn guard_leaving(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.guard_conflicts_choices(cx) {
+            self.conflicts_leave_resumes = true;
+            return false;
+        }
+        self.guard_unsent_text(cx)
     }
 
     pub fn guard_unsent_text(&mut self, cx: &mut Context<Self>) -> bool {
@@ -986,6 +997,16 @@ impl RepositoryView {
             cx.notify();
         }
         clear
+    }
+
+    pub fn composer_holds_text(&self) -> bool {
+        self.composer.holds_text() || self.commit_suggestion.can_bring_back()
+    }
+
+    pub fn discard_typed_text(&mut self) {
+        self.composer = ComposerModel::default();
+        self.commit_suggestion.committed();
+        self.issues.discard_comment_drafts();
     }
 
     pub(super) fn unsent_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

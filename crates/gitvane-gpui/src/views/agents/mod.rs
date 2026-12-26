@@ -38,7 +38,7 @@ use crate::model::{
     ControlRequest, DecisionGate, DecisionRequest, DragOutcome, FlowAction, FlowCanvasSession,
     FlowField, FlowLibraryModel, FlowListing, FlowTab, ManagedPage, Rect, ReplayOutcome,
     RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState, SplitSide, TaskBase,
-    canvas_centre, metrics_view, publish_notice, run_title, step_target,
+    TaskDrafts, canvas_centre, metrics_view, publish_notice, run_title, step_target,
 };
 use crate::molecules::DialogFocus;
 use crate::organisms::{
@@ -78,6 +78,7 @@ pub struct AgentsView {
     runs_backend: AgentRunBackend,
     runs: AgentRunsModel,
     task: Option<AgentTaskDraft>,
+    task_drafts: TaskDrafts,
     task_focus: FocusHandle,
     start_question: AgentStartQuestionModel,
     question_focus: DialogFocus,
@@ -134,6 +135,7 @@ impl AgentsView {
             runs_backend,
             runs,
             task: None,
+            task_drafts: TaskDrafts::default(),
             task_focus: cx.focus_handle(),
             start_question: AgentStartQuestionModel::default(),
             question_focus: DialogFocus::new(cx),
@@ -203,8 +205,8 @@ impl AgentsView {
         self.model.set_repositories(choices, active);
         self.sync_preflight(cx);
         if self.repository.as_deref() != active {
+            self.task_drafts.keep(self.repository.as_deref(), self.task.take());
             self.repository = active.map(Path::to_path_buf);
-            self.task = None;
             self.start_question.cancel();
             self.dismiss_run_load_failures(cx);
             self.messages.update(cx, |messages, cx| {
@@ -878,7 +880,7 @@ impl AgentsView {
             AgentRunAction::NewTask => {
                 if !self.runs.unavailable() && !self.task_pending() {
                     self.runs.set_mode(AgentsMode::Runs);
-                    self.task = Some(AgentTaskDraft::default());
+                    self.task = self.task_drafts.resume(self.repository.as_deref());
                     self.load_task_branches(cx);
                     self.load_accounts(cx);
                 }
@@ -907,7 +909,7 @@ impl AgentsView {
             AgentRunAction::OpenSetup => self.open_setup(cx),
             AgentRunAction::CloseTask => {
                 if !self.task_pending() {
-                    self.task = None;
+                    self.task_drafts.keep(self.repository.as_deref(), self.task.take());
                 }
             }
             AgentRunAction::PickStartAnswer(answer) => self.start_question.pick(answer),
@@ -929,9 +931,24 @@ impl AgentsView {
         cx.notify();
     }
 
+    pub fn holds_task_text(&self) -> bool {
+        let open = self.task.as_ref().is_some_and(|task| !task.is_pending() && task.written());
+        open || self.task_drafts.holds_text()
+    }
+
+    pub fn discard_task_text(&mut self) {
+        if !self.task_pending() {
+            self.task = None;
+        }
+        self.task_drafts = TaskDrafts::default();
+    }
+
     pub fn prepare_task(&mut self, base: TaskBase, cx: &mut Context<Self>) {
         if !self.task_pending() {
-            self.task.get_or_insert_with(AgentTaskDraft::default).set_base(base);
+            if self.task.is_none() {
+                self.task = self.task_drafts.resume(self.repository.as_deref());
+            }
+            self.update_task(|draft| draft.set_base(base));
             self.load_task_branches(cx);
             self.load_accounts(cx);
         }

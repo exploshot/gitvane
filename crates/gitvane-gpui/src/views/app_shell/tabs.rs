@@ -2,12 +2,13 @@ use super::*;
 
 impl AppShell {
     pub(super) fn keeps_open_work(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
-        let refused =
-            self.tabs.get(index).and_then(OpenRepository::view).cloned().is_some_and(|view| {
-                !view.update(cx, |view, cx| {
-                    view.guard_conflicts_choices(cx) && view.guard_unsent_text(cx)
-                })
-            }) || self
+        let refused = self
+            .tabs
+            .get(index)
+            .and_then(OpenRepository::view)
+            .cloned()
+            .is_some_and(|view| !view.update(cx, RepositoryView::guard_leaving))
+            || self
                 .tabs
                 .get(index)
                 .and_then(OpenRepository::review)
@@ -19,9 +20,62 @@ impl AppShell {
         refused
     }
 
+    fn unsent_before_quit(&self, cx: &App) -> UnsavedWork {
+        let views = || self.tabs.tabs().iter().filter_map(OpenRepository::view);
+        let composing = self.drafts.borrow().holds_text()
+            || views().any(|view| view.read(cx).composer_holds_text());
+        let issue = views()
+            .any(|view| view.read(cx).issues.holds_comment_draft())
+            .then_some(copy::REVIEW_UNSENT_ISSUE_COMMENT);
+        let panel = self.dashboard.read(cx).pull_request_panel();
+        let panel = panel.into_iter().flat_map(|panel| panel.read(cx).unsent_text());
+        let task = self
+            .agents
+            .as_ref()
+            .is_some_and(|agents| agents.read(cx).holds_task_text())
+            .then_some(copy::REVIEW_UNSENT_AGENT_TASK);
+        UnsavedWork::of_quit(composing, issue.into_iter().chain(task).chain(panel).collect())
+    }
+
+    pub(super) fn quit_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.asking_before_quit.then(|| {
+            unsent_confirmation(
+                self.unsent_before_quit(cx).names(),
+                Box::new(cx.listener(|shell, _: &ClickEvent, _, cx| shell.discard_and_quit(cx))),
+                Box::new(cx.listener(|shell, _: &ClickEvent, _, cx| {
+                    shell.asking_before_quit = false;
+                    cx.notify();
+                })),
+            )
+        })
+    }
+
+    fn discard_and_quit(&mut self, cx: &mut Context<Self>) {
+        self.asking_before_quit = false;
+        self.drafts.borrow_mut().clear();
+        let views: Vec<_> =
+            self.tabs.tabs().iter().filter_map(OpenRepository::view).cloned().collect();
+        for view in views {
+            view.update(cx, |view, _| view.discard_typed_text());
+        }
+        if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
+            panel.update(cx, |panel, _| panel.discard_unsent_text());
+        }
+        if let Some(agents) = self.agents.clone() {
+            agents.update(cx, |agents, _| agents.discard_task_text());
+        }
+        self.resume_leaving(cx);
+        cx.notify();
+    }
+
     fn quit_refused(&mut self, cx: &mut Context<Self>) -> bool {
         let open = self.tabs.tabs().len();
-        let refused = (0..open).any(|index| self.keeps_open_work(index, cx));
+        let mut refused = (0..open).any(|index| self.keeps_open_work(index, cx));
+        if !refused {
+            self.asking_before_quit = !self.unsent_before_quit(cx).is_empty();
+            refused = self.asking_before_quit;
+            cx.notify();
+        }
         if refused {
             self.leaving = Some(Leaving::Quit);
         }

@@ -315,7 +315,7 @@ pub fn tab_strip(
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface))
-        .on_mouse_down(MouseButton::Left, |event, window, _| title_bar_press(event, window))
+        .on_mouse_down(MouseButton::Left, title_bar_press)
         .child(window_drag_exempt(navigation(&props, on_action)))
         .children(overflow.map(window_drag_exempt))
         .child(scrollbar_frame_x(

@@ -7,6 +7,7 @@ use crate::atoms::{IconName, TooltipExt, icon, press, pressable};
 use crate::copy;
 use crate::element_ids::{WINDOW_CLOSE_ID, WINDOW_MAXIMIZE_ID, WINDOW_MINIMIZE_ID};
 use crate::model::WindowControlAction;
+use crate::quit::QuitApplication;
 use crate::theme;
 
 pub type WindowControlHandler = Rc<dyn Fn(WindowControlAction, &mut Window, &mut App)>;
@@ -108,18 +109,21 @@ pub fn window_drag_exempt<E: InteractiveElement + IntoElement>(element: E) -> E 
     element.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-pub fn title_bar_press(event: &MouseDownEvent, window: &mut Window) {
+pub fn title_bar_press(event: &MouseDownEvent, window: &mut Window, cx: &mut App) {
     if event.click_count == 2 {
-        perform_window_control(WindowControlAction::ToggleMaximize, window)
+        perform_window_control(WindowControlAction::ToggleMaximize, window, cx)
     } else {
         window.start_window_move()
     }
 }
 
-pub fn perform_window_control(action: WindowControlAction, window: &mut Window) {
+pub fn perform_window_control(action: WindowControlAction, window: &mut Window, cx: &mut App) {
     match action {
         WindowControlAction::Minimize => window.minimize_window(),
         WindowControlAction::ToggleMaximize => window.zoom_window(),
+        WindowControlAction::Close if cx.is_action_available(&QuitApplication) => {
+            window.dispatch_action(Box::new(QuitApplication), cx)
+        }
         WindowControlAction::Close => window.remove_window(),
     }
 }

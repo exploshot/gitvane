@@ -1872,6 +1872,14 @@ impl IssuesModel {
         }
     }
 
+    pub fn holds_comment_draft(&self) -> bool {
+        self.comments.values().any(|comment| !comment.trim().is_empty())
+    }
+
+    pub fn discard_comment_drafts(&mut self) {
+        self.comments.clear();
+    }
+
     pub fn pull_request_url(&self) -> &str {
         &self.pull_request_url
     }

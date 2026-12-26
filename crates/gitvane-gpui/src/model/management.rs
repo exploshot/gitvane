@@ -461,6 +461,7 @@ pub struct ManagementModel {
     rebind: Option<RebindPlan>,
     tab: Option<ManagementTab>,
     drafts: [String; MANAGEMENT_FIELD_COUNT],
+    stash_message: String,
     focus: FieldFocus<usize>,
     option_enabled: bool,
     branch_form: Option<String>,
@@ -487,9 +488,19 @@ impl ManagementModel {
         self.tab
     }
 
+    fn park_stash_message(&mut self) {
+        if self.tab == Some(ManagementTab::Stashes) {
+            self.stash_message = std::mem::take(&mut self.drafts[PRIMARY_FIELD]);
+        }
+    }
+
     pub fn open(&mut self, tab: ManagementTab) {
+        self.park_stash_message();
         self.tab = Some(tab);
         self.clear_drafts();
+        if tab == ManagementTab::Stashes {
+            self.drafts[PRIMARY_FIELD] = std::mem::take(&mut self.stash_message);
+        }
         self.pending = None;
         self.consequence = None;
         self.health.base_menu = None;
@@ -501,7 +512,9 @@ impl ManagementModel {
     }
 
     pub fn close(&mut self) {
+        self.park_stash_message();
         *self = Self {
+            stash_message: std::mem::take(&mut self.stash_message),
             remotes: std::mem::take(&mut self.remotes),
             consequence_generation: self.consequence_generation,
             worktrees: self.worktrees.take(),

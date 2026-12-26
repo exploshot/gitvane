@@ -872,7 +872,7 @@ fn cherry_pick_hook_refusal_keeps_merge_message(twin: &TwinRepos) {
     assert!(!git_succeeds(&twin.git_path, &["cherry-pick", &topic]));
     let ours = twin.gitvane_path.to_str().expect("utf-8 path");
     let policy = GitEnvironmentPolicy::HonourCaller;
-    assert!(cherry_pick_commits(ours, &[topic.clone()], policy).is_err());
+    assert!(cherry_pick_commits(ours, std::slice::from_ref(&topic), policy).is_err());
     assert!(twin.gitvane_path.join(".git/CHERRY_PICK_HEAD").exists());
     assert_eq!(
         fs::read(twin.gitvane_path.join(".git/MERGE_MSG")).expect("gitvane MERGE_MSG"),

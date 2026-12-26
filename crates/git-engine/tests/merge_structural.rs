@@ -6,6 +6,7 @@ use std::path::Path;
 use test_support::commit_file_at;
 
 const PATH: &str = "sample.rs";
+const OPEN_PATH: &str = "open.rs";
 const BRANCH: &str = "theirs";
 const CORPUS: &str = "tests/fixtures/stack_restack_source";
 const MERGE_MESSAGE_FILE: &str = "MERGE_MSG";
@@ -244,4 +245,39 @@ fn continue_merge_replaces_merge_message_atomically_and_restores_it_on_failure()
     let mut entries_after = merge.git_directory_entries();
     assert!(entries_after.remove(std::ffi::OsStr::new(MERGE_MESSAGE_SEEN)));
     assert_eq!(entries_after, entries_before);
+}
+
+#[test]
+fn a_file_left_in_conflict_stays_when_another_resolves() {
+    common::configure_real_structural_helper();
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join(CORPUS).join("rs_adjacent_functions");
+    let content = |side| std::fs::read_to_string(cases.join(format!("{side}.rs"))).unwrap();
+    let (directory, repo) = test_support::repository();
+    commit_file_at(&repo, PATH, &content("base"));
+    commit_file_at(&repo, OPEN_PATH, "const VALUE: i32 = 1;\n");
+    let original_head = repo.head().unwrap().name().unwrap().to_owned();
+    repo.branch(BRANCH, &repo.head().unwrap().peel_to_commit().unwrap(), false).unwrap();
+    commit_file_at(&repo, PATH, &content("ours"));
+    commit_file_at(&repo, OPEN_PATH, "const VALUE: i32 = 2;\n");
+    repo.set_head(&format!("refs/heads/{BRANCH}")).unwrap();
+    repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    commit_file_at(&repo, PATH, &content("theirs"));
+    commit_file_at(&repo, OPEN_PATH, "const VALUE: i32 = 3;\n");
+    repo.set_head(&original_head).unwrap();
+    repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+
+    let outcome = start_merge(
+        directory.path().to_str().unwrap(),
+        BRANCH,
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap();
+
+    assert_eq!(outcome.structurally_resolved_paths, [PATH]);
+    let open = std::fs::read_to_string(directory.path().join(OPEN_PATH)).unwrap();
+    assert!(open.contains("<<<<<<<"), "{open}");
+    assert!(refreshed_index(&repo).has_conflicts());
 }

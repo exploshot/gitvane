@@ -860,6 +860,7 @@ pub(crate) fn run_safe_checkout(
         return Ok(());
     }
     let mut conflicting = Vec::new();
+    let mut writing = false;
     let mut checkout = CheckoutBuilder::new();
     checkout.safe().write_index(write_index).disable_pathspec_match(true);
     checkout.overwrite_ignored(ignored == IgnoredFiles::Overwrite);
@@ -880,7 +881,6 @@ pub(crate) fn run_safe_checkout(
         Some(baseline) => restorable_paths(repo, baseline, paths)?,
         None => Vec::new(),
     };
-    let mut writing = false;
     checkout.progress(|_, _, total| writing |= total > 0);
     let result = require_unfiltered_checkout(repo, Some(target.as_object()), None, &checkout)?
         .checkout_tree(target.as_object(), Some(&mut checkout));

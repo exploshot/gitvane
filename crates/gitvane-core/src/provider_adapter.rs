@@ -103,7 +103,7 @@ const READ_ONLY_OAUTH: &str = "This account is connected with read-only OAuth pe
 const GITLAB_APPROVAL_BODY_UNSUPPORTED: &str =
     "GitLab approvals do not include comments. Send the comment separately.";
 const GITLAB_CHANGES_UNSUPPORTED: &str =
-    "This GitLab adapter does not support request-changes reviews.";
+    "GitVane cannot request changes on GitLab; comment on the merge request instead.";
 const GITLAB_VERDICT_UNSUPPORTED: &str =
     "This GitLab adapter does not support that review verdict.";
 const GITLAB_EMPTY_REVIEW: &str = "A GitLab review needs a comment";
@@ -115,10 +115,10 @@ const UNMINIMIZE_UNAVAILABLE: &str = "Restoring a minimized comment is not avail
 const CONFIRMED_COMMENT_DETAIL: &str = "The provider confirmed the comment change";
 const CONFIRMED_REVIEW_DETAIL: &str = "The provider confirmed the review";
 const CONFIRMED_MERGE_DETAIL: &str = "The provider confirmed the merge";
-const AUTO_MERGE_ENABLED: &str = "GitHub enabled auto-merge";
-const AUTO_MERGE_DISABLED: &str = "GitHub disabled auto-merge";
-const MERGE_ENQUEUED: &str = "GitHub added the pull request to the merge queue";
-const MERGE_DEQUEUED: &str = "GitHub removed the pull request from the merge queue";
+const AUTO_MERGE_ENABLED: &str = "Auto-merge is enabled";
+const AUTO_MERGE_DISABLED: &str = "Auto-merge is disabled";
+const MERGE_ENQUEUED: &str = "Added to the merge queue or train";
+const MERGE_DEQUEUED: &str = "Removed from the merge queue";
 const CONFIRMED_CLOSE_DETAIL: &str = "The provider confirmed the pull request is closed";
 const CONFIRMED_REOPEN_DETAIL: &str = "The provider confirmed the pull request is reopened";
 const CONFIRMED_MARK_READY_DETAIL: &str = "The provider confirmed the pull request is ready";

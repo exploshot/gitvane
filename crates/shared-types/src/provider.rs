@@ -999,11 +999,13 @@ pub struct ProviderReviewerCandidate {
     pub name: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct ProviderMergeOptions {
     pub mode: ProviderMergeMode,
     pub methods: Vec<ProviderMergeMethod>,
     pub admin_direct: bool,
+    pub fast_forward: bool,
+    pub read_only: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

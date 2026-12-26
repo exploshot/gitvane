@@ -9,8 +9,8 @@ use gitvane_core::review_checkout::{PullRequestToCheckOut, plan_pull_request_for
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::provider::{
-    ProviderMergeMethod, ProviderPullRequestAction, ProviderPullRequestActionRequest,
-    ProviderRepository,
+    ProviderKind, ProviderMergeMethod, ProviderMergeMode, ProviderPullRequestAction,
+    ProviderPullRequestActionRequest, ProviderRepository,
 };
 use shared_types::{
     CheckoutRefusalReason, CheckoutRequest, FetchOutcome, FetchRequest, PullRequestBranch,
@@ -37,6 +37,8 @@ use crate::views;
 const INVALID_REPOSITORY: &str = "pull request repository is invalid";
 const CHECKOUT_COMMAND: &str = "pr.checkout";
 const MERGE_OPTIONS_COMMAND: &str = "pr.merge-options";
+const PAST_TRAIN_WARNING: &str = "GitLab merges at once, without testing this change together \
+                                  with the changes on the merge train. The target branch may break.";
 const REVIEWERS_COMMAND: &str = "pr.reviewers";
 const CHECKOUT_DIRTY: &str = "pull request checkout refused: the working tree has local changes";
 const REPOSITORY_HELP: &str = "Provider repository as JSON";
@@ -117,6 +119,8 @@ struct MergeOptionsReport {
     state: &'static str,
     methods: Vec<ProviderMergeMethod>,
     admin_direct: bool,
+    fast_forward: bool,
+    read_only: bool,
 }
 
 async fn linked_service(
@@ -166,6 +170,8 @@ pub async fn run_merge_options(
         state: views::merge_state(options.mode),
         methods: options.methods,
         admin_direct: options.admin_direct,
+        fast_forward: options.fast_forward,
+        read_only: options.read_only,
     };
     Output::new(MERGE_OPTIONS_COMMAND, &report, text)
 }
@@ -218,9 +224,11 @@ pub async fn run_action(
     let detail =
         require_current_head(&service, &request.repository, request.number, &request.expected_head)
             .await?;
+    let past_train = past_merge_train(&service, linked.profile.account.kind, &request).await?;
     if args.confirm.is_none() {
         let (number, title) = (detail.request.number, &detail.request.title);
-        return numbered_write_preview(names.preview, request, number, title);
+        let preview = numbered_write_preview(names.preview, request, number, title)?;
+        return Ok(preview.with_warning(past_train));
     }
     let receipt =
         confirmed_provider_write(
@@ -233,7 +241,26 @@ pub async fn run_action(
             },
         )
         .await?;
-    confirmed_receipt_output(names.command, &receipt, receipt.confirmed, &receipt.detail)
+    let output =
+        confirmed_receipt_output(names.command, &receipt, receipt.confirmed, &receipt.detail)?;
+    Ok(output.with_warning(past_train))
+}
+
+async fn past_merge_train(
+    service: &ProviderService,
+    kind: ProviderKind,
+    request: &ProviderPullRequestActionRequest,
+) -> Result<Option<String>, Failure> {
+    if !matches!(request.action, ProviderPullRequestAction::Merge { .. })
+        || kind != ProviderKind::GitLab
+    {
+        return Ok(None);
+    }
+    let repository = request.repository.clone();
+    let options =
+        merge_options_on_provider(service, repository, request.number, &request.expected_head)
+            .await?;
+    Ok((options.mode == ProviderMergeMode::Enqueue).then(|| PAST_TRAIN_WARNING.to_owned()))
 }
 
 struct CliCheckoutHost<'a> {

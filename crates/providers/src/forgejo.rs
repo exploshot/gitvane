@@ -323,6 +323,7 @@ impl ForgejoAdapter {
             mode: if ready { ProviderMergeMode::Direct } else { ProviderMergeMode::Blocked },
             methods,
             admin_direct: false,
+            ..Default::default()
         })
     }
 

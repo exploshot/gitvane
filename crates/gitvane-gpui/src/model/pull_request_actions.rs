@@ -71,7 +71,7 @@ pub fn merge_button_label(method: ProviderMergeMethod) -> &'static str {
     }
 }
 
-pub fn admin_merge_label(method: ProviderMergeMethod) -> &'static str {
+fn admin_merge_label(method: ProviderMergeMethod) -> &'static str {
     match method {
         ProviderMergeMethod::Merge => copy::PR_ADMIN_MERGE,
         ProviderMergeMethod::Squash => copy::PR_ADMIN_MERGE_SQUASH,
@@ -115,6 +115,9 @@ pub struct PullRequestBarView {
     pub mode: ProviderMergeMode,
     pub allowed: [bool; 3],
     pub admin_direct: bool,
+    pub provider: Option<ProviderKind>,
+    pub fast_forward: bool,
+    pub read_only: bool,
     pub merge_gate: MergeGate,
     pub reviewer_draft: String,
     pub label_draft: String,
@@ -272,7 +275,7 @@ fn account_block(row: &PullRequestRowView, bar: &PullRequestBarView) -> Option<&
     } else if row.account_unavailable {
         Some(copy::PR_ACTION_ACCOUNT_UNAVAILABLE)
     } else {
-        None
+        bar.read_only.then_some(copy::PR_TOKEN_READ_ONLY)
     }
 }
 
@@ -507,6 +510,9 @@ impl PullRequestBarState {
             mode: ProviderMergeMode::Direct,
             allowed: [true; 3],
             admin_direct: false,
+            provider: None,
+            fast_forward: false,
+            read_only: false,
             merge_gate: MergeGate::Open,
             reviewer_draft: self.reviewer_draft.clone(),
             label_draft: self.label_draft.clone(),
@@ -613,7 +619,12 @@ impl PullRequestBarState {
                     return None;
                 }
                 let confirm = view.merge_label(method);
+                let gitlab = view.provider == Some(ProviderKind::GitLab);
                 let warning = match view.mode {
+                    ProviderMergeMode::Direct if gitlab => copy::PR_GITLAB_MERGE_WARNING,
+                    ProviderMergeMode::Enqueue if gitlab => copy::PR_GITLAB_TRAIN_WARNING,
+                    ProviderMergeMode::EnableAuto if gitlab => copy::PR_GITLAB_AUTO_WARNING,
+                    ProviderMergeMode::DisableAuto if gitlab => copy::PR_GITLAB_CANCEL_WARNING,
                     ProviderMergeMode::Direct => copy::PR_CONFIRM_MERGE_WARNING,
                     ProviderMergeMode::EnableAuto => copy::PR_AUTO_WARNING,
                     ProviderMergeMode::EnableAutoQueue => copy::PR_AUTO_QUEUE_WARNING,
@@ -638,12 +649,13 @@ impl PullRequestBarState {
                 if !view.accepts_admin(method) {
                     return None;
                 }
-                ManagementConfirmation {
-                    title: copy::PR_CONFIRM_ADMIN_MERGE_TITLE,
-                    warning: copy::PR_CONFIRM_ADMIN_MERGE_WARNING,
-                    confirm: admin_merge_label(method),
-                    subject,
-                }
+                let confirm = view.admin_label(method);
+                let (title, warning) = if view.provider == Some(ProviderKind::GitLab) {
+                    (confirm, copy::PR_SKIP_TRAIN_WARNING)
+                } else {
+                    (copy::PR_CONFIRM_ADMIN_MERGE_TITLE, copy::PR_CONFIRM_ADMIN_MERGE_WARNING)
+                };
+                ManagementConfirmation { title, warning, confirm, subject }
             }
             PendingWrite::Close => ManagementConfirmation {
                 title: copy::PR_CONFIRM_CLOSE_TITLE,
@@ -1136,8 +1148,16 @@ impl PullRequestBarView {
     }
 
     pub fn merge_label(&self, method: ProviderMergeMethod) -> &'static str {
+        let gitlab = self.provider == Some(ProviderKind::GitLab);
         match self.mode {
+            ProviderMergeMode::Direct if self.fast_forwards(method) => copy::PR_FAST_FORWARD_MERGE,
             ProviderMergeMode::Direct => merge_button_label(method),
+            ProviderMergeMode::EnableAuto if gitlab => match method {
+                ProviderMergeMethod::Squash => copy::PR_SQUASH_WHEN_PIPELINE,
+                _ => copy::PR_MERGE_WHEN_PIPELINE,
+            },
+            ProviderMergeMode::DisableAuto if gitlab => copy::PR_CANCEL_AUTO_MERGE,
+            ProviderMergeMode::Enqueue if gitlab => copy::PR_ADD_TO_TRAIN,
             ProviderMergeMode::EnableAuto => match method {
                 ProviderMergeMethod::Merge => copy::PR_AUTO_MERGE,
                 ProviderMergeMethod::Squash => copy::PR_AUTO_SQUASH,
@@ -1147,16 +1167,28 @@ impl PullRequestBarView {
             ProviderMergeMode::DisableAuto => copy::PR_DISABLE_AUTO,
             ProviderMergeMode::Enqueue => copy::PR_ENQUEUE,
             ProviderMergeMode::Dequeue => copy::PR_DEQUEUE,
-            ProviderMergeMode::Blocked if self.admin_direct => admin_merge_label(method),
+            ProviderMergeMode::Blocked if self.admin_direct => self.admin_label(method),
             ProviderMergeMode::Blocked => copy::PR_ACTION_MERGE,
         }
     }
 
     pub fn menu_label(&self, method: ProviderMergeMethod) -> &'static str {
         match self.mode {
-            ProviderMergeMode::Direct => merge_method_label(method),
+            ProviderMergeMode::Direct if !self.fast_forwards(method) => merge_method_label(method),
             _ => self.merge_label(method),
         }
+    }
+
+    pub fn admin_label(&self, method: ProviderMergeMethod) -> &'static str {
+        match (self.provider, method) {
+            (Some(ProviderKind::GitLab), ProviderMergeMethod::Squash) => copy::PR_SKIP_TRAIN_SQUASH,
+            (Some(ProviderKind::GitLab), _) => copy::PR_SKIP_TRAIN,
+            _ => admin_merge_label(method),
+        }
+    }
+
+    fn fast_forwards(&self, method: ProviderMergeMethod) -> bool {
+        self.fast_forward && method == ProviderMergeMethod::Merge
     }
 
     pub fn selects_method(&self) -> bool {
@@ -1184,17 +1216,13 @@ impl PullRequestBarView {
     }
 }
 
-fn reads_merge_options(kind: Option<ProviderKind>) -> bool {
-    matches!(kind, Some(ProviderKind::GitHub | ProviderKind::Forgejo))
-}
-
 impl PullRequestBarState {
     pub fn merge_provider(&self) -> Option<ProviderKind> {
         self.target.as_ref().and_then(|target| target.provider)
     }
 
     pub fn begin_merge_options(&mut self, row: &PullRequestRowView, force: bool) -> Option<u64> {
-        let eligible = reads_merge_options(row.provider_kind)
+        let eligible = row.provider_kind.is_some()
             && row.is_open()
             && !row.detail.draft
             && !row.account_unavailable
@@ -1251,7 +1279,9 @@ impl PullRequestBarState {
                         self.pending = None;
                     }
                 }
-                if !options.methods.contains(&self.merge_method)
+                let project_default =
+                    self.options.is_none() && self.merge_provider() == Some(ProviderKind::GitLab);
+                if (project_default || !options.methods.contains(&self.merge_method))
                     && let Some(method) = options.methods.first()
                 {
                     self.merge_method = *method;
@@ -1270,12 +1300,8 @@ impl PullRequestBarState {
             view.comment_draft.clone_from(draft);
         }
         view.busy |= self.posting_comments.contains(&comment_key);
-        if row.provider_kind == Some(ProviderKind::GitLab) {
-            return view;
-        }
-        if self.target.as_ref().is_none_or(|target| !target.matches(row))
-            || !reads_merge_options(row.provider_kind)
-        {
+        view.provider = row.provider_kind;
+        if self.target.as_ref().is_none_or(|target| !target.matches(row)) {
             view.mode = ProviderMergeMode::Blocked;
             view.merge_gate = MergeGate::Blocked(copy::pr_merge_unavailable(row.provider_kind));
         } else if self.loading {
@@ -1284,6 +1310,8 @@ impl PullRequestBarState {
         } else if let Some(options) = &self.options {
             view.mode = options.mode;
             view.admin_direct = options.admin_direct;
+            view.fast_forward = options.fast_forward;
+            view.read_only = options.read_only;
             view.allowed = MERGE_METHODS.map(|method| options.methods.contains(&method));
             if !view.accepts(view.merge_method) && !view.accepts_admin(view.merge_method) {
                 view.merge_gate = MergeGate::Blocked(copy::pr_merge_blocked(row.provider_kind));

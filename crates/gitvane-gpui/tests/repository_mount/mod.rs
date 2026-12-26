@@ -87,6 +87,19 @@ pub fn mount_with_messages<'a>(
     mount_inner(cx, tokio, root, None)
 }
 
+pub fn with_providers(
+    runtime: RepositoryRuntime,
+    database: &Arc<SqlStore>,
+    data: &Path,
+) -> RepositoryRuntime {
+    let environment = Arc::new(
+        ProviderEnvironment::from_store(Arc::clone(database), SpendCaller::ManualRefresh)
+            .expect("provider environment"),
+    );
+    let cache = Arc::new(store::open_gui_cache_store(data).expect("cache store"));
+    runtime.with_providers(environment, cache, data.to_path_buf())
+}
+
 pub fn mount_with_terminal_sessions<'a>(
     cx: &'a mut TestAppContext,
     tokio: &Runtime,
@@ -107,6 +120,10 @@ fn mount_inner<'a>(
     let (database, session, canonical) = open_store_session(tokio, root);
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session))
         .with_dependency_insights(Arc::clone(&database), data.clone());
+    let runtime = match terminal_sessions {
+        Some(_) => with_providers(runtime, &database, &data),
+        None => runtime,
+    };
     let backend = ManagedBackend::new(
         tokio.handle().clone(),
         Arc::clone(&database),

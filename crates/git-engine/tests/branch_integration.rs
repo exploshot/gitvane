@@ -1004,21 +1004,22 @@ fn a_rebase_runs_the_filter_program_and_a_failing_one_keeps_the_checkout() {
 }
 
 #[test]
-fn a_resolution_in_a_filtered_file_is_committed_cleaned_or_refused() {
-    for configured in [true, false] {
+fn a_resolution_in_a_filtered_file_is_cleaned_refused_or_stored_as_typed() {
+    for (configured_before, configured_later) in [(true, false), (false, true), (false, false)] {
         let fixture = Fixture::new();
         let repository = &fixture.repository;
         let main = fixture.conflicting_main();
-        if configured {
+        let info = repository.path().join("info");
+        fs::create_dir_all(&info).expect("info directory");
+        fs::write(info.join("attributes"), format!("{FILE} filter=upper\n")).expect("attributes");
+        if configured_before {
             test_support::configure_upper_filter(repository, FILE);
-        } else {
-            let info = repository.path().join("info");
-            fs::create_dir_all(&info).expect("info directory");
-            fs::write(info.join("attributes"), format!("{FILE} filter=absent\n"))
-                .expect("attributes");
         }
         let RebaseConflict { request, worktree_path, source_path, pause, .. } =
             fixture.rebase_onto(main, true);
+        if configured_later {
+            test_support::configure_upper_filter(repository, FILE);
+        }
         let conflicts = git_engine::get_branch_integration_conflicts(
             fixture.path(),
             Some(&source_path),
@@ -1039,9 +1040,9 @@ fn a_resolution_in_a_filtered_file_is_committed_cleaned_or_refused() {
                 choice: ConflictResolutionChoice::Merged { content: b"TYPED BY HAND\n".to_vec() },
             }],
         );
-        if !configured {
-            let refused = resolved.expect_err("no settings");
-            assert!(refused.to_string().contains("filter 'absent'"), "{refused}");
+        if configured_later {
+            let refused = resolved.expect_err("settings the clone lacks");
+            assert!(refused.to_string().contains("filter 'upper'"), "{refused}");
             continue;
         }
         resolved.expect("resolve");
@@ -1057,6 +1058,7 @@ fn a_resolution_in_a_filtered_file_is_committed_cleaned_or_refused() {
         let tree = repository.find_commit(tip(repository, FEATURE)).expect("tip").tree();
         let entry = tree.expect("tree").get_path(Path::new(FILE)).expect("file");
         let blob = repository.find_blob(entry.id()).expect("blob");
-        assert_eq!(blob.content(), b"typed by hand\n");
+        let stored: &[u8] = if configured_before { b"typed by hand\n" } else { b"TYPED BY HAND\n" };
+        assert_eq!(blob.content(), stored);
     }
 }

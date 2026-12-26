@@ -25,11 +25,11 @@ use replay::{
 };
 use sequencer::canonical_repository_path;
 pub use sequencer::is_retained_rebase_sequencer_path;
-pub(crate) use sequencer::open_sequencer_repository;
 use sequencer::sequencer_root;
 #[cfg(unix)]
 pub use sequencer::verify_retained_rebase_sequencer_identity;
 use sequencer::{discard_sequencer, invalid_sequencer_path, validate_sequencer_in_root};
+pub(crate) use sequencer::{open_sequencer_repository, source_cleans};
 #[cfg(unix)]
 use sequencer::{sequencer_identities, sequencer_identity, unregister_sequencer_identity};
 
@@ -84,6 +84,7 @@ const SEQUENCER_GIT_DIRECTORY: &str = ".git";
 const PRIVATE_SEQUENCER_MARKER_FILE: &str = ".git/.ngg-rebase-sequencer";
 const INHERITED_SETTINGS: &str = "^(filter\\..*|core\\.attributesfile)$";
 const INFO_ATTRIBUTES_FILE: &str = "info/attributes";
+const ORIGIN_REMOTE: &str = "origin";
 const SEQUENCER_MARKER_CONTENT: &str = "ngg-rebase-sequencer-v1";
 const SOURCE_CHANGED_DETAIL: &str = "the source branch or tip changed during rebase";
 const SESSION_VERSION: u32 = 2;

@@ -35,6 +35,7 @@ use crate::lfs_pointer::{
 };
 use crate::lfs_server::LfsPermission;
 use crate::open_change::{IndexLock, is_ending};
+use crate::rebase::source_cleans;
 use crate::repository::git_err;
 use crate::worktree_encoding::{decode, encode, is_default};
 
@@ -493,29 +494,34 @@ struct Early {
     delayed: BTreeMap<String, BTreeMap<PathBuf, Driver>>,
 }
 
-// Staging under a filter without settings would store the raw text,
-// NGG-4444.
+// A private clone made without the person's settings would store the
+// raw text. NGG-4444.
 pub(crate) fn require_filter_settings(repo: &Repository, path: &Path) -> Result<(), Error> {
     let failed = |error| git_err(OPERATION, error);
     let value = repo
         .get_attr_bytes(path, FILTER_SECTION, AttrCheckFlags::FILE_THEN_INDEX)
         .map_err(failed)?;
-    let driver = match AttrValue::from_bytes(value) {
-        AttrValue::String(driver) => driver.to_owned(),
-        AttrValue::Bytes(driver) => String::from_utf8_lossy(driver).into_owned(),
-        AttrValue::True | AttrValue::False | AttrValue::Unspecified => return Ok(()),
+    let AttrValue::String(driver) = AttrValue::from_bytes(value) else {
+        return Ok(());
     };
     let config = repo.config().map_err(failed)?;
-    for setting in [CLEAN, SMUDGE, PROCESS] {
+    if !configures_clean(&config, driver).map_err(failed)? && source_cleans(repo, driver)? {
+        return Err(Error::Git {
+            operation: OPERATION,
+            detail: format!("{CLEAN} filter '{driver}' failed: {NOT_CONFIGURED}"),
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn configures_clean(config: &Config, driver: &str) -> Result<bool, git2::Error> {
+    for setting in [CLEAN, PROCESS] {
         let key = format!("{FILTER_SECTION}.{driver}.{setting}");
-        if optional(config.get_string(&key)).map_err(failed)?.is_some() {
-            return Ok(());
+        if optional(config.get_string(&key))?.is_some() {
+            return Ok(true);
         }
     }
-    Err(Error::Git {
-        operation: OPERATION,
-        detail: format!("{CLEAN} filter '{driver}' failed: {NOT_CONFIGURED}"),
-    })
+    Ok(false)
 }
 
 struct Driver {
@@ -631,11 +637,12 @@ impl Filters<'_> {
         let command = optional(self.config.get_string(&key(action)))?;
         let configured = process.as_deref().or(command.as_deref());
         let lfs = configured.and_then(LfsCommand::parse);
-        let unconfigured = direction == FilterDirection::Clean
-            && self.filter_use.stores()
-            && configured.is_none()
-            && optional(self.config.get_string(&key(SMUDGE)))?.is_none();
-        let required = required || unconfigured || self.filter_use == FilterUse::Capture;
+        let settings_left_behind =
+            direction == FilterDirection::Clean && self.filter_use.stores() && configured.is_none();
+        let settings_left_behind = settings_left_behind
+            && source_cleans(self.repo, driver)
+                .map_err(|error| git2::Error::from_str(&error.to_string()))?;
+        let required = required || settings_left_behind || self.filter_use == FilterUse::Capture;
         let driver = Driver { name: driver.to_owned(), required };
         if self.early.collecting {
             return match process {

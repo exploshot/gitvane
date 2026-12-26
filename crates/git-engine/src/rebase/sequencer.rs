@@ -334,6 +334,20 @@ fn inherit_filters(source: &Repository, clone: &Repository) -> Result<(), Error>
     }
 }
 
+pub(crate) fn source_cleans(clone: &Repository, driver: &str) -> Result<bool, Error> {
+    let private = clone
+        .workdir()
+        .is_some_and(|workdir| workdir.join(PRIVATE_SEQUENCER_MARKER_FILE).is_file());
+    if !private {
+        return Ok(false);
+    }
+    let failed = |err| rebase_git_error(REBASE_EXECUTE_STEP, err);
+    let origin = clone.find_remote(ORIGIN_REMOTE).map_err(failed)?;
+    let source = crate::repository::open_repository_path(Path::new(origin.url().map_err(failed)?))?;
+    let config = source.config().map_err(failed)?;
+    crate::external_filter::configures_clean(&config, driver).map_err(failed)
+}
+
 pub(super) fn discard_sequencer(source: &Repository, path: &Path, error: Error) -> Error {
     let discarded = remove_sequencer_directory(path).and_then(|()| {
         let journal = recovery_directory(source)?;

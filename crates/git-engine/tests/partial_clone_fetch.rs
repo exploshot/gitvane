@@ -12,7 +12,7 @@ use git_engine::{
 use shared_errors::Error;
 use shared_types::{
     BundleCreateRequest, CheckoutRequest, DiffTarget, MissingContents, PushRequest, ResetMode,
-    ResetRequest, StackSubmissionLayer, StackSubmissionRemoteTip,
+    ResetRequest, StackSubmissionAction, StackSubmissionLayer, StackSubmissionRemoteTip,
 };
 use test_support::{git, git_command};
 
@@ -516,6 +516,29 @@ fn a_treeless_clone_submits_a_stack_layer() {
     .unwrap();
     assert_eq!(outcome, SubmissionLeasePushOutcome::Pushed);
     assert_eq!(git(&target, &["rev-parse", "work"]), layer.tip_oid);
+}
+
+#[test]
+fn a_treeless_clone_scans_a_stack_layer_it_never_read() {
+    let fixture = Fixture::new();
+    let clone = fixture.partial("tree:0");
+    let target = fixture.root.path().join("push.git");
+    git(fixture.root.path(), &["init", "-q", "--bare", text(&target)]);
+    git(&clone, &["remote", "add", "target", text(&target)]);
+    let unread = git(&fixture.source(), &["rev-parse", "feature^{tree}"]);
+    assert!(missing(&clone).contains(&unread));
+    let action = StackSubmissionAction::LeasePush {
+        layer: StackSubmissionLayer {
+            branch_name: "feature".to_owned(),
+            tip_oid: git(&clone, &["rev-parse", "feature"]),
+            provider_binding: None,
+        },
+        lease_fence: StackSubmissionRemoteTip::Absent,
+    };
+    let unchecked =
+        git_engine::upload_submission_content(text(&clone), "target", &[action], &[]).unwrap();
+    assert!(unchecked.is_none());
+    assert!(!missing(&clone).contains(&unread));
 }
 
 struct UserConfigSsh;

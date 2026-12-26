@@ -480,6 +480,7 @@ pub struct RunServices {
     live_logs: Arc<LiveLogs>,
     idle_wakes: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     dispatch_backoff: Arc<AsyncMutex<DispatchBackoff>>,
+    finishing: Arc<AtomicBool>,
     history_root: Option<PathBuf>,
     granted_only: bool,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
@@ -869,6 +870,9 @@ fn launch_error_transition(error: &Error) -> RunTransition {
         } => RunTransition::Failed(RunFailure::IsolationUnavailable),
         Error::AgentRun { reason: AgentRunError::ForkConfirmationRequired { .. } } => {
             RunTransition::Failed(RunFailure::ForkConfirmationRequired)
+        }
+        Error::StoreHeldByOtherVersion { .. } => {
+            RunTransition::Failed(RunFailure::Validation { reason: error.to_string() })
         }
         _ => RunTransition::Failed(RunFailure::RunnerLost),
     }

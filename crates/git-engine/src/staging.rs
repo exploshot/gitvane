@@ -1,4 +1,4 @@
-use crate::checkout_filters::require_unfiltered_checkout;
+use crate::checkout_filters::guarded_checkout;
 use crate::index_lock_retry::{IndexAttempt, SystemIndexLockWait, retry_index_lock};
 use crate::open_change::IndexLock;
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,7 +21,10 @@ use crate::{
     GitEnvironmentPolicy,
     diff::{live_diff, patch_identity, selected_delta_index, selection_id},
     discard::{DiscardRequest, Files, capture_around, standing},
-    external_filter::{FilterUse, commit_index, comparing_edits, with_clean_filters, with_filters},
+    external_filter::{
+        FilterUse, commit_index, comparing_edits, require_editable_form, with_clean_filters,
+        with_filters,
+    },
     index_add::{AddOptions, add_to_index, remove_from_index},
     merge_cleanup::is_hidden,
     patch::{hunk_range, matching_hunks},
@@ -518,7 +521,7 @@ pub fn restore_paths(
     for blocker in &blockers {
         checkout.path(*blocker).map_err(|err| staging_err("restore_paths", err))?;
     }
-    require_unfiltered_checkout(&repo, None, Some(&index), &checkout)?;
+    guarded_checkout(&repo, None, Some(&index), &checkout)?;
     let mut workdir_paths = BTreeSet::new();
     let mut after = Files::new();
     for path in &entries {
@@ -539,9 +542,10 @@ pub fn restore_paths(
             confirmed_unsaved_paths: confirmed_unsaved_paths.to_vec(),
         },
         || {
-            require_unfiltered_checkout(&repo, None, Some(&index), &checkout)?
-                .checkout_index(Some(&mut index), Some(&mut checkout))
-                .map_err(|err| staging_err("restore_paths", err))
+            guarded_checkout(&repo, None, Some(&index), &checkout)?.run(|| {
+                repo.checkout_index(Some(&mut index), Some(&mut checkout))
+                    .map_err(|err| staging_err("restore_paths", err))
+            })
         },
     )?;
     Ok(discard)
@@ -669,6 +673,9 @@ fn apply_selection(
     let path =
         present.path_bytes().map(crate::path_identity::encode).ok_or_else(unsupported_partial)?;
     validated_repo_path(&repo, &path)?;
+    if !staged && matches!(location, ApplyLocation::Index) {
+        require_editable_form(&repo, present.path().ok_or_else(unsupported_partial)?)?;
+    }
     if !one_sided || (!staged && delta.status() != Delta::Deleted) {
         validate_partial_path(&repo, &path)?;
     }

@@ -190,6 +190,7 @@ pub struct AgentRunHost {
 enum AgentRunHostState {
     Unavailable(RunHostUnavailableReason),
     DatabaseIncompatible { version_found: u32, version_expected: u32 },
+    HeldByOtherVersion { holders: String },
     Ready(Arc<RunServices>, Arc<SqlStore>),
 }
 
@@ -239,6 +240,9 @@ impl AgentRunHost {
             Error::StoreBusy { .. } => {
                 AgentRunHostState::Unavailable(RunHostUnavailableReason::StoreBusy)
             }
+            Error::StoreHeldByOtherVersion { holders } => {
+                AgentRunHostState::HeldByOtherVersion { holders: holders.clone() }
+            }
             _ => AgentRunHostState::Unavailable(RunHostUnavailableReason::InitializationFailed),
         };
         let mut state = self.state.write().map_err(|_| Error::AgentRunHostUnavailable {
@@ -269,6 +273,9 @@ impl AgentRunHost {
                     version_found: *version_found,
                     version_expected: *version_expected,
                 })
+            }
+            AgentRunHostState::HeldByOtherVersion { holders } => {
+                Err(Error::StoreHeldByOtherVersion { holders: holders.clone() })
             }
             AgentRunHostState::Ready(services, store) => {
                 Ok((Arc::clone(services), Arc::clone(store)))

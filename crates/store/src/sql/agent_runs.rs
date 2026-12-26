@@ -99,7 +99,7 @@ fn typed_store_error(error: Error) -> Error {
     match error {
         typed @ Error::AgentRun { .. } => typed,
         typed @ Error::AgentTooling { .. } => typed,
-        typed @ Error::StoreBusy { .. } => typed,
+        typed @ (Error::StoreBusy { .. } | Error::StoreHeldByOtherVersion { .. }) => typed,
         _ => persistence(),
     }
 }

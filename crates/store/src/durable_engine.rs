@@ -30,8 +30,7 @@ pub fn copy_durable_store(app_data_dir: &Path, destination: &Path) -> Result<()>
 }
 
 pub fn durable_store_holders(app_data_dir: &Path) -> Result<Vec<u32>> {
-    let peers = PeerDirectory::beside(&durable_path(app_data_dir)).read()?;
-    Ok(peers.into_iter().map(|peer| peer.process_id).collect())
+    PeerDirectory::beside(&durable_path(app_data_dir)).processes()
 }
 
 pub fn restore_durable_store(app_data_dir: &Path, copy: &Path, backup: &Path) -> Result<()> {

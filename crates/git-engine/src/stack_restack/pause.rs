@@ -1,5 +1,5 @@
 use super::refs::RestackRepository;
-use crate::checkout_filters::require_unfiltered_checkout;
+use crate::checkout_filters::guarded_checkout;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -448,9 +448,11 @@ fn apply_cached_resolution(
     let _change = crate::open_change::OpenChange::begin(OPERATION)?;
     let mut checkout = CheckoutBuilder::new();
     checkout.force().remove_untracked(true);
-    require_unfiltered_checkout(isolated, Some(tree.as_object()), None, &checkout)?
-        .checkout_tree(tree.as_object(), Some(&mut checkout))
-        .map_err(|err| git_err(OPERATION, err))?;
+    guarded_checkout(isolated, Some(tree.as_object()), None, &checkout)?.run(|| {
+        isolated
+            .checkout_tree(tree.as_object(), Some(&mut checkout))
+            .map_err(|err| git_err(OPERATION, err))
+    })?;
     let mut index = isolated.index().map_err(|err| git_err(OPERATION, err))?;
     index.read_tree(&tree).map_err(|err| git_err(OPERATION, err))?;
     if index.has_conflicts()
@@ -631,9 +633,9 @@ fn repick<J: StackOperationJournal + ?Sized>(
     isolated.cleanup_state().map_err(|err| git_err(OPERATION, err))?;
     let mut checkout = CheckoutBuilder::new();
     checkout.force().remove_untracked(true);
-    require_unfiltered_checkout(isolated, None, None, &checkout)?
-        .checkout_head(Some(&mut checkout))
-        .map_err(|err| git_err(OPERATION, err))?;
+    guarded_checkout(isolated, None, None, &checkout)?.run(|| {
+        isolated.checkout_head(Some(&mut checkout)).map_err(|err| git_err(OPERATION, err))
+    })?;
     let mut conflicted_paths =
         apply_pause_pick(isolated, line, intent.picked, intent.secondary_tip)?;
     if !conflicted_paths.is_empty()

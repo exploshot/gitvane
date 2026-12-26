@@ -123,6 +123,7 @@ fn map_lease_error(error: LeaseError) -> Error {
         }
         LeaseError::LedgerBusy => Error::RepositoryScopeBusy,
         LeaseError::Storage { detail } => ledger_storage_failure(detail),
+        LeaseError::HeldByOtherVersion { holders } => Error::StoreHeldByOtherVersion { holders },
         LeaseError::InvalidClock => {
             Error::Validation { reason: AGENT_LEASE_CLOCK_INVALID.to_string() }
         }

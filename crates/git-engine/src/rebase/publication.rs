@@ -469,19 +469,21 @@ fn checkout_rebase_tree(
         }
     }
     let nothing_inside = cone.as_ref().is_some_and(|(included, _)| included.is_empty());
-    let session_result: Result<Result<(), git2::Error>, Error> = if nothing_inside {
-        Ok(Ok(()))
+    let written = if nothing_inside {
+        Ok(())
     } else {
         with_clean_filters(source, GitEnvironmentPolicy::ScrubInherited, || {
-            Ok(require_unfiltered_checkout(source, Some(tree.as_object()), None, &checkout)?
-                .checkout_tree(tree.as_object(), Some(&mut checkout)))
+            guarded_checkout(source, Some(tree.as_object()), None, &checkout)?.run(|| {
+                source
+                    .checkout_tree(tree.as_object(), Some(&mut checkout))
+                    .map_err(|error| rebase_git_error(REBASE_CHECKOUT_STEP, error))
+            })
         })
     };
-    let result = session_result?;
     drop(checkout);
-    result.map_err(|error| {
+    written.map_err(|error| {
         if conflicting_paths.is_empty() {
-            rebase_git_error(REBASE_CHECKOUT_STEP, error)
+            error
         } else {
             checkout_collision_error(
                 REBASE_CHECKOUT_STEP,

@@ -169,6 +169,7 @@ impl RunServices {
             live_logs: Arc::new(LiveLogs::default()),
             idle_wakes: Arc::new(AsyncMutex::new(HashSet::new())),
             dispatch_backoff: Arc::new(AsyncMutex::new(DispatchBackoff::default())),
+            finishing: Arc::new(AtomicBool::new(false)),
             history_root: None,
             granted_only: false,
             paused_proofs: Arc::new(AsyncMutex::new(HashMap::new())),

@@ -429,3 +429,18 @@ fn restore_replaces_a_file_that_stands_in_place_of_a_tracked_directory() {
 
     assert_eq!(std::fs::read_to_string(fixture.path.join("d/f.txt")).unwrap(), "staged\n");
 }
+
+#[test]
+fn staging_under_a_filter_nobody_set_up_stores_the_text_as_git_does() {
+    let (directory, repository) = test_support::repository();
+    let root = directory.path();
+    std::fs::write(root.join(".gitattributes"), "*.ipynb filter=nbstripout\n").unwrap();
+    std::fs::write(root.join("notes.ipynb"), "As Typed\n").unwrap();
+
+    git_engine::stage_file(root.to_str().unwrap(), "notes.ipynb").unwrap();
+
+    let mut index = repository.index().unwrap();
+    index.read(true).unwrap();
+    let entry = index.get_path(std::path::Path::new("notes.ipynb"), 0).unwrap();
+    assert_eq!(repository.find_blob(entry.id).unwrap().content(), b"As Typed\n");
+}

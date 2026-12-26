@@ -90,6 +90,9 @@ fn hunks_cell(conflict: &MergeConflict) -> String {
         Some(ConflictSidesOnly::Unreadable { reason }) => {
             format!("unreadable: {}", sanitize(reason))
         }
+        Some(ConflictSidesOnly::StoredForm { driver }) => {
+            format!("shown as stored by filter {}: --ours or --theirs", sanitize(driver))
+        }
     }
 }
 

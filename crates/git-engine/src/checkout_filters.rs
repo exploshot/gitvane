@@ -20,14 +20,17 @@ use shared_errors::{CheckoutFilterRefusal, Error};
 use crate::{
     GitEnvironmentPolicy,
     agent_worktrees::active_checkout_filter,
-    external_filter::{cancellation, commit_index, finishing, with_clean_filters},
+    external_filter::{
+        FilterUse, cancellation, commit_index, finishing, with_clean_filters, with_filters,
+    },
     git_environment::select_repository_location,
     open_change::{IndexLock, OpenChange, is_ending},
     path_identity::{decode, encode},
     repository::{git_err, open_repository_path},
     status::edited_paths,
     worktree_update::{
-        Change, Changes, Version, bytes_path, is_gitlink, read_stat, update_worktree,
+        Change, Changes, Version, bytes_path, filter_failure, is_gitlink, read_stat,
+        update_worktree,
     },
 };
 
@@ -43,6 +46,7 @@ const IGNORE_CASE_KEY: &str = "core.ignorecase";
 const WORKTREE_REQUIRED: &str = "filtered checkout requires a working directory";
 const UNSUPPORTED_RECOVERY: &str = "filtered checkout path contains a symlink";
 const FILTER_COMMAND_KEYS: &str = "^filter\\..*\\.(smudge|process)$";
+const FILTER_SETTING_KEYS: &str = "^filter\\..*\\.(clean|smudge|process)$";
 const FILTERABLE_MODES: [git2::FileMode; 2] =
     [git2::FileMode::Blob, git2::FileMode::BlobExecutable];
 const NO_HEAD_ERRORS: [git2::ErrorCode; 2] =
@@ -77,13 +81,11 @@ pub fn require_unfiltered_checkout<'repo>(
         }
         true
     });
-    let mut attributes =
-        Index::new_ext(repo.object_format()).map_err(|error| git_err(OPERATION, error))?;
-    if let Some(index) = index {
-        for entry in index.iter() {
-            attributes.add(&entry).map_err(|error| git_err(OPERATION, error))?;
-        }
-    } else {
+    let mut attributes = match index {
+        Some(index) => attribute_index(repo, index)?,
+        None => Index::new_ext(repo.object_format()).map_err(|error| git_err(OPERATION, error))?,
+    };
+    if index.is_none() {
         let tree = match object {
             Some(object) => object.peel_to_tree(),
             None => repo.head().and_then(|head| head.peel_to_tree()),
@@ -131,6 +133,174 @@ pub fn require_unfiltered_checkout<'repo>(
         }
     }
     Ok(repo)
+}
+
+pub(crate) struct GuardedCheckout<'repo> {
+    repo: &'repo Repository,
+    changes: Option<Changes>,
+    also_written: Vec<(PathBuf, Oid)>,
+}
+
+pub(crate) fn guarded_checkout<'repo>(
+    repo: &'repo Repository,
+    object: Option<&Object<'_>>,
+    index: Option<&Index>,
+    checkout: &CheckoutBuilder<'_>,
+) -> Result<GuardedCheckout<'repo>, Error> {
+    let changes = with_clean_filters(repo, GitEnvironmentPolicy::ScrubInherited, || {
+        match require_unfiltered_checkout(repo, object, index, checkout) {
+            Err(Error::CheckoutFilterUnavailable {
+                reason: CheckoutFilterRefusal::Libgit2Checkout,
+                ..
+            }) => planned_changes(repo, object, index, checkout).map(Some),
+            gated => gated.map(|_| None),
+        }
+    })?;
+    Ok(GuardedCheckout { repo, changes, also_written: Vec::new() })
+}
+
+impl GuardedCheckout<'_> {
+    pub(crate) fn also_writing(mut self, also_written: Vec<(PathBuf, Oid)>) -> Self {
+        self.also_written = also_written;
+        self
+    }
+
+    pub(crate) fn run(self, write: impl FnOnce() -> Result<(), Error>) -> Result<(), Error> {
+        match self.changes {
+            None => write(),
+            Some(changes) => with_checkout_filters(self.repo, &changes, &self.also_written, write),
+        }
+    }
+}
+
+pub(crate) fn with_checkout_filters(
+    repo: &Repository,
+    changes: &Changes,
+    also_written: &[(PathBuf, Oid)],
+    write: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    restoring_on_failure(repo, changes, environment, also_written, || {
+        with_filters(repo, environment, FilterUse::Checkout, &|| Ok(()), write)
+            .map_err(filter_failure)
+    })?;
+    refresh_stamps(repo, changes.keys().map(Vec::as_slice));
+    Ok(())
+}
+
+// Without a fresh stamp every status runs the clean program again.
+pub(crate) fn refresh_stamps<'a>(repo: &Repository, paths: impl Iterator<Item = &'a [u8]>) {
+    let paths: Vec<String> = paths.map(encode).collect();
+    let refreshed = has_filter_commands(repo).and_then(|filtered| {
+        if filtered {
+            refresh_index(repo, GitEnvironmentPolicy::ScrubInherited, &paths)
+        } else {
+            Ok(())
+        }
+    });
+    if let Err(error) = refreshed {
+        tracing::warn!(%error, "file times were not refreshed");
+    }
+}
+
+fn attribute_index(repo: &Repository, index: &Index) -> Result<Index, Error> {
+    let mut copy =
+        Index::new_ext(repo.object_format()).map_err(|error| git_err(OPERATION, error))?;
+    for entry in index.iter() {
+        copy.add(&entry).map_err(|error| git_err(OPERATION, error))?;
+    }
+    Ok(copy)
+}
+
+fn planned_changes(
+    repo: &Repository,
+    object: Option<&Object<'_>>,
+    index: Option<&Index>,
+    checkout: &CheckoutBuilder<'_>,
+) -> Result<Changes, Error> {
+    let mut changes = Changes::new();
+    let Some(mut probe) = checkout.checkout_probe() else {
+        return Ok(changes);
+    };
+    let version = |file: git2::DiffFile<'_>| (file.id(), u32::from(file.mode()));
+    probe.notify_on(CheckoutNotificationType::UPDATED).notify(|_, path, baseline, target, _| {
+        if let Some(path) = path {
+            let change = Change { old: baseline.map(version), new: target.map(version) };
+            changes.insert(path.as_os_str().as_bytes().to_vec(), change);
+        }
+        true
+    });
+    let probed = match (object, index) {
+        (Some(object), _) => repo.checkout_tree(object, Some(&mut probe)),
+        (None, Some(index)) => {
+            repo.checkout_index(Some(&mut attribute_index(repo, index)?), Some(&mut probe))
+        }
+        (None, None) => repo.checkout_head(Some(&mut probe)),
+    };
+    drop(probe);
+    probed.map_err(|error| git_err(OPERATION, error))?;
+    add_removals(repo, object, index, &mut changes)?;
+    Ok(changes)
+}
+
+// libgit2 reports no removal to a checkout's notify callback, and a
+// failing program must leave removed files in place. NGG-4444.
+fn add_removals(
+    repo: &Repository,
+    object: Option<&Object<'_>>,
+    index: Option<&Index>,
+    changes: &mut Changes,
+) -> Result<(), Error> {
+    let target = match (object, index) {
+        (Some(object), _) => object.peel_to_tree(),
+        (None, None) => repo.head().and_then(|head| head.peel_to_tree()),
+        (None, Some(_)) => return Ok(()),
+    }
+    .map_err(|error| git_err(OPERATION, error))?;
+    let diff = repo
+        .diff_tree_to_index(Some(&target), None, None)
+        .map_err(|error| git_err(OPERATION, error))?;
+    for delta in diff.deltas().filter(|delta| delta.status() == git2::Delta::Added) {
+        let file = delta.new_file();
+        if let Some(path) = file.path_bytes() {
+            let change = Change { old: Some((file.id(), u32::from(file.mode()))), new: None };
+            changes.entry(path.to_vec()).or_insert(change);
+        }
+    }
+    Ok(())
+}
+
+// Runs the programs before a reference moves, so that a failing one
+// leaves everything as it was. NGG-4444.
+pub(crate) fn require_working_filters(repo: &Repository, from: Oid, to: Oid) -> Result<(), Error> {
+    let failed = |error| git_err(OPERATION, error);
+    if crate::agent_worktrees::is_managed_filter_worktree(repo)? {
+        let target = repo.find_object(to, None).map_err(failed)?;
+        let mut checkout = CheckoutBuilder::new();
+        checkout.force();
+        require_unfiltered_checkout(repo, Some(&target), None, &checkout)?;
+        return Ok(());
+    }
+    if !has_filter_commands(repo)? {
+        return Ok(());
+    }
+    let tree = |oid| repo.find_commit(oid).and_then(|commit| commit.tree()).map_err(failed);
+    let diff =
+        repo.diff_tree_to_tree(Some(&tree(from)?), Some(&tree(to)?), None).map_err(failed)?;
+    let environment = GitEnvironmentPolicy::ScrubInherited;
+    with_filters(repo, environment, FilterUse::Checkout, &|| Ok(()), || {
+        for delta in diff.deltas() {
+            let file = delta.new_file();
+            if let Some(path) = file.path()
+                && FILTERABLE_MODES.contains(&file.mode())
+            {
+                let blob = repo.find_blob(file.id()).map_err(failed)?;
+                repo.filter_to_worktree(path, &blob).map_err(failed)?;
+            }
+        }
+        Ok(())
+    })
+    .map_err(filter_failure)
 }
 
 pub(crate) fn requires_filters(repo: &Repository, object: &Object<'_>) -> Result<bool, Error> {
@@ -785,9 +955,16 @@ pub(crate) fn refresh_index(
 }
 
 pub(crate) fn has_filter_commands(repo: &Repository) -> Result<bool, Error> {
+    has_config_entry(repo, FILTER_COMMAND_KEYS)
+}
+
+pub(crate) fn has_filter_settings(repo: &Repository) -> Result<bool, Error> {
+    has_config_entry(repo, FILTER_SETTING_KEYS)
+}
+
+fn has_config_entry(repo: &Repository, pattern: &str) -> Result<bool, Error> {
     let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
-    let mut entries =
-        config.entries(Some(FILTER_COMMAND_KEYS)).map_err(|error| git_err(OPERATION, error))?;
+    let mut entries = config.entries(Some(pattern)).map_err(|error| git_err(OPERATION, error))?;
     Ok(entries.next().transpose().map_err(|error| git_err(OPERATION, error))?.is_some())
 }
 
@@ -808,6 +985,11 @@ pub(crate) fn spawn_filter(
     environment: GitEnvironmentPolicy,
     script: &OsStr,
 ) -> Result<Child, Error> {
+    let source = crate::rebase::private_clone_source(repo)?;
+    let repo = match &source {
+        Some(source) => source,
+        None => repo,
+    };
     filter_command(repo, environment, script)?.stderr(Stdio::piped()).spawn().map_err(io_error)
 }
 

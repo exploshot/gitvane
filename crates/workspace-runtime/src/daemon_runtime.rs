@@ -114,6 +114,10 @@ impl HostLifetime {
         self.finishing = true;
     }
 
+    pub fn is_finishing(&self) -> bool {
+        self.finishing
+    }
+
     pub fn ends(&mut self, connected: bool, working: bool) -> bool {
         if working || connected && !self.finishing {
             self.idle_checks = 0;

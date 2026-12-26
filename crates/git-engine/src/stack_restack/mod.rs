@@ -34,11 +34,12 @@ use pause::{
 use refs::{
     BranchMove, abort_ref_residue_present, backup_ref, base_ref, branch_ref, branch_tip,
     cancelled_ref, carry_ref, checked_out_branches, delete_abort_refs, delete_backups,
-    delete_provisional, delete_ref, delete_repause_intent, delete_restore_scope, move_branches,
-    pick_ref, provisional_targets, ref_tip, refresh_checkouts, refresh_stale_checkouts,
-    require_clean_checkouts, require_no_stale_checkouts, require_present_checkouts, require_tip,
-    restore_point, restore_ref, secondary_ref, stage_provisional, stale_checkouts, tip_mismatch,
-    write_backups, write_cancelled_pause, write_restore_point,
+    delete_provisional, delete_ref, delete_repause_intent, delete_restore_scope, move_and_refresh,
+    move_branches, pick_ref, provisional_targets, ref_tip, refresh_checkouts,
+    refresh_stale_checkouts, require_clean_checkouts, require_no_stale_checkouts,
+    require_present_checkouts, require_tip, restore_point, restore_ref, secondary_ref,
+    stage_provisional, stale_checkouts, tip_mismatch, write_backups, write_cancelled_pause,
+    write_restore_point,
 };
 pub(crate) use refs::{stale_checkouts_refreshable, validate_operation_id};
 pub(crate) use replay::advanced_fork;
@@ -537,10 +538,8 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
     if let Err(error) = session.move_refs(&publishable, &checkouts) {
         return session.recover_failed_apply_move(error, pauses, &publishable, &checkouts);
     }
-    let operation = session.conclude(pauses, &stops, None, None, |session| {
-        refresh_checkouts(&checkouts)?;
-        session.mark_applied(&moves)
-    })?;
+    let operation =
+        session.conclude(pauses, &stops, None, None, |session| session.mark_applied(&moves))?;
     match suspended {
         Some(_) if matches!(operation.state, StackOperationState::Paused { .. }) => {
             Err(rejected(StackRejection::RestackCancelled {
@@ -667,7 +666,6 @@ pub fn abort_restack<J: StackOperationJournal + ?Sized>(
     }
     let checkouts = checked_out_branches(context.repo_path, &move_names(&restores))?;
     session.move_refs(&restores, &checkouts)?;
-    refresh_checkouts(&checkouts)?;
     for (branch_name, original) in &originals {
         require_tip(&session.repository, branch_name, *original)?;
     }
@@ -781,8 +779,7 @@ pub fn restore_stack_backup(
     let stale_tips = stale_restore_tips(&plan);
     let settled = checked_out_branches(repo_path, &stale_tips.keys().copied().collect())?;
     require_no_stale_checkouts(&settled, &stale_tips)?;
-    move_branches(&repository, &moves)?;
-    refresh_checkouts(&moving)?;
+    move_and_refresh(&repository, &moves, &moving)?;
     Ok(StackBackupRestore {
         operation_id: operation.id.clone(),
         stack_id: validated.stack().id.clone(),
@@ -1453,7 +1450,6 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         }
         pauses.extend(fresh);
         self.conclude(pauses, stops, repaused_branch, cancelled_branch, |session| {
-            refresh_checkouts(&checkouts)?;
             session.mark_applied(&moves)?;
             match &settled_site {
                 Some(branch_name) => pause::remove(
@@ -1493,7 +1489,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         checkouts: &[refs::CheckedOutBranch],
     ) -> Result<(), Error> {
         require_clean_checkouts(checkouts, moves)?;
-        move_branches(&self.repository, moves)
+        move_and_refresh(&self.repository, moves, checkouts)
     }
 
     fn recover_failed_apply_move(

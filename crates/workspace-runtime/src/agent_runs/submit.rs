@@ -124,6 +124,7 @@ impl RunServices {
                         | AgentRunError::ForkConfirmationRequired { .. }
                 } | Error::RepositoryLeaseBusy { .. }
                     | Error::RepositoryScopeBusy
+                    | Error::StoreHeldByOtherVersion { .. }
             )
         {
             return Ok(());

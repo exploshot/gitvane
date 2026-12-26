@@ -181,6 +181,32 @@ fn migration_refuses_while_another_handle_is_open() {
 }
 
 #[test]
+fn an_older_program_holding_the_data_is_named_instead_of_busy() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = engine_file(&directory);
+    engine_format::set_format(&path, ENGINE_FORMAT - 1);
+    let _held = Database::builder()
+        .set_concurrency_mode(redb::ConcurrencyMode::MultiWriter)
+        .open(&path)
+        .expect("raw holder");
+    let mut older = std::process::Command::new("sleep").arg("60").spawn().expect("older program");
+    let peers = path.with_extension("peers");
+    std::fs::create_dir(&peers).expect("peers");
+    let record = peers.join(format!("{}.json", older.id()));
+    std::fs::write(&record, b"{}").expect("record");
+    let lock = File::create(record.with_extension("lock")).expect("lock file");
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockShared).expect("lock");
+    let refused = Engine::open(&path, DEFAULT_COMMIT_LIMITS).err().expect("refused").to_string();
+    drop(lock);
+    let gone = Engine::open(&path, DEFAULT_COMMIT_LIMITS).err().expect("still held");
+    older.kill().expect("kill");
+    older.wait().expect("wait");
+    assert!(refused.contains("another version of GitVane"), "{refused}");
+    assert!(refused.contains(&format!("sleep (process {})", older.id())), "{refused}");
+    assert!(matches!(gone, Error::StoreBusy { .. }), "{gone}");
+}
+
+#[test]
 fn export_then_import_round_trips_every_record() {
     let directory = tempfile::tempdir().expect("tempdir");
     let source = Engine::open(&engine_file(&directory), DEFAULT_COMMIT_LIMITS).expect("open");

@@ -735,6 +735,7 @@ fn apply(
     if let Err(error) = transaction.finish() {
         return Err(rollback(error, &checkout, config.as_ref(), &repo));
     }
+    checkout.release_and_refresh(&repo);
     let kept_stash = if entry.message.kind == UndoKind::Checkout {
         entry
             .message

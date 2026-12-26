@@ -1117,6 +1117,9 @@ fn clearing_a_mark_lets_the_stash_take_the_change_but_a_sparse_mark_stays() {
             "{error:?}"
         );
     }
-    assert!(listed().starts_with('S'));
+    let index = Repository::open(root).unwrap().index().unwrap();
+    let entry = index.get_path(Path::new(README_FILE), 0).unwrap();
+    let sparse = git2::IndexEntryExtendedFlag::SKIP_WORKTREE.bits();
+    assert_eq!(entry.flags_extended & sparse, sparse);
     assert_eq!(fixture.read_readme(), WORKTREE_BODY);
 }

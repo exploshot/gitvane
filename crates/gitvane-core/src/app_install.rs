@@ -680,7 +680,9 @@ pub fn recover_update(start: &Starting<'_>) -> Result<Startup> {
 fn busy(error: &Error) -> bool {
     matches!(
         error,
-        Error::StoreBusy { .. } | Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }
+        Error::StoreBusy { .. }
+            | Error::StoreHeldByOtherVersion { .. }
+            | Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }
     )
 }
 

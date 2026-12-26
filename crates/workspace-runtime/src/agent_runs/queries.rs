@@ -7,12 +7,16 @@ use shared_types::companion::without_phone_origin;
 const MAX_PHONE_FINGERPRINT_BYTES: usize = 64;
 
 impl RunServices {
-    pub async fn has_running_work(&self) -> Result<bool> {
+    pub async fn has_running_work(&self, finishing: bool) -> Result<bool> {
+        self.finishing.fetch_or(finishing, Ordering::AcqRel);
         let Ok(_dispatch) = self.dispatch_lock.try_lock() else {
             return Ok(true);
         };
         if !self.live.lock().await.is_empty() {
             return Ok(true);
+        }
+        if finishing {
+            return Ok(false);
         }
         let mut cursor = None;
         loop {

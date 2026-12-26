@@ -1,6 +1,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    time::{Duration, SystemTime},
 };
 use test_support::commit_blob_tree;
 
@@ -26,6 +27,7 @@ const REBASE_SESSION_FILE: &str = "ngg-rebase-session.json";
 const INTEGRATION_SESSION_FILE: &str = "gitvane-branch-integration.json";
 const DAMAGED_WORKTREE: &str = "damaged-integration";
 const DAMAGED_MARKER: &str = "{damaged";
+const INDEX_DATE_LEAD: Duration = Duration::from_secs(2);
 
 struct Fixture {
     directory: TempDir,
@@ -92,11 +94,15 @@ impl Fixture {
     }
 
     fn start_rebase(&self, active_source: bool) -> RebaseConflict {
-        let main = self.conflicting_main();
+        self.rebase_onto(self.conflicting_main(), active_source)
+    }
+
+    fn rebase_onto(&self, main: Oid, active_source: bool) -> RebaseConflict {
         if active_source {
             self.repository.set_head(FEATURE).expect("source checkout");
         }
         checkout(&self.repository);
+        date_index_after_its_files(&self.repository);
         let request = self.request(MAIN, main, BranchIntegrationOperation::Rebase);
         let BranchIntegrationOutcome::Conflicted {
             worktree_path,
@@ -896,4 +902,309 @@ fn a_stopped_integration_records_the_files_without_conflict_too() {
 
     let recorded = fixture.repository.revparse_single("AUTO_MERGE").unwrap().peel_to_tree();
     assert!(recorded.unwrap().get_name(OTHER).is_some());
+}
+
+#[test]
+fn a_conflicting_merge_runs_the_filter_program_and_a_failing_one_keeps_everything() {
+    const ASSET: &str = "asset.bin";
+    for fails in [false, true] {
+        let fixture = Fixture::new();
+        let repository = &fixture.repository;
+        let feature_files = [(FILE, FEATURE_CONTENT), (ASSET, "one\n")];
+        let feature = commit(repository, FEATURE, &[fixture.feature], &feature_files, "asset");
+        let main = fixture.conflicting_main();
+        checkout(repository);
+        test_support::configure_upper_filter(repository, "*.bin");
+        if fails {
+            test_support::break_upper_filter(repository);
+        }
+        let request = BranchIntegrationRequest {
+            expected_source_oid: feature.to_string(),
+            ..fixture.request(MAIN, main, BranchIntegrationOperation::Merge)
+        };
+
+        let outcome = fixture.integrate(&request);
+
+        assert_eq!(tip(repository, MAIN), main);
+        if fails {
+            let failed = outcome.expect_err("failing filter");
+            assert!(failed.to_string().contains("filter 'upper'"), "{failed}");
+            assert_eq!(repository.state(), git2::RepositoryState::Clean);
+            assert!(!repository.index().expect("index").has_conflicts());
+            assert_eq!(fs::read_to_string(fixture.path.join(FILE)).expect("file"), MAIN_CONTENT);
+            assert!(!fixture.path.join(ASSET).exists());
+        } else {
+            let outcome = outcome.expect("conflict outcome");
+            assert!(matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }));
+            let asset = fs::read_to_string(fixture.path.join(ASSET)).expect("asset");
+            assert_eq!(asset, "ONE\n");
+        }
+    }
+}
+
+#[test]
+fn a_rebase_runs_the_filter_program_and_a_failing_one_keeps_the_checkout() {
+    const ASSET: &str = "asset.bin";
+    for fails in [false, true] {
+        let fixture = Fixture::new();
+        let repository = &fixture.repository;
+        let main_files = [(FILE, MAIN_CONTENT), (ASSET, "one\n")];
+        let main = commit(repository, MAIN, &[fixture.base], &main_files, "main");
+        test_support::configure_upper_filter(repository, "*.bin");
+        let RebaseConflict { request, worktree_path, source_path, pause, .. } =
+            fixture.rebase_onto(main, true);
+        let conflicts = git_engine::get_branch_integration_conflicts(
+            fixture.path(),
+            Some(&source_path),
+            &worktree_path,
+            &request,
+            Some(&pause),
+        )
+        .expect("conflicts");
+        git_engine::resolve_branch_integration_conflicts(
+            fixture.path(),
+            Some(&source_path),
+            &worktree_path,
+            &request,
+            Some(&pause),
+            &[ConflictResolution {
+                workdir_oid: conflicts[0].workdir_oid.clone(),
+                path: FILE.to_owned(),
+                choice: ConflictResolutionChoice::Theirs,
+            }],
+        )
+        .expect("resolve");
+        if fails {
+            test_support::break_upper_filter(repository);
+        }
+
+        let outcome = git_engine::continue_branch_integration_rebase(
+            fixture.path(),
+            &source_path,
+            &request,
+            pause,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
+        );
+
+        if fails {
+            let failed = outcome.expect_err("failing filter");
+            assert!(failed.to_string().contains("filter 'upper'"), "{failed}");
+            assert_eq!(tip(repository, FEATURE), fixture.feature);
+            assert_eq!(tip(repository, MAIN), main);
+            let file = fs::read_to_string(fixture.path.join(FILE)).expect("file");
+            assert_eq!(file, FEATURE_CONTENT);
+            assert!(!fixture.path.join(ASSET).exists());
+            let mut index = repository.index().expect("index");
+            index.read(true).expect("reread");
+            assert!(index.get_path(Path::new(ASSET), 0).is_none());
+        } else {
+            assert!(matches!(outcome, Ok(BranchIntegrationOutcome::Applied { .. })), "{outcome:?}");
+            let asset = fs::read_to_string(fixture.path.join(ASSET)).expect("asset");
+            assert_eq!(asset, "ONE\n");
+        }
+    }
+}
+
+#[test]
+fn a_filtered_file_in_the_private_clone_offers_only_the_sides() {
+    for (configured_before, configured_later) in [(true, false), (false, true), (false, false)] {
+        let fixture = Fixture::new();
+        let repository = &fixture.repository;
+        let main = fixture.conflicting_main();
+        let info = repository.path().join("info");
+        fs::create_dir_all(&info).expect("info directory");
+        fs::write(info.join("attributes"), format!("{FILE} filter=upper\n")).expect("attributes");
+        if configured_before {
+            test_support::configure_upper_filter(repository, FILE);
+        }
+        let RebaseConflict { request, worktree_path, source_path, pause, .. } =
+            fixture.rebase_onto(main, true);
+        if configured_later {
+            test_support::configure_upper_filter(repository, FILE);
+        }
+        let conflicts = git_engine::get_branch_integration_conflicts(
+            fixture.path(),
+            Some(&source_path),
+            &worktree_path,
+            &request,
+            Some(&pause),
+        )
+        .expect("conflicts");
+        let resolve = |choice| {
+            git_engine::resolve_branch_integration_conflicts(
+                fixture.path(),
+                Some(&source_path),
+                &worktree_path,
+                &request,
+                Some(&pause),
+                &[ConflictResolution {
+                    workdir_oid: conflicts[0].workdir_oid.clone(),
+                    path: FILE.to_owned(),
+                    choice,
+                }],
+            )
+        };
+        let typed = ConflictResolutionChoice::Merged { content: b"TYPED BY HAND\n".to_vec() };
+        if configured_later {
+            let refused = resolve(ConflictResolutionChoice::Theirs).expect_err("no settings");
+            assert!(refused.to_string().contains("filter 'upper'"), "{refused}");
+            continue;
+        }
+        if configured_before {
+            assert!(conflicts[0].editor.is_none(), "{conflicts:?}");
+            let marked = git_engine::stage_file(&worktree_path, FILE).expect_err("edited form");
+            assert!(marked.to_string().contains("filter 'upper'"), "{marked}");
+            let refused = resolve(typed).expect_err("merged text");
+            assert!(refused.to_string().contains("filter 'upper'"), "{refused}");
+            resolve(ConflictResolutionChoice::Theirs).expect("theirs");
+        } else {
+            resolve(typed).expect("merged text");
+        }
+        let proceed = || {
+            git_engine::continue_branch_integration_rebase(
+                fixture.path(),
+                &source_path,
+                &request,
+                pause.clone(),
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                git_engine::StructuralPolicy::Enabled,
+            )
+        };
+        if configured_before {
+            let file = Path::new(&worktree_path).join(FILE);
+            fs::write(&file, "edited\n").expect("unstaged edit");
+            let refused = proceed().expect_err("unstaged edit");
+            assert!(refused.to_string().contains(FILE), "{refused}");
+            fs::write(&file, "FEATURE\n").expect("undo the edit");
+        }
+        proceed().expect("continue");
+        let tree = repository.find_commit(tip(repository, FEATURE)).expect("tip").tree();
+        let entry = tree.expect("tree").get_path(Path::new(FILE)).expect("file");
+        let blob = repository.find_blob(entry.id()).expect("blob");
+        let stored: &[u8] =
+            if configured_before { FEATURE_CONTENT.as_bytes() } else { b"TYPED BY HAND\n" };
+        assert_eq!(blob.content(), stored);
+    }
+}
+
+#[test]
+fn a_filter_with_new_output_on_every_run_finishes_a_conflicted_rebase() {
+    let fixture = Fixture::new();
+    let repository = &fixture.repository;
+    let main = fixture.conflicting_main();
+    test_support::configure_upper_filter(repository, FILE);
+    let mut config = repository.config().expect("config");
+    let salted = "tr A-Z a-z; echo nonce $(od -An -N8 -tx1 /dev/urandom)";
+    config.set_str("filter.upper.clean", salted).expect("clean");
+    config.set_str("filter.upper.smudge", "grep -v '^nonce' | tr a-z A-Z").expect("smudge");
+    let RebaseConflict { request, worktree_path, source_path, pause, .. } =
+        fixture.rebase_onto(main, true);
+    let conflicts = git_engine::get_branch_integration_conflicts(
+        fixture.path(),
+        Some(&source_path),
+        &worktree_path,
+        &request,
+        Some(&pause),
+    )
+    .expect("conflicts");
+    git_engine::resolve_branch_integration_conflicts(
+        fixture.path(),
+        Some(&source_path),
+        &worktree_path,
+        &request,
+        Some(&pause),
+        &[ConflictResolution {
+            workdir_oid: conflicts[0].workdir_oid.clone(),
+            path: FILE.to_owned(),
+            choice: ConflictResolutionChoice::Theirs,
+        }],
+    )
+    .expect("theirs");
+    date_index_after_its_files(&Repository::open(&worktree_path).expect("clone"));
+
+    git_engine::continue_branch_integration_rebase(
+        fixture.path(),
+        &source_path,
+        &request,
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("continue");
+
+    let tree = repository.find_commit(tip(repository, FEATURE)).expect("tip").tree();
+    let entry = tree.expect("tree").get_path(Path::new(FILE)).expect("file");
+    let blob = repository.find_blob(entry.id()).expect("blob");
+    assert!(blob.content().starts_with(FEATURE_CONTENT.as_bytes()));
+}
+
+fn date_index_after_its_files(repository: &Repository) {
+    let index =
+        fs::File::options().write(true).open(repository.path().join("index")).expect("index file");
+    index.set_modified(SystemTime::now() + INDEX_DATE_LEAD).expect("index date");
+}
+
+#[test]
+fn lfs_content_stored_in_the_private_clone_outlives_it() {
+    const ASSET: &str = "asset.bin";
+    let mut fixture = Fixture::new();
+    let repository = &fixture.repository;
+    let feature_files = [(FILE, FEATURE_CONTENT), (ASSET, "feature asset\n")];
+    let feature = commit(repository, FEATURE, &[fixture.feature], &feature_files, "asset");
+    repository.set_head_detached(fixture.base).expect("neither side checked out");
+    checkout(repository);
+    let main_files = [(FILE, BASE_CONTENT), (ASSET, "main asset\n")];
+    let main = commit(repository, MAIN, &[fixture.base], &main_files, "main asset");
+    let info = repository.path().join("info");
+    fs::create_dir_all(&info).expect("info directory");
+    fs::write(info.join("attributes"), "*.bin filter=lfs\n").expect("attributes");
+    let mut config = repository.config().expect("config");
+    config.set_str("filter.lfs.clean", "git-lfs clean -- %f").expect("clean");
+    config.set_str("filter.lfs.smudge", "git-lfs smudge -- %f").expect("smudge");
+    config.set_bool("filter.lfs.required", true).expect("required");
+    fixture.feature = feature;
+    let repository = &fixture.repository;
+
+    let RebaseConflict { request, worktree_path, source_path, pause, .. } =
+        fixture.rebase_onto(main, false);
+    let conflicts = git_engine::get_branch_integration_conflicts(
+        fixture.path(),
+        Some(&source_path),
+        &worktree_path,
+        &request,
+        Some(&pause),
+    )
+    .expect("conflicts");
+    git_engine::resolve_branch_integration_conflicts(
+        fixture.path(),
+        Some(&source_path),
+        &worktree_path,
+        &request,
+        Some(&pause),
+        &[ConflictResolution {
+            workdir_oid: conflicts[0].workdir_oid.clone(),
+            path: ASSET.to_owned(),
+            choice: ConflictResolutionChoice::Theirs,
+        }],
+    )
+    .expect("theirs");
+    git_engine::continue_branch_integration_rebase(
+        fixture.path(),
+        &source_path,
+        &request,
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("continue");
+
+    assert!(!Path::new(&worktree_path).exists(), "the private clone is gone");
+    let tree = repository.find_commit(tip(repository, FEATURE)).expect("tip").tree();
+    let entry = tree.expect("tree").get_path(Path::new(ASSET)).expect("asset");
+    let pointer = repository.find_blob(entry.id()).expect("blob");
+    let pointer = String::from_utf8(pointer.content().to_vec()).expect("pointer text");
+    let oid = pointer.lines().find_map(|line| line.strip_prefix("oid sha256:")).expect("oid");
+    let object = repository.path().join("lfs/objects").join(&oid[0..2]).join(&oid[2..4]).join(oid);
+    assert_eq!(fs::read(object).expect("stored object"), b"feature asset\n");
 }

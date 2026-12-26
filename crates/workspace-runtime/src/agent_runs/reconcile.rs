@@ -433,7 +433,7 @@ impl RunServices {
 
     pub(super) async fn drain_queue(&self) -> Result<(bool, bool)> {
         let _dispatch = self.dispatch_lock.lock().await;
-        if Arc::strong_count(&self.queue_lifetime) == 1 {
+        if Arc::strong_count(&self.queue_lifetime) == 1 || self.finishing.load(Ordering::Acquire) {
             return Ok((false, false));
         }
         Box::pin(self.drain_queue_locked(None)).await
@@ -586,7 +586,15 @@ impl RunServices {
             let run_id = record.run.run_id;
             let dispatched =
                 Box::pin(self.try_dispatch_locked(record.run, launch, &in_flight_admissions)).await;
+            let mut held_too_long = false;
             match &dispatched {
+                Err(Error::StoreHeldByOtherVersion { holders }) => {
+                    held_too_long = self.dispatch_backoff.lock().await.record_held(
+                        run_id,
+                        tokio::time::Instant::now(),
+                        holders,
+                    );
+                }
                 Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { owner, .. } })
                     if *owner != format!("{RUN_OWNER_PREFIX}{run_id}") =>
                 {
@@ -627,6 +635,17 @@ impl RunServices {
                 ) => {
                     pending = true;
                     continue;
+                }
+                Err(error @ Error::StoreHeldByOtherVersion { .. }) => {
+                    if !held_too_long {
+                        pending = true;
+                        continue;
+                    }
+                    let failure = RunFailure::Validation { reason: error.to_string() };
+                    self.fail_queued(run_id, failure).await?;
+                    if submitted_run == Some(run_id) {
+                        return Err(error);
+                    }
                 }
                 Err(
                     error @ Error::AgentRun {

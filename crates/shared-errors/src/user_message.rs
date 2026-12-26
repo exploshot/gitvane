@@ -62,7 +62,8 @@ impl Error {
             Self::MicroVmRefused { .. }
             | Self::SubtreeUpstreamShared { .. }
             | Self::PeerDatabaseNewer { .. }
-            | Self::DaemonDatabaseNewer { .. } => self.to_string(),
+            | Self::DaemonDatabaseNewer { .. }
+            | Self::StoreHeldByOtherVersion { .. } => self.to_string(),
             Self::RemoteCall { code, .. } if *code == PEER_DATABASE_NEWER_CODE => self.to_string(),
             Self::SettingsFile { line: Some(line), .. } if audience == MessageAudience::Remote => {
                 format!("{SETTINGS_FILE_INVALID_MESSAGE} ({}) at line {line}", self.code())

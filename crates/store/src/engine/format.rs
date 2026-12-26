@@ -24,6 +24,7 @@ use super::{
     late_review_delivery_migration::introduce_late_review_deliveries,
     mcp_approval_time_migration::append_absent_mcp_approval_time,
     multiplan_goal_migration::append_absent_multiplan_goal,
+    peer_metrics::PeerDirectory,
     preview_place_migration::introduce_preview_places,
     pull_request_conflict_attempts_migration::append_zero_conflict_attempts,
     pull_request_refresh_facts_migration::backfill_pull_request_refresh_facts,
@@ -47,6 +48,7 @@ pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 const BACKUP_SUFFIX: &str = ".bak";
 const BACKUP_STAGING_SUFFIX: &str = ".backup.partial";
 const FORMAT_MARKER_SUFFIX: &str = ".format";
+const HOLDERS_UNKNOWN: &str = "who holds the store could not be read";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MigrationBackup {
@@ -226,7 +228,10 @@ pub(super) fn migrate(
     backup: MigrationBackup,
 ) -> Result<Database, Error> {
     database.close().map_err(store_err("close", ENGINE_SUBJECT))?;
-    let exclusive = open_database(path, ConcurrencyMode::ExclusiveWriter)?;
+    let exclusive = match open_database(path, ConcurrencyMode::ExclusiveWriter) {
+        Err(busy @ Error::StoreBusy { .. }) => return Err(held_or_busy(path, target, busy)),
+        opened => opened?,
+    };
     if let Some(from) = stored_format(&exclusive)?.filter(|stored| *stored < target) {
         if backup == MigrationBackup::Retain {
             transfer::backup(&exclusive, &backup_staging_path(path), &backup_path(path))?;
@@ -252,6 +257,23 @@ pub(super) fn migrate(
     }
     exclusive.close().map_err(store_err("close", ENGINE_SUBJECT))?;
     open_database(path, ConcurrencyMode::MultiWriter)
+}
+
+fn held_or_busy(path: &Path, target: u32, busy: Error) -> Error {
+    match older_holders(path, target) {
+        Ok(Some(holders)) => Error::StoreHeldByOtherVersion { holders },
+        Ok(None) => busy,
+        Err(error) => {
+            eprintln!("{HOLDERS_UNKNOWN}: {error}");
+            busy
+        }
+    }
+}
+
+fn older_holders(path: &Path, target: u32) -> Result<Option<String>, Error> {
+    let others = PeerDirectory::beside(path).other_programs()?;
+    let outdated = probe_engine_format(path)?.is_some_and(|found| found < target);
+    Ok((outdated && !others.is_empty()).then(|| others.join(", ")))
 }
 
 pub(super) fn sync_containing_directory(path: &Path, operation: &'static str) -> Result<(), Error> {

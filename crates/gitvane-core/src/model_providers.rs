@@ -23,6 +23,7 @@ use std::ffi::OsString;
 use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use store::antigravity::AntigravityAccountDisk;
@@ -627,18 +628,19 @@ fn account_view(
 
 struct SignInAnswer {
     asked: std::time::Instant,
+    round: u64,
     answer: Result<agents::VendorSignIn>,
 }
 
+static SIGN_IN_ROUND: AtomicU64 = AtomicU64::new(0);
 static SIGN_IN_ANSWERS: OnceLock<Mutex<HashMap<PathBuf, SignInAnswer>>> = OnceLock::new();
 
 fn sign_in_answers() -> Result<std::sync::MutexGuard<'static, HashMap<PathBuf, SignInAnswer>>> {
     SIGN_IN_ANSWERS.get_or_init(|| Mutex::new(HashMap::new())).lock().map_err(|_| login_error())
 }
 
-pub fn forget_sign_ins() -> Result<()> {
-    sign_in_answers()?.clear();
-    Ok(())
+pub fn forget_sign_ins() {
+    SIGN_IN_ROUND.fetch_add(1, Ordering::Relaxed);
 }
 
 fn claude_sign_in_state(
@@ -648,10 +650,15 @@ fn claude_sign_in_state(
     fresh: bool,
 ) -> Result<agents::VendorSignIn> {
     let mut answers = sign_in_answers()?;
+    let round = SIGN_IN_ROUND.load(Ordering::Relaxed);
     let signing_in = !fresh
         && login_lock()?.values().any(|job| job.status.phase == ModelProviderLoginPhase::Running);
     match answers.get(directory) {
-        Some(known) if !fresh && (signing_in || known.asked.elapsed() < SIGN_IN_ANSWER_AGE) => {
+        Some(known)
+            if !fresh
+                && (signing_in
+                    || (known.round == round && known.asked.elapsed() < SIGN_IN_ANSWER_AGE)) =>
+        {
             return known.answer.clone();
         }
         None if signing_in => return Err(Error::ModelProviderLoginBusy),
@@ -659,7 +666,7 @@ fn claude_sign_in_state(
     }
     let answer = agents::claude_sign_in(program, profile_root, directory);
     let asked = std::time::Instant::now();
-    answers.insert(directory.to_path_buf(), SignInAnswer { asked, answer: answer.clone() });
+    answers.insert(directory.to_path_buf(), SignInAnswer { asked, round, answer: answer.clone() });
     answer
 }
 

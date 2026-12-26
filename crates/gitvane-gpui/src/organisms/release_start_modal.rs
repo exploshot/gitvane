@@ -86,7 +86,7 @@ pub fn release_start_modal(
         focus,
     };
     let sections = ModalSections {
-        header: modal_bar().child(section_title(copy::RELEASE_TITLE)),
+        header: modal_bar().child(section_title(copy::RELEASE_FLOW_TITLE)),
         toolbar: div(),
         body: div().flex_1().min_h_0().child(body.scroll_y_fit(RELEASE_BODY_ID)),
         footer,

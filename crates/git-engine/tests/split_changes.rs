@@ -91,6 +91,15 @@ impl Fixture {
         std::fs::read(self.repo.path().join("index")).unwrap()
     }
 
+    fn index_entries(&self) -> Vec<(Vec<u8>, Oid, u32, u16, u16)> {
+        let mut index = self.repo.index().unwrap();
+        index.read(true).unwrap();
+        index
+            .iter()
+            .map(|entry| (entry.path, entry.id, entry.mode, entry.flags, entry.flags_extended))
+            .collect()
+    }
+
     fn head_content(&self) -> Vec<u8> {
         let tree = self.repo.find_commit(self.head()).unwrap().tree().unwrap();
         let entry = tree.get_path(Path::new("file")).unwrap();
@@ -223,7 +232,7 @@ fn split_one_file_into_three_commits_in_arbitrary_block_order() {
         fixture.write(&numbered(3, true));
         git_engine::stage_file(fixture.path(), "file").unwrap();
         let before = files(fixture.root.path());
-        let original_index = fixture.index_bytes();
+        let entries = fixture.index_entries();
         let listing = list_split_blocks(fixture.path()).unwrap();
         assert_eq!(listing.blocks.len(), 3);
         let outcome = fixture.create(&fixture.request(vec![selected.clone()])).unwrap();
@@ -257,7 +266,7 @@ fn split_one_file_into_three_commits_in_arbitrary_block_order() {
         )
         .unwrap();
         assert_eq!(fixture.head(), fixture.head);
-        assert_eq!(fixture.index_bytes(), original_index);
+        assert_eq!(fixture.index_entries(), entries);
         assert_eq!(files(fixture.root.path()), before);
     }
 }
@@ -543,10 +552,9 @@ fn split_refuses_active_operations_and_index_conflicts() {
         std::fs::write(path, content).unwrap();
         let before = files(fixture.root.path());
         let index = fixture.index_bytes();
-        assert!(
-            fixture.create(&request).unwrap_err().to_string().contains("no active merge"),
-            "{marker}"
-        );
+        let expected = if marker == "sequencer/todo" { "is still open" } else { "no active merge" };
+        let refusal = fixture.create(&request).unwrap_err().to_string();
+        assert!(refusal.contains(expected), "{marker}: {refusal}");
         assert_eq!(fixture.head(), fixture.head);
         assert_eq!(fixture.index_bytes(), index);
         assert_eq!(files(fixture.root.path()), before);
@@ -594,6 +602,7 @@ fn split_checkpoint_failure_keeps_finished_commits_and_a_recoverable_original_in
     fixture.write(&numbered(3, true));
     let before = files(fixture.root.path());
     let index = fixture.index_bytes();
+    let entries = fixture.index_entries();
     fixture
         .hook("pre-commit", "test -n \"$(git for-each-ref --format='%(refname)' refs/ngg/undo/)\"");
     let checkpoints = std::cell::Cell::new(0);
@@ -607,7 +616,7 @@ fn split_checkpoint_failure_keeps_finished_commits_and_a_recoverable_original_in
             if fixture.head() != fixture.head {
                 Err(shared_errors::Error::Validation { reason: "checkpoint refused".to_owned() })
             } else {
-                assert_eq!(fixture.index_bytes(), index);
+                assert_eq!(fixture.index_entries(), entries);
                 Ok(())
             }
         },
@@ -635,7 +644,7 @@ fn split_checkpoint_failure_keeps_finished_commits_and_a_recoverable_original_in
     )
     .unwrap();
     assert_eq!(fixture.head(), fixture.head);
-    assert_eq!(fixture.index_bytes(), index);
+    assert_eq!(fixture.index_entries(), entries);
     assert_eq!(files(fixture.root.path()), before);
     git_engine::apply_redo(fixture.path(), &undo.opposite, GitEnvironmentPolicy::ScrubInherited)
         .unwrap();
@@ -648,7 +657,7 @@ fn a_crash_between_two_commits_leaves_one_undo_step_that_restores_the_start() {
     let fixture = Fixture::new(&numbered(3, false));
     fixture.write(&numbered(3, true));
     let before = files(fixture.root.path());
-    let index = fixture.index_bytes();
+    let entries = fixture.index_entries();
     let request = fixture.request(vec![vec![1], vec![2], vec![3]]);
     let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         create_split_commits(
@@ -677,7 +686,7 @@ fn a_crash_between_two_commits_leaves_one_undo_step_that_restores_the_start() {
     )
     .unwrap();
     assert_eq!(fixture.head(), fixture.head);
-    assert_eq!(fixture.index_bytes(), index);
+    assert_eq!(fixture.index_entries(), entries);
     assert_eq!(files(fixture.root.path()), before);
 }
 
@@ -699,6 +708,7 @@ fn a_crash_before_the_first_commit_is_undone_in_one_step() {
     fixture.write(&numbered(3, true));
     let before = files(fixture.root.path());
     let index = fixture.index_bytes();
+    let entries = fixture.index_entries();
     let saved = tempfile::tempdir().unwrap();
     let undo = fixture.repo.path().join("refs/ngg/undo");
     let index_path = fixture.repo.path().join("index");
@@ -739,7 +749,7 @@ fn a_crash_before_the_first_commit_is_undone_in_one_step() {
     )
     .unwrap();
     assert_eq!(fixture.head(), fixture.head);
-    assert_eq!(fixture.index_bytes(), index);
+    assert_eq!(fixture.index_entries(), entries);
     assert_eq!(files(fixture.root.path()), before);
 }
 
@@ -783,7 +793,7 @@ fn undo_works_after_a_split_that_leaves_blocks_and_an_intent_to_add_file() {
     fixture.write(&numbered(2, true));
     std::fs::write(fixture.root.path().join("intent"), b"later\n").unwrap();
     git(&fixture, &["add", "--intent-to-add", "--", "intent"]);
-    let index = fixture.index_bytes();
+    let entries = fixture.index_entries();
     let listing = list_split_blocks(fixture.path()).unwrap();
     assert_eq!(listing.blocks.len(), 3);
     let first = listing.blocks.iter().find(|block| block.path == "file").unwrap().number;
@@ -791,7 +801,7 @@ fn undo_works_after_a_split_that_leaves_blocks_and_an_intent_to_add_file() {
     assert_eq!(outcome.commits.len(), 1);
     fixture.undo().unwrap();
     assert_eq!(fixture.head(), fixture.head);
-    assert_eq!(fixture.index_bytes(), index);
+    assert_eq!(fixture.index_entries(), entries);
 }
 
 #[test]

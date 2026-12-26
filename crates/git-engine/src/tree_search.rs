@@ -146,6 +146,18 @@ pub fn working_blob_oid(repo_path: &str, file: &str) -> Result<Option<String>, E
         .map_err(|error| git_err(OPERATION, error))
 }
 
+pub fn working_line_count(repo_path: &str, file: &str) -> Result<Option<usize>, Error> {
+    let repo = open_repository(repo_path)?;
+    let root = working_root(&repo)?;
+    match working_content(&root, file) {
+        Ok(content) => {
+            Ok(content.map(|bytes| bytes.split_inclusive(|byte| *byte == b'\n').count()))
+        }
+        Err(Error::WorkingFile { .. }) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 fn names_a_converter(repo: &Repository, path: &Path) -> Result<bool, Error> {
     for attribute in CONVERTER_ATTRIBUTES {
         let value = repo

@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use gitvane_core::remote_stacks::{RemoteStack, RemoteStackGap};
 use gitvane_core::stack_commands::{ReparentStackPlan, STACK_UPSTREAM_MERGE_SCAN_LIMIT};
 use gitvane_core::stack_land::{
-    StackLandAction, StackLandApproval, StackLandOffer, StackLandReceipt, StackLandRun,
-    StackLandState, StackLandStop,
+    StackLandAction, StackLandApproval, StackLandOffer, StackLandPreview, StackLandReceipt,
+    StackLandRun, StackLandState, StackLandStop,
 };
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
 use gitvane_core::stack_plan::{owned_branches, stack_order};
@@ -34,6 +34,7 @@ use workspace_runtime::graph_rows::RowRail;
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::model::DisplayRail;
+use crate::model::OpenPullRequest;
 use crate::model::pull_requests::CiCounts;
 use crate::model::stack_operation::{
     AgentLane, AgentTrack, agent_entries, pause_detail, pause_entries, selected_pause,
@@ -138,6 +139,7 @@ pub enum StackPlan {
     PreviewLand(StackId),
     Land(Box<StackLandOffer>, StackLandStop),
     ContinueLanding(Box<StackLandApproval>, StackLandStop),
+    ReadLayer(Box<StackLandPreview>, u64),
     MarkMerged { stack_id: String, branch_name: String },
     CheckUpstream(Vec<Stack>, Vec<StackBranchSummary>, std::ops::Range<usize>),
     Reparent(Box<ReparentStackPlan>),
@@ -195,6 +197,7 @@ impl StackPlan {
             Self::Submit(_) => copy::JOB_SUBMITTING_STACK,
             Self::PreviewLand(_) => copy::JOB_PREVIEWING_LAND,
             Self::Land(..) | Self::ContinueLanding(..) => copy::JOB_LANDING_STACK,
+            Self::ReadLayer(..) => copy::JOB_READING_QUEUED_LAYER,
             Self::MarkMerged { .. } => copy::JOB_MARKING_MERGED,
             Self::CheckUpstream(..) => copy::JOB_CHECKING_UPSTREAM,
             Self::Reparent(_) => copy::JOB_REPARENTING_STACK,
@@ -223,6 +226,7 @@ impl StackPlan {
             Self::Submit(_) => copy::STACK_SUBMIT_FAILED,
             Self::PreviewLand(_) => copy::STACK_LAND_PREVIEW_FAILED,
             Self::Land(..) | Self::ContinueLanding(..) => copy::STACK_LAND_FAILED,
+            Self::ReadLayer(..) => copy::STACK_READ_LAYER_FAILED,
             Self::MarkMerged { .. } => copy::STACK_MARK_MERGED_FAILED,
             Self::CheckUpstream(..) => copy::STACK_UPSTREAM_CHECK_FAILED,
             Self::Reparent(_) => copy::STACK_REPARENT_FAILED,
@@ -252,6 +256,7 @@ pub enum StackOutcome {
     Submitted(Box<StackSubmissionReceipt>),
     LandPreviewed(Box<StackLandOffer>),
     Landed(Box<StackLandRun>),
+    LayerRead(u64, OpenPullRequest),
     Recovered,
     CheckoutsRefreshed(usize),
     Imported(Box<StackImportOutcome>),

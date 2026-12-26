@@ -50,6 +50,23 @@ impl StartupGuard {
             .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree))
     }
 
+    pub(super) async fn persist_identity(
+        &mut self,
+        id: &MicroVmSessionId,
+        run_fence: u64,
+        backend: String,
+    ) -> Result<()> {
+        let identity = serde_json::to_string(&PersistedRecoveryIdentity {
+            session_id: id.as_str().to_owned(),
+            run_fence,
+            backend,
+            backend_exited: false,
+        })
+        .map_err(|_| failed(MicroVmStage::Boot, id))?;
+        let operation = self.services.records.process_identity(id.clone(), identity);
+        self.persist(operation).await
+    }
+
     pub(super) async fn persist(&mut self, operation: SessionFuture<()>) -> Result<()> {
         self.pending = Some(tokio::spawn(operation));
         let result = self

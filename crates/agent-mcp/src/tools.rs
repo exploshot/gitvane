@@ -195,6 +195,17 @@ impl<S: ToolReadSource> ToolExecutor for GrantedToolExecutor<S> {
         }
     }
 
+    async fn authorize_note(&self, grant: &RunToolGrant) -> Result<bool> {
+        self.broker.note_writing_allowed(grant).await
+    }
+
+    async fn execute_note(&self, grant: &RunToolGrant, arguments: Value) -> Result<Value> {
+        let request = serde_json::from_value(arguments)
+            .map_err(|_| rejected(AgentToolingRejection::Denied))?;
+        let held = self.broker.write_note(grant, request).await?;
+        serde_json::to_value(held).map_err(|_| rejected(AgentToolingRejection::RejectedResult))
+    }
+
     async fn execute_bus(
         &self,
         grant: &RunToolGrant,

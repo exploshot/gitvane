@@ -1,3 +1,4 @@
+use crate::server::CODE_NOTE_TOOL;
 use agents::RepositoryLeaseFence;
 use git_engine::GitEnvironmentPolicy;
 use shared_errors::{AgentToolingRejection, Error, Result};
@@ -9,10 +10,14 @@ use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use store::SqlStore;
+use store::{SqlStore, list_tool_calls};
 use tokio::sync::watch;
 use workspace_runtime::agent_author::ReviewRange;
+use workspace_runtime::agent_notes::{
+    AgentNoteRequest, AgentNoteWriter, MAX_AGENT_RUN_NOTE_WRITES, agent_mark, agent_notes_allowed,
+};
 use workspace_runtime::agent_tooling::{RunTooling, ToolingSource};
+use workspace_runtime::automatic_review::is_automatic_review;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::code_notes::{AuthoredCodeNote, CodeNotes, KeyVault};
@@ -26,6 +31,7 @@ use workspace_runtime::waiting_tool_calls::ToolCallPermit;
 
 pub const MAX_TOOL_DEADLINE: Duration = Duration::from_secs(30);
 const CODE_NOTES_OPERATION: &str = "tool_code_notes";
+const NOTE_WRITE_OPERATION: &str = "tool_code_note_write";
 
 type NoteDocuments = Arc<Mutex<HashMap<String, String>>>;
 pub type NoteKeyVault = Arc<dyn KeyVault + Send + Sync>;
@@ -120,6 +126,31 @@ pub trait ToolReadSource: Send + Sync {
         let _ = (grant, path);
         async { Ok(Some(Vec::new())) }
     }
+
+    fn note_writing_allowed(
+        &self,
+        grant: &RunToolGrant,
+    ) -> impl Future<Output = Result<bool>> + Send {
+        let _ = grant;
+        async { Ok(false) }
+    }
+
+    fn write_note(
+        &self,
+        grant: &RunToolGrant,
+        request: AgentNoteRequest,
+    ) -> impl Future<Output = Result<AuthoredCodeNote>> + Send {
+        let _ = (grant, request);
+        async { Err(rejected(AgentToolingRejection::Denied)) }
+    }
+}
+
+struct NoteRun {
+    store: Arc<SqlStore>,
+    vault: NoteKeyVault,
+    repository_identity: String,
+    worktree: String,
+    agent: String,
 }
 
 pub struct WorkspaceToolReadSource<S> {
@@ -146,6 +177,36 @@ impl<S: ToolingSource> WorkspaceToolReadSource<S> {
     pub fn with_code_notes(mut self, store: Arc<SqlStore>, vault: NoteKeyVault) -> Self {
         self.notes = Some((store, vault));
         self
+    }
+
+    async fn worktree_of(&self, grant: &RunToolGrant) -> Result<(String, String)> {
+        let context = self.tooling.context(grant.run_id()).await?;
+        let admission = self.scope.admit(&context.worktree_path)?;
+        let worktree = admission
+            .canonical()
+            .to_str()
+            .ok_or_else(|| rejected(AgentToolingRejection::PathRejected))?
+            .to_owned();
+        Ok((worktree, context.repository_identity))
+    }
+
+    async fn note_run(&self, grant: &RunToolGrant) -> Result<Option<NoteRun>> {
+        let Some((store, vault)) = &self.notes else { return Ok(None) };
+        let record = store.get_agent_run(grant.run_id()).await?;
+        if is_automatic_review(&record.task_ref)? {
+            return Ok(None);
+        }
+        let (worktree, repository_identity) = self.worktree_of(grant).await?;
+        if !agent_notes_allowed(store, &repository_identity)? {
+            return Ok(None);
+        }
+        Ok(Some(NoteRun {
+            store: Arc::clone(store),
+            vault: Arc::clone(vault),
+            repository_identity,
+            worktree,
+            agent: agent_mark(record.run.provider.as_deref(), grant.run_id()),
+        }))
     }
 }
 
@@ -177,19 +238,46 @@ impl<S: ToolingSource> ToolReadSource for WorkspaceToolReadSource<S> {
         let Some((store, vault)) = &self.notes else {
             return Ok(Some(Vec::new()));
         };
-        let context = self.tooling.context(grant.run_id()).await?;
-        let admission = self.scope.admit(&context.worktree_path)?;
-        let worktree = admission
-            .canonical()
-            .to_str()
-            .ok_or_else(|| rejected(AgentToolingRejection::PathRejected))?
-            .to_owned();
+        let (worktree, _) = self.worktree_of(grant).await?;
         let store = Arc::clone(store);
         let vault = Arc::clone(vault);
         let documents = Arc::clone(&self.note_documents);
         let path = path.to_owned();
         run_blocking(CODE_NOTES_OPERATION, move || {
             attached_notes(&store, vault.as_ref(), &documents, &worktree, &path)
+        })
+        .await
+    }
+
+    async fn note_writing_allowed(&self, grant: &RunToolGrant) -> Result<bool> {
+        Ok(self.note_run(grant).await?.is_some())
+    }
+
+    async fn write_note(
+        &self,
+        grant: &RunToolGrant,
+        request: AgentNoteRequest,
+    ) -> Result<AuthoredCodeNote> {
+        let run =
+            self.note_run(grant).await?.ok_or_else(|| rejected(AgentToolingRejection::Denied))?;
+        let attempts = list_tool_calls(&run.store, &grant.run_id())
+            .await?
+            .iter()
+            .filter(|call| {
+                call.tool() == CODE_NOTE_TOOL && call.decision() == ToolDecision::Attempted
+            })
+            .count();
+        if attempts > MAX_AGENT_RUN_NOTE_WRITES {
+            return Err(rejected(AgentToolingRejection::LimitExceeded));
+        }
+        run_blocking(NOTE_WRITE_OPERATION, move || {
+            let writer = AgentNoteWriter {
+                store: &run.store,
+                repository_identity: &run.repository_identity,
+                worktree: &run.worktree,
+                agent: &run.agent,
+            };
+            writer.write(run.vault.as_ref(), request)
         })
         .await
     }
@@ -250,6 +338,23 @@ impl<S: ToolReadSource> ToolBroker<S> {
 
     pub async fn authorize_bus(&self, grant: &RunToolGrant) -> Result<bool> {
         self.source.authorize_run(grant).await
+    }
+
+    pub async fn note_writing_allowed(&self, grant: &RunToolGrant) -> Result<bool> {
+        Ok(!self.cancelled.load(Ordering::Acquire)
+            && self.source.authorize_run(grant).await?
+            && self.source.note_writing_allowed(grant).await?)
+    }
+
+    pub async fn write_note(
+        &self,
+        grant: &RunToolGrant,
+        request: AgentNoteRequest,
+    ) -> Result<AuthoredCodeNote> {
+        if !self.note_writing_allowed(grant).await? {
+            return Err(rejected(AgentToolingRejection::Denied));
+        }
+        self.source.write_note(grant, request).await
     }
 
     pub fn cancellation(&self) -> impl Future<Output = ()> + Send + 'static {

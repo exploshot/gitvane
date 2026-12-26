@@ -31,14 +31,9 @@ impl RepositoryRuntime {
         query: ForgeRepositoryQuery,
     ) -> RuntimeFuture<ForgeRepositoryPage> {
         let local_repositories = self.recent_local_paths();
-        self.on_providers(move |providers| async move {
-            list_forge_repositories(
-                providers?.environment.provider().as_ref(),
-                &connection_id,
-                query,
-                local_repositories,
-            )
-            .await
+        self.on_provider(move |provider| async move {
+            list_forge_repositories(provider.as_ref(), &connection_id, query, local_repositories)
+                .await
         })
     }
 
@@ -239,13 +234,10 @@ impl RepositoryRuntime {
         number: u64,
         pages: mpsc::UnboundedSender<ProviderIssue>,
     ) -> RuntimeFuture<ProviderIssue> {
-        self.on_providers(move |providers| async move {
-            get_provider_issue_impl(
-                providers?.environment.provider().as_ref(),
-                repository,
-                number,
-                &move |issue| pages.send(issue).map_err(|_| comment_pages_closed()),
-            )
+        self.on_provider(move |provider| async move {
+            get_provider_issue_impl(provider.as_ref(), repository, number, &move |issue| {
+                pages.send(issue).map_err(|_| comment_pages_closed())
+            })
             .await
         })
     }
@@ -256,14 +248,9 @@ impl RepositoryRuntime {
         number: u64,
         transition_id: String,
     ) -> RuntimeFuture<ProviderIssue> {
-        self.on_providers(move |providers| async move {
-            transition_provider_issue_impl(
-                providers?.environment.provider().as_ref(),
-                repository,
-                number,
-                &transition_id,
-            )
-            .await
+        self.on_provider(move |provider| async move {
+            transition_provider_issue_impl(provider.as_ref(), repository, number, &transition_id)
+                .await
         })
     }
 
@@ -425,13 +412,8 @@ impl RepositoryRuntime {
         repository: ProviderRepository,
         number: u64,
     ) -> RuntimeFuture<ProviderReviewDetail> {
-        self.on_providers(move |providers| async move {
-            get_provider_review_files_impl(
-                providers?.environment.provider().as_ref(),
-                repository,
-                number,
-            )
-            .await
+        self.on_provider(move |provider| async move {
+            get_provider_review_files_impl(provider.as_ref(), repository, number).await
         })
     }
 
@@ -440,13 +422,8 @@ impl RepositoryRuntime {
         repository: ProviderRepository,
         number: u64,
     ) -> RuntimeFuture<ProviderReviewStatus> {
-        self.on_providers(move |providers| async move {
-            get_provider_review_status_impl(
-                providers?.environment.provider().as_ref(),
-                repository,
-                number,
-            )
-            .await
+        self.on_provider(move |provider| async move {
+            get_provider_review_status_impl(provider.as_ref(), repository, number).await
         })
     }
 
@@ -456,9 +433,9 @@ impl RepositoryRuntime {
         number: u64,
         pages: Option<mpsc::UnboundedSender<Vec<ProviderReviewComment>>>,
     ) -> RuntimeFuture<ProviderCommentPage> {
-        self.on_providers(move |providers| async move {
+        self.on_provider(move |provider| async move {
             load_provider_review_comments_impl(
-                providers?.environment.provider().as_ref(),
+                provider.as_ref(),
                 repository,
                 number,
                 &move |items| match &pages {
@@ -512,9 +489,8 @@ impl RepositoryRuntime {
         &self,
         write: ProviderCommentWrite,
     ) -> RuntimeFuture<ProviderReviewReceipt> {
-        self.on_providers(move |providers| async move {
-            write_provider_review_comment_impl(providers?.environment.provider().as_ref(), write)
-                .await
+        self.on_provider(move |provider| async move {
+            write_provider_review_comment_impl(provider.as_ref(), write).await
         })
     }
 
@@ -524,9 +500,9 @@ impl RepositoryRuntime {
         check_id: String,
         search_query: Option<String>,
     ) -> RuntimeFuture<ProviderJobLog> {
-        self.on_providers(move |providers| async move {
+        self.on_provider(move |provider| async move {
             get_provider_job_log_impl(
-                providers?.environment.provider().as_ref(),
+                provider.as_ref(),
                 ProviderJobLogRequest { repository, check_id, search_query },
             )
             .await
@@ -757,9 +733,9 @@ impl RepositoryRuntime {
         let repository = ReviewTarget::from_row(row).repository();
         let number = row.number;
         let head = row.head.as_ref().map(|head| head.oid.clone());
-        self.on_providers(move |providers| async move {
+        self.on_provider(move |provider| async move {
             gitvane_core::provider_service::merge_options_on_provider(
-                providers?.environment.provider().as_ref(),
+                provider.as_ref(),
                 repository?,
                 number,
                 &head.ok_or_else(|| shared_errors::Error::Validation {
@@ -776,9 +752,9 @@ impl RepositoryRuntime {
         query: String,
     ) -> RuntimeFuture<Vec<shared_types::provider::ProviderReviewerCandidate>> {
         let repository = ReviewTarget::from_row(row).repository();
-        self.on_providers(move |providers| async move {
+        self.on_provider(move |provider| async move {
             gitvane_core::provider_service::reviewer_candidates_on_provider(
-                providers?.environment.provider().as_ref(),
+                provider.as_ref(),
                 repository?,
                 &query,
             )
@@ -790,12 +766,8 @@ impl RepositoryRuntime {
         &self,
         request: ProviderPullRequestActionRequest,
     ) -> RuntimeFuture<ProviderPullRequestActionReceipt> {
-        self.on_providers(move |providers| async move {
-            run_provider_pull_request_action_impl(
-                providers?.environment.provider().as_ref(),
-                request,
-            )
-            .await
+        self.on_provider(move |provider| async move {
+            run_provider_pull_request_action_impl(provider.as_ref(), request).await
         })
     }
 
@@ -827,13 +799,8 @@ impl RepositoryRuntime {
         repository: ProviderRepository,
         number: u64,
     ) -> RuntimeFuture<String> {
-        self.on_providers(move |providers| async move {
-            provider_issue_browser_url_impl(
-                providers?.environment.provider().as_ref(),
-                repository,
-                number,
-            )
-            .await
+        self.on_provider(move |provider| async move {
+            provider_issue_browser_url_impl(provider.as_ref(), repository, number).await
         })
     }
 
@@ -843,14 +810,9 @@ impl RepositoryRuntime {
         remote_id: String,
         number: u64,
     ) -> RuntimeFuture<String> {
-        self.on_providers(move |providers| async move {
-            change_request_browser_url_impl(
-                providers?.environment.provider().as_ref(),
-                connection_id,
-                remote_id,
-                number,
-            )
-            .await
+        self.on_provider(move |provider| async move {
+            change_request_browser_url_impl(provider.as_ref(), connection_id, remote_id, number)
+                .await
         })
     }
 

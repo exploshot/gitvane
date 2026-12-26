@@ -4,8 +4,8 @@ use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ButtonKind, ClickHandler, IconName, IconSize, ScrollRegion, SurfaceVariant, TextInput,
-    TooltipExt, button, chevron_action, meta_text, muted_text, press, press_if, surface,
-    text_action, toggle,
+    TooltipExt, button, chevron_action, clamped_text, meta_text, muted_text, press, press_if,
+    surface, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -81,11 +81,14 @@ fn suggestion_row(state: &CommitSuggestionState, handlers: CommitSuggestionHandl
             ));
     }
     if let Some(reason) = &state.disabled_reason {
-        let shown = muted_text(reason.clone())
-            .min_w_0()
-            .truncate()
-            .id(COMMIT_SUGGEST_REASON_ID)
-            .hint(reason.clone());
+        let shown = clamped_text(
+            COMMIT_SUGGEST_REASON_ID,
+            reason.clone(),
+            theme::COMMIT_SUGGESTION_REASON_LINES,
+        )
+        .type_primary()
+        .line_height(px(theme::COMMIT_SUGGESTION_LINE_HEIGHT_PX))
+        .text_color(rgb(theme::palette().text_muted));
         return row.child(shown).when(state.show_settings_link, |row| {
             row.child(text_action(
                 COMMIT_SUGGEST_OFF_SETTINGS_ID,

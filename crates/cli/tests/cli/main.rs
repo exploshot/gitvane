@@ -48,6 +48,8 @@ mod ci_insights;
 mod cli;
 #[path = "../code.rs"]
 mod code;
+#[path = "../code_note_terminal.rs"]
+mod code_note_terminal;
 #[path = "../commit.rs"]
 mod commit;
 #[path = "../commit_git_parity.rs"]

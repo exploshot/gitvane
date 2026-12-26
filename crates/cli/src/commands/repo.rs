@@ -22,6 +22,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use workspace_runtime::agent_notes::{set_agent_notes_allowed, show_agent_notes_allowed};
 use workspace_runtime::agent_runs::{
     confirm_fork_commit, set_repository_choice, show_repository_choice,
 };
@@ -106,6 +107,9 @@ const AGENTS_RUNS_KEY: &str = "agents.runs";
 const AGENTS_RUNS_REMOTE_UNSUPPORTED: &str =
     "the agent run choice and tool permissions are local-only; set them with gv on this computer";
 const AGENTS_TOOLS_PREFIX: &str = "agents.tools.";
+const AGENTS_NOTES_KEY: &str = "agents.notes";
+const AGENTS_NOTES_ON: &str = "on";
+const AGENTS_NOTES_OFF: &str = "off";
 const AGENTS_TOOLS_CONDITION: &str =
     " (agents.tools counts only once agents are allowed in this repository)";
 const AGENTS_TOOLS_MIXED: &str = "mixed";
@@ -151,7 +155,7 @@ fn remote_settings_refusal() -> Failure {
 }
 
 fn is_agents_key(key: &str) -> bool {
-    key == AGENTS_RUNS_KEY || key.starts_with(AGENTS_TOOLS_PREFIX)
+    key == AGENTS_RUNS_KEY || key == AGENTS_NOTES_KEY || key.starts_with(AGENTS_TOOLS_PREFIX)
 }
 
 fn agents_tool_group(key: &str) -> Result<ToolGroup, Error> {
@@ -374,6 +378,7 @@ struct SettingsScopes {
     agents_runs: String,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     agents_tools: BTreeMap<&'static str, &'static str>,
+    agents_notes: &'static str,
 }
 
 fn agents_tools_display(permissions: ToolPermissions) -> BTreeMap<&'static str, &'static str> {
@@ -383,6 +388,13 @@ fn agents_tools_display(permissions: ToolPermissions) -> BTreeMap<&'static str, 
             (group.key(), permission.map_or(AGENTS_TOOLS_MIXED, ToolPermission::key))
         })
         .collect()
+}
+
+fn agents_notes_display(allowed: bool) -> &'static str {
+    match allowed {
+        true => AGENTS_NOTES_ON,
+        false => AGENTS_NOTES_OFF,
+    }
 }
 
 fn agents_runs_display(choice: Option<RepositoryAgentChoice>) -> String {
@@ -504,6 +516,7 @@ pub fn run_app_settings(command: SettingsCommand) -> Result<Output, Failure> {
         repository: RepositorySettings::default(),
         agents_runs: agents_runs_display(None),
         agents_tools: BTreeMap::new(),
+        agents_notes: AGENTS_NOTES_OFF,
     };
     let command_name = match command {
         SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
@@ -1151,7 +1164,7 @@ fn settings_text(settings: &SettingsScopes) -> String {
         tools.push_str(AGENTS_TOOLS_CONDITION);
     }
     format!(
-        "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}, {SETTINGS_WORKTREES_LABEL} {:?}, {SETTINGS_SIGNING_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}, {AGENTS_RUNS_LABEL} {}{tools}\n",
+        "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}, {SETTINGS_WORKTREES_LABEL} {:?}, {SETTINGS_SIGNING_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}, {AGENTS_RUNS_LABEL} {}{tools}, {AGENTS_NOTES_KEY} {}\n",
         settings.app.review_order.version,
         if settings.app.dependency_insights.network_mode.is_online() {
             SETTINGS_ONLINE
@@ -1163,6 +1176,7 @@ fn settings_text(settings: &SettingsScopes) -> String {
         settings.signing.global,
         if settings.repository.structural_merge() { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
         settings.agents_runs,
+        settings.agents_notes,
     )
 }
 
@@ -1207,6 +1221,10 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                 agents_tools: agents_tools_display(
                     show_tool_permissions(&store, metadata.common()).await?,
                 ),
+                agents_notes: agents_notes_display(show_agent_notes_allowed(
+                    &store,
+                    metadata.common(),
+                )?),
             };
             let command_name = match command {
                 SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
@@ -1220,6 +1238,9 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                     return setting_value_output(serde_json::Value::String(
                         settings.agents_runs.clone(),
                     ));
+                }
+                SettingsCommand::Get { key } if key == AGENTS_NOTES_KEY => {
+                    return setting_value_output(serde_json::Value::from(settings.agents_notes));
                 }
                 SettingsCommand::Get { key } if key.starts_with(AGENTS_TOOLS_PREFIX) => {
                     let group = agents_tool_group(&key)?.key();
@@ -1241,6 +1262,22 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                     settings.agents_runs =
                         gitvane_core::agent_run_choice_copy::agent_run_choice_key(choice)
                             .to_owned();
+                    SETTINGS_SET_COMMAND
+                }
+                SettingsCommand::Set { key, value } if key == AGENTS_NOTES_KEY => {
+                    let allowed = match value.as_str() {
+                        AGENTS_NOTES_ON => true,
+                        AGENTS_NOTES_OFF => false,
+                        _ => {
+                            return Err(Error::Validation {
+                                reason: SETTINGS_BAD_VALUE.to_owned(),
+                            }
+                            .into());
+                        }
+                    };
+                    super::history::require_terminal(AGENTS_TOOLS_NEED_TERMINAL)?;
+                    set_agent_notes_allowed(&store, metadata.common(), allowed)?;
+                    settings.agents_notes = agents_notes_display(allowed);
                     SETTINGS_SET_COMMAND
                 }
                 SettingsCommand::Set { key, value } if key.starts_with(AGENTS_TOOLS_PREFIX) => {

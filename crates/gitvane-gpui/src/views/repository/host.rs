@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, AsyncApp, Context, Div, Pixels, Point, WeakEntity, div};
+use gpui::{App, Context, Div, Pixels, Point, div};
 use shared_errors::{Error, Result};
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
 
@@ -10,7 +10,6 @@ use super::{RepositoryView, workers};
 use crate::atoms::{SurfaceVariant, split_gutter, surface};
 use crate::copy;
 use crate::element_ids::SPLIT_HANDLE_ID;
-use crate::jobs::track;
 use crate::model::{
     Listing, ManagementAction, RefSectionKind, RemoteHostState, RemoteHostView, SplitSide,
     StashDropStep, sidebar_rows,
@@ -54,14 +53,9 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let loading = remote.host_specs(request);
-        let (messages, jobs) = (self.messages.clone(), self.jobs.clone());
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_HOST_SPECS, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_host_specs(outcome, cx));
-            }
-        })
-        .detach();
+        self.spawn_tracked(copy::JOB_LOADING_HOST_SPECS, loading, cx, move |view, outcome, cx| {
+            view.apply_host_specs(outcome, cx)
+        });
     }
 
     fn apply_host_specs(&mut self, outcome: Result<RemoteHostSpecs>, cx: &mut Context<Self>) {

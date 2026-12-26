@@ -1,6 +1,7 @@
+use crate::directory_walk::open_directory_without_links;
 use crate::lease_validation::{validate_absolute_path, validate_label};
 use crate::process::process_start_time;
-use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
+use rustix::fs::{FlockOperation, flock};
 use rustix::io::Errno;
 use rustix::time::{ClockId, clock_gettime};
 use serde::{Deserialize, Serialize};
@@ -9,7 +10,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::fs::{File, Metadata};
 use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Mutex, Weak,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -24,8 +25,6 @@ const ID_BYTES: usize = LEDGER_ID_BYTES;
 const MAX_LEASE_DURATION: Duration = Duration::from_secs(3600);
 const MAX_LEDGER_ATTEMPTS: usize = 64;
 const LEDGER_SETTLE_THREAD: &str = "gitvane-ledger-settle";
-const DIRECTORY_FLAGS: OFlags =
-    OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 
 pub use shared_errors::{LeaseError, LeaseResult};
 
@@ -537,23 +536,7 @@ impl LeaseService {
 }
 
 fn open_directory(path: &Path) -> LeaseResult<File> {
-    let mut directory = File::from(
-        open(Path::new("/"), DIRECTORY_FLAGS, Mode::empty())
-            .map_err(|_| LeaseError::AuthorityRefused)?,
-    );
-    for component in path.components() {
-        match component {
-            Component::RootDir => {}
-            Component::Normal(name) => {
-                directory = File::from(
-                    openat(&directory, name, DIRECTORY_FLAGS, Mode::empty())
-                        .map_err(|_| LeaseError::AuthorityRefused)?,
-                );
-            }
-            _ => return Err(LeaseError::AuthorityRefused),
-        }
-    }
-    Ok(directory)
+    open_directory_without_links(path).ok_or(LeaseError::AuthorityRefused)
 }
 
 fn nanos(time: Duration) -> LeaseResult<u64> {

@@ -277,28 +277,11 @@ impl ProcessGroupGuard {
         let Some(group) = self.group else {
             return Ok(true);
         };
-        signal_group(group, Signal::TERM)?;
-        let mut deadline = tokio::time::Instant::now() + grace;
-        let mut killed = false;
-        loop {
-            let leader_reaped = child
-                .try_wait()
-                .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))?
-                .is_some();
-            if leader_reaped && group_settled(group).await? {
-                self.group = None;
-                return Ok(true);
-            }
-            if tokio::time::Instant::now() >= deadline {
-                if killed {
-                    return Ok(false);
-                }
-                signal_group(group, Signal::KILL)?;
-                killed = true;
-                deadline = tokio::time::Instant::now() + HOST_GROUP_KILL_BOUND;
-            }
-            tokio::time::sleep(HOST_GROUP_POLL_INTERVAL).await;
+        let stopped = terminate_group(group, Some(child), grace).await?;
+        if stopped {
+            self.group = None;
         }
+        Ok(stopped)
     }
 }
 
@@ -312,11 +295,26 @@ pub(crate) async fn stop_orphaned_process_group(group: Pid, grace: Duration) -> 
     if group_settled(group).await? {
         return Ok(true);
     }
+    terminate_group(group, None, grace).await
+}
+
+async fn terminate_group(
+    group: Pid,
+    mut leader: Option<&mut Child>,
+    grace: Duration,
+) -> Result<bool> {
     signal_group(group, Signal::TERM)?;
     let mut deadline = tokio::time::Instant::now() + grace;
     let mut killed = false;
     loop {
-        if group_settled(group).await? {
+        let leader_reaped = match leader.as_deref_mut() {
+            Some(child) => child
+                .try_wait()
+                .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))?
+                .is_some(),
+            None => true,
+        };
+        if leader_reaped && group_settled(group).await? {
             return Ok(true);
         }
         if tokio::time::Instant::now() >= deadline {

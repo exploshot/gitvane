@@ -63,8 +63,10 @@ pub(crate) fn require_ready(data_dir: &Path) -> Result<()> {
 
 pub async fn download(store: Arc<SqlStore>, data_dir: &Path) -> Result<()> {
     let fetcher = crate::guest_layers::fetcher(store)?;
-    fetch(data_dir, ANTIGRAVITY_LAYER_NAME, &fetcher).await?;
-    fetcher.download_antigravity(data_dir, antigravity_pin(host_architecture()?)).await
+    if availability(data_dir)? == AntigravityAvailability::DownloadRequired {
+        fetcher.download_antigravity(data_dir, antigravity_pin(host_architecture()?)).await?;
+    }
+    fetch(data_dir, ANTIGRAVITY_LAYER_NAME, &fetcher).await.map(drop)
 }
 
 pub(crate) async fn run_disks(data_dir: &Path, profile: &Path) -> Result<AntigravityDisks> {

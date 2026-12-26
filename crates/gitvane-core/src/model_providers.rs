@@ -158,6 +158,7 @@ pub struct ModelProviderSnapshot {
     pub claude_available: Option<bool>,
     pub codex_available: Option<bool>,
     pub antigravity: AntigravityAvailability,
+    pub package_access_lacking: bool,
 }
 
 struct PreparedSnapshot {
@@ -202,6 +203,7 @@ fn snapshot_from_registry(
     cli_availability: (Option<bool>, Option<bool>),
 ) -> Result<PreparedSnapshot> {
     let (claude_available, codex_available) = cli_availability;
+    let package_access_lacking = crate::guest_layers::package_access_lacking(&store)?;
     if registry.accounts().is_empty() {
         return Ok(PreparedSnapshot {
             snapshot: ModelProviderSnapshot {
@@ -212,6 +214,7 @@ fn snapshot_from_registry(
                 claude_available,
                 codex_available,
                 antigravity: antigravity::availability(data_directory(profile_root)?)?,
+                package_access_lacking,
             },
             probes: Vec::new(),
         });
@@ -254,6 +257,7 @@ fn snapshot_from_registry(
             claude_available,
             codex_available,
             antigravity: antigravity::availability(data_directory(profile_root)?)?,
+            package_access_lacking,
         },
         probes,
     })

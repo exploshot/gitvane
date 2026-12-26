@@ -201,6 +201,11 @@ impl GuestLayerFetcher {
             return Err(malformed());
         }
         let manifest = self.request_manifest(manifest_url, &token.token).await?;
+        if account.is_none() && manifest.status() == StatusCode::NOT_FOUND {
+            return Err(fetch_failed(GuestFetchFailure::ManifestRefused {
+                status: manifest.status().as_u16(),
+            }));
+        }
         if access_denied(manifest.status()) || manifest.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }

@@ -6,6 +6,19 @@ pub const TOAST_DISMISS: &str = "Dismiss notification";
 pub const TOAST_DETAILS: &str = "Technical details";
 pub const REASON_IN_DETAILS: &str = "GitVane could not do this. The technical details say why.";
 pub const OPEN_SIGN_ON_PAGE: &str = "Open sign-on page";
+pub const SIGN_IN_TO_GITHUB: &str = "Sign in to GitHub";
+pub const GUEST_IMAGE_SIGN_IN_NEEDED: &str =
+    "GitVane's guest image needs a GitHub sign-in with package access.";
+pub const GUEST_IMAGE_UNREACHABLE: &str =
+    "GitVane's guest image cannot be downloaded: check the network.";
+pub const GUEST_IMAGE_NOT_THERE: &str = "GitVane's guest image is not in GitHub's package store.";
+
+pub fn guest_image_no_access(accounts: &str) -> String {
+    format!(
+        "Your GitHub sign-in ({accounts}) has no package access to GitVane's guest image, \
+         or the image is not there."
+    )
+}
 pub const COMMIT_STOPPED: &str = "The commit was not made.";
 pub const SIGNING_STOPPED: &str = "Signing failed.";
 pub const HOOK_REFUSED: &str = "A Git hook refused this.";

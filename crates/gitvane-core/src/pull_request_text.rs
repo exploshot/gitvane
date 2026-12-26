@@ -3,8 +3,10 @@ use shared_types::provider::{
     ProviderPullRequestAction, ProviderPullRequestActionRequest, ProviderRepository,
 };
 
-use crate::provider_commands::run_provider_pull_request_action_impl;
-use crate::provider_service::{ProviderService, change_standing_on_provider};
+use crate::provider_commands::{
+    resolve_provider_review_read_target, run_provider_pull_request_action_impl,
+};
+use crate::provider_service::ProviderService;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestText {
@@ -25,7 +27,8 @@ async fn standing(
     number: u64,
 ) -> Result<(PullRequestText, String)> {
     provider.restore_once().await?;
-    let change = change_standing_on_provider(provider, repository.clone(), number).await?.change;
+    let (connection, identity) = resolve_provider_review_read_target(provider, repository).await?;
+    let change = connection.request(&identity, number).await?;
     let text = PullRequestText { title: change.title, body: change.body.replace("\r\n", "\n") };
     Ok((text, change.head_oid))
 }

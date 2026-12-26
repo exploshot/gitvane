@@ -6,19 +6,19 @@ use gpui::{AnyElement, App, Div, FocusHandle, ScrollHandle, SharedString, div, p
 use super::modal_overlay::{ModalSections, ModalShell, modal_bar, modal_shell};
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, action_press_if, button,
-    edit_action, icon_button, muted_text, offline_markdown, press_if, scrollbar_frame,
-    section_title, text_input, toggle,
+    edit_action, icon_button, muted_text, offline_markdown, press_if, reveal_on_focus,
+    scrollbar_frame, section_title, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    NEW_PR_BASE_ID, NEW_PR_BODY_ID, NEW_PR_CANCEL_ID, NEW_PR_CREATE_ID, NEW_PR_DRAFT_ID,
-    NEW_PR_FORM_SELECTOR, NEW_PR_LABEL_REMOVE_PREFIX, NEW_PR_LABEL_SUGGESTIONS_ID,
-    NEW_PR_LABELS_ID, NEW_PR_OPEN_EXISTING_ID, NEW_PR_PREVIEW_ID, NEW_PR_PUSH_ID,
+    NEW_PR_BASE_ID, NEW_PR_BODY_FIELD_ID, NEW_PR_BODY_ID, NEW_PR_CANCEL_ID, NEW_PR_CREATE_ID,
+    NEW_PR_DRAFT_ID, NEW_PR_FORM_SELECTOR, NEW_PR_LABEL_REMOVE_PREFIX, NEW_PR_LABEL_SUGGESTIONS_ID,
+    NEW_PR_LABELS_ID, NEW_PR_OPEN_EXISTING_ID, NEW_PR_PEOPLE_ID, NEW_PR_PREVIEW_ID, NEW_PR_PUSH_ID,
     NEW_PR_REVIEWER_REMOVE_PREFIX, NEW_PR_REVIEWER_SUGGESTIONS_ID, NEW_PR_REVIEWERS_ID,
-    NEW_PR_SCROLL_ID, NEW_PR_TARGET_ID, NEW_PR_TITLE_ID, PR_TEXT_TAKE_SERVER_ID,
-    new_pr_label_suggestion_id, new_pr_reviewer_suggestion_id, verdict_id,
+    NEW_PR_SCROLL_ID, NEW_PR_TARGET_ID, NEW_PR_TITLE_FIELD_ID, NEW_PR_TITLE_ID,
+    PR_TEXT_TAKE_SERVER_ID, new_pr_label_suggestion_id, new_pr_reviewer_suggestion_id, verdict_id,
 };
-use gitvane_core::new_pull_request::HeadState;
+use gitvane_core::new_pull_request::{HeadState, PullRequestOffer};
 
 use crate::model::{
     NewPullRequestAction, NewPullRequestForm, PullRequestTextAction, PullRequestTextForm,
@@ -89,33 +89,34 @@ pub fn new_pull_request_modal(
         .child(target)
         .child(base)
         .children(borrowed_names)
-        .child(title)
-        .child(description(
-            (form.body(), form.preview()),
-            NewPullRequestAction::Body,
-            NewPullRequestAction::TogglePreview,
-            on_action,
+        .child(reveal_on_focus(NEW_PR_TITLE_FIELD_ID, scroll, title))
+        .child(reveal_on_focus(
+            NEW_PR_BODY_FIELD_ID,
+            scroll,
+            description(
+                (form.body(), form.preview()),
+                NewPullRequestAction::Body,
+                NewPullRequestAction::TogglePreview,
+                on_action,
+            ),
         ))
-        .children(offer.repository.can_write.then(|| reviewers(form, on_action)))
-        .children(
-            (offer.repository.can_write && offer.labels.is_ok()).then(|| labels(form, on_action)),
-        )
-        .child(
-            layout::inline(layout::NORMAL)
-                .child(toggle(
-                    NEW_PR_DRAFT_ID,
-                    form.draft(),
-                    press_if(idle, action_click(on_action, NewPullRequestAction::ToggleDraft)),
-                ))
-                .child(muted_text(copy::NEW_PR_DRAFT)),
-        );
+        .child(reveal_on_focus(NEW_PR_PEOPLE_ID, scroll, people(offer, form, on_action)));
     let publish = match offer.head_state {
         HeadState::Published => None,
         HeadState::Ahead => Some(copy::NEW_PR_PUSH),
         HeadState::Diverged => Some(copy::NEW_PR_OPEN_PUSH),
     };
+    let draft = layout::inline(layout::NORMAL)
+        .mr_auto()
+        .child(toggle(
+            NEW_PR_DRAFT_ID,
+            form.draft(),
+            press_if(idle, action_click(on_action, NewPullRequestAction::ToggleDraft)),
+        ))
+        .child(muted_text(copy::NEW_PR_DRAFT));
     let footer = modal_bar()
         .justify_end()
+        .child(draft)
         .child(button(
             ButtonKind::Secondary,
             NEW_PR_CANCEL_ID,
@@ -144,10 +145,35 @@ pub fn new_pull_request_modal(
                 press_if(form.can_create(), action_click(on_action, NewPullRequestAction::Create)),
             ),
         });
+    let source = match &offer.fork {
+        Some(fork) => format!("{}:{}", fork.full_path, offer.head_branch),
+        None => offer.head_branch.clone(),
+    };
+    let header = modal_bar()
+        .child(section_title(copy::NEW_PR_TITLE))
+        .child(layout::flexible().truncate().child(muted_text(copy::pull_request_source(&source))));
     let escape = Rc::clone(on_action);
-    Some(form_modal((focus, scroll), copy::NEW_PR_TITLE, fields, footer, move |cx| {
+    Some(form_modal((focus, scroll), header, fields, footer, move |cx| {
         escape(NewPullRequestAction::Escape, cx)
     }))
+}
+
+fn people(
+    offer: &PullRequestOffer,
+    form: &NewPullRequestForm,
+    on_action: &ActionHandler<NewPullRequestAction>,
+) -> Div {
+    if !offer.repository.can_write {
+        return muted_text(copy::pull_request_people_need_write(&offer.repository.full_path));
+    }
+    let labels = match &offer.labels {
+        Ok(_) => labels(form, on_action),
+        Err(_) => muted_text(copy::NEW_PR_LABELS_UNAVAILABLE),
+    };
+    layout::row(layout::NORMAL)
+        .items_start()
+        .child(layout::flexible().child(reviewers(form, on_action)))
+        .child(layout::flexible().child(labels))
 }
 
 fn reviewers(form: &NewPullRequestForm, on_action: &ActionHandler<NewPullRequestAction>) -> Div {
@@ -253,12 +279,16 @@ pub fn pull_request_text_modal(
         .autofocus(true),
     );
     let fields = layout::column(layout::NORMAL)
-        .child(title)
-        .child(description(
-            (body, form.preview()),
-            PullRequestTextAction::Body,
-            PullRequestTextAction::TogglePreview,
-            on_action,
+        .child(reveal_on_focus(NEW_PR_TITLE_FIELD_ID, scroll, title))
+        .child(reveal_on_focus(
+            NEW_PR_BODY_FIELD_ID,
+            scroll,
+            description(
+                (body, form.preview()),
+                PullRequestTextAction::Body,
+                PullRequestTextAction::TogglePreview,
+                on_action,
+            ),
         ))
         .children(changed.then(|| muted_text(copy::PR_TEXT_CHANGED_QUESTION)));
     let footer = modal_bar()
@@ -284,14 +314,18 @@ pub fn pull_request_text_modal(
             press_if(idle, action_click(on_action, PullRequestTextAction::Save)),
         ));
     let escape = Rc::clone(on_action);
-    Some(form_modal((focus, scroll), copy::PR_TEXT_EDIT, fields, footer, move |cx| {
-        escape(PullRequestTextAction::Escape, cx)
-    }))
+    Some(form_modal(
+        (focus, scroll),
+        modal_bar().child(section_title(copy::PR_TEXT_EDIT)),
+        fields,
+        footer,
+        move |cx| escape(PullRequestTextAction::Escape, cx),
+    ))
 }
 
 fn form_modal(
     (focus, scroll): (&FocusHandle, &ScrollHandle),
-    title: &'static str,
+    header: Div,
     fields: Div,
     footer: Div,
     escape: impl Fn(&mut App) + 'static,
@@ -304,12 +338,12 @@ fn form_modal(
             focus,
         },
         ModalSections {
-            header: modal_bar().child(section_title(title)),
+            header,
             toolbar: div(),
             body: div().flex().flex_1().min_h_0().p_3().child(scrollbar_frame(
                 NEW_PR_SCROLL_ID,
                 scroll,
-                div().id(NEW_PR_SCROLL_ID).child(fields),
+                fields.id(NEW_PR_SCROLL_ID).debug_selector(|| NEW_PR_SCROLL_ID.to_owned()),
             )),
             footer,
         },

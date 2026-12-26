@@ -92,7 +92,8 @@ pub use reveal::{hover_reveal, reveal_spring};
 pub use review_cards::{highlight_card, order_circle, side_card};
 pub use row_state::{edge_bar, hover_wash, selected_row, selected_wash};
 pub use scroll_area::{
-    ScrollRegion, scroll_column, scrollbar_frame, scrollbar_frame_x, steady_scrollbar_frame,
+    RevealOnFocus, ScrollRegion, reveal_on_focus, scroll_column, scrollbar_frame,
+    scrollbar_frame_x, steady_scrollbar_frame,
 };
 pub use skeleton::{skeleton_block, skeleton_line};
 pub use slider::{

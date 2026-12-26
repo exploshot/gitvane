@@ -27,6 +27,12 @@ pub const PR_TEXT_REPLACE: &str = "Replace it";
 pub const PR_TEXT_UNSURE: &str = "The server did not confirm the new text";
 pub const PR_TEXT_LOAD_FAILED: &str = "Could not read the title and description";
 pub const JOB_LOADING_PR_TEXT: &str = "Reading title and description";
+pub fn pull_request_source(branch: &str) -> String {
+    format!("From branch {branch}")
+}
+pub fn pull_request_people_need_write(repository: &str) -> String {
+    format!("Reviewers and labels need write access to {repository}")
+}
 pub const NEW_PR_REVIEWERS_FIELD: &str = "Reviewers";
 pub const NEW_PR_LABELS_FIELD: &str = "Labels";
 pub const NEW_PR_TEMPLATE_UNREADABLE: &str =

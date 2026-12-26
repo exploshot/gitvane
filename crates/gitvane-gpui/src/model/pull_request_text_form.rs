@@ -134,9 +134,8 @@ impl PullRequestTextForm {
                     editing.typed = server;
                 }
             }
-            PullRequestTextAction::Escape => self.open = self.busy,
-            PullRequestTextAction::Cancel if !self.busy => self.close(),
-            PullRequestTextAction::Cancel | PullRequestTextAction::Save => {}
+            PullRequestTextAction::Cancel | PullRequestTextAction::Escape => self.open = self.busy,
+            PullRequestTextAction::Save => {}
         }
     }
 

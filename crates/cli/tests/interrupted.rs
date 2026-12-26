@@ -18,6 +18,7 @@ fn an_interrupted_push_says_that_it_may_have_arrived() {
     let remote = fixture.temp.path().join("remote.git");
     git2::Repository::init_bare(&remote).unwrap();
     fixture.repo.remote("origin", remote.to_str().unwrap()).unwrap();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
     let marker = fixture.temp.path().join("hook-started");
     let hook = fixture.repo.path().join("hooks/pre-push");
     std::fs::write(&hook, format!("#!/bin/sh\n: > '{}'\nexec sleep 5\n", marker.display()))
@@ -26,7 +27,7 @@ fn an_interrupted_push_says_that_it_may_have_arrived() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
         .arg("--repo")
         .arg(&fixture.path)
-        .args(["push", "origin", "main", "--json"])
+        .args(["push", "origin", &branch, "--json"])
         .env("GITVANE_DATA_DIR", fixture.temp.path().join("app-data"))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

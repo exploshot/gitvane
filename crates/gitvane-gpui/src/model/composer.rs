@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use store::CommitDraft;
 
 use shared_types::commit_suggestion::SuggestedCommitMessage;
 use shared_types::{
@@ -363,6 +364,40 @@ impl ComposerModel {
             || self.author_typed && written([&self.author_name, &self.author_email])
     }
 
+    pub fn stored_draft(&self) -> Option<CommitDraft> {
+        if !self.holds_text() {
+            return None;
+        }
+        let typed = |typed: bool, text: &String| if typed { text.clone() } else { String::new() };
+        Some(CommitDraft {
+            summary: typed(self.message_typed, &self.summary),
+            description: typed(self.message_typed, &self.description),
+            author_name: typed(self.author_typed, &self.author_name),
+            author_email: typed(self.author_typed, &self.author_email),
+            amend: self.amend,
+            amend_head: self.amend_head.clone(),
+        })
+    }
+
+    pub fn restore(&mut self, draft: CommitDraft) {
+        if self.holds_text() {
+            return;
+        }
+        self.message_typed = !draft.summary.is_empty() || !draft.description.is_empty();
+        self.author_typed = !draft.author_name.is_empty() || !draft.author_email.is_empty();
+        if self.message_typed {
+            self.summary = draft.summary;
+            self.description = draft.description;
+        }
+        if self.author_typed {
+            self.author_editing = true;
+            self.author_name = draft.author_name;
+            self.author_email = draft.author_email;
+        }
+        self.amend = draft.amend;
+        self.amend_head = draft.amend_head;
+    }
+
     fn draft(&self) -> Self {
         Self { field: ComposerField::Summary, ..self.clone() }
     }
@@ -417,8 +452,8 @@ pub struct CommitDrafts {
 }
 
 impl CommitDrafts {
-    pub fn holds_text(&self) -> bool {
-        self.drafts.values().any(ComposerModel::holds_text)
+    pub fn holds_text_where(&self, unstored: impl Fn(&Path) -> bool) -> bool {
+        self.drafts.iter().any(|(path, draft)| unstored(path) && draft.holds_text())
     }
 
     pub fn clear(&mut self) {

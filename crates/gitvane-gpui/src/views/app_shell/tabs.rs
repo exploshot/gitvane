@@ -53,8 +53,8 @@ impl AppShell {
 
     fn unsent_before_quit(&self, cx: &App) -> UnsavedWork {
         let views = || self.tabs.tabs().iter().filter_map(OpenRepository::view);
-        let composing = self.drafts.borrow().holds_text()
-            || views().any(|view| view.read(cx).composer_holds_text());
+        let composing = self.drafts.borrow().holds_text_where(is_remote_path)
+            || views().any(|view| view.read(cx).would_lose_commit_text());
         let issue = views()
             .any(|view| view.read(cx).issues.holds_comment_draft())
             .then_some(copy::REVIEW_UNSENT_ISSUE_COMMENT);

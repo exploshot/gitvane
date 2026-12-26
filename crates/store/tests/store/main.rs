@@ -33,6 +33,8 @@ mod cache_roles;
 mod ci_insights_cache;
 #[path = "../code_index.rs"]
 mod code_index;
+#[path = "../commit_drafts.rs"]
+mod commit_drafts;
 #[path = "../commit_graph_cache.rs"]
 mod commit_graph_cache;
 #[path = "../commit_index.rs"]

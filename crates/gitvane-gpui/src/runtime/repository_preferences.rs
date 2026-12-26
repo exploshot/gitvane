@@ -21,6 +21,36 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { store::put_terminal_panel_height(&store, height) })
     }
 
+    pub fn commit_draft(&self, path: PathBuf) -> RuntimeFuture<Option<store::CommitDraft>> {
+        self.on_session(move |session| async move {
+            let (store, worktree) = (session.store(), path_text(&path)?.to_owned());
+            run_blocking(PANE_LAYOUT_OPERATION, move || store::get_commit_draft(&store, &worktree))
+                .await
+        })
+    }
+
+    pub fn save_commit_draft(
+        &self,
+        path: PathBuf,
+        draft: Option<store::CommitDraft>,
+    ) -> RuntimeFuture<()> {
+        self.on_session(move |session| async move {
+            let (store, worktree) = (session.store(), path_text(&path)?.to_owned());
+            run_blocking(PANE_LAYOUT_OPERATION, move || {
+                store::put_commit_draft(&store, &worktree, draft.as_ref())
+            })
+            .await
+        })
+    }
+
+    pub fn save_commit_draft_now(
+        &self,
+        path: &Path,
+        draft: Option<&store::CommitDraft>,
+    ) -> Result<()> {
+        store::put_commit_draft(&self.session.store(), path_text(path)?, draft)
+    }
+
     pub fn conflict_choices(&self, path: PathBuf) -> RuntimeFuture<Option<String>> {
         self.on_session(move |session| async move {
             let (store, worktree) = (session.store(), path_text(&path)?.to_owned());

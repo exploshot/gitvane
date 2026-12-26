@@ -186,6 +186,7 @@ mod code_index;
 mod code_notes;
 mod commands;
 mod commit_card;
+mod commit_drafts;
 mod commit_suggestion;
 mod comparison;
 mod context_menu;
@@ -527,6 +528,9 @@ pub struct RepositoryView {
     working_side: Option<WorkingGroup>,
     status_request: StatusRequest,
     pending_file: Option<SharedString>,
+    draft_kept: bool,
+    draft_saved: Option<store::CommitDraft>,
+    draft_save: Rc<RefCell<WriteQueue<Option<store::CommitDraft>>>>,
     pending_terminal_link: Option<(TerminalLinkKind, PathBuf)>,
     pending_discard: Option<DiscardTarget>,
     discard_prompt: Option<crate::model::DiscardSaveRequired>,
@@ -715,7 +719,12 @@ impl RepositoryView {
             )
         });
         cx.observe(&preview_host, |_, _, cx| cx.notify()).detach();
-        cx.on_app_quit(|view, _| view.finish_conflict_writes()).detach();
+        cx.on_app_quit(|view, _| {
+            view.flush_commit_draft();
+            view.finish_conflict_writes()
+        })
+        .detach();
+        cx.observe_self(Self::persist_commit_draft).detach();
         let mut view = Self {
             history_scopes: HistoryScopes::new(&cx.entity(), &messages, cx),
             runtime,
@@ -853,6 +862,9 @@ impl RepositoryView {
             working_side: None,
             status_request: StatusRequest::Passive,
             pending_file: None,
+            draft_kept: false,
+            draft_saved: None,
+            draft_save: Rc::default(),
             pending_terminal_link: None,
             pending_discard: None,
             discard_prompt: None,
@@ -1095,12 +1107,10 @@ impl RepositoryView {
         clear
     }
 
-    pub fn composer_holds_text(&self) -> bool {
-        self.composer.holds_text() || self.commit_suggestion.can_bring_back()
-    }
-
     pub fn discard_typed_text(&mut self) {
-        self.composer = ComposerModel::default();
+        if !self.draft_kept {
+            self.composer = ComposerModel::default();
+        }
         self.commit_suggestion.committed();
         self.issues.discard_comment_drafts();
     }

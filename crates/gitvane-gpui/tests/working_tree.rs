@@ -428,11 +428,12 @@ fn a_typed_commit_message_is_asked_about_before_quit() {
     let mut drafts = CommitDrafts::default();
     drafts.keep("/repo".into(), &composer);
     assert!(
-        !composer.holds_text() && UnsavedWork::of_quit(drafts.holds_text(), Vec::new()).is_empty()
+        !composer.holds_text()
+            && UnsavedWork::of_quit(drafts.holds_text_where(|_| true), Vec::new()).is_empty()
     );
     composer.set_active_text("half a message".into());
     drafts.keep("/repo".into(), &composer);
-    let work = UnsavedWork::of_quit(drafts.holds_text(), Vec::new());
+    let work = UnsavedWork::of_quit(drafts.holds_text_where(|_| true), Vec::new());
     assert_eq!(work.names(), gitvane_gpui::copy::REVIEW_UNSENT_COMMIT_MESSAGE);
 }
 
@@ -524,4 +525,25 @@ fn a_branch_without_commits_keeps_its_name_and_says_so_beside_it() {
     assert_eq!(chip.name, "master");
     assert_eq!(chip.status(), copy::HISTORY_EMPTY);
     assert_eq!(chip.label(), copy::unborn_branch_label("master"));
+}
+
+#[test]
+fn a_typed_commit_message_is_stored_and_restored_only_into_an_untouched_composer() {
+    let mut written = ComposerModel::default();
+    assert_eq!(written.stored_draft(), None);
+    written.set_active_text("subject".to_owned());
+    let stored = written.stored_draft().expect("typed text is stored");
+    assert_eq!((stored.summary.as_str(), stored.author_name.as_str()), ("subject", ""));
+
+    let mut reopened = ComposerModel::default();
+    reopened.restore(stored.clone());
+    assert_eq!(reopened.stored_draft(), Some(stored.clone()));
+
+    let mut busy = ComposerModel::default();
+    busy.set_active_text("newer".to_owned());
+    busy.restore(stored);
+    assert_eq!(busy.summary(), "newer");
+
+    written.reset_commit();
+    assert_eq!(written.stored_draft(), None);
 }

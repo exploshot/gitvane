@@ -141,6 +141,9 @@ impl RepositoryView {
                 let group = self.notice_group(REPOSITORY_UNAVAILABLE_GROUP);
                 self.messages.update(cx, |messages, cx| messages.dismiss_group(&group, cx));
                 let everything = std::mem::take(&mut self.reload_everything) || opening;
+                if opening {
+                    self.load_commit_draft(cx);
+                }
                 let unread = self.working_unread;
                 self.working_unread &= self.pending.contains(&LoadKind::Repository);
                 let mut head_moved = false;

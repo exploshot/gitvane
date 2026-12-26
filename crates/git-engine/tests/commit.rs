@@ -1,4 +1,7 @@
 use crate::common;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -331,4 +334,33 @@ fn a_commit_that_outlasts_its_limit_ends_its_hooks_and_leaves_no_lock() {
     std::fs::remove_file(&hook).unwrap();
     create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert_ne!(repo.head().unwrap().target().unwrap(), before);
+}
+
+#[test]
+fn a_stopped_commit_ends_its_hook_and_writes_nothing() {
+    let fixture = BareRemoteFixture::new("commit-hook-stopped");
+    let repo = &fixture.local;
+    let started = repo.path().join("hook-started");
+    let hook = repo.path().join("hooks/pre-commit");
+    let script = format!("#!/bin/sh\ntouch '{}'\nsleep 60\n", started.display());
+    std::fs::write(&hook, script).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    test_support::write_and_stage(repo, TRACKED_FILE, LOCAL_CONTENT);
+    let head = repo.head().unwrap().target().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let asked = Arc::clone(&stop);
+    let watcher = std::thread::spawn(move || {
+        while !started.exists() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        asked.store(true, Ordering::Release);
+    });
+    let began = Instant::now();
+    let outcome = git_engine::with_process_stop(Some(stop), || {
+        create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited)
+    });
+    watcher.join().unwrap();
+    assert!(outcome.is_err());
+    assert!(began.elapsed() < Duration::from_secs(30));
+    assert_eq!(repo.head().unwrap().target().unwrap(), head);
 }

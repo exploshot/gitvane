@@ -8,6 +8,7 @@ use std::io::{ErrorKind, PipeReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 
@@ -195,7 +196,9 @@ pub(crate) fn run(
         merge_stdout_into_stderr,
     } = program;
     let deadline_limit = limits.time.or_else(|| PROCESS_LIMIT.get());
-    let isolate = checkpoint.is_some() || deadline_limit.is_some();
+    let stoppable = matches!(role, ProgramRole::Hook | ProgramRole::Signer);
+    let stop_request = crate::git_environment::process_stop().filter(|_| stoppable);
+    let isolate = checkpoint.is_some() || deadline_limit.is_some() || stop_request.is_some();
     let failed = |error: std::io::Error| Error::Git {
         operation: PROGRAM_RUN_OPERATION,
         detail: error.to_string(),
@@ -252,7 +255,8 @@ pub(crate) fn run(
         if exited.is_some() {
             return Ok(exited);
         }
-        if process_cancelled() {
+        let stop_asked = stop_request.as_ref().is_some_and(|stop| stop.load(Ordering::Acquire));
+        if stop_asked || process_cancelled() {
             return Err(Error::Git {
                 operation: PROGRAM_RUN_OPERATION,
                 detail: PROGRAM_CANCELLED.to_owned(),

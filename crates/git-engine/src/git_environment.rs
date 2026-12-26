@@ -207,6 +207,27 @@ thread_local! {
     static PROCESS_CANCEL: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
 }
 
+thread_local! {
+    static PROCESS_STOP: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+}
+
+struct RestoreProcessStop(Option<Arc<AtomicBool>>);
+
+impl Drop for RestoreProcessStop {
+    fn drop(&mut self) {
+        PROCESS_STOP.set(self.0.take());
+    }
+}
+
+pub fn with_process_stop<T>(stop: Option<Arc<AtomicBool>>, run: impl FnOnce() -> T) -> T {
+    let _restore = RestoreProcessStop(PROCESS_STOP.replace(stop));
+    run()
+}
+
+pub(crate) fn process_stop() -> Option<Arc<AtomicBool>> {
+    PROCESS_STOP.with_borrow(Clone::clone)
+}
+
 struct RestoreProcessLimit(Option<Duration>);
 
 impl Drop for RestoreProcessLimit {

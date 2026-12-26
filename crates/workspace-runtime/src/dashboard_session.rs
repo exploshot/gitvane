@@ -1,5 +1,7 @@
+use shared_errors::JobCancellationCause;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -100,6 +102,17 @@ impl RemoteReopener for UnsupportedRemoteReopener {
         Box::pin(async {
             Err(Error::Validation { reason: RemoteConnectError::UnsupportedHost.to_string() })
         })
+    }
+}
+
+const STOPPED_BY_USER: &str = "stopped by the user";
+
+fn stopped_by_user(command: &str) -> Error {
+    Error::JobCancelled {
+        query_key: command.to_owned(),
+        sequence: 0,
+        reason: STOPPED_BY_USER.to_owned(),
+        cause: JobCancellationCause::RequestedByUser,
     }
 }
 
@@ -509,6 +522,43 @@ impl DashboardSession {
     where
         C: FnOnce() -> Result<()> + Send + 'static,
     {
+        self.run_checked(path, operation, process_limit, None, before_effect).await
+    }
+
+    pub async fn mutate_stoppable(
+        &self,
+        path: PathBuf,
+        operation: MutationOperation,
+        stop: Arc<AtomicBool>,
+    ) -> Result<MutationResult> {
+        if remote_endpoint(&path).is_some() {
+            return self.mutate(path, operation).await;
+        }
+        let name = operation.command_name();
+        let (asked, refused) = (Arc::clone(&stop), stopped_by_user(name));
+        let before_effect = move || match asked.load(Ordering::Acquire) {
+            true => Err(refused),
+            false => Ok(()),
+        };
+        let asked = Arc::clone(&stop);
+        let outcome = self.run_checked(path, operation, None, Some(stop), before_effect).await;
+        match outcome {
+            Err(_) if asked.load(Ordering::Acquire) => Err(stopped_by_user(name)),
+            outcome => outcome,
+        }
+    }
+
+    async fn run_checked<C>(
+        &self,
+        path: PathBuf,
+        operation: MutationOperation,
+        process_limit: Option<std::time::Duration>,
+        stop: Option<Arc<AtomicBool>>,
+        before_effect: C,
+    ) -> Result<MutationResult>
+    where
+        C: FnOnce() -> Result<()> + Send + 'static,
+    {
         let admission = self.admit_local(&path).await?;
         let request = AdmittedMutationRequest {
             operation,
@@ -524,7 +574,7 @@ impl DashboardSession {
             admission,
             Arc::clone(&self.gate),
             request,
-            MutationChecks { external_checkpoint: || Ok(()), process_limit, before_effect },
+            MutationChecks { external_checkpoint: || Ok(()), process_limit, stop, before_effect },
         )
         .await;
         self.statuses.forget()?;

@@ -2356,6 +2356,22 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn mutate_all_stoppable(
+        &self,
+        path: PathBuf,
+        operations: Vec<MutationOperation>,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+    ) -> RuntimeFuture<Vec<MutationResult>> {
+        self.on_session(move |session| async move {
+            let mut results = Vec::with_capacity(operations.len());
+            for operation in operations {
+                let stop = Arc::clone(&stop);
+                results.push(session.mutate_stoppable(path.clone(), operation, stop).await?);
+            }
+            Ok(results)
+        })
+    }
+
     pub fn mutate_each(
         &self,
         path: PathBuf,

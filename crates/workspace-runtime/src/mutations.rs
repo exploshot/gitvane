@@ -1164,7 +1164,12 @@ where
         admission,
         gate,
         request,
-        MutationChecks { external_checkpoint, process_limit: None, before_effect: || Ok(()) },
+        MutationChecks {
+            external_checkpoint,
+            process_limit: None,
+            stop: None,
+            before_effect: || Ok(()),
+        },
     )
     .await
 }
@@ -1172,6 +1177,7 @@ where
 pub struct MutationChecks<F, B> {
     pub external_checkpoint: F,
     pub process_limit: Option<std::time::Duration>,
+    pub stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub before_effect: B,
 }
 
@@ -1189,7 +1195,7 @@ where
 {
     let AdmittedMutationRequest { operation, job, environment, submodule_source, data_dir } =
         request;
-    let MutationChecks { external_checkpoint, process_limit, before_effect } = checks;
+    let MutationChecks { external_checkpoint, process_limit, stop, before_effect } = checks;
     let job = Some(match job {
         Some(job) => job,
         None => crate::jobs::mutation_submission_job(named_job_for_request(
@@ -1271,7 +1277,9 @@ where
                     };
                     let cancellation = Rc::clone(&external_checkpoint);
                     git_engine::with_cancellation(cancellation, || {
-                        git_engine::with_process_limit(process_limit, run)
+                        git_engine::with_process_stop(stop.clone(), || {
+                            git_engine::with_process_limit(process_limit, run)
+                        })
                     })
                     .map_err(explain)
                 };

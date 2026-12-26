@@ -60,12 +60,12 @@ use crate::model::{
     LogSubject, MarkChange, OwnershipEffect, OwnershipGapsModel, PendingRow, PreviewFile,
     PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect,
     PullRequestBarState, PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect,
-    ReviewCheck, ReviewDelivery, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes,
-    ReviewRuns, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SharedReviewFeed,
-    SplitDrag, SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite,
+    ReviewCheck, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewRuns,
+    ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SharedReviewFeed, SplitDrag,
+    SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite,
     UnsavedWork, WriteKey, canvas_centre, failure_detail, files_failure_reportable, node_file,
     ownership_window_start, patch_download_name, prepare_files, read_files, refused, review_waits,
-    split_status_diagnostics, thread_slot, unsent_delivery,
+    split_status_diagnostics, thread_slot, unsent_review,
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
@@ -161,7 +161,6 @@ pub enum ReviewEvent {
         verdict: ReviewVerdict,
     },
     OfflineStateChanged,
-    ShowOutbox(ReviewTarget),
     ShowRepository(Entity<RepositoryView>),
 }
 
@@ -1882,10 +1881,6 @@ impl ReviewView {
                 }
             }
             ReviewAction::CancelSubmit => self.model.form_mut().close(),
-            ReviewAction::ShowOutbox => {
-                self.model.form_mut().dismiss();
-                cx.emit(ReviewEvent::ShowOutbox(self.model.target().clone()));
-            }
             ReviewAction::DismissReviewDialog => self.dismiss_review_dialog(cx),
             ReviewAction::DismissDraftComment => self.dismiss_draft_composer(cx),
             ReviewAction::DismissDraftEdit => self.drafts.hold_inline_edit(),

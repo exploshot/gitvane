@@ -14,12 +14,15 @@ fn submitting_a_review_closes_the_form_at_once() {
 }
 
 #[test]
-fn a_second_review_is_asked_about_once_and_one_submit_sends_one() {
+fn a_restored_review_keeps_newer_text_and_never_preselects_approve() {
     let mut form = ReviewForm::default();
-    form.open(ReviewVerdict::Approve);
-    form.set_waiting(true);
-    assert!(form.hold_second());
-    assert!(!form.hold_second());
-    assert!(form.begin_submit().is_ok());
-    assert!(form.begin_submit().is_err());
+    form.open(ReviewVerdict::Comment);
+    form.set_body("typed meanwhile".to_owned());
+    form.give_back(ReviewVerdict::RequestChanges, "first".into());
+    assert_eq!(form.verdict(), None);
+    assert_eq!(form.body(), "first\n\ntyped meanwhile");
+
+    let mut form = ReviewForm::default();
+    form.give_back(ReviewVerdict::Approve, "first".into());
+    assert_eq!((form.verdict(), form.body()), (None, "first"));
 }

@@ -499,16 +499,18 @@ pub fn sync_outcome(summary: &PrSyncSummary) -> SyncOutcome {
     SyncOutcome { notice, reload, failed, skipped }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReviewDelivery {
-    Sent,
-    Kept(OutboxState),
-    Gone,
-}
-
-pub fn unsent_delivery(entries: &[OutboxEntry], key: &str) -> ReviewDelivery {
-    let kept = entries.iter().find(|entry| entry.idempotency_key == key);
-    kept.map_or(ReviewDelivery::Gone, |entry| ReviewDelivery::Kept(entry.state))
+pub fn unsent_review(report: &ReplayReport, key: &str) -> Option<&'static str> {
+    let ours = |other: &String| other == key;
+    if report.sent.iter().any(ours) {
+        None
+    } else if report.uncertain.iter().any(ours) {
+        Some(copy::REVIEW_UNKNOWN)
+    } else if report.conflicts.iter().any(|(other, _)| ours(other)) || !report.uncertain.is_empty()
+    {
+        Some(copy::REVIEW_KEPT)
+    } else {
+        Some(copy::REVIEW_UNCONFIRMED)
+    }
 }
 
 pub fn replay_held(report: ReplayReport) -> Result<()> {

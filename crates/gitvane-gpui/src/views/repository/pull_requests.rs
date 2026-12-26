@@ -1122,11 +1122,7 @@ impl RepositoryView {
     }
 
     fn outbox_intent(&mut self, intent: OutboxIntent, cx: &mut Context<Self>) {
-        let (operation, copied) = self.outbox.apply(intent);
-        if let Some(text) = copied {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-        }
-        if let Some(operation) = operation {
+        if let Some(operation) = self.outbox.apply(intent, cx) {
             self.resolve_outbox(operation, cx);
         }
         cx.notify();

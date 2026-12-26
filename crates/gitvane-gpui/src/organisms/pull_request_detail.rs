@@ -498,7 +498,11 @@ pub fn pull_request_detail(
             .map(|text| detail_overlay(detail.placement, action_confirmation(text, on_action))),
     )
     .children(detail.bar.verdict.verdict().map(|verdict| {
-        detail_overlay(detail.placement, verdict_dialog(&detail.bar, verdict, on_action))
+        let waiting = detail
+            .outbox
+            .as_ref()
+            .is_some_and(|outbox| outbox.views.iter().any(|view| view.review));
+        detail_overlay(detail.placement, verdict_dialog(&detail.bar, verdict, waiting, on_action))
     }))
     .into_any_element()
 }
@@ -506,6 +510,7 @@ pub fn pull_request_detail(
 fn verdict_dialog(
     bar: &PullRequestBarView,
     verdict: ReviewVerdict,
+    waiting: bool,
     on_action: &RepositoryPullRequestsHandler,
 ) -> AnyElement {
     let drafts = bar.verdict.sent_drafts();
@@ -513,12 +518,15 @@ fn verdict_dialog(
         &ReviewSubmitDialog {
             title: verdict.dialog_title(),
             placeholder: copy::REVIEW_BODY_PLACEHOLDER,
-            confirm_label: copy::REVIEW_SUBMIT_CONFIRM,
+            confirm_label: if waiting {
+                copy::REVIEW_SUBMIT_SECOND
+            } else {
+                copy::REVIEW_SUBMIT_CONFIRM
+            },
             busy_label: copy::REVIEW_SUBMIT_CONFIRM,
             confirm: RepositoryPullRequestsAction::bar(PullRequestBarAction::SubmitVerdict),
             cancel: RepositoryPullRequestsAction::bar(PullRequestBarAction::CancelVerdict),
-            note: None,
-            extra: None,
+            note: waiting.then_some(copy::REVIEW_WAITING),
             dismiss: RepositoryPullRequestsAction::bar(PullRequestBarAction::DismissVerdict),
             type_text: |text| {
                 RepositoryPullRequestsAction::bar(PullRequestBarAction::TypeVerdictBody(text))

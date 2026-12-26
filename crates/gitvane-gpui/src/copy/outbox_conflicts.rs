@@ -25,4 +25,5 @@ pub const OUTBOX_WAITING: &str = "Waiting to be sent";
 pub const OUTBOX_UNKNOWN: &str = "Not known whether the provider received it";
 pub const OUTBOX_COPY_TEXT: &str = "Copy text";
 pub const OUTBOX_KEEP: &str = "Keep";
+pub const OUTBOX_DISCARD_UNKNOWN_QUESTION: &str = "It may already have arrived. Discard it anyway?";
 pub const OUTBOX_DISCARD_QUESTION: &str = "Discard this? What was written is lost.";

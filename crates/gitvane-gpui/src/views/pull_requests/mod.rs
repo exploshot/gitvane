@@ -808,11 +808,7 @@ impl PullRequestPanel {
     }
 
     fn outbox_intent(&mut self, intent: OutboxIntent, cx: &mut Context<Self>) {
-        let (operation, copied) = self.outbox.apply(intent);
-        if let Some(text) = copied {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-        }
-        if let Some(operation) = operation {
+        if let Some(operation) = self.outbox.apply(intent, cx) {
             self.resolve_outbox(operation, cx);
         }
         cx.notify();
@@ -992,17 +988,6 @@ impl PullRequestPanel {
 
     pub fn open_row(&mut self, row: &PullRequestRowView, cx: &mut Context<Self>) {
         self.request_review(ReviewTarget::from_row(row), cx);
-    }
-
-    pub fn show_outbox(&mut self, outbox: &OutboxKey, cx: &mut Context<Self>) {
-        let row = self.row_refs().find(|row| OutboxKey::of(row) == *outbox);
-        match row.map(|row| row.key.clone()) {
-            Some(key) => self.select_row(&key, cx),
-            None => {
-                let reason = copy::REVIEW_OUTBOX_UNLISTED.to_owned();
-                self.report_error(copy::OUTBOX_LOAD_FAILED, &Error::Validation { reason }, cx);
-            }
-        }
     }
 
     fn open_checks(&mut self, key: &str, cx: &mut Context<Self>) {

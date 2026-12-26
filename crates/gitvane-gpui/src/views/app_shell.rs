@@ -47,8 +47,8 @@ use crate::messages::{
 };
 use crate::model::{
     ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, FirstRun, HighlightStep,
-    HostLookupReports, LocalPullRequestGroup, ManagedPage, MergeShortcutKind, OutboxKey,
-    PaletteAction, RemoteHealth, RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice,
+    HostLookupReports, LocalPullRequestGroup, ManagedPage, MergeShortcutKind, PaletteAction,
+    RemoteHealth, RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice,
     RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes,
     ReviewSideTab, ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind,
     SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField,
@@ -1341,14 +1341,6 @@ impl AppShell {
                 }
             }
             ReviewEvent::OfflineStateChanged => this.refresh_offline_marks(cx),
-            ReviewEvent::ShowOutbox(target) => {
-                let key = OutboxKey {
-                    connection_id: target.connection_id.clone(),
-                    repository_remote_id: target.remote_id.clone(),
-                    number: target.number,
-                };
-                this.update_pull_requests(cx, |panel, cx| panel.show_outbox(&key, cx))
-            }
         })
         .detach();
         if let Err(error) = self.push_tab(TabBody::Review { key: review, view }, label) {
@@ -1861,6 +1853,9 @@ impl AppShell {
         for view in self.open_repository_views() {
             let background = Some(view.entity_id()) != active;
             view.update(cx, |view, cx| view.set_background(background, cx));
+        }
+        if let Some(review) = self.tabs.active().and_then(OpenRepository::review) {
+            review.update(cx, |review, cx| review.load_waiting(cx));
         }
         self.focus_settings = self.navigation.page() == ShellPage::Settings;
         self.focus_agents = self.navigation.page() == ShellPage::Agents;

@@ -1,5 +1,4 @@
 use super::*;
-use crate::element_ids::REVIEW_SHOW_OUTBOX_ID;
 use crate::model::TextTarget;
 use crate::views::pull_request_text::{edit_text_click, pull_request_text_view};
 
@@ -286,7 +285,6 @@ impl Render for ReviewView {
                 submitting: compose.saving(),
                 blocked: compose.block(),
                 note: None,
-                extra: None,
             }),
             (None, Some(composer), _) => Some(ReviewSubmitDialog {
                 title: composer.title(),
@@ -301,12 +299,11 @@ impl Render for ReviewView {
                 submitting: composer.saving(),
                 blocked: composer.block(),
                 note: None,
-                extra: None,
             }),
             (None, None, Some(verdict)) => Some(ReviewSubmitDialog {
                 title: verdict.dialog_title(),
                 placeholder: copy::REVIEW_BODY_PLACEHOLDER,
-                confirm_label: if form.second_confirmed() {
+                confirm_label: if form.waiting() {
                     copy::REVIEW_SUBMIT_SECOND
                 } else {
                     copy::REVIEW_SUBMIT_CONFIRM
@@ -320,11 +317,6 @@ impl Render for ReviewView {
                 submitting: false,
                 blocked: form.block().or_else(|| self.model.verdict_block(verdict)),
                 note: form.waiting().then_some(copy::REVIEW_WAITING),
-                extra: form.waiting().then(|| DraftEditorExtra {
-                    id: REVIEW_SHOW_OUTBOX_ID.into(),
-                    label: copy::REVIEW_SHOW_OUTBOX,
-                    action: ReviewAction::ShowOutbox,
-                }),
             }),
             (None, None, None) => None,
         };

@@ -1,4 +1,5 @@
 use super::*;
+use crate::messages::ToastAction;
 use crate::model::{DraftCommentEdit, discard_capture};
 use crate::views::repository::discard::{push_discard, push_restored, restore_discard_action};
 use gitvane_core::review_drafts::AnchorBase;
@@ -355,9 +356,6 @@ impl ReviewView {
                 cx,
             );
         };
-        if self.model.form_mut().hold_second() {
-            return cx.notify();
-        }
         let Some(repository) = self.repository(copy::REVIEW_SUBMIT_FAILED, cx) else {
             return;
         };
@@ -401,6 +399,7 @@ impl ReviewView {
                 view.drafts.finish_operation();
                 view.restore_review(unsent);
                 view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
+                view.load_waiting(cx);
                 cx.emit(ReviewEvent::OfflineStateChanged);
             }
         });
@@ -414,59 +413,45 @@ impl ReviewView {
         verdict: ReviewVerdict,
         cx: &mut Context<Self>,
     ) {
-        let runtime = self.runtime.clone();
-        let target = self.model.target().clone();
-        let delivering = Box::pin(async move {
-            let replayed = runtime
-                .replay_pull_request_outbox(repository, pull_request_id, target.number)
-                .await;
-            let (sent, failure) = match replayed {
-                Ok(report) => (report.sent.contains(&key), None),
-                Err(error) => (false, Some(error)),
-            };
-            if sent {
-                return Ok::<_, Error>((ReviewDelivery::Sent, failure));
-            }
-            let entries = runtime
-                .outbox_entries(target.connection_id, target.remote_id, target.number)
-                .await?;
-            Ok((unsent_delivery(&entries, &key), failure))
-        });
-        self.spawn_tracked(
-            copy::JOB_SUBMITTING_REVIEW,
-            delivering,
-            cx,
-            move |view, outcome: shared_errors::Result<_>, cx| {
-                view.drafts.finish_operation();
-                match outcome {
-                    Ok((ReviewDelivery::Sent, _)) => cx.emit(ReviewEvent::Submitted {
+        let number = self.model.target().number;
+        let replaying =
+            self.runtime.replay_pull_request_outbox(repository, pull_request_id, number);
+        self.spawn_tracked(copy::JOB_SUBMITTING_REVIEW, replaying, cx, move |view, outcome, cx| {
+            view.drafts.finish_operation();
+            match outcome {
+                Ok(report) => match unsent_review(&report, &key) {
+                    None => cx.emit(ReviewEvent::Submitted {
                         target: view.model.target().clone(),
                         verdict,
                     }),
-                    Ok((ReviewDelivery::Kept(state), failure)) => {
-                        let reason = state.to_string();
-                        let held = Error::Validation { reason };
-                        match &failure {
-                            Some(failure) => view.report(copy::REVIEW_KEPT, failure, cx),
-                            None => view.report(copy::REVIEW_KEPT, &held, cx),
-                        }
+                    Some(summary) => {
+                        let reason = report.conflicts.iter().find(|(other, _)| *other == key);
+                        view.warn_unsent(summary, reason.map(|(_, it)| it.to_string()), cx);
                     }
-                    Ok((ReviewDelivery::Gone, _)) => view.messages.update(cx, |messages, cx| {
-                        messages.push_severity(
-                            MessageSeverity::Warning,
-                            copy::REVIEW_GONE,
-                            None,
-                            None,
-                            cx,
-                        )
-                    }),
-                    Err(error) => view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx),
-                }
-                view.load_waiting(cx);
-                view.reload_drafts_if_pending(cx);
-                cx.emit(ReviewEvent::OfflineStateChanged);
-            },
-        );
+                },
+                Err(error) => view.warn_unsent(copy::REVIEW_UNKNOWN, Some(error.to_string()), cx),
+            }
+            view.load_waiting(cx);
+            view.reload_drafts_if_pending(cx);
+            cx.emit(ReviewEvent::OfflineStateChanged);
+        });
+    }
+
+    fn warn_unsent(
+        &mut self,
+        summary: &'static str,
+        detail: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let url = self.model.request().map(|request| request.web_url.clone());
+        let messages = self.messages.clone();
+        let look = ToastAction::new(copy::REPO_PR_OPEN_BROWSER, move |_, cx| {
+            let url = Ok(url.clone());
+            open_external(url, copy::REVIEW_OPEN_FAILED, &messages, None, cx);
+        });
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(MessageSeverity::Warning, summary, detail, Some(look), cx)
+        });
     }
 
     fn track_submission(
@@ -518,9 +503,7 @@ impl ReviewView {
     }
 
     fn restore_review(&mut self, unsent: UnsentReview) {
-        let form = self.model.form_mut();
-        form.open(unsent.verdict);
-        form.set_body(unsent.body);
+        self.model.form_mut().give_back(unsent.verdict, unsent.body);
     }
 
     pub(super) fn submit_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {

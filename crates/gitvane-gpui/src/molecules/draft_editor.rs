@@ -29,7 +29,6 @@ pub struct DraftEditor<'a, A> {
     pub extra: Option<DraftEditorExtra<A>>,
 }
 
-#[derive(Clone)]
 pub struct DraftEditorExtra<A> {
     pub id: ElementId,
     pub label: &'static str,

@@ -159,7 +159,7 @@ impl ReviewView {
         }
     }
 
-    pub(super) fn load_waiting(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn load_waiting(&mut self, cx: &mut Context<Self>) {
         let target = self.model.target();
         let listing = self.runtime.outbox_entries(
             target.connection_id.clone(),

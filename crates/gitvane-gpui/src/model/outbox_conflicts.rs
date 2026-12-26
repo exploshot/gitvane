@@ -1,3 +1,4 @@
+use gpui::{App, ClipboardItem};
 use shared_types::outbox::{
     OutboxAnchorResolution, OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState,
 };
@@ -12,6 +13,7 @@ pub struct OutboxConflictView {
     pub idempotency_key: String,
     pub summary: String,
     pub reason: &'static str,
+    pub review: bool,
     pub actions: Vec<(OutboxIntent, &'static str)>,
 }
 
@@ -82,24 +84,20 @@ impl OutboxList {
     pub fn apply(
         &mut self,
         intent: OutboxIntent,
-    ) -> (Option<PullRequestSnapshotOperation>, Option<String>) {
-        let operation = match intent {
-            OutboxIntent::Copy(text) => return (None, Some(text)),
-            OutboxIntent::Run(operation) => {
-                self.asking = None;
-                Some(operation)
+        cx: &mut App,
+    ) -> Option<PullRequestSnapshotOperation> {
+        let (asking, operation) = match intent {
+            OutboxIntent::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                return None;
             }
-            OutboxIntent::AskDiscard(key) => {
-                self.asking = Some(key);
-                None
-            }
-            OutboxIntent::KeepEntry => {
-                self.asking = None;
-                None
-            }
+            OutboxIntent::Run(operation) => (None, Some(operation)),
+            OutboxIntent::AskDiscard(key) => (Some(key), None),
+            OutboxIntent::KeepEntry => (None, None),
         };
+        self.asking = asking;
         self.show();
-        (operation, None)
+        operation
     }
 
     fn show(&mut self) {
@@ -208,10 +206,15 @@ fn entry_view(entry: &OutboxEntry, asking: Option<&str>) -> Option<OutboxConflic
         OutboxState::Conflict(reason) => reason_label(reason),
     };
     let asking = asking == Some(entry.idempotency_key.as_str());
+    let question = match entry.state {
+        OutboxState::Sending | OutboxState::Uncertain => copy::OUTBOX_DISCARD_UNKNOWN_QUESTION,
+        _ => copy::OUTBOX_DISCARD_QUESTION,
+    };
     Some(OutboxConflictView {
         idempotency_key: entry.idempotency_key.clone(),
         summary: summary(&entry.operation),
-        reason: if asking { copy::OUTBOX_DISCARD_QUESTION } else { reason },
+        reason: if asking { question } else { reason },
+        review: matches!(entry.operation, OutboxOperation::Review(_)),
         actions: actions(entry, asking),
     })
 }

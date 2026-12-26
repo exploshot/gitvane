@@ -1,8 +1,9 @@
+use gitvane_gpui::copy;
+use gitvane_gpui::model::unsent_review;
 use gitvane_gpui::model::{
     DraftBinding, DraftPhase, DraftSnapshot, ReviewDrafts, ReviewVerdict, SubmitRoute,
 };
-use gitvane_gpui::model::{ReviewDelivery, unsent_delivery};
-use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState};
+use shared_types::outbox::ReplayReport;
 use shared_types::provider::{ProviderRepository, ProviderReviewAction, ProviderReviewSubmit};
 
 fn ready() -> ReviewDrafts {
@@ -43,18 +44,15 @@ fn submission() -> ProviderReviewSubmit {
 }
 
 #[test]
-fn a_refused_review_keeps_its_entry_and_a_missing_one_is_not_called_sent() {
-    let refused = OutboxState::Conflict(OutboxConflictReason::Rejected);
-    let entries = [OutboxEntry {
-        pull_request_id: "pr".into(),
-        idempotency_key: "mine".into(),
-        expected_head: "head".into(),
-        operation: OutboxOperation::Review(submission()),
-        state: refused,
-        enqueued_at: 0,
-    }];
-    assert_eq!(unsent_delivery(&entries, "mine"), ReviewDelivery::Kept(refused));
-    assert_eq!(unsent_delivery(&[], "mine"), ReviewDelivery::Gone);
+fn an_unsent_review_is_called_sent_only_when_it_was_confirmed() {
+    let mut report = ReplayReport::default();
+    report.uncertain.push("mine".into());
+    assert_eq!(unsent_review(&report, "mine"), Some(copy::REVIEW_UNKNOWN));
+    assert_eq!(unsent_review(&report, "behind"), Some(copy::REVIEW_KEPT));
+    report.uncertain.clear();
+    report.sent.push("mine".into());
+    assert_eq!(unsent_review(&report, "mine"), None);
+    assert_eq!(unsent_review(&report, "other"), Some(copy::REVIEW_UNCONFIRMED));
 }
 
 #[test]

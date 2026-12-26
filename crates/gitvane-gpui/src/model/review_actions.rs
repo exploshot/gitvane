@@ -92,15 +92,7 @@ pub struct ReviewForm {
     summary_optional: bool,
     approval_without_body: bool,
     sent_drafts: Vec<PendingRow>,
-    queued: QueuedBefore,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum QueuedBefore {
-    #[default]
-    Nothing,
-    Waiting,
-    SecondConfirmed,
+    waiting: bool,
 }
 
 pub fn approval_rejects_body(kind: Option<ProviderKind>) -> bool {
@@ -118,27 +110,23 @@ impl ReviewForm {
     }
 
     pub fn set_waiting(&mut self, waiting: bool) {
-        self.queued = match (waiting, self.queued) {
-            (false, _) => QueuedBefore::Nothing,
-            (true, QueuedBefore::SecondConfirmed) => QueuedBefore::SecondConfirmed,
-            (true, _) => QueuedBefore::Waiting,
-        };
+        self.waiting = waiting;
     }
 
     pub fn waiting(&self) -> bool {
-        self.queued != QueuedBefore::Nothing
+        self.waiting
     }
 
-    pub fn second_confirmed(&self) -> bool {
-        self.queued == QueuedBefore::SecondConfirmed
-    }
-
-    pub fn hold_second(&mut self) -> bool {
-        let held = self.queued == QueuedBefore::Waiting;
-        if held {
-            self.queued = QueuedBefore::SecondConfirmed;
+    pub fn give_back(&mut self, verdict: ReviewVerdict, body: String) {
+        let typed = std::mem::replace(&mut self.body, body);
+        let untouched = typed.trim().is_empty() && self.verdict.is_none();
+        if !typed.trim().is_empty() && typed != self.body {
+            self.body.push_str("\n\n");
+            self.body.push_str(&typed);
         }
-        held
+        let own = untouched || self.verdict == Some(verdict);
+        self.verdict = (own && verdict != ReviewVerdict::Approve).then_some(verdict);
+        self.sent_drafts.clear();
     }
 
     pub fn sent_drafts(&self) -> &[PendingRow] {
@@ -199,7 +187,6 @@ impl ReviewForm {
         if let Some(reason) = self.block() {
             return Err(refused(reason));
         }
-        self.set_waiting(false);
         let body = std::mem::take(&mut self.body);
         self.verdict = None;
         Ok(body)

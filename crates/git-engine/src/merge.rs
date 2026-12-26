@@ -3,7 +3,6 @@ use shared_errors::Error;
 use shared_types::DiscardCaptureOutcome;
 pub use shared_types::{MergeCleanup, MergeOutcome, MergeStatus};
 use std::io::Read;
-use std::os::unix::ffi::OsStrExt;
 
 use crate::StructuralPolicy;
 use crate::autostash::{self, AutostashFile};
@@ -330,7 +329,7 @@ fn true_merge(
         let mut index = index_from_tree_merge(repo, &merged)?;
         let resolved = structural_replay::resolve_merge_conflicts_in_memory(repo, &mut index)?;
         if !resolved.is_empty() {
-            merged = tree_merge_from_index(repo, &index, merged.messages)?;
+            merged = tree_merge_from_index(repo, &index, merged)?;
             structurally_resolved_paths = resolved;
         }
     }
@@ -363,13 +362,13 @@ fn true_merge(
         // merge discovered each path (rename handling appends out of
         // order); see NGG-4248.
         let mut paths: Vec<Vec<u8>> =
-            merged.conflicts.iter().map(|conflict| conflict.path.clone()).collect();
+            merged.staged_conflicts().map(|conflict| conflict.path.clone()).collect();
         paths.sort();
         let mut with_comment = full_message.clone();
         with_comment.extend(conflict_comment(&paths, COMMENT_CHAR));
         write_merge_msg(repo, &with_comment)?;
     }
-    crate::tree_merge::apply_merge_conflicts(repo, environment, &merged)?;
+    crate::tree_merge::reuse_recorded_resolutions(repo, environment, &merged)?;
     if had_conflicts {
         write_structural_merge_record(repo, &before.to_string(), &structurally_resolved_paths)?;
         let status = if still_conflicted { MergeStatus::Conflicted } else { MergeStatus::Paused };
@@ -438,31 +437,14 @@ pub(crate) fn index_from_tree_merge(
     let mut index =
         git2::Index::new_ext(repo.object_format()).map_err(|error| git_err(MERGE, error))?;
     index.read_tree(&tree).map_err(|error| git_err(MERGE, error))?;
-    for conflict in &merged.conflicts {
-        let native = std::path::Path::new(std::ffi::OsStr::from_bytes(&conflict.path));
-        for stage in 0..=3 {
-            match index.remove(native, stage) {
-                Ok(()) => {}
-                Err(error) if error.code() == ErrorCode::NotFound => {}
-                Err(error) => return Err(git_err(MERGE, error)),
-            }
-        }
-        for (slot, entry) in conflict.entries.iter().enumerate() {
-            if let Some((mode, oid)) = entry {
-                let stage_bits = (slot as u16 + 1) << 12;
-                let mut owned = crate::discard::index_entry(conflict.path.clone(), *oid, *mode);
-                owned.flags = (owned.flags & !INDEX_STAGE_MASK) | stage_bits;
-                index.add(&owned).map_err(|error| git_err(MERGE, error))?;
-            }
-        }
-    }
+    crate::tree_merge::stage_conflicts(&mut index, &merged.conflicts)?;
     Ok(index)
 }
 
 pub(crate) fn tree_merge_from_index(
     repo: &Repository,
     index: &git2::Index,
-    messages: Vec<String>,
+    unresolved: TreeMerge,
 ) -> Result<TreeMerge, Error> {
     let mut clean =
         git2::Index::new_ext(repo.object_format()).map_err(|error| git_err(MERGE, error))?;
@@ -472,7 +454,9 @@ pub(crate) fn tree_merge_from_index(
         }
     }
     let tree = clean.write_tree_to(repo).map_err(|error| git_err(MERGE, error))?;
-    let mut conflicts = Vec::new();
+    let TreeMerge { conflicts, messages, .. } = unresolved;
+    let mut conflicts: Vec<_> =
+        conflicts.into_iter().filter(|conflict| !conflict.is_staged()).collect();
     for conflict in index.conflicts().map_err(|error| git_err(MERGE, error))? {
         let conflict = conflict.map_err(|error| git_err(MERGE, error))?;
         let path = conflict

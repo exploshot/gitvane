@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use git2::{
@@ -10,15 +11,18 @@ use git2::{
 use shared_errors::{BranchIntegrationRejection, Error};
 
 use crate::GitEnvironmentPolicy;
-use crate::checkout_filters::{materialize_from, require_unfiltered_checkout, requires_filters};
+use crate::checkout_filters::{
+    ignores_case, materialize_from, require_unfiltered_checkout, requires_filters,
+};
 use crate::discard::index_entry;
 use crate::index_lock_retry::{IndexAttempt, SystemIndexLockWait, retry_index_lock};
-use crate::open_change::OpenChange;
+use crate::open_change::{IndexLock, OpenChange};
 pub(crate) use crate::promisor::object_lookup_error;
 use crate::promisor::{attach, prepare_checkout};
 use crate::ref_transaction::transaction;
-use crate::repository::git_err;
+use crate::repository::{git_err, open_repository_path};
 use crate::status::SparsePatterns;
+use crate::tree_merge::{ConflictStages, stage_conflicts};
 
 const OPERATION: &str = "tree_switch";
 const MAX_REPORTED_COLLISION_PATHS: usize = 50;
@@ -30,6 +34,7 @@ const INDEX_DIVERGED: &str = "index entry no longer matches either tree";
 const SYMBOLIC_HEAD_UPDATE: &str = "expected a direct reference or an absent reference";
 const STAGE_SHIFT: u16 = 12;
 const INDEX_STAGE_MASK: u16 = 0x3000;
+const INDEX_STAGES: [i32; 4] = [0, 1, 2, 3];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IgnoredFiles {
@@ -52,24 +57,42 @@ pub(crate) fn switch_tree(
     to: Oid,
     ignored: IgnoredFiles,
 ) -> Result<(), Error> {
-    switch_tree_forcing(repo, policy, from, to, ignored, &BTreeSet::new())
+    switch_tree_forcing(repo, policy, from, to, ignored, &[])
 }
 
-// A merge's conflicted paths are not yet staged here, so the sparse split
-// needs them passed in or one outside the cone goes skip-worktree and is
-// never written for the user. NGG-4248 (review B M5).
+// A conflicted path outside the sparse cone is still written for the user.
+// The stages go in with the files, so MERGE_HEAD never meets an index
+// without them. NGG-4248 (review B M5).
 pub(crate) fn switch_tree_forcing(
     repo: &Repository,
     policy: GitEnvironmentPolicy,
     from: Option<Oid>,
     to: Oid,
     ignored: IgnoredFiles,
-    extra_forced: &BTreeSet<Vec<u8>>,
+    conflicts: &[ConflictStages],
 ) -> Result<(), Error> {
     attach(repo, policy)?;
     let to_tree = find_tree(repo, to)?;
     prepare_checkout(repo, policy, &to_tree)?;
-    let change = OpenChange::begin(OPERATION)?;
+    with_names_as_on_disk(repo, || {
+        let change = OpenChange::begin(OPERATION)?;
+        let skip_worktree_changed =
+            write_switched_tree(repo, policy, from, &to_tree, ignored, conflicts)?;
+        notify_index_changed(repo, policy, true, skip_worktree_changed)?;
+        change.complete();
+        Ok(())
+    })
+}
+
+fn write_switched_tree(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    from: Option<Oid>,
+    to_tree: &Tree<'_>,
+    ignored: IgnoredFiles,
+    conflicts: &[ConflictStages],
+) -> Result<bool, Error> {
+    let to = to_tree.id();
     crate::checkout::require_no_decomposed_names_replaced(
         repo,
         to_tree.as_object(),
@@ -87,27 +110,134 @@ pub(crate) fn switch_tree_forcing(
         }
     }
     let from_tree = from.map(|oid| find_tree(repo, oid)).transpose()?;
-    let touched = tree_diff_paths(repo, from_tree.as_ref(), &to_tree)?;
-    refuse_index_divergence(repo, from_tree.as_ref(), &to_tree, &touched)?;
-    let index = index_of_present_files(repo)?;
-    let sparse = SparsePatterns::read(repo, &index)?;
+    let touched = tree_diff_paths(repo, from_tree.as_ref(), to_tree)?;
+    require_valid_paths(repo, touched.iter())?;
+    let sparse = SparsePatterns::read(repo, &index_of_present_files(repo)?)?;
     if requires_filters(repo, to_tree.as_object())?
         || governs_attributes_outside_cone(&sparse, &touched)
     {
-        refuse_ignored_collisions(repo, &to_tree, &touched, ignored)?;
-        materialize_from(repo, from_tree.as_ref(), &to_tree, policy)?;
-        notify_index_changed(repo, policy, true, false)?;
-        change.complete();
-        return Ok(());
+        refuse_index_divergence(repo, from_tree.as_ref(), to_tree, &touched)?;
+        refuse_ignored_collisions(repo, to_tree, &touched, ignored)?;
+        materialize_from(repo, from_tree.as_ref(), to_tree, policy)?;
+        if !conflicts.is_empty() {
+            with_locked_index(repo, |index| stage_conflicts(index, conflicts))?;
+        }
+        return Ok(false);
     }
-    refuse_dirty_sparse_exclusions(repo, &sparse, &touched)?;
-    let mut force_included = conflicted_index_paths(&index);
-    force_included.extend(extra_forced.iter().cloned());
-    let (included, excluded) = sparse_split(&sparse, &to_tree, &touched, &force_included)?;
-    run_safe_checkout(repo, from_tree.as_ref(), &to_tree, &included, true, ignored)?;
-    let skip_worktree_changed = apply_sparse_entries(repo, &excluded)?;
-    notify_index_changed(repo, policy, true, skip_worktree_changed)?;
-    change.complete();
+    if touched.is_empty() && conflicts.is_empty() {
+        return Ok(false);
+    }
+    with_locked_index(repo, |index| {
+        refuse_index_divergence(repo, from_tree.as_ref(), to_tree, &touched)?;
+        index_of_present_files(repo)?;
+        refuse_dirty_sparse_exclusions(repo, &sparse, &touched)?;
+        let mut force_included = conflicted_index_paths(index);
+        force_included.extend(conflicts.iter().map(|conflict| conflict.path.clone()));
+        let (included, excluded) = sparse_split(&sparse, to_tree, &touched, &force_included)?;
+        run_safe_checkout(repo, from_tree.as_ref(), to_tree, &included, false, ignored)?;
+        exclude_sparse_entries(repo, index, &excluded)?;
+        stage_conflicts(index, conflicts)?;
+        Ok(!excluded.is_empty())
+    })
+}
+
+// Files change only under the index lock, so a held lock leaves both the
+// worktree and the index as they were. See NGG-4248.
+fn with_locked_index<T>(
+    repo: &Repository,
+    mut run: impl FnMut(&mut Index) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let repo_path = workdir_path(repo)?;
+    retry_index_lock(&repo_path, &mut SystemIndexLockWait, &|| Ok(()), || {
+        let Some((mut index, lock)) = IndexLock::try_take(repo, OPERATION)? else {
+            return Ok(IndexAttempt::Locked);
+        };
+        let value = run(&mut index)?;
+        lock.commit().map_err(|error| git_err(OPERATION, error))?;
+        Ok(IndexAttempt::Complete(value))
+    })
+}
+
+// libgit2's ignore_case index flag folds two exact names onto one entry and
+// drops a side; git compares tracked names exactly. See NGG-4248 (B/D H5).
+pub(crate) fn with_exact_names<T>(
+    repo: &Repository,
+    run: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    if !index.ignores_case() {
+        return run();
+    }
+    let mut fold = |folded| {
+        index
+            .set_ignores_case(folded)
+            .and_then(|()| index.read(true))
+            .map_err(|error| git_err(OPERATION, error))
+    };
+    fold(false)?;
+    let outcome = run();
+    let restored = fold(true);
+    let value = outcome?;
+    restored?;
+    Ok(value)
+}
+
+// On a disk that folds case, exact names would take an untracked Foo for a
+// stranger to foo. Two tracked files prove the disk apart. See NGG-4248.
+pub(crate) fn with_names_as_on_disk<T>(
+    repo: &Repository,
+    run: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    if disk_holds_names_apart(repo)? { with_exact_names(repo, run) } else { run() }
+}
+
+fn disk_holds_names_apart(repo: &Repository) -> Result<bool, Error> {
+    let index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    let Some(workdir) = repo.workdir() else {
+        return Ok(false);
+    };
+    if !index.ignores_case() {
+        return Ok(false);
+    }
+    let mut names: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+    for entry in index.iter() {
+        let Some(other) = names.insert(entry.path.to_ascii_lowercase(), entry.path.clone()) else {
+            continue;
+        };
+        if other == entry.path {
+            continue;
+        }
+        let first = present(&workdir.join(OsStr::from_bytes(&other)))?;
+        let second = present(&workdir.join(OsStr::from_bytes(&entry.path)))?;
+        if let (Some(first), Some(second)) = (first, second)
+            && file_identity(&first) != file_identity(&second)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn file_identity(metadata: &std::fs::Metadata) -> (u64, u64) {
+    (metadata.dev(), metadata.ino())
+}
+
+// An index owned by the repository applies the .git, traversal and
+// protectNTFS/protectHFS checks before any file changes. See NGG-4248.
+fn require_valid_paths<'a>(
+    repo: &Repository,
+    paths: impl Iterator<Item = &'a Vec<u8>>,
+) -> Result<(), Error> {
+    let failed = |error| git_err(OPERATION, error);
+    let owner = open_repository_path(repo.path())?;
+    owner.set_config(&repo.config().map_err(failed)?).map_err(failed)?;
+    let mut scratch = Index::new_ext(repo.object_format()).map_err(failed)?;
+    owner.set_index(&mut scratch).map_err(failed)?;
+    let placeholder = crate::validation::repository_zero_oid(repo).map_err(failed)?;
+    let mode = u32::from(git2::FileMode::Commit);
+    for path in paths {
+        scratch.add(&index_entry(path.clone(), placeholder, mode)).map_err(failed)?;
+    }
     Ok(())
 }
 
@@ -119,18 +249,12 @@ pub(crate) fn reset_index_to(
     attach(repo, policy)?;
     let change = OpenChange::begin(OPERATION)?;
     let target_tree = find_tree(repo, tree)?;
-    let repo_path = workdir_path(repo)?;
-    retry_index_lock(&repo_path, &mut SystemIndexLockWait, &|| Ok(()), || {
-        let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
-        index.read(true).map_err(|error| git_err(OPERATION, error))?;
-        let sparse = SparsePatterns::read(repo, &index)?;
+    with_locked_index(repo, |index| {
+        let changed = index_diff_paths(repo, &target_tree, index)?;
+        require_valid_paths(repo, changed.iter())?;
+        let sparse = SparsePatterns::read(repo, index)?;
         index.read_tree(&target_tree).map_err(|error| git_err(OPERATION, error))?;
-        restore_sparse_flags(&mut index, &sparse)?;
-        match index.write() {
-            Ok(()) => Ok(IndexAttempt::Complete(())),
-            Err(error) if error.code() == ErrorCode::Locked => Ok(IndexAttempt::Locked),
-            Err(error) => Err(git_err(OPERATION, error)),
-        }
+        restore_sparse_flags(index, &sparse)
     })?;
     notify_index_changed(repo, policy, false, false)?;
     change.complete();
@@ -146,12 +270,17 @@ pub(crate) fn reset_worktree_to(
     let target_tree = find_tree(repo, tree)?;
     prepare_checkout(repo, policy, &target_tree)?;
     let change = OpenChange::begin(OPERATION)?;
-    let index = index_of_present_files(repo)?;
-    let touched = hard_reset_touched_paths(repo, &target_tree, &index)?;
-    let sparse = SparsePatterns::read(repo, &index)?;
-    let (included, excluded) = sparse_split(&sparse, &target_tree, &touched, &BTreeSet::new())?;
-    run_forced_checkout(repo, &target_tree, &included)?;
-    let skip_worktree_changed = apply_sparse_entries(repo, &excluded)?;
+    let reset = |index: &mut Index| -> Result<bool, Error> {
+        index_of_present_files(repo)?;
+        let touched = hard_reset_touched_paths(repo, &target_tree, index)?;
+        require_valid_paths(repo, touched.iter())?;
+        let sparse = SparsePatterns::read(repo, index)?;
+        let (included, excluded) = sparse_split(&sparse, &target_tree, &touched, &BTreeSet::new())?;
+        run_forced_checkout(repo, &target_tree, &included)?;
+        exclude_sparse_entries(repo, index, &excluded)?;
+        Ok(!excluded.is_empty())
+    };
+    let skip_worktree_changed = with_exact_names(repo, || with_locked_index(repo, reset))?;
     notify_index_changed(repo, policy, true, skip_worktree_changed)?;
     change.complete();
     Ok(())
@@ -166,56 +295,54 @@ pub(crate) fn reset_merge(
     let target_tree = find_tree(repo, tree)?;
     prepare_checkout(repo, policy, &target_tree)?;
     let change = OpenChange::begin(OPERATION)?;
-    let mut index = index_of_present_files(repo)?;
-    // Same ignore_case fold as apply_merge_conflicts, hit here on abort's
-    // own read and rewrite of the conflict stages; see NGG-4248.
-    index.set_ignores_case(false).map_err(|error| git_err(OPERATION, error))?;
-    let (conflicts, changed) = merge_touched_paths(&target_tree, &index)?;
-    refuse_unstaged_edit_within(repo, &changed)?;
-    let touched_set: BTreeSet<Vec<u8>> = conflicts.union(&changed).cloned().collect();
-    let touched: Vec<Vec<u8>> = touched_set.iter().cloned().collect();
-    let sparse = SparsePatterns::read(repo, &index)?;
-    let (included, excluded) = sparse_split(&sparse, &target_tree, &touched_set, &conflicts)?;
-    // git's own `reset --merge` refuses an untracked file in the way of a
-    // path it must write, the same as a checkout; see NGG-4248 (review D
-    // new L2), proof in exp-fixB2/reset_merge_untracked.
-    refuse_untracked_collisions(repo, &index, &target_tree, &included)?;
-    run_forced_checkout(repo, &target_tree, &included)?;
-    let repo_path = workdir_path(repo)?;
-    retry_index_lock(&repo_path, &mut SystemIndexLockWait, &|| Ok(()), || {
-        let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
-        index.read(true).map_err(|error| git_err(OPERATION, error))?;
-        for path in &touched {
-            let native = Path::new(OsStr::from_bytes(path));
-            for stage in 0..=3 {
-                match index.remove(native, stage) {
-                    Ok(()) => {}
-                    Err(error) if error.code() == ErrorCode::NotFound => {}
-                    Err(error) => return Err(git_err(OPERATION, error)),
-                }
-            }
-        }
-        for path in &included {
-            match target_tree.get_path(Path::new(OsStr::from_bytes(path))) {
-                Ok(found) => {
-                    let entry = index_entry(path.clone(), found.id(), found.filemode() as u32);
-                    index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
-                }
-                Err(error) if error.code() == ErrorCode::NotFound => {}
-                Err(error) => return Err(git_err(OPERATION, error)),
-            }
-        }
-        match index.write() {
-            Ok(()) => Ok(IndexAttempt::Complete(())),
-            Err(error) if error.code() == ErrorCode::Locked => Ok(IndexAttempt::Locked),
-            Err(error) => Err(git_err(OPERATION, error)),
-        }
+    let skip_worktree_changed = with_exact_names(repo, || {
+        with_locked_index(repo, |index| write_merge_reset(repo, index, &target_tree))
     })?;
-    apply_sparse_entries(repo, &excluded)?;
-    notify_index_changed(repo, policy, true, !excluded.is_empty())?;
+    notify_index_changed(repo, policy, true, skip_worktree_changed)?;
     // reset_to, the only caller, clears rerere once after every reset kind
     // completes; see NGG-4248 (review B new L4, rerere::clear ran twice).
     change.complete();
+    Ok(())
+}
+
+fn write_merge_reset(
+    repo: &Repository,
+    index: &mut Index,
+    target: &Tree<'_>,
+) -> Result<bool, Error> {
+    index_of_present_files(repo)?;
+    let (conflicts, changed) = merge_touched_paths(target, index)?;
+    let touched: BTreeSet<Vec<u8>> = conflicts.union(&changed).cloned().collect();
+    require_valid_paths(repo, touched.iter())?;
+    refuse_unstaged_edit_within(repo, &changed)?;
+    let sparse = SparsePatterns::read(repo, index)?;
+    let (included, excluded) = sparse_split(&sparse, target, &touched, &conflicts)?;
+    // git's own `reset --merge` refuses an untracked file in the way of a
+    // path it must write, the same as a checkout; see NGG-4248 (review D
+    // new L2), proof in exp-fixB2/reset_merge_untracked.
+    refuse_untracked_collisions(repo, index, target, &included)?;
+    run_forced_checkout(repo, target, &included)?;
+    for path in &touched {
+        remove_every_stage(index, path)?;
+    }
+    for path in &included {
+        if let Some(found) = optional_tree_entry(target, Path::new(OsStr::from_bytes(path)))? {
+            let entry = index_entry(path.clone(), found.id(), found.filemode() as u32);
+            index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
+        }
+    }
+    exclude_sparse_entries(repo, index, &excluded)?;
+    Ok(!excluded.is_empty())
+}
+
+pub(crate) fn remove_every_stage(index: &mut Index, path: &[u8]) -> Result<(), Error> {
+    for stage in INDEX_STAGES {
+        match index.remove(Path::new(OsStr::from_bytes(path)), stage) {
+            Ok(()) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => {}
+            Err(error) => return Err(git_err(OPERATION, error)),
+        }
+    }
     Ok(())
 }
 
@@ -282,7 +409,7 @@ pub(crate) fn require_index_matches(repo: &Repository, tree: Oid) -> Result<(), 
 // A tree lookup error other than NotFound (a corrupt or unreadable object)
 // must propagate, never collapse into "path absent"; see NGG-4248 (review
 // B/D old L2).
-fn optional_tree_entry(
+pub(crate) fn optional_tree_entry(
     tree: &Tree<'_>,
     path: &Path,
 ) -> Result<Option<git2::TreeEntry<'static>>, Error> {
@@ -432,6 +559,14 @@ fn refuse_untracked_collisions(
         return Ok(());
     };
     let tracked: BTreeSet<Vec<u8>> = index.iter().map(|entry| entry.path).collect();
+    // On a disk that folds case, lstat finds a tracked file under its old
+    // name too; that is no untracked file. See NGG-4248.
+    let mut tracked_files = BTreeSet::new();
+    for path in included.iter().filter(|path| tracked.contains(*path)) {
+        if let Some(metadata) = present(&workdir.join(OsStr::from_bytes(path)))? {
+            tracked_files.insert((path.to_ascii_lowercase(), file_identity(&metadata)));
+        }
+    }
     let mut offenders = Vec::new();
     for path in included {
         if tracked.contains(path) {
@@ -443,7 +578,8 @@ fn refuse_untracked_collisions(
         let on_disk = workdir.join(OsStr::from_bytes(path));
         let collides = matches!(
             present(&on_disk)?,
-            Some(metadata) if metadata.is_file() || metadata.is_symlink()
+            Some(metadata) if (metadata.is_file() || metadata.is_symlink())
+                && !tracked_files.contains(&(path.to_ascii_lowercase(), file_identity(&metadata)))
         );
         if collides {
             offenders.push(path.clone());
@@ -547,7 +683,7 @@ pub(crate) fn run_safe_checkout(
     baseline: Option<&Tree<'_>>,
     target: &Tree<'_>,
     paths: &[Vec<u8>],
-    update_index: bool,
+    write_index: bool,
     ignored: IgnoredFiles,
 ) -> Result<(), Error> {
     if paths.is_empty() {
@@ -555,7 +691,7 @@ pub(crate) fn run_safe_checkout(
     }
     let mut conflicting = Vec::new();
     let mut checkout = CheckoutBuilder::new();
-    checkout.safe().update_index(update_index).disable_pathspec_match(true);
+    checkout.safe().write_index(write_index).disable_pathspec_match(true);
     checkout.overwrite_ignored(ignored == IgnoredFiles::Overwrite);
     checkout.notify_on(git2::CheckoutNotificationType::CONFLICT);
     if let Some(baseline) = baseline {
@@ -580,23 +716,31 @@ pub(crate) fn run_safe_checkout(
     }
 }
 
+// Runs with exact names. On a disk that folds case, removing the old name
+// can take the new one with it, so what is gone is written again. Two
+// tracked names that differ only in case stay apart. NGG-4248 (B/D H5).
 fn run_forced_checkout(
     repo: &Repository,
     target: &Tree<'_>,
     paths: &[Vec<u8>],
 ) -> Result<(), Error> {
-    if paths.is_empty() {
+    checkout_tree_paths(repo, target, paths)?;
+    let Some(workdir) = repo.workdir() else {
+        return Ok(());
+    };
+    if !ignores_case(repo)? {
         return Ok(());
     }
-    let (plain, colliding) = partition_case_folded_groups(paths);
-    checkout_tree_paths(repo, target, &plain)?;
-    // core.ignorecase can't hold two case-colliding entries distinctly, so
-    // a batched checkout_tree loses one even on a case-sensitive disk;
-    // write each path in the group directly. NGG-4248 (review B/D H5).
-    for group in &colliding {
-        materialize_case_colliding_group(repo, target, group)?;
+    let mut lost = Vec::new();
+    for path in paths {
+        if optional_tree_entry(target, Path::new(OsStr::from_bytes(path)))?
+            .is_some_and(|entry| entry.kind() != Some(ObjectType::Tree))
+            && present(&workdir.join(OsStr::from_bytes(path)))?.is_none()
+        {
+            lost.push(path.clone());
+        }
     }
-    remove_case_folded_survivors(repo, target, paths)
+    checkout_tree_paths(repo, target, &lost)
 }
 
 fn checkout_tree_paths(
@@ -608,7 +752,7 @@ fn checkout_tree_paths(
         return Ok(());
     }
     let mut checkout = CheckoutBuilder::new();
-    checkout.force().update_index(true).disable_pathspec_match(true);
+    checkout.force().write_index(false).disable_pathspec_match(true);
     for path in paths {
         checkout.path(path.as_slice()).map_err(|error| git_err(OPERATION, error))?;
     }
@@ -616,134 +760,6 @@ fn checkout_tree_paths(
         .checkout_tree(target.as_object(), Some(&mut checkout));
     drop(checkout);
     result.map_err(|error| git_err(OPERATION, error))
-}
-
-fn case_fold_key(path: &[u8]) -> Vec<u8> {
-    path.to_ascii_lowercase()
-}
-
-fn partition_case_folded_groups(paths: &[Vec<u8>]) -> (Vec<Vec<u8>>, Vec<Vec<Vec<u8>>>) {
-    let mut by_key: BTreeMap<Vec<u8>, Vec<Vec<u8>>> = BTreeMap::new();
-    for path in paths {
-        by_key.entry(case_fold_key(path)).or_default().push(path.clone());
-    }
-    let mut plain = Vec::new();
-    let mut colliding = Vec::new();
-    for (_, group) in by_key {
-        if group.len() <= 1 {
-            plain.extend(group);
-        } else {
-            colliding.push(group);
-        }
-    }
-    (plain, colliding)
-}
-
-fn materialize_case_colliding_group(
-    repo: &Repository,
-    target: &Tree<'_>,
-    group: &[Vec<u8>],
-) -> Result<(), Error> {
-    let workdir =
-        repo.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKDIR.to_owned() })?;
-    for path in group {
-        let native = Path::new(OsStr::from_bytes(path));
-        match target.get_path(native) {
-            Ok(entry) => write_tree_entry(repo, workdir, native, entry.id(), entry.filemode())?,
-            Err(error) if error.code() == ErrorCode::NotFound => {}
-            Err(error) => return Err(git_err(OPERATION, error)),
-        }
-    }
-    Ok(())
-}
-
-fn write_tree_entry(
-    repo: &Repository,
-    workdir: &Path,
-    native: &Path,
-    oid: Oid,
-    mode: i32,
-) -> Result<(), Error> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let destination = workdir.join(native);
-    if let Some(parent) = destination.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| Error::Repo {
-            operation: OPERATION,
-            path: Some(parent.to_owned()),
-            detail: error.to_string(),
-        })?;
-    }
-    let file_error = |error: std::io::Error| Error::Repo {
-        operation: OPERATION,
-        path: Some(destination.clone()),
-        detail: error.to_string(),
-    };
-    if mode == i32::from(git2::FileMode::Commit) {
-        return Ok(());
-    }
-    let blob = repo.find_blob(oid).map_err(|error| git_err(OPERATION, error))?;
-    if mode == i32::from(git2::FileMode::Link) {
-        let _ = std::fs::remove_file(&destination);
-        std::os::unix::fs::symlink(OsStr::from_bytes(blob.content()), &destination)
-            .map_err(file_error)?;
-        return Ok(());
-    }
-    std::fs::write(&destination, blob.content()).map_err(file_error)?;
-    let executable = mode == i32::from(git2::FileMode::BlobExecutable);
-    let permissions = std::fs::Permissions::from_mode(if executable { 0o755 } else { 0o644 });
-    std::fs::set_permissions(&destination, permissions).map_err(file_error)
-}
-
-// A case-only-differing path absent from target can survive untouched
-// under core.ignorecase; remove it, unless it is the same inode as a
-// kept path just written. NGG-4248.
-fn remove_case_folded_survivors(
-    repo: &Repository,
-    target: &Tree<'_>,
-    paths: &[Vec<u8>],
-) -> Result<(), Error> {
-    use std::os::unix::fs::MetadataExt;
-
-    let Some(workdir) = repo.workdir() else {
-        return Ok(());
-    };
-    let mut kept_identities: Vec<(u64, u64)> = Vec::new();
-    for path in paths {
-        if optional_tree_entry(target, Path::new(OsStr::from_bytes(path)))?.is_none() {
-            continue;
-        }
-        if let Some(metadata) = present(&workdir.join(OsStr::from_bytes(path)))? {
-            kept_identities.push((metadata.dev(), metadata.ino()));
-        }
-    }
-    for path in paths {
-        if optional_tree_entry(target, Path::new(OsStr::from_bytes(path)))?.is_some() {
-            continue;
-        }
-        let on_disk = workdir.join(OsStr::from_bytes(path));
-        let Some(metadata) = present(&on_disk)? else {
-            continue;
-        };
-        if !metadata.is_file() {
-            continue;
-        }
-        if kept_identities.contains(&(metadata.dev(), metadata.ino())) {
-            continue;
-        }
-        match std::fs::remove_file(&on_disk) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(Error::Repo {
-                    operation: OPERATION,
-                    path: Some(on_disk),
-                    detail: error.to_string(),
-                });
-            }
-        }
-    }
-    Ok(())
 }
 
 pub(crate) type SparseEntry = (Vec<u8>, Oid, u32);
@@ -807,41 +823,50 @@ pub(crate) fn apply_sparse_entries(
     if excluded.is_empty() {
         return Ok(false);
     }
+    require_valid_paths(repo, excluded.iter().map(|(path, _, _)| path))?;
+    with_locked_index(repo, |index| exclude_sparse_entries(repo, index, excluded))?;
+    Ok(true)
+}
+
+fn exclude_sparse_entries(
+    repo: &Repository,
+    index: &mut Index,
+    excluded: &[SparseEntry],
+) -> Result<(), Error> {
     let repo_path = workdir_path(repo)?;
     let workdir = Path::new(&repo_path);
-    for (path, _, _) in excluded {
+    for (path, id, mode) in excluded {
         let native = Path::new(OsStr::from_bytes(path));
-        if matches!(std::fs::symlink_metadata(workdir.join(native)), Ok(metadata) if !metadata.is_file())
+        let on_disk = workdir.join(native);
+        if !is_below_symlink(workdir, native)?
+            && present(&on_disk)?.is_some_and(|metadata| !metadata.is_dir())
         {
-            continue;
-        }
-        match std::fs::remove_file(workdir.join(native)) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(Error::Repo {
-                    operation: OPERATION,
-                    path: Some(workdir.join(native)),
-                    detail: error.to_string(),
-                });
+            match std::fs::remove_file(&on_disk) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(Error::Repo {
+                        operation: OPERATION,
+                        path: Some(on_disk),
+                        detail: error.to_string(),
+                    });
+                }
             }
         }
+        let mut entry = index_entry(path.clone(), *id, *mode);
+        entry.flags_extended |= SKIP_WORKTREE_FLAG;
+        index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
     }
-    retry_index_lock(&repo_path, &mut SystemIndexLockWait, &|| Ok(()), || {
-        let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
-        index.read(true).map_err(|error| git_err(OPERATION, error))?;
-        for (path, id, mode) in excluded {
-            let mut entry = index_entry(path.clone(), *id, *mode);
-            entry.flags_extended |= SKIP_WORKTREE_FLAG;
-            index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
+    Ok(())
+}
+
+fn is_below_symlink(workdir: &Path, relative: &Path) -> Result<bool, Error> {
+    for parent in relative.ancestors().skip(1).filter(|parent| !parent.as_os_str().is_empty()) {
+        if present(&workdir.join(parent))?.is_some_and(|metadata| metadata.is_symlink()) {
+            return Ok(true);
         }
-        match index.write() {
-            Ok(()) => Ok(IndexAttempt::Complete(())),
-            Err(error) if error.code() == ErrorCode::Locked => Ok(IndexAttempt::Locked),
-            Err(error) => Err(git_err(OPERATION, error)),
-        }
-    })?;
-    Ok(true)
+    }
+    Ok(false)
 }
 
 pub(crate) fn refuse_dirty_sparse_exclusions(

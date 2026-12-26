@@ -3,7 +3,7 @@ use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use git2::{ErrorCode, Oid, Repository, Status, StatusOptions, Tree, Worktree};
+use git2::{ErrorCode, Oid, Repository, Status, StatusOptions, Statuses, Tree, Worktree};
 use shared_errors::{Error, StashMutationRefusal, SwitchMutationContext, SwitchMutationRefusal};
 use shared_types::{
     CheckoutOutcome, CheckoutRequest, StashEntry, StashPopRequest, StashSaveRequest,
@@ -15,6 +15,7 @@ use crate::discard::replaced_by_decomposed_name;
 use crate::external_filter::with_clean_filters;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
+use crate::tree_switch::with_names_as_on_disk;
 
 const HEAD: &str = "HEAD";
 const SWITCH: &str = "switch_with_changes";
@@ -101,6 +102,10 @@ fn blockers(
         );
     }
 
+    if diff_base != from {
+        let ahead = touched_path_set(repo, from, to)?;
+        changed.retain(|path| ahead.contains(path.as_bytes()));
+    }
     if changed.is_empty() {
         return Ok(Blockers { carry_available: true, ..Blockers::default() });
     }
@@ -122,11 +127,11 @@ fn blockers(
             }
         }
     }
-    let index = crate::tree_switch::index_of_present_files(repo)?;
-    let statuses = with_clean_filters(repo, crate::GitEnvironmentPolicy::ScrubInherited, || {
-        repo.statuses(Some(&mut options)).map_err(|error| git_err(SWITCH, error))
+    let (exactly_tracked, statuses) = with_names_as_on_disk(repo, || {
+        let index = crate::tree_switch::index_of_present_files(repo)?;
+        let tracked: BTreeSet<Vec<u8>> = index.iter().map(|entry| entry.path).collect();
+        Ok((tracked, clean_statuses(repo, &mut options)?))
     })?;
-    let exactly_tracked: BTreeSet<Vec<u8>> = index.iter().map(|entry| entry.path).collect();
     let mut blockers = Blockers::default();
     let mut mergeable = true;
     for entry in statuses.iter() {
@@ -142,11 +147,7 @@ fn blockers(
         if status.is_empty() {
             continue;
         }
-        if changed.iter().any(|target| {
-            target == path
-                || target.starts_with(&format!("{path}/"))
-                || path.starts_with(&format!("{target}/"))
-        }) {
+        if overlaps(&changed, path) {
             let paths = if status.contains(Status::IGNORED) {
                 &mut blockers.ignored
             } else if status.contains(Status::WT_NEW) {
@@ -176,6 +177,22 @@ fn blockers(
             None => blockers.tracked.is_empty(),
         };
     Ok(blockers)
+}
+
+fn clean_statuses<'repo>(
+    repo: &'repo Repository,
+    options: &mut StatusOptions,
+) -> Result<Statuses<'repo>, Error> {
+    with_clean_filters(repo, crate::GitEnvironmentPolicy::ScrubInherited, || {
+        repo.statuses(Some(options)).map_err(|error| git_err(SWITCH, error))
+    })
+}
+
+fn overlaps(changed: &BTreeSet<String>, path: &str) -> bool {
+    let below = format!("{path}/");
+    changed.contains(path)
+        || path.match_indices('/').any(|(separator, _)| changed.contains(&path[..separator]))
+        || changed.range(below.clone()..).next().is_some_and(|target| target.starts_with(&below))
 }
 
 fn in_the_way_of_a_directory(path: &Path) -> Result<bool, Error> {
@@ -552,7 +569,8 @@ fn integration_blockers(
         };
     let from = before.0;
     // A merge writes only what the incoming side changed since the merge
-    // base, so nothing else may block it, see NGG-4248
+    // base and HEAD does not hold yet, so nothing else may block it, see
+    // NGG-4248
     let diff_base = match (from, mode) {
         (Some(from), IntegrationChangesMode::Merge { .. }) => match repo.merge_base(from, to) {
             Ok(base) => Some(base),
@@ -564,9 +582,8 @@ fn integration_blockers(
     let mut found = blockers(repo, from, diff_base, to)?;
     let mut options = StatusOptions::new();
     options.update_index(false);
-    let statuses = with_clean_filters(repo, crate::GitEnvironmentPolicy::ScrubInherited, || {
-        repo.statuses(Some(&mut options)).map_err(|error| git_err(SWITCH, error))
-    })?;
+    let statuses = with_names_as_on_disk(repo, || clean_statuses(repo, &mut options))?;
+    let mut listed: BTreeSet<String> = found.tracked.iter().cloned().collect();
     for entry in statuses.iter() {
         let staged = Status::INDEX_NEW
             | Status::INDEX_MODIFIED
@@ -580,14 +597,18 @@ fn integration_blockers(
             let path = std::str::from_utf8(entry.path_bytes())
                 .map_err(|error| Error::Validation { reason: format!("{NON_UTF8_PATH}: {error}") })?
                 .to_owned();
-            if !found.tracked.contains(&path) {
+            if listed.insert(path.clone()) {
                 found.tracked.push(path);
             }
         }
     }
     // Marked files (assume-unchanged, skip-worktree) block only where the
     // integration writes, see NGG-4248
-    let touched = touched_path_set(repo, diff_base, to)?;
+    let mut touched = touched_path_set(repo, diff_base, to)?;
+    if diff_base != from {
+        let ahead = touched_path_set(repo, from, to)?;
+        touched.retain(|path| ahead.contains(path));
+    }
     for path in crate::discard::marked_changes(
         repo,
         &repo.index().map_err(|error| git_err(SWITCH, error))?,
@@ -597,7 +618,7 @@ fn integration_blockers(
         }
         let path = String::from_utf8(path)
             .map_err(|error| Error::Validation { reason: format!("{NON_UTF8_PATH}: {error}") })?;
-        if !found.tracked.contains(&path) {
+        if listed.insert(path.clone()) {
             found.tracked.push(path);
         }
     }

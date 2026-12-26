@@ -163,6 +163,9 @@ mod merge_operations_twin;
 #[path = "../merge_recovery.rs"]
 mod merge_recovery;
 #[cfg(unix)]
+#[path = "../merge_review_twin.rs"]
+mod merge_review_twin;
+#[cfg(unix)]
 #[path = "../merge_strategy_options.rs"]
 mod merge_strategy_options;
 #[path = "../merge_structural.rs"]

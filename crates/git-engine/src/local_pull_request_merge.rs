@@ -284,7 +284,7 @@ where
         let resolved =
             structural_replay::resolve_merge_conflicts_in_memory(&repository, &mut index)?;
         if !resolved.is_empty() {
-            merged = crate::merge::tree_merge_from_index(&repository, &index, merged.messages)?;
+            merged = crate::merge::tree_merge_from_index(&repository, &index, merged)?;
         }
     }
     if !merged.conflicts.is_empty() {

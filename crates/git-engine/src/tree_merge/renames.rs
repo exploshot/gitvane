@@ -1,15 +1,14 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::collections::hash_map::{DefaultHasher, Entry as Slot};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::Hasher;
 
-use git2::{ErrorCode, FileFavor, ObjectType, Oid, Repository, Tree, TreeWalkMode};
+use git2::{ErrorCode, Oid, Repository, Tree};
 use shared_errors::Error;
 
 use super::{
-    ConflictStages, ContentMergeRequest, ContentSide, FlatEntries, MODE_COMMIT, MODE_TREE,
-    MergeAccumulator, MergeContext, OPERATION, blob_bytes, effective_marker_size, is_binary,
-    merge_blob_content, path_text, renormalized, stage_entry,
+    ConflictStages, Entry, FileMerge, FlatEntries, MODE_COMMIT, MergeAccumulator, MergeContext,
+    OPERATION, PathEntries, SideView, Sources, blob_bytes, classify_path, is_binary,
+    is_regular_mode, merge_file, path_text, same_type, stage_entry, with_prefix,
 };
 use crate::merge_options::RenameMode;
 use crate::repository::git_err;
@@ -18,53 +17,40 @@ use crate::repository::git_err;
 // when neither it nor diff.renameLimit is configured; see git-config(1).
 const DEFAULT_RENAME_LIMIT: usize = 7000;
 const SIMILARITY_THRESHOLD: f32 = 0.5;
+const FULL_SIMILARITY: f32 = 1.0;
+const OURS: usize = 0;
+const THEIRS: usize = 1;
 
-#[derive(Clone, Copy)]
-enum Side {
-    Ours,
-    Theirs,
-}
+type RenameMap = BTreeMap<Vec<u8>, Vec<u8>>;
 
+#[derive(Default)]
 pub(super) struct DetectedRenames {
-    pub(super) handled: BTreeSet<Vec<u8>>,
-    ours: BTreeMap<Vec<u8>, Vec<u8>>,
-    theirs: BTreeMap<Vec<u8>, Vec<u8>>,
+    sides: [RenameMap; 2],
+    relocated: BTreeMap<Vec<u8>, Relocation>,
 }
 
-pub(super) struct RenameInputs<'a> {
-    pub(super) base: &'a FlatEntries,
-    pub(super) ours: &'a FlatEntries,
-    pub(super) theirs: &'a FlatEntries,
-    pub(super) base_tree: &'a Tree<'a>,
-    pub(super) ours_tree: &'a Tree<'a>,
-    pub(super) theirs_tree: &'a Tree<'a>,
-}
-
-struct RenameCase<'a> {
-    old: &'a [u8],
-    new: &'a [u8],
-    other_renames: &'a BTreeMap<Vec<u8>, Vec<u8>>,
+struct Relocation {
+    old: Vec<u8>,
+    side: usize,
+    is_conflict: bool,
 }
 
 pub(super) fn detect(
-    repo: &Repository,
-    options: &crate::merge_options::MergeOptions,
+    ctx: &MergeContext<'_>,
     base: &FlatEntries,
     ours: &FlatEntries,
     theirs: &FlatEntries,
 ) -> Result<DetectedRenames, Error> {
-    if !renames_enabled(repo, options)? {
-        return Ok(DetectedRenames {
-            handled: BTreeSet::new(),
-            ours: BTreeMap::new(),
-            theirs: BTreeMap::new(),
-        });
+    if !renames_enabled(ctx.repo, ctx.options)? {
+        return Ok(DetectedRenames::default());
     }
-    let limit = rename_limit(repo)?;
-    let threshold = similarity_threshold(options);
-    let ours_renames = detect_side(repo, base, ours, limit, threshold)?;
-    let theirs_renames = detect_side(repo, base, theirs, limit, threshold)?;
-    Ok(DetectedRenames { handled: BTreeSet::new(), ours: ours_renames, theirs: theirs_renames })
+    let limit = rename_limit(ctx.repo)?;
+    let threshold = similarity_threshold(ctx.options);
+    let sides = [
+        detect_side(ctx, base, ours, limit, threshold)?,
+        detect_side(ctx, base, theirs, limit, threshold)?,
+    ];
+    Ok(DetectedRenames { sides, relocated: BTreeMap::new() })
 }
 
 fn renames_enabled(
@@ -146,536 +132,687 @@ fn directory_rename_policy(repo: &Repository) -> Result<DirectoryRenamePolicy, E
     }
 }
 
-fn detect_side(
+struct Candidate {
+    path: Vec<u8>,
+    oid: Oid,
+    size: usize,
+    regular: bool,
+}
+
+impl Candidate {
+    fn name(&self) -> &[u8] {
+        split_directory(&self.path).1
+    }
+}
+
+fn split_directory(path: &[u8]) -> (Option<&[u8]>, &[u8]) {
+    match path.iter().rposition(|&byte| byte == b'/') {
+        Some(separator) => (Some(&path[..separator]), &path[separator + 1..]),
+        None => (None, path),
+    }
+}
+
+// A gitlink's oid names a submodule commit, never a blob. git pairs no
+// empty files in a merge. NGG-4248 (review B H4).
+fn candidates(
     repo: &Repository,
+    present: &FlatEntries,
+    absent: &FlatEntries,
+) -> Result<Vec<Candidate>, Error> {
+    let odb = repo.odb().map_err(|error| git_err(OPERATION, error))?;
+    let mut found = Vec::new();
+    for (path, (oid, mode)) in present {
+        if *mode == MODE_COMMIT || absent.contains_key(path) {
+            continue;
+        }
+        let size = match odb.read_header(*oid) {
+            Ok((size, _)) => size,
+            Err(error) => {
+                return Err(crate::tree_switch::object_lookup_error(repo, *oid, OPERATION, error)?);
+            }
+        };
+        if size > 0 {
+            let regular = is_regular_mode(*mode);
+            found.push(Candidate { path: path.clone(), oid: *oid, size, regular });
+        }
+    }
+    Ok(found)
+}
+
+struct Pairing {
+    deleted: Vec<Candidate>,
+    added: Vec<Candidate>,
+    deleted_used: Vec<bool>,
+    added_used: Vec<bool>,
+    renamed: RenameMap,
+}
+
+impl Pairing {
+    fn pair(&mut self, old: usize, new: usize) {
+        self.deleted_used[old] = true;
+        self.added_used[new] = true;
+        self.renamed.insert(self.deleted[old].path.clone(), self.added[new].path.clone());
+    }
+}
+
+fn open_files(files: &[Candidate], used: &[bool]) -> Vec<usize> {
+    (0..files.len()).filter(|&index| !used[index] && files[index].regular).collect()
+}
+
+fn detect_side(
+    ctx: &MergeContext<'_>,
     base: &FlatEntries,
     target: &FlatEntries,
     limit: usize,
     threshold: f32,
-) -> Result<BTreeMap<Vec<u8>, Vec<u8>>, Error> {
-    // A gitlink's oid names a submodule commit, never a blob; neither match
-    // pass below may look it up as one. NGG-4248 (review B H4).
-    let mut deleted: Vec<Vec<u8>> = base
-        .keys()
-        .filter(|path| !target.contains_key(*path))
-        .filter(|path| !is_gitlink(base, path))
-        .cloned()
-        .collect();
-    let added: Vec<Vec<u8>> = target
-        .keys()
-        .filter(|path| !base.contains_key(*path))
-        .filter(|path| !is_gitlink(target, path))
-        .cloned()
-        .collect();
-    let mut renamed = BTreeMap::new();
-    let mut remaining_added: BTreeSet<Vec<u8>> = added.iter().cloned().collect();
-    let mut by_oid: BTreeMap<Oid, Vec<Vec<u8>>> = BTreeMap::new();
-    for path in &remaining_added {
-        if let Some((oid, _)) = target.get(path) {
-            by_oid.entry(*oid).or_default().push(path.clone());
-        }
+) -> Result<RenameMap, Error> {
+    if base.keys().all(|path| target.contains_key(path))
+        || target.keys().all(|path| base.contains_key(path))
+    {
+        return Ok(RenameMap::new());
     }
-    deleted.retain(|old| {
-        let Some((oid, _)) = base.get(old) else { return true };
-        match by_oid.get(oid) {
-            Some(candidates) if candidates.len() == 1 => {
-                let new = candidates[0].clone();
-                if remaining_added.remove(&new) {
-                    renamed.insert(old.clone(), new);
-                    return false;
-                }
-                true
-            }
-            _ => true,
-        }
-    });
-    if deleted.len().saturating_mul(remaining_added.len()) > limit.saturating_mul(limit) {
-        return Ok(renamed);
+    let deleted = candidates(ctx.repo, base, target)?;
+    let added = candidates(ctx.repo, target, base)?;
+    let mut pairing = Pairing {
+        deleted_used: vec![false; deleted.len()],
+        added_used: vec![false; added.len()],
+        deleted,
+        added,
+        renamed: RenameMap::new(),
+    };
+    pair_identical(&mut pairing);
+    let mut scorer = Scorer { ctx, threshold, chunks: HashMap::new() };
+    pair_same_names(&mut pairing, &mut scorer)?;
+    let deleted = open_files(&pairing.deleted, &pairing.deleted_used);
+    let added = open_files(&pairing.added, &pairing.added_used);
+    if deleted.len().saturating_mul(added.len()) > limit.saturating_mul(limit) {
+        return Ok(pairing.renamed);
     }
-    let remaining_added: Vec<Vec<u8>> = remaining_added.into_iter().collect();
-    // Each added candidate is chunked once and kept as a table; a deleted
-    // path scores against every table without re-reading. NGG-4248 (M8/M10).
-    let mut new_tables: Vec<(&Vec<u8>, ChunkTable)> = Vec::new();
-    for new in &remaining_added {
-        let Some((new_oid, _)) = target.get(new) else { continue };
-        let new_bytes = blob_bytes(repo, *new_oid)?;
-        if is_binary(&new_bytes) {
-            continue;
-        }
-        new_tables.push((new, chunk_table(&new_bytes)));
-    }
-    let mut scored: Vec<(f32, Vec<u8>, Vec<u8>)> = Vec::new();
-    for old in &deleted {
-        let Some((old_oid, _)) = base.get(old) else { continue };
-        let old_bytes = blob_bytes(repo, *old_oid)?;
-        if is_binary(&old_bytes) {
-            continue;
-        }
-        for (new, table) in &new_tables {
-            let score = similarity_against_table(&old_bytes, table);
-            if score >= threshold {
-                scored.push((score, old.clone(), (*new).clone()));
+    let mut scored = Vec::new();
+    for &old in &deleted {
+        (ctx.checkpoint)()?;
+        for &new in &added {
+            let (from, to) = (&pairing.deleted[old], &pairing.added[new]);
+            if let Some(score) = scorer.score(from, to)? {
+                scored.push((score, from.name() == to.name(), old, new));
             }
         }
     }
-    scored.sort_by(|left, right| right.0.total_cmp(&left.0));
-    let mut used_old: BTreeSet<Vec<u8>> = BTreeSet::new();
-    let mut used_new: BTreeSet<Vec<u8>> = BTreeSet::new();
-    for (_, old, new) in scored {
-        if used_old.contains(&old) || used_new.contains(&new) {
+    scored.sort_by(|left, right| right.0.total_cmp(&left.0).then(right.1.cmp(&left.1)));
+    for (_, _, old, new) in scored {
+        if !pairing.deleted_used[old] && !pairing.added_used[new] {
+            pairing.pair(old, new);
+        }
+    }
+    Ok(pairing.renamed)
+}
+
+fn pair_identical(pairing: &mut Pairing) {
+    let mut sources: HashMap<Oid, Vec<usize>> = HashMap::new();
+    for (index, old) in pairing.deleted.iter().enumerate() {
+        sources.entry(old.oid).or_default().push(index);
+    }
+    for new in 0..pairing.added.len() {
+        let target = &pairing.added[new];
+        let Some(same) = sources.get_mut(&target.oid) else {
             continue;
-        }
-        used_old.insert(old.clone());
-        used_new.insert(new.clone());
-        renamed.insert(old, new);
-    }
-    Ok(renamed)
-}
-
-fn is_gitlink(entries: &FlatEntries, path: &[u8]) -> bool {
-    entries.get(path).is_some_and(|(_, mode)| *mode == MODE_COMMIT)
-}
-
-// A line-count ratio treats one very long line as a single unit; git
-// instead tracks matching bytes, so a small edit in a long line still
-// scores similar. NGG-4248 (review B M3), proof in exp-fixB2/rn5-6.
-const SIMILARITY_CHUNK_BYTES: usize = 32;
-
-struct ChunkTable {
-    counts: BTreeMap<Vec<u8>, i32>,
-    len: usize,
-}
-
-fn chunk_table(bytes: &[u8]) -> ChunkTable {
-    let mut counts: BTreeMap<Vec<u8>, i32> = BTreeMap::new();
-    for chunk in bytes.chunks(SIMILARITY_CHUNK_BYTES) {
-        *counts.entry(chunk.to_vec()).or_insert(0) += 1;
-    }
-    ChunkTable { counts, len: bytes.len() }
-}
-
-// Scores against a cached, read-only table (shared across every candidate
-// on the other side) instead of rebuilding it per pair; the per-candidate
-// `used` budget stays bounded by `old_bytes`, never by the cached side.
-fn similarity_against_table(old_bytes: &[u8], table: &ChunkTable) -> f32 {
-    let denom = old_bytes.len().max(table.len);
-    if denom == 0 {
-        return 1.0;
-    }
-    let mut used: BTreeMap<&[u8], i32> = BTreeMap::new();
-    let mut common_bytes = 0usize;
-    for chunk in old_bytes.chunks(SIMILARITY_CHUNK_BYTES) {
-        let already_used = used.get(chunk).copied().map_or(0, |value| value);
-        let available = table.counts.get(chunk).copied().map_or(0, |value| value) - already_used;
-        if available > 0 {
-            *used.entry(chunk).or_insert(0) += 1;
-            common_bytes += chunk.len();
-        }
-    }
-    common_bytes as f32 / denom as f32
-}
-
-pub(super) fn apply(
-    ctx: &MergeContext<'_>,
-    renamed: &mut DetectedRenames,
-    inputs: &RenameInputs<'_>,
-    paths: &mut BTreeSet<Vec<u8>>,
-    acc: &mut MergeAccumulator<'_>,
-) -> Result<(), Error> {
-    let ours_renames = renamed.ours.clone();
-    let theirs_renames = renamed.theirs.clone();
-    for (old, new) in &ours_renames {
-        let case = RenameCase { old, new, other_renames: &theirs_renames };
-        process_one_rename(ctx, Side::Ours, case, inputs, renamed, acc)?;
-    }
-    for (old, new) in &theirs_renames {
-        if ours_renames.contains_key(old) {
-            continue;
-        }
-        let case = RenameCase { old, new, other_renames: &ours_renames };
-        process_one_rename(ctx, Side::Theirs, case, inputs, renamed, acc)?;
-    }
-    apply_directory_rename_inference(ctx, &ours_renames, &theirs_renames, inputs, renamed, acc)?;
-    paths.retain(|path| !renamed.handled.contains(path));
-    Ok(())
-}
-
-fn process_one_rename(
-    ctx: &MergeContext<'_>,
-    side: Side,
-    case: RenameCase<'_>,
-    inputs: &RenameInputs<'_>,
-    renamed: &mut DetectedRenames,
-    acc: &mut MergeAccumulator<'_>,
-) -> Result<(), Error> {
-    let RenameCase { old, new, other_renames } = case;
-    let (mover_flat, other_flat) = match side {
-        Side::Ours => (inputs.ours, inputs.theirs),
-        Side::Theirs => (inputs.theirs, inputs.ours),
-    };
-    let Some(base_entry) = inputs.base.get(old).copied() else {
-        return Ok(());
-    };
-    let Some(moved_entry) = mover_flat.get(new).copied() else {
-        return Ok(());
-    };
-    if let Some(other_new) = other_renames.get(old) {
-        renamed.handled.insert(old.to_vec());
-        if other_new.as_slice() == new {
-            let Some(other_entry) = other_flat.get(new).copied() else {
-                return Ok(());
-            };
-            renamed.handled.insert(new.to_vec());
-            return merge_renamed(ctx, new, Some(base_entry), side, moved_entry, other_entry, acc);
-        }
-        renamed.handled.insert(new.to_vec());
-        renamed.handled.insert(other_new.clone());
-        let Some(other_entry) = other_flat.get(other_new.as_slice()).copied() else {
-            return Ok(());
         };
-        acc.result.insert(new.to_vec(), moved_entry);
-        acc.result.insert(other_new.clone(), other_entry);
-        if ctx.recording() {
-            let (mover_label, other_label) = labels(ctx, side);
-            acc.messages.push(format!(
-                "CONFLICT (rename/rename): {} renamed to {} in {mover_label} and to {} in {other_label}.",
-                path_text(old),
-                path_text(new),
-                path_text(other_new),
-            ));
-            acc.conflicts.push(ConflictStages {
-                path: old.to_vec(),
-                entries: [stage_entry(Some(base_entry)), None, None],
-            });
-            // The two new names stay in the result tree for checkout, each
-            // a single-sided conflict stage, not a clean entry; NGG-4248.
-            let (mover_entries, other_entries) = match side {
-                Side::Ours => (
-                    [None, stage_entry(Some(moved_entry)), None],
-                    [None, None, stage_entry(Some(other_entry))],
-                ),
-                Side::Theirs => (
-                    [None, None, stage_entry(Some(moved_entry))],
-                    [None, stage_entry(Some(other_entry)), None],
-                ),
-            };
-            acc.conflicts.push(ConflictStages { path: new.to_vec(), entries: mover_entries });
-            acc.conflicts.push(ConflictStages { path: other_new.clone(), entries: other_entries });
-        }
-        return Ok(());
-    }
-    let other_has_new = other_flat.contains_key(new) && !inputs.base.contains_key(new);
-    if other_has_new {
-        let Some(other_entry) = other_flat.get(new).copied() else {
-            return Ok(());
-        };
-        renamed.handled.insert(old.to_vec());
-        renamed.handled.insert(new.to_vec());
-        if ctx.recording() {
-            let (mover_label, other_label) = labels(ctx, side);
-            acc.messages.push(format!(
-                "CONFLICT (rename/add): {} renamed to {} in {mover_label}. {} added in {other_label}.",
-                path_text(old),
-                path_text(new),
-                path_text(new),
-            ));
-        }
-        return merge_renamed(ctx, new, None, side, moved_entry, other_entry, acc);
-    }
-    let other_old = other_flat.get(old).copied();
-    renamed.handled.insert(old.to_vec());
-    renamed.handled.insert(new.to_vec());
-    match other_old {
-        None => {
-            if ctx.recording() {
-                let (mover_label, other_label) = labels(ctx, side);
-                acc.messages.push(format!(
-                    "CONFLICT (rename/delete): {} renamed to {} in {mover_label}, but deleted in {other_label}.",
-                    path_text(old),
-                    path_text(new),
-                ));
-                let moved = stage_entry(Some(moved_entry));
-                let entries = match side {
-                    Side::Ours => [stage_entry(Some(base_entry)), moved, None],
-                    Side::Theirs => [stage_entry(Some(base_entry)), None, moved],
-                };
-                acc.conflicts.push(ConflictStages { path: new.to_vec(), entries });
-            }
-            acc.result.insert(new.to_vec(), moved_entry);
-            Ok(())
-        }
-        Some(other_entry) if other_entry == base_entry => {
-            acc.result.insert(new.to_vec(), moved_entry);
-            if ctx.recording() {
-                acc.messages.push(format!("Auto-merging {}", path_text(new)));
-            }
-            Ok(())
-        }
-        Some(other_entry) => {
-            merge_renamed(ctx, new, Some(base_entry), side, moved_entry, other_entry, acc)
+        let fits = |old: &usize| pairing.deleted[*old].regular == target.regular;
+        let position = same
+            .iter()
+            .position(|old| fits(old) && pairing.deleted[*old].name() == target.name())
+            .or_else(|| same.iter().position(fits));
+        if let Some(position) = position {
+            let old = same.remove(position);
+            pairing.pair(old, new);
         }
     }
 }
 
-fn labels<'a>(ctx: &MergeContext<'a>, side: Side) -> (&'a str, &'a str) {
-    match side {
-        Side::Ours => (ctx.our_label, ctx.their_label),
-        Side::Theirs => (ctx.their_label, ctx.our_label),
-    }
-}
-
-fn merge_renamed(
-    ctx: &MergeContext<'_>,
-    result_path: &[u8],
-    base_entry: Option<(Oid, i32)>,
-    side: Side,
-    moved_entry: (Oid, i32),
-    other_entry: (Oid, i32),
-    acc: &mut MergeAccumulator<'_>,
-) -> Result<(), Error> {
-    let (ours_entry, theirs_entry) = match side {
-        Side::Ours => (moved_entry, other_entry),
-        Side::Theirs => (other_entry, moved_entry),
-    };
-    let (ours_oid, ours_mode) = ours_entry;
-    let (theirs_oid, theirs_mode) = theirs_entry;
-    let favor = ctx.options.file_favor;
-    let ours_bytes = renormalized(ctx, result_path, blob_bytes(ctx.repo, ours_oid)?)?;
-    let theirs_bytes = renormalized(ctx, result_path, blob_bytes(ctx.repo, theirs_oid)?)?;
-    if favor == FileFavor::Normal && (is_binary(&ours_bytes) || is_binary(&theirs_bytes)) {
-        if !ctx.recording() {
-            acc.result.insert(result_path.to_vec(), ours_entry);
-            return Ok(());
+// git pairs a file name that is unique on both sides first, at a score
+// halfway between the threshold and a full match.
+fn pair_same_names(pairing: &mut Pairing, scorer: &mut Scorer<'_>) -> Result<(), Error> {
+    let sources = unique_names(&pairing.deleted, &pairing.deleted_used);
+    let targets = unique_names(&pairing.added, &pairing.added_used);
+    let required = f32::midpoint(scorer.threshold, FULL_SIMILARITY);
+    let mut pairs = Vec::new();
+    for (name, old) in &sources {
+        if let (Some(old), Some(Some(new))) = (old, targets.get(name))
+            && scorer
+                .score(&pairing.deleted[*old], &pairing.added[*new])?
+                .is_some_and(|score| score >= required)
+        {
+            pairs.push((*old, *new));
         }
-        acc.messages
-            .push(format!("CONFLICT (binary): Merge conflict in {}", path_text(result_path)));
-        acc.conflicts.push(ConflictStages {
-            path: result_path.to_vec(),
-            entries: [
-                stage_entry(base_entry),
-                stage_entry(Some(ours_entry)),
-                stage_entry(Some(theirs_entry)),
-            ],
-        });
-        acc.result.insert(result_path.to_vec(), ours_entry);
-        return Ok(());
     }
-    let base_bytes = match base_entry {
-        Some((oid, _)) => Some(renormalized(ctx, result_path, blob_bytes(ctx.repo, oid)?)?),
-        None => None,
-    };
-    let marker_size = effective_marker_size(ctx, result_path)?;
-    let merged = merge_blob_content(&ContentMergeRequest {
-        path: result_path,
-        base: ContentSide { bytes: base_bytes.as_deref(), label: ctx.base_label },
-        ours: ContentSide { bytes: Some(&ours_bytes), label: ctx.our_label },
-        theirs: ContentSide { bytes: Some(&theirs_bytes), label: ctx.their_label },
-        style: ctx.style,
-        marker_size,
-        favor,
-        diff_algorithm: ctx.options.diff_algorithm,
-        whitespace: ctx.options.whitespace,
-    })?;
-    let blob_oid = ctx.repo.blob(&merged.content).map_err(|error| git_err(OPERATION, error))?;
-    // A mode change on the side that kept the content unchanged by the
-    // rename must not be silently dropped; see NGG-4248 (review B M9).
-    let merged_mode = match base_entry {
-        Some((_, base_mode)) if ours_mode == base_mode && theirs_mode != base_mode => theirs_mode,
-        _ => ours_mode,
-    };
-    acc.result.insert(result_path.to_vec(), (blob_oid, merged_mode));
-    if !ctx.recording() {
-        return Ok(());
-    }
-    if merged.clean {
-        acc.messages.push(format!("Auto-merging {}", path_text(result_path)));
-    } else {
-        let tag = if base_entry.is_none() { "add/add" } else { "content" };
-        acc.messages
-            .push(format!("CONFLICT ({tag}): Merge conflict in {}", path_text(result_path)));
-        acc.conflicts.push(ConflictStages {
-            path: result_path.to_vec(),
-            entries: [
-                stage_entry(base_entry),
-                stage_entry(Some((ours_oid, ours_mode))),
-                stage_entry(Some((theirs_oid, theirs_mode))),
-            ],
-        });
+    for (old, new) in pairs {
+        pairing.pair(old, new);
     }
     Ok(())
 }
 
-fn apply_directory_rename_inference(
+fn unique_names<'a>(files: &'a [Candidate], used: &[bool]) -> HashMap<&'a [u8], Option<usize>> {
+    let mut names = HashMap::new();
+    for index in open_files(files, used) {
+        match names.entry(files[index].name()) {
+            Slot::Occupied(mut taken) => {
+                taken.insert(None);
+            }
+            Slot::Vacant(free) => {
+                free.insert(Some(index));
+            }
+        }
+    }
+    names
+}
+
+// Similarity is the share of bytes in lines (long ones cut into pieces)
+// that both files hold, so an inserted line moves nothing else. NGG-4248
+// (review B M3), proof in exp-fixB2/rn5-6 and exp-mergefix/run3.sh.
+const SIMILARITY_CHUNK_BYTES: usize = 64;
+
+type Chunks = BTreeMap<u64, usize>;
+
+struct Scorer<'a> {
+    ctx: &'a MergeContext<'a>,
+    threshold: f32,
+    chunks: HashMap<Oid, Chunks>,
+}
+
+impl Scorer<'_> {
+    fn score(&mut self, old: &Candidate, new: &Candidate) -> Result<Option<f32>, Error> {
+        let largest = old.size.max(new.size) as f32;
+        if (old.size.min(new.size) as f32) < largest * self.threshold {
+            return Ok(None);
+        }
+        for file in [old, new] {
+            if let Slot::Vacant(slot) = self.chunks.entry(file.oid) {
+                (self.ctx.checkpoint)()?;
+                slot.insert(chunks_of(&blob_bytes(self.ctx.repo, file.oid)?));
+            }
+        }
+        let (Some(from), Some(to)) = (self.chunks.get(&old.oid), self.chunks.get(&new.oid)) else {
+            return Ok(None);
+        };
+        let score = shared_bytes(from, to) as f32 / largest;
+        Ok((score >= self.threshold).then_some(score))
+    }
+}
+
+fn shared_bytes(left: &Chunks, right: &Chunks) -> usize {
+    let (few, many) = if left.len() <= right.len() { (left, right) } else { (right, left) };
+    few.iter().filter_map(|(chunk, bytes)| many.get(chunk).map(|other| bytes.min(other))).sum()
+}
+
+fn chunks_of(bytes: &[u8]) -> Chunks {
+    let is_text = !is_binary(bytes);
+    let mut chunks = Chunks::new();
+    let mut chunk = Vec::with_capacity(SIMILARITY_CHUNK_BYTES);
+    for (index, &byte) in bytes.iter().enumerate() {
+        if is_text && byte == b'\r' && bytes.get(index + 1) == Some(&b'\n') {
+            continue;
+        }
+        chunk.push(byte);
+        if byte == b'\n' || chunk.len() == SIMILARITY_CHUNK_BYTES {
+            count_chunk(&mut chunks, &mut chunk);
+        }
+    }
+    if !chunk.is_empty() {
+        count_chunk(&mut chunks, &mut chunk);
+    }
+    chunks
+}
+
+fn count_chunk(chunks: &mut Chunks, chunk: &mut Vec<u8>) {
+    let mut hasher = DefaultHasher::new();
+    hasher.write(chunk);
+    *chunks.entry(hasher.finish()).or_insert(0) += chunk.len();
+    chunk.clear();
+}
+
+fn other(side: usize) -> usize {
+    THEIRS - side
+}
+
+// The root directory has no name of its own.
+enum DirectoryTarget {
+    Renamed(Option<Vec<u8>>),
+    Split,
+}
+
+// A directory counts as renamed only once nothing is left at the old path;
+// its files name the new one by majority. NGG-4248 (review B H3).
+fn renamed_directories(
+    renames: &RenameMap,
+    mover: &SideView<'_>,
+) -> Result<BTreeMap<Vec<u8>, DirectoryTarget>, Error> {
+    let mut votes: BTreeMap<&[u8], BTreeMap<Option<&[u8]>, usize>> = BTreeMap::new();
+    for (old, new) in renames {
+        let mut from = split_directory(old).0;
+        let mut to = split_directory(new).0;
+        while let Some(directory) = from
+            && from != to
+        {
+            *votes.entry(directory).or_default().entry(to).or_insert(0) += 1;
+            let Some(target) = to else {
+                break;
+            };
+            let (from_parent, from_name) = split_directory(directory);
+            let (to_parent, to_name) = split_directory(target);
+            if from_name != to_name {
+                break;
+            }
+            from = from_parent;
+            to = to_parent;
+        }
+    }
+    let mut directories = BTreeMap::new();
+    for (directory, targets) in votes {
+        if mover.contains(directory)? {
+            continue;
+        }
+        let most = targets.values().max();
+        let mut leading = targets.iter().filter(|(_, count)| Some(*count) == most);
+        let target = match (leading.next(), leading.next()) {
+            (Some((target, _)), None) => DirectoryTarget::Renamed(target.map(<[u8]>::to_vec)),
+            _ => DirectoryTarget::Split,
+        };
+        directories.insert(directory.to_vec(), target);
+    }
+    Ok(directories)
+}
+
+pub(super) fn relocate(
     ctx: &MergeContext<'_>,
-    ours_renames: &BTreeMap<Vec<u8>, Vec<u8>>,
-    theirs_renames: &BTreeMap<Vec<u8>, Vec<u8>>,
-    inputs: &RenameInputs<'_>,
     renamed: &mut DetectedRenames,
-    acc: &mut MergeAccumulator<'_>,
+    base: &FlatEntries,
+    mut sides: [&mut FlatEntries; 2],
+    trees: [Option<&Tree<'_>>; 2],
+    acc: &mut MergeAccumulator,
 ) -> Result<(), Error> {
     let policy = directory_rename_policy(ctx.repo)?;
     if policy == DirectoryRenamePolicy::Disabled {
         return Ok(());
     }
-    apply_directory_rename_side(ctx, Side::Ours, ours_renames, inputs, policy, renamed, acc)?;
-    apply_directory_rename_side(ctx, Side::Theirs, theirs_renames, inputs, policy, renamed, acc)
-}
-
-fn apply_directory_rename_side(
-    ctx: &MergeContext<'_>,
-    side: Side,
-    mover_renames: &BTreeMap<Vec<u8>, Vec<u8>>,
-    inputs: &RenameInputs<'_>,
-    policy: DirectoryRenamePolicy,
-    renamed: &mut DetectedRenames,
-    acc: &mut MergeAccumulator<'_>,
-) -> Result<(), Error> {
-    let mover_tree = match side {
-        Side::Ours => inputs.ours_tree,
-        Side::Theirs => inputs.theirs_tree,
-    };
-    let majority =
-        inferred_directory_renames(ctx.repo, mover_renames, inputs.base_tree, mover_tree)?;
-    if majority.is_empty() {
-        return Ok(());
-    }
-    let other_flat = match side {
-        Side::Ours => inputs.theirs,
-        Side::Theirs => inputs.ours,
-    };
-    let mover_label = match side {
-        Side::Ours => ctx.our_label,
-        Side::Theirs => ctx.their_label,
-    };
-    let other_label = match side {
-        Side::Ours => ctx.their_label,
-        Side::Theirs => ctx.our_label,
-    };
-    for path in other_flat.keys() {
-        if inputs.base.contains_key(path) || renamed.handled.contains(path) {
-            continue;
-        }
-        let Some(dir_separator) = path.iter().rposition(|&byte| byte == b'/') else {
-            continue;
-        };
-        let old_dir = &path[..dir_separator];
-        let Some(new_dir) = majority.get(old_dir) else {
-            continue;
-        };
-        let Some(entry) = other_flat.get(path).copied() else {
-            continue;
-        };
-        let mut new_path = new_dir.clone();
-        new_path.push(b'/');
-        new_path.extend_from_slice(&path[dir_separator + 1..]);
-        match policy {
-            DirectoryRenamePolicy::Apply => {
-                renamed.handled.insert(path.clone());
-                renamed.handled.insert(new_path.clone());
-                acc.result.insert(new_path.clone(), entry);
-                if ctx.recording() {
-                    acc.messages.push(format!(
-                        "Path updated: {} added in a directory renamed in {mover_label}; moving to {}.",
-                        path_text(path),
-                        path_text(&new_path),
-                    ));
+    let mut directories = [
+        renamed_directories(&renamed.sides[OURS], &view(&sides, trees, OURS))?,
+        renamed_directories(&renamed.sides[THEIRS], &view(&sides, trees, THEIRS))?,
+    ];
+    let [ours, theirs] = &mut directories;
+    ours.retain(|directory, _| theirs.remove(directory).is_none());
+    let labels = [ctx.our_label, ctx.their_label];
+    for mover in [OURS, THEIRS] {
+        let side = other(mover);
+        let mut moves: BTreeMap<Vec<u8>, Vec<Vec<u8>>> = BTreeMap::new();
+        for path in sides[side].keys().filter(|path| !base.contains_key(*path)) {
+            let (Some(directory), name) = split_directory(path) else {
+                continue;
+            };
+            match directories[mover].get(directory) {
+                None => {}
+                Some(DirectoryTarget::Split) => {
+                    let message = format!(
+                        "CONFLICT (directory rename split): Unclear where to rename {} to; it was renamed to multiple other directories, with no destination getting a majority of the files.",
+                        path_text(directory),
+                    );
+                    leave_in_place(ctx, path, message, acc);
                 }
-            }
-            DirectoryRenamePolicy::Conflict => {
-                renamed.handled.insert(path.clone());
-                if ctx.recording() {
-                    acc.messages.push(format!(
-                        "CONFLICT (file location): {} added in {other_label} inside a directory that was renamed in {mover_label}, suggesting it should perhaps be moved to {}.",
-                        path_text(path),
-                        path_text(&new_path),
-                    ));
-                    let entries = match side {
-                        Side::Ours => [None, None, stage_entry(Some(entry))],
-                        Side::Theirs => [None, stage_entry(Some(entry)), None],
+                Some(DirectoryTarget::Renamed(target)) => {
+                    let new = match target {
+                        Some(target) if directories[side].contains_key(target) => continue,
+                        Some(target) => with_prefix(target, name),
+                        None => name.to_vec(),
                     };
-                    acc.conflicts.push(ConflictStages { path: new_path.clone(), entries });
+                    moves.entry(new).or_default().push(path.clone());
                 }
-                renamed.handled.insert(new_path.clone());
-                acc.result.insert(new_path.clone(), entry);
             }
-            DirectoryRenamePolicy::Disabled => {}
+        }
+        let mut moved = RenameMap::new();
+        for (new, olds) in moves {
+            let [old] = olds.as_slice() else {
+                let names: Vec<String> = olds.iter().map(|old| path_text(old)).collect();
+                let message = format!(
+                    "CONFLICT (implicit dir rename): Cannot map more than one path to {}; implicit directory renames tried to put these paths there: {}",
+                    path_text(&new),
+                    names.join(", "),
+                );
+                leave_in_place(ctx, &olds[0], message, acc);
+                continue;
+            };
+            if view(&sides, trees, side).contains(&new)? {
+                let message = format!(
+                    "CONFLICT (implicit dir rename): Existing file/dir at {} in the way of implicit directory rename(s) putting the following path(s) there: {}.",
+                    path_text(&new),
+                    path_text(old),
+                );
+                leave_in_place(ctx, old, message, acc);
+                continue;
+            }
+            let Some(entry) = sides[side].remove(old) else {
+                continue;
+            };
+            sides[side].insert(new.clone(), entry);
+            moved.insert(old.clone(), new.clone());
+            let is_conflict = policy == DirectoryRenamePolicy::Conflict;
+            if ctx.recording() {
+                let (from, to) = (path_text(old), path_text(&new));
+                let (adder, renamer) = (labels[side], labels[mover]);
+                acc.messages.push(if is_conflict {
+                    format!(
+                        "CONFLICT (file location): {from} added in {adder} inside a directory that was renamed in {renamer}, suggesting it should perhaps be moved to {to}.",
+                    )
+                } else {
+                    format!(
+                        "Path updated: {from} added in {adder} inside a directory that was renamed in {renamer}; moving it to {to}.",
+                    )
+                });
+            }
+            renamed.relocated.insert(new, Relocation { old: old.clone(), side, is_conflict });
+        }
+        for target in renamed.sides[side].values_mut() {
+            if let Some(new) = moved.get(target) {
+                target.clone_from(new);
+            }
         }
     }
     Ok(())
 }
 
-// A directory rename is inferred only when none of its original files
-// remain at the old path, never from a partial move. NGG-4248 (B H3).
-fn inferred_directory_renames(
-    repo: &Repository,
-    renames: &BTreeMap<Vec<u8>, Vec<u8>>,
-    base_tree: &Tree<'_>,
-    mover_tree: &Tree<'_>,
-) -> Result<BTreeMap<Vec<u8>, Vec<u8>>, Error> {
-    let mut per_old_dir: BTreeMap<Vec<u8>, BTreeMap<Vec<u8>, usize>> = BTreeMap::new();
-    for (old, new) in renames {
-        let Some(old_separator) = old.iter().rposition(|&byte| byte == b'/') else {
-            continue;
-        };
-        let Some(new_separator) = new.iter().rposition(|&byte| byte == b'/') else {
-            continue;
-        };
-        let old_dir = old[..old_separator].to_vec();
-        let new_dir = new[..new_separator].to_vec();
-        if old_dir == new_dir {
-            continue;
-        }
-        *per_old_dir.entry(old_dir).or_default().entry(new_dir).or_insert(0) += 1;
-    }
-    let mut result = BTreeMap::new();
-    for (old_dir, candidates) in per_old_dir {
-        if directory_still_populated(repo, base_tree, mover_tree, &old_dir)? {
-            continue;
-        }
-        let total: usize = candidates.values().sum();
-        if let Some((best_dir, best_count)) = candidates.into_iter().max_by_key(|(_, count)| *count)
-            && best_count * 2 > total
-        {
-            result.insert(old_dir, best_dir);
-        }
-    }
-    Ok(result)
+fn view<'a>(
+    sides: &'a [&mut FlatEntries; 2],
+    trees: [Option<&'a Tree<'a>>; 2],
+    side: usize,
+) -> SideView<'a> {
+    SideView { entries: &*sides[side], tree: trees[side] }
 }
 
-// Scoped to the renamed directory's own base subtree, not a full-repo
-// flatten; any original file still at its base path there blocks the
-// inference (a partial move). NGG-4248 (B H3).
-fn directory_still_populated(
-    repo: &Repository,
-    base_tree: &Tree<'_>,
-    mover_tree: &Tree<'_>,
-    dir: &[u8],
-) -> Result<bool, Error> {
-    let entry = base_tree
-        .get_path(Path::new(OsStr::from_bytes(dir)))
-        .map_err(|error| git_err(OPERATION, error))?;
-    if entry.filemode() != MODE_TREE {
-        return Ok(false);
+// The path keeps its place and its clean index entry, and the merge still
+// stops, as git does.
+fn leave_in_place(
+    ctx: &MergeContext<'_>,
+    path: &[u8],
+    message: String,
+    acc: &mut MergeAccumulator,
+) {
+    if ctx.recording() {
+        acc.messages.push(message);
+        acc.conflicts.push(ConflictStages { path: path.to_vec(), entries: [None; 3] });
     }
-    let subtree = repo.find_tree(entry.id()).map_err(|error| git_err(OPERATION, error))?;
-    let mut populated = false;
-    subtree
-        .walk(TreeWalkMode::PreOrder, |root, child| {
-            if child.kind() == Some(ObjectType::Tree) {
-                return 0;
+}
+
+struct Destination<'a> {
+    entries: PathEntries,
+    names: [&'a [u8]; 3],
+    needs_stages: bool,
+}
+
+type Destinations<'a> = BTreeMap<&'a [u8], Destination<'a>>;
+
+fn side_entry(entries: &mut PathEntries, side: usize) -> &mut Option<Entry> {
+    if side == OURS { &mut entries.ours } else { &mut entries.theirs }
+}
+
+fn place<'map, 'a>(
+    destinations: &'map mut Destinations<'a>,
+    path: &'a [u8],
+    side: usize,
+    entry: Entry,
+) -> &'map mut Destination<'a> {
+    let destination = destinations.entry(path).or_insert(Destination {
+        entries: PathEntries { base: None, ours: None, theirs: None },
+        names: [path; 3],
+        needs_stages: false,
+    });
+    *side_entry(&mut destination.entries, side) = Some(entry);
+    destination
+}
+
+struct Sides<'a> {
+    flats: [&'a FlatEntries; 2],
+    renames: &'a [RenameMap; 2],
+    targets: [BTreeSet<&'a [u8]>; 2],
+    added_in: [BTreeSet<Option<&'a [u8]>>; 2],
+}
+
+impl<'a> Sides<'a> {
+    fn new(base: &FlatEntries, flats: [&'a FlatEntries; 2], renames: &'a [RenameMap; 2]) -> Self {
+        let targets =
+            [OURS, THEIRS].map(|side| renames[side].values().map(Vec::as_slice).collect());
+        let added_in = flats.map(|flat| {
+            flat.keys()
+                .filter(|path| !base.contains_key(*path))
+                .map(|path| split_directory(path).0)
+                .collect()
+        });
+        Self { flats, renames, targets, added_in }
+    }
+
+    // A path the side added itself, not one a rename put there.
+    fn added(&self, side: usize, path: &[u8]) -> Option<Entry> {
+        let is_renamed = self.targets[side].contains(path);
+        self.flats[side].get(path).copied().filter(|_| !is_renamed)
+    }
+}
+
+struct Rename<'a> {
+    side: usize,
+    old: &'a [u8],
+    new: &'a [u8],
+    base: Entry,
+    moved: Entry,
+}
+
+pub(super) fn apply(
+    ctx: &MergeContext<'_>,
+    renamed: &DetectedRenames,
+    base: &FlatEntries,
+    flats: [&FlatEntries; 2],
+    acc: &mut MergeAccumulator,
+) -> Result<BTreeSet<Vec<u8>>, Error> {
+    let sides = Sides::new(base, flats, &renamed.sides);
+    let mut destinations = Destinations::new();
+    let mut handled = BTreeSet::new();
+    for side in [OURS, THEIRS] {
+        for (old, new) in &renamed.sides[side] {
+            (ctx.checkpoint)()?;
+            if side == THEIRS && renamed.sides[OURS].contains_key(old) {
+                continue;
             }
-            let mut full = dir.to_vec();
-            full.push(b'/');
-            full.extend_from_slice(root.as_bytes());
-            full.extend_from_slice(child.name_bytes());
-            if let Ok(mover_entry) = mover_tree.get_path(Path::new(OsStr::from_bytes(&full)))
-                && mover_entry.id() == child.id()
-                && mover_entry.filemode() == child.filemode()
-            {
-                populated = true;
+            let (Some(base), Some(moved)) = (base.get(old), flats[side].get(new)) else {
+                continue;
+            };
+            let rename = Rename { side, old, new, base: *base, moved: *moved };
+            handled.insert(old.clone());
+            handled.insert(new.clone());
+            if let Some(both) = follow(ctx, &sides, &rename, &mut destinations, acc)? {
+                handled.insert(both.to_vec());
             }
-            0
-        })
-        .map_err(|error| git_err(OPERATION, error))?;
-    Ok(populated)
+        }
+    }
+    for (new, relocation) in &renamed.relocated {
+        if destinations.contains_key(new.as_slice()) {
+            continue;
+        }
+        let mut names = [new.as_slice(); 3];
+        names[relocation.side + 1] = &relocation.old;
+        let entries = PathEntries {
+            base: base.get(new).copied(),
+            ours: flats[OURS].get(new).copied(),
+            theirs: flats[THEIRS].get(new).copied(),
+        };
+        destinations.insert(new, Destination { entries, names, needs_stages: false });
+        handled.insert(new.clone());
+    }
+    for (path, destination) in destinations {
+        let relocation = renamed.relocated.get(path);
+        settle(ctx, path, &destination, relocation, &sides, acc)?;
+    }
+    Ok(handled)
+}
+
+fn follow<'a>(
+    ctx: &MergeContext<'_>,
+    sides: &Sides<'a>,
+    rename: &Rename<'a>,
+    destinations: &mut Destinations<'a>,
+    acc: &mut MergeAccumulator,
+) -> Result<Option<&'a [u8]>, Error> {
+    let Rename { side, old, new, base, moved } = *rename;
+    let far = other(side);
+    let labels = [ctx.our_label, ctx.their_label];
+    let far_flat = sides.flats[far];
+    if let Some(far_new) = sides.renames[far].get(old).map(Vec::as_slice) {
+        let Some(&far_moved) = far_flat.get(far_new) else {
+            return Ok(None);
+        };
+        if far_new == new {
+            let destination = place(destinations, new, side, moved);
+            *side_entry(&mut destination.entries, far) = Some(far_moved);
+            destination.entries.base = Some(base);
+            destination.names = [old, new, new];
+            return Ok(Some(far_new));
+        }
+        let contents = match nested_merge(ctx, rename, far_moved, far_new)? {
+            Some(merged) => [merged.entry(); 2],
+            None => [moved, far_moved],
+        };
+        for (path, side, entry) in [(new, side, contents[0]), (far_new, far, contents[1])] {
+            place(destinations, path, side, entry).needs_stages = true;
+            if let Some(added) = sides.added(other(side), path) {
+                place(destinations, path, other(side), added);
+            }
+        }
+        if ctx.recording() {
+            acc.messages.push(format!(
+                "CONFLICT (rename/rename): {} renamed to {} in {} and to {} in {}.",
+                path_text(old),
+                path_text(new),
+                labels[side],
+                path_text(far_new),
+                labels[far],
+            ));
+            let entries = [stage_entry(Some(base)), None, None];
+            acc.conflicts.push(ConflictStages { path: old.to_vec(), entries });
+        }
+        return Ok(Some(far_new));
+    }
+    let far_old = far_flat.get(old).copied().filter(|entry| same_type(entry.1, base.1));
+    if far_old.is_none() {
+        match far_flat.get(old) {
+            Some(&replaced) => {
+                acc.result.insert(old.to_vec(), replaced);
+            }
+            None if ctx.recording() => acc.messages.push(format!(
+                "CONFLICT (rename/delete): {} renamed to {} in {}, but deleted in {}.",
+                path_text(old),
+                path_text(new),
+                labels[side],
+                labels[far],
+            )),
+            None => {}
+        }
+    }
+    if !far_flat.contains_key(new) {
+        let destination = place(destinations, new, side, moved);
+        destination.entries.base = Some(base);
+        destination.needs_stages = far_old.is_none();
+        destination.names[0] = old;
+        destination.names[far + 1] = old;
+        *side_entry(&mut destination.entries, far) = far_old;
+        return Ok(None);
+    }
+    let far_added = sides.added(far, new);
+    let mut entry = moved;
+    if let Some(far_old) = far_old
+        && let Some(merged) = nested_merge(ctx, rename, far_old, old)?
+    {
+        entry = merged.entry();
+    }
+    if far_added == Some(moved) {
+        acc.result.insert(new.to_vec(), entry);
+        return Ok(None);
+    }
+    place(destinations, new, side, entry);
+    if let Some(far_added) = far_added {
+        place(destinations, new, far, far_added);
+    }
+    Ok(None)
+}
+
+// The renamed file first takes the other side's edits of the old one, with
+// markers one longer, as it may meet a second file at the new name.
+fn nested_merge(
+    ctx: &MergeContext<'_>,
+    rename: &Rename<'_>,
+    far: Entry,
+    far_name: &[u8],
+) -> Result<Option<FileMerge>, Error> {
+    if !is_regular_mode(rename.moved.1) || !is_regular_mode(far.1) {
+        return Ok(None);
+    }
+    let (ours, theirs, names) = if rename.side == OURS {
+        (rename.moved, far, [rename.new, far_name])
+    } else {
+        (far, rename.moved, [far_name, rename.new])
+    };
+    let sources = Sources { base: rename.old, ours: names[0], theirs: names[1], nested: true };
+    merge_file(ctx, rename.new, Some(rename.base), ours, theirs, &sources).map(Some)
+}
+
+fn settle(
+    ctx: &MergeContext<'_>,
+    path: &[u8],
+    destination: &Destination<'_>,
+    relocation: Option<&Relocation>,
+    sides: &Sides<'_>,
+    acc: &mut MergeAccumulator,
+) -> Result<(), Error> {
+    let entries = destination.entries;
+    let one_sided = entries.ours.is_none() || entries.theirs.is_none();
+    if destination.needs_stages && one_sided {
+        let kept = if ctx.recording() { entries.ours.or(entries.theirs) } else { entries.base };
+        if let Some(entry) = kept.or(entries.ours).or(entries.theirs) {
+            acc.result.insert(path.to_vec(), entry);
+        }
+        push_stages(ctx, path, entries, acc);
+        return Ok(());
+    }
+    let known = acc.conflicts.len() + acc.distinct_types.len();
+    let [base, ours, theirs] = destination.names;
+    classify_path(ctx, path, entries, &Sources { base, ours, theirs, nested: false }, acc)?;
+    let Some(relocation) = relocation.filter(|relocation| relocation.is_conflict) else {
+        return Ok(());
+    };
+    if known != acc.conflicts.len() + acc.distinct_types.len() {
+        return Ok(());
+    }
+    let mut staged = entries;
+    // git tracks a rename nobody else edited only when the other side added
+    // a file beside the old name; else it sees a plain added file.
+    let is_tracked = sides.renames[relocation.side].contains_key(base)
+        && sides.added_in[other(relocation.side)].contains(&split_directory(base).0);
+    if !is_tracked {
+        staged = PathEntries { base: None, ours: None, theirs: None };
+        *side_entry(&mut staged, relocation.side) = acc.result.get(path).copied();
+    }
+    push_stages(ctx, path, staged, acc);
+    Ok(())
+}
+
+fn push_stages(
+    ctx: &MergeContext<'_>,
+    path: &[u8],
+    entries: PathEntries,
+    acc: &mut MergeAccumulator,
+) {
+    if ctx.recording() {
+        acc.conflicts.push(ConflictStages {
+            path: path.to_vec(),
+            entries: [
+                stage_entry(entries.base),
+                stage_entry(entries.ours),
+                stage_entry(entries.theirs),
+            ],
+        });
+    }
 }

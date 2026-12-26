@@ -64,6 +64,7 @@ const CASES: &[&str] = &[
     "no-renames",
     "diff-algorithm=myers",
     "subtree=vendor/lib",
+    "subtree=pkg/lib",
 ];
 
 const RESOLVED_TRIGGER: &[u8] = b"resolved-trigger\n";
@@ -155,12 +156,35 @@ fn subtree_fixture(path: &Path) {
     add_commit(path, "topic subject");
 }
 
+fn moved_subtree_fixture(path: &Path) {
+    for folder in ["a", "b"] {
+        fs::create_dir_all(path.join(folder)).expect("create fixture directory");
+    }
+    write(path, "trigger.txt", b"trigger-base\n");
+    write(path, "a/moved.txt", b"line one\nline two\nline three\nline four\nline five\n");
+    write(path, "b/kept.txt", b"kept\n");
+    add_commit(path, "base");
+    real_git(path, &["branch", "upstream"]);
+    real_git(path, &["checkout", "-q", "upstream"]);
+    fs::create_dir_all(path.join("pkg/lib")).expect("create subtree directory");
+    real_git(path, &["rm", "-q", "trigger.txt"]);
+    real_git(path, &["mv", "a", "b", "pkg/lib/"]);
+    real_git(path, &["mv", "pkg/lib/a/moved.txt", "pkg/lib/b/moved.txt"]);
+    add_commit(path, "upstream moves everything");
+    real_git(path, &["checkout", "-q", "main"]);
+    write(path, "trigger.txt", b"trigger-topic\n");
+    add_commit(path, "topic trigger");
+    write(path, "b/kept.txt", b"kept\nedited\n");
+    add_commit(path, "topic edits kept");
+}
+
 fn build_case(path: &Path, case: &str) {
     prepare_repository(path);
     match case {
         "renormalize" => renormalize_fixture(path),
         "no-renames" => rename_fixture(path),
         case if case.starts_with("find-renames") => rename_fixture(path),
+        "subtree=pkg/lib" => moved_subtree_fixture(path),
         case if case.starts_with("subtree") => subtree_fixture(path),
         case if case.starts_with("diff-algorithm") => uniform_fixture(
             path,
@@ -218,7 +242,7 @@ fn resolve_conflicts(path: &Path, content: &[u8]) {
 #[test]
 fn strategy_options_match_stock_git() {
     let Ok(case) = std::env::var(CHILD) else {
-        assert_all_cases_succeed(CHILD, CASES, TEST, &[("no-renames", (2, 54, 0))], 10);
+        assert_all_cases_succeed(CHILD, CASES, TEST, &[("no-renames", (2, 54, 0))], 11);
         return;
     };
     assert!(CASES.contains(&case.as_str()));

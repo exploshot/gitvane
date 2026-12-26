@@ -528,7 +528,7 @@ mod lifecycle {
     #[test]
     fn the_wheel_sends_arrow_keys_to_a_program_on_the_alternate_screen() {
         let fixture = Fixture::new();
-        fixture.command("printf '\\033[?1049hALT%s\\n' 4378; cat");
+        fixture.command("stty echo echoctl; printf '\\033[?1049hALT%s\\n' 4378; cat");
         fixture.wait_text("ALT4378");
         fixture.session.scroll(crate::keys::ScrollBy::Lines(1)).unwrap();
         fixture.wait_text("^[[A");

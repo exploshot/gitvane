@@ -453,6 +453,9 @@ impl Screen {
     }
 
     pub(crate) fn links_in_line(&self, line: i32) -> Vec<TerminalLink> {
+        if !(self.topmost_line()..=self.bottommost_line()).contains(&line) {
+            return Vec::new();
+        }
         let first = self.wrapped_start(line);
         let last = self.wrapped_end(line);
         let columns = self.grid_size.columns;

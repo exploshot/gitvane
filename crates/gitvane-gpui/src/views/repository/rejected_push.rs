@@ -209,7 +209,7 @@ impl RepositoryView {
         let TransportOperation::PushRefspec { request } = &pending.plan.operation else {
             return None;
         };
-        let summary;
+        let mut summary;
         let mut rows = Vec::new();
         let mut own = false;
         let mut default_branch = None;

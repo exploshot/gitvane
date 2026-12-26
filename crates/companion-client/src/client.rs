@@ -15,9 +15,9 @@ use shared_types::companion::{
     CompanionInbox, CompanionIssue, CompanionIssueList, CompanionIssueQuery, CompanionJobLog,
     CompanionPullBranches, CompanionPullRequest, CompanionRefs, CompanionReply,
     CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewSummary,
-    CompanionRewrite, CompanionRewritePreview, CompanionRun, CompanionRuns, CompanionStashes,
-    CompanionStatus, CompanionToolCall, CompanionWorkspace, CompanionWorktree,
-    MAX_COMPANION_TEXT_CHARACTERS, bounded_host_addresses, valid_relay_scheme,
+    CompanionRewrite, CompanionRewritePreview, CompanionRuns, CompanionStashes, CompanionStatus,
+    CompanionToolCall, CompanionWorkspace, CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS,
+    bounded_host_addresses, valid_relay_scheme,
 };
 use shared_types::provider::ProviderReviewerCandidate;
 use tokio::runtime::Handle;

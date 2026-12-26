@@ -658,8 +658,7 @@ pub fn agent_worktree_holdings(
     walk.hide_glob("refs/heads/*").map_err(fail)?;
     walk.hide_glob("refs/tags/*").map_err(fail)?;
     walk.hide_glob("refs/remotes/*").map_err(fail)?;
-    let commits =
-        walk.into_iter().try_fold(0, |count, oid| oid.map(|_| count + 1).map_err(fail))?;
+    let commits = walk.try_fold(0, |count, oid| oid.map(|_| count + 1).map_err(fail))?;
     let (nested, modified, untracked) =
         worktree_removal_status(&linked, &identity.canonical_path, None)?;
     Ok(AgentWorktreeHoldings {

@@ -14,6 +14,7 @@ const HEAD_ONLY: &str = "head-only.txt";
 const LANE_SIDE: &str = "lane-side.txt";
 const SOURCE_SIDE: &str = "source-side.txt";
 const UNTRACKED: &str = "notes.txt";
+const LINK: &str = "link";
 const SOURCE: &str = "refs/heads/source";
 const LANE: &str = "refs/heads/lane";
 const ORIGINAL: &str = "ours\n";
@@ -660,4 +661,37 @@ fn a_recorded_resolution_is_no_change_by_hand() {
     let state = git_engine::merge_recovery_state(path).unwrap();
     let session = state.session().unwrap();
     git_engine::abort_merge_recovery(path, session, ENVIRONMENT, &AbortChoice::default()).unwrap();
+}
+
+#[test]
+fn a_linked_conflict_next_to_a_text_conflict_does_not_stop_a_merge_with_rerere() {
+    let (directory, repo) = test_support::repository();
+    let root = directory.path();
+    let link = root.join(LINK);
+    let relink = |target: &str| {
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(target, &link).unwrap();
+        test_support::git(root, &["commit", "-qam", target]);
+    };
+    test_support::git(root, &["config", "user.name", "Recovery Fixture"]);
+    test_support::git(root, &["config", "user.email", "recovery@example.invalid"]);
+    test_support::git(root, &["config", "rerere.enabled", "true"]);
+    for name in ["one", "two", "three"] {
+        std::fs::create_dir(root.join(name)).unwrap();
+    }
+    std::os::unix::fs::symlink("one", &link).unwrap();
+    test_support::git(root, &["add", LINK]);
+    commit_file(&repo, CONFLICT, "base\n");
+    test_support::git(root, &["checkout", "-qb", "source"]);
+    commit_file(&repo, CONFLICT, "theirs\n");
+    relink("two");
+    test_support::git(root, &["checkout", "-q", "-"]);
+    commit_file(&repo, CONFLICT, ORIGINAL);
+    relink("three");
+
+    let outcome =
+        git_engine::start_merge(root.to_str().unwrap(), "source", false, None, ENVIRONMENT, POLICY)
+            .unwrap();
+
+    assert!(matches!(outcome.status, MergeStatus::Conflicted));
 }

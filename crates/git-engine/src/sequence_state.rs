@@ -15,6 +15,7 @@ use crate::external_filter::comparing_edits;
 use crate::repository::git_err;
 use crate::reset::diff_paths;
 use crate::status::OpenSequence;
+use crate::tree_merge::rerere::{MAX_FILE_BYTES, read_optional};
 use crate::validation::is_absent;
 
 const HEAD_REF: &str = "HEAD";
@@ -29,6 +30,8 @@ const MAX_RECOVERY_PATH_CHARS: usize = 200;
 const HAND_CHANGES_OPERATION: &str = "changes_by_hand";
 const AUTO_MERGE_REF: &str = "AUTO_MERGE";
 const INDEX_STAGE_MASK: u16 = 0x3000;
+const FILE_TYPE_MASK: u32 = 0o170000;
+const REGULAR_MODE: u32 = 0o100000;
 const SKIP_WORKTREE_FLAG: u16 = 0x4000;
 const IN_THE_WAY_OPERATION: &str = "changes_in_the_way";
 const IN_THE_WAY: &str = "commit or stash first: local changes are in the way";
@@ -119,6 +122,18 @@ pub(crate) fn record_automatic_resolutions(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
     paths: &[Vec<u8>],
+) {
+    if !paths.is_empty()
+        && let Err(error) = write_automatic_resolutions(repo, environment, paths)
+    {
+        tracing::warn!(%error, "an automatic resolution will count as changed by hand");
+    }
+}
+
+fn write_automatic_resolutions(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    paths: &[Vec<u8>],
 ) -> Result<(), Error> {
     let failed = |error| git_err(HAND_CHANGES_OPERATION, error);
     let automatic = match repo.refname_to_id(AUTO_MERGE_REF) {
@@ -136,14 +151,11 @@ pub(crate) fn record_automatic_resolutions(
         let native = Path::new(OsStr::from_bytes(path));
         if let Some(entry) = index.get_path(native, 0) {
             recorded.add(&entry).map_err(failed)?;
-        } else if let Some(mut entry) = recorded.get_path(native, 0) {
-            let content = match std::fs::read(workdir.join(native)) {
-                Ok(content) => content,
-                Err(error) if is_absent(&error) => continue,
-                Err(error) => {
-                    let detail = error.to_string();
-                    return Err(Error::Git { operation: HAND_CHANGES_OPERATION, detail });
-                }
+        } else if let Some(mut entry) = recorded.get_path(native, 0)
+            && entry.mode & FILE_TYPE_MASK == REGULAR_MODE
+        {
+            let Some(content) = read_optional(&workdir.join(native), MAX_FILE_BYTES)? else {
+                continue;
             };
             let mut writer = repo.blob_writer(Some(native)).map_err(failed)?;
             writer.write_all(&content).map_err(|error| Error::Git {

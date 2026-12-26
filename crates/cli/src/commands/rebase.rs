@@ -201,7 +201,11 @@ async fn abort_rebase(
             })
             .await?;
         expect_mutation!(&result, AbortNativeRebase(outcome), ABORT_COMMAND);
-        let text = format!("{NATIVE_ABORT_TEXT} {}\n", outcome.commit_oid);
+        let mut text = format!("{NATIVE_ABORT_TEXT} {}\n", outcome.commit_oid);
+        if let Some(detail) = &outcome.stderr {
+            text.push_str(detail);
+            text.push('\n');
+        }
         return Output::new(ABORT_COMMAND, &result, text);
     };
     let result = target.mutate(MutationOperation::AbortRebase { pause }).await?;

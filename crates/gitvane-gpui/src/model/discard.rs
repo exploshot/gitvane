@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
-use shared_errors::{CHANGES_BY_HAND_CODE, CONFLICT_MARKERS_CODE, DiscardRejection, Error, Result};
+use shared_errors::{
+    CHANGES_BY_HAND_CODE, CONFLICT_MARKERS_CODE, DiscardRejection, Error, Result,
+    SAVE_REQUIRED_CODE,
+};
 use shared_types::{
     DiscardCaptureOutcome, DiscardListing, DiscardOperation, DiscardSummary, HunkLineSelection,
     ResetOutcome, ResetRequest,
@@ -216,7 +219,18 @@ fn refused(
             action: None,
         });
     }
-    let (paths, reason) = save_required(error)?;
+    let aborting = operations.iter().all(|operation| {
+        matches!(
+            operation,
+            MutationOperation::AbortMerge { .. } | MutationOperation::AbortNativeRebase { .. }
+        )
+    });
+    let (paths, reason) = match error {
+        Error::RemoteCall { message, .. } if aborting && error.code() == SAVE_REQUIRED_CODE => {
+            (Vec::new(), message.clone())
+        }
+        _ => save_required(error)?,
+    };
     let retry = retry(retry_without_backup(operations, &paths));
     Some(DiscardSaveRequired {
         title: copy::DISCARD_SAVE_REQUIRED_TITLE,

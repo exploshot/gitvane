@@ -538,7 +538,7 @@ pub fn continue_merge(
         write_structural_merge_record(&repo, &head_oid(&repo)?, &resolved)?;
         let automatic: Vec<Vec<u8>> =
             resolved.iter().map(|path| path.clone().into_bytes()).collect();
-        crate::sequence_state::record_automatic_resolutions(&repo, environment, &automatic)?;
+        crate::sequence_state::record_automatic_resolutions(&repo, environment, &automatic);
         let status =
             if index.has_conflicts() { MergeStatus::Conflicted } else { MergeStatus::Paused };
         let outcome = MergeOutcome {

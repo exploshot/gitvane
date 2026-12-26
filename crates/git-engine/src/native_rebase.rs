@@ -5,7 +5,7 @@ use std::{
 };
 
 use git2::{Delta, ErrorCode, FileMode, Oid, Repository, RepositoryState};
-use shared_errors::{CommitCause, Error, RebaseCause, RebasedLeft};
+use shared_errors::{CommitCause, Error, RebaseCause, RebasedLeft, render_conflict_location};
 use shared_types::{CommitOutcome, DiscardOperation, RebaseExecution, RebaseRecoveryEntry};
 
 use crate::sequence_state::{AbortChoice, abort_keeping, changed_by_hand};
@@ -26,6 +26,7 @@ use crate::{
 
 const OPERATION: &str = "native_rebase";
 const ONTO_FLAG: &str = "--onto";
+const NOT_KEPT: &str = "the changes were not kept";
 const MERGE_ORIG_HEAD: &str = "rebase-merge/orig-head";
 const APPLY_ORIG_HEAD: &str = "rebase-apply/orig-head";
 const IGNORE_CASE_CONFIG: &str = "core.ignorecase";
@@ -581,10 +582,23 @@ pub fn abort_native_rebase_keeping(
         }
         None => repo.head().and_then(|head| head.peel_to_tree()).map_err(failed)?,
     };
-    abort_keeping(&repo, environment, choice, DiscardOperation::Rebase, &changed, &target, || {
-        abort_native_rebase(repo_path, environment)
-    })
-    .map(|(outcome, _)| outcome)
+    let (mut outcome, discard) = abort_keeping(
+        &repo,
+        environment,
+        choice,
+        DiscardOperation::Rebase,
+        &changed,
+        &target,
+        || abort_native_rebase(repo_path, environment),
+    )?;
+    let lost = match discard.not_saved {
+        Some(_) => changed.iter().map(|path| String::from_utf8_lossy(path).into_owned()).collect(),
+        None => discard.unsaved_paths,
+    };
+    if !lost.is_empty() {
+        outcome.stderr = Some(format!("{NOT_KEPT}{}", render_conflict_location(&lost)));
+    }
+    Ok(outcome)
 }
 
 fn require_native_rebase(repo: &Repository) -> Result<(), Error> {
@@ -667,7 +681,7 @@ fn run_with_policy(
                         .into_iter()
                         .map(String::into_bytes)
                         .collect();
-                crate::sequence_state::record_automatic_resolutions(repo, environment, &resolved)?;
+                crate::sequence_state::record_automatic_resolutions(repo, environment, &resolved);
                 change.complete();
                 if index.has_conflicts() {
                     return Err(Error::RebaseConflict {

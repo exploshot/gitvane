@@ -25,7 +25,7 @@ const TRACKING_LOCK: &str = "MERGE_RR.lock";
 const PREIMAGE: &str = "preimage";
 const POSTIMAGE: &str = "postimage";
 const THISIMAGE: &str = "thisimage";
-const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TRACKING_BYTES: u64 = 1024 * 1024;
 const MAX_PATHS: usize = 4096;
 const MAX_VARIANTS: u32 = 1024;
@@ -99,9 +99,17 @@ impl Drop for TrackingLock {
 }
 
 pub fn run(repo: &Repository, policy: GitEnvironmentPolicy) -> Result<Vec<String>, Error> {
+    run_resolving(repo, policy).map(|(messages, _)| messages)
+}
+
+// Also names the paths that got a recorded resolution.
+pub(crate) fn run_resolving(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+) -> Result<(Vec<String>, Vec<Vec<u8>>), Error> {
     let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
     let Some(cache) = enabled_cache(repo, &config)? else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
     let auto_update = boolean(&config, "rerere.autoUpdate")? == Some(true);
     let lock = TrackingLock::acquire(repo)?;
@@ -125,10 +133,14 @@ pub fn run(repo: &Repository, policy: GitEnvironmentPolicy) -> Result<Vec<String
         return Err(failure("too many rerere paths"));
     }
     let mut messages = Vec::new();
+    let mut resolved = Vec::new();
     for path in candidates {
         let previous = entries.get(&path).cloned();
         match process_path(repo, policy, &cache, &path, previous, auto_update) {
-            Ok((entry, message)) => {
+            Ok((entry, message, replayed)) => {
+                if replayed {
+                    resolved.push(path.clone());
+                }
                 match entry {
                     Some(entry) => {
                         entries.insert(path, entry);
@@ -143,7 +155,7 @@ pub fn run(repo: &Repository, policy: GitEnvironmentPolicy) -> Result<Vec<String
         }
     }
     lock.finish(&entries)?;
-    Ok(messages)
+    Ok((messages, resolved))
 }
 
 fn process_path(
@@ -153,10 +165,10 @@ fn process_path(
     path: &[u8],
     previous: Option<Entry>,
     auto_update: bool,
-) -> Result<(Option<Entry>, Option<String>), Error> {
+) -> Result<(Option<Entry>, Option<String>, bool), Error> {
     let target = worktree_path(repo, path)?;
     let Some(contents) = read_optional(&target, MAX_FILE_BYTES)? else {
-        return Ok((None, None));
+        return Ok((None, None, false));
     };
     let marker_size = marker_size_for(repo, path)?;
     let normalized = normalize(&contents, marker_size, false)?;
@@ -166,10 +178,11 @@ fn process_path(
         check_entry_directory(cache, entry)?;
         read_preimage(repo, cache, entry)?;
         publish(&entry.image(cache, POSTIMAGE), &contents, false).map_err(failure)?;
-        return Ok((None, Some(format!("Recorded resolution for '{}'.", display(path)))));
+        let message = format!("Recorded resolution for '{}'.", display(path));
+        return Ok((None, Some(message), false));
     }
     if normalized.hunks.is_empty() {
-        return Ok((None, None));
+        return Ok((None, None, false));
     }
     let id = conflict_id(repo, &normalized.hunks)?;
     let directory = cache.join(&id);
@@ -180,7 +193,7 @@ fn process_path(
         match replay(repo, cache, &entry, &normalized) {
             Ok(Some(resolved)) => {
                 apply_resolution(repo, policy, &target, path, &contents, &resolved, auto_update)?;
-                return Ok((None, Some(resolved_message(path, auto_update))));
+                return Ok((None, Some(resolved_message(path, auto_update)), true));
             }
             Ok(None) => {}
             Err(error) => tracing::warn!(%error, "rerere cache variant ignored"),
@@ -191,14 +204,15 @@ fn process_path(
         && read_optional(&entry.image(cache, POSTIMAGE), MAX_FILE_BYTES)?.is_none()
     {
         publish(&entry.image(cache, PREIMAGE), &normalized.bytes, false).map_err(failure)?;
-        return Ok((Some(entry), None));
+        return Ok((Some(entry), None, false));
     }
     let variant = (0..MAX_VARIANTS)
         .find(|candidate| !variants.contains(candidate))
         .ok_or_else(|| failure("too many rerere variants"))?;
     let entry = Entry { id, variant, path: path.to_vec() };
     publish(&entry.image(cache, PREIMAGE), &normalized.bytes, true).map_err(failure)?;
-    Ok((Some(entry), Some(format!("Recorded preimage for '{}'.", display(path)))))
+    let message = format!("Recorded preimage for '{}'.", display(path));
+    Ok((Some(entry), Some(message), false))
 }
 
 fn resolved_message(path: &[u8], auto_update: bool) -> String {
@@ -461,7 +475,7 @@ fn worktree_path(repo: &Repository, bytes: &[u8]) -> Result<PathBuf, Error> {
     Ok(target)
 }
 
-fn read_optional(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, Error> {
+pub(crate) fn read_optional(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, Error> {
     let file = match OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)

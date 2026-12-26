@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
@@ -9,7 +10,8 @@ use gpui::{
 use gitvane_core::remote_stacks::RemoteStackGap;
 use gitvane_core::stack_land::{StackLandRun, StackLandState};
 use shared_errors::{Error, StackRejection};
-use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
+use shared_types::{AgentRunId, RefKind, StackDiscoveryState, branches_above_sentence};
+use workspace_runtime::mutations::MutationOperation;
 
 use super::lfs_push::LfsResend;
 use super::{LoadKind, RepositoryState, RepositorySubview, RepositoryView};
@@ -18,9 +20,9 @@ use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    ConflictScope, PullRequestRowView, RepositoryPullRequestsBody, SidebarKey, SplitSide,
-    StackAction, StackOutcome, StackPlan, StackRefusal, import_issues, remote_stack_notice,
-    repository_name, submission_notice,
+    ConflictScope, PullRequestRowView, RepositoryPullRequestsBody, RepositorySurface, SidebarKey,
+    SplitSide, StackAction, StackOutcome, StackPlan, StackRefusal, import_issues,
+    remote_stack_notice, repository_name, submission_notice,
 };
 use crate::molecules::{IssueHover, hovercard_host, keyed_hover, pull_request_hovercard};
 use crate::organisms::{
@@ -30,6 +32,8 @@ use crate::organisms::{
 use crate::runtime::{credential_warning_sink, drain_warnings};
 use crate::theme;
 use crate::views::open_external;
+
+const PREVIOUS_TIP: &str = "ORIG_HEAD";
 
 fn merged_layer_behind(error: &Error) -> Option<String> {
     match error {
@@ -489,6 +493,88 @@ impl RepositoryView {
                 Some(action),
                 cx,
             )
+        });
+    }
+
+    pub(super) fn checked_out_tip(&self, path: &Path) -> Option<(PathBuf, String)> {
+        let RepositoryState::Ready(data) = &self.state else {
+            return None;
+        };
+        let tip = if path == self.path {
+            data.head_branch()?.target_sha.clone()
+        } else {
+            data.worktrees
+                .listed()?
+                .iter()
+                .find(|tree| Path::new(&tree.path) == path && tree.branch_name.is_some())?
+                .head_oid
+                .clone()?
+        };
+        Some((path.to_path_buf(), tip))
+    }
+
+    pub(super) fn rewritten_from(
+        &self,
+        path: &Path,
+        operations: &[MutationOperation],
+    ) -> Option<(PathBuf, String)> {
+        operations.iter().find_map(|operation| match operation {
+            MutationOperation::ContinueBranchIntegrationRebase {
+                source_worktree_path,
+                request,
+                ..
+            } => Some((source_worktree_path.into(), request.expected_source_oid.clone())),
+            MutationOperation::ContinueNativeRebase { .. }
+            | MutationOperation::SkipNativeRebase { .. } => {
+                Some((path.to_path_buf(), PREVIOUS_TIP.to_owned()))
+            }
+            MutationOperation::AmendCommit { .. }
+            | MutationOperation::HistoryEdit { .. }
+            | MutationOperation::ExecuteRebase { .. }
+            | MutationOperation::RunNativeRebase { .. }
+            | MutationOperation::ContinueRebase { .. }
+            | MutationOperation::IntegrateBranches { .. }
+            | MutationOperation::MergeWithChanges { .. } => self.checked_out_tip(path),
+            _ => None,
+        })
+    }
+
+    pub(super) fn announce_branches_above(
+        &mut self,
+        before: Option<(PathBuf, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((path, old_tip)) = before else {
+            return;
+        };
+        let reading = self.runtime.stranded_by(path, old_tip);
+        self.spawn_tracked(copy::JOB_LOADING_STACKS, reading, cx, |view, outcome, cx| {
+            let (above, stack) = match outcome {
+                Ok(found) => found,
+                Err(error) => {
+                    return view.report_operation_error(copy::BRANCHES_ABOVE_FAILED, &error, cx);
+                }
+            };
+            let Some(detail) = branches_above_sentence(&above) else {
+                return;
+            };
+            let stack = match stack {
+                Ok(stack) => stack,
+                Err(error) => {
+                    view.report_operation_error(copy::STACK_LOAD_FAILED, &error, cx);
+                    None
+                }
+            };
+            let action = stack.map(|id| {
+                view.retry_action(copy::STACK_ACTION_OPEN_STACK, cx, move |view, cx| {
+                    view.open_surface(RepositorySurface::Stack, cx);
+                    view.load_stacks(Some(id.clone()), cx);
+                })
+            });
+            view.messages.update(cx, |messages, cx| {
+                let severity = MessageSeverity::Warning;
+                messages.push_severity(severity, copy::BRANCHES_KEPT_OLD, Some(detail), action, cx)
+            });
         });
     }
 

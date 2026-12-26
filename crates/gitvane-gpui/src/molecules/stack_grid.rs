@@ -1,8 +1,8 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, ElementId, FontWeight, Stateful};
+use gpui::{Div, ElementId, FontWeight, Role, Stateful};
 
-use crate::atoms::{ClickHandler, badge, meta_text, muted_text, pressable};
+use crate::atoms::{ClickHandler, badge, control, meta_text, muted_text};
 use crate::copy;
 use crate::element_ids::stack_layer_row_selector;
 use crate::model::ReviewStackLayer;
@@ -55,7 +55,7 @@ pub fn stack_layer_row(
         })
         .debug_selector(move || stack_layer_row_selector(&branch));
     match on_click {
-        Some(on_click) => pressable(row, id, Some(on_click)),
+        Some(on_click) => control(row, id, Role::Button, layer.name().to_owned(), Some(on_click)),
         None => row.id(id),
     }
 }

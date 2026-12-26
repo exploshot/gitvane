@@ -277,7 +277,7 @@ impl PullRequestPanel {
             header_menu: None,
             sort: PrListSort::default(),
             state_filter: PullRequestStateFilter::default(),
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             pull_requests: None,
             text_editor: PullRequestTextEditor::new(cx),
             viewer_teams: HashMap::new(),

@@ -154,7 +154,7 @@ pub fn lane_canvas(
     )
     .flex_none()
     .w(px(width))
-    .h(px(theme::COMMIT_ROW_HEIGHT_PX))
+    .h(px(theme::sized(theme::COMMIT_ROW_HEIGHT_PX)))
 }
 
 pub fn lane_tail(rail: DisplayRail) -> Canvas<()> {
@@ -175,7 +175,7 @@ pub fn lane_tail(rail: DisplayRail) -> Canvas<()> {
         },
     )
     .absolute()
-    .top(px(theme::COMMIT_ROW_HEIGHT_PX))
+    .top(px(theme::sized(theme::COMMIT_ROW_HEIGHT_PX)))
     .bottom_0()
     .left_0()
     .w(px(theme::GRAPH_RAIL_WIDTH_PX))

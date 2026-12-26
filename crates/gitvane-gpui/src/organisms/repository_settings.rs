@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use git_engine::AgentWorktreeHoldings;
 use gitvane_core::agent_run_choice_copy::{
     AGENT_RUN_CHOICE_MICROVM_TEXT, AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT,
     AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT,
@@ -6,6 +7,7 @@ use gitvane_core::agent_run_choice_copy::{
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div};
 use shared_types::RepositoryAgentChoice;
+use workspace_runtime::agent_runs::KeptRow;
 use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission};
 
 use crate::atoms::{
@@ -22,12 +24,12 @@ use crate::element_ids::{
 };
 use crate::model::{
     AgentAccessSettingsBody, ManagementConfirmation, RepositoryAccessBody, RepositoryGrantRow,
-    RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsRow, RepositorySettingsTab,
-    agent_choice_label,
+    RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsModel,
+    RepositorySettingsRow, RepositorySettingsTab, agent_choice_label, run_started_label,
 };
 use crate::molecules::{
-    Segment, SettingRowMeta, empty_state, radio_row, segmented_control, setting_row_frame,
-    settings_group, settings_groups, settings_row_frame,
+    Segment, SettingRowMeta, action_row, empty_state, radio_row, segmented_control,
+    setting_row_frame, settings_group, settings_groups, settings_row_frame,
 };
 use crate::organisms::{
     SettingsPageHeader, discard_confirmation, settings_nav_group, settings_page, settings_shell,
@@ -336,6 +338,43 @@ fn section(
         RepositorySettingsBody::Access(body) => access(body, on_action),
         RepositorySettingsBody::AgentAccess(body) => agent_access(body, on_action),
     }
+}
+
+fn kept_row(loaded_at: i64, row: &KeptRow, on_action: &RepositorySettingsHandler) -> AnyElement {
+    let holds = match &row.holds {
+        Ok(holds) => copy::kept_holds(*holds),
+        Err(reason) => copy::kept_unchecked(reason),
+    };
+    let age = run_started_label(row.updated_at_ms, loaded_at);
+    let held = if row.in_use { Some(copy::KEPT_IN_USE) } else { None };
+    let detail: Vec<&str> = [age.as_str(), &holds].into_iter().chain(held).collect();
+    let open = RepositorySettingsAction::OpenKept(row.path.clone());
+    let mut actions = vec![(open, copy::KEPT_OPEN)];
+    if !row.in_use && row.holds.as_ref().is_ok_and(AgentWorktreeHoldings::is_empty) {
+        actions.push((RepositorySettingsAction::DiscardKept(row.run_id), copy::KEPT_DISCARD));
+    }
+    let id = format!("kept-worktree-{}", row.run_id);
+    let key = id.clone();
+    action_row(
+        id,
+        &row.path.display().to_string(),
+        &detail.join(copy::DOT_SEPARATOR),
+        &actions,
+        move |label| SharedString::from(format!("{key}-{label}")),
+        on_action,
+        true,
+    )
+    .into_any_element()
+}
+
+pub fn agent_kept_group(
+    model: &RepositorySettingsModel,
+    on_action: &RepositorySettingsHandler,
+) -> Option<Div> {
+    let (loaded_at, rows) = model.kept.as_ref()?;
+    let empty = rows.is_empty().then(|| muted_text(copy::KEPT_EMPTY).into_any_element());
+    let listed = rows.iter().map(|row| kept_row(*loaded_at, row, on_action));
+    Some(settings_group(copy::KEPT_GROUP, None, None, listed.chain(empty)))
 }
 
 pub fn repository_settings_panel(

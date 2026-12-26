@@ -17,7 +17,9 @@ use crate::jobs::{
     BackgroundJobs, JobCanceller, JobOutcome, describe, discard, is_endpoint_unsupported,
     is_superseded, settle, track,
 };
-use crate::messages::{MessageCentre, MessageSeverity, command_failure, deliver_from_task};
+use crate::messages::{
+    MessageCentre, MessageSeverity, ToastAction, command_failure, deliver_from_task,
+};
 use crate::model::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, command_unavailable,
     repository_name,
@@ -272,13 +274,22 @@ impl RepositoryView {
         }
         if !is_superseded(error) {
             let failure = command_failure(summary, remote, error);
+            let view = cx.entity().downgrade();
+            let reconnect = failure.sign_in_refused.then(|| {
+                ToastAction::new(copy::REMOTE_RECONNECT, move |_, cx| {
+                    if let Some(view) = view.upgrade() {
+                        view.update(cx, |_, cx| cx.emit(RepositoryEvent::OpenAccountSettings));
+                    }
+                })
+            });
             if failure.next_step {
                 self.messages.update(cx, |messages, cx| {
-                    messages.push_next_step(failure.summary, failure.detail, None, cx)
+                    messages.push_next_step(failure.summary, failure.detail, reconnect, cx)
                 });
             } else {
                 self.messages.update(cx, |messages, cx| {
-                    messages.push_noted(failure.summary, &failure.note, &failure.detail, None, cx)
+                    let (note, detail) = (&failure.note, &failure.detail);
+                    messages.push_noted(failure.summary, note, detail, reconnect, cx)
                 });
             }
         }
@@ -327,6 +338,7 @@ impl RepositoryView {
             })
         });
         self.commands.set_pull_job(pull_job);
+        let before = self.checked_out_tip(&path);
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -352,6 +364,7 @@ impl RepositoryView {
                 return;
             }
             let mut settled = Vec::new();
+            let mut rebased = false;
             for plan in plans {
                 let step = TransportStep {
                     runtime: &runtime,
@@ -360,6 +373,8 @@ impl RepositoryView {
                     scheduler_job: scheduler_job.as_ref(),
                 };
                 let (outcome, warning) = step.run(&plan, &jobs, &messages, cx).await;
+                rebased |= matches!(&outcome, Ok(TransportResult::Pull(pull))
+                    if matches!(pull.status, PullStatus::Rebased));
                 let stop = (outcome.is_err() && plan.kind != CommandKind::Fetch)
                     || matches!(&outcome, Ok(TransportResult::Pull(pull)) if !matches!(pull.status,
                         PullStatus::UpToDate | PullStatus::FastForwarded | PullStatus::Merged | PullStatus::Rebased));
@@ -394,7 +409,10 @@ impl RepositoryView {
                 }
             }
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.finish_commands(&path, settled, cx));
+                view.update(cx, |view, cx| {
+                    view.finish_commands(&path, settled, cx);
+                    view.announce_branches_above(before.filter(|_| rebased), cx);
+                });
             }
         })
         .detach();

@@ -1423,3 +1423,35 @@ fn a_push_applies_a_push_rule_that_matches_its_own_result_once() {
     .unwrap();
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), tip);
 }
+
+#[test]
+fn a_tag_at_a_file_remote_is_found_and_deleted_there_only_at_the_seen_oid() {
+    let fixture = BareRemoteFixture::new(DELETE_FIXTURE);
+    let remote_path = fixture.remote.path().to_str().unwrap();
+    fixture.local.remote_set_url(ORIGIN, &format!("file://{remote_path}")).unwrap();
+    let head = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    fixture.remote.reference("refs/tags/v1", head, true, "tag").unwrap();
+    let source = CountingCredentialSource::default();
+    let tip = git_engine::remote_tip(
+        repo_path(&fixture),
+        ORIGIN,
+        "refs/tags/v1",
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("the remote holds the tag");
+    assert_eq!(tip, head.to_string());
+    let request = DeleteRemoteBranchRequest {
+        remote_name: ORIGIN.to_string(),
+        branch_name: "refs/tags/v1".to_string(),
+        expected_remote_oid: Some(tip),
+    };
+    delete_remote_branch(
+        repo_path(&fixture),
+        &request,
+        &source,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("the tag must be deleted at the remote");
+    assert!(fixture.remote.find_reference("refs/tags/v1").is_err());
+}

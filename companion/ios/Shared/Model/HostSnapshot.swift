@@ -23,6 +23,7 @@ struct HostSnapshot: Codable {
     var repositories: [CompanionRepository] = []
     var approvals: [CompanionApproval] = []
     var runs: [String: [CompanionRun]] = [:]
+    var unknownRuns: [String: UInt32]?
     var statuses: [String: CompanionStatus] = [:]
     var reviews: [String: [CompanionReview]] = [:]
     var inbox: CompanionInbox?
@@ -50,6 +51,12 @@ struct HostSnapshot: Codable {
     }
 
     var needsAnswer: Int { approvals.count + waitingRuns.count + failedRuns.count }
+
+    mutating func keep(_ listed: CompanionRunList, of repository: String) {
+        runs[repository] = listed.runs
+        if unknownRuns == nil { unknownRuns = [:] }
+        unknownRuns?[repository] = listed.unknown
+    }
 
     func repositoryName(_ id: String) -> String {
         HostText.line(repositories.first { $0.id == id }?.name ?? String(localized: .repositoryUnnamed))

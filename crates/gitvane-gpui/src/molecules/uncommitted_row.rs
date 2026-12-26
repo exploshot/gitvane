@@ -1,12 +1,12 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, ElementId, SharedString, Stateful, div, px, rgb};
+use gpui::{Div, ElementId, Role, SharedString, Stateful, div, px, rgb};
 
 use shared_types::WorktreeUnavailableReason;
 
 use crate::atoms::{
-    BadgeTone, ClickHandler, IconName, IconSize, TooltipExt, badge, hover_reveal, icon_sized,
-    lane_canvas, press, pressable,
+    BadgeTone, ClickHandler, IconName, IconSize, TooltipExt, badge, control, hover_reveal,
+    icon_sized, lane_canvas, press, pressable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -71,7 +71,7 @@ fn counts_cell(path: &str, counts: ChangeCounts) -> Div {
         .debug_selector(move || selector)
         .flex_none()
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_size(px(theme::TEXT_10_PX))
+        .text_size(px(theme::sized(theme::TEXT_10_PX)))
         .children(
             entries.into_iter().filter(|entry| entry.count > 0 || !entry.hidden_when_zero).map(
                 |entry| {
@@ -87,21 +87,23 @@ fn counts_cell(path: &str, counts: ChangeCounts) -> Div {
         )
 }
 
-fn open_button(path: &str, pending: bool, on_open: ClickHandler) -> Stateful<Div> {
+fn open_button(path: &str, pending: bool, on_open: ClickHandler) -> impl IntoElement {
     let palette = theme::palette();
     let selector = uncommitted_open_selector(path);
-    pressable(
-        hover_reveal(div(), OPEN_GROUP, false)
+    let button = control(
+        div()
             .debug_selector(move || selector)
             .flex()
             .flex_none()
             .items_center()
             .gap(px(theme::SPACE_4_PX))
-            .text_size(px(theme::TEXT_10_PX))
+            .text_size(px(theme::sized(theme::TEXT_10_PX)))
             .text_color(rgb(palette.accent))
             .child(SharedString::from(copy::GRAPH_WIP_OPEN_WORKTREE))
             .child(icon_sized(IconName::ExternalLink, IconSize::Tiny, palette.accent)),
         uncommitted_open_id(path),
+        Role::Button,
+        copy::GRAPH_WIP_OPEN_WORKTREE,
         press(move |event, window, cx| {
             cx.stop_propagation();
             if !pending {
@@ -113,7 +115,8 @@ fn open_button(path: &str, pending: bool, on_open: ClickHandler) -> Stateful<Div
         button
             .cursor_default()
             .group_hover(OPEN_GROUP, |hover| hover.opacity(theme::DISABLED_OPACITY))
-    })
+    });
+    hover_reveal(uncommitted_open_id(path), div().child(button), OPEN_GROUP, false)
 }
 
 fn current_marker(path: &str) -> Div {
@@ -121,7 +124,7 @@ fn current_marker(path: &str) -> Div {
     div()
         .debug_selector(move || selector)
         .truncate()
-        .text_size(px(theme::TEXT_10_PX))
+        .text_size(px(theme::sized(theme::TEXT_10_PX)))
         .text_color(rgb(theme::palette().text_muted))
         .child(SharedString::from(copy::GRAPH_WIP_CURRENT))
 }
@@ -133,7 +136,7 @@ fn unavailable_marker(path: &str, reason: Option<WorktreeUnavailableReason>) -> 
         .id(UNAVAILABLE_TOOLTIP_ID)
         .debug_selector(move || selector)
         .truncate()
-        .text_size(px(theme::TEXT_10_PX))
+        .text_size(px(theme::sized(theme::TEXT_10_PX)))
         .text_color(rgb(theme::palette().text_muted))
         .hint(SharedString::from(tooltip))
         .child(SharedString::from(copy::WORKTREE_ROW_UNAVAILABLE))
@@ -159,7 +162,7 @@ fn branch_label(path: &str, branch: String) -> Div {
         .debug_selector(move || selector)
         .min_w_0()
         .truncate()
-        .text_size(px(theme::TEXT_META_PX))
+        .text_size(px(theme::sized(theme::TEXT_META_PX)))
         .text_color(rgb(theme::palette().teal))
         .child(SharedString::from(branch))
 }
@@ -188,7 +191,7 @@ pub fn uncommitted_row(
         .flex()
         .items_center()
         .w_full()
-        .h(px(theme::COMMIT_ROW_HEIGHT_PX))
+        .h(px(theme::sized(theme::COMMIT_ROW_HEIGHT_PX)))
         .child(
             faded(graph_cell(columns, GraphColumn::Refs, true), dim)
                 .id(REFS_TOOLTIP_ID)

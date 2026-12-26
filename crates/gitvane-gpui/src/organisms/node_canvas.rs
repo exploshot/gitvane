@@ -148,7 +148,7 @@ fn edge_label(label: &str, width: f32, at: Point2) -> Div {
                 .px(px(theme::SPACE_4_PX))
                 .radius_sm()
                 .bg(rgb(palette.surface))
-                .text_size(px(theme::TEXT_10_PX))
+                .text_size(px(theme::sized(theme::TEXT_10_PX)))
                 .text_color(rgb(palette.text_muted))
                 .child(SharedString::from(label.to_owned())),
         )
@@ -179,7 +179,7 @@ fn frame_title(title: &str, rect: &Rect, inset: f32) -> Div {
         .flex()
         .items_center()
         .truncate()
-        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
         .text_color(rgb(theme::palette().text_secondary))
         .child(SharedString::from(title.to_owned()))
 }

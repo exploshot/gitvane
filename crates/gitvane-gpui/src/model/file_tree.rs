@@ -33,7 +33,7 @@ pub struct TreePath {
 
 impl TreePath {
     pub fn parse(path: &str) -> Result<Self> {
-        let mut segments: Vec<String> = path
+        let mut segments: Vec<String> = git_engine::shown_path(path)
             .split(PATH_SEPARATOR)
             .filter(|segment| !segment.is_empty())
             .map(str::to_owned)

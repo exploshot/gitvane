@@ -72,6 +72,7 @@ pub async fn reset(args: ResetArgs, target: &Target) -> Result<Output, Failure> 
         .map_err(|_| Error::Validation { reason: BRANCH_REV_REQUIRED.to_owned() })?;
     let target_oid = resolve_revision(target, RESET_COMMAND, &rev).await?;
     let branch_name = branch.clone();
+    let left_behind = super::git::reset_note(target, &branch_name, &target_oid).await;
     let request = ResetRequest {
         branch_name: branch,
         target_oid,
@@ -84,7 +85,7 @@ pub async fn reset(args: ResetArgs, target: &Target) -> Result<Output, Failure> 
     let result = target.mutate(MutationOperation::ResetBranch { request }).await?;
     expect_mutation!(&result, ResetBranch(outcome), RESET_COMMAND);
     let text = views::reset(&branch_name, outcome);
-    Output::new(RESET_COMMAND, &result, text)
+    Ok(Output::new(RESET_COMMAND, &result, text)?.with_warning(left_behind))
 }
 
 async fn reset_paths(operands: &[String], target: &Target) -> Result<Output, Failure> {
@@ -135,7 +136,8 @@ pub async fn revert(args: RevertArgs, target: &Target) -> Result<Output, Failure
         return Output::new(REVERT_COMMAND, &result, text);
     }
     if args.abort_on_conflict {
-        let result = target.mutate(MutationOperation::RevertCommit { request }).await?;
+        let result =
+            target.mutate(MutationOperation::RevertCommit { request, expected_head: None }).await?;
         expect_mutation!(&result, RevertCommit(outcome), REVERT_COMMAND);
         let text = views::revert(outcome);
         return Output::new(REVERT_COMMAND, &result, text);

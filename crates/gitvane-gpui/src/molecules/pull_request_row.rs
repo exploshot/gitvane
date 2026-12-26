@@ -4,14 +4,14 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, HighlightStyle, Hsla, SharedString, Stateful, StyledText,
-    Window, div, px, relative, rgb, transparent_black,
+    AnyElement, App, ClickEvent, Div, HighlightStyle, Hsla, Role, SharedString, Stateful,
+    StyledText, Window, div, px, relative, rgb, transparent_black,
 };
 
 use crate::atoms::{
     AvatarSource, BadgeTone, IconButtonKind, IconName, IconSize, SharedClickHandler, TooltipExt,
-    avatar, badge, icon_button, icon_sized, meta_text, press, pull_request_state_icon, ref_chip,
-    status_icon,
+    avatar, badge, icon_button, icon_sized, meta_text, named, press, pull_request_state_icon,
+    ref_chip, status_icon,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -233,7 +233,7 @@ pub fn pull_request_row(
             div()
                 .flex_none()
                 .w(px(theme::PR_BRANCH_WIDTH_PX))
-                .h(px(theme::REF_CHIP_HEIGHT_PX))
+                .h(px(theme::sized(theme::REF_CHIP_HEIGHT_PX)))
                 .overflow_hidden()
                 .children(chip),
         )
@@ -262,6 +262,7 @@ pub fn pull_request_row(
         .hover(|hover| hover.bg(rgb(palette.wash_hover)))
         .cursor_pointer()
         .on_click(on_click);
+    let body = named(body, Role::Button, row.title.clone());
     let meta_line = layout::inline(layout::NORMAL).overflow_hidden();
     if compact {
         body.child(

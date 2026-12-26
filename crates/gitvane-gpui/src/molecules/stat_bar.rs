@@ -30,7 +30,7 @@ pub fn change_bar(counts: LineCounts) -> Div {
 
 fn summary_text(text: impl Into<SharedString>, color: u32) -> Div {
     div()
-        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(color))
         .child(text.into())

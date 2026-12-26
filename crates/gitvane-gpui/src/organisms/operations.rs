@@ -392,12 +392,12 @@ fn hunk_line_picker(
 ) -> Option<Stateful<Div>> {
     let (ours, theirs) = editor.lines(hunk)?;
     let total = ours.len().max(theirs.len());
-    let window = scrolled_rows(scroll, total, theme::BUTTON_H_PX);
+    let window = scrolled_rows(scroll, total, theme::sized(theme::BUTTON_H_PX));
     let rows = window
         .clone()
         .map(|index| {
             layout::row(layout::COMPACT)
-                .h(px(theme::BUTTON_H_PX))
+                .h(px(theme::sized(theme::BUTTON_H_PX)))
                 .children([ConflictSide::Ours, ConflictSide::Theirs].map(|side| {
                     div()
                         .flex_1()
@@ -407,7 +407,14 @@ fn hunk_line_picker(
                 .into_any_element()
         })
         .collect();
-    Some(virtual_list(CONFLICT_LINE_PICKER_ID, scroll, total, window, theme::BUTTON_H_PX, rows))
+    Some(virtual_list(
+        CONFLICT_LINE_PICKER_ID,
+        scroll,
+        total,
+        window,
+        theme::sized(theme::BUTTON_H_PX),
+        rows,
+    ))
 }
 
 fn hunk_choices(ours: &str, theirs: &str) -> [(&'static str, SharedString, HunkPick); 5] {
@@ -954,7 +961,9 @@ pub fn rebase_panel(
                 .children((!replacing).then(|| muted_text(SharedString::from(draft.summary())))),
         )
         .child(
-            div().h(px(theme::BUTTON_H_PX)).children(replacing.then(|| replacement_bar(on_action))),
+            div()
+                .h(px(theme::sized(theme::BUTTON_H_PX)))
+                .children(replacing.then(|| replacement_bar(on_action))),
         )
         .child(
             div()

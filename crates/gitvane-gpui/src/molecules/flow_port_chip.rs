@@ -30,7 +30,7 @@ pub fn flow_port_chip(props: &FlowPortChip<'_>) -> Div {
         .border_1()
         .border_color(rgb(if props.armed { palette.accent } else { palette.border }))
         .bg(rgb(palette.surface_raised))
-        .text_size(px(theme::TEXT_10_PX))
+        .text_size(px(theme::sized(theme::TEXT_10_PX)))
         .text_color(rgb(palette.text_muted))
         .children(props.port.label.clone().map(SharedString::from))
 }

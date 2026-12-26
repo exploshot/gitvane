@@ -5,7 +5,9 @@ pub use credential_helper::{AccessRefusal, CredentialHelperFailure, HelperAnswer
 mod revert_file;
 pub use revert_file::RevertFileRefusal;
 mod undo;
-pub use undo::UndoRejection;
+pub use undo::{UNDO_MAX_STEPS, UNDO_RETENTION_DAYS, UndoRejection, undo_limits};
+
+pub const CONFLICT_MARKERS_CODE: &str = "conflict_markers";
 mod bisect;
 pub use bisect::BisectRejection;
 mod merge_cleanup;
@@ -132,6 +134,8 @@ pub use switch::{SwitchMutationContext, SwitchMutationRefusal};
 
 use std::path::PathBuf;
 
+pub const BARE_REPOSITORY_SENTENCE: &str = "this is a bare repository without working files; \
+     history, branches, fetch and push work here, and work on files needs a clone or a worktree";
 pub const NEWER_SETTINGS_REASON: &str = "settings file was written by a newer version";
 pub const UNKNOWN_SETTING_REASON: &str = "unknown key or value";
 
@@ -452,6 +456,15 @@ impl std::error::Error for MergeCleanupRecoveryCause {
     }
 }
 
+fn foreign_owner_step(trustable: bool) -> &'static str {
+    if trustable {
+        "If you trust it, use \"Trust this folder\" in the app or add it to safe.directory in \
+         your git settings."
+    } else {
+        "Open it as its owner, or change the owner of its files."
+    }
+}
+
 const ACCOUNT_NOT_CONNECTED_REASON: &str = "Provider account is not connected";
 const CALLBACK_UNMATCHED_REASON: &str = "provider OAuth callback did not match a pending sign-in";
 const PAGE_REPEATED_REASON: &str = "pagination cursor repeated the provider page";
@@ -469,6 +482,23 @@ const CONFIGURATION_ACCESS_STEP: &str =
 #[cfg(not(target_os = "macos"))]
 const CONFIGURATION_ACCESS_STEP: &str = "check that your user may read it, then try again";
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkedFile {
+    pub path: String,
+    pub lines: Vec<u32>,
+}
+
+impl std::fmt::Display for MarkedFile {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let lines: Vec<String> = self.lines.iter().map(u32::to_string).collect();
+        write!(formatter, "{} (line {})", self.path, lines.join(", "))
+    }
+}
+
+fn render_marked_files(files: &[MarkedFile]) -> String {
+    files.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")
+}
+
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
     #[error("{reason}")]
@@ -479,6 +509,8 @@ pub enum Error {
     ReviewHeadChanged { reason: String },
     #[error("{ACCOUNT_NOT_CONNECTED_REASON}")]
     ProviderAccountNotConnected,
+    #[error("the account was disconnected while this request ran")]
+    ProviderAccountDisconnected,
     #[error("{CALLBACK_UNMATCHED_REASON}")]
     OAuthCallbackUnmatched,
     #[error("{PAGE_REPEATED_REASON}")]
@@ -843,6 +875,12 @@ pub enum Error {
     #[error("no git repository found at or above '{}'", path.display())]
     RepositoryNotFound { path: PathBuf },
 
+    #[error(
+        "{path:?} belongs to another user ({owner}), so GitVane does not open it. {}",
+        foreign_owner_step(trust.is_some())
+    )]
+    RepositoryForeignOwner { path: PathBuf, owner: String, trust: Option<PathBuf> },
+
     #[error("a git repository already exists at '{}'", path.display())]
     RepositoryAlreadyExists { path: PathBuf },
 
@@ -852,7 +890,7 @@ pub enum Error {
     #[error("git operation '{operation}' hit lock contention: {detail}")]
     GitContention { operation: &'static str, detail: String },
 
-    #[error("file inspection refused for '{path}': {reason}")]
+    #[error("'{path}' cannot be shown: {reason}")]
     FileInspectionRefused { path: String, reason: &'static str },
 
     #[error("git operation '{operation}' exceeded its {timeout_milliseconds} ms deadline")]
@@ -966,6 +1004,9 @@ pub enum Error {
 
     #[error("stack restack {operation_id} paused on conflicts in branches {branches:?}")]
     StackRestackConflict { operation_id: String, branches: Vec<String> },
+
+    #[error("conflict markers are left in {}", render_marked_files(files))]
+    ConflictMarkers { files: Vec<MarkedFile> },
 
     #[error("conflict resolution failed for {path}: {detail}")]
     Conflict { path: PathBuf, detail: String },
@@ -1081,7 +1122,11 @@ pub enum Error {
     )]
     ProviderClockSkew { skew_seconds: i64, bound_seconds: i64 },
 
-    #[error("the provider cannot serve this job log")]
+    #[error(
+        "there is no log for this job: a running job has it only when it finishes; a finished \
+         one may have been deleted or be hidden from this account, and running it again gives a \
+         new one"
+    )]
     ProviderJobLogUnavailable,
 
     #[error(

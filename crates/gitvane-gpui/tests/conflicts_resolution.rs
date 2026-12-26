@@ -72,6 +72,7 @@ fn fixture_conflict(
             ours_provenance: vec![ConflictOutsideLine::Common; line_count],
             theirs_provenance: vec![ConflictOutsideLine::Common; line_count],
         }),
+        sides_only: None,
     }
 }
 

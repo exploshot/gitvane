@@ -641,6 +641,7 @@ impl RepositoryView {
         let request = self.session_request();
         let retry_operations = operations.clone();
         let retry_path = path.clone();
+        let before = self.rewritten_from(&path, &operations);
         let working = self.runtime.mutate_all(path, operations);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -649,6 +650,11 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| match outcome {
                     Ok(results) => {
+                        if let [MutationOperation::DeleteTag { name }] = retry_operations.as_slice()
+                            && let [MutationResult::DeleteTag(object)] = results.as_slice()
+                        {
+                            view.find_tag_at_remotes(name, object, cx);
+                        }
                         let integrated = results.iter().any(|result| {
                             matches!(
                                 result,
@@ -678,7 +684,11 @@ impl RepositoryView {
                                 .as_ref()
                                 .is_some_and(|shown| shown.scope() == scope)
                         });
+                        let completed = matches!(outcome, OperationOutcome::Completed);
                         view.finish_plan_outcome(outcome, job, discard, ends, integrated, cx);
+                        if completed {
+                            view.announce_branches_above(before, cx);
+                        }
                     }
                     Err(error) if gitvane_core::remote_routing::is_outcome_unknown(&error) => {
                         view.warn(copy::outcome_unknown(job), Some(error.to_string()), cx);
@@ -711,6 +721,8 @@ impl RepositoryView {
                             save_required_plan(&error, job, failure, &retry_operations, retry_path);
                         match prompt {
                             Some(prompt) if view.discard_prompt.is_none() => {
+                                view.reload(cx);
+                                view.reread_conflicts(cx);
                                 view.open_discard_prompt(prompt, cx)
                             }
                             _ => {
@@ -1138,7 +1150,7 @@ impl RepositoryView {
     pub(super) fn operation_toolbar_height(&self, cx: &App) -> f32 {
         let active = matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_some())
             || self.bisect_bar_view(cx).is_some();
-        if active { theme::BUTTON_H_PX + theme::ISLAND_GAP_PX } else { 0.0 }
+        if active { theme::sized(theme::BUTTON_H_PX) + theme::ISLAND_GAP_PX } else { 0.0 }
     }
 
     pub(super) fn operations_toolbar(&self, cx: &mut Context<Self>) -> Option<Div> {

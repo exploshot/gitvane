@@ -1,4 +1,8 @@
+use std::path::PathBuf;
+
+use shared_types::AgentRunId;
 use std::rc::Rc;
+use workspace_runtime::agent_runs::KeptRow;
 
 use gitvane_core::issue_references::{
     IssueReferenceKind, ReferenceBinding, parse_issue_references,
@@ -98,6 +102,8 @@ pub enum RepositorySettingsAction {
     SetToolPermission(ToolGroup, ToolPermission),
     ForgetLfsAddress,
     SetAgentNotes(bool),
+    OpenKept(PathBuf),
+    DiscardKept(AgentRunId),
 }
 
 super::enum_metadata! {
@@ -230,6 +236,7 @@ pub struct RepositorySettingsModel {
     agent_choice_loaded: bool,
     active_agent_runs: usize,
     pub reviews: ReviewSettingsForm,
+    pub kept: Option<(i64, Vec<KeptRow>)>,
     tool_permissions: Option<AgentToolSettings>,
     tool_permissions_saving: bool,
     tool_permissions_revision: u64,
@@ -238,6 +245,7 @@ pub struct RepositorySettingsModel {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingChange {
+    DiscardKept(AgentRunId),
     Revoke(String),
     Disconnect(String),
     RemoveTracker(String),
@@ -567,6 +575,16 @@ impl RepositorySettingsModel {
         self.pending_change = Some(PendingChange::RemoveTracker(connection_id.to_owned()));
     }
 
+    fn kept_row(&self, run_id: AgentRunId) -> Option<&KeptRow> {
+        self.kept.as_ref()?.1.iter().find(|row| row.run_id == run_id)
+    }
+
+    pub fn request_discard(&mut self, run_id: AgentRunId) {
+        if self.kept_row(run_id).is_some() {
+            self.pending_change = Some(PendingChange::DiscardKept(run_id));
+        }
+    }
+
     pub fn cancel_revoke(&mut self) {
         self.pending_change = None;
     }
@@ -578,6 +596,7 @@ impl RepositorySettingsModel {
         let present = match &change {
             PendingChange::Revoke(identity) => self.grant(identity).is_some(),
             PendingChange::Disconnect(_) => true,
+            PendingChange::DiscardKept(run_id) => self.kept_row(*run_id).is_some(),
             PendingChange::RemoveTracker(id) => self.tracker(id).is_some(),
             PendingChange::StopActiveAgentRuns => self.active_agent_runs > 0,
         };
@@ -605,6 +624,12 @@ impl RepositorySettingsModel {
             PendingChange::RemoveTracker(id) => {
                 Some(ManagementConfirmation::remove_tracker(self.tracker(id)?.label.clone()))
             }
+            PendingChange::DiscardKept(run_id) => Some(ManagementConfirmation {
+                title: copy::KEPT_DISCARD_TITLE,
+                warning: copy::KEPT_DISCARD_WARNING,
+                confirm: copy::KEPT_DISCARD,
+                subject: self.kept_row(*run_id)?.path.display().to_string(),
+            }),
             PendingChange::StopActiveAgentRuns => {
                 Some(ManagementConfirmation::stop_active_agent_runs(self.active_agent_runs))
             }

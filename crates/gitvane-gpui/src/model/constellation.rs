@@ -38,14 +38,27 @@ pub const CARD_MID: (f32, f32) = (300.0, 128.0);
 pub const CARD_NEAR_WIDTH_PX: f32 = 560.0;
 pub const CARD_GUTTERS: usize = 1;
 const CARD_MIN_CODE_LINES: usize = 3;
-pub const NEAR_HEADER_PX: f32 = theme::SPACE_8_PX * 2.0
-    + theme::CANVAS_TITLE_LINE_PX * theme::CANVAS_TITLE_MAX_LINES as f32
-    + theme::CANVAS_META_LINE_PX * CARD_META_ROWS
-    + theme::SPACE_4_PX * CARD_BODY_GAPS
-    + theme::CANVAS_PROGRESS_HEIGHT_PX
-    + theme::CANVAS_CARD_BORDER_PX * 2.0;
-const CARD_MIN_SIZE: Point2 =
-    (CARD_MID.0, NEAR_HEADER_PX + CARD_MIN_CODE_LINES as f32 * theme::ROW_H_DENSE_PX);
+pub fn near_header_px() -> f32 {
+    theme::SPACE_8_PX * 2.0
+        + theme::sized(theme::CANVAS_TITLE_LINE_PX) * theme::CANVAS_TITLE_MAX_LINES as f32
+        + theme::sized(theme::CANVAS_META_LINE_PX) * CARD_META_ROWS
+        + theme::SPACE_4_PX * CARD_BODY_GAPS
+        + theme::CANVAS_PROGRESS_HEIGHT_PX
+        + theme::CANVAS_CARD_BORDER_PX * 2.0
+}
+
+fn card_row_px() -> f32 {
+    theme::sized(theme::ROW_H_DENSE_PX)
+}
+
+fn card_min_size() -> Point2 {
+    (CARD_MID.0, near_header_px() + CARD_MIN_CODE_LINES as f32 * card_row_px())
+}
+
+fn compact_card((width, height): Point2) -> Point2 {
+    (width, theme::sized(height))
+}
+
 const CARD_META_ROWS: f32 = 2.0;
 const CARD_BODY_GAPS: f32 = 3.0;
 const SHELF_RESERVE_PX: f32 = FIT_PADDING_PX + MINIMAP_WIDTH_PX + MINIMAP_MARGIN_PX * 2.0;
@@ -413,7 +426,7 @@ impl Constellation {
     }
 
     fn note_height(&self, unit: usize) -> f32 {
-        self.card_rows.get(&unit).map_or(0, |rows| rows.notes) as f32 * theme::ROW_H_DENSE_PX
+        self.card_rows.get(&unit).map_or(0, |rows| rows.notes) as f32 * card_row_px()
     }
 
     pub fn set_card_size(&mut self, unit: usize, size: Point2) -> bool {
@@ -471,13 +484,13 @@ impl Constellation {
     ) -> Point2 {
         if !detailed {
             return match level {
-                DetailLevel::Mid => CARD_MID,
-                _ => CARD_FAR,
+                DetailLevel::Mid => compact_card(CARD_MID),
+                _ => compact_card(CARD_FAR),
             };
         }
         if self.folded(unit) {
             let width = self.sizes.get(&unit).map_or(CARD_NEAR_WIDTH_PX, |size| size.0);
-            return (width, NEAR_HEADER_PX);
+            return (width, near_header_px());
         }
         if let Some(size) = self.sizes.get(&unit) {
             return (size.0, size.1 + self.note_height(unit));
@@ -487,10 +500,7 @@ impl Constellation {
         let shown = total.min(if self.hunk_open(unit) { OPEN_DIFF_LINES } else { NEAR_DIFF_LINES });
         let control = usize::from(total > NEAR_DIFF_LINES);
         let notes = measured.map_or(0, |rows| rows.notes);
-        (
-            CARD_NEAR_WIDTH_PX,
-            NEAR_HEADER_PX + (shown + control + notes) as f32 * theme::ROW_H_DENSE_PX,
-        )
+        (CARD_NEAR_WIDTH_PX, near_header_px() + (shown + control + notes) as f32 * card_row_px())
     }
 
     pub fn reveal(&mut self, unit: usize) {
@@ -1083,8 +1093,8 @@ impl ConstellationSession {
         let notes =
             self.constellation().map_or(0.0, |constellation| constellation.note_height(unit));
         let size = (
-            size.0.min(max.0).max(CARD_MIN_SIZE.0),
-            (size.1.min(max.1) - notes).max(CARD_MIN_SIZE.1),
+            size.0.min(max.0).max(card_min_size().0),
+            (size.1.min(max.1) - notes).max(card_min_size().1),
         );
         self.update_ready(|constellation| constellation.set_card_size(unit, size));
     }
@@ -1201,8 +1211,8 @@ impl ConstellationSession {
         };
         self.pending_reveal = None;
         if let Some(rect) = self.scene.as_ref().and_then(|scene| scene.rect_of(unit).copied()) {
-            let row = theme::ROW_H_DENSE_PX;
-            let top = rect.y + NEAR_HEADER_PX + first_note_row as f32 * row;
+            let row = card_row_px();
+            let top = rect.y + near_header_px() + first_note_row as f32 * row;
             self.viewport.center_on(Rect::new(rect.x, top, rect.width, row));
             self.clamp();
         }

@@ -7,7 +7,7 @@ use gpui::{
     px, rgb,
 };
 
-use crate::atoms::{ClickHandler, TooltipExt, keyboard_row, named, press_if, pressable};
+use crate::atoms::{ClickHandler, TooltipExt, control, keyboard_row, press_if};
 use crate::theme::{self, ThemeStyle};
 
 pub type ContextRequest = Rc<dyn Fn(&str, Point<Pixels>, &mut App)>;
@@ -39,10 +39,7 @@ fn menu_item(
 ) -> Stateful<Div> {
     let id: ElementId = id.into();
     let selector = id.clone();
-    let enabled = on_click.is_some();
-    named(pressable(body, id, on_click), Role::MenuItem, label)
-        .debug_selector(move || selector.to_string())
-        .when(enabled, keyboard_row)
+    control(body, id, Role::MenuItem, label, on_click).debug_selector(move || selector.to_string())
 }
 
 pub fn menu_row(
@@ -86,7 +83,9 @@ pub fn reason_menu_row(
     let label = label.into();
     let body = menu_body(label.clone(), shortcut, destructive);
     menu_item(id, label, body, press_if(reason.is_none(), on_click))
-        .when_some(reason, |row, reason| row.aria_description(reason.clone()).hint(reason))
+        .when_some(reason, |row, reason| {
+            keyboard_row(row).aria_description(reason.clone()).hint(reason)
+        })
 }
 
 pub fn menu_highlight(row: Stateful<Div>, highlighted: bool) -> Stateful<Div> {

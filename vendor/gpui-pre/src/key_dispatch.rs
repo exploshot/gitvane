@@ -613,6 +613,11 @@ impl DispatchTree {
         DispatchNodeId(0)
     }
 
+    pub fn active_focus_id(&self) -> Option<FocusId> {
+        std::iter::successors(self.active_node_id(), |id| self.nodes[id.0].parent)
+            .find_map(|id| self.nodes[id.0].focus_id)
+    }
+
     pub fn active_node_id(&self) -> Option<DispatchNodeId> {
         self.node_stack.last().copied()
     }

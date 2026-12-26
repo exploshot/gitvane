@@ -2270,7 +2270,7 @@ impl HistoryIndexService {
                 RepositoryActivity::Unavailable { reason: ActivityUnavailableReason::Cache }
             });
         }
-        crate::repository_insights::summarize(
+        let mut activity = crate::repository_insights::summarize(
             crate::repository_insights::ActivityCoverage {
                 snapshot: status.snapshot,
                 indexed_count: coverage.indexed_count,
@@ -2288,7 +2288,19 @@ impl HistoryIndexService {
             query,
             &days,
             matches,
-        )
+        )?;
+        drop(entries);
+        if let RepositoryActivity::Ready { largest, matches, .. } = &mut activity {
+            let path = admission
+                .repository_key()
+                .to_str()
+                .ok_or_else(|| invalid("repository path is not valid UTF-8"))?;
+            git_engine::apply_author_mailmap(path, largest)?;
+            if let Some(matches) = matches {
+                git_engine::apply_author_mailmap(path, &mut matches.commits)?;
+            }
+        }
+        Ok(activity)
     }
 
     pub fn message_insights_sample(

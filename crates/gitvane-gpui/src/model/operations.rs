@@ -694,6 +694,7 @@ pub fn ends_conflicts(
     target: &Path,
     scope: &ConflictScope,
 ) -> bool {
+    let operation = operation.guarded();
     match (operation, scope) {
         (
             MutationOperation::ResolveBranchIntegrationConflicts { worktree_path, request, .. }

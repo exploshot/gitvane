@@ -133,7 +133,7 @@ impl RepositoryView {
             }
             match prompt.retry {
                 DiscardRetry::Plan(plan) => self.spawn_plan_at(prompt.path, plan, cx),
-                DiscardRetry::Mutation(mutation) => self.run_mutation(mutation, None, cx),
+                DiscardRetry::Mutation(mutation) => self.run_mutation(mutation, prompt.action, cx),
             }
         }
         cx.notify();
@@ -150,9 +150,9 @@ impl RepositoryView {
             let confirm = entity.clone();
             let cancel = entity;
             let text = ManagementConfirmation {
-                title: copy::DISCARD_SAVE_REQUIRED_TITLE,
-                warning: copy::DISCARD_SAVE_REQUIRED_WARNING,
-                confirm: copy::DISCARD_WITHOUT_BACKUP,
+                title: prompt.title,
+                warning: prompt.warning,
+                confirm: prompt.confirm,
                 subject: prompt.reason.clone(),
             };
             let consequence = ConsequenceView {

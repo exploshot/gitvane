@@ -139,7 +139,7 @@ fn comment_composer(
 
 fn body_text(text: impl Into<SharedString>) -> Div {
     div()
-        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
         .line_height(gpui::relative(theme::TYPE_BODY_LINE))
         .text_color(rgb(theme::palette().text_secondary))
         .child(text.into())

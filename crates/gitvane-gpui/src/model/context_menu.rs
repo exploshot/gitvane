@@ -23,7 +23,7 @@ use super::repository_commands::CommandKind;
 use super::working_tree::{StashSelection, WorkingChoice, WorkingGroup};
 use super::{
     ARRANGEABLE_SECTIONS, IssueTarget, IssuesAction, RELEASE_MINIMUM_TAGS, RefSectionKind,
-    RepositorySurface, SavedAction, SavedKind, SavedRow, SidebarLayout, ViewMove,
+    RepositorySurface, SavedAction, SavedKind, SavedRow, SidebarLayout, TAG_REF_PREFIX, ViewMove,
 };
 use crate::copy;
 use crate::element_ids as ids;
@@ -235,6 +235,12 @@ impl ContextTarget {
 pub enum ContextTarget {
     Branch(BranchRef, BranchContext),
     Remote(BranchRef, BranchContext),
+    RemoteTag {
+        remote: String,
+        tag: String,
+        remote_object: String,
+        local_object: String,
+    },
     RemoteName {
         index: usize,
         name: String,
@@ -790,6 +796,7 @@ fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
     match target {
         ContextTarget::Branch(..) => &[BRANCH_GROUPS],
         ContextTarget::Remote(..) => &[REMOTE_GROUPS],
+        ContextTarget::RemoteTag { .. } => &[&[&[C::DeleteRemote]]],
         ContextTarget::RemoteName { .. } => {
             &[&[&[C::FetchRemote, C::CopyRemoteUrl], &[C::EditRemote, C::RemoveRemote]]]
         }
@@ -1234,6 +1241,13 @@ fn effect_on_mainline(
             .ok_or(OperationRefusal::ActionUnsupported)?,
         (ContextTarget::Branch(_, _), C::Push) => ContextEffect::Run(CommandKind::Push),
         (ContextTarget::Branch(_, _), C::Pull) => ContextEffect::Run(CommandKind::Pull),
+        (ContextTarget::RemoteTag { remote, tag, remote_object, .. }, C::DeleteRemote) => {
+            ContextEffect::DeleteRemoteBranches(vec![DeleteRemoteBranchRequest {
+                remote_name: remote.clone(),
+                branch_name: format!("{TAG_REF_PREFIX}{tag}"),
+                expected_remote_oid: Some(remote_object.clone()),
+            }])
+        }
         (ContextTarget::Tag(name), C::DeleteTag) => {
             plan(command, MutationOperation::DeleteTag { name: name.clone() })?
         }
@@ -1416,6 +1430,7 @@ fn effect_on_mainline(
                         mainline_parent_index: (tip.parent_labels.len() > MERGE_PARENT_COUNT)
                             .then_some(mainline),
                     },
+                    expected_head: None,
                 },
             )?
         }
@@ -1664,6 +1679,14 @@ fn subject(target: &ContextTarget) -> Option<String> {
     Some(match target {
         ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _) => branch.name.clone(),
         ContextTarget::Tag(name) | ContextTarget::RemoteName { name, .. } => name.clone(),
+        ContextTarget::RemoteTag { remote, tag, remote_object, local_object } => {
+            copy::tag_at_remote_subject(
+                remote,
+                tag,
+                &short_oid(remote_object),
+                (remote_object != local_object).then(|| short_oid(local_object)).as_deref(),
+            )
+        }
         ContextTarget::Stash(entry) => entry.message.clone(),
         ContextTarget::Commit { sha, summary, .. } => {
             copy::confirm_commit_subject(&short_oid(sha), summary)
@@ -1833,8 +1856,10 @@ impl ContextMenu {
             (ContextCommand::Revert | ContextCommand::DropCommit, _, Some(commit)) => commit,
             _ => subject(&open.target)?,
         };
+        let remote_tag = matches!(open.target, ContextTarget::RemoteTag { .. });
         Some(ManagementConfirmation {
             title: match confirm.command {
+                _ if remote_tag => copy::TAG_DELETE_AT_REMOTE_TITLE,
                 C::RestoreFile => copy::DISCARD_CHANGES_TITLE,
                 command => command.label(),
             },
@@ -1842,6 +1867,7 @@ impl ContextMenu {
                 Some(count) if confirm.command == C::RestoreFile && count > 1 => {
                     copy::DISCARD_FILES_WARNING
                 }
+                _ if remote_tag => copy::TAG_DELETE_AT_REMOTE_WARNING,
                 _ => confirm.command.warning()?,
             },
             confirm: copy::CONFIRM_ACTION,

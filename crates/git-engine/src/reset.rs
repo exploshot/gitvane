@@ -42,7 +42,6 @@ const LOCKED_HOLDER: &str = "worktree holding the branch is locked";
 const RESET_REFLOG: &str = "reset: moving to expected tip";
 const STALE_TIP: &str = "branch tip is no longer the expected commit";
 const MISSING_DELTA_PATH: &str = "diff delta carries neither an old nor a new path";
-const NO_WORKDIR: &str = "repository has no working directory";
 const PUSHED_COMMIT: &str = "reset would drop a commit already on a remote-tracking ref";
 const GIT_RESET: &str = "reset";
 const GIT_NO_RECURSE_SUBMODULES: &str = "--no-recurse-submodules";
@@ -293,6 +292,7 @@ pub fn reset_hard_consequence(
         truncated: commits_truncated || paths_truncated,
         blockers: Vec::new(),
         loss: None,
+        branches_above: Vec::new(),
     })
 }
 
@@ -338,7 +338,9 @@ pub(crate) fn reset_hard_affected_paths(
 }
 
 pub(crate) fn resized_paths(repo: &Repository, index: &Index) -> Result<PathSet, Error> {
-    let root = repo.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKDIR.to_owned() })?;
+    let root = repo.workdir().ok_or_else(|| Error::Validation {
+        reason: shared_errors::BARE_REPOSITORY_SENTENCE.to_owned(),
+    })?;
     let mut resized = PathSet::new();
     for entry in index.iter().filter(|entry| entry.file_size != 0) {
         match std::fs::symlink_metadata(root.join(OsStr::from_bytes(&entry.path))) {

@@ -19,6 +19,14 @@ mod config;
 #[path = "undo_stash.rs"]
 mod stash;
 
+const DISCARD_KEPT_WARNING: &str =
+    "The uncommitted changes the reset discarded are in Discarded changes.";
+const DISCARD_PARTLY_WARNING: &str = "Some uncommitted changes the reset discarded are in Discarded \
+     changes; the others were not saved and are lost.";
+const DISCARD_LOST_WARNING: &str =
+    "The uncommitted changes the reset discarded were not saved and are lost.";
+const DISCARD_GONE_WARNING: &str =
+    "The uncommitted changes the reset discarded are no longer kept.";
 const UNDO_REFLOG: &str = "gitvane: undo";
 const REDO_REFLOG: &str = "gitvane: redo";
 const STASH_EFFECT: &str = "stash apply has no recorded before and after file/index state";
@@ -657,6 +665,19 @@ fn apply(
     if mixed {
         warnings.push(MIXED_WARNING.to_owned());
     }
+    let mut discard_id = None;
+    if !redo {
+        let lost = entry.message.discard_lost;
+        let warning = match &entry.message.discard_id {
+            Some(id) if crate::discard::is_kept(&repo, id)? => {
+                discard_id = Some(id.clone());
+                Some(if lost { DISCARD_PARTLY_WARNING } else { DISCARD_KEPT_WARNING })
+            }
+            Some(_) => Some(DISCARD_GONE_WARNING),
+            None => lost.then_some(DISCARD_LOST_WARNING),
+        };
+        warnings.extend(warning.map(str::to_owned));
+    }
     if !redo && matches!(entry.message.kind, UndoKind::StashDrop | UndoKind::StashPop) {
         warnings.push(STASH_POSITION_WARNING.to_owned());
     }
@@ -718,6 +739,7 @@ fn apply(
         None
     };
     Ok(UndoOutcome {
+        discard_id,
         kept_stash,
         step: step(&entry, oid, moves_files),
         opposite: UndoRequest {

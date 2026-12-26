@@ -285,7 +285,7 @@ fn body(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
 
 fn grid_row() -> Div {
     layout::inline(px(theme::SPACE_12_PX))
-        .h(px(theme::WORKTREES_ROW_HEIGHT_PX))
+        .h(px(theme::sized(theme::WORKTREES_ROW_HEIGHT_PX)))
         .px(px(theme::SPACE_12_PX))
         .type_secondary()
 }
@@ -314,7 +314,7 @@ fn column_header() -> Div {
 
 fn list(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Stateful<Div> {
     let total = props.rows.len();
-    let window = scrolled_rows(props.scroll, total, theme::WORKTREES_ROW_HEIGHT_PX);
+    let window = scrolled_rows(props.scroll, total, theme::sized(theme::WORKTREES_ROW_HEIGHT_PX));
     let rows = window
         .clone()
         .filter_map(|position| {
@@ -332,7 +332,7 @@ fn list(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Stateful<Di
         props.scroll,
         total,
         window,
-        theme::WORKTREES_ROW_HEIGHT_PX,
+        theme::sized(theme::WORKTREES_ROW_HEIGHT_PX),
         rows,
     )
     .flex_1()

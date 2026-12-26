@@ -1,5 +1,6 @@
 mod accounts;
 mod agent_channels;
+mod agent_cleanup;
 mod agent_environment;
 mod agent_runs;
 mod agent_setup;
@@ -80,6 +81,7 @@ use shared_types::remote_connect::{RemoteLossCause, RemoteLossLimit, RemoteLossS
 
 pub use accounts::*;
 pub use agent_channels::*;
+pub use agent_cleanup::*;
 pub use agent_environment::*;
 pub use agent_runs::*;
 pub use agent_setup::*;

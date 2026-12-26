@@ -86,6 +86,7 @@ pub fn preview_drop_commit(
         truncated,
         blockers,
         loss: None,
+        branches_above: Vec::new(),
     })
 }
 

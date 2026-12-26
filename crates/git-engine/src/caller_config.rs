@@ -32,6 +32,15 @@ fn variable(name: &str) -> Result<Option<String>, Error> {
     }
 }
 
+pub(crate) fn checked_global_file() -> Result<PathBuf, Error> {
+    match Config::find_global() {
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            Ok(PathBuf::from(env::var_os(HOME).ok_or_else(invalid)?).join(GLOBAL_FILE))
+        }
+        result => result.map_err(failure),
+    }
+}
+
 pub(crate) fn global_files(repo: Option<&Repository>, writable: bool) -> Result<Config, Error> {
     let mut config = Config::new().map_err(failure)?;
     if env::var_os(GLOBAL).is_none() {

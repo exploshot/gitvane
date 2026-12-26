@@ -58,7 +58,17 @@ pub(crate) fn journalled_mutation(
 ) -> Result<Journalled, Error> {
     let scope = match scope {
         Some(scope) if scope.kind == UndoKind::DeleteBranch => scope,
-        scope => return journalled(path, scope, environment, run).map(|result| (result, None)),
+        scope => {
+            let pending = scope.and_then(|scope| begin(path, scope, environment));
+            let outcome = run();
+            if let Some(mut pending) = pending {
+                if let Ok(MutationResult::ResetBranch(reset)) = &outcome {
+                    pending.record_discard(&reset.discard);
+                }
+                finish(path, pending, environment);
+            }
+            return outcome.map(|result| (result, None));
+        }
     };
     let pending = git_engine::begin_undo(path, scope, environment).map_err(|error| {
         Error::Undo { reason: UndoRejection::DeletionNotRecordable { detail: error.to_string() } }
@@ -230,6 +240,7 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
         MutationOperation::ApplyStash { .. } => Some(stash_scope(UndoKind::StashApply, NO_LABEL)),
         MutationOperation::PopStash { .. } => Some(stash_scope(UndoKind::StashPop, NO_LABEL)),
         MutationOperation::DropStash { .. } => Some(stash_scope(UndoKind::StashDrop, NO_LABEL)),
+        MutationOperation::KeepConflictMarkers { operation } => try_undo_scope(path, operation)?,
         MutationOperation::MergeWithChanges { operation, .. } => {
             try_undo_scope(path, operation)?.map(|scope| UndoScope { stash: true, ..scope })
         }

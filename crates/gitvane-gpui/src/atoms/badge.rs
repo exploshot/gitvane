@@ -102,7 +102,7 @@ fn frame_with(colors: PillColors) -> Div {
         .border_1()
         .border_color(colors.border)
         .bg(colors.background)
-        .text_size(px(theme::TYPE_CAPTION_PX))
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(colors.text))
         .whitespace_nowrap()
@@ -127,7 +127,7 @@ pub fn badge_scaled(label: impl Into<SharedString>, tone: BadgeTone, scale: f32)
         .h(px(theme::STATUS_PILL_HEIGHT_PX * scale))
         .px(px(theme::CHIP_PADDING_X_PX * scale))
         .rounded(px(theme::RADIUS_FULL_PX * scale))
-        .text_size(px(theme::TYPE_CAPTION_PX * scale))
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX) * scale))
 }
 
 pub fn tinted_badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
@@ -165,8 +165,8 @@ pub fn soft_badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
     let background = theme::tint(color, theme::SOFT_BADGE_BACKGROUND_PERCENT).rgba();
     frame_with(PillColors { text: color, border: background, background })
         .border_0()
-        .h(px(theme::SOFT_BADGE_HEIGHT_PX))
-        .text_size(px(theme::TEXT_META_PX))
+        .h(px(theme::sized(theme::SOFT_BADGE_HEIGHT_PX)))
+        .text_size(px(theme::sized(theme::TEXT_META_PX)))
         .child(label.into())
 }
 
@@ -187,7 +187,7 @@ pub fn outline_chip(label: impl Into<SharedString>, tone: BadgeTone, size: ChipS
             .font_weight(FontWeight::NORMAL)
     })
     .rounded(px(theme::RADIUS_SM_PX))
-    .text_size(px(theme::TEXT_META_PX))
+    .text_size(px(theme::sized(theme::TEXT_META_PX)))
     .font_family(theme::MONO_FONT_FAMILY)
     .child(div().min_w_0().truncate().child(label.into()))
 }

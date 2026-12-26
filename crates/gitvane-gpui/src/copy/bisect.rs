@@ -103,8 +103,12 @@ pub fn bisect_pull_request_line(number: u64, title: &str) -> String {
 pub const BISECT_RESULT_TESTED_TITLE: &str = "Tested commits";
 pub const BISECT_RESULT_REVERT: &str = "Revert";
 
-pub fn bisect_revert_confirm_line(short_oid: &str) -> String {
-    format!("Revert {short_oid}?")
+pub fn bisect_revert_confirm_line(short_oid: &str, branch: Option<&str>) -> String {
+    let target = match branch {
+        Some(branch) => branch,
+        None => "the detached HEAD",
+    };
+    format!("Revert {short_oid}? The new commit goes to {target}.")
 }
 pub const BISECT_RESULT_OPEN: &str = "Open";
 pub const BISECT_RESULT_COPY_REPORT: &str = "Copy report";
@@ -172,6 +176,7 @@ pub const BISECT_RUN_RUN: &str = "Run";
 pub const BISECT_RUN_STOP: &str = "Stop";
 pub const BISECT_RUN_STOPPING: &str = "Stopping…";
 pub const BISECT_RUN_STOPPED: &str = "Stopped";
+pub const BISECT_RUN_INTERRUPTED: &str = "The automatic bisect run was interrupted when GitVane closed. The bisect stays where it is; run the command again to continue.";
 pub const BISECT_RUN_BACK: &str = "Back";
 pub const BISECT_RUN_ACCESS_SCOPE: &str =
     "This is saved for the repository and also applies to agent runs.";

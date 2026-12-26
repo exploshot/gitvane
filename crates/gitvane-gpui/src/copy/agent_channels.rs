@@ -74,7 +74,6 @@ pub const JOB_APPROVING_AGENT_GRANT: &str = "Approving tool grant";
 pub const JOB_SETTING_AGENT_SCOPE: &str = "Changing approval scope";
 pub const JOB_SETTING_AGENT_ACTIVATION: &str = "Changing MCP activation";
 pub const AGENT_TOOLING_RESULT_RECORDED: &str = "Result recorded";
-pub const AGENT_BUS_QUESTION_HEADING: &str = "Needs your answer";
 pub const AGENT_TOOLING_NOT_LIVE: &str = "Grants can be previewed only while the run is running.";
 pub const AGENT_TOOLING_NEXT_LAUNCH: &str = "An approval applies from the next launch of an agent.";
 pub const AGENT_TOOLING_EXECUTABLE: &str = "Executable";

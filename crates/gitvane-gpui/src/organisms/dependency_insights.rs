@@ -115,7 +115,7 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
                     inventory_row(row, Some((*position, tree)), on_action).into_any_element()
                 }
                 DependencyLineView::Message(text) => h_flex()
-                    .h(px(theme::ROW_H_PX))
+                    .h(px(theme::sized(theme::ROW_H_PX)))
                     .px(px(theme::SPACE_12_PX))
                     .child(
                         div()
@@ -147,7 +147,7 @@ fn table_body(
         props.scroll,
         total,
         window,
-        theme::ROW_H_PX,
+        theme::sized(theme::ROW_H_PX),
         items.collect(),
     ))
 }
@@ -165,7 +165,7 @@ fn footer(view: &DependencyInventoryView) -> Div {
         .border_t_1()
         .border_color(rgb(palette.panel_border))
         .bg(rgb(palette.panel_background))
-        .text_size(px(theme::TEXT_DETAIL_PX))
+        .text_size(px(theme::sized(theme::TEXT_DETAIL_PX)))
         .text_color(rgb(palette.text_faint))
         .child(copy::dependency_footer_count(shown, view.packages))
         .child(div().ml_auto().child(copy::DEPENDENCY_KEYBOARD_HINT))

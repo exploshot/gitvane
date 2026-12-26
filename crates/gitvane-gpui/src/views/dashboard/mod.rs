@@ -43,6 +43,7 @@ use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, describe, track};
 use crate::messages::{
     MessageCentre, MessageSeverity, ToastAction, deliver_from_task, toast_dropped_pin,
 };
+use crate::molecules::DialogFocus;
 use shared_types::endpoint::is_remote_endpoint;
 use workspace_runtime::recent_repositories::{
     ReconnectableRemoteRecent, RemoteRecentTarget, remote_recent_target,
@@ -96,6 +97,7 @@ pub struct DashboardView {
     row_focus: FocusRing,
     remote: Option<Arc<RemoteRuntime>>,
     consent: Option<Entity<ConsentDialog>>,
+    consent_focus: DialogFocus,
 }
 
 impl DashboardView {
@@ -150,6 +152,7 @@ impl DashboardView {
             row_focus: FocusRing::default(),
             remote: None,
             consent: None,
+            consent_focus: DialogFocus::new(cx),
         }
     }
 
@@ -572,6 +575,14 @@ impl DashboardView {
             mark_opening(&this, true, cx);
             let outcome = track(&jobs, &messages, copy::JOB_OPENING_REPOSITORY, opening, cx).await;
             mark_opening(&this, false, cx);
+            let outcome = match outcome {
+                Err(Error::RepositoryForeignOwner { path: refused, owner, trust }) => {
+                    let requested = PathBuf::from(&path);
+                    let event = DashboardEvent::ForeignOwner { requested, refused, owner, trust };
+                    return ask_to_trust(&this, event, cx);
+                }
+                outcome => outcome,
+            };
             let opened = outcome.as_ref().ok().cloned();
             if let Some(notice) = finish_row_open(&runtime, &path, source, outcome) {
                 notice.deliver(&messages, cx);
@@ -1150,6 +1161,12 @@ fn mark_opening(view: &WeakEntity<DashboardView>, started: bool, cx: &mut AsyncA
     }
 }
 
+fn ask_to_trust(view: &WeakEntity<DashboardView>, event: DashboardEvent, cx: &mut AsyncApp) {
+    if let Some(view) = view.upgrade() {
+        view.update(cx, |_, cx| cx.emit(event));
+    }
+}
+
 async fn open_and_report(
     view: &WeakEntity<DashboardView>,
     runtime: &DashboardRuntime,
@@ -1158,7 +1175,7 @@ async fn open_and_report(
     path: PathBuf,
     cx: &mut AsyncApp,
 ) {
-    let opening = runtime.open_repository(path);
+    let opening = runtime.open_repository(path.clone());
     mark_opening(view, true, cx);
     let outcome = track(jobs, messages, copy::JOB_OPENING_REPOSITORY, opening, cx).await;
     mark_opening(view, false, cx);
@@ -1168,6 +1185,10 @@ async fn open_and_report(
             if let Some(view) = view.upgrade() {
                 view.update(cx, |view, cx| view.set_current(opened, cx));
             }
+        }
+        Err(Error::RepositoryForeignOwner { path: refused, owner, trust }) => {
+            let event = DashboardEvent::ForeignOwner { requested: path, refused, owner, trust };
+            ask_to_trust(view, event, cx);
         }
         Err(error) => Notice::failure(copy::OPEN_FAILED, &error).deliver(messages, cx),
     }
@@ -1223,6 +1244,7 @@ fn finish_reopen(
 
 pub enum DashboardEvent {
     Opened(PathBuf),
+    ForeignOwner { requested: PathBuf, refused: PathBuf, owner: String, trust: Option<PathBuf> },
     OpenedRemote { endpoint: PathBuf, reconnect: String },
     OpenClone,
     ConnectAccount,
@@ -1238,6 +1260,7 @@ impl EventEmitter<DashboardEvent> for DashboardView {}
 impl Render for DashboardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.observe_activation(window, cx);
+        self.consent_focus.follow(self.consent.is_some(), window, cx);
         if self.search.is_none() {
             self.search = Some(SearchInput::new(
                 copy::SEARCH_PLACEHOLDER,

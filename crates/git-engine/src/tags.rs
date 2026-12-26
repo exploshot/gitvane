@@ -38,7 +38,8 @@ const MAX_ERROR_CHARS: usize = 4096;
 const TAG_REFERENCE_GLOB: &str = "refs/tags/*";
 const TAG_REFERENCE_PREFIX: &str = "refs/tags/";
 const UNEXPECTED_TAG_REFERENCE: &str = "tag listing returned a reference outside refs/tags";
-const MAX_LIST_TAG_COUNT: usize = 100_000;
+pub const TAG_LIST_LIMIT: usize = 100_000;
+pub const TAGS_TRUNCATED_NOTICE: &str = "Showing the first 100,000 tags.";
 const MAX_LIST_TAG_BYTES: usize = 4 * 1024 * 1024;
 
 pub fn list_tags(repo_path: &str, environment: GitEnvironmentPolicy) -> Result<Vec<String>, Error> {
@@ -55,11 +56,8 @@ pub fn list_tags(repo_path: &str, environment: GitEnvironmentPolicy) -> Result<V
             operation: LIST_TAGS,
             detail: UNEXPECTED_TAG_REFERENCE.to_owned(),
         })?;
-        if tags.len() == MAX_LIST_TAG_COUNT {
-            return Err(Error::TagCountLimitExceeded {
-                operation: LIST_TAGS,
-                limit: MAX_LIST_TAG_COUNT,
-            });
+        if tags.len() == TAG_LIST_LIMIT {
+            break;
         }
         total_bytes += name.len();
         if total_bytes > MAX_LIST_TAG_BYTES {
@@ -105,10 +103,10 @@ pub fn tag_targets(repo_path: &str) -> Result<Vec<TagTarget>, Error> {
             Err(err) if matches!(err.code(), ErrorCode::InvalidSpec | ErrorCode::Peel) => None,
             Err(err) => return Err(failed(err)),
         };
-        if targets.len() == MAX_LIST_TAG_COUNT {
+        if targets.len() == TAG_LIST_LIMIT {
             return Err(Error::TagCountLimitExceeded {
                 operation: LIST_TAGS,
-                limit: MAX_LIST_TAG_COUNT,
+                limit: TAG_LIST_LIMIT,
             });
         }
         targets.push(TagTarget { name: name.to_owned(), object: object.to_string(), commit });
@@ -120,15 +118,23 @@ pub fn delete_tag(
     repo_path: &str,
     tag_name: &str,
     environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
+) -> Result<String, Error> {
     validated_tag_name(tag_name)?;
     let repo = crate::caller_config::open(repo_path, environment)?;
     let name = format!("{TAG_REFERENCE_PREFIX}{tag_name}");
     let mut transaction = transaction(&repo, environment, DELETE_TAG)?;
     transaction.lock_ref(&name)?;
-    repo.find_reference(&name).map_err(|err| git_err(DELETE_TAG, err))?;
+    let object = repo.refname_to_id(&name).map_err(|err| git_err(DELETE_TAG, err))?;
     transaction.remove(&name)?;
-    transaction.finish()
+    transaction.finish().map(|()| object.to_string())
+}
+
+pub fn tag_object(repo_path: &str, tag_name: &str) -> Result<String, Error> {
+    validated_tag_name(tag_name)?;
+    open_repository(repo_path)?
+        .refname_to_id(&format!("{TAG_REFERENCE_PREFIX}{tag_name}"))
+        .map(|object| object.to_string())
+        .map_err(|err| git_err(LIST_TAGS, err))
 }
 
 fn git_command(

@@ -57,6 +57,7 @@ pub enum AuthorArtifact {
 pub enum AuthorArtifactUnavailableReason {
     WorktreeMissing,
     WorktreeChanged,
+    Uncommitted { files: Vec<String> },
     RepositoryUnavailable,
 }
 
@@ -72,6 +73,7 @@ pub enum AuthorPublishOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AuthorPublishRefusal {
     AlreadyExists,
+    Merged,
     Changed,
     Missing,
     Busy,
@@ -102,6 +104,22 @@ impl GitAuthor {
         base: &str,
     ) -> Result<String> {
         git_engine::committed_agent_worktree_head(repo_path, identity, base)
+    }
+
+    fn unusable(
+        &self,
+        repo_path: &str,
+        identity: &AgentWorktreeIdentity,
+        base: &str,
+    ) -> AuthorArtifactUnavailableReason {
+        match git_engine::uncommitted_agent_worktree_files(repo_path, identity, base) {
+            Ok(Some(files)) => AuthorArtifactUnavailableReason::Uncommitted { files },
+            Ok(None) => AuthorArtifactUnavailableReason::WorktreeChanged,
+            Err(error) => {
+                tracing::warn!(%error, "agent worktree could not be read");
+                AuthorArtifactUnavailableReason::WorktreeChanged
+            }
+        }
     }
 
     fn position_author_worktree(
@@ -436,9 +454,8 @@ pub fn author_artifact(repo_path: &str, record: &AgentRunRecord) -> Result<Autho
     match task {
         AuthorTask::New { id, base_oid, title } => {
             let Ok(head_oid) = GitAuthor.head(repo_path, &identity, &base_oid) else {
-                return Ok(AuthorArtifact::Unavailable {
-                    reason: AuthorArtifactUnavailableReason::WorktreeChanged,
-                });
+                let reason = GitAuthor.unusable(repo_path, &identity, &base_oid);
+                return Ok(AuthorArtifact::Unavailable { reason });
             };
             Ok(AuthorArtifact::New {
                 id: match id {
@@ -456,9 +473,8 @@ pub fn author_artifact(repo_path: &str, record: &AgentRunRecord) -> Result<Autho
                 return Err(unavailable());
             }
             let Ok(head_oid) = GitAuthor.head(repo_path, &identity, &base_oid) else {
-                return Ok(AuthorArtifact::Unavailable {
-                    reason: AuthorArtifactUnavailableReason::WorktreeChanged,
-                });
+                let reason = GitAuthor.unusable(repo_path, &identity, &base_oid);
+                return Ok(AuthorArtifact::Unavailable { reason });
             };
             Ok(AuthorArtifact::Revision {
                 id: id.as_str().to_owned(),
@@ -642,6 +658,9 @@ pub fn publish_author_artifact(
             {
                 value
             }
+            Some(value) if value.state == LocalPullRequestState::Merged => {
+                return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Merged });
+            }
             Some(_) => {
                 return Ok(AuthorPublishOutcome::Refused {
                     reason: AuthorPublishRefusal::AlreadyExists,
@@ -691,8 +710,8 @@ pub fn publish_author_artifact(
             None => {
                 return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Missing });
             }
-            Some(value) if value.state != LocalPullRequestState::Open => {
-                return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Corrupt });
+            Some(value) if value.state == LocalPullRequestState::Merged => {
+                return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Merged });
             }
             Some(value)
                 if value.head_oid == head_oid

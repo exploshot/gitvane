@@ -20,6 +20,18 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+const OWNER_RECORD_BYTES: usize = 4096;
+const REFUSED_PREFIX: &str = "repository path '";
+const REFUSED_SUFFIX: &str = "' is not owned by current user";
+const HEAD_ENTRY: &str = "HEAD";
+const CONFIG_ENTRY: &str = "config";
+const BARE_REPOSITORY_ENTRIES: [&str; 3] = [HEAD_ENTRY, "objects", "refs"];
+const CORE_WORKTREE_KEY: &str = "core.worktree";
+const SAFE_PREFIX_SUFFIX: &str = "/*";
+const TRUST_OPERATION: &str = "trust_folder";
+const SAFE_DIRECTORY_KEY: &str = "safe.directory";
+const MATCHES_NO_VALUE: &str = "a^";
+const UNTRUSTABLE_FOLDER: &str = "a folder whose name is not UTF-8 cannot be added to Git settings";
 const DISCOVER_OPERATION: &str = "discover";
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
@@ -1348,7 +1360,105 @@ fn discover_repository(
     Repository::open_ext(start, flags, ceilings).map_err(|error| discovery_git_error(start, error))
 }
 
+fn foreign_owner(start: &Path, error: &git2::Error) -> Error {
+    let refused = error
+        .message()
+        .strip_prefix(REFUSED_PREFIX)
+        .and_then(|message| message.strip_suffix(REFUSED_SUFFIX))
+        .map(Path::new);
+    let Some(refused) = refused else {
+        return git_err(DISCOVER_OPERATION, git2::Error::from_str(error.message()));
+    };
+    let owner = match std::fs::symlink_metadata(refused) {
+        Ok(metadata) => owner_name(metadata.uid()),
+        Err(error) => return repository_directory_error(refused, error),
+    };
+    match trustable_folder(start, refused) {
+        Ok(trust) => Error::RepositoryForeignOwner { path: refused.to_path_buf(), owner, trust },
+        Err(error) => error,
+    }
+}
+
+pub fn trustable_folder(start: &Path, refused: &Path) -> Result<Option<PathBuf>, Error> {
+    let start = start.canonicalize().map_err(|error| repository_directory_error(start, error))?;
+    for folder in start.ancestors() {
+        let git_entry = folder.join(GIT_DIRECTORY_ENTRY);
+        let allowed = |found: bool| {
+            Ok((found && trusted_value(folder).is_some()).then(|| folder.to_path_buf()))
+        };
+        if git_entry.is_file() {
+            return Ok(None);
+        }
+        if git_entry.join(HEAD_ENTRY).exists() {
+            let failed = |error| git_err(TRUST_OPERATION, error);
+            let config = git2::Config::open(&git_entry.join(CONFIG_ENTRY)).map_err(failed)?;
+            return match config.get_entry(CORE_WORKTREE_KEY) {
+                Ok(_) => Ok(None),
+                Err(error) if error.code() == ErrorCode::NotFound => {
+                    allowed(refused == folder || refused == git_entry)
+                }
+                Err(error) => Err(failed(error)),
+            };
+        }
+        if folder.file_name() != Some(OsStr::new(GIT_DIRECTORY_ENTRY))
+            && BARE_REPOSITORY_ENTRIES.iter().all(|entry| folder.join(entry).exists())
+        {
+            return allowed(refused == folder);
+        }
+    }
+    Ok(None)
+}
+
+fn trusted_value(folder: &Path) -> Option<&str> {
+    folder.to_str().filter(|value| {
+        folder.is_absolute()
+            && !value.ends_with(SAFE_PREFIX_SUFFIX)
+            && !value.contains(['\n', '\r'])
+    })
+}
+
+fn owner_name(uid: u32) -> String {
+    let mut record = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut buffer: [libc::c_char; OWNER_RECORD_BYTES] = [0; OWNER_RECORD_BYTES];
+    let mut found = std::ptr::null_mut();
+    let status = unsafe {
+        libc::getpwuid_r(uid, record.as_mut_ptr(), buffer.as_mut_ptr(), buffer.len(), &mut found)
+    };
+    if status != 0 || found.is_null() {
+        return format!("user id {uid}");
+    }
+    let name = unsafe { std::ffi::CStr::from_ptr((*found).pw_name) };
+    name.to_string_lossy().into_owned()
+}
+
+pub fn trust_folder(folder: &Path) -> Result<(), Error> {
+    let value = trusted_value(folder)
+        .ok_or_else(|| Error::Validation { reason: UNTRUSTABLE_FOLDER.to_owned() })?;
+    let failed = |error| git_err(TRUST_OPERATION, error);
+    let file = crate::caller_config::checked_global_file()?;
+    let mut global = git2::Config::open(&file).map_err(failed)?;
+    let mut present = false;
+    match global.multivar(SAFE_DIRECTORY_KEY, None) {
+        Ok(entries) => entries
+            .for_each(|entry| {
+                present = entry.has_value()
+                    && !entry.value_bytes().is_empty()
+                    && (present || entry.value_bytes() == value.as_bytes());
+            })
+            .map_err(failed)?,
+        Err(error) if error.code() == ErrorCode::NotFound => {}
+        Err(error) => return Err(failed(error)),
+    }
+    if present {
+        return Ok(());
+    }
+    global.set_multivar(SAFE_DIRECTORY_KEY, MATCHES_NO_VALUE, value).map_err(failed)
+}
+
 fn discovery_git_error(start: &Path, error: git2::Error) -> Error {
+    if error.code() == ErrorCode::Owner {
+        return foreign_owner(start, &error);
+    }
     if error.code() == ErrorCode::NotFound {
         Error::RepositoryNotFound { path: start.to_path_buf() }
     } else {
@@ -1607,6 +1717,9 @@ fn repository_open_error(
     git_entry: &Path,
     error: git2::Error,
 ) -> Error {
+    if error.code() == ErrorCode::Owner {
+        return foreign_owner(path, &error);
+    }
     if error.code() == ErrorCode::NotFound {
         match std::fs::metadata(git_entry) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -1984,7 +2097,9 @@ pub(crate) fn open_repository_directory(
     operation: &'static str,
 ) -> Result<Repository, Error> {
     let repository = Repository::open(path).map_err(|error| {
-        if error.code() == ErrorCode::NotFound {
+        if error.code() == ErrorCode::Owner {
+            foreign_owner(path, &error)
+        } else if error.code() == ErrorCode::NotFound {
             Error::RepositoryPathUnavailable { path: path.to_path_buf() }
         } else {
             git_err(operation, error)
@@ -2455,6 +2570,9 @@ pub(crate) fn git_err(operation: &'static str, err: git2::Error) -> Error {
     let detail = err.message().to_string();
     match err.code() {
         git2::ErrorCode::Locked => Error::GitContention { operation, detail },
+        git2::ErrorCode::BareRepo => {
+            Error::Validation { reason: shared_errors::BARE_REPOSITORY_SENTENCE.to_owned() }
+        }
         _ => Error::Git { operation, detail },
     }
 }

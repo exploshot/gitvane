@@ -26,11 +26,11 @@ use crate::atoms::{name_input_field, text_input};
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::{JobOutcome, track, track_classified};
-use crate::messages::MessageSeverity;
+use crate::messages::{MessageSeverity, ToastAction};
 use crate::model::{
     CommandAction, ContextAction, ContextCommand, ContextEffect, ContextItem, ContextMenu,
     ContextTarget, Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab,
-    NoteLine, OperationRefusal, Picks, ReviewTarget, TipCommit, apply_patch_plan,
+    NoteLine, OperationRefusal, Picks, ReviewTarget, TAG_REF_PREFIX, TipCommit, apply_patch_plan,
     items as context_items, mutation_unavailable_reason, names_folder, names_remote,
     push_warning_lines, saved_view_id, short_oid,
 };
@@ -42,6 +42,8 @@ use crate::runtime::RuntimeFuture;
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
 use crate::views::open_external;
+
+const REF_NOT_FOUND_CODE: &str = "git_ref_not_found";
 
 impl RepositoryView {
     pub(super) fn open_ref_menu(
@@ -402,11 +404,77 @@ impl RepositoryView {
         );
     }
 
+    pub(super) fn find_tag_at_remotes(&mut self, tag: &str, object: &str, cx: &mut Context<Self>) {
+        let RepositoryState::Ready(data) = &self.state else {
+            return;
+        };
+        for remote in data.remotes.clone() {
+            let operation = TransportOperation::RemoteTip {
+                remote_name: remote.name.clone(),
+                branch_name: format!("{TAG_REF_PREFIX}{tag}"),
+            };
+            let asked = self.runtime.transport(self.path.clone(), operation, None);
+            let looking = async move {
+                match asked.await.and_then(|settlement| settlement.result) {
+                    Ok(TransportResult::RemoteTip(oid)) => Ok(Some(oid)),
+                    Ok(_) => {
+                        Err(Error::Validation { reason: copy::COMMAND_OUTCOME_INVALID.to_owned() })
+                    }
+                    Err(error) if error.code() == REF_NOT_FOUND_CODE => Ok(None),
+                    Err(error) => Err(error),
+                }
+            };
+            let (tag, local_object) = (tag.to_owned(), object.to_owned());
+            self.spawn_tracked(copy::JOB_CHECKING_TAG, looking, cx, move |view, outcome, cx| {
+                match outcome {
+                    Ok(Some(remote_object)) => {
+                        let target = ContextTarget::RemoteTag {
+                            remote: remote.name,
+                            tag,
+                            remote_object,
+                            local_object,
+                        };
+                        view.offer_remote_tag_deletion(target, cx)
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        view.report_operation_error(copy::TAG_REMOTE_CHECK_FAILED, &error, cx)
+                    }
+                }
+            });
+        }
+    }
+
+    fn offer_remote_tag_deletion(&mut self, target: ContextTarget, cx: &mut Context<Self>) {
+        let ContextTarget::RemoteTag { remote, tag, .. } = &target else {
+            return;
+        };
+        let message = copy::tag_still_at_remote(tag, remote);
+        let view = cx.weak_entity();
+        let ask = ToastAction::new(copy::TAG_DELETE_AT_REMOTE, move |_, cx| {
+            if let Some(view) = view.upgrade() {
+                view.update(cx, |view, cx| {
+                    view.open_context_menu(Ok(target.clone()), Point::default(), cx);
+                    view.context_action(ContextAction::Activate(ContextCommand::DeleteRemote), cx);
+                });
+            }
+        });
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(MessageSeverity::Warning, message, None, Some(ask), cx)
+        });
+    }
+
     fn delete_remote_branches(
         &mut self,
         requests: Vec<DeleteRemoteBranchRequest>,
         cx: &mut Context<Self>,
     ) {
+        let tags = requests.iter().all(|request| request.branch_name.starts_with(TAG_REF_PREFIX));
+        let (job, failure) = if tags {
+            (copy::JOB_DELETING_REMOTE_TAG, copy::REMOTE_TAG_DELETE_FAILED)
+        } else {
+            (copy::JOB_DELETING_REMOTE_BRANCH, copy::REMOTE_DELETE_FAILED)
+        };
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         let names = requests
@@ -436,8 +504,8 @@ impl RepositoryView {
             Ok(settled)
         };
         self.delete_each(
-            copy::JOB_DELETING_REMOTE_BRANCH,
-            copy::REMOTE_DELETE_FAILED,
+            job,
+            failure,
             names,
             deleting,
             |view, outcome, cx| {

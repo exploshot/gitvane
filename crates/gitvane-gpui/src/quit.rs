@@ -27,7 +27,7 @@ pub const QUIT_DRAIN_OPERATION: &str = "quit_drain";
 pub const RUNTIME_SHUTDOWN_BUDGET: Duration = Duration::from_secs(1);
 pub const PREVIEW_STOP_BUDGET: Duration = Duration::from_secs(8);
 const PREVIEWS_NOT_STOPPED: &str =
-    "a running preview was not stopped before the quit; the next start cleans it up";
+    "a running preview or test command was not stopped before the quit";
 pub const EXIT_BUDGET: Duration = Duration::from_secs(3);
 pub const LAST_RESORT_EXIT_BUDGET: Duration = Duration::from_secs(60);
 const EXIT_QUIT: i32 = 0;
@@ -219,10 +219,12 @@ pub fn drain(
     })
 }
 
-pub fn stop_previews(runtime: &RepositoryRuntime) -> RuntimeFuture<()> {
+pub fn stop_repository_runs(runtime: &RepositoryRuntime) -> RuntimeFuture<()> {
     let host = runtime.preview_host();
+    let bisect_runs = runtime.end_bisect_runs();
     run_on(&runtime.handle, async move {
-        if let Err(error) = bounded(PREVIEW_STOP_BUDGET, async { host?.stop_all().await }).await {
+        let stopping = async { tokio::join!(bisect_runs, async { host?.stop_all().await }).1 };
+        if let Err(error) = bounded(PREVIEW_STOP_BUDGET, stopping).await {
             tracing::warn!(%error, "{PREVIEWS_NOT_STOPPED}");
         }
         Ok(())

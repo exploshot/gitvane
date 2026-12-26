@@ -344,7 +344,23 @@ impl RepositoryView {
     fn apply_listings(&mut self, listings: DeferredListings, cx: &mut Context<Self>) {
         let DeferredListings { tags, worktrees, submodules } = listings;
         let repository = Some(self.repository_label.clone());
+        let truncated = tags.listed().is_some_and(|tags| tags.len() == git_engine::TAG_LIST_LIMIT);
         self.messages.update(cx, |messages, cx| {
+            if truncated {
+                let key = MessageKey {
+                    group: git_engine::TAGS_TRUNCATED_NOTICE.to_owned(),
+                    kind: MessageKind::RepositoryTagsFailed,
+                    code: repository.as_ref().map(ToString::to_string),
+                };
+                let severity = MessageSeverity::Warning;
+                messages.push_keyed_severity(
+                    key,
+                    severity,
+                    git_engine::TAGS_TRUNCATED_NOTICE,
+                    None,
+                    cx,
+                );
+            }
             let reports = [
                 (
                     TAGS_MESSAGE_GROUP,
@@ -745,7 +761,7 @@ impl RepositoryView {
     }
 
     fn first_visible_anchor(&self) -> Option<ScrollAnchor> {
-        let row = scrolled_top(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
+        let row = scrolled_top(&self.graph_scroll, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         if self.graph_scroll.offset().y >= px(0.0) {
             return None;
         }
@@ -760,8 +776,9 @@ impl RepositoryView {
     }
 
     pub(super) fn selected_anchor(&self) -> Option<ScrollAnchor> {
-        let top = scrolled_top(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
-        let shown = top..top + viewport_rows(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
+        let top = scrolled_top(&self.graph_scroll, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
+        let shown =
+            top..top + viewport_rows(&self.graph_scroll, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         let sha = self.graph_selected.clone()?;
         let row = self.graph.display_index(&sha).filter(|row| shown.contains(row))?;
         Some(ScrollAnchor { sha, row })
@@ -771,7 +788,8 @@ impl RepositoryView {
         let Some(row) = self.graph.display_index(&anchor.sha) else {
             return;
         };
-        let shift = px((row as f32 - anchor.row as f32) * theme::COMMIT_ROW_HEIGHT_PX);
+        let shift =
+            px((row as f32 - anchor.row as f32) * theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         self.graph_scroll.set_offset(gpui::point(px(0.0), self.graph_scroll.offset().y - shift));
     }
 

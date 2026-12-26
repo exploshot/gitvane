@@ -17,7 +17,7 @@ pub fn hovercard_frame(
     div()
         .id(id)
         .debug_selector(|| id.to_owned())
-        .text_size(px(theme::TYPE_CAPTION_PX))
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .child(header)
         .child(body.gap(px(theme::SPACE_12_PX)).p(px(theme::SPACE_14_PX)))
         .children(hovercard_footer(actions, browser))
@@ -29,14 +29,14 @@ pub fn hovercard_header() -> Div {
         .py(px(theme::SPACE_10_PX))
         .border_b_1()
         .border_color(rgb(theme::palette().border))
-        .text_size(px(theme::TYPE_TITLE_PX))
+        .text_size(px(theme::sized(theme::TYPE_TITLE_PX)))
         .font_weight(FontWeight::SEMIBOLD)
 }
 
 pub fn hovercard_field(label: &'static str) -> Div {
     layout::column(px(theme::SPACE_4_PX)).child(
         div()
-            .text_size(px(theme::TEXT_10_PX))
+            .text_size(px(theme::sized(theme::TEXT_10_PX)))
             .text_color(rgb(theme::palette().text_muted))
             .child(label),
     )

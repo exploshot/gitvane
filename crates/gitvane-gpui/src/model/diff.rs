@@ -555,8 +555,15 @@ pub fn uasset_preview(
 
 pub(super) fn path_title(old_path: &Option<String>, new_path: &Option<String>) -> String {
     match (old_path, new_path) {
-        (Some(old), Some(new)) if old != new => format!("{old}{}{new}", copy::SPACED_ARROW),
-        _ => current_path(old_path, new_path),
+        (Some(old), Some(new)) if old != new => {
+            format!(
+                "{}{}{}",
+                git_engine::shown_path(old),
+                copy::SPACED_ARROW,
+                git_engine::shown_path(new)
+            )
+        }
+        _ => git_engine::shown_path(&current_path(old_path, new_path)),
     }
 }
 
@@ -1664,15 +1671,16 @@ impl DiffModel {
     }
 
     pub fn wrap_columns(&self, list_px: f32) -> Option<usize> {
-        self.flow.columns(self.text_width_px(list_px), theme::TYPE_ROW_SECONDARY_PX)
+        self.flow.columns(self.text_width_px(list_px), theme::sized(theme::TYPE_ROW_SECONDARY_PX))
     }
 
     pub fn row_heights(&self, list_px: f32) -> Rc<RowHeights> {
-        self.flow.heights(theme::ROW_H_DENSE_PX, self.wrap_columns(list_px))
+        self.flow.heights(theme::sized(theme::ROW_H_DENSE_PX), self.wrap_columns(list_px))
     }
 
     pub fn max_hscroll(&self, list_px: f32) -> f32 {
-        self.flow.max_scroll(theme::TYPE_ROW_SECONDARY_PX, self.text_width_px(list_px))
+        self.flow
+            .max_scroll(theme::sized(theme::TYPE_ROW_SECONDARY_PX), self.text_width_px(list_px))
     }
 
     fn composer_hunk(&self, files: &[Arc<DiffFile>]) -> Option<(usize, usize)> {
@@ -2082,21 +2090,22 @@ impl DiffModel {
             .position(|row| matches!(row, DiffRow::Thread { block, .. } if block.id == thread))
     }
 
-    pub fn reveal_file(&mut self, title: &str) -> FileLocation {
-        let named =
-            |shown: &str| shown == title || (title.ends_with('/') && shown.starts_with(title));
-        let listed = self.entries.iter().find(|entry| named(entry.title.as_ref()));
-        if let Some(path) = listed.map(|entry| entry.path.clone()) {
+    pub fn reveal_file(&mut self, path: &str) -> FileLocation {
+        let named = |shown: &str| shown == path || (path.ends_with('/') && shown.starts_with(path));
+        let listed = self.entries.iter().find(|entry| named(entry.path.as_ref()));
+        if let Some(listed) = listed.map(|entry| entry.path.clone()) {
             let before = self.focused();
-            self.focus = Some(path);
+            self.focus = Some(listed);
             if self.focused() != before {
                 self.present();
             }
         }
-        let row = self
-            .rows
-            .iter()
-            .position(|row| matches!(row, DiffRow::File(header) if named(&header.title)));
+        let file =
+            self.files.iter().position(|file| named(&current_path(&file.old_path, &file.new_path)));
+        let row = file.and_then(|file| {
+            let headers = self.rows.iter().enumerate();
+            headers.filter(|(_, row)| matches!(row, DiffRow::File(_))).nth(file).map(|(row, _)| row)
+        });
         match (row, self.status) {
             (Some(row), _) => FileLocation::Row(row),
             (None, DiffStatus::Loading | DiffStatus::TooLarge) => FileLocation::Pending,

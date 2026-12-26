@@ -1,3 +1,5 @@
+use shared_types::repository_insights::HistorySizeUnavailable;
+
 pub const HISTORY_PURGE_TITLE: &str = "Remove from history";
 pub const HISTORY_PURGE_CLOSE: &str = "Close";
 pub const HISTORY_PURGE_BACK: &str = "Back";
@@ -22,8 +24,29 @@ pub const HISTORY_PURGE_ADD_GITIGNORE: &str = "Add exact paths to the root .giti
 pub const HISTORY_PURGE_SIZE_AUDIT: &str = "Find large files in history";
 pub const HISTORY_PURGE_SIZE_AUDIT_TITLE: &str = "Largest history blobs";
 pub const HISTORY_PURGE_SIZE_AUDIT_EMPTY: &str = "No blobs were found in reachable history.";
-pub const HISTORY_PURGE_SIZE_AUDIT_UNAVAILABLE: &str =
-    "History size audit is unavailable for this repository.";
+pub const fn history_purge_size_unavailable(reason: HistorySizeUnavailable) -> &'static str {
+    match reason {
+        HistorySizeUnavailable::Repository => {
+            "The repository could not be read. Check that its folder still exists and try again."
+        }
+        HistorySizeUnavailable::Head => {
+            "This repository has no commit yet. Make a first commit and try again."
+        }
+        HistorySizeUnavailable::Path => {
+            "A file path in history cannot be shown. Select references without that file."
+        }
+        HistorySizeUnavailable::ScanLimit => {
+            "The history is larger than the audit can scan. Select fewer references."
+        }
+        HistorySizeUnavailable::Shallow => {
+            "This shallow clone lacks older history. Use Fetch full history, then try again."
+        }
+        HistorySizeUnavailable::Changed => "References changed while the audit ran. Run it again.",
+        HistorySizeUnavailable::RemoteSession => {
+            "Not available in a remote session. Run the audit where the repository is stored."
+        }
+    }
+}
 pub const HISTORY_PURGE_SIZE_APPLY: &str = "Add selected paths";
 pub const HISTORY_PURGE_SIZE_FIRST: &str = "first";
 pub const HISTORY_PURGE_SIZE_LAST: &str = "last";

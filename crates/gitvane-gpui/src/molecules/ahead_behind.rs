@@ -25,7 +25,7 @@ pub fn ahead_behind(branch: &FooterBranch) -> Div {
         .truncate()
         .debug_selector(|| FOOTER_SYNC_SELECTOR.to_owned())
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_size(px(theme::TYPE_CAPTION_PX));
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)));
     let counts = if !branch.diverged() {
         base.child(working_tree(branch.changes).truncate())
     } else {

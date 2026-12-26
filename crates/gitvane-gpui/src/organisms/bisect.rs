@@ -227,7 +227,7 @@ pub struct BisectResultProps<'a> {
     pub commit_name: &'a dyn Fn(&str) -> String,
     pub pull_requests: Option<&'a CommitPullRequestsOutcome>,
     pub revert_target: Option<&'a str>,
-    pub revert_confirm: Option<&'a str>,
+    pub revert_confirm: Option<(&'a str, Option<&'a str>)>,
     pub tested_scroll: &'a ScrollHandle,
     pub candidate_scroll: &'a ScrollHandle,
     pub focus: &'a FocusHandle,
@@ -289,7 +289,7 @@ fn candidate_list(
     on_action: &ActionHandler<BisectResultAction>,
 ) -> Div {
     let total = candidates.len();
-    let window = scrolled_rows(scroll, total, theme::ROW_H_PX);
+    let window = scrolled_rows(scroll, total, theme::sized(theme::ROW_H_PX));
     let rows = candidates[window.clone()]
         .iter()
         .map(|sha| {
@@ -312,14 +312,20 @@ fn candidate_list(
         scroll,
         total,
         window,
-        theme::ROW_H_PX,
+        theme::sized(theme::ROW_H_PX),
         rows,
     ))
 }
 
-fn revert_confirm_row(sha: &str, on_action: &ActionHandler<BisectResultAction>) -> Div {
+fn revert_confirm_row(
+    (sha, branch): (&str, Option<&str>),
+    on_action: &ActionHandler<BisectResultAction>,
+) -> Div {
     layout::inline(layout::NORMAL)
-        .child(muted_text(SharedString::from(copy::bisect_revert_confirm_line(&short_oid(sha)))))
+        .child(muted_text(SharedString::from(copy::bisect_revert_confirm_line(
+            &short_oid(sha),
+            branch,
+        ))))
         .child(button(
             ButtonKind::Danger,
             BISECT_REVERT_CONFIRM_ID,
@@ -340,7 +346,7 @@ fn tested_list(
     scroll: &ScrollHandle,
 ) -> Div {
     let total = marks.len();
-    let window = scrolled_rows(scroll, total, theme::ROW_H_PX);
+    let window = scrolled_rows(scroll, total, theme::sized(theme::ROW_H_PX));
     let rows = marks[window.clone()]
         .iter()
         .map(|mark| {
@@ -359,14 +365,14 @@ fn tested_list(
         scroll,
         total,
         window,
-        theme::ROW_H_PX,
+        theme::sized(theme::ROW_H_PX),
         rows,
     ))
 }
 
 fn result_footer(props: &BisectResultProps, on_action: &ActionHandler<BisectResultAction>) -> Div {
-    if let Some(sha) = props.revert_confirm {
-        return modal_footer().child(revert_confirm_row(sha, on_action));
+    if let Some(question) = props.revert_confirm {
+        return modal_footer().child(revert_confirm_row(question, on_action));
     }
     let revert_click = match props.revert_target {
         Some(sha) => action_press(on_action, BisectResultAction::Revert(sha.to_owned())),
@@ -611,15 +617,15 @@ fn bisect_run_progress_body(model: &BisectRunModel) -> Div {
             copy::BISECT_RUN_TESTED_PREFIX,
             progress.tested
         ))))
-        .child(div().h(px(theme::LOG_ROW_PX)).flex_shrink_0().children(progress.steps_left.map(
-            |steps_left| {
+        .child(div().h(px(theme::sized(theme::LOG_ROW_PX))).flex_shrink_0().children(
+            progress.steps_left.map(|steps_left| {
                 muted_text(SharedString::from(format!(
                     "{}{}",
                     copy::BISECT_RUN_STEPS_LEFT_PREFIX,
                     steps_left
                 )))
-            },
-        )))
+            }),
+        ))
         .child(bisect_run_output(model))
 }
 

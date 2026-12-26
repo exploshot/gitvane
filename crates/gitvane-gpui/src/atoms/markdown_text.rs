@@ -149,9 +149,9 @@ fn colour(value: u32) -> Hsla {
 
 fn markdown_heading_style(level: u8) -> StyleRefinement {
     let size_px = match level {
-        1 => theme::MARKDOWN_HEADING_PX,
-        2 => theme::TYPE_TITLE_PX,
-        _ => theme::TYPE_ROW_PRIMARY_PX,
+        1 => theme::sized(theme::MARKDOWN_HEADING_PX),
+        2 => theme::sized(theme::TYPE_TITLE_PX),
+        _ => theme::sized(theme::TYPE_ROW_PRIMARY_PX),
     };
     StyleRefinement::default().text_size(px(size_px))
 }

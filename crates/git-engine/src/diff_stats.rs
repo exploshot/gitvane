@@ -30,7 +30,6 @@ const STATS_COUNT_OVERFLOW: &str = "Diff file count exceeds the supported range"
 const OP_DIFF_OBJECT_SIZE: &str = "diff_count_object_size";
 const OP_DIFF_WORKDIR_SIZE: &str = "diff_count_workdir_size";
 const NON_RELATIVE_STATS_PATH: &str = "Diff path is not relative to the repository root";
-const MISSING_WORKDIR: &str = "Repository has no working directory";
 const INVALID_STATS_ANCESTOR: &str =
     "Diff path has a symlinked or non-directory working directory ancestor";
 const WORKDIR_SIZE_OVERFLOW: &str = "Diff working directory size exceeds the supported range";
@@ -130,7 +129,9 @@ fn workdir_entry_parent(
     if !relative.components().all(|component| matches!(component, Component::Normal(_))) {
         return Err(Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() });
     }
-    let root = repo.workdir().ok_or_else(|| Error::Diff { detail: MISSING_WORKDIR.to_string() })?;
+    let root = repo.workdir().ok_or_else(|| Error::Diff {
+        detail: shared_errors::BARE_REPOSITORY_SENTENCE.to_string(),
+    })?;
     if !root.is_absolute() {
         return Err(Error::Validation { reason: INVALID_STATS_ANCESTOR.to_string() });
     }

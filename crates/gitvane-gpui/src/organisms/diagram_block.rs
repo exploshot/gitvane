@@ -24,7 +24,7 @@ fn positioned_text(top_left: Vertex, size: Vertex, label: String, scale: f32) ->
         .h(px(size.1))
         .items_center()
         .justify_center()
-        .text_size(px(theme::TYPE_ROW_SECONDARY_PX * scale))
+        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX) * scale))
         .whitespace_nowrap()
         .children(
             label.lines().map(|line| {

@@ -303,6 +303,6 @@ async fn forgejo_rerun_of_failed_checks_reruns_the_failed_runs_of_the_head() {
     };
     assert!(detail.contains("1 of 2"), "{detail}");
     assert!(transport.path_and_query(4).contains("status=failure"));
-    assert!(transport.path_and_query(6).ends_with("/actions/runs/9/rerun"));
+    assert!(transport.path_and_query(6).contains("/actions/runs/9/rerun?"));
     transport.assert_exhausted(9);
 }

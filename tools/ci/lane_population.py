@@ -187,7 +187,7 @@ ADDITIONAL_TESTS = (
     ('companion-client', 'host_session', 9),
 )
 TOOLS_CI_TEST_COUNT = 637
-TOOLS_CI_TEST_DIGEST = '533092d35d56a3efbd407ebc0c53c887e0a8cbcac3bc82da375b361156be8ce7'
+TOOLS_CI_TEST_DIGEST = '7483abbb5980c5618c97b2fea6132f75b4a1695fb8b22aed3d7c7ab2cffd0a3a'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_commit_ignores_a_branch_named_like_the_oid',

@@ -657,8 +657,7 @@ pub fn abort_restack<J: StackOperationJournal + ?Sized>(
     for (branch_name, original) in &originals {
         require_tip(&session.repository, branch_name, *original)?;
     }
-    // The journal records Aborted before any backup is deleted,
-    // so a crash during cleanup leaves residue that a retry clears.
+    // Journal-before-delete ordering: crash-safe cleanup, NGG-4248.
     let applied: Vec<u32> = session
         .operation
         .steps
@@ -734,9 +733,7 @@ pub fn require_consumable_restore_point(
             operation_id: operation.id.as_str().to_string(),
         }));
     }
-    // Failed still carries a consumable restore point because
-    // finish() always settles every step before writing one; restore_plan
-    // below refuses on any missing/unsettled entry regardless of state.
+    // Failed has a settled, consumable restore point too; see NGG-4248.
     if !matches!(
         operation.state,
         StackOperationState::Completed | StackOperationState::Failed { .. }
@@ -789,8 +786,7 @@ pub fn restore_stack_backup(
     })
 }
 
-// The explicit, confirmed way out of a partly applied restore —
-// discards a linked worktree's stale tree after checking the caller's path.
+// Discards a worktree's stale tree after path validation; see NGG-4248.
 pub fn refresh_stack_restore_checkouts(
     repo_path: &str,
     validated: &ValidatedStack,
@@ -814,8 +810,7 @@ pub fn refresh_stack_restore_checkouts(
     })
 }
 
-// Refuses rather than silently skipping a restore point that
-// fails to delete; callers decide which operation ids are prune-eligible.
+// Refuses on a point that fails to delete, never skips it; NGG-4248.
 pub fn delete_restore_points(
     repo_path: &str,
     operation_ids: &BTreeSet<String>,
@@ -1026,8 +1021,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         self.pauses.as_slice()
     }
 
-    // A crash after journaling Running but before re-journaling
-    // Paused loses the pause list; durable pause refs rebuild it.
+    // Rebuilds a pause list lost between Running and Paused; NGG-4248.
     fn recovered_pauses(&self) -> Result<Vec<StackPause>, Error> {
         let mut pauses = Vec::new();
         let mut owed = BTreeSet::new();
@@ -1760,8 +1754,7 @@ pub(crate) struct RestoreEntry {
     restacked: Oid,
 }
 
-// A node whose ref a partly applied restore already returned to
-// its restore point, whose worktree may still hold the restacked tree.
+// Refs already restored whose worktree may still hold the old tree; NGG-4248.
 fn stale_restore_tips(plan: &[RestoreEntry]) -> BTreeMap<&str, Oid> {
     plan.iter()
         .filter(|entry| entry.reverted == entry.restored && entry.restacked != entry.restored)
@@ -1789,8 +1782,7 @@ fn restore_moves(plan: &[RestoreEntry]) -> Vec<BranchMove> {
         .collect()
 }
 
-// Listing must refuse the same locked-missing checkouts that
-// restoring would, instead of reporting the point restorable and failing.
+// Mirrors restore's own locked-missing-checkout refusal; see NGG-4248.
 pub(crate) fn require_restore_checkouts_present(
     repo_path: &str,
     plan: &[RestoreEntry],
@@ -1956,8 +1948,7 @@ fn require_backups(
         let original_expected = first_expected_oid(operation, &step.branch_name)?;
         let backup = backup_ref(&operation.id, &step.branch_name);
         let Some(observed) = ref_tip(repository, &backup)? else {
-            // An abort that deleted backups before journaling
-            // Aborted left the branch restored; nothing remains to roll back.
+            // Backups gone, Aborted unjournaled: already restored; NGG-4248.
             if resumption == Resumption::Abort
                 && branch_tip(repository, &step.branch_name)?.to_string() == original_expected
             {

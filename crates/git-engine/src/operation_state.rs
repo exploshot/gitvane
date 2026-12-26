@@ -26,7 +26,7 @@ const SEQUENCER_ABORT_SAFETY_FILE: &str = "abort-safety";
 const SEQUENCER_OPTS_FILE: &str = "opts";
 const STASH_REF: &str = "refs/stash";
 const AUTOSTASH_MESSAGE: &str = "autostash";
-const READ_LIMIT_BYTES: u64 = 1024 * 1024;
+const READ_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
 const COMMENT_BYTE: u8 = b'#';
 const SINGLE_QUOTE: u8 = b'\'';
 const BANG: u8 = b'!';
@@ -108,6 +108,17 @@ pub(crate) fn remove_worktree_ref(
             update.finish()
         }
         Err(error) if error.code() == ErrorCode::NotFound => Ok(()),
+        Err(error) => Err(git_err(OPERATION, error)),
+    }
+}
+
+pub(crate) fn worktree_ref_target(
+    repo: &Repository,
+    name: WorktreeRef,
+) -> Result<Option<Oid>, Error> {
+    match repo.find_reference(name.name()) {
+        Ok(reference) => Ok(reference.target()),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
         Err(error) => Err(git_err(OPERATION, error)),
     }
 }
@@ -343,7 +354,7 @@ impl StateDirectory {
             return Err(Error::Repo {
                 operation: READ_OPERATION,
                 path: Some(path),
-                detail: "state file exceeds the 1 MiB read cap".to_owned(),
+                detail: "state file exceeds the 64 MiB read cap".to_owned(),
             });
         }
         read_optional(&path)
@@ -351,6 +362,18 @@ impl StateDirectory {
 
     pub(crate) fn write(&self, file: &str, bytes: &[u8]) -> Result<(), Error> {
         publish(&self.root.join(file), bytes)
+    }
+
+    pub(crate) fn append(&self, file: &str, bytes: &[u8]) -> Result<(), Error> {
+        let path = self.root.join(file);
+        let mut handle = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(|error| io_error(OPERATION, &path, error))?;
+        std::io::Write::write_all(&mut handle, bytes)
+            .map_err(|error| io_error(OPERATION, &path, error))?;
+        atomic_write::sync_file(&handle).map_err(|error| io_error(OPERATION, &path, error))
     }
 
     pub(crate) fn remove_file(&self, file: &str) -> Result<(), Error> {

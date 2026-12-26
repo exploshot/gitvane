@@ -97,16 +97,21 @@ pub(crate) fn run_hook(
             Ok(Some(PushWarning::IgnoredHook { path: ignored.path.to_string_lossy().into_owned() }))
         }
         HookOutcome::Refused(output) => {
-            let detail = printable(&String::from_utf8_lossy(&output.stderr));
-            Err(rejected(bounded_failure_detail(&[], detail.as_bytes(), HOOK_DETAIL_CHARS)))
+            let stdout = printable(&String::from_utf8_lossy(&output.stdout));
+            let stderr = printable(&String::from_utf8_lossy(&output.stderr));
+            Err(rejected(bounded_failure_detail(
+                stdout.as_bytes(),
+                stderr.as_bytes(),
+                HOOK_DETAIL_CHARS,
+            )))
         }
     }
 }
 
-pub(crate) fn hook_installed(repo: &Repository, name: &str) -> Result<bool, Error> {
-    hooks::hook_installed(
-        repo,
-        crate::GitEnvironmentPolicy::ScrubInherited,
-        HookName::from_file_name(name)?,
-    )
+pub(crate) fn hook_installed(
+    repo: &Repository,
+    environment: crate::GitEnvironmentPolicy,
+    name: &str,
+) -> Result<bool, Error> {
+    hooks::hook_installed(repo, environment, HookName::from_file_name(name)?)
 }

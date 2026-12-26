@@ -1,4 +1,4 @@
-use git2::{Commit, Oid, Repository, Tree};
+use git2::{Commit, Config, ConfigLevel, Oid, Repository, Tree};
 use shared_errors::Error;
 
 use crate::GitEnvironmentPolicy;
@@ -35,19 +35,44 @@ const KNOWN_OPTION_KEYS: &[&str] = &[
     "drop-redundant-commits",
     "gpg-sign",
     "allow-ff",
+    "allow-rerere-auto",
+    "default-msg-cleanup",
 ];
-const KNOWN_STRATEGIES: &[&str] = &["ort", "recursive", "resolve"];
+// NGG-4248: "resolve" refused, not honoured.
+const KNOWN_STRATEGIES: &[&str] = &["ort", "recursive"];
 
-#[derive(Default)]
 pub(crate) struct SequencerOptions {
     pub(crate) record_origin: bool,
     pub(crate) signoff: bool,
     pub(crate) mainline: Option<u32>,
     pub(crate) no_commit: bool,
     pub(crate) allow_empty: bool,
+    pub(crate) allow_empty_message: bool,
     pub(crate) drop_redundant_commits: bool,
     pub(crate) allow_ff: bool,
     pub(crate) merge_options: crate::merge_options::MergeOptions,
+    pub(crate) gpg_sign: Option<String>,
+    pub(crate) allow_rerere_auto: bool,
+    pub(crate) default_msg_cleanup: CleanUp,
+}
+
+impl Default for SequencerOptions {
+    fn default() -> Self {
+        Self {
+            record_origin: false,
+            signoff: false,
+            mainline: None,
+            no_commit: false,
+            allow_empty: false,
+            allow_empty_message: false,
+            drop_redundant_commits: false,
+            allow_ff: false,
+            merge_options: crate::merge_options::MergeOptions::default(),
+            gpg_sign: None,
+            allow_rerere_auto: false,
+            default_msg_cleanup: CleanUp::Whitespace,
+        }
+    }
 }
 
 fn unsupported_option(key: &str) -> Error {
@@ -93,6 +118,16 @@ fn optional_mainline(config: &git2::Config) -> Result<Option<u32>, Error> {
     }
 }
 
+fn cleanup_from_sequencer(value: Option<String>) -> Result<CleanUp, Error> {
+    match value.as_deref() {
+        None | Some("default" | "whitespace") => Ok(CleanUp::Whitespace),
+        Some("verbatim") => Ok(CleanUp::Verbatim),
+        Some("strip") => Ok(CleanUp::Strip),
+        Some("scissors") => Ok(CleanUp::Scissors),
+        Some(_) => Err(invalid_option_value("default-msg-cleanup")),
+    }
+}
+
 pub(crate) fn read_sequencer_options(repo: &Repository) -> Result<SequencerOptions, Error> {
     let path = repo.path().join("sequencer").join("opts");
     if !path.is_file() {
@@ -131,6 +166,8 @@ pub(crate) fn read_sequencer_options(repo: &Repository) -> Result<SequencerOptio
     } else {
         crate::merge_options::parse_strategy_options(strategy_option_tokens.join(" ").as_bytes())?
     };
+    let default_msg_cleanup =
+        cleanup_from_sequencer(optional_string(&config, "options.default-msg-cleanup")?)?;
     Ok(SequencerOptions {
         record_origin: optional_bool(&config, "options.record-origin")?,
         signoff: optional_bool(&config, "options.signoff")?,
@@ -138,8 +175,12 @@ pub(crate) fn read_sequencer_options(repo: &Repository) -> Result<SequencerOptio
         no_commit: optional_bool(&config, "options.no-commit")?,
         allow_empty: optional_bool(&config, "options.allow-empty")?
             || optional_bool(&config, "options.keep-redundant-commits")?,
+        allow_empty_message: optional_bool(&config, "options.allow-empty-message")?,
         drop_redundant_commits: optional_bool(&config, "options.drop-redundant-commits")?,
         allow_ff: optional_bool(&config, "options.allow-ff")?,
+        gpg_sign: optional_string(&config, "options.gpg-sign")?,
+        allow_rerere_auto: optional_bool(&config, "options.allow-rerere-auto")?,
+        default_msg_cleanup,
         merge_options,
     })
 }
@@ -158,6 +199,7 @@ pub(crate) fn run_step(
     oid: Oid,
     options: StepOptions<'_>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
+    on_stop_known: &dyn Fn(Oid) -> Result<(), Error>,
 ) -> Result<StepResult, Error> {
     checkpoint()?;
     let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
@@ -181,21 +223,28 @@ pub(crate) fn run_step(
             theirs: MergeSide { tree: trees.theirs.id(), label: trees.theirs_label.clone() },
             options: options.merge_options.clone(),
         };
-        // A refusal here (e.g. an untracked file in the way) must leave no
-        // CHERRY_PICK_HEAD/REVERT_HEAD behind: git never writes one either
-        // when nothing changed yet (NGG-4248 review D8).
+        // NGG-4248 review D8: no CHERRY_PICK_HEAD/REVERT_HEAD left behind.
         match merge_trees(repo, policy, &request, checkpoint) {
             Ok(merged) => merged,
             Err(error) => return Err(abandon_step(repo, policy, worktree_ref, error)),
         }
     };
-    if let Err(error) = apply_merge(
-        repo,
-        policy,
-        head_commit.id(),
-        &merged,
-        crate::tree_switch::IgnoredFiles::Overwrite,
-    ) {
+    // NGG-4248: stop state recorded before the worktree gets conflict
+    // markers or an empty-pause checkout, not after.
+    let will_pause = !merged.conflicts.is_empty()
+        || (merged.tree == head_commit.tree_id() && !options.allow_empty && !options.drop_empty);
+    if will_pause {
+        on_stop_known(oid)?;
+    }
+    if let Err(error) = with_sequencer_overrides(repo, &options, || {
+        apply_merge(
+            repo,
+            policy,
+            head_commit.id(),
+            &merged,
+            crate::tree_switch::IgnoredFiles::Overwrite,
+        )
+    }) {
         return Err(abandon_step(repo, policy, worktree_ref, error));
     }
     if !merged.conflicts.is_empty() {
@@ -224,7 +273,7 @@ pub(crate) fn run_step(
         return Ok(StepResult::Skipped);
     }
     let draft = step_commit_draft(repo, policy, &commit, &head_commit, &options)?;
-    let written = commit_index(repo, policy, draft)?;
+    let written = with_sequencer_overrides(repo, &options, || commit_index(repo, policy, draft))?;
     Ok(StepResult::Committed(written.oid))
 }
 
@@ -242,8 +291,78 @@ fn commit_empty_step(
     }
     let mut draft = step_commit_draft(repo, policy, commit, head_commit, options)?;
     draft.allow_empty = true;
-    let written = commit_index(repo, policy, draft)?;
+    let written = with_sequencer_overrides(repo, options, || commit_index(repo, policy, draft))?;
     Ok(StepResult::Committed(written.oid))
+}
+
+fn with_sequencer_overrides<T>(
+    repo: &Repository,
+    options: &StepOptions<'_>,
+    run: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    if options.gpg_sign.is_none() && !options.allow_rerere_auto {
+        return run();
+    }
+    let previous = repo.config().map_err(|error| git_err(OPERATION, error))?;
+    let mut contents = config_contents(&previous)?;
+    if let Some(key) = &options.gpg_sign {
+        contents.push_str("[commit]\ngpgSign = true\n");
+        if !key.is_empty() {
+            contents.push_str(&format!("[user]\nsigningKey = \"{}\"\n", config_escape(key)));
+        }
+    }
+    if options.allow_rerere_auto {
+        contents.push_str("[rerere]\nautoUpdate = true\n");
+    }
+    let mut configured = Config::new().map_err(|error| git_err(OPERATION, error))?;
+    configured
+        .add_buffer_with_repo(&contents, ConfigLevel::App, Some(repo))
+        .map_err(|error| git_err(OPERATION, error))?;
+    repo.set_config(&configured).map_err(|error| git_err(OPERATION, error))?;
+    let outcome = run();
+    repo.set_config(&previous).map_err(|error| git_err(OPERATION, error))?;
+    outcome
+}
+
+fn config_escape(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\t', "\\t")
+        .replace('\u{8}', "\\b")
+}
+
+fn config_contents(config: &Config) -> Result<String, Error> {
+    let mut contents = String::new();
+    let mut entries = config.entries(None).map_err(|error| git_err(OPERATION, error))?;
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(|error| git_err(OPERATION, error))?;
+        let name = entry.name().map_err(|error| git_err(OPERATION, error))?;
+        let Some((section, rest)) = name.split_once('.') else {
+            return Err(Error::Validation { reason: "invalid configuration key".to_owned() });
+        };
+        if section.eq_ignore_ascii_case("include") || section.eq_ignore_ascii_case("includeif") {
+            continue;
+        }
+        let (subsection, key) = match rest.rsplit_once('.') {
+            Some((subsection, key)) => (Some(subsection), key),
+            None => (None, rest),
+        };
+        contents.push('[');
+        contents.push_str(section);
+        if let Some(subsection) = subsection {
+            contents.push_str(&format!(" \"{}\"", config_escape(subsection)));
+        }
+        contents.push_str("]\n");
+        contents.push_str(key);
+        if entry.has_value() {
+            let value = entry.value().map_err(|error| git_err(OPERATION, error))?;
+            contents.push_str(&format!(" = \"{}\"", config_escape(value)));
+        }
+        contents.push('\n');
+    }
+    Ok(contents)
 }
 
 fn abandon_step(
@@ -274,11 +393,18 @@ fn step_trees<'repo>(
 ) -> Result<StepTrees<'repo>, Error> {
     let ours = head_commit.tree().map_err(|error| git_err(OPERATION, error))?;
     match action {
-        StepAction::Pick => {
-            if commit.parent_count() != 1 {
-                return Err(Error::Validation { reason: PICK_REQUIRES_SINGLE_PARENT.to_owned() });
-            }
-            let parent = commit.parent(0).map_err(|error| git_err(OPERATION, error))?;
+        StepAction::Pick { mainline } => {
+            let parent = match mainline {
+                Some(value) => mainline_parent(commit, *value)?,
+                None => {
+                    if commit.parent_count() != 1 {
+                        return Err(Error::Validation {
+                            reason: PICK_REQUIRES_SINGLE_PARENT.to_owned(),
+                        });
+                    }
+                    commit.parent(0).map_err(|error| git_err(OPERATION, error))?
+                }
+            };
             Ok(StepTrees {
                 ours,
                 theirs: commit.tree().map_err(|error| git_err(OPERATION, error))?,
@@ -288,7 +414,7 @@ fn step_trees<'repo>(
             })
         }
         StepAction::Revert { mainline } => {
-            let parent = revert_mainline_parent(commit, *mainline)?;
+            let parent = mainline_parent(commit, *mainline)?;
             Ok(StepTrees {
                 ours,
                 theirs: parent.tree().map_err(|error| git_err(OPERATION, error))?,
@@ -300,10 +426,8 @@ fn step_trees<'repo>(
     }
 }
 
-fn revert_mainline_parent<'repo>(
-    commit: &Commit<'repo>,
-    mainline: u32,
-) -> Result<Commit<'repo>, Error> {
+// NGG-4248: shared by cherry-pick -m and revert -m.
+fn mainline_parent<'repo>(commit: &Commit<'repo>, mainline: u32) -> Result<Commit<'repo>, Error> {
     let parent_count = commit.parent_count();
     if mainline == 0 {
         if parent_count != 1 {
@@ -321,10 +445,10 @@ fn revert_mainline_parent<'repo>(
 
 fn step_message(commit: &Commit<'_>, action: &StepAction) -> Result<Vec<u8>, Error> {
     match action {
-        StepAction::Pick => Ok(commit.message_bytes().to_vec()),
+        StepAction::Pick { .. } => Ok(commit.message_bytes().to_vec()),
         StepAction::Revert { mainline } => {
             let parent = if commit.parent_count() > 1 {
-                Some(revert_mainline_parent(commit, *mainline)?)
+                Some(mainline_parent(commit, *mainline)?)
             } else {
                 None
             };
@@ -341,7 +465,7 @@ fn sequenced_message(
 ) -> Result<Vec<u8>, Error> {
     let mut message = step_message(commit, &options.action)?;
     let mut has_trailer = false;
-    if options.record_origin && matches!(options.action, StepAction::Pick) {
+    if options.record_origin && matches!(options.action, StepAction::Pick { .. }) {
         message = with_trailing_newline(message);
         message.push(b'\n');
         message.extend(format!("(cherry picked from commit {})\n", commit.id()).into_bytes());
@@ -373,7 +497,9 @@ fn step_commit_draft<'a>(
 ) -> Result<CommitRequestDraft<'a>, Error> {
     let message = sequenced_message(repo, policy, commit, options)?;
     let (kind, author) = match options.action {
-        StepAction::Pick => (CommitKind::Pick, Some(RawIdentity::from_signature(&commit.author()))),
+        StepAction::Pick { .. } => {
+            (CommitKind::Pick, Some(RawIdentity::from_signature(&commit.author())))
+        }
         StepAction::Revert { .. } => (CommitKind::Revert, None),
     };
     let mut reflog = format!("{}: ", options.reflog).into_bytes();
@@ -384,7 +510,7 @@ fn step_commit_draft<'a>(
         author,
         committer_date: None,
         message,
-        clean_up: CleanUp::Whitespace,
+        clean_up: options.message_cleanup,
         hooks: HookPolicy {
             pre: None,
             prepare: Some(PrepareSource::Message),
@@ -392,7 +518,9 @@ fn step_commit_draft<'a>(
             post_commit: true,
         },
         allow_empty: false,
+        allow_empty_message: options.allow_empty_message,
         reflog,
+        extra_headers: Vec::new(),
     })
 }
 

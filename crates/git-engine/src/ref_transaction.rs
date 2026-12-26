@@ -444,7 +444,7 @@ pub(crate) fn create_branch<'repo>(
         Err(error) if error.code() == ErrorCode::NotFound => {}
         Err(error) => return Err(git_err(HOOK, error)),
     }
-    transaction.set_target(&reference, oid, None, &format!("branch: Created from {oid}"))?;
+    transaction.set_target(&reference, oid, None, format!("branch: Created from {oid}"))?;
     transaction.finish()?;
     repo.find_branch(name, git2::BranchType::Local).map_err(|error| git_err(HOOK, error))
 }

@@ -11,7 +11,6 @@ use crate::GitEnvironmentPolicy;
 use crate::git_environment::optional_config;
 use crate::operation_state::quote_shell;
 use crate::programs::{Invocation, Program, ProgramLimits, SHELL_FLAG, SHELL_PROGRAM, run};
-use crate::repository::git_err;
 
 const OPERATION: &str = "run_merge_driver";
 const TEMP_FILE_PREFIX: &str = ".merge_file_";
@@ -113,8 +112,12 @@ fn substitute(
     Ok(OsString::from_vec(script))
 }
 
-fn recursive_driver(repo: &Repository, name: &str) -> Result<Option<(String, String)>, Error> {
-    let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
+fn recursive_driver(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    name: &str,
+) -> Result<Option<(String, String)>, Error> {
+    let config = crate::caller_config::load(Some(repo), policy)?;
     let value = |key: String| optional_config(config.get_string(&key), OPERATION);
     let Some(replacement) = value(format!("merge.{name}.recursive"))? else {
         return Ok(None);
@@ -133,7 +136,8 @@ pub(crate) fn run_driver(
         Some(directory) => directory,
         None => repo.path(),
     };
-    let replacement = if request.recursive { recursive_driver(repo, request.name)? } else { None };
+    let replacement =
+        if request.recursive { recursive_driver(repo, policy, request.name)? } else { None };
     let (name, command) = match &replacement {
         Some((name, command)) => (name.as_str(), command.as_str()),
         None => (request.name, request.command),

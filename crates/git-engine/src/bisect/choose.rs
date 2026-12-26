@@ -54,9 +54,8 @@ fn nodes(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<Node>, Error> {
     canonical_oid(query.bad, INVALID_RANGE)?;
-    for oid in query.good {
-        canonical_oid(oid, INVALID_RANGE)?;
-    }
+    let good: HashSet<Oid> =
+        query.good.iter().map(|oid| canonical_oid(oid, INVALID_RANGE)).collect::<Result<_, _>>()?;
     super::validate_bisect_paths(query.paths)?;
     let positive = [query.bad.to_owned()];
     let filter = LogFilter::default();
@@ -79,7 +78,7 @@ fn nodes(
     let mut simplified = HashMap::new();
     for (oid, _, parents) in &records {
         checkpoint()?;
-        let (parents, changed) = simplify(repo, *oid, parents, query, &included, &paths)?;
+        let (parents, changed) = simplify(repo, *oid, parents, &good, &included, &paths)?;
         simplified.insert(*oid, (parents, changed));
     }
     let bad = canonical_oid(query.bad, INVALID_RANGE)?;
@@ -112,7 +111,7 @@ fn simplify(
     repo: &Repository,
     oid: Oid,
     parents: &[Oid],
-    query: &BisectRangeQuery<'_>,
+    good: &HashSet<Oid>,
     included: &HashSet<Oid>,
     paths: &Paths,
 ) -> Result<(Vec<Oid>, bool), Error> {
@@ -129,10 +128,7 @@ fn simplify(
             .map_err(|error| git_err(READ_OPERATION, error))?;
         if paths.changed(repo, Some(&old), &tree)? {
             changed = true;
-        } else if included.contains(parent) || {
-            let parent_text = parent.to_string();
-            query.good.contains(&parent_text)
-        } {
+        } else if included.contains(parent) || good.contains(parent) {
             return Ok((vec![*parent], false));
         }
     }
@@ -211,13 +207,14 @@ pub(super) fn choose(
     }
     let Some((_, reaches, _)) = ranked.first() else { return Ok(choice) };
     choice.reaches = *reaches;
-    if ranked.first().is_some_and(|(oid, _, _)| !skipped.contains(oid)) {
+    let skipped_set: HashSet<Oid> = skipped.iter().copied().collect();
+    if ranked.first().is_some_and(|(oid, _, _)| !skipped_set.contains(oid)) {
         choice.next = ranked.first().map(|(oid, _, _)| *oid);
         return Ok(choice);
     }
     let mut available = Vec::new();
     for (oid, _, _) in ranked {
-        if skipped.contains(&oid) {
+        if skipped_set.contains(&oid) {
             choice.tried.push(oid);
         } else {
             available.push(oid);

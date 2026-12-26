@@ -125,6 +125,7 @@ struct PreparedSpawn {
 }
 
 struct SpawnConfig<'a> {
+    role: ProgramRole,
     directory: &'a Path,
     environment: &'a [(&'static str, OsString)],
     has_input: bool,
@@ -144,7 +145,12 @@ fn prepare_command(
         operation: PROGRAM_RUN_OPERATION,
         detail: error.to_string(),
     };
-    select_repository_location_with_optional_worktree(&mut command, repo, policy)?;
+    select_repository_location_with_optional_worktree(
+        &mut command,
+        repo,
+        policy,
+        matches!(config.role, ProgramRole::Hook),
+    )?;
     command.envs(config.environment.iter().map(|(key, value)| (*key, value.as_os_str())));
     command.current_dir(config.directory);
     let (stdout, stdout_stdio, stderr, stderr_stdio) = if config.merge_stdout_into_stderr {
@@ -190,6 +196,7 @@ pub(crate) fn run(
     }
     let (executable, words) = invocation.words();
     let config = SpawnConfig {
+        role,
         directory,
         environment: &environment,
         has_input: input.is_some(),

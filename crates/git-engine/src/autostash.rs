@@ -1,6 +1,12 @@
-use std::{fs, io::ErrorKind, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    fs,
+    io::ErrorKind,
+    os::unix::ffi::OsStrExt,
+    path::{Path, PathBuf},
+};
 
-use git2::{Oid, Repository};
+use git2::{IndexEntryExtendedFlag, Oid, Repository};
 use shared_errors::Error;
 
 use crate::{
@@ -80,8 +86,18 @@ pub(crate) fn create_autostash(
         return Err(failure("resolve index conflicts before creating an autostash"));
     }
     let index_tree = index.write_tree_to(repo).map_err(|error| git_err(OPERATION, error))?;
+    let sparse: BTreeSet<Vec<u8>> = index
+        .iter()
+        .filter(|entry| entry.flags_extended & IndexEntryExtendedFlag::SKIP_WORKTREE.bits() != 0)
+        .map(|entry| entry.path)
+        .collect();
     let worktree = with_clean_filters(repo, policy, || {
-        index.update_all(["*"], None).map_err(|error| git_err(OPERATION, error))?;
+        let mut skip_sparse = |path: &Path, _matched: &[u8]| -> i32 {
+            if sparse.contains(path.as_os_str().as_bytes()) { 1 } else { 0 }
+        };
+        index
+            .update_all(["*"], Some(&mut skip_sparse))
+            .map_err(|error| git_err(OPERATION, error))?;
         index.write_tree_to(repo).map_err(|error| git_err(OPERATION, error))
     })?;
     if index_tree == head.tree_id() && worktree == head.tree_id() {
@@ -90,13 +106,12 @@ pub(crate) fn create_autostash(
     let author = identity(repo, policy, true, None)?;
     let committer = identity(repo, policy, false, None)?;
     let branch = head_name(repo)?;
-    let summary = match head.summary_bytes() {
-        Some(summary) => summary,
-        None => b"",
-    };
     let short = head.as_object().short_id().map_err(|error| git_err(OPERATION, error))?;
-    let short = std::str::from_utf8(&short).map_err(|error| failure(&error.to_string()))?;
-    let description = format!("{short} {}", String::from_utf8_lossy(summary));
+    let short = short.as_str().map_err(|error| git_err(OPERATION, error))?;
+    let description = match head.summary_bytes() {
+        Some(summary) => format!("{short} {}", String::from_utf8_lossy(summary)),
+        None => short.to_owned(),
+    };
     let mut draft = CommitDraft {
         tree: index_tree,
         parents: vec![head.id()],
@@ -111,7 +126,7 @@ pub(crate) fn create_autostash(
     draft.tree = worktree;
     draft.parents.push(index_commit);
     // No trailing newline: matches stash/save.rs and git's own "w" commit
-    // message byte-for-byte (exp-rebasehead/autostash-msg, NGG-4248).
+    // message byte-for-byte (NGG-4248).
     draft.message = format!("On {branch}: {MESSAGE}").into_bytes();
     let stash = write_commit_object(repo, policy, &draft, None)?;
     atomic_write::publish(&to.path(repo), format!("{stash}\n").as_bytes(), true)
@@ -175,15 +190,15 @@ fn restage_originally_staged_paths(
     let diff = repo
         .diff_tree_to_tree(Some(&base_tree), Some(&index_tree), None)
         .map_err(|error| git_err(OPERATION, error))?;
-    let paths: Vec<(PathBuf, bool)> = diff
+    let paths: Vec<PathBuf> = diff
         .deltas()
+        .filter(|delta| delta.status() == git2::Delta::Added)
         .map(|delta| {
-            let path = delta
+            delta
                 .new_file()
                 .path()
-                .or_else(|| delta.old_file().path())
-                .ok_or_else(|| failure("staged autostash delta has no path"))?;
-            Ok((path.to_path_buf(), delta.status() == git2::Delta::Deleted))
+                .map(Path::to_path_buf)
+                .ok_or_else(|| failure("staged autostash delta has no path"))
         })
         .collect::<Result<_, Error>>()?;
     if paths.is_empty() {
@@ -191,12 +206,8 @@ fn restage_originally_staged_paths(
     }
     with_clean_filters(repo, policy, || {
         let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
-        for (path, deleted) in &paths {
-            if *deleted {
-                let _ = index.remove_path(path);
-            } else {
-                index.add_path(path).map_err(|error| git_err(OPERATION, error))?;
-            }
+        for path in &paths {
+            index.add_path(path).map_err(|error| git_err(OPERATION, error))?;
         }
         index.write().map_err(|error| git_err(OPERATION, error))
     })

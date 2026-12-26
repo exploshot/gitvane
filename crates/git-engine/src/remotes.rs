@@ -164,6 +164,7 @@ const REMOVE_COMMAND: &str = "remove";
 const RENAME_COMMAND: &str = "rename";
 const REMOTE_MISSING_EXIT: u8 = 2;
 const CONFIG_VALUES_PATTERN: &str = ".*";
+const NEVER_MATCHES_PATTERN: &str = "$^";
 
 const MAX_REMOTE_SHOW_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 const REMOTE_SHOW_TIMEOUT: Duration = Duration::from_secs(30);
@@ -554,12 +555,10 @@ fn edit_remote_config(path: &std::path::Path, old: &str, new: Option<&str>) -> R
         for value in config_values(&config, &key)? {
             if value.contains(&old_destination) {
                 let pattern = format!("^{}$", regex::escape(&value));
+                config.remove_multivar(&key, &pattern).map_err(remote_mutation_fault)?;
+                let replacement = value.replace(&old_destination, &new_destination);
                 config
-                    .set_multivar(
-                        &key,
-                        &pattern,
-                        &value.replace(&old_destination, &new_destination),
-                    )
+                    .set_multivar(&key, NEVER_MATCHES_PATTERN, &replacement)
                     .map_err(remote_mutation_fault)?;
             }
         }

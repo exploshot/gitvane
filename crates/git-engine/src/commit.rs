@@ -8,7 +8,6 @@ use crate::commit_writer::{
     REBASE_MERGE_DIRECTORY, RawIdentity, commit_index_at,
 };
 use crate::git_environment::GitEnvironmentPolicy;
-use crate::log_text::decode_bytes;
 use crate::programs::hooks::HookName;
 use crate::repository::{git_err, open_repository};
 
@@ -159,20 +158,16 @@ fn picked_author(
     match crate::caller_config::signature(repo, environment, true) {
         Ok(configured)
             if configured.name_bytes() == requested.name_bytes()
-                && configured.email_bytes() == requested.email_bytes() => {}
-        Err(error) if error.code() != ErrorCode::NotFound => {
-            return Err(git_err(COMMIT_STATE, error));
+                && configured.email_bytes() == requested.email_bytes() =>
+        {
+            RawIdentity::from_commit_author_utf8(picked)
         }
-        Ok(_) | Err(_) => return Ok(RawIdentity::from_signature(requested)),
-    }
-    let mut author = RawIdentity::from_signature(&picked.author());
-    let encoding = picked.message_encoding().map_err(|error| git_err(COMMIT_STATE, error))?;
-    if encoding.is_some() {
-        for value in [&mut author.name, &mut author.email] {
-            *value = decode_bytes(value, encoding).into_owned().into_bytes();
+        Ok(_) => Ok(RawIdentity::from_signature(requested)),
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            Ok(RawIdentity::from_signature(requested))
         }
+        Err(error) => Err(git_err(COMMIT_STATE, error)),
     }
-    Ok(author)
 }
 
 fn write_commit(
@@ -223,7 +218,7 @@ fn write_commit(
         CommitKind::New
     };
     let mut author = match (&head, &picked) {
-        (Some(head), _) if amend => RawIdentity::from_signature(&head.author()),
+        (Some(head), _) if amend => RawIdentity::from_commit_author_utf8(head)?,
         (_, Some(picked)) => picked_author(&repo, &signature, picked, environment)?,
         _ => RawIdentity::from_signature(&signature),
     };
@@ -247,7 +242,9 @@ fn write_commit(
                 post_commit: true,
             },
             allow_empty: false,
+            allow_empty_message: false,
             reflog: Vec::new(),
+            extra_headers: Vec::new(),
         },
         snapshot,
     )?;

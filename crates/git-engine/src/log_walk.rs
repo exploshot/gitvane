@@ -203,8 +203,9 @@ impl<'a> LogWalker<'a> {
             emitted: Vec::new(),
         };
         if first_parent && !bottom.is_empty() {
+            // NGG-4248 Medium 2: exclusion floods full ancestry, not just
+            // the first-parent line.
             let mut hidden = repo.revwalk().map_err(|error| git_err(LOG_OPERATION, error))?;
-            hidden.simplify_first_parent().map_err(|error| git_err(LOG_OPERATION, error))?;
             for oid in &bottom {
                 hidden.push(*oid).map_err(|error| git_err(LOG_OPERATION, error))?;
             }

@@ -1,6 +1,9 @@
 use git2::Commit;
 use shared_errors::Error;
 
+use crate::repository::git_err;
+
+const OPERATION: &str = "sequencer_messages";
 const REVERT_OPEN: &str = "Revert \"";
 const REAPPLY_OPEN: &str = "Reapply \"";
 const QUOTE_CLOSE: &str = "\"";
@@ -12,13 +15,20 @@ pub(crate) fn short_oid(oid: git2::Oid) -> String {
     oid.to_string().chars().take(SHORT_LEN).collect()
 }
 
+fn abbreviated(commit: &Commit<'_>) -> Result<String, Error> {
+    let short = commit.as_object().short_id().map_err(|error| git_err(OPERATION, error))?;
+    short.as_str().map(str::to_owned).map_err(|error| git_err(OPERATION, error))
+}
+
 fn subject_line(commit: &Commit<'_>) -> Result<String, Error> {
-    Ok(String::from_utf8_lossy(&crate::commit_message::reflog_subject(commit.message_bytes()))
+    let encoding = commit.message_encoding().map_err(|error| git_err(OPERATION, error))?;
+    let decoded = crate::log_text::decode_bytes(commit.message_bytes(), encoding);
+    Ok(String::from_utf8_lossy(&crate::commit_message::reflog_subject(decoded.as_bytes()))
         .into_owned())
 }
 
 pub(super) fn commit_label(commit: &Commit<'_>) -> Result<String, Error> {
-    Ok(format!("{} ({})", short_oid(commit.id()), subject_line(commit)?))
+    Ok(format!("{} ({})", abbreviated(commit)?, subject_line(commit)?))
 }
 
 pub(super) fn parent_label(commit: &Commit<'_>) -> Result<String, Error> {

@@ -10,14 +10,12 @@ use crate::GitEnvironmentPolicy;
 use crate::programs::{Invocation, Program, ProgramLimits, run};
 use crate::repository::git_err;
 use crate::signing::{
-    COMMIT_KEY, FORMAT_KEY, KEY_KEY, OPENPGP, PROGRAM_KEY, SSH, SSH_PROGRAM_KEY, TAG_KEY, X509,
+    COMMIT_KEY, FORMAT_KEY, KEY_KEY, OPENPGP, OPENPGP_PROGRAM_KEY, PROGRAM_KEY, SSH,
+    SSH_DEFAULT_KEY_COMMAND, SSH_PROGRAM_KEY, TAG_KEY, X509, X509_PROGRAM_KEY,
 };
 
 const OPERATION: &str = "sign_payload";
 const CONFIG_OPERATION: &str = "read_signing_configuration";
-const OPENPGP_PROGRAM_KEY: &str = "gpg.openpgp.program";
-const X509_PROGRAM_KEY: &str = "gpg.x509.program";
-const SSH_DEFAULT_KEY_COMMAND_KEY: &str = "gpg.ssh.defaultKeyCommand";
 const DEFAULT_OPENPGP_PROGRAM: &str = "gpg";
 const DEFAULT_X509_PROGRAM: &str = "gpgsm";
 const DEFAULT_SSH_PROGRAM: &str = "ssh-keygen";
@@ -114,7 +112,7 @@ impl Signer {
         };
         let key = match (configured_key, format) {
             (Some(key), _) => SigningKey::Configured(key),
-            (None, SigningFormat::Ssh) => match optional(config, SSH_DEFAULT_KEY_COMMAND_KEY)? {
+            (None, SigningFormat::Ssh) => match optional(config, SSH_DEFAULT_KEY_COMMAND)? {
                 Some(command) if !command.is_empty() => SigningKey::DefaultCommand(command),
                 _ => return Err(Error::Signing { detail: NO_SSH_SIGNING_KEY.to_owned() }),
             },
@@ -159,7 +157,7 @@ impl Signer {
                     policy,
                     Program {
                         role: ProgramRole::Signer,
-                        configured_by: SSH_DEFAULT_KEY_COMMAND_KEY.to_owned(),
+                        configured_by: SSH_DEFAULT_KEY_COMMAND.to_owned(),
                         invocation: Invocation::Shell { script: command, arguments: Vec::new() },
                         directory,
                         environment: Vec::new(),
@@ -174,7 +172,7 @@ impl Signer {
                 )?;
                 if !output.status.success() {
                     return Err(Error::SigningFailed {
-                        program: SSH_DEFAULT_KEY_COMMAND_KEY.to_owned(),
+                        program: SSH_DEFAULT_KEY_COMMAND.to_owned(),
                         detail: String::from_utf8_lossy(&output.stderr).into_owned(),
                     });
                 }

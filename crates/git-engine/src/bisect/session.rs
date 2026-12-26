@@ -235,12 +235,14 @@ fn mark(
     } else {
         format!("{REF_PREFIX}{term}-{oid}")
     };
-    set_ref(repo, &name, oid, environment)?;
     let mut log = entry(repo, term, oid)?;
     if log_command {
         log.extend(format!("git bisect {term} {oid}\n").as_bytes());
     }
-    append(repo, &log)
+    // NGG-4248 Low 3: validated before the ref write, not after.
+    let prepared = prepared_log(repo, &log)?;
+    set_ref(repo, &name, oid, environment)?;
+    write(repo, LOG, &prepared)
 }
 
 fn entry(repo: &Repository, label: &str, oid: Oid) -> Result<Vec<u8>, Error> {
@@ -279,6 +281,13 @@ fn switch_head(
             .ok_or_else(|| invalid("HEAD is not a local branch"))?
             .to_owned()
     };
+    // NGG-4248 Low 1: locked and compared before switch_tree writes.
+    let mut transaction = crate::ref_transaction::transaction(repo, environment, OPERATION)?;
+    transaction.lock_ref("HEAD")?;
+    let locked = repo.refname_to_id("HEAD").map_err(|error| git_err(OPERATION, error))?;
+    if locked != previous {
+        return Err(Error::Bisect { reason: BisectRejection::CommitMoved });
+    }
     let from = repo.find_commit(previous).map_err(|error| git_err(OPERATION, error))?.tree_id();
     let to = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?.tree_id();
     crate::tree_switch::switch_tree(
@@ -297,12 +306,6 @@ fn switch_head(
         other => invalid(&other.to_string()),
     })?;
     let signature = crate::operation_state::reflog_identity(repo, environment)?;
-    let mut transaction = crate::ref_transaction::transaction(repo, environment, OPERATION)?;
-    transaction.lock_ref("HEAD")?;
-    let locked = repo.refname_to_id("HEAD").map_err(|error| git_err(OPERATION, error))?;
-    if locked != previous {
-        return Err(Error::Bisect { reason: BisectRejection::CommitMoved });
-    }
     let message = format!("checkout: moving from {previous_name} to {expression}");
     match branch {
         Some(name) => transaction.set_symbolic_target("HEAD", name, Some(&signature), &message)?,
@@ -348,15 +351,30 @@ pub(super) fn reset(
         let target = if target_head { Some("HEAD".to_owned()) } else { read_text(repo, START)? };
         if let Some(target) = target {
             let target = target.trim();
-            let oid = crate::revision::revparse_peeled(repo, target, ObjectType::Commit)?.id();
             let name = format!("{BRANCH_PREFIX}{target}");
-            let branch = match repo.find_reference(&name) {
-                Ok(_) if target != "HEAD" => Some(name.as_str()),
-                Ok(_) => None,
-                Err(error) if error.code() == ErrorCode::NotFound => None,
-                Err(error) => return Err(git_err(operation, error)),
+            // NGG-4248 Medium 3: branch before tag, matching git checkout.
+            let (oid, branch) = if target != "HEAD" {
+                match repo.find_reference(&name) {
+                    Ok(reference) => {
+                        let oid = reference
+                            .peel_to_commit()
+                            .map_err(|error| git_err(operation, error))?
+                            .id();
+                        (oid, Some(name.clone()))
+                    }
+                    Err(error) if error.code() == ErrorCode::NotFound => {
+                        let oid =
+                            crate::revision::revparse_peeled(repo, target, ObjectType::Commit)?
+                                .id();
+                        (oid, None)
+                    }
+                    Err(error) => return Err(git_err(operation, error)),
+                }
+            } else {
+                let oid = crate::revision::revparse_peeled(repo, target, ObjectType::Commit)?.id();
+                (oid, None)
             };
-            switch_head(repo, oid, branch, target, environment)?;
+            switch_head(repo, oid, branch.as_deref(), target, environment)?;
         }
     }
     let mut names = Vec::new();
@@ -425,19 +443,20 @@ fn write(repo: &Repository, name: &str, content: &[u8]) -> Result<(), Error> {
     result.map_err(|error| invalid(&error.to_string()))
 }
 
-fn append(repo: &Repository, content: &[u8]) -> Result<(), Error> {
-    let Some(mut log) = read::read_bounded_bisect_file(repo, LOG, read::BISECT_LOG_MAX_BYTES)?
-    else {
-        if content.len() as u64 > read::BISECT_LOG_MAX_BYTES {
-            return Err(invalid("BISECT_LOG exceeds the bounded read limit"));
-        }
-        return write(repo, LOG, content);
+fn prepared_log(repo: &Repository, content: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut log = match read::read_bounded_bisect_file(repo, LOG, read::BISECT_LOG_MAX_BYTES)? {
+        Some(existing) => existing,
+        None => Vec::new(),
     };
     log.extend(content);
     if log.len() as u64 > read::BISECT_LOG_MAX_BYTES {
         return Err(invalid("BISECT_LOG exceeds the bounded read limit"));
     }
-    write(repo, LOG, &log)
+    Ok(log)
+}
+
+fn append(repo: &Repository, content: &[u8]) -> Result<(), Error> {
+    write(repo, LOG, &prepared_log(repo, content)?)
 }
 
 fn remove_file(repo: &Repository, name: &str) -> Result<(), Error> {

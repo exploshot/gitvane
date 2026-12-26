@@ -24,6 +24,16 @@ const TAG_REFERENCE_PREFIX: &str = "refs/tags/";
 const UNEXPECTED_TAG_REFERENCE: &str = "tag listing returned a reference outside refs/tags";
 const MAX_LIST_TAG_COUNT: usize = 100_000;
 const MAX_LIST_TAG_BYTES: usize = 4 * 1024 * 1024;
+const EDITOR_VARIABLE: &str = "GIT_EDITOR";
+const VISUAL_VARIABLE: &str = "VISUAL";
+const EDITOR_FALLBACK_VARIABLE: &str = "EDITOR";
+const EDITOR_CONFIG_KEY: &str = "core.editor";
+const DEFAULT_EDITOR: &str = "vi";
+const TAG_EDIT_MESSAGE_FILE: &str = "TAG_EDITMSG";
+const TAG_MESSAGE_EMPTY: &str = "tag message is empty";
+const EDITOR_SHELL: &str = "sh";
+const EDITOR_SHELL_FLAG: &str = "-c";
+const EDITOR_FAILED: &str = "the tag message editor exited with a failure";
 
 pub fn list_tags(repo_path: &str, environment: GitEnvironmentPolicy) -> Result<Vec<String>, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
@@ -124,39 +134,31 @@ pub fn create_tag(
     environment: GitEnvironmentPolicy,
 ) -> Result<TagCreateOutcome, Error> {
     validated_tag_name(&request.tag_name)?;
-    if request.sign && request.annotation.is_none() {
-        return Err(Error::Validation { reason: SIGNED_TAG_REQUIRES_MESSAGE.to_string() });
-    }
     let change = OpenChange::begin(CREATE_TAG)?;
     let repo = crate::caller_config::open(repo_path, environment)?;
     let target_oid = validated_oid(&request.target_oid)?;
     let target_object =
         resolve_tag_target(&repo, &request.tag_name, &request.target_oid, target_oid)?;
-
-    let sign = request.sign
-        || signing_wanted(
-            &repo.config().map_err(|error| git_err(CREATE_TAG, error))?,
-            SignedObject::Tag,
-        )?;
+    let config = repo.config().map_err(|error| git_err(CREATE_TAG, error))?;
+    let sign = request.sign || signing_wanted(&config, SignedObject::Tag)?;
     ensure_tag_absent(&repo, &request.tag_name)?;
-    if sign && request.annotation.is_none() {
-        return Err(Error::Validation { reason: SIGNED_TAG_REQUIRES_MESSAGE.to_owned() });
-    }
-    let oid = match &request.annotation {
+    let annotation_message = match &request.annotation {
+        Some(annotation) => Some(validated_tag_message(&annotation.message)?.to_owned()),
+        None if sign && environment == GitEnvironmentPolicy::HonourCaller => {
+            Some(edited_tag_message(&repo, environment, &config, &request.tag_name)?)
+        }
+        None if sign => {
+            return Err(Error::Validation { reason: SIGNED_TAG_REQUIRES_MESSAGE.to_owned() });
+        }
+        None => None,
+    };
+    let oid = match annotation_message {
         None => target_object.id(),
-        Some(annotation) => {
-            let message = validated_tag_message(&annotation.message)?;
-            let clean_up = match environment {
-                GitEnvironmentPolicy::ScrubInherited => crate::commit_writer::CleanUp::Whitespace,
-                GitEnvironmentPolicy::HonourCaller => crate::commit_writer::CleanUp::Strip,
-            };
+        Some(message) => {
             let message = crate::commit_message::clean_message(
                 message.as_bytes(),
-                clean_up,
-                &crate::commit_writer::comment_string(
-                    &repo.config().map_err(|error| git_err(CREATE_TAG, error))?,
-                    message.as_bytes(),
-                )?,
+                crate::commit_writer::CleanUp::Strip,
+                &crate::commit_writer::comment_string(&config, message.as_bytes())?,
             );
             let tagger = crate::commit_writer::identity(&repo, environment, false, None)?;
             crate::tag_writer::write_tag_object(
@@ -178,7 +180,7 @@ pub fn create_tag(
         &reference,
         oid,
         None,
-        &format!("tag: tagging {}", target_object.id()),
+        format!("tag: tagging {}", target_object.id()),
     )?;
     transaction.finish()?;
     change.complete();
@@ -229,4 +231,68 @@ fn validated_tag_message(message: &str) -> Result<&str, Error> {
         return Err(Error::Validation { reason: TAG_MESSAGE_TOO_LONG.to_string() });
     }
     Ok(message)
+}
+
+fn edited_tag_message(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    config: &git2::Config,
+    tag_name: &str,
+) -> Result<String, Error> {
+    let failed = |detail: String| Error::Git { operation: CREATE_TAG, detail };
+    let path = repo.path().join(TAG_EDIT_MESSAGE_FILE);
+    let template = format!(
+        "\n#\n# Write a message for tag:\n#   {tag_name}\n# Lines starting with '#' will be ignored.\n"
+    );
+    std::fs::write(&path, &template).map_err(|error| failed(error.to_string()))?;
+    let editor = resolve_editor(config, environment)?;
+    let mut script = editor.into_bytes();
+    script.push(b' ');
+    script.extend(crate::operation_state::quote_shell(path.as_os_str().as_encoded_bytes()));
+    let script = String::from_utf8_lossy(&script).into_owned();
+    let status = shared_types::child_environment::command(EDITOR_SHELL)
+        .arg(EDITOR_SHELL_FLAG)
+        .arg(&script)
+        .current_dir(repo.path())
+        .status()
+        .map_err(|error| failed(error.to_string()))?;
+    if !status.success() {
+        return Err(Error::Validation { reason: EDITOR_FAILED.to_owned() });
+    }
+    let edited = std::fs::read(&path).map_err(|error| failed(error.to_string()))?;
+    let comment = crate::commit_writer::comment_string(config, &edited)?;
+    let message = crate::commit_message::clean_message(
+        &edited,
+        crate::commit_writer::CleanUp::Strip,
+        &comment,
+    );
+    if message.is_empty() {
+        return Err(Error::Validation { reason: TAG_MESSAGE_EMPTY.to_owned() });
+    }
+    let message = String::from_utf8(message)
+        .map_err(|_| Error::Validation { reason: INVALID_TAG_MESSAGE.to_owned() })?;
+    validated_tag_message(&message)?;
+    Ok(message)
+}
+
+fn resolve_editor(
+    config: &git2::Config,
+    environment: GitEnvironmentPolicy,
+) -> Result<String, Error> {
+    if environment == GitEnvironmentPolicy::HonourCaller
+        && let Ok(value) = std::env::var(EDITOR_VARIABLE)
+    {
+        return Ok(value);
+    }
+    if let Some(value) = crate::commit_writer::optional(config, EDITOR_CONFIG_KEY)? {
+        return Ok(value);
+    }
+    if environment == GitEnvironmentPolicy::HonourCaller {
+        for variable in [VISUAL_VARIABLE, EDITOR_FALLBACK_VARIABLE] {
+            if let Ok(value) = std::env::var(variable) {
+                return Ok(value);
+            }
+        }
+    }
+    Ok(DEFAULT_EDITOR.to_owned())
 }

@@ -258,6 +258,106 @@ fn build_case(path: &Path, case: &str) {
             real_git(path, &["mv", "olddir", "newdir"]);
             real_git(path, &["commit", "-qm", "main renames olddir to newdir"]);
         }
+        "mode-and-edit-mixed" => {
+            commit_file(
+                path,
+                "a.sh",
+                "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10\n",
+                "base",
+            );
+            real_git(path, &["branch", "topic"]);
+            real_git(path, &["checkout", "-q", "topic"]);
+            commit_file(
+                path,
+                "a.sh",
+                "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10-topic\n",
+                "topic edits line 10",
+            );
+            real_git(path, &["checkout", "-q", "main"]);
+            make_executable(&path.join("a.sh"));
+            real_git(path, &["add", "a.sh"]);
+            real_git(path, &["commit", "-qam", "main chmod+x and edits line 1"]);
+            commit_file(
+                path,
+                "a.sh",
+                "line1-main\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10\n",
+                "main edits line 1",
+            );
+        }
+        "same-directory-rename-no-conflict" => {
+            fs::create_dir_all(path.join("src")).expect("make src dir");
+            fs::write(path.join("src/foo.rs"), "a\n").expect("write src file");
+            real_git(path, &["add", "."]);
+            real_git(path, &["commit", "-qm", "base"]);
+            real_git(path, &["branch", "topic"]);
+            real_git(path, &["checkout", "-q", "topic"]);
+            fs::write(path.join("src/new.rs"), "new\n").expect("write topic file");
+            real_git(path, &["add", "."]);
+            real_git(path, &["commit", "-qm", "topic adds src/new.rs"]);
+            real_git(path, &["checkout", "-q", "main"]);
+            real_git(path, &["mv", "src/foo.rs", "src/bar.rs"]);
+            real_git(path, &["commit", "-qm", "main renames foo.rs to bar.rs within src"]);
+        }
+        "partial-directory-move-no-conflict" => {
+            fs::create_dir_all(path.join("src")).expect("make src dir");
+            fs::write(path.join("src/a.txt"), "a\n").expect("write a");
+            fs::write(path.join("src/b.txt"), "b\n").expect("write b");
+            fs::write(path.join("src/c.txt"), "c\n").expect("write c");
+            real_git(path, &["add", "."]);
+            real_git(path, &["commit", "-qm", "base"]);
+            real_git(path, &["branch", "topic"]);
+            real_git(path, &["checkout", "-q", "topic"]);
+            fs::write(path.join("src/new.txt"), "new\n").expect("write topic file");
+            real_git(path, &["add", "."]);
+            real_git(path, &["commit", "-qm", "topic adds src/new.txt"]);
+            real_git(path, &["checkout", "-q", "main"]);
+            fs::create_dir_all(path.join("dest")).expect("make dest dir");
+            real_git(path, &["mv", "src/a.txt", "dest/a.txt"]);
+            real_git(path, &["mv", "src/b.txt", "dest/b.txt"]);
+            real_git(path, &["commit", "-qm", "main moves a.txt and b.txt, c.txt stays"]);
+        }
+        "gitlink-add-with-unrelated-rename" => {
+            commit_file(path, "old.txt", "line one\nline two\nline three\n", "base");
+            let gitlink_oid = real_git(path, &["rev-parse", "HEAD"]);
+            real_git(path, &["branch", "topic"]);
+            real_git(path, &["checkout", "-q", "topic"]);
+            real_git(path, &["mv", "old.txt", "new.txt"]);
+            real_git(path, &["commit", "-qm", "topic renames old.txt"]);
+            real_git(path, &["checkout", "-q", "main"]);
+            fs::write(
+                path.join(".gitmodules"),
+                "[submodule \"dep\"]\n\tpath = dep\n\turl = ./dep\n",
+            )
+            .expect("write gitmodules");
+            real_git(
+                path,
+                &["update-index", "--add", "--cacheinfo", &format!("160000,{gitlink_oid},dep")],
+            );
+            real_git(path, &["add", ".gitmodules"]);
+            real_git(path, &["commit", "-qm", "main adds a gitlink"]);
+        }
+        "assume-unchanged-dirty-is-ignored" => {
+            commit_file(path, "keep.txt", "keep\n", "base keep");
+            real_git(path, &["branch", "topic"]);
+            real_git(path, &["checkout", "-q", "topic"]);
+            commit_file(path, "topic.txt", "topic\n", "topic adds file");
+            real_git(path, &["checkout", "-q", "main"]);
+            commit_file(path, "main.txt", "main\n", "main adds file");
+            real_git(path, &["update-index", "--assume-unchanged", "keep.txt"]);
+            fs::write(path.join("keep.txt"), "dirty-assume-unchanged\n")
+                .expect("dirty the assume-unchanged file");
+        }
+        "ignored-file-is-overwritten" => {
+            commit_file(path, "common.txt", "base\n", "base");
+            real_git(path, &["branch", "topic"]);
+            real_git(path, &["checkout", "-q", "topic"]);
+            commit_file(path, "ignored.txt", "added-by-topic\n", "topic adds ignored.txt");
+            real_git(path, &["checkout", "-q", "main"]);
+            commit_file(path, "common.txt", "main-change\n", "main edits common.txt");
+            fs::write(path.join(".gitignore"), "ignored.txt\n").expect("write gitignore");
+            fs::write(path.join("ignored.txt"), "local-ignored-content\n")
+                .expect("write ignored local file");
+        }
         "binary-conflict" => {
             fs::write(path.join("data.bin"), [0u8, 1, 2, 3, 255]).expect("write base binary");
             real_git(path, &["add", "."]);
@@ -299,6 +399,12 @@ const CASES: &[&str] = &[
     "ancestor-up-to-date",
     "mode-and-content-clean",
     "directory-rename-conflict",
+    "mode-and-edit-mixed",
+    "same-directory-rename-no-conflict",
+    "partial-directory-move-no-conflict",
+    "gitlink-add-with-unrelated-rename",
+    "assume-unchanged-dirty-is-ignored",
+    "ignored-file-is-overwritten",
 ];
 
 #[test]
@@ -379,7 +485,7 @@ impl Prng {
 }
 
 const RANDOM_SEED: u64 = 0x5EED_F00D_1234_5678;
-const RANDOM_PAIR_COUNT: u64 = 24;
+const RANDOM_PAIR_COUNT: u64 = 48;
 
 struct RandomPlan {
     files: Vec<String>,
@@ -411,6 +517,9 @@ fn apply_random_plan(path: &Path, plan: &RandomPlan) {
     for (index, token) in &plan.topic_edits {
         let file = &plan.files[*index];
         fs::write(path.join(file), format!("topic-{token}\n")).expect("write topic edit");
+        if token % 5 == 0 {
+            make_executable(&path.join(file));
+        }
         real_git(path, &["add", "--", file]);
         real_git(path, &["commit", "-qm", &format!("topic edits {file}")]);
     }
@@ -418,6 +527,9 @@ fn apply_random_plan(path: &Path, plan: &RandomPlan) {
     for (index, token) in &plan.main_edits {
         let file = &plan.files[*index];
         fs::write(path.join(file), format!("main-{token}\n")).expect("write main edit");
+        if token % 7 == 0 {
+            make_executable(&path.join(file));
+        }
         real_git(path, &["add", "--", file]);
         real_git(path, &["commit", "-qm", &format!("main edits {file}")]);
     }

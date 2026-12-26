@@ -45,13 +45,8 @@ fn abort_merge_allows_a_genuine_case_only_rename_with_ignorecase() {
     assert!(!temp.path().join("readme.md").exists());
 }
 
-// Real git (git 2.54.0) never refuses here: a case-sensitive disk writes
-// "File.txt" and "file.txt" through distinct exact-byte paths regardless of
-// core.ignorecase, so `git merge --abort` cannot lose either one. Proof:
-// ~/privat/ngg-wt/logs/exp-caseonly7 (dual real conflict on both names,
-// `git merge --abort` exits 0, both files restored correctly). A refusal
-// here (786dcc1580) does not exist on main and broke a thing that works
-// today; removed rather than given a different reason. See NGG-4248.
+// libgit2's ignore_case index flag conflates these two exact-byte paths in
+// a batched checkout_tree, dropping one; see NGG-4248 (review B/D new H5).
 #[test]
 fn abort_merge_restores_pre_existing_case_colliding_files_on_a_case_sensitive_disk() {
     let (temp, repo) = test_support::repository();

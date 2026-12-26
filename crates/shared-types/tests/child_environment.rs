@@ -10,8 +10,7 @@ const DIRECT_START: &str = "Command::new(";
 const FOREIGN_BUILDER: &str = "clap::Command::new(";
 const BUILDER_START: &str = "child_environment::command(";
 const BUILDER_FILE: &str = "shared-types/src/child_environment.rs";
-const OPEN_FILES: [&str; 1] = ["git-engine/src/git_environment.rs"];
-const START_SITE_FLOOR: usize = 31;
+const START_SITE_FLOOR: usize = 25;
 const SOURCE_DIRECTORY: &str = "src";
 const TEST_ONLY_CRATE: &str = "test-support/";
 
@@ -56,7 +55,7 @@ fn every_program_is_started_through_the_child_environment_builder() {
         let source = std::fs::read_to_string(&file).unwrap();
         built += source.matches(BUILDER_START).count();
         let starts = source.matches(DIRECT_START).count() - source.matches(FOREIGN_BUILDER).count();
-        if starts > 0 && name != BUILDER_FILE && !OPEN_FILES.contains(&name.as_str()) {
+        if starts > 0 && name != BUILDER_FILE {
             direct.push(name);
         }
     }

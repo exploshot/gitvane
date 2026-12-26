@@ -268,8 +268,10 @@ static int dup_reflog(git_reflog **out, const git_reflog *in, git_pool *pool)
 		git_oid_cpy(&tgt->oid_old, &src->oid_old);
 		git_oid_cpy(&tgt->oid_cur, &src->oid_cur);
 
-		tgt->msg = git_pool_strdup(pool, src->msg);
-		GIT_ERROR_CHECK_ALLOC(tgt->msg);
+		/* see NGG-4248: a reflog entry's message may be legitimately NULL */
+		tgt->msg = git_pool_strdup_safe(pool, src->msg);
+		if (src->msg != NULL)
+			GIT_ERROR_CHECK_ALLOC(tgt->msg);
 
 		if (git_signature__pdup(&tgt->committer, src->committer, pool) < 0)
 			return -1;

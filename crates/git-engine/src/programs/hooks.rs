@@ -24,7 +24,6 @@ const HOOK_SECTION: &str = "hook.";
 const HOOK_COMMAND_KEY: &str = "command";
 const HOOK_EVENT_KEY: &str = "event";
 const HOOK_ENABLED_KEY: &str = "enabled";
-const UNNAMED_HOOK: &str = "";
 const START_FAILURE_STATUS: i32 = 1 << 8;
 const UNKNOWN_HOOK: &str = "the hook name is not known to Git";
 const HOOK_OUTPUT_LIMIT_BYTES: usize = 1024 * 1024;
@@ -175,11 +174,15 @@ fn configured_hooks(config: &Config, name: HookName) -> Result<Vec<ConfiguredHoo
         }
         let key = entry.name().map_err(|error| git_err(CONFIG_OPERATION, error))?;
         let variable = &key[HOOK_SECTION.len()..];
-        let (hook, variable) = match variable.rsplit_once('.') {
-            Some(parts) => parts,
-            None => (UNNAMED_HOOK, variable),
+        let Some((hook, variable)) = variable.rsplit_once('.') else {
+            continue;
         };
         if !matches!(variable, HOOK_COMMAND_KEY | HOOK_EVENT_KEY | HOOK_ENABLED_KEY) {
+            continue;
+        }
+        if variable == HOOK_ENABLED_KEY && !entry.has_value() {
+            definitions.entry(hook.to_owned()).or_default().disabled = false;
+            position += 1;
             continue;
         }
         if !entry.has_value() {

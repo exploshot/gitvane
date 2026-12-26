@@ -149,10 +149,10 @@ pub(crate) fn complete_trees(
     };
     let mut seen = roots.clone();
     let mut level = roots;
-    let mut blobs = BTreeSet::new();
     while !level.is_empty() {
         promisor.fetch_absent(repo, level.clone())?;
         let mut below = BTreeSet::new();
+        let mut blobs = BTreeSet::new();
         for oid in level {
             for entry in repo.find_tree(oid).map_err(failed)?.iter() {
                 match entry.kind() {
@@ -166,9 +166,12 @@ pub(crate) fn complete_trees(
                 }
             }
         }
+        if !blobs.is_empty() {
+            promisor.fetch_absent(repo, blobs)?;
+        }
         level = below;
     }
-    promisor.fetch_absent(repo, blobs)
+    Ok(())
 }
 
 fn attached(

@@ -229,9 +229,7 @@ fn merge_conflict_both_ways_match_stock_git() {
             fs::write(path.join("file"), "resolved\n").expect("resolve conflict");
             real_git(path, &["add", "file"]);
         }
-        // continue_merge models `git merge --continue`, which strips the
-        // "# Conflicts:" comment; `commit --no-edit` keeps it. The reference
-        // side must run the same command gitvane replaces. See NGG-4248.
+        // NGG-4248: continue_merge must match `git merge --continue`.
         real_git(&twin.git_path, &["merge", "--continue"]);
         if start_gitvane {
             continue_merge(
@@ -407,9 +405,7 @@ fn cherry_pick_conflict_both_ways_match_stock_git() {
             real_git(path, &["add", "file"]);
         }
         real_git(&twin.git_path, &["cherry-pick", "--continue"]);
-        // Every direction finishes through GitVane: "-git-us" means git
-        // starts the sequence and GitVane continues/skips/aborts it, so the
-        // real exercise is GitVane reading git-authored state (NGG-4248 D18).
+        // NGG-4248 D18: every direction finishes through GitVane.
         continue_cherry_pick(path, GitEnvironmentPolicy::HonourCaller).expect("continue pick");
     } else if case.contains("skip") {
         real_git(&twin.git_path, &["cherry-pick", "--skip"]);
@@ -438,9 +434,7 @@ fn pick_git_sequence_fixture(path: &Path) {
     commit_file(path, "file", "main\n", "main change");
 }
 
-// git starts and runs a three-pick sequence conflicting on the second step,
-// so sequencer/head, abort-safety and todo (abbreviated oids) are all git's
-// own; GitVane must read them like git does (NGG-4248 review D2, D3).
+// NGG-4248 review D2, D3: GitVane reads a git-started sequence's own state.
 #[test]
 fn cherry_pick_git_started_sequence_matches_stock_git() {
     let Ok(case) = std::env::var(PICK_GIT_SEQUENCE_CHILD) else {
@@ -588,8 +582,7 @@ fn revert_conflict_both_ways_match_stock_git() {
             real_git(path, &["add", "file"]);
         }
         real_git(&twin.git_path, &["revert", "--continue"]);
-        // "-git-us" means git starts the revert and GitVane finishes it, so
-        // every direction must finish through GitVane (NGG-4248 D18).
+        // NGG-4248 D18: every direction finishes through GitVane.
         continue_revert(path, GitEnvironmentPolicy::HonourCaller).expect("continue revert");
     } else {
         real_git(&twin.git_path, &["revert", "--abort"]);
@@ -725,9 +718,7 @@ fn revert_mainline_fixture(path: &Path) {
     real_git(path, &["commit", "-qam", "D_three"]);
 }
 
-// git reads sequencer/opts for -x, -s, -n, -X theirs and --allow-empty
-// (cherry-pick) and -m (revert); GitVane must honour the same keys on
-// continue of a sequence git started (NGG-4248 review D5).
+// NGG-4248 review D5: GitVane must honour a git-started sequence's opts.
 #[test]
 fn cherry_pick_sequence_options_match_stock_git() {
     let Ok(case) = std::env::var(PICK_OPTIONS_CHILD) else {
@@ -796,12 +787,8 @@ fn cherry_pick_sequence_options_match_stock_git() {
         real_git(conflict_path, &["add", "file"]);
     }
     if case == "no-commit" {
-        // -n leaves no commit to mark this step done, so continuing past a
-        // conflict would need the index, not HEAD, as the next step's
-        // base; real git gets this wrong too and refuses with "local
-        // changes would be overwritten" (exp-join16/seq/t3, NGG-4248). We
-        // only check that both sides refuse, not the exact state, for
-        // this one combination.
+        // NGG-4248: git also refuses -n's second conflict; only the
+        // refusal is checked here, not the exact state.
         let control = real_git_output(&twin.git_path, &["cherry-pick", "--continue"]);
         assert!(!control.status.success(), "{case}: git must also refuse");
         let result = continue_cherry_pick(path, GitEnvironmentPolicy::HonourCaller);
@@ -811,5 +798,117 @@ fn cherry_pick_sequence_options_match_stock_git() {
     real_git(&twin.git_path, &["cherry-pick", "--continue"]);
     continue_cherry_pick(path, GitEnvironmentPolicy::HonourCaller)
         .expect("continue a git-started pick honouring sequencer/opts");
+    assert_complete(&twin);
+}
+
+fn commit_file_empty_message(path: &Path, name: &str, content: &str) {
+    fs::write(path.join(name), content).expect("write fixture file");
+    real_git(path, &["add", "--", name]);
+    real_git(path, &["commit", "--allow-empty-message", "-qm", ""]);
+}
+
+fn pick_allow_empty_message_fixture(path: &Path) {
+    prepare_repository(path);
+    commit_file(path, "file", "base\n", "base");
+    real_git(path, &["branch", "topic"]);
+    real_git(path, &["checkout", "-q", "topic"]);
+    commit_file_empty_message(path, "a", "a\n");
+    commit_file(path, "file", "topic\n", "b touches file");
+    commit_file_empty_message(path, "c", "c\n");
+    real_git(path, &["checkout", "-q", "main"]);
+    commit_file(path, "file", "main\n", "main change");
+}
+
+// NGG-4248: real git only honours allow-empty-message for a clean step;
+// --continue's own resolution commit refuses an empty message either
+// way (proven in exp-fixD2/emptymsg8..16), so only the resumed clean
+// step after --continue is exercised here.
+#[test]
+fn cherry_pick_allow_empty_message_matches_stock_git() {
+    let twin = TwinRepos::init("pick-allow-empty-message");
+    pick_allow_empty_message_fixture(&twin.gitvane_path);
+    pick_allow_empty_message_fixture(&twin.git_path);
+    let topic_commits: Vec<String> =
+        real_git(&twin.git_path, &["rev-list", "--reverse", "main..topic"])
+            .lines()
+            .map(str::to_owned)
+            .collect();
+    assert_eq!(topic_commits.len(), 3, "fixture must give three topic commits");
+    for path in [&twin.gitvane_path, &twin.git_path] {
+        let mut args = vec!["cherry-pick".to_owned(), "--allow-empty-message".to_owned()];
+        args.extend(topic_commits.iter().cloned());
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        assert!(!real_git_output(path, &arg_refs).status.success());
+    }
+    assert_complete(&twin);
+    let path = twin.gitvane_path.to_str().expect("utf8 path");
+    for conflict_path in [&twin.gitvane_path, &twin.git_path] {
+        fs::write(conflict_path.join("file"), "resolved\n").expect("resolve conflict");
+        real_git(conflict_path, &["add", "file"]);
+    }
+    real_git(&twin.git_path, &["cherry-pick", "--continue"]);
+    continue_cherry_pick(path, GitEnvironmentPolicy::HonourCaller)
+        .expect("continue, then apply the resumed empty-message step like git");
+    assert_complete(&twin);
+}
+
+const REVERT_GIT_SEQUENCE_CHILD: &str = "GITVANE_REVERT_GIT_SEQUENCE_TWIN_CASE";
+const REVERT_GIT_SEQUENCE_TEST: &str =
+    "merge_operations_twin::revert_git_started_sequence_matches_stock_git";
+const REVERT_GIT_SEQUENCE_CASES: &[&str] = &["continue", "abort"];
+
+fn revert_git_sequence_fixture(path: &Path) {
+    prepare_repository(path);
+    commit_file(path, "file", "base\n", "base");
+    commit_file(path, "a", "a\n", "add a");
+    commit_file(path, "file", "mid\n", "change file");
+    commit_file(path, "c", "c\n", "add c");
+    commit_file(path, "file", "after\n", "change file again");
+}
+
+// NGG-4248 review D2 High 1: one continuation loop, shared with cherry-pick.
+#[test]
+fn revert_git_started_sequence_matches_stock_git() {
+    let Ok(case) = std::env::var(REVERT_GIT_SEQUENCE_CHILD) else {
+        assert_all_cases_succeed(
+            REVERT_GIT_SEQUENCE_CHILD,
+            REVERT_GIT_SEQUENCE_CASES,
+            REVERT_GIT_SEQUENCE_TEST,
+        );
+        return;
+    };
+    assert!(REVERT_GIT_SEQUENCE_CASES.contains(&case.as_str()));
+    let twin = TwinRepos::init(&format!("revert-git-sequence-{case}"));
+    revert_git_sequence_fixture(&twin.gitvane_path);
+    revert_git_sequence_fixture(&twin.git_path);
+    let before = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
+    let targets: Vec<String> =
+        real_git(&twin.git_path, &["rev-list", "--reverse", "HEAD~4..HEAD~1"])
+            .lines()
+            .map(str::to_owned)
+            .collect();
+    assert_eq!(targets.len(), 3, "fixture must give three revert targets");
+    for path in [&twin.gitvane_path, &twin.git_path] {
+        let mut args = vec!["revert".to_owned(), "--no-edit".to_owned()];
+        args.extend(targets.iter().cloned());
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        assert!(!real_git_output(path, &arg_refs).status.success());
+    }
+    assert_complete(&twin);
+    let path = twin.gitvane_path.to_str().expect("utf8 path");
+    if case == "continue" {
+        for path in [&twin.gitvane_path, &twin.git_path] {
+            fs::write(path.join("file"), "resolved\n").expect("resolve conflict");
+            real_git(path, &["add", "file"]);
+        }
+        real_git(&twin.git_path, &["revert", "--continue"]);
+        continue_revert(path, GitEnvironmentPolicy::HonourCaller)
+            .expect("continue a git-started multi-revert sequence");
+    } else {
+        real_git(&twin.git_path, &["revert", "--abort"]);
+        abort_revert(path, GitEnvironmentPolicy::HonourCaller)
+            .expect("abort a git-started multi-revert sequence");
+        assert_eq!(before, real_git(&twin.gitvane_path, &["rev-parse", "HEAD"]));
+    }
     assert_complete(&twin);
 }

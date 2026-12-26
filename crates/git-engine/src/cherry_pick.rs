@@ -14,7 +14,7 @@ use crate::sequence_state::{
     PendingSequence, pending_sequence, refuse_open_sequence, repository_operation_in_progress,
     sequence_head_moved,
 };
-use crate::sequencer::{StepAction, StepOptions, StepResult, pick_todo_line, run_step};
+use crate::sequencer::{SequenceProgress, StepAction, pick_todo_line};
 
 pub const OPERATION: &str = "cherry_pick";
 const EMPTY_REVISIONS: &str = "cherry-pick requires at least one revision";
@@ -33,10 +33,6 @@ const CHERRY_PICK_HEAD_FILE: &str = "CHERRY_PICK_HEAD";
 const NOT_REWINDING_NOTE: &str = "Not rewinding, check your HEAD!";
 const NO_COMMIT_CONTINUE_UNSUPPORTED: &str =
     "cherry-pick --no-commit cannot continue past a conflict";
-
-fn no_checkpoint() -> Result<(), Error> {
-    Ok(())
-}
 
 pub fn cherry_pick_commits(
     repo_path: &str,
@@ -92,10 +88,9 @@ fn continue_with_resolution_commit(
     environment: GitEnvironmentPolicy,
     current: Oid,
 ) -> Result<CherryPickOutcome, Error> {
-    if crate::sequencer::read_sequencer_options(repo)?.no_commit {
-        // -n never commits, so nothing marks this step done; the next step
-        // would then need the index, not HEAD, as its base, which git
-        // itself gets wrong too and refuses (exp-join16/seq/t3, NGG-4248).
+    let sequencer_options = crate::sequencer::read_sequencer_options(repo)?;
+    if sequencer_options.no_commit {
+        // NGG-4248: -n leaves nothing marking this step done.
         return Err(validation_error(NO_COMMIT_CONTINUE_UNSUPPORTED));
     }
     let remaining = pending_remaining(repo)?;
@@ -107,12 +102,9 @@ fn continue_with_resolution_commit(
         author: Some(original_author(repo, current)?),
         committer_date: None,
         message,
-        // cherry-pick --continue has no -m escape hatch: it always goes
-        // through the editor path, so git strips "# Conflicts:" (NGG-4248).
+        // NGG-4248: no -m escape hatch here.
         clean_up: CleanUp::Strip,
-        // --continue runs pre-commit and commit-msg, source "merge" (the
-        // MERGE_MSG file), unlike a conflict-free pick: verified against
-        // real git 2.54.0 in exp-join15/pick/continue-hooks (NGG-4248).
+        // NGG-4248 review D6: hooks differ from a conflict-free pick.
         hooks: HookPolicy {
             pre: Some(HookName::PreCommit),
             prepare: Some(PrepareSource::Merge),
@@ -120,7 +112,10 @@ fn continue_with_resolution_commit(
             post_commit: true,
         },
         allow_empty: false,
+        // NGG-4248: git itself refuses an empty continue message too.
+        allow_empty_message: false,
         reflog: Vec::new(),
+        extra_headers: Vec::new(),
     };
     let written = commit_index(repo, environment, draft)?;
     let outcome = run_sequence(repo, environment, remaining.clone(), !remaining.is_empty())?;
@@ -134,7 +129,7 @@ fn continue_resumed_sequence(
     if SequencerFiles::read(repo)?.is_none() {
         return Err(validation_error(NO_ACTIVE_CHERRY_PICK));
     }
-    // git refuses to go on after a conflict of a pick with -n (NGG-4248)
+    // NGG-4248: git also refuses here.
     if crate::sequencer::read_sequencer_options(repo)?.no_commit {
         return Err(validation_error(NO_COMMIT_CONTINUE_UNSUPPORTED));
     }
@@ -168,8 +163,7 @@ pub fn abort_cherry_pick(
         Some(oid) => oid,
         None => head_oid(&repo)?,
     };
-    // git writes ORIG_HEAD and a "reset: moving to <oid>" reflog entry even
-    // when HEAD does not move (exp-join16/seq/t1, t2; NGG-4248).
+    // NGG-4248: ORIG_HEAD/reflog written even when HEAD does not move.
     crate::tree_switch::reset_to(
         &repo,
         environment,
@@ -205,12 +199,10 @@ pub fn skip_cherry_pick(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<CherryPickOutcome, Error> {
-    refuse_open_sequence(&open_repository(repo_path)?)?;
+    refuse_open_sequence(&crate::caller_config::open(repo_path, environment)?)?;
     let change = OpenChange::begin(OPERATION)?;
     let repo = open_active(repo_path, environment)?;
     let head = head_oid(&repo)?;
-    // A skip discards the failed pick without moving HEAD; it still needs
-    // ORIG_HEAD and the conflict-state cleanup abort_cherry_pick does.
     crate::tree_switch::reset_to(
         &repo,
         environment,
@@ -234,50 +226,34 @@ pub fn cherry_pick_in_progress(repo_path: &str) -> Result<bool, Error> {
 fn run_sequence(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
-    mut pending: Vec<Oid>,
+    pending: Vec<Oid>,
     multi: bool,
 ) -> Result<CherryPickOutcome, Error> {
-    // sequencer/opts is read once per call: it is fixed for the whole
-    // sequence, whichever engine started it (NGG-4248 review D5).
+    // NGG-4248 review D5: read once per call.
     let sequencer_options = crate::sequencer::read_sequencer_options(repo)?;
-    while let Some(oid) = pending.first().copied() {
-        let remaining = pending[1..].to_vec();
-        if multi {
-            let head = head_oid(repo)?;
-            let todo = build_todo(repo, &pending)?;
-            match crate::sequencer::sequence_start(repo)? {
-                Some(_) => crate::sequencer::advance_sequence(repo, head, todo)?,
-                None => crate::sequencer::begin_sequence(repo, head, todo)?,
-            }
+    let action = StepAction::Pick { mainline: sequencer_options.mainline };
+    let progress = crate::sequencer::drive_sequence(
+        repo,
+        environment,
+        pending,
+        multi,
+        action,
+        &sequencer_options,
+        REFLOG_TAG,
+        pick_todo_line,
+    )?;
+    match progress {
+        SequenceProgress::Done => {
+            Ok(CherryPickOutcome { commit: head_outcome(repo)?, conflict: None })
         }
-        let options = StepOptions {
-            action: StepAction::Pick,
-            commit: !sequencer_options.no_commit,
-            drop_empty: sequencer_options.drop_redundant_commits,
-            allow_empty: sequencer_options.allow_empty,
-            allow_fast_forward: sequencer_options.allow_ff,
-            record_origin: sequencer_options.record_origin,
-            signoff: sequencer_options.signoff,
-            reflog: REFLOG_TAG,
-            merge_options: sequencer_options.merge_options.clone(),
-        };
-        match run_step(repo, environment, oid, options, &no_checkpoint)? {
-            StepResult::Committed(_) | StepResult::Skipped => {
-                pending = remaining;
-            }
-            StepResult::Conflict { paths, .. } => {
-                return Ok(CherryPickOutcome {
-                    commit: head_outcome(repo)?,
-                    conflict: Some(conflict_detail(&paths)),
-                });
-            }
-            StepResult::Empty { .. } => {
-                return Err(Error::Git { operation: OPERATION, detail: EMPTY_RESULT.to_owned() });
-            }
+        SequenceProgress::Conflict { paths, .. } => Ok(CherryPickOutcome {
+            commit: head_outcome(repo)?,
+            conflict: Some(conflict_detail(&paths)),
+        }),
+        SequenceProgress::Empty { .. } => {
+            Err(Error::Git { operation: OPERATION, detail: EMPTY_RESULT.to_owned() })
         }
     }
-    SequencerFiles::remove(repo)?;
-    Ok(CherryPickOutcome { commit: head_outcome(repo)?, conflict: None })
 }
 
 pub(crate) fn pending_remaining(repo: &Repository) -> Result<Vec<Oid>, Error> {
@@ -296,15 +272,6 @@ fn open_conflict_paths(index: &git2::Index) -> Result<Vec<Vec<u8>>, Error> {
         }
     }
     Ok(paths.into_iter().collect())
-}
-
-fn build_todo(repo: &Repository, commits: &[Oid]) -> Result<Vec<u8>, Error> {
-    let mut todo = Vec::new();
-    for oid in commits {
-        let commit = repo.find_commit(*oid).map_err(|error| git_err(OPERATION, error))?;
-        todo.extend(pick_todo_line(&commit)?.into_bytes());
-    }
-    Ok(todo)
 }
 
 pub(crate) fn parse_todo_oids(repo: &Repository, todo: &[u8]) -> Result<Vec<Oid>, Error> {
@@ -385,7 +352,7 @@ fn resolve_commits(repo: &Repository, revisions: &[String]) -> Result<Vec<Oid>, 
 }
 
 fn open_active(repo_path: &str, environment: GitEnvironmentPolicy) -> Result<Repository, Error> {
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     crate::promisor::attach(&repo, environment)?;
     if !is_cherry_pick(&repo)? {
         return Err(validation_error(NO_ACTIVE_CHERRY_PICK));

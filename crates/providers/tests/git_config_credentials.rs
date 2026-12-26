@@ -556,3 +556,74 @@ fn a_missing_helper_is_named_and_does_not_hide_a_working_one() {
     let source = GitConfigCredentialSource::with_interaction(path, false);
     assert!(source.credential(&request()).is_ok());
 }
+
+fn write_credential_helpers(repository: &git2::Repository, helpers: &[String]) {
+    use std::io::Write;
+    let mut config =
+        std::fs::OpenOptions::new().append(true).open(repository.path().join("config")).unwrap();
+    writeln!(config, "[credential]\n\thelper =").unwrap();
+    for helper in helpers {
+        writeln!(config, "\thelper = {helper}").unwrap();
+    }
+}
+
+#[test]
+fn product_runs_without_git_on_path() {
+    let name = test_support::this_test();
+    if std::env::var(ISOLATED_TEST_PROCESS).as_deref() != Ok(name.as_str()) {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        let output = test_support::test_process(&name)
+            .arg("--nocapture")
+            .env(ISOLATED_TEST_PROCESS, &name)
+            .env("GIT_CONFIG_GLOBAL", NULL_GIT_CONFIG)
+            .env("GIT_CONFIG_SYSTEM", NULL_GIT_CONFIG)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("HOME", &home)
+            .env("PATH", "")
+            .env_remove("GIT_EXEC_PATH")
+            .env_remove("GIT_ASKPASS")
+            .env_remove("SSH_ASKPASS")
+            .output()
+            .unwrap();
+        test_support::assert_one_test_ran(&output);
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
+    let fixture = helper_script(
+        temp.path(),
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = get ]; then printf 'username=fixture-user\\npassword={SECRET}\\n'; fi\n"
+        ),
+    );
+    let store_file = temp.path().join("git-credentials");
+    write_credential_helpers(
+        &repository,
+        &[format!("!{}", fixture.display()), format!("store --file={}", store_file.display())],
+    );
+    let seed = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        false,
+    );
+    let credential = seed.credential(&request()).unwrap();
+    assert!(
+        matches!(&credential, GitCredential::UserPassPlaintext { username, .. } if username == "fixture-user")
+    );
+    seed.finish(true).unwrap();
+    assert!(store_file.exists());
+    let permissions = std::fs::metadata(&store_file).unwrap().permissions();
+    assert_eq!(permissions.mode() & 0o777, 0o600);
+
+    write_credential_helpers(&repository, &[format!("store --file={}", store_file.display())]);
+    let verify = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        false,
+    );
+    let replayed = verify.credential(&request()).unwrap();
+    assert!(
+        matches!(&replayed, GitCredential::UserPassPlaintext { username, .. } if username == "fixture-user")
+    );
+}

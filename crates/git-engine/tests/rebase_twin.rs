@@ -9,6 +9,9 @@ use git2::Repository;
 use crate::common::git_twin::{TwinRepos, real_git, real_git_output, spawn_gitvane_child};
 use crate::common::git_version::{Version, case_runs_on_this_git};
 
+const LARGE_TODO_COMMITS: usize = 40;
+const LARGE_TODO_SUBJECT_BYTES: usize = 30_000;
+
 fn assert_all_cases_succeeded(
     marker_env: &str,
     exact_test_path: &str,
@@ -69,6 +72,11 @@ const CASES: &[&str] = &[
     "merge-config",
     "update-refs",
     "alone",
+    "encoding",
+    "autostash-staged",
+    "autostash-sparse",
+    "empty-message",
+    "large-todo",
 ];
 
 pub(super) fn prepare_repository(path: &Path) {
@@ -91,6 +99,25 @@ fn fixture(path: &Path, case: &str) {
         real_git(path, &["commit", "--allow-empty", "-qm", "empty"]);
     } else if case == "autostash-conflict" {
         commit_file(path, "topic", "topic\n", "topic");
+    } else if case == "encoding" {
+        real_git(path, &["config", "i18n.commitEncoding", "ISO-8859-1"]);
+        commit_file(path, "file", "topic\n", "caf\u{e9} au lait");
+    } else if case == "autostash-sparse" {
+        commit_file(path, "file", "topic\n", "topic");
+        commit_file(path, "sparse-file", "sparse content\n", "add sparse-file");
+    } else if case == "empty-message" {
+        fs::write(path.join("file"), "topic\n").expect("write topic file");
+        real_git(path, &["add", "--", "file"]);
+        real_git(path, &["commit", "-q", "--allow-empty-message", "-m", ""]);
+    } else if case == "large-todo" {
+        for number in 0..LARGE_TODO_COMMITS {
+            commit_file(
+                path,
+                &format!("large-{number}"),
+                "content\n",
+                &"x".repeat(LARGE_TODO_SUBJECT_BYTES),
+            );
+        }
     } else {
         commit_file(path, "file", "topic\n", "topic");
     }
@@ -117,10 +144,21 @@ fn fixture(path: &Path, case: &str) {
     }
     real_git(path, &["checkout", "-q", "main"]);
     if case == "onto" {
-        real_git(path, &["branch", "newbase", "upstream"]);
+        real_git(path, &["checkout", "-qb", "newbase", "upstream"]);
+        commit_file(path, "newbase-only", "newbase\n", "newbase");
+        real_git(path, &["checkout", "-q", "main"]);
     }
     if case.starts_with("autostash") {
-        fs::write(path.join("file"), "local edits\n").unwrap();
+        if case == "autostash-sparse" {
+            real_git(path, &["update-index", "--skip-worktree", "sparse-file"]);
+            fs::remove_file(path.join("sparse-file")).expect("remove sparse-file");
+        } else {
+            fs::write(path.join("file"), "local edits\n").expect("write local edits");
+        }
+        if case == "autostash-staged" {
+            fs::write(path.join("staged-new"), "new staged content\n").expect("write staged-new");
+            real_git(path, &["add", "--", "staged-new"]);
+        }
         real_git(path, &["config", "rebase.autoStash", "true"]);
     }
     if matches!(case, "update-refs" | "alone") {
@@ -136,7 +174,7 @@ fn fixture(path: &Path, case: &str) {
 fn rebase_matches_stock_git() {
     let Ok(case) = std::env::var(CHILD) else {
         let labels: Vec<String> = CASES.iter().map(|case| case.to_string()).collect();
-        assert_all_cases_succeeded(CHILD, TEST, &labels, &[("merge-config", (2, 41, 0))], 17);
+        assert_all_cases_succeeded(CHILD, TEST, &labels, &[("merge-config", (2, 41, 0))], 22);
         return;
     };
     assert!(CASES.contains(&case.as_str()));
@@ -145,12 +183,16 @@ fn rebase_matches_stock_git() {
     fixture(&twin.git_path, &case);
     let old = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
     let upstream = real_git(&twin.git_path, &["rev-parse", "upstream"]);
+    let newbase = (case == "onto").then(|| real_git(&twin.git_path, &["rev-parse", "newbase"]));
     let start_gitvane = !case.ends_with("git-us") && !case.starts_with("apply-");
     let control = if case == "alone" {
         real_git_output(
             &twin.git_path,
             &["-c", "rebase.updateRefs=false", "rebase", upstream.as_str()],
         )
+    } else if case == "onto" {
+        let newbase = newbase.as_deref().expect("onto fixture creates newbase");
+        real_git_output(&twin.git_path, &["rebase", "--onto", newbase, upstream.as_str()])
     } else {
         real_git_output(&twin.git_path, &["rebase", upstream.as_str()])
     };
@@ -173,10 +215,11 @@ fn rebase_matches_stock_git() {
                 StructuralPolicy::Disabled,
             )
         } else if case == "onto" {
+            let newbase = newbase.as_deref().expect("onto fixture creates newbase");
             run_native_rebase_onto(
                 twin.gitvane_path.to_str().unwrap(),
                 &upstream,
-                &upstream,
+                newbase,
                 &old,
                 GitEnvironmentPolicy::HonourCaller,
                 StructuralPolicy::Disabled,

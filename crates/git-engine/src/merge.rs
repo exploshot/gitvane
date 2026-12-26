@@ -19,7 +19,7 @@ use crate::repository::{git_err, open_repository};
 use crate::sequence_state::repository_operation_in_progress;
 use crate::structural_replay;
 use crate::switch::{self, IntegrationChangesMode};
-use crate::tree_merge::{MergeBase, MergeRequest, MergeSide, TreeMerge, apply_merge, merge_trees};
+use crate::tree_merge::{MergeBase, MergeRequest, MergeSide, TreeMerge, merge_trees};
 use crate::tree_switch::IgnoredFiles;
 
 const MERGE: &str = "merge";
@@ -45,6 +45,8 @@ const STRUCTURAL_INDEX_ENTRY_MISSING: &str = "structurally resolved path is abse
 const MERGE_AUTOSTASH_KEY: &str = "merge.autostash";
 const MERGE_STRATEGY_REFLOG: &str = "Merge made by the 'ort' strategy.";
 const DETACHED_HEAD_EXPRESSION: &str = "HEAD";
+const COMMIT_CLEANUP_KEY: &str = "commit.cleanup";
+const INVALID_CLEANUP_MODE: &str = "commit.cleanup names an unsupported mode";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -136,12 +138,27 @@ fn run_merge(
     }
     prepare_merge_checkout(&repo, environment, target, &merge_bases)?;
     create_merge_autostash(&mut repo, environment)?;
-    switch::check_integration_changes(&repo, target, IntegrationChangesMode::Merge { no_ff })?;
-    let outcome = if fast_forwardable && !no_ff {
+    // git re-applies the autostash on any failure once it has created one:
+    // a refusal here must not leave MERGE_AUTOSTASH behind for the next
+    // merge to trip over. See NGG-4248 (review B new M1).
+    if let Err(error) =
+        switch::check_integration_changes(&repo, target, IntegrationChangesMode::Merge { no_ff })
+    {
+        apply_pending_merge_autostash(&mut repo, environment)?;
+        return Err(error);
+    }
+    let attempt = if fast_forwardable && !no_ff {
         let head_ref = repo.head().map_err(|error| git_err(MERGE, error))?;
-        fast_forward_to(&repo, environment, &head_ref, before, target, revision, message)?
+        fast_forward_to(&repo, environment, &head_ref, before, target, revision, message)
     } else {
-        true_merge(&repo, environment, policy, (before, target), revision, message, no_ff)?
+        true_merge(&repo, environment, policy, (before, target), revision, message, no_ff)
+    };
+    let outcome = match attempt {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            apply_pending_merge_autostash(&mut repo, environment)?;
+            return Err(error);
+        }
     };
     if matches!(outcome.status, MergeStatus::Merged) {
         apply_pending_merge_autostash(&mut repo, environment)?;
@@ -216,7 +233,16 @@ fn fast_forward_to(
     revision: &str,
     message: Option<&str>,
 ) -> Result<MergeOutcome, Error> {
-    crate::tree_switch::switch_tree(repo, environment, Some(before), target, IgnoredFiles::Keep)?;
+    // git overwrites an ignored file by default even on a fast-forward
+    // checkout; see NGG-4248 (review B new H1 #1), proof in
+    // exp-fixB2/ff_ignored.
+    crate::tree_switch::switch_tree(
+        repo,
+        environment,
+        Some(before),
+        target,
+        IgnoredFiles::Overwrite,
+    )?;
     let ref_name = head_ref.name().map_err(|error| git_err(MERGE, error))?;
     let mut reflog = format!("merge {revision}: Fast-forward");
     if message.is_some() {
@@ -255,7 +281,7 @@ pub(crate) fn fast_forward_merge(
         environment,
         Some(previous),
         target,
-        IgnoredFiles::Keep,
+        IgnoredFiles::Overwrite,
     )?;
     // A plain lock+set_target never compared the old value, so a concurrent
     // mover's commit could be silently overwritten; see NGG-4248.
@@ -309,10 +335,21 @@ fn true_merge(
         }
     }
     let still_conflicted = had_conflicts && !merged.conflicts.is_empty();
-    let full_message = full_merge_message(repo, revision, message)?;
-    // git writes MERGE_HEAD/MERGE_MODE/MERGE_MSG before touching the
-    // worktree, so an abort can still recover from a failure in between;
-    // see NGG-4248.
+    let merge_tag = resolve_merge_tag(repo, revision)?
+        .map(|tag_oid| read_tag_bytes(repo, tag_oid))
+        .transpose()?;
+    let full_message = full_merge_message(repo, revision, message, merge_tag.as_deref())?;
+    // A late refusal inside the worktree update (a local change the merge
+    // would overwrite) must leave no MERGE_HEAD behind, so the worktree
+    // switch runs first and only a success commits to writing merge state;
+    // see NGG-4248 (review B/D new H2).
+    crate::tree_merge::apply_merge_worktree(
+        repo,
+        environment,
+        before,
+        &merged,
+        IgnoredFiles::Overwrite,
+    )?;
     MergeState {
         heads: vec![target],
         mode: no_ff.then_some(NO_FF_MODE),
@@ -330,7 +367,7 @@ fn true_merge(
         with_comment.extend(conflict_comment(&paths, COMMENT_CHAR));
         write_merge_msg(repo, &with_comment)?;
     }
-    apply_merge(repo, environment, before, &merged, IgnoredFiles::Overwrite)?;
+    crate::tree_merge::apply_merge_conflicts(repo, environment, &merged)?;
     if had_conflicts {
         write_structural_merge_record(repo, &before.to_string(), &structurally_resolved_paths)?;
         let status = if still_conflicted { MergeStatus::Conflicted } else { MergeStatus::Paused };
@@ -357,7 +394,14 @@ fn true_merge(
             post_commit: false,
         },
         allow_empty: true,
+        allow_empty_message: false,
         reflog: format!("merge {revision}: {MERGE_STRATEGY_REFLOG}").into_bytes(),
+        extra_headers: match merge_tag.as_deref() {
+            Some(raw) if tag_is_signed(raw) => {
+                vec![(MERGETAG_HEADER.to_owned(), indent_continuation_lines(raw))]
+            }
+            _ => Vec::new(),
+        },
     };
     let written = commit_index(repo, environment, draft)?;
     run_post_merge_hook(repo, environment)?;
@@ -510,9 +554,12 @@ pub fn continue_merge(
     if message.is_some() {
         write_merge_msg(&repo, &final_message)?;
     }
-    // Plain `merge --continue` is the editor path (strip comments); an
-    // explicit message is `commit --no-edit --cleanup=whitespace` (NGG-4248).
-    let clean_up = if message.is_some() { CleanUp::Whitespace } else { CleanUp::Strip };
+    // Plain `merge --continue` is the editor path, so the repository's
+    // commit.cleanup config decides (default strip); an explicit message is
+    // `commit --no-edit --cleanup=whitespace` unless that config names a
+    // mode explicitly. See NGG-4248 (review B new M6 adjacent), proof in
+    // cli merge.rs's own gv_merge_continue_matches_stock_git_message_and_cleanup_config.
+    let clean_up = continue_commit_cleanup(&repo, message.is_none())?;
     let draft = CommitRequestDraft {
         kind: CommitKind::MergeContinue,
         parents,
@@ -527,7 +574,12 @@ pub fn continue_merge(
             post_commit: false,
         },
         allow_empty: true,
+        allow_empty_message: false,
         reflog: Vec::new(),
+        // continue_merge has no record of whether the original `merge` was
+        // of a signed tag (MergeState does not persist the revision string
+        // or a tag oid); mergetag there is left for a follow-up. NGG-4248.
+        extra_headers: Vec::new(),
     };
     let written = match commit_index(&repo, environment, draft) {
         Ok(written) => written,
@@ -552,12 +604,42 @@ pub fn continue_merge(
     Ok(outcome)
 }
 
+fn continue_commit_cleanup(repo: &Repository, edited: bool) -> Result<CleanUp, Error> {
+    let config = repo.config().map_err(|error| git_err(MERGE, error))?;
+    let configured = match config.get_string(COMMIT_CLEANUP_KEY) {
+        Ok(value) => Some(value),
+        Err(error) if error.code() == ErrorCode::NotFound => None,
+        Err(error) => return Err(git_err(MERGE, error)),
+    };
+    Ok(match configured.as_deref() {
+        None | Some("default") => {
+            if edited {
+                CleanUp::Strip
+            } else {
+                CleanUp::Whitespace
+            }
+        }
+        Some("strip") => CleanUp::Strip,
+        Some("whitespace") => CleanUp::Whitespace,
+        Some("verbatim") => CleanUp::Verbatim,
+        // scissors cuts the message at a scissors line that an unattended
+        // continue never writes; keep the text instead of silently
+        // dropping it. See NGG-4248.
+        Some("scissors") => CleanUp::Whitespace,
+        Some(_) => return Err(Error::Validation { reason: INVALID_CLEANUP_MODE.to_owned() }),
+    })
+}
+
 pub fn abort_merge(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<MergeOutcome, Error> {
     let change = OpenChange::begin(MERGE)?;
-    let mut repo = open_repository(repo_path)?;
+    // open_repository skips the caller's config environment (test isolation,
+    // GIT_CONFIG_GLOBAL overrides); every other entry point here opens
+    // through caller_config::open, and abort must match. See NGG-4248
+    // (review B old L4/new L4).
+    let mut repo = crate::caller_config::open(repo_path, environment)?;
     if repo.state() != RepositoryState::Merge {
         return Err(Error::Validation { reason: INVALID_STATE.to_owned() });
     }
@@ -690,22 +772,118 @@ fn full_merge_message(
     repo: &Repository,
     revision: &str,
     message: Option<&str>,
+    merge_tag: Option<&[u8]>,
 ) -> Result<Vec<u8>, Error> {
     match message {
         Some(text) => Ok(text.as_bytes().to_vec()),
-        None => default_merge_message(repo, revision),
+        None => {
+            let mut text = default_merge_message(repo, revision)?;
+            if let Some(raw) = merge_tag {
+                append_tag_body(raw, &mut text);
+            }
+            Ok(text)
+        }
     }
 }
 
+// A true merge of an annotated tag names it in `revision` (not a branch or
+// commit); real git treats the revision as a mergetag source only when it
+// resolves directly to a tag object, not through a peeled commit. See
+// NGG-4248 (review B new M5), proof in exp-fixB2/mtag2 (signed tag) and
+// exp-fixB2/mtag3 (unsigned tag, no mergetag header either way).
+fn resolve_merge_tag(repo: &Repository, revision: &str) -> Result<Option<Oid>, Error> {
+    let object = repo.revparse_single(revision).map_err(|error| git_err(MERGE, error))?;
+    Ok(object.as_tag().map(|tag| tag.id()))
+}
+
+fn read_tag_bytes(repo: &Repository, tag_oid: Oid) -> Result<Vec<u8>, Error> {
+    let odb = repo.odb().map_err(|error| git_err(MERGE, error))?;
+    let object = odb.read(tag_oid).map_err(|error| git_err(MERGE, error))?;
+    Ok(object.data().to_vec())
+}
+
+const MERGETAG_HEADER: &str = "mergetag";
+const PGP_SIGNATURE_MARKER: &[u8] = b"-----BEGIN PGP SIGNATURE-----";
+const SSH_SIGNATURE_MARKER: &[u8] = b"-----BEGIN SSH SIGNATURE-----";
+
+// git adds a mergetag header for a *signed* annotated tag only, never a
+// plain one, and does so even when the signature cannot be verified (a
+// missing gpg program does not suppress it); see NGG-4248 (review B new
+// M5), proof in exp-fixB2/mtag3 (unsigned, no header) and exp-fixB2/mtag4
+// (signed, gpg unavailable at merge time, header still present).
+fn tag_is_signed(raw: &[u8]) -> bool {
+    contains_subsequence(raw, PGP_SIGNATURE_MARKER)
+        || contains_subsequence(raw, SSH_SIGNATURE_MARKER)
+}
+
+fn contains_subsequence(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|window| window == needle)
+}
+
+// The header's value is the tag object's own raw bytes verbatim
+// (continuation lines indented by one space, matching git's own
+// mergetag encoding observed in exp-fixB2/mtag2); a reconstruction from
+// the tag's individual fields would not reproduce the exact bytes the
+// signature was made over.
+fn indent_continuation_lines(bytes: &[u8]) -> Vec<u8> {
+    let trimmed = match bytes.strip_suffix(b"\n") {
+        Some(value) => value,
+        None => bytes,
+    };
+    let mut lines = trimmed.split(|&byte| byte == b'\n');
+    let mut result = Vec::with_capacity(trimmed.len() + trimmed.len() / 16 + 1);
+    if let Some(first) = lines.next() {
+        result.extend_from_slice(first);
+    }
+    for line in lines {
+        result.push(b'\n');
+        result.push(b' ');
+        result.extend_from_slice(line);
+    }
+    result
+}
+
+// git embeds the tag's own stored text (for a signed tag, including its
+// trailing signature armor) after "Merge tag '<name>'"; see exp-fixB2/mtag2.
+fn append_tag_body(raw: &[u8], text: &mut Vec<u8>) {
+    let body = tag_message_section(raw);
+    if body.is_empty() {
+        return;
+    }
+    text.push(b'\n');
+    text.extend_from_slice(body);
+    if !text.ends_with(b"\n") {
+        text.push(b'\n');
+    }
+}
+
+fn tag_message_section(raw: &[u8]) -> &[u8] {
+    match raw.windows(2).position(|window| window == b"\n\n") {
+        Some(index) => &raw[index + 2..],
+        None => &[],
+    }
+}
+
+const FULL_REF_SUBJECT_PREFIXES: [(&str, &str); 3] =
+    [("refs/heads/", "branch"), ("refs/remotes/", "remote-tracking branch"), ("refs/tags/", "tag")];
+
 fn default_merge_message(repo: &Repository, revision: &str) -> Result<Vec<u8>, Error> {
-    let subject = if repo.find_branch(revision, BranchType::Local).is_ok() {
-        format!("branch '{revision}'")
-    } else if repo.find_reference(&format!("refs/remotes/{revision}")).is_ok() {
-        format!("remote-tracking branch '{revision}'")
-    } else if repo.find_reference(&format!("refs/tags/{revision}")).is_ok() {
-        format!("tag '{revision}'")
-    } else {
-        format!("commit '{revision}'")
+    let subject = match full_ref_subject(repo, revision) {
+        Some(subject) => subject,
+        // A caller may pass a full ref (`refs/heads/<name>`) rather than a
+        // short name; `find_branch`/`find_reference` below expect the short
+        // form, so this is the fallback path for that case. See NGG-4248
+        // (review B new M6), proof in exp-fixB2/mergemsg2.
+        None if repo.find_branch(revision, BranchType::Local).is_ok() => {
+            format!("branch '{revision}'")
+        }
+        None if repo.find_reference(&format!("refs/remotes/{revision}")).is_ok() => {
+            format!("remote-tracking branch '{revision}'")
+        }
+        None if repo.find_reference(&format!("refs/tags/{revision}")).is_ok() => {
+            format!("tag '{revision}'")
+        }
+        None => format!("commit '{revision}'"),
     };
     let mut text = format!("Merge {subject}");
     if let Some(branch) = current_branch_shorthand(repo)?
@@ -716,6 +894,13 @@ fn default_merge_message(repo: &Repository, revision: &str) -> Result<Vec<u8>, E
     }
     text.push('\n');
     Ok(text.into_bytes())
+}
+
+fn full_ref_subject(repo: &Repository, revision: &str) -> Option<String> {
+    FULL_REF_SUBJECT_PREFIXES.into_iter().find_map(|(prefix, label)| {
+        (revision.starts_with(prefix) && repo.find_reference(revision).is_ok())
+            .then(|| format!("{label} '{revision}'"))
+    })
 }
 
 fn current_branch_shorthand(repo: &Repository) -> Result<Option<String>, Error> {

@@ -86,6 +86,17 @@ impl RawIdentity {
         }
     }
 
+    pub(crate) fn from_commit_author_utf8(commit: &git2::Commit<'_>) -> Result<Self, Error> {
+        let mut identity = Self::from_signature(&commit.author());
+        let encoding = commit.message_encoding().map_err(|error| git_err(OPERATION, error))?;
+        if encoding.is_some() {
+            for value in [&mut identity.name, &mut identity.email] {
+                *value = crate::log_text::decode_bytes(value, encoding).into_owned().into_bytes();
+            }
+        }
+        Ok(identity)
+    }
+
     pub(crate) fn bytes(&self) -> Result<Vec<u8>, Error> {
         if self.name.is_empty()
             || self.email.is_empty()
@@ -263,6 +274,13 @@ pub(crate) fn identity(
                 Err(error) if error.code() == ErrorCode::NotFound => {}
                 Err(error) => return Err(git_err(OPERATION, error)),
             }
+        }
+        if field == "email"
+            && policy == GitEnvironmentPolicy::HonourCaller
+            && let Some(value) = std::env::var_os("EMAIL")
+        {
+            use std::os::unix::ffi::OsStringExt;
+            return Ok(value.into_vec());
         }
         Err(failure(BAD_IDENTITY))
     };
@@ -446,12 +464,10 @@ fn move_head(
             if log_new
                 || repo.reference_has_log(&branch).map_err(|error| git_err(OPERATION, error))?
             {
-                let mut branch_log =
-                    repo.reflog(&branch).map_err(|error| git_err(OPERATION, error))?;
-                branch_log
-                    .append_bytes(new, &signature, Some(reflog))
+                let mut log = repo.reflog(&branch).map_err(|error| git_err(OPERATION, error))?;
+                log.append_bytes(new, &signature, Some(reflog))
                     .map_err(|error| git_err(OPERATION, error))?;
-                transaction.set_reflog(&branch, branch_log)?;
+                transaction.set_reflog(&branch, log)?;
             }
             transaction.set_symbolic_target("HEAD", &branch, Some(&signature), reflog)?;
             if log_new
@@ -465,7 +481,8 @@ fn move_head(
         }
         None => transaction.set_target("HEAD", new, Some(&signature), reflog)?,
     }
-    transaction.finish()
+    transaction.finish()?;
+    Ok(())
 }
 
 pub(crate) struct CommitRequestDraft<'a> {
@@ -477,7 +494,12 @@ pub(crate) struct CommitRequestDraft<'a> {
     pub clean_up: CleanUp,
     pub hooks: HookPolicy,
     pub allow_empty: bool,
+    pub allow_empty_message: bool,
     pub reflog: Vec<u8>,
+    // A true merge of an annotated tag carries its tag object's own raw
+    // headers (mergetag) forward onto the new commit; every other caller
+    // leaves this empty. See NGG-4248 (review B new M5).
+    pub extra_headers: Vec<(String, Vec<u8>)>,
 }
 
 pub(crate) struct WrittenCommit {
@@ -516,13 +538,13 @@ pub(crate) fn commit_index_at(
         None => identity(repo, policy, true, None)?,
     };
     let mut hooks = CommitHooks::new(repo, policy, &author, request.committer_date);
-    if let Some(pre) = request.hooks.pre {
-        hooks.run(pre, Vec::new(), None, true)?;
-    }
     let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
     index.read(true).map_err(|error| git_err(OPERATION, error))?;
     if index.has_conflicts() {
         return Err(failure("repository has unresolved conflicts"));
+    }
+    if let Some(pre) = request.hooks.pre {
+        hooks.run(pre, Vec::new(), None, true)?;
     }
     let tree = crate::commit::staged_tree(repo, |error| git_err(OPERATION, error))?;
     let unchanged = match request.parents.first() {
@@ -549,7 +571,7 @@ pub(crate) fn commit_index_at(
     let comment = comment_string(&config, &request.message)?;
     let message_path = repo.path().join(EDIT_MESSAGE);
     let mut initial_message = request.message;
-    if !initial_message.ends_with(b"\n") {
+    if !matches!(mode, CleanUp::Verbatim) && !initial_message.ends_with(b"\n") {
         initial_message.push(b'\n');
     }
     let initial_message = if matches!(mode, CleanUp::Verbatim) {
@@ -594,15 +616,22 @@ pub(crate) fn commit_index_at(
     } else {
         clean_message(&initial_message, mode, &comment)
     };
-    if message.is_empty() || message.contains(&0) {
+    if message.contains(&0) {
         return Err(failure(EMPTY_MESSAGE));
     }
-    let extra_headers = if matches!(request.kind, CommitKind::Amend) {
+    if message.is_empty()
+        && !matches!(request.clean_up, CleanUp::Verbatim)
+        && !request.allow_empty_message
+    {
+        return Err(failure(EMPTY_MESSAGE));
+    }
+    let mut extra_headers = if matches!(request.kind, CommitKind::Amend) {
         let old = expected.ok_or_else(|| failure("cannot amend an unborn HEAD"))?;
         extra_headers(&repo.find_commit(old).map_err(|error| git_err(OPERATION, error))?)?
     } else {
         Vec::new()
     };
+    extra_headers.extend(request.extra_headers);
     let encoding = optional(&config, "i18n.commitEncoding")?;
     let draft = CommitDraft {
         tree: tree.id(),
@@ -767,7 +796,7 @@ impl<'a> CommitHooks<'a> {
     }
 }
 
-fn optional(config: &Config, key: &str) -> Result<Option<String>, Error> {
+pub(crate) fn optional(config: &Config, key: &str) -> Result<Option<String>, Error> {
     match config.get_string(key) {
         Ok(value) => Ok(Some(value)),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
@@ -956,9 +985,9 @@ fn rewrite_note(
     let draft = CommitDraft {
         tree,
         parents: vec![tip],
-        author: RawIdentity::from_signature(
-            &repo.find_commit(change.0).map_err(|error| git_err(OPERATION, error))?.author(),
-        ),
+        author: RawIdentity::from_commit_author_utf8(
+            &repo.find_commit(change.0).map_err(|error| git_err(OPERATION, error))?,
+        )?,
         committer: who.clone(),
         message: b"Notes added by 'git commit --amend'\n".to_vec(),
         encoding: None,

@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use git2::{ErrorCode, Oid, Repository, Status, StatusOptions, Tree, Worktree};
@@ -48,6 +49,14 @@ struct Blockers {
 impl Blockers {
     fn is_empty(&self) -> bool {
         self.tracked.is_empty() && self.untracked.is_empty() && self.ignored.is_empty()
+    }
+
+    // git overwrites an ignored file by default (checkout's
+    // --overwrite-ignore), so it alone never blocks an automatic merge or
+    // rebase; see NGG-4248 (review B new H1 scenario B), proof in
+    // exp-fixB2/merge_scn3 and ff_ignored.
+    fn blocks_merge(&self) -> bool {
+        !self.tracked.is_empty() || !self.untracked.is_empty()
     }
 
     fn refusal(self, before: &(Option<Oid>, Option<String>), target: &str) -> Error {
@@ -498,6 +507,32 @@ fn integration_tree(
     Ok(Some(tree.id()))
 }
 
+fn touched_path_set(
+    repo: &Repository,
+    from: Option<Oid>,
+    to: Oid,
+) -> Result<BTreeSet<Vec<u8>>, Error> {
+    let tree = |oid| {
+        repo.find_commit(oid)
+            .and_then(|commit| commit.tree())
+            .map_err(|error| git_err(SWITCH, error))
+    };
+    let from_tree = from.map(tree).transpose()?;
+    let to_tree = tree(to)?;
+    let diff = repo
+        .diff_tree_to_tree(from_tree.as_ref(), Some(&to_tree), None)
+        .map_err(|error| git_err(SWITCH, error))?;
+    let mut paths = BTreeSet::new();
+    for delta in diff.deltas() {
+        for file in [delta.old_file(), delta.new_file()] {
+            if let Some(path) = file.path() {
+                paths.insert(path.as_os_str().as_bytes().to_vec());
+            }
+        }
+    }
+    Ok(paths)
+}
+
 fn integration_blockers(
     repo: &Repository,
     to: Oid,
@@ -512,12 +547,11 @@ fn integration_blockers(
             }
             None => true,
         };
-    let from = match (before.0, rebase) {
-        (Some(from), false) => {
-            Some(repo.merge_base(from, to).map_err(|error| git_err(SWITCH, error))?)
-        }
-        (from, _) => from,
-    };
+    // Using HEAD (not the merge base) as the comparison point means a path
+    // both sides changed identically is not flagged at all: the merge needs
+    // no update there, so a dirty copy is never touched. See NGG-4248
+    // (review B new H1 scenario C), proof in exp-fixB2/merge_scn4.
+    let from = before.0;
     let mut found = blockers(repo, from, to)?;
     let mut options = StatusOptions::new();
     options.update_index(false);
@@ -542,10 +576,19 @@ fn integration_blockers(
             }
         }
     }
+    // git never looks at an assume-unchanged/skip-worktree file's real
+    // content, anywhere in the repository, when deciding whether a merge or
+    // rebase can proceed; only a path the integration actually touches can
+    // matter. See NGG-4248 (review B new H1 scenario A), proof in
+    // exp-fixB2/merge_scn2.
+    let touched = touched_path_set(repo, from, to)?;
     for path in crate::discard::marked_changes(
         repo,
         &repo.index().map_err(|error| git_err(SWITCH, error))?,
     )? {
+        if !touched.contains(&path) {
+            continue;
+        }
         let path = String::from_utf8(path)
             .map_err(|error| Error::Validation { reason: format!("{NON_UTF8_PATH}: {error}") })?;
         if !found.tracked.contains(&path) {
@@ -595,7 +638,7 @@ pub(crate) fn check_integration_changes(
         }
     }
     let found = integration_blockers(repo, to, mode)?;
-    if found.is_empty() {
+    if !found.blocks_merge() {
         return Ok(());
     }
     Err(found.refusal(&head_state(repo)?, &to.to_string()))
@@ -615,7 +658,7 @@ pub(crate) fn check_rebase_changes(repo: &Repository, to: Oid) -> Result<(), Err
         return Ok(());
     }
     let found = integration_blockers(repo, to, IntegrationChangesMode::Rebase)?;
-    if found.is_empty() || found.carry_available {
+    if !found.blocks_merge() || found.carry_available {
         return Ok(());
     }
     Err(found.refusal(&before, &to.to_string()))

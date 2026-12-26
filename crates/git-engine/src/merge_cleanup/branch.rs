@@ -472,7 +472,7 @@ fn cleanup_branch_inner(
         }
     }
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", candidate.branch_name);
-    if bound.is_some() && crate::pre_push_hook::hook_installed(&repo, HOOK_NAME)? {
+    if bound.is_some() && crate::pre_push_hook::hook_installed(&repo, environment, HOOK_NAME)? {
         return Err(refused(&candidate.branch_name, HOOK_ACTIVE));
     }
     let mut prune_recovery = if let Some((path, missing)) = &bound {

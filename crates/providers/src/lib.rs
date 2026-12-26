@@ -51,6 +51,7 @@ pub mod lfs;
 pub mod model_keys;
 pub mod model_provider_status;
 pub mod model_spend;
+mod native_credential_helper;
 pub mod oauth;
 pub mod password_manager;
 pub mod presence_links;

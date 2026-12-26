@@ -334,6 +334,9 @@ impl GitConfigCredentialSource {
         input: &[u8],
         timeout: Option<Duration>,
     ) -> Result<HelperOutput> {
+        if let Some(native) = crate::native_credential_helper::resolve(helper) {
+            return crate::native_credential_helper::run(&native, action, input);
+        }
         let Some(mut command) = helper_command(helper, action) else {
             return Ok(Err(CredentialHelperFailure::NotFound));
         };

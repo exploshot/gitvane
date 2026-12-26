@@ -204,6 +204,13 @@ pub(crate) fn render_saved_discard(id: &str) -> String {
     format!("; the state before it is saved, `gv discard restore {id}` brings it back")
 }
 
+fn render_pause_location(commit_oid: &Option<String>) -> String {
+    match commit_oid {
+        Some(oid) => oid.clone(),
+        None => "the break point".to_owned(),
+    }
+}
+
 pub fn render_conflict_location(paths: &[String]) -> String {
     if paths.is_empty() {
         return String::new();
@@ -904,6 +911,12 @@ pub enum Error {
         render_conflict_location(paths)
     )]
     RebaseConflict { commit_oid: String, paths: Vec<String>, sequencer_path: PathBuf },
+
+    #[error(
+        "rebase paused for {command} at {}; continue, skip or abort the retained session",
+        render_pause_location(commit_oid)
+    )]
+    RebasePaused { command: String, commit_oid: Option<String>, sequencer_path: PathBuf },
 
     #[error(
         "merge paused on conflicts at HEAD {head_oid}{}; resolve conflicts and continue or abort, or run `gv conflicts list` to see them all",

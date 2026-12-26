@@ -758,6 +758,7 @@ define_error_codes! {
     Error::RebaseRangeEmpty => "rebase_range_empty", InvalidInput,
     Error::RebaseRangeContainsMerge { .. } => "rebase_range_contains_merge", InvalidInput,
     Error::RebaseConflict { .. } => "rebase_conflict", Conflict,
+    Error::RebasePaused { .. } => "rebase_paused", Refused,
     Error::MergeConflict { .. } => "merge_conflict", Conflict,
     Error::PullConflict { .. } => "pull_conflict", Conflict,
     Error::MergeRecovery { .. } => "merge_recovery_refused", Refused,

@@ -74,6 +74,7 @@ pub(crate) fn select_repository_location_with_optional_worktree(
     command: &mut Command,
     repository: &Repository,
     environment: GitEnvironmentPolicy,
+    force_index_file: bool,
 ) -> Result<(), Error> {
     remove_repository_location(command);
     apply_environment_policy(command, environment);
@@ -83,7 +84,7 @@ pub(crate) fn select_repository_location_with_optional_worktree(
         command.env(GIT_WORK_TREE_ENV, workdir);
     }
     let index = crate::repository::index_path(repository);
-    if index != repository.path().join(INDEX_FILE) {
+    if force_index_file || index != repository.path().join(INDEX_FILE) {
         command.env(GIT_INDEX_FILE_ENV, index);
     }
     Ok(())

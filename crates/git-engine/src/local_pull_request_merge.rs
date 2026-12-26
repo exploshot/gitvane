@@ -487,7 +487,6 @@ fn commit_in_worktree(
         LocalMergeStrategy::Merge => {
             MergeState { heads: vec![head_oid], mode: None, message: message.as_bytes().to_vec() }
                 .write(&worktree)?;
-            run_post_merge_hook(&worktree, environment, false)?;
             let draft = CommitRequestDraft {
                 kind: CommitKind::Merge,
                 parents: vec![
@@ -502,16 +501,23 @@ fn commit_in_worktree(
                 committer_date: None,
                 message: message.as_bytes().to_vec(),
                 clean_up: CleanUp::Whitespace,
+                // origin/main ran `merge --no-commit` then `merge
+                // --continue`, which is the pre-commit hook, not
+                // pre-merge-commit, and runs post-merge only after the
+                // commit exists; see NGG-4248 (review B new M2).
                 hooks: HookPolicy {
-                    pre: Some(HookName::PreMergeCommit),
+                    pre: Some(HookName::PreCommit),
                     prepare: Some(PrepareSource::Merge),
                     commit_msg: true,
-                    post_commit: false,
+                    post_commit: true,
                 },
                 allow_empty: true,
+                allow_empty_message: false,
                 reflog: b"merge".to_vec(),
+                extra_headers: Vec::new(),
             };
             let written = commit_index(&worktree, environment, draft)?;
+            run_post_merge_hook(&worktree, environment, false)?;
             Ok(written.oid)
         }
         LocalMergeStrategy::Squash => {
@@ -537,7 +543,9 @@ fn commit_in_worktree(
                     post_commit: true,
                 },
                 allow_empty: true,
+                allow_empty_message: false,
                 reflog: b"commit".to_vec(),
+                extra_headers: Vec::new(),
             };
             let written = commit_index(&worktree, environment, draft)?;
             Ok(written.oid)

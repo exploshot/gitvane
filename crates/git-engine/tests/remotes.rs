@@ -695,6 +695,26 @@ fn list_remote_push_urls_uses_push_url_or_fetch_url_and_sanitizes_userinfo() {
 }
 
 #[test]
+fn an_instead_of_chain_rewrites_only_once_like_git() {
+    const CHAINED_INSTEAD_OF_FIXTURE: &str = "remotes-instead-of-chain";
+    const CONFIGURED_URL: &str = "chain-a://chain/project.git";
+    const FIRST_REWRITE: &str = "chain-a://chain";
+    const SECOND_REWRITE: &str = "rewritten-b://chain";
+    const EXPECTED_URL: &str = "rewritten-b://chain/project.git";
+
+    let fixture = BareRemoteFixture::new(CHAINED_INSTEAD_OF_FIXTURE);
+    fixture.local.remote_set_url(ORIGIN, CONFIGURED_URL).unwrap();
+    let mut config = fixture.local.config().unwrap();
+    config.set_str(&format!("url.{SECOND_REWRITE}.insteadOf"), FIRST_REWRITE).unwrap();
+    config.set_str("url.rewritten-c://chain.insteadOf", SECOND_REWRITE).unwrap();
+
+    let entries = list_remotes(repo_path(&fixture)).unwrap();
+
+    let origin = entries.iter().find(|entry| entry.name == ORIGIN).unwrap();
+    assert_eq!(origin.sanitized_url, EXPECTED_URL);
+}
+
+#[test]
 fn fetch_updates_the_tracking_ref_and_reports_the_move() {
     let fixture = BareRemoteFixture::new(FETCH_FIXTURE);
     let before = fixture.local.refname_to_id(TRACKING_REF).unwrap();

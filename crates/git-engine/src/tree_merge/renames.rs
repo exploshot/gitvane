@@ -4,9 +4,9 @@ use git2::{ErrorCode, FileFavor, Oid, Repository};
 use shared_errors::Error;
 
 use super::{
-    ConflictStages, ContentMergeRequest, ContentSide, FlatEntries, MergeAccumulator, MergeContext,
-    OPERATION, blob_bytes, effective_marker_size, is_binary, merge_blob_content, path_text,
-    renormalized, stage_entry,
+    ConflictStages, ContentMergeRequest, ContentSide, FlatEntries, MODE_COMMIT, MergeAccumulator,
+    MergeContext, OPERATION, blob_bytes, effective_marker_size, is_binary, merge_blob_content,
+    path_text, renormalized, stage_entry,
 };
 use crate::merge_options::RenameMode;
 use crate::repository::git_err;
@@ -86,9 +86,22 @@ fn renames_enabled(
 
 fn similarity_threshold(options: &crate::merge_options::MergeOptions) -> f32 {
     match options.renames {
-        RenameMode::Enabled(Some(percent)) => f32::from(percent) / 100.0,
+        RenameMode::Enabled(Some(value)) => rename_percent_fraction(value),
         _ => SIMILARITY_THRESHOLD,
     }
+}
+
+// git reads a bare find-renames=<n> (no `%`) as a decimal fraction with the
+// point placed before n's own digits, not as n given directly out of 100:
+// =5 is .5 (50%), =100 is .100 (10%). See NGG-4248 (review B new Low 1),
+// proof in exp-fixB2/rn5 (find-renames=200/300 rename a 48%-similar pair,
+// find-renames=500 does not; exp-fixB2/renpct for the plain -M%% control).
+fn rename_percent_fraction(value: u16) -> f32 {
+    if value == 0 {
+        return 0.0;
+    }
+    let digits = value.to_string().len() as i32;
+    f32::from(value) / 10f32.powi(digits)
 }
 
 fn rename_limit(repo: &Repository) -> Result<usize, Error> {
@@ -137,10 +150,22 @@ fn detect_side(
     limit: usize,
     threshold: f32,
 ) -> Result<BTreeMap<Vec<u8>, Vec<u8>>, Error> {
-    let mut deleted: Vec<Vec<u8>> =
-        base.keys().filter(|path| !target.contains_key(*path)).cloned().collect();
-    let added: Vec<Vec<u8>> =
-        target.keys().filter(|path| !base.contains_key(*path)).cloned().collect();
+    // A gitlink's oid names a commit in the submodule, never a blob in this
+    // repository's object store; git never considers one for a rename, so
+    // neither the exact-oid match nor the content-similarity pass below may
+    // look it up as a blob. See NGG-4248 (review B new H4).
+    let mut deleted: Vec<Vec<u8>> = base
+        .keys()
+        .filter(|path| !target.contains_key(*path))
+        .filter(|path| !is_gitlink(base, path))
+        .cloned()
+        .collect();
+    let added: Vec<Vec<u8>> = target
+        .keys()
+        .filter(|path| !base.contains_key(*path))
+        .filter(|path| !is_gitlink(target, path))
+        .cloned()
+        .collect();
     let mut renamed = BTreeMap::new();
     let mut remaining_added: BTreeSet<Vec<u8>> = added.iter().cloned().collect();
     let mut by_oid: BTreeMap<Oid, Vec<Vec<u8>>> = BTreeMap::new();
@@ -167,16 +192,18 @@ fn detect_side(
         return Ok(renamed);
     }
     let remaining_added: Vec<Vec<u8>> = remaining_added.into_iter().collect();
-    // Load each candidate's blob once instead of once per deleted path;
-    // see NGG-4248 (review B M8).
-    let mut new_candidates: Vec<(&Vec<u8>, Vec<u8>)> = Vec::new();
+    // Read each added candidate's blob once and keep only its chunk table,
+    // never all of a side's raw blob content at once; a deleted path then
+    // scores against every table without re-reading or re-chunking it. See
+    // NGG-4248 (review B M8/M10, coordinator follow-up).
+    let mut new_tables: Vec<(&Vec<u8>, ChunkTable)> = Vec::new();
     for new in &remaining_added {
         let Some((new_oid, _)) = target.get(new) else { continue };
         let new_bytes = blob_bytes(repo, *new_oid)?;
         if is_binary(&new_bytes) {
             continue;
         }
-        new_candidates.push((new, new_bytes));
+        new_tables.push((new, chunk_table(&new_bytes)));
     }
     let mut scored: Vec<(f32, Vec<u8>, Vec<u8>)> = Vec::new();
     for old in &deleted {
@@ -185,8 +212,8 @@ fn detect_side(
         if is_binary(&old_bytes) {
             continue;
         }
-        for (new, new_bytes) in &new_candidates {
-            let score = similarity_score(&old_bytes, new_bytes);
+        for (new, table) in &new_tables {
+            let score = similarity_against_table(&old_bytes, table);
             if score >= threshold {
                 scored.push((score, old.clone(), (*new).clone()));
             }
@@ -206,31 +233,54 @@ fn detect_side(
     Ok(renamed)
 }
 
-fn similarity_score(left: &[u8], right: &[u8]) -> f32 {
-    let left_lines = split_lines(left);
-    let right_lines = split_lines(right);
-    let denom = left_lines.len().max(right_lines.len());
+fn is_gitlink(entries: &FlatEntries, path: &[u8]) -> bool {
+    entries.get(path).is_some_and(|(_, mode)| *mode == MODE_COMMIT)
+}
+
+// A line-count ratio scores a file by how many of its *lines* changed, so a
+// single very long line (a minified file, a long literal) is one unit no
+// matter how few of its bytes actually moved: a one-byte edit inside it
+// scores identically to a full rewrite. git's own estimate tracks matching
+// *bytes* instead, so it still finds a renamed minified file similar after
+// a small edit; see NGG-4248 (review B new M3), proof in exp-fixB2/rn6
+// (single-byte edit in a 2000-byte line: real git 96%) and exp-fixB2/rn5
+// (a 20-byte insertion partway through a 3000-byte line shifts every
+// fixed-offset chunk after it out of alignment: real git 48%, below the
+// default 50% threshold, matching a position-aligned chunk comparison).
+const SIMILARITY_CHUNK_BYTES: usize = 32;
+
+struct ChunkTable {
+    counts: BTreeMap<Vec<u8>, i32>,
+    len: usize,
+}
+
+fn chunk_table(bytes: &[u8]) -> ChunkTable {
+    let mut counts: BTreeMap<Vec<u8>, i32> = BTreeMap::new();
+    for chunk in bytes.chunks(SIMILARITY_CHUNK_BYTES) {
+        *counts.entry(chunk.to_vec()).or_insert(0) += 1;
+    }
+    ChunkTable { counts, len: bytes.len() }
+}
+
+// Scores against a cached, read-only table (shared across every candidate
+// on the other side) instead of rebuilding it per pair; the per-candidate
+// `used` budget stays bounded by `old_bytes`, never by the cached side.
+fn similarity_against_table(old_bytes: &[u8], table: &ChunkTable) -> f32 {
+    let denom = old_bytes.len().max(table.len);
     if denom == 0 {
         return 1.0;
     }
-    let mut counts: BTreeMap<&[u8], i32> = BTreeMap::new();
-    for line in &left_lines {
-        *counts.entry(*line).or_insert(0) += 1;
-    }
-    let mut common = 0usize;
-    for line in &right_lines {
-        if let Some(count) = counts.get_mut(line)
-            && *count > 0
-        {
-            *count -= 1;
-            common += 1;
+    let mut used: BTreeMap<&[u8], i32> = BTreeMap::new();
+    let mut common_bytes = 0usize;
+    for chunk in old_bytes.chunks(SIMILARITY_CHUNK_BYTES) {
+        let already_used = used.get(chunk).copied().unwrap_or(0);
+        let available = table.counts.get(chunk).copied().unwrap_or(0) - already_used;
+        if available > 0 {
+            *used.entry(chunk).or_insert(0) += 1;
+            common_bytes += chunk.len();
         }
     }
-    common as f32 / denom as f32
-}
-
-fn split_lines(bytes: &[u8]) -> Vec<&[u8]> {
-    bytes.split(|&byte| byte == b'\n').collect()
+    common_bytes as f32 / denom as f32
 }
 
 pub(super) fn apply(
@@ -491,7 +541,11 @@ fn apply_directory_rename_side(
     renamed: &mut DetectedRenames,
     acc: &mut MergeAccumulator<'_>,
 ) -> Result<(), Error> {
-    let majority = inferred_directory_renames(mover_renames);
+    let mover_flat = match side {
+        Side::Ours => inputs.ours,
+        Side::Theirs => inputs.theirs,
+    };
+    let majority = inferred_directory_renames(mover_renames, inputs.base, mover_flat);
     if majority.is_empty() {
         return Ok(());
     }
@@ -558,7 +612,16 @@ fn apply_directory_rename_side(
     Ok(())
 }
 
-fn inferred_directory_renames(renames: &BTreeMap<Vec<u8>, Vec<u8>>) -> BTreeMap<Vec<u8>, Vec<u8>> {
+// git infers a directory rename only when the mover's tree no longer has
+// any of that directory's original files under the old path at all (the
+// directory is actually gone), never from a plain in-place rename or a
+// partial move that leaves the directory still in use; see NGG-4248
+// (review B new H3), proof in exp-fixB2/dirrename1, dirrename2, dirrename3.
+fn inferred_directory_renames(
+    renames: &BTreeMap<Vec<u8>, Vec<u8>>,
+    base: &FlatEntries,
+    mover: &FlatEntries,
+) -> BTreeMap<Vec<u8>, Vec<u8>> {
     let mut per_old_dir: BTreeMap<Vec<u8>, BTreeMap<Vec<u8>, usize>> = BTreeMap::new();
     for (old, new) in renames {
         let Some(old_separator) = old.iter().rposition(|&byte| byte == b'/') else {
@@ -569,10 +632,16 @@ fn inferred_directory_renames(renames: &BTreeMap<Vec<u8>, Vec<u8>>) -> BTreeMap<
         };
         let old_dir = old[..old_separator].to_vec();
         let new_dir = new[..new_separator].to_vec();
+        if old_dir == new_dir {
+            continue;
+        }
         *per_old_dir.entry(old_dir).or_default().entry(new_dir).or_insert(0) += 1;
     }
     let mut result = BTreeMap::new();
     for (old_dir, candidates) in per_old_dir {
+        if directory_still_populated(base, mover, &old_dir) {
+            continue;
+        }
         let total: usize = candidates.values().sum();
         if let Some((best_dir, best_count)) = candidates.into_iter().max_by_key(|(_, count)| *count)
             && best_count * 2 > total
@@ -581,4 +650,12 @@ fn inferred_directory_renames(renames: &BTreeMap<Vec<u8>, Vec<u8>>) -> BTreeMap<
         }
     }
     result
+}
+
+fn directory_still_populated(base: &FlatEntries, mover: &FlatEntries, dir: &[u8]) -> bool {
+    let mut needle = dir.to_vec();
+    needle.push(b'/');
+    base.keys()
+        .filter(|path| path.starts_with(needle.as_slice()))
+        .any(|path| mover.contains_key(path))
 }

@@ -17,7 +17,6 @@ pub const SSH_PROGRAM_KEY: &str = "gpg.ssh.program";
 pub const OPENPGP_PROGRAM_KEY: &str = "gpg.openpgp.program";
 pub const X509_PROGRAM_KEY: &str = "gpg.x509.program";
 pub const SSH_DEFAULT_KEY_COMMAND: &str = "gpg.ssh.defaultKeyCommand";
-pub const SSH_ALLOWED_SIGNERS_FILE: &str = "gpg.ssh.allowedSignersFile";
 pub const OPENPGP: &str = "openpgp";
 pub const SSH: &str = "ssh";
 pub const X509: &str = "x509";

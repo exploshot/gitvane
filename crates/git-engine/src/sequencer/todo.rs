@@ -24,22 +24,22 @@ pub(crate) struct Line {
     pub command: Option<Command>,
 }
 
-pub(crate) fn parse(bytes: &[u8]) -> Result<Vec<Line>, Error> {
+pub(crate) fn parse(bytes: &[u8], comment: &str) -> Result<Vec<Line>, Error> {
     let mut lines = Vec::new();
     for raw in bytes.split_inclusive(|byte| *byte == b'\n') {
-        let text = std::str::from_utf8(raw).map_err(|error| invalid(error.to_string()))?;
+        let text = String::from_utf8_lossy(raw);
         let text = text.trim();
-        let command = if text.is_empty() || text.starts_with('#') {
+        let command = if text.is_empty() || text.starts_with(comment) {
             None
         } else {
-            Some(parse_command(text)?)
+            Some(parse_command(text, comment)?)
         };
         lines.push(Line { raw: raw.to_vec(), command });
     }
     Ok(lines)
 }
 
-fn parse_command(text: &str) -> Result<Command, Error> {
+fn parse_command(text: &str, comment: &str) -> Result<Command, Error> {
     let (name, rest) = match text.split_once(char::is_whitespace) {
         Some((name, rest)) => (name, rest.trim_start()),
         None => (text, ""),
@@ -81,12 +81,12 @@ fn parse_command(text: &str) -> Result<Command, Error> {
         "reset" | "t" => {
             Command::Reset(if rest == "[new root]" { rest.to_owned() } else { one_argument(rest)? })
         }
-        "merge" | "m" => parse_merge(rest)?,
+        "merge" | "m" => parse_merge(rest, comment)?,
         _ => return Err(invalid(text.to_owned())),
     })
 }
 
-fn parse_merge(rest: &str) -> Result<Command, Error> {
+fn parse_merge(rest: &str, comment: &str) -> Result<Command, Error> {
     let mut words = rest.split_whitespace();
     let first = words.next().ok_or_else(|| invalid(rest.to_owned()))?;
     let mut heads = Vec::new();
@@ -97,7 +97,7 @@ fn parse_merge(rest: &str) -> Result<Command, Error> {
         None
     };
     for word in words {
-        if word.starts_with('#') {
+        if word.starts_with(comment) {
             break;
         }
         heads.push(word.to_owned());

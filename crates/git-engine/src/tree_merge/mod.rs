@@ -24,7 +24,6 @@ use crate::repository::git_err;
 use crate::tree_switch::{self, IgnoredFiles};
 
 const OPERATION: &str = "tree_merge";
-const NO_WORKDIR: &str = "repository has no working directory";
 const STAGE_SHIFT: u16 = 12;
 const INDEX_STAGE_MASK: u16 = 0x3000;
 const EMPTY_BASE_LABEL: &str = "merged common ancestors";
@@ -191,17 +190,41 @@ pub(crate) fn apply_merge(
     merge: &TreeMerge,
     ignored: IgnoredFiles,
 ) -> Result<(), Error> {
-    tree_switch::switch_tree(repo, policy, Some(head), merge.tree, ignored)?;
+    apply_merge_worktree(repo, policy, head, merge, ignored)?;
+    apply_merge_conflicts(repo, policy, merge)
+}
+
+// Split out so a caller that must write MERGE_HEAD only once the worktree
+// update is known to succeed (git writes no merge state on an early
+// refusal) can sequence the two separately; see NGG-4248 (review B/D new
+// H2).
+pub(crate) fn apply_merge_worktree(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    head: Oid,
+    merge: &TreeMerge,
+    ignored: IgnoredFiles,
+) -> Result<(), Error> {
+    let conflicted: BTreeSet<Vec<u8>> =
+        merge.conflicts.iter().map(|conflict| conflict.path.clone()).collect();
+    tree_switch::switch_tree_forcing(repo, policy, Some(head), merge.tree, ignored, &conflicted)?;
     crate::operation_state::write_worktree_ref(
         repo,
         policy,
         crate::operation_state::WorktreeRef::AutoMerge,
         merge.tree,
-    )?;
+    )
+}
+
+pub(crate) fn apply_merge_conflicts(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    merge: &TreeMerge,
+) -> Result<(), Error> {
     if merge.conflicts.is_empty() {
         return Ok(());
     }
-    let repo_path = workdir_path(repo)?;
+    let repo_path = tree_switch::workdir_path(repo)?;
     retry_index_lock(&repo_path, &mut SystemIndexLockWait, &|| Ok(()), || {
         let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
         index.read(true).map_err(|error| git_err(OPERATION, error))?;
@@ -331,15 +354,6 @@ fn find_tree(repo: &Repository, oid: Oid) -> Result<Tree<'_>, Error> {
         Ok(tree) => Ok(tree),
         Err(error) => Err(tree_switch::object_lookup_error(repo, oid, OPERATION, error)?),
     }
-}
-
-fn workdir_path(repo: &Repository) -> Result<String, Error> {
-    let workdir =
-        repo.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKDIR.to_owned() })?;
-    workdir
-        .to_str()
-        .map(ToOwned::to_owned)
-        .ok_or_else(|| Error::Validation { reason: NO_WORKDIR.to_owned() })
 }
 
 fn flatten_tree(tree: &Tree<'_>) -> Result<FlatEntries, Error> {
@@ -566,27 +580,18 @@ fn handle_conflict(
     let (Some((ours_oid, ours_mode)), Some((theirs_oid, theirs_mode))) = (ours, theirs) else {
         return Ok(());
     };
-    if ours_mode != theirs_mode
-        && let Some((base_oid, base_mode)) = entries.base
-    {
-        // One side changed only the mode, the other only the content: git
-        // merges both cleanly instead of flagging a conflict. See NGG-4248.
-        if ours_oid == base_oid && theirs_mode == base_mode {
-            record_clean(ctx, path, (theirs_oid, ours_mode), acc);
-            return Ok(());
-        }
-        if theirs_oid == base_oid && ours_mode == base_mode {
-            record_clean(ctx, path, (ours_oid, theirs_mode), acc);
-            return Ok(());
-        }
-    }
-    if ours_mode != theirs_mode || !is_regular_mode(ours_mode) || !is_regular_mode(theirs_mode) {
+    if !is_regular_mode(ours_mode) || !is_regular_mode(theirs_mode) {
         return handle_mode_or_type_conflict(ctx, path, entries, acc);
     }
+    // A mode change and a content change on either side, mixed or alone,
+    // still merge cleanly in git: the mode and the content are resolved
+    // independently rather than one conflict blocking the other. See
+    // NGG-4248 (review B new H6).
+    let merged_mode = resolve_regular_mode(entries.base, ours_mode, theirs_mode);
     let attribute = merge_attribute_for(ctx.repo, path)?;
     let (driver_name, favor) = match attribute {
         MergeAttribute::Binary => {
-            return handle_binary_conflict(ctx, path, entries, ours_oid, ours_mode, acc);
+            return handle_binary_conflict(ctx, path, entries, ours_oid, merged_mode, acc);
         }
         MergeAttribute::Driver(name) => (Some(name), ctx.options.file_favor),
         MergeAttribute::Text => (None, ctx.options.file_favor),
@@ -594,14 +599,33 @@ fn handle_conflict(
         MergeAttribute::Default => (None, ctx.options.file_favor),
     };
     if let Some(name) = driver_name {
-        return handle_driver_conflict(ctx, path, entries, &name, acc);
+        return handle_driver_conflict(ctx, path, entries, &name, merged_mode, acc);
     }
     let ours_bytes = renormalized_blob(ctx, path, ours_oid)?;
     let theirs_bytes = renormalized_blob(ctx, path, theirs_oid)?;
     if favor == FileFavor::Normal && (is_binary(&ours_bytes) || is_binary(&theirs_bytes)) {
-        return handle_binary_conflict(ctx, path, entries, ours_oid, ours_mode, acc);
+        return handle_binary_conflict(ctx, path, entries, ours_oid, merged_mode, acc);
     }
-    content_merge_and_record(ctx, path, entries, favor, &ours_bytes, &theirs_bytes, acc)
+    content_merge_and_record(
+        ctx,
+        path,
+        entries,
+        favor,
+        merged_mode,
+        &ours_bytes,
+        &theirs_bytes,
+        acc,
+    )
+}
+
+fn resolve_regular_mode(base: Option<(Oid, i32)>, ours_mode: i32, theirs_mode: i32) -> i32 {
+    if ours_mode == theirs_mode {
+        return ours_mode;
+    }
+    match base {
+        Some((_, base_mode)) if ours_mode == base_mode && theirs_mode != base_mode => theirs_mode,
+        _ => ours_mode,
+    }
 }
 
 fn handle_binary_conflict(

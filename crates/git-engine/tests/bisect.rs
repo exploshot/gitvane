@@ -153,6 +153,42 @@ fn a_terminal_start_with_names_and_custom_terms_is_read_correctly() {
     assert_eq!(head.name().unwrap(), BRANCH);
 }
 
+// NGG-4248 Medium 3: branch before tag, matching git checkout.
+#[test]
+fn a_bisect_reset_prefers_a_local_branch_over_a_tag_of_the_same_name() {
+    let scratch = init_repo("bisect-reset-branch-vs-tag");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    const MAIN: &str = "refs/heads/main";
+    const AMBIGUOUS: &str = "refs/heads/ambiguous";
+    let good = commit_blob_tree(repo, Some(MAIN), &[], &[(TRACKED_FILE, "0")], "root", &sig);
+    repo.set_head(MAIN).unwrap();
+    let bad = commit_child_tree(repo, Some(MAIN), good, &[(TRACKED_FILE, "1")], "bad", &sig);
+    repo.branch("ambiguous", &repo.find_commit(bad).unwrap(), false).unwrap();
+    repo.tag_lightweight("ambiguous", &repo.find_object(good, None).unwrap(), false).unwrap();
+    repo.set_head(AMBIGUOUS).unwrap();
+    let repo_path = scratch.path();
+
+    test_support::git(&scratch.path, &["bisect", "start", "HEAD", &good.to_string()]);
+
+    let options = git_engine::BisectStopOptions {
+        force: false,
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: None,
+    };
+    let mut staged = None;
+    git_engine::stop_bisect(repo_path, repo_path, options, &mut staged, ENV).unwrap();
+    assert!(staged.is_none());
+    let head = repo.head().unwrap();
+    assert!(head.is_branch());
+    assert_eq!(head.name().unwrap(), AMBIGUOUS);
+    assert_eq!(
+        head.target().unwrap(),
+        bad,
+        "reset must check out the ambiguous branch's tip, not the same-named tag's target"
+    );
+}
+
 #[test]
 fn a_blocked_checkout_reports_an_error_and_next_continues() {
     let scratch = init_repo("bisect-blocked-checkout");
@@ -711,6 +747,42 @@ fn possible_bisect_commits_first_parent_excludes_the_merged_branch() {
     )
     .unwrap();
     assert!(full.contains(&side.to_string()));
+}
+
+// NGG-4248 review D2 Medium 2, verified against real git in exp-fixD2/fp.
+#[test]
+fn possible_bisect_commits_first_parent_excludes_a_merge_only_reachable_as_a_second_parent() {
+    let scratch = init_repo("bisect-possible-first-parent-diamond");
+    let repo = &scratch.repo;
+    let sig = test_signature();
+    let m0 = commit_blob_tree(repo, None, &[], &[(TRACKED_FILE, "0")], "M0", &sig);
+    let m1 = commit_blob_tree(repo, None, &[m0], &[(TRACKED_FILE, "1")], "M1", &sig);
+    let f1 = commit_blob_tree(repo, None, &[m0], &[("topic.txt", "1")], "F1", &sig);
+    let f2 = commit_blob_tree(repo, None, &[f1, m1], &[("topic.txt", "2")], "F2", &sig);
+    let m2 = commit_blob_tree(repo, None, &[m1, f2], &[(TRACKED_FILE, "2")], "M2", &sig);
+    let m3 = commit_blob_tree(repo, None, &[m2], &[(TRACKED_FILE, "3")], "M3", &sig);
+    let repo_path = scratch.path();
+    let good_text = vec![f2.to_string()];
+
+    let candidates = git_engine::possible_bisect_commits(
+        repo_path,
+        &git_engine::BisectRangeQuery {
+            bad: &m3.to_string(),
+            good: &good_text,
+            first_parent: true,
+            paths: &[],
+        },
+        &[],
+        ENV,
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(candidates.len(), 2, "{candidates:?}");
+    assert!(candidates.contains(&m3.to_string()));
+    assert!(candidates.contains(&m2.to_string()));
+    assert!(!candidates.contains(&m1.to_string()), "M1 is good's ancestry, not a candidate");
+    assert!(!candidates.contains(&f1.to_string()));
+    assert!(!candidates.contains(&f2.to_string()));
 }
 
 #[test]

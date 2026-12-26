@@ -1,6 +1,5 @@
 on:
-  push:
-    branches: [guard-trial]
+  pull_request:
 permissions: {}
 jobs:
   plain:

@@ -1,7 +1,7 @@
 use git2::{Commit, ErrorCode, Repository};
 use shared_errors::Error;
 
-use crate::repository::git_err;
+use crate::{commit_writer::RawIdentity, repository::git_err};
 
 const OPERATION: &str = "sequencer_messages";
 const REVERT_OPEN: &str = "Revert \"";
@@ -10,6 +10,7 @@ const QUOTE_CLOSE: &str = "\"";
 const REVERTS_PREFIX: &str = "This reverts commit ";
 const REVERSING_PREFIX: &str = ", reversing\nchanges made to ";
 const SHORT_LEN: usize = 7;
+const UNDECLARED_ENCODING: &str = "latin1";
 const ENCODING_KEY: &str = "i18n.commitEncoding";
 const ENCODING_MISMATCH: &str = "commit message does not fit i18n.commitEncoding";
 
@@ -17,16 +18,14 @@ pub(crate) fn short_oid(oid: git2::Oid) -> String {
     oid.to_string().chars().take(SHORT_LEN).collect()
 }
 
-fn abbreviated(commit: &Commit<'_>) -> Result<String, Error> {
+pub(super) fn abbreviated(commit: &Commit<'_>) -> Result<String, Error> {
     let short = commit.as_object().short_id().map_err(|error| git_err(OPERATION, error))?;
     short.as_str().map(str::to_owned).map_err(|error| git_err(OPERATION, error))
 }
 
-fn subject_line(commit: &Commit<'_>) -> Result<String, Error> {
-    let encoding = commit.message_encoding().map_err(|error| git_err(OPERATION, error))?;
-    let decoded = crate::log_text::decode_bytes(commit.message_bytes(), encoding);
-    Ok(String::from_utf8_lossy(&crate::commit_message::reflog_subject(decoded.as_bytes()))
-        .into_owned())
+pub(super) fn subject_line(commit: &Commit<'_>) -> Result<String, Error> {
+    let decoded = decoded_message(commit)?;
+    Ok(String::from_utf8_lossy(&crate::commit_message::reflog_subject(&decoded)).into_owned())
 }
 
 pub(super) fn commit_label(commit: &Commit<'_>) -> Result<String, Error> {
@@ -86,4 +85,26 @@ pub(super) fn encode_for_commit(repo: &Repository, decoded: Vec<u8>) -> Result<V
         }),
         None => Ok(decoded),
     }
+}
+
+// NGG-4248: git reads undeclared bytes that are not UTF-8 as Latin-1.
+fn decoded(bytes: &[u8], encoding: Option<&str>) -> Vec<u8> {
+    let encoding = match encoding {
+        None if std::str::from_utf8(bytes).is_err() => Some(UNDECLARED_ENCODING),
+        declared => declared,
+    };
+    crate::log_text::decode_bytes(bytes, encoding).into_owned().into_bytes()
+}
+
+pub(super) fn decoded_message(commit: &Commit<'_>) -> Result<Vec<u8>, Error> {
+    let encoding = commit.message_encoding().map_err(|error| git_err(OPERATION, error))?;
+    Ok(decoded(commit.message_bytes(), encoding))
+}
+
+pub(crate) fn replay_author(repo: &Repository, commit: &Commit<'_>) -> Result<RawIdentity, Error> {
+    let encoding = commit.message_encoding().map_err(|error| git_err(OPERATION, error))?;
+    let mut author = RawIdentity::from_signature(&commit.author());
+    author.name = encode_for_commit(repo, decoded(&author.name, encoding))?;
+    author.email = encode_for_commit(repo, decoded(&author.email, encoding))?;
+    Ok(author)
 }

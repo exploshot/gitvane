@@ -12,7 +12,7 @@ use crate::common::git_version::{Version, case_runs_on_this_git};
 const LARGE_TODO_COMMITS: usize = 40;
 const LARGE_TODO_SUBJECT_BYTES: usize = 30_000;
 
-fn assert_all_cases_succeeded(
+pub(super) fn assert_all_cases_succeeded(
     marker_env: &str,
     exact_test_path: &str,
     labels: &[String],
@@ -362,6 +362,10 @@ fn interactive_todos_started_by_git_continue_without_git() {
             StructuralPolicy::Disabled,
         )
         .unwrap();
+    } else if command == "reword" {
+        assert!(control.status.success());
+        assert!(result.is_err(), "a reword needs an editor");
+        real_git(&twin.gitvane_path, &["rebase", "--continue"]);
     } else {
         assert!(control.status.success(), "{}", String::from_utf8_lossy(&control.stderr));
         result.unwrap();

@@ -196,6 +196,8 @@ mod raw_git_paths;
 mod rebase_application;
 #[path = "../rebase_committer.rs"]
 mod rebase_committer;
+#[path = "../rebase_findings_twin.rs"]
+mod rebase_findings_twin;
 #[path = "../rebase_hooks.rs"]
 mod rebase_hooks;
 #[path = "../rebase_ignored.rs"]

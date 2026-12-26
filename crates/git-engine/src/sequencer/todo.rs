@@ -1,11 +1,13 @@
 use shared_errors::Error;
 
+use super::plan::NEW_ROOT;
+
 const OPERATION: &str = "rebase_todo";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Command {
     Pick(String),
-    Reword(String),
+    NeedsEditor,
     Edit(String),
     Squash(String),
     Fixup { revision: String, replace_message: bool },
@@ -16,7 +18,7 @@ pub(crate) enum Command {
     UpdateRef(String),
     Label(String),
     Reset(String),
-    Merge { original: Option<String>, heads: Vec<String> },
+    Merge { original: Option<String>, heads: Vec<String>, subject: Option<String> },
 }
 
 pub(crate) struct Line {
@@ -32,14 +34,14 @@ pub(crate) fn parse(bytes: &[u8], comment: &str) -> Result<Vec<Line>, Error> {
         let command = if text.is_empty() || text.starts_with(comment) {
             None
         } else {
-            Some(parse_command(text, comment)?)
+            Some(parse_command(text)?)
         };
         lines.push(Line { raw: raw.to_vec(), command });
     }
     Ok(lines)
 }
 
-fn parse_command(text: &str, comment: &str) -> Result<Command, Error> {
+fn parse_command(text: &str) -> Result<Command, Error> {
     let (name, rest) = match text.split_once(char::is_whitespace) {
         Some((name, rest)) => (name, rest.trim_start()),
         None => (text, ""),
@@ -53,21 +55,28 @@ fn parse_command(text: &str, comment: &str) -> Result<Command, Error> {
     };
     Ok(match name {
         "pick" | "p" => Command::Pick(revision()?),
-        "reword" | "r" => Command::Reword(revision()?),
+        "reword" | "r" => {
+            revision()?;
+            Command::NeedsEditor
+        }
         "edit" | "e" => Command::Edit(revision()?),
         "squash" | "s" => Command::Squash(revision()?),
         "fixup" | "f" => {
-            let (rest, replace_message) =
-                match rest.strip_prefix("-C ").or_else(|| rest.strip_prefix("-c ")) {
-                    Some(rest) => (rest, true),
-                    None => (rest, false),
-                };
+            let edited = rest.strip_prefix("-c ");
+            let (rest, replace_message) = match rest.strip_prefix("-C ").or(edited) {
+                Some(rest) => (rest, true),
+                None => (rest, false),
+            };
             let revision =
                 rest.split_whitespace().next().ok_or_else(|| invalid(text.to_owned()))?;
             if revision.starts_with('-') || revision.contains('\0') {
                 return Err(invalid(text.to_owned()));
             }
-            Command::Fixup { revision: revision.to_owned(), replace_message }
+            if edited.is_some() {
+                Command::NeedsEditor
+            } else {
+                Command::Fixup { revision: revision.to_owned(), replace_message }
+            }
         }
         "drop" | "d" => {
             revision()?;
@@ -79,33 +88,36 @@ fn parse_command(text: &str, comment: &str) -> Result<Command, Error> {
         "update-ref" | "u" => Command::UpdateRef(one_argument(rest)?),
         "label" | "l" => Command::Label(one_argument(rest)?),
         "reset" | "t" => {
-            Command::Reset(if rest == "[new root]" { rest.to_owned() } else { one_argument(rest)? })
+            Command::Reset(if rest == NEW_ROOT { rest.to_owned() } else { revision()? })
         }
-        "merge" | "m" => parse_merge(rest, comment)?,
+        "merge" | "m" => parse_merge(rest)?,
         _ => return Err(invalid(text.to_owned())),
     })
 }
 
-fn parse_merge(rest: &str, comment: &str) -> Result<Command, Error> {
-    let mut words = rest.split_whitespace();
-    let first = words.next().ok_or_else(|| invalid(rest.to_owned()))?;
-    let mut heads = Vec::new();
-    let original = if matches!(first, "-C" | "-c") {
-        Some(words.next().ok_or_else(|| invalid(rest.to_owned()))?.to_owned())
-    } else {
-        heads.push(first.to_owned());
-        None
-    };
-    for word in words {
-        if word.starts_with(comment) {
-            break;
+fn parse_merge(rest: &str) -> Result<Command, Error> {
+    let (command, subject) = match rest.split_once(" #") {
+        Some((command, subject)) if subject.is_empty() || subject.starts_with(' ') => {
+            (command, Some(subject.trim()).filter(|subject| !subject.is_empty()))
         }
-        heads.push(word.to_owned());
-    }
-    if heads.is_empty() || heads.iter().any(|head| head.starts_with('-') || head.contains('\0')) {
+        _ => (rest, None),
+    };
+    let mut words = command.split_whitespace().map(str::to_owned).peekable();
+    let option = words.next_if(|word| matches!(word.as_str(), "-C" | "-c"));
+    let original = match option {
+        Some(_) => Some(words.next().ok_or_else(|| invalid(rest.to_owned()))?),
+        None => None,
+    };
+    let heads: Vec<String> = words.collect();
+    if heads.is_empty()
+        || heads.iter().chain(&original).any(|head| head.starts_with('-') || head.contains('\0'))
+    {
         return Err(invalid(rest.to_owned()));
     }
-    Ok(Command::Merge { original, heads })
+    if option.as_deref() == Some("-c") {
+        return Ok(Command::NeedsEditor);
+    }
+    Ok(Command::Merge { original, heads, subject: subject.map(str::to_owned) })
 }
 
 fn one_argument(rest: &str) -> Result<String, Error> {

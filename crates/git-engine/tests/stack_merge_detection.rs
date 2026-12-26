@@ -254,6 +254,26 @@ fn rebase_merge_is_detected_across_two_commits() {
 }
 
 #[test]
+fn a_different_change_of_the_same_binary_file_is_not_a_rebase_merge() {
+    let scratch = init_repo("rebase-merge-binary");
+    let repo = &scratch.repo;
+    let fork = root_commit(repo, "data.bin", "old\0data");
+    let topic = common::commit_file(repo, fork, "data.bin", "topic\0data", "change data");
+    let trunk = common::commit_file(repo, fork, "data.bin", "trunk\0data", "change data");
+
+    let outcome = detector(&scratch)
+        .detect(
+            &topic.to_string(),
+            &fork.to_string(),
+            &trunk.to_string(),
+            StackMergeProviderHint::Unknown,
+        )
+        .unwrap();
+
+    assert!(!matches!(outcome, StackMergeDetection::Merged { .. }), "{outcome:?}");
+}
+
+#[test]
 fn squash_merge_is_detected_onto_an_advanced_trunk() {
     let scratch = init_repo("squash-merge");
     let repo = &scratch.repo;

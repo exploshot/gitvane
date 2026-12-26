@@ -26,6 +26,7 @@ use crate::{
     open_change::OpenChange,
     path_identity::encode,
     repository::{git_err, open_repository},
+    worktree_update::changes as checkout_changes,
 };
 
 use super::{locked::LockedStash, staged::StagedAside};
@@ -400,7 +401,8 @@ fn apply_without_conflict(
     let mut options = apply_options(Rc::clone(&conflicts), reinstate_index);
     let environment = GitEnvironmentPolicy::ScrubInherited;
     let mut applied = Ok(());
-    restoring_on_failure(filters, &written, environment, &marked, || {
+    let written_changes = checkout_changes(&written)?;
+    restoring_on_failure(filters, &written_changes, environment, &marked, || {
         let mut result = None;
         let session = with_filters(filters, environment, FilterUse::Checkout, &|| Ok(()), || {
             result = Some(repository.stash_apply(index, Some(&mut options)));

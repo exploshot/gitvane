@@ -184,3 +184,79 @@ fn merge_autostash_keeps_a_present_sparse_excluded_edit() {
     assert_index_matches(&twin);
     assert_worktree_matches(&twin);
 }
+
+// A refused autostash reset (a path staged differently from HEAD with a
+// hidden edit on top) must remove the state file it just published;
+// otherwise every later autostash merge sees one already in progress, and
+// an unrelated commit would apply the stale stash on top. NGG-4248 (F3).
+#[test]
+fn a_refused_merge_autostash_leaves_no_state_file() {
+    let twin = TwinRepos::init("merge-autostash-refused-leaves-no-state");
+    let path = &twin.gitvane_path;
+    prepare_repository(path);
+    commit_file(path, "marked.txt", "base\n", "base");
+    commit_file(path, "dirty.txt", "dirty base\n", "base dirty");
+    real_git(path, &["branch", "topic"]);
+    real_git(path, &["checkout", "-q", "topic"]);
+    commit_file(path, "topic-only.txt", "topic\n", "topic adds a file");
+    real_git(path, &["checkout", "-q", "main"]);
+    fs::write(path.join("marked.txt"), "staged version\n").expect("write staged version");
+    real_git(path, &["add", "marked.txt"]);
+    real_git(path, &["update-index", "--assume-unchanged", "marked.txt"]);
+    fs::write(path.join("marked.txt"), "worktree version\n").expect("write worktree version");
+    fs::write(path.join("dirty.txt"), "forces a real autostash\n").expect("write dirty edit");
+    real_git(path, &["config", "merge.autostash", "true"]);
+
+    let outcome = start_merge(
+        path.to_str().expect("utf8 path"),
+        "topic",
+        false,
+        Some("merge topic"),
+        GitEnvironmentPolicy::HonourCaller,
+        StructuralPolicy::Disabled,
+    );
+    assert!(outcome.is_err(), "a staged-and-hidden-edit path must refuse the autostash reset");
+    assert!(
+        !path.join(".git/MERGE_AUTOSTASH").exists(),
+        "a refused autostash reset must not leave MERGE_AUTOSTASH behind"
+    );
+}
+
+// Whether the reset wrote anything before a held lock refuses it cannot be
+// told reliably from the caller, so the state file is still removed, but
+// only once the stash is reachable; nothing was written here, so the edit
+// stays exactly where the user left it. NGG-4248 (F3).
+#[test]
+fn a_locked_index_during_merge_autostash_leaves_no_state_file_and_keeps_the_edit() {
+    let twin = TwinRepos::init("merge-autostash-locked-index");
+    let path = &twin.gitvane_path;
+    prepare_repository(path);
+    commit_file(path, "dirty.txt", "dirty base\n", "base dirty");
+    real_git(path, &["branch", "topic"]);
+    real_git(path, &["checkout", "-q", "topic"]);
+    commit_file(path, "topic-only.txt", "topic\n", "topic adds a file");
+    real_git(path, &["checkout", "-q", "main"]);
+    fs::write(path.join("dirty.txt"), "forces a real autostash\n").expect("write dirty edit");
+    real_git(path, &["config", "merge.autostash", "true"]);
+    fs::write(path.join(".git/index.lock"), "held by another process\n")
+        .expect("simulate a held index lock");
+
+    let outcome = start_merge(
+        path.to_str().expect("utf8 path"),
+        "topic",
+        false,
+        Some("merge topic"),
+        GitEnvironmentPolicy::HonourCaller,
+        StructuralPolicy::Disabled,
+    );
+    assert!(outcome.is_err(), "a held index lock must refuse the autostash reset");
+    assert!(
+        !path.join(".git/MERGE_AUTOSTASH").exists(),
+        "a refused autostash reset must not leave MERGE_AUTOSTASH behind"
+    );
+    assert_eq!(
+        fs::read_to_string(path.join("dirty.txt")).expect("read dirty.txt"),
+        "forces a real autostash\n",
+        "nothing was written, so the edit must still be in the worktree"
+    );
+}

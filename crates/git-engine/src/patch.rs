@@ -20,6 +20,7 @@ use crate::repository::{FirstParentTreeError, first_parent_tree, git_err, open_r
 use crate::validation::{
     canonical_git_directories, nearest_existing_ancestor, validated_oid, validated_repo_path,
 };
+use crate::worktree_update::changes as checkout_changes;
 
 const BYTES_PER_MEBIBYTE: usize = 1024 * 1024;
 const MAX_PATCH_MEBIBYTES: usize = 4;
@@ -251,7 +252,8 @@ fn apply_filtered(
     apply: impl FnOnce() -> Result<(), Error>,
 ) -> Result<(), Error> {
     let environment = GitEnvironmentPolicy::ScrubInherited;
-    restoring_on_failure(repo, diff, environment, patched, || {
+    let changes = checkout_changes(diff)?;
+    restoring_on_failure(repo, &changes, environment, patched, || {
         with_filters(repo, environment, FilterUse::Checkout, &|| Ok(()), apply)
     })
 }

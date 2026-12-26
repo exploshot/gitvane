@@ -8,7 +8,7 @@ use git_engine::{LeftPointer, LfsFile, LfsPermission};
 use gitvane_core::lfs_checkout::{left_pointer_lines, split_questions};
 use gitvane_core::remote_lfs::{NamedFiles, named_files};
 use gpui::{App, Context};
-use shared_errors::{Error, LfsDownloadRefusal};
+use shared_errors::{Error, LfsDownloadRefusal, Result};
 use shared_types::LeftLfsFile;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -223,13 +223,18 @@ impl AppShell {
 
     pub fn follow_remote_lfs_files(
         &mut self,
-        mut named: UnboundedReceiver<(String, Vec<LeftLfsFile>)>,
+        mut named: UnboundedReceiver<(String, Result<Vec<LeftLfsFile>>)>,
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
             while let Some((endpoint, files)) = named.recv().await {
                 let Some(shell) = this.upgrade() else { return };
-                shell.update(cx, |shell, cx| shell.load_remote_lfs(endpoint.into(), files, cx));
+                shell.update(cx, |shell, cx| match files {
+                    Ok(files) => shell.load_remote_lfs(endpoint.into(), files, cx),
+                    Err(error) => shell.messages.update(cx, |messages, cx| {
+                        messages.push_error(copy::LFS_CHECKOUT_FAILED, &error, cx)
+                    }),
+                });
             }
         })
         .detach();

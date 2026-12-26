@@ -15,7 +15,9 @@ use shared_types::explain::{
     StoredExplainAnswer,
 };
 use shared_types::text_safety::bounded_passage;
-use shared_types::{CommitNode, DiffFile, DiffTarget, GraphPageRequest, GraphSeedFilter};
+use shared_types::{
+    CommitNode, DiffFile, DiffTarget, GraphPageRequest, GraphSeedFilter, OmittedMaterial,
+};
 use store::engine::Engine;
 use store::{ExplainAnswerKey, SqlStore};
 use tokio::sync::watch;
@@ -33,6 +35,7 @@ use crate::ai_help::{
 
 const RANGE_SEPARATOR: &str = "..";
 const MIN_SHA_PREFIX: usize = 7;
+const MAX_NAMED_LEFT_OUT: usize = 10;
 const FULL_SHA_LEN: usize = 40;
 const COMMIT_ENTRY_PREFIX: &str = "/explain/commit: ";
 const MERGE_ENTRY: &str = "/explain/merge";
@@ -538,11 +541,25 @@ pub async fn prepare_explain(
         AiHelpAskRequest { repository, function, instruction: instruction.clone(), material };
     let mut prepared = prepare_collected(store, request, collected_from).await?;
     if everything_left_out(&prepared.details().included) {
-        return Err(refused(ExplainRefusal::EverythingLeftOut));
+        let files = left_out_names(&prepared.details().omitted);
+        return Err(refused(ExplainRefusal::EverythingLeftOut { files }));
     }
     prepared.list_as_named_only(&named_only);
     let answer_key = answer_key(&basis, &instruction, prepared.details());
     Ok(PreparedExplainRequest { prepared, answer_key, known_commits, known_paths })
+}
+
+fn left_out_names(omitted: &[OmittedMaterial]) -> String {
+    let mut names: Vec<String> = omitted
+        .iter()
+        .take(MAX_NAMED_LEFT_OUT)
+        .map(|item| item.path.replace(char::is_control, " "))
+        .collect();
+    let more = omitted.len().saturating_sub(MAX_NAMED_LEFT_OUT);
+    if more > 0 {
+        names.push(format!("{more} more"));
+    }
+    names.join(", ")
 }
 
 fn is_token_char(character: char) -> bool {

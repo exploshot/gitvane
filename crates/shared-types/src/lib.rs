@@ -1881,6 +1881,7 @@ pub struct PushOutcome {
 pub enum PushWarning {
     IgnoredHook { path: String },
     TrackingRefStale,
+    LocksUnchecked { host: Option<String>, reason: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

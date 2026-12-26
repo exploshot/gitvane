@@ -1769,8 +1769,8 @@ fn push_named_branch_with_checkpoint(
         allowed: target.lfs_allowed,
         environment,
     };
-    let unsent = match target.skip_lfs_push {
-        true => None,
+    let (unsent, unchecked) = match target.skip_lfs_push {
+        true => (None, None),
         false => lfs_push::upload_before_push(&repo, &content, &asked)?,
     };
     let unsent = match unsent {
@@ -1901,6 +1901,7 @@ fn push_named_branch_with_checkpoint(
         return Err(Error::PushRejected { remote_name, rejections: rejected });
     }
     let mut warnings: Vec<_> = warning.into_iter().collect();
+    warnings.extend(unchecked);
     if !is_tag
         && update_pushed_tracking_refs(&repo, &remote_name, &destination_ref, local_oid).is_err()
     {

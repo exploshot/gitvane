@@ -252,3 +252,10 @@ pub fn rejected_push_limit(limit: usize) -> String {
         "GitVane overwrites only when it can list every commit that would be lost. More than {limit} commits are too many; use Git on the command line."
     )
 }
+
+pub fn push_locks_unchecked(host: Option<&str>, reason: &str) -> String {
+    match host {
+        Some(host) => format!("Could not check locks on {host}: {reason}"),
+        None => format!("Could not check locks: {reason}"),
+    }
+}

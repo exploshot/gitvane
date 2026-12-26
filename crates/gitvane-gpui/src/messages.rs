@@ -13,7 +13,7 @@ use gpui::{
 };
 use providers::feedback::FEEDBACK_PROVIDER;
 use shared_errors::{
-    AgentRunError, CredentialStoreUnavailableReason, Error, InvalidRequestSite,
+    AgentRunError, AiHelpRefusal, CredentialStoreUnavailableReason, Error, InvalidRequestSite,
     PreviewSourceUnavailableReason, SSH_HOST_KEY_OPERATION, StderrTail,
 };
 use shared_types::agent_tooling::redact_tool_text_credentials;
@@ -91,6 +91,10 @@ pub fn failure_detail(error: &Error) -> String {
         return detail;
     }
     match error {
+        Error::AiHelp { reason: AiHelpRefusal::Off } => return copy::AI_HELP_OFF_DETAIL.to_owned(),
+        Error::AiHelp { reason: AiHelpRefusal::ConsentRequired } => {
+            return copy::AI_HELP_CONSENT_DETAIL.to_owned();
+        }
         Error::ReviewHeadChanged { reason } => return reason.clone(),
         Error::Validation { reason }
             if reason == copy::REVIEW_DRAFT_HEAD_MOVED

@@ -20,17 +20,27 @@ const MAX_LEFT_TEXT_BYTES: usize = 3 * 4096;
 const MAX_LEFT_ID_BYTES: usize = 64;
 const MAX_LEFT_BYTES: usize = 32 * 1024 * 1024;
 const LISTENER_SET: &str = "the Git LFS file listener is set already";
+const LIST_NOT_SAVED: &str =
+    "the list of Git LFS files that were not downloaded could not be saved";
 const INVALID_ANSWER: &str = "the remote computer named its Git LFS files in an unknown form";
 
-type Listener = Box<dyn Fn(String, Vec<LeftLfsFile>) + Send + Sync>;
+type Listener = Box<dyn Fn(String, Result<Vec<LeftLfsFile>>) + Send + Sync>;
 type LeftByPath = BTreeMap<String, LeftLfsFile>;
 
 static LEFT: Mutex<BTreeMap<PathBuf, LeftByPath>> = Mutex::new(BTreeMap::new());
+static UNSAVED: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
 static LISTENER: OnceLock<Listener> = OnceLock::new();
 
 pub trait LfsHost {
     fn read(&self, operation: ReadOperation) -> impl Future<Output = Result<ReadResult>>;
     fn mutate(&self, operation: MutationOperation) -> impl Future<Output = Result<MutationResult>>;
+}
+
+fn unsaved() -> MutexGuard<'static, BTreeMap<PathBuf, String>> {
+    match UNSAVED.lock() {
+        Ok(unsaved) => unsaved,
+        Err(poisoned) => poisoned.into_inner(),
+    }
 }
 
 fn left() -> MutexGuard<'static, BTreeMap<PathBuf, LeftByPath>> {
@@ -49,7 +59,9 @@ fn worktree_directory(repository: &Path) -> Result<PathBuf> {
 }
 
 pub fn record_left_files(repository: &Path, files: Vec<LeftLfsFile>) -> Result<()> {
-    let directory = worktree_directory(repository)?;
+    let directory = worktree_directory(repository).inspect_err(|error| {
+        unsaved().insert(repository.to_path_buf(), format!("{LIST_NOT_SAVED}: {error}"));
+    })?;
     let mut left = left();
     let known = left.entry(directory).or_default();
     for mut file in files {
@@ -64,6 +76,9 @@ pub fn record_left_files(repository: &Path, files: Vec<LeftLfsFile>) -> Result<(
 }
 
 pub(crate) fn take_left_files(repository: &Path, only_failed: bool) -> Result<Vec<LeftLfsFile>> {
+    if let Some(reason) = unsaved().remove(repository) {
+        return Err(Error::Validation { reason });
+    }
     let directory = worktree_directory(repository)?;
     let mut left = left();
     let Some(known) = left.remove(&directory) else { return Ok(Vec::new()) };
@@ -184,8 +199,7 @@ pub(crate) fn ask_for_left_files(reopen: &Arc<RemoteReopen>, endpoint: String, o
     tokio::spawn(async move {
         match left_files_of(&host, only_failed).await {
             Ok(files) if files.is_empty() => {}
-            Ok(files) => listener(host.endpoint, files),
-            Err(error) => tracing::debug!(%error, "the host did not name its Git LFS files"),
+            named => listener(host.endpoint, named),
         }
     });
 }

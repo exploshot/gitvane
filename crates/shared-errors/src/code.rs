@@ -984,6 +984,6 @@ define_error_codes! {
     Error::Explain { reason: crate::ExplainRefusal::NothingToExplain } => "explain_nothing_to_explain", Refused,
     Error::Explain { reason: crate::ExplainRefusal::SelectionChanged } => "explain_selection_changed", Refused,
     Error::Explain { reason: crate::ExplainRefusal::RangeNotExpressible } => "explain_range_not_expressible", Refused,
-    Error::Explain { reason: crate::ExplainRefusal::EverythingLeftOut } => "explain_everything_left_out", Refused,
+    Error::Explain { reason: crate::ExplainRefusal::EverythingLeftOut { .. } } => "explain_everything_left_out", Refused,
     Error::AiHelpModel { .. } => "ai_help_model_failed", Refused,
 }

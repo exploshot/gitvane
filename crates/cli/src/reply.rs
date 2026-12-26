@@ -3,8 +3,8 @@ use clap::error::{ContextKind, ContextValue, ErrorKind};
 use gitvane_core::remote_connections::remote_code;
 use serde::Serialize;
 use shared_errors::{
-    AsError, CredentialStoreUnavailableReason, Error, ErrorClass, MicroVmRefusal, ModelKeyRefusal,
-    RemoteCloneRefusal, SwitchMutationRefusal,
+    AiHelpRefusal, AsError, CredentialStoreUnavailableReason, Error, ErrorClass, MicroVmRefusal,
+    ModelKeyRefusal, RemoteCloneRefusal, SwitchMutationRefusal,
 };
 use shared_types::ipc_refusal::{IpcRefusal, refusal};
 use shared_types::remote_clone::CloneFailure;
@@ -99,6 +99,9 @@ pub fn with_files_in_the_way_hint(failure: Failure) -> Failure {
     }
 }
 
+const AI_HELP_OFF_NEXT_STEPS: &str = "; configure it with gv ai set";
+const AI_HELP_CONSENT_NEXT_STEPS: &str = "; run gv ai consent <repository>";
+
 fn with_error_hint(error: &Error, message: String) -> String {
     match error {
         Error::ModelKeyRefused { reason: ModelKeyRefusal::NotChosen } => {
@@ -113,6 +116,12 @@ fn with_error_hint(error: &Error, message: String) -> String {
         Error::CredentialStoreUnavailable {
             reason: CredentialStoreUnavailableReason::Unopenable,
         } => format!("{message}{}", sign_in_file_hint()),
+        Error::AiHelp { reason: AiHelpRefusal::Off } => {
+            format!("{message}{AI_HELP_OFF_NEXT_STEPS}")
+        }
+        Error::AiHelp { reason: AiHelpRefusal::ConsentRequired } => {
+            format!("{message}{AI_HELP_CONSENT_NEXT_STEPS}")
+        }
         _ => message,
     }
 }

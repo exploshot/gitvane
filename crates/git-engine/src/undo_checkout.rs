@@ -386,7 +386,7 @@ impl Checkout {
         }
         let baseline = repo.find_tree(source).map_err(object_error)?;
         let target = repo.find_tree(destination).map_err(object_error)?;
-        crate::checkout::require_no_decomposed_names_replaced(
+        crate::checkout::require_no_folded_names_replaced(
             repo,
             target.as_object(),
             super::OPERATION,

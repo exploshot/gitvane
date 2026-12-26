@@ -6,7 +6,6 @@ use std::path::Path;
 use shared_errors::SwitchMutationRefusal;
 use shared_errors::{Error, StashMutationRefusal};
 use shared_types::StashSaveRequest;
-#[cfg(target_os = "macos")]
 use shared_types::{SwitchChangesChoice, SwitchWithChangesRequest};
 use test_support::{git, write_file};
 
@@ -187,4 +186,35 @@ fn switch_with_changes_refuses_a_decomposed_name_alias_standing_at_an_added_path
         "{error:?}"
     );
     assert_eq!(std::fs::read_to_string(root.join(NFD_NAME)).unwrap(), "untracked alias\n");
+}
+
+#[test]
+fn switching_never_overwrites_an_untracked_file_that_differs_only_in_case() {
+    let fixture = Fixture::new();
+    let root = fixture.path();
+    write_file(root, "tracked.txt", "base\n");
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "base"]);
+    git(root, &["checkout", "-qb", "target"]);
+    write_file(root, "notes.txt", "from target\n");
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "target"]);
+    git(root, &["checkout", "-q", "main"]);
+    git(root, &["config", "core.ignorecase", "false"]);
+    write_file(root, "Notes.txt", "mine\n");
+
+    let request = SwitchWithChangesRequest {
+        target: "target".to_owned(),
+        choice: SwitchChangesChoice::Unspecified,
+        include_untracked: false,
+        expected_head_oid: Some(git(root, &["rev-parse", "HEAD"])),
+        expected_branch: Some("main".to_owned()),
+    };
+    let switched = git_engine::switch_with_changes(
+        &fixture.path_argument(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+
+    assert_eq!(std::fs::read_to_string(root.join("Notes.txt")).unwrap(), "mine\n", "{switched:?}");
 }

@@ -831,7 +831,7 @@ fn require_available_worktree_branch(
     }
 }
 
-pub(crate) fn require_no_decomposed_names_replaced(
+pub(crate) fn require_no_folded_names_replaced(
     repo: &Repository,
     object: &git2::Object<'_>,
     target: &str,
@@ -875,7 +875,7 @@ pub(crate) fn safe_checkout(
     };
     crate::promisor::prepare_checkout(repo, environment, &tree)?;
     let _change = OpenChange::begin(CHECKOUT)?;
-    require_no_decomposed_names_replaced(repo, object, target)?;
+    require_no_folded_names_replaced(repo, object, target)?;
     let index = repo.index().map_err(|err| git_err(CHECKOUT, err))?;
     let sparse = crate::status::SparsePatterns::read(repo, &index)?;
     if sparse.is_configured() && !crate::checkout_filters::requires_filters(repo, object)? {

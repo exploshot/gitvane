@@ -228,12 +228,13 @@ pub(crate) fn replaced_by_decomposed_name(
     let renamed = tracked_files_removed(repo, &index, diff)?;
     let mut replaced = BTreeSet::new();
     for added in diff.deltas().map(|delta| delta.new_file()).filter(DiffFile::exists) {
-        let Some(path) = added.path_bytes().filter(|path| !path.is_ascii()) else {
+        let Some(path) = added.path_bytes() else {
             continue;
         };
         for file in standing(repo, path)? {
             let relative = Path::new(OsStr::from_bytes(&file));
             if index.get_path(relative, 0).is_none()
+                && !(path.is_ascii() && is_listed_exactly(repo, relative)?)
                 && !renamed.contains(&file_identity(repo, relative)?)
                 && !(file == path && is_unchanged(repo, relative, added.id())?)
             {
@@ -252,7 +253,7 @@ fn tracked_files_removed(
     let root = workdir(repo)?;
     let mut removed = BTreeSet::new();
     for delta in diff.deltas().filter(|delta| delta.status() == Delta::Deleted) {
-        let Some(path) = delta.old_file().path_bytes().filter(|path| !path.is_ascii()) else {
+        let Some(path) = delta.old_file().path_bytes() else {
             continue;
         };
         let relative = Path::new(OsStr::from_bytes(path));
@@ -264,6 +265,24 @@ fn tracked_files_removed(
         }
     }
     Ok(removed)
+}
+
+fn is_listed_exactly(repo: &Repository, relative: &Path) -> Result<bool, Error> {
+    let mut directory = workdir(repo)?.to_path_buf();
+    for component in relative.components() {
+        let names = fs::read_dir(&directory)
+            .and_then(|entries| {
+                entries
+                    .map(|entry| entry.map(|entry| entry.file_name()))
+                    .collect::<io::Result<BTreeSet<_>>>()
+            })
+            .map_err(|error| io_error(relative, error))?;
+        if !names.contains(component.as_os_str()) {
+            return Ok(false);
+        }
+        directory.push(component);
+    }
+    Ok(true)
 }
 
 fn file_identity(repo: &Repository, relative: &Path) -> Result<(u64, u64), Error> {

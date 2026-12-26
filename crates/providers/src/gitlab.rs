@@ -162,6 +162,8 @@ const GITLAB_SCHEDULED_FIELD: &str = "merge_when_pipeline_succeeds";
 const GITLAB_FAST_FORWARD_METHOD: &str = "ff";
 const GITLAB_TRAINS_FIELD: &str = "merge_trains_enabled";
 const GITLAB_TRAIN_SKIP_FIELD: &str = "merge_trains_skip_train_allowed";
+const GITLAB_TRAIN_ENFORCEMENT_FIELD: &str = "merge_train_enforcement";
+const GITLAB_TRAIN_ENFORCED_FOR_ALL: &str = "enforce_for_all_users";
 const GITLAB_ACTIVE_PIPELINE: [&str; 6] =
     ["created", "waiting_for_resource", "preparing", "pending", "running", "scheduled"];
 const GITLAB_CHILD_PIPELINE_SOURCE: &str = "parent_pipeline";
@@ -1483,9 +1485,8 @@ impl GitlabAdapter {
         let standing =
             if methods.is_empty() { ProviderMergeMode::Blocked } else { merge_mode(&current)? };
         let trains = flag_on(&project, GITLAB_TRAINS_FIELD)?;
-        let admin_direct = trains
-            && standing == ProviderMergeMode::Direct
-            && flag_on(&project, GITLAB_TRAIN_SKIP_FIELD)?;
+        let admin_direct =
+            trains && standing == ProviderMergeMode::Direct && may_skip_train(&project)?;
         let mode = match standing {
             ProviderMergeMode::Direct | ProviderMergeMode::EnableAuto if trains => {
                 ProviderMergeMode::Enqueue
@@ -1683,12 +1684,35 @@ impl GitlabAdapter {
             ActionRequest::PostEmpty => self.client.post_empty(&segments).await?,
         };
         if matches!(action, ProviderPullRequestAction::DisableAutoMerge)
-            && let WriteOutcome::Confirmed(reply) = &outcome
+            && let WriteOutcome::Confirmed(reply)
+            | WriteOutcome::ConfirmedWithFault { value: reply, .. } = &outcome
             && reply.get("status").and_then(Value::as_str) != Some("success")
         {
             return Err(wire::invalid(GITLAB_CANCEL_REFUSED));
         }
+        if matches!(action, ProviderPullRequestAction::Enqueue) {
+            let entered = self.on_merge_train(repository, number).await;
+            return map_write(outcome, |_| entered);
+        }
         map_write(outcome, confirm)
+    }
+
+    async fn on_merge_train(&self, repository: &RepositoryIdentity, number: u64) -> Result<()> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        let current = self.client.get(&borrow_path(&path)).await?;
+        if wire::optional_flag(&current, GITLAB_SCHEDULED_FIELD)? == Some(true) {
+            return Ok(());
+        }
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_trains".into(), "merge_requests".into(), positive_number(number)?]);
+        let car = self.client.get(&borrow_path(&path)).await?;
+        let entered = car.get("merge_request").and_then(|request| request.get("iid"));
+        if entered.and_then(Value::as_u64) == Some(number) {
+            Ok(())
+        } else {
+            Err(wire::rejected("merge train"))
+        }
     }
 
     async fn prepare_pull_request_action(
@@ -1729,7 +1753,7 @@ impl GitlabAdapter {
                 let project_path = self.repository_path(repository)?;
                 let project = self.client.get(&borrow_path(&project_path)).await?;
                 let trains = flag_on(&project, GITLAB_TRAINS_FIELD)?;
-                if trains && !flag_on(&project, GITLAB_TRAIN_SKIP_FIELD)? {
+                if trains && !may_skip_train(&project)? {
                     return Err(wire::invalid(GITLAB_TRAIN_REQUIRED));
                 }
                 path.push(GITLAB_MERGE_SEGMENT.into());
@@ -1826,17 +1850,7 @@ impl GitlabAdapter {
                 Ok(PreparedAction {
                     path: train,
                     request: ActionRequest::Post(payload),
-                    confirm: Box::new(move |value| {
-                        let listed = value.as_array().is_some_and(|cars| {
-                            cars.iter().any(|car| {
-                                car.get("merge_request")
-                                    .and_then(|request| request.get("iid"))
-                                    .and_then(Value::as_u64)
-                                    == Some(number)
-                            })
-                        });
-                        if listed { Ok(()) } else { Err(wire::rejected("merge train")) }
-                    }),
+                    confirm: Box::new(|_| Ok(())),
                 })
             }
             ProviderPullRequestAction::Dequeue => Err(wire::invalid(GITLAB_TRAIN_DEQUEUE)),
@@ -2051,6 +2065,12 @@ fn offered_merge_methods(project: &Value, current: &Value) -> Result<Vec<Provide
         Some(_) => Vec::new(),
     };
     Ok(if methods.contains(&Squash) && squashes(current)? { vec![Squash] } else { methods })
+}
+
+fn may_skip_train(project: &Value) -> Result<bool> {
+    let enforcement = project.get(GITLAB_TRAIN_ENFORCEMENT_FIELD).and_then(Value::as_str);
+    Ok(flag_on(project, GITLAB_TRAIN_SKIP_FIELD)?
+        && enforcement != Some(GITLAB_TRAIN_ENFORCED_FOR_ALL))
 }
 
 fn flag_on(value: &Value, field: &str) -> Result<bool> {

@@ -1,7 +1,7 @@
 use crate::cli_driver::CLAUDE_CONFIG_DIR_KEY;
 use crate::vendor_auth_probe::{VendorSignIn, classify};
 use serde::Deserialize;
-use shared_errors::{Error, Result};
+use shared_errors::{AgentToolingRejection, Error, Result};
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::Path;
@@ -53,7 +53,7 @@ pub fn claude_account_environment(profile: &Path) -> Result<Vec<(OsString, OsStr
 }
 
 pub fn claude_sign_in(program: &Path, root: &Path, profile: &Path) -> Result<VendorSignIn> {
-    if profile.parent() != Some(root) || !profile.is_dir() {
+    if !own_folder(root, profile)? {
         return Err(Error::ModelProviderLoginUnavailable);
     }
     let (exit, answer) = ask(program, profile, &STATUS_ARGUMENTS)?;
@@ -64,9 +64,23 @@ pub fn claude_sign_in(program: &Path, root: &Path, profile: &Path) -> Result<Ven
     })
 }
 
-pub fn claude_sign_out(program: &Path, profile: &Path) -> Result<()> {
+pub fn claude_sign_out(program: &Path, root: &Path, profile: &Path) -> Result<()> {
+    own_folder(root, profile)?;
     let (exit, _) = ask(program, profile, &LOGOUT_ARGUMENTS)?;
     if exit.success() { Ok(()) } else { Err(refused(exit)) }
+}
+
+fn own_folder(root: &Path, profile: &Path) -> Result<bool> {
+    let refused_path = || Error::AgentTooling { reason: AgentToolingRejection::PathRejected };
+    if profile.parent() != Some(root) {
+        return Err(refused_path());
+    }
+    match std::fs::symlink_metadata(profile) {
+        Ok(found) if found.is_dir() => Ok(true),
+        Ok(_) => Err(refused_path()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(refused(error)),
+    }
 }
 
 fn ask(program: &Path, profile: &Path, arguments: &[&str]) -> Result<(ExitStatus, Vec<u8>)> {

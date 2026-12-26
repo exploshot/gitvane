@@ -580,6 +580,11 @@ impl SettingsView {
         self.clear_dialogs();
         self.managed = Some((page, ManagedState::Loading));
         self.clear_editing(cx);
+        if page == ManagedPage::ModelProviders
+            && let Err(error) = gitvane_core::model_providers::forget_sign_ins()
+        {
+            self.report_model_login(copy::MODEL_LOGIN_POLL_FAILED, error.to_string(), cx);
+        }
         self.load_managed(page, cx);
         self.restart_model_refresh(cx);
         cx.notify();

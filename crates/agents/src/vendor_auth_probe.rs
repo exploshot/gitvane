@@ -779,6 +779,7 @@ pub fn read_selected_cli_credential(
     read_credential_in_directory(&directory, name)?.ok_or_else(unavailable)
 }
 
+#[derive(Clone)]
 pub struct VendorSignIn {
     pub signed_in: bool,
     pub email: LoginEmail,

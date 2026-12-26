@@ -570,6 +570,7 @@ impl RunServices {
             Error::AgentRun {
                 reason: AgentRunError::PoolNoAccounts | AgentRunError::PoolBindingCapExceeded { .. },
             } => RunFailure::Admission,
+            Error::ModelSignInHostOnly => RunFailure::Validation { reason: error.to_string() },
             _ => return self.settle_guest_input_error(run_id, error).await,
         };
         self.fail_queued(run_id, failure).await?;

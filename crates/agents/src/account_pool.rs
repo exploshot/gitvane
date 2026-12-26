@@ -77,6 +77,7 @@ pub struct PoolPackage {
     pub pin: Option<AccountId>,
     pub wait_for_cooling: bool,
     allow_fallback_on_limit: bool,
+    host_only: Vec<AccountId>,
 }
 
 impl PoolPackage {
@@ -87,7 +88,19 @@ impl PoolPackage {
         wait_for_cooling: bool,
     ) -> Result<Self> {
         ModelField::new(model_family.clone())?;
-        Ok(Self { run_id, model_family, pin, wait_for_cooling, allow_fallback_on_limit: false })
+        Ok(Self {
+            run_id,
+            model_family,
+            pin,
+            wait_for_cooling,
+            allow_fallback_on_limit: false,
+            host_only: Vec::new(),
+        })
+    }
+
+    pub fn without_host_only(mut self, credentials: Vec<AccountId>) -> Self {
+        self.host_only = credentials;
+        self
     }
 
     pub fn enable_fallback_on_limit(mut self) -> Self {
@@ -700,14 +713,19 @@ impl PoolState {
             return Err(invalid(InvalidRequestSite::PoolPackageInvalid));
         }
         let pin = package.pin.as_ref().or_else(|| self.sticky_accounts.get(&package.run_id));
-        let eligible: Vec<usize> = self
+        let (host_only, eligible): (Vec<usize>, Vec<usize>) = self
             .accounts
             .iter()
             .enumerate()
             .filter(|(_, entry)| entry.enabled && entry.account.admits(&package.model_family, pin))
             .map(|(index, _)| index)
-            .collect();
+            .partition(|index| {
+                package.host_only.contains(&self.accounts[*index].account.credential_id)
+            });
         if eligible.is_empty() {
+            if !host_only.is_empty() {
+                return Err(Error::ModelSignInHostOnly);
+            }
             if pin.is_none() && self.only_key_accounts_await_a_preference(&package.model_family) {
                 return Err(Error::AgentTooling {
                     reason: AgentToolingRejection::KeyAccountAnswerRequired,

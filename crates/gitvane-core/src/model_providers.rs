@@ -56,6 +56,7 @@ const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 const CODEX_HOME: &str = "CODEX_HOME";
 const LOGIN_OUTPUT_LIMIT: usize = 65_536;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
+const SIGN_IN_ANSWER_AGE: Duration = Duration::from_secs(300);
 const LOGIN_OUTPUT_DRAIN: Duration = Duration::from_secs(2);
 const LOGIN_REFUSAL_PREFIXES: [&str; 2] = ["Login failed: ", "Error logging in: "];
 const LOGIN_REFUSAL_LIMIT: usize = 200;
@@ -462,7 +463,10 @@ fn sign_out_claude_account(
     let Some(program) = tool_executable(profile.tool)? else {
         return Ok(());
     };
-    agents::claude_sign_out(&program, &profile_root.join(profile.directory_name()))
+    let directory = profile_root.join(profile.directory_name());
+    agents::claude_sign_out(&program, profile_root, &directory)?;
+    sign_in_answers()?.remove(&directory);
+    Ok(())
 }
 
 fn remove_stored_key(store: &SqlStore, revision: String, account: &AccountId) -> Result<()> {
@@ -545,6 +549,7 @@ fn account_view(
                 profile.tool,
                 profile_root,
                 &profile_root.join(profile.directory_name()),
+                false,
             ) {
                 Ok(sign_in) if sign_in.signed_in => {
                     login_email = sign_in.email;
@@ -616,15 +621,54 @@ fn account_view(
     })
 }
 
+struct SignInAnswer {
+    asked: std::time::Instant,
+    answer: Result<agents::VendorSignIn>,
+}
+
+static SIGN_IN_ANSWERS: OnceLock<Mutex<HashMap<PathBuf, SignInAnswer>>> = OnceLock::new();
+
+fn sign_in_answers() -> Result<std::sync::MutexGuard<'static, HashMap<PathBuf, SignInAnswer>>> {
+    SIGN_IN_ANSWERS.get_or_init(|| Mutex::new(HashMap::new())).lock().map_err(|_| login_error())
+}
+
+pub fn forget_sign_ins() -> Result<()> {
+    sign_in_answers()?.clear();
+    Ok(())
+}
+
+fn claude_sign_in_state(
+    program: &Path,
+    profile_root: &Path,
+    directory: &Path,
+    fresh: bool,
+) -> Result<agents::VendorSignIn> {
+    let mut answers = sign_in_answers()?;
+    let signing_in = !fresh
+        && login_lock()?.values().any(|job| job.status.phase == ModelProviderLoginPhase::Running);
+    match answers.get(directory) {
+        Some(known) if !fresh && (signing_in || known.asked.elapsed() < SIGN_IN_ANSWER_AGE) => {
+            return known.answer.clone();
+        }
+        None if signing_in => return Err(Error::ModelProviderLoginBusy),
+        Some(_) | None => {}
+    }
+    let answer = agents::claude_sign_in(program, profile_root, directory);
+    let asked = std::time::Instant::now();
+    answers.insert(directory.to_path_buf(), SignInAnswer { asked, answer: answer.clone() });
+    answer
+}
+
 fn sign_in_state(
     tool: AccountToolKind,
     profile_root: &Path,
     directory: &Path,
+    fresh: bool,
 ) -> Result<agents::VendorSignIn> {
     if tool == AccountToolKind::ClaudeCode
         && let Some(program) = tool_executable(tool)?
     {
-        return agents::claude_sign_in(&program, profile_root, directory);
+        return claude_sign_in_state(&program, profile_root, directory, fresh);
     }
     if tool != AccountToolKind::Antigravity {
         return agents::vendor_sign_in(tool, profile_root, directory);
@@ -1393,6 +1437,12 @@ pub async fn begin_login(
             (login, cleanup) => login.or(cleanup.err()),
         };
         let phase = if failure.is_some() { ModelProviderLoginPhase::Failed } else { phase };
+        match sign_in_answers() {
+            Ok(mut answers) => {
+                answers.remove(&directory);
+            }
+            Err(error) => eprintln!("model provider sign-in answer stayed: {error}"),
+        }
         match login_lock() {
             Ok(mut jobs) => {
                 if let Some(job) = jobs.get_mut(&account_id) {
@@ -1415,7 +1465,7 @@ fn remove_incomplete_profile(
     profile_root: &Path,
     directory: &Path,
 ) -> Result<()> {
-    if sign_in_state(profile.tool, profile_root, directory)?.signed_in {
+    if sign_in_state(profile.tool, profile_root, directory, true)?.signed_in {
         return Ok(());
     }
     for _ in 0..MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS {

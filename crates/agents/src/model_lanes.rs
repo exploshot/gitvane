@@ -127,10 +127,9 @@ impl ModelLaneAdapter for SubscriptionLane {
             return injected_subscription_launch(profile.tool, model, request, &profile.id);
         }
         let directory = checked_profile_directory(profile_root, profile)?;
-        if cfg!(target_os = "macos")
-            && profile.tool == AccountToolKind::ClaudeCode
+        if needs_sign_in_on_this_computer(profile, profile_root)
             && !matches!(request.relay(), RelayTarget::Host { .. })
-            && !directory.join(CLAUDE_CREDENTIAL_FILE).is_file()
+            && cfg!(target_os = "macos")
         {
             return Err(Error::ModelSignInHostOnly);
         }
@@ -138,6 +137,12 @@ impl ModelLaneAdapter for SubscriptionLane {
             directory.to_str().ok_or_else(|| rejected(AgentToolingRejection::PathRejected))?;
         subscription_launch(profile.tool, model, request, directory, &profile.id)
     }
+}
+
+pub fn needs_sign_in_on_this_computer(profile: &AccountProfile, profile_root: &Path) -> bool {
+    profile.tool == AccountToolKind::ClaudeCode
+        && matches!(profile.credential, AccountCredentialReference::SubscriptionProfile)
+        && !profile_root.join(profile.directory_name()).join(CLAUDE_CREDENTIAL_FILE).is_file()
 }
 
 pub fn injected_subscription_launch(

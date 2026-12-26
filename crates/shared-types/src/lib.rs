@@ -856,6 +856,7 @@ pub struct RemoteLfsDownloadInfo {
     pub oid: String,
     pub size: u64,
     pub endpoint_url: String,
+    pub named_by_repository: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -291,6 +291,7 @@ pub struct AppShell {
     palette_watch: Vec<gpui::Subscription>,
     lfs_questions: Vec<CheckoutQuestion>,
     lfs_consent: Option<LfsConsent<CheckoutQuestion>>,
+    remote_lfs_fills: HashMap<PathBuf, lfs_questions::WaitingRemoteLfs>,
 }
 
 impl AppShell {
@@ -396,6 +397,7 @@ impl AppShell {
             palette_watch: Vec::new(),
             lfs_questions: Vec::new(),
             lfs_consent: None,
+            remote_lfs_fills: HashMap::new(),
         }
     }
 

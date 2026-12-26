@@ -339,6 +339,7 @@ pub fn abort_revert(
             .map_err(|error| git_err(REVERT, error))?,
     };
     // NGG-4248: ORIG_HEAD/reflog written even when HEAD does not move.
+    crate::native_rebase::refuse_untracked_in_the_way(&repo, restore_to)?;
     crate::tree_switch::reset_to(
         &repo,
         environment,

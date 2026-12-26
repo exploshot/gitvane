@@ -338,7 +338,8 @@ fn rebase_exec_runs_with_no_repository_location_and_cannot_reach_the_outer_repos
     let outer_git_dir = repository.path().to_path_buf();
     assert_eq!(sequencer_path, repository.workdir().expect("workdir"));
 
-    test_support::write_and_stage(&repository, "file.txt", "resolved\n");
+    let paused = Repository::open(&path).expect("repository with the index of the paused rebase");
+    test_support::write_and_stage(&paused, "file.txt", "resolved\n");
     let check_directory = scratch_repo_path("exec-isolation-check");
     fs::create_dir_all(&check_directory).expect("check directory must be creatable");
 

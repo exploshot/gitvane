@@ -321,14 +321,7 @@ pub(crate) fn added_path_collision(
         Err(error) => Err(crate::promisor::object_lookup_error(repo, oid, OPERATION, error)?),
     };
     let workdir = repo.workdir().ok_or_else(|| rebase_error(COLLISION_DETAIL.to_owned()))?;
-    let folded = match repo.config().map_err(failed)?.get_bool(IGNORE_CASE_CONFIG) {
-        Ok(folded) => folded,
-        Err(error) if error.code() == ErrorCode::NotFound => false,
-        Err(error) => return Err(failed(error)),
-    };
-    let key = |path: &[u8]| if folded { path.to_ascii_lowercase() } else { path.to_vec() };
-    let index = repo.index().map_err(failed)?;
-    let tracked: BTreeSet<Vec<u8>> = index.iter().map(|entry| key(&entry.path)).collect();
+    let tracked = TrackedPaths::read(repo)?;
     let current = tree(head)?;
     let mut checked = BTreeSet::new();
     for target in targets {
@@ -343,9 +336,9 @@ pub(crate) fn added_path_collision(
             if !checked.insert((added.to_path_buf(), submodule)) {
                 continue;
             }
-            if let Some(path) = occupant(workdir, added, submodule, &|path: &Path| {
-                tracked.contains(&key(path.as_os_str().as_bytes()))
-            })? {
+            if let Some(path) =
+                occupant(workdir, added, submodule, &|path: &Path| Ok(tracked.contains(path)))?
+            {
                 return Ok(Some(path));
             }
         }
@@ -353,18 +346,74 @@ pub(crate) fn added_path_collision(
     Ok(None)
 }
 
+struct TrackedPaths {
+    folded: bool,
+    paths: BTreeSet<Vec<u8>>,
+}
+
+impl TrackedPaths {
+    fn read(repo: &Repository) -> Result<Self, Error> {
+        let failed = |error: git2::Error| git_err(OPERATION, error);
+        let folded = match repo.config().map_err(failed)?.get_bool(IGNORE_CASE_CONFIG) {
+            Ok(folded) => folded,
+            Err(error) if error.code() == ErrorCode::NotFound => false,
+            Err(error) => return Err(failed(error)),
+        };
+        let mut tracked = Self { folded, paths: BTreeSet::new() };
+        for entry in repo.index().map_err(failed)?.iter() {
+            tracked.paths.insert(tracked.key(&entry.path));
+        }
+        Ok(tracked)
+    }
+
+    fn key(&self, path: &[u8]) -> Vec<u8> {
+        if self.folded { path.to_ascii_lowercase() } else { path.to_vec() }
+    }
+
+    fn contains(&self, path: &Path) -> bool {
+        self.paths.contains(&self.key(path.as_os_str().as_bytes()))
+    }
+}
+
+pub(crate) fn refuse_untracked_in_the_way(repo: &Repository, target: Oid) -> Result<(), Error> {
+    let failed = |error: git2::Error| git_err(OPERATION, error);
+    let workdir = repo.workdir().ok_or_else(|| rebase_error(COLLISION_DETAIL.to_owned()))?;
+    let tree = match repo.find_object(target, None).and_then(|object| object.peel_to_tree()) {
+        Ok(tree) => tree,
+        Err(error) => {
+            return Err(crate::promisor::object_lookup_error(repo, target, OPERATION, error)?);
+        }
+    };
+    repo.index().and_then(|mut index| index.read(false)).map_err(failed)?;
+    let tracked = TrackedPaths::read(repo)?;
+    let diff = repo.diff_tree_to_index(Some(&tree), None, None).map_err(failed)?;
+    for delta in diff.deltas() {
+        let Some(path) = delta.old_file().path().filter(|path| !tracked.contains(path)) else {
+            continue;
+        };
+        let submodule = delta.old_file().mode() == FileMode::Commit;
+        let blocking = occupant(workdir, path, submodule, &|held: &Path| {
+            Ok(tracked.contains(held) || repo.status_should_ignore(held).map_err(failed)?)
+        })?;
+        if let Some(path) = blocking {
+            return Err(collision(&path));
+        }
+    }
+    Ok(())
+}
+
 fn occupant(
     workdir: &Path,
     added: &Path,
     submodule: bool,
-    tracked: &dyn Fn(&Path) -> bool,
+    tracked: &dyn Fn(&Path) -> Result<bool, Error>,
 ) -> Result<Option<PathBuf>, Error> {
     let mut candidate = PathBuf::new();
     for component in added.components() {
         candidate.push(component);
         match std::fs::symlink_metadata(workdir.join(&candidate)) {
             Ok(found) if found.is_dir() => {}
-            Ok(_) => return Ok((!tracked(&candidate)).then_some(candidate)),
+            Ok(_) => return Ok((!tracked(&candidate)?).then_some(candidate)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(rebase_error(error.to_string())),
         }
@@ -382,7 +431,7 @@ fn occupant(
             let kind = entry.file_type().map_err(|error| rebase_error(error.to_string()))?;
             if kind.is_dir() {
                 folders.push(held);
-            } else if !tracked(&held) {
+            } else if !tracked(&held)? {
                 return Ok(Some(held));
             }
         }

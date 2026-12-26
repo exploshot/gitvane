@@ -445,12 +445,7 @@ fn mainline_parent<'repo>(commit: &Commit<'repo>, mainline: u32) -> Result<Commi
 
 fn step_message(commit: &Commit<'_>, action: &StepAction) -> Result<Vec<u8>, Error> {
     match action {
-        StepAction::Pick { .. } => {
-            let encoding = commit.message_encoding().map_err(|error| git_err(OPERATION, error))?;
-            Ok(crate::log_text::decode_bytes(commit.message_bytes(), encoding)
-                .into_owned()
-                .into_bytes())
-        }
+        StepAction::Pick { .. } => messages::decoded_message(commit),
         StepAction::Revert { mainline } => {
             let parent = if commit.parent_count() > 1 {
                 Some(mainline_parent(commit, *mainline)?)
@@ -502,9 +497,7 @@ fn step_commit_draft<'a>(
 ) -> Result<CommitRequestDraft<'a>, Error> {
     let message = sequenced_message(repo, policy, commit, options)?;
     let (kind, author) = match options.action {
-        StepAction::Pick { .. } => {
-            (CommitKind::Pick, Some(RawIdentity::from_signature(&commit.author())))
-        }
+        StepAction::Pick { .. } => (CommitKind::Pick, Some(messages::replay_author(repo, commit)?)),
         StepAction::Revert { .. } => (CommitKind::Revert, None),
     };
     let mut reflog = format!("{}: ", options.reflog).into_bytes();

@@ -1,0 +1,514 @@
+#![cfg(unix)]
+
+use std::{ffi::OsString, fs, os::unix::ffi::OsStringExt, path::Path, process::Command};
+
+use git_engine::{
+    GitEnvironmentPolicy, StructuralPolicy, abort_cherry_pick, abort_native_rebase,
+    continue_native_rebase, run_native_rebase, skip_native_rebase,
+};
+use shared_errors::Error;
+
+use crate::common::git_twin::{
+    TwinRepos, apply_fixed_environment, assert_head_matches, assert_index_matches,
+    assert_refs_match, assert_worktree_matches, real_git, real_git_output,
+};
+use crate::common::script_fixture::write_executable;
+use crate::rebase_twin::{
+    assert_all_cases_succeeded, assert_complete_snapshot, commit_file, prepare_repository,
+};
+
+const CHILD: &str = "GITVANE_REBASE_FINDINGS_CASE";
+const TEST: &str = "rebase_findings_twin::rebase_findings_match_stock_git";
+type Case = (&'static str, fn(&TwinRepos));
+const CASES: &[Case] = &[
+    ("binary-differs", |twin| changed_on_both_sides(twin, b"a\0one", b"a\0two", None)),
+    ("binary-equal", |twin| changed_on_both_sides(twin, b"a\0one", b"a\0one", None)),
+    ("undiffed-differs", |twin| {
+        changed_on_both_sides(twin, b"one\n", b"two\n", Some("payload -diff\n"))
+    }),
+    ("whitespace-only", |twin| changed_on_both_sides(twin, b"a b\n", b"a  b\n", None)),
+    ("merges-diverged", |twin| merges_diverged(twin, false)),
+    ("merges-paused", |twin| merges_diverged(twin, true)),
+    ("merges-started-by-git", merges_started_by_git),
+    ("abort-untracked", |twin| reset_over_untracked(twin, "--abort", "gone", false)),
+    ("abort-untracked-folder", |twin| reset_over_untracked(twin, "--abort", "gone/kept", false)),
+    ("abort-ignored", |twin| reset_over_untracked(twin, "--abort", "gone", true)),
+    ("skip-untracked", |twin| reset_over_untracked(twin, "--skip", "other", false)),
+    ("todo-reset-untracked", todo_reset_over_untracked),
+    ("pick-abort-untracked-folder", pick_abort_over_untracked_folder),
+    ("finish-interrupted", finish_interrupted),
+    ("latin1-author-kept", |twin| latin1_author(twin, true)),
+    ("latin1-author-to-utf8", |twin| latin1_author(twin, false)),
+    ("moved-stacked-branch", moved_stacked_branch),
+    ("hook-refuses", |twin| hook_refuses(twin, "topic", false)),
+    ("hook-refuses-git-continues", |twin| hook_refuses(twin, "topic", true)),
+    ("hook-refuses-merge", |twin| hook_refuses(twin, "Merge", false)),
+    ("stale-fixup-messages", stale_fixup_messages),
+    ("signoff", signoff_is_refused),
+    ("empty-kept", empty_commit_is_kept),
+    ("update-refs-linear", update_refs_linear),
+    ("apply-rewritten", apply_rewritten),
+    ("apply-signoff", apply_signoff_is_refused),
+];
+
+#[test]
+fn rebase_findings_match_stock_git() {
+    let Ok(case) = std::env::var(CHILD) else {
+        let labels: Vec<String> = CASES.iter().map(|(name, _)| name.to_string()).collect();
+        assert_all_cases_succeeded(CHILD, TEST, &labels, &[], 26);
+        return;
+    };
+    let (_, run) = CASES.iter().find(|(name, _)| *name == case).expect("known case");
+    run(&TwinRepos::init(&format!("rebase-findings-{case}")));
+}
+
+fn both(twin: &TwinRepos, act: impl Fn(&Path)) {
+    act(&twin.gitvane_path);
+    act(&twin.git_path);
+}
+
+fn start(path: &Path) -> Result<shared_types::RebaseExecution, Error> {
+    run_native_rebase(
+        path.to_str().expect("utf-8 path"),
+        &real_git(path, &["rev-parse", "upstream"]),
+        &real_git(path, &["rev-parse", "HEAD"]),
+        GitEnvironmentPolicy::HonourCaller,
+        StructuralPolicy::Disabled,
+    )
+}
+
+fn resume(path: &Path) -> Result<shared_types::CommitOutcome, Error> {
+    continue_native_rebase(
+        path.to_str().expect("utf-8 path"),
+        GitEnvironmentPolicy::HonourCaller,
+        StructuralPolicy::Disabled,
+    )
+}
+
+fn git_succeeds(path: &Path, args: &[&str]) -> bool {
+    real_git_output(path, args).status.success()
+}
+
+fn git_rebase(path: &Path, options: &[&str]) -> bool {
+    let upstream = real_git(path, &["rev-parse", "upstream"]);
+    let mut args = vec!["rebase"];
+    args.extend(options);
+    args.push(&upstream);
+    git_succeeds(path, &args)
+}
+
+fn rebase_in_progress(path: &Path) -> bool {
+    path.join(".git/rebase-merge").is_dir() || path.join(".git/rebase-apply").is_dir()
+}
+
+fn resolve(path: &Path, name: &str) {
+    fs::write(path.join(name), "resolved\n").expect("resolve conflict");
+    real_git(path, &["add", "--", name]);
+}
+
+fn assert_results_match(twin: &TwinRepos) {
+    assert_refs_match(twin);
+    assert_head_matches(twin);
+    assert_index_matches(twin);
+    assert_worktree_matches(twin);
+}
+
+fn on_upstream(path: &Path, act: impl Fn(&Path)) {
+    real_git(path, &["checkout", "-q", "upstream"]);
+    act(path);
+    real_git(path, &["checkout", "-q", "main"]);
+}
+
+fn conflicting_history(path: &Path) {
+    prepare_repository(path);
+    commit_file(path, "file", "base\n", "base");
+    real_git(path, &["branch", "upstream"]);
+    commit_file(path, "file", "topic\n", "topic");
+    commit_file(path, "gone", "gone\n", "gone");
+    on_upstream(path, |path| commit_file(path, "file", "upstream\n", "upstream"));
+}
+
+fn start_interactive(path: &Path, base: &str, todo: &str) -> bool {
+    let editor = path.join(".git/todo-editor");
+    write_executable(&editor, "#!/bin/sh\nprintf '%s' \"$GITVANE_TEST_TODO\" > \"$1\"\n");
+    let mut command = Command::new("git");
+    command.arg("-C").arg(path).args(["rebase", "-i", base]);
+    apply_fixed_environment(&mut command);
+    command.env("GIT_SEQUENCE_EDITOR", &editor).env("GITVANE_TEST_TODO", todo);
+    command.output().expect("git rebase -i").status.success()
+}
+
+fn changed_on_both_sides(twin: &TwinRepos, ours: &[u8], theirs: &[u8], attributes: Option<&str>) {
+    both(twin, |path| {
+        prepare_repository(path);
+        if let Some(attributes) = attributes {
+            commit_file(path, ".gitattributes", attributes, "attributes");
+        }
+        let commit = |content: &[u8], message: &str| {
+            fs::write(path.join("payload"), content).expect("write payload");
+            real_git(path, &["add", "payload"]);
+            real_git(path, &["commit", "-qm", message]);
+        };
+        let base: &[u8] = if ours.contains(&0) { b"old\0payload" } else { b"a line\n" };
+        commit(base, "base");
+        real_git(path, &["branch", "upstream"]);
+        commit(ours, "topic change");
+        on_upstream(path, |_| commit(theirs, "upstream change"));
+    });
+    let finished = git_rebase(&twin.git_path, &[]);
+    assert_eq!(start(&twin.gitvane_path).is_ok(), finished);
+    assert_eq!(rebase_in_progress(&twin.gitvane_path), !finished);
+    assert_results_match(twin);
+}
+
+fn merged_history(path: &Path, conflict: bool) {
+    prepare_repository(path);
+    commit_file(path, "file", "base\n", "base");
+    commit_file(path, "other", "other\n", "other");
+    real_git(path, &["branch", "upstream"]);
+    commit_file(path, "shared", "shared\n", "shared");
+    real_git(path, &["checkout", "-qb", "side"]);
+    real_git(path, &["rm", "-q", "other"]);
+    real_git(path, &["commit", "-qm", "drop other"]);
+    commit_file(path, "file", "side\n", "side change");
+    real_git(path, &["checkout", "-q", "main"]);
+    commit_file(path, "main", "main\n", "main change");
+    real_git(path, &["merge", "-q", "--no-ff", "-m", "Merge branch 'side'", "side"]);
+    commit_file(path, "last", "last\n", "last");
+    let name = if conflict { "file" } else { "elsewhere" };
+    on_upstream(path, |path| commit_file(path, name, "upstream\n", "upstream"));
+    real_git(path, &["config", "rebase.rebaseMerges", "true"]);
+}
+
+fn merges_diverged(twin: &TwinRepos, conflict: bool) {
+    both(twin, |path| merged_history(path, conflict));
+    let finished = git_rebase(&twin.git_path, &["--rebase-merges"]);
+    assert_eq!(finished, !conflict);
+    let result = start(&twin.gitvane_path);
+    assert_eq!(result.is_ok(), finished, "{result:?}");
+    if conflict {
+        assert_complete_snapshot(twin);
+        both(twin, |path| resolve(path, "file"));
+        real_git(&twin.git_path, &["rebase", "--continue"]);
+        real_git(&twin.gitvane_path, &["rebase", "--continue"]);
+    }
+    let base = real_git(&twin.gitvane_path, &["merge-base", "main", "upstream"]);
+    assert_eq!(base, real_git(&twin.gitvane_path, &["rev-parse", "upstream"]));
+    assert_complete_snapshot(twin);
+}
+
+fn merges_started_by_git(twin: &TwinRepos) {
+    both(twin, |path| {
+        merged_history(path, true);
+        real_git(path, &["config", "core.commentChar", ";"]);
+        assert!(!git_rebase(path, &["--rebase-merges"]));
+        let todo = fs::read_to_string(path.join(".git/rebase-merge/git-rebase-todo"))
+            .expect("todo of the paused rebase");
+        assert!(todo.contains("reset branch-point # shared"), "{todo}");
+        resolve(path, "file");
+    });
+    real_git(&twin.git_path, &["rebase", "--continue"]);
+    resume(&twin.gitvane_path).expect("continue a rebase with merges started by git");
+    assert_complete_snapshot(twin);
+}
+
+fn reset_over_untracked(twin: &TwinRepos, flag: &str, blocker: &str, ignored: bool) {
+    both(twin, |path| {
+        conflicting_history(path);
+        on_upstream(path, |path| commit_file(path, "other", "tracked\n", "other upstream"));
+        assert!(!git_rebase(path, &[]));
+        if flag == "--skip" {
+            real_git(path, &["rm", "-q", "--cached", "other"]);
+        }
+        let blocker = path.join(blocker);
+        fs::create_dir_all(blocker.parent().expect("blocker folder")).expect("blocker folder");
+        fs::write(blocker, "precious\n").expect("write blocker");
+        if ignored {
+            fs::create_dir_all(path.join(".git/info")).expect("info folder");
+            fs::write(path.join(".git/info/exclude"), "gone\n").expect("exclude");
+        }
+    });
+    let ours = twin.gitvane_path.as_path();
+    let result = if flag == "--skip" {
+        skip_native_rebase(
+            ours.to_str().expect("utf-8 path"),
+            GitEnvironmentPolicy::HonourCaller,
+            StructuralPolicy::Disabled,
+        )
+        .map(drop)
+    } else {
+        abort_native_rebase(ours.to_str().expect("utf-8 path"), GitEnvironmentPolicy::HonourCaller)
+            .map(drop)
+    };
+    assert_eq!(git_succeeds(&twin.git_path, &["rebase", flag]), ignored);
+    assert_eq!(result.is_ok(), ignored, "{result:?}");
+    assert_eq!(rebase_in_progress(ours), !ignored);
+    let expected = if ignored { "gone\n" } else { "precious\n" };
+    assert_eq!(fs::read_to_string(ours.join(blocker)).expect("blocker"), expected);
+    assert_results_match(twin);
+}
+
+fn todo_reset_over_untracked(twin: &TwinRepos) {
+    both(twin, |path| {
+        merged_history(path, true);
+        assert!(!git_rebase(path, &["--rebase-merges"]));
+        resolve(path, "file");
+        fs::write(path.join("other"), "precious\n").expect("write untracked file");
+    });
+    assert!(!git_succeeds(&twin.git_path, &["rebase", "--continue"]));
+    assert!(resume(&twin.gitvane_path).is_err());
+    let other = twin.gitvane_path.join("other");
+    assert_eq!(fs::read_to_string(&other).expect("untracked file"), "precious\n");
+    assert_head_matches(twin);
+    both(twin, |path| fs::remove_file(path.join("other")).expect("move the file away"));
+    real_git(&twin.git_path, &["rebase", "--continue"]);
+    resume(&twin.gitvane_path).expect("the reset is repeated");
+    assert_results_match(twin);
+}
+
+fn pick_abort_over_untracked_folder(twin: &TwinRepos) {
+    both(twin, |path| {
+        prepare_repository(path);
+        commit_file(path, "file", "base\n", "base");
+        commit_file(path, "gone", "gone\n", "gone");
+        real_git(path, &["checkout", "-qb", "topic"]);
+        real_git(path, &["rm", "-q", "gone"]);
+        commit_file(path, "file", "topic\n", "topic");
+        real_git(path, &["checkout", "-q", "main"]);
+        commit_file(path, "file", "main\n", "main");
+        assert!(!git_succeeds(path, &["cherry-pick", "topic"]));
+        fs::create_dir(path.join("gone")).expect("folder in the way");
+        fs::write(path.join("gone/kept"), "precious\n").expect("untracked file");
+    });
+    assert!(!git_succeeds(&twin.git_path, &["cherry-pick", "--abort"]));
+    let path = twin.gitvane_path.to_str().expect("utf-8 path");
+    assert!(abort_cherry_pick(path, GitEnvironmentPolicy::HonourCaller).is_err());
+    assert!(twin.gitvane_path.join(".git/CHERRY_PICK_HEAD").exists());
+    assert_results_match(twin);
+}
+
+fn finish_interrupted(twin: &TwinRepos) {
+    both(twin, |path| {
+        prepare_repository(path);
+        commit_file(path, "file", "base\n", "base");
+        commit_file(path, "file", "topic\n", "topic");
+        let topic = real_git(path, &["rev-parse", "HEAD"]);
+        assert!(start_interactive(path, "HEAD~1", &format!("pick {topic}\nbreak\n")));
+        real_git(path, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    });
+    let topic = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
+    real_git(&twin.git_path, &["rebase", "--continue"]);
+    resume(&twin.gitvane_path).expect("the finish phase is repeated");
+    assert_eq!(real_git(&twin.gitvane_path, &["rev-parse", "main"]), topic);
+    assert!(!rebase_in_progress(&twin.gitvane_path));
+    assert_results_match(twin);
+}
+
+fn latin1_author(twin: &TwinRepos, keep_encoding: bool) {
+    both(twin, |path| {
+        prepare_repository(path);
+        commit_file(path, "file", "base\n", "base");
+        real_git(path, &["branch", "upstream"]);
+        real_git(path, &["config", "i18n.commitEncoding", "ISO-8859-1"]);
+        for (name, message) in [("file", b"caf\xe9".to_vec()), ("clean", b"th\xe9".to_vec())] {
+            fs::write(path.join(name), "topic\n").expect("write topic");
+            real_git(path, &["add", name]);
+            let mut commit = Command::new("git");
+            commit.arg("-C").arg(path).args(["commit", "-q", "--author"]);
+            commit.arg(OsString::from_vec(b"J\xf6rg <joerg@example.test>".to_vec()));
+            commit.arg("-m").arg(OsString::from_vec(message));
+            apply_fixed_environment(&mut commit);
+            assert!(commit.status().expect("commit in Latin-1").success());
+        }
+        if !keep_encoding {
+            real_git(path, &["config", "--unset", "i18n.commitEncoding"]);
+        }
+        on_upstream(path, |path| commit_file(path, "file", "upstream\n", "upstream"));
+    });
+    assert!(!git_rebase(&twin.git_path, &[]));
+    assert!(start(&twin.gitvane_path).is_err());
+    assert_results_match(twin);
+    let script = |path: &Path| {
+        fs::read(path.join(".git/rebase-merge/author-script")).expect("author-script")
+    };
+    assert_eq!(script(&twin.gitvane_path), script(&twin.git_path));
+    both(twin, |path| resolve(path, "file"));
+    real_git(&twin.git_path, &["rebase", "--continue"]);
+    resume(&twin.gitvane_path).expect("the own author-script is readable");
+    assert_results_match(twin);
+}
+
+fn moved_stacked_branch(twin: &TwinRepos) {
+    both(twin, |path| {
+        conflicting_history(path);
+        for name in ["deleted", "good", "moved"] {
+            real_git(path, &["branch", name, "main~1"]);
+        }
+        real_git(path, &["config", "rebase.updateRefs", "true"]);
+        assert!(!git_rebase(path, &[]));
+        real_git(path, &["update-ref", "refs/heads/moved", "upstream"]);
+        real_git(path, &["update-ref", "-d", "refs/heads/deleted"]);
+        resolve(path, "file");
+    });
+    real_git_output(&twin.git_path, &["rebase", "--continue"]);
+    let error = resume(&twin.gitvane_path).expect_err("unmoved branches are reported").to_string();
+    assert!(error.contains("refs/heads/moved") && error.contains("refs/heads/deleted"), "{error}");
+    assert!(!error.contains("refs/heads/good"), "{error}");
+    assert!(!rebase_in_progress(&twin.gitvane_path));
+    assert_results_match(twin);
+}
+
+fn hook_refuses(twin: &TwinRepos, subject: &str, git_continues: bool) {
+    both(twin, |path| merged_history(path, false));
+    if subject != "Merge" {
+        both(twin, |path| {
+            real_git(path, &["config", "--unset", "rebase.rebaseMerges"]);
+            real_git(path, &["reset", "-q", "--hard", "main~2"]);
+            commit_file(path, "topic", "topic\n", "topic");
+        });
+    }
+    let ours = twin.gitvane_path.as_path();
+    let hooks = ours.join(".git/refusing-hooks");
+    fs::create_dir(&hooks).expect("hook folder");
+    write_executable(
+        &hooks.join("prepare-commit-msg"),
+        &format!("#!/bin/sh\n[ ! -f .git/refuse ] || ! grep -q '^{subject}' \"$1\"\n"),
+    );
+    real_git(ours, &["config", "core.hooksPath", hooks.to_str().expect("utf-8 path")]);
+    fs::write(ours.join(".git/refuse"), "").expect("refuse marker");
+    let refused = start(ours);
+    assert!(refused.is_err() && rebase_in_progress(ours), "{refused:?}");
+    assert!(resume(ours).is_err());
+    fs::remove_file(ours.join(".git/refuse")).expect("remove marker");
+    if git_continues {
+        real_git(ours, &["rebase", "--continue"]);
+    } else {
+        resume(ours).expect("the refused commit is written on continue");
+    }
+    let options: &[&str] = if subject == "Merge" { &["--rebase-merges"] } else { &[] };
+    assert!(git_rebase(&twin.git_path, options));
+    assert_results_match(twin);
+}
+
+fn stale_fixup_messages(twin: &TwinRepos) {
+    both(twin, |path| {
+        prepare_repository(path);
+        commit_file(path, "x", "base\n", "base x");
+        commit_file(path, "y", "base\n", "base y");
+        real_git(path, &["branch", "upstream"]);
+        commit_file(path, "a", "a\n", "A");
+        commit_file(path, "x", "topic\n", "B");
+        commit_file(path, "y", "topic\n", "C");
+        on_upstream(path, |path| {
+            commit_file(path, "x", "upstream\n", "upstream x");
+            commit_file(path, "y", "upstream\n", "upstream y");
+        });
+        let [a, b, c] =
+            ["main~2", "main~1", "main"].map(|name| real_git(path, &["rev-parse", name]));
+        let todo = format!("pick {a}\nsquash {b}\npick {c}\n");
+        assert!(!start_interactive(path, "upstream", &todo));
+        assert!(path.join(".git/rebase-merge/message-squash").exists());
+        resolve(path, "x");
+    });
+    assert!(!git_succeeds(&twin.git_path, &["rebase", "--continue"]));
+    assert!(matches!(resume(&twin.gitvane_path), Err(Error::RebaseConflict { .. })));
+    for name in ["message-squash", "message-fixup", "current-fixups"] {
+        assert!(!twin.gitvane_path.join(".git/rebase-merge").join(name).exists(), "{name}");
+    }
+    both(twin, |path| {
+        resolve(path, "y");
+        real_git(path, &["rebase", "--continue"]);
+    });
+    assert_eq!(real_git(&twin.gitvane_path, &["log", "-1", "--format=%s"]), "C");
+    assert_results_match(twin);
+}
+
+fn signoff_is_refused(twin: &TwinRepos) {
+    both(twin, |path| {
+        conflicting_history(path);
+        assert!(!git_rebase(path, &["--signoff"]));
+        resolve(path, "file");
+    });
+    let error = resume(&twin.gitvane_path).expect_err("signoff is not supported").to_string();
+    assert!(error.contains("signoff"), "{error}");
+    both(twin, |path| {
+        real_git(path, &["rebase", "--continue"]);
+    });
+    assert_complete_snapshot(twin);
+}
+
+fn empty_commit_is_kept(twin: &TwinRepos) {
+    both(twin, |path| {
+        prepare_repository(path);
+        commit_file(path, "file", "base\n", "base");
+        real_git(path, &["branch", "upstream"]);
+        commit_file(path, "file", "topic\n", "topic");
+        commit_file(path, "same", "same\n", "becomes empty");
+        on_upstream(path, |path| {
+            fs::write(path.join("same"), "same\n").expect("write same");
+            real_git(path, &["add", "same"]);
+            commit_file(path, "file", "upstream\n", "upstream");
+        });
+        assert!(!git_rebase(path, &["--empty=keep"]));
+        resolve(path, "file");
+    });
+    real_git(&twin.git_path, &["rebase", "--continue"]);
+    resume(&twin.gitvane_path).expect("continue and keep the empty commit");
+    assert_eq!(real_git(&twin.gitvane_path, &["log", "-1", "--format=%s"]), "becomes empty");
+    assert_results_match(twin);
+}
+
+fn update_refs_linear(twin: &TwinRepos) {
+    both(twin, |path| {
+        merged_history(path, false);
+        real_git(path, &["config", "--unset", "rebase.rebaseMerges"]);
+        real_git(path, &["config", "rebase.updateRefs", "true"]);
+        real_git(path, &["branch", "at-merge", "main~1"]);
+        real_git(path, &["branch", "first", "main~2"]);
+        real_git(path, &["branch", "second", "main~2"]);
+    });
+    let merge = real_git(&twin.git_path, &["rev-parse", "at-merge"]);
+    assert!(git_rebase(&twin.git_path, &[]));
+    start(&twin.gitvane_path).expect("linear rebase with stacked branches");
+    assert_eq!(real_git(&twin.gitvane_path, &["rev-parse", "at-merge"]), merge);
+    assert_complete_snapshot(twin);
+}
+
+fn apply_rewritten(twin: &TwinRepos) {
+    both(twin, |path| {
+        prepare_repository(path);
+        commit_file(path, "file", "base\n", "base");
+        real_git(path, &["branch", "upstream"]);
+        commit_file(path, "first", "first\n", "first");
+        commit_file(path, "file", "topic\n", "topic");
+        on_upstream(path, |path| commit_file(path, "file", "upstream\n", "upstream"));
+        let hooks = path.join(".git/recording-hooks");
+        fs::create_dir(&hooks).expect("hook folder");
+        write_executable(&hooks.join("post-rewrite"), "#!/bin/sh\ncat > .git/rewritten-record\n");
+        real_git(path, &["config", "core.hooksPath", hooks.to_str().expect("utf-8 path")]);
+        assert!(!git_rebase(path, &["--apply"]));
+        resolve(path, "file");
+    });
+    real_git(&twin.git_path, &["rebase", "--continue"]);
+    resume(&twin.gitvane_path).expect("continue an apply rebase");
+    let record = |path: &Path| {
+        fs::read_to_string(path.join(".git/rewritten-record")).expect("post-rewrite input")
+    };
+    assert_eq!(record(&twin.git_path).lines().count(), 2);
+    assert_eq!(record(&twin.gitvane_path), record(&twin.git_path));
+}
+
+fn apply_signoff_is_refused(twin: &TwinRepos) {
+    both(twin, |path| {
+        conflicting_history(path);
+        assert!(!git_rebase(path, &["--apply", "--signoff"]));
+        resolve(path, "file");
+    });
+    assert!(resume(&twin.gitvane_path).is_err());
+    assert!(twin.gitvane_path.join(".git/rebase-apply").is_dir());
+    assert!(!twin.gitvane_path.join(".git/rebase-merge").exists());
+    both(twin, |path| {
+        real_git(path, &["rebase", "--continue"]);
+    });
+    assert_complete_snapshot(twin);
+}

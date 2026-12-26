@@ -14,7 +14,7 @@ use crate::sequence_state::{
     PendingSequence, pending_sequence, refuse_open_sequence, repository_operation_in_progress,
     sequence_head_moved,
 };
-use crate::sequencer::{SequenceProgress, StepAction, pick_todo_line};
+use crate::sequencer::{SequenceProgress, StepAction, pick_todo_line, replay_author};
 
 pub const OPERATION: &str = "cherry_pick";
 const EMPTY_REVISIONS: &str = "cherry-pick requires at least one revision";
@@ -163,6 +163,7 @@ pub fn abort_cherry_pick(
         None => head_oid(&repo)?,
     };
     // NGG-4248: ORIG_HEAD/reflog written even when HEAD does not move.
+    crate::native_rebase::refuse_untracked_in_the_way(&repo, restore_to)?;
     crate::tree_switch::reset_to(
         &repo,
         environment,
@@ -202,6 +203,7 @@ pub fn skip_cherry_pick(
     let change = OpenChange::begin(OPERATION)?;
     let repo = open_active(repo_path, environment)?;
     let head = head_oid(&repo)?;
+    crate::native_rebase::refuse_untracked_in_the_way(&repo, head)?;
     crate::tree_switch::reset_to(
         &repo,
         environment,
@@ -324,7 +326,7 @@ fn read_merge_message(repo: &Repository) -> Result<Vec<u8>, Error> {
 
 fn original_author(repo: &Repository, commit_oid: Oid) -> Result<RawIdentity, Error> {
     let commit = repo.find_commit(commit_oid).map_err(|error| git_err(OPERATION, error))?;
-    Ok(RawIdentity::from_signature(&commit.author()))
+    replay_author(repo, &commit)
 }
 
 fn resolve_commits(repo: &Repository, revisions: &[String]) -> Result<Vec<Oid>, Error> {

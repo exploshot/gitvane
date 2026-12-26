@@ -12,6 +12,7 @@ use shared_types::{
 
 use crate::conflicts::{ConflictPathsError, conflicted_index_paths};
 use crate::repository::{git_err, open_repository};
+use crate::sequencer::cherry::{ChangeId, change_id};
 use crate::stack_graph::JoinSecondaryParent;
 use crate::validation::{is_canonical_oid_hex, local_branch_name_is_valid, validated_oid};
 
@@ -104,7 +105,7 @@ impl ReparentParentTip {
 struct BranchCommit {
     oid: Oid,
     message: String,
-    patch_id: Option<Oid>,
+    patch_id: Option<ChangeId>,
     paths: BTreeSet<PathBuf>,
     author_name: Vec<u8>,
     author_email: Vec<u8>,
@@ -707,11 +708,7 @@ impl StackMergeDetector {
             .diff_tree_to_tree(parent_tree.as_ref(), Some(&commit_tree), None)
             .map_err(|err| git_err(OPERATION, err))?;
         let paths = diff_paths(&diff);
-        let patch_id = if diff.deltas().len() == 0 {
-            None
-        } else {
-            Some(diff.patchid(None).map_err(|err| git_err(OPERATION, err))?)
-        };
+        let patch_id = change_id(&diff)?;
         let author = commit.author();
         Ok(BranchCommit {
             oid,

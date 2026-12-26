@@ -4,6 +4,7 @@ use shared_types::flow::{
     FlowDefinition, FlowExecution, FlowExecutionEvent, FlowExecutionState, FlowNode,
     FlowNodeExecution, FlowNodeRun, FlowNodeRunRole, FlowNodeState, FlowNodeType, FlowPackage,
 };
+use shared_types::release_flow::ReleaseRun;
 use std::future::Future;
 use std::pin::Pin;
 
@@ -215,10 +216,36 @@ pub fn start(
     package: FlowPackage,
     now_ms: i64,
 ) -> Result<FlowExecution> {
-    flows::validate(&definition)?;
     if definition.nodes.iter().any(|node| node.kind.is_release()) {
         return Err(rejected(FlowRejection::ReleaseNotAvailableHere));
     }
+    start_any(id, version, definition, package, now_ms)
+}
+
+pub fn start_release(
+    id: String,
+    version: u32,
+    definition: FlowDefinition,
+    package: FlowPackage,
+    run: ReleaseRun,
+    now_ms: i64,
+) -> Result<FlowExecution> {
+    if !definition.nodes.iter().any(|node| node.kind.is_release()) {
+        return Err(rejected(FlowRejection::ReleaseMixed));
+    }
+    let mut execution = start_any(id, version, definition, package, now_ms)?;
+    execution.release = Some(Box::new(run));
+    Ok(execution)
+}
+
+fn start_any(
+    id: String,
+    version: u32,
+    definition: FlowDefinition,
+    package: FlowPackage,
+    now_ms: i64,
+) -> Result<FlowExecution> {
+    flows::validate(&definition)?;
     if id.is_empty()
         || version == 0
         || validate_agent_run_repository_path(&package.repository_path).is_err()
@@ -804,7 +831,8 @@ pub fn resumable(execution: &FlowExecution) -> bool {
     match execution.state {
         FlowExecutionState::Interrupted => true,
         FlowExecutionState::Unavailable => current_node(execution).is_ok_and(|node| {
-            node.kind == FlowNodeType::DeliveryIntegrate && delivery_approved(execution)
+            node.kind.is_release()
+                || (node.kind == FlowNodeType::DeliveryIntegrate && delivery_approved(execution))
         }),
         _ => false,
     }

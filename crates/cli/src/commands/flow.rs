@@ -24,6 +24,8 @@ use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::flow_spending::FlowSpending;
 use workspace_runtime::flows;
+use workspace_runtime::release_execution::ReleaseFlowRunner;
+use workspace_runtime::release_local::LocalReleaseHost;
 
 use crate::GlobalArgs;
 use crate::commands::review_local;
@@ -107,7 +109,15 @@ pub struct FlowStartArgs {
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct FlowReleaseArgs {
     #[arg(long, help = "Show what every step would do and change nothing")]
-    preview: bool,
+    pub(crate) preview: bool,
+    #[arg(long, value_name = "DIGEST", conflicts_with = "preview", help = "Run the approved list")]
+    approve: Option<String>,
+    #[arg(long, value_name = "ID", help = "Release execution to continue or close")]
+    execution: Option<String>,
+    #[arg(long, requires = "execution", conflicts_with_all = ["preview", "approve"], help = "Close the release execution")]
+    close: bool,
+    #[arg(long, requires = "close", help = "Undo the promotions and the tag that were not pushed")]
+    put_back: bool,
     #[arg(long, default_value = flows::RELEASE_FLOW_ID, help = "Flow identifier")]
     flow: String,
     #[arg(long, help = "Saved flow version")]
@@ -549,8 +559,12 @@ async fn service_for_execution(
     id: &str,
 ) -> Result<FlowService, Failure> {
     let execution = store.get_flow_execution(id.to_owned()).await?;
-    let runner =
-        runner_for_execution_path(Arc::clone(&store), &execution.package.repository_path).await?;
+    let path = &execution.package.repository_path;
+    let runner: Arc<dyn FlowNodeRunner> = if execution.release.is_some() {
+        Arc::new(ReleaseFlowRunner::new(release_host(Arc::clone(&store), path).await?))
+    } else {
+        runner_for_execution_path(Arc::clone(&store), path).await?
+    };
     Ok(FlowService::new(store, runner))
 }
 
@@ -564,47 +578,105 @@ fn execution_list_output(executions: Vec<FlowExecution>) -> Result<Output, Failu
     Output::new(FLOW_RUN_LIST, &executions, text)
 }
 
-async fn preview_release(
+async fn release(
     args: FlowReleaseArgs,
     store: Arc<store::SqlStore>,
     global: &GlobalArgs,
 ) -> Result<Output, Failure> {
-    if !args.preview {
-        return Err(flow_error(FlowRejection::ReleaseNotAvailableHere).into());
-    }
     flows::ensure_builtin(&store).await?;
-    let record = store.get_flow(args.flow.clone()).await?;
-    let version = match args.version {
-        Some(version) => version,
-        None => record
-            .versions
-            .iter()
-            .map(|saved| saved.number)
-            .max()
-            .ok_or_else(|| flow_error(FlowRejection::NotFound))?,
-    };
-    let target = Target::open(global).await?;
-    let result = async {
-        let path = target.local()?.repository_path()?.to_owned();
-        let service =
-            FlowService::new(store, Arc::new(UnavailableRunner { repository_missing: false }));
-        let (preview, digest) = service.preview_release(args.flow, version, path, args.tag).await?;
-        let mut text = String::new();
-        for step in &preview.plan.steps {
-            text.push_str(&format!("{}\t{:?}\n", step.node_id, step.action));
+    let path = match &args.execution {
+        Some(id) => store.get_flow_execution(id.clone()).await?.package.repository_path,
+        None => {
+            let target = Target::open(global).await?;
+            let path = target.local().and_then(|local| local.repository_path().map(str::to_owned));
+            Failure::settle(path, target.close().await)?
         }
-        for list in &preview.commits {
-            for commit in &list.commits {
-                text.push_str(&format!("{}\t{}\t{}\n", list.node_id, commit.oid, commit.summary));
+    };
+    let host = release_host(Arc::clone(&store), &path).await?;
+    let runner = Arc::new(ReleaseFlowRunner::new(host.clone()));
+    let service = FlowService::new(Arc::clone(&store), runner);
+    if args.preview {
+        return preview_release(&service, &store, args, path).await;
+    }
+    let execution = match (args.execution, args.approve) {
+        (Some(id), approve) => {
+            let revision = service.get(id.clone()).await?.revision;
+            if args.close {
+                service.close_release(id, revision, args.put_back, host.as_ref()).await?
+            } else {
+                service.resume_release(id, revision, approve).await?
             }
         }
-        for block in &preview.blocks {
-            text.push_str(&format!("{}\t{}\n", block.node_id, block.reason));
+        (None, Some(digest)) => {
+            let version = release_version(&store, &args.flow, args.version).await?;
+            service.start_release(args.flow, version, path, args.tag, digest).await?
         }
-        Output::new(FLOW_RUN_RELEASE, &ReleasePreviewReport { digest, preview }, text)
+        (None, None) => return Err(flow_error(FlowRejection::Checkpoint).into()),
+    };
+    execution_output(FLOW_RUN_RELEASE, &execution)
+}
+
+async fn release_host(
+    store: Arc<store::SqlStore>,
+    path: &str,
+) -> Result<Arc<LocalReleaseHost>, Failure> {
+    let global = GlobalArgs { repo: Some(PathBuf::from(path)), ..GlobalArgs::default() };
+    let target = Target::open(&global).await?;
+    let host = async {
+        let local = target.local()?;
+        let runs = review_local::services(local, store, None)?;
+        let guest = gitvane_core::flow_start::installed_check_guest(runs.as_ref(), path)?;
+        let host = LocalReleaseHost::new(path.to_owned(), local.default_credentials(), guest);
+        Ok::<_, Failure>(Arc::new(host))
     }
     .await;
-    Failure::settle(result, target.close().await)
+    Failure::settle(host, target.close().await)
+}
+
+async fn release_version(
+    store: &store::SqlStore,
+    flow: &str,
+    version: Option<u32>,
+) -> Result<u32, Failure> {
+    if let Some(version) = version {
+        return Ok(version);
+    }
+    let record = store.get_flow(flow.to_owned()).await?;
+    record
+        .versions
+        .iter()
+        .map(|saved| saved.number)
+        .max()
+        .ok_or_else(|| flow_error(FlowRejection::VersionNotFound).into())
+}
+
+async fn preview_release(
+    service: &FlowService,
+    store: &store::SqlStore,
+    args: FlowReleaseArgs,
+    path: String,
+) -> Result<Output, Failure> {
+    let (preview, digest) = match args.execution {
+        Some(id) => service.preview_remaining(id).await?,
+        None => {
+            let version = release_version(store, &args.flow, args.version).await?;
+            service.preview_release(args.flow, version, path, args.tag).await?
+        }
+    };
+    let mut text = String::new();
+    for step in &preview.plan.steps {
+        text.push_str(&format!("{}\t{:?}\n", step.node_id, step.action));
+    }
+    for list in &preview.commits {
+        for commit in &list.commits {
+            text.push_str(&format!("{}\t{}\t{}\n", list.node_id, commit.oid, commit.summary));
+        }
+    }
+    for block in &preview.blocks {
+        text.push_str(&format!("{}\t{}\n", block.node_id, block.reason));
+    }
+    text.push_str(&format!("{digest}\n"));
+    Output::new(FLOW_RUN_RELEASE, &ReleasePreviewReport { digest, preview }, text)
 }
 
 #[derive(Serialize)]
@@ -947,7 +1019,7 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
             Output::new(FLOW_EXPORT, &yaml, yaml.clone())
         }
         FlowCommand::Run { command: FlowRunCommand::Release(args) } => {
-            preview_release(args, sql, global).await
+            release(args, sql, global).await
         }
         FlowCommand::Run { command } => run_execution(command, sql).await,
         FlowCommand::Start(args) => run_execution(FlowRunCommand::Start(args), sql).await,

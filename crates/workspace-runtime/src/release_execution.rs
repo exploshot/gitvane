@@ -1,0 +1,426 @@
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use shared_errors::{Error, FlowRejection, ReleaseRejection, Result};
+use shared_types::flow::{FlowExecution, FlowNode, FlowNodeType};
+use shared_types::local_checks::LocalCheckStatus;
+use shared_types::release_flow::{
+    MAX_RELEASE_OUTPUT_BYTES, PromoteBranchChange, PromoteBranchOutcome, PromoteBranchRequest,
+    PromotionChange, ReleaseAction, ReleaseEffect, ReleaseObject, ReleasePushRef, ReleaseResult,
+    ReleaseRun, ReleaseTagState,
+};
+use shared_types::{PushRefspecRequest, TagAnnotation, TagCreateRequest};
+
+use crate::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress, OUTCOME_COMPLETED};
+use crate::release_host::{ReleaseCommandRequest, ReleaseHost, ReleaseRefState};
+
+const TAG_REF_PREFIX: &str = "refs/tags/";
+const BRANCH_REF_PREFIX: &str = "refs/heads/";
+
+pub struct ReleaseFlowRunner {
+    host: Arc<dyn ReleaseHost>,
+}
+
+impl ReleaseFlowRunner {
+    pub fn new(host: Arc<dyn ReleaseHost>) -> Self {
+        Self { host }
+    }
+}
+
+fn rejected(reason: ReleaseRejection) -> Error {
+    Error::Release { reason }
+}
+
+fn mixed() -> Error {
+    Error::Flow { reason: FlowRejection::ReleaseMixed }
+}
+
+fn run_of(execution: &FlowExecution) -> Result<&ReleaseRun> {
+    execution.release.as_deref().ok_or_else(|| rejected(ReleaseRejection::ApprovalNeeded))
+}
+
+fn approved(execution: &FlowExecution, node_id: &str) -> Result<ReleaseAction> {
+    run_of(execution)?
+        .approvals
+        .iter()
+        .rev()
+        .find_map(|approval| approval.plan.steps.iter().find(|step| step.node_id == node_id))
+        .map(|step| step.action.clone())
+        .filter(|action| !matches!(action, ReleaseAction::Undecided {}))
+        .ok_or_else(|| rejected(ReleaseRejection::ApprovalNeeded))
+}
+
+fn effects<'a>(
+    execution: &'a FlowExecution,
+    node_id: &'a str,
+) -> Result<impl DoubleEndedIterator<Item = &'a ReleaseEffect>> {
+    Ok(run_of(execution)?
+        .results
+        .iter()
+        .filter(move |result| result.node_id == node_id)
+        .map(|result| &result.effect))
+}
+
+fn resolve(execution: &FlowExecution, object: &ReleaseObject) -> Result<String> {
+    let node = match object {
+        ReleaseObject::Known(oid) => return Ok(oid.clone()),
+        ReleaseObject::ProducedBy(node) => node,
+    };
+    effects(execution, node)?
+        .rev()
+        .find_map(|effect| match effect {
+            ReleaseEffect::Promoted { after, .. } => Some(after.clone()),
+            ReleaseEffect::NothingToPromote { tip, .. } => Some(tip.clone()),
+            _ => None,
+        })
+        .ok_or_else(|| rejected(ReleaseRejection::PlanChanged))
+}
+
+fn finished(effect: &ReleaseEffect) -> bool {
+    matches!(
+        effect,
+        ReleaseEffect::Fetched { .. }
+            | ReleaseEffect::NothingToPromote { .. }
+            | ReleaseEffect::Promoted { .. }
+            | ReleaseEffect::Tagged { .. }
+            | ReleaseEffect::CommandRan { status: LocalCheckStatus::Passed, .. }
+    )
+}
+
+fn holds(state: &ReleaseRefState, oid: &str) -> bool {
+    state.local.as_deref() == Some(oid) || state.remote.as_deref() == Some(oid)
+}
+
+fn excerpt(mut output: String) -> String {
+    let mut end = output.len().min(MAX_RELEASE_OUTPUT_BYTES);
+    while !output.is_char_boundary(end) {
+        end -= 1;
+    }
+    output.truncate(end);
+    output
+}
+
+struct Step<'a> {
+    host: &'a dyn ReleaseHost,
+    node_id: &'a str,
+    execution: &'a mut FlowExecution,
+    progress: &'a dyn FlowProgress,
+}
+
+impl Step<'_> {
+    async fn record(&mut self, effect: ReleaseEffect) -> Result<()> {
+        let at_ms = self.execution.updated_at_ms;
+        let node_id = self.node_id.to_owned();
+        self.execution
+            .release
+            .as_deref_mut()
+            .ok_or_else(|| rejected(ReleaseRejection::ApprovalNeeded))?
+            .results
+            .push(ReleaseResult { node_id, at_ms, effect });
+        self.progress.persist(self.execution).await
+    }
+
+    async fn states(&self, remote: &str, names: Vec<String>) -> Result<Vec<ReleaseRefState>> {
+        self.host.refs(remote.to_owned(), names).await
+    }
+
+    async fn state(&self, remote: &str, name: &str) -> Result<ReleaseRefState> {
+        self.states(remote, vec![name.to_owned()])
+            .await?
+            .pop()
+            .ok_or_else(|| rejected(ReleaseRejection::Moved { ref_name: name.to_owned() }))
+    }
+
+    async fn fetch(&mut self, remote: String) -> Result<()> {
+        let updated_refs = self.host.fetch(remote.clone()).await?;
+        self.record(ReleaseEffect::Fetched { remote, updated_refs }).await
+    }
+
+    async fn promote(&mut self, remote: &str, action: ReleaseAction) -> Result<()> {
+        let ReleaseAction::Promote { source_ref, source, target_ref, local_before, base, change } =
+            action
+        else {
+            return Err(rejected(ReleaseRejection::PlanChanged));
+        };
+        let source = resolve(self.execution, &source)?;
+        let base = resolve(self.execution, &base)?;
+        if matches!(change, PromotionChange::Nothing {}) {
+            let target = self.state(remote, &target_ref).await?;
+            if !holds(&target, &base) {
+                return Err(rejected(ReleaseRejection::Moved { ref_name: target_ref }));
+            }
+            return self.record(ReleaseEffect::NothingToPromote { target_ref, tip: base }).await;
+        }
+        let target = self.state(remote, &target_ref).await?;
+        let merged = match change {
+            PromotionChange::FastForward { .. } => target.local.as_ref() == Some(&source),
+            PromotionChange::Merge { ref tree, .. } => {
+                target.parents == [base.clone(), source.clone()]
+                    && target.tree.as_ref() == Some(tree)
+            }
+            PromotionChange::Conflict { .. } | PromotionChange::Nothing {} => {
+                target.parents == [base.clone(), source.clone()]
+            }
+        };
+        let open = effects(self.execution, self.node_id)?.rev().find_map(|effect| match effect {
+            ReleaseEffect::ConflictOpened { session, worktree_path, .. } => {
+                Some((session.as_ref().clone(), worktree_path.clone()))
+            }
+            _ => None,
+        });
+        if let Some((session, worktree_path)) = open {
+            let branch = target_ref.trim_start_matches(BRANCH_REF_PREFIX).to_owned();
+            if let Some(after) = self.host.finish_conflict(session, worktree_path.clone()).await? {
+                return self
+                    .record(ReleaseEffect::Promoted { target_ref, before: local_before, after })
+                    .await;
+            }
+            if !merged && target.local.as_ref() != Some(&base) {
+                return Err(rejected(ReleaseRejection::ConflictOpen { branch, worktree_path }));
+            }
+        }
+        if merged && let Some(after) = target.local.clone() {
+            return self
+                .record(ReleaseEffect::Promoted { target_ref, before: local_before, after })
+                .await;
+        }
+        let from = self.state(remote, &source_ref).await?;
+        if !holds(&from, &source) {
+            return Err(rejected(ReleaseRejection::Moved { ref_name: source_ref }));
+        }
+        let unmoved = target.local == local_before || target.local.as_ref() == Some(&base);
+        if !unmoved || !holds(&target, &base) {
+            return Err(rejected(ReleaseRejection::Moved { ref_name: target_ref }));
+        }
+        let change = match change {
+            PromotionChange::FastForward { .. } => {
+                PromoteBranchChange::FastForward { to: source.clone() }
+            }
+            PromotionChange::Merge { tree, .. } => {
+                PromoteBranchChange::Merge { base: base.clone(), source, tree: Some(tree) }
+            }
+            PromotionChange::Conflict { .. } | PromotionChange::Nothing {} => {
+                PromoteBranchChange::Merge { base: base.clone(), source, tree: None }
+            }
+        };
+        let request = PromoteBranchRequest {
+            target_ref: target_ref.clone(),
+            expected_oid: target.local,
+            source_ref,
+            change,
+        };
+        match self.host.promote(request).await? {
+            PromoteBranchOutcome::Moved { after: Some(after), .. } => {
+                self.record(ReleaseEffect::Promoted { target_ref, before: local_before, after })
+                    .await
+            }
+            PromoteBranchOutcome::Moved { after: None, .. } => {
+                Err(rejected(ReleaseRejection::Moved { ref_name: target_ref }))
+            }
+            PromoteBranchOutcome::Conflicted { session, worktree_path, before, paths } => {
+                let branch = target_ref.trim_start_matches(BRANCH_REF_PREFIX).to_owned();
+                self.record(ReleaseEffect::ConflictOpened {
+                    session,
+                    worktree_path: worktree_path.clone(),
+                    before,
+                    paths,
+                })
+                .await?;
+                Err(rejected(ReleaseRejection::ConflictOpen { branch, worktree_path }))
+            }
+        }
+    }
+
+    async fn tag(&mut self, action: ReleaseAction) -> Result<()> {
+        let ReleaseAction::Tag { name, target, message, state } = action else {
+            return Err(rejected(ReleaseRejection::PlanChanged));
+        };
+        let target = resolve(self.execution, &target)?;
+        let existing = self.state("", &format!("{TAG_REF_PREFIX}{name}")).await?;
+        let annotation = match message {
+            Some(message) => message,
+            None => name.clone(),
+        };
+        if let Some(object) = existing.local {
+            let kept =
+                matches!(&state, ReleaseTagState::KeepLocal { object: kept } if *kept == object);
+            let ours = existing
+                .tag_message
+                .as_deref()
+                .is_some_and(|found| found.trim() == annotation.trim());
+            if existing.peeled.as_ref() != Some(&target) || !(kept || ours) {
+                return Err(rejected(ReleaseRejection::TagExists { tag: name, object }));
+            }
+            return self
+                .record(ReleaseEffect::Tagged { name, object, target, created: false })
+                .await;
+        }
+        let outcome = self
+            .host
+            .tag(TagCreateRequest {
+                tag_name: name.clone(),
+                target_oid: target.clone(),
+                annotation: Some(TagAnnotation { message: annotation }),
+                sign: false,
+            })
+            .await?;
+        let object = outcome.tag_oid;
+        self.record(ReleaseEffect::Tagged { name, object, target, created: true }).await
+    }
+
+    fn pushed_object(&self, pushed: &ReleasePushRef) -> Result<String> {
+        let approved = resolve(self.execution, &pushed.after)?;
+        if !pushed.ref_name.starts_with(TAG_REF_PREFIX) {
+            return Ok(approved);
+        }
+        run_of(self.execution)?
+            .results
+            .iter()
+            .rev()
+            .find_map(|result| match &result.effect {
+                ReleaseEffect::Tagged { name, object, target, .. }
+                    if pushed.ref_name == format!("{TAG_REF_PREFIX}{name}")
+                        && *target == approved =>
+                {
+                    Some(object.clone())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| rejected(ReleaseRejection::PlanChanged))
+    }
+
+    async fn push(&mut self, action: ReleaseAction) -> Result<()> {
+        let ReleaseAction::Push { address, refs, hook } = action else {
+            return Err(rejected(ReleaseRejection::PlanChanged));
+        };
+        let remote = address.remote.clone();
+        if self.host.push_hook(remote.clone()).await? != hook {
+            return Err(rejected(ReleaseRejection::AddressChanged { remote }));
+        }
+        for pushed in refs {
+            let done = effects(self.execution, self.node_id)?.any(|effect| {
+                matches!(effect, ReleaseEffect::Pushed { ref_name, .. } if *ref_name == pushed.ref_name)
+            });
+            if done {
+                continue;
+            }
+            let after = self.pushed_object(&pushed)?;
+            let state = self.state(&remote, &pushed.ref_name).await?;
+            if state.local.as_ref() != Some(&after) {
+                return Err(rejected(ReleaseRejection::Moved { ref_name: pushed.ref_name }));
+            }
+            self.record(ReleaseEffect::PushUnknown {
+                remote: remote.clone(),
+                ref_name: pushed.ref_name.clone(),
+                after: Some(after.clone()),
+            })
+            .await?;
+            let request = PushRefspecRequest {
+                expected_address_digest: Some(address.digest.clone()),
+                skip_lfs_push: false,
+                expected_local_oid: Some(after.clone()),
+                remote_name: remote.clone(),
+                source_branch: pushed.ref_name.clone(),
+                destination_branch: pushed.ref_name.clone(),
+                expected_remote_oid: pushed.before.clone(),
+                no_verify: false,
+                lfs_allowed: Vec::new(),
+            };
+            let found_done = match self.host.push(request).await {
+                Ok(outcome) => outcome.advertised_remote_oid.as_ref() == Some(&after),
+                Err(error @ Error::PushHookRejected { .. }) => {
+                    let ref_name = pushed.ref_name;
+                    let detail = error.to_string();
+                    return Err(rejected(ReleaseRejection::HookRefused { ref_name, detail }));
+                }
+                Err(error @ Error::PushRejected { .. }) => {
+                    let ref_name = pushed.ref_name;
+                    let detail = error.to_string();
+                    return Err(rejected(ReleaseRejection::PushRefused { ref_name, detail }));
+                }
+                Err(error) => return Err(error),
+            };
+            self.record(ReleaseEffect::Pushed {
+                remote: remote.clone(),
+                ref_name: pushed.ref_name,
+                before: pushed.before,
+                after,
+                found_done,
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn command(&mut self, action: ReleaseAction) -> Result<()> {
+        let ReleaseAction::Command { command, commit, isolation, timeout_secs } = action else {
+            return Err(rejected(ReleaseRejection::PlanChanged));
+        };
+        let commit = resolve(self.execution, &commit)?;
+        let request =
+            ReleaseCommandRequest { commit: commit.clone(), command, isolation, timeout_secs };
+        let result = self.host.run_command(request, self.progress).await?;
+        let status = result.status;
+        let passed = matches!(status, LocalCheckStatus::Passed);
+        let output = excerpt(result.output_excerpt);
+        self.record(ReleaseEffect::CommandRan { commit, status, output }).await?;
+        if passed { Ok(()) } else { Err(rejected(ReleaseRejection::CommandFailed)) }
+    }
+
+    async fn run(&mut self, node: &FlowNode) -> Result<()> {
+        if node.kind != FlowNodeType::ReleasePush
+            && effects(self.execution, &node.id)?.any(finished)
+        {
+            return Ok(());
+        }
+        let action = approved(self.execution, &node.id)?;
+        match (node.kind, &node.settings.release, action) {
+            (FlowNodeType::ReleaseFetch, _, ReleaseAction::Fetch { address }) => {
+                self.fetch(address.remote).await
+            }
+            (
+                FlowNodeType::ReleasePromote,
+                Some(shared_types::release_flow::FlowReleaseSettings::Promote { remote, .. }),
+                action,
+            ) => self.promote(remote, action).await,
+            (FlowNodeType::ReleaseTag, _, action) => self.tag(action).await,
+            (FlowNodeType::ReleasePush, _, action) => self.push(action).await,
+            (FlowNodeType::ReleaseCommand, _, action) => self.command(action).await,
+            _ => Err(rejected(ReleaseRejection::PlanChanged)),
+        }
+    }
+}
+
+impl FlowNodeRunner for ReleaseFlowRunner {
+    fn admit_repository(&self, repository_path: &str) -> Result<()> {
+        git_engine::repository_metadata(repository_path).map(|_| ())
+    }
+
+    fn execute<'a>(
+        &'a self,
+        node: &'a FlowNode,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<FlowNodeResult>> + Send + 'a>> {
+        Box::pin(async move {
+            progress.ensure_active()?;
+            if node.kind.is_release() {
+                let mut step =
+                    Step { host: self.host.as_ref(), node_id: &node.id, execution, progress };
+                step.run(node).await?;
+            } else if node.kind != FlowNodeType::DeliveryCleanup {
+                return Err(mixed());
+            }
+            Ok(FlowNodeResult::new(OUTCOME_COMPLETED))
+        })
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        _execution: &'a FlowExecution,
+        _progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async { Err(mixed()) })
+    }
+}

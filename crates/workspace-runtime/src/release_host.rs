@@ -3,6 +3,7 @@ use shared_errors::Result;
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::branch_integration::BranchIntegrationRequest;
 use shared_types::local_checks::LocalCheckResult;
+pub use shared_types::release_flow::ReleaseRefState;
 use shared_types::release_flow::{
     PromoteBranchOutcome, PromoteBranchRequest, ReleasePlanRequest, ReleasePreview, ReleasePushHook,
 };
@@ -10,16 +11,6 @@ use shared_types::{PushOutcome, PushRefspecRequest, TagCreateOutcome, TagCreateR
 use std::{future::Future, pin::Pin};
 
 pub type ReleaseFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
-
-pub struct ReleaseRefState {
-    pub ref_name: String,
-    pub local: Option<String>,
-    pub remote: Option<String>,
-    pub peeled: Option<String>,
-    pub parents: Vec<String>,
-    pub tree: Option<String>,
-    pub tag_message: Option<String>,
-}
 
 pub struct ReleaseCommandRequest {
     pub commit: String,
@@ -47,5 +38,4 @@ pub trait ReleaseHost: Send + Sync {
         request: ReleaseCommandRequest,
         progress: &'a dyn FlowProgress,
     ) -> ReleaseFuture<'a, LocalCheckResult>;
-    fn confirm_commit(&self, commit: String) -> ReleaseFuture<'_, ()>;
 }

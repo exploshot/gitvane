@@ -334,3 +334,14 @@ pub enum PromoteBranchOutcome {
         paths: Vec<String>,
     },
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseRefState {
+    pub ref_name: String,
+    pub local: Option<String>,
+    pub remote: Option<String>,
+    pub peeled: Option<String>,
+    pub parents: Vec<String>,
+    pub tree: Option<String>,
+    pub tag_message: Option<String>,
+}

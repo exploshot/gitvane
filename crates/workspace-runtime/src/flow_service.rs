@@ -544,12 +544,33 @@ impl FlowService {
                 self.store.admit_flow_execution(execution, synchronize, flows::validate).await?
             }
         };
-        driver.driver.publish(&execution)?;
-        self.publish_admission(&execution)?;
         if repository_missing {
+            driver.driver.publish(&execution)?;
+            self.publish_admission(&execution)?;
             driver.acknowledge(&Ok(()));
             return Ok(execution);
         }
+        self.drive_admitted(driver, execution).await
+    }
+
+    pub(crate) async fn admit_and_drive(&self, execution: FlowExecution) -> Result<FlowExecution> {
+        self.runner.admit_repository(&execution.package.repository_path)?;
+        let lock = self
+            .store
+            .try_lock_flow_execution_driver(&execution.id)?
+            .ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
+        let driver = register_driver(&execution.id, lock)?;
+        let execution = self.store.admit_flow_execution(execution, false, flows::validate).await?;
+        self.drive_admitted(driver, execution).await
+    }
+
+    async fn drive_admitted(
+        &self,
+        mut driver: DriverGuard,
+        mut execution: FlowExecution,
+    ) -> Result<FlowExecution> {
+        driver.driver.publish(&execution)?;
+        self.publish_admission(&execution)?;
         let progress = self.store_progress(execution.revision, &driver, &execution);
         let driven = flow_execution::drive_with_progress(
             self.runner.as_ref(),

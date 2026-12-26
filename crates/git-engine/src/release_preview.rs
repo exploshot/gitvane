@@ -7,20 +7,19 @@ use shared_types::release_flow::{
     FlowReleaseSettings, MAX_RELEASE_CONFLICT_PATHS, MAX_RELEASE_PREVIEW_COMMITS, PromotionChange,
     PromotionMode, ReleaseAction, ReleaseAddress, ReleaseBlock, ReleaseCommit, ReleaseCommitList,
     ReleaseObject, ReleasePlan, ReleasePlanRequest, ReleasePlanStep, ReleasePreview,
-    ReleasePushHook, ReleasePushRef, ReleaseTagState,
+    ReleasePushRef, ReleaseTagState,
 };
 use shared_types::text_safety::is_invisible_format;
 
 use crate::GitEnvironmentPolicy;
-use crate::pre_push_hook::hook_installed;
 use crate::push_target::push_address_digest;
 use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
+use crate::release_promote::release_push_hook;
 use crate::remotes::{list_remote_push_urls, list_remotes};
 use crate::repository::{git_err, open_repository};
 use crate::worktrees::list_worktrees;
 
 const OPERATION: &str = "release_preview";
-const PRE_PUSH_HOOK: &str = "pre-push";
 const TAG_REF_PREFIX: &str = "refs/tags/";
 const FIRST_VERSION_TAG: &str = "v0.1.0";
 const VERSION_PREFIX: char = 'v';
@@ -362,8 +361,7 @@ impl Preview<'_> {
                 commits: 0,
             });
         }
-        let hook = hook_installed(self.repo, self.environment, PRE_PUSH_HOOK)?
-            .then_some(ReleasePushHook { lfs: None });
+        let hook = release_push_hook(self.path, self.environment)?;
         let address = self.address(true)?;
         self.step(node, ReleaseAction::Push { address, refs, hook });
         Ok(())
@@ -418,6 +416,21 @@ pub fn release_preview(
         blocks: Vec::new(),
         commits: Vec::new(),
     };
+    for step in request.steps.iter().take(first) {
+        match &step.settings {
+            FlowReleaseSettings::Promote { to, .. } => {
+                if preview.tip(&step.node_id, to)?.is_some() {
+                    preview.targets.insert(to.clone());
+                }
+            }
+            FlowReleaseSettings::Tag { branch, .. } => {
+                preview.tag = preview.tip(&step.node_id, branch)?;
+            }
+            FlowReleaseSettings::Fetch { .. }
+            | FlowReleaseSettings::Push { .. }
+            | FlowReleaseSettings::Command { .. } => {}
+        }
+    }
     for step in request.steps.iter().skip(first) {
         let node = step.node_id.as_str();
         match &step.settings {

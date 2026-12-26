@@ -1689,7 +1689,7 @@ impl Local {
         Ok((response.result.into_team_document_sync()?, response.warning))
     }
 
-    fn default_credentials(&self) -> Arc<dyn git_engine::CredentialSource> {
+    pub(crate) fn default_credentials(&self) -> Arc<dyn git_engine::CredentialSource> {
         gitvane_core::stack_submission_session::linked_repository_source(
             Box::new(|| Ok(Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?))),
             self.common_directory.clone(),

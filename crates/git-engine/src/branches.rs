@@ -390,11 +390,13 @@ fn branch_identity(branch: &Branch) -> Result<Option<(String, String, Oid)>, Err
     Ok(Some((name, full_name, target)))
 }
 
+type UpstreamInfo = (Option<String>, Option<Oid>, Option<String>);
+
 fn local_branch_upstream_info(
     repo: &Repository,
     tracking: &TrackingIndex,
     name: &str,
-) -> Result<(Option<String>, Option<Oid>, Option<String>), Error> {
+) -> Result<UpstreamInfo, Error> {
     let Some(reference) = tracking.upstream_reference(name)? else {
         return Ok((None, None, None));
     };

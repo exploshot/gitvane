@@ -8,9 +8,9 @@ use std::rc::Rc;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ClickHandler, ConfirmHint, ConfirmKeys, IconButtonKind, IconName,
-    action_click, action_press, action_press_if, button, compact_tab, flow_list, flow_window,
-    focus_ring, icon_button, muted_text, pressable, secondary_button, section_title, status_dot,
-    text_input,
+    ScrollRegion, action_click, action_press, action_press_if, button, compact_tab, flow_list,
+    flow_window, focus_ring, icon_button, muted_text, pressable, secondary_button, section_title,
+    status_dot, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -139,12 +139,10 @@ pub fn terminal_tab_bar(
         .border_color(rgb(theme::palette().border))
         .child(
             div()
-                .id(TERMINAL_TAB_LIST_ID)
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_4_PX))
                 .min_w_0()
-                .overflow_x_scroll()
                 .children(tabs.iter().map(|tab| {
                     let is_renaming = renaming.filter(|(id, _)| *id == tab.id());
                     terminal_tab(
@@ -154,7 +152,8 @@ pub fn terminal_tab_bar(
                         is_renaming.map(|(_, text)| text.as_str()),
                         on_action,
                     )
-                })),
+                }))
+                .scroll_x(TERMINAL_TAB_LIST_ID),
         )
         .child(icon_button(
             TERMINAL_NEW_TAB_ID,

@@ -360,11 +360,19 @@ fn gitignore_pattern(path: &[u8]) -> Vec<u8> {
 }
 
 pub fn ignore_file(repo_path: &str, path: &str) -> Result<(), Error> {
+    ignore_paths(repo_path, &[path.to_owned()])
+}
+
+pub fn ignore_paths(repo_path: &str, paths: &[String]) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
-    let relative = crate::validation::validated_path(path)?;
-    validated_repo_path(&repo, path)?;
-    if relative.as_os_str().as_bytes().iter().any(|byte| *byte == b'\n' || *byte == b'\r') {
-        return Err(Error::Validation { reason: GITIGNORE_LINE_BREAK_PATH.to_string() });
+    let mut patterns = Vec::with_capacity(paths.len());
+    for path in paths {
+        let relative = crate::validation::validated_path(path)?;
+        validated_repo_path(&repo, path)?;
+        if relative.as_os_str().as_bytes().iter().any(|byte| *byte == b'\n' || *byte == b'\r') {
+            return Err(Error::Validation { reason: GITIGNORE_LINE_BREAK_PATH.to_string() });
+        }
+        patterns.push(gitignore_pattern(relative.as_os_str().as_bytes()));
     }
     let workdir = repo
         .workdir()
@@ -425,16 +433,20 @@ pub fn ignore_file(repo_path: &str, path: &str) -> Result<(), Error> {
             });
         }
     }
-    let pattern = gitignore_pattern(relative.as_os_str().as_bytes());
-    if existing.split(|byte| *byte == NEWLINE).any(|line| line == pattern) {
-        return Ok(());
-    }
-    let mut updated = existing;
-    if !updated.is_empty() && !updated.ends_with(&[NEWLINE]) {
+    let mut updated = existing.clone();
+    for pattern in patterns {
+        if updated.split(|byte| *byte == NEWLINE).any(|line| line == pattern) {
+            continue;
+        }
+        if !updated.is_empty() && !updated.ends_with(&[NEWLINE]) {
+            updated.push(NEWLINE);
+        }
+        updated.extend_from_slice(&pattern);
         updated.push(NEWLINE);
     }
-    updated.extend_from_slice(&pattern);
-    updated.push(NEWLINE);
+    if updated == existing {
+        return Ok(());
+    }
     crate::atomic_write::publish(&gitignore, &updated, false).map_err(|error| Error::Repo {
         operation: WRITE_GITIGNORE,
         path: Some(gitignore),

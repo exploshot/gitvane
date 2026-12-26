@@ -42,6 +42,8 @@ mod commit_graph;
 mod commit_suggestion;
 #[path = "../compare_files_window.rs"]
 mod compare_files_window;
+#[path = "../commit_range_keys.rs"]
+mod commit_range_keys;
 #[path = "../conflicts_resolution.rs"]
 mod conflicts_resolution;
 #[path = "../constellation_model.rs"]

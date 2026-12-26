@@ -1035,7 +1035,11 @@ impl RepositoryView {
                     window.focus(&this.rows_focus, cx)
                 }),
             )
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.graph_key(event, cx)))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if !this.management_focus.contains_focused(window, cx) {
+                    this.graph_key(event, cx)
+                }
+            }))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_commit_card(cx)));
         Some(rows.size_full().into_any_element())
     }

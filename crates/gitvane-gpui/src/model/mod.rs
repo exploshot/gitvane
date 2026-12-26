@@ -320,7 +320,7 @@ pub use comment_body::{BodySegment, anchor_segments, body_segments, suggestion_b
 pub use commit_card::{
     CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, near_end, reveal_span,
 };
-pub use commit_selection::{CommitSelection, SelectionGesture};
+pub use commit_selection::{CommitSelection, RangeKey, SelectionGesture};
 pub use commit_suggestion::{
     CommitSuggestionAvailability, CommitSuggestionModel, CommitSuggestionOutcome,
     commit_suggestion_availability,
@@ -764,8 +764,8 @@ pub use thread_ui::{
 pub use tooltip::{TooltipCard, TooltipRow};
 pub use unsaved_work::UnsavedWork;
 pub use working_tree::{
-    ChangeCounts, HunkAction, StashSelection, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingRow, WorkingSection, WorkingSelection, WorkingStatus, WorkingTreeModel,
+    ChangeCounts, HunkAction, StashSelection, WorkingChoice, WorkingEffect, WorkingGroup,
+    WorkingMutation, WorkingRow, WorkingSection, WorkingSelection, WorkingStatus, WorkingTreeModel,
 };
 pub use workspace_runtime::repository_insights::period_start;
 pub use worktree_health::{WorktreeFailure, WorktreeHealth};

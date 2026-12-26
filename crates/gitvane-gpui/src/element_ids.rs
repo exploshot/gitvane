@@ -113,6 +113,7 @@ pub const UPDATE_CHECK_ROW_SELECTOR: &str = "settings-update-check-row";
 pub const TOOLBAR_COMPACT_COMMANDS_ID: &str = "toolbar-compact-commands";
 pub const HOVERCARD_BRIDGE_ID: &str = "hovercard-bridge";
 pub const KEY_ENTER: &str = "enter";
+pub const KEY_A: &str = "a";
 pub const KEY_SPACE: &str = "space";
 
 pub fn is_destructive_dialog_cancel_key(key: &str) -> bool {
@@ -133,6 +134,8 @@ pub const KEY_MENU: &str = "menu";
 pub const KEY_F10: &str = "f10";
 pub const KEY_HOME: &str = "home";
 pub const KEY_END: &str = "end";
+pub const KEY_PAGE_UP: &str = "pageup";
+pub const KEY_PAGE_DOWN: &str = "pagedown";
 pub const FOOTER_DETACHED_SELECTOR: &str = "footer-detached";
 pub const FOOTER_REVIEW_SELECTOR: &str = "footer-review";
 pub const FOOTER_CHANGES_SELECTOR: &str = "footer-changes";

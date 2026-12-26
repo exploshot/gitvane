@@ -81,6 +81,9 @@ pub enum MutationOperation {
     IgnoreFile {
         file: String,
     },
+    IgnorePaths {
+        paths: Vec<String>,
+    },
     WriteProjectConfig {
         files: Vec<ProjectFileWrite>,
     },
@@ -445,6 +448,7 @@ pub enum MutationResult {
     SaveWorkingFile(WorkingFileSave),
     ApplySuggestion(WorkingFileSave),
     IgnoreFile(()),
+    IgnorePaths(()),
     WriteProjectConfig(usize),
     WriteDependencyBump(usize),
     DiscardHunk(DiscardCaptureOutcome),
@@ -594,6 +598,7 @@ impl MutationOperation {
             Self::SaveWorkingFile { .. } => "save_working_file",
             Self::ApplySuggestion { .. } => "apply_suggestion",
             Self::IgnoreFile { .. } => "ignore_file",
+            Self::IgnorePaths { .. } => "ignore_paths",
             Self::WriteProjectConfig { .. } => "write_project_config",
             Self::WriteDependencyBump { .. } => "write_dependency_bump",
             Self::DiscardHunk { .. } => "discard_hunk",
@@ -723,6 +728,7 @@ impl MutationResult {
         into_save_working_file => SaveWorkingFile: WorkingFileSave,
         into_apply_suggestion => ApplySuggestion: WorkingFileSave,
         into_ignore_file => IgnoreFile: (),
+        into_ignore_paths => IgnorePaths: (),
         into_write_project_config => WriteProjectConfig: usize,
         into_write_dependency_bump => WriteDependencyBump: usize,
         into_discard_hunk => DiscardHunk: DiscardCaptureOutcome,
@@ -821,6 +827,7 @@ impl MutationResult {
                 | (Self::SaveWorkingFile(_), MutationOperation::SaveWorkingFile { .. })
                 | (Self::ApplySuggestion(_), MutationOperation::ApplySuggestion { .. })
                 | (Self::IgnoreFile(_), MutationOperation::IgnoreFile { .. })
+                | (Self::IgnorePaths(_), MutationOperation::IgnorePaths { .. })
                 | (Self::WriteProjectConfig(_), MutationOperation::WriteProjectConfig { .. })
                 | (Self::WriteDependencyBump(_), MutationOperation::WriteDependencyBump { .. })
                 | (Self::DiscardHunk(_), MutationOperation::DiscardHunk { .. })
@@ -1253,6 +1260,9 @@ fn dispatch_mutation(
         }
         MutationOperation::IgnoreFile { file } => {
             git_engine::ignore_file(path, &file).map(MutationResult::IgnoreFile)
+        }
+        MutationOperation::IgnorePaths { paths } => {
+            git_engine::ignore_paths(path, &paths).map(MutationResult::IgnorePaths)
         }
         MutationOperation::WriteProjectConfig { files } => {
             git_engine::write_project_files(path, &files, &CONFIG_PATHS)

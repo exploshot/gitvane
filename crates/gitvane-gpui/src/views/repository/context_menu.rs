@@ -264,6 +264,7 @@ impl RepositoryView {
             .map(|row| ContextTarget::WorkingFile {
                 path: row.path.clone(),
                 group: row.group,
+                chosen: self.shown().choice(index),
                 stash: self.shown().stash_selection(index),
                 checkout: self.shown_path(),
             })

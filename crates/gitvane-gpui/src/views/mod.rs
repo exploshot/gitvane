@@ -27,7 +27,8 @@ mod terminal;
 
 pub use agents::{AgentSetupSettingsRequested, AgentWorktreeRequested, AgentsView};
 pub use app_shell::AppShell;
-pub use app_update::AppUpdates;
+pub(crate) use app_update::withdraw_install;
+pub use app_update::{AppUpdates, finish_install, report_install_outcome};
 pub(crate) use blame_host::report_inspection;
 pub use blame_host::{BlameCardParts, BlameHost};
 pub use ci_insights::{

@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, OnceLock, Weak},
 };
@@ -8,13 +9,29 @@ use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::Result;
 
 use crate::engine::{
-    DEFAULT_COMMIT_LIMITS, Engine, Keyspace, Record, RecordKey, RecordVersion, ResilientEngine,
-    Snapshot, WriteSet,
+    DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, Engine, Keyspace, Record, RecordKey, RecordVersion,
+    ResilientEngine, Snapshot, WriteSet, format_marker_path,
 };
 use crate::error::store_failure;
 use crate::sql::subjects::STORE_SUBJECT;
 
 pub const DURABLE_ENGINE_FILE_NAME: &str = "durable.engine.redb";
+pub const DURABLE_FORMAT: u32 = ENGINE_FORMAT;
+const REPLACED_SUFFIX: &str = ".after-failed-update";
+
+pub fn copy_durable_store(app_data_dir: &Path, destination: &Path) -> Result<()> {
+    registry_open(&app_data_dir.join(DURABLE_ENGINE_FILE_NAME))?.copy_to(destination)
+}
+
+pub fn restore_durable_store(app_data_dir: &Path, copy: &Path) -> Result<()> {
+    let current = app_data_dir.join(DURABLE_ENGINE_FILE_NAME);
+    let mut replaced = current.clone().into_os_string();
+    replaced.push(REPLACED_SUFFIX);
+    let failed = |_| store_failure("restore", STORE_SUBJECT, "store copy not restored");
+    fs::rename(&current, replaced).map_err(failed)?;
+    fs::remove_file(format_marker_path(&current)).map_err(failed)?;
+    fs::rename(copy, &current).map_err(failed)
+}
 
 type EngineRegistry = HashMap<PathBuf, Weak<Engine>>;
 

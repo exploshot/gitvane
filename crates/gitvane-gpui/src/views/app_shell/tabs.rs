@@ -1,4 +1,5 @@
 use super::*;
+use crate::views::withdraw_install;
 
 impl AppShell {
     pub(super) fn keeps_open_work(
@@ -84,6 +85,7 @@ impl AppShell {
                 Box::new(cx.listener(|shell, _: &ClickEvent, _, cx| {
                     shell.asking_before_quit = false;
                     shell.leaving = None;
+                    withdraw_install(cx);
                     cx.notify();
                 })),
             )

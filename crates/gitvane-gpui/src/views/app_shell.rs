@@ -8,6 +8,7 @@ mod lfs_questions;
 mod notifications;
 mod palette;
 
+use crate::views::withdraw_install;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -1280,7 +1281,10 @@ impl AppShell {
             ReviewEvent::Closed => this.close_review(&event_key, cx),
             ReviewEvent::Cleared => this.resume_leaving(None, cx),
             ReviewEvent::Discarded => this.resume_leaving(Some(review.entity_id()), cx),
-            ReviewEvent::Kept => this.leaving = None,
+            ReviewEvent::Kept => {
+                this.leaving = None;
+                withdraw_install(cx);
+            }
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
             ReviewEvent::ShowRepository(repository) => this.show_repository(repository, cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
@@ -1903,7 +1907,10 @@ impl AppShell {
             RepositoryEvent::Pushed(pushed) => this.follow_push(pushed.clone(), cx),
             RepositoryEvent::Cleared => this.resume_leaving(None, cx),
             RepositoryEvent::Discarded => this.resume_leaving(Some(view.entity_id()), cx),
-            RepositoryEvent::Kept => this.leaving = None,
+            RepositoryEvent::Kept => {
+                this.leaving = None;
+                withdraw_install(cx);
+            }
         })
         .detach();
         view

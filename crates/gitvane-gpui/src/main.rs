@@ -1,8 +1,14 @@
 use std::cell::RefCell;
 use std::fmt::Display;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gitvane_core::app_install::{
+    APP_IDENTIFIER, BundleTools, MacTools, Starting, Startup, confirm_update, install_place,
+    recover_update,
+};
+use gitvane_core::app_update::RELEASE_TAG;
 use gitvane_core::lfs_checkout::{
     LfsReports, install_lfs_checkout, left_pointer_lines, split_questions,
 };
@@ -10,6 +16,7 @@ use gitvane_core::notifications::NightBuildTally;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::atoms::IconAssets;
 use gitvane_gpui::automatic_reviews::follow_automatic_reviews;
+use gitvane_gpui::copy::UPDATE_INSTALL_FAILED;
 use gitvane_gpui::copy::{
     CACHE_ENGINE_UNAVAILABLE, COMPANION_RESUME_FAILED, DESCRIPTOR_LIMIT_RAISE_FAILED,
     ISSUE_CACHE_RECONCILE_FAILED, LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED,
@@ -33,11 +40,12 @@ use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime, RuntimeFuture};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry, capture_component_bindings};
 use gitvane_gpui::theme::{self, TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
+use gitvane_gpui::views::{finish_install, report_install_outcome};
 use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement, restore_rect};
 use gpui::{App, AppContext, AsyncApp, TitlebarOptions, WindowOptions, point, px, size};
 use gpui_platform::application;
 use providers::transport::SpendCaller;
-use shared_errors::Error;
+use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::open_app_sql_store;
 use workspace_runtime::agent_bus::{BUS_RETENTION_SWEEP_INTERVAL, BusReconcileReport, BusService};
@@ -48,7 +56,6 @@ use workspace_runtime::lfs_files::listen_for_remote_left_files;
 use workspace_runtime::operational_settings::app_settings;
 
 const EXIT_STARTUP_FAILURE: i32 = 1;
-const APP_ID: &str = "dev.gitvane.app";
 const STAGE_LOGGING: &str = "logging initialisation failed";
 const STAGE_NETWORK: &str = "Git network timeout configuration failed";
 const STAGE_RUNTIME: &str = "tokio runtime failed";
@@ -75,6 +82,23 @@ fn startup_profile() -> RecentRepositoryProfile {
 fn fail(stage: &str, error: impl Display) -> ! {
     eprintln!("{WINDOW_TITLE}: {stage}: {error}");
     std::process::exit(EXIT_STARTUP_FAILURE)
+}
+
+fn recover_started_update(data_dir: &Path) -> Result<Startup> {
+    let Some(tag) = RELEASE_TAG else {
+        return Ok(Startup::Continue);
+    };
+    let executable =
+        std::env::current_exe().map_err(|error| Error::Validation { reason: error.to_string() })?;
+    match install_place(&executable) {
+        Ok(app) => recover_update(&Starting {
+            data: data_dir,
+            app: &app,
+            tag,
+            process: std::process::id(),
+        }),
+        Err(_) => Ok(Startup::Continue),
+    }
 }
 
 fn main() {
@@ -108,6 +132,15 @@ fn main() {
         Ok(directory) => directory,
         Err(error) => fail(STAGE_DATA_DIR, error),
     };
+    let update_failure = match recover_started_update(&data_dir) {
+        Ok(Startup::Continue) => None,
+        Ok(Startup::Restored(app)) => match MacTools.launch(&app) {
+            Ok(()) => return,
+            Err(error) => fail(STAGE_WINDOW, error),
+        },
+        Err(error) => Some(error),
+    };
+    let update_data_dir = data_dir.clone();
     let store = match open_app_sql_store(&data_dir) {
         Ok(store) => Arc::new(store),
         Err(error) => fail(STAGE_STORE, error),
@@ -327,7 +360,7 @@ fn main() {
         })
         .detach();
         gpui_component::init(cx);
-        cx.set_app_identity(APP_ID, WINDOW_TITLE);
+        cx.set_app_identity(APP_IDENTIFIER, WINDOW_TITLE);
         let messages = cx.new(|_| MessageCentre::new());
         gitvane_gpui::description_images::install(
             image_providers,
@@ -358,7 +391,7 @@ fn main() {
             )),
             app_owns_titlebar_drag: true,
             window_decorations: requested_decorations(),
-            app_id: Some(APP_ID.into()),
+            app_id: Some(APP_IDENTIFIER.into()),
             ..Default::default()
         };
         let opened = cx.open_window(options, |window, cx| {
@@ -424,6 +457,12 @@ fn main() {
                 messages.update(cx, |messages, cx| {
                     messages.push(WINDOW_BOUNDS_RESTORE_FAILED, detail, cx)
                 });
+            }
+            report_install_outcome(&data_dir, &messages, cx);
+            if let Some(error) = update_failure {
+                let detail = Some(error.to_string());
+                messages
+                    .update(cx, |messages, cx| messages.push(UPDATE_INSTALL_FAILED, detail, cx));
             }
             match store::take_legacy_state_notice(&data_dir) {
                 Ok(Some(notice)) => messages.update(cx, |messages, cx| {
@@ -507,10 +546,14 @@ fn main() {
                     drained.await
                 }) as RuntimeFuture<()>
             };
+            let install_data_dir = data_dir.clone();
             let installed = quit::install(
                 quit::quit_keystroke(),
                 drain,
-                App::quit,
+                move |cx: &App| {
+                    finish_install(&install_data_dir, cx);
+                    cx.quit()
+                },
                 jobs,
                 messages.clone(),
                 quit_gate,
@@ -542,6 +585,11 @@ fn main() {
         });
         match opened {
             Ok(_window) => {
+                if let Some(tag) = RELEASE_TAG
+                    && let Err(error) = confirm_update(&update_data_dir, tag)
+                {
+                    tracing::error!(%error, "the update record could not be cleared");
+                }
                 #[cfg(feature = "qa-bridge")]
                 if let Err(error) = gitvane_gpui::qa_bridge::start(_window, &qa_data_dir, cx) {
                     if let Err(lost) = _window.update(cx, |shell, _, cx| shell.qa_report(error, cx))

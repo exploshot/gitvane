@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use gitvane_core::app_install::InstallBlock;
 use gitvane_core::app_update::{
     AvailableUpdate, NIX_FLAKE_INPUT_UPDATE, NIX_RUNNABLE_UPDATES, UpdateWay,
 };
@@ -26,6 +27,7 @@ pub enum UpdateAction {
     SetAutomatic(bool),
     SetChannel(UpdateChannel),
     CheckNow,
+    Install,
     Open(String),
     CopyCommand(&'static str),
     Skip,
@@ -134,11 +136,22 @@ fn nix_commands(on_action: &ActionHandler<UpdateAction>) -> Div {
         ))
 }
 
+fn blocked_reason(block: InstallBlock) -> &'static str {
+    match block {
+        InstallBlock::NotABundle => copy::UPDATE_BLOCKED_NOT_BUNDLE,
+        InstallBlock::Translocated => copy::UPDATE_BLOCKED_TRANSLOCATED,
+        InstallBlock::ReadOnlyVolume => copy::UPDATE_BLOCKED_READ_ONLY,
+        InstallBlock::NotWritable => copy::UPDATE_BLOCKED_NOT_WRITABLE,
+    }
+}
+
 pub fn update_dialog(
     update: &AvailableUpdate,
+    install: Result<(), InstallBlock>,
     focus: &FocusHandle,
     on_action: &ActionHandler<UpdateAction>,
 ) -> AnyElement {
+    let install = matches!(update.way, UpdateWay::DiskImage(_)).then_some(install);
     let how = match update.way {
         UpdateWay::DiskImage(_) => copy::UPDATE_HOW_DISK_IMAGE,
         UpdateWay::DebianPackage(_) => copy::UPDATE_HOW_PACKAGE,
@@ -151,7 +164,16 @@ pub fn update_dialog(
         .flex_col()
         .child(section_title(copy::update_available(&update.version)))
         .child(offline_markdown(UPDATE_NOTES_ID, update.notes.clone()))
-        .child(muted_text(how))
+        .child(muted_text(match install {
+            Some(Ok(())) => copy::UPDATE_HOW_INSTALL,
+            Some(Err(_)) | None => how,
+        }))
+        .children(install.map(|install| {
+            muted_text(match install {
+                Ok(()) => copy::UPDATE_UNSIGNED_NOTE,
+                Err(block) => blocked_reason(block),
+            })
+        }))
         .children(commands)
         .child(text_action(
             UPDATE_SKIP_ID,
@@ -168,7 +190,15 @@ pub fn update_dialog(
             copy::UPDATE_CLOSE,
             action_press(on_action, UpdateAction::Close),
         ),
-        submit: primary_action(&update.way, on_action),
+        submit: match install {
+            Some(Ok(())) => button(
+                ButtonKind::Primary,
+                UPDATE_PRIMARY_ID,
+                copy::UPDATE_INSTALL,
+                action_press(on_action, UpdateAction::Install),
+            ),
+            Some(Err(_)) | None => primary_action(&update.way, on_action),
+        },
     };
     let follow = Rc::clone(on_action);
     div()

@@ -18,6 +18,8 @@
 	<string>@VERSION@</string>
 	<key>CFBundleVersion</key>
 	<string>@VERSION@</string>
+	<key>GitVaneReleaseTag</key>
+	<string>@RELEASE_TAG@</string>
 	<key>GitVaneSourceRevision</key>
 	<string>@REVISION@</string>
 	<key>LSMinimumSystemVersion</key>

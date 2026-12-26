@@ -6,6 +6,12 @@ use gitvane_terminal::{GridSize, Session, SessionChange, SessionEndReason, Spawn
 
 use crate::copy;
 
+pub fn take_whole_lines(remainder: f32, delta: f32) -> (i32, f32) {
+    let total = remainder + delta;
+    let whole = total.trunc();
+    (whole as i32, total - whole)
+}
+
 pub fn terminal_line_for_row(display_offset: usize, row: u16) -> i32 {
     i32::from(row) - display_offset as i32
 }

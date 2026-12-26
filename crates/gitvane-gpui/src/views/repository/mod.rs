@@ -979,12 +979,20 @@ impl RepositoryView {
         !dirty
     }
 
-    pub fn guard_leaving(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.guard_conflicts_choices(cx) {
+    pub fn guard_conflicts_before_leaving(&mut self, cx: &mut Context<Self>) -> bool {
+        let clear = self.guard_conflicts_choices(cx);
+        if !clear {
             self.conflicts_leave_resumes = true;
-            return false;
         }
-        self.guard_unsent_text(cx)
+        clear
+    }
+
+    pub fn bar_unsent_text(&self) -> Vec<&'static str> {
+        self.repository_pull_requests.bar().unsent_text()
+    }
+
+    pub fn discard_bar_text(&mut self) {
+        self.repository_pull_requests.bar_mut().discard_unsent_text();
     }
 
     pub fn guard_unsent_text(&mut self, cx: &mut Context<Self>) -> bool {

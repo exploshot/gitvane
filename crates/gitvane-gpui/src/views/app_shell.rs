@@ -29,12 +29,12 @@ use providers::avatar::AvatarFetcher;
 
 use gpui_component::input::{MoveDown, MoveUp};
 
-use crate::atoms::{ActionHandler, ButtonKind, FocusRing, SearchInput, split_pane_handle};
+use crate::atoms::{ActionHandler, FocusRing, SearchInput, split_pane_handle};
 use crate::avatar_images;
 use crate::copy;
 use crate::element_ids::{
     KEY_ESCAPE, SHELL_STAGE_SELECTOR, TAB_RESTORING_BODY_ID, TAB_UNAVAILABLE_BODY_ID,
-    TERMINAL_PANEL_SELECTOR, TERMINAL_QUIT_CONFIRMATION, TERMINAL_RESIZE_HANDLE_ID,
+    TERMINAL_PANEL_SELECTOR, TERMINAL_RESIZE_HANDLE_ID,
 };
 use crate::jobs::{JobTracking, spawn_tracked_with, track};
 use crate::managed::ManagedBackend;
@@ -43,29 +43,27 @@ use crate::messages::{
     deliver_from_task,
 };
 use crate::model::{
-    ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, ConsequenceView,
-    FirstRun, HighlightStep, HostLookupReports, LocalPullRequestGroup, ManagedPage,
-    ManagementConfirmation, MergeShortcutKind, PaletteAction, RemoteHealth, RemoteHealthBoard,
-    RemoteStep, RepositoryAction, RepositoryChoice, RepositoryDisplay, RepositoryShortcut,
-    RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes, ReviewSideTab, ReviewTarget,
-    ReviewVerdict, RunDraft, SavedAction, SavedKind, SettingsDestination, ShellHistory,
-    ShellNavigation, ShellPage, SourceDialogAction, SourceField, SourceForm, SourceKind,
-    SourceState, SplitDrag, SplitSide, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus,
-    TaskBase, TerminalOpenRequest, TerminalPanelAction, TerminalTab, TerminalTabId, TerminalTabs,
-    UnsavedWork, WizardStep, default_clone_folder, is_browsable, local_listing_error,
-    repository_display, terminal_palette_colors, unavailable_line, unavailable_reason,
-    without_credentials,
+    ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, FirstRun, HighlightStep,
+    HostLookupReports, LocalPullRequestGroup, ManagedPage, MergeShortcutKind, PaletteAction,
+    RemoteHealth, RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice,
+    RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes,
+    ReviewSideTab, ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind,
+    SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField,
+    SourceForm, SourceKind, SourceState, SplitDrag, SplitSide, TabDrag, TabEntry, TabKey, TabModel,
+    TabRect, TabStatus, TaskBase, TerminalEndReason, TerminalOpenRequest, TerminalPanelAction,
+    TerminalTab, TerminalTabId, TerminalTabStatus, TerminalTabs, UnsavedWork, WizardStep,
+    default_clone_folder, is_browsable, local_listing_error, repository_display,
+    terminal_palette_colors, unavailable_line, unavailable_reason, without_credentials,
 };
 use crate::molecules::{
     DialogFocus, FocusTrap, IssueClick, WindowControlHandler, backdrop, dismissable_overlay,
     perform_window_control, window_layer, window_resize_edges,
 };
-use crate::organisms::unsent_confirmation;
 use crate::organisms::{
     PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction, TabPressHandler,
-    TabScroll, TabStrip, command_palette, icon_rail, labelled_confirmation, repository_recovery,
+    TabScroll, TabStrip, command_palette, icon_rail, leaving_confirmation, repository_recovery,
     shortcuts_modal, source_dialog, tab_strip, terminal_busy_confirmation, terminal_end_message,
-    terminal_paste_confirmation, terminal_search_bar, terminal_tab_bar, trapped_modal,
+    terminal_paste_confirmation, terminal_search_bar, terminal_tab_bar,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::pull_requests::blocked_credential;

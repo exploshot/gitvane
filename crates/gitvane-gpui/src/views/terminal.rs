@@ -50,6 +50,7 @@ pub struct TerminalView {
     size: GridSize,
     glyph_size_px: (f32, f32),
     focus: FocusHandle,
+    pub(super) scroll_remainder: f32,
     surface_bounds: Rc<Cell<Bounds<Pixels>>>,
     composing: String,
     selecting: bool,
@@ -121,6 +122,7 @@ impl TerminalView {
             size: GridSize { columns: 0, rows: 0, cell_width: 0, cell_height: 0 },
             glyph_size_px: (0.0, 0.0),
             focus: cx.focus_handle(),
+            scroll_remainder: 0.0,
             surface_bounds: Rc::default(),
             composing: String::new(),
             selecting: false,
@@ -417,13 +419,23 @@ impl Render for TerminalView {
             .on_modifiers_changed(cx.listener(Self::handle_modifiers_changed))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::handle_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::handle_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::handle_mouse_down))
+            .on_mouse_up(MouseButton::Middle, cx.listener(Self::handle_mouse_up))
+            .on_mouse_up(MouseButton::Right, cx.listener(Self::handle_mouse_up))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))
             .on_mouse_move(cx.listener(Self::handle_mouse_move))
             .on_scroll(cx.listener(Self::handle_scroll_wheel))
             .child(
-                canvas(move |bounds, _, _| surface_bounds.set(bounds), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
+                canvas(
+                    move |bounds, window, _| {
+                        if surface_bounds.replace(bounds).size != bounds.size {
+                            window.request_animation_frame();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
             )
             .when(!redacted, |element| {
                 element.child(

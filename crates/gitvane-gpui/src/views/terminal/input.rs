@@ -13,7 +13,8 @@ use shared_errors::{Error, TerminalError};
 
 use super::{ArmedLink, TerminalView, TerminalViewEvent};
 use crate::atoms::cell_bounds;
-use crate::model::{TerminalPanelAction, terminal_line_for_row};
+use crate::model::{TerminalPanelAction, take_whole_lines, terminal_line_for_row};
+use crate::theme;
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn read_primary_selection(cx: &mut Context<TerminalView>) -> Option<String> {
@@ -89,9 +90,14 @@ fn primary_modifier_held(modifiers: &Modifiers) -> bool {
     if cfg!(target_os = "macos") { modifiers.platform } else { modifiers.control }
 }
 
+fn is_command(keystroke: &Keystroke) -> bool {
+    let modifiers = keystroke.modifiers;
+    modifiers.platform && !modifiers.control && !modifiers.shift && !modifiers.alt
+}
+
 fn is_copy_shortcut(keystroke: &Keystroke) -> bool {
     if cfg!(target_os = "macos") {
-        keystroke.modifiers.platform && !keystroke.modifiers.control && keystroke.key == "c"
+        is_command(keystroke) && keystroke.key == "c"
     } else {
         keystroke.modifiers.control && keystroke.modifiers.shift && keystroke.key == "c"
     }
@@ -99,7 +105,7 @@ fn is_copy_shortcut(keystroke: &Keystroke) -> bool {
 
 fn is_paste_shortcut(keystroke: &Keystroke) -> bool {
     if cfg!(target_os = "macos") {
-        keystroke.modifiers.platform && !keystroke.modifiers.control && keystroke.key == "v"
+        is_command(keystroke) && keystroke.key == "v"
     } else {
         keystroke.modifiers.control && keystroke.modifiers.shift && keystroke.key == "v"
     }
@@ -107,7 +113,7 @@ fn is_paste_shortcut(keystroke: &Keystroke) -> bool {
 
 fn is_new_tab_shortcut(keystroke: &Keystroke) -> bool {
     if cfg!(target_os = "macos") {
-        keystroke.modifiers.platform && !keystroke.modifiers.control && keystroke.key == "t"
+        is_command(keystroke) && keystroke.key == "t"
     } else {
         keystroke.modifiers.control && keystroke.modifiers.shift && keystroke.key == "t"
     }
@@ -115,7 +121,7 @@ fn is_new_tab_shortcut(keystroke: &Keystroke) -> bool {
 
 fn is_close_tab_shortcut(keystroke: &Keystroke) -> bool {
     if cfg!(target_os = "macos") {
-        keystroke.modifiers.platform && !keystroke.modifiers.control && keystroke.key == "w"
+        is_command(keystroke) && keystroke.key == "w"
     } else {
         keystroke.modifiers.control && keystroke.modifiers.shift && keystroke.key == "w"
     }
@@ -123,7 +129,7 @@ fn is_close_tab_shortcut(keystroke: &Keystroke) -> bool {
 
 fn is_search_shortcut(keystroke: &Keystroke) -> bool {
     if cfg!(target_os = "macos") {
-        keystroke.modifiers.platform && !keystroke.modifiers.control && keystroke.key == "f"
+        is_command(keystroke) && keystroke.key == "f"
     } else {
         keystroke.modifiers.control && keystroke.modifiers.shift && keystroke.key == "f"
     }
@@ -348,15 +354,9 @@ impl TerminalView {
             return;
         }
         if keystroke.modifiers.alt {
-            if cfg!(target_os = "macos")
-                && let Some(character) = keystroke.key_char.as_deref().and_then(single_char)
-            {
-                let sent_modifiers = KeyModifiers { alt: false, ..modifiers };
-                self.send(
-                    KeyPress { code: KeyCode::Char(character), modifiers: sent_modifiers },
-                    cx,
-                );
-                cx.stop_propagation();
+            let option_composes = cfg!(target_os = "macos")
+                && keystroke.key_char.as_deref().is_some_and(|text| !text.is_empty());
+            if option_composes {
                 return;
             }
             let typed = match keystroke.key_char.as_deref() {
@@ -405,16 +405,21 @@ impl TerminalView {
             ScrollDelta::Lines(delta) => delta.y,
             ScrollDelta::Pixels(delta) => f32::from(delta.y) / self.cell_height_px(),
         };
-        if lines == 0.0 {
+        let (lines, remainder) = take_whole_lines(self.scroll_remainder, lines);
+        self.scroll_remainder = remainder;
+        if lines == 0 {
             return;
         }
         if self.snapshot.modes.mouse_reporting && !event.modifiers.shift {
             let kind =
-                if lines > 0.0 { MouseEventKind::ScrollUp } else { MouseEventKind::ScrollDown };
-            self.report_mouse(kind, TerminalMouseButton::None, event.position, event.modifiers, cx);
+                if lines > 0 { MouseEventKind::ScrollUp } else { MouseEventKind::ScrollDown };
+            let button = TerminalMouseButton::None;
+            for _ in 0..lines.unsigned_abs().min(theme::TERMINAL_MAX_WHEEL_REPORTS) {
+                self.report_mouse(kind, button, event.position, event.modifiers, cx);
+            }
             return;
         }
-        if let Err(error) = self.session().scroll(ScrollBy::Lines(-(lines.round() as i32))) {
+        if let Err(error) = self.session().scroll(ScrollBy::Lines(-lines)) {
             cx.emit(TerminalViewEvent::InputRejected(error));
         }
         cx.notify();
@@ -427,13 +432,24 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus, cx);
-        if event.button == MouseButton::Middle {
+        let reporting = self.snapshot.modes.mouse_reporting && !event.modifiers.shift;
+        if event.button == MouseButton::Middle && !reporting {
             if let Some(text) = read_primary_selection(cx) {
                 self.request_paste(text, cx);
             }
             return;
         }
         if event.button != MouseButton::Left {
+            if reporting {
+                let button = terminal_mouse_button(event.button);
+                self.report_mouse(
+                    MouseEventKind::Down,
+                    button,
+                    event.position,
+                    event.modifiers,
+                    cx,
+                );
+            }
             return;
         }
         let bounds = self.surface_bounds.get();
@@ -534,15 +550,8 @@ impl TerminalView {
             }
             return;
         }
-        if event.button == MouseButton::Left {
-            self.report_mouse(
-                MouseEventKind::Up,
-                TerminalMouseButton::Left,
-                event.position,
-                event.modifiers,
-                cx,
-            );
-        }
+        let button = terminal_mouse_button(event.button);
+        self.report_mouse(MouseEventKind::Up, button, event.position, event.modifiers, cx);
     }
 }
 

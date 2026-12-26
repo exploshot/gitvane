@@ -7,26 +7,29 @@ use gpui::{
 use std::rc::Rc;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ConfirmHint, ConfirmKeys, IconButtonKind, IconName, action_click,
-    action_press, action_press_if, button, compact_tab, flow_list, flow_window, focus_ring,
-    icon_button, muted_text, pressable, secondary_button, section_title, status_dot, text_input,
+    ActionHandler, ButtonKind, ClickHandler, ConfirmHint, ConfirmKeys, IconButtonKind, IconName,
+    action_click, action_press, action_press_if, button, compact_tab, flow_list, flow_window,
+    focus_ring, icon_button, muted_text, pressable, secondary_button, section_title, status_dot,
+    text_input,
 };
 use crate::copy;
 use crate::element_ids::{
-    TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_NEW_TAB_ID, TERMINAL_PASTE_CANCEL_ID,
-    TERMINAL_PASTE_CONFIRM_ID, TERMINAL_PASTE_KEYS_ID, TERMINAL_PASTE_LIST_ID,
-    TERMINAL_PASTE_SELECTOR, TERMINAL_SEARCH_BAR_SELECTOR, TERMINAL_SEARCH_CLOSE_ID,
-    TERMINAL_SEARCH_INPUT_ID, TERMINAL_SEARCH_NEXT_ID, TERMINAL_SEARCH_PREVIOUS_ID,
-    TERMINAL_SEARCH_TOGGLE_ID, TERMINAL_TAB_BAR_SELECTOR, terminal_restart_id,
-    terminal_tab_close_id, terminal_tab_id, terminal_tab_rename_button_id,
-    terminal_tab_rename_cancel_id, terminal_tab_rename_commit_id, terminal_tab_rename_input_id,
+    ConfirmationIds, KEY_ESCAPE, TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_NEW_TAB_ID,
+    TERMINAL_PASTE_CANCEL_ID, TERMINAL_PASTE_CONFIRM_ID, TERMINAL_PASTE_KEYS_ID,
+    TERMINAL_PASTE_LIST_ID, TERMINAL_PASTE_SELECTOR, TERMINAL_QUIT_CONFIRMATION,
+    TERMINAL_SEARCH_BAR_SELECTOR, TERMINAL_SEARCH_CLOSE_ID, TERMINAL_SEARCH_INPUT_ID,
+    TERMINAL_SEARCH_NEXT_ID, TERMINAL_SEARCH_PREVIOUS_ID, TERMINAL_SEARCH_TOGGLE_ID,
+    TERMINAL_TAB_BAR_SELECTOR, TERMINAL_TAB_LIST_ID, terminal_restart_id, terminal_tab_close_id,
+    terminal_tab_id, terminal_tab_rename_button_id, terminal_tab_rename_cancel_id,
+    terminal_tab_rename_commit_id, terminal_tab_rename_input_id,
 };
 use crate::model::{
-    ConsequenceView, ManagementConfirmation, RowHeights, TerminalPanelAction, TerminalTab,
-    TerminalTabId, TerminalTabStatus, TerminalTabs, columns_for, wrapped_rows,
+    ConsequenceView, ManagementConfirmation, RowHeights, TerminalEndReason, TerminalPanelAction,
+    TerminalTab, TerminalTabId, TerminalTabStatus, TerminalTabs, columns_for, wrapped_rows,
 };
 use crate::organisms::{
     ModalSections, ModalShell, labelled_confirmation, modal_bar, modal_shell, trapped_modal,
+    unsent_confirmation,
 };
 use crate::theme;
 
@@ -134,16 +137,25 @@ pub fn terminal_tab_bar(
         .px(px(theme::SPACE_4_PX))
         .border_b_1()
         .border_color(rgb(theme::palette().border))
-        .children(tabs.iter().map(|tab| {
-            let is_renaming = renaming.filter(|(id, _)| *id == tab.id());
-            terminal_tab(
-                tab,
-                tabs.active_id() == Some(tab.id()),
-                bell_tabs.contains(&tab.id()),
-                is_renaming.map(|(_, text)| text.as_str()),
-                on_action,
-            )
-        }))
+        .child(
+            div()
+                .id(TERMINAL_TAB_LIST_ID)
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_4_PX))
+                .min_w_0()
+                .overflow_x_scroll()
+                .children(tabs.iter().map(|tab| {
+                    let is_renaming = renaming.filter(|(id, _)| *id == tab.id());
+                    terminal_tab(
+                        tab,
+                        tabs.active_id() == Some(tab.id()),
+                        bell_tabs.contains(&tab.id()),
+                        is_renaming.map(|(_, text)| text.as_str()),
+                        on_action,
+                    )
+                })),
+        )
         .child(icon_button(
             TERMINAL_NEW_TAB_ID,
             IconName::Plus,
@@ -181,8 +193,14 @@ pub fn terminal_search_bar(
     match_summary: Option<(usize, usize)>,
     on_action: &ActionHandler<TerminalPanelAction>,
 ) -> impl IntoElement {
+    let close_on_escape = on_action.clone();
     modal_bar()
         .debug_selector(|| TERMINAL_SEARCH_BAR_SELECTOR.to_owned())
+        .on_key_down(move |event: &KeyDownEvent, _, cx| {
+            if event.keystroke.key == KEY_ESCAPE {
+                close_on_escape(TerminalPanelAction::CloseSearch, cx);
+            }
+        })
         .h(px(theme::TERMINAL_SEARCH_BAR_HEIGHT_PX))
         .child(
             div().w(px(theme::CHECK_LOG_FIND_WIDTH_PX)).flex_none().child(
@@ -237,8 +255,9 @@ pub fn terminal_end_message(
     let id = tab.id();
     let message = match tab.status() {
         TerminalTabStatus::Running => return None,
+        TerminalTabStatus::Ended(TerminalEndReason::Failed { .. })
+        | TerminalTabStatus::FailedToStart(_) => copy::TERMINAL_NOT_RUNNING.to_owned(),
         TerminalTabStatus::Ended(reason) => reason.message(),
-        TerminalTabStatus::FailedToStart(reason) => (*reason).to_owned(),
     };
     Some(
         div()
@@ -261,22 +280,16 @@ pub fn terminal_end_message(
     )
 }
 
-pub fn terminal_busy_confirmation(
-    title: &'static str,
-    confirm_label: &'static str,
-    subject: &str,
-    programs: &[String],
+fn program_confirmation(
+    ids: ConfirmationIds,
+    text: &ManagementConfirmation,
+    lines: &[String],
     focus: &FocusHandle,
-    on_action: &ActionHandler<TerminalPanelAction>,
+    on_confirm: ClickHandler,
+    on_cancel: ClickHandler,
 ) -> AnyElement {
-    let text = ManagementConfirmation {
-        title,
-        warning: copy::TERMINAL_CLOSE_TAB_WARNING,
-        confirm: confirm_label,
-        subject: subject.to_owned(),
-    };
     let consequence = ConsequenceView {
-        lines: programs.iter().cloned().map(SharedString::from).collect(),
+        lines: lines.iter().cloned().map(SharedString::from).collect(),
         blockers: Vec::new(),
         confirmable: true,
         prefer_revert: false,
@@ -285,16 +298,58 @@ pub fn terminal_busy_confirmation(
     };
     trapped_modal(
         labelled_confirmation(
-            TERMINAL_CLOSE_TAB_CONFIRMATION,
-            &text,
+            ids,
+            text,
             &consequence,
             (ButtonKind::Primary, copy::CANCEL, None),
             true,
-            Box::new(action_click(on_action, TerminalPanelAction::ConfirmCloseTab)),
-            Box::new(action_click(on_action, TerminalPanelAction::CancelCloseTab)),
+            on_confirm,
+            on_cancel,
         ),
         focus,
     )
+}
+
+pub fn terminal_busy_confirmation(
+    (title, warning, confirm): (&'static str, &'static str, &'static str),
+    subject: &str,
+    lines: &[String],
+    focus: &FocusHandle,
+    on_action: &ActionHandler<TerminalPanelAction>,
+) -> AnyElement {
+    let text = ManagementConfirmation { title, warning, confirm, subject: subject.to_owned() };
+    program_confirmation(
+        TERMINAL_CLOSE_TAB_CONFIRMATION,
+        &text,
+        lines,
+        focus,
+        Box::new(action_click(on_action, TerminalPanelAction::ConfirmCloseTab)),
+        Box::new(action_click(on_action, TerminalPanelAction::CancelCloseTab)),
+    )
+}
+
+pub fn leaving_confirmation(
+    unsent: String,
+    programs: &[String],
+    focus: &FocusHandle,
+    on_confirm: ClickHandler,
+    on_cancel: ClickHandler,
+) -> AnyElement {
+    if programs.is_empty() {
+        return unsent_confirmation(unsent, on_confirm, on_cancel);
+    }
+    let warning = if unsent.is_empty() {
+        copy::TERMINAL_QUIT_WARNING
+    } else {
+        copy::TERMINAL_QUIT_AND_DISCARD_WARNING
+    };
+    let text = ManagementConfirmation {
+        title: copy::TERMINAL_QUIT_TITLE,
+        warning,
+        confirm: copy::TERMINAL_QUIT_CONFIRM,
+        subject: unsent,
+    };
+    program_confirmation(TERMINAL_QUIT_CONFIRMATION, &text, programs, focus, on_confirm, on_cancel)
 }
 
 fn terminal_paste_header(preview: &PastePreview) -> Div {

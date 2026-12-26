@@ -33,6 +33,9 @@ pub const TERMINAL_SHELL_FAILED: &str = "The shell stopped unexpectedly";
 pub const TERMINAL_CLOSE_TAB_WARNING: &str =
     "A program is still attached to this tab. Closing it ends that program.";
 pub const TERMINAL_CLOSE_TAB_CONFIRM: &str = "Close tab";
+pub const TERMINAL_CLOSE_AND_DISCARD_WARNING: &str =
+    "Closing ends the programs listed here and discards the unsent text listed here.";
+pub const TERMINAL_NOT_RUNNING: &str = "The shell is not running";
 
 pub const TERMINAL_PASTE_TITLE: &str = "Paste multiple lines?";
 pub const TERMINAL_PASTE_WARNING: &str = "Review this paste before it reaches the terminal.";
@@ -75,6 +78,8 @@ pub const TERMINAL_QUIT_TITLE: &str = "Programs are still running in the termina
 pub const TERMINAL_QUIT_WARNING: &str =
     "Closing the window ends every program still running in a terminal tab.";
 pub const TERMINAL_QUIT_CONFIRM: &str = "Close all";
+pub const TERMINAL_QUIT_AND_DISCARD_WARNING: &str =
+    "Quitting ends every program listed here and discards the unsent text named above.";
 
 pub const TERMINAL_LINK_REPOSITORY_CLOSED: &str =
     "That repository tab is closed, so the link could not be opened";

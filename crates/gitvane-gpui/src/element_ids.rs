@@ -2876,6 +2876,7 @@ pub const TERMINAL_PANEL_SELECTOR: &str = "terminal-panel";
 pub const TERMINAL_FOOTER_TOGGLE_ID: &str = "terminal-footer-toggle";
 pub const TERMINAL_RESIZE_HANDLE_ID: &str = "terminal-resize-handle";
 
+pub const TERMINAL_TAB_LIST_ID: &str = "terminal-tab-list";
 pub const TERMINAL_QUIT_CONFIRM_ID: &str = "terminal-quit-confirm";
 pub const TERMINAL_QUIT_CANCEL_ID: &str = "terminal-quit-cancel";
 pub const TERMINAL_QUIT_SELECTOR: &str = "terminal-quit-confirm";

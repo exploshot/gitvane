@@ -9,8 +9,8 @@ use git2::{DiffOptions, ErrorCode, ObjectType, Oid, Repository, Status, StatusOp
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackOperationId, StackRefreshedCheckout};
 
-#[cfg(not(target_os = "macos"))]
 use crate::checkout::folded_names_replaced;
+#[cfg(not(target_os = "macos"))]
 use crate::checkout_filters::require_unfiltered_checkout;
 use crate::discard::marked_changes;
 use crate::external_filter::{comparing_edits, filtered_statuses};

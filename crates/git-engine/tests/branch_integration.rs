@@ -1,6 +1,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    time::{Duration, SystemTime},
 };
 use test_support::commit_blob_tree;
 
@@ -26,6 +27,7 @@ const REBASE_SESSION_FILE: &str = "ngg-rebase-session.json";
 const INTEGRATION_SESSION_FILE: &str = "gitvane-branch-integration.json";
 const DAMAGED_WORKTREE: &str = "damaged-integration";
 const DAMAGED_MARKER: &str = "{damaged";
+const INDEX_DATE_LEAD: Duration = Duration::from_secs(2);
 
 struct Fixture {
     directory: TempDir,
@@ -100,6 +102,7 @@ impl Fixture {
             self.repository.set_head(FEATURE).expect("source checkout");
         }
         checkout(&self.repository);
+        date_index_after_its_files(&self.repository);
         let request = self.request(MAIN, main, BranchIntegrationOperation::Rebase);
         let BranchIntegrationOutcome::Conflicted {
             worktree_path,
@@ -1083,6 +1086,63 @@ fn a_filtered_file_in_the_private_clone_offers_only_the_sides() {
             if configured_before { FEATURE_CONTENT.as_bytes() } else { b"TYPED BY HAND\n" };
         assert_eq!(blob.content(), stored);
     }
+}
+
+#[test]
+fn a_filter_with_new_output_on_every_run_finishes_a_conflicted_rebase() {
+    let fixture = Fixture::new();
+    let repository = &fixture.repository;
+    let main = fixture.conflicting_main();
+    test_support::configure_upper_filter(repository, FILE);
+    let mut config = repository.config().expect("config");
+    let salted = "tr A-Z a-z; echo nonce $(od -An -N8 -tx1 /dev/urandom)";
+    config.set_str("filter.upper.clean", salted).expect("clean");
+    config.set_str("filter.upper.smudge", "grep -v '^nonce' | tr a-z A-Z").expect("smudge");
+    let RebaseConflict { request, worktree_path, source_path, pause, .. } =
+        fixture.rebase_onto(main, true);
+    let conflicts = git_engine::get_branch_integration_conflicts(
+        fixture.path(),
+        Some(&source_path),
+        &worktree_path,
+        &request,
+        Some(&pause),
+    )
+    .expect("conflicts");
+    git_engine::resolve_branch_integration_conflicts(
+        fixture.path(),
+        Some(&source_path),
+        &worktree_path,
+        &request,
+        Some(&pause),
+        &[ConflictResolution {
+            workdir_oid: conflicts[0].workdir_oid.clone(),
+            path: FILE.to_owned(),
+            choice: ConflictResolutionChoice::Theirs,
+        }],
+    )
+    .expect("theirs");
+    date_index_after_its_files(&Repository::open(&worktree_path).expect("clone"));
+
+    git_engine::continue_branch_integration_rebase(
+        fixture.path(),
+        &source_path,
+        &request,
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("continue");
+
+    let tree = repository.find_commit(tip(repository, FEATURE)).expect("tip").tree();
+    let entry = tree.expect("tree").get_path(Path::new(FILE)).expect("file");
+    let blob = repository.find_blob(entry.id()).expect("blob");
+    assert!(blob.content().starts_with(FEATURE_CONTENT.as_bytes()));
+}
+
+fn date_index_after_its_files(repository: &Repository) {
+    let index =
+        fs::File::options().write(true).open(repository.path().join("index")).expect("index file");
+    index.set_modified(SystemTime::now() + INDEX_DATE_LEAD).expect("index date");
 }
 
 #[test]

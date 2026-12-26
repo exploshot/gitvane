@@ -40,6 +40,7 @@ use crate::{
         with_admitted_worktree,
     },
     validation::{validated_index_entry_path, validated_path},
+    worktree_update::read_stat,
 };
 
 pub(crate) fn conflict_paths(operation: &'static str, index: &Index) -> Result<Vec<String>, Error> {
@@ -54,6 +55,7 @@ pub(crate) fn conflict_paths(operation: &'static str, index: &Index) -> Result<V
 
 const RESOLVE_OPERATION: &str = "resolve_merge_conflicts";
 const HEAD_REF: &str = "HEAD";
+const MERGED_STAGE: i32 = 0;
 const MERGE_HEAD_REF: &str = "MERGE_HEAD";
 const REBASE_HEAD_REF: &str = "REBASE_HEAD";
 const CHERRY_PICK_HEAD_REF: &str = "CHERRY_PICK_HEAD";
@@ -321,6 +323,7 @@ fn resolve_merge_conflicts_bound(
     for resolution in staged.iter().filter(|resolution| resolution.written) {
         guard.verify()?;
         publish_conflict_path(&repo, &checkout_root, &resolution.path, worktree_pin)?;
+        record_file_times(&repo, &mut index, &resolution.path)?;
         guard.verify()?;
     }
 
@@ -336,6 +339,17 @@ fn resolve_merge_conflicts_bound(
     guard.verify()?;
     commit_index(&repo, GitEnvironmentPolicy::ScrubInherited, lock)?;
     guard.verify()
+}
+
+fn record_file_times(repo: &Repository, index: &mut Index, path: &str) -> Result<(), Error> {
+    let Some(mut entry) = index.get_path(Path::new(path), MERGED_STAGE) else { return Ok(()) };
+    let workdir = repo.workdir().ok_or_else(|| Error::Validation {
+        reason: "repository has no working directory".to_string(),
+    })?;
+    let metadata = std::fs::symlink_metadata(workdir.join(path))
+        .map_err(|error| conflict_io_err(path, "inspect_published_conflict", error))?;
+    read_stat(&mut entry, &metadata);
+    index.add(&entry).map_err(|err| conflict_err(path, "index_add", err.message()))
 }
 
 fn conflicts_by_path(index: &Index) -> Result<HashMap<String, IndexConflict>, Error> {

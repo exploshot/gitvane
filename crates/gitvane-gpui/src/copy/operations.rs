@@ -97,17 +97,20 @@ pub const CONFLICT_OURS: &str = "Ours";
 pub const CONFLICT_THEIRS: &str = "Theirs";
 pub const CONFLICT_RESULT: &str = "Result";
 pub const CONFLICT_UNDECIDED: &str = "Choose a side";
+const SUBMODULE_OID_SHOWN: usize = 7;
 const BYTES_PER_MIB: u64 = 1024 * 1024;
 
 pub fn conflict_large_file(bytes: u64) -> String {
     format!("Large file, {} MiB: take ours or theirs", bytes.div_ceil(BYTES_PER_MIB))
 }
 
-pub fn conflict_submodule(commit: &str, subject: Option<String>) -> String {
-    match subject {
-        Some(subject) => format!("Submodule at {commit} {subject}"),
-        None => format!("Submodule at {commit}"),
-    }
+pub fn conflict_submodule(oid: &str) -> String {
+    let short: String = oid.chars().take(SUBMODULE_OID_SHOWN).collect();
+    format!("Submodule at {short}")
+}
+
+pub fn conflict_unreadable(reason: &str) -> String {
+    format!("Cannot be read: {reason}")
 }
 
 pub const CONFLICT_BINARY: &str = "Binary or non-text content";

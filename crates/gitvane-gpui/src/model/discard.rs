@@ -7,6 +7,7 @@ use shared_types::{
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
+use super::composer::ComposerAction;
 use super::operations::OperationPlan;
 use super::times::relative_long;
 use super::working_tree::{WorkingMutation, WorkingSelection};
@@ -86,44 +87,16 @@ pub enum DiscardRetry {
     Mutation(WorkingMutation),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PromptText {
+#[derive(Debug)]
+pub struct DiscardSaveRequired {
     pub title: &'static str,
     pub warning: &'static str,
     pub confirm: &'static str,
-}
-
-const SAVE_REQUIRED_TEXT: PromptText = PromptText {
-    title: copy::DISCARD_SAVE_REQUIRED_TITLE,
-    warning: copy::DISCARD_SAVE_REQUIRED_WARNING,
-    confirm: copy::DISCARD_WITHOUT_BACKUP,
-};
-
-const CONFLICT_MARKERS_TEXT: PromptText = PromptText {
-    title: copy::CONFLICT_MARKERS_TITLE,
-    warning: copy::CONFLICT_MARKERS_WARNING,
-    confirm: copy::CONFLICT_MARKERS_CONFIRM,
-};
-
-struct Refused {
-    text: PromptText,
-    paths: Vec<String>,
-    reason: String,
-    operations: Vec<MutationOperation>,
-}
-
-fn refused(error: &Error, operations: &[MutationOperation]) -> Option<Refused> {
-    if let Error::ConflictMarkers { files } = error {
-        return Some(Refused {
-            text: CONFLICT_MARKERS_TEXT,
-            paths: files.iter().map(ToString::to_string).collect(),
-            reason: copy::CONFLICT_MARKERS_SUBJECT.to_owned(),
-            operations: keeping_markers(operations, files),
-        });
-    }
-    let (paths, reason) = save_required(error)?;
-    let operations = retry_without_backup(operations, &paths);
-    Some(Refused { text: SAVE_REQUIRED_TEXT, paths, reason, operations })
+    pub paths: Vec<String>,
+    pub reason: String,
+    pub path: PathBuf,
+    pub retry: DiscardRetry,
+    pub action: Option<ComposerAction>,
 }
 
 fn keeping_markers(
@@ -132,37 +105,55 @@ fn keeping_markers(
 ) -> Vec<MutationOperation> {
     operations
         .iter()
-        .filter(|operation| !matches!(operation, MutationOperation::ResolveConflicts { .. }))
+        .filter(|operation| {
+            !matches!(
+                operation,
+                MutationOperation::ResolveConflicts { .. }
+                    | MutationOperation::ResolveBranchIntegrationConflicts { .. }
+            )
+        })
         .cloned()
-        .map(|operation| match operation {
-            MutationOperation::StageFile { ref path }
+        .map(|operation| match &operation {
+            MutationOperation::StageFile { path }
                 if !files.iter().any(|file| &file.path == path) =>
             {
                 operation
             }
-            operation @ (MutationOperation::StageFile { .. }
-            | MutationOperation::StagePathspec { .. }
-            | MutationOperation::ContinueMerge { .. }
-            | MutationOperation::ContinueCherryPick {}
-            | MutationOperation::ContinueRevert {}
-            | MutationOperation::ContinueNativeRebase {}
-            | MutationOperation::ContinueRebase { .. }
-            | MutationOperation::ContinueBranchIntegrationMerge { .. }
-            | MutationOperation::ContinueBranchIntegrationRebase { .. }) => {
-                MutationOperation::KeepConflictMarkers { operation: Box::new(operation) }
-            }
-            operation => operation,
+            _ => operation.keeping_markers(),
         })
         .collect()
 }
 
-#[derive(Debug)]
-pub struct DiscardSaveRequired {
-    pub text: PromptText,
-    pub paths: Vec<String>,
-    pub reason: String,
-    pub path: PathBuf,
-    pub retry: DiscardRetry,
+fn refused(
+    error: &Error,
+    operations: &[MutationOperation],
+    path: PathBuf,
+    retry: impl FnOnce(Vec<MutationOperation>) -> DiscardRetry,
+) -> Option<DiscardSaveRequired> {
+    if let Error::ConflictMarkers { files } = error {
+        return Some(DiscardSaveRequired {
+            title: copy::CONFLICT_MARKERS_TITLE,
+            warning: copy::CONFLICT_MARKERS_WARNING,
+            confirm: copy::CONFLICT_MARKERS_CONFIRM,
+            paths: files.iter().map(ToString::to_string).collect(),
+            reason: copy::CONFLICT_MARKERS_SUBJECT.to_owned(),
+            path,
+            retry: retry(keeping_markers(operations, files)),
+            action: None,
+        });
+    }
+    let (paths, reason) = save_required(error)?;
+    let retry = retry(retry_without_backup(operations, &paths));
+    Some(DiscardSaveRequired {
+        title: copy::DISCARD_SAVE_REQUIRED_TITLE,
+        warning: copy::DISCARD_SAVE_REQUIRED_WARNING,
+        confirm: copy::DISCARD_WITHOUT_BACKUP,
+        paths,
+        reason,
+        path,
+        retry,
+        action: None,
+    })
 }
 
 pub fn save_required_plan(
@@ -172,9 +163,9 @@ pub fn save_required_plan(
     operations: &[MutationOperation],
     path: PathBuf,
 ) -> Option<DiscardSaveRequired> {
-    let Refused { text, paths, reason, operations } = refused(error, operations)?;
-    let retry = DiscardRetry::Plan(OperationPlan { operations, job, failure });
-    Some(DiscardSaveRequired { text, paths, reason, path, retry })
+    refused(error, operations, path, |operations| {
+        DiscardRetry::Plan(OperationPlan { operations, job, failure })
+    })
 }
 
 pub fn save_required_mutation(
@@ -189,9 +180,9 @@ pub fn save_required_mutation(
     {
         return None;
     }
-    let Refused { text, paths, reason, operations } = refused(error, operations)?;
-    let retry = DiscardRetry::Mutation(WorkingMutation { job, failure, operations, follow });
-    Some(DiscardSaveRequired { text, paths, reason, path, retry })
+    refused(error, operations, path, |operations| {
+        DiscardRetry::Mutation(WorkingMutation { job, failure, operations, follow })
+    })
 }
 
 pub fn discard_capture(results: &[MutationResult]) -> Option<DiscardCaptureOutcome> {

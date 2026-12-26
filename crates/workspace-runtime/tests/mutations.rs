@@ -994,3 +994,34 @@ async fn staging_a_file_with_conflict_markers_asks_first() {
     let staged = execute_mutation(scope, &scheduler, path, kept, None).await.unwrap();
     assert!(matches!(staged, MutationResult::StageFile(())));
 }
+
+#[tokio::test]
+async fn continuing_an_integration_rebase_checks_the_sequencer_checkout() {
+    let (root, path, scope, scheduler) = fixture();
+    let sequencer = root.path().join("sequencer");
+    let repository = git2::Repository::init(&sequencer).unwrap();
+    std::fs::write(sequencer.join("file.txt"), "<<<<<<< ours\n").unwrap();
+    let mut index = repository.index().unwrap();
+    index.add_path(std::path::Path::new("file.txt")).unwrap();
+    index.write().unwrap();
+    let oid = "0123456789abcdef0123456789abcdef01234567";
+    let operation = MutationOperation::ContinueBranchIntegrationRebase {
+        source_worktree_path: path.to_str().unwrap().to_owned(),
+        request: shared_types::BranchIntegrationRequest {
+            source_ref: "refs/heads/feature".to_owned(),
+            target_ref: "refs/heads/main".to_owned(),
+            expected_source_oid: oid.to_owned(),
+            expected_target_oid: oid.to_owned(),
+            operation: shared_types::BranchIntegrationOperation::Rebase,
+        },
+        pause: shared_types::RebasePause {
+            sequencer_path: sequencer.to_str().unwrap().to_owned(),
+            edit_commit_oid: oid.to_owned(),
+            next_step_index: 1,
+        },
+    };
+
+    let refused = execute_mutation(scope, &scheduler, path, operation, None).await;
+
+    assert!(matches!(refused, Err(Error::ConflictMarkers { .. })), "{refused:?}");
+}

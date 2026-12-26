@@ -919,22 +919,7 @@ impl Target {
     }
 
     pub async fn mutate(&self, operation: MutationOperation) -> Result<MutationResult, Failure> {
-        let operation = match operation {
-            operation @ (MutationOperation::StageFile { .. }
-            | MutationOperation::StagePathspec { .. }
-            | MutationOperation::ContinueMerge { .. }
-            | MutationOperation::ContinueCherryPick {}
-            | MutationOperation::ContinueRevert {}
-            | MutationOperation::ContinueNativeRebase {}
-            | MutationOperation::ContinueRebase { .. }
-            | MutationOperation::ContinueBranchIntegrationMerge { .. }
-            | MutationOperation::ContinueBranchIntegrationRebase { .. })
-                if self.keeps_markers() =>
-            {
-                MutationOperation::KeepConflictMarkers { operation: Box::new(operation) }
-            }
-            operation => operation,
-        };
+        let operation = if self.keeps_markers() { operation.keeping_markers() } else { operation };
         match self {
             Self::Local(local) => local.mutate(operation).await,
             Self::Remote(remote) => {

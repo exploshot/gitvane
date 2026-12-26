@@ -43,6 +43,8 @@ const INCOMPLETE_MESSAGE: &str = "command did not complete";
 const LIVE_CLEANUP_FAILED: &str = "live controller cleanup failed";
 const REVISION_FILE_NOT_FOUND_CODE: &str = "revision_file_not_found";
 const CLONE_FAILURE_CODE: &str = "remote_clone";
+const CONFLICT_MARKERS_CODE: &str = "conflict_markers";
+const CONFLICT_MARKERS_NEXT_STEPS: &str = "; `--keep-markers` goes on with them";
 const REBASE_CONFLICT_CODE: &str = "rebase_conflict";
 const REBASE_CONFLICT_NEXT_STEPS: &str = "; next: gv conflicts list, gv conflicts resolve, \
     then gv rebase continue, skip or abort";
@@ -86,6 +88,8 @@ fn with_next_steps(code: &str, message: String) -> String {
         format!("{message}{AGENT_RUN_CHOICE_NEXT_STEPS}")
     } else if code == AGENT_RUN_FORK_CONFIRMATION_CODE {
         format!("{message}{AGENT_RUN_FORK_CONFIRMATION_NEXT_STEPS}")
+    } else if code == CONFLICT_MARKERS_CODE {
+        format!("{message}{CONFLICT_MARKERS_NEXT_STEPS}")
     } else {
         message
     }

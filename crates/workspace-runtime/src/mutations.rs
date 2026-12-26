@@ -51,6 +51,7 @@ const KEPT_BRANCHES_NEED_A_PLAIN_REBASE: &str =
     "only a rebase without a new base can leave other branches in place";
 const DELETE_WORKTREE_FILES: &str = "delete_worktree_files";
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
+const MARKERS_NOT_ASKED: &str = "this operation does not ask about conflict markers";
 const RESULT_MISMATCH: &str = "repository mutation response does not match its operation";
 const PURGE_PROGRESS_OVERFLOW: &str = "history purge progress exceeds supported job counters";
 const MERGE_MODES_CONFLICT: &str = "no_ff and ff_only cannot both be set";
@@ -446,6 +447,7 @@ pub enum MutationOperation {
         operation: Box<MutationOperation>,
     },
     KeepConflictMarkers {
+        #[serde(deserialize_with = "operation_that_asks")]
         operation: Box<MutationOperation>,
     },
 }
@@ -569,7 +571,43 @@ pub(crate) enum MutationLeaseScope {
     Repository,
 }
 
+fn operation_that_asks<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Box<MutationOperation>, D::Error> {
+    let operation = Box::<MutationOperation>::deserialize(deserializer)?;
+    if operation.asks_about_markers() {
+        Ok(operation)
+    } else {
+        Err(serde::de::Error::custom(MARKERS_NOT_ASKED))
+    }
+}
+
 impl MutationOperation {
+    pub fn asks_about_markers(&self) -> bool {
+        matches!(
+            self,
+            Self::StageFile { .. }
+                | Self::StagePathspec { .. }
+                | Self::CreateCommit { .. }
+                | Self::AmendCommit { .. }
+                | Self::ContinueMerge { .. }
+                | Self::ContinueCherryPick {}
+                | Self::ContinueRevert {}
+                | Self::ContinueNativeRebase {}
+                | Self::ContinueRebase { .. }
+                | Self::ContinueBranchIntegrationMerge { .. }
+                | Self::ContinueBranchIntegrationRebase { .. }
+        )
+    }
+
+    pub fn keeping_markers(self) -> Self {
+        if self.asks_about_markers() {
+            Self::KeepConflictMarkers { operation: Box::new(self) }
+        } else {
+            self
+        }
+    }
+
     pub fn guarded(&self) -> &Self {
         match self {
             Self::KeepConflictMarkers { operation } => operation,
@@ -1282,30 +1320,26 @@ fn stopped_empty(path: &str) -> Result<bool, Error> {
     }))
 }
 
-fn refuse_conflict_leftovers(
-    path: &str,
-    operation: &MutationOperation,
-    markers: git_engine::ConflictMarkers,
-) -> Result<(), Error> {
-    use git_engine::StagedSelection;
-    let staged = |selection| match markers {
-        git_engine::ConflictMarkers::Keep => Ok(()),
-        git_engine::ConflictMarkers::Refuse => git_engine::refuse_marked_conflicts(path, selection),
-    };
-    let continued = |target: &str| git_engine::refuse_conflict_leftovers(target, markers);
+fn refuse_conflict_markers(path: &str, operation: &MutationOperation) -> Result<(), Error> {
     match operation {
-        MutationOperation::StageFile { path: file } => staged(StagedSelection::File(file)),
-        MutationOperation::StagePathspec { paths, .. } => staged(StagedSelection::Pathspecs(paths)),
-        MutationOperation::ContinueMerge { .. }
+        MutationOperation::StageFile { path: file } => {
+            git_engine::refuse_marked_conflicts(path, std::slice::from_ref(file), true)
+        }
+        MutationOperation::StagePathspec { paths, .. } => {
+            git_engine::refuse_marked_conflicts(path, paths, false)
+        }
+        MutationOperation::CreateCommit { .. }
+        | MutationOperation::AmendCommit { .. }
+        | MutationOperation::ContinueMerge { .. }
         | MutationOperation::ContinueCherryPick {}
         | MutationOperation::ContinueRevert {}
-        | MutationOperation::ContinueNativeRebase {} => continued(path),
-        MutationOperation::ContinueRebase { pause } => continued(&pause.sequencer_path),
-        MutationOperation::ContinueBranchIntegrationMerge { worktree_path, .. } => {
-            continued(worktree_path)
+        | MutationOperation::ContinueNativeRebase {} => git_engine::refuse_staged_markers(path),
+        MutationOperation::ContinueRebase { pause }
+        | MutationOperation::ContinueBranchIntegrationRebase { pause, .. } => {
+            git_engine::refuse_staged_markers(&pause.sequencer_path)
         }
-        MutationOperation::ContinueBranchIntegrationRebase { source_worktree_path, .. } => {
-            continued(source_worktree_path)
+        MutationOperation::ContinueBranchIntegrationMerge { worktree_path, .. } => {
+            git_engine::refuse_staged_markers(worktree_path)
         }
         _ => Ok(()),
     }
@@ -1322,13 +1356,13 @@ fn dispatch_mutation(
 ) -> Result<MutationResult, Error> {
     let MutationSettings { environment, submodule_source, data_dir } = settings;
     checkpoint()?;
-    let (operation, markers) = match operation {
-        MutationOperation::KeepConflictMarkers { operation } => {
-            (*operation, git_engine::ConflictMarkers::Keep)
+    let operation = match operation {
+        MutationOperation::KeepConflictMarkers { operation } => *operation,
+        operation => {
+            refuse_conflict_markers(path, &operation)?;
+            operation
         }
-        operation => (operation, git_engine::ConflictMarkers::Refuse),
     };
-    refuse_conflict_leftovers(path, &operation, markers)?;
     match operation {
         MutationOperation::KeepConflictMarkers { .. } => {
             Err(Error::Validation { reason: RESULT_MISMATCH.to_owned() })

@@ -1,55 +1,93 @@
 use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 
-use git2::{Delta, DiffFile, FileMode, Index, Repository};
+use git2::{AttrCheckFlags, Delta, DiffFile, FileMode, Index, Repository, Tree};
 use shared_errors::{Error, MarkedFile};
 
 use crate::{
-    conflicts::conflict_paths,
+    conflicts::{conflict_paths, incoming_revision},
     pathspecs::Pathspec,
     repository::{git_err, open_repository},
     validation::validated_path,
 };
 
-const CHECK_STAGING: &str = "check_conflict_markers";
-const CHECK_CONTINUE: &str = "check_conflict_leftovers";
-const UNMERGED_AT_CONTINUE: &str = "still unmerged, resolve and stage before continuing";
-const START_MARKER: &[u8] = b"<<<<<<<";
-const END_MARKER: &[u8] = b">>>>>>>";
-const LINE_HEAD_BYTES: usize = 8;
+const CHECK_MARKERS: &str = "check_conflict_markers";
+const MARKER_KINDS: &[u8] = b"<>=";
+const MARKER_SIZE: usize = 7;
+const MAX_MARKER_SIZE: usize = 64;
+const MARKER_SIZE_ATTRIBUTE: &str = "conflict-marker-size";
 const MARKED_LINES_NAMED: usize = 6;
-const MAX_STAGED_SCAN_BYTES: usize = 8 * 1024 * 1024;
 
-#[derive(Debug, Clone, Copy)]
-pub enum StagedSelection<'a> {
-    File(&'a str),
-    Pathspecs(&'a [String]),
+pub(crate) struct MarkerScan {
+    kinds: &'static [u8],
+    sizes: Vec<usize>,
+    head: Vec<u8>,
+    line: u32,
+    found: Vec<u32>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConflictMarkers {
-    Refuse,
-    Keep,
+impl MarkerScan {
+    pub(crate) fn new(kinds: &'static [u8], declared: Option<usize>) -> Self {
+        let declared = declared.filter(|size| (1..=MAX_MARKER_SIZE).contains(size));
+        let sizes = std::iter::once(MARKER_SIZE).chain(declared).collect();
+        Self { kinds, sizes, head: Vec::new(), line: 1, found: Vec::new() }
+    }
+
+    pub(crate) fn feed(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            if byte == b'\n' {
+                self.close_line();
+                self.head.clear();
+                self.line = self.line.saturating_add(1);
+            } else if self.head.len() <= MAX_MARKER_SIZE {
+                self.head.push(byte);
+            }
+        }
+    }
+
+    pub(crate) fn finish(mut self) -> Vec<u32> {
+        self.close_line();
+        self.found
+    }
+
+    fn close_line(&mut self) {
+        let marker = self.sizes.iter().any(|&size| {
+            self.kinds.iter().any(|&kind| {
+                self.head.len() >= size
+                    && self.head.iter().take(size).all(|&byte| byte == kind)
+                    && self.head.get(size).is_none_or(u8::is_ascii_whitespace)
+            })
+        });
+        if marker && self.found.len() < MARKED_LINES_NAMED {
+            self.found.push(self.line);
+        }
+    }
 }
 
 pub fn refuse_marked_conflicts(
     repo_path: &str,
-    selection: StagedSelection<'_>,
+    pathspecs: &[String],
+    literal: bool,
 ) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
     let index = read_index(&repo)?;
     if !index.has_conflicts() {
         return Ok(());
     }
-    let specs = match selection {
-        StagedSelection::File(path) => vec![Pathspec::literal(path, &validated_path(path)?)],
-        StagedSelection::Pathspecs(raw) => {
-            raw.iter().map(|raw| Pathspec::parse(raw)).collect::<Result<Vec<_>, _>>()?
-        }
-    };
+    let specs = pathspecs
+        .iter()
+        .map(|raw| {
+            if literal {
+                Ok(Pathspec::literal(raw, &validated_path(raw)?))
+            } else {
+                Pathspec::parse(raw)
+            }
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
     let mut marked = Vec::new();
-    for path in conflict_paths(CHECK_STAGING, &index)? {
+    for path in conflict_paths(CHECK_MARKERS, &index)? {
         let mut selected = false;
         for spec in &specs {
             selected |= spec.matches(&repo, path.as_bytes())?;
@@ -64,20 +102,10 @@ pub fn refuse_marked_conflicts(
     refuse(marked)
 }
 
-pub fn refuse_conflict_leftovers(repo_path: &str, markers: ConflictMarkers) -> Result<(), Error> {
+pub fn refuse_staged_markers(repo_path: &str) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
     let index = read_index(&repo)?;
-    let unmerged = conflict_paths(CHECK_CONTINUE, &index)?;
-    if let Some(first) = unmerged.first() {
-        return Err(Error::Conflict {
-            path: first.into(),
-            detail: format!("{UNMERGED_AT_CONTINUE}: {}", unmerged.join(", ")),
-        });
-    }
-    match markers {
-        ConflictMarkers::Keep => Ok(()),
-        ConflictMarkers::Refuse => refuse(staged_markers(&repo, &index)?),
-    }
+    refuse(staged_markers(&repo, &index)?)
 }
 
 fn refuse(files: Vec<MarkedFile>) -> Result<(), Error> {
@@ -90,11 +118,20 @@ fn read_index(repo: &Repository) -> Result<Index, Error> {
     Ok(index)
 }
 
+fn marker_scan(repo: &Repository, path: &Path) -> Result<MarkerScan, Error> {
+    let declared = repo
+        .get_attr(path, MARKER_SIZE_ATTRIBUTE, AttrCheckFlags::default())
+        .map_err(|err| git_err(CHECK_MARKERS, err))?
+        .and_then(|value| value.parse().ok());
+    Ok(MarkerScan::new(MARKER_KINDS, declared))
+}
+
 fn worktree_marker_lines(repo: &Repository, path: &str) -> Result<Vec<u32>, Error> {
     let Some(workdir) = repo.workdir() else {
         return Ok(Vec::new());
     };
-    let target = workdir.join(validated_path(path)?);
+    let relative = validated_path(path)?;
+    let target = workdir.join(&relative);
     let failed =
         |err: std::io::Error| Error::Conflict { path: path.into(), detail: err.to_string() };
     match std::fs::symlink_metadata(&target) {
@@ -108,81 +145,85 @@ fn worktree_marker_lines(repo: &Repository, path: &str) -> Result<Vec<u32>, Erro
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(&target)
         .map_err(failed)?;
-    marker_lines(BufReader::new(file)).map_err(failed)
-}
-
-fn marker_lines(mut reader: impl BufRead) -> std::io::Result<Vec<u32>> {
-    let mut found = Vec::new();
-    let mut head = Vec::with_capacity(LINE_HEAD_BYTES);
-    let mut line = 1u32;
+    let mut reader = BufReader::new(file);
+    let mut scan = marker_scan(repo, &relative)?;
     loop {
-        let chunk = reader.fill_buf()?;
+        let chunk = reader.fill_buf().map_err(failed)?;
         if chunk.is_empty() {
-            break;
+            return Ok(scan.finish());
         }
-        for &byte in chunk {
-            if byte == b'\n' {
-                if is_marker(&head) && found.len() < MARKED_LINES_NAMED {
-                    found.push(line);
-                }
-                head.clear();
-                line = line.saturating_add(1);
-            } else if head.len() < LINE_HEAD_BYTES {
-                head.push(byte);
-            }
-        }
+        scan.feed(chunk);
         let read = chunk.len();
         reader.consume(read);
     }
-    if is_marker(&head) && found.len() < MARKED_LINES_NAMED {
-        found.push(line);
-    }
-    Ok(found)
-}
-
-fn is_marker(head: &[u8]) -> bool {
-    [START_MARKER, END_MARKER].iter().any(|marker| {
-        head.strip_prefix(*marker)
-            .is_some_and(|rest| rest.first().is_none_or(u8::is_ascii_whitespace))
-    })
 }
 
 fn blob_marker_lines(repo: &Repository, file: DiffFile<'_>) -> Result<Vec<u32>, Error> {
-    let oid = file.id();
-    if oid.is_zero() || !matches!(file.mode(), FileMode::Blob | FileMode::BlobExecutable) {
+    let Some(path) = file.path() else {
+        return Ok(Vec::new());
+    };
+    if file.id().is_zero() || !matches!(file.mode(), FileMode::Blob | FileMode::BlobExecutable) {
         return Ok(Vec::new());
     }
-    let database = repo.odb().map_err(|err| git_err("leftover_odb", err))?;
-    let (size, kind) = database.read_header(oid).map_err(|err| git_err("leftover_header", err))?;
-    if kind != git2::ObjectType::Blob || size > MAX_STAGED_SCAN_BYTES {
-        return Ok(Vec::new());
+    let blob = repo.find_blob(file.id()).map_err(|err| git_err(CHECK_MARKERS, err))?;
+    let mut scan = marker_scan(repo, path)?;
+    scan.feed(blob.content());
+    Ok(scan.finish())
+}
+
+fn incoming_tree(repo: &Repository) -> Result<Option<Tree<'_>>, Error> {
+    let Some(revision) = incoming_revision(repo.state()) else {
+        return Ok(None);
+    };
+    match repo.revparse_single(revision) {
+        Ok(object) => object.peel_to_tree().map(Some).map_err(|err| git_err(CHECK_MARKERS, err)),
+        Err(err) if err.code() == git2::ErrorCode::NotFound => Ok(None),
+        Err(err) => Err(git_err(CHECK_MARKERS, err)),
     }
-    let blob = repo.find_blob(oid).map_err(|err| git_err("leftover_blob", err))?;
-    marker_lines(blob.content())
-        .map_err(|err| Error::Git { operation: CHECK_CONTINUE, detail: err.to_string() })
 }
 
 fn staged_markers(repo: &Repository, index: &Index) -> Result<Vec<MarkedFile>, Error> {
     let head = match repo.head() {
-        Ok(head) => Some(head.peel_to_tree().map_err(|err| git_err("leftover_head", err))?),
+        Ok(head) => Some(head.peel_to_tree().map_err(|err| git_err(CHECK_MARKERS, err))?),
         Err(err) if err.code() == git2::ErrorCode::UnbornBranch => None,
-        Err(err) => return Err(git_err("leftover_head", err)),
+        Err(err) => return Err(git_err(CHECK_MARKERS, err)),
     };
+    let incoming = incoming_tree(repo)?;
     let diff = repo
         .diff_tree_to_index(head.as_ref(), Some(index), None)
-        .map_err(|err| git_err("leftover_diff", err))?;
+        .map_err(|err| git_err(CHECK_MARKERS, err))?;
     let mut marked = Vec::new();
     for delta in diff.deltas() {
         if !matches!(delta.status(), Delta::Added | Delta::Modified | Delta::Typechange) {
+            continue;
+        }
+        let Some(path) = delta.new_file().path() else {
+            continue;
+        };
+        let theirs = match incoming.as_ref().map(|tree| tree.get_path(path)) {
+            Some(Ok(entry)) => Some(entry.id()),
+            Some(Err(err)) if err.code() != git2::ErrorCode::NotFound => {
+                return Err(git_err(CHECK_MARKERS, err));
+            }
+            Some(Err(_)) | None => None,
+        };
+        if theirs == Some(delta.new_file().id()) {
             continue;
         }
         let lines = blob_marker_lines(repo, delta.new_file())?;
         if lines.is_empty() || !blob_marker_lines(repo, delta.old_file())?.is_empty() {
             continue;
         }
-        if let Some(path) = delta.new_file().path().and_then(std::path::Path::to_str) {
-            marked.push(MarkedFile { path: path.to_owned(), lines });
+        if let Some(oid) = theirs {
+            let blob = repo.find_blob(oid).map_err(|err| git_err(CHECK_MARKERS, err))?;
+            let mut scan = marker_scan(repo, path)?;
+            scan.feed(blob.content());
+            if !scan.finish().is_empty() {
+                continue;
+            }
         }
+        let path = crate::path_identity::encode(path.as_os_str().as_encoded_bytes());
+        marked.push(MarkedFile { path, lines });
     }
     Ok(marked)
 }

@@ -984,10 +984,7 @@ pub enum Error {
     #[error("stack restack {operation_id} paused on conflicts in branches {branches:?}")]
     StackRestackConflict { operation_id: String, branches: Vec<String> },
 
-    #[error(
-        "conflict markers are left in {}; `--keep-markers` goes on with them",
-        render_marked_files(files)
-    )]
+    #[error("conflict markers are left in {}", render_marked_files(files))]
     ConflictMarkers { files: Vec<MarkedFile> },
 
     #[error("conflict resolution failed for {path}: {detail}")]

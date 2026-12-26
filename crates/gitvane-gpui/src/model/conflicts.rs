@@ -713,21 +713,12 @@ fn note(text: String) -> PaneText {
     }])
 }
 
-fn side_note(sides: &ConflictSidesOnly, side: ConflictSide) -> String {
+fn side_note(sides: &ConflictSidesOnly, blob: &ConflictBlob) -> String {
     match sides {
         ConflictSidesOnly::Large { bytes } => copy::conflict_large_file(*bytes),
-        ConflictSidesOnly::Submodule { ours, theirs } => {
-            let commit = match side {
-                ConflictSide::Ours => ours,
-                ConflictSide::Theirs => theirs,
-            };
-            match commit {
-                Some(commit) => copy::conflict_submodule(
-                    &commit.commit,
-                    commit.subject.as_deref().map(shared_types::text_safety::sanitize),
-                ),
-                None => copy::CONFLICT_ABSENT.to_owned(),
-            }
+        ConflictSidesOnly::Submodule => copy::conflict_submodule(&blob.oid),
+        ConflictSidesOnly::Unreadable { reason } => {
+            copy::conflict_unreadable(&shared_types::text_safety::sanitize(reason))
         }
     }
 }
@@ -743,22 +734,19 @@ fn file(conflict: &MergeConflict) -> ConflictFile {
         verified.iter().map(|hunk| (hunk.ours_start, hunk.ours_end)).collect();
     let theirs: Vec<(usize, usize)> =
         verified.iter().map(|hunk| (hunk.theirs_start, hunk.theirs_end)).collect();
-    let ancestor = pane(language, content(&conflict.ancestor), &[], DiffLineOrigin::Context);
-    let ours = pane(language, content(&conflict.ours), &ours, DiffLineOrigin::Deletion);
-    let theirs = pane(language, content(&conflict.theirs), &theirs, DiffLineOrigin::Addition);
     let [ancestor, ours, theirs] = match &conflict.sides_only {
         Some(sides) => {
-            let shown = |blob: &Option<ConflictBlob>, side| match blob {
-                Some(_) => note(side_note(sides, side)),
+            let shown = |blob: &Option<ConflictBlob>| match blob {
+                Some(blob) => note(side_note(sides, blob)),
                 None => PaneText::Absent,
             };
-            [
-                PaneText::Absent,
-                shown(&conflict.ours, ConflictSide::Ours),
-                shown(&conflict.theirs, ConflictSide::Theirs),
-            ]
+            [PaneText::Absent, shown(&conflict.ours), shown(&conflict.theirs)]
         }
-        None => [ancestor, ours, theirs],
+        None => [
+            pane(language, content(&conflict.ancestor), &[], DiffLineOrigin::Context),
+            pane(language, content(&conflict.ours), &ours, DiffLineOrigin::Deletion),
+            pane(language, content(&conflict.theirs), &theirs, DiffLineOrigin::Addition),
+        ],
     };
     let hunk_panes = verified
         .iter()

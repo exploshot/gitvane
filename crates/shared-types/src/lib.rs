@@ -1138,14 +1138,8 @@ pub struct MergeConflict {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum ConflictSidesOnly {
     Large { bytes: u64 },
-    Submodule { ours: Option<SubmoduleSide>, theirs: Option<SubmoduleSide> },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SubmoduleSide {
-    pub commit: String,
-    pub subject: Option<String>,
+    Submodule,
+    Unreadable { reason: String },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

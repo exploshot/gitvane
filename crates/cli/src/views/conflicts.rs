@@ -2,13 +2,14 @@ use super::{render_table, sanitize};
 use crate::reply::Failure;
 use crate::target::PathDisplay;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use shared_types::{ConflictSidesOnly, MergeConflict, SubmoduleSide};
+use shared_types::{ConflictBlob, ConflictSidesOnly, MergeConflict};
 
 const LIST_TITLE: &str = "Merge conflicts";
 const LIST_HEADERS: [&str; 2] = ["PATH", "HUNKS"];
 const EMPTY: &str = "Merge conflicts\nNo conflicts.\n";
 const STRUCTURAL_TITLE: &str = "Structurally resolved";
 const RESOLVED: &str = "Resolved";
+const SHORT_OID: usize = 7;
 const HUNK: &str = "Hunk";
 const OURS: &str = "ours";
 const BASE: &str = "base";
@@ -71,11 +72,8 @@ pub fn list(
 }
 
 fn hunks_cell(conflict: &MergeConflict) -> String {
-    let side = |commit: &Option<SubmoduleSide>| match commit {
-        Some(SubmoduleSide { commit, subject: Some(subject) }) => {
-            format!("{commit} {}", sanitize(subject))
-        }
-        Some(SubmoduleSide { commit, subject: None }) => commit.clone(),
+    let side = |blob: &Option<ConflictBlob>| match blob {
+        Some(blob) => blob.oid.chars().take(SHORT_OID).collect(),
         None => EMPTY_SIDE.to_owned(),
     };
     match &conflict.sides_only {
@@ -83,8 +81,15 @@ fn hunks_cell(conflict: &MergeConflict) -> String {
         Some(ConflictSidesOnly::Large { bytes }) => {
             format!("large file, {bytes} bytes: --ours or --theirs")
         }
-        Some(ConflictSidesOnly::Submodule { ours, theirs }) => {
-            format!("submodule: {OURS}={} {THEIRS}={}", side(ours), side(theirs))
+        Some(ConflictSidesOnly::Submodule) => {
+            format!(
+                "submodule: {OURS}={} {THEIRS}={}",
+                side(&conflict.ours),
+                side(&conflict.theirs)
+            )
+        }
+        Some(ConflictSidesOnly::Unreadable { reason }) => {
+            format!("unreadable: {}", sanitize(reason))
         }
     }
 }

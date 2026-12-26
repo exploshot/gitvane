@@ -19,13 +19,13 @@ pub const UPDATE_SKIP: &str = "Skip this version";
 pub const UPDATE_DOWNLOAD_DISK_IMAGE: &str = "Download disk image";
 pub const UPDATE_DOWNLOAD_PACKAGE: &str = "Download package";
 pub const UPDATE_OPEN_RELEASE: &str = "Open release page";
-pub const UPDATE_COPY_COMMAND: &str = "Copy command";
+pub const UPDATE_COPY_COMMAND: &str = "Copy commands";
 pub const UPDATE_HOW_DISK_IMAGE: &str =
     "Download the disk image, open it and drag GitVane to Applications.";
 pub const UPDATE_HOW_PACKAGE: &str = "Download the Debian package and install it.";
 pub const UPDATE_HOW_RELEASE: &str = "Open the release page and download the new version there.";
-pub const UPDATE_HOW_NIX: &str =
-    "This copy runs from the Nix store. Update your flake input or package, for example:";
+pub const UPDATE_HOW_NIX: &str = "This copy runs from the Nix store. Use the line for how you installed GitVane, \
+     then start it again:";
 pub const UPDATE_OPEN_FAILED: &str =
     "Only addresses of the GitVane repository are opened from here";
 

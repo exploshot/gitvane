@@ -146,7 +146,7 @@ pub struct CommitComposer {
     pub staged: usize,
     pub committing: bool,
     pub commit_blocked: bool,
-    pub identity_missing: bool,
+    pub identity_absent: bool,
     pub amend_available: bool,
     pub author_editing: bool,
     pub identity: Option<SharedString>,
@@ -259,6 +259,10 @@ pub fn commit_composer(
             (false, false, 0) => SharedString::from(copy::COMPOSER_STAGE_TO_COMMIT),
             (false, false, staged) => SharedString::from(copy::composer_commit_label(staged)),
         };
+        let author_fields = (props.identity_absent || props.author_editing)
+            .then(|| layout::row(px(theme::SPACE_8_PX)).child(author.name).child(author.email));
+        let (needed_fields, chosen_fields) =
+            if props.identity_absent { (author_fields, None) } else { (None, author_fields) };
         let options = layout::column(px(theme::SPACE_8_PX))
             .child(
                 chevron_action(
@@ -296,16 +300,16 @@ pub fn commit_composer(
                     .children(
                         props.identity.clone().filter(|_| !props.author_editing).map(muted_text),
                     )
-                    .children(props.author_editing.then(|| {
-                        layout::row(px(theme::SPACE_8_PX)).child(author.name).child(author.email)
+                    .children(chosen_fields)
+                    .children((!props.identity_absent).then(|| {
+                        text_action(
+                            COMPOSER_AUTHOR_TOGGLE_ID,
+                            author_label,
+                            press_if(!props.committing, move |event, window, cx| {
+                                on_author(event, window, cx)
+                            }),
+                        )
                     }))
-                    .child(text_action(
-                        COMPOSER_AUTHOR_TOGGLE_ID,
-                        author_label,
-                        press_if(!props.committing, move |event, window, cx| {
-                            on_author(event, window, cx)
-                        }),
-                    ))
             }));
         layout::column(px(theme::SPACE_8_PX))
             .children(props.amend.then(|| {
@@ -359,7 +363,8 @@ pub fn commit_composer(
                     .child(suggestion_note(props.ai_suggestion.note.clone())),
             )
             .child(options)
-            .children(props.identity_missing.then(|| muted_text(copy::COMPOSER_IDENTITY_MISSING)))
+            .children(needed_fields)
+            .children(props.identity_absent.then(|| muted_text(copy::COMPOSER_IDENTITY_MISSING)))
             .child(primary_action(
                 COMPOSER_COMMIT_ID,
                 commit_label,

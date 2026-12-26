@@ -11,7 +11,11 @@ use gpui::{
     StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use shared_errors::{AgentRunError, CredentialStoreUnavailableReason, Error, InvalidRequestSite};
+use providers::feedback::FEEDBACK_PROVIDER;
+use shared_errors::{
+    AgentRunError, CredentialStoreUnavailableReason, Error, InvalidRequestSite,
+    PreviewSourceUnavailableReason, StderrTail,
+};
 use shared_types::companion::{CompanionActionRecord, CompanionOutcome};
 use tokio::sync::broadcast;
 
@@ -71,6 +75,22 @@ pub fn report_diagram_failure(source: &str, notice: String, cx: &mut App) {
 }
 
 pub fn failure_detail(error: &Error) -> String {
+    match error {
+        Error::FeedbackDeliveryUncertain { detail } | Error::Git { detail, .. } => {
+            return detail.clone();
+        }
+        Error::Provider { provider, detail } if provider == FEEDBACK_PROVIDER => {
+            return detail.clone();
+        }
+        Error::GitExit { exit_code, stderr, .. } => {
+            return copy::git_exit_reason(*exit_code, &StderrTail::from_stderr(stderr.as_bytes()));
+        }
+        Error::PreviewSourceUnavailable {
+            reason: PreviewSourceUnavailableReason::PermissionDenied,
+            ..
+        } => return copy::PERMISSION_DENIED.to_owned(),
+        _ => {}
+    }
     if let Some(detail) = crate::model::provider_failure_detail(
         error,
         crate::model::times::epoch_seconds(SystemTime::now()),
@@ -787,7 +807,7 @@ impl MessageCentre {
         self.dismiss_group_except(group, &codes.iter().map(String::as_str).collect::<Vec<_>>(), cx);
         for (failure, code) in failures.iter().zip(codes) {
             let key = MessageKey { group: group.to_owned(), kind, code: Some(code) };
-            self.push_keyed(key, summary, Some(failure.error.to_string()), cx);
+            self.push_keyed(key, summary, Some(failure_detail(&failure.error)), cx);
         }
     }
 

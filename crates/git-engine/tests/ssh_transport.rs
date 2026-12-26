@@ -631,6 +631,25 @@ fn stalled_ssh_fetch_times_out_and_kills_its_process_group() {
 }
 
 #[test]
+fn a_changed_host_key_warns_and_never_advises_to_accept_it() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let ssh = script(
+        &temp.path().join("changed-ssh"),
+        "#!/bin/sh\necho 'WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!' >&2\n\
+         echo 'Host key verification failed.' >&2\nexit 255\n",
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", ssh) };
+    unsafe { std::env::set_var("GIT_SSH_VARIANT", "ssh") };
+    let error = fetch(&repo).unwrap_err().to_string();
+    assert!(error.contains("WARNING") && error.contains("example.test"), "{error}");
+    assert!(!error.contains("ssh -T") && !error.contains("accept it"), "{error}");
+}
+
+#[test]
 fn ssh_pull_cancellation_stops_an_active_transfer() {
     if isolated_ssh_test() {
         return;

@@ -21,6 +21,7 @@ pub(crate) use value_enum;
 
 pub mod commands;
 pub mod data_dir;
+pub mod interrupted;
 pub mod legacy_state;
 pub mod lfs_checkout;
 mod live_client;
@@ -43,6 +44,19 @@ use shared_errors::Error;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::LazyLock;
+
+const JSON_FLAG: &str = "--json";
+const END_OF_OPTIONS: &str = "--";
+
+pub fn json_requested(arguments: &[OsString]) -> bool {
+    match Cli::try_parse_from(arguments) {
+        Ok(cli) => cli.global.json,
+        Err(_) => arguments
+            .iter()
+            .take_while(|argument| *argument != END_OF_OPTIONS)
+            .any(|argument| argument == JSON_FLAG),
+    }
+}
 
 pub(crate) const BUILD_ACCOUNT_RELAY_URL: Option<&str> =
     option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");

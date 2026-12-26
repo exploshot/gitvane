@@ -1063,7 +1063,11 @@ impl GitlabAdapter {
             table: GITLAB_REVIEW_LOCK_SUBJECT.to_owned(),
             detail: error.to_string(),
         })??;
-        if !self.pending_draft_note_ids(repository, number).await?.is_empty() {
+        let pending = self
+            .pending_draft_note_ids(repository, number)
+            .await
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        if !pending.is_empty() {
             return Err(Error::Validation { reason: GITLAB_DRAFT_NOTES_PENDING.to_owned() });
         }
         let mut created_ids = Vec::new();

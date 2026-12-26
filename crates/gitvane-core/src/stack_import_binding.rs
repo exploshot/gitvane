@@ -73,6 +73,7 @@ fn provider_failure(error: &Error) -> StackImportVerificationReason {
         {
             StackImportVerificationReason::ServerError
         }
+        Error::ProviderSignOnRequired { .. } => StackImportVerificationReason::Forbidden,
         _ => StackImportVerificationReason::ProviderUnavailable,
     }
 }

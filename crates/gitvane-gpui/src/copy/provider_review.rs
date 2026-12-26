@@ -100,6 +100,10 @@ pub fn review_footer_label(full_path: &str, number: u64) -> String {
     format!("{full_path} \u{b7} #{number}")
 }
 
+pub fn review_comments_capped(unread: usize) -> String {
+    format!("The comments of {unread} older reviews are not shown. See them on the provider's page")
+}
+
 pub fn review_files_capped(missing: Option<u64>, limit: usize) -> String {
     match missing {
         Some(missing) => {

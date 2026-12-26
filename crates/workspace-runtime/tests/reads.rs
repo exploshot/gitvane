@@ -278,6 +278,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::StructuralMergePaths(_)
             | ReadResult::RebaseRecoveries(_)
             | ReadResult::InProgressOperations(_)
+            | ReadResult::WaitingRebaseStep(_)
             | ReadResult::PreviewBranchIntegration(_)
             | ReadResult::BranchIntegrationSessions(_)
             | ReadResult::BranchIntegrationMovedCommits(_)

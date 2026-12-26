@@ -1,6 +1,8 @@
 use super::*;
 use crate::copy;
 
+type AgedIssuePage = (ProviderRepository, ProviderIssuePage, ProviderKind, Option<i64>);
+
 impl RepositoryRuntime {
     pub fn forget_removed_copies(&self) -> RuntimeFuture<()> {
         self.on_provider(|provider| async move { provider.forget_removed_copies().await })
@@ -212,8 +214,7 @@ impl RepositoryRuntime {
         path: PathBuf,
         cursor: Option<String>,
         state: ProviderIssueState,
-    ) -> RuntimeFuture<Option<(ProviderRepository, ProviderIssuePage, ProviderKind, Option<i64>)>>
-    {
+    ) -> RuntimeFuture<Option<AgedIssuePage>> {
         let providers = self.providers.clone();
         run_on(&self.handle, async move {
             let Some(providers) = providers.filter(|_| !is_remote_path(&path)) else {

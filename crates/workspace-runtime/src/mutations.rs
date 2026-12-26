@@ -1298,7 +1298,7 @@ where
             })?;
             crate::lease_gate::discard_removed_worktrees(&scope, &admission, removed, &mut result)?;
             if let Some(missing) = missing {
-                crate::undo::report_missing_step(&mut result, missing)?;
+                crate::undo::report_missing_step(path, &mut result, missing)?;
             }
             Ok(result)
         })

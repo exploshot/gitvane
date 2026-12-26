@@ -18,7 +18,8 @@ checksums from that directory with `sha256sum -c SHA256SUMS` on Linux or
 Released packages are on the
 [releases page](https://github.com/exploshot/gitvane/releases); how they are
 made is in [`maintaining.md`](maintaining.md#releases-and-backports). There is
-no AppImage. GitVane needs the `git` program on the computer it runs on.
+no AppImage. GitVane does not need the `git` program; your own hooks,
+filters and credential helpers may.
 
 ### Linux
 
@@ -26,7 +27,7 @@ The package is built and its installation checked in Ubuntu 24.04. Install the
 local `.deb` with your package manager, for example from its output directory:
 
 ```sh
-sudo apt install git ./gitvane_*_amd64.deb
+sudo apt install ./gitvane_*_amd64.deb
 ```
 
 All test versions of `0.1.0` carry the package version `0.1.0`. If `apt` says that

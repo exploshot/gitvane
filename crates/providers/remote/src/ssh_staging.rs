@@ -45,9 +45,6 @@ const HOST_KEY_REPORT_SEPARATORS: [char; 2] = [':', ' '];
 const READ_CHUNK: usize = 1024;
 const PATH_LIMIT: usize = 4096;
 const POLICY: &str = include_str!("staging_policy.sh");
-const GIT_MISSING_EXIT: i32 = 71;
-const GIT_PROBE_OPERATION: &str = "probe_git";
-const GIT_MISSING_TEXT: &str = "Git is not installed on the remote host. GitVane needs git there.";
 const DISCOVER: &str = include_str!("staging_discover.sh");
 const UPLOAD: &str = include_str!("staging_upload.sh");
 const CLEANUP: &str = include_str!("staging_cleanup.sh");
@@ -401,16 +398,7 @@ async fn discover_with_trust(trust: Trust, arguments: Vec<String>) -> Result<Ssh
     let task = tokio::spawn(async move {
         let capture =
             execute(&trust, DISCOVER, &arguments, Input::Empty, stop, Phase::Capability).await?;
-        match capture.status {
-            Err(Error::Exited { code: Some(GIT_MISSING_EXIT), .. }) => {
-                return Err(Error::Io {
-                    phase: Phase::Capability,
-                    operation: GIT_PROBE_OPERATION,
-                    source: std::io::Error::new(std::io::ErrorKind::NotFound, GIT_MISSING_TEXT),
-                });
-            }
-            status => status?,
-        }
+        capture.status?;
         let mut capabilities = decode_capabilities(&capture.stdout, trust)?;
         capabilities.host_keys = capture.host_keys;
         Ok(capabilities)

@@ -157,6 +157,32 @@ class LfsProgramTests(unittest.TestCase):
         self.assertEqual(guards.check_lfs_program(read, listing), [])
 
 
+class GitStartTests(unittest.TestCase):
+    def check(self, path, source):
+        return guards.check_git_starts(*fixture({path: source}))
+
+    def test_a_started_git_fails(self):
+        for source in ('Command::new("git")', 'command("/usr/bin/git-lfs")', 'program: OsStr::new("git"),',
+                       'const TOOL: &str = "git"; fn f() { command(TOOL); }'):
+            self.assertEqual(len(self.check(VIEW, source)), 1, source)
+
+    def test_a_script_that_needs_git_fails(self):
+        script = 'crates/providers/remote/src/probe.sh'
+        self.assertEqual(len(self.check(script, 'command -v git >/dev/null\n')), 1)
+        self.assertEqual(self.check(script, '[ -e "$entry/.git" ]\n'), [])
+
+    def test_the_name_as_data_passes(self):
+        self.assertEqual(self.check(VIEW, 'const TOOL: &str = "git"; fn f() { match x { TOOL => 1 } }'), [])
+
+    def test_empty_tree_fails(self):
+        self.assertTrue(guards.check_git_starts(*fixture({})))
+
+    def test_live_tree_starts_no_git(self):
+        read, listing = guards.tree_reader(guards.ROOT)
+        self.assertGreater(len(listing), 0)
+        self.assertEqual(guards.check_git_starts(read, listing), [])
+
+
 class GvTextTests(unittest.TestCase):
     def check(self, files):
         return guards.check_gv_texts(*fixture({**self.clean(), **files}))

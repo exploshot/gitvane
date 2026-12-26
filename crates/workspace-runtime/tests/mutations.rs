@@ -736,6 +736,7 @@ async fn a_deletion_whose_undo_step_stays_incomplete_names_the_last_commit() {
             observed_verdict,
         },
     };
+    let repository_path = path.canonicalize().unwrap();
     let removed = execute_mutation(scope, &scheduler, path, removal, None)
         .await
         .unwrap()
@@ -746,7 +747,16 @@ async fn a_deletion_whose_undo_step_stays_incomplete_names_the_last_commit() {
     };
     assert_eq!(
         recovery.recovery_command,
-        ["git", "branch", "unfinished-worktree", &head.id().to_string()]
+        [
+            "gv",
+            "--repo",
+            repository_path.to_str().unwrap(),
+            "branch",
+            "create",
+            "unfinished-worktree",
+            "--start",
+            &head.id().to_string(),
+        ]
     );
 }
 

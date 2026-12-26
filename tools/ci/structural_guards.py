@@ -37,6 +37,12 @@ GV_TEXTS_LEFT = {
     'crates/shared-errors/src/lib.rs': 4,
     'crates/shared-errors/src/team_document.rs': 3,
 }
+GIT_NAME = r'(?:[^"\n]*/)?git(?:-lfs)?'
+GIT_STARTERS = r'(?:\bcommand\(|\bCommand(?:Builder)?::new\(|\bprogram:)\s*(?:OsStr::new\(\s*)?'
+GIT_LITERAL_START = re.compile(GIT_STARTERS + '"' + GIT_NAME + '[" ]')
+GIT_CONSTANT = re.compile(r'const (\w+): &str = "' + GIT_NAME + '";')
+GIT_SCRIPT_START = re.compile(r'(?m)(?:^|[;&|(]|\bcommand -v\b|\bexec\b)[ \t]*git(?:-lfs)?[ \t]+\S')
+GIT_START_EXEMPT = 'crates/test-support/'
 RAW_OPEN = re.compile(r'(?:br|cr|r)(#*)"')
 
 
@@ -319,8 +325,26 @@ def load_allowlist(path):
 
 def tree_reader(root):
     root = Path(root)
-    listing = sorted(path.relative_to(root).as_posix() for path in (root / 'crates').rglob('*.rs'))
+    listing = sorted(path.relative_to(root).as_posix() for suffix in ('*.rs', '*.sh')
+                     for path in (root / 'crates').rglob(suffix))
     return (lambda path: (root / path).read_text()), listing
+
+
+def check_git_starts(read, listing):
+    paths = [path for path in listing if '/src/' in path and path.endswith(('.rs', '.sh'))
+             and not path.startswith(GIT_START_EXEMPT)]
+    problems = [] if paths else ['no sources to check for started git programs']
+    for path in paths:
+        source = read(path)
+        if path.endswith('.sh'):
+            found = GIT_SCRIPT_START.search(source)
+        else:
+            found = GIT_LITERAL_START.search(source) or any(
+                re.search(GIT_STARTERS + '&?' + name + r'\b', source)
+                for name in GIT_CONSTANT.findall(source))
+        if found:
+            problems.append(f'{path}: starts git or git-lfs; GitVane uses its own libraries')
+    return problems
 
 
 def rev_reader(root, rev):
@@ -337,6 +361,7 @@ def run_all(read, listing):
             + check_capped_lookups(read, listing, load_allowlist(CAPPED_ALLOWLIST_PATH))
             + check_scroll_atoms(read, listing)
             + check_lfs_program(read, listing)
+            + check_git_starts(read, listing)
             + check_gv_texts(read, listing))
 
 

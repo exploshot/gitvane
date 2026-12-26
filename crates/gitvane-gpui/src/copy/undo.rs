@@ -144,7 +144,12 @@ pub fn undo_rejection(reason: &UndoRejection) -> String {
             "The branch was kept because undo could not record its deletion.".to_owned()
         }
         UndoRejection::DeletedWithoutUndo { branch, tip } => {
-            format!("{branch} was deleted without an undo step. Its last commit is {tip}.")
+            format!(
+                "{branch} was deleted without an undo step. To restore it, open {}, choose {} and \
+                 create the branch {branch} from {tip}.",
+                super::worktrees_modal::WORKTREES_MODAL_TITLE,
+                super::worktrees_modal::WORKTREES_NEW,
+            )
         }
     };
     sanitize(&text)

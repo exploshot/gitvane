@@ -1650,7 +1650,7 @@ fn push_named_branch_with_checkpoint(
     let remote_name = validated_remote_name(target.remote_name)?;
     let source_branch = target.source_branch;
     let destination_branch = target.destination_branch;
-    let (mut source_ref, mut local_oid, source_is_tag) =
+    let (source_ref, mut local_oid, source_is_tag) =
         resolve_push_source(&repo, source_branch, target.allow_non_branch_source)?;
     if let Some(expected) = target.expected_local_oid
         && expected != local_oid
@@ -1705,10 +1705,7 @@ fn push_named_branch_with_checkpoint(
             .and_then(|object| object.peel_to_commit())
             .map_err(|_| Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() })?
             .id();
-        if commit != local_oid {
-            local_oid = commit;
-            source_ref = commit.to_string();
-        }
+        local_oid = commit;
     }
     let local_oid_text = local_oid.to_string();
     let overwrite_refusal = |observed: Option<Oid>| Error::PushOverwriteRefused {
@@ -1757,10 +1754,8 @@ fn push_named_branch_with_checkpoint(
     }
     let refspec_prefix =
         if target.expected_oid.is_some() { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
-    let upload_source =
-        if target.expected_local_oid.is_some() { &local_oid_text } else { &source_ref };
     let refspec =
-        validated_push_refspec(&format!("{refspec_prefix}{upload_source}:{destination_ref}"))?;
+        validated_push_refspec(&format!("{refspec_prefix}{local_oid_text}:{destination_ref}"))?;
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
     if !target.skip_lfs_push {
         let content = lfs_push::LfsPush {

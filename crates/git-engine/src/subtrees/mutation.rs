@@ -314,6 +314,7 @@ pub fn push_subtree_with_remote(
     let (split, skipped) =
         split_prefix_history(PUSH_OPERATION, prefix, &repo, &head, &prefix_path, checkpoint)?;
     checkpoint()?;
+    let checkpoint: &dyn Fn() -> Result<(), Error> = &phase_checkpoint;
     if networked {
         push_commit_to_url(
             &repo,

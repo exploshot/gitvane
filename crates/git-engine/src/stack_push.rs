@@ -131,6 +131,8 @@ pub fn lease_push_submission_layer(
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?
     {
         Some(remote_path) => {
+            upload_to_path(&repo, &remote, &branch_ref, local_oid)
+                .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
             lease_push_to_filesystem(&repo, &remote_path, &branch_ref, local_oid, expected_oid)
         }
         None => lease_push_over_network(
@@ -244,6 +246,23 @@ fn lease_push_over_network(
                 .with_dispatch_phase(DispatchPhase::PostSend))
         }
     }
+}
+
+fn upload_to_path(
+    repo: &Repository,
+    remote: &Remote<'_>,
+    branch_ref: &str,
+    local_oid: Oid,
+) -> Result<(), Error> {
+    let content = crate::lfs_push::LfsPush {
+        remote_name: remote.name().map_err(|error| git_err(OP_OPEN_FILESYSTEM_REMOTE, error))?,
+        url: push_url(remote)?,
+        destination_ref: branch_ref,
+        tip: local_oid,
+        advertised: None,
+        environment: crate::GitEnvironmentPolicy::ScrubInherited,
+    };
+    crate::lfs_push::upload_before_push(repo, &content, &|| Ok(()))
 }
 
 fn lease_push_to_filesystem(

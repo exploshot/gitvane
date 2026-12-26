@@ -1333,6 +1333,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "ci.rerun",
         "submodule.add",
         "submodule.set-url",
+        "stash.unmark",
     ];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {

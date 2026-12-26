@@ -250,6 +250,9 @@ pub(crate) fn run_step(
     if !merged.conflicts.is_empty() {
         let paths = merged.staged_conflict_paths();
         let mut message = step_message(&commit, &options.action)?;
+        if options.signoff {
+            message = append_signoff(repo, policy, message)?;
+        }
         let comment = conflict_comment_char(repo, &message)?;
         message.extend(conflict_comment(&paths, &comment));
         write_merge_message(repo, &messages::encode_for_commit(repo, message)?)?;
@@ -470,28 +473,56 @@ fn sequenced_message(
     options: &StepOptions<'_>,
 ) -> Result<Vec<u8>, Error> {
     let mut message = step_message(commit, &options.action)?;
-    let mut has_trailer = false;
     if options.record_origin && matches!(options.action, StepAction::Pick { .. }) {
         message = with_trailing_newline(message);
         message.push(b'\n');
         message.extend(format!("(cherry picked from commit {})\n", commit.id()).into_bytes());
-        has_trailer = true;
     }
     if options.signoff {
-        let signature = crate::caller_config::signature(repo, policy, false)
-            .map_err(|error| git_err(OPERATION, error))?;
-        let identity = RawIdentity::from_signature(&signature);
-        message = with_trailing_newline(message);
-        if !has_trailer {
-            message.push(b'\n');
-        }
-        message.extend(b"Signed-off-by: ");
-        message.extend(&identity.name);
-        message.extend(b" <");
-        message.extend(&identity.email);
-        message.extend(b">\n");
+        message = append_signoff(repo, policy, message)?;
     }
     messages::encode_for_commit(repo, message)
+}
+
+pub(super) fn append_signoff(
+    repo: &Repository,
+    policy: GitEnvironmentPolicy,
+    message: Vec<u8>,
+) -> Result<Vec<u8>, Error> {
+    let signature = crate::caller_config::signature(repo, policy, false)
+        .map_err(|error| git_err(OPERATION, error))?;
+    let identity = RawIdentity::from_signature(&signature);
+    let mut trailer = b"Signed-off-by: ".to_vec();
+    trailer.extend(&identity.name);
+    trailer.extend(b" <");
+    trailer.extend(&identity.email);
+    trailer.extend(b">\n");
+    let mut message = with_trailing_newline(message);
+    if message.ends_with(&trailer) {
+        return Ok(message);
+    }
+    if !ends_in_trailers(&message) {
+        message.push(b'\n');
+    }
+    message.extend(trailer);
+    Ok(message)
+}
+
+fn ends_in_trailers(message: &[u8]) -> bool {
+    let body = message.trim_ascii_end();
+    let Some(start) = body.windows(2).rposition(|pair| pair == b"\n\n") else {
+        return false;
+    };
+    let block = &body[start + 2..];
+    let is_trailer = |line: &[u8]| {
+        let key = line.iter().take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'-');
+        let key = key.count();
+        line.starts_with(b"(cherry picked from commit ")
+            || (key > 0 && line.get(key) == Some(&b':'))
+    };
+    let mut lines = block.split(|byte| *byte == b'\n');
+    lines.next().is_some_and(is_trailer)
+        && lines.all(|line| is_trailer(line) || line.first().is_some_and(u8::is_ascii_whitespace))
 }
 
 fn step_commit_draft<'a>(

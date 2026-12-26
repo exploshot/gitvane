@@ -371,6 +371,7 @@ fn engine_rows_disable_push_on_a_detached_head() {
         cherry_picking: false,
         reverting: false,
         open_sequence: None,
+        waiting_step: Listing::Listed(None),
         bisect_states: Vec::new(),
     };
     let rows = repository_engine_rows(Some((Path::new("/work/repo"), &detached)));

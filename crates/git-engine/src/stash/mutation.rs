@@ -8,8 +8,9 @@ use std::time::UNIX_EPOCH;
 
 use git2::build::CheckoutBuilder;
 use git2::{
-    CheckoutNotificationType, Delta, Diff, ErrorCode, Index, IndexEntry, IndexEntryFlag,
-    MergeFileOptions, ObjectType, Oid, Repository, StashApplyOptions, Status, StatusOptions,
+    CheckoutNotificationType, Delta, Diff, ErrorCode, Index, IndexEntry, IndexEntryExtendedFlag,
+    IndexEntryFlag, MergeFileOptions, ObjectType, Oid, Repository, StashApplyOptions, Status,
+    StatusOptions,
 };
 use shared_errors::{Error, IndexMark, StashMutationRefusal};
 use shared_types::{
@@ -25,9 +26,10 @@ use crate::{
         changed_from, has_content, index_entry, marked_changes, replaced_by_folded_name, standing,
     },
     external_filter::{FilterUse, filtered_statuses, with_clean_filters, with_filters},
-    open_change::OpenChange,
-    path_identity::encode,
+    open_change::{IndexLock, OpenChange},
+    path_identity::{decode, encode},
     repository::{git_err, open_repository},
+    status::SparsePatterns,
     worktree_update::changes as checkout_changes,
 };
 
@@ -61,6 +63,8 @@ const STASH_BASE_PARENT: usize = 0;
 const STASH_INDEX_PARENT: usize = 1;
 const STASH_UNTRACKED_PARENT: usize = 2;
 const MERGED_INDEX_STAGE: i32 = 0;
+const UNMARK_OPERATION: &str = "clear_index_marks";
+const NOT_MARKED: &str = "this file carries no mark to clear";
 const REINSTATE_CONFLICT_PATHS_EMPTY: &str =
     "reinstate-index conflict reported but no differing stash path was found";
 const OVERWRITTEN_LOCAL_CHANGES: Status = Status::WT_MODIFIED
@@ -119,22 +123,69 @@ fn refuse_whole_save_losses(
 
 fn require_marked_files_unchanged(repository: &Repository, index: &Index) -> Result<(), Error> {
     let changed = marked_changes(repository, index)?;
-    let assumed: BTreeSet<_> = index
-        .iter()
-        .filter(|entry| entry.flags & IndexEntryFlag::VALID.bits() != 0)
-        .map(|entry| entry.path)
-        .collect();
-    let (assumed, skipped): (Vec<_>, Vec<_>) =
-        changed.iter().partition(|path| assumed.contains(*path));
-    let (mark, paths) = match assumed.is_empty() {
-        true => (IndexMark::SkipWorktree, skipped),
-        false => (IndexMark::AssumeUnchanged, assumed),
-    };
-    if paths.is_empty() {
-        return Ok(());
+    let sparse = SparsePatterns::read(repository, index)?;
+    for mark in [IndexMark::AssumeUnchanged, IndexMark::SkipWorktree, IndexMark::SparseCheckout] {
+        let paths: Vec<_> = changed
+            .iter()
+            .filter(|path| {
+                merged_entry(index, path)
+                    .is_some_and(|entry| index_mark(&entry, &sparse) == Some(mark))
+            })
+            .map(|path| encode(path))
+            .collect();
+        if !paths.is_empty() {
+            let refusal = StashMutationRefusal::MarkedFilesChanged { mark, paths };
+            return Err(refused(SAVE_OPERATION, refusal));
+        }
     }
-    let paths = paths.into_iter().map(|path| encode(path)).collect();
-    Err(refused(SAVE_OPERATION, StashMutationRefusal::MarkedFilesChanged { mark, paths }))
+    Ok(())
+}
+
+fn merged_entry(index: &Index, path: &[u8]) -> Option<IndexEntry> {
+    index
+        .get_path(Path::new(OsStr::from_bytes(path)), MERGED_INDEX_STAGE)
+        .filter(|entry| entry.path == path)
+}
+
+fn index_mark(entry: &IndexEntry, sparse: &SparsePatterns) -> Option<IndexMark> {
+    if entry.flags & IndexEntryFlag::VALID.bits() != 0 {
+        return Some(IndexMark::AssumeUnchanged);
+    }
+    if entry.flags_extended & IndexEntryExtendedFlag::SKIP_WORKTREE.bits() == 0 {
+        return None;
+    }
+    if sparse.is_configured() && !sparse.contains(&entry.path) {
+        Some(IndexMark::SparseCheckout)
+    } else {
+        Some(IndexMark::SkipWorktree)
+    }
+}
+
+pub fn clear_index_marks(repo_path: &str, paths: &[String]) -> Result<(), Error> {
+    let repository = open_repository(repo_path)?;
+    let (mut index, lock) = IndexLock::take(&repository, UNMARK_OPERATION)?;
+    let sparse = SparsePatterns::read(&repository, &index)?;
+    for path in paths {
+        let raw = decode(path)?;
+        let marked = merged_entry(&index, &raw)
+            .and_then(|entry| index_mark(&entry, &sparse).map(|mark| (entry, mark)));
+        let Some((mut entry, mark)) = marked else {
+            return Err(Error::Validation { reason: format!("{NOT_MARKED}: {path}") });
+        };
+        match mark {
+            IndexMark::AssumeUnchanged => entry.flags &= !IndexEntryFlag::VALID.bits(),
+            IndexMark::SkipWorktree => {
+                entry.flags_extended &= !IndexEntryExtendedFlag::SKIP_WORKTREE.bits();
+            }
+            IndexMark::SparseCheckout => {
+                let paths = vec![path.clone()];
+                let refusal = StashMutationRefusal::MarkedFilesChanged { mark, paths };
+                return Err(refused(UNMARK_OPERATION, refusal));
+            }
+        }
+        index.add(&entry).map_err(|err| git_err(UNMARK_OPERATION, err))?;
+    }
+    lock.commit().map_err(|err| git_err(UNMARK_OPERATION, err))
 }
 
 fn encoded(paths: &BTreeSet<Vec<u8>>) -> Vec<String> {

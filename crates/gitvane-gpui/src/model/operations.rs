@@ -7,7 +7,8 @@ use shared_types::{
     BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview,
     BranchIntegrationRequest, BranchIntegrationSession, BranchIntegrationSettings, BranchRef,
     CommitOutcome, IntegrationLeftover, MergeRecoveryToken, MergeStatus, RebaseAction,
-    RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase, SwitchReturnOutcome,
+    RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase, RebaseStepMessage,
+    SwitchReturnOutcome,
 };
 use workspace_runtime::mutations::{HeadState, MutationOperation, MutationResult};
 
@@ -552,6 +553,15 @@ impl OperationPlan {
         }
         self
     }
+
+    pub fn with_step_message(mut self, written: Option<RebaseStepMessage>) -> Self {
+        for operation in &mut self.operations {
+            if let MutationOperation::ContinueNativeRebase { message } = operation {
+                message.clone_from(&written);
+            }
+        }
+        self
+    }
 }
 
 pub fn integration_leftover(result: &MutationResult) -> Option<&IntegrationLeftover> {
@@ -599,7 +609,7 @@ pub fn finish_plan(
             copy::ABORT_FAILED,
         ),
         (OperationKind::Rebase, OperationAction::Continue) => (
-            MutationOperation::ContinueNativeRebase {},
+            MutationOperation::ContinueNativeRebase { message: None },
             copy::JOB_CONTINUING,
             copy::CONTINUE_FAILED,
         ),

@@ -1079,3 +1079,47 @@ fn a_file_edited_after_it_was_written_shows_as_changed() {
     let status = Repository::open(root).unwrap().status_file(Path::new("a.txt")).unwrap();
     assert!(status.contains(git2::Status::WT_MODIFIED), "{status:?}");
 }
+
+#[test]
+fn clearing_a_mark_lets_the_stash_take_the_change_but_a_sparse_mark_stays() {
+    let fixture = Fixture::new();
+    let root = fixture.directory.path();
+    let save = || git_engine::save_stash(&fixture.path_argument(), &save_request());
+    let clear =
+        || git_engine::clear_index_marks(&fixture.path_argument(), &[README_FILE.to_owned()]);
+    let listed = || test_support::git(root, &["ls-files", "-v", README_FILE]);
+    test_support::write_and_stage(&fixture.repository, UNTRACKED_FILE, UNTRACKED_BODY);
+    assert!(clear().is_err());
+
+    for flag in ["--assume-unchanged", "--skip-worktree"] {
+        test_support::git(root, &["update-index", flag, README_FILE]);
+        clear().unwrap();
+        assert!(listed().starts_with('H'), "{flag}");
+    }
+
+    test_support::git(root, &["config", "core.sparseCheckout", "true"]);
+    std::fs::create_dir_all(root.join(".git/info")).unwrap();
+    std::fs::write(root.join(".git/info/sparse-checkout"), "/elsewhere\n").unwrap();
+    test_support::git(root, &["update-index", "--skip-worktree", README_FILE]);
+    fixture.overwrite_readme(WORKTREE_BODY);
+    for error in [save().unwrap_err(), clear().unwrap_err()] {
+        assert!(
+            matches!(
+                &error,
+                Error::StashMutationRefused {
+                    reason: StashMutationRefusal::MarkedFilesChanged {
+                        mark: IndexMark::SparseCheckout,
+                        ..
+                    },
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+    }
+    let index = Repository::open(root).unwrap().index().unwrap();
+    let entry = index.get_path(Path::new(README_FILE), 0).unwrap();
+    let sparse = git2::IndexEntryExtendedFlag::SKIP_WORKTREE.bits();
+    assert_eq!(entry.flags_extended & sparse, sparse);
+    assert_eq!(fixture.read_readme(), WORKTREE_BODY);
+}

@@ -211,7 +211,7 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
             branches: git_engine::undo_rebase_branches(path, Some(upstream_oid))?,
             ..head_scope(UndoKind::Rebase, NO_LABEL)
         }),
-        MutationOperation::ContinueNativeRebase {}
+        MutationOperation::ContinueNativeRebase { .. }
         | MutationOperation::SkipNativeRebase {}
         | MutationOperation::AbortNativeRebase { .. }
         | MutationOperation::AbortRebase { .. }
@@ -367,7 +367,8 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
         | MutationOperation::SetSubmoduleUrl { .. }
         | MutationOperation::UpdateSubmoduleToRecordedCommit { .. }
         | MutationOperation::RemoveSubmodule { .. }
-        | MutationOperation::CheckoutSubmoduleCommit { .. } => None,
+        | MutationOperation::CheckoutSubmoduleCommit { .. }
+        | MutationOperation::ClearIndexMarks { .. } => None,
     })
 }
 

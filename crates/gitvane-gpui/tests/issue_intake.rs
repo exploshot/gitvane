@@ -387,7 +387,9 @@ fn jira_preview_decodes_real_pixels_and_rejects_mislabeled_data() {
 
 #[test]
 fn a_stored_issue_detail_shows_with_its_age_and_is_still_asked_for_again() {
-    let mut model = mentioned_with_first_page("next");
+    let mut model = loaded(true);
+    let (listed, _) = model.begin_provider().expect("provider listing");
+    model.apply_provider(listed, provider_batch(&[1], None), false);
     let index = model.index_of(&hover_key("gh", "#1")).expect("provider row");
     let (generation, _, number) = model.begin_provider_detail(index).expect("first detail load");
     let mut stored = provider_batch(&[number], None).expect("page").1.items.remove(0);
@@ -411,7 +413,6 @@ fn a_stored_issue_detail_shows_with_its_age_and_is_still_asked_for_again() {
 #[test]
 fn a_stored_detail_opened_again_after_another_keeps_its_age_and_is_asked_again() {
     let mut model = loaded(true);
-    model.set_scope(IssueFilter::Mentioned);
     let (listed, _) = model.begin_provider().expect("provider listing");
     model.apply_provider(listed, provider_batch(&[1, 2], None), false);
     let open = |model: &mut IssuesModel, id: &str, fetched: i64| {

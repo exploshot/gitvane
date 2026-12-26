@@ -7,7 +7,7 @@ const OPERATION: &str = "rebase_todo";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Command {
     Pick(String),
-    NeedsEditor,
+    Edited(Box<Command>),
     Edit(String),
     Squash(String),
     Fixup { revision: String, replace_message: bool },
@@ -55,10 +55,7 @@ fn parse_command(text: &str) -> Result<Command, Error> {
     };
     Ok(match name {
         "pick" | "p" => Command::Pick(revision()?),
-        "reword" | "r" => {
-            revision()?;
-            Command::NeedsEditor
-        }
+        "reword" | "r" => Command::Edited(Box::new(Command::Pick(revision()?))),
         "edit" | "e" => Command::Edit(revision()?),
         "squash" | "s" => Command::Squash(revision()?),
         "fixup" | "f" => {
@@ -72,11 +69,8 @@ fn parse_command(text: &str) -> Result<Command, Error> {
             if revision.starts_with('-') || revision.contains('\0') {
                 return Err(invalid(text.to_owned()));
             }
-            if edited.is_some() {
-                Command::NeedsEditor
-            } else {
-                Command::Fixup { revision: revision.to_owned(), replace_message }
-            }
+            let step = Command::Fixup { revision: revision.to_owned(), replace_message };
+            if edited.is_some() { Command::Edited(Box::new(step)) } else { step }
         }
         "drop" | "d" => {
             revision()?;
@@ -114,10 +108,8 @@ fn parse_merge(rest: &str) -> Result<Command, Error> {
     {
         return Err(invalid(rest.to_owned()));
     }
-    if option.as_deref() == Some("-c") {
-        return Ok(Command::NeedsEditor);
-    }
-    Ok(Command::Merge { original, heads, subject: subject.map(str::to_owned) })
+    let step = Command::Merge { original, heads, subject: subject.map(str::to_owned) };
+    Ok(if option.as_deref() == Some("-c") { Command::Edited(Box::new(step)) } else { step })
 }
 
 fn one_argument(rest: &str) -> Result<String, Error> {

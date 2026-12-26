@@ -233,7 +233,7 @@ fn in_progress_actions_map_to_the_matching_operation() {
             (
                 OperationKind::Rebase,
                 OperationAction::Continue,
-                MutationOperation::ContinueNativeRebase {},
+                MutationOperation::ContinueNativeRebase { message: None },
             ) | (
                 OperationKind::Rebase,
                 OperationAction::Skip,
@@ -853,7 +853,7 @@ fn only_finishing_the_shown_conflict_target_closes_it() {
     assert!(!ends_conflicts(&merge, repository, repository, &scope));
     assert!(ends_conflicts(&merge, repository, repository, &ConflictScope::Repository));
     assert!(!ends_conflicts(&merge, repository, worktree, &ConflictScope::Repository));
-    let native = MutationOperation::ContinueNativeRebase {};
+    let native = MutationOperation::ContinueNativeRebase { message: None };
     let scope = ConflictScope::Worktree(worktree.to_owned());
     assert!(!ends_conflicts(&native, repository, repository, &scope));
     assert!(ends_conflicts(&native, repository, worktree, &scope));
@@ -1296,6 +1296,73 @@ fn keeping_markers_does_not_resolve_an_integration_a_second_time() {
     };
     assert!(
         matches!(plan.operations.as_slice(), [MutationOperation::KeepConflictMarkers { .. }]),
+        "{:?}",
+        plan.operations
+    );
+}
+
+#[test]
+fn a_stash_stopped_by_a_marked_file_offers_to_clear_the_mark_and_repeat() {
+    let operations = [MutationOperation::SaveStash {
+        request: shared_types::StashSaveRequest {
+            message: None,
+            include_untracked: false,
+            keep_index: false,
+            paths: Vec::new(),
+        },
+    }];
+    let refusal = |mark| Error::StashMutationRefused {
+        operation: "save_stash",
+        reason: shared_errors::StashMutationRefusal::MarkedFilesChanged {
+            mark,
+            paths: vec!["a.txt".to_owned()],
+        },
+    };
+    let asked = |mark| {
+        gitvane_gpui::model::save_required_plan(
+            &refusal(mark),
+            "job",
+            "failure",
+            &operations,
+            "/repository".into(),
+        )
+    };
+
+    let prompt = asked(shared_errors::IndexMark::AssumeUnchanged).expect("an offer");
+
+    let gitvane_gpui::model::DiscardRetry::Plan(plan) = prompt.retry else {
+        panic!("a plan must be retried");
+    };
+    assert!(
+        matches!(
+            plan.operations.as_slice(),
+            [
+                MutationOperation::ClearIndexMarks { paths },
+                MutationOperation::SaveStash { .. },
+            ] if paths == &["a.txt".to_owned()]
+        ),
+        "{:?}",
+        plan.operations
+    );
+    assert!(asked(shared_errors::IndexMark::SparseCheckout).is_none());
+}
+
+#[test]
+fn a_commit_draft_never_reaches_a_rebase_continue() {
+    let plan = gitvane_gpui::model::finish_plan(
+        gitvane_gpui::model::OperationKind::Rebase,
+        gitvane_gpui::model::OperationAction::Continue,
+        None,
+    )
+    .expect("a rebase continues");
+
+    let plan = plan.with_merge_message(Some("draft".to_owned())).with_step_message(None);
+
+    assert!(
+        matches!(
+            plan.operations.as_slice(),
+            [MutationOperation::ContinueNativeRebase { message: None }]
+        ),
         "{:?}",
         plan.operations
     );

@@ -360,9 +360,10 @@ pub use merge_recovery::{
     abort_merge_recovery, discard_merge_recovery, merge_recovery_state, resume_merge,
 };
 pub use native_rebase::{
-    abort_native_rebase, abort_native_rebase_keeping, continue_native_rebase,
-    require_no_ignored_collision, run_native_rebase, run_native_rebase_alone,
-    run_native_rebase_onto, skip_native_rebase,
+    REBASE_MESSAGE_REQUIRED, abort_native_rebase, abort_native_rebase_keeping,
+    continue_native_rebase, continue_native_rebase_with_message, require_no_ignored_collision,
+    run_native_rebase, run_native_rebase_alone, run_native_rebase_onto, skip_native_rebase,
+    waiting_rebase_step,
 };
 pub use object_inspection::{ObjectRead, read_object};
 pub use overlap::{
@@ -469,8 +470,8 @@ pub use staging::{
     unstage_hunk,
 };
 pub use stash::{
-    StashShowConfig, apply_stash, drop_stash, list_stashes, pop_stash, save_stash,
-    stash_apply_would_conflict, stash_show_config, stash_show_patch,
+    StashShowConfig, apply_stash, clear_index_marks, drop_stash, list_stashes, pop_stash,
+    save_stash, stash_apply_would_conflict, stash_show_config, stash_show_patch,
 };
 pub use status::{
     InProgressOperations, MAX_STATUS_SNAPSHOT_HASH_BYTES, MAX_STATUS_SNAPSHOT_PATHS, OpenSequence,

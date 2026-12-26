@@ -73,6 +73,10 @@ pub const CONFLICT_MARKERS_WARNING: &str =
     "These files still contain conflict marker lines. Go on only if they belong there.";
 pub const CONFLICT_MARKERS_CONFIRM: &str = "Keep the markers";
 pub const CONFLICT_MARKERS_SUBJECT: &str = "Files with marker lines";
+pub const MARKED_FILES_TITLE: &str = "Marked files have changes";
+pub const MARKED_FILES_WARNING: &str = "Clearing the mark makes these files show as changed again and stashes them. If the stash \
+     then fails, the mark stays cleared.";
+pub const MARKED_FILES_CONFIRM: &str = "Clear the mark and stash";
 pub const INTEGRATION_CONFLICTED: &str = "Stopped on conflicts";
 pub const INTEGRATION_APPLIED: &str = "Branches integrated";
 

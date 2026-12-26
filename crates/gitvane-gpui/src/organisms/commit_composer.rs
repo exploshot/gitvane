@@ -229,6 +229,7 @@ fn toggle_row(
 pub fn commit_composer(
     summary: TextInput,
     description: TextInput,
+    step: Option<TextInput>,
     author: AuthorFields,
     props: &CommitComposer,
     handlers: ComposerHandlers,
@@ -339,7 +340,10 @@ pub fn commit_composer(
                 !props.committing && (props.amend_available || props.amend),
                 on_amend,
             ))
-            .child(message_box(summary, description, counter))
+            .child(match step {
+                Some(step) => step.into_any_element(),
+                None => message_box(summary, description, counter).into_any_element(),
+            })
             .children((props.amend_state == AmendState::Moved).then(|| {
                 text_action(
                     COMPOSER_RETARGET_ID,

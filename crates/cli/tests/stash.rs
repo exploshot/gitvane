@@ -382,3 +382,20 @@ fn save_with_a_folder_stashes_every_changed_file_below_it() {
     assert_eq!(std::fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), DIRTY_CONTENT);
     assert_eq!(stash_count(&fixture), 1);
 }
+
+#[test]
+fn a_stash_refused_for_a_marked_file_goes_through_after_unmark() {
+    let fixture = configured();
+    test_support::git(&fixture.path, &["update-index", "--assume-unchanged", TRACKED]);
+    dirty(&fixture, DIRTY_CONTENT);
+    std::fs::write(fixture.path.join(UNTRACKED_FILE), UNTRACKED_BODY).unwrap();
+    let refused = gv_in(&fixture.path, ["stash", "save", "-u"]);
+    assert!(!refused.status.success());
+
+    let (exit, reply) = json_in(&fixture.path, ["stash", "unmark", TRACKED]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "stash.unmark", "clearIndexMarks");
+    save(&fixture, "after");
+
+    assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), CLEAN_CONTENT.as_bytes());
+}

@@ -20,6 +20,9 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const LIST_ABOUT: &str = "List stashes";
 const SAVE_ABOUT: &str = "Save the working tree to a new stash";
+const UNMARK_ABOUT: &str = "Clear the assume-unchanged or skip-worktree mark of the named files";
+const UNMARK_PATHS_HELP: &str = "Files whose mark a refused stash named";
+const UNMARK_COMMAND: &str = "stash.unmark";
 const APPLY_ABOUT: &str = "Apply a stash without removing it";
 const POP_ABOUT: &str = "Apply a stash and remove it";
 const DROP_ABOUT: &str = "Remove a stash without applying it";
@@ -69,6 +72,11 @@ pub enum StashCommand {
         #[arg(help = "Stash only these files and the changed files below these folders", last = true, value_parser = crate::parse_text)]
         paths: Vec<String>,
     },
+    #[command(about = UNMARK_ABOUT)]
+    Unmark {
+        #[arg(help = UNMARK_PATHS_HELP, required = true, value_parser = crate::parse_text)]
+        paths: Vec<String>,
+    },
     #[command(about = APPLY_ABOUT)]
     Apply {
         #[arg(help = "Stash index or reference (defaults to latest)", value_parser = crate::parse_text)]
@@ -103,6 +111,7 @@ pub async fn run(command: StashCommand, target: &Target) -> Result<Output, Failu
         StashCommand::Save { message, include_untracked, paths } => {
             save(target, message, include_untracked, &paths).await
         }
+        StashCommand::Unmark { paths } => unmark(target, &paths).await,
         StashCommand::Apply { entry } => apply(target, entry.as_deref()).await,
         StashCommand::Pop { entry } => pop(target, entry.as_deref()).await,
         StashCommand::Drop { entry } => drop_stash(target, entry.as_deref()).await,
@@ -130,6 +139,15 @@ async fn save(
     let result = target.mutate(MutationOperation::SaveStash { request }).await?;
     expect_mutation!(&result, SaveStash(entry), SAVE_COMMAND);
     Output::new(SAVE_COMMAND, &result, views::stash_saved(entry))
+}
+
+async fn unmark(target: &Target, paths: &[String]) -> Result<Output, Failure> {
+    let paths =
+        paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
+    let text = format!("cleared the mark of {}\n", paths.join(", "));
+    let result = target.mutate(MutationOperation::ClearIndexMarks { paths }).await?;
+    expect_mutation!(&result, ClearIndexMarks(_), UNMARK_COMMAND);
+    Output::new(UNMARK_COMMAND, &result, text)
 }
 
 async fn apply(target: &Target, reference: Option<&str>) -> Result<Output, Failure> {

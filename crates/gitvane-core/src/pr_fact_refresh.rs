@@ -51,6 +51,7 @@ pub(crate) fn read_only_repository(
 
 pub const SIGN_IN_REJECTED_CODE: &str = "authentication";
 pub const ACCESS_DENIED_CODE: &str = "provider_permission_denied";
+pub const APP_BLOCKED_CODE: &str = "provider_app_blocked";
 pub const UNAUTHORIZED_STATUS: u16 = 401;
 pub const FORBIDDEN_STATUS: u16 = 403;
 
@@ -58,9 +59,7 @@ pub fn sync_error_code(error: &Error) -> &'static str {
     match error {
         Error::ProviderResponse { status_code: UNAUTHORIZED_STATUS, .. } => SIGN_IN_REJECTED_CODE,
         Error::ProviderResponse { status_code: FORBIDDEN_STATUS, .. } => ACCESS_DENIED_CODE,
-        Error::ProviderSignOnRequired { .. } | Error::ProviderAppBlocked { .. } => {
-            ACCESS_DENIED_CODE
-        }
+        Error::ProviderSignOnRequired { .. } => ACCESS_DENIED_CODE,
         _ => error.code(),
     }
 }

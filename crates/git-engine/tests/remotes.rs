@@ -1463,3 +1463,74 @@ fn a_push_applies_a_push_rule_that_matches_its_own_result_once() {
     .unwrap();
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), tip);
 }
+
+const RENAME_FIXTURE_NO_NEWLINE: &str = "remotes-rename-no-newline";
+const RENAME_FIXTURE_CASE_QUOTED: &str = "remotes-rename-case-quoted";
+const RENAME_OLD_REMOTE: &str = "origin";
+const RENAME_NEW_REMOTE: &str = "upstream";
+const RENAME_SOURCE_FETCH_REFSPEC: &str = "+refs/heads/*:refs/remotes/origin/*";
+const RENAME_RELOCATED_FETCH_REFSPEC: &str = "+refs/heads/*:refs/remotes/upstream/*";
+const RENAME_SOURCE_URL: &str = "https://example.test/repo.git";
+
+// NGG-4248 F6(a): a remote section ending the config file with no final
+// newline must not merge the relocated fetch line onto the url line.
+#[test]
+fn remote_rename_adds_a_missing_newline_before_relocating_fetch() {
+    let fixture = common::init_repo(RENAME_FIXTURE_NO_NEWLINE);
+    let config_path = fixture.repo.path().join("config");
+    let mut config = fs::OpenOptions::new().append(true).open(&config_path).unwrap();
+    config
+        .write_all(
+            format!(
+                "\n[remote \"{RENAME_OLD_REMOTE}\"]\n\tfetch = {RENAME_SOURCE_FETCH_REFSPEC}\n\turl = {RENAME_SOURCE_URL}"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    git_engine::rename_remote(
+        fixture.path(),
+        RENAME_OLD_REMOTE,
+        RENAME_NEW_REMOTE,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let config = git2::Config::open(&config_path).unwrap();
+    assert_eq!(
+        config.get_string(&format!("remote.{RENAME_NEW_REMOTE}.url")).unwrap(),
+        RENAME_SOURCE_URL,
+        "the url value must stay intact when the file had no trailing newline"
+    );
+    assert_eq!(
+        config.get_string(&format!("remote.{RENAME_NEW_REMOTE}.fetch")).unwrap(),
+        RENAME_RELOCATED_FETCH_REFSPEC,
+    );
+}
+
+// NGG-4248 F6(b): git parses a differently cased key and a quoted,
+// commented value; the rename must match the same way, not the raw text.
+#[test]
+fn remote_rename_matches_a_quoted_commented_differently_cased_fetch_key() {
+    let fixture = common::init_repo(RENAME_FIXTURE_CASE_QUOTED);
+    let config_path = fixture.repo.path().join("config");
+    let mut config = fs::OpenOptions::new().append(true).open(&config_path).unwrap();
+    config
+        .write_all(
+            format!(
+                "\n[remote \"{RENAME_OLD_REMOTE}\"]\n\turl = {RENAME_SOURCE_URL}\n\tFetch = \"{RENAME_SOURCE_FETCH_REFSPEC}\" ; mirrors {RENAME_OLD_REMOTE}\n"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    git_engine::rename_remote(
+        fixture.path(),
+        RENAME_OLD_REMOTE,
+        RENAME_NEW_REMOTE,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let config = git2::Config::open(&config_path).unwrap();
+    assert_eq!(
+        config.get_string(&format!("remote.{RENAME_NEW_REMOTE}.fetch")).unwrap(),
+        RENAME_RELOCATED_FETCH_REFSPEC,
+    );
+}

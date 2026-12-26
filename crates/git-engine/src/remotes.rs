@@ -595,27 +595,36 @@ fn relocate_fetch_updates(body: &str, updates: &[(String, String)]) -> String {
     let mut kept = String::with_capacity(body.len());
     let mut appended = Vec::new();
     for line in body.split_inclusive('\n') {
-        let trimmed = line.trim_start();
-        let matched = trimmed
-            .strip_prefix(FETCH_CONFIG_KEY)
-            .map(str::trim_start)
-            .and_then(|rest| rest.strip_prefix('='))
-            .and_then(|rest| {
-                let value = rest.trim_end_matches('\n').trim();
-                updates.iter().find(|(old_value, _)| value == old_value.as_str())
-            });
+        let matched = fetch_value_in_line(line)
+            .and_then(|parsed| updates.iter().find(|(old_value, _)| *old_value == parsed));
         match matched {
             Some((_, new_value)) => {
+                let trimmed = line.trim_start();
                 let indent = &line[..line.len() - trimmed.len()];
                 appended.push(format!("{indent}{FETCH_CONFIG_KEY} = {new_value}\n"));
             }
             None => kept.push_str(line),
         }
     }
+    // NGG-4248 F6: the matched lines were cut out above; without their own
+    // trailing newline (a last line with none at end of file), appending
+    // would run the next value onto the same line.
+    if !appended.is_empty() && !kept.is_empty() && !kept.ends_with('\n') {
+        kept.push('\n');
+    }
     for line in &appended {
         kept.push_str(line);
     }
     kept
+}
+
+// git parses the key case-insensitively and may see the value quoted or
+// followed by a comment; reuse its own parser instead of comparing raw
+// text, so a rename still finds the refspec to move. See NGG-4248 F6.
+fn fetch_value_in_line(line: &str) -> Option<String> {
+    let text = format!("[remote \"gitvanesectionmarker\"]\n{}\n", line.trim_end_matches('\n'));
+    let config = git2::Config::create_from_str(&text).ok()?;
+    config.get_string("remote.gitvanesectionmarker.fetch").ok()
 }
 
 fn remote_section_header_end(text: &str) -> Result<usize, Error> {

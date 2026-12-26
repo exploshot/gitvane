@@ -333,7 +333,7 @@ const AUTHORIZED_CONFLICT_TOOLS: [&str; 2] = ["agent.conflict.dispatch", "agent.
 const PATH_INSPECTION_TOOLS: [&str; 2] = ["repo.path.canonicalize", "repo.path.probe"];
 const AUTHORIZED_RETENTION_TOOL: &str = "agent.model.retention.set";
 const EXECUTABLE_PARENT_TOOL: &str = "graph";
-const EXCLUDED_REPOSITORY_TOOLS: [&str; 10] = [
+const EXCLUDED_REPOSITORY_TOOLS: [&str; 11] = [
     "repo.open",
     "repo.recent.set",
     "repo.recent.remove",

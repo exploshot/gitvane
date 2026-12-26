@@ -1575,6 +1575,7 @@ pub const CONTEXT_SLUG_ADD_NOTE: &str = "add-note";
 pub const CONTEXT_SLUG_FILE_NOTES: &str = "file-notes";
 pub const CONTEXT_SLUG_INSPECT_WORKTREE: &str = "inspect-worktree";
 pub const CONTEXT_SLUG_OPEN_WORKTREE_TAB: &str = "open-worktree-tab";
+pub const CONTEXT_SLUG_OPEN_WORKTREE_TERMINAL: &str = "open-worktree-terminal";
 pub const CONTEXT_SLUG_REMOVE_WORKTREE: &str = "remove-worktree";
 pub const CONTEXT_SLUG_REMOVE_WORKTREE_WITH_BRANCH: &str = "remove-worktree-with-branch";
 pub const CONTEXT_SLUG_LOCK_WORKTREE: &str = "lock-worktree";
@@ -2623,6 +2624,7 @@ pub const AGENT_RUN_MISSING_SELECTOR: &str = "agent-run-missing";
 pub const AGENT_RUN_ARTIFACT_LOAD_MORE_ID: &str = "agent-run-artifact-load-more";
 pub const AGENT_RUN_HISTORY_LOAD_MORE_ID: &str = "agent-run-history-load-more";
 pub const AGENT_RUN_OPEN_WORKTREE_ID: &str = "agent-run-open-worktree";
+pub const AGENT_RUN_OPEN_TERMINAL_ID: &str = "agent-run-open-terminal";
 pub const AGENT_RUN_CHANGE_AGENT_ACCESS_ID: &str = "agent-run-change-agent-access";
 
 prefixed_id!(agent_run_artifact_id, AGENT_RUN_ARTIFACT_PREFIX = "agent-run-artifact-", &str);

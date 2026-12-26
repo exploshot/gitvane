@@ -29,6 +29,7 @@ use super::{
 };
 use crate::copy;
 use crate::element_ids as ids;
+use crate::model::AgentFolders;
 use crate::model::NoteLine;
 use crate::shortcuts::{
     MOVE_COMMIT_DOWN_ID, MOVE_COMMIT_UP_ID, STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID,
@@ -191,7 +192,15 @@ impl ContextTarget {
             locked: worktree.locked,
             current: worktree.is_current,
             available,
+            terminal: true,
         })
+    }
+
+    pub fn offering_terminal(mut self, folders: &AgentFolders) -> Self {
+        if let Self::Worktree { path, terminal, .. } = &mut self {
+            *terminal = folders.allows_terminal(Path::new(path));
+        }
+        self
     }
 
     fn ref_context(&self) -> Option<(&BranchRef, &BranchContext)> {
@@ -283,6 +292,7 @@ pub enum ContextTarget {
         locked: bool,
         current: bool,
         available: bool,
+        terminal: bool,
     },
     Sections(SidebarLayout),
     Saved(SavedKind, SavedRow),
@@ -380,6 +390,10 @@ super::enum_metadata! {
         CreatePatch => (copy::MENU_CREATE_PATCH, ids::CONTEXT_SLUG_CREATE_PATCH),
         InspectWorktree => (copy::MENU_INSPECT_WORKTREE, ids::CONTEXT_SLUG_INSPECT_WORKTREE),
         OpenWorktreeTab => (copy::MENU_OPEN_WORKTREE_TAB, ids::CONTEXT_SLUG_OPEN_WORKTREE_TAB),
+        OpenWorktreeTerminal => (
+            copy::MENU_OPEN_WORKTREE_TERMINAL,
+            ids::CONTEXT_SLUG_OPEN_WORKTREE_TERMINAL,
+        ),
         RemoveWorktree => (copy::MENU_REMOVE_WORKTREE, ids::CONTEXT_SLUG_REMOVE_WORKTREE),
         RemoveWorktreeWithBranch => (
             copy::MENU_REMOVE_WORKTREE_WITH_BRANCH,
@@ -619,6 +633,7 @@ pub enum ContextEffect {
     AddNote(NoteLine),
     InspectWorktree(String),
     OpenWorktreeTab(usize),
+    OpenWorktreeTerminal(String),
     RemoveWorktree { index: usize, with_branch: bool },
     CompareWorktree { path: String, target: String },
     RunAgentOnWorktree(TaskBase),
@@ -787,7 +802,13 @@ const FILE_GROUPS: &[&[Group]] = &[&[
     &[C::PurgeHistory],
 ]];
 const WORKTREE_GROUPS: &[Group] = &[
-    &[C::InspectWorktree, C::OpenWorktreeTab, C::CompareWorktree, C::RunAgentHere],
+    &[
+        C::InspectWorktree,
+        C::OpenWorktreeTab,
+        C::OpenWorktreeTerminal,
+        C::CompareWorktree,
+        C::RunAgentHere,
+    ],
     &[C::LockWorktree, C::UnlockWorktree],
     &[C::RemoveWorktree, C::RemoveWorktreeWithBranch],
 ];
@@ -844,7 +865,8 @@ fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
 
 fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
     match (target, command) {
-        (ContextTarget::Tag(_, None), C::PushTag) => true,
+        (ContextTarget::Tag(_, None), C::PushTag)
+        | (ContextTarget::Worktree { terminal: false, .. }, C::OpenWorktreeTerminal) => true,
         (ContextTarget::Worktree { available: false, .. }, command) => {
             !matches!(command, C::UnlockWorktree)
         }
@@ -1316,6 +1338,9 @@ fn effect_on_mainline(
         }
         (ContextTarget::Worktree { path, branch, .. }, C::RunAgentHere) => {
             ContextEffect::RunAgentOnWorktree(TaskBase::new(path, branch.clone()))
+        }
+        (ContextTarget::Worktree { path, .. }, C::OpenWorktreeTerminal) => {
+            ContextEffect::OpenWorktreeTerminal(path.clone())
         }
         (ContextTarget::Worktree { index, .. }, C::OpenWorktreeTab) => {
             ContextEffect::OpenWorktreeTab(*index)

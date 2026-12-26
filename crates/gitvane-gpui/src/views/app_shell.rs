@@ -46,16 +46,16 @@ use crate::messages::{
     deliver_from_task,
 };
 use crate::model::{
-    ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, FirstRun, HighlightStep,
-    HostLookupReports, LocalPullRequestGroup, ManagedPage, MergeShortcutKind, PaletteAction,
-    RemoteHealth, RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice,
+    AgentFolders, ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, FirstRun,
+    HighlightStep, HostLookupReports, LocalPullRequestGroup, ManagedPage, MergeShortcutKind,
+    PaletteAction, RemoteHealth, RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice,
     RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes,
     ReviewSideTab, ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind,
     SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField,
     SourceForm, SourceKind, SourceState, SplitDrag, SplitSide, TabDrag, TabEntry, TabKey, TabModel,
-    TabRect, TabStatus, TaskBase, TerminalEndReason, TerminalOpenRequest, TerminalPanelAction,
-    TerminalTab, TerminalTabId, TerminalTabStatus, TerminalTabs, UnsavedWork, WizardStep,
-    default_clone_folder, is_browsable, local_listing_error, repository_display,
+    TabRect, TabStatus, TaskBase, TerminalEndReason, TerminalFolder, TerminalOpenRequest,
+    TerminalPanelAction, TerminalTab, TerminalTabId, TerminalTabStatus, TerminalTabs, UnsavedWork,
+    WizardStep, default_clone_folder, is_browsable, local_listing_error, repository_display,
     terminal_palette_colors, unavailable_line, unavailable_reason, without_credentials,
 };
 use crate::molecules::{
@@ -92,8 +92,8 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::{
     AccountsRestored, AccountsSettingsRequested, AgentSetupRequested, AgentSetupSettingsRequested,
-    AgentWorktreeRequested, AgentsView, AiHelpSettingsChanged, AppUpdates, ChecksRequested,
-    DashboardEvent, DashboardView, FeedbackView, ForgeCloneEvent, ForgeCloneView,
+    AgentTerminalRequested, AgentWorktreeRequested, AgentsView, AiHelpSettingsChanged, AppUpdates,
+    ChecksRequested, DashboardEvent, DashboardView, FeedbackView, ForgeCloneEvent, ForgeCloneView,
     ForgeWizardRequested, IssueRequested, LocalPullRequestRequested, MultiplanReviewRequested,
     OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged, PullRequestPanel,
     PullRequestsSynced, RepositoryActionRequested, RepositoryEvent, RepositoryHeader,
@@ -308,6 +308,7 @@ pub struct AppShell {
     tab_agents: Option<(PathBuf, usize)>,
     run_states: Vec<(AgentRunId, &'static str)>,
     terminal_host_agent: Option<PathBuf>,
+    agent_folders: AgentFolders,
     store: Option<Arc<SqlStore>>,
     backend: Option<ManagedBackend>,
     account_watch: Option<gpui::Task<()>>,
@@ -423,6 +424,7 @@ impl AppShell {
             tab_agents: None,
             run_states: Vec::new(),
             terminal_host_agent: None,
+            agent_folders: AgentFolders::default(),
             store: None,
             backend: None,
             account_watch: None,
@@ -838,6 +840,12 @@ impl AppShell {
                 this.terminal_host_agent = host_agent;
                 cx.notify();
             }
+            let mut folders = this.agent_folders.clone();
+            folders.learn(agents.read(cx).run_folders());
+            if this.agent_folders != folders {
+                this.agent_folders = folders;
+                cx.notify();
+            }
             let runs = agents.read(cx).run_rows();
             if let SourceState::Ready(rows) = &runs {
                 let states = rows.iter().map(|row| (row.id, row.state_label)).collect();
@@ -910,6 +918,11 @@ impl AppShell {
         .detach();
         cx.subscribe(&agents, |this, _, event: &AgentSetupSettingsRequested, cx| {
             this.open_settings(SettingsDestination::Managed(event.0), cx)
+        })
+        .detach();
+        cx.subscribe(&agents, |this, _, event: &AgentTerminalRequested, cx| {
+            let name = Some(event.name.clone());
+            this.open_terminal_at(&event.repository, event.directory.clone(), name, cx)
         })
         .detach();
         cx.subscribe(&agents, |this, _, event: &AgentWorktreeRequested, cx| {
@@ -1945,6 +1958,13 @@ impl AppShell {
             RepositoryEvent::OpenAgentRun(run) => this.open_agent_run(&watched, *run, None, cx),
             RepositoryEvent::RunAgentOnWorktree(base) => {
                 this.prepare_worktree_run(base.clone(), cx)
+            }
+            RepositoryEvent::OpenTerminal(directory) => {
+                this.open_terminal_at(&watched, directory.clone(), None, cx)
+            }
+            RepositoryEvent::WorktreeRemoving(directory) => {
+                this.close_terminal_tabs_for_repository(directory, cx);
+                cx.notify();
             }
             RepositoryEvent::OpenSavedPullRequestView(id) => this
                 .update_pull_requests(cx, |panel, cx| {

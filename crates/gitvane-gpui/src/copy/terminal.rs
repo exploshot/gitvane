@@ -76,8 +76,20 @@ pub const TERMINAL_FOOTER_LABEL: &str = "Terminal";
 pub const TERMINAL_UNAVAILABLE_NO_REPOSITORY: &str = "Open a repository to use the terminal";
 pub const TERMINAL_UNAVAILABLE_REMOTE: &str =
     "The terminal is not available on a remote repository";
-pub const TERMINAL_UNAVAILABLE_AGENT_WORKTREE: &str =
-    "The terminal is not available in an agent worktree";
+pub const TERMINAL_AGENT_FOLDER_NOTICE: &str =
+    "An agent is working in this folder on this computer.";
+pub const TERMINAL_UNAVAILABLE_AGENT_FOLDER: &str =
+    "No terminal for this agent folder: its run is in a microVM or is not loaded yet";
+pub const TERMINAL_TABS_FULL: &str = "No more terminal tabs can be opened. Close one first.";
+pub const REMOVAL_CLOSES_TERMINAL: &str =
+    "Terminal tabs in the removed folder are closed first, even if the removal then fails.";
+
+pub fn removal_closes_terminal(programs: &[String]) -> String {
+    match programs {
+        [] => REMOVAL_CLOSES_TERMINAL.to_owned(),
+        running => format!("{REMOVAL_CLOSES_TERMINAL} Running there: {}.", running.join(", ")),
+    }
+}
 pub const TERMINAL_INPUT_REJECTED: &str = "The terminal did not take that input";
 pub const TERMINAL_AGENT_RUN_NOTICE: &str =
     "An agent is working in this repository on this computer.";
@@ -89,8 +101,6 @@ pub const TERMINAL_QUIT_CONFIRM: &str = "Close all";
 pub const TERMINAL_QUIT_AND_DISCARD_WARNING: &str =
     "Quitting ends every program listed here and discards the unsent text named above.";
 
-pub const TERMINAL_LINK_REPOSITORY_CLOSED: &str =
-    "That repository tab is closed, so the link could not be opened";
 pub const TERMINAL_LINK_PATH_REFUSED: &str =
     "That path is outside the repository, so the link could not be opened";
 

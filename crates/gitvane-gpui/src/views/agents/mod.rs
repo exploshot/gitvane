@@ -33,12 +33,13 @@ use crate::messages::{
 };
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    AgentChannelsModel, AgentEnvironmentModel, AgentMapSession, AgentRunAction, AgentRunsModel,
-    AgentSetupModel, AgentStartQuestionModel, AgentTaskDraft, AgentsMode, CanvasBounds,
-    ControlRequest, DecisionGate, DecisionRequest, DragOutcome, FlowAction, FlowCanvasSession,
-    FlowField, FlowLibraryModel, FlowListing, FlowTab, ManagedPage, Rect, ReplayOutcome,
-    RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState, SplitSide, TaskBase,
-    TaskDrafts, canvas_centre, metrics_view, publish_notice, run_title, step_target,
+    AgentChannelsModel, AgentEnvironmentModel, AgentFolder, AgentMapSession, AgentRunAction,
+    AgentRunsModel, AgentSetupModel, AgentStartQuestionModel, AgentTaskDraft, AgentsMode,
+    CanvasBounds, ControlRequest, DecisionGate, DecisionRequest, DragOutcome, FlowAction,
+    FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, ManagedPage, Rect,
+    ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState,
+    SplitSide, TaskBase, TaskDrafts, canvas_centre, metrics_view, publish_notice, run_title,
+    step_target,
 };
 use crate::molecules::DialogFocus;
 use crate::organisms::{
@@ -72,6 +73,14 @@ impl EventEmitter<AgentSetupSettingsRequested> for AgentsView {}
 pub struct AgentWorktreeRequested(pub PathBuf);
 
 impl EventEmitter<AgentWorktreeRequested> for AgentsView {}
+
+pub struct AgentTerminalRequested {
+    pub repository: PathBuf,
+    pub directory: PathBuf,
+    pub name: String,
+}
+
+impl EventEmitter<AgentTerminalRequested> for AgentsView {}
 
 pub struct AgentsView {
     backend: FlowBackend,
@@ -180,6 +189,10 @@ impl AgentsView {
 
     pub fn host_run_active(&self) -> Option<PathBuf> {
         self.repository.clone().filter(|_| self.runs.host_running())
+    }
+
+    pub fn run_folders(&self) -> impl Iterator<Item = AgentFolder> {
+        self.runs.folders()
     }
 
     pub fn run_rows(&self) -> SourceState<Vec<RunRow>> {
@@ -872,6 +885,13 @@ impl AgentsView {
             AgentRunAction::OpenWorktree => {
                 if let Some(path) = self.runs.openable_worktree() {
                     cx.emit(AgentWorktreeRequested(path));
+                }
+            }
+            AgentRunAction::OpenTerminal => {
+                if let Some(repository) = self.repository.clone()
+                    && let Some((directory, name)) = self.runs.terminal_place()
+                {
+                    cx.emit(AgentTerminalRequested { repository, directory, name });
                 }
             }
             AgentRunAction::NewTask => {

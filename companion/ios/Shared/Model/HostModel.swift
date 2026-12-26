@@ -292,6 +292,7 @@ final class HostModel {
         } catch CompanionError.Refused(code: Refusal.capabilityMissing) {
             toolCalls = []
             toolCallRight = Right(.decideToolCalls, allowed: false)
+            lacksToolCalls = false
         } catch CompanionError.Refused(code: Refusal.malformedRequest) {
             toolCalls = []
             toolCallRight = nil

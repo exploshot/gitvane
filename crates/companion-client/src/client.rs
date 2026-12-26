@@ -187,9 +187,7 @@ impl Link {
         device.relay = device.relay.filter(|relay| valid_relay_scheme(relay));
         device.addresses = bounded_host_addresses(device.addresses);
         self.host.lock().await.learn(device.relay.as_deref(), &device.addresses);
-        if self.address.borrow().as_ref() != Some(&device) {
-            self.address.send_replace(Some(device));
-        }
+        self.address.send_replace(Some(device));
     }
 
     async fn dial(

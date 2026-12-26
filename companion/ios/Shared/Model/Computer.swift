@@ -30,8 +30,7 @@ struct Computer: Codable, Hashable, Identifiable {
         if let relay = device.relay { address.relay = relay }
         if !device.addresses.isEmpty { address.addresses = device.addresses }
         version = device.version
-        let granted = Set(device.capabilities)
-        if granted != capabilities { (capabilities, rightsAsOf) = (granted, .now) }
+        (capabilities, rightsAsOf) = (Set(device.capabilities), .now)
     }
 }
 

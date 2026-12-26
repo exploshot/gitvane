@@ -5184,7 +5184,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rights are changed only in GitVane on the computer. The phone learns a change when it uses the right."
+            "value" : "Rights are changed only in GitVane on the computer. The phone learns a change when it connects or uses the right."
           }
         }
       }

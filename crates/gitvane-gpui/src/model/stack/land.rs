@@ -201,10 +201,15 @@ impl StackModel {
         }
     }
 
-    pub fn fail_landing(&mut self, stop: &StackLandStop) {
-        if self.landing.as_ref().is_some_and(|landing| landing.stop == *stop) {
-            self.keep_landing();
+    pub fn fail_landing(&mut self, stop: &StackLandStop) -> bool {
+        let current = self.landing.as_ref().is_some_and(|landing| landing.stop == *stop);
+        if current
+            && let Some(landing) = self.keep_landing()
+            && !landing.kept
+        {
+            self.landings.remove(&landing.stack_id);
         }
+        current
     }
 
     fn keep_landing(&mut self) -> Option<Landing> {

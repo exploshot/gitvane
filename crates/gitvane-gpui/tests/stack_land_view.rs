@@ -267,3 +267,24 @@ fn a_late_recall_brings_no_finished_landing_back_and_stop_keeps_forget() {
     assert!(!sections(&stopped).can_continue_land);
     assert!(!sections(&stopped).can_forget_landing);
 }
+
+#[test]
+fn a_failed_confirm_lets_the_record_on_disk_say_whether_forget_is_offered() {
+    let mut model = model();
+    model
+        .set_landed(&StackLandStop::default(), run(StackLandState::Merged, StackLandState::Merged));
+    model.set_land_offer(offer(), "repository".to_owned());
+    let confirmed = model.confirm_land().and_then(Result::ok);
+    let stop = confirmed.and_then(|plan| plan.landing_stop()).expect("stop");
+    assert!(model.fail_landing(&stop));
+    assert!(!model.fail_landing(&stop));
+    assert!(!sections(&model).can_forget_landing);
+
+    let written = RememberedLanding {
+        stack_id: bound_stack().id,
+        state: Ok(receipt(StackLandState::NotMerged, StackLandState::Pending)),
+    };
+    assert_eq!(model.set_recalled(vec![written]).len(), 1);
+    assert!(sections(&model).can_forget_landing);
+    assert!(sections(&model).can_continue_land);
+}

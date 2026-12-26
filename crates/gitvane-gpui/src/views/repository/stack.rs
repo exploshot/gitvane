@@ -754,8 +754,10 @@ impl RepositoryView {
                     {
                         return;
                     }
-                    if let Some(stop) = &landing {
-                        view.stack.fail_landing(stop);
+                    if let Some(stop) = &landing
+                        && view.stack.fail_landing(stop)
+                    {
+                        view.recall_landings(cx);
                     }
                     let title = copy::stack_failure(failure, &error);
                     match merged_layer_behind(&error) {

@@ -23,6 +23,7 @@ use crate::ref_transaction::transaction;
 use crate::repository::{git_err, open_repository_path};
 use crate::status::SparsePatterns;
 use crate::tree_merge::{ConflictStages, stage_conflicts};
+use crate::worktree_update::{SetAside, with_occupants_removed};
 
 const OPERATION: &str = "tree_switch";
 const MAX_REPORTED_COLLISION_PATHS: usize = 50;
@@ -128,11 +129,17 @@ fn write_switched_tree(
     if touched.is_empty() && conflicts.is_empty() {
         return Ok(false);
     }
-    let restore_files = |(included, _): &(Vec<Vec<u8>>, bool)| match from_tree.as_ref() {
-        Some(from) => {
-            run_safe_checkout(repo, Some(to_tree), from, included, false, IgnoredFiles::Keep)
+    let restore_files = |(included, _, aside): (Vec<Vec<u8>>, bool, SetAside)| {
+        let restored = match from_tree.as_ref() {
+            Some(from) => {
+                run_safe_checkout(repo, Some(to_tree), from, &included, false, IgnoredFiles::Keep)
+            }
+            None => Ok(()),
+        };
+        match restored {
+            Ok(()) => aside.put_back(),
+            Err(error) => Err(crate::worktrees::with_rollback(error, aside.put_back())),
         }
-        None => Ok(()),
     };
     let written = |index: &mut Index| {
         refuse_index_divergence(repo, from_tree.as_ref(), to_tree, &touched)?;
@@ -142,14 +149,14 @@ fn write_switched_tree(
         let mut force_included = conflicted_index_paths(index);
         force_included.extend(conflicts.iter().map(|conflict| conflict.path.clone()));
         let (included, excluded) = sparse_split(&sparse, to_tree, &touched, &force_included)?;
-        crate::worktree_update::with_occupants_removed(repo, &removable_occupants, || {
+        let ((), aside) = with_occupants_removed(repo, &removable_occupants, || {
             run_safe_checkout(repo, from_tree.as_ref(), to_tree, &included, false, ignored)?;
             exclude_sparse_entries(repo, index, &excluded, &tracked)?;
             stage_conflicts(index, conflicts)
         })?;
-        Ok((included, !excluded.is_empty()))
+        Ok((included, !excluded.is_empty(), aside))
     };
-    with_restoring_locked_index(repo, written, restore_files).map(|(_, skipped)| skipped)
+    with_restoring_locked_index(repo, written, restore_files).map(|(_, skipped, _)| skipped)
 }
 
 // Every occupant under the path the target tree turns into a file must be
@@ -213,7 +220,7 @@ fn with_locked_index<T>(
 fn with_restoring_locked_index<T>(
     repo: &Repository,
     mut run: impl FnMut(&mut Index) -> Result<T, Error>,
-    restore: impl Fn(&T) -> Result<(), Error>,
+    restore: impl Fn(T) -> Result<(), Error>,
 ) -> Result<T, Error> {
     let repo_path = workdir_path(repo)?;
     retry_index_lock(&repo_path, &mut SystemIndexLockWait, &|| Ok(()), || {
@@ -225,7 +232,7 @@ fn with_restoring_locked_index<T>(
             let undone = index
                 .read(true)
                 .map_err(|error| git_err(OPERATION, error))
-                .and_then(|()| restore(&value));
+                .and_then(|()| restore(value));
             return Err(crate::worktrees::with_rollback(git_err(OPERATION, error), undone));
         }
         Ok(IndexAttempt::Complete(value))

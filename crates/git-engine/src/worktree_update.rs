@@ -89,25 +89,32 @@ pub(crate) fn update_worktree(
             commit_index(repo, environment, lock)
         })
     })
+    .map(|(value, _)| value)
 }
 
 pub(crate) fn with_occupants_removed<T>(
     repo: &Repository,
     occupants: &BTreeSet<Vec<u8>>,
     write: impl FnOnce() -> Result<T, Error>,
-) -> Result<T, Error> {
-    let Some(workdir) = repo.workdir().map(Path::to_path_buf) else { return write() };
+) -> Result<(T, SetAside), Error> {
+    let mut aside = SetAside { saved: Vec::new(), backup: None };
+    let Some(workdir) = repo.workdir().map(Path::to_path_buf) else {
+        return write().map(|value| (value, aside));
+    };
     if occupants.is_empty() {
-        return write();
+        return write().map(|value| (value, aside));
     }
     let backup =
         tempfile::Builder::new().prefix(OCCUPANT_KEPT_PREFIX).tempdir_in(repo.path()).map_err(
             |error| Error::Repo { operation: OPERATION, path: None, detail: error.to_string() },
         )?;
-    let mut saved = Vec::new();
-    let result =
-        set_occupants_aside(&workdir, occupants, backup.path(), &mut saved).and_then(|()| write());
-    result.map_err(|error| restore_occupants(saved, backup, error))
+    let result = set_occupants_aside(&workdir, occupants, backup.path(), &mut aside.saved)
+        .and_then(|()| write());
+    aside.backup = Some(backup);
+    match result {
+        Ok(value) => Ok((value, aside)),
+        Err(error) => Err(crate::worktrees::with_rollback(error, aside.put_back())),
+    }
 }
 
 fn set_occupants_aside(
@@ -132,22 +139,34 @@ fn set_occupants_aside(
     Ok(())
 }
 
-fn restore_occupants(
+// The files moved out of the way. They are deleted when this is dropped.
+pub(crate) struct SetAside {
     saved: Vec<(PathBuf, PathBuf)>,
-    backup: tempfile::TempDir,
-    mut error: Error,
-) -> Error {
-    let mut all_restored = true;
-    for (native, kept) in saved {
-        if let Err(cause) = replace_entry(&kept, &native) {
-            all_restored = false;
-            error = error.with_cleanup(file_failed(&kept, &cause));
+    backup: Option<tempfile::TempDir>,
+}
+
+impl SetAside {
+    pub(crate) fn put_back(self) -> Result<(), Error> {
+        let mut failure: Option<Error> = None;
+        for (native, kept) in self.saved {
+            if let Err(cause) = replace_entry(&kept, &native) {
+                let cause = file_failed(&kept, &cause);
+                failure = Some(match failure {
+                    Some(error) => error.with_cleanup(cause),
+                    None => cause,
+                });
+            }
+        }
+        match failure {
+            Some(error) => {
+                if let Some(backup) = self.backup {
+                    let _ = backup.keep();
+                }
+                Err(error)
+            }
+            None => Ok(()),
         }
     }
-    if !all_restored {
-        let _ = backup.keep();
-    }
-    error
 }
 
 fn fetch_targets(

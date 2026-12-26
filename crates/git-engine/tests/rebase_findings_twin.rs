@@ -5,7 +5,7 @@ use std::{ffi::OsString, fs, os::unix::ffi::OsStringExt, path::Path, process::Co
 use git_engine::{
     GitEnvironmentPolicy, StructuralPolicy, abort_cherry_pick, abort_merge, abort_native_rebase,
     abort_revert, cherry_pick_commits, continue_cherry_pick, continue_native_rebase,
-    revert_no_commit, run_native_rebase, skip_native_rebase,
+    revert_no_commit, run_native_rebase, skip_native_rebase, start_merge,
 };
 use shared_errors::Error;
 use shared_types::RevertRequest;
@@ -92,13 +92,16 @@ const CASES: &[Case] = &[
     ("detached-abort-before-any-pick", detached_abort_discards_a_dirty_tree_before_any_pick),
     ("reset-keeps-assume-unchanged", reset_keeps_assume_unchanged_edit),
     ("exec-shortens-todo", exec_shortens_todo_without_panicking),
+    ("filtered-merge-abort", |twin| filtered_abort(twin, "merge")),
+    ("filtered-cherry-pick-abort", |twin| filtered_abort(twin, "cherry-pick")),
+    ("filtered-rebase-abort", |twin| filtered_abort(twin, "rebase")),
 ];
 
 #[test]
 fn rebase_findings_match_stock_git() {
     let Ok(case) = std::env::var(CHILD) else {
         let labels: Vec<String> = CASES.iter().map(|(name, _)| name.to_string()).collect();
-        assert_all_cases_succeeded(CHILD, TEST, &labels, &[], 58);
+        assert_all_cases_succeeded(CHILD, TEST, &labels, &[], 61);
         return;
     };
     let (_, run) = CASES.iter().find(|(name, _)| *name == case).expect("known case");
@@ -1060,4 +1063,53 @@ fn exec_shortens_todo_without_panicking(twin: &TwinRepos) {
     assert!(start_interactive(path, "upstream", &todo), "git pauses cleanly at break");
     let error = resume(path).expect_err("a todo shortened mid-exec must not panic");
     assert!(matches!(error, Error::Git { .. }), "{error:?}");
+}
+
+// see NGG-4248
+fn filtered_abort(twin: &TwinRepos, operation: &str) {
+    both(twin, |path| {
+        prepare_repository(path);
+        real_git(path, &["config", "filter.x.smudge", "sed s/^P:/R:/"]);
+        real_git(path, &["config", "filter.x.clean", "sed s/^R:/P:/"]);
+        real_git(path, &["config", "filter.x.required", "true"]);
+        commit_file(path, ".gitattributes", "*.bin filter=x\n", "attributes");
+        commit_file(path, "a.bin", "R:1\n", "filtered");
+        commit_file(path, "file", "base\n", "base");
+        real_git(path, &["branch", "upstream"]);
+        commit_file(path, "file", "main\n", "main change");
+        on_upstream(path, |path| {
+            fs::write(path.join("a.bin"), "R:2\n").expect("filtered change");
+            real_git(path, &["add", "a.bin"]);
+            commit_file(path, "file", "upstream\n", "upstream");
+        });
+    });
+    let ours = twin.gitvane_path.to_str().expect("utf-8 path");
+    let policy = GitEnvironmentPolicy::HonourCaller;
+    assert!(!git_succeeds(&twin.git_path, &[operation, "upstream"]));
+    match operation {
+        "merge" => {
+            start_merge(ours, "upstream", false, None, policy, StructuralPolicy::Disabled)
+                .expect("a stopped merge");
+        }
+        "cherry-pick" => {
+            let upstream = real_git(&twin.gitvane_path, &["rev-parse", "upstream"]);
+            assert!(cherry_pick_commits(ours, &[upstream], policy).is_err());
+        }
+        _ => assert!(start(&twin.gitvane_path).is_err()),
+    }
+    both(twin, |path| {
+        assert_eq!(fs::read_to_string(path.join("a.bin")).expect("filtered file"), "R:2\n");
+    });
+    real_git(&twin.git_path, &[operation, "--abort"]);
+    match operation {
+        "merge" => abort_merge(ours, policy).map(drop),
+        "cherry-pick" => abort_cherry_pick(ours, policy).map(drop),
+        _ => abort_native_rebase(ours, policy).map(drop),
+    }
+    .expect("abort with a filtered file");
+    both(twin, |path| {
+        assert_eq!(fs::read_to_string(path.join("a.bin")).expect("filtered file"), "R:1\n");
+        assert_eq!(real_git(path, &["status", "--porcelain"]), "");
+    });
+    assert_results_match(twin);
 }

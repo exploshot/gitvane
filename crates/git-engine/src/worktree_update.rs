@@ -103,29 +103,48 @@ fn with_occupants_removed<T>(
             |error| Error::Repo { operation: OPERATION, path: None, detail: error.to_string() },
         )?;
     let mut saved = Vec::new();
+    let result =
+        set_occupants_aside(&workdir, occupants, backup.path(), &mut saved).and_then(|()| write());
+    result.map_err(|error| restore_occupants(saved, backup, error))
+}
+
+fn set_occupants_aside(
+    workdir: &Path,
+    occupants: &BTreeSet<Vec<u8>>,
+    backup: &Path,
+    saved: &mut Vec<(PathBuf, PathBuf)>,
+) -> Result<(), Error> {
     for (position, path) in occupants.iter().enumerate() {
         let native = workdir.join(OsStr::from_bytes(path));
-        match fs::symlink_metadata(&native) {
-            Ok(_) => {
-                let kept = backup.path().join(position.to_string());
-                fs::rename(&native, &kept).map_err(|error| file_failed(&native, &error))?;
-                saved.push((native, kept));
-            }
+        let kept = backup.join(position.to_string());
+        match fs::rename(&native, &kept) {
+            Ok(()) => saved.push((native, kept)),
             Err(error) if is_absent(&error) => {}
             Err(error) => return Err(file_failed(&native, &error)),
         }
     }
-    match write() {
-        Ok(value) => Ok(value),
-        Err(error) => Err(restore_occupants(saved, error)),
-    }
+    Ok(())
 }
 
-fn restore_occupants(saved: Vec<(PathBuf, PathBuf)>, error: Error) -> Error {
+fn restore_occupants(
+    saved: Vec<(PathBuf, PathBuf)>,
+    backup: tempfile::TempDir,
+    mut error: Error,
+) -> Error {
+    let mut all_restored = true;
     for (native, kept) in saved {
-        if let Err(restore_error) = fs::rename(&kept, &native) {
-            return error.with_cleanup(file_failed(&native, &restore_error));
+        let restored = match native.parent() {
+            Some(parent) => fs::create_dir_all(parent),
+            None => Ok(()),
         }
+        .and_then(|()| fs::rename(&kept, &native));
+        if let Err(cause) = restored {
+            all_restored = false;
+            error = error.with_cleanup(file_failed(&kept, &cause));
+        }
+    }
+    if !all_restored {
+        let _ = backup.keep();
     }
     error
 }

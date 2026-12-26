@@ -97,8 +97,8 @@ use crate::views::{
     OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged, PullRequestPanel,
     PullRequestsSynced, RepositoryActionRequested, RepositoryEvent, RepositoryHeader,
     RepositoryView, ReviewEvent, ReviewRequested, ReviewView, SettingsApplied, SettingsClosed,
-    SettingsView, SpaceSettingsRequested, SpacesView, StatusFooter, TerminalFooterSummary,
-    TerminalPasteRequest, TerminalView, TerminalViewEvent,
+    SettingsRepairAsked, SettingsView, SpaceSettingsRequested, SpacesView, StatusFooter,
+    TerminalFooterSummary, TerminalPasteRequest, TerminalView, TerminalViewEvent,
 };
 use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
@@ -620,7 +620,7 @@ impl AppShell {
                     let after = shell.remote_health.health(Path::new(event.endpoint()));
                     let newly_stopped = after == Some(RemoteHealth::NotWatching) && before != after;
                     shell.apply_remote_invalidation(&event, newly_stopped, cx);
-                    shell.report_connection_loss(&event, cx);
+                    shell.follow_connection_loss(&event, cx);
                     cx.notify();
                 });
             }
@@ -675,7 +675,7 @@ impl AppShell {
         }
     }
 
-    fn report_connection_loss(&self, event: &RemoteRepositoryEvent, cx: &mut Context<Self>) {
+    fn follow_connection_loss(&self, event: &RemoteRepositoryEvent, cx: &mut Context<Self>) {
         let session = event.session_id().as_str().to_owned();
         let key = MessageKey::bare(&session, MessageKind::RemoteConnectionLost);
         let (summary, detail) = match event.event() {
@@ -885,6 +885,10 @@ impl AppShell {
         .detach();
         cx.subscribe(&settings, |this, _, _: &ForgeWizardRequested, cx| {
             this.open_forge_clone(Some(WizardStep::Welcome), cx)
+        })
+        .detach();
+        cx.subscribe(&settings, |this, _, _: &SettingsRepairAsked, cx| {
+            this.select_page(ShellPage::Settings, cx)
         })
         .detach();
         cx.subscribe(&settings, |this, _, _: &SettingsClosed, cx| {

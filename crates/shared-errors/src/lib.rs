@@ -18,8 +18,11 @@ mod copy;
 mod oauth_session;
 pub use oauth_session::OAuthSessionStartFailure;
 mod nested_reason;
+mod worktree_add;
 mod worktree_path;
 pub use nested_reason::NestedReason;
+pub use worktree_add::WorktreeAddRefusal;
+use worktree_add::worktree_add_message;
 pub use worktree_path::WorktreePathState;
 use worktree_path::registered_worktree_message;
 mod merge_recovery;
@@ -128,6 +131,33 @@ pub use suggestion_apply::SuggestionApplyRejection;
 pub use switch::{SwitchMutationContext, SwitchMutationRefusal};
 
 use std::path::PathBuf;
+
+pub const NEWER_SETTINGS_REASON: &str = "settings file was written by a newer version";
+pub const UNKNOWN_SETTING_REASON: &str = "unknown key or value";
+
+pub fn settings_file_sentence(
+    path: impl std::fmt::Display,
+    line: Option<u32>,
+    reason: &str,
+) -> String {
+    if reason.ends_with(NEWER_SETTINGS_REASON) {
+        return format!(
+            "{path} was written by a newer GitVane. Your settings stay unchanged; update GitVane \
+             to use them."
+        );
+    }
+    let place = match line {
+        Some(line) => format!("line {line} of {path}"),
+        None => path.to_string(),
+    };
+    if let Some((_, name)) = reason.split_once(UNKNOWN_SETTING_REASON) {
+        return format!(
+            "{place},{name}: GitVane does not know this setting. It may be a typing mistake or come \
+             from a newer version. Settings stay unchanged until it is corrected."
+        );
+    }
+    format!("GitVane cannot read {place}. Your settings stay unchanged until the file is repaired.")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CheckoutFilterRefusal {
@@ -469,6 +499,8 @@ pub enum Error {
     RelaySpace { reason: RelaySpaceError },
     #[error("{reason}")]
     PasswordManager { reason: PasswordManagerError },
+    #[error("the branch '{branch}' is not pushed to '{remote}' yet: push it first")]
+    BranchNotPushed { remote: String, branch: String },
     #[error("merge cleanup check '{check}' failed at {path}")]
     MergeCleanupValidation { path: PathBuf, check: MergeCleanupCheck },
     #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]
@@ -955,6 +987,9 @@ pub enum Error {
         cleanup: Box<Error>,
     },
 
+    #[error("{}", worktree_add_message(reason, path))]
+    WorktreeAddRefused { path: String, reason: WorktreeAddRefusal },
+
     #[error("worktree index remains locked after bounded retries: {worktree_path}")]
     WorktreeLockedByAgent { worktree_path: String },
 
@@ -1217,7 +1252,7 @@ pub enum Error {
     #[error("setting '{key}' refused: {reason}")]
     SettingsEdit { key: &'static str, reason: SettingsEditRejection },
 
-    #[error("settings file '{}' is invalid: {reason}", path.display())]
+    #[error("{} Cause: {reason}", settings_file_sentence(path.display(), *line, reason))]
     SettingsFile { path: PathBuf, line: Option<u32>, reason: String },
 
     #[error("provider response field '{field_path}' is invalid")]
@@ -1768,3 +1803,15 @@ mod password_manager;
 pub use password_manager::PasswordManagerError;
 mod relay_space;
 pub use relay_space::{RelayRefusal, RelaySpaceError};
+
+impl Error {
+    pub fn needs_worktree_prune(&self) -> bool {
+        match self {
+            Self::WorktreePathRegistered { state, .. } => *state == WorktreePathState::Missing,
+            Self::MergeCleanupValidation { check, .. }
+            | Self::MergeCleanupRecovery { check, .. }
+            | Self::MergeCleanupQuarantinedEntry { check, .. } => check.is_retried_by_prune(),
+            _ => false,
+        }
+    }
+}

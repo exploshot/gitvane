@@ -1,5 +1,5 @@
 const OCCUPIED_SUFFIX: &str = "is already a registered worktree";
-const MISSING_SUFFIX: &str = "is a registered worktree whose folder is missing; run gv worktree prune, after gv worktree unlock if it is locked";
+const MISSING_SUFFIX: &str = "is a registered worktree whose folder is missing; prune it first, after unlocking it if it is locked";
 const BRANCH_DETAIL: &str = "branch";
 const DETACHED_DETAIL: &str = "detached HEAD";
 const HEAD_DETAIL: &str = "HEAD";

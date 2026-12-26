@@ -5,7 +5,7 @@ use serde::Serialize;
 use shared_errors::{
     AgentRunError, AiHelpRefusal, AsError, BisectRejection, BranchIntegrationRejection,
     CredentialStoreUnavailableReason, DiscardRejection, Error, ErrorClass, MicroVmRefusal,
-    ModelKeyRefusal, RemoteCloneRefusal, SwitchMutationRefusal,
+    ModelKeyRefusal, RemoteCloneRefusal, StackRejection, SwitchMutationRefusal,
 };
 use shared_types::ipc_refusal::{
     IpcBisectRefusal, IpcBranchIntegrationRefusal, IpcRefusal, refusal,
@@ -108,9 +108,28 @@ const BISECT_NEXT_STEPS: &str = "; use gv bisect start, or use git bisect run fo
 const CHECKED_OUT_NEXT_STEPS: &str =
     ": run gv reset <branch> <rev> --mode hard --expected-oid <current tip>";
 const MODEL_LOGIN_NEXT_STEPS: &str = ", or run gv account model login <account-id>";
+const FETCH_NEXT_STEPS: &str = "; run `gv fetch`";
+const ENQUEUE_NEXT_STEPS: &str = "; `gv pr enqueue` adds it back";
+const PRUNE_NEXT_STEPS: &str = "; run gv worktree prune, after gv worktree unlock if it is locked";
 const REGRANT_NEXT_STEPS: &str = "; run `gv repo grant regrant <path>` to grant access";
 const AI_HELP_OFF_NEXT_STEPS: &str = "; configure it with gv ai set";
 const AI_HELP_CONSENT_NEXT_STEPS: &str = "; run gv ai consent <repository>";
+
+pub(crate) fn stack_next_steps(reason: &StackRejection) -> String {
+    match reason {
+        StackRejection::LandTrunkUnavailable { .. }
+        | StackRejection::LandLayerNotOnTrunk { .. } => FETCH_NEXT_STEPS.to_owned(),
+        StackRejection::LandLayerCarriesLower { stack_id, .. } => format!(
+            "; run `gv stack restack {stack_id}`, `gv stack submit-preview {stack_id}`, \
+             `gv stack submit`, then `gv stack land-preview {stack_id}`"
+        ),
+        StackRejection::RestackTrunkBehind { branch_name, .. } => {
+            format!("; run `gv stack update <stack> --mark-merged {branch_name}`")
+        }
+        StackRejection::LandQueueRemoved { .. } => ENQUEUE_NEXT_STEPS.to_owned(),
+        _ => String::new(),
+    }
+}
 
 fn remote_next_steps(code: &str, refused: Option<&IpcRefusal>) -> &'static str {
     match (code, refused) {
@@ -172,6 +191,11 @@ fn with_error_hint(error: &Error, message: String) -> String {
         Error::AiHelp { reason: AiHelpRefusal::ConsentRequired } => {
             format!("{message}{AI_HELP_CONSENT_NEXT_STEPS}")
         }
+        Error::Stack { reason } => format!("{message}{}", stack_next_steps(reason)),
+        Error::BranchNotPushed { remote, branch } => {
+            format!("{message}; run `gv push {remote} {branch}`")
+        }
+        error if error.needs_worktree_prune() => format!("{message}{PRUNE_NEXT_STEPS}"),
         _ => message,
     }
 }

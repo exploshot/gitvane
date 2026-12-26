@@ -1,7 +1,7 @@
 use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::lfs_checkout::{LfsPushArgs, with_push_permission};
-use crate::reply::{Failure, Output};
+use crate::reply::{Failure, Output, stack_next_steps};
 use crate::target::Local;
 use crate::views;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -1603,8 +1603,11 @@ async fn land_preview(
     let approval =
         StackLandApproval { preview, writes: rehearsal.writes, queued: rehearsal.queued };
     let confirmation_token = encode_confirmation(&approval, LAND_TOKEN_INVALID)?;
-    let text =
-        views::stack::land_preview(&approval, rehearsal.stop.as_deref(), &confirmation_token);
+    let mut stop = rehearsal.stop;
+    if let (Some(stop), Some(cause)) = (&mut stop, &rehearsal.cause) {
+        stop.push_str(&stack_next_steps(cause));
+    }
+    let text = views::stack::land_preview(&approval, stop.as_deref(), &confirmation_token);
     let StackLandApproval { preview, writes, .. } = approval;
     Output::new(
         LAND_PREVIEW_COMMAND,
@@ -1645,7 +1648,10 @@ async fn land(
         true => Some(encode_confirmation(&run.approval, LAND_TOKEN_INVALID)?),
         false => None,
     };
-    let receipt = run.receipt;
+    let mut receipt = run.receipt;
+    if let (Some(failure), Some(cause)) = (&mut receipt.failure, &receipt.cause) {
+        failure.push_str(&stack_next_steps(cause));
+    }
     let text = views::stack::land_receipt(&receipt, recovery_token.as_deref());
     let (command, result) = if recover {
         (LAND_RECOVER_COMMAND, StackResult::LandRecover { receipt, recovery_token })

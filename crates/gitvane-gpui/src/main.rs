@@ -9,6 +9,7 @@ use gitvane_core::app_install::{
     BundleTools, MacTools, Starting, Startup, confirm_update, install_place, recover_update,
     set_aside_folder, start_failed, store_holders, store_opened,
 };
+use gitvane_core::app_instance::{claim, listen};
 use gitvane_core::app_update::RELEASE_TAG;
 use gitvane_core::lfs_checkout::{
     LfsReports, install_lfs_checkout, left_pointer_lines, split_questions,
@@ -40,13 +41,16 @@ use gitvane_gpui::runtime::dashboard_startup::open_dashboard_session;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime, RuntimeFuture};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry, capture_component_bindings};
 use gitvane_gpui::theme::{self, TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
+use gitvane_gpui::views::{AlreadyRunning, RecoveryOffer, UpdateRecovery, report_install_outcome};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
-use gitvane_gpui::views::{RecoveryOffer, UpdateRecovery, report_install_outcome};
 use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement, restore_rect};
-use gpui::{App, AppContext, AsyncApp, TitlebarOptions, WindowOptions, point, px, size};
+use gpui::{
+    App, AppContext, AsyncApp, Render, TitlebarOptions, WindowBounds, WindowOptions, point, px,
+    size,
+};
 use gpui_platform::application;
 use providers::transport::SpendCaller;
-use shared_errors::{Error, Result};
+use shared_errors::{AgentBusRejection, Error, Result};
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::{APP_IDENTIFIER, open_app_sql_store};
 use workspace_runtime::agent_bus::{BUS_RETENTION_SWEEP_INTERVAL, BusReconcileReport, BusService};
@@ -127,7 +131,11 @@ fn store_failed(data_dir: PathBuf, error: Error) {
                 tracing::error!(%lost, "the previous version could not be started");
             }
         }
-        Ok(Startup::Continue | Startup::AlreadyStarting) => {}
+        Ok(Startup::Continue | Startup::AlreadyStarting) => {
+            if matches!(error, Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) {
+                return notice_window(Some(theme::NOTICE_SIZE_PX), || AlreadyRunning);
+            }
+        }
         Err(lost) => tracing::error!(%lost, "the previous version could not be restored"),
     }
     fail(STAGE_STORE, error)
@@ -144,21 +152,27 @@ fn blocked_offer(data_dir: &Path, copied: Option<SystemTime>) -> RecoveryOffer {
 }
 
 fn offer_update_recovery(data_dir: PathBuf, offer: RecoveryOffer) {
-    let bundle = match started_bundle() {
+    let (app, tag) = match started_bundle() {
         Ok(Some(bundle)) => bundle,
         Ok(None) => return,
         Err(error) => fail(STAGE_WINDOW, error),
     };
+    notice_window(None, move || UpdateRecovery::new(data_dir, app, tag, offer));
+}
+
+fn notice_window<V: Render>(extent: Option<(f32, f32)>, view: impl FnOnce() -> V + 'static) {
     application().with_assets(IconAssets).run(move |cx: &mut App| {
         gpui_component::init(cx);
         theme::apply(&Default::default(), cx);
-        let (app, tag) = bundle;
-        let opened = cx.open_window(WindowOptions::default(), |window, cx| {
+        let window_bounds =
+            extent.map(|(width, height)| WindowBounds::centered(size(px(width), px(height)), cx));
+        let options = WindowOptions { window_bounds, ..Default::default() };
+        let opened = cx.open_window(options, |window, cx| {
             window.on_window_should_close(cx, |_, cx| {
                 cx.quit();
                 true
             });
-            cx.new(|_| UpdateRecovery::new(data_dir, app, tag, offer))
+            cx.new(|_| view())
         });
         match opened {
             Ok(_window) => cx.activate(true),
@@ -214,10 +228,12 @@ fn main() {
         Err(error) => Some(error),
     };
     let update_data_dir = data_dir.clone();
-    let store = match open_app_sql_store(&data_dir) {
-        Ok(store) => Arc::new(store),
+    let store = match claim(&data_dir, || open_app_sql_store(&data_dir)) {
+        Ok(Some(store)) => Arc::new(store),
+        Ok(None) => return,
         Err(error) => return store_failed(data_dir, error),
     };
+    let second_starts = listen(&data_dir);
     let opened_update =
         update_startup(&data_dir, |start| store_opened(start).map(|()| Startup::Continue));
     let update_failure = update_failure.or(opened_update.err());
@@ -588,6 +604,7 @@ fn main() {
             let (due_builds, quit_previews) =
                 (repository_runtime.clone(), repository_runtime.clone());
             let quit_gate = Rc::clone(&gate);
+            let second_start_gate = Rc::clone(&gate);
             let quit_terminal_sessions = Rc::clone(&terminal_sessions);
             let dashboard = cx.new(|cx| {
                 DashboardView::new(runtime, messages.clone(), probe, cx)
@@ -648,6 +665,7 @@ fn main() {
                         settings.general.ask_before_multiline_paste,
                     );
                 shell.restore_tabs(cx);
+                shell.follow_second_starts(second_starts, second_start_gate, window, cx);
                 shell.watch_profile_writer(cx);
                 shell.watch_updates(cx);
                 shell.follow_lfs_questions(lfs_question_inbox, cx);

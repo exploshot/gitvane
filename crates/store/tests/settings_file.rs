@@ -2,15 +2,21 @@ use crate::raw_records::{read_blob, write_blob};
 
 use crate::sql_support::put_repository_settings;
 use shared_errors::Error;
-use shared_types::{AppSettings, GeneralSettings, RepositorySettings};
+use shared_types::automatic_fetch::FetchScope;
+use shared_types::dependency_insights::DependencyNetworkMode;
+use shared_types::settings_schema::SettingScope;
+use shared_types::{
+    AgentNetworkPolicy, AppSettings, GeneralSettings, RepositorySettings, TeamRelay,
+};
 use std::path::{Path, PathBuf};
 use store::engine::{
     APP_SETTINGS, DEFAULT_COMMIT_LIMITS, Engine, REPOSITORY_SETTINGS, RecordKey, WriteSet,
 };
 use store::{
-    APP_SETTINGS_CURRENT_KEY, DURABLE_RECORD_ENCODING_VERSION, SETTINGS_FILE_NAME, SqlStore,
-    durable_engine_path, get_app_settings, get_repository_settings, open_app_sql_store,
-    put_app_settings,
+    APP_SETTINGS_CURRENT_KEY, DURABLE_RECORD_ENCODING_VERSION, SETTINGS_FILE_NAME,
+    SettingsCondition, SqlStore, durable_engine_path, get_app_settings, get_repository_settings,
+    open_app_sql_store, put_app_settings, settings_aside_path, settings_condition,
+    start_default_settings,
 };
 
 const REPOSITORY_SETTINGS_FILE: &str = "gitvane/settings.toml";
@@ -210,6 +216,44 @@ fn invalid_settings_files_are_rejected_with_the_offending_line() {
             other => panic!("{name}: expected a located settings error, got {other:?}"),
         }
     }
+}
+
+#[test]
+fn starting_with_defaults_keeps_the_damaged_file_byte_for_byte() {
+    let root = tempfile::tempdir().expect("root");
+    let store = open_app_sql_store(root.path()).expect("open");
+    let path = root.path().join(SETTINGS_FILE_NAME);
+    let damaged = b"version = 4\n[general\n\xff".to_vec();
+    std::fs::write(&path, &damaged).expect("write file");
+    let aside = settings_aside_path(&path);
+
+    start_default_settings(&path, SettingScope::Global, &aside).expect("start with defaults");
+
+    assert_eq!(std::fs::read(&aside).expect("kept file"), damaged);
+    let mut guarded = AppSettings::default();
+    guarded.sandboxing.network_policy = AgentNetworkPolicy::Off;
+    guarded.dependency_insights.network_mode = DependencyNetworkMode::Offline;
+    guarded.presence.relay = TeamRelay::Off;
+    guarded.automatic_fetch.scope = FetchScope::Off;
+    guarded.version_check.automatic = false;
+    assert_eq!(get_app_settings(&store).expect("readable"), Some(guarded));
+    assert!(start_default_settings(&path, SettingScope::Global, &aside).is_err());
+
+    let second = aside.with_extension("second");
+    let cases = [(99, SettingsCondition::Newer), (4, SettingsCondition::Unknown)];
+    for (version, expected) in cases {
+        let newer = format!("version = {version}\n[general]\nfuture = true\n");
+        std::fs::write(&path, newer).expect("newer file");
+        assert_eq!(settings_condition(&path, SettingScope::Global), expected);
+        assert!(start_default_settings(&path, SettingScope::Global, &second).is_err());
+        assert!(!second.exists());
+    }
+
+    let rejected = "version = 4\n[sandboxing]\nmicrovmScratchRoot = \"relative\"\n";
+    std::fs::write(&path, rejected).expect("rejected value");
+    assert_eq!(settings_condition(&path, SettingScope::Global), SettingsCondition::Damaged);
+    start_default_settings(&path, SettingScope::Global, &second).expect("reset a rejected value");
+    assert_eq!(std::fs::read_to_string(&second).expect("kept file"), rejected);
 }
 
 #[test]

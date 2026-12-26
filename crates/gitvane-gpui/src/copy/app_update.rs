@@ -95,3 +95,6 @@ pub fn update_busy(holders: &str) -> String {
     };
     format!("Close these and try again: {holders}")
 }
+pub const ALREADY_RUNNING_TITLE: &str = "GitVane is already running";
+pub const ALREADY_RUNNING_TEXT: &str = "The running GitVane does not answer.";
+pub const SECOND_START_UNHEARD: &str = "Starting GitVane again will not reach this window";

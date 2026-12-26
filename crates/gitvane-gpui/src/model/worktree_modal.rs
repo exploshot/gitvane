@@ -161,6 +161,12 @@ pub struct WorktreeCreateDraft {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeCreateNotice {
+    pub line: String,
+    pub open: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorktreeModalAction {
     Query(String),
     Filter(Option<WorktreeGroup>),
@@ -182,6 +188,8 @@ pub struct WorktreeModalModel {
     filter: Option<WorktreeGroup>,
     create: Option<WorktreeCreateDraft>,
     dismissed: Option<WorktreeCreateDraft>,
+    refusal: Option<String>,
+    adding: bool,
     selected: Option<String>,
 }
 
@@ -253,6 +261,50 @@ impl WorktreeModalModel {
 
     pub fn close_create(&mut self) {
         self.create = None;
+        self.refusal = None;
+    }
+
+    pub fn refusal(&self) -> Option<&str> {
+        self.refusal.as_deref()
+    }
+
+    pub fn adding(&self) -> bool {
+        self.adding
+    }
+
+    pub fn branch_holder(&self, worktrees: Option<&[Worktree]>) -> Option<WorktreeCreateNotice> {
+        let branch = self.create.as_ref()?.branch.trim();
+        let (index, worktree) = worktrees
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .find(|(_, worktree)| worktree.branch_name.as_deref() == Some(branch))?;
+        let stale = registration_only(worktree);
+        let line = if stale {
+            copy::worktree_branch_held_by_missing(&worktree.path)
+        } else if worktree.is_current {
+            copy::WORKTREE_BRANCH_HELD_HERE.to_owned()
+        } else {
+            copy::blocker_checked_out_elsewhere(&worktree.path)
+        };
+        let open = (!stale && !worktree.is_current).then_some(index);
+        Some(WorktreeCreateNotice { line, open })
+    }
+
+    pub fn begin_add(&mut self) {
+        self.adding = true;
+    }
+
+    pub fn finish_add(&mut self, refusal: Option<String>) {
+        if !std::mem::take(&mut self.adding) {
+            return;
+        }
+        if refusal.is_some() {
+            self.refusal = refusal;
+        } else {
+            self.close_create();
+            self.dismissed = None;
+        }
     }
 
     pub fn dismiss_create(&mut self) {
@@ -262,6 +314,7 @@ impl WorktreeModalModel {
     pub fn edit_create(&mut self, edit: impl FnOnce(&mut WorktreeCreateDraft)) {
         if let Some(draft) = self.create.as_mut() {
             edit(draft);
+            self.refusal = None;
         }
     }
 

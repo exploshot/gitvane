@@ -57,12 +57,12 @@ pub use repository::{PushedRef, RepositoryEvent, RepositoryHeader, RepositoryVie
 pub use review::{ReviewEvent, ReviewView};
 pub use settings::{
     AgentSetupRequested, AiHelpSettingsChanged, ForgeWizardRequested, ProviderAccountsChanged,
-    SettingsApplied, SettingsClosed, SettingsView,
+    SettingsApplied, SettingsClosed, SettingsRepairAsked, SettingsView,
 };
 pub use spaces::{SpaceSettingsRequested, SpacesView};
 pub use status_footer::{StatusFooter, TerminalFooterSummary};
 pub use terminal::{TerminalPasteRequest, TerminalView, TerminalViewEvent};
-pub use update_recovery::{RecoveryOffer, UpdateRecovery};
+pub use update_recovery::{AlreadyRunning, RecoveryOffer, UpdateRecovery};
 
 fn stage_width(window: &gpui::Window) -> f32 {
     f32::from(window.viewport_size().width) - crate::theme::STAGE_CHROME_PX

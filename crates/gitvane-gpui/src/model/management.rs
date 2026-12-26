@@ -3,6 +3,7 @@ use std::path::Path;
 
 use gpui::{Pixels, Point};
 use shared_errors::Error;
+use shared_types::settings_schema::SettingScope;
 use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchContentVerdict, BranchCreateRequest,
     BranchHealthReason, BranchHealthRow, BranchHygieneEntry, BranchHygieneReport,
@@ -343,6 +344,18 @@ impl ManagementConfirmation {
             warning: copy::REPO_SETTINGS_REMOVE_TRACKER_WARNING,
             confirm: copy::ACTION_DISCONNECT,
             subject: label,
+        }
+    }
+
+    pub fn start_default_settings(scope: SettingScope, kept: String) -> Self {
+        Self {
+            title: copy::SETTINGS_START_DEFAULTS_TITLE,
+            warning: match scope {
+                SettingScope::Global => copy::SETTINGS_START_DEFAULTS_WARNING,
+                SettingScope::Repository => copy::SETTINGS_START_REPOSITORY_DEFAULTS_WARNING,
+            },
+            confirm: copy::SETTINGS_START_DEFAULTS,
+            subject: kept,
         }
     }
 

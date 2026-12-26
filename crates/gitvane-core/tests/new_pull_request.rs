@@ -71,5 +71,8 @@ fn a_branch_that_was_never_pushed_is_said_to_need_a_push() {
     let outcome = snapshot_remote_branch_review_at(repository.path(), missing.to_owned());
     let refused = published_snapshot(outcome.expect("outcome"), missing).expect_err("refused");
 
-    assert!(refused.to_string().contains("`gv push origin feature`"), "{refused}");
+    assert!(
+        matches!(&refused, shared_errors::Error::BranchNotPushed { remote, branch } if remote == "origin" && branch == "feature"),
+        "{refused}"
+    );
 }

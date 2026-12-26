@@ -303,6 +303,7 @@ pub fn failure_line(failure: &RunFailure) -> String {
         | RunFailure::RunnerHostRejected { .. }
         | RunFailure::RunnerStageFailed { .. }
         | RunFailure::RunnerFailed => copy::AGENT_RUN_FAILURE_RUNNER,
+        RunFailure::AppClosed => copy::AGENT_RUN_FAILURE_APP_CLOSED,
         RunFailure::RunnerExitCode { code } => return copy::agent_runs_runner_exit(*code),
         RunFailure::EgressSocketStalled => copy::AGENT_RUN_FAILURE_EGRESS_STALLED,
         RunFailure::LimitAttemptsExhausted => copy::AGENT_RUN_FAILURE_ATTEMPTS_EXHAUSTED,

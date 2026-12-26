@@ -383,7 +383,7 @@ fn launch_flags_and_guest_input_are_fixed() -> Result<()> {
             "gitvane": {
                 "command": "/bin/gitvane-mcp-relay",
                 "args": [],
-                "timeout": 720_000,
+                "timeout": 1_920_000,
             }
         }
     })
@@ -433,7 +433,7 @@ fn launch_flags_and_guest_input_are_fixed() -> Result<()> {
             "-c".to_owned(),
             "mcp_servers.gitvane.args=[]".to_owned(),
             "-c".to_owned(),
-            "mcp_servers.gitvane.tool_timeout_sec=720".to_owned(),
+            "mcp_servers.gitvane.tool_timeout_sec=1920".to_owned(),
             "exec".to_owned(),
             "--json".to_owned(),
             "--model".to_owned(),

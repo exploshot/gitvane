@@ -1,7 +1,7 @@
 use super::{AGENT_RUN_KIND_AUTHOR, AGENT_RUN_KIND_CONFLICT, AGENT_RUN_KIND_REVIEWER};
 use shared_types::agent_bus::{BusMessageKind, DeliveryState, MailboxMode};
 use shared_types::agent_tooling::{
-    AgentRole, GitVaneTool, ToolApprovalScope, ToolCallAnswerer, ToolDecision,
+    AgentRole, GitVaneTool, ToolApprovalScope, ToolCallAnswerer, ToolDecision, ToolDecisionSource,
 };
 
 pub const AGENT_CHANNEL_TAB_BUS: &str = "Bus";
@@ -183,9 +183,14 @@ pub fn tooling_tool(tool: GitVaneTool) -> &'static str {
     }
 }
 
+pub const AGENT_TOOLING_UNANSWERED_NEXT: &str = "Start the run again to be asked again.";
+
 pub fn tooling_decision(decision: ToolDecision) -> &'static str {
     match decision {
         ToolDecision::Allowed => "Allowed",
+        ToolDecision::Denied { source: ToolDecisionSource::Unanswered } => {
+            "Denied: not answered in time"
+        }
         ToolDecision::Denied { .. } => "Denied",
         ToolDecision::Answered { by: ToolCallAnswerer::App, approved: true } => {
             "Allowed once in the app"

@@ -502,6 +502,15 @@ pub fn blocker_merge_unknown(branch_name: &str) -> String {
     format!("Branch {branch_name} is not known to be merged")
 }
 
+pub const WORKTREE_BRANCH_HELD_HERE: &str = "The branch is already checked out in this worktree.";
+
+pub fn worktree_branch_held_by_missing(path: &str) -> String {
+    format!(
+        "The branch is still held by the worktree at {path}, whose folder is gone. \
+         Use Prune stale, then create it again."
+    )
+}
+
 pub fn blocker_checked_out_elsewhere(worktree_path: &str) -> String {
     format!("The branch is checked out in another worktree at {worktree_path}.")
 }
@@ -517,3 +526,4 @@ pub fn blocker_outside_rewritable_range(oid: &str) -> String {
 pub fn blocker_merge_commit(oid: &str) -> String {
     format!("{oid} is a merge commit, which this operation does not support.")
 }
+pub const PRUNE_WORKTREES_NEXT_STEP: &str = "Use Prune worktrees.";

@@ -1003,7 +1003,7 @@ fn layer_thrown_out_of_the_queue_stops_the_rest() {
     let receipt = recover_with_provider(&plan.repository_identity, &plan, &provider).unwrap();
     let failure = receipt.failure.unwrap();
     assert!(failure.contains(REMOVAL_REASON));
-    assert!(failure.contains("gv pr enqueue"));
+    assert!(failure.contains("back to the merge queue"));
     assert_eq!(receipt.results_bottom_to_top[2].state, StackLandState::Pending);
     assert_eq!(provider.writes(), ["enqueue:11", "retarget:12", "enqueue:12"]);
 }
@@ -1249,7 +1249,7 @@ async fn squashed_bottom() -> SquashedBottom {
         .unwrap()
         .insert(FIRST_NUMBER, MergeQueueStanding::Merged { commit: squashed.to_string() });
     let receipt = recover_with_store(&path, &store, &plan, &provider).unwrap();
-    assert!(receipt.failure.unwrap().contains("gv stack restack"));
+    assert!(receipt.failure.unwrap().contains("restack the stack"));
 
     SquashedBottom { fixture, provider, store, path, root, first, squashed }
 }
@@ -1333,7 +1333,7 @@ async fn squashed_bottom_layer_leaves_the_stack_and_the_next_one_is_queued() {
     assert_eq!(bottom.provider.writes(), ["enqueue:11", "enqueue:12"]);
     bottom.provider.live_trunk_tip = UNKNOWN_TIP_OID.to_owned();
     let receipt = recover_with_provider(&bottom.path, &next, &bottom.provider).unwrap();
-    assert!(receipt.failure.unwrap().contains("gv fetch"));
+    assert!(receipt.failure.unwrap().contains("fetch"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

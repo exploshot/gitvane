@@ -95,6 +95,9 @@ pub fn failure_detail(error: &Error) -> String {
         Error::AiHelp { reason: AiHelpRefusal::ConsentRequired } => {
             return copy::AI_HELP_CONSENT_DETAIL.to_owned();
         }
+        error if error.needs_worktree_prune() => {
+            return format!("{error}. {}", copy::PRUNE_WORKTREES_NEXT_STEP);
+        }
         Error::ReviewHeadChanged { reason } => return reason.clone(),
         Error::Validation { reason }
             if reason == copy::REVIEW_DRAFT_HEAD_MOVED
@@ -1001,6 +1004,21 @@ impl MessageCentre {
         let detail = detail.into().map(|detail| escape_control(&detail));
         let origin = MessageOrigin::keyed(key, None);
         self.publish(origin, MessageSeverity::Error, summary.into(), detail, Some(action), cx);
+    }
+
+    pub fn push_keyed_noted(
+        &mut self,
+        key: MessageKey,
+        summary: impl Into<SharedString>,
+        note: &str,
+        detail: &str,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) {
+        let note = Some(SharedString::from(escape_control(note)));
+        let origin = MessageOrigin { note, ..MessageOrigin::keyed(key, None) };
+        let detail = Some(escape_control(detail));
+        self.publish(origin, MessageSeverity::Error, summary.into(), detail, action, cx);
     }
 
     pub fn push_keyed_severity(

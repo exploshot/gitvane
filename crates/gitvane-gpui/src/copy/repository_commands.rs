@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use shared_errors::BranchIntegrationRejection;
 
 use super::GRAPH_REF_MENU_SWITCH;
@@ -257,9 +255,6 @@ pub fn rejected_push_limit(limit: usize) -> String {
     )
 }
 
-pub const REMOTE_LINK_BROKEN: &str =
-    "The remote host did not answer as expected. Reconnect, and update GitVane on both sides.";
-
 pub fn branch_refusal(branch: &str, detail: &str) -> String {
     format!("Branch {branch}: {detail}")
 }
@@ -275,7 +270,7 @@ pub fn integration_refusal(reason: &BranchIntegrationRejection) -> String {
         ),
         BranchIntegrationRejection::CheckedOutElsewhere { branch_ref, path } => format!(
             "{branch_ref} is checked out in another worktree ({}). Move it from there.",
-            super::home_relative(Path::new(path))
+            super::name_of(path)
         ),
         BranchIntegrationRejection::DirtyTarget { paths, omitted } => {
             local_changes("target", paths, *omitted)

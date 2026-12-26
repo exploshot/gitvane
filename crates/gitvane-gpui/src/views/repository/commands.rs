@@ -18,9 +18,7 @@ use crate::jobs::{
     BackgroundJobs, JobCanceller, JobOutcome, describe, discard, is_endpoint_unsupported,
     is_superseded, settle, track,
 };
-use crate::messages::{
-    MessageCentre, MessageSeverity, command_failure, deliver_from_task, failure_detail,
-};
+use crate::messages::{MessageCentre, MessageSeverity, command_failure, deliver_from_task};
 use crate::model::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, command_unavailable,
     repository_name,
@@ -115,7 +113,7 @@ impl RepositoryView {
                     }
                     _ => copy::automatic_fetch_paused(&repository, &key.1),
                 };
-                deliver_from_task(&messages, summary, Some(failure_detail(error)), cx);
+                deliver_from_task(&messages, summary, Some(error.to_string()), cx);
             }
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
@@ -278,6 +276,10 @@ impl RepositoryView {
             if failure.next_step {
                 self.messages.update(cx, |messages, cx| {
                     messages.push_next_step(failure.summary, failure.detail, None, cx)
+                });
+            } else if let Some(note) = failure.note {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_noted(failure.summary, &note, &failure.detail, None, cx)
                 });
             } else {
                 push_note(&self.messages, failure.summary, Some(failure.detail), cx);

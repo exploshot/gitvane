@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicBool;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use shared_errors::ssh_transport::SSH_AGENT_UNAVAILABLE;
 use shared_errors::{AccessRefusal, Error, Result};
 
 const ERASED_SECRET_BYTE: u8 = 0;
@@ -37,7 +38,6 @@ const IPV6_STAND_IN: &str = "localhost";
 const UNSUPPORTED_IPV6_HOST: &str =
     "remote URL host is an IPv6 literal, which is not supported; use a hostname";
 const MALFORMED_REMOTE_PORT: &str = "remote URL port is out of range";
-const SSH_AGENT_UNAVAILABLE: &str = "SSH agent socket is unavailable";
 const SSH_CREDENTIAL_UNSUPPORTED: &str = "credential source did not authorize SSH transport";
 const SSH_AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
 

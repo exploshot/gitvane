@@ -287,6 +287,7 @@ impl SourceForm {
         }
         let url = match CloneUrl::try_from(text.to_owned()) {
             Ok(url) => url,
+            Err(Error::RemoteClone { reason }) => return copy::clone_refusal(&reason).to_owned(),
             Err(error) => return failure_detail(&error),
         };
         let transport = match url.transport() {

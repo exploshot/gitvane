@@ -14,7 +14,7 @@ use gpui::{
 use providers::feedback::FEEDBACK_PROVIDER;
 use shared_errors::{
     AgentRunError, CredentialStoreUnavailableReason, Error, InvalidRequestSite,
-    PreviewSourceUnavailableReason, SSH_HOST_KEY_OPERATION, StderrTail,
+    PreviewSourceUnavailableReason, RemoteProtocolRefusal, SSH_HOST_KEY_OPERATION, StderrTail,
 };
 use shared_types::companion::{CompanionActionRecord, CompanionOutcome};
 use tokio::sync::broadcast;
@@ -25,7 +25,9 @@ use crate::element_ids::{
     TOAST_ACTION_ID, TOAST_BESIDE_ACTION_ID, TOAST_HOST_ID, TOAST_SCROLL_ID, toast_action_selector,
 };
 use crate::jobs::{BackgroundJobs, is_endpoint_unsupported, is_superseded};
-use crate::model::{SyntaxFailure, WorktreeFailure, companion_action_line, take_syntax_failures};
+use crate::model::{
+    SyntaxFailure, WorktreeFailure, companion_action_line, middle_ellipsis, take_syntax_failures,
+};
 use crate::molecules::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 use crate::theme;
 
@@ -122,30 +124,64 @@ pub fn failure_detail(error: &Error) -> String {
         copy::AGENT_RUNS_RERUN_FLOW_OWNED.to_owned()
     } else if let Error::SwitchMutationRefused { reason, .. } = error {
         copy::switch_refusal_detail(reason)
-    } else if let Some(sentence) = refusal_sentence(error) {
-        sentence
     } else {
         error.to_string()
     }
 }
 
-pub fn refusal_sentence(error: &Error) -> Option<String> {
-    Some(match error {
+pub fn failure_note(error: &Error) -> Option<String> {
+    Some(match root_cause(error) {
         Error::RemoteClone { reason } => copy::clone_refusal(reason).to_owned(),
         Error::BranchIntegration { reason } => copy::integration_refusal(reason),
-        Error::Validation { reason } => reason.clone(),
-        Error::Commit { detail, .. } => detail.clone(),
-        Error::RemoteProtocol { .. } | Error::RemoteTransport { .. } => {
-            copy::REMOTE_LINK_BROKEN.to_owned()
+        Error::Validation { reason } if copy::SHOWN_REASONS.contains(&reason.as_str()) => {
+            reason.clone()
         }
+        Error::Validation { .. } => copy::REASON_IN_DETAILS.to_owned(),
+        Error::Commit { detail, .. } => copy::output_note(copy::COMMIT_STOPPED, &last_line(detail)),
+        Error::Signing { detail } => copy::output_note(copy::SIGNING_STOPPED, &last_line(detail)),
+        Error::PushHookRejected { stderr, .. }
+        | Error::ReferenceTransactionHookRejected { stderr } => {
+            copy::output_note(copy::HOOK_REFUSED, &last_line(stderr))
+        }
+        Error::RemoteTransport { reason } => copy::transport_note(reason),
+        Error::RemoteProtocol { reason: RemoteProtocolRefusal::UnsupportedVersion } => {
+            copy::REMOTE_VERSION_DIFFERS.to_owned()
+        }
+        Error::RemoteProtocol { reason } => copy::remote_failed(&reason.to_string()),
         Error::AutomaticFetchRefused { reason, .. } => reason.to_string(),
         Error::StashMutationRefused { reason, .. } => reason.to_string(),
         Error::BranchFastForwardRefused { branch_name, detail }
         | Error::BranchMutationRefused { branch_name, detail } => {
-            copy::branch_refusal(branch_name, detail)
+            if copy::SHOWN_REASONS.contains(&detail.as_str()) {
+                copy::branch_refusal(branch_name, detail)
+            } else {
+                copy::branch_unchanged(branch_name)
+            }
+        }
+        Error::Conflict { path, detail } => {
+            copy::conflict_note(&path.display().to_string(), &last_line(detail))
         }
         _ => return None,
     })
+}
+
+fn last_line(output: &str) -> String {
+    let meaningful = output.lines().rev().find(|line| line.chars().any(char::is_alphanumeric));
+    match meaningful {
+        Some(line) => {
+            let words: Vec<_> = line.split_whitespace().map(without_folders).collect();
+            middle_ellipsis(&words.join(" "), theme::MESSAGE_NOTE_LINE_CHARS)
+        }
+        None => String::new(),
+    }
+}
+
+fn without_folders(word: &str) -> &str {
+    if word.trim_start_matches(['\'', '"', '(']).starts_with('/') {
+        copy::name_of(word)
+    } else {
+        word
+    }
 }
 
 fn root_cause(error: &Error) -> &Error {
@@ -169,6 +205,7 @@ fn next_step_reason(error: &Error) -> Option<&'static str> {
 
 pub struct CommandFailure {
     pub summary: String,
+    pub note: Option<String>,
     pub detail: String,
     pub next_step: bool,
 }
@@ -181,12 +218,12 @@ pub fn command_failure(summary: &str, remote: Option<&str>, error: &Error) -> Co
         None => reason,
     };
     let short = next_step_reason(cause);
-    let next_step = short.is_some() || refusal_sentence(cause).is_some();
+    let next_step = short.is_some();
     let summary = match short {
         Some(short) => copy::failed_because(summary, short),
         None => summary.to_owned(),
     };
-    CommandFailure { summary, detail: reason, next_step }
+    CommandFailure { summary, note: failure_note(cause), detail: reason, next_step }
 }
 
 pub fn deliver_from_task(
@@ -411,6 +448,7 @@ struct MessageOrigin {
     source: &'static str,
     repository: Option<SharedString>,
     detail_in_body: bool,
+    note: Option<SharedString>,
 }
 
 impl MessageOrigin {
@@ -420,11 +458,18 @@ impl MessageOrigin {
             source: copy::MESSAGE_SOURCE_OPERATION,
             repository: None,
             detail_in_body: false,
+            note: None,
         }
     }
 
     fn keyed(key: MessageKey, repository: Option<SharedString>) -> Self {
-        Self { source: key.kind.source(), key: Some(key), repository, detail_in_body: false }
+        Self {
+            source: key.kind.source(),
+            key: Some(key),
+            repository,
+            detail_in_body: false,
+            note: None,
+        }
     }
 }
 
@@ -509,6 +554,7 @@ struct Toast {
     entries: Vec<u64>,
     summary: SharedString,
     details: Option<SharedString>,
+    note: Option<SharedString>,
     kind: ToastKind,
     action: Option<ToastAction>,
     settling: Option<Rc<Subscription>>,
@@ -529,6 +575,7 @@ impl Toast {
             entries: Vec::new(),
             summary,
             details: None,
+            note: None,
             kind,
             action: None,
             settling: None,
@@ -709,21 +756,18 @@ impl MessageCentre {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
-        if refusal_sentence(root_cause(error)).is_some() {
-            return self.push_explained_error(summary, error, action, cx);
-        }
         if let Error::CredentialStoreUnavailable { reason } = error
             && reason.is_unanswered()
         {
             self.push_keychain(*reason, cx);
         } else if !is_superseded(error) {
-            self.push_severity(
-                MessageSeverity::Error,
-                summary,
-                Some(failure_detail(error)),
-                action,
-                cx,
-            );
+            let detail = failure_detail(error);
+            match failure_note(error) {
+                Some(note) => self.push_noted(summary, &note, &detail, action, cx),
+                None => {
+                    self.push_severity(MessageSeverity::Error, summary, Some(detail), action, cx)
+                }
+            }
         }
     }
 
@@ -735,8 +779,28 @@ impl MessageCentre {
         cx: &mut Context<Self>,
     ) {
         if !is_superseded(error) {
-            self.push_next_step(summary, failure_detail(root_cause(error)), action, cx);
+            let detail = failure_detail(root_cause(error));
+            let note = match failure_note(error) {
+                Some(note) => note,
+                None => copy::output_note(copy::OPERATION_STOPPED, &last_line(&detail)),
+            };
+            self.push_noted(summary, &note, &detail, action, cx);
         }
+    }
+
+    pub fn push_noted(
+        &mut self,
+        summary: impl Into<SharedString>,
+        note: &str,
+        detail: &str,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) {
+        let note = Some(SharedString::from(escape_control(note)));
+        let origin = MessageOrigin { note, ..MessageOrigin::operation() };
+        let lines: Vec<String> = detail.lines().map(escape_control).collect();
+        let detail = Some(lines.join("\n"));
+        self.publish(origin, MessageSeverity::Error, summary.into(), detail, action, cx);
     }
 
     pub fn offer_keychain_actions(&mut self, ask_again: ToastAction, set_aside: ToastAction) {
@@ -872,12 +936,22 @@ impl MessageCentre {
         {
             return;
         }
-        let details = detail.clone().map(SharedString::from);
+        let note = origin.note.clone();
+        let listed = match (&note, &detail) {
+            (Some(note), Some(detail)) if note.as_ref() != detail => {
+                Some(format!("{note}\n{detail}"))
+            }
+            _ => detail.clone(),
+        };
+        let details = detail
+            .filter(|detail| note.as_deref() != Some(detail.as_str()))
+            .map(SharedString::from);
         let detail_in_body = origin.detail_in_body;
-        let id = self.insert(severity, summary.clone(), detail, origin, action.clone());
+        let id = self.insert(severity, summary.clone(), listed, origin, action.clone());
         let toast = Toast {
             entries: vec![id],
             details,
+            note,
             detail_in_body,
             action,
             ..Toast::new(id, severity.toast_kind(), summary, cx)
@@ -1370,6 +1444,7 @@ impl MessageCentre {
             kind: toast.kind,
             summary: toast.summary,
             details: toast.details,
+            note: toast.note,
             details_open: toast.details_open,
             detail_in_body: toast.detail_in_body,
             details_max_height_px,

@@ -1712,6 +1712,7 @@ impl AsError for Error {
 mod lease;
 pub use lease::{LeaseError, LeaseResult};
 
+pub mod ssh_transport;
 mod ssh_tunnel;
 pub use ssh_tunnel::SshTunnelError;
 

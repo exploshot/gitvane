@@ -1,8 +1,14 @@
-use gitvane_gpui::messages::{command_failure, failure_detail};
+use gitvane_gpui::copy;
+use gitvane_gpui::messages::{command_failure, failure_detail, failure_note};
 use gitvane_gpui::model::files_failure_reportable;
-use shared_errors::{
-    Error, PreviewSourceUnavailableReason, SSH_HOST_KEY_OPERATION, TransportCause,
+use shared_errors::ssh_transport::{
+    SSH_AGENT_UNAVAILABLE, SSH_IDENTITY_UNAVAILABLE, TRANSPORT_PROGRAM_MISSING,
 };
+use shared_errors::{
+    BranchIntegrationRejection, CommitCause, Error, PreviewSourceUnavailableReason,
+    SSH_HOST_KEY_OPERATION, TransportCause,
+};
+use std::collections::BTreeSet;
 
 const CACHED_FILES: usize = 3;
 
@@ -134,11 +140,12 @@ fn retry_times_require_a_positive_future_reset() {
 
 #[test]
 fn local_validation_keeps_its_own_failure_detail() {
-    use gitvane_gpui::{copy, messages::failure_detail, model::provider_failure_detail};
+    use gitvane_gpui::{messages::failure_detail, model::provider_failure_detail};
 
     let error = Error::Validation { reason: copy::PR_STATE_NOT_QUERYABLE.to_owned() };
     assert_eq!(provider_failure_detail(&error, 1_800_000_000), None);
-    assert_eq!(failure_detail(&error), copy::PR_STATE_NOT_QUERYABLE);
+    assert_eq!(failure_detail(&error), error.to_string());
+    assert!(failure_detail(&error).contains(copy::PR_STATE_NOT_QUERYABLE));
     let provider = Error::Provider {
         provider: "untrusted provider identity".to_owned(),
         detail: "untrusted provider detail".to_owned(),
@@ -151,7 +158,7 @@ fn local_validation_keeps_its_own_failure_detail() {
 #[test]
 fn a_rejected_sign_in_and_a_missing_right_are_named() {
     use gitvane_core::pr_fact_refresh::PrFactRefreshOutcome;
-    use gitvane_gpui::{copy, messages::failure_detail};
+    use gitvane_gpui::messages::failure_detail;
 
     for (status_code, reason) in [
         (401, copy::PR_SYNC_REASON_CREDENTIAL),
@@ -198,4 +205,41 @@ fn an_unreadable_folder_is_named() {
         reason: PreviewSourceUnavailableReason::PermissionDenied,
     };
     assert!(failure_detail(&error).contains("/srv/locked"));
+}
+
+#[test]
+fn hook_output_shows_one_bounded_line_and_keeps_the_rest_in_the_details() {
+    let detail = format!("first line\n/srv/work/repo/check.sh {}\n\n---\n", "x".repeat(4000));
+    let error = Error::Commit { detail, cause: CommitCause::Other };
+    let note = failure_note(&error).expect("note");
+    assert!(note.starts_with(copy::COMMIT_STOPPED));
+    assert!(note.contains("check.sh"));
+    assert!(!note.contains("/srv/work") && !note.contains("first line"));
+    assert!(note.len() < 300);
+    assert!(failure_detail(&error).contains("first line"));
+}
+
+#[test]
+fn each_transport_cause_has_its_own_sentence_and_an_unknown_one_is_quoted() {
+    let note = |reason| failure_note(&Error::RemoteTransport { reason }).expect("note");
+    let causes = [SSH_IDENTITY_UNAVAILABLE, SSH_AGENT_UNAVAILABLE, TRANSPORT_PROGRAM_MISSING];
+    let notes: BTreeSet<String> = causes.into_iter().map(note).collect();
+    assert_eq!(notes.len(), causes.len());
+    assert_eq!(note("remote result mismatch"), copy::remote_failed("remote result mismatch"));
+}
+
+#[test]
+fn only_known_reasons_are_visible_and_paths_are_names() {
+    let shown = Error::Validation { reason: copy::PR_STATE_NOT_QUERYABLE.to_owned() };
+    assert_eq!(failure_note(&shown).as_deref(), Some(copy::PR_STATE_NOT_QUERYABLE));
+    let foreign = Error::Validation { reason: "/home/someone/repo: denied".to_owned() };
+    assert_eq!(failure_note(&foreign).as_deref(), Some(copy::REASON_IN_DETAILS));
+    let elsewhere = Error::BranchIntegration {
+        reason: BranchIntegrationRejection::CheckedOutElsewhere {
+            branch_ref: "main".to_owned(),
+            path: "/home/someone/trees/review".to_owned(),
+        },
+    };
+    let note = failure_note(&elsewhere).expect("note");
+    assert!(note.contains("review") && !note.contains("/home/"));
 }

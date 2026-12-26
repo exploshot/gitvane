@@ -426,7 +426,7 @@ fn dispatch_transport(
                 environment,
             );
             if context.cancellation_requested()? {
-                context.complete_transport_cancellation()?;
+                return Err(context.complete_transport_cancellation()?);
             }
             outcome.map(TransportResult::Fetch)
         }

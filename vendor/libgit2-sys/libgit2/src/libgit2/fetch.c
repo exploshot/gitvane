@@ -7,6 +7,7 @@
 
 #include "fetch.h"
 
+#include "oidarray.h"
 #include "git2/oid.h"
 #include "git2/refs.h"
 #include "git2/revwalk.h"
@@ -203,22 +204,65 @@ int git_fetch_negotiate(git_remote *remote, const git_fetch_options *opts)
 	return error;
 }
 
+static bool listed_root(const git_oid *roots, size_t len, const git_oid *id)
+{
+	size_t i;
+
+	for (i = 0; i < len; i++) {
+		if (git_oid_equal(&roots[i], id))
+			return true;
+	}
+
+	return false;
+}
+
+static int keep_roots_added_since(
+	git_oidarray *roots,
+	const git_oid *before,
+	size_t before_len,
+	git_repository *repo)
+{
+	git_array_oid_t merged = GIT_ARRAY_INIT;
+	git_oid *now = NULL;
+	size_t now_len = 0, i;
+	int error;
+
+	if ((error = git_repository__shallow_roots(&now, &now_len, repo)) < 0)
+		return error;
+
+	git_oidarray__to_array(&merged, roots);
+
+	for (i = 0; !error && i < now_len; i++) {
+		if (!listed_root(before, before_len, &now[i]))
+			error = git_oidarray__add(&merged, &now[i]);
+	}
+
+	git_oidarray__from_array(roots, &merged);
+	git__free(now);
+	return error;
+}
+
 int git_fetch_download_pack(git_remote *remote)
 {
 	git_oidarray shallow_roots = { NULL };
 	git_transport *t = remote->transport;
+	git_oid *before = NULL;
+	size_t before_len = 0;
 	int error;
 
 	if (!remote->need_pack)
 		return 0;
 
-	if ((error = t->download_pack(t, remote->repo, &remote->stats)) != 0 ||
-	    (error = t->shallow_roots(&shallow_roots, t)) != 0)
+	if ((error = git_repository__shallow_roots(&before, &before_len, remote->repo)) < 0)
 		return error;
 
-	error = git_repository__shallow_roots_write(remote->repo, &shallow_roots);
+	if (!(error = t->download_pack(t, remote->repo, &remote->stats)) &&
+	    !(error = t->shallow_roots(&shallow_roots, t)) &&
+	    !(error = keep_roots_added_since(&shallow_roots, before, before_len, remote->repo)))
+		error = git_repository__shallow_roots_write(remote->repo, &shallow_roots);
 
 	git_oidarray_dispose(&shallow_roots);
+	git__free(before);
 	return error;
 }
 

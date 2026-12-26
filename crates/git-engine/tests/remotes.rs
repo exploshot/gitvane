@@ -1424,12 +1424,7 @@ fn a_push_applies_a_push_rule_that_matches_its_own_result_once() {
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), tip);
 }
 
-#[test]
-fn a_shallow_repository_stays_shallow_until_the_full_history_is_asked() {
-    let (source_directory, source) = test_support::repository();
-    let branch = Some(MAIN_REF);
-    let first = test_support::commit_blobs(&source, branch, None, &[("a", "one")], "one");
-    let cut = test_support::commit_blobs(&source, branch, Some(first), &[("a", "two")], "two");
+fn shallow_at(source: &git2::Repository, cut: Oid) -> (tempfile::TempDir, git2::Repository) {
     let (directory, local) = test_support::repository();
     let tree = source.find_commit(cut).unwrap().tree().unwrap();
     for oid in [cut, tree.id(), tree.get_name("a").unwrap().id()] {
@@ -1439,8 +1434,18 @@ fn a_shallow_repository_stays_shallow_until_the_full_history_is_asked() {
     }
     local.reference(TRACKING_REF, cut, true, FIXTURE_REFLOG).unwrap();
     std::fs::write(local.commondir().join("shallow"), format!("{cut}\n")).unwrap();
-    let url = format!("file://{}", source_directory.path().display());
+    let url = format!("file://{}", source.workdir().unwrap().display());
     local.remote(ORIGIN, &url).unwrap();
+    (directory, local)
+}
+
+#[test]
+fn a_shallow_repository_stays_shallow_until_the_full_history_is_asked() {
+    let (_source_directory, source) = test_support::repository();
+    let branch = Some(MAIN_REF);
+    let first = test_support::commit_blobs(&source, branch, None, &[("a", "one")], "one");
+    let cut = test_support::commit_blobs(&source, branch, Some(first), &[("a", "two")], "two");
+    let (directory, _local) = shallow_at(&source, cut);
     let tip = test_support::commit_blobs(&source, branch, Some(cut), &[("a", "three")], "three");
     let path = directory.path().to_str().unwrap();
     let credentials = CountingCredentialSource::default();
@@ -1465,4 +1470,27 @@ fn a_shallow_repository_stays_shallow_until_the_full_history_is_asked() {
     assert!(git_engine::history_cut(path).unwrap().is_empty());
     let reopened = git2::Repository::open(path).unwrap();
     assert_eq!(reopened.merge_base(tip, first).unwrap(), first);
+}
+
+#[test]
+fn a_local_fetch_brings_the_history_of_a_topic_older_than_the_cut() {
+    let (_source_directory, source) = test_support::repository();
+    let branch = Some(MAIN_REF);
+    let first = test_support::commit_blobs(&source, branch, None, &[("a", "one")], "one");
+    let cut = test_support::commit_blobs(&source, branch, Some(first), &[("a", "two")], "two");
+    let (directory, _local) = shallow_at(&source, cut);
+    let topic = test_support::commit_blobs(&source, None, Some(first), &[("b", "topic")], "topic");
+    let parents = [&source.find_commit(cut).unwrap(), &source.find_commit(topic).unwrap()];
+    let signature = test_signature();
+    let tree = parents[0].tree().unwrap();
+    let merge = source.commit(branch, &signature, &signature, "merge", &tree, &parents).unwrap();
+    let path = directory.path().to_str().unwrap();
+    let credentials = CountingCredentialSource::default();
+    let environment = git_engine::GitEnvironmentPolicy::HonourCaller;
+
+    fetch_remote(path, &fetch_request(), &credentials, environment).unwrap();
+
+    assert_eq!(git_engine::history_cut(path).unwrap(), [cut.to_string()]);
+    let reopened = git2::Repository::open(path).unwrap();
+    assert!([merge, topic, first].iter().all(|oid| reopened.find_commit(*oid).is_ok()));
 }

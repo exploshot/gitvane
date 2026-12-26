@@ -41,6 +41,20 @@ super::enum_metadata! {
 impl CommandKind {
     pub const ALL: [Self; 3] = [Self::Fetch, Self::Pull, Self::Push];
 
+    pub fn cancelled(self) -> &'static str {
+        match self {
+            Self::Pull => copy::PULL_CANCELLED,
+            Self::Fetch | Self::Push => copy::FETCH_CANCELLED,
+        }
+    }
+
+    pub fn cancel_failed(self) -> &'static str {
+        match self {
+            Self::Pull => copy::PULL_CANCEL_FAILED,
+            Self::Fetch | Self::Push => copy::FETCH_CANCEL_FAILED,
+        }
+    }
+
     pub fn failure(self, error: &Error) -> &'static str {
         match (self, error) {
             (Self::Push, Error::PushHookRejected { .. }) => copy::PUSH_HOOK_REJECTED,

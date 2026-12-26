@@ -263,8 +263,9 @@ fn history_store_key(
     normalized_filter.hidden_refs.dedup();
     let path = canonical_repo.to_str().ok_or_else(|| invalid("history path is not UTF-8"))?;
     let cut = git_engine::history_cut(path)?;
-    let identity = serde_json::to_vec(&(canonical_repo, repository_id, normalized_filter, cut))
+    let mut identity = serde_json::to_vec(&(canonical_repo, repository_id, normalized_filter))
         .map_err(|error| invalid(error.to_string()))?;
+    identity.extend(cut.join(" ").bytes());
     Ok(store::commit_index_identity(&identity))
 }
 

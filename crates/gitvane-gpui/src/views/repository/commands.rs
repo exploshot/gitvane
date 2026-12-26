@@ -326,7 +326,7 @@ impl RepositoryView {
         };
         let pull_job = scheduler_job.clone().zip(cancellable).map(|(scheduler_job, kind)| {
             let canceller =
-                pull_canceller(self.runtime.clone(), self.messages.clone(), scheduler_job);
+                pull_canceller(self.runtime.clone(), self.messages.clone(), scheduler_job, kind);
             self.jobs.update(cx, |jobs, cx| jobs.start_cancellable(kind.job(), canceller, cx))
         });
         self.commands.set_pull_job(pull_job.filter(|_| cancellable == Some(CommandKind::Pull)));
@@ -445,8 +445,8 @@ impl RepositoryView {
             self.warn(copy::CREDENTIAL_WARNING, Some(detail), cx);
         }
         if outcome.as_ref().err().is_some_and(Error::is_job_cancelled) {
-            self.warn(copy::PULL_CANCELLED, None, cx);
-            return false;
+            self.warn(plan.kind.cancelled(), None, cx);
+            return plan.kind == CommandKind::Fetch;
         }
         if let Err(error @ Error::RebasedLocalChanges { .. }) = &outcome {
             self.warn(copy::PULL_LEFT_LOCAL_CHANGES, Some(error.to_string()), cx);
@@ -518,7 +518,7 @@ impl RepositoryView {
                 }
                 let remote = plan.remote().filter(|_| plan.kind == CommandKind::Fetch);
                 self.report_command_failure(plan.kind.failure(&error), remote, &error, cx);
-                false
+                error.code() == Error::HistoryStillCut.code()
             }
         }
     }
@@ -627,13 +627,14 @@ fn pull_canceller(
     runtime: RepositoryRuntime,
     messages: Entity<MessageCentre>,
     scheduler_job: JobId,
+    kind: CommandKind,
 ) -> JobCanceller {
     Rc::new(move |_, cx: &mut App| {
         let cancelling = runtime.cancel_job(scheduler_job.clone());
         let messages = messages.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
             if let Err(error) = cancelling.await {
-                deliver_from_task(&messages, copy::PULL_CANCEL_FAILED, Some(error.to_string()), cx);
+                deliver_from_task(&messages, kind.cancel_failed(), Some(error.to_string()), cx);
             }
         })
         .detach();

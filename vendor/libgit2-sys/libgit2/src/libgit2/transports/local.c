@@ -592,6 +592,46 @@ static int foreach_reference_cb(git_reference *reference, void *payload)
 	return error;
 }
 
+static int local_adopt_shallow_roots(
+	transport_local *t,
+	git_repository *repo,
+	git_odb *odb)
+{
+	git_array_oid_t roots = GIT_ARRAY_INIT;
+	git_commit *commit = NULL;
+	git_oid *source = NULL;
+	size_t source_len = 0, i;
+	unsigned int p;
+	int error;
+
+	if ((error = git_repository__shallow_roots(&source, &source_len, t->repo)) < 0)
+		return error;
+
+	git_oidarray__to_array(&roots, &t->shallow_roots);
+
+	for (i = 0; i < source_len; i++) {
+		if (!git_odb_exists(odb, &source[i]))
+			continue;
+
+		if ((error = git_commit_lookup(&commit, repo, &source[i])) < 0)
+			break;
+
+		for (p = 0; !error && p < git_commit_parentcount(commit); p++) {
+			if (!git_odb_exists(odb, git_commit_parent_id(commit, p)))
+				error = git_oidarray__add(&roots, &source[i]);
+		}
+
+		git_commit_free(commit);
+
+		if (error < 0)
+			break;
+	}
+
+	git_oidarray__from_array(&t->shallow_roots, &roots);
+	git__free(source);
+	return error;
+}
+
 static int local_download_pack(
 		git_transport *transport,
 		git_repository *repo,
@@ -640,7 +680,8 @@ static int local_download_pack(
 			goto cleanup;
 	}
 
-	if ((error = git_reference_foreach(repo, foreach_reference_cb, walk)))
+	if (!t->shallow_roots.count &&
+	    (error = git_reference_foreach(repo, foreach_reference_cb, walk)))
 		goto cleanup;
 
 	if ((error = git_packbuilder_insert_walk(pack, walk)))
@@ -697,7 +738,8 @@ static int local_download_pack(
 	if ((error = git_packbuilder_foreach(pack, foreach_cb, &data)) != 0)
 		goto cleanup;
 
-	error = writepack->commit(writepack, stats);
+	if (!(error = writepack->commit(writepack, stats)))
+		error = local_adopt_shallow_roots(t, repo, odb);
 
 cleanup:
 	if (writepack) writepack->free(writepack);

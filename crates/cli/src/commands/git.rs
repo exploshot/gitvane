@@ -22,6 +22,8 @@ use workspace_runtime::hunk_id::{parse_hunk_id, resolve_hunk, resolve_selection}
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
+const RESTACK_COMMAND_HINT: &str = " In a stack: gv stack restack <stack>, after gv stack sync \
+    <stack> --adopt-rewritten <branch> (not for the trunk).";
 const CONFIRM_REQUIRED: &str = "this operation requires --yes after reviewing its plan or diff";
 const REMOTE_CHECK_FAILED: &str =
     "could not check whether this rewrites commits already on a remote; proceeding with --yes";
@@ -468,6 +470,11 @@ pub(super) fn confirmed(yes: bool) -> Result<(), Failure> {
     if yes { Ok(()) } else { Err(Error::Validation { reason: CONFIRM_REQUIRED.to_owned() }.into()) }
 }
 
+fn branches_above_note(preview: &shared_types::OperationConsequence) -> Option<String> {
+    shared_types::branches_above_sentence(&preview.branches_above)
+        .map(|sentence| format!("{sentence}{RESTACK_COMMAND_HINT}"))
+}
+
 fn remote_warning(preview: &shared_types::OperationConsequence) -> Result<Option<String>, Error> {
     let Some(warning) = preview.remote_rewrite.as_ref() else {
         return Ok(None);
@@ -498,6 +505,9 @@ pub(crate) async fn warn_rewrite(
     let warning = match target.read(ReadOperation::DestructivePreview { operation }).await {
         Ok(result) => {
             expect_read!(result, DestructivePreview(preview), HISTORY_PREVIEW);
+            if let Some(note) = branches_above_note(&preview) {
+                eprintln!("{}", views::sanitize(&note));
+            }
             remote_warning(&preview)?
         }
         Err(_) if yes => {
@@ -779,6 +789,10 @@ async fn history_edit(command: HistoryEditCommand, target: &Target) -> Result<Ou
             let result = target.read(ReadOperation::DestructivePreview { operation }).await?;
             expect_read!(result, DestructivePreview(preview), HISTORY_PREVIEW);
             let mut text = structured_text(&preview)?;
+            if let Some(note) = branches_above_note(&preview) {
+                text.push_str(&views::sanitize(&note));
+                text.push('\n');
+            }
             if let Some(warning) = remote_warning(&preview)? {
                 text.push_str(&views::sanitize(&warning));
                 text.push('\n');

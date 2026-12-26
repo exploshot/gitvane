@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::rc::Rc;
 use std::time::SystemTime;
 
@@ -9,7 +10,8 @@ use gpui::{
 use gitvane_core::remote_stacks::RemoteStackGap;
 use gitvane_core::stack_land::{StackLandRun, StackLandState};
 use shared_errors::{Error, StackRejection};
-use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
+use shared_types::{AgentRunId, RefKind, StackDiscoveryState, branches_above_sentence};
+use workspace_runtime::mutations::MutationOperation;
 
 use super::lfs_push::LfsResend;
 use super::{LoadKind, RepositoryState, RepositorySubview, RepositoryView};
@@ -18,9 +20,9 @@ use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    ConflictScope, PullRequestRowView, RepositoryPullRequestsBody, SidebarKey, SplitSide,
-    StackAction, StackOutcome, StackPlan, StackRefusal, import_issues, remote_stack_notice,
-    repository_name, submission_notice,
+    ConflictScope, PullRequestRowView, RepositoryPullRequestsBody, RepositorySurface, SidebarKey,
+    SplitSide, StackAction, StackOutcome, StackPlan, StackRefusal, import_issues,
+    remote_stack_notice, repository_name, submission_notice,
 };
 use crate::molecules::{IssueHover, hovercard_host, keyed_hover, pull_request_hovercard};
 use crate::organisms::{
@@ -489,6 +491,53 @@ impl RepositoryView {
                 Some(action),
                 cx,
             )
+        });
+    }
+
+    pub(super) fn rewritable_head(
+        &self,
+        path: &Path,
+        operations: &[MutationOperation],
+    ) -> Option<(String, String)> {
+        let RepositoryState::Ready(data) = &self.state else {
+            return None;
+        };
+        let reset = operations
+            .iter()
+            .any(|operation| matches!(operation, MutationOperation::ResetBranch { .. }));
+        let head = data.head_branch().filter(|_| !reset && path == self.path)?;
+        Some((head.name.clone(), head.target_sha.clone()))
+    }
+
+    pub(super) fn announce_branches_above(
+        &mut self,
+        before: Option<(String, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((branch, old_tip)) = before else {
+            return;
+        };
+        let reading = self.runtime.stranded_by(self.path.clone(), branch, old_tip);
+        self.spawn_tracked(copy::JOB_LOADING_STACKS, reading, cx, |view, outcome, cx| {
+            let (above, stack) = match outcome {
+                Ok(found) => found,
+                Err(error) => {
+                    return view.report_operation_error(copy::BRANCHES_ABOVE_FAILED, &error, cx);
+                }
+            };
+            let Some(detail) = branches_above_sentence(&above) else {
+                return;
+            };
+            let action = stack.map(|id| {
+                view.retry_action(copy::STACK_ACTION_OPEN_STACK, cx, move |view, cx| {
+                    view.open_surface(RepositorySurface::Stack, cx);
+                    view.load_stacks(Some(id.clone()), cx);
+                })
+            });
+            view.messages.update(cx, |messages, cx| {
+                let severity = MessageSeverity::Warning;
+                messages.push_severity(severity, copy::BRANCHES_KEPT_OLD, Some(detail), action, cx)
+            });
         });
     }
 

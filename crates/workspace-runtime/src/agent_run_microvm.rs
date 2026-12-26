@@ -78,7 +78,8 @@ const SHA256_BYTES: usize = 32;
 const SHA256_HEX_BYTES: usize = SHA256_BYTES * 2;
 const EGRESS_REVISION: u64 = 1;
 const SERVICE_RUN_LEASES: usize = 1;
-const SERVICE_LEASE_OWNER: &str = "service-run";
+const SERVICE_LEASE_OWNER: &str = "service";
+const SERVICE_LEASE_TASK: &str = "service-run";
 const DEFAULT_VCPUS: u8 = 2;
 const DEFAULT_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
 const DEFAULT_SCRATCH_BYTES: u64 = 1024 * 1024 * 1024;
@@ -244,7 +245,7 @@ impl MicroVmBundle {
         disks: AntigravityDisks,
     ) -> Result<AccountSession> {
         let task_ref = format!("{ACCOUNT_TASK_REF_PREFIX}{}", account.as_str());
-        let ServiceRun { root, checkout, worktree, mut record, lease } =
+        let ServiceRun { root, checkout, worktree, mut record, lease: run_lease } =
             self.prepare_service_run(store.as_ref(), RunKind::AccountSignIn, task_ref).await?;
         let lease = Arc::clone(&root);
         let started = async {
@@ -273,7 +274,8 @@ impl MicroVmBundle {
             None,
         )
         .await;
-        let opened = AccountSession { session, events, store, record, _lease: lease, _root: root };
+        let opened =
+            AccountSession { session, events, store, record, _lease: run_lease, _root: root };
         match running {
             Ok(()) => Ok(opened),
             Err(error) => {
@@ -297,7 +299,7 @@ impl MicroVmBundle {
         let worktree_id = WorktreeId::generate()?;
         let (checkout, worktree) =
             git_engine::create_private_builder_worktree(root.path(), run_id, worktree_id)?;
-        let lease = hold_service_run_lease(&checkout, &worktree.canonical_path, &task_ref)?;
+        let lease = hold_service_run_lease(&checkout, &worktree.canonical_path)?;
         let mut record = builder_run_record(run_id, &checkout, &worktree, kind, task_ref)?;
         store.insert_agent_run(record.clone()).await?;
         advance_builder_run(store, &mut record, RunState::Preparing, RunStepKind::Admission, None)
@@ -371,7 +373,7 @@ impl MicroVmBundle {
     ) -> Result<BuiltUserLayerOutput> {
         request.validate()?;
         let task_ref = format!("{BUILDER_TASK_REF_PREFIX}{}", request.name);
-        let ServiceRun { root, checkout, worktree, mut record, lease } =
+        let ServiceRun { root, checkout, worktree, mut record, lease: run_lease } =
             self.prepare_service_run(store.as_ref(), RunKind::UserLayerBuild, task_ref).await?;
         let layer = worktree.canonical_path.join(BUILDER_LAYER_FILE);
         let manifest = worktree.canonical_path.join(BUILDER_MANIFEST_FILE);
@@ -404,7 +406,7 @@ impl MicroVmBundle {
             finish_service_run(store.as_ref(), &mut record, false).await?;
             return Err(error);
         }
-        Ok(BuiltUserLayerOutput { _lease: lease, _root: root, layer, manifest, store, record })
+        Ok(BuiltUserLayerOutput { _lease: run_lease, _root: root, layer, manifest, store, record })
     }
 
     async fn run_builder_session(
@@ -767,11 +769,7 @@ fn builder_arguments(request: &UserLayerBuildRequest, revision: &str) -> Result<
     Ok(arguments)
 }
 
-fn hold_service_run_lease(
-    checkout: &Path,
-    worktree: &Path,
-    task: &str,
-) -> Result<RepositoryLocalLeasePermit> {
+fn hold_service_run_lease(checkout: &Path, worktree: &Path) -> Result<RepositoryLocalLeasePermit> {
     let scope = Arc::new(RepositoryScope::default());
     let identity = repository_identity_from_directory(checkout)?;
     scope.grant_repository_identity(identity, checkout, GrantSource::HostConfiguration)?;
@@ -781,7 +779,7 @@ fn hold_service_run_lease(
     LeaseMutationAdmission::new(scope, Arc::new(leases)).acquire_run_lease(
         admission,
         SERVICE_LEASE_OWNER,
-        task,
+        SERVICE_LEASE_TASK,
         worktree,
     )
 }

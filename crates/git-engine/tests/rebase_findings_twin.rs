@@ -6,10 +6,10 @@ use git_engine::{
     GitEnvironmentPolicy, StructuralPolicy, abort_cherry_pick, abort_merge, abort_native_rebase,
     abort_revert, cherry_pick_commits, continue_cherry_pick, continue_native_rebase,
     continue_native_rebase_with_message, revert_commit, revert_no_commit, run_native_rebase,
-    skip_native_rebase, start_merge,
+    skip_native_rebase, start_merge, waiting_rebase_step,
 };
 use shared_errors::Error;
-use shared_types::RevertRequest;
+use shared_types::{RebaseStepMessage, RevertRequest};
 
 use crate::common::git_twin::{
     TwinRepos, apply_fixed_environment, assert_child_succeeded, assert_head_matches,
@@ -49,8 +49,25 @@ const CASES: &[Case] = &[
     ("hook-refuses-merge", |twin| hook_refuses(twin, "Merge", false)),
     ("stale-fixup-messages", stale_fixup_messages),
     ("signoff", signoff_is_applied),
-    ("reword-next", |twin| reworded(twin, "main~2", "break\nreword main~1\npick main\n", false)),
-    ("reword-stopped", |twin| reworded(twin, "upstream", "reword main~1\npick main\n", true)),
+    ("reword-next", |twin| {
+        reworded(twin, "main~2", "break\nreword main~1\npick main\n", "main~1", false)
+    }),
+    ("reword-stopped", |twin| {
+        reworded(twin, "upstream", "reword main~1\npick main\n", "main~1", true)
+    }),
+    ("edit-then-reword", message_for_an_edit_stop_is_not_carried_on),
+    ("reword-then-conflict", conflict_after_a_reword_takes_no_message),
+    ("break-takes-no-message", |twin| {
+        no_step_is_waiting(twin, |path| {
+            assert!(start_interactive(path, "main~2", "pick main~1\nbreak\npick main\n"));
+        })
+    }),
+    ("apply-takes-no-message", |twin| {
+        no_step_is_waiting(twin, |path| {
+            assert!(!git_rebase(path, &["--apply"]));
+            resolve(path, "file");
+        })
+    }),
     ("committer-date", committer_date_follows_author_date),
     ("ignore-date", author_date_is_the_present),
     ("empty-kept", empty_commit_is_kept),
@@ -110,7 +127,7 @@ const CASES: &[Case] = &[
 fn rebase_findings_match_stock_git() {
     let Ok(case) = std::env::var(CHILD) else {
         let labels: Vec<String> = CASES.iter().map(|(name, _)| name.to_string()).collect();
-        assert_all_cases_succeeded(CHILD, TEST, &labels, &[], 65);
+        assert_all_cases_succeeded(CHILD, TEST, &labels, &[], 73);
         return;
     };
     let (_, run) = CASES.iter().find(|(name, _)| *name == case).expect("known case");
@@ -186,7 +203,37 @@ fn start_interactive(path: &Path, base: &str, todo: &str) -> bool {
     command.output().expect("git rebase -i").status.success()
 }
 
-fn reworded(twin: &TwinRepos, base: &str, todo: &str, conflicts: bool) {
+fn named(path: &Path, revision: &str) -> RebaseStepMessage {
+    let commit = real_git(path, &["rev-parse", revision]);
+    RebaseStepMessage { commit, message: "reworded\n".to_owned() }
+}
+
+fn send(path: &Path, step: &RebaseStepMessage) -> Result<shared_types::CommitOutcome, Error> {
+    continue_native_rebase_with_message(
+        path.to_str().expect("utf-8 path"),
+        GitEnvironmentPolicy::HonourCaller,
+        StructuralPolicy::Disabled,
+        Some(step),
+    )
+}
+
+fn waiting(path: &Path) -> Option<String> {
+    waiting_rebase_step(path.to_str().expect("utf-8 path"))
+        .expect("waiting step")
+        .map(|step| step.commit)
+}
+
+fn git_continues_with_editor(path: &Path) -> bool {
+    let editor = path.join(".git/message-editor");
+    write_executable(&editor, "#!/bin/sh\nprintf 'reworded\\n' > \"$1\"\n");
+    let mut command = Command::new("git");
+    command.arg("-C").arg(path).args(["rebase", "--continue"]);
+    apply_fixed_environment(&mut command);
+    command.env("GIT_EDITOR", &editor);
+    command.output().expect("git rebase --continue").status.success()
+}
+
+fn reworded(twin: &TwinRepos, base: &str, todo: &str, step: &str, conflicts: bool) {
     both(twin, |path| {
         conflicting_history(path);
         assert_eq!(start_interactive(path, base, todo), !conflicts);
@@ -194,23 +241,52 @@ fn reworded(twin: &TwinRepos, base: &str, todo: &str, conflicts: bool) {
             resolve(path, "file");
         }
     });
-    let gitvane = twin.gitvane_path.to_str().expect("utf-8 path");
-    let environment = GitEnvironmentPolicy::HonourCaller;
+    let message = named(&twin.gitvane_path, step);
+    assert_eq!(waiting(&twin.gitvane_path), Some(message.commit.clone()));
     assert!(resume(&twin.gitvane_path).is_err());
-    continue_native_rebase_with_message(
-        gitvane,
-        environment,
-        StructuralPolicy::Disabled,
-        Some("reworded\n"),
-    )
-    .expect("continue with the new message");
-    let editor = twin.git_path.join(".git/message-editor");
-    write_executable(&editor, "#!/bin/sh\nprintf 'reworded\\n' > \"$1\"\n");
-    let mut command = Command::new("git");
-    command.arg("-C").arg(&twin.git_path).args(["rebase", "--continue"]);
-    apply_fixed_environment(&mut command);
-    command.env("GIT_EDITOR", &editor);
-    assert!(command.output().expect("git rebase --continue").status.success());
+    send(&twin.gitvane_path, &message).expect("continue with the new message");
+    assert!(git_continues_with_editor(&twin.git_path));
+    assert_results_match(twin);
+}
+
+fn message_for_an_edit_stop_is_not_carried_on(twin: &TwinRepos) {
+    both(twin, |path| {
+        conflicting_history(path);
+        assert!(start_interactive(path, "main~2", "edit main~1\nreword main\n"));
+    });
+    let next = named(&twin.gitvane_path, "main");
+    assert_eq!(waiting(&twin.gitvane_path), Some(next.commit.clone()));
+    assert!(send(&twin.gitvane_path, &named(&twin.gitvane_path, "main~1")).is_err());
+    send(&twin.gitvane_path, &next).expect("reword the next step");
+    assert!(git_continues_with_editor(&twin.git_path));
+    assert_results_match(twin);
+}
+
+fn conflict_after_a_reword_takes_no_message(twin: &TwinRepos) {
+    both(twin, |path| {
+        conflicting_history(path);
+        assert!(start_interactive(path, "upstream", "break\nreword main\npick main~1\n"));
+    });
+    let first = named(&twin.gitvane_path, "main");
+    assert!(send(&twin.gitvane_path, &first).is_err());
+    assert!(!git_continues_with_editor(&twin.git_path));
+    both(twin, |path| resolve(path, "file"));
+    assert_eq!(waiting(&twin.gitvane_path), None);
+    assert!(send(&twin.gitvane_path, &first).is_err());
+    resume(&twin.gitvane_path).expect("continue the conflicted pick");
+    real_git(&twin.git_path, &["rebase", "--continue"]);
+    assert_results_match(twin);
+}
+
+fn no_step_is_waiting(twin: &TwinRepos, stop: fn(&Path)) {
+    both(twin, |path| {
+        conflicting_history(path);
+        stop(path);
+    });
+    assert_eq!(waiting(&twin.gitvane_path), None);
+    assert!(send(&twin.gitvane_path, &named(&twin.gitvane_path, "main")).is_err());
+    resume(&twin.gitvane_path).expect("continue without a message");
+    real_git(&twin.git_path, &["rebase", "--continue"]);
     assert_results_match(twin);
 }
 

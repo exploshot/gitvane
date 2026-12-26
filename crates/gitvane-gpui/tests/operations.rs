@@ -1346,3 +1346,24 @@ fn a_stash_stopped_by_a_marked_file_offers_to_clear_the_mark_and_repeat() {
     );
     assert!(asked(shared_errors::IndexMark::SparseCheckout).is_none());
 }
+
+#[test]
+fn a_commit_draft_never_reaches_a_rebase_continue() {
+    let plan = gitvane_gpui::model::finish_plan(
+        gitvane_gpui::model::OperationKind::Rebase,
+        gitvane_gpui::model::OperationAction::Continue,
+        None,
+    )
+    .expect("a rebase continues");
+
+    let plan = plan.with_merge_message(Some("draft".to_owned())).with_step_message(None);
+
+    assert!(
+        matches!(
+            plan.operations.as_slice(),
+            [MutationOperation::ContinueNativeRebase { message: None }]
+        ),
+        "{:?}",
+        plan.operations
+    );
+}

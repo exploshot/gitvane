@@ -6,7 +6,9 @@ use std::{
 
 use git2::{Delta, ErrorCode, FileMode, Oid, Repository, RepositoryState};
 use shared_errors::{CommitCause, Error, RebaseCause, RebasedLeft, render_conflict_location};
-use shared_types::{CommitOutcome, DiscardOperation, RebaseExecution, RebaseRecoveryEntry};
+use shared_types::{
+    CommitOutcome, DiscardOperation, RebaseExecution, RebaseRecoveryEntry, RebaseStepMessage,
+};
 
 use crate::sequence_state::{AbortChoice, abort_keeping, changed_by_hand};
 use crate::{
@@ -530,18 +532,22 @@ pub fn skip_native_rebase(
     run_native_rebase_step(repo_path, SKIP_FLAG, environment, policy)
 }
 
+pub fn waiting_rebase_step(repo_path: &str) -> Result<Option<RebaseStepMessage>, Error> {
+    native_sequencer::waiting_step(&crate::repository::open_repository(repo_path)?)
+}
+
 pub fn continue_native_rebase_with_message(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
-    message: Option<&str>,
+    message: Option<&RebaseStepMessage>,
 ) -> Result<CommitOutcome, Error> {
-    let Some(message) = message else {
-        return continue_native_rebase(repo_path, environment, policy);
-    };
     let repo = caller_config::open(repo_path, environment)?;
     require_native_rebase(&repo)?;
-    native_sequencer::hold_message(&repo, message)?;
+    native_sequencer::release_message(&repo)?;
+    if let Some(message) = message {
+        native_sequencer::hold_message(&repo, message)?;
+    }
     let outcome = continue_native_rebase(repo_path, environment, policy);
     native_sequencer::release_message(&repo)?;
     outcome

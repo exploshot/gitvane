@@ -513,13 +513,16 @@ fn ends_in_trailers(message: &[u8]) -> bool {
     let Some(start) = body.windows(2).rposition(|pair| pair == b"\n\n") else {
         return false;
     };
-    body[start + 2..].split(|byte| *byte == b'\n').all(|line| {
+    let block = &body[start + 2..];
+    let is_trailer = |line: &[u8]| {
         let key = line.iter().take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'-');
         let key = key.count();
         line.starts_with(b"(cherry picked from commit ")
-            || line.first().is_some_and(u8::is_ascii_whitespace)
             || (key > 0 && line.get(key) == Some(&b':'))
-    })
+    };
+    let mut lines = block.split(|byte| *byte == b'\n');
+    lines.next().is_some_and(is_trailer)
+        && lines.all(|line| is_trailer(line) || line.first().is_some_and(u8::is_ascii_whitespace))
 }
 
 fn step_commit_draft<'a>(

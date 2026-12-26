@@ -8,6 +8,7 @@ pub use git_engine::WorktreePlacement;
 use git_engine::{GitEnvironmentPolicy, StagePathspecOutcome, WorktreePruneResult};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
+use shared_types::RebaseStepMessage;
 use shared_types::WorkingTreeStatus;
 use shared_types::history_purge::{PurgeFinalized, PurgeReport, PurgeRequest};
 use shared_types::{
@@ -1568,6 +1569,7 @@ fn dispatch_mutation(
                 path,
                 environment,
                 crate::repository_settings::policy_at(data_dir, path)?,
+                message.as_ref(),
             )
             .map(MutationResult::ContinueNativeRebase)
         }

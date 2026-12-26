@@ -363,6 +363,7 @@ pub use native_rebase::{
     REBASE_MESSAGE_REQUIRED, abort_native_rebase, abort_native_rebase_keeping,
     continue_native_rebase, continue_native_rebase_with_message, require_no_ignored_collision,
     run_native_rebase, run_native_rebase_alone, run_native_rebase_onto, skip_native_rebase,
+    waiting_rebase_step,
 };
 pub use object_inspection::{ObjectRead, read_object};
 pub use overlap::{

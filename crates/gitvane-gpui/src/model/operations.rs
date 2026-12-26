@@ -7,7 +7,8 @@ use shared_types::{
     BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview,
     BranchIntegrationRequest, BranchIntegrationSession, BranchIntegrationSettings, BranchRef,
     CommitOutcome, IntegrationLeftover, MergeRecoveryToken, MergeStatus, RebaseAction,
-    RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase, SwitchReturnOutcome,
+    RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase, RebaseStepMessage,
+    SwitchReturnOutcome,
 };
 use workspace_runtime::mutations::{HeadState, MutationOperation, MutationResult};
 
@@ -546,9 +547,16 @@ pub fn session_abort_plan(
 impl OperationPlan {
     pub fn with_merge_message(mut self, written: Option<String>) -> Self {
         for operation in &mut self.operations {
-            if let MutationOperation::ContinueMerge { message, .. }
-            | MutationOperation::ContinueNativeRebase { message } = operation
-            {
+            if let MutationOperation::ContinueMerge { message, .. } = operation {
+                message.clone_from(&written);
+            }
+        }
+        self
+    }
+
+    pub fn with_step_message(mut self, written: Option<RebaseStepMessage>) -> Self {
+        for operation in &mut self.operations {
+            if let MutationOperation::ContinueNativeRebase { message } = operation {
                 message.clone_from(&written);
             }
         }

@@ -11,7 +11,7 @@ use gpui::{
 use shared_errors::Error;
 use shared_types::{
     BranchIntegrationRequest, BranchIntegrationSession, BranchIntegrationSettings,
-    CommitMoveDirection, DiscardCaptureOutcome, IntegrationLeftover, LeftBehind,
+    CommitMoveDirection, DiscardCaptureOutcome, IntegrationLeftover, LeftBehind, RebaseStepMessage,
     SubmoduleInspection,
 };
 
@@ -605,13 +605,28 @@ impl RepositoryView {
                             self.spawn_merge_finish(action, None, cx)
                         }
                         plan => {
-                            let written = self.composer.written_message();
-                            let plan = plan.map(|plan| plan.with_merge_message(written));
+                            let written = self.step_message();
+                            if action != OperationAction::Continue {
+                                self.step_edit = None;
+                            }
+                            let plan = plan.map(|plan| plan.with_step_message(written));
                             self.run_plan(Some(plan), cx)
                         }
                     }
                 }
             }
+        }
+    }
+
+    pub(super) fn step_message(&self) -> Option<RebaseStepMessage> {
+        let RepositoryState::Ready(data) = &self.state else { return None };
+        if self.unfinished_operation() != Some(OperationKind::Rebase) {
+            return None;
+        }
+        let waiting = data.waiting_step.listed()?.as_ref()?;
+        match &self.step_edit {
+            Some(edit) if edit.commit == waiting.commit => Some(edit.clone()),
+            _ => Some(waiting.clone()),
         }
     }
 
@@ -902,6 +917,9 @@ impl RepositoryView {
                             .is_some_and(|shown| shown.scope() == scope)
                     });
                     let completed = matches!(outcome, OperationOutcome::Completed);
+                    if completed {
+                        view.step_edit = None;
+                    }
                     if merged {
                         view.forget_committed_message(&retry_path, cx);
                     }

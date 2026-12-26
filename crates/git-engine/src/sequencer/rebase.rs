@@ -11,6 +11,7 @@ use git2::{
     Signature, Sort,
 };
 use shared_errors::{Error, ProgramRole, RebasedLeft};
+use shared_types::RebaseStepMessage;
 
 use crate::{
     GitEnvironmentPolicy,
@@ -82,7 +83,8 @@ const APPLY_OPTIONS: &str = "apply-opt";
 const APPLY_SIGN: &str = "sign";
 const UNSUPPORTED: &str =
     "this rebase was started by git with an option GitVane cannot apply; finish it with git";
-const NO_MESSAGE_WANTED: &str = "no step of this rebase takes a new commit message";
+const NO_MESSAGE_WANTED: &str = "this step of the rebase is not waiting for a commit message";
+const NO_STEP_COMMIT: &str = "this rebase step names no commit";
 const EMPTY_MESSAGE: &str = "the commit message is empty";
 const HELD_MESSAGE: &str = "gitvane-message";
 const BECAME_EMPTY: &str = "has no changes left here; continue the rebase to leave it out";
@@ -110,23 +112,79 @@ struct Session<'a> {
     written: RefCell<Option<Vec<u8>>>,
 }
 
-pub(crate) fn hold_message(repo: &Repository, message: &str) -> Result<(), Error> {
-    if message.trim().is_empty() {
+pub(crate) fn waiting_step(repo: &Repository) -> Result<Option<RebaseStepMessage>, Error> {
+    let files = StateDirectory::open(repo, DIRECTORY);
+    if !files.exists() || files.read(FINISHED_MARKER)?.is_some() {
+        return Ok(None);
+    }
+    let commit = match files.read("stopped-sha")? {
+        Some(stopped) if awaits_commit(repo)? => match last_done(repo, &files)? {
+            Some(Command::Edited(_)) => Some(stopped_commit(repo, &stopped)?),
+            _ => None,
+        },
+        _ => next_edited(repo, &files)?,
+    };
+    commit.map(|oid| step_text(repo, oid)).transpose()
+}
+
+fn stopped_commit(repo: &Repository, bytes: &[u8]) -> Result<Oid, Error> {
+    let text = std::str::from_utf8(bytes).map_err(|error| failure(&error.to_string()))?;
+    resolve(repo, text.trim())
+}
+
+fn awaits_commit(repo: &Repository) -> Result<bool, Error> {
+    let mut index = repo.index().map_err(git_failure)?;
+    index.read(false).map_err(git_failure)?;
+    if index.has_conflicts() || MergeState::read(repo)?.is_some() {
+        return Ok(true);
+    }
+    let tree = repo.head().and_then(|head| head.peel_to_tree()).map_err(git_failure)?;
+    let diff = repo.diff_tree_to_index(Some(&tree), Some(&index), None).map_err(git_failure)?;
+    Ok(diff.deltas().next().is_some())
+}
+
+fn last_done(repo: &Repository, files: &StateDirectory) -> Result<Option<Command>, Error> {
+    let Some(bytes) = files.read(DONE)? else { return Ok(None) };
+    let lines = todo::parse(&bytes, &todo_comment(repo, &bytes)?)?;
+    Ok(lines.into_iter().rev().find_map(|line| line.command))
+}
+
+fn next_edited(repo: &Repository, files: &StateDirectory) -> Result<Option<Oid>, Error> {
+    let bytes = required(files, TODO)?;
+    let lines = todo::parse(&bytes, &todo_comment(repo, &bytes)?)?;
+    match lines.into_iter().find_map(|line| line.command) {
+        Some(Command::Edited(step)) => step_commit(repo, &step).map(Some),
+        _ => Ok(None),
+    }
+}
+
+fn step_commit(repo: &Repository, step: &Command) -> Result<Oid, Error> {
+    match step {
+        Command::Pick(revision)
+        | Command::Fixup { revision, .. }
+        | Command::Merge { original: Some(revision), .. } => resolve(repo, revision),
+        _ => Err(failure(NO_STEP_COMMIT)),
+    }
+}
+
+fn step_text(repo: &Repository, oid: Oid) -> Result<RebaseStepMessage, Error> {
+    let commit = repo.find_commit(oid).map_err(git_failure)?;
+    let message = replay_message(repo, &commit)?;
+    let encoding = messages::target_commit_encoding(repo)?;
+    let message = crate::log_text::decode_bytes(&message, encoding.as_deref()).into_owned();
+    Ok(RebaseStepMessage { commit: oid.to_string(), message })
+}
+
+pub(crate) fn hold_message(repo: &Repository, step: &RebaseStepMessage) -> Result<(), Error> {
+    if step.message.trim().is_empty() {
         return Err(failure(EMPTY_MESSAGE));
     }
-    let files = StateDirectory::open(repo, DIRECTORY);
-    if !files.exists() {
+    if waiting_step(repo)?.is_none_or(|waiting| waiting.commit != step.commit) {
         return Err(failure(NO_MESSAGE_WANTED));
     }
-    if files.read("stopped-sha")?.is_none() {
-        let bytes = required(&files, TODO)?;
-        let lines = todo::parse(&bytes, &todo_comment(repo, &bytes)?)?;
-        if !lines.iter().any(|line| matches!(line.command, Some(Command::Edited(_)))) {
-            return Err(failure(NO_MESSAGE_WANTED));
-        }
-    }
-    let message = messages::encode_for_commit(repo, message.as_bytes().to_vec())?;
-    files.write(HELD_MESSAGE, &message)
+    let mut held = format!("{}\n", step.commit).into_bytes();
+    held.extend(messages::encode_for_commit(repo, step.message.as_bytes().to_vec())?);
+    StateDirectory::open(repo, DIRECTORY).write(HELD_MESSAGE, &held)
 }
 
 pub(crate) fn release_message(repo: &Repository) -> Result<(), Error> {
@@ -563,19 +621,21 @@ impl Session<'_> {
         Ok(self.files.read(name)?.is_some())
     }
 
-    fn take_message(&self) -> Result<Option<Vec<u8>>, Error> {
-        let message = self.files.read(HELD_MESSAGE)?;
-        if message.is_some() {
-            self.files.remove_file(HELD_MESSAGE)?;
-        }
-        Ok(message)
+    fn take_message(&self, commit: Oid) -> Result<Option<Vec<u8>>, Error> {
+        let Some(held) = self.files.read(HELD_MESSAGE)? else { return Ok(None) };
+        let Some(message) = held.strip_prefix(format!("{commit}\n").as_bytes()) else {
+            return Ok(None);
+        };
+        let message = message.to_vec();
+        self.files.remove_file(HELD_MESSAGE)?;
+        Ok(Some(message))
     }
 
-    fn stopped_on_edited_step(&self) -> Result<bool, Error> {
-        let Some(bytes) = self.files.read(DONE)? else { return Ok(false) };
-        let lines = todo::parse(&bytes, &todo_comment(self.repo, &bytes)?)?;
-        let last = lines.iter().rev().find_map(|line| line.command.as_ref());
-        Ok(matches!(last, Some(Command::Edited(_))))
+    fn signed_written(&self, step: &Command, message: Vec<u8>) -> Result<Vec<u8>, Error> {
+        match step {
+            Command::Fixup { .. } => Ok(message),
+            _ => self.signed_off(message),
+        }
     }
 
     fn rewrites_every_commit(&self) -> Result<bool, Error> {
@@ -620,12 +680,12 @@ impl Session<'_> {
 
     fn execute(&self, line: &Line) -> Result<bool, Error> {
         match &line.command {
-            Some(command) => self.perform(command),
+            Some(command) => self.perform(line, command),
             None => Ok(false),
         }
     }
 
-    fn perform(&self, command: &Command) -> Result<bool, Error> {
+    fn perform(&self, line: &Line, command: &Command) -> Result<bool, Error> {
         match command {
             Command::Pick(revision) | Command::Edit(revision) => {
                 let oid = resolve(self.repo, revision)?;
@@ -642,11 +702,14 @@ impl Session<'_> {
             }
             Command::Drop | Command::Noop => {}
             Command::Edited(step) => {
-                let Some(message) = self.take_message()? else {
+                let commit = step_commit(self.repo, step)?;
+                let Some(message) = self.take_message(commit)? else {
                     return Err(failure(REBASE_MESSAGE_REQUIRED));
                 };
-                *self.written.borrow_mut() = Some(message);
-                return self.perform(step);
+                *self.written.borrow_mut() = Some(self.signed_written(step, message)?);
+                let stopped = self.perform(line, step);
+                self.written.borrow_mut().take();
+                return stopped;
             }
             Command::Exec(script) => {
                 if let Err(error) = self.exec(script) {
@@ -867,7 +930,7 @@ impl Session<'_> {
         let Some(bytes) = self.files.read("stopped-sha")? else {
             return require_clean(self.repo, self.policy);
         };
-        let original = parse_oid(&bytes)?;
+        let original = stopped_commit(self.repo, &bytes)?;
         let current = head(self.repo)?;
         let index = tree_switch::index_of_present_files(self.repo)?;
         if index.has_conflicts() {
@@ -929,11 +992,12 @@ impl Session<'_> {
             return Err(failure(STAGED_AFTER_OWN_COMMIT));
         }
         let new = if changed {
-            let written = self.take_message()?;
-            if written.is_none() && self.stopped_on_edited_step()? {
-                return Err(failure(REBASE_MESSAGE_REQUIRED));
+            if let Some(Command::Edited(step)) = last_done(self.repo, &self.files)? {
+                let Some(message) = self.take_message(original)? else {
+                    return Err(failure(REBASE_MESSAGE_REQUIRED));
+                };
+                *self.written.borrow_mut() = Some(self.signed_written(&step, message)?);
             }
-            *self.written.borrow_mut() = written;
             let message = required(&self.files, "message")?;
             let author = self.saved_author(original)?;
             let parents = if amend == Some(current) {
@@ -959,6 +1023,7 @@ impl Session<'_> {
         } else {
             current
         };
+        self.written.borrow_mut().take();
         self.rewritten(original, new)?;
         self.flush_pending(new)?;
         self.clear_stop()

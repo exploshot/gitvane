@@ -7,7 +7,7 @@ use crate::views;
 use clap::Subcommand;
 use git_engine::InProgressOperations;
 use shared_errors::Error;
-use shared_types::{DestructiveOperation, RebasePause, RebaseRecoveryEntry};
+use shared_types::{DestructiveOperation, RebasePause, RebaseRecoveryEntry, RebaseStepMessage};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
@@ -18,7 +18,8 @@ const RUN_ABOUT: &str = "Build and execute a rebase onto an upstream";
 const CONTINUE_ABOUT: &str = "Continue a paused rebase";
 const CONTINUE_MESSAGE_HELP: &str =
     "New commit message for a step that rewrites one (reword, fixup -c, merge -c)";
-const MESSAGE_NOT_TAKEN: &str = "this paused rebase takes no commit message";
+const MESSAGE_NOT_TAKEN: &str =
+    "no step of this rebase is waiting for a commit message; continue without --message";
 const SKIP_ABOUT: &str = "Skip the paused commit and continue rebasing";
 const ABORT_ABOUT: &str = "Abort a paused rebase and restore the original head";
 const RECOVERIES_ABOUT: &str = "List recoverable rebase sequencer states";
@@ -182,6 +183,10 @@ async fn paused(target: &Target, command: &'static str) -> Result<Option<RebaseP
 
 async fn continue_rebase(target: &Target, message: Option<String>) -> Result<Output, Failure> {
     let Some(pause) = paused(target, CONTINUE_COMMAND).await? else {
+        let message = match message {
+            Some(message) => Some(waiting_step(target, message).await?),
+            None => None,
+        };
         let result = target.mutate(MutationOperation::ContinueNativeRebase { message }).await?;
         expect_mutation!(&result, ContinueNativeRebase(outcome), CONTINUE_COMMAND);
         let text = format!("{NATIVE_CONTINUE_TEXT} {}\n", outcome.commit_oid);
@@ -195,6 +200,15 @@ async fn continue_rebase(target: &Target, message: Option<String>) -> Result<Out
     expect_mutation!(&result, ContinueRebase(execution), CONTINUE_COMMAND);
     let text = views::rebase_execution(execution);
     Output::new(CONTINUE_COMMAND, &result, text)
+}
+
+async fn waiting_step(target: &Target, message: String) -> Result<RebaseStepMessage, Failure> {
+    let result = target.read(ReadOperation::WaitingRebaseStep {}).await?;
+    expect_read!(result, WaitingRebaseStep(waiting), CONTINUE_COMMAND);
+    match waiting {
+        Some(waiting) => Ok(RebaseStepMessage { commit: waiting.commit, message }),
+        None => Err(Error::Validation { reason: MESSAGE_NOT_TAKEN.to_owned() }.into()),
+    }
 }
 
 async fn abort_rebase(

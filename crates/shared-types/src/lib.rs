@@ -1085,6 +1085,13 @@ pub struct RebaseStep {
     pub offset_minutes: i32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RebaseStepMessage {
+    pub commit: String,
+    pub message: String,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RebasePlan {

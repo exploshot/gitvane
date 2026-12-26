@@ -29,6 +29,7 @@ use crate::{
     open_change::{IndexLock, OpenChange},
     path_identity::{decode, encode},
     repository::{git_err, open_repository},
+    status::SparsePatterns,
     worktree_update::changes as checkout_changes,
 };
 

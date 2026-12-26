@@ -820,6 +820,7 @@ pub const COMPOSER_SELECTOR: &str = "commit-composer";
 pub const COMPOSER_SCROLL_ID: &str = "commit-composer-scroll";
 pub const COMPOSER_SUMMARY_ID: &str = "composer-summary";
 pub const COMPOSER_DESCRIPTION_ID: &str = "composer-description";
+pub const COMPOSER_STEP_MESSAGE_ID: &str = "composer-step-message";
 pub const COMPOSER_AUTHOR_NAME_ID: &str = "composer-author-name";
 pub const COMPOSER_AUTHOR_EMAIL_ID: &str = "composer-author-email";
 pub const COMPOSER_AUTHOR_TOGGLE_ID: &str = "composer-author-toggle";

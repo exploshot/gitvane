@@ -2,14 +2,16 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gitvane_core::ci_runs::CiRunRead;
+use gitvane_core::stored_reads::sign_in_needed;
 use gpui::{
     AnyElement, App, AsyncApp, Context, Div, Entity, FocusHandle, ScrollHandle, SharedString, Task,
     WeakEntity, Window,
 };
 use providers::contract::identity::ProviderKind;
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::ci_runs::{CiAction, CiJob, CiRunState, CiStep, span_seconds};
 use shared_types::provider::{ProviderJobLog, ProviderRepository};
+use tokio::sync::mpsc;
 
 use super::operations::push_note;
 use super::{RepositoryState, RepositoryView, guarded_destructive_overlay};
@@ -28,7 +30,7 @@ use crate::organisms::{
     check_log_modal, ci_check_state, ci_panel, ci_start_dialog, discard_confirmation,
     pan_zoom_action,
 };
-use crate::runtime::RuntimeFuture;
+use crate::runtime::{CacheFaults, CiLogRequest, RuntimeFuture};
 use crate::theme;
 use crate::views::check_log_pane::{CheckJump, CheckLogHost, CheckLogPane};
 use crate::views::{open_external, spawn_ci_insights};
@@ -101,10 +103,18 @@ impl CheckLogHost for RepositoryView {
         &mut self,
         job_id: String,
         searched: Option<String>,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<RuntimeFuture<ProviderJobLog>> {
-        let session = self.ci.model.session.clone()?;
-        Some(self.runtime.ci_job_log(session, job_id, searched))
+        let repository = self.repository_pull_requests.repository()?.clone();
+        let session = self.ci.model.session.clone();
+        let selected = self.ci.model.selected.as_ref();
+        let finished_at = selected
+            .and_then(|selected| selected.job_by_id(&job_id))
+            .filter(|job| !job.state.active())
+            .and_then(|job| job.finished_at);
+        let faults = self.cache_faults(cx);
+        let request = CiLogRequest { job_id, searched, finished_at };
+        Some(self.runtime.ci_job_log(repository, session, request, faults))
     }
 }
 
@@ -116,6 +126,7 @@ impl RepositoryView {
         if self.ci.model.session.is_some() {
             if self.ci.model.runs.is_empty() {
                 self.ci.model.phase = CiListPhase::Loading;
+                self.load_stored_ci_runs(cx);
             }
             self.load_ci_runs(FIRST_PAGE, false, cx);
             self.load_ci_run(false, cx);
@@ -155,7 +166,10 @@ impl RepositoryView {
             self.ci.model.phase = CiListPhase::Unlinked;
             return;
         };
-        self.ci.model.phase = CiListPhase::Loading;
+        if self.ci.model.runs.is_empty() {
+            self.ci.model.phase = CiListPhase::Loading;
+            self.load_stored_ci_runs(cx);
+        }
         let generation = self.ci.model.generation();
         let connecting = self.runtime.ci_session(repository);
         self.spawn_loading(copy::CI_JOB_LOADING, connecting, cx, move |view, outcome, cx| {
@@ -168,10 +182,75 @@ impl RepositoryView {
                     view.load_ci_runs(FIRST_PAGE, false, cx);
                 }
                 Err(error) => {
-                    view.ci.model.phase = CiListPhase::Failed;
+                    view.ci.model.fail_connect(generation);
+                    view.note_ci_sign_in(generation, &error);
                     view.report_operation_error(copy::CI_LOAD_FAILED, &error, cx);
                 }
             }
+        });
+    }
+
+    pub(super) fn cache_faults(&self, cx: &mut Context<Self>) -> CacheFaults {
+        let (faults, mut arrivals) = mpsc::unbounded_channel::<(&'static str, Error)>();
+        let messages = self.messages.clone();
+        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+            while let Some((summary, error)) = arrivals.recv().await {
+                messages.update(cx, |messages, cx| messages.push_error(summary, &error, cx));
+            }
+        })
+        .detach();
+        faults
+    }
+
+    fn note_ci_sign_in(&mut self, generation: u64, error: &Error) {
+        if sign_in_needed(error) {
+            self.ci.model.require_sign_in(generation);
+        }
+    }
+
+    fn load_stored_ci_runs(&mut self, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository_pull_requests.repository().cloned() else {
+            return;
+        };
+        let generation = self.ci.model.generation();
+        let loading = self.runtime.stored_ci_runs(repository, self.ci.model.applied.clone());
+        self.spawn_restore(loading, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(Some(stored)) => view.ci.model.apply_stored_page(
+                    generation,
+                    stored.value,
+                    stored.fetched_at_millis,
+                ),
+                Ok(None) => {}
+                Err(error) => {
+                    view.report_operation_error(copy::STORED_COPY_READ_FAILED, &error, cx)
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn open_ci_run(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository_pull_requests.repository().cloned() else {
+            self.load_ci_run(false, cx);
+            return;
+        };
+        let generation = self.ci.model.generation();
+        let loading = self.runtime.stored_ci_run(repository, id);
+        self.spawn_restore(loading, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(Some(stored)) => view.ci.model.apply_stored_run(
+                    generation,
+                    stored.value,
+                    stored.fetched_at_millis,
+                ),
+                Ok(None) => {}
+                Err(error) => {
+                    view.report_operation_error(copy::STORED_COPY_READ_FAILED, &error, cx)
+                }
+            }
+            view.load_ci_run(false, cx);
+            cx.notify();
         });
     }
 
@@ -182,13 +261,16 @@ impl RepositoryView {
         };
         let generation = model.generation();
         let validator = model.validator.clone().filter(|_| quiet);
-        let loading = self.runtime.ci_runs(session, model.applied.clone(), page, validator);
+        let faults = self.cache_faults(cx);
+        let loading =
+            self.runtime.ci_runs(session, model.applied.clone(), page, validator, faults);
         let apply = move |view: &mut Self, outcome: Result<_>, cx: &mut Context<Self>| {
             match outcome {
                 Ok(fetched) => {
                     view.ci.model.apply_page(generation, page, quiet, fetched);
                 }
                 Err(error) => {
+                    view.note_ci_sign_in(generation, &error);
                     let told = quiet && view.ci.model.list_failing;
                     if view.ci.model.fail_page(generation) && !told {
                         view.ci.model.list_failing = true;
@@ -207,6 +289,9 @@ impl RepositoryView {
 
     fn load_ci_run(&mut self, quiet: bool, cx: &mut Context<Self>) {
         let model = &self.ci.model;
+        if model.settled() {
+            return;
+        }
         let Some((session, selected)) = model.session.clone().zip(model.selected.as_ref()) else {
             return;
         };
@@ -215,7 +300,9 @@ impl RepositoryView {
         let planned = selected.plan.is_some();
         let known = selected.snapshot.clone();
         let reported = known.as_ref().and_then(|known| known.detail.problem.clone());
-        let loading = self.runtime.ci_run(session, id.clone(), known, selected.plan.clone());
+        let plan = selected.plan.clone();
+        let faults = self.cache_faults(cx);
+        let loading = self.runtime.ci_run(session, id.clone(), known, plan, faults);
         let apply = move |view: &mut Self, outcome: Result<CiRunRead>, cx: &mut Context<Self>| {
             match outcome {
                 Ok(read) => {
@@ -248,6 +335,7 @@ impl RepositoryView {
                     view.load_ci_steps(cx);
                 }
                 Err(error) => {
+                    view.note_ci_sign_in(generation, &error);
                     if !(quiet && view.ci.model.run_failing) {
                         view.ci.model.run_failing = true;
                         view.report_operation_error(copy::CI_RUN_FAILED, &error, cx);
@@ -417,8 +505,8 @@ impl RepositoryView {
                 }
             }
             CiViewAction::Select(id) => {
-                self.ci.model.select(id);
-                self.load_ci_run(false, cx);
+                self.ci.model.select(id.clone());
+                self.open_ci_run(id, cx);
             }
             CiViewAction::CloseRun => self.ci.model.selected = None,
             CiViewAction::ShowCommit(oid) => {

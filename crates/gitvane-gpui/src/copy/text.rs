@@ -67,3 +67,13 @@ pub fn model_disabled_running(running: usize) -> String {
         super::model_count(running, super::MODEL_RUNNING)
     )
 }
+
+pub const STORED_SIGN_IN_AGAIN: &str = "Sign in again";
+pub const STORED_SEPARATOR: &str = " · ";
+pub const STORED_COPY_READ_FAILED: &str = "Could not read the stored copy";
+pub const STORED_COPY_WRITE_FAILED: &str = "Could not keep a copy for offline reading";
+pub const STORED_COPY_SWEEP_FAILED: &str = "Could not delete copies of removed accounts";
+
+pub fn stored_from(age: &str) -> String {
+    format!("Stored copy from {age}")
+}

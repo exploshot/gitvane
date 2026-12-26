@@ -3,6 +3,7 @@ use std::time::SystemTime;
 
 use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_core::issue_trackers::JiraIssueAction;
+use gitvane_core::stored_reads::sign_in_needed;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point,
@@ -353,8 +354,9 @@ impl RepositoryView {
                         return;
                     }
                     match outcome {
-                        Ok(Some((repository, page, kind))) => {
-                            view.issues.seed_provider(generation, repository, page, kind)
+                        Ok(Some((repository, page, kind, fetched))) => {
+                            view.issues.seed_provider(generation, repository, page, kind);
+                            view.issues.seed_provider_age(fetched);
                         }
                         Ok(None) => {}
                         Err(error) => {
@@ -400,8 +402,9 @@ impl RepositoryView {
         let runtime = self.runtime.clone();
         let source = repository.clone();
         let state = self.issues.provider_state();
+        let faults = self.cache_faults(cx);
         let reading = retry_superseded(move || {
-            runtime.provider_issue_page(source.clone(), cursor.clone(), state)
+            runtime.provider_issue_page(source.clone(), cursor.clone(), state, faults.clone())
         });
         self.spawn_loading(
             copy::JOB_LOADING_PROVIDER_ISSUES,
@@ -438,17 +441,8 @@ impl RepositoryView {
         if is_endpoint_unsupported(error) {
             self.issues.mark_unavailable();
         }
-        if self.issues.provider_current(generation)
-            && matches!(
-                error,
-                Error::Authentication { .. }
-                    | Error::ProviderPermissionDenied { .. }
-                    | Error::ProviderAppBlocked { .. }
-                    | Error::ProviderSignOnRequired { .. }
-                    | Error::ProviderResponse { status_code: 401 | 403, .. }
-            )
-        {
-            self.issues.apply_provider(generation, None, false);
+        if sign_in_needed(error) {
+            self.issues.require_sign_in(generation);
         }
         if self.issues.apply_provider_failed(generation, is_user_cancelled(error)) {
             self.report_read_error(summary, error, cx);
@@ -838,8 +832,30 @@ impl RepositoryView {
         else {
             return;
         };
+        let stored = self.runtime.stored_provider_issue(repository.clone(), number);
+        self.spawn_tracked(None, stored, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(Some(copy)) => {
+                    view.issues.apply_stored_detail(generation, &copy.value, copy.fetched_at_millis)
+                }
+                Ok(None) => {}
+                Err(error) => view.report_read_error(copy::ISSUES_CACHE_READ_FAILED, &error, cx),
+            }
+            view.refresh_provider_issue_detail(generation, repository, number, cx);
+            cx.notify();
+        });
+    }
+
+    fn refresh_provider_issue_detail(
+        &mut self,
+        generation: u64,
+        repository: ProviderRepository,
+        number: u64,
+        cx: &mut Context<Self>,
+    ) {
         let (pages, mut arrivals) = mpsc::unbounded_channel();
-        let reading = self.runtime.provider_issue_detail(repository, number, pages);
+        let faults = self.cache_faults(cx);
+        let reading = self.runtime.provider_issue_detail(repository, number, pages, faults);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             while let Some(issue) = arrivals.recv().await {
                 let Some(view) = this.upgrade() else { break };
@@ -861,6 +877,10 @@ impl RepositoryView {
                 }
                 Err(error) if is_user_cancelled(&error) => {}
                 Err(error) => {
+                    if sign_in_needed(&error) {
+                        view.issues.require_detail_sign_in(generation);
+                        cx.notify();
+                    }
                     view.report_read_error(copy::ISSUES_PROVIDER_DETAIL_FAILED, &error, cx)
                 }
             },
@@ -1215,14 +1235,15 @@ impl RepositoryView {
             })
             .and_then(indexed_view);
         let jira = self.issue_jira_inputs();
+        let now = epoch_seconds(SystemTime::now());
         let props = IssuesPanel {
             body: &body,
             previews: &visible,
-            now: epoch_seconds(SystemTime::now()),
+            now,
             states: self.issues.offered_states(),
             state: self.issues.state(),
             sort: self.issues.sort(),
-            cached: self.issues.cached_provider || self.issues.cached_tracker,
+            notice: self.issues.stored_notice(now),
             hide_reviewed: self.issues.hide_reviewed(),
             status_menu: self.issues.status_menu_open(),
             review: rows.iter().find(|row| row.cursor).map(|row| row.reviewed == Some(true)),

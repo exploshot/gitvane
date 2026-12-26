@@ -9,8 +9,8 @@ use shared_types::provider::{
     ProviderIssueState, ProviderKind, ProviderRepository,
 };
 use shared_types::{
-    RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure, TrackerIssueListOutcome,
-    TrackerIssueOutcome, TrackerSource,
+    RepositoryTrackerBinding, TrackerConnection, TrackerIssueListOutcome, TrackerIssueOutcome,
+    TrackerSource,
 };
 use store::issue_cache::{self, CacheKey, IssuePage, MarkScope};
 
@@ -23,6 +23,7 @@ use crate::issue_trackers::{bound_connections, issue_prefix, preview_admission_h
 use crate::provider_commands::{list_provider_issues_impl, post_provider_issue_comment_impl};
 use crate::provider_environment::ProviderEnvironment;
 use crate::repository_pull_requests::cached_repository;
+use crate::stored_reads::{self, StoredItem};
 
 const ACCOUNT_CHANGED: &str = "Issue account changed during refresh";
 const INVALID_PAGE: &str = "Invalid cached issue page";
@@ -55,15 +56,10 @@ fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
 }
 
-fn access_denied(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::Authentication { .. }
-            | Error::ProviderPermissionDenied { .. }
-            | Error::ProviderAppBlocked { .. }
-            | Error::ProviderSignOnRequired { .. }
-            | Error::ProviderResponse { status_code: 401 | 403, .. }
-    )
+#[derive(Debug)]
+pub struct RefreshedIssuePage {
+    pub page: ProviderIssuePage,
+    pub cache_fault: Option<Error>,
 }
 
 pub async fn refresh_provider_issue_page(
@@ -71,7 +67,7 @@ pub async fn refresh_provider_issue_page(
     repository: ProviderRepository,
     cursor: Option<String>,
     state: ProviderIssueState,
-) -> Result<ProviderIssuePage> {
+) -> Result<RefreshedIssuePage> {
     let service = environment.provider();
     let connection = repository.connection_id.clone();
     let (_, account) = service.registered_connected_account_identity(&connection).await?;
@@ -81,18 +77,23 @@ pub async fn refresh_provider_issue_page(
         state,
         cursor: cursor.clone(),
     };
-    let result = list_provider_issues_impl(service.as_ref(), repository, cursor, state).await;
+    let first = cursor.is_none();
+    let result =
+        list_provider_issues_impl(service.as_ref(), repository.clone(), cursor, state).await;
     if service.connected_account_id(&connection).await.as_deref() != Some(account.as_str()) {
         return Err(invalid(ACCOUNT_CHANGED));
     }
-    match &result {
-        Ok(page) => issue_cache::save(environment.store(), &key, page).await?,
-        Err(error) if access_denied(error) => {
-            issue_cache::invalidate(environment.store(), &key).await?
+    let page = result?;
+    let kept = async {
+        issue_cache::save(environment.store(), &key, &page).await?;
+        if first {
+            let item = StoredItem::IssueList(state);
+            stored_reads::keep(environment.store(), service, &repository, &item, ()).await?;
         }
-        Err(_) => {}
+        Ok::<(), Error>(())
     }
-    result
+    .await;
+    Ok(RefreshedIssuePage { page, cache_fault: kept.err() })
 }
 
 async fn forget_issue_pages(
@@ -497,17 +498,10 @@ impl IssueIntake {
                         continue;
                     }
                     Ok(page) => {
-                        let expired = matches!(
-                            &page,
-                            TrackerIssueListOutcome::MissingMapping { .. }
-                                | TrackerIssueListOutcome::Unavailable {
-                                    reason: TrackerIssueListFailure::PermissionDenied
-                                        | TrackerIssueListFailure::SignInRequired,
-                                    ..
-                                }
-                        );
+                        let unmapped =
+                            matches!(&page, TrackerIssueListOutcome::MissingMapping { .. });
                         listing.absorb(source.clone(), page);
-                        if expired {
+                        if unmapped {
                             issue_cache::invalidate(&self.store, &key).await?;
                             continue;
                         }
@@ -518,10 +512,6 @@ impl IssueIntake {
                             connection_id: id.clone(),
                             reason: SourceFailureReason::Read(error.to_string()),
                         });
-                        if access_denied(&error) {
-                            issue_cache::invalidate(&self.store, &key).await?;
-                            continue;
-                        }
                     }
                 }
             }

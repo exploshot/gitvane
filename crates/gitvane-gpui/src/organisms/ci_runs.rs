@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use gitvane_core::ci_runs::ci_blocked_reason;
 use gpui::prelude::*;
@@ -13,6 +13,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::*;
+use crate::model::times::epoch_seconds;
 use crate::model::{
     CanvasBounds, CiRunsModel, CiSelection, CiViewAction, PanZoom, ReviewCheckState, short_oid,
 };
@@ -134,7 +135,11 @@ fn toolbar(model: &CiRunsModel, on_action: &ActionHandler<CiViewAction>) -> Div 
                     press_if(startable, action_click(on_action, CiViewAction::OpenStart)),
                 )),
         )
-        .child(layout::wrap(layout::COMPACT).children(states))
+        .child(
+            layout::wrap(layout::COMPACT)
+                .children(states)
+                .children(model.stored_notice(epoch_seconds(SystemTime::now())).map(muted_text)),
+        )
         .children(blocked.map(|blocked| muted_text(ci_blocked_reason(blocked))))
 }
 

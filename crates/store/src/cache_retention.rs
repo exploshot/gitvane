@@ -234,6 +234,35 @@ pub(crate) fn remove_prefix(
     Ok(())
 }
 
+pub(crate) fn retain_scopes(
+    transaction: &WriteTransaction,
+    kind: u8,
+    repository_ids: &[Vec<u8>],
+) -> Result<(), Error> {
+    let kept: Vec<_> = repository_ids.iter().map(Sha256::digest).collect();
+    let mut index = transaction
+        .open_table(CACHE_ENTRY_BYTES_TABLE)
+        .map_err(store_err("open_index", CACHE_RETENTION_SUBJECT))?;
+    let mut totals = transaction
+        .open_table(CACHE_TOTAL_BYTES_TABLE)
+        .map_err(store_err("open_totals", CACHE_RETENTION_SUBJECT))?;
+    let mut victims = Vec::new();
+    for entry in index.iter().map_err(store_err("index_iter", CACHE_RETENTION_SUBJECT))? {
+        let (key, bytes) = entry.map_err(store_err("index_entry", CACHE_RETENTION_SUBJECT))?;
+        let key = key.value();
+        if key.len() >= INDEX_HEADER_BYTES
+            && key[REPOSITORY_DIGEST_BYTES] == kind
+            && !kept.iter().any(|digest| digest.as_slice() == &key[..REPOSITORY_DIGEST_BYTES])
+        {
+            victims.push((key.to_vec(), bytes.value()));
+        }
+    }
+    for victim in victims {
+        evict(transaction, &mut index, &mut totals, victim)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn replace_prefix(
     transaction: &WriteTransaction,
     kind: u8,

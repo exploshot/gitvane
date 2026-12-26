@@ -357,7 +357,9 @@ impl PullRequestRuntime {
         let environment = Arc::clone(&self.environment);
         let emitter = Arc::clone(&self.emitter);
         run_on(&self.handle, async move {
-            Ok(match restore_dashboard_accounts(&environment, emitter).await? {
+            let restored = restore_dashboard_accounts(&environment, emitter).await?;
+            environment.provider().forget_removed_copies().await?;
+            Ok(match restored {
                 ProviderRestoreOutcome::Restored(listing) => blocked_credential(&listing),
                 ProviderRestoreOutcome::AlreadyClaimed => None,
             })

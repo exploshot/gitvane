@@ -148,13 +148,13 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 1717),
     'agents': ('agents_integration', 224),
     'gitvane-core': ('issue_tracker_origin', 11),
-    'store': ('store_integration', 473),
+    'store': ('store_integration', 474),
     'providers': ('providers_integration', 540),
     'shared-errors': ('shared_errors_integration', 16),
     'shared-types': ('shared_types_integration', 240),
     'workspace-runtime': ('workspace_runtime_integration', 855),
     'gitvane-cli': ('gitvane_cli_integration', 677),
-    'gitvane-gpui': ('gitvane_gpui_integration', 824),
+    'gitvane-gpui': ('gitvane_gpui_integration', 827),
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
@@ -222,12 +222,12 @@ EXPECTED_NAME_DIGESTS = {
     'daemon-binding/binding_unit': '219bf637c483cd9b3baaa8132efbd03fb7bdb3aa3037c6a469c9ebcd3b7dd624',
     'gitvane-daemon/daemon_unit': '3356e4e609db3aec52e933c3ba9eb2093ee8f5c95b73dc88bbaed48951880606',
     'gitvane-daemon/owned_process': 'c339df8a305dcb9dd0342a987d1e803a3a77549d162252d11bba63dac2ff052a',
-    'store': '6febb2a6687103f0c3dd6ea0e3cf780da8375701b0aad17ba1bac7a86ae75e2b',
+    'store': '5f0e8aca45273831914076b70c56015b06d06b0b30bebb6e2a56c97081c131bb',
     'providers': 'e48960ccdadd7940b1844b17dfd52676d94c886d475b04d16125a4d56e437348',
     'shared-errors': '28cc5f67b0908cb84589823508771a7881f158b2de828340b8d927a9f17750bc',
     'shared-types': '20c87685621b5b7b2611b7a45676e80ce90605c0f945f6f2d105bcadda543f18',
     'gitvane-cli': '81f9529d274861dbc4cae98f4702ea9a78cd85a63cb285aa90030219427c159f',
-    'gitvane-gpui': '0b85037a98d53a565eeb1a6275c935a11a1e7d39eb0a00c2b619750168f506e7',
+    'gitvane-gpui': '84dedd38ac95b534bd8c2cc7b01af1eb3b88a9d62cc266587b8fc54051d83a9a',
     'workspace-runtime': 'fbc75370f19309d8fc28cde8472022a5f54d80c2698c48aec9719aad5d5aff39',
     'review-analysis/ordering': '1ac1573b2828fb8169e561928bc40343320f752674308af6e712d842a44169e7',
     'agents/conflict_delivery': '1bdba0c07a94429a6b951393df5f57567ce835ea0f72c50c23ea295e857b3474',
@@ -247,7 +247,7 @@ MACOS_NAME_DIGESTS = {
     'workspace-runtime': 'b18af3ef90c49cd524a621db8e447f6da0e05fecf96977aeb4f6bb64aa7aef90',
 }
 FILTERED_TESTS = {
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 472),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 473),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (

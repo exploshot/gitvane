@@ -17,7 +17,7 @@ pub mod dashboard_startup;
 pub mod index_ready;
 
 pub use automatic_reviews::{load_review_settings, save_review_settings};
-
+pub use ci_runs::CiLogRequest;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::io::Read;
@@ -115,6 +115,7 @@ use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::{
     CredentialWarningSink, account_clone_credentials, clone_credentials, session_credentials,
 };
+use gitvane_core::stored_reads::{self, Stored, StoredItem};
 use gpui::SvgRenderer;
 use providers::advisory::{FirstRequestAnnouncer, ReqwestAdvisoryTransport};
 use providers::contract::capability::CapabilityOutcome;
@@ -324,6 +325,12 @@ const PATCH_FILE_NOT_REGULAR: &str = "the patch source is not a regular file";
 const PATCH_FILE_TOO_LARGE: &str = "the patch file exceeds the size limit";
 const CREDENTIAL_WARNING_DROPPED: &str = "credential warning receiver closed";
 const REPOSITORY_PATH_NOT_TEXT: &str = "repository path is not valid text";
+
+pub type CacheFaults = mpsc::UnboundedSender<(&'static str, Error)>;
+
+fn report_fault(faults: &CacheFaults, summary: &'static str, error: Error) -> Result<()> {
+    faults.send((summary, error)).map_err(|unsent| unsent.0.1)
+}
 
 pub fn credential_warning_sink() -> (CredentialWarningSink, mpsc::UnboundedReceiver<String>) {
     let (sender, receiver) = mpsc::unbounded_channel();

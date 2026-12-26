@@ -384,3 +384,57 @@ fn jira_preview_decodes_real_pixels_and_rejects_mislabeled_data() {
         .unwrap();
     assert_eq!(decode_image(jpeg).unwrap().size(0).width.0, 1);
 }
+
+#[test]
+fn a_stored_issue_detail_shows_with_its_age_and_is_still_asked_for_again() {
+    let mut model = mentioned_with_first_page("next");
+    let index = model.index_of(&hover_key("gh", "#1")).expect("provider row");
+    let (generation, _, number) = model.begin_provider_detail(index).expect("first detail load");
+    let mut stored = provider_batch(&[number], None).expect("page").1.items.remove(0);
+    stored.details = Some(shared_types::IssueDetails {
+        jira: None,
+        description: None,
+        comments: Some(Vec::new()),
+        linked_issues: Some(Vec::new()),
+        linked_pull_requests: Some(Vec::new()),
+        partial: false,
+    });
+    model.apply_stored_detail(generation, &stored, 0);
+    model.select(index);
+
+    assert!(model.visible()[index].details.is_some());
+    let notice = model.stored_notice(3_600).expect("age of the stored copy");
+    assert!(notice.contains("Stored copy from 1h ago"), "{notice}");
+    assert!(model.begin_provider_detail(index).is_some());
+}
+
+#[test]
+fn a_stored_detail_opened_again_after_another_keeps_its_age_and_is_asked_again() {
+    let mut model = loaded(true);
+    model.set_scope(IssueFilter::Mentioned);
+    let (listed, _) = model.begin_provider().expect("provider listing");
+    model.apply_provider(listed, provider_batch(&[1, 2], None), false);
+    let open = |model: &mut IssuesModel, id: &str, fetched: i64| {
+        let index = model.index_of(&hover_key("gh", id)).expect("provider row");
+        model.select(index);
+        let (generation, _, number) = model.begin_provider_detail(index).expect("detail load");
+        let mut stored = provider_batch(&[number], None).expect("page").1.items.remove(0);
+        stored.details = Some(shared_types::IssueDetails {
+            jira: None,
+            description: None,
+            comments: Some(Vec::new()),
+            linked_issues: Some(Vec::new()),
+            linked_pull_requests: Some(Vec::new()),
+            partial: false,
+        });
+        model.apply_stored_detail(generation, &stored, fetched);
+    };
+    open(&mut model, "#1", 0);
+    open(&mut model, "#2", 3_000_000);
+
+    let index = model.index_of(&hover_key("gh", "#1")).expect("provider row");
+    model.select(index);
+    assert!(model.begin_provider_detail(index).is_some());
+    let notice = model.stored_notice(3_600).expect("age of the stored copy");
+    assert!(notice.contains("Stored copy from 1h ago"), "{notice}");
+}

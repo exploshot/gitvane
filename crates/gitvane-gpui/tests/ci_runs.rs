@@ -3,7 +3,9 @@ use gitvane_gpui::copy;
 use gitvane_gpui::model::{CiConfirm, CiDialog, CiRunsModel, job_scene};
 use providers::contract::identity::ProviderKind;
 use providers::transport::conditional::ConditionalFetch;
-use shared_types::ci_runs::{CiAction, CiBlocked, CiJob, CiRun, CiRunPage, CiRunState};
+use shared_types::ci_runs::{
+    CiAction, CiBlocked, CiJob, CiRun, CiRunDetail, CiRunPage, CiRunState,
+};
 
 fn job(id: usize, needs: Vec<String>) -> CiJob {
     CiJob {
@@ -112,4 +114,28 @@ fn an_account_without_rights_sees_the_actions_blocked() {
     assert_eq!(forgejo.blocked(CiAction::RerunFailed), Some(CiBlocked::Provider));
     assert_eq!(forgejo.blocked(CiAction::RerunAll), None);
     assert_eq!(forgejo.blocked(CiAction::Start), None);
+}
+
+#[test]
+fn stored_runs_stay_readable_and_a_finished_one_needs_no_request() {
+    let mut model = CiRunsModel::default();
+    let generation = model.generation();
+    let finished = CiRun { state: CiRunState::Success, ..run(7) };
+    let listed = CiRunPage { runs: vec![finished.clone()], next_page: None };
+    model.apply_stored_page(generation, listed, 0);
+    model.fail_connect(generation);
+    model.require_sign_in(generation);
+    model.select("7".to_owned());
+    let detail = CiRunDetail {
+        run: finished,
+        jobs: vec![job(1, Vec::new())],
+        jobs_offered: true,
+        problem: None,
+    };
+    model.apply_stored_run(generation, detail, 0);
+
+    assert_eq!(model.runs.len(), 1);
+    assert!(model.settled());
+    let notice = model.stored_notice(3_600).expect("stored notice");
+    assert_eq!(notice, "Sign in again · Stored copy from 1h ago");
 }

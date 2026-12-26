@@ -165,7 +165,7 @@ impl RepositoryActions for SharedActions {
                 recent.remove(position)
             };
             actions.service.refresh().await;
-            Ok(RemovedRecent { entry, answers_kept: None })
+            Ok(RemovedRecent { entry, answers_kept: None, places_kept: None })
         })
     }
 

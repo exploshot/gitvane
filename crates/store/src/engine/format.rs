@@ -22,6 +22,7 @@ use super::{
     late_review_delivery_migration::introduce_late_review_deliveries,
     mcp_approval_time_migration::append_absent_mcp_approval_time,
     multiplan_goal_migration::append_absent_multiplan_goal,
+    preview_place_migration::{introduce_preview_places, reserve_format_29},
     pull_request_conflict_attempts_migration::append_zero_conflict_attempts,
     pull_request_refresh_facts_migration::backfill_pull_request_refresh_facts,
     pull_request_snapshot_body_bytes_migration::backfill_pull_request_snapshot_body_bytes,
@@ -38,7 +39,7 @@ use crate::{
     sql::{PullRequestFilterView, StoredPullRequest, network_mount::is_local_filesystem},
 };
 
-pub const ENGINE_FORMAT: u32 = 28;
+pub const ENGINE_FORMAT: u32 = 30;
 pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
 const BACKUP_SUFFIX: &str = ".bak";
@@ -81,6 +82,8 @@ pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[
     append_absent_mcp_approval_time,
     introduce_late_review_deliveries,
     introduce_automatic_reviews,
+    reserve_format_29,
+    introduce_preview_places,
 ];
 
 pub fn backup_path(path: &Path) -> PathBuf {

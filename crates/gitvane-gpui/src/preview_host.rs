@@ -190,6 +190,22 @@ pub async fn copy_configuration(
     open(service, dashboard, path, pull_request_id, revision).await
 }
 
+pub async fn kept_place(
+    service: Arc<PreviewService>,
+    identity: PreviewIdentity,
+) -> Result<Option<String>> {
+    service.kept_place(identity).await
+}
+
+pub async fn keep_place(
+    service: Arc<PreviewService>,
+    path: PathBuf,
+    identity: PreviewIdentity,
+    route: String,
+) -> Result<()> {
+    service.keep_place(repository_text(&path)?, identity, route).await
+}
+
 pub async fn file_routes(
     service: Arc<PreviewService>,
     path: PathBuf,

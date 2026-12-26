@@ -1,6 +1,3 @@
-use std::collections::HashMap;
-
-use gpui::Global;
 use shared_types::preview::PreviewIdentity;
 use workspace_runtime::preview_routes::shared_route;
 
@@ -35,22 +32,28 @@ impl PreviewViewport {
 }
 
 #[derive(Debug, Default)]
-pub struct PreviewPlaces(HashMap<(String, String), String>);
-
-impl Global for PreviewPlaces {}
-
-fn pull_request(identity: &PreviewIdentity) -> (String, String) {
-    (identity.repository_identity.clone(), identity.pull_request_id.clone())
-}
+pub struct PreviewPlaces(Option<(String, String)>);
 
 impl PreviewPlaces {
-    pub fn remember(&mut self, identity: &PreviewIdentity, route: &str) {
-        if shared_route(route) {
-            self.0.insert(pull_request(identity), route.to_owned());
+    pub fn load(&mut self, identity: &PreviewIdentity, stored: Option<String>) {
+        if self.place(identity).is_none() {
+            self.0 = None;
+            if let Some(route) = stored {
+                self.remember(identity, &route);
+            }
         }
     }
 
+    pub fn remember(&mut self, identity: &PreviewIdentity, route: &str) -> bool {
+        let changed = shared_route(route) && self.place(identity) != Some(route);
+        if changed {
+            self.0 = Some((identity.pull_request_id.clone(), route.to_owned()));
+        }
+        changed
+    }
+
     pub fn place(&self, identity: &PreviewIdentity) -> Option<&str> {
-        self.0.get(&pull_request(identity)).map(String::as_str)
+        let (pull_request, route) = self.0.as_ref()?;
+        (*pull_request == identity.pull_request_id).then_some(route)
     }
 }

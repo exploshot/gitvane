@@ -94,6 +94,21 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn preview_kept_place(&self, identity: PreviewIdentity) -> RuntimeFuture<Option<String>> {
+        self.preview_operation(move |service, _| preview_host::kept_place(service, identity))
+    }
+
+    pub fn preview_keep_place(
+        &self,
+        path: PathBuf,
+        identity: PreviewIdentity,
+        route: String,
+    ) -> RuntimeFuture<()> {
+        self.preview_operation(move |service, _| {
+            preview_host::keep_place(service, path, identity, route)
+        })
+    }
+
     pub fn preview_file_routes(
         &self,
         path: PathBuf,

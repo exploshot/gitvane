@@ -37,10 +37,10 @@ pub struct PreviewPlaces(Option<(String, String)>);
 
 impl PreviewPlaces {
     pub fn load(&mut self, identity: &PreviewIdentity, stored: Option<String>) {
-        if self.place(identity).is_none() {
-            if let Some(route) = stored {
-                self.remember(identity, &route);
-            }
+        if self.place(identity).is_none()
+            && let Some(route) = stored
+        {
+            self.remember(identity, &route);
         }
     }
 

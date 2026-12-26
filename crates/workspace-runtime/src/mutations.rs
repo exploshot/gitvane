@@ -609,6 +609,7 @@ impl MutationOperation {
                 | Self::StagePathspec { .. }
                 | Self::CreateCommit { .. }
                 | Self::AmendCommit { .. }
+                | Self::CreateSplitCommits { .. }
                 | Self::ContinueMerge { .. }
                 | Self::ContinueCherryPick {}
                 | Self::ContinueRevert {}
@@ -1355,6 +1356,9 @@ fn stopped_empty(path: &str) -> Result<bool, Error> {
 
 fn refuse_conflict_markers(path: &str, operation: &MutationOperation) -> Result<(), Error> {
     match operation {
+        MutationOperation::CreateSplitCommits { request } => {
+            git_engine::refuse_split_markers(path, &request.plan)
+        }
         MutationOperation::StageFile { path: file } => {
             git_engine::refuse_marked_conflicts(path, std::slice::from_ref(file), true)
         }

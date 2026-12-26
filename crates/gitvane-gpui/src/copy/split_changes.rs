@@ -13,6 +13,8 @@ pub const SPLIT_REMOVE: &str = "Remove commit";
 pub const SPLIT_CLOSE: &str = "Close";
 pub const SPLIT_CANCEL: &str = "Cancel";
 pub const SPLIT_MESSAGE_PLACEHOLDER: &str = "Commit message";
+pub const SPLIT_BODY: &str = "Edit the message body";
+pub const SPLIT_BODY_PLACEHOLDER: &str = "Body (optional)";
 pub const SPLIT_LOADING: &str = "Reading the changes";
 pub const SPLIT_EMPTY: &str = "There are no changes to split";
 pub const SPLIT_LIST_FAILED: &str = "Could not read the changes to split";
@@ -55,4 +57,8 @@ pub fn split_path(block: &SplitBlock) -> String {
         Some(old) => format!("{old} -> {}", block.path),
         None => block.path.clone(),
     }
+}
+
+pub fn split_body(subject: &str) -> String {
+    format!("Body of: {subject}")
 }

@@ -103,6 +103,19 @@ impl SplitLedger {
     }
 }
 
+// NGG-4381: a split that died before its first commit only moved the index,
+// so it counts as applied with unmoved refs and can be undone.
+pub(super) fn unrecorded(message: &mut UndoMessage) {
+    if message.split.is_none() || message.status != UndoMessageStatus::Pending {
+        return;
+    }
+    message.status = UndoMessageStatus::Applied;
+    for tracked in &mut message.refs {
+        tracked.after.clone_from(&tracked.before);
+    }
+    message.branch_config_after.clone_from(&message.branch_config_before);
+}
+
 // A crash can leave the branch at an earlier commit of the same split.
 pub(super) fn settle(repo: &Repository, message: &mut UndoMessage) -> Result<(), Error> {
     let Some(split) = &message.split else {

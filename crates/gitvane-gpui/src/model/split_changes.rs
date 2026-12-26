@@ -3,6 +3,8 @@ use std::collections::BTreeSet;
 use shared_errors::Result;
 use shared_types::split_changes::{SplitBlock, SplitBlocks, SplitCommit, SplitPlan};
 
+use super::ComposerSnapshot;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplitBucket {
     Commit(u64),
@@ -13,6 +15,8 @@ pub enum SplitBucket {
 pub enum SplitAction {
     Close,
     Rename(u64, String),
+    Describe(u64, String),
+    Detail(u64),
     Select(u32),
     MoveSelected(SplitBucket),
     Add,
@@ -26,7 +30,7 @@ pub enum SplitAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SplitCard {
     pub key: u64,
-    pub message: String,
+    pub text: ComposerSnapshot,
     pub blocks: BTreeSet<u32>,
 }
 
@@ -43,13 +47,14 @@ pub struct SplitModel {
     commits: Vec<SplitCard>,
     selected: BTreeSet<u32>,
     next_key: u64,
+    detailed: u64,
 }
 
 impl SplitModel {
-    pub fn new(listing: SplitBlocks, message: String) -> Self {
+    pub fn new(listing: SplitBlocks, text: ComposerSnapshot) -> Self {
         let blocks = listing.blocks.iter().map(|block| block.number).collect();
-        let first = SplitCard { key: 0, message, blocks };
-        Self { listing, commits: vec![first], selected: BTreeSet::new(), next_key: 1 }
+        let first = SplitCard { key: 0, text, blocks };
+        Self { listing, commits: vec![first], selected: BTreeSet::new(), next_key: 1, detailed: 0 }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -62,6 +67,17 @@ impl SplitModel {
 
     pub fn has_selection(&self) -> bool {
         !self.selected.is_empty()
+    }
+
+    pub fn detailed(&self) -> Option<&SplitCard> {
+        self.position(self.detailed).and_then(|at| self.commits.get(at)).or(self.commits.first())
+    }
+
+    fn edit(&mut self, key: u64, change: impl FnOnce(&mut ComposerSnapshot)) {
+        if let Some(card) = self.commits.iter_mut().find(|card| card.key == key) {
+            change(&mut card.text);
+            self.detailed = key;
+        }
     }
 
     pub fn rows(&self) -> Vec<SplitRow<'_>> {
@@ -98,11 +114,11 @@ impl SplitModel {
 
     pub fn apply(&mut self, action: SplitAction) {
         match action {
-            SplitAction::Rename(key, message) => {
-                if let Some(card) = self.commits.iter_mut().find(|card| card.key == key) {
-                    card.message = message;
-                }
+            SplitAction::Rename(key, summary) => self.edit(key, |text| text.summary = summary),
+            SplitAction::Describe(key, description) => {
+                self.edit(key, |text| text.description = description)
             }
+            SplitAction::Detail(key) => self.detailed = key,
             SplitAction::Select(number) => {
                 if !self.selected.remove(&number) {
                     self.selected.insert(number);
@@ -112,8 +128,10 @@ impl SplitModel {
             SplitAction::Add => {
                 let key = self.next_key;
                 self.next_key += 1;
-                let card = SplitCard { key, message: String::new(), blocks: BTreeSet::new() };
+                let card =
+                    SplitCard { key, text: ComposerSnapshot::default(), blocks: BTreeSet::new() };
                 self.commits.push(card);
+                self.detailed = key;
                 self.move_selected(SplitBucket::Commit(key));
             }
             SplitAction::Up(key) => {
@@ -157,7 +175,7 @@ impl SplitModel {
             .commits
             .iter()
             .map(|card| SplitCommit {
-                message: card.message.clone(),
+                message: card.text.message(),
                 blocks: card.blocks.iter().copied().collect(),
             })
             .collect();

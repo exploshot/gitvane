@@ -333,6 +333,12 @@ impl RepositoryView {
             match outcome {
                 Ok(results) => {
                     view.report_stage_warnings(&results, cx);
+                    for result in &results {
+                        if let MutationResult::CreateSplitCommits(outcome) = result {
+                            view.report_split(outcome, cx);
+                            view.reload(cx);
+                        }
+                    }
                     if let Some(capture) = discard_capture(&results) {
                         view.announce_discard(
                             discard_summary(&retry_operations).text(),

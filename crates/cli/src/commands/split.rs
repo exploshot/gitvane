@@ -26,6 +26,8 @@ pub enum SplitCommand {
     Create {
         #[arg(long, value_name = "FILE|-", value_parser = crate::parse_text, help = "JSON plan with fingerprint and commits [{message, blocks}]; - reads stdin")]
         plan: String,
+        #[arg(long, help = "Skip the pre-commit and commit-msg hooks")]
+        no_verify: bool,
     },
 }
 
@@ -52,11 +54,11 @@ pub async fn run(command: SplitCommand, target: &Target) -> Result<Output, Failu
             }
             Output::new(LIST, &listing, text)
         }
-        SplitCommand::Create { plan } => create(&plan, target).await,
+        SplitCommand::Create { plan, no_verify } => create(&plan, no_verify, target).await,
     }
 }
 
-async fn create(source: &str, target: &Target) -> Result<Output, Failure> {
+async fn create(source: &str, no_verify: bool, target: &Target) -> Result<Output, Failure> {
     let payload = if source == "-" {
         super::git::read_bounded(io::stdin().lock(), PLAN_BYTES)?
     } else {
@@ -74,7 +76,7 @@ async fn create(source: &str, target: &Target) -> Result<Output, Failure> {
     )?;
     let outcome = target
         .mutate(MutationOperation::CreateSplitCommits {
-            request: SplitCommitRequest { plan, author },
+            request: SplitCommitRequest { plan, author, no_verify },
         })
         .await?
         .into_create_split_commits()?;

@@ -69,7 +69,7 @@ impl RepositoryView {
             }
             match outcome {
                 Ok(listing) => {
-                    view.split.model = Some(SplitModel::new(listing, view.composer.message()));
+                    view.split.model = Some(SplitModel::new(listing, view.composer.snapshot()));
                 }
                 Err(error) => {
                     view.split.open = false;
@@ -115,11 +115,16 @@ impl RepositoryView {
             timestamp: moment.timestamp,
             offset_minutes: moment.offset_minutes,
         };
+        let no_verify = self.composer.skip_hooks();
         self.split.creating = true;
         let sequence = self.split.sequence;
+        let operation = MutationOperation::CreateSplitCommits {
+            request: SplitCommitRequest { plan, author, no_verify },
+        };
+        let path = self.split.path.clone();
         let creating = self.runtime.mutation_operation(
-            self.split.path.clone(),
-            MutationOperation::CreateSplitCommits { request: SplitCommitRequest { plan, author } },
+            path.clone(),
+            operation.clone(),
             MutationResult::into_create_split_commits,
         );
         self.spawn_tracked(copy::JOB_SPLITTING, creating, cx, move |view, outcome, cx| {
@@ -134,14 +139,30 @@ impl RepositoryView {
                     }
                     view.report_split(&outcome, cx);
                 }
-                Err(error) => view.report_operation_error(copy::SPLIT_FAILED, &error, cx),
+                Err(error) => {
+                    let prompt = save_required_mutation(
+                        &error,
+                        copy::JOB_SPLITTING,
+                        copy::SPLIT_FAILED,
+                        &[operation],
+                        None,
+                        path,
+                    );
+                    match prompt {
+                        Some(prompt) if current && view.discard_prompt.is_none() => {
+                            view.split.open = false;
+                            view.open_discard_prompt(prompt, cx)
+                        }
+                        _ => view.report_operation_error(copy::SPLIT_FAILED, &error, cx),
+                    }
+                }
             }
             view.reload(cx);
             cx.notify();
         });
     }
 
-    fn report_split(&mut self, outcome: &SplitOutcome, cx: &mut Context<Self>) {
+    pub(super) fn report_split(&mut self, outcome: &SplitOutcome, cx: &mut Context<Self>) {
         if outcome.hook_changed_files {
             let paths = Some(outcome.hook_changed_paths.join("\n"));
             self.warn(copy::SPLIT_HOOK_EDITED, paths, cx);

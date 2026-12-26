@@ -10,10 +10,10 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    SPLIT_ACTION_DOWN, SPLIT_ACTION_JOIN, SPLIT_ACTION_MOVE, SPLIT_ACTION_REMOVE, SPLIT_ACTION_UP,
-    SPLIT_ADD_ID, SPLIT_CANCEL_ID, SPLIT_CLOSE_ID, SPLIT_CREATE_ID, SPLIT_EMPTY_SELECTOR,
-    SPLIT_LIST_ID, SPLIT_MODAL_SELECTOR, SPLIT_REST_MOVE_ID, split_action_id, split_block_id,
-    split_message_id,
+    SPLIT_ACTION_BODY, SPLIT_ACTION_DOWN, SPLIT_ACTION_JOIN, SPLIT_ACTION_MOVE,
+    SPLIT_ACTION_REMOVE, SPLIT_ACTION_UP, SPLIT_ADD_ID, SPLIT_CANCEL_ID, SPLIT_CLOSE_ID,
+    SPLIT_CREATE_ID, SPLIT_EMPTY_SELECTOR, SPLIT_LIST_ID, SPLIT_MODAL_SELECTOR, SPLIT_REST_MOVE_ID,
+    split_action_id, split_block_id, split_body_id, split_message_id,
 };
 use crate::model::{SplitAction, SplitBucket, SplitCard, SplitModel, SplitRow};
 use crate::molecules::content_layout as layout;
@@ -82,7 +82,35 @@ fn body(props: &SplitModal<'_>, on_action: &SplitHandler) -> Div {
         .filter_map(|at| rows.get(at).map(|row| row_view(*row, movable, on_action)))
         .collect();
     let list = virtual_list(SPLIT_LIST_ID, props.scroll, rows.len(), window, height, elements);
-    v_flex().flex_1().min_h_0().child(list.flex_1().min_w_0())
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .child(list.flex_1().min_w_0())
+        .child(detail(model.detailed(), on_action))
+}
+
+fn detail(card: Option<&SplitCard>, on_action: &SplitHandler) -> Div {
+    let pane = v_flex()
+        .flex_none()
+        .h(px(theme::sized(theme::SPLIT_DETAIL_HEIGHT_PX)))
+        .px(px(theme::SPACE_12_PX))
+        .py(px(theme::SPACE_8_PX))
+        .gap(px(theme::SPACE_8_PX))
+        .border_t_1()
+        .border_color(rgb(theme::palette().border));
+    let Some(card) = card else {
+        return pane;
+    };
+    let key = card.key;
+    let describe = Rc::clone(on_action);
+    let body = text_input(
+        split_body_id(key),
+        &card.text.description,
+        copy::SPLIT_BODY_PLACEHOLDER,
+        move |text, _, cx| describe(SplitAction::Describe(key, text), cx),
+    );
+    pane.child(muted_text(copy::split_body(&card.text.summary)).truncate())
+        .child(body.multiline(theme::sized(theme::SPLIT_BODY_HEIGHT_PX)))
 }
 
 fn row() -> Div {
@@ -152,7 +180,7 @@ fn commit_row(
     let rename = Rc::clone(on_action);
     let message = text_input(
         split_message_id(key),
-        &card.message,
+        &card.text.summary,
         copy::SPLIT_MESSAGE_PLACEHOLDER,
         move |text, _, cx| rename(SplitAction::Rename(key, text), cx),
     );
@@ -175,6 +203,13 @@ fn commit_row(
             SplitBucket::Commit(key),
             movable,
             on_action,
+        ))
+        .child(tool(
+            SPLIT_ACTION_BODY,
+            IconName::Pencil,
+            copy::SPLIT_BODY,
+            true,
+            SplitAction::Detail(key),
         ))
         .child(tool(
             SPLIT_ACTION_UP,

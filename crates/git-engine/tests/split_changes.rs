@@ -68,6 +68,7 @@ impl Fixture {
                 timestamp: 1_700_000_000,
                 offset_minutes: 0,
             },
+            no_verify: false,
         }
     }
 
@@ -651,15 +652,65 @@ fn a_crash_between_two_commits_leaves_one_undo_step_that_restores_the_start() {
 }
 
 #[test]
-fn a_split_answer_must_place_every_block_exactly_once() {
-    let plan = SplitPlan {
-        fingerprint: "a".repeat(40),
-        commits: vec![SplitCommit { message: "part".into(), blocks: vec![2] }],
-    };
-    assert!(plan.validate_answer(&[1, 3], 3).is_ok());
-    for rest in [&[1][..], &[1, 2, 3], &[1, 3, 4], &[1, 1, 3]] {
-        assert!(plan.validate_answer(rest, 3).is_err(), "{rest:?}");
+fn split_skips_commit_hooks_only_when_asked() {
+    let fixture = Fixture::new(&numbered(3, false));
+    fixture.write(&numbered(3, true));
+    fixture.hook("pre-commit", "exit 1");
+    let mut request = fixture.request(vec![vec![1], vec![2]]);
+    request.no_verify = true;
+    let outcome = fixture.create(&request).unwrap();
+    assert!(outcome.stopped.is_none());
+    assert_eq!(outcome.commits.len(), 2);
+}
+
+#[test]
+fn a_crash_before_the_first_commit_is_undone_in_one_step() {
+    let fixture = Fixture::new(&numbered(3, false));
+    fixture.write(&numbered(3, true));
+    let before = files(fixture.root.path());
+    let index = fixture.index_bytes();
+    let saved = tempfile::tempdir().unwrap();
+    let undo = fixture.repo.path().join("refs/ngg/undo");
+    let index_path = fixture.repo.path().join("index");
+    fixture.hook(
+        "pre-commit",
+        &format!(
+            "cp {}/* {}/\ncp {} {}/../$(basename {}).index\nexit 1",
+            undo.display(),
+            saved.path().display(),
+            index_path.display(),
+            saved.path().display(),
+            saved.path().display(),
+        ),
+    );
+    let outcome = fixture.create(&fixture.request(vec![vec![1], vec![2]])).unwrap();
+    assert!(outcome.commits.is_empty());
+    let crashed_index = saved.path().with_extension("index");
+    assert_ne!(std::fs::read(&crashed_index).unwrap(), index);
+    std::fs::rename(crashed_index, index_path).unwrap();
+    let mut restored = 0;
+    for entry in std::fs::read_dir(saved.path()).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), undo.join(entry.file_name())).unwrap();
+        restored += 1;
     }
+    assert_eq!(restored, 1);
+    let listing = git_engine::list_undo_steps(fixture.path()).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    assert_eq!(listing.entries[0].status, shared_types::UndoStepStatus::Applied);
+    git_engine::apply_undo(
+        fixture.path(),
+        &shared_types::UndoRequest {
+            entry_id: Some(listing.entries[0].entry_id.clone()),
+            expected_entry_oid: Some(listing.entries[0].expected_entry_oid.clone()),
+            confirm_published: false,
+        },
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(fixture.head(), fixture.head);
+    assert_eq!(fixture.index_bytes(), index);
+    assert_eq!(files(fixture.root.path()), before);
 }
 
 fn git(fixture: &Fixture, arguments: &[&str]) {

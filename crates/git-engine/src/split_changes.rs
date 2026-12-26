@@ -7,7 +7,7 @@ use git2::{Delta, DiffFindOptions, DiffOptions, FileMode, Index, Oid, Patch, Rep
 use shared_errors::{Error, Result};
 use shared_types::split_changes::{
     MAX_SPLIT_BLOCKS, MAX_SPLIT_BYTES, SplitBlock, SplitBlockKind, SplitBlocks, SplitCommitRequest,
-    SplitOutcome, SplitStop, UNKNOWN_SPLIT_BLOCK,
+    SplitOutcome, SplitPlan, SplitStop, UNKNOWN_SPLIT_BLOCK,
 };
 use shared_types::{CommitRequest, remote_protocol::RpcTypedFailure};
 
@@ -65,6 +65,16 @@ struct Snapshot {
 pub fn list_split_blocks(repo_path: &str) -> Result<SplitBlocks> {
     let repo = open_repository(repo_path)?;
     Ok(capture(&repo, &|| Ok(()))?.listing)
+}
+
+pub fn refuse_split_markers(repo_path: &str, plan: &SplitPlan) -> Result<()> {
+    let repo = open_repository(repo_path)?;
+    let odb = repo.odb().map_err(failed)?;
+    let _memory = odb.add_new_mempack_backend(MEMORY_OBJECT_PRIORITY).map_err(failed)?;
+    let snapshot = capture_in_memory(&repo, &|| Ok(()))?;
+    let selected = plan.commits.iter().flat_map(|commit| &commit.blocks).copied().collect();
+    let tree = selected_tree(&repo, &snapshot, &selected)?;
+    crate::conflict_leftovers::refuse_tree_markers(&repo, tree)
 }
 
 pub fn create_split_commits(
@@ -189,7 +199,7 @@ fn run_commits(
                     author: request.author.clone(),
                     author_date: None,
                     committer_date: None,
-                    no_verify: false,
+                    no_verify: request.no_verify,
                 },
                 environment,
                 &mut |commit| ledger.record(repo, commit),

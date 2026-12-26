@@ -233,7 +233,7 @@ fn read_entry(repo: &Repository, reference: &Reference<'_>) -> Result<Option<Und
         return Err(Error::Undo { reason: shared_errors::UndoRejection::EntryChanged });
     }
     let text = commit.message().map_err(git_error)?;
-    let message: UndoMessage =
+    let mut message: UndoMessage =
         serde_json::from_str(text).map_err(|_| invalid(MALFORMED_MANIFEST))?;
     if message.version != UNDO_MESSAGE_VERSION && message.version != SPLIT_UNDO_MESSAGE_VERSION {
         return Err(Error::Undo {
@@ -243,6 +243,7 @@ fn read_entry(repo: &Repository, reference: &Reference<'_>) -> Result<Option<Und
     if (message.version == SPLIT_UNDO_MESSAGE_VERSION) != message.split.is_some() {
         return Err(invalid(MALFORMED_MANIFEST));
     }
+    split::unrecorded(&mut message);
     Ok(Some(UndoEntry { id, oid: commit.id(), message }))
 }
 
@@ -497,9 +498,6 @@ fn drop_pending(
 }
 
 fn pending_matches_current(repo: &mut Repository, message: &UndoMessage) -> Result<bool, Error> {
-    if message.split.is_some() {
-        return Ok(false);
-    }
     for tracked in &message.refs {
         if read_ref_value(repo, &tracked.name)? != tracked.before {
             return Ok(false);

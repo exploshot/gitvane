@@ -70,6 +70,7 @@ async fn split_runtime_round_trips_operations_and_undoes_all_commits_in_one_step
                 timestamp: 1_700_000_000,
                 offset_minutes: 0,
             },
+            no_verify: false,
         },
     };
     let decoded = serde_json::from_value(serde_json::to_value(&operation).unwrap()).unwrap();
@@ -109,6 +110,51 @@ async fn split_runtime_round_trips_operations_and_undoes_all_commits_in_one_step
     let mut index = repo.index().unwrap();
     index.read(true).unwrap();
     assert!(index.get_path(Path::new("new.txt"), 0).is_none());
+}
+
+#[tokio::test]
+async fn split_refuses_conflict_markers_before_writing_until_they_are_kept() {
+    let (_root, path, scope, scheduler) = granted_fixture();
+    let repo = git2::Repository::open(&path).unwrap();
+    repo.config().unwrap().set_str("user.name", "Split Fixture").unwrap();
+    repo.config().unwrap().set_str("user.email", "split@example.test").unwrap();
+    repo.config().unwrap().set_bool("commit.gpgsign", false).unwrap();
+    let original = repo.refname_to_id("HEAD").unwrap();
+    std::fs::write(path.join("file.txt"), b"<<<<<<< ours\nleft\n>>>>>>> theirs\n").unwrap();
+    let index = std::fs::read(repo.path().join("index")).unwrap();
+    let listing = git_engine::list_split_blocks(path.to_str().unwrap()).unwrap();
+    let blocks: Vec<u32> = listing.blocks.iter().map(|block| block.number).collect();
+    assert!(!blocks.is_empty());
+    let operation = MutationOperation::CreateSplitCommits {
+        request: SplitCommitRequest {
+            plan: SplitPlan {
+                fingerprint: listing.fingerprint,
+                commits: vec![SplitCommit { message: "marked".to_owned(), blocks }],
+            },
+            author: Signature {
+                name: "Split Fixture".to_owned(),
+                email: "split@example.test".to_owned(),
+                timestamp: 1_700_000_000,
+                offset_minutes: 0,
+            },
+            no_verify: true,
+        },
+    };
+    let refused =
+        execute_mutation(Arc::clone(&scope), &scheduler, path.clone(), operation.clone(), None)
+            .await;
+    assert!(matches!(refused, Err(shared_errors::Error::ConflictMarkers { .. })), "{refused:?}");
+    assert_eq!(repo.refname_to_id("HEAD").unwrap(), original);
+    assert_eq!(std::fs::read(repo.path().join("index")).unwrap(), index);
+    let steps = git_engine::list_undo_steps(path.to_str().unwrap()).unwrap();
+    assert!(steps.entries.is_empty() && steps.unreadable_entries.is_empty());
+    let kept = operation.keeping_markers();
+    let outcome = execute_mutation(scope, &scheduler, path.clone(), kept, None)
+        .await
+        .unwrap()
+        .into_create_split_commits()
+        .unwrap();
+    assert_eq!(outcome.commits.len(), 1);
 }
 
 #[test]

@@ -47,7 +47,7 @@ pub struct CommandPanelState<'a> {
     pub repository: &'a crate::model::RepositoryData,
     pub no_verify: bool,
     pub pull_outcome: &'a [SharedString],
-    pub push_target: Option<(&'a str, &'a str)>,
+    pub shown_push: Option<(String, String)>,
     pub push_question: Option<&'a PushQuestion>,
 }
 
@@ -313,9 +313,9 @@ fn command_panel(
         CommandKind::Push => draft.push_remote.as_deref(),
         CommandKind::Pull => None,
     };
-    let chosen = match panel.push_target.filter(|_| kind == CommandKind::Push) {
-        Some((remote, _)) => Some(remote),
-        None => default_remote_name(&panel.repository.remotes, remembered),
+    let chosen = match &panel.shown_push {
+        Some((remote, _)) if kind == CommandKind::Push => Some(remote.as_str()),
+        _ => default_remote_name(&panel.repository.remotes, remembered),
     };
     let groups: Vec<Div> = match kind {
         CommandKind::Fetch => vec![
@@ -450,10 +450,10 @@ fn ref_pair(panel: &CommandPanelState, chosen: Option<&str>) -> Option<Div> {
         CommandKind::Fetch => None,
         CommandKind::Pull => panel.repository.current_upstream().map(str::to_owned),
         CommandKind::Push if panel.push_question.is_some() => None,
-        CommandKind::Push => match panel.push_target {
-            Some((remote, destination)) => Some(copy::remote_ref(remote, destination)),
-            None => chosen.map(|remote| copy::remote_ref(remote, branch)),
-        },
+        CommandKind::Push => panel
+            .shown_push
+            .as_ref()
+            .map(|(remote, destination)| copy::remote_ref(remote, destination)),
     };
     Some(
         layout::inline(px(theme::SPACE_8_PX))

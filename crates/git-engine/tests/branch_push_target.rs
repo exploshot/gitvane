@@ -28,5 +28,11 @@ fn a_target_follows_configuration_then_the_remembered_remote_then_origin() {
     {
         config.set_str(&format!("branch.7-topic.{key}"), value).unwrap();
     }
+    let asked =
+        || branch_push_target(path, Some("7-topic"), None, GitEnvironmentPolicy::HonourCaller);
+    assert!(asked().is_err());
+    config.set_str("branch.7-topic.gitvanePushRef", "refs/heads/topic").unwrap();
     assert_eq!(target(Some("origin")), to("fork", "topic"));
+    config.set_str("branch.7-topic.merge", "refs/heads/moved").unwrap();
+    assert!(asked().is_err());
 }

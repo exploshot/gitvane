@@ -199,7 +199,7 @@ impl RepositoryView {
                 upstream: upstream.to_owned(),
                 local: local.name.clone(),
                 path: path.to_path_buf(),
-                no_verify: plan.skips_hooks(),
+                plan: plan.clone(),
             })
         })
     }
@@ -244,7 +244,7 @@ impl RepositoryView {
             CommandAction::TogglePrune => self.commands.toggle_prune(),
             CommandAction::ToggleTags => self.commands.toggle_tags(),
             CommandAction::ToggleNoVerify => self.commands.toggle_no_verify(),
-            CommandAction::PushAs(name) => match self.commands.answer_push_name(name, &remotes) {
+            CommandAction::PushAs(name) => match self.commands.answer_push_name(name) {
                 Some(Ok((path, plan))) => self.spawn_command_at(path, vec![plan], None, cx),
                 Some(Err(refusal)) => self.refuse_command(refusal, cx),
                 None => {}

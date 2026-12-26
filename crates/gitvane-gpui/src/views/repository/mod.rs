@@ -1568,7 +1568,7 @@ impl RepositoryView {
                         repository: data,
                         no_verify: self.commands.push_no_verify(),
                         pull_outcome: self.commands.pull_outcome_for(data.current_branch()),
-                        push_target: self.commands.push_target(data.current_branch()),
+                        shown_push: self.commands.shown_push(&data.remotes, data.current_branch()),
                         push_question: self.commands.push_question(),
                     }),
                     _ => None,

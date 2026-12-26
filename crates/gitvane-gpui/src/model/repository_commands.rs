@@ -20,8 +20,6 @@ use crate::messages::MessageSeverity;
 use crate::model::unavailable_reason;
 use crate::shortcuts;
 
-const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
-
 type Planned<T> = std::result::Result<T, CommandRefusal>;
 
 const SHA1_HEX_LENGTH: usize = 40;
@@ -343,13 +341,13 @@ pub enum PushName {
     New,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct PushQuestion {
     pub remote: String,
     pub upstream: String,
     pub local: String,
     pub path: PathBuf,
-    pub no_verify: bool,
+    pub plan: CommandPlan,
 }
 
 impl PushQuestion {
@@ -361,6 +359,13 @@ impl PushQuestion {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PushAim {
+    Exact,
+    Follow,
+    Shown(Option<(String, String)>),
+}
+
 #[derive(Debug, Clone)]
 pub struct CommandPlan {
     pub kind: CommandKind,
@@ -369,8 +374,7 @@ pub struct CommandPlan {
     branch: Option<String>,
     remotes: Vec<String>,
     policy: Option<PullPolicy>,
-    follow: bool,
-    shown: Option<(String, String)>,
+    aim: PushAim,
 }
 
 impl CommandPlan {
@@ -379,14 +383,17 @@ impl CommandPlan {
     }
 
     pub fn follows_target(&self) -> bool {
-        self.follow
+        self.aim != PushAim::Exact
     }
 
     pub fn aim(&mut self, target: PushRefspecRequest) -> bool {
-        let source = target.source_branch.strip_prefix(LOCAL_BRANCH_REF_PREFIX);
-        let seen = self.shown.as_ref().is_none_or(|(remote, destination)| {
-            *remote == target.remote_name && *destination == target.destination_branch
-        });
+        let source = target.source_branch.strip_prefix(copy::GIT_LOCAL_BRANCH_PREFIX);
+        let seen = match &self.aim {
+            PushAim::Shown(shown) => shown.as_ref().is_some_and(|(remote, destination)| {
+                *remote == target.remote_name && *destination == target.destination_branch
+            }),
+            PushAim::Exact | PushAim::Follow => true,
+        };
         let TransportOperation::PushRefspec { request } = &mut self.operation else {
             return false;
         };
@@ -396,7 +403,7 @@ impl CommandPlan {
         request.remote_name.clone_from(&target.remote_name);
         request.destination_branch = target.destination_branch;
         self.remote = Some(target.remote_name);
-        self.follow = false;
+        self.aim = PushAim::Exact;
         true
     }
 
@@ -464,7 +471,7 @@ impl CommandPlan {
         let pushed = outcome.branch_name.as_str();
         require(
             destination == pushed
-                || destination.strip_prefix(LOCAL_BRANCH_REF_PREFIX) == Some(pushed),
+                || destination.strip_prefix(copy::GIT_LOCAL_BRANCH_PREFIX) == Some(pushed),
         )?;
         require(valid_oid(&outcome.local_oid) && valid_oid(&outcome.remote_oid))?;
         require(outcome.advertised_remote_oid.as_deref().is_none_or(valid_oid))?;
@@ -606,27 +613,30 @@ impl CommandsModel {
         self.push_target = Some(target);
     }
 
-    pub fn push_target(&self, branch: Option<&str>) -> Option<(&str, &str)> {
-        match &self.push_target {
-            Some(Ok(target))
-                if !self.push_remote_picked
-                    && target.source_branch.strip_prefix(LOCAL_BRANCH_REF_PREFIX) == branch =>
-            {
-                Some((target.remote_name.as_str(), target.destination_branch.as_str()))
-            }
-            _ => None,
+    fn target_of(&self, branch: Option<&str>) -> Option<&PushRefspecRequest> {
+        self.push_target.as_ref()?.as_ref().ok().filter(|target| {
+            target.source_branch.strip_prefix(copy::GIT_LOCAL_BRANCH_PREFIX) == branch
+        })
+    }
+
+    pub fn shown_push(
+        &self,
+        remotes: &[RemoteEntry],
+        branch: Option<&str>,
+    ) -> Option<(String, String)> {
+        match self.target_of(branch).filter(|_| !self.push_remote_picked) {
+            Some(target) => Some((target.remote_name.clone(), target.destination_branch.clone())),
+            None => default_remote_name(remotes, self.draft.push_remote.as_deref())
+                .zip(branch)
+                .map(|(remote, branch)| (remote.to_owned(), branch.to_owned())),
         }
     }
 
     pub fn push_hint(&self, branch: Option<&str>) -> Option<String> {
         match self.push_target.as_ref()? {
-            Ok(target) if target.source_branch.strip_prefix(LOCAL_BRANCH_REF_PREFIX) != branch => {
-                None
-            }
-            Ok(target) => Some(copy::push_to_hint(&copy::remote_ref(
-                &target.remote_name,
-                &target.destination_branch,
-            ))),
+            Ok(_) => self
+                .target_of(branch)
+                .map(|target| copy::remote_ref(&target.remote_name, &target.destination_branch)),
             Err(error) if error.code() == PUSH_NAME_MISMATCH_CODE => {
                 Some(copy::PUSH_ASKS_NAME.to_owned())
             }
@@ -646,31 +656,29 @@ impl CommandsModel {
     }
 
     pub fn ask_push_name(&mut self, question: PushQuestion) -> Planned<()> {
-        self.reopen_push(question.no_verify)?;
+        self.reopen_push(question.plan.skips_hooks())?;
         self.draft.push_remote = Some(question.remote.clone());
         self.push_question = Some(question);
         Ok(())
     }
 
-    pub fn answer_push_name(
-        &mut self,
-        name: PushName,
-        remotes: &[RemoteEntry],
-    ) -> Option<Planned<(PathBuf, CommandPlan)>> {
+    pub fn answer_push_name(&mut self, name: PushName) -> Option<Planned<(PathBuf, CommandPlan)>> {
         let question = self.push_question.clone()?;
-        let mut options = self.draft.clone();
-        options.push_remote = Some(question.remote.clone());
-        let no_verify = self.push_no_verify;
-        let branch = Some(question.local.as_str());
-        Some(self.plan_with(CommandKind::Push, &options, no_verify, remotes, branch).map(
-            |mut plan| {
-                if let TransportOperation::PushRefspec { request } = &mut plan.operation {
-                    request.destination_branch = branch_push_ref(question.destination(name));
-                }
-                self.close();
-                (question.path.clone(), plan)
-            },
-        ))
+        if self.running.is_some() {
+            return Some(Err(CommandRefusal::Busy));
+        }
+        let destination = branch_push_ref(question.destination(name));
+        let mut plan = question.plan;
+        if let TransportOperation::PushRefspec { request } = &mut plan.operation {
+            request.remote_name.clone_from(&question.remote);
+            request.destination_branch = destination;
+            request.no_verify = self.push_no_verify;
+        }
+        plan.remote = Some(question.remote);
+        plan.aim = PushAim::Exact;
+        self.running = Some(plan.kind);
+        self.close();
+        Some(Ok((question.path, plan)))
     }
 
     pub fn push_remote<'a>(&'a self, remotes: &'a [RemoteEntry]) -> Option<&'a str> {
@@ -798,25 +806,12 @@ impl CommandsModel {
         let kind = self.open?;
         let draft = self.draft.clone();
         let no_verify = self.push_no_verify;
-        let follow = kind == CommandKind::Push && !self.push_remote_picked;
-        let mut sent = draft.clone();
-        let mut shown = None;
-        if follow {
-            let target = self.push_target(branch);
-            if let Some((remote, _)) = target {
-                sent.push_remote = Some(remote.to_owned());
-            }
-            let destination = match target {
-                Some((_, destination)) => Some(destination.to_owned()),
-                None => branch.map(str::to_owned),
-            };
-            shown = default_remote_name(remotes, sent.push_remote.as_deref())
-                .map(str::to_owned)
-                .zip(destination);
-        }
-        Some(self.plan_with(kind, &sent, no_verify, remotes, branch).map(|mut plan| {
-            plan.follow = follow;
-            plan.shown = shown;
+        let aim = if kind == CommandKind::Push && !self.push_remote_picked {
+            PushAim::Shown(self.shown_push(remotes, branch))
+        } else {
+            PushAim::Exact
+        };
+        Some(self.plan_with(kind, &draft, no_verify, remotes, branch, aim).map(|plan| {
             self.options = Some(draft.clone());
             self.open = None;
             self.push_no_verify = false;
@@ -845,9 +840,8 @@ impl CommandsModel {
         branch: Option<&str>,
     ) -> Planned<CommandPlan> {
         let options = self.options.clone().ok_or(CommandRefusal::OptionsUnavailable)?;
-        let mut plan = self.plan_with(kind, &options, false, remotes, branch)?;
-        plan.follow = kind == CommandKind::Push;
-        Ok(plan)
+        let aim = if kind == CommandKind::Push { PushAim::Follow } else { PushAim::Exact };
+        self.plan_with(kind, &options, false, remotes, branch, aim)
     }
 
     pub fn unshallow(
@@ -870,7 +864,8 @@ impl CommandsModel {
     ) -> Planned<CommandPlan> {
         let mut options = self.options.clone().ok_or(CommandRefusal::OptionsUnavailable)?;
         options.push_remote = Some(remote_name.to_owned());
-        self.plan_with(CommandKind::Push, &options, false, remotes, Some(branch))
+        let aim = PushAim::Exact;
+        self.plan_with(CommandKind::Push, &options, false, remotes, Some(branch), aim)
     }
 
     fn plan_with(
@@ -880,11 +875,12 @@ impl CommandsModel {
         no_verify: bool,
         remotes: &[RemoteEntry],
         branch: Option<&str>,
+        aim: PushAim,
     ) -> Planned<CommandPlan> {
         if self.running.is_some() {
             return Err(CommandRefusal::Busy);
         }
-        let plan = build_plan(kind, options, no_verify, remotes, branch)?;
+        let plan = build_plan(kind, options, no_verify, remotes, branch, aim)?;
         self.running = Some(kind);
         if kind == CommandKind::Pull {
             self.clear_pull_outcome();
@@ -908,8 +904,7 @@ fn fetch_plan(remote_name: String, prune: bool, download_tags: bool) -> CommandP
         branch: None,
         remotes: Vec::new(),
         policy: None,
-        follow: false,
-        shown: None,
+        aim: PushAim::Exact,
     }
 }
 
@@ -919,6 +914,7 @@ fn build_plan(
     no_verify: bool,
     remotes: &[RemoteEntry],
     branch: Option<&str>,
+    aim: PushAim,
 ) -> Planned<CommandPlan> {
     let remote = |remembered: &Option<String>| {
         default_remote_name(remotes, remembered.as_deref())
@@ -944,13 +940,16 @@ fn build_plan(
                 branch: branch.map(str::to_owned),
                 remotes: remotes.iter().map(|remote| remote.name.clone()).collect(),
                 policy: Some(options.pull_policy),
-                follow: false,
-                shown: None,
+                aim: PushAim::Exact,
             })
         }
         CommandKind::Push => {
             let branch_name = branch.ok_or(CommandRefusal::NoBranch(kind))?.to_owned();
-            let remote_name = remote(&options.push_remote)?;
+            let remembered = options.push_remote.as_deref();
+            let remote_name = default_remote_name(remotes, remembered)
+                .or(remotes.first().filter(|_| aim != PushAim::Exact).map(|any| any.name.as_str()))
+                .ok_or(CommandRefusal::NoRemote)?
+                .to_owned();
             let push_ref = branch_push_ref(&branch_name);
             Ok(CommandPlan {
                 kind,
@@ -970,8 +969,7 @@ fn build_plan(
                 branch: Some(branch_name),
                 remotes: Vec::new(),
                 policy: None,
-                follow: false,
-                shown: None,
+                aim,
             })
         }
     }

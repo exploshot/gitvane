@@ -304,14 +304,17 @@ pub async fn run_checkout(
     let host = CliCheckoutHost { target, token: &args.token };
     let checked_out = run_pull_request_checkout(&host, &plan).await?;
     let note = checked_out.note();
-    let mut text =
-        format!("{}\t{}\n", views::sanitize(&checked_out.branch_name), plan.expected_head);
+    let mut text = format!(
+        "{}\t{}\n",
+        views::sanitize(&checked_out.branch.branch_name),
+        plan.request.head_oid
+    );
     if let Some(note) = &note {
         text.push_str(&format!("{}\n", views::sanitize(note)));
     }
     let report = PullRequestCheckoutReport {
-        branch_name: checked_out.branch_name,
-        head_oid: plan.expected_head,
+        branch_name: checked_out.branch.branch_name,
+        head_oid: plan.request.head_oid,
         note,
     };
     Output::new(CHECKOUT_COMMAND, &report, text)

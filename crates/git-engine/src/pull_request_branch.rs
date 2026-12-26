@@ -1,6 +1,6 @@
 use git2::{BranchType, Config, ConfigLevel, ErrorCode, Oid, Reference, Repository};
 use shared_errors::Error;
-use shared_types::forge_repository::normalized_remote_identity;
+use shared_types::forge_repository::{normalized_remote_identity, sibling_repository_url};
 use shared_types::remote_clone::CloneUrl;
 use shared_types::{
     BranchFastForwardRequest, PullRequestBranch, PullRequestBranchRequest, PullRequestHeadSource,
@@ -21,7 +21,7 @@ const APPEND_ONLY: &str = "^$";
 const ANY_VALUE: &str = ".*";
 const GIT_SUFFIX: &str = ".git";
 const WEB_SCHEME_PREFIX: &str = "http";
-const MAX_REMOTE_ATTEMPTS: u32 = 20;
+const REMOTE_TAKEN: &str = "a remote already has the name GitVane uses for this fork";
 const INVALID_HEAD: &str = "the pull request head cannot be checked out";
 const BRANCH_DIVERGED: &str = "local branches for this pull request are already taken";
 
@@ -71,8 +71,6 @@ pub fn prepare_pull_request_branch(
         return Ok(PullRequestBranch { branch_name: name, local_commits: tip != head && !behind });
     }
     let name = free.ok_or_else(|| Error::Validation { reason: BRANCH_DIVERGED.to_owned() })?;
-    let commit = repo.find_commit(head).map_err(failure)?;
-    repo.branch(&name, &commit, false).map_err(failure)?;
     let mut config = local_config(&repo)?;
     let mut set = |key: &str, value: &str| {
         config.set_str(&format!("branch.{name}.{key}"), value).map_err(failure)
@@ -91,6 +89,8 @@ pub fn prepare_pull_request_branch(
         }
         None => set("pushRemote", NO_PUSH_REMOTE)?,
     }
+    let commit = repo.find_commit(head).map_err(failure)?;
+    repo.branch(&name, &commit, false).map_err(failure)?;
     Ok(PullRequestBranch { branch_name: name, local_commits: false })
 }
 
@@ -127,18 +127,10 @@ fn fork_url(
     if let Some(name) = base_remote {
         let remote = repo.find_remote(name).map_err(|error| git_err(OPERATION, error))?;
         let base = fetch_url(&remote)?;
-        let trimmed = base.trim_end_matches('/');
-        let stem = match trimmed.strip_suffix(GIT_SUFFIX) {
-            Some(stem) => stem,
-            None => trimmed,
-        };
-        let root = stem
-            .len()
-            .checked_sub(base_path.len())
-            .and_then(|start| stem.split_at_checked(start))
-            .filter(|(_, path)| path.eq_ignore_ascii_case(base_path));
-        if let Some((root, _)) = root.filter(|_| !base.starts_with(WEB_SCHEME_PREFIX)) {
-            url = format!("{root}{fork_path}{GIT_SUFFIX}");
+        if !base.starts_with(WEB_SCHEME_PREFIX)
+            && let Some(sibling) = sibling_repository_url(base, base_path, fork_path)
+        {
+            url = format!("{sibling}{GIT_SUFFIX}");
         }
     }
     Ok(CloneUrl::try_from(url)?.into())
@@ -152,47 +144,38 @@ fn fork_remote(
     branch: &str,
 ) -> Result<String, Error> {
     let failure = |error| git_err(OPERATION, error);
-    let refused = || Error::Validation { reason: INVALID_HEAD.to_owned() };
-    let owner = fork_path.split('/').next().ok_or_else(refused)?.to_ascii_lowercase();
-    let mut taken = Vec::new();
-    for name in repo.remotes().map_err(failure)?.iter() {
-        taken.push(name.map_err(failure)?.to_owned());
+    let name = format!("{FORK_REMOTE_PREFIX}{}", fork_path.replace('/', "-"));
+    let name = validated_remote_name(&name.to_ascii_lowercase())?;
+    let key = |suffix: &str| format!("remote.{name}.{suffix}");
+    let refspec =
+        format!("+{LOCAL_BRANCH_REF_PREFIX}{branch}:{REMOTE_BRANCH_REF_PREFIX}{name}/{branch}");
+    let mut taken = false;
+    for held in repo.remotes().map_err(failure)?.iter() {
+        taken |= held.map_err(failure)?.eq_ignore_ascii_case(&name);
     }
-    let wanted = normalized_remote_identity(url);
-    for attempt in 1..=MAX_REMOTE_ATTEMPTS {
-        let name = match attempt {
-            1 => format!("{FORK_REMOTE_PREFIX}{owner}"),
-            _ => format!("{FORK_REMOTE_PREFIX}{owner}-{attempt}"),
-        };
-        let name = validated_remote_name(&name)?;
-        let key = |suffix: &str| format!("remote.{name}.{suffix}");
-        if taken.iter().any(|held| held.eq_ignore_ascii_case(&name)) {
-            let config = repo.config().map_err(failure)?;
-            let ours = optional_config(config.get_bool(&key(PULL_REQUEST_REMOTE_KEY)), OPERATION)?;
-            let remote = repo.find_remote(&name).map_err(failure)?;
-            let held = fetch_url(&remote)?;
-            let same =
-                held == url || (wanted.is_some() && normalized_remote_identity(held) == wanted);
-            if ours != Some(true) || !same {
-                continue;
-            }
-        } else {
-            if add_remote(path, &name, url)?.exit_code != 0 {
-                continue;
-            }
-            let mut config = local_config(repo)?;
-            config.remove_multivar(&key("fetch"), ANY_VALUE).map_err(failure)?;
-            config.set_str(&key("tagOpt"), NO_TAGS).map_err(failure)?;
-            config.set_bool(&key("skipFetchAll"), true).map_err(failure)?;
-            config.set_bool(&key(PULL_REQUEST_REMOTE_KEY), true).map_err(failure)?;
+    if taken {
+        let config = repo.config().map_err(failure)?;
+        let ours = optional_config(config.get_bool(&key(PULL_REQUEST_REMOTE_KEY)), OPERATION)?;
+        let remote = repo.find_remote(&name).map_err(failure)?;
+        let held = fetch_url(&remote)?;
+        let wanted = normalized_remote_identity(url);
+        let same = held == url || (wanted.is_some() && normalized_remote_identity(held) == wanted);
+        if ours != Some(true) || !same {
+            return Err(Error::Validation { reason: REMOTE_TAKEN.to_owned() });
         }
-        let refspec =
-            format!("+{LOCAL_BRANCH_REF_PREFIX}{branch}:{REMOTE_BRANCH_REF_PREFIX}{name}/{branch}");
         let mut config = local_config(repo)?;
         if !config_values(&config, &key("fetch"))?.contains(&refspec) {
             config.set_multivar(&key("fetch"), APPEND_ONLY, &refspec).map_err(failure)?;
         }
-        return Ok(name);
+    } else {
+        if add_remote(path, &name, url)?.exit_code != 0 {
+            return Err(Error::Validation { reason: REMOTE_TAKEN.to_owned() });
+        }
+        let mut config = local_config(repo)?;
+        config.set_multivar(&key("fetch"), ANY_VALUE, &refspec).map_err(failure)?;
+        config.set_str(&key("tagOpt"), NO_TAGS).map_err(failure)?;
+        config.set_bool(&key("skipFetchAll"), true).map_err(failure)?;
+        config.set_bool(&key(PULL_REQUEST_REMOTE_KEY), true).map_err(failure)?;
     }
-    Err(refused())
+    Ok(name)
 }

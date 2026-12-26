@@ -837,6 +837,14 @@ pub fn list_remote_url_views_pinned(directory: &std::fs::File) -> Result<RemoteU
     }
 }
 
+pub(crate) fn effective_remotes(repo: &Repository) -> Result<Vec<RemoteEntry>, Error> {
+    let config = repo
+        .config()
+        .and_then(|mut config| config.snapshot())
+        .map_err(|error| git_err(OP_REMOTES, error))?;
+    Ok(remotes_in_config(&config)?.effective)
+}
+
 fn remotes_in_config(config: &git2::Config) -> Result<RemoteUrlViews, Error> {
     let mut names = BTreeSet::new();
     let mut rewrites = Vec::new();

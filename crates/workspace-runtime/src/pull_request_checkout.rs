@@ -40,11 +40,10 @@ pub struct PullRequestCheckoutInput {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestCheckedOut {
-    pub branch_name: String,
+    pub branch: PullRequestBranch,
     pub taken_name: Option<String>,
     pub head: PullRequestHeadSource,
     pub maintainers_can_edit: Option<bool>,
-    pub local_commits: bool,
 }
 
 impl PullRequestCheckedOut {
@@ -53,12 +52,14 @@ impl PullRequestCheckedOut {
         if let Some(taken) = &self.taken_name {
             sentences.push(format!(
                 "Checked out as {}, because the branch {taken} already exists.",
-                self.branch_name
+                self.branch.branch_name
             ));
         }
-        if self.local_commits {
-            sentences
-                .push("The branch has commits of its own, so it was left where it is.".to_owned());
+        if self.branch.local_commits {
+            sentences.push(
+                "The branch differs from the pull request head, so it was left where it is."
+                    .to_owned(),
+            );
         }
         match &self.head {
             PullRequestHeadSource::Tracked { .. } => {}
@@ -84,13 +85,10 @@ impl PullRequestCheckedOut {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestCheckoutPlan {
-    pub number: u64,
-    pub head: PullRequestHeadSource,
-    pub maintainers_can_edit: Option<bool>,
     pub fetch: FetchRequest,
     pub fetched_ref: String,
-    pub branch_name: String,
-    pub expected_head: String,
+    pub request: PullRequestBranchRequest,
+    pub maintainers_can_edit: Option<bool>,
 }
 
 fn valid_name(value: &str) -> bool {
@@ -144,9 +142,6 @@ pub fn plan_pull_request_checkout(
     let fetched_ref = format!("{DESTINATION_PREFIX}{}", input.number);
     let source = format!("{}{}{HEAD_SUFFIX}", head_prefix(input.provider), input.number);
     Ok(PullRequestCheckoutPlan {
-        number: input.number,
-        head: input.head,
-        maintainers_can_edit: input.maintainers_can_edit,
         fetch: FetchRequest {
             remote_name: input.remote_name,
             refspecs: vec![format!("{FORCE_PREFIX}{source}{REFSPEC_SEPARATOR}{fetched_ref}")],
@@ -154,8 +149,13 @@ pub fn plan_pull_request_checkout(
             download_tags: false,
         },
         fetched_ref,
-        branch_name,
-        expected_head: input.expected_head,
+        request: PullRequestBranchRequest {
+            number: input.number,
+            branch_name,
+            head_oid: input.expected_head,
+            head: input.head,
+        },
+        maintainers_can_edit: input.maintainers_can_edit,
     })
 }
 
@@ -181,24 +181,17 @@ pub async fn run_pull_request_checkout<H: PullRequestCheckoutHost>(
 ) -> Result<PullRequestCheckedOut, H::Failure> {
     host.fetch(plan.fetch.clone()).await?;
     let fetched = host.resolve(plan.fetched_ref.clone()).await?;
-    if !fetched.eq_ignore_ascii_case(&plan.expected_head) {
+    if !fetched.eq_ignore_ascii_case(&plan.request.head_oid) {
         return Err(Error::Validation { reason: PULL_REQUEST_HEAD_MOVED.to_owned() }.into());
     }
-    let prepared = host
-        .prepare_branch(PullRequestBranchRequest {
-            number: plan.number,
-            branch_name: plan.branch_name.clone(),
-            head_oid: plan.expected_head.clone(),
-            head: plan.head.clone(),
-        })
-        .await?;
-    host.checkout(CheckoutRequest { target: prepared.branch_name.clone() }).await?;
-    let taken_name = (prepared.branch_name != plan.branch_name).then(|| plan.branch_name.clone());
+    let branch = host.prepare_branch(plan.request.clone()).await?;
+    host.checkout(CheckoutRequest { target: branch.branch_name.clone() }).await?;
+    let wanted = &plan.request.branch_name;
+    let taken_name = (branch.branch_name != *wanted).then(|| wanted.clone());
     Ok(PullRequestCheckedOut {
-        branch_name: prepared.branch_name,
+        branch,
         taken_name,
-        head: plan.head.clone(),
+        head: plan.request.head.clone(),
         maintainers_can_edit: plan.maintainers_can_edit,
-        local_commits: prepared.local_commits,
     })
 }

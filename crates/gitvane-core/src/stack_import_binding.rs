@@ -8,6 +8,7 @@ use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
     ForeignStackTool, RemoteEntry, StackImportBindingHint, StackImportPreview,
     StackImportVerificationIssue, StackImportVerificationReason, StackProviderBinding,
+    default_remote_name,
 };
 
 use crate::stack_commands::{STACK_IMPORT_MAX_PULL_REQUESTS, StackImportPlan};
@@ -22,7 +23,6 @@ pub struct StackImportProviderObservation {
 }
 
 const INVALID_IMPORT_HINTS: &str = "foreign import binding hints do not match the preview";
-const IMPORT_REMOTE_NAME: &str = "origin";
 const IMPORT_MISSING_REQUEST_STATUS: u16 = 404;
 const IMPORT_UNAUTHORIZED_STATUS: u16 = 401;
 const IMPORT_FORBIDDEN_STATUS: u16 = 403;
@@ -104,10 +104,8 @@ pub async fn import_provider_observations(
     if preview.binding_hints.is_empty() {
         return Ok(result);
     }
-    let selected = remotes
-        .iter()
-        .find(|remote| remote.name == IMPORT_REMOTE_NAME)
-        .or_else(|| if remotes.len() == 1 { remotes.first() } else { None });
+    let selected = default_remote_name(remotes, None)
+        .and_then(|name| remotes.iter().find(|remote| remote.name == name));
     let Some(remote) = selected else {
         result.issues =
             issues_for_hints(&preview.binding_hints, StackImportVerificationReason::NoRemote);

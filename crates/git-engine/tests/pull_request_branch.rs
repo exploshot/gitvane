@@ -82,13 +82,15 @@ fn a_fork_gets_a_limited_remote_that_never_becomes_the_default() {
 
     let config = local.config().unwrap().snapshot().unwrap();
     assert_eq!(
-        config.get_str("remote.fork-origin.fetch").unwrap(),
-        "+refs/heads/main:refs/remotes/fork-origin/main"
+        config.get_str("remote.fork-origin-project.fetch").unwrap(),
+        "+refs/heads/main:refs/remotes/fork-origin-project/main"
     );
-    assert_eq!(config.get_str("remote.fork-origin.tagopt").unwrap(), "--no-tags");
-    assert!(config.get_bool("remote.fork-origin.skipfetchall").unwrap());
+    assert_eq!(config.get_str("remote.fork-origin-project.tagopt").unwrap(), "--no-tags");
+    assert!(config.get_bool("remote.fork-origin-project.skipfetchall").unwrap());
     let added = list_remotes(path).unwrap();
-    assert!(added.iter().any(|remote| remote.name == "fork-origin" && remote.for_pull_request));
+    assert!(
+        added.iter().any(|remote| remote.name == "fork-origin-project" && remote.for_pull_request)
+    );
     assert_eq!(push_target(path, "work").unwrap().0, "upstream");
 }
 
@@ -120,7 +122,10 @@ fn a_persons_branch_is_not_moved_to_the_fork_and_the_push_goes_to_the_fork() {
         local.config().unwrap().snapshot().unwrap().get_str("branch.main.remote").unwrap(),
         "origin"
     );
-    assert_eq!(push_target(path, "1-main").unwrap(), ("fork-ada".to_owned(), MAIN_REF.to_owned()));
+    assert_eq!(
+        push_target(path, "1-main").unwrap(),
+        ("fork-ada-project".to_owned(), MAIN_REF.to_owned())
+    );
 }
 
 #[test]

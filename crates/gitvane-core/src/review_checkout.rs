@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use providers::contract::time::SystemClock;
 use shared_errors::{Error, Result};
-use shared_types::forge_repository::normalized_remote_identity;
+use shared_types::forge_repository::{normalized_remote_identity, sibling_repository_url};
 use shared_types::provider::{ProviderKind, ProviderRepository};
 use shared_types::remote_clone::{CloneTransport, CloneUrl};
 use shared_types::review_draft_ipc::{
@@ -183,9 +183,8 @@ pub fn base_remote<'a>(remotes: &'a [RemoteEntry], web_url: &str) -> Option<&'a 
         })
         .map(|remote| remote.name.as_str())
         .collect();
-    match (default_remote_name(remotes, None), aliases.as_slice()) {
-        (Some(preferred), aliases) if aliases.contains(&preferred) => Some(preferred),
-        (_, [only]) => Some(only),
+    match aliases.as_slice() {
+        [only] => Some(only),
         _ => None,
     }
 }
@@ -199,13 +198,9 @@ fn web_clone_url(web_url: &str) -> Result<String> {
 }
 
 fn fork_web_url(base_web_url: &str, base_path: &str, fork_path: &str) -> Result<String> {
-    let (root, _) = base_web_url
-        .len()
-        .checked_sub(base_path.len())
-        .and_then(|start| base_web_url.split_at_checked(start))
-        .filter(|(_, path)| path.eq_ignore_ascii_case(base_path))
+    let sibling = sibling_repository_url(base_web_url, base_path, fork_path)
         .ok_or_else(|| Error::Validation { reason: PR_CHECKOUT_ADDRESS.to_owned() })?;
-    web_clone_url(&format!("{root}{fork_path}"))
+    web_clone_url(&sibling)
 }
 
 pub async fn ensure_pull_request_head(
@@ -222,7 +217,7 @@ pub async fn ensure_pull_request_head(
     }
     let plan = plan_pull_request_fetch(session, &path, provider.await?, number, None, head).await?;
     fetch_pull_request(session, path.clone(), plan.fetch).await?;
-    resolve_revision(session, path, plan.expected_head).await.map(drop)
+    resolve_revision(session, path, plan.request.head_oid).await.map(drop)
 }
 
 pub async fn fetch_recorded_base(
@@ -312,7 +307,7 @@ pub async fn fetch_review_branches(
         .await?;
         let remote = plan.fetch.remote_name;
         let destination = review_branch_ref(&remote, number, side);
-        let refspec = format!("{BRANCH_SOURCE_PREFIX}{}:{destination}", plan.branch_name);
+        let refspec = format!("{BRANCH_SOURCE_PREFIX}{}:{destination}", plan.request.branch_name);
         fetch
             .get_or_insert_with(|| FetchRequest {
                 remote_name: remote,

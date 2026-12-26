@@ -1783,6 +1783,26 @@ pub struct RemoteEntry {
     pub for_pull_request: bool,
 }
 
+pub fn default_remote_name<'a>(
+    remotes: &'a [RemoteEntry],
+    remembered: Option<&str>,
+) -> Option<&'a str> {
+    let named = |name: &str| remotes.iter().find(|remote| remote.name == name);
+    if let Some(remembered) = remembered.and_then(named) {
+        return Some(&remembered.name);
+    }
+    if let Some(origin) = named(DEFAULT_REMOTE_NAME) {
+        return Some(&origin.name);
+    }
+    let mut own = remotes.iter().filter(|remote| !remote.for_pull_request);
+    match (own.next(), own.next()) {
+        (Some(only), None) => Some(&only.name),
+        _ => None,
+    }
+}
+
+const DEFAULT_REMOTE_NAME: &str = "origin";
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefUpdate {

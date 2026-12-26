@@ -1549,6 +1549,26 @@ impl GitlabAdapter {
         description: &str,
         draft: bool,
     ) -> Result<WriteOutcome<ChangeRequest>> {
+        self.create_fork_change_request(
+            repository,
+            (repository, source_branch),
+            target_branch,
+            title,
+            description,
+            draft,
+        )
+        .await
+    }
+
+    pub async fn create_fork_change_request(
+        &self,
+        repository: &RepositoryIdentity,
+        (source, source_branch): (&RepositoryIdentity, &str),
+        target_branch: &str,
+        title: &str,
+        description: &str,
+        draft: bool,
+    ) -> Result<WriteOutcome<ChangeRequest>> {
         let request = pre_send(wire::OutgoingChangeRequest::new(
             source_branch,
             target_branch,
@@ -1558,13 +1578,21 @@ impl GitlabAdapter {
         ))?;
         let title =
             if draft { format!("{GITLAB_DRAFT_PREFIX}{}", request.title) } else { request.title };
-        let mut path = pre_send(self.repository_path(repository))?;
+        let mut path = pre_send(self.repository_path(source))?;
         path.push("merge_requests".into());
-        let outcome = self.client.post(
-            &borrow_path(&path),
-            json!({"source_branch": request.source_branch, "target_branch": request.target_branch, "title": title, "description": request.body}),
-        ).await?;
+        let mut payload = json!({"source_branch": request.source_branch, "target_branch": request.target_branch, "title": title, "description": request.body});
+        if source.remote_id() != repository.remote_id() {
+            payload["target_project_id"] = json!(repository.remote_id().as_str());
+        }
+        let outcome = self.client.post(&borrow_path(&path), payload).await?;
         map_write(outcome, |value| parse_change_request(value, self.scope().instance(), repository))
+    }
+
+    pub async fn repository_labels(&self, repository: &RepositoryIdentity) -> Result<Vec<String>> {
+        let mut path = self.repository_path(repository)?;
+        path.push("labels".into());
+        let rows = crate::provider_issues::issue_rows(&self.client, &borrow_path(&path)).await?;
+        rows.items.iter().map(|label| wire::text(label, "name")).collect()
     }
     pub async fn pull_request_action(
         &self,

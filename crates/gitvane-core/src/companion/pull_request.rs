@@ -507,7 +507,7 @@ impl CompanionHost {
         if source == target || !names.contains(&source) || !names.contains(&target) {
             return Err(rejected(CompanionRejection::StateChanged));
         }
-        let new = NewPullRequest { source, target, title, body, draft };
+        let new = NewPullRequest { source, fork: None, target, title, body, draft };
         let environment = Arc::clone(&self.providers);
         Ok(Box::pin(async move {
             right.require()?;

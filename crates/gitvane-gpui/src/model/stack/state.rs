@@ -477,6 +477,10 @@ impl StackModel {
         self.landed = None;
     }
 
+    pub fn toggle_draft(&mut self) {
+        self.draft = !self.draft;
+    }
+
     pub fn set_submission(&mut self, preview: StackSubmissionPreview) {
         self.submission = Some(preview);
     }
@@ -712,6 +716,7 @@ impl StackModel {
             sections.can_preview = !selected.nodes.is_empty();
             sections.can_apply = self.preview.is_some();
             sections.can_submit = self.submission.is_some();
+            sections.draft = self.draft;
             sections.can_land = pull_requests_linked
                 && selected.nodes.iter().any(|node| node.provider_binding.is_some());
             sections.can_continue_land = self.can_continue_land(selected);
@@ -1245,7 +1250,7 @@ impl StackModel {
             Pending::Abort(id) => Some(StackPlan::Abort(id)),
             Pending::Restore(id, _) => Some(StackPlan::Restore(id)),
             Pending::RefreshCheckout(id, _) => Some(StackPlan::RefreshCheckout(id)),
-            Pending::Submit(preview) => Some(StackPlan::Submit(preview)),
+            Pending::Submit(preview) => Some(StackPlan::Submit(preview, self.draft)),
             Pending::Import(tool, preview) => Some(StackPlan::Import(tool, preview)),
             Pending::MarkMerged { stack_id, branch_name, .. } => {
                 Some(StackPlan::MarkMerged { stack_id, branch_name })

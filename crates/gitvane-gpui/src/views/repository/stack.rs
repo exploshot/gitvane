@@ -88,6 +88,7 @@ impl RepositoryView {
             StackAction::PreviewSubtree => self.run_stack(self.stack.subtree_plan(), cx),
             StackAction::PreviewSubmission => self.run_stack(self.stack.submission_plan(), cx),
             StackAction::SubmitSubtree => self.run_stack(self.stack.submit_subtree_plan(), cx),
+            StackAction::ToggleDraft => self.stack.toggle_draft(),
             StackAction::Submit => {
                 if let Err(refusal) = self.stack.request_submit() {
                     self.refuse_management(refusal.line(), cx);
@@ -498,7 +499,7 @@ impl RepositoryView {
         let done_line = plan.done_line();
         let reloads_on_failure = matches!(
             plan,
-            StackPlan::Submit(_)
+            StackPlan::Submit(..)
                 | StackPlan::RecoverSubmission(_)
                 | StackPlan::PreviewLand(_)
                 | StackPlan::Land(..)

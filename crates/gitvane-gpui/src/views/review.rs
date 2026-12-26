@@ -5,6 +5,7 @@ mod loading;
 mod rendering;
 
 use super::pull_request_preview::PreviewPreflightRefreshed;
+use super::pull_request_text::{PullRequestTextEditor, PullRequestTextHost};
 use crate::molecules::content_layout as layout;
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -190,6 +191,7 @@ pub struct ReviewView {
     held_composes: HeldComposes,
     confirming_pending_delete: bool,
     confirming_discard: bool,
+    text_editor: PullRequestTextEditor,
     leaving: bool,
     threads_writing: HashSet<WriteKey>,
     scroll: ScrollHandle,
@@ -298,6 +300,20 @@ impl EventEmitter<ReviewEvent> for ReviewView {}
 
 tracked_view!(ReviewView);
 
+impl PullRequestTextHost for ReviewView {
+    fn text_editor(&mut self) -> &mut PullRequestTextEditor {
+        &mut self.text_editor
+    }
+
+    fn text_jobs(&self) -> (Entity<BackgroundJobs>, Entity<MessageCentre>) {
+        (self.jobs.clone(), self.messages.clone())
+    }
+
+    fn text_saved(&mut self, cx: &mut Context<Self>) {
+        self.refresh(cx);
+    }
+}
+
 impl ReviewView {
     pub fn new(
         runtime: RepositoryRuntime,
@@ -331,6 +347,7 @@ impl ReviewView {
             held_composes: HeldComposes::default(),
             confirming_pending_delete: false,
             confirming_discard: false,
+            text_editor: PullRequestTextEditor::new(cx),
             leaving: false,
             threads_writing: HashSet::new(),
             scroll: ScrollHandle::new(),

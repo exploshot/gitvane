@@ -1,4 +1,4 @@
-use gitvane_core::new_pull_request::{PullRequestOffer, PullRequestSubmission};
+use gitvane_core::new_pull_request::{HeadState, PullRequestOffer};
 use gitvane_core::pull_request_text::{PullRequestText, TextWrite};
 use gitvane_core::repository_pull_requests::RepositoryPullRequests;
 use gitvane_gpui::atoms::{ActionHandler, ClickHandler};
@@ -819,8 +819,8 @@ fn scrolling_at_a_fixed_bottom_renews_only_one_bounded_search_round() {
 }
 
 #[test]
-fn an_unsure_answer_never_leads_to_a_second_pull_request() {
-    let offer = PullRequestOffer {
+fn typed_text_stays_with_its_branch_when_the_form_opens_for_another() {
+    let offer = |branch: &str| PullRequestOffer {
         repository: ProviderRepository {
             connection_id: "connection".to_owned(),
             remote_id: "1".to_owned(),
@@ -828,23 +828,27 @@ fn an_unsure_answer_never_leads_to_a_second_pull_request() {
             web_url: "https://example.com/owner/name".to_owned(),
             can_write: true,
         },
+        fork: None,
         remote_name: "origin".to_owned(),
-        head_branch: "topic".to_owned(),
+        head_branch: branch.to_owned(),
+        head_state: HeadState::Published,
         bases: vec!["main".to_owned()],
         base_branch: "main".to_owned(),
-        title: "Topic".to_owned(),
+        title: branch.to_owned(),
         body: String::new(),
-        push_needed: false,
+        labels: Vec::new(),
     };
     let mut form = NewPullRequestForm::default();
-    form.receive(offer.clone());
-    assert!(form.begin_create().expect("complete").is_some());
+    form.receive(offer("first"));
+    form.apply(&NewPullRequestAction::Title("mine".to_owned()));
+    form.apply(&NewPullRequestAction::Escape);
 
-    form.settle(PullRequestSubmission::Unsure);
-    form.apply(&NewPullRequestAction::Cancel);
-    form.receive(offer);
+    form.receive(offer("second"));
+    assert_eq!(form.title(), "second");
+    assert!(form.holds_text());
 
-    assert!(form.begin_create().expect("complete").is_none());
+    form.receive(offer("first"));
+    assert_eq!(form.title(), "mine");
 }
 
 #[test]

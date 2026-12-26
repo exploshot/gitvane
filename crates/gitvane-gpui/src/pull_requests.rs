@@ -94,6 +94,7 @@ use crate::model::{
     OfflineMarks, RepositoryOfflineMarks, ReviewTarget, SavedSnapshot, SavedViewEntry,
     ShownAnalysis,
 };
+use crate::runtime::PullRequestTextAccess;
 use crate::runtime::companion::CompanionRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, SyncTick, TeamDocumentRuntime, run_on};
 
@@ -846,16 +847,21 @@ impl PullRequestRuntime {
         }
     }
 
+    pub fn pull_request_text_access(&self) -> PullRequestTextAccess {
+        PullRequestTextAccess::new(self.handle.clone(), Arc::clone(&self.environment))
+    }
+
     pub fn open_multiplan_pull_request(
         &self,
         id: String,
         pr_key: String,
         revision: i64,
         content_hash: String,
+        draft: bool,
     ) -> RuntimeFuture<CreatedPullRequest> {
         match &self.repositories {
             Some(repositories) => {
-                repositories.open_multiplan_pull_request(id, pr_key, revision, content_hash)
+                repositories.open_multiplan_pull_request(id, pr_key, revision, content_hash, draft)
             }
             None => Box::pin(async {
                 Err(Error::Validation { reason: copy::MULTIPLAN_OPEN_PR_UNAVAILABLE.to_owned() })

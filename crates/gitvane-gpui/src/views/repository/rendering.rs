@@ -90,11 +90,11 @@ impl Render for RepositoryView {
         }
         self.new_pull_request_modal.take_focus(window, cx);
         if self.new_pull_request.shown().is_none()
-            && self.pull_request_text.shown().is_none()
             && self.new_pull_request_modal.focus.contains_focused(window, cx)
         {
             window.focus(&self.root_focus, cx);
         }
+        let text_editor = pull_request_text_view(self, window, cx);
         self.undo_modal.take_focus(window, cx);
         if self.undo.confirmation.is_none() && self.undo_modal.focus.contains_focused(window, cx) {
             window.focus(&self.root_focus, cx);
@@ -201,7 +201,7 @@ impl Render for RepositoryView {
             .children(self.pull_request_naming_modal(cx))
             .children(self.local_pull_request_form_modal(cx))
             .children(self.new_pull_request_view(cx))
-            .children(self.pull_request_text_view(cx))
+            .children(text_editor)
             .children(self.git_undo_modal(cx))
             .children(self.rejected_push_modal(cx))
             .children(self.discard_modal(cx))

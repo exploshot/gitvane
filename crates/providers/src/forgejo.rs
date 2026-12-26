@@ -256,6 +256,25 @@ impl ForgejoAdapter {
             .await
     }
 
+    pub async fn create_fork_change_request(
+        &self,
+        repository: &RepositoryIdentity,
+        head: (&RepositoryIdentity, &str),
+        target_branch: &str,
+        title: &str,
+        body: &str,
+        draft: bool,
+    ) -> Result<WriteOutcome<ChangeRequest>> {
+        let title = if draft && pre_send(ready_title(title))?.is_none() {
+            format!("{DRAFT_TITLE_PREFIX}{title}")
+        } else {
+            title.to_owned()
+        };
+        self.rest
+            .create_fork_change_request(repository, head, target_branch, &title, body, draft)
+            .await
+    }
+
     pub async fn change_standing(
         &self,
         repository: &RepositoryIdentity,

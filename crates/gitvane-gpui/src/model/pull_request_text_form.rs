@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use gitvane_core::pull_request_text::{PullRequestText, TextWrite};
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderRepository;
@@ -21,6 +23,12 @@ pub struct TextTarget {
     pub number: u64,
 }
 
+impl TextTarget {
+    fn key(&self) -> (String, u64) {
+        (self.repository.remote_id.clone(), self.number)
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Editing {
     target: TextTarget,
@@ -29,12 +37,19 @@ struct Editing {
     changed: Option<PullRequestText>,
 }
 
+impl Editing {
+    fn holds_text(&self) -> bool {
+        self.typed != self.seen
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct PullRequestTextForm {
     open: bool,
     busy: bool,
     preview: bool,
     editing: Option<Editing>,
+    kept: BTreeMap<(String, u64), Editing>,
 }
 
 impl PullRequestTextForm {
@@ -58,23 +73,33 @@ impl PullRequestTextForm {
     }
 
     pub fn holds_text(&self) -> bool {
-        self.editing.as_ref().is_some_and(|editing| editing.typed != editing.seen)
+        self.editing.iter().chain(self.kept.values()).any(Editing::holds_text)
     }
 
     pub fn reopen(&mut self, target: &TextTarget) -> bool {
-        let kept = self.holds_text()
-            && self.editing.as_ref().is_some_and(|editing| editing.target == *target);
-        self.open |= kept;
+        if self.busy {
+            return true;
+        }
+        let held = self.editing.as_ref().is_some_and(|editing| editing.target == *target);
+        if !held {
+            if let Some(editing) = self.editing.take().filter(Editing::holds_text) {
+                self.kept.insert(editing.target.key(), editing);
+            }
+            self.editing = self.kept.remove(&target.key());
+        }
+        let kept = self.editing.as_ref().is_some_and(Editing::holds_text);
+        self.open = kept;
         kept
     }
 
     pub fn receive(&mut self, target: TextTarget, text: PullRequestText) {
-        *self = Self {
-            open: true,
-            busy: false,
-            preview: false,
-            editing: Some(Editing { target, seen: text.clone(), typed: text, changed: None }),
-        };
+        self.open = true;
+        self.preview = false;
+        self.editing = Some(Editing { target, seen: text.clone(), typed: text, changed: None });
+    }
+
+    pub fn discard(&mut self) {
+        *self = Self::default();
     }
 
     pub fn apply(&mut self, action: &PullRequestTextAction) {
@@ -99,7 +124,7 @@ impl PullRequestTextForm {
                 }
             }
             PullRequestTextAction::Escape => self.open = self.busy,
-            PullRequestTextAction::Cancel if !self.busy => *self = Self::default(),
+            PullRequestTextAction::Cancel if !self.busy => self.close(),
             PullRequestTextAction::Cancel | PullRequestTextAction::Save => {}
         }
     }
@@ -128,7 +153,7 @@ impl PullRequestTextForm {
     pub fn finish_save(&mut self, written: Option<TextWrite>) {
         self.busy = false;
         match written {
-            Some(TextWrite::Saved) => *self = Self::default(),
+            Some(TextWrite::Saved) => self.close(),
             Some(TextWrite::Changed(server)) => {
                 if let Some(editing) = &mut self.editing {
                     editing.changed = Some(server);
@@ -137,5 +162,10 @@ impl PullRequestTextForm {
             }
             Some(TextWrite::Unsure) | None => {}
         }
+    }
+
+    fn close(&mut self) {
+        let kept = std::mem::take(&mut self.kept);
+        *self = Self { kept, ..Self::default() };
     }
 }

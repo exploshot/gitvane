@@ -799,6 +799,7 @@ pub struct ActionExecutionContext<'a> {
     pub record_created_binding:
         &'a dyn Fn(&str, &StackProviderBinding) -> shared_errors::Result<()>,
     pub layer_title: &'a dyn Fn(&str) -> shared_errors::Result<String>,
+    pub draft: bool,
 }
 
 pub fn submission_run_action(
@@ -864,7 +865,7 @@ pub fn submission_run_action(
             let title = (context.layer_title)(branch_name)?;
             let body = offered_text(
                 Path::new(context.repo_path),
-                context.remote_name,
+                (context.remote_name, context.remote_name),
                 branch_name,
                 Some(target_branch),
                 bound.connection.adapter().scope().instance().kind(),
@@ -876,7 +877,7 @@ pub fn submission_run_action(
                 target_branch,
                 &title,
                 &body,
-                false,
+                context.draft,
             ));
             match outcome {
                 Ok(
@@ -1033,7 +1034,7 @@ pub fn confirm_stack_submission_impl(
     store: Arc<store::SqlStore>,
     provider: Arc<dyn SubmissionProvider>,
     credentials: Arc<dyn git_engine::RepositoryCredentials>,
-    preview: StackSubmissionPreview,
+    (preview, draft): (StackSubmissionPreview, bool),
     job: JobId,
     context: &dyn StackJobContext,
 ) -> shared_errors::Result<StackSubmissionReceipt> {
@@ -1131,6 +1132,7 @@ pub fn confirm_stack_submission_impl(
                 report_warning: &report_warning,
                 record_created_binding: &record_creation,
                 layer_title: &layer_title,
+                draft,
             },
         )?;
         match result {

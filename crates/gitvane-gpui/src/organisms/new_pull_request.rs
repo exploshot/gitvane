@@ -5,20 +5,27 @@ use gpui::{AnyElement, App, Div, FocusHandle, ScrollHandle, SharedString, div, p
 
 use super::modal_overlay::{ModalSections, ModalShell, modal_bar, modal_shell};
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, offline_markdown,
-    press_if, scrollbar_frame, section_title, text_input, toggle,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, action_press_if, button,
+    edit_action, icon_button, muted_text, offline_markdown, press_if, scrollbar_frame,
+    section_title, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
     NEW_PR_BASE_ID, NEW_PR_BODY_ID, NEW_PR_CANCEL_ID, NEW_PR_CREATE_ID, NEW_PR_DRAFT_ID,
-    NEW_PR_FORM_SELECTOR, NEW_PR_LABELS_ID, NEW_PR_PREVIEW_ID, NEW_PR_PUSH_ID, NEW_PR_REVIEWERS_ID,
-    NEW_PR_SCROLL_ID, NEW_PR_TITLE_ID, PR_TEXT_TAKE_SERVER_ID,
+    NEW_PR_FORM_SELECTOR, NEW_PR_LABEL_REMOVE_PREFIX, NEW_PR_LABEL_SUGGESTIONS_ID,
+    NEW_PR_LABELS_ID, NEW_PR_PREVIEW_ID, NEW_PR_PUSH_ID, NEW_PR_REVIEWER_REMOVE_PREFIX,
+    NEW_PR_REVIEWER_SUGGESTIONS_ID, NEW_PR_REVIEWERS_ID, NEW_PR_SCROLL_ID, NEW_PR_TITLE_ID,
+    PR_TEXT_TAKE_SERVER_ID, new_pr_label_suggestion_id, new_pr_reviewer_suggestion_id, verdict_id,
 };
+use gitvane_core::new_pull_request::HeadState;
+
 use crate::model::{
     NewPullRequestAction, NewPullRequestForm, PullRequestTextAction, PullRequestTextForm,
 };
 use crate::molecules::content_layout as layout;
-use crate::molecules::{SelectState, labeled_input, select_row};
+use crate::molecules::{
+    PickerChoice, PickerField, SelectState, labeled_input, picker_input, select_row,
+};
 use crate::theme;
 
 pub fn new_pull_request_modal(
@@ -63,24 +70,8 @@ pub fn new_pull_request_modal(
             NewPullRequestAction::TogglePreview,
             on_action,
         ))
-        .child(labeled_input(
-            copy::NEW_PR_REVIEWERS_FIELD,
-            text_input(
-                NEW_PR_REVIEWERS_ID,
-                form.reviewers(),
-                copy::NEW_PR_NAMES_PLACEHOLDER,
-                edit_action(on_action, NewPullRequestAction::Reviewers),
-            ),
-        ))
-        .child(labeled_input(
-            copy::NEW_PR_LABELS_FIELD,
-            text_input(
-                NEW_PR_LABELS_ID,
-                form.labels(),
-                copy::NEW_PR_NAMES_PLACEHOLDER,
-                edit_action(on_action, NewPullRequestAction::Labels),
-            ),
-        ))
+        .children(offer.repository.can_write.then(|| reviewers(form, on_action)))
+        .children(offer.repository.can_write.then(|| labels(form, on_action)))
         .child(
             layout::inline(layout::NORMAL)
                 .child(toggle(
@@ -89,9 +80,12 @@ pub fn new_pull_request_modal(
                     press_if(idle, action_click(on_action, NewPullRequestAction::ToggleDraft)),
                 ))
                 .child(muted_text(copy::NEW_PR_DRAFT)),
-        )
-        .children(offer.push_needed.then(|| muted_text(copy::NEW_PR_PUSH_HINT)))
-        .children(form.unsure().then(|| muted_text(copy::NEW_PR_UNSURE)));
+        );
+    let publish = match offer.head_state {
+        HeadState::Published => None,
+        HeadState::Ahead => Some((copy::NEW_PR_PUSH, NewPullRequestAction::Push)),
+        HeadState::Diverged => Some((copy::NEW_PR_OPEN_PUSH, NewPullRequestAction::ShowPush)),
+    };
     let footer = modal_bar()
         .justify_end()
         .child(button(
@@ -100,12 +94,12 @@ pub fn new_pull_request_modal(
             copy::CANCEL,
             press_if(idle, action_click(on_action, NewPullRequestAction::Cancel)),
         ))
-        .children(offer.push_needed.then(|| {
+        .children(publish.map(|(label, action)| {
             button(
-                ButtonKind::Primary,
+                ButtonKind::Secondary,
                 NEW_PR_PUSH_ID,
-                copy::NEW_PR_PUSH,
-                press_if(idle, action_click(on_action, NewPullRequestAction::Push)),
+                label,
+                press_if(idle, action_click(on_action, action)),
             )
         }))
         .child(button(
@@ -118,6 +112,89 @@ pub fn new_pull_request_modal(
     Some(form_modal((focus, scroll), copy::NEW_PR_TITLE, fields, footer, move |cx| {
         escape(NewPullRequestAction::Escape, cx)
     }))
+}
+
+fn reviewers(form: &NewPullRequestForm, on_action: &ActionHandler<NewPullRequestAction>) -> Div {
+    let choices = form
+        .reviewer_suggestions()
+        .map(|candidate| PickerChoice {
+            name: candidate.login.clone(),
+            detail: candidate.name.clone(),
+            pick: NewPullRequestAction::PickReviewer(candidate.login.clone()),
+        })
+        .collect();
+    let picker = picker_input(
+        PickerField {
+            id: NEW_PR_REVIEWERS_ID,
+            suggestions_id: NEW_PR_REVIEWER_SUGGESTIONS_ID,
+            suggestion_id: new_pr_reviewer_suggestion_id,
+            draft: form.reviewer_draft(),
+            placeholder: copy::PR_REVIEWER_PLACEHOLDER,
+        },
+        choices,
+        NewPullRequestAction::EditReviewer,
+        NewPullRequestAction::AddReviewer,
+        NewPullRequestAction::DismissReviewers,
+        on_action,
+    );
+    chosen(
+        (copy::NEW_PR_REVIEWERS_FIELD, NEW_PR_REVIEWER_REMOVE_PREFIX),
+        form.reviewers(),
+        NewPullRequestAction::RemoveReviewer,
+        on_action,
+    )
+    .child(picker)
+}
+
+fn labels(form: &NewPullRequestForm, on_action: &ActionHandler<NewPullRequestAction>) -> Div {
+    let choices = form
+        .label_suggestions()
+        .map(|label| PickerChoice {
+            name: label.clone(),
+            detail: None,
+            pick: NewPullRequestAction::PickLabel(label.clone()),
+        })
+        .collect();
+    let picker = picker_input(
+        PickerField {
+            id: NEW_PR_LABELS_ID,
+            suggestions_id: NEW_PR_LABEL_SUGGESTIONS_ID,
+            suggestion_id: new_pr_label_suggestion_id,
+            draft: form.label_draft(),
+            placeholder: copy::PR_LABEL_PLACEHOLDER,
+        },
+        choices,
+        NewPullRequestAction::EditLabel,
+        NewPullRequestAction::AddLabel,
+        NewPullRequestAction::DismissLabels,
+        on_action,
+    );
+    chosen(
+        (copy::NEW_PR_LABELS_FIELD, NEW_PR_LABEL_REMOVE_PREFIX),
+        form.labels(),
+        NewPullRequestAction::RemoveLabel,
+        on_action,
+    )
+    .child(picker)
+}
+
+fn chosen(
+    (title, remove_prefix): (&'static str, &'static str),
+    names: &[String],
+    remove: fn(String) -> NewPullRequestAction,
+    on_action: &ActionHandler<NewPullRequestAction>,
+) -> Div {
+    layout::column(layout::COMPACT).child(section_title(title)).child(
+        layout::wrap(layout::NORMAL).children(names.iter().map(|name| {
+            layout::inline(layout::COMPACT).child(muted_text(name.clone())).child(icon_button(
+                verdict_id(remove_prefix, name),
+                IconName::Minus,
+                copy::NEW_PR_REMOVE,
+                IconButtonKind::Compact,
+                action_press_if(true, on_action, remove(name.clone())),
+            ))
+        })),
+    )
 }
 
 pub fn pull_request_text_modal(
@@ -160,6 +237,13 @@ pub fn pull_request_text_modal(
             button(
                 ButtonKind::Secondary,
                 PR_TEXT_TAKE_SERVER_ID,
+                NEW_PR_LABEL_REMOVE_PREFIX,
+                NEW_PR_LABEL_SUGGESTIONS_ID,
+                NEW_PR_REVIEWER_REMOVE_PREFIX,
+                NEW_PR_REVIEWER_SUGGESTIONS_ID,
+                new_pr_label_suggestion_id,
+                new_pr_reviewer_suggestion_id,
+                verdict_id,
                 copy::PR_TEXT_TAKE_SERVER,
                 press_if(idle, action_click(on_action, PullRequestTextAction::TakeServerText)),
             )
@@ -218,8 +302,7 @@ fn description<A: Clone + 'static>(
     );
     let text = if preview {
         div()
-            .h(px(theme::NEW_PR_BODY_HEIGHT_PX))
-            .overflow_hidden()
+            .min_h(px(theme::NEW_PR_BODY_HEIGHT_PX))
             .child(offline_markdown(NEW_PR_BODY_ID, body.to_owned()))
     } else {
         div().child(

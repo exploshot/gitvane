@@ -1,40 +1,41 @@
 use std::rc::Rc;
 
 use gitvane_core::new_pull_request::{
-    PullRequestOffer, PullRequestRequests, PullRequestSubmission,
+    HeadChoice, HeadState, PullRequestOffer, PullRequestRequests, PullRequestSubmission,
 };
-use gitvane_core::pull_request_text::{PullRequestText, TextWrite};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context};
 use shared_errors::{Error, Result};
 use shared_types::PushRequest;
-use shared_types::provider::ProviderRepository;
+use shared_types::provider::{ProviderRepository, ProviderReviewerCandidate};
 use workspace_runtime::transport::TransportOperation;
 
 use super::RepositoryView;
 use crate::atoms::ActionHandler;
 use crate::copy;
-use crate::model::{NewPullRequestAction, PullRequestTextAction, TextTarget};
-use crate::organisms::{new_pull_request_modal, pull_request_text_modal};
+use crate::model::{CommandKind, NewPullRequestAction};
+use crate::organisms::new_pull_request_modal;
 
 impl RepositoryView {
     pub(super) fn open_new_pull_request(
         &mut self,
-        head_branch: String,
+        head: HeadChoice,
         published: Option<(String, String)>,
         cx: &mut Context<Self>,
     ) {
-        self.load_pull_request_offer(head_branch, None, published, cx);
+        if self.new_pull_request.begin_load() {
+            self.load_pull_request_offer(head, None, published, cx);
+        }
     }
 
     fn load_pull_request_offer(
         &mut self,
-        head_branch: String,
+        head: HeadChoice,
         base_branch: Option<String>,
         published: Option<(String, String)>,
         cx: &mut Context<Self>,
     ) {
-        let loading = self.runtime.offer_pull_request(self.path.clone(), head_branch, base_branch);
+        let loading = self.runtime.offer_pull_request(self.path.clone(), head, base_branch);
         self.spawn_tracked(
             copy::JOB_PREPARING_PULL_REQUEST,
             loading,
@@ -42,13 +43,11 @@ impl RepositoryView {
             move |view, outcome: Result<Option<PullRequestOffer>>, cx| {
                 view.new_pull_request.finish_work();
                 match (outcome, published) {
-                    (Ok(Some(offer)), _) => view.new_pull_request.receive(offer),
+                    (Ok(Some(offer)), _) => view.show_pull_request_offer(offer, cx),
                     (Ok(None), Some((remote_ref_name, expected_oid))) => {
                         view.start_pull_request(remote_ref_name, expected_oid, cx)
                     }
-                    (Ok(None), None) => {
-                        view.warn(copy::NEW_PR_NEEDS_PUSH, None, cx);
-                    }
+                    (Ok(None), None) => view.warn(copy::NEW_PR_NEEDS_PUSH, None, cx),
                     (Err(error), _) => {
                         view.report_operation_error(copy::NEW_PR_LOAD_FAILED, &error, cx)
                     }
@@ -58,18 +57,67 @@ impl RepositoryView {
         );
     }
 
+    fn show_pull_request_offer(&mut self, offer: PullRequestOffer, cx: &mut Context<Self>) {
+        if self.new_pull_request.shown().is_none() {
+            self.new_pull_request_modal.open();
+        }
+        if offer.head_state == HeadState::Diverged {
+            self.warn(copy::NEW_PR_DIVERGED, None, cx);
+        }
+        self.new_pull_request.receive(offer);
+    }
+
     fn new_pull_request_action(&mut self, action: NewPullRequestAction, cx: &mut Context<Self>) {
         match action {
             NewPullRequestAction::Base(base) => {
                 if let Some(offer) = self.new_pull_request.begin_work() {
-                    self.load_pull_request_offer(offer.head_branch, Some(base), None, cx);
+                    self.load_pull_request_offer(head_of(&offer), Some(base), None, cx);
                 }
             }
             NewPullRequestAction::Push => self.push_for_new_pull_request(cx),
+            NewPullRequestAction::ShowPush => self.open_push_for_new_pull_request(cx),
             NewPullRequestAction::Create => self.create_new_pull_request(cx),
+            action @ NewPullRequestAction::EditReviewer(_) => {
+                self.new_pull_request.apply(&action);
+                self.search_new_pull_request_reviewers(cx);
+            }
             action => self.new_pull_request.apply(&action),
         }
         cx.notify();
+    }
+
+    fn search_new_pull_request_reviewers(&mut self, cx: &mut Context<Self>) {
+        let Some((repository, query)) = self.new_pull_request.reviewer_query() else {
+            return;
+        };
+        let searching = self.runtime.reviewers_for(repository, query.clone());
+        self.spawn_tracked(
+            copy::JOB_SEARCHING_REVIEWERS,
+            searching,
+            cx,
+            move |view, outcome: Result<Vec<ProviderReviewerCandidate>>, cx| {
+                match outcome {
+                    Ok(found) => view.new_pull_request.found_reviewers(&query, found),
+                    Err(error) => view.report_operation_error(copy::NEW_PR_LOAD_FAILED, &error, cx),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    fn open_push_for_new_pull_request(&mut self, cx: &mut Context<Self>) {
+        let Some(branch) = self.new_pull_request.shown().map(|offer| offer.head_branch.clone())
+        else {
+            return;
+        };
+        let Some((remotes, _)) = self.command_context() else {
+            return;
+        };
+        self.new_pull_request.apply(&NewPullRequestAction::ShowPush);
+        match self.commands.run(CommandKind::Push, &remotes, Some(&branch)) {
+            Ok(plan) => self.spawn_command(vec![plan], None, cx),
+            Err(refusal) => self.refuse_command(refusal, cx),
+        }
     }
 
     fn push_for_new_pull_request(&mut self, cx: &mut Context<Self>) {
@@ -90,7 +138,7 @@ impl RepositoryView {
             move |view, outcome: Result<(), Error>, cx| {
                 match outcome {
                     Ok(()) => view.load_pull_request_offer(
-                        offer.head_branch,
+                        head_of(&offer),
                         Some(offer.base_branch),
                         None,
                         cx,
@@ -124,13 +172,17 @@ impl RepositoryView {
                 match outcome {
                     Ok(submission) => {
                         view.new_pull_request.settle(submission);
-                        if submission == PullRequestSubmission::Unsure {
-                            view.warn(copy::NEW_PR_UNSURE, None, cx);
-                        }
-                        if let PullRequestSubmission::Opened(number) = submission
-                            && !requests.is_empty()
-                        {
-                            view.request_for_new_pull_request(repository, number, requests, cx);
+                        match submission {
+                            PullRequestSubmission::Opened(number) if !requests.is_empty() => {
+                                view.request_for_new_pull_request(repository, number, requests, cx);
+                            }
+                            PullRequestSubmission::Opened(_) => {}
+                            PullRequestSubmission::AlreadyOpen(number) => {
+                                view.warn(copy::pull_request_already_open(number), None, cx)
+                            }
+                            PullRequestSubmission::Unsure => {
+                                view.warn(copy::NEW_PR_UNSURE, None, cx)
+                            }
                         }
                         view.load_repository_pull_requests(false, cx);
                     }
@@ -151,6 +203,7 @@ impl RepositoryView {
         requests: PullRequestRequests,
         cx: &mut Context<Self>,
     ) {
+        let names = copy::requests_not_set(&requests.reviewers, &requests.labels);
         let asking = self.runtime.request_for_pull_request(repository, number, requests);
         self.spawn_tracked(
             copy::JOB_REQUESTING_NEW_PULL_REQUEST,
@@ -158,6 +211,7 @@ impl RepositoryView {
             cx,
             move |view, outcome: Result<()>, cx| {
                 if let Err(error) = outcome {
+                    view.warn(copy::NEW_PR_REQUESTS_FAILED, Some(names), cx);
                     view.report_operation_error(copy::NEW_PR_REQUESTS_FAILED, &error, cx);
                 }
                 view.load_repository_pull_requests(false, cx);
@@ -179,82 +233,8 @@ impl RepositoryView {
             &handler,
         )
     }
+}
 
-    pub(super) fn edit_pull_request_text(&mut self, target: TextTarget, cx: &mut Context<Self>) {
-        if self.pull_request_text.reopen(&target) {
-            cx.notify();
-            return;
-        }
-        let reading = self.runtime.read_pull_request_text(target.clone());
-        self.spawn_tracked(
-            copy::JOB_LOADING_PR_TEXT,
-            reading,
-            cx,
-            move |view, outcome: Result<PullRequestText>, cx| {
-                match outcome {
-                    Ok(text) => view.pull_request_text.receive(target, text),
-                    Err(error) => {
-                        view.report_operation_error(copy::PR_TEXT_LOAD_FAILED, &error, cx)
-                    }
-                }
-                cx.notify();
-            },
-        );
-    }
-
-    fn pull_request_text_action(&mut self, action: PullRequestTextAction, cx: &mut Context<Self>) {
-        match action {
-            PullRequestTextAction::Save => self.save_pull_request_text(cx),
-            action => self.pull_request_text.apply(&action),
-        }
-        cx.notify();
-    }
-
-    fn save_pull_request_text(&mut self, cx: &mut Context<Self>) {
-        let (target, seen, new) = match self.pull_request_text.begin_save() {
-            Ok(Some(begun)) => begun,
-            Ok(None) => return,
-            Err(error) => {
-                self.report_operation_error(copy::PR_TEXT_FAILED, &error, cx);
-                return;
-            }
-        };
-        let writing = self.runtime.write_pull_request_text(target, seen, new);
-        self.spawn_tracked(
-            copy::JOB_PR_TEXT,
-            writing,
-            cx,
-            move |view, outcome: Result<TextWrite>, cx| {
-                match outcome {
-                    Ok(written) => {
-                        if written == TextWrite::Unsure {
-                            view.warn(copy::PR_TEXT_UNSURE, None, cx);
-                        }
-                        view.pull_request_text.finish_save(Some(written));
-                        view.load_repository_pull_requests(false, cx);
-                    }
-                    Err(error) => {
-                        view.pull_request_text.finish_save(None);
-                        view.report_operation_error(copy::PR_TEXT_FAILED, &error, cx)
-                    }
-                }
-                cx.notify();
-            },
-        );
-    }
-
-    pub(super) fn pull_request_text_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let view = cx.entity().downgrade();
-        let handler: ActionHandler<PullRequestTextAction> = Rc::new(move |action, cx| {
-            if let Some(view) = view.upgrade() {
-                view.update(cx, |view, cx| view.pull_request_text_action(action, cx));
-            }
-        });
-        pull_request_text_modal(
-            &self.pull_request_text,
-            &self.new_pull_request_modal.focus,
-            &self.new_pull_request_modal.scroll,
-            &handler,
-        )
-    }
+fn head_of(offer: &PullRequestOffer) -> HeadChoice {
+    HeadChoice { branch: offer.head_branch.clone(), remote: Some(offer.remote_name.clone()) }
 }

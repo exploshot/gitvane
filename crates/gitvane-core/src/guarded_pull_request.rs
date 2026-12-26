@@ -238,7 +238,8 @@ impl PreparedPullRequest {
         let base = self.creation.base_branch.clone();
         let kind = self.linked.profile.account.kind;
         self.creation.body = run_blocking(DESCRIPTION_OPERATION, move || {
-            offered_text(&checkout, &remote, &head, Some(&base), kind).map(|text| text.body)
+            offered_text(&checkout, (&remote, &remote), &head, Some(&base), kind)
+                .map(|text| text.body)
         })
         .await?;
         Ok(())

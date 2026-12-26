@@ -1626,6 +1626,7 @@ fn uncertain_pull_request_write_stops_submission() {
                     report_warning: &|_| {},
                     record_created_binding: &|_, _| panic!("uncertain write cannot bind"),
                     layer_title: &|branch| Ok(branch.to_string()),
+                    draft: false,
                 },
             )
             .unwrap()

@@ -12,12 +12,12 @@ use crate::element_ids::{
     MULTIPLAN_ACCEPT_ID, MULTIPLAN_AGENT_QUESTIONS_TOGGLE_ID, MULTIPLAN_ANSWER_ID,
     MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID, MULTIPLAN_ASK_ID, MULTIPLAN_ASK_OPTIONS_ID,
     MULTIPLAN_ASK_PROMPT_ID, MULTIPLAN_ASK_SUBMIT_ID, MULTIPLAN_CLOSE_ID, MULTIPLAN_CONFIRM_ID,
-    MULTIPLAN_DEPENDS_LINK_PREFIX, MULTIPLAN_DISMISS_ID, MULTIPLAN_HINT_SELECTOR,
-    MULTIPLAN_NEXT_ID, MULTIPLAN_NOTE_ID, MULTIPLAN_OPEN_PR_ID, MULTIPLAN_PANEL_BRANCH_SELECTOR,
-    MULTIPLAN_PANEL_SELECTOR, MULTIPLAN_PREVIOUS_ID, MULTIPLAN_REOPEN_ID,
-    MULTIPLAN_REPOSITORY_ACTION_ID, MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR,
-    MULTIPLAN_UNBLOCKS_LINK_PREFIX, detail_hash_copy_selector, multiplan_question_button_id,
-    prefixed_id,
+    MULTIPLAN_DEPENDS_LINK_PREFIX, MULTIPLAN_DISMISS_ID, MULTIPLAN_DRAFT_ID,
+    MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEXT_ID, MULTIPLAN_NOTE_ID, MULTIPLAN_OPEN_PR_ID,
+    MULTIPLAN_PANEL_BRANCH_SELECTOR, MULTIPLAN_PANEL_SELECTOR, MULTIPLAN_PREVIOUS_ID,
+    MULTIPLAN_REOPEN_ID, MULTIPLAN_REPOSITORY_ACTION_ID, MULTIPLAN_START_ID,
+    MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_UNBLOCKS_LINK_PREFIX, detail_hash_copy_selector,
+    multiplan_question_button_id, prefixed_id,
 };
 use crate::model::{
     AskAction, AskDraft, AskField, MultiplanAction, MultiplanApprovalView, MultiplanCheckView,
@@ -40,6 +40,8 @@ pub struct PanelHandlers<'a> {
     pub on_approve: ClickHandler,
     pub on_start: ClickHandler,
     pub on_open_pr: ClickHandler,
+    pub draft_pr: bool,
+    pub on_toggle_draft_pr: ClickHandler,
     pub on_copy_hash: ClickHandler,
 }
 
@@ -254,6 +256,8 @@ fn state_body(
         on_approve,
         on_start,
         on_open_pr,
+        draft_pr,
+        on_toggle_draft_pr,
         on_copy_hash,
     } = handlers;
     let state = panel.state;
@@ -298,6 +302,11 @@ fn state_body(
         inline_row()
             .children(startable.then(|| {
                 button(ButtonKind::Primary, MULTIPLAN_START_ID, start_label, Some(on_start))
+            }))
+            .children(approval.can_open_pr.then(|| {
+                inline_row()
+                    .child(toggle(MULTIPLAN_DRAFT_ID, draft_pr, Some(on_toggle_draft_pr)))
+                    .child(muted_text(copy::NEW_PR_DRAFT))
             }))
             .children(approval.can_open_pr.then(|| {
                 button(

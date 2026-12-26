@@ -1,15 +1,16 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use gitvane_core::new_pull_request::{
-    PullRequestOffer, PullRequestRequests, PullRequestSubmission,
+    HeadState, PullRequestOffer, PullRequestRequests, PullRequestSubmission,
 };
 use gitvane_core::provider_adapter::NewPullRequest;
 use shared_errors::{Error, Result};
-use shared_types::provider::ProviderRepository;
+use shared_types::provider::{ProviderRepository, ProviderReviewerCandidate};
 
 use crate::copy;
+use crate::model::REVIEWER_QUERY_MIN_CHARS;
 
-const NAME_SEPARATOR: char = ',';
+const LABEL_SUGGESTION_LIMIT: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NewPullRequestAction {
@@ -17,14 +18,41 @@ pub enum NewPullRequestAction {
     Body(String),
     SetBaseMenu(bool),
     Base(String),
-    Reviewers(String),
-    Labels(String),
     ToggleDraft,
     TogglePreview,
+    EditReviewer(String),
+    PickReviewer(String),
+    AddReviewer,
+    RemoveReviewer(String),
+    DismissReviewers,
+    EditLabel(String),
+    PickLabel(String),
+    AddLabel,
+    RemoveLabel(String),
+    DismissLabels,
     Push,
+    ShowPush,
     Create,
     Cancel,
     Escape,
+}
+
+#[derive(Debug, Default)]
+struct Typed {
+    title: Option<String>,
+    body: Option<String>,
+    reviewers: Vec<String>,
+    labels: Vec<String>,
+    draft: bool,
+}
+
+impl Typed {
+    fn holds_text(&self) -> bool {
+        self.title.is_some()
+            || self.body.is_some()
+            || !self.reviewers.is_empty()
+            || !self.labels.is_empty()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -32,16 +60,13 @@ pub struct NewPullRequestForm {
     open: bool,
     busy: bool,
     offer: Option<PullRequestOffer>,
-    title: String,
-    body: String,
-    title_typed: bool,
-    body_typed: bool,
-    reviewers: String,
-    labels: String,
-    draft: bool,
+    typed: Typed,
+    kept: BTreeMap<(String, String), Typed>,
     preview: bool,
     base_menu: bool,
-    unsure: BTreeSet<(String, String)>,
+    reviewer_draft: String,
+    reviewer_found: Vec<ProviderReviewerCandidate>,
+    label_draft: String,
 }
 
 impl NewPullRequestForm {
@@ -54,27 +79,23 @@ impl NewPullRequestForm {
     }
 
     pub fn title(&self) -> &str {
-        &self.title
+        match (&self.typed.title, &self.offer) {
+            (Some(typed), _) => typed,
+            (None, Some(offer)) => &offer.title,
+            (None, None) => "",
+        }
     }
 
     pub fn body(&self) -> &str {
-        &self.body
-    }
-
-    pub fn reviewers(&self) -> &str {
-        &self.reviewers
-    }
-
-    pub fn labels(&self) -> &str {
-        &self.labels
-    }
-
-    pub fn requests(&self) -> PullRequestRequests {
-        PullRequestRequests { reviewers: names(&self.reviewers), labels: names(&self.labels) }
+        match (&self.typed.body, &self.offer) {
+            (Some(typed), _) => typed,
+            (None, Some(offer)) => &offer.body,
+            (None, None) => "",
+        }
     }
 
     pub fn draft(&self) -> bool {
-        self.draft
+        self.typed.draft
     }
 
     pub fn preview(&self) -> bool {
@@ -85,31 +106,76 @@ impl NewPullRequestForm {
         self.base_menu
     }
 
-    pub fn holds_text(&self) -> bool {
-        self.title_typed || self.body_typed || !self.reviewers.is_empty() || !self.labels.is_empty()
+    pub fn reviewers(&self) -> &[String] {
+        &self.typed.reviewers
     }
 
-    pub fn unsure(&self) -> bool {
-        self.offer.as_ref().is_some_and(|offer| self.unsure.contains(&target(offer)))
+    pub fn reviewer_draft(&self) -> &str {
+        &self.reviewer_draft
+    }
+
+    pub fn reviewer_suggestions(&self) -> impl Iterator<Item = &ProviderReviewerCandidate> {
+        self.reviewer_found
+            .iter()
+            .filter(|candidate| !self.typed.reviewers.contains(&candidate.login))
+    }
+
+    pub fn labels(&self) -> &[String] {
+        &self.typed.labels
+    }
+
+    pub fn label_draft(&self) -> &str {
+        &self.label_draft
+    }
+
+    pub fn label_suggestions(&self) -> impl Iterator<Item = &String> {
+        let wanted = self.label_draft.trim().to_lowercase();
+        self.offer
+            .iter()
+            .flat_map(|offer| offer.labels.iter())
+            .filter(move |label| !wanted.is_empty() && label.to_lowercase().contains(&wanted))
+            .filter(|label| !self.typed.labels.contains(label))
+            .take(LABEL_SUGGESTION_LIMIT)
+    }
+
+    pub fn requests(&self) -> PullRequestRequests {
+        PullRequestRequests {
+            reviewers: self.typed.reviewers.clone(),
+            labels: self.typed.labels.clone(),
+        }
+    }
+
+    pub fn holds_text(&self) -> bool {
+        self.typed.holds_text() || self.kept.values().any(Typed::holds_text)
     }
 
     pub fn can_create(&self) -> bool {
-        !self.busy && !self.unsure() && self.offer.as_ref().is_some_and(|offer| !offer.push_needed)
+        !self.busy
+            && self.offer.as_ref().is_some_and(|offer| offer.head_state == HeadState::Published)
+    }
+
+    pub fn begin_load(&mut self) -> bool {
+        !std::mem::replace(&mut self.busy, true)
     }
 
     pub fn receive(&mut self, offer: PullRequestOffer) {
-        let same = self.offer.as_ref().is_some_and(|held| target(held) == target(&offer));
-        if !(same && self.title_typed) {
-            self.title.clone_from(&offer.title);
-            self.title_typed = false;
-        }
-        if !(same && self.body_typed) {
-            self.body.clone_from(&offer.body);
-            self.body_typed = false;
-        }
-        if !same {
-            self.reviewers.clear();
-            self.labels.clear();
+        let target = target(&offer);
+        match &self.offer {
+            Some(held) if self::target(held) == target => {}
+            held => {
+                let typed = std::mem::take(&mut self.typed);
+                if let Some(held) = held
+                    && typed.holds_text()
+                {
+                    self.kept.insert(self::target(held), typed);
+                }
+                if let Some(kept) = self.kept.remove(&target) {
+                    self.typed = kept;
+                }
+                self.reviewer_draft.clear();
+                self.reviewer_found.clear();
+                self.label_draft.clear();
+            }
         }
         self.offer = Some(offer);
         self.open = true;
@@ -118,27 +184,58 @@ impl NewPullRequestForm {
     }
 
     pub fn apply(&mut self, action: &NewPullRequestAction) {
+        use NewPullRequestAction as Action;
         match action {
-            NewPullRequestAction::Title(title) => {
-                self.title_typed |= *title != self.title;
-                self.title.clone_from(title);
+            Action::Title(title) if title != self.title() => self.typed.title = Some(title.clone()),
+            Action::Body(body) if body != self.body() => self.typed.body = Some(body.clone()),
+            Action::SetBaseMenu(open) => self.base_menu = *open,
+            Action::ToggleDraft => self.typed.draft = !self.typed.draft,
+            Action::TogglePreview => self.preview = !self.preview,
+            Action::EditReviewer(draft) => {
+                self.reviewer_draft.clone_from(draft);
+                self.reviewer_found.clear();
             }
-            NewPullRequestAction::Body(body) => {
-                self.body_typed |= *body != self.body;
-                self.body.clone_from(body);
+            Action::PickReviewer(login) => self.choose_reviewer(login.clone()),
+            Action::AddReviewer => {
+                let first = self.reviewer_suggestions().next().map(|found| found.login.clone());
+                if let Some(login) = first {
+                    self.choose_reviewer(login);
+                }
             }
-            NewPullRequestAction::Reviewers(typed) => self.reviewers.clone_from(typed),
-            NewPullRequestAction::Labels(typed) => self.labels.clone_from(typed),
-            NewPullRequestAction::SetBaseMenu(open) => self.base_menu = *open,
-            NewPullRequestAction::ToggleDraft => self.draft = !self.draft,
-            NewPullRequestAction::TogglePreview => self.preview = !self.preview,
-            NewPullRequestAction::Escape if self.base_menu => self.base_menu = false,
-            NewPullRequestAction::Escape => self.open = self.busy,
-            NewPullRequestAction::Cancel if !self.busy => self.close(),
-            NewPullRequestAction::Cancel
-            | NewPullRequestAction::Base(_)
-            | NewPullRequestAction::Push
-            | NewPullRequestAction::Create => {}
+            Action::RemoveReviewer(login) => self.typed.reviewers.retain(|held| held != login),
+            Action::DismissReviewers => self.reviewer_found.clear(),
+            Action::EditLabel(draft) => self.label_draft.clone_from(draft),
+            Action::PickLabel(label) => self.choose_label(label.clone()),
+            Action::AddLabel => {
+                let first = self.label_suggestions().next().cloned();
+                if let Some(label) = first {
+                    self.choose_label(label);
+                }
+            }
+            Action::RemoveLabel(label) => self.typed.labels.retain(|held| held != label),
+            Action::DismissLabels => self.label_draft.clear(),
+            Action::Escape if self.base_menu => self.base_menu = false,
+            Action::Escape | Action::ShowPush => self.open = self.busy,
+            Action::Cancel if !self.busy => self.close(),
+            Action::Title(_)
+            | Action::Body(_)
+            | Action::Cancel
+            | Action::Base(_)
+            | Action::Push
+            | Action::Create => {}
+        }
+    }
+
+    pub fn reviewer_query(&self) -> Option<(ProviderRepository, String)> {
+        let query = self.reviewer_draft.trim();
+        let offer = self.offer.as_ref()?;
+        (query.chars().count() >= REVIEWER_QUERY_MIN_CHARS)
+            .then(|| (offer.repository.clone(), query.to_owned()))
+    }
+
+    pub fn found_reviewers(&mut self, query: &str, found: Vec<ProviderReviewerCandidate>) {
+        if self.reviewer_draft.trim() == query {
+            self.reviewer_found = found;
         }
     }
 
@@ -155,19 +252,24 @@ impl NewPullRequestForm {
         self.busy = false;
     }
 
+    pub fn discard(&mut self) {
+        *self = Self::default();
+    }
+
     pub fn begin_create(&mut self) -> Result<Option<(ProviderRepository, NewPullRequest)>> {
         if !self.can_create() {
             return Ok(None);
         }
-        let title = self.title.trim().to_owned();
+        let title = self.title().trim().to_owned();
         if title.is_empty() {
             return Err(Error::Validation { reason: copy::NEW_PR_TITLE_MISSING.to_owned() });
         }
-        let body = self.body.clone();
-        let draft = self.draft;
+        let body = self.body().to_owned();
+        let draft = self.typed.draft;
         Ok(self.begin_work().map(|offer| {
             let new = NewPullRequest {
                 source: offer.head_branch,
+                fork: offer.fork,
                 target: offer.base_branch,
                 title,
                 body,
@@ -181,25 +283,26 @@ impl NewPullRequestForm {
         self.busy = false;
         match submission {
             PullRequestSubmission::Opened(_) => self.close(),
-            PullRequestSubmission::Unsure => {
-                self.unsure.extend(self.offer.as_ref().map(target));
-            }
+            PullRequestSubmission::AlreadyOpen(_) => self.open = false,
+            PullRequestSubmission::Unsure => {}
         }
     }
 
-    fn close(&mut self) {
-        let unsure = std::mem::take(&mut self.unsure);
-        *self = Self { unsure, ..Self::default() };
+    fn choose_reviewer(&mut self, login: String) {
+        self.typed.reviewers.push(login);
+        self.reviewer_draft.clear();
+        self.reviewer_found.clear();
     }
-}
 
-fn names(typed: &str) -> Vec<String> {
-    typed
-        .split(NAME_SEPARATOR)
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_owned)
-        .collect()
+    fn choose_label(&mut self, label: String) {
+        self.typed.labels.push(label);
+        self.label_draft.clear();
+    }
+
+    fn close(&mut self) {
+        let kept = std::mem::take(&mut self.kept);
+        *self = Self { kept, ..Self::default() };
+    }
 }
 
 fn target(offer: &PullRequestOffer) -> (String, String) {

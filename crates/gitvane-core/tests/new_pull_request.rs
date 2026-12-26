@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use gitvane_core::new_pull_request::{creation_outcome_unknown, pull_request_template};
-use shared_errors::Error;
+use gitvane_core::new_pull_request::{may_have_been_created, pull_request_template};
+use shared_errors::{DispatchPhase, Error};
 use shared_types::provider::ProviderKind;
 
 fn commit(repository: &git2::Repository, files: &[(&str, &str)]) -> String {
@@ -44,13 +44,15 @@ fn the_template_is_the_one_of_the_provider_read_from_the_commit_as_plain_text() 
 }
 
 #[test]
-fn only_a_clear_refusal_allows_a_second_try() {
+fn only_an_unanswered_request_may_have_created_a_pull_request() {
     let answered = |status_code| Error::ProviderResponse {
         provider: "github".to_owned(),
         status_code,
         detail: String::new(),
     };
+    let sent = |error: Error| error.with_dispatch_phase(DispatchPhase::PostSend);
 
-    assert!(!creation_outcome_unknown(&answered(422)));
-    assert!(creation_outcome_unknown(&answered(502)));
+    assert!(may_have_been_created(&sent(answered(502))));
+    assert!(!may_have_been_created(&sent(answered(422))));
+    assert!(!may_have_been_created(&Error::ProviderAccountNotConnected));
 }

@@ -14,6 +14,7 @@ mod hover_card;
 mod pane_persistence;
 mod pull_request_commands;
 pub(crate) mod pull_request_preview;
+pub(crate) mod pull_request_text;
 mod pull_requests;
 mod repository;
 mod review;

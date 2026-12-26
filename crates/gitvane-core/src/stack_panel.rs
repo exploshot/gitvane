@@ -674,7 +674,7 @@ pub async fn preview_submission(
 pub async fn confirm_submission(
     session: &DashboardSession,
     path: PathBuf,
-    preview: StackSubmissionPreview,
+    (preview, draft): (StackSubmissionPreview, bool),
     warnings: CredentialWarningSink,
 ) -> Result<StackSubmissionReceipt> {
     let store = session.store();
@@ -689,7 +689,7 @@ pub async fn confirm_submission(
                     store,
                     provider,
                     credentials,
-                    preview,
+                    (preview, draft),
                     job(),
                     &context,
                 )

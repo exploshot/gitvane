@@ -15,7 +15,6 @@ use shared_types::{PrSyncSummary, RefKind};
 use super::operations::{push_failure, push_note};
 use super::{RepositoryEvent, RepositoryView};
 
-use crate::atoms::SharedClickHandler;
 use crate::atoms::{
     ActionHandler, SearchKey, scrolled_rows, search_key, typing_in_field, viewport_rows,
 };
@@ -45,6 +44,7 @@ use crate::pull_requests::now_seconds;
 use crate::pull_requests::{OfflineSet, ProviderRequestMode};
 use crate::shortcuts::{PULL_REQUESTS_LIST_CONTEXT, PullRequestApprove};
 use crate::theme;
+use crate::views::pull_request_text::edit_text_click;
 use crate::views::{
     load_when_settled, pull_request_command_work, spawn_ci_insights, spawn_conversation,
     spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search, spawn_sent_drafts,
@@ -1427,11 +1427,8 @@ impl RepositoryView {
                 repository: ReviewTarget::from_row(row).repository().ok()?,
                 number: row.number,
             };
-            let entity = cx.entity();
-            let edit: SharedClickHandler = Rc::new(move |_, _, cx| {
-                entity.update(cx, |view, cx| view.edit_pull_request_text(target.clone(), cx))
-            });
-            Some(edit)
+            let access = |view: &Self| view.runtime.pull_request_text_access();
+            Some(edit_text_click(access, target, cx))
         });
         match model.selected_row() {
             Some(row) => pull_request_detail(

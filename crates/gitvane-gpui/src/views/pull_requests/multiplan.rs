@@ -1068,6 +1068,7 @@ impl PullRequestPanel {
             Err(error) => return self.report_error(copy::MULTIPLAN_OPEN_PR_FAILED, &error, cx),
         }
         let runtime = self.runtime.clone();
+        let draft = self.multiplan.draft_pr();
         self.run_multiplan_action(
             copy::JOB_OPENING_MULTIPLAN_PR,
             copy::MULTIPLAN_OPEN_PR_FAILED,
@@ -1077,6 +1078,7 @@ impl PullRequestPanel {
                     target.pr_key,
                     target.revision,
                     target.content_hash,
+                    draft,
                 );
                 ensure_pull_request_created(&opening.await?)?;
                 runtime.multiplan_analysis(target.multiplan_id).await

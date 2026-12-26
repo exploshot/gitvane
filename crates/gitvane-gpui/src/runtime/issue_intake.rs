@@ -1,7 +1,8 @@
+use super::PullRequestTextAccess;
 use super::*;
 use crate::model::TextTarget;
 use gitvane_core::new_pull_request::{
-    PullRequestOffer, PullRequestRequests, PullRequestSubmission, offer_pull_request,
+    HeadChoice, PullRequestOffer, PullRequestRequests, PullRequestSubmission, offer_pull_request,
     request_on_provider, submit_pull_request,
 };
 use gitvane_core::provider_adapter::NewPullRequest;
@@ -140,7 +141,7 @@ impl RepositoryRuntime {
     pub fn offer_pull_request(
         &self,
         path: PathBuf,
-        head_branch: String,
+        head: HeadChoice,
         base_branch: Option<String>,
     ) -> RuntimeFuture<Option<PullRequestOffer>> {
         self.on_providers(move |providers| async move {
@@ -150,7 +151,7 @@ impl RepositoryRuntime {
                 environment.store(),
                 environment.provider(),
                 (path, metadata.common().to_path_buf()),
-                head_branch,
+                head,
                 base_branch,
             )
             .await
@@ -180,23 +181,19 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn read_pull_request_text(&self, target: TextTarget) -> RuntimeFuture<PullRequestText> {
-        self.on_providers(move |providers| async move {
-            let environment = providers?.environment;
-            read_pull_request_text(environment.provider(), &target.repository, target.number).await
-        })
+    pub fn pull_request_text_access(&self) -> Result<PullRequestTextAccess> {
+        let environment = self.providers()?.environment;
+        Ok(PullRequestTextAccess::new(self.handle.clone(), environment))
     }
 
-    pub fn write_pull_request_text(
+    pub fn reviewers_for(
         &self,
-        target: TextTarget,
-        seen: PullRequestText,
-        new: PullRequestText,
-    ) -> RuntimeFuture<TextWrite> {
+        repository: ProviderRepository,
+        query: String,
+    ) -> RuntimeFuture<Vec<ProviderReviewerCandidate>> {
         self.on_providers(move |providers| async move {
             let environment = providers?.environment;
-            let TextTarget { repository, number } = target;
-            write_pull_request_text(environment.provider(), repository, number, &seen, new).await
+            reviewer_candidates_on_provider(environment.provider(), repository, &query).await
         })
     }
 

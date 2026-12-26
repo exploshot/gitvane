@@ -3,6 +3,8 @@ mod ci_runs;
 mod code_notes;
 mod dependency_insights;
 mod issue_intake;
+mod pull_request_text;
+pub use pull_request_text::PullRequestTextAccess;
 mod palette_search;
 mod previews;
 mod provider_reviews;
@@ -1680,6 +1682,7 @@ impl RepositoryRuntime {
         pr_key: String,
         revision: i64,
         content_hash: String,
+        draft: bool,
     ) -> RuntimeFuture<CreatedPullRequest> {
         self.on_session(move |session| async move {
             let store = session.store();
@@ -1691,7 +1694,7 @@ impl RepositoryRuntime {
                 remote_name: None,
                 base_branch: None,
                 body: String::new(),
-                draft: false,
+                draft,
             };
             let (path, prepared) =
                 prepare_multiplan_pull_request(&store, request, |_| Ok::<_, Error>(None)).await?;

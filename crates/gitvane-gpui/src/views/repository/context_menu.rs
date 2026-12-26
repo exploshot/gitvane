@@ -801,8 +801,8 @@ impl RepositoryView {
             ContextEffect::ApplyPatch => self.apply_patch_file(cx),
             ContextEffect::OpenReview(target) => cx.emit(RepositoryEvent::OpenReview(target)),
             ContextEffect::OpenReviewInBrowser(target) => self.open_review_in_browser(target, cx),
-            ContextEffect::StartPullRequest { branch, published } => {
-                self.open_new_pull_request(branch, published, cx)
+            ContextEffect::StartPullRequest { head, published } => {
+                self.open_new_pull_request(head, published, cx)
             }
             ContextEffect::Pin(reference) => self.pin_graph(reference, cx),
             ContextEffect::ToggleSection(kind) => self.toggle_section_visibility(kind, cx),

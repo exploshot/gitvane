@@ -1410,7 +1410,7 @@ async fn submit(
                 store,
                 provider,
                 credentials,
-                preview,
+                (preview, false),
                 job,
                 &context,
             )

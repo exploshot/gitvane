@@ -323,6 +323,7 @@ impl Render for ReviewView {
             )
         });
         let on_preview_hover = Self::preview_card_hover(cx);
+        let text_editor = pull_request_text_view(self, window, cx);
         let lfs_consent = self.lfs_consent.as_mut().map(|question| question.render(window, cx));
         let install_dialog = self.install_confirm.then(|| {
             scrim_modal(discard_confirmation(
@@ -430,6 +431,14 @@ impl Render for ReviewView {
                 }
             })
         };
+        let on_edit_text = self.model.pull_request_row().and_then(|row| {
+            let target = TextTarget {
+                repository: ReviewTarget::from_row(row).repository().ok()?,
+                number: row.number,
+            };
+            let access = |view: &Self| view.runtime.pull_request_text_access();
+            Some(edit_text_click(access, target, cx))
+        });
         let overview = match self.model.pull_request_row() {
             Some(row) => pull_request_detail(
                 &PullRequestDetail {
@@ -444,7 +453,7 @@ impl Render for ReviewView {
                     conversation: None,
                     issues: &[],
                     on_issue: None,
-                    on_edit_text: None,
+                    on_edit_text: on_edit_text.as_ref(),
                     bar: PullRequestBarView {
                         review_open: true,
                         ..self.bar.view_for(row, self.linked.is_some())
@@ -676,6 +685,7 @@ impl Render for ReviewView {
         .children(dialog)
         .children(install_dialog)
         .children(unsent_dialog)
+        .children(text_editor)
         .children(lfs_consent)
         .children(self.stack_open.then(|| stack_modal(&self.stack, &on_action)))
         .children(preview_card)

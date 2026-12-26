@@ -9,18 +9,11 @@ pub const NEW_PR_BODY_PLACEHOLDER: &str = "Markdown";
 pub const NEW_PR_PREVIEW: &str = "Preview";
 pub const NEW_PR_WRITE: &str = "Write";
 pub const NEW_PR_DRAFT: &str = "Draft";
-pub const NEW_PR_PUSH_HINT: &str =
-    "The branch is not on the server yet, or is behind your commits.";
-pub const NEW_PR_PUSH: &str = "Push branch";
 pub const NEW_PR_CREATE: &str = "Create pull request";
-pub const NEW_PR_UNSURE: &str =
-    "The server did not confirm the pull request. Look at the list before you create one again.";
 pub const NEW_PR_TITLE_MISSING: &str = "Enter a title";
 pub const NEW_PR_FAILED: &str = "Could not create the pull request";
 pub const NEW_PR_LOAD_FAILED: &str = "Could not prepare the pull request";
 pub const NEW_PR_PUSH_FAILED: &str = "Could not push the branch";
-pub const NEW_PR_NEEDS_PUSH: &str =
-    "Push the branch first: without a connected account the pull request starts in the browser";
 pub const JOB_PREPARING_PULL_REQUEST: &str = "Preparing pull request";
 pub const JOB_CREATING_PULL_REQUEST: &str = "Creating pull request";
 pub const JOB_PUSHING_NEW_PULL_REQUEST: &str = "Pushing branch";
@@ -34,7 +27,23 @@ pub const PR_TEXT_LOAD_FAILED: &str = "Could not read the title and description"
 pub const JOB_LOADING_PR_TEXT: &str = "Reading title and description";
 pub const NEW_PR_REVIEWERS_FIELD: &str = "Reviewers";
 pub const NEW_PR_LABELS_FIELD: &str = "Labels";
-pub const NEW_PR_NAMES_PLACEHOLDER: &str = "Names, separated by commas";
 pub const NEW_PR_REQUESTS_FAILED: &str =
     "The pull request is open, but reviewers or labels were not set";
 pub const JOB_REQUESTING_NEW_PULL_REQUEST: &str = "Setting reviewers and labels";
+pub const NEW_PR_PUSH: &str = "Push branch first";
+pub const NEW_PR_OPEN_PUSH: &str = "Open push";
+pub const NEW_PR_REMOVE: &str = "Remove";
+pub const NEW_PR_DIVERGED: &str =
+    "The branch and its copy on the server have diverged. Push it before opening a pull request";
+pub const NEW_PR_NEEDS_PUSH: &str = "Push the branch first";
+pub const NEW_PR_UNSURE: &str =
+    "The server did not confirm the pull request. Create looks for it before trying again";
+
+pub fn pull_request_already_open(number: u64) -> String {
+    format!("A pull request for this branch is already open (#{number})")
+}
+
+pub fn requests_not_set(reviewers: &[String], labels: &[String]) -> String {
+    format!("Reviewers: {}; labels: {}", reviewers.join(", "), labels.join(", "))
+}
+pub const JOB_SEARCHING_REVIEWERS: &str = "Searching reviewers";

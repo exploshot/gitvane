@@ -13,6 +13,7 @@ use crate::runtime::ReadStart;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum LoadKind {
     Repository,
+    StackLandings,
     Listings,
     Identity,
     Coupling,
@@ -171,6 +172,7 @@ impl RepositoryView {
             | LoadKind::BranchContains
             | LoadKind::FileSearch
             | LoadKind::Stacks
+            | LoadKind::StackLandings
             | LoadKind::Leases
             | LoadKind::SelectionCheck
             | LoadKind::HistoryCheck

@@ -964,10 +964,13 @@ impl DaemonReadBinding {
                             | FlowOperation::Reject { id, .. }
                             | FlowOperation::Resume { id, .. }
                             | FlowOperation::Stop { id, .. } => {
-                                require_flow_grant(
-                                    &store.get_flow_execution(id.clone()).await?,
-                                    &grant,
-                                )?;
+                                let execution = store.get_flow_execution(id.clone()).await?;
+                                require_flow_grant(&execution, &grant)?;
+                                if execution.release.is_some() {
+                                    let reason =
+                                        shared_errors::FlowRejection::ReleaseNotAvailableHere;
+                                    return Err(Error::Flow { reason });
+                                }
                             }
                             _ => {}
                         }

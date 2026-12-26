@@ -19,7 +19,7 @@ pub mod index_ready;
 pub use automatic_reviews::{load_review_settings, save_review_settings};
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::future::{Future, ready};
+use std::future::Future;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -31,6 +31,7 @@ use crate::instrumentation::{
     GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
     REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
 };
+use crate::model::ReleaseSubject;
 use git_engine::{GitEnvironmentPolicy, LeftPointer, LfsFile, LfsPermission};
 use gitvane_core::account_email_logins::{
     CachedAccountEmails, cached_account_emails, refresh_account_emails,
@@ -71,9 +72,8 @@ use gitvane_core::provider_commands::{
     ReferenceUrls, change_request_browser_url_impl, get_provider_issue_impl,
     get_provider_job_log_impl, get_provider_reference_impl, get_provider_review_files_impl,
     get_provider_review_status_impl, load_provider_review_comments_impl,
-    provider_issue_browser_url_impl, repository_browser_url, repository_identity,
-    run_provider_pull_request_action_impl, transition_provider_issue_impl,
-    write_provider_review_comment_impl,
+    provider_issue_browser_url_impl, repository_browser_url, run_provider_pull_request_action_impl,
+    transition_provider_issue_impl, write_provider_review_comment_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::{
@@ -94,9 +94,9 @@ use gitvane_core::repository_provider_links::{
     resolve_ownership_provider_kind, start_pull_request_url_for_local,
 };
 use gitvane_core::repository_pull_requests::{
-    RepositoryPullRequests, RepositorySource, cached_pull_request_reference,
-    load_repository_pull_requests, load_repository_pull_requests_page, repository_ci_insights,
-    resolve_linked_repository, sync_repository_pull_requests,
+    BranchProtection, RepositoryPullRequests, RepositorySource, cached_pull_request_reference,
+    load_repository_pull_requests, load_repository_pull_requests_page, remote_branch_protection,
+    repository_ci_insights, resolve_linked_repository, sync_repository_pull_requests,
 };
 use gitvane_core::review_analysis::{current_review_analysis_scope, review_mark_scope};
 use gitvane_core::review_analysis_start::{
@@ -123,7 +123,8 @@ use providers::github_account_emails::EmailLoginsOutcome;
 use providers::lfs::LfsProgress;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
 use shared_errors::{
-    Error, InvalidRequestSite, JobCancellationCause, Result, RunHostUnavailableReason,
+    Error, FlowRejection, InvalidRequestSite, JobCancellationCause, Result,
+    RunHostUnavailableReason,
 };
 use shared_types::DependencyInsightSettings;
 use shared_types::PushRefspecRequest;
@@ -154,6 +155,7 @@ use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::pull_request_issue_links::PullRequestIssueScope;
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
 use shared_types::recent_repositories::RecentRepositoryEntry;
+use shared_types::release_flow::ReleasePreview;
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
 };
@@ -231,6 +233,9 @@ use workspace_runtime::pull_request_snapshot::{SnapshotPriority, stored_files_at
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 use workspace_runtime::pull_request_sync_coordinator::{PullRequestSyncCoordinator, SyncEvent};
 use workspace_runtime::reads::{HistoryHits, ReadOperation, ReadResult};
+use workspace_runtime::release_execution::ReleaseFlowRunner;
+use workspace_runtime::release_local::LocalReleaseHost;
+use workspace_runtime::release_service::ReleaseStart;
 use workspace_runtime::repository_watch_hub::{HubSubscription, RepositoryWatchHub};
 use workspace_runtime::review_inventory::LocalReviewFile;
 use workspace_runtime::review_precompute::in_background_lane;
@@ -1174,15 +1179,18 @@ async fn branch_protection(
     let providers = providers.ok_or_else(|| Error::Validation {
         reason: crate::copy::REJECTED_PUSH_NO_PROVIDER.to_owned(),
     })?;
-    let source = RepositorySource::Remote { remotes: vec![remote] };
-    let linked = linked_connection(Some(providers), ready(Ok(source))).await?;
-    let (repository, connection) = linked.ok_or_else(|| Error::Validation {
-        reason: crate::copy::REJECTED_PUSH_NOT_LINKED.to_owned(),
-    })?;
-    let identity = repository_identity(connection.adapter.scope(), &repository)?;
-    connection.adapter.branch_protected(&identity, branch).await?.ok_or_else(|| Error::Validation {
-        reason: crate::copy::REJECTED_PUSH_UNSUPPORTED.to_owned(),
-    })
+    match remote_branch_protection(&providers.environment, remote, branch).await? {
+        BranchProtection::Known(protected) => Ok(protected),
+        BranchProtection::Unverified => {
+            Err(Error::Validation { reason: crate::copy::REJECTED_PUSH_UNVERIFIED.to_owned() })
+        }
+        BranchProtection::NotLinked => {
+            Err(Error::Validation { reason: crate::copy::REJECTED_PUSH_NOT_LINKED.to_owned() })
+        }
+        BranchProtection::Unsupported => {
+            Err(Error::Validation { reason: crate::copy::REJECTED_PUSH_UNSUPPORTED.to_owned() })
+        }
+    }
 }
 
 fn live_runner(
@@ -1193,6 +1201,25 @@ fn live_runner(
     let services = resolve_run_services(slot, session)?;
     let guest = flow_start::installed_check_guest(services.as_ref(), repository_path)?;
     Ok(flow_start::live_flow_runner(services, session.store(), guest, session.repository_scope()))
+}
+
+fn release_service(
+    session: &DashboardSession,
+    remote: bool,
+    path: &str,
+) -> Result<(FlowService, LocalReleaseHost)> {
+    if remote {
+        return Err(Error::Flow { reason: FlowRejection::ReleaseNotAvailableHere });
+    }
+    let host = LocalReleaseHost::new(
+        path.to_owned(),
+        session_credentials(session, Path::new(path), false)?,
+        session.store(),
+        flow_start::installed_worker_backend,
+        session.release_jobs(Arc::new(gitvane_core::team_document_endpoint::local_key_vault()))?,
+    );
+    let runner = ReleaseFlowRunner::new(Arc::new(host.clone()));
+    Ok((FlowService::new(session.store(), Arc::new(runner)), host))
 }
 
 fn resolve_run_services(
@@ -1514,6 +1541,58 @@ impl RepositoryRuntime {
         self.on_session(move |session| async move {
             let runner = live_runner(&cell, &session, &package.repository_path)?;
             flow_start::start_flow(session.store(), runner, flow_id, version, package).await
+        })
+    }
+
+    pub fn release_preview(
+        &self,
+        subject: ReleaseSubject,
+        path: String,
+        tag_name: Option<String>,
+    ) -> RuntimeFuture<(ReleasePreview, String)> {
+        let remote = self.remote.is_some();
+        self.on_session(move |session| async move {
+            let (service, host) = release_service(&session, remote, &path)?;
+            match subject {
+                ReleaseSubject::New { flow_id, version } => {
+                    service.preview_release(&host, flow_id, version, tag_name).await
+                }
+                ReleaseSubject::Continue { id, .. } => service.preview_remaining(&host, id).await,
+            }
+        })
+    }
+
+    pub fn release_approve(
+        &self,
+        subject: ReleaseSubject,
+        path: String,
+        tag_name: Option<String>,
+        digest: String,
+        commands: Vec<String>,
+    ) -> RuntimeFuture<FlowExecution> {
+        let remote = self.remote.is_some();
+        self.on_session(move |session| async move {
+            let (service, host) = release_service(&session, remote, &path)?;
+            match subject {
+                ReleaseSubject::New { flow_id, version } => {
+                    service
+                        .start_release(
+                            &host,
+                            ReleaseStart {
+                                flow_id,
+                                version,
+                                repository_path: path,
+                                tag_name,
+                                digest,
+                                commands,
+                            },
+                        )
+                        .await
+                }
+                ReleaseSubject::Continue { id, revision } => {
+                    service.resume_release(&host, id, revision, Some(digest), commands).await
+                }
+            }
         })
     }
 

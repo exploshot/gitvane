@@ -71,10 +71,11 @@ pub enum CompanionCapability {
     SyncRepository,
     RewriteRepository,
     StartAgents,
+    OverwriteRemote,
 }
 
 impl CompanionCapability {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::DecideApprovals,
         Self::CancelRuns,
         Self::SteerRuns,
@@ -88,6 +89,7 @@ impl CompanionCapability {
         Self::ChangeRepository,
         Self::SyncRepository,
         Self::RewriteRepository,
+        Self::OverwriteRemote,
         Self::StartAgents,
     ];
     pub const UNANNOUNCED: [Self; 6] = [
@@ -388,6 +390,8 @@ pub enum CompanionRequest {
     RewritePreview {
         repository: String,
         rewrite: CompanionRewrite,
+        #[serde(default)]
+        shows_unchecked_protection: bool,
     },
     AgentOptions {
         repository: String,
@@ -438,9 +442,9 @@ impl CompanionAction {
                 ..
             }) => CompanionCapability::SyncRepository,
             Self::Repository(CompanionRepositoryWrite {
-                work: CompanionRepositoryWork::Rewrite { .. },
+                work: CompanionRepositoryWork::Rewrite { rewrite, .. },
                 ..
-            }) => CompanionCapability::RewriteRepository,
+            }) => rewrite.capability(),
             Self::Repository(_) => CompanionCapability::ChangeRepository,
             Self::Agent(_) => CompanionCapability::StartAgents,
         }
@@ -597,6 +601,21 @@ pub enum CompanionRewrite {
     LeasePush,
 }
 
+impl CompanionRewrite {
+    pub fn capability(&self) -> CompanionCapability {
+        match self {
+            Self::LeasePush => CompanionCapability::OverwriteRemote,
+            Self::DeleteBranch { .. }
+            | Self::DeleteTag { .. }
+            | Self::DeleteStash { .. }
+            | Self::DeleteWorktree { .. }
+            | Self::Discard { .. }
+            | Self::Rebase { .. }
+            | Self::Restack => CompanionCapability::RewriteRepository,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompanionRewritePreview {
@@ -607,6 +626,8 @@ pub struct CompanionRewritePreview {
     pub target: Option<String>,
     pub merged: Option<bool>,
     pub default_branch: bool,
+    #[serde(default)]
+    pub protection_unknown: bool,
     pub count: u64,
     pub more: bool,
     pub files: Vec<String>,
@@ -647,6 +668,8 @@ pub struct CompanionWorkspace {
     pub may_sync: bool,
     #[serde(default)]
     pub may_rewrite: bool,
+    #[serde(default)]
+    pub may_overwrite: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

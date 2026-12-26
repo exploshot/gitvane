@@ -32,7 +32,7 @@ fn commit(repository: &Repository, path: &str, message: &str) -> Oid {
     test_support::commit_index(repository, message, &signature())
 }
 
-fn remote_repository() -> common::Fixture {
+pub(crate) fn remote_repository() -> common::Fixture {
     let remote = common::repository();
     test_support::write_and_stage(&remote.repo, REMOTE_FILE, REMOTE_FIRST);
     let unrelated_root =
@@ -41,7 +41,7 @@ fn remote_repository() -> common::Fixture {
     remote
 }
 
-fn submodule_repository(remote: &common::Fixture) -> common::Fixture {
+pub(crate) fn submodule_repository(remote: &common::Fixture) -> common::Fixture {
     let parent = common::repository();
     let url = remote.path.to_str().unwrap();
     let mut submodule = parent.repo.submodule(url, Path::new(SUBMODULE_PATH), true).unwrap();

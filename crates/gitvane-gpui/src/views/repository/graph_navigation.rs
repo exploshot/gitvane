@@ -9,6 +9,10 @@ impl RepositoryView {
         shell_directory: &Path,
         cx: &mut Context<Self>,
     ) {
+        if matches!(self.state, RepositoryState::Loading) {
+            self.pending_terminal_link = Some((link, shell_directory.to_path_buf()));
+            return;
+        }
         match link {
             TerminalLinkKind::CommitId(sha) => self.reveal_commit(&sha, cx),
             TerminalLinkKind::FilePath { path, line, .. } => {

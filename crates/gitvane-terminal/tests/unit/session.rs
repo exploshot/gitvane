@@ -33,6 +33,7 @@ mod lifecycle {
                 ("PS2".into(), std::ffi::OsString::new()),
             ],
             shell: None,
+            agent_folder: Default::default(),
         }
     }
 
@@ -366,6 +367,18 @@ mod lifecycle {
             assert_eq!(error.code(), "terminal_invalid_grid_size");
             assert_eq!(error.class(), shared_errors::ErrorClass::InvalidInput);
         }
+    }
+
+    #[test]
+    fn an_agent_folder_starts_a_shell_only_with_the_host_run_permission() {
+        let directory = scratch();
+        let folder = directory.path().join(git_engine::AGENT_WORKTREE_DIRECTORY).join("host");
+        std::fs::create_dir_all(&folder).unwrap();
+        let refused = Session::spawn_resolved(request(&folder), shell()).err().expect("refused");
+        assert_eq!(refused.code(), "terminal_directory_unavailable");
+        let mut permitted = request(&folder);
+        permitted.agent_folder = super::AgentFolderAccess::HostRun;
+        Session::spawn_resolved(permitted, shell()).expect("host run folder").close();
     }
 
     #[test]
@@ -898,6 +911,7 @@ mod crash_checks {
                     ("PS1".into(), std::ffi::OsString::new()),
                 ],
                 shell: None,
+                agent_folder: Default::default(),
             },
             crate::shell::ResolvedShell { executable: "/bin/sh".into(), arg0: "sh".into() },
         )

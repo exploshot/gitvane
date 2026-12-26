@@ -41,6 +41,8 @@ mod commit_index;
 mod commit_index_layout_migration;
 #[path = "../commit_node_cache.rs"]
 mod commit_node_cache;
+#[path = "../companion_stored_numbers.rs"]
+mod companion_stored_numbers;
 #[path = "../confirmed_lfs_address.rs"]
 mod confirmed_lfs_address;
 #[path = "../dependency_inventory_cache.rs"]
@@ -233,6 +235,8 @@ mod sql_support;
 mod sql_types;
 #[path = "../sql_worker.rs"]
 mod sql_worker;
+#[path = "../stack_landings.rs"]
+mod stack_landings;
 #[path = "../stack_resolution.rs"]
 mod stack_resolution;
 #[path = "../team_spaces.rs"]

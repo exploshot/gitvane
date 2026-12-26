@@ -38,6 +38,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::UnixStream;
 use tokio::sync::watch;
+use workspace_runtime::release_local::ReleaseJobs;
 use workspace_runtime::{
     agent_leases::parse_agent_lease_id,
     agent_run_remote::{AgentRunOperation, AgentRunResult},
@@ -1483,6 +1484,16 @@ impl Local {
         owned_path_string(&canonical)
     }
 
+    pub(crate) fn release_jobs(&self) -> shared_errors::Result<ReleaseJobs> {
+        Ok(ReleaseJobs {
+            scope: self.scope(),
+            scheduler: Arc::new(self.scheduler.clone()),
+            gate: Arc::clone(&self.gate),
+            vault: Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
+            data_dir: workspace_runtime::app_data::app_data_dir()?,
+        })
+    }
+
     pub fn scope(&self) -> Arc<RepositoryScope> {
         Arc::clone(&self.scope)
     }
@@ -1690,7 +1701,7 @@ impl Local {
         Ok((response.result.into_team_document_sync()?, response.warning))
     }
 
-    fn default_credentials(&self) -> Arc<dyn git_engine::CredentialSource> {
+    pub(crate) fn default_credentials(&self) -> Arc<dyn git_engine::CredentialSource> {
         gitvane_core::stack_submission_session::linked_repository_source(
             Box::new(|| Ok(Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?))),
             self.common_directory.clone(),

@@ -1,0 +1,314 @@
+use shared_errors::ReleaseRejection;
+use shared_types::TAG_REF_PREFIX;
+use shared_types::agent_runtime::IsolationClass;
+use shared_types::branch_integration::BranchIntegrationRequest;
+use shared_types::flow::{FlowDefinition, FlowExecution, FlowExecutionState};
+use shared_types::release_flow::{
+    PromotionChange, ReleaseAction, ReleaseEffect, ReleaseObject, ReleasePreview, ReleaseTagState,
+};
+use workspace_runtime::release_service::command_digest;
+
+use crate::copy;
+
+const SHORT_OID_CHARACTERS: usize = 8;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReleaseSubject {
+    New { flow_id: String, version: u32 },
+    Continue { id: String, revision: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReleaseStartAction {
+    Preview,
+    Approve,
+    Close,
+    Continue(String),
+    OpenConflict(String),
+    OpenPullRequest(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseStepRow {
+    pub title: String,
+    pub details: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct ReleaseStartModel {
+    subject: Option<ReleaseSubject>,
+    path: String,
+    tag: String,
+    preview: Option<(ReleasePreview, String)>,
+    steps: Vec<ReleaseStepRow>,
+    loading: bool,
+}
+
+impl ReleaseStartModel {
+    pub fn subject(&self) -> Option<&ReleaseSubject> {
+        self.subject.as_ref()
+    }
+
+    pub fn open(&mut self, subject: ReleaseSubject, path: String) {
+        *self = Self { subject: Some(subject), path, ..Self::default() };
+    }
+
+    pub fn close(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.subject.is_some()
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+
+    pub fn tag(&self) -> &str {
+        &self.tag
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn names_tag(&self) -> bool {
+        matches!(self.subject, Some(ReleaseSubject::New { .. }))
+    }
+
+    pub fn set_tag(&mut self, tag: String) {
+        self.tag = tag;
+        self.preview = None;
+        self.steps.clear();
+    }
+
+    pub fn set_path(&mut self, path: String) {
+        if self.names_tag() && self.path != path {
+            self.path = path;
+            self.set_tag(self.tag.clone());
+        }
+    }
+
+    pub fn tag_name(&self) -> Option<String> {
+        let tag = self.tag.trim();
+        (!tag.is_empty()).then(|| tag.to_owned())
+    }
+
+    pub fn begin_load(&mut self) -> Option<(ReleaseSubject, String, Option<String>)> {
+        if self.loading {
+            return None;
+        }
+        let subject = self.subject.clone()?;
+        self.loading = true;
+        Some((subject, self.path.clone(), self.tag_name()))
+    }
+
+    pub fn begin_approval(&mut self) -> Option<(ReleaseSubject, String, Vec<String>)> {
+        if !self.can_approve() {
+            return None;
+        }
+        let subject = self.subject.clone()?;
+        let (preview, digest) = self.preview.as_ref()?;
+        let commands = preview
+            .plan
+            .steps
+            .iter()
+            .filter_map(|step| match &step.action {
+                ReleaseAction::Command { command, .. } => Some(command_digest(command)),
+                _ => None,
+            })
+            .collect();
+        let digest = digest.clone();
+        self.loading = true;
+        Some((subject, digest, commands))
+    }
+
+    pub fn finish_load(&mut self) {
+        self.loading = false;
+    }
+
+    pub fn receive(
+        &mut self,
+        preview: ReleasePreview,
+        digest: String,
+        definition: Option<&FlowDefinition>,
+    ) {
+        if self.tag.is_empty()
+            && let Some(tag) = &preview.suggested_tag
+        {
+            self.tag.clone_from(tag);
+        }
+        self.steps = step_rows(&preview, definition);
+        self.preview = Some((preview, digest));
+    }
+
+    pub fn steps(&self) -> &[ReleaseStepRow] {
+        &self.steps
+    }
+
+    pub fn blocks(&self) -> Vec<String> {
+        self.preview
+            .iter()
+            .flat_map(|(preview, _)| &preview.blocks)
+            .map(|block| block.reason.to_string())
+            .collect()
+    }
+
+    pub fn notices(&self) -> Vec<String> {
+        let mut lines: Vec<String> = self
+            .preview
+            .iter()
+            .flat_map(|(preview, _)| &preview.notices)
+            .map(|notice| notice.reason.to_string())
+            .collect();
+        if !lines.is_empty() {
+            let hint = if self.tags_server_commit() {
+                copy::RELEASE_REPLACED_HINT
+            } else {
+                copy::RELEASE_REPLACED_KEPT_HINT
+            };
+            lines.push(hint.to_owned());
+        }
+        lines
+    }
+
+    fn tags_server_commit(&self) -> bool {
+        self.preview.iter().any(|(preview, _)| {
+            let on_server = |after: &ReleaseObject| {
+                preview.notices.iter().any(|notice| {
+                    matches!(&notice.reason, ReleaseRejection::TargetReplaced { found, .. }
+                        if matches!(after, ReleaseObject::Known(oid) if oid == found))
+                })
+            };
+            preview.plan.steps.iter().any(|step| {
+                matches!(&step.action, ReleaseAction::Push { refs, .. }
+                if refs.iter().any(|pushed| pushed.ref_name.starts_with(TAG_REF_PREFIX)
+                    && (pushed.replaces.is_some() || on_server(&pushed.after))))
+            })
+        })
+    }
+
+    pub fn can_approve(&self) -> bool {
+        !self.loading && self.preview.as_ref().is_some_and(|(preview, _)| preview.blocks.is_empty())
+    }
+}
+
+fn step_rows(preview: &ReleasePreview, definition: Option<&FlowDefinition>) -> Vec<ReleaseStepRow> {
+    preview
+        .plan
+        .steps
+        .iter()
+        .map(|step| {
+            let title = definition
+                .and_then(|definition| definition.nodes.iter().find(|node| node.id == step.node_id))
+                .map_or_else(|| step.node_id.clone(), |node| node.label.clone());
+            let mut details = action_lines(&step.action);
+            for list in preview.commits.iter().filter(|list| list.node_id == step.node_id) {
+                details.push(copy::release_commits(&list.ref_name, list.total));
+                details.extend(
+                    list.commits
+                        .iter()
+                        .map(|commit| format!("{} {}", short(&commit.oid), commit.summary)),
+                );
+            }
+            ReleaseStepRow { title, details }
+        })
+        .collect()
+}
+
+fn action_lines(action: &ReleaseAction) -> Vec<String> {
+    match action {
+        ReleaseAction::Fetch { address } => {
+            vec![copy::release_fetch(&address.remote, &address.shown_url)]
+        }
+        ReleaseAction::Promote { source_ref, target_ref, change, source_move, .. } => {
+            let mut lines = vec![copy::release_promote(source_ref, target_ref)];
+            if let Some(moved) = source_move {
+                let from = moved.before.as_deref().map(short);
+                lines.push(copy::release_source_move(source_ref, from));
+            }
+            match change {
+                PromotionChange::Nothing {} => lines.push(copy::RELEASE_NOTHING.to_owned()),
+                PromotionChange::FastForward { commits } => {
+                    lines.push(copy::labelled(copy::FLOW_RELEASE_FAST_FORWARD_ONLY, commits));
+                }
+                PromotionChange::Merge { commits, .. } => {
+                    lines.push(copy::labelled(copy::FLOW_RELEASE_MERGE_COMMIT, commits));
+                }
+                PromotionChange::Conflict { paths, omitted, .. } => {
+                    lines.push(copy::RELEASE_CONFLICT.to_owned());
+                    lines.extend(paths.iter().cloned());
+                    if *omitted > 0 {
+                        lines.push(copy::labelled(copy::RELEASE_MORE_PATHS, omitted));
+                    }
+                }
+            }
+            lines
+        }
+        ReleaseAction::Tag { name, target, message, state } => {
+            let mut lines = vec![copy::release_tag(name, &object(target))];
+            lines.extend(message.iter().flat_map(|text| text.lines()).map(copy::release_quoted));
+            match state {
+                ReleaseTagState::Create {} => {}
+                ReleaseTagState::KeepLocal { object } => {
+                    lines.push(copy::labelled(copy::RELEASE_TAG_EXISTS, short(object)));
+                }
+            }
+            lines
+        }
+        ReleaseAction::Push { address, refs, hook } => {
+            let mut lines = vec![copy::release_push(&address.remote, &address.shown_url)];
+            for pushed in refs {
+                let before = pushed.before.as_deref().map(short);
+                let after = object(&pushed.after);
+                lines.push(match &pushed.found {
+                    Some(found) => copy::release_on_server(&pushed.ref_name, &short(found)),
+                    None => {
+                        copy::release_pushed_ref(&pushed.ref_name, before, &after, pushed.commits)
+                    }
+                });
+                if let Some(old) = &pushed.replaces {
+                    lines.push(copy::release_replaces_tag(&short(old)));
+                }
+            }
+            if hook.is_some() {
+                lines.push(copy::RELEASE_HOOK.to_owned());
+            }
+            lines
+        }
+        ReleaseAction::Command { command, commit, isolation, timeout_secs } => {
+            let place = match isolation {
+                IsolationClass::MicroVm => copy::RELEASE_IN_MICRO_VM,
+                IsolationClass::Host => copy::RELEASE_ON_THIS_COMPUTER,
+            };
+            let mut lines =
+                vec![copy::release_command(&object(commit), *timeout_secs), place.to_owned()];
+            lines.extend(command.lines().map(copy::release_quoted));
+            lines.push(copy::labelled(copy::RELEASE_DIGEST, command_digest(command)));
+            lines
+        }
+        ReleaseAction::Undecided {} => vec![copy::RELEASE_UNDECIDED.to_owned()],
+    }
+}
+
+fn object(value: &ReleaseObject) -> String {
+    match value {
+        ReleaseObject::Known(oid) => short(oid),
+        ReleaseObject::ProducedBy(node) => copy::labelled(copy::RELEASE_RESULT_OF, node),
+    }
+}
+
+fn short(oid: &str) -> String {
+    oid.chars().take(SHORT_OID_CHARACTERS).collect()
+}
+
+pub fn release_conflict(execution: &FlowExecution) -> Option<BranchIntegrationRequest> {
+    if execution.state != FlowExecutionState::Unavailable {
+        return None;
+    }
+    match &execution.release.as_deref()?.results.last()?.effect {
+        ReleaseEffect::ConflictOpened { session, .. } => Some(session.as_ref().clone()),
+        _ => None,
+    }
+}

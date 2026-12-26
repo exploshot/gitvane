@@ -50,6 +50,19 @@ pub fn push_address_digest(
         .map_err(|error| git_err(PUSH, error))
 }
 
+pub fn fetch_address_digest(
+    repo_path: &str,
+    remote_name: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<String, Error> {
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    let address =
+        effective_remote_url(&repo, repo_path, remote_name, environment, RemoteIntent::Fetch)?;
+    git2::Oid::hash_object(git2::ObjectType::Blob, address.as_bytes())
+        .map(|oid| oid.to_string())
+        .map_err(|error| git_err(PUSH, error))
+}
+
 pub fn publish_push_target(
     repo_path: &str,
     remote_name: Option<&str>,
@@ -227,6 +240,7 @@ fn push_target(
         source_branch: format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"),
         destination_branch: branch_push_ref(&destination),
         expected_remote_oid: None,
+        expected_address_digest: None,
         skip_lfs_push: false,
         no_verify: false,
         lfs_allowed: Vec::new(),

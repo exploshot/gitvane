@@ -11,6 +11,7 @@ use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
 };
 use shared_types::flow::{FlowNodeType, FlowPackage};
+use shared_types::release_flow::ReleaseRun;
 use shared_types::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
 };
@@ -1065,6 +1066,7 @@ fn initialize_and_list_match_the_clap_tree() {
     let mut tree = Vec::new();
     leaf_names(&Cli::command(), &mut Vec::new(), &mut tree);
     let exclusions = [
+        "split",
         "split.create",
         "bisect.stop",
         "bisect.run",
@@ -1310,8 +1312,10 @@ fn initialize_and_list_match_the_clap_tree() {
         "stack.submit-recover",
         "stack.land",
         "stack.land-recover",
+        "stack.land-forget",
         "stack.bind-provider",
         "account.set-aside-sign-ins",
+        "flow.run.release",
         "repo.recent.set",
         "repo.recent.remove",
         "repo.recent.relocate",
@@ -2065,6 +2069,54 @@ async fn mcp_refuses_to_start_or_resume_a_flow_that_runs_antigravity() {
         let message = envelope["message"].as_str().expect("message");
         assert!(message.contains("cannot choose Antigravity"), "{name}: {reply}");
     }
+}
+
+#[tokio::test]
+async fn mcp_refuses_every_drive_of_a_release() {
+    let fixture = common::repository();
+    let root = fixture.temp.path().join("release-flow-data");
+    let sql = store::open_app_sql_store(&root).expect("flow store");
+    let mut definition = workspace_runtime::flows::release_definition();
+    definition.id = "refused-release".to_owned();
+    let execution_id =
+        shared_types::agent_runtime::AgentRunId::generate().expect("execution id").to_hex();
+    let package = FlowPackage {
+        repository_path: fixture.path.to_str().expect("repository path").to_owned(),
+        title: "Release".to_owned(),
+        brief: "Release".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: None,
+        multiplan_approval: None,
+    };
+    sql.create_flow(definition.clone()).await.expect("flow");
+    workspace_runtime::flow_library::save_version(&sql, definition.id.clone())
+        .await
+        .expect("version");
+    let run = ReleaseRun { tag_name: None, approvals: Vec::new(), results: Vec::new() };
+    let execution = workspace_runtime::flow_execution::start_release(
+        execution_id.clone(),
+        1,
+        definition,
+        package,
+        run,
+        1,
+    )
+    .expect("execution");
+    sql.admit_flow_execution(execution, false, |_| Ok(())).await.expect("saved execution");
+    sql.close().await.expect("closed store");
+    drop(sql);
+    let mut server = Server::start_with_data_dir(&fixture.path, &root);
+    let drive = json!({"id": execution_id, "revision": 0});
+    let mut refused = 0;
+    for name in ["flow.stop", "flow.run.stop", "flow.run.resume"] {
+        let reply = call_tool(&mut server, 4400 + refused, name, drive.clone());
+        let envelope = &reply["result"]["structuredContent"];
+        assert_failure(envelope, "validation", "invalid_input");
+        let message = envelope["message"].as_str().expect("message");
+        assert!(message.contains("approve a release"), "{name}: {reply}");
+        refused += 1;
+    }
+    assert_eq!(refused, 3);
 }
 
 #[test]

@@ -69,6 +69,9 @@ pub type HeadState = (Option<String>, Option<String>);
     deny_unknown_fields
 )]
 pub enum MutationOperation {
+    PromoteBranch {
+        request: shared_types::release_flow::PromoteBranchRequest,
+    },
     StoreLfsObject {
         blob_oid: String,
         part: Option<shared_types::LfsPart>,
@@ -477,6 +480,7 @@ pub enum MutationOperation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum MutationResult {
+    PromoteBranch(Box<shared_types::release_flow::PromoteBranchOutcome>),
     StoreLfsObject(bool),
     FillLfsPointers(usize),
     Undo(shared_types::UndoOutcome),
@@ -764,6 +768,7 @@ impl MutationOperation {
             Self::RenameBranch { .. } => "rename_branch",
             Self::SetBranchUpstream { .. } => "set_branch_upstream",
             Self::PreparePullRequestBranch { .. } => "prepare_pull_request_branch",
+            Self::PromoteBranch { .. } => "promote_branch",
             Self::FastForwardBranch { .. } => "fast_forward_branch",
             Self::AddRemote { .. } => "add_remote",
             Self::RemoveRemote { .. } => "remove_remote",
@@ -889,6 +894,7 @@ impl MutationResult {
         into_delete_branch => DeleteBranch: (),
         into_set_branch_upstream => SetBranchUpstream: (),
         into_prepare_pull_request_branch => PreparePullRequestBranch: shared_types::PullRequestBranch,
+        into_promote_branch => PromoteBranch: Box<shared_types::release_flow::PromoteBranchOutcome>,
         into_fast_forward_branch => FastForwardBranch: BranchFastForwardOutcome,
         into_rename_branch => RenameBranch: (),
         into_add_remote => AddRemote: git_engine::RemoteMutationOutcome,
@@ -1030,6 +1036,7 @@ impl MutationResult {
                     Self::PreparePullRequestBranch(_),
                     MutationOperation::PreparePullRequestBranch { .. }
                 )
+                | (Self::PromoteBranch(_), MutationOperation::PromoteBranch { .. })
                 | (Self::FastForwardBranch(_), MutationOperation::FastForwardBranch { .. })
                 | (Self::AddRemote(_), MutationOperation::AddRemote { .. })
                 | (Self::RemoveRemote(_), MutationOperation::RemoveRemote { .. })
@@ -2073,6 +2080,10 @@ fn dispatch_mutation(
         MutationOperation::PreparePullRequestBranch { request } => {
             git_engine::prepare_pull_request_branch(path, &request)
                 .map(MutationResult::PreparePullRequestBranch)
+        }
+        MutationOperation::PromoteBranch { request } => {
+            git_engine::promote_branch(path, &request, environment)
+                .map(|outcome| MutationResult::PromoteBranch(Box::new(outcome)))
         }
         MutationOperation::FastForwardBranch { request } => {
             git_engine::fast_forward_branch(path, &request).map(MutationResult::FastForwardBranch)

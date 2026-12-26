@@ -36,6 +36,8 @@ pub use discard::DiscardRejection;
 mod branch_upstream;
 mod conflict_agent;
 mod flow;
+mod release;
+pub use release::ReleaseRejection;
 mod insight_unavailability;
 mod local_review;
 mod multiplan;
@@ -738,6 +740,8 @@ pub enum Error {
     AgentRunHostStop { process: i32 },
     #[error("{reason}")]
     Flow { reason: FlowRejection },
+    #[error("release stopped: {reason}")]
+    Release { reason: ReleaseRejection },
     #[error("{reason}")]
     Multiplan { reason: MultiplanRejection },
     #[error("{reason}")]

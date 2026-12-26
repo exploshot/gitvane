@@ -410,13 +410,17 @@ where
     }
 }
 
-struct ScopedFlowCheckGate {
+pub(crate) struct ScopedFlowCheckGate {
     scope: Arc<RepositoryScope>,
     repository_path: String,
     admission: Option<Arc<RepositoryAdmission>>,
 }
 
 impl ScopedFlowCheckGate {
+    pub(crate) fn new(scope: Arc<RepositoryScope>, repository_path: String) -> Self {
+        Self { scope, repository_path, admission: None }
+    }
+
     fn with_repository<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
         let path = Path::new(&self.repository_path);
         let admission = match &self.admission {
@@ -1551,6 +1555,13 @@ impl FlowNodeRunner for LiveFlowRunner {
             progress.ensure_active()?;
             self.check_repository(execution)?;
             match node.kind {
+                FlowNodeType::ReleaseFetch
+                | FlowNodeType::ReleasePromote
+                | FlowNodeType::ReleaseTag
+                | FlowNodeType::ReleasePush
+                | FlowNodeType::ReleaseCommand => {
+                    Err(Error::Flow { reason: FlowRejection::ReleaseNotAvailableHere })
+                }
                 FlowNodeType::AgentsPlan => self.plan(execution, progress).await,
                 FlowNodeType::AgentsRun => self.run_authors(node, execution, progress).await,
                 FlowNodeType::AgentsReview => self.review(execution, progress).await,

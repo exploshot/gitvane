@@ -187,6 +187,7 @@ pub enum CompanionCapability {
     ChangeRepository,
     SyncRepository,
     RewriteRepository,
+    OverwriteRemote,
     StartAgents,
 }
 
@@ -206,6 +207,7 @@ impl From<CoreCapability> for CompanionCapability {
             CoreCapability::ChangeRepository => Self::ChangeRepository,
             CoreCapability::SyncRepository => Self::SyncRepository,
             CoreCapability::RewriteRepository => Self::RewriteRepository,
+            CoreCapability::OverwriteRemote => Self::OverwriteRemote,
             CoreCapability::StartAgents => Self::StartAgents,
         }
     }
@@ -1848,6 +1850,7 @@ pub struct CompanionRewritePreview {
     pub target: Option<String>,
     pub merged: Option<bool>,
     pub default_branch: bool,
+    pub protection_unknown: bool,
     pub count: u64,
     pub more: bool,
     pub files: Vec<String>,
@@ -1870,6 +1873,7 @@ impl From<CoreRewritePreview> for CompanionRewritePreview {
             target: preview.target,
             merged: preview.merged,
             default_branch: preview.default_branch,
+            protection_unknown: preview.protection_unknown,
             count: preview.count,
             more: preview.more,
             files: preview.files,
@@ -1952,6 +1956,7 @@ pub struct CompanionWorkspace {
     pub may_change: bool,
     pub may_sync: bool,
     pub may_rewrite: bool,
+    pub may_overwrite: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -1997,6 +2002,7 @@ impl From<CoreWorkspace> for CompanionWorkspace {
             may_change: workspace.may_change,
             may_sync: workspace.may_sync,
             may_rewrite: workspace.may_rewrite,
+            may_overwrite: workspace.may_overwrite,
             blocker: workspace.blocker.map(|blocker| match blocker {
                 CoreWorkBlocker::OperationInProgress => CompanionWorkBlocker::OperationInProgress,
                 CoreWorkBlocker::DetachedHead => CompanionWorkBlocker::DetachedHead,

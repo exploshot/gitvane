@@ -325,7 +325,8 @@ private extension CompanionRepositoryWork {
         switch self {
         case .fetch, .pull, .push: .syncRepository
         case .stage, .unstage, .commit, .stash, .applyStash, .popStash, .switchBranch: .changeRepository
-        case .rewrite: .rewriteRepository
+        case .rewrite(let rewrite, _):
+            rewrite == .leasePush ? .overwriteRemote : .rewriteRepository
         }
     }
 }

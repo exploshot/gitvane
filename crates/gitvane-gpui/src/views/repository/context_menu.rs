@@ -67,7 +67,7 @@ impl RepositoryView {
             RepositoryState::Ready(data) if data.names_worktree(id) => {
                 match data.worktree_entry(id) {
                     Some((index, worktree)) => match ContextTarget::worktree(index, worktree) {
-                        Some(target) => Some(target),
+                        Some(target) => Some(self.management.limit_terminal(target)),
                         None => return,
                     },
                     None => None,
@@ -1015,6 +1015,9 @@ impl RepositoryView {
             }
             ContextEffect::OpenWorktreeTab(index) => {
                 self.management_action(ManagementAction::OpenWorktree(index), cx)
+            }
+            ContextEffect::OpenWorktreeTerminal(path) => {
+                cx.emit(RepositoryEvent::OpenTerminal(PathBuf::from(path)))
             }
             ContextEffect::RemoveWorktree { index, with_branch } => {
                 self.management_action(ManagementAction::Open(ManagementTab::Worktrees), cx);

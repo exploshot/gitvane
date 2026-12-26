@@ -111,6 +111,7 @@ pub fn not_discarded(new: usize, staged: usize, conflicted: usize) -> Option<Str
 }
 pub const MENU_INSPECT_WORKTREE: &str = "Inspect worktree";
 pub const MENU_OPEN_WORKTREE_TAB: &str = "Open worktree in new tab";
+pub const MENU_OPEN_WORKTREE_TERMINAL: &str = "Open terminal";
 pub const MENU_COMPARE_WORKTREE: &str = "Compare WIP with ref";
 pub const MENU_RUN_AGENT_HERE: &str = "Run agent here...";
 pub const MENU_REMOVE_WORKTREE: &str = "Remove worktree";

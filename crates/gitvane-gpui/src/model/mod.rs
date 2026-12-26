@@ -170,6 +170,7 @@ mod rebase;
 mod recency_cache;
 mod ref_folders;
 mod release;
+mod release_start;
 mod remote_host;
 mod remote_workers;
 mod repository;
@@ -425,7 +426,9 @@ pub use find::{FindState, next_hit};
 pub use flow_canvas::{
     DragOutcome, FlowCanvasSession, FlowPort, flow_card_height, flow_ports, flow_scene,
 };
-pub use flow_edits::{FLOW_NODE_KINDS, FlowStepper, StepperState, flow_kind_label, stepper_state};
+pub use flow_edits::{
+    FLOW_NODE_KINDS, FlowStepper, ReleaseField, StepperState, flow_kind_label, stepper_state,
+};
 pub use flow_library::{
     CanvasView, FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_name,
     flow_version_label,
@@ -565,6 +568,9 @@ pub use node_canvas::{
     minimap_frame, minimap_shown, route_bounds, step_target, visible_indices,
 };
 pub use pull_request_text_form::{PullRequestTextAction, PullRequestTextForm, TextTarget};
+pub use release_start::{
+    ReleaseStartAction, ReleaseStartModel, ReleaseStepRow, ReleaseSubject, release_conflict,
+};
 pub use undo::{UndoConfirmation, UndoModel, undo_request};
 
 pub use gitvane_core::stack_plan::PlanSeed;
@@ -735,8 +741,8 @@ pub use stack::{
     StackChip, StackCommitLine, StackEmpty, StackEntry, StackFold, StackGraphRow, StackGrid,
     StackInspector, StackLandDialog, StackLandLine, StackMode, StackModel, StackOutcome,
     StackOverviewGroup, StackPlan, StackPreviewGraph, StackRefusal, StackRestoreRow, StackSections,
-    StackTableRow, StackTitle, StackTrunkRow, import_issues, remote_stack_notice, stack_label,
-    submission_notice,
+    StackTableRow, StackTitle, StackTrunkRow, import_issues, landing_summary, remote_stack_notice,
+    stack_label, submission_notice,
 };
 pub use stack_lanes::stack_rails;
 pub use stack_operation::{AgentLane, AgentTrack, agent_entries};
@@ -753,9 +759,9 @@ pub use terminal_colors::{
     TerminalPaletteColors, terminal_color_hsla, terminal_color_rgb, terminal_palette_colors,
 };
 pub use terminal_tabs::{
-    TerminalEndReason, TerminalOpenRequest, TerminalPanelAction, TerminalTab, TerminalTabId,
-    TerminalTabStatus, TerminalTabs, take_whole_lines, terminal_line_for_row,
-    terminal_row_for_line,
+    AgentFolder, AgentFolders, TerminalEndReason, TerminalFolder, TerminalOpenRequest,
+    TerminalPanelAction, TerminalTab, TerminalTabId, TerminalTabStatus, TerminalTabs,
+    take_whole_lines, terminal_line_for_row, terminal_row_for_line,
 };
 pub use text_flow::{
     HOffset, RowHeights, TextFlow, WrappedText, char_count, columns_for, line_rows, wrapped_rows,

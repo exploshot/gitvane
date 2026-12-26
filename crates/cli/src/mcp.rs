@@ -269,6 +269,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "stack.submit-recover",
     "stack.land",
     "stack.land-recover",
+    "stack.land-forget",
     "stack.bind-provider",
     "lfs.download",
     "lfs.pull",
@@ -340,7 +341,8 @@ const EXCLUDED_REPOSITORY_TOOLS: [&str; 10] = [
     "repo.settings.show",
     "repo.settings.set",
 ];
-const EXCLUDED_OPERATOR_TOOLS: [&str; 18] = [
+const EXCLUDED_OPERATOR_TOOLS: [&str; 19] = [
+    "flow.run.release",
     "account.model",
     "account.gitvane",
     "account.set-aside-sign-ins",

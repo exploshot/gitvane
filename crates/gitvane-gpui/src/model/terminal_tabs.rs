@@ -1,9 +1,13 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use gitvane_terminal::{GridSize, Session, SessionChange, SessionEndReason, SpawnRequest};
+use gitvane_terminal::{
+    AgentFolderAccess, GridSize, Session, SessionChange, SessionEndReason, SpawnRequest,
+};
+use shared_types::IsolationClass;
 
 use crate::{copy, theme};
 
@@ -19,6 +23,59 @@ pub fn terminal_line_for_row(display_offset: usize, row: u16) -> i32 {
 
 pub fn terminal_row_for_line(display_offset: usize, line: i32) -> Option<u16> {
     u16::try_from(line + display_offset as i32).ok()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalFolder {
+    pub path: PathBuf,
+    pub programs: Vec<String>,
+}
+
+pub struct AgentFolder {
+    pub path: PathBuf,
+    pub isolation: IsolationClass,
+    pub working: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentFolders {
+    contained: BTreeMap<PathBuf, bool>,
+    working: BTreeSet<PathBuf>,
+}
+
+impl AgentFolders {
+    pub fn learn(&mut self, folders: impl IntoIterator<Item = AgentFolder>) {
+        self.working.clear();
+        for folder in folders {
+            if folder.working && folder.isolation == IsolationClass::Host {
+                self.working.insert(folder.path.clone());
+            }
+            *self.contained.entry(folder.path).or_insert(false) |=
+                folder.isolation == IsolationClass::MicroVm;
+        }
+    }
+
+    pub fn allows_terminal(&self, directory: &Path) -> bool {
+        match self.contained.get(directory) {
+            Some(contained) => !contained,
+            None => !directory
+                .components()
+                .any(|part| part.as_os_str() == git_engine::AGENT_WORKTREE_DIRECTORY),
+        }
+    }
+
+    pub fn access(&self, directory: &Path) -> Option<AgentFolderAccess> {
+        let resolved = std::fs::canonicalize(directory);
+        let refused = !self.allows_terminal(directory)
+            || resolved.as_ref().is_ok_and(|target| !self.allows_terminal(target));
+        let host = resolved.is_ok_and(|target| self.contained.get(&target) == Some(&false));
+        let granted = if host { AgentFolderAccess::HostRun } else { AgentFolderAccess::Refused };
+        (!refused).then_some(granted)
+    }
+
+    pub fn is_working(&self, directory: &Path) -> bool {
+        self.working.contains(directory)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -94,6 +151,7 @@ pub struct TerminalOpenRequest {
     pub descriptor_limit: Option<u64>,
     pub environment: Vec<(OsString, OsString)>,
     pub shell: Option<PathBuf>,
+    pub agent_folder: AgentFolderAccess,
 }
 
 fn default_tab_name(directory: &Path) -> String {
@@ -114,6 +172,7 @@ fn spawn(request: TerminalOpenRequest) -> (Option<Session>, TerminalTabStatus) {
         descriptor_limit: request.descriptor_limit,
         environment: request.environment,
         shell: request.shell,
+        agent_folder: request.agent_folder,
     };
     match Session::spawn(spawn_request) {
         Ok(session) => (Some(session), TerminalTabStatus::Running),
@@ -220,6 +279,13 @@ impl TerminalTabs {
 
     pub fn tab(&self, id: TerminalTabId) -> Option<&TerminalTab> {
         self.tabs.iter().find(|tab| tab.id == id)
+    }
+
+    pub fn in_directory(&self, directory: &Path) -> Option<TerminalTabId> {
+        let here = |tab: &&TerminalTab| {
+            tab.directory == directory && tab.status == TerminalTabStatus::Running
+        };
+        self.active().filter(here).or_else(|| self.tabs.iter().find(here)).map(TerminalTab::id)
     }
 
     fn position(&self, id: TerminalTabId) -> Option<usize> {

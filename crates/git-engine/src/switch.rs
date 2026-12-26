@@ -3,7 +3,7 @@ use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use git2::{ErrorCode, Oid, Repository, Status, StatusOptions, Statuses, Tree, Worktree};
+use git2::{ErrorCode, Oid, Repository, Status, StatusOptions, Tree, Worktree};
 use shared_errors::{Error, StashMutationRefusal, SwitchMutationContext, SwitchMutationRefusal};
 use shared_types::{
     CheckoutOutcome, CheckoutRequest, StashEntry, StashPopRequest, StashSaveRequest,

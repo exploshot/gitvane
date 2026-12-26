@@ -1289,8 +1289,12 @@ impl ProviderReviewModel {
     }
 
     pub fn local_comment_refusal(&self, error: &Error, paths: &[&str]) -> Option<String> {
+        let cause = match error {
+            Error::Dispatch { source, .. } => source.as_ref(),
+            other => other,
+        };
         let refused = matches!(
-            error,
+            cause,
             Error::ProviderRefused { status_code: UNPROCESSABLE_STATUS, .. }
                 | Error::ProviderResponse { status_code: UNPROCESSABLE_STATUS, .. }
         );

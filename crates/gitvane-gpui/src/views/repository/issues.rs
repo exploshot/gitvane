@@ -437,6 +437,7 @@ impl RepositoryView {
                 error,
                 Error::Authentication { .. }
                     | Error::ProviderPermissionDenied { .. }
+                    | Error::ProviderSignOnRequired { .. }
                     | Error::ProviderResponse { status_code: 401 | 403, .. }
             )
         {

@@ -598,6 +598,7 @@ define_error_codes! {
     Error::ReviewDraftCleanupIncomplete { .. } => "review_draft_cleanup_incomplete", Conflict,
     Error::Authentication { .. } | Error::SshKeyRejected { .. } => "authentication", Credential,
     Error::ProviderPermissionDenied { .. } => "provider_permission_denied", Refused,
+    Error::ProviderSignOnRequired { .. } => "provider_sign_on_required", Refused,
     Error::Transport { cause: TransportCause::Dns, .. } => "transport_dns", Transport,
     Error::Transport { cause: TransportCause::Unreachable, .. } => "transport_unreachable", Transport,
     Error::Transport { cause: TransportCause::ConnectionRefused, .. } => "transport_connection_refused", Transport,

@@ -1,6 +1,7 @@
 use crate::GlobalArgs;
 use crate::commands::transport::TokenArgs;
 use crate::data_dir;
+use crate::interrupted;
 use crate::reply::{Failure, expect_read, result_mismatch};
 use agents::{LeaseService, SystemLeaseClock};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError, HostFailure};
@@ -225,6 +226,23 @@ impl PathDisplay {
             relative.push(component.as_os_str());
         }
         owned_path_string(&relative)
+    }
+}
+
+fn announce_reach(operation: &TransportOperation) {
+    match operation {
+        TransportOperation::Push { .. }
+        | TransportOperation::PushRefspec { .. }
+        | TransportOperation::PushSubtree { .. }
+        | TransportOperation::DeleteRemoteBranch { .. } => interrupted::reaching(interrupted::PUSH),
+        TransportOperation::Fetch { .. }
+        | TransportOperation::Pull { .. }
+        | TransportOperation::PullWithChanges { .. }
+        | TransportOperation::PullAbortingConflicts { .. }
+        | TransportOperation::PullSubtree { .. }
+        | TransportOperation::AddSubtree { .. }
+        | TransportOperation::UpdateSubmodule { .. } => interrupted::reaching(interrupted::FETCH),
+        TransportOperation::RemoteTip { .. } | TransportOperation::TeamDocumentSync { .. } => {}
     }
 }
 
@@ -1001,6 +1019,7 @@ impl Target {
         operation: TransportOperation,
         token: &TokenArgs,
     ) -> Result<TransportResponse, Failure> {
+        announce_reach(&operation);
         match self {
             Self::Local(local) => local.transport(operation, token).await,
             Self::Remote(remote) => {

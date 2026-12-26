@@ -1113,7 +1113,9 @@ fn jira_list_failure(error: &Error) -> Result<TrackerIssueListFailure, Error> {
         Error::Authentication { .. } | Error::MissingCredential { .. } => {
             TrackerIssueListFailure::SignInRequired
         }
-        Error::ProviderPermissionDenied { .. } => TrackerIssueListFailure::PermissionDenied,
+        Error::ProviderPermissionDenied { .. } | Error::ProviderSignOnRequired { .. } => {
+            TrackerIssueListFailure::PermissionDenied
+        }
         Error::RateLimited { .. } => TrackerIssueListFailure::RateLimited {
             retry_after_seconds: providers::transport::tracker::rate_limit_seconds(error)?
                 .ok_or_else(|| invalid("Jira rate limit was not classified"))?,

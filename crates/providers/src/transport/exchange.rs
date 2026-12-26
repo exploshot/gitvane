@@ -22,6 +22,11 @@ const POST_COMMIT_FAULT_PREFIX: &str = "; post-commit fault: ";
 const TRANSPORT_OPERATION: &str = "transport";
 const REFUSED_MARKER: &str = "connection refused";
 const REQUEST_TOO_LARGE: &str = "provider request exceeds its size limit";
+const GITHUB_SSO_HEADER: &str = "x-github-sso";
+const GITHUB_SSO_REQUIRED: &str = "required;";
+const GITHUB_SSO_ADDRESS: &str = "url=";
+const GITHUB_HOST: &str = "github.com";
+const SECURE_SCHEME: &str = "https";
 
 impl ApiClient {
     pub(super) async fn request(
@@ -379,6 +384,9 @@ impl ApiClient {
         response: &HttpResponse,
         call: SpendCall,
     ) -> Result<()> {
+        if let Some(refusal) = self.sign_on_refusal(response) {
+            return Err(refusal);
+        }
         let provider = self.scope().instance().kind().label().to_owned();
         match classify_response(response.status, &response.headers, &response.body) {
             Some(ConnectionFailure::Authorization) => {
@@ -404,10 +412,35 @@ impl ApiClient {
         response: &HttpResponse,
         call: SpendCall,
     ) -> Result<()> {
+        if let Some(refusal) = self.sign_on_refusal(response) {
+            return Err(refusal);
+        }
         match classify_response(response.status, &response.headers, &response.body) {
             Some(failure) => Err(self.failure_error(call, url, response, failure)),
             None => Ok(()),
         }
+    }
+
+    fn sign_on_refusal(&self, response: &HttpResponse) -> Option<Error> {
+        (response.status == StatusCode::FORBIDDEN)
+            .then(|| self.sign_on_demand(&response.headers))
+            .flatten()
+    }
+
+    pub(super) fn sign_on_demand(&self, headers: &HeaderMap) -> Option<Error> {
+        let instance = self.scope().instance();
+        if instance.kind() != ProviderKind::GitHub {
+            return None;
+        }
+        let demand = headers
+            .get(GITHUB_SSO_HEADER)
+            .and_then(|value| value.to_str().ok())?
+            .strip_prefix(GITHUB_SSO_REQUIRED)?;
+        let url = demand
+            .trim()
+            .strip_prefix(GITHUB_SSO_ADDRESS)
+            .and_then(|address| trusted_address(address, instance.web_origin().host()));
+        Some(Error::ProviderSignOnRequired { provider: instance.kind().label().to_owned(), url })
     }
 
     pub(super) fn response_reset_at(&self, headers: &HeaderMap) -> Result<Option<i64>> {
@@ -449,6 +482,16 @@ impl ApiClient {
             Err(error) => error,
         }
     }
+}
+
+fn trusted_address(address: &str, connected_host: &str) -> Option<String> {
+    let url = Url::parse(address).ok()?;
+    let trusted = url.scheme() == SECURE_SCHEME
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.host_str().is_some_and(|host| host == GITHUB_HOST || host == connected_host);
+    trusted.then(|| url.into())
 }
 
 pub(super) fn refused(error: Error, delivery: WriteDelivery) -> RefusedCall {

@@ -142,6 +142,7 @@ pub(crate) type Checkpoint<'a> = &'a dyn Fn() -> Result<(), Error>;
 thread_local! {
     static CANCELLATION: RefCell<Option<Cancellation>> = const { RefCell::new(None) };
     static FINISHING: Cell<bool> = const { Cell::new(false) };
+    static REQUIRED_FILTER_FAILED: Cell<bool> = const { Cell::new(false) };
 }
 
 pub type Cancellation = Rc<dyn Fn() -> Result<(), Error>>;
@@ -231,8 +232,8 @@ pub(crate) fn filtered_statuses<'repo>(
     operation: &'static str,
     options: &mut StatusOptions,
 ) -> Result<Statuses<'repo>, Error> {
-    with_clean_filters(repo, GitEnvironmentPolicy::ScrubInherited, || {
-        repo.statuses(Some(options)).map_err(|error| git_err(operation, error))
+    comparing_edits(repo, GitEnvironmentPolicy::ScrubInherited, || {
+        repo.statuses(Some(&mut *options)).map_err(|error| git_err(operation, error))
     })
 }
 
@@ -243,12 +244,27 @@ pub(crate) fn worktree_differs(
     index: Option<&Index>,
     options: &mut DiffOptions,
 ) -> Result<bool, Error> {
-    with_clean_filters(repo, environment, || {
+    comparing_edits(repo, environment, || {
         let diff = repo
-            .diff_index_to_workdir(index, Some(options))
+            .diff_index_to_workdir(index, Some(&mut *options))
             .map_err(|error| git_err(operation, error))?;
         Ok(diff.deltas().next().is_some())
     })
+}
+
+// A failed required filter counts its files as edited. See NGG-4426.
+pub(crate) fn comparing_edits<T>(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    mut compare: impl FnMut() -> Result<T, Error>,
+) -> Result<T, Error> {
+    match with_clean_filters(repo, environment, &mut compare) {
+        Err(_) if REQUIRED_FILTER_FAILED.get() => {
+            cancellation()?;
+            compare()
+        }
+        compared => compared,
+    }
 }
 
 pub(crate) fn with_filters<T>(
@@ -268,6 +284,7 @@ pub(crate) fn with_filter_session<T>(
     checkpoint: Checkpoint<'_>,
     run: impl FnOnce(&FilterSession<'_>) -> Result<T, Error>,
 ) -> Result<T, Error> {
+    REQUIRED_FILTER_FAILED.set(false);
     let config = crate::git_environment::readable_repo_config(repo, OPERATION)?;
     let limits = Limits {
         checkpoint,
@@ -473,11 +490,14 @@ impl Driver {
         match filtered {
             Ok(content) => Ok(Some(content)),
             Err(Failure::Filter(_)) if !self.required => Ok(None),
-            Err(failure) => Err(git2::Error::from_str(&format!(
-                "{action} filter '{}' failed: {}",
-                self.name,
-                failure.reason()
-            ))),
+            Err(failure) => {
+                REQUIRED_FILTER_FAILED.set(true);
+                Err(git2::Error::from_str(&format!(
+                    "{action} filter '{}' failed: {}",
+                    self.name,
+                    failure.reason()
+                )))
+            }
         }
     }
 }

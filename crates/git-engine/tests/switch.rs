@@ -2,9 +2,10 @@
 
 use std::path::Path;
 
-use shared_errors::{Error, SwitchMutationRefusal};
+use shared_errors::{Error, StashMutationRefusal, SwitchMutationRefusal};
 use shared_types::{
-    SwitchChangesChoice, SwitchReturnStatus, SwitchWithChangesOutcome, SwitchWithChangesRequest,
+    StashSaveRequest, SwitchChangesChoice, SwitchReturnStatus, SwitchWithChangesOutcome,
+    SwitchWithChangesRequest,
 };
 use test_support::{git, write_file};
 
@@ -644,4 +645,38 @@ fn a_plain_merge_keeps_unrelated_local_changes() {
         assert_eq!(git(fixture.path(), &["diff", "--name-only"]), NOTES);
         assert_eq!(fixture.stashes().len(), 0);
     }
+}
+
+#[test]
+fn a_file_left_out_by_the_sparse_patterns_is_not_a_deleted_file() {
+    let fixture = Fixture::new();
+    let root = fixture.path();
+    let left_out = root.join(NOTES);
+    git(root, &["config", "core.sparseCheckout", "true"]);
+    write_file(root, ".git/info/sparse-checkout", format!("/*\n!/{NOTES}\n"));
+    git(root, &["update-index", "--skip-worktree", NOTES]);
+    std::fs::remove_file(&left_out).expect("leave the file out");
+    let path = root.to_str().expect("UTF-8 repository");
+
+    assert!(!git_engine::has_tracked_changes(path).expect("clean check"));
+    let stash = git_engine::save_stash(
+        path,
+        &StashSaveRequest {
+            message: None,
+            include_untracked: false,
+            keep_index: false,
+            paths: Vec::new(),
+        },
+    );
+    assert!(
+        matches!(
+            stash,
+            Err(Error::StashMutationRefused { reason: StashMutationRefusal::NoLocalChanges, .. })
+        ),
+        "{stash:?}"
+    );
+    fixture.switch(TARGET, SwitchChangesChoice::Unspecified, false).expect("a clean switch");
+
+    assert!(!left_out.exists());
+    assert_eq!(std::fs::read_to_string(root.join(FILE)).expect("switched file"), "target\n");
 }

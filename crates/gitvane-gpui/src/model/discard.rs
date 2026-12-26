@@ -57,6 +57,22 @@ fn without_backup(
                 ..request
             },
         },
+        MutationOperation::AbortMerge { expected, discard, keep_changes, .. } => {
+            MutationOperation::AbortMerge {
+                expected,
+                discard,
+                keep_changes,
+                confirm_without_backup: true,
+                confirmed_unsaved_paths: confirmed_unsaved_paths.to_vec(),
+            }
+        }
+        MutationOperation::AbortNativeRebase { keep_changes, .. } => {
+            MutationOperation::AbortNativeRebase {
+                keep_changes,
+                confirm_without_backup: true,
+                confirmed_unsaved_paths: confirmed_unsaved_paths.to_vec(),
+            }
+        }
         other => other,
     }
 }
@@ -79,9 +95,15 @@ fn keeping_changes(operations: &[MutationOperation]) -> Vec<MutationOperation> {
                 confirmed_unsaved_paths,
                 keep_changes: true,
             },
-            MutationOperation::AbortNativeRebase { .. } => {
-                MutationOperation::AbortNativeRebase { keep_changes: true }
-            }
+            MutationOperation::AbortNativeRebase {
+                confirm_without_backup,
+                confirmed_unsaved_paths,
+                ..
+            } => MutationOperation::AbortNativeRebase {
+                keep_changes: true,
+                confirm_without_backup,
+                confirmed_unsaved_paths,
+            },
             other => other,
         })
         .collect()

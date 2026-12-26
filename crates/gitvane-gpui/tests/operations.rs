@@ -241,7 +241,11 @@ fn in_progress_actions_map_to_the_matching_operation() {
             ) | (
                 OperationKind::Rebase,
                 OperationAction::Abort,
-                MutationOperation::AbortNativeRebase { keep_changes: false },
+                MutationOperation::AbortNativeRebase {
+                    keep_changes: false,
+                    confirm_without_backup: false,
+                    confirmed_unsaved_paths: Vec::new(),
+                },
             ) | (
                 OperationKind::CherryPick,
                 OperationAction::Continue,

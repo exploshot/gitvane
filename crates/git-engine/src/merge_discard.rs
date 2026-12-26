@@ -38,10 +38,10 @@ pub(crate) fn discard_merge(
         return Err(Error::Validation { reason: NOT_IN_MERGE.to_owned() });
     }
     let saved = has_merge_autostash(&repo)?;
-    let merged = untouched_merge_paths(&mut repo)?;
+    let merged = untouched_merge_paths(&mut repo, environment)?;
     let head_tree = repo.head().and_then(|head| head.peel_to_tree()).map_err(git_error)?;
     let (mut workdir_paths, mut staged_paths) =
-        reset_hard_affected_paths(&repo, &head_tree, &head_tree)?;
+        reset_hard_affected_paths(&repo, environment, &head_tree, &head_tree)?;
     workdir_paths.retain(|path| !merged.contains(path));
     staged_paths.retain(|path| !merged.contains(path));
     let mut after = Files::new();
@@ -91,7 +91,10 @@ pub(crate) fn discard_merge(
     Ok(outcome)
 }
 
-pub(crate) fn untouched_merge_paths(repo: &mut Repository) -> Result<PathSet, Error> {
+pub(crate) fn untouched_merge_paths(
+    repo: &mut Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<PathSet, Error> {
     let mut heads = Vec::new();
     repo.mergehead_foreach(|oid| {
         heads.push(*oid);
@@ -131,9 +134,11 @@ pub(crate) fn untouched_merge_paths(repo: &mut Repository) -> Result<PathSet, Er
     }
     let mut no_write = DiffOptions::new();
     no_write.update_index(false);
-    let edited = diff_paths(
-        &repo.diff_index_to_workdir(Some(&index), Some(&mut no_write)).map_err(git_error)?,
-    );
+    let repo_ref: &Repository = repo;
+    let edited =
+        diff_paths(&crate::external_filter::comparing_edits(repo_ref, environment, || {
+            repo_ref.diff_index_to_workdir(Some(&index), Some(&mut no_write)).map_err(git_error)
+        })?);
     let resized = resized_paths(repo, &index)?;
     let marked = marked_changes(repo, &index)?;
     merged.retain(|path| ![&edited, &resized, &marked].iter().any(|paths| paths.contains(path)));

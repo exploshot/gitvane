@@ -743,7 +743,11 @@ impl RepositoryJob {
             .session
             .mutate_checked(
                 self.path.clone(),
-                MutationOperation::AbortNativeRebase { keep_changes: false },
+                MutationOperation::AbortNativeRebase {
+                    keep_changes: true,
+                    confirm_without_backup: false,
+                    confirmed_unsaved_paths: Vec::new(),
+                },
                 Some(PHONE_COMMAND_LIMIT),
                 || Ok(()),
             )

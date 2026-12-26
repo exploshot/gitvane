@@ -346,6 +346,11 @@ pub(crate) fn reuse_recorded_resolutions(
     }
     match tree_switch::with_exact_names(repo, || rerere::run(repo, policy)) {
         Ok(messages) => {
+            if !messages.is_empty() {
+                let paths: Vec<Vec<u8>> =
+                    merge.conflicts.iter().map(|conflict| conflict.path.clone()).collect();
+                crate::sequence_state::record_automatic_resolutions(repo, policy, &paths)?;
+            }
             for message in messages {
                 tracing::info!(%message, "rerere");
             }

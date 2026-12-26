@@ -266,6 +266,7 @@ async fn integrate(target: &Target, request: BranchIntegrationRequest) -> Result
                 head_oid: request.expected_source_oid.clone(),
             },
             Some(&request.source_ref),
+            false,
             true,
         )
         .await?;

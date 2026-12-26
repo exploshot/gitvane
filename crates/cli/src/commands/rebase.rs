@@ -1,4 +1,4 @@
-use super::git::warn_rewrite;
+use super::git::warn_rewrite_of;
 use crate::commands::revision::resolve_revision;
 use crate::parse_text;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
@@ -37,6 +37,7 @@ const NATIVE_CONTINUE_TEXT: &str = "Rebase completed at";
 const NATIVE_SKIP_TEXT: &str = "Rebase advanced to";
 const KEEP_CHANGES_HELP: &str =
     "Abort although changes made by hand are lost, and keep them with the discarded changes";
+const CONFIRM_WITHOUT_BACKUP_HELP: &str = "Abort even though not every change can be saved";
 const NATIVE_ABORT_TEXT: &str = "Rebase aborted at";
 const LEGACY_SKIP_UNSUPPORTED: &str = "skip requires a paused native rebase";
 
@@ -69,6 +70,8 @@ pub enum RebaseCommand {
     Abort {
         #[arg(long, help = KEEP_CHANGES_HELP)]
         keep_changes: bool,
+        #[arg(long, requires = "keep_changes", help = CONFIRM_WITHOUT_BACKUP_HELP)]
+        confirm_without_backup: bool,
     },
     #[command(about = RECOVERIES_ABOUT)]
     Recoveries,
@@ -83,7 +86,9 @@ pub async fn run(command: RebaseCommand, target: &Target) -> Result<Output, Fail
         }
         RebaseCommand::Continue => continue_rebase(target).await,
         RebaseCommand::Skip => skip_rebase(target).await,
-        RebaseCommand::Abort { keep_changes } => abort_rebase(target, keep_changes).await,
+        RebaseCommand::Abort { keep_changes, confirm_without_backup } => {
+            abort_rebase(target, keep_changes, confirm_without_backup).await
+        }
         RebaseCommand::Recoveries => recoveries(target).await,
     }
 }
@@ -122,7 +127,7 @@ async fn run_rebase(
         upstream_oid: Some(upstream_oid.clone()),
         head_oid: expected_head_oid.clone(),
     };
-    warn_rewrite(target, operation, yes).await?;
+    warn_rewrite_of(target, operation, None, true, yes).await?;
     let result = target
         .mutate(MutationOperation::RunNativeRebase {
             upstream_oid,
@@ -182,9 +187,19 @@ async fn continue_rebase(target: &Target) -> Result<Output, Failure> {
     Output::new(CONTINUE_COMMAND, &result, text)
 }
 
-async fn abort_rebase(target: &Target, keep_changes: bool) -> Result<Output, Failure> {
+async fn abort_rebase(
+    target: &Target,
+    keep_changes: bool,
+    confirm_without_backup: bool,
+) -> Result<Output, Failure> {
     let Some(pause) = paused(target, ABORT_COMMAND).await? else {
-        let result = target.mutate(MutationOperation::AbortNativeRebase { keep_changes }).await?;
+        let result = target
+            .mutate(MutationOperation::AbortNativeRebase {
+                keep_changes,
+                confirm_without_backup,
+                confirmed_unsaved_paths: Vec::new(),
+            })
+            .await?;
         expect_mutation!(&result, AbortNativeRebase(outcome), ABORT_COMMAND);
         let text = format!("{NATIVE_ABORT_TEXT} {}\n", outcome.commit_oid);
         return Output::new(ABORT_COMMAND, &result, text);

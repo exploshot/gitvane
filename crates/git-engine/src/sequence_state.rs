@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
@@ -29,6 +29,7 @@ const MAX_RECOVERY_PATH_CHARS: usize = 200;
 const HAND_CHANGES_OPERATION: &str = "changes_by_hand";
 const AUTO_MERGE_REF: &str = "AUTO_MERGE";
 const INDEX_STAGE_MASK: u16 = 0x3000;
+const SKIP_WORKTREE_FLAG: u16 = 0x4000;
 const IN_THE_WAY_OPERATION: &str = "changes_in_the_way";
 const IN_THE_WAY: &str = "commit or stash first: local changes are in the way";
 
@@ -112,6 +113,56 @@ pub(crate) fn changes_in_the_way(
         .then(|| format!("{IN_THE_WAY}{}", render_conflict_location(&blocking))))
 }
 
+// Resolutions GitVane wrote itself join AUTO_MERGE, so they do not count as
+// changed by hand. NGG-4427.
+pub(crate) fn record_automatic_resolutions(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    paths: &[Vec<u8>],
+) -> Result<(), Error> {
+    let failed = |error| git_err(HAND_CHANGES_OPERATION, error);
+    let automatic = match repo.refname_to_id(AUTO_MERGE_REF) {
+        Ok(tree) => repo.find_tree(tree).map_err(failed)?,
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(()),
+        Err(error) => return Err(failed(error)),
+    };
+    let Some(workdir) = repo.workdir() else {
+        return Ok(());
+    };
+    let index = repo.index().map_err(failed)?;
+    let mut recorded = Index::new_ext(repo.object_format()).map_err(failed)?;
+    recorded.read_tree(&automatic).map_err(failed)?;
+    for path in paths {
+        let native = Path::new(OsStr::from_bytes(path));
+        if let Some(entry) = index.get_path(native, 0) {
+            recorded.add(&entry).map_err(failed)?;
+        } else if let Some(mut entry) = recorded.get_path(native, 0) {
+            let content = match std::fs::read(workdir.join(native)) {
+                Ok(content) => content,
+                Err(error) if is_absent(&error) => continue,
+                Err(error) => {
+                    let detail = error.to_string();
+                    return Err(Error::Git { operation: HAND_CHANGES_OPERATION, detail });
+                }
+            };
+            let mut writer = repo.blob_writer(Some(native)).map_err(failed)?;
+            writer.write_all(&content).map_err(|error| Error::Git {
+                operation: HAND_CHANGES_OPERATION,
+                detail: error.to_string(),
+            })?;
+            entry.id = writer.commit().map_err(failed)?;
+            recorded.add(&entry).map_err(failed)?;
+        }
+    }
+    let tree = recorded.write_tree_to(repo).map_err(failed)?;
+    crate::operation_state::write_worktree_ref(
+        repo,
+        environment,
+        crate::operation_state::WorktreeRef::AutoMerge,
+        tree,
+    )
+}
+
 // What an abort would lose: files that no longer hold what the merge or the
 // picked commit left there. See NGG-4427.
 pub(crate) fn changed_by_hand(
@@ -127,7 +178,7 @@ pub(crate) fn changed_by_hand(
     };
     let untouched = match automatic {
         None if !every_edit_is_lost => {
-            let mut untouched = crate::merge_discard::untouched_merge_paths(repo)?;
+            let mut untouched = crate::merge_discard::untouched_merge_paths(repo, environment)?;
             let path = repo.path().to_string_lossy().into_owned();
             let resolved = crate::merge::structurally_resolved_merge_paths(&path)?;
             untouched.extend(resolved.into_iter().map(String::into_bytes));
@@ -180,16 +231,27 @@ pub(crate) fn changed_by_hand(
     candidates.retain(|path| {
         let native = Path::new(OsStr::from_bytes(path));
         let held = |index: &Index| index.get_path(native, 0).map(|entry| (entry.id, entry.mode));
-        edited.contains(path) || (!unmerged.contains(path) && held(&index) != held(&expected))
+        let outside_cone = index
+            .get_path(native, 0)
+            .is_some_and(|entry| entry.flags_extended & SKIP_WORKTREE_FLAG != 0);
+        (edited.contains(path) && !outside_cone)
+            || (!unmerged.contains(path) && held(&index) != held(&expected))
     });
     Ok(candidates)
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AbortChoice {
+    pub keep_changes: bool,
+    pub confirm_without_backup: bool,
+    pub confirmed_unsaved_paths: Vec<String>,
 }
 
 // The files are saved with the discarded changes before the abort runs.
 pub(crate) fn abort_keeping<T>(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
-    keep_changes: bool,
+    choice: &AbortChoice,
     operation: DiscardOperation,
     changed: &BTreeSet<Vec<u8>>,
     target: &Tree<'_>,
@@ -198,7 +260,7 @@ pub(crate) fn abort_keeping<T>(
     if changed.is_empty() {
         return abort().map(|value| (value, DiscardCaptureOutcome::default()));
     }
-    if !keep_changes {
+    if !choice.keep_changes {
         let paths = changed.iter().map(|path| String::from_utf8_lossy(path).into_owned());
         let reason = DiscardRejection::ChangesByHand { paths: paths.collect() };
         return Err(Error::Discard { reason });
@@ -216,8 +278,8 @@ pub(crate) fn abort_keeping<T>(
         staged_paths: changed.clone(),
         after,
         environment,
-        confirm_without_backup: false,
-        confirmed_unsaved_paths: Vec::new(),
+        confirm_without_backup: choice.confirm_without_backup,
+        confirmed_unsaved_paths: choice.confirmed_unsaved_paths.clone(),
     };
     capture_around(repo, request, abort)
 }

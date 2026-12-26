@@ -53,6 +53,7 @@ const HEAD: &str = "HEAD";
 const DETACHED: &str = "detached HEAD";
 const LABEL_PREFIX: &str = "refs/rewritten/";
 const HEAD_BEFORE: &str = "gitvane-head-before";
+const APPLY_DIRECTORY: &str = "rebase-apply";
 const APPLY_ORIGIN: &str = "gitvane-apply-origin";
 const FINISHED_MARKER: &str = "gitvane-finished";
 const ALREADY_FINISHED: &str = "the rebase is already finished; continue to close it";
@@ -148,7 +149,7 @@ pub(crate) fn start(
     };
     commits.retain(|oid| !dropped.contains(oid));
     let files = StateDirectory::open(repo, DIRECTORY);
-    if files.exists() || StateDirectory::open(repo, "rebase-apply").exists() {
+    if files.exists() || StateDirectory::open(repo, APPLY_DIRECTORY).exists() {
         return Err(Error::RebaseInProgress);
     }
     hook(repo, policy, HookName::PreRebase, vec![request.upstream.to_string().into()], None, true)?;
@@ -228,20 +229,21 @@ pub(crate) fn resume(
     action: &str,
 ) -> Result<(), Error> {
     let change = OpenChange::begin(OPERATION)?;
-    if StateDirectory::open(repo, "rebase-apply").exists() {
+    for (directory, from) in
+        [(DIRECTORY, AutostashFile::Rebase), (APPLY_DIRECTORY, AutostashFile::ApplyRebase)]
+    {
+        if StateDirectory::open(repo, directory).read(FINISHED_MARKER)?.is_some() {
+            finish_cleanup(repo, policy, directory, from)?;
+            change.complete();
+            return Ok(());
+        }
+    }
+    if StateDirectory::open(repo, APPLY_DIRECTORY).exists() {
         import_apply_session(repo, policy)?;
     }
     let files = StateDirectory::open(repo, DIRECTORY);
     if !files.exists() {
         return Err(failure("no paused rebase"));
-    }
-    if files.read(FINISHED_MARKER)?.is_some() {
-        // NGG-4248 / NGG-4423: finish() already ran before an earlier crash;
-        // redo only the autostash-and-remove tail below, not the stop
-        // checks meant for a step still in progress.
-        finish_cleanup(repo, policy, DIRECTORY, AutostashFile::Rebase)?;
-        change.complete();
-        return Ok(());
     }
     {
         let session = Session { repo, policy, files, action: action.to_owned() };
@@ -264,7 +266,7 @@ pub(crate) fn abort(
     action: &str,
 ) -> Result<(), Error> {
     let directory =
-        if StateDirectory::open(repo, DIRECTORY).exists() { DIRECTORY } else { "rebase-apply" };
+        if StateDirectory::open(repo, DIRECTORY).exists() { DIRECTORY } else { APPLY_DIRECTORY };
     let files = StateDirectory::open(repo, directory);
     let original = read_oid(&files, "orig-head")?;
     let name = read_text(&files, "head-name")?;
@@ -274,7 +276,7 @@ pub(crate) fn abort(
         if head(repo)? != original {
             return Err(failure(ALREADY_FINISHED));
         }
-        return end_abort(repo, policy, directory, from);
+        return finish_cleanup(repo, policy, directory, from);
     }
     if head_name(repo)? == name && head(repo)? == original && files.read("autostash")?.is_none() {
         // NGG-4248 review C L5: a failed exec can dirty the tree before any
@@ -307,25 +309,16 @@ pub(crate) fn abort(
     )?;
     session.cleanup_labels()?;
     remove_worktree_ref(repo, policy, WorktreeRef::RebaseHead)?;
+    remove_branch_state(session.repo, policy)?;
     session.files.write(FINISHED_MARKER, b"")?;
     drop(session);
-    end_abort(repo, policy, directory, from)?;
+    finish_cleanup(repo, policy, directory, from)?;
     change.complete();
     Ok(())
 }
 
-fn end_abort(
-    repo: &mut Repository,
-    policy: GitEnvironmentPolicy,
-    directory: &str,
-    from: AutostashFile,
-) -> Result<(), Error> {
-    remove_branch_state(repo, policy)?;
-    finish_cleanup(repo, policy, directory, from)
-}
-
 fn import_apply_session(repo: &Repository, policy: GitEnvironmentPolicy) -> Result<(), Error> {
-    let source = StateDirectory::open(repo, "rebase-apply");
+    let source = StateDirectory::open(repo, APPLY_DIRECTORY);
     let target = StateDirectory::open(repo, DIRECTORY);
     if target.exists() {
         // A crash between finishing this import and removing the source can

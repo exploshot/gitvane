@@ -578,7 +578,11 @@ pub fn finish_plan(
             (MutationOperation::SkipNativeRebase {}, copy::JOB_SKIPPING, copy::SKIP_FAILED)
         }
         (OperationKind::Rebase, OperationAction::Abort) => (
-            MutationOperation::AbortNativeRebase { keep_changes: false },
+            MutationOperation::AbortNativeRebase {
+                keep_changes: false,
+                confirm_without_backup: false,
+                confirmed_unsaved_paths: Vec::new(),
+            },
             copy::JOB_ABORTING,
             copy::ABORT_FAILED,
         ),

@@ -163,7 +163,7 @@ pub(super) fn read_bounded_bisect_file(
 pub(super) fn log_without_last_answer(
     repo: &Repository,
     terms: &BisectTerms,
-) -> Result<Vec<u8>, Error> {
+) -> Result<(Vec<u8>, usize), Error> {
     let log = read_bounded_bisect_file(repo, BISECT_LOG_FILE, BISECT_LOG_MAX_BYTES)?
         .ok_or(Error::Bisect { reason: BisectRejection::NotRunning })?;
     let mut lines: Vec<&[u8]> = log.split_inclusive(|&byte| byte == b'\n').collect();
@@ -181,7 +181,8 @@ pub(super) fn log_without_last_answer(
     }) {
         lines.pop();
     }
-    Ok(lines.concat())
+    let kept = lines.iter().map(|line| line.len()).sum();
+    Ok((log, kept))
 }
 
 pub(super) fn logged_mark(line: &[u8]) -> Option<(&str, Oid)> {

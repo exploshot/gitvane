@@ -1000,6 +1000,48 @@ fn saving_compares_filtered_files_before_their_attributes_are_reset() {
     assert_eq!(saved_in(&stash, &fixture.repository, "data.low").unwrap(), "mine\n");
 }
 
+// see NGG-4426
+#[test]
+fn saving_leaves_an_untouched_filtered_file_on_disk() {
+    let fixture = Fixture::new();
+    let root = fixture.directory.path();
+    let mut config = fixture.repository.config().unwrap();
+    config.set_str("filter.lower.clean", "tr '[:upper:]' '[:lower:]'").unwrap();
+    config.set_str("filter.lower.smudge", "tr '[:lower:]' '[:upper:]'").unwrap();
+    test_support::write_and_stage(&fixture.repository, ".gitattributes", "*.low filter=lower\n");
+    test_support::write_and_stage(&fixture.repository, "data.low", "MINE\n");
+    commit(&fixture.repository, "data");
+    write_file(root, "data.low", "MINE\n");
+
+    let error = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::StashMutationRefused { reason: StashMutationRefusal::NoLocalChanges, .. }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(disk(&fixture, "data.low"), "MINE\n");
+}
+
+#[test]
+fn saving_finds_nothing_in_an_only_smudged_lfs_file() {
+    let fixture = Fixture::new();
+    crate::common::lfs_smudged::commit_smudged(&fixture.repository, "data.bin");
+
+    let error = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::StashMutationRefused { reason: StashMutationRefusal::NoLocalChanges, .. }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(disk(&fixture, "data.bin"), crate::common::lfs_smudged::CONTENT);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn saving_takes_an_untracked_file_whose_name_is_stored_decomposed() {

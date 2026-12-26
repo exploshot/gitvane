@@ -7,6 +7,7 @@ use shared_errors::{Error, NestedReason};
 
 use crate::{
     credentials::SCHEME_SEPARATOR,
+    external_filter::filtered_statuses,
     ref_prefixes::REMOTE_BRANCH_REF_PREFIX,
     remote_guard::is_scp_like_remote_url,
     remotes::filesystem_remote_path,
@@ -178,7 +179,7 @@ fn index_differs_from_head(repo: &Repository) -> Result<bool, Error> {
 fn checkout_statuses(repo: &Repository) -> Result<Statuses<'_>, Error> {
     let mut options = StatusOptions::new();
     options.include_untracked(true).recurse_untracked_dirs(true).update_index(false);
-    repo.statuses(Some(&mut options)).map_err(|error| git_err(REMOVE_OPERATION, error))
+    filtered_statuses(repo, REMOVE_OPERATION, &mut options)
 }
 
 fn surviving_module(

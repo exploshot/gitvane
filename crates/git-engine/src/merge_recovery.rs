@@ -15,7 +15,7 @@ use shared_types::{
 
 use crate::conflicts::{ConflictPathsError, conflicted_index_paths};
 use crate::repository::{git_err, open_repository};
-use crate::sequence_state::{abort_keeping, changed_by_hand};
+use crate::sequence_state::{AbortChoice, abort_keeping, changed_by_hand};
 use crate::{GitEnvironmentPolicy, StructuralPolicy};
 
 const STATE_REVERT: &str = "revert";
@@ -90,7 +90,7 @@ pub fn abort_merge_recovery(
     repo_path: &str,
     expected: &MergeRecoveryToken,
     environment: GitEnvironmentPolicy,
-    keep_changes: bool,
+    choice: &AbortChoice,
 ) -> Result<MergeOutcome, Error> {
     let mut repo = require_session(repo_path, expected)?;
     refuse_unrelated_staged(&repo, expected, &[])?;
@@ -100,7 +100,7 @@ pub fn abort_merge_recovery(
     let (mut outcome, discard) = abort_keeping(
         &repo,
         environment,
-        keep_changes,
+        choice,
         DiscardOperation::Merge,
         &changed,
         &head,

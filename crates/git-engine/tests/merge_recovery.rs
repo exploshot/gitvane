@@ -1,7 +1,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use git_engine::{GitEnvironmentPolicy, StructuralPolicy};
+use git_engine::{AbortChoice, GitEnvironmentPolicy, StructuralPolicy};
 use git2::{Oid, Repository, RepositoryState, WorktreeAddOptions, build::CheckoutBuilder};
 use shared_errors::{CommitCause, DiscardRejection, Error, MergeRecoveryRejection};
 use shared_types::{
@@ -235,8 +235,13 @@ fn lane_merge_abort_preserves_unrelated_unstaged_and_untracked_changes() {
     let session = fixture.token();
     std::fs::write(fixture.path.join(KEEP), USER_EDIT).unwrap();
     std::fs::write(fixture.path.join(UNTRACKED), USER_EDIT).unwrap();
-    let outcome =
-        git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT, false).unwrap();
+    let outcome = git_engine::abort_merge_recovery(
+        fixture.path(),
+        &session,
+        ENVIRONMENT,
+        &AbortChoice::default(),
+    )
+    .unwrap();
     assert!(matches!(outcome.status, MergeStatus::Aborted));
     assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.ours));
     assert_eq!(fixture.repo.state(), RepositoryState::Clean);
@@ -255,7 +260,12 @@ fn unrelated_staged_refusal(resume: bool) {
     let result = if resume {
         git_engine::resume_merge(fixture.path(), &session, &[], None, ENVIRONMENT, POLICY)
     } else {
-        git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT, false)
+        git_engine::abort_merge_recovery(
+            fixture.path(),
+            &session,
+            ENVIRONMENT,
+            &AbortChoice::default(),
+        )
     };
     let Error::MergeRecovery { reason: MergeRecoveryRejection::UnrelatedStagedChanges { paths } } =
         result.unwrap_err()
@@ -314,7 +324,12 @@ fn assert_stale_both(fixture: &Fixture, session: &MergeRecoveryToken) {
     let index_before = std::fs::read(fixture.repo.path().join("index")).unwrap();
     assert!(!index_before.is_empty());
     for result in [
-        git_engine::abort_merge_recovery(fixture.path(), session, ENVIRONMENT, false),
+        git_engine::abort_merge_recovery(
+            fixture.path(),
+            session,
+            ENVIRONMENT,
+            &AbortChoice::default(),
+        ),
         git_engine::resume_merge(fixture.path(), session, &[], None, ENVIRONMENT, POLICY),
         git_engine::resume_merge(
             fixture.path(),
@@ -357,7 +372,12 @@ fn lane_merge_recovery_refuses_foreign_operation_markers() {
             let result = if resume {
                 git_engine::resume_merge(fixture.path(), &session, &[], None, ENVIRONMENT, POLICY)
             } else {
-                git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT, false)
+                git_engine::abort_merge_recovery(
+                    fixture.path(),
+                    &session,
+                    ENVIRONMENT,
+                    &AbortChoice::default(),
+                )
             };
             assert!(matches!(
                 result,
@@ -379,7 +399,13 @@ fn lane_merge_recovery_refuses_foreign_operation_markers() {
 fn lane_merge_abort_preserves_changes_present_before_merge_start() {
     let fixture = fixture_with_preexisting_changes(true);
     let session = fixture.token();
-    git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT, false).unwrap();
+    git_engine::abort_merge_recovery(
+        fixture.path(),
+        &session,
+        ENVIRONMENT,
+        &AbortChoice::default(),
+    )
+    .unwrap();
     assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.ours));
     assert_eq!(fixture.repo.state(), RepositoryState::Clean);
     assert_eq!(std::fs::read_to_string(fixture.path.join(CONFLICT)).unwrap(), ORIGINAL);
@@ -401,7 +427,12 @@ fn lane_merge_discard_can_be_restored_from_the_ledger() {
     assert!(fixture.path.join(SOURCE_SIDE).exists());
     fixture.stage(KEEP);
     std::fs::write(fixture.path.join(KEEP), NOT_UPTODATE_EDIT).unwrap();
-    let refused = git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT, false);
+    let refused = git_engine::abort_merge_recovery(
+        fixture.path(),
+        &session,
+        ENVIRONMENT,
+        &AbortChoice::default(),
+    );
     assert!(matches!(
         refused,
         Err(Error::MergeRecovery { reason: MergeRecoveryRejection::UnrelatedStagedChanges { .. } })
@@ -525,7 +556,12 @@ fn a_hand_resolved_file_is_restorable_after_abort() {
     let session = fixture.token();
     std::fs::write(fixture.path.join(CONFLICT), USER_EDIT).unwrap();
 
-    let refused = git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT, false);
+    let refused = git_engine::abort_merge_recovery(
+        fixture.path(),
+        &session,
+        ENVIRONMENT,
+        &AbortChoice::default(),
+    );
 
     let Err(Error::Discard { reason: DiscardRejection::ChangesByHand { paths } }) = refused else {
         panic!("the abort must name the edited file: {refused:?}");
@@ -533,7 +569,8 @@ fn a_hand_resolved_file_is_restorable_after_abort() {
     assert_eq!(paths, [CONFLICT]);
     assert_eq!(fixture.repo.state(), RepositoryState::Merge);
     let outcome =
-        git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT, true).unwrap();
+        git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT, &keeping())
+            .unwrap();
     assert_eq!(fixture.repo.state(), RepositoryState::Clean);
     assert_eq!(std::fs::read_to_string(fixture.path.join(CONFLICT)).unwrap(), ORIGINAL);
     let id = outcome.discard.discard_id.unwrap();
@@ -548,7 +585,12 @@ fn a_chosen_side_is_a_change_by_hand_and_an_untouched_merge_is_none() {
     let session = fixture.token();
     fixture.resolve();
 
-    let refused = git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT, false);
+    let refused = git_engine::abort_merge_recovery(
+        fixture.path(),
+        &session,
+        ENVIRONMENT,
+        &AbortChoice::default(),
+    );
 
     assert!(matches!(
         refused,
@@ -557,8 +599,65 @@ fn a_chosen_side_is_a_change_by_hand_and_an_untouched_merge_is_none() {
 
     let untouched = self::fixture();
     let session = untouched.token();
-    let outcome =
-        git_engine::abort_merge_recovery(untouched.path(), &session, ENVIRONMENT, false).unwrap();
+    let outcome = git_engine::abort_merge_recovery(
+        untouched.path(),
+        &session,
+        ENVIRONMENT,
+        &AbortChoice::default(),
+    )
+    .unwrap();
     assert_eq!(outcome.discard.discard_id, None);
     assert!(git_engine::list_discards(untouched.path()).unwrap().entries.is_empty());
+}
+
+fn keeping() -> AbortChoice {
+    AbortChoice { keep_changes: true, ..AbortChoice::default() }
+}
+
+#[test]
+fn an_abort_goes_on_without_a_backup_once_confirmed() {
+    let fixture = fixture();
+    let session = fixture.token();
+    let oversized = vec![b'a'; (MAX_FILE_BYTES + 1) as usize];
+    std::fs::write(fixture.path.join(CONFLICT), &oversized).unwrap();
+
+    let refused =
+        git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT, &keeping());
+
+    let Err(Error::Discard { reason: DiscardRejection::SaveRequired { paths, .. } }) = refused
+    else {
+        panic!("an unsavable file must ask first: {refused:?}");
+    };
+    let confirmed =
+        AbortChoice { confirm_without_backup: true, confirmed_unsaved_paths: paths, ..keeping() };
+    git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT, &confirmed).unwrap();
+    assert_eq!(fixture.repo.state(), RepositoryState::Clean);
+    assert_eq!(std::fs::read_to_string(fixture.path.join(CONFLICT)).unwrap(), ORIGINAL);
+}
+
+#[test]
+fn a_recorded_resolution_is_no_change_by_hand() {
+    let (directory, repo) = test_support::repository();
+    let root = directory.path();
+    let path = root.to_str().unwrap();
+    test_support::git(root, &["config", "user.name", "Recovery Fixture"]);
+    test_support::git(root, &["config", "user.email", "recovery@example.invalid"]);
+    test_support::git(root, &["config", "rerere.enabled", "true"]);
+    commit_file(&repo, CONFLICT, "base\n");
+    test_support::git(root, &["checkout", "-qb", "source"]);
+    commit_file(&repo, CONFLICT, "theirs\n");
+    test_support::git(root, &["checkout", "-q", "-"]);
+    commit_file(&repo, CONFLICT, ORIGINAL);
+    let stopped = test_support::git_command(root).args(["merge", "source"]).output().unwrap();
+    assert!(!stopped.status.success());
+    std::fs::write(root.join(CONFLICT), USER_EDIT).unwrap();
+    test_support::git(root, &["commit", "-qam", "resolved"]);
+    test_support::git(root, &["reset", "-q", "--hard", "HEAD~1"]);
+
+    git_engine::start_merge(path, "source", false, None, ENVIRONMENT, POLICY).unwrap();
+
+    assert_eq!(std::fs::read_to_string(root.join(CONFLICT)).unwrap(), USER_EDIT);
+    let state = git_engine::merge_recovery_state(path).unwrap();
+    let session = state.session().unwrap();
+    git_engine::abort_merge_recovery(path, session, ENVIRONMENT, &AbortChoice::default()).unwrap();
 }

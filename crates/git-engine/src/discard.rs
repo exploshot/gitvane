@@ -22,7 +22,9 @@ use shared_types::{
 
 use crate::checkout_filters::recovery_path;
 use crate::commit::is_intent_to_add;
-use crate::external_filter::{commit_index, with_clean_filters};
+use crate::external_filter::{
+    commit_index, comparing_edits, filtered_statuses, with_clean_filters,
+};
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::merge_cleanup::is_hidden;
 use crate::path_identity::encode;
@@ -299,7 +301,7 @@ pub(crate) fn changed_from(
     if compared.is_empty() {
         return Ok(BTreeSet::new());
     }
-    with_clean_filters(repo, GitEnvironmentPolicy::ScrubInherited, || {
+    comparing_edits(repo, GitEnvironmentPolicy::ScrubInherited, || {
         repo.diff_index_to_workdir(Some(&compared), Some(&mut options))
             .map(|diff| diff_paths(&diff))
             .map_err(git_error)
@@ -744,7 +746,7 @@ pub(crate) fn capture_removed_worktree(
     workdir_paths.extend(marked_changes(source, &index)?);
     let mut options = git2::StatusOptions::new();
     options.include_untracked(true).recurse_untracked_dirs(true).update_index(false);
-    for entry in source.statuses(Some(&mut options)).map_err(git_error)?.iter() {
+    for entry in filtered_statuses(source, OPERATION, &mut options)?.iter() {
         workdir_paths.insert(entry.path_bytes().to_vec());
     }
     for path in workdir_paths.clone() {

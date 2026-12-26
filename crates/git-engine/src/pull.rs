@@ -11,6 +11,7 @@ use crate::{
     checkout_filters::{require_unfiltered_checkout, requires_filters, switch_would_overwrite},
     credentials::CredentialSource,
     discard::marked_changes,
+    external_filter::filtered_statuses,
     git_environment::{config_values, optional_config},
     merge::{
         PULL, abort_merge, fast_forward_merge, hook_reflog_action, run_post_merge_hook, start_merge,
@@ -21,6 +22,7 @@ use crate::{
     remotes::{TransportCheckpointPhase, configured_fetch_refspecs, fetch_remote_cancellable},
     repository::{git_err, open_repository},
     sequence_state::repository_operation_in_progress,
+    status::SparsePatterns,
     validation::validated_oid,
     worktrees::{nested_repository_at, registered_worktree_below},
 };
@@ -430,8 +432,9 @@ fn pull_branch_with_conflict_policy(
                 return Ok(refused(outcome, PullRefusalReason::HeadChanged));
             }
             let filtered = requires_filters(&repo, target.as_object())?;
-            if filtered || has_local_changes {
-                if filtered {
+            let sparse_checkout = is_sparse_checkout(&repo)?;
+            if filtered || has_local_changes || sparse_checkout {
+                if filtered || sparse_checkout {
                     if switch_would_overwrite(&repo, previous, target.id())? {
                         if prompt {
                             crate::switch::check_integration_changes(&repo, target.id(), mode)?;
@@ -629,7 +632,12 @@ fn head_matches(repo: &Repository, branch_ref: &str, previous: Oid) -> Result<bo
 fn dirty(repo: &Repository) -> Result<bool, Error> {
     let mut options = StatusOptions::new();
     options.include_untracked(true).recurse_untracked_dirs(true).update_index(false);
-    Ok(!repo.statuses(Some(&mut options)).map_err(|err| git_err(PULL, err))?.is_empty())
+    Ok(!filtered_statuses(repo, PULL, &mut options)?.is_empty())
+}
+
+fn is_sparse_checkout(repo: &Repository) -> Result<bool, Error> {
+    let index = repo.index().map_err(|err| git_err(PULL, err))?;
+    Ok(SparsePatterns::read(repo, &index)?.restricts_worktree())
 }
 
 pub fn has_tracked_changes(repo_path: &str) -> Result<bool, Error> {
@@ -647,7 +655,7 @@ pub fn disposable_worktree_folders(worktree_path: &str) -> Result<Option<Vec<Str
     }
     let mut options = StatusOptions::new();
     options.include_untracked(true).include_ignored(true).update_index(false);
-    let listed = repo.statuses(Some(&mut options)).map_err(|err| git_err(PULL, err))?;
+    let listed = filtered_statuses(&repo, PULL, &mut options)?;
     let mut folders = Vec::new();
     for entry in listed.iter() {
         let path = std::str::from_utf8(entry.path_bytes())
@@ -681,7 +689,7 @@ pub fn range_has_merge(repo_path: &str, tip: &str, hidden: &str) -> Result<bool,
 fn tracked_changes(repo: &Repository) -> Result<bool, Error> {
     let mut options = StatusOptions::new();
     options.include_untracked(false).update_index(false);
-    let listed = repo.statuses(Some(&mut options)).map_err(|err| git_err(PULL, err))?;
+    let listed = filtered_statuses(repo, PULL, &mut options)?;
     let index = repo.index().map_err(|err| git_err(PULL, err))?;
     Ok(!listed.is_empty() || !marked_changes(repo, &index)?.is_empty())
 }

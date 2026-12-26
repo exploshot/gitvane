@@ -110,7 +110,7 @@ use shared_errors::{Error, MergeCleanupCheck as CleanupCheck};
 use shared_types::{BranchHygieneVerdict, MergeCleanup};
 
 use crate::diff::head_tree;
-use crate::external_filter::with_clean_filters;
+use crate::external_filter::comparing_edits;
 use crate::git_environment::{GitEnvironmentPolicy, optional_config};
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository, open_repository_path};

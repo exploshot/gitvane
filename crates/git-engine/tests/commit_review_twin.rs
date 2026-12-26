@@ -1,7 +1,7 @@
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
 use git_engine::{
-    MergeStatus, StructuralPolicy, abort_merge_recovery, amend_commit, continue_merge,
+    AbortChoice, MergeStatus, StructuralPolicy, abort_merge_recovery, amend_commit, continue_merge,
     create_commit, create_tag, discard_merge_recovery, merge_recovery_state, pull_branch,
     resume_merge, start_merge,
 };
@@ -228,8 +228,13 @@ fn a_stopped_merge_with_saved_changes_can_be_ended_from_the_app() {
         &twin,
         |path| {
             let state = merge_recovery_state(path).unwrap();
-            let ended =
-                abort_merge_recovery(path, state.session().unwrap(), POLICY, false).unwrap();
+            let ended = abort_merge_recovery(
+                path,
+                state.session().unwrap(),
+                POLICY,
+                &AbortChoice::default(),
+            )
+            .unwrap();
             assert!(ended.local_changes.is_none());
         },
         &["merge", "--abort"],

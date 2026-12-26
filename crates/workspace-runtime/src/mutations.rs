@@ -147,6 +147,10 @@ pub enum MutationOperation {
     AbortNativeRebase {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         keep_changes: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        confirm_without_backup: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        confirmed_unsaved_paths: Vec<String>,
     },
     ContinueRebase {
         pause: RebasePause,
@@ -1526,8 +1530,17 @@ fn dispatch_mutation(
             crate::repository_settings::policy_at(data_dir, path)?,
         )
         .map(MutationResult::SkipNativeRebase),
-        MutationOperation::AbortNativeRebase { keep_changes } => {
-            git_engine::abort_native_rebase_keeping(path, environment, keep_changes)
+        MutationOperation::AbortNativeRebase {
+            keep_changes,
+            confirm_without_backup,
+            confirmed_unsaved_paths,
+        } => {
+            let choice = git_engine::AbortChoice {
+                keep_changes,
+                confirm_without_backup,
+                confirmed_unsaved_paths,
+            };
+            git_engine::abort_native_rebase_keeping(path, environment, &choice)
                 .map(MutationResult::AbortNativeRebase)
         }
         MutationOperation::ContinueRebase { pause } => git_engine::continue_rebase_plan(
@@ -1657,7 +1670,12 @@ fn dispatch_mutation(
                     &confirmed_unsaved_paths,
                 )?
             } else {
-                git_engine::abort_merge_recovery(path, &expected, environment, keep_changes)?
+                let choice = git_engine::AbortChoice {
+                    keep_changes,
+                    confirm_without_backup,
+                    confirmed_unsaved_paths,
+                };
+                git_engine::abort_merge_recovery(path, &expected, environment, &choice)?
             };
             git_engine::clear_merge_cleanup_record(path)?;
             Ok(MutationResult::AbortMerge(outcome))

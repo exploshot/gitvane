@@ -71,7 +71,7 @@ pub enum MergeCommand {
         session_json: Option<String>,
         #[arg(long, help = DISCARD_HELP)]
         discard: bool,
-        #[arg(long, requires = "discard", help = CONFIRM_WITHOUT_BACKUP_HELP)]
+        #[arg(long, help = CONFIRM_WITHOUT_BACKUP_HELP)]
         confirm_without_backup: bool,
         #[arg(long, conflicts_with = "discard", help = KEEP_CHANGES_HELP)]
         keep_changes: bool,

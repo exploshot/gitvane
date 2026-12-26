@@ -8,7 +8,7 @@ use git2::{Delta, ErrorCode, FileMode, Oid, Repository, RepositoryState};
 use shared_errors::{CommitCause, Error, RebaseCause, RebasedLeft};
 use shared_types::{CommitOutcome, DiscardOperation, RebaseExecution, RebaseRecoveryEntry};
 
-use crate::sequence_state::{abort_keeping, changed_by_hand};
+use crate::sequence_state::{AbortChoice, abort_keeping, changed_by_hand};
 use crate::{
     StructuralPolicy, caller_config,
     conflicts::{ConflictPathsError, conflicted_index_paths},
@@ -562,7 +562,7 @@ pub fn abort_native_rebase(
 pub fn abort_native_rebase_keeping(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
-    keep_changes: bool,
+    choice: &AbortChoice,
 ) -> Result<CommitOutcome, Error> {
     let mut repo = caller_config::open(repo_path, environment)?;
     crate::promisor::attach(&repo, environment)?;
@@ -581,15 +581,9 @@ pub fn abort_native_rebase_keeping(
         }
         None => repo.head().and_then(|head| head.peel_to_tree()).map_err(failed)?,
     };
-    abort_keeping(
-        &repo,
-        environment,
-        keep_changes,
-        DiscardOperation::Rebase,
-        &changed,
-        &target,
-        || abort_native_rebase(repo_path, environment),
-    )
+    abort_keeping(&repo, environment, choice, DiscardOperation::Rebase, &changed, &target, || {
+        abort_native_rebase(repo_path, environment)
+    })
     .map(|(outcome, _)| outcome)
 }
 
@@ -668,7 +662,12 @@ fn run_with_policy(
             {
                 let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
                 let change = OpenChange::begin(OPERATION)?;
-                structural_replay::resolve_merge_conflicts(repo, &mut index)?;
+                let resolved: Vec<Vec<u8>> =
+                    structural_replay::resolve_merge_conflicts(repo, &mut index)?
+                        .into_iter()
+                        .map(String::into_bytes)
+                        .collect();
+                crate::sequence_state::record_automatic_resolutions(repo, environment, &resolved)?;
                 change.complete();
                 if index.has_conflicts() {
                     return Err(Error::RebaseConflict {

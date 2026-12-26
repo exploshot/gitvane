@@ -475,7 +475,7 @@ impl LinkedAccount {
         sql: &SqlStore,
         common_git_dir: &Path,
         request: SubmitReviewDraftRequest,
-        on_file: &[String],
+        on_file: OnFile<'_>,
     ) -> Result<SubmitReviewDraftReceipt> {
         let cached = self.cached_repository(sql).await?;
         if request.repository.remote_id != cached.remote_repository_id
@@ -485,8 +485,6 @@ impl LinkedAccount {
         }
         require_draft_for_checkout_impl(sql, common_git_dir, &request.review_draft_id).await?;
         connection.adapter.verify_connection().await?;
-        let workdir = common_git_dir.to_str().ok_or_else(|| invalid(REPOSITORY_PATH_NOT_UTF8))?;
-        let on_file = OnFile { workdir, comment_ids: on_file };
         submit_review_draft_on_file(sql, connection, &SystemClock, request, on_file).await
     }
 

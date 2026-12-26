@@ -14,7 +14,7 @@ use shared_types::{
     CommitMoveDirection, DiscardCaptureOutcome, IntegrationLeftover,
 };
 
-use super::{RepositoryState, RepositoryView};
+use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::{ActionHandler, ScrollRegion, TextInput, text_input};
 use crate::copy;
 use crate::element_ids::{CONFLICT_RESULT_EDITOR_ID, KEY_DOWN, KEY_RIGHT, KEY_UP, KEY_Z};

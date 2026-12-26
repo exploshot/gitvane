@@ -25,6 +25,7 @@ use std::time::Duration;
 use workspace_runtime::agent_runs::{
     confirm_fork_commit, set_repository_choice, show_repository_choice,
 };
+use workspace_runtime::explain_answers::{ExplainAnswers, ForgottenAnswers};
 use workspace_runtime::live_control::{LiveOperation, LiveResult};
 use workspace_runtime::operational_repository;
 use workspace_runtime::operational_settings;
@@ -1043,6 +1044,8 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
                 Output::new(RECENT_SET_COMMAND, &(), "Recent repositories saved\n".to_owned())
             }
             RecentCommand::Remove { entry } => {
+                let forgotten = ForgottenAnswers::Repository(entry.path.clone());
+                ExplainAnswers::File(data_dir::app_data_dir()?).forget(&forgotten)?;
                 let removed =
                     store.remove_recent_repository(entry.profile.into(), entry.path).await?;
                 let text = format!("{}\n", views::sanitize(&removed.path));

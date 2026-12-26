@@ -71,6 +71,7 @@ fn consent_names_the_root_and_the_model_and_an_unreadable_choice_can_be_forgotte
     assert_eq!(exit, 0, "{reply}");
     assert_eq!(reply["result"]["repository"], root, "{reply}");
     assert_eq!(reply["result"]["named_folder"], subfolder, "{reply}");
+    assert_eq!(reply["result"]["scope"], "history", "{reply}");
     let (exit, reply) = run(&["ai", "forget", id]);
     assert_eq!(exit, 0, "{reply}");
     let (exit, reply) = run(&["ai", "forget", id]);
@@ -79,6 +80,6 @@ fn consent_names_the_root_and_the_model_and_an_unreadable_choice_can_be_forgotte
     assert_eq!(exit, 0, "{reply}");
     let consents = &reply["result"]["consents"];
     assert_eq!(consents["unreadable"], serde_json::json!([]), "{reply}");
-    assert_eq!(consents["readable"].as_array().expect("readable").len(), 1, "{reply}");
+    assert_eq!(consents["readable"].as_array().expect("readable").len(), 2, "{reply}");
     assert_eq!(consents["readable"][0]["repository_directory"], root, "{reply}");
 }

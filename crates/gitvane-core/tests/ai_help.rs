@@ -9,8 +9,9 @@ use gitvane_core::ai_help::{
 };
 use shared_errors::{AiHelpRefusal, Error};
 use shared_types::ai_help::{
-    AI_HELP_MAX_MATERIAL_BYTES, AiHelpConsentState, AiHelpFunction, AiHelpModelAssignment,
-    AiHelpProblem, AiHelpService, AiHelpSettings, MaterialOmission, MaterialShortenReason,
+    AI_HELP_MAX_MATERIAL_BYTES, AiHelpAnswerFacts, AiHelpConsentScope, AiHelpConsentState,
+    AiHelpFunction, AiHelpModelAssignment, AiHelpProblem, AiHelpService, AiHelpSettings,
+    MaterialOmission, MaterialShortenReason,
 };
 use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::{DiffFile, DiffFileStatus};
@@ -41,7 +42,16 @@ async fn consent(
     directory: &str,
     granted: bool,
 ) -> shared_errors::Result<()> {
-    let question = ai_help_consent_question(Arc::clone(store), local(directory)).await?;
+    consent_to(store, directory, AiHelpConsentScope::StagedChanges, granted).await
+}
+
+async fn consent_to(
+    store: &Arc<store::SqlStore>,
+    directory: &str,
+    scope: AiHelpConsentScope,
+    granted: bool,
+) -> shared_errors::Result<()> {
+    let question = ai_help_consent_question(Arc::clone(store), local(directory), scope).await?;
     set_ai_help_consent(Arc::clone(store), question, granted).await
 }
 
@@ -163,12 +173,18 @@ async fn consent_covers_configured_models_and_is_bound_to_address_model_account_
     expect_ask_refusal(&store, &directory, AiHelpRefusal::ConsentRequired).await;
     let subfolder = format!("{directory}/src");
     std::fs::create_dir(&subfolder).expect("subfolder");
-    consent(&store, &subfolder, true).await.expect("allow");
+    consent_to(&store, &subfolder, AiHelpConsentScope::History, true).await.expect("allow");
     let identity = clone_identity(&directory);
     let AiHelpService::Account { account: id } = &service else { panic!("account") };
     for function in AiHelpFunction::ALL {
-        let key = serde_json::to_string(&(ADDRESS, settings.models.model_for(function), Some(id)))
-            .expect("key");
+        let model = settings.models.model_for(function);
+        let key = match function {
+            AiHelpFunction::Message => serde_json::to_string(&(ADDRESS, model, Some(id))),
+            AiHelpFunction::Explain | AiHelpFunction::Split => {
+                serde_json::to_string(&(ADDRESS, model, Some(id), "history"))
+            }
+        }
+        .expect("key");
         assert_eq!(
             store::get_ai_help_consent(&store, &directory, &identity, &key).expect("consent"),
             Some(true)
@@ -488,7 +504,7 @@ async fn consents_are_listed_per_service_and_revoked_one_by_one() {
         AiHelpConsents::default()
     );
 
-    consent(&store, &directory, true).await.expect("allow");
+    consent_to(&store, &directory, AiHelpConsentScope::History, true).await.expect("allow");
     set_ai_help_settings(
         Arc::clone(&store),
         AiHelpSettings {
@@ -507,14 +523,15 @@ async fn consents_are_listed_per_service_and_revoked_one_by_one() {
         3
     );
     let declined = listed.iter().filter(|record| !record.granted).collect::<Vec<_>>();
-    assert_eq!(declined.len(), 1);
+    assert_eq!(declined.len(), AiHelpConsentScope::ALL.len());
     assert_eq!(declined[0].made_for, AiHelpConsentClone::Current);
     assert_eq!(declined[0].address, "https://other.example.test/v1");
     assert_eq!(declined[0].account_label.as_deref(), Some("AI help account"));
 
-    let id = declined[0].id.clone();
-    assert!(forget_ai_help_consent(Arc::clone(&store), id.clone()).await.expect("forget"));
-    assert!(!forget_ai_help_consent(Arc::clone(&store), id).await.expect("already forgotten"));
+    for id in declined.iter().map(|record| record.id.clone()) {
+        assert!(forget_ai_help_consent(Arc::clone(&store), id.clone()).await.expect("forget"));
+        assert!(!forget_ai_help_consent(Arc::clone(&store), id).await.expect("already forgotten"));
+    }
     let left = list_ai_help_consents(Arc::clone(&store)).await.expect("list after");
     assert_eq!(left.readable.len(), 3);
     expect_ask_refusal(&store, &directory, AiHelpRefusal::ConsentRequired).await;
@@ -530,7 +547,8 @@ async fn consent_is_refused_when_another_service_was_saved_after_it_was_shown() 
         models: AiHelpModelAssignment::Shared { model: "shown".to_owned() },
     };
     set_ai_help_settings(Arc::clone(&store), settings.clone()).await.expect("set");
-    let question = ai_help_consent_question(Arc::clone(&store), local(&directory))
+    let scope = AiHelpConsentScope::StagedChanges;
+    let question = ai_help_consent_question(Arc::clone(&store), local(&directory), scope)
         .await
         .expect("shown service");
     let prepared = prepare(Arc::clone(&store), request(&directory)).await.expect("prepared");
@@ -601,7 +619,9 @@ async fn consent_names_the_repository_root_and_is_kept_for_exactly_that_clone() 
         models: AiHelpModelAssignment::Shared { model: "model".to_owned() },
     };
     set_ai_help_settings(Arc::clone(&store), settings).await.expect("set");
-    let ask_about = |folder: &str| ai_help_consent_question(Arc::clone(&store), local(folder));
+    let scope = AiHelpConsentScope::StagedChanges;
+    let ask_about =
+        |folder: &str| ai_help_consent_question(Arc::clone(&store), local(folder), scope);
 
     let at_root = ask_about(&directory).await.expect("question");
     assert_eq!((at_root.repository_directory(), at_root.named_folder()), (&*directory, None));
@@ -666,14 +686,14 @@ async fn an_unreadable_consent_is_named_and_leaves_the_page_and_the_others_reada
     consent(&store, &directory, false).await.expect("decline");
 
     let consents = list_ai_help_consents(Arc::clone(&store)).await.expect("list");
-    assert_eq!(consents.readable.len(), 1);
-    assert!(!consents.readable[0].granted);
+    assert_eq!(consents.readable.len(), AiHelpConsentScope::ALL.len());
+    assert!(consents.readable.iter().all(|record| !record.granted));
     assert_eq!(consents.unreadable.len(), 1);
     assert_eq!(consents.unreadable[0].repository_directory.as_deref(), Some(&*directory));
     let id = consents.unreadable[0].id.clone();
     assert!(forget_ai_help_consent(Arc::clone(&store), id).await.expect("forget"));
     let consents = list_ai_help_consents(store).await.expect("list after");
-    assert_eq!((consents.readable.len(), consents.unreadable.len()), (1, 0));
+    assert_eq!((consents.readable.len(), consents.unreadable.len()), (2, 0));
 }
 
 #[tokio::test]
@@ -760,7 +780,8 @@ async fn a_remote_repository_is_refused_even_when_its_path_exists_here() {
     consent(&store, &directory, true).await.expect("allow");
     let remote =
         RepositoryEndpoint::Remote { host: "server".to_owned(), port: None, path: directory };
-    let error = ai_help_consent_question(Arc::clone(&store), remote.clone())
+    let scope = AiHelpConsentScope::StagedChanges;
+    let error = ai_help_consent_question(Arc::clone(&store), remote.clone(), scope)
         .await
         .expect_err("remote consent");
     expect_refusal(error, AiHelpRefusal::RemoteRepository);
@@ -935,4 +956,107 @@ async fn an_ignored_force_added_binary_file_keeps_its_real_path_and_is_left_out(
             .expect("left out");
     assert_eq!(left_out[0].path, "deploy/prod-db.sqlite");
     assert_eq!(left_out[0].omission, Some(MaterialOmission::Ignored));
+}
+
+#[tokio::test]
+async fn a_yes_given_for_commit_messages_does_not_cover_explain() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let directory = repository(scratch.path()).to_str().expect("directory").to_owned();
+    let settings = AiHelpSettings {
+        service: account(&store, ADDRESS, ACCOUNT_ID),
+        models: AiHelpModelAssignment::Shared { model: "model".to_owned() },
+    };
+    set_ai_help_settings(Arc::clone(&store), settings).await.expect("set");
+    let earlier = format!(r#"["{ADDRESS}","model","{ACCOUNT_ID}"]"#);
+    let identity = clone_identity(&directory);
+    store::set_ai_help_consent(&store, &directory, &identity, &earlier, true, 1).expect("beta.6");
+    let state = async |function| {
+        let asked = AiHelpAskRequest { function, ..request(&directory) };
+        prepare(Arc::clone(&store), asked).await.expect("prepared").details().consent
+    };
+    assert_eq!(state(AiHelpFunction::Message).await, AiHelpConsentState::Granted);
+    assert_eq!(state(AiHelpFunction::Explain).await, AiHelpConsentState::NeedsConsent);
+    assert_eq!(state(AiHelpFunction::Split).await, AiHelpConsentState::NeedsConsent);
+
+    consent_to(&store, &directory, AiHelpConsentScope::History, true).await.expect("wider yes");
+    for function in AiHelpFunction::ALL {
+        assert_eq!(state(function).await, AiHelpConsentState::Granted);
+    }
+    consent(&store, &directory, false).await.expect("no");
+    for function in AiHelpFunction::ALL {
+        assert_eq!(state(function).await, AiHelpConsentState::Declined);
+    }
+}
+
+#[tokio::test]
+async fn saved_answers_go_when_ai_help_is_switched_off_or_the_yes_is_withdrawn() {
+    use gitvane_core::explain::{
+        answer_ai_help_consent, save_ai_help_settings, withdraw_ai_help_consent,
+    };
+    use workspace_runtime::explain_answers::ExplainAnswers;
+
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let path = repository(scratch.path());
+    let directory = path.to_str().expect("directory").to_owned();
+    let settings = AiHelpSettings {
+        service: account(&store, ADDRESS, ACCOUNT_ID),
+        models: AiHelpModelAssignment::Shared { model: "model".to_owned() },
+    };
+    set_ai_help_settings(Arc::clone(&store), settings.clone()).await.expect("set");
+    let engine = Arc::new(store::open_cache_engine(scratch.path()).expect("cache"));
+    let answers = ExplainAnswers::Open(Arc::clone(&engine));
+    let identity = git_engine::repository_identity(&directory).expect("identity");
+    let key = |repository: &str| store::ExplainAnswerKey {
+        repository_id: repository.to_owned(),
+        service: ADDRESS.to_owned(),
+        account: ACCOUNT_ID.to_owned(),
+        scope: "commit:sha".to_owned(),
+        model: "model".to_owned(),
+        language: "en".to_owned(),
+        prompt: "prompt".to_owned(),
+    };
+    let here = key(identity.to_str().expect("UTF-8"));
+    let elsewhere = key("/code/other/.git");
+    let save = || {
+        let answer = shared_types::explain::StoredExplainAnswer {
+            spans: Vec::new(),
+            model: "model".to_owned(),
+            language: "en".to_owned(),
+            set_at_ms: 1,
+            facts: AiHelpAnswerFacts::default(),
+        };
+        for key in [&here, &elsewhere] {
+            store::put_explain_answer(&engine, key, &answer, 1).expect("save");
+        }
+    };
+    let saved = || {
+        [&here, &elsewhere]
+            .map(|key| store::get_explain_answer(&engine, key).expect("read").is_some())
+    };
+
+    save();
+    assert_eq!(saved(), [true, true]);
+    let history = AiHelpConsentScope::History;
+    let question = ai_help_consent_question(Arc::clone(&store), local(&directory), history)
+        .await
+        .expect("question");
+    answer_ai_help_consent(Arc::clone(&store), answers.clone(), question, false)
+        .await
+        .expect("decline");
+    assert_eq!(saved(), [false, true]);
+
+    save();
+    let listed = list_ai_help_consents(Arc::clone(&store)).await.expect("list").readable;
+    let id = listed.first().expect("saved choice").id.clone();
+    assert!(
+        withdraw_ai_help_consent(Arc::clone(&store), answers.clone(), id).await.expect("withdraw")
+    );
+    assert_eq!(saved(), [false, true]);
+
+    save();
+    let off = AiHelpSettings { service: AiHelpService::Off, ..settings };
+    save_ai_help_settings(store, answers, off).await.expect("off");
+    assert_eq!(saved(), [false, false]);
 }

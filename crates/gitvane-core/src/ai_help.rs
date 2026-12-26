@@ -10,16 +10,17 @@ use providers::ai_help_client::{
     AiHelpAnswer, address_allowed, ask_question, is_loopback_address, list_models, may_cost_money,
 };
 use providers::model_keys::{ModelKeychain, ModelSecret, OsModelKeychain, model_key_stored};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use shared_errors::{AiHelpRefusal, Error, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
 use shared_types::ai_help::{
     AI_HELP_MAX_MATERIAL_BYTES, AI_HELP_MAX_PER_FILE_BYTES, AI_HELP_MAX_QUESTION_BYTES,
-    AI_HELP_TEST_QUESTION, AiHelpAccountIdentity, AiHelpConsentState, AiHelpFunction,
-    AiHelpProblem, AiHelpService, AiHelpServiceIdentity, AiHelpSettings, MaterialOmission,
-    MaterialShortenReason, OmittedMaterial, ShortenedMaterial, StoredAiHelpConsent,
+    AI_HELP_TEST_QUESTION, AiHelpAccountIdentity, AiHelpAnswerFacts, AiHelpConsentScope,
+    AiHelpConsentState, AiHelpFunction, AiHelpProblem, AiHelpService, AiHelpServiceIdentity,
+    AiHelpSettings, MaterialOmission, MaterialShortenReason, OmittedMaterial, ShortenedMaterial,
+    StoredAiHelpConsent,
 };
 use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::{
@@ -43,7 +44,7 @@ const BOUNDARY_UNAVAILABLE: &str = "AI help material boundary unavailable";
 const GENERATED_SUFFIXES: [&str; 2] = [".min.js", ".min.css"];
 const GENERATED_MARKERS: [&str; 2] = ["@generated", "DO NOT EDIT"];
 const GENERATED_MARKER_SCAN_LINES: usize = 5;
-const BINARY_MARKER: [u8; 1] = [0];
+pub(crate) const BINARY_MARKER: [u8; 1] = [0];
 const RENAME_ARROW: &str = " -> ";
 const UNREADABLE_PATH: &str = "its name is not UTF-8";
 const NOTE_MARK: char = '/';
@@ -197,7 +198,7 @@ pub(crate) fn material_candidate_for_file(file: &DiffFile) -> Option<MaterialCan
             omission: Some(MaterialOmission::SecretLooking),
         });
     }
-    if file.binary {
+    if file.binary || git_engine::is_lfs_pointer_change(file) {
         return Some(MaterialCandidate { path, content: BINARY_MARKER.to_vec(), omission: None });
     }
     let content = rendered_file_content(file);
@@ -453,12 +454,26 @@ pub async fn list_ai_help_models(
     list_models(&service.address, key.as_ref(), &mut cancel).await
 }
 
-type ConsentKey = (String, String, Option<AccountId>);
+// see NGG-4382
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum ConsentKey {
+    Wider(String, String, Option<AccountId>, AiHelpConsentScope),
+    StagedChanges(String, String, Option<AccountId>),
+}
 
-fn consent_key(service: &AiHelpServiceIdentity, model: &str) -> Result<String> {
-    let account = service.account.as_ref().map(|account| &account.id);
-    serde_json::to_string(&(&service.address, model, account))
-        .map_err(|error| Error::Validation { reason: error.to_string() })
+fn consent_key(
+    service: &AiHelpServiceIdentity,
+    model: &str,
+    scope: AiHelpConsentScope,
+) -> Result<String> {
+    let account = service.account.as_ref().map(|account| account.id.clone());
+    let (address, model) = (service.address.clone(), model.to_owned());
+    let key = match scope {
+        AiHelpConsentScope::StagedChanges => ConsentKey::StagedChanges(address, model, account),
+        AiHelpConsentScope::History => ConsentKey::Wider(address, model, account, scope),
+    };
+    serde_json::to_string(&key).map_err(|error| Error::Validation { reason: error.to_string() })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -523,9 +538,20 @@ pub(crate) fn text_candidate(entry: &str, text: String) -> Option<MaterialCandid
 fn consent_state(
     store: &SqlStore,
     clone: &RepositoryClone,
-    consent_key: &str,
+    service: &AiHelpServiceIdentity,
+    model: &str,
+    scope: AiHelpConsentScope,
 ) -> Result<AiHelpConsentState> {
-    match store::get_ai_help_consent(store, &clone.directory, clone.identity()?, consent_key)? {
+    let identity = clone.identity()?;
+    let answer = |scope| {
+        let key = consent_key(service, model, scope)?;
+        store::get_ai_help_consent(store, &clone.directory, identity, &key)
+    };
+    let answered = match answer(scope)? {
+        None => answer(AiHelpConsentScope::StagedChanges)?.filter(|granted| !granted),
+        answered => answered,
+    };
+    match answered {
         Some(true) => Ok(AiHelpConsentState::Granted),
         Some(false) => Ok(AiHelpConsentState::Declined),
         None => Ok(AiHelpConsentState::NeedsConsent),
@@ -545,9 +571,14 @@ pub struct AiHelpConsentQuestion {
     clone: RepositoryClone,
     named_folder: Option<String>,
     service: AiHelpServiceIdentity,
+    scope: AiHelpConsentScope,
 }
 
 impl AiHelpConsentQuestion {
+    pub fn scope(&self) -> AiHelpConsentScope {
+        self.scope
+    }
+
     pub fn repository_directory(&self) -> &str {
         &self.clone.directory
     }
@@ -564,6 +595,7 @@ impl AiHelpConsentQuestion {
 pub async fn ai_help_consent_question(
     store: Arc<SqlStore>,
     repository: RepositoryEndpoint,
+    scope: AiHelpConsentScope,
 ) -> Result<AiHelpConsentQuestion> {
     blocking(move || {
         let folder = local_folder(&repository)?;
@@ -577,7 +609,7 @@ pub async fn ai_help_consent_question(
         let service = consent_service(&store)?;
         let clone = RepositoryClone::read(directory)?;
         clone.identity()?;
-        Ok(AiHelpConsentQuestion { clone, named_folder, service })
+        Ok(AiHelpConsentQuestion { clone, named_folder, service, scope })
     })
     .await
 }
@@ -588,20 +620,23 @@ pub async fn set_ai_help_consent(
     granted: bool,
 ) -> Result<()> {
     blocking(move || {
-        let AiHelpConsentQuestion { clone, service, .. } = question;
+        let AiHelpConsentQuestion { clone, service, scope, .. } = question;
         if consent_service(&store)? != service {
             return Err(refused(AiHelpRefusal::ServiceChanged));
         }
         clone.require_unchanged()?;
-        for model in service.models.distinct_models() {
-            store::set_ai_help_consent(
-                &store,
-                &clone.directory,
-                clone.identity()?,
-                &consent_key(&service, model)?,
-                granted,
-                now_ms()?,
-            )?;
+        let scopes = if granted { scope.granted_with() } else { &AiHelpConsentScope::ALL };
+        for scope in scopes {
+            for model in service.models.models_within(&[*scope]) {
+                store::set_ai_help_consent(
+                    &store,
+                    &clone.directory,
+                    clone.identity()?,
+                    &consent_key(&service, model, *scope)?,
+                    granted,
+                    now_ms()?,
+                )?;
+            }
         }
         Ok(())
     })
@@ -633,6 +668,7 @@ pub struct AiHelpConsentRecord {
     pub account_label: Option<String>,
     pub set_at_ms: i64,
     pub granted: bool,
+    pub scope: AiHelpConsentScope,
     pub made_for: AiHelpConsentClone,
 }
 
@@ -655,8 +691,14 @@ fn consent_record(
     repository_directory: String,
     stored: StoredAiHelpConsent,
 ) -> Result<AiHelpConsentRecord> {
-    let (address, model, account): ConsentKey = serde_json::from_str(&stored.service_identity)
+    let key: ConsentKey = serde_json::from_str(&stored.service_identity)
         .map_err(|error| Error::Validation { reason: error.to_string() })?;
+    let (address, model, account, scope) = match key {
+        ConsentKey::Wider(address, model, account, scope) => (address, model, account, scope),
+        ConsentKey::StagedChanges(address, model, account) => {
+            (address, model, account, AiHelpConsentScope::StagedChanges)
+        }
+    };
     let account_label = accounts
         .iter()
         .find(|profile| Some(&profile.id) == account.as_ref())
@@ -670,6 +712,7 @@ fn consent_record(
         account_label,
         set_at_ms: stored.set_at_ms,
         granted: stored.granted,
+        scope,
     })
 }
 
@@ -915,12 +958,24 @@ pub struct AiHelpRequestDetails {
     pub included: Vec<String>,
     pub omitted: Vec<OmittedMaterial>,
     pub shortened: Vec<ShortenedMaterial>,
+    pub named_only: Vec<String>,
     pub request_bytes: usize,
     pub estimated_tokens: usize,
     pub local: bool,
     pub may_cost_money: bool,
     pub size_must_be_shown: bool,
     pub consent: AiHelpConsentState,
+}
+
+impl From<&AiHelpRequestDetails> for AiHelpAnswerFacts {
+    fn from(details: &AiHelpRequestDetails) -> Self {
+        Self {
+            cut_off: false,
+            omitted: details.omitted.clone(),
+            shortened: details.shortened.clone(),
+            named_only: details.named_only.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -944,12 +999,18 @@ impl AiHelpPreparedRequest {
         &self.details
     }
 
+    pub(crate) fn list_as_named_only(&mut self, names: &[String]) {
+        self.details.named_only =
+            self.details.included.extract_if(.., |path| names.contains(path)).collect();
+    }
+
     pub fn consent_question(&self) -> Option<AiHelpConsentQuestion> {
         matches!(self.details.consent, AiHelpConsentState::NeedsConsent).then(|| {
             AiHelpConsentQuestion {
                 clone: self.clone.clone(),
                 named_folder: None,
                 service: self.details.service.clone(),
+                scope: self.details.function.consent_scope(),
             }
         })
     }
@@ -997,10 +1058,11 @@ fn prepared(
     let (consent, size_must_be_shown) = if service.account.is_none() {
         (AiHelpConsentState::NotRequired, may_cost_money)
     } else {
-        let key = consent_key(&service, &model)?;
+        let scope = request.function.consent_scope();
+        let key = consent_key(&service, &model, scope)?;
         let used =
             store::ai_help_paid_use_recorded(store, &clone.directory, clone.identity()?, &key)?;
-        (consent_state(store, &clone, &key)?, may_cost_money && !used)
+        (consent_state(store, &clone, &service, &model, scope)?, may_cost_money && !used)
     };
     let collected = collect_material(
         request.material,
@@ -1021,6 +1083,7 @@ fn prepared(
             included: collected.included,
             omitted: collected.omitted,
             shortened: collected.shortened,
+            named_only: Vec::new(),
             may_cost_money,
             size_must_be_shown,
             consent,
@@ -1035,25 +1098,48 @@ struct PaidUse {
     consent_key: String,
 }
 
-fn release_key(
+fn allowed_connection(
     store: &SqlStore,
     details: &AiHelpRequestDetails,
-    clone: RepositoryClone,
-) -> Result<(Option<ModelSecret>, Option<PaidUse>)> {
+    clone: &RepositoryClone,
+) -> Result<Connection> {
     let connection = connection(store, &store::get_ai_help_settings(store)?)?;
     if connection.service != details.service {
         return Err(refused(AiHelpRefusal::ServiceChanged));
     }
     clone.require_unchanged()?;
     if details.service.account.is_none() {
+        return Ok(connection);
+    }
+    let scope = details.function.consent_scope();
+    match consent_state(store, clone, &details.service, &details.model, scope)? {
+        AiHelpConsentState::Granted | AiHelpConsentState::NotRequired => Ok(connection),
+        AiHelpConsentState::Declined => Err(refused(AiHelpRefusal::ConsentDeclined)),
+        AiHelpConsentState::NeedsConsent => Err(refused(AiHelpRefusal::ConsentRequired)),
+    }
+}
+
+pub(crate) async fn require_still_allowed(
+    store: Arc<SqlStore>,
+    prepared: AiHelpPreparedRequest,
+) -> Result<()> {
+    blocking(move || {
+        allowed_connection(&store, &prepared.details, &prepared.clone).map(|_connection| ())
+    })
+    .await
+}
+
+fn release_key(
+    store: &SqlStore,
+    details: &AiHelpRequestDetails,
+    clone: RepositoryClone,
+) -> Result<(Option<ModelSecret>, Option<PaidUse>)> {
+    let connection = allowed_connection(store, details, &clone)?;
+    if details.service.account.is_none() {
         return Ok((None, None));
     }
-    let consent_key = consent_key(&details.service, &details.model)?;
-    match consent_state(store, &clone, &consent_key)? {
-        AiHelpConsentState::Granted | AiHelpConsentState::NotRequired => {}
-        AiHelpConsentState::Declined => return Err(refused(AiHelpRefusal::ConsentDeclined)),
-        AiHelpConsentState::NeedsConsent => return Err(refused(AiHelpRefusal::ConsentRequired)),
-    }
+    let scope = details.function.consent_scope();
+    let consent_key = consent_key(&details.service, &details.model, scope)?;
     let key = stored_key(connection.handle.as_deref())?;
     Ok((key, details.may_cost_money.then_some(PaidUse { clone, consent_key })))
 }

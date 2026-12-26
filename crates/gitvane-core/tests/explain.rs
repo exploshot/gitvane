@@ -4,12 +4,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gitvane_core::explain::{
-    ExplainMaterialRequest, cached_explain_answer, gather_explain_material, link_spans,
-    store_explain_answer,
+    ExplainMaterialRequest, PreparedExplainRequest, gather_explain_material, link_spans,
+    prepare_explain, save_explain_answer, saved_explain_answer, send_explain,
 };
 use shared_errors::{Error, ExplainRefusal};
-use shared_types::ai_help::MaterialOmission;
-use shared_types::explain::{EXPLAIN_DEFAULT_LANGUAGE, ExplainAnswer, ExplainSpan};
+use shared_types::ai_help::{AI_HELP_MAX_ANSWER_BYTES, MaterialOmission};
+use shared_types::endpoint::RepositoryEndpoint;
+use shared_types::explain::ExplainSpan;
 use shared_types::{
     CommitNode, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget,
     GraphPage, Signature,
@@ -222,12 +223,12 @@ async fn a_commit_with_only_binary_files_names_them_without_content() {
     assert!(gathered.known_paths.contains(&"image.png".to_owned()));
 }
 
-async fn local_ai_help_store(scratch: &std::path::Path) -> Arc<store::SqlStore> {
+const LOCAL_ADDRESS: &str = "http://localhost:11434/v1";
+
+async fn local_ai_help_store(scratch: &std::path::Path, address: &str) -> Arc<store::SqlStore> {
     let store = Arc::new(store::open_app_sql_store(scratch).expect("store"));
     let settings = shared_types::ai_help::AiHelpSettings {
-        service: shared_types::ai_help::AiHelpService::Local {
-            address: "http://localhost:11434/v1".to_owned(),
-        },
+        service: shared_types::ai_help::AiHelpService::Local { address: address.to_owned() },
         models: shared_types::ai_help::AiHelpModelAssignment::Shared { model: "llama3".to_owned() },
     };
     gitvane_core::ai_help::set_ai_help_settings(Arc::clone(&store), settings)
@@ -272,13 +273,15 @@ async fn a_commit_with_only_binary_files_is_explainable_by_file_names_through_pr
         .expect("gathered");
 
     let scratch = tempfile::tempdir().expect("ai-help store scratch");
-    let store = local_ai_help_store(scratch.path()).await;
-    let prepared = gitvane_core::explain::prepare_explain(Arc::clone(&store), material)
+    let store = local_ai_help_store(scratch.path(), LOCAL_ADDRESS).await;
+    let clone = gitvane_core::ai_help::repository_clone(RepositoryEndpoint::Local { path })
         .await
-        .expect("prepared");
+        .expect("clone");
+    let prepared = prepare_explain(Arc::clone(&store), clone, material).await.expect("prepared");
     let details = prepared.details();
 
-    assert!(details.included.contains(&"shown.bin".to_owned()));
+    assert_eq!(details.named_only, ["shown.bin"]);
+    assert!(!details.included.contains(&"shown.bin".to_owned()));
     assert!(details.prompt.contains("shown.bin"));
     assert!(details.prompt.contains("binary"));
     assert!(!details.prompt.contains("ignored.bin"));
@@ -505,71 +508,134 @@ async fn a_renamed_secret_file_is_omitted_by_its_old_name_too() {
     assert_eq!(candidate.omission, Some(MaterialOmission::SecretLooking));
 }
 
+const LFS_POINTER: [&str; 3] = [
+    "version https://git-lfs.github.com/spec/v1\n",
+    "oid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\n",
+    "size 12345\n",
+];
+
 #[tokio::test]
-async fn the_cache_is_keyed_by_model_and_language() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let engine = Arc::new(store::open_cache_engine(dir.path()).expect("engine"));
-    let answer = ExplainAnswer {
-        spans: vec![ExplainSpan::Text("hello".to_owned())],
-        model: "model-a".to_owned(),
+async fn a_git_lfs_pointer_is_named_without_its_text() {
+    let mut pointer =
+        hunk(LFS_POINTER.into_iter().map(|line| (DiffLineOrigin::Addition, line)).collect());
+    for (number, line) in (1..).zip(&mut pointer.lines) {
+        line.new_lineno = Some(number);
+        line.raw_content = line.content.clone().into_bytes();
+    }
+    let pictures = ["model.txt", "picture.png"];
+    let repo = Repository {
+        commits: HashMap::from([("sha".to_owned(), commit_node("sha", vec!["parent"]))]),
+        files: pictures
+            .map(|path| {
+                diff_file(None, Some(path), DiffFileStatus::Added, false, vec![pointer.clone()])
+            })
+            .to_vec(),
+        ..Default::default()
     };
-    store_explain_answer(
-        Arc::clone(&engine),
-        "repo-id".to_owned(),
-        "service-a".to_owned(),
-        "commit:sha".to_owned(),
-        answer,
-    )
-    .await
-    .expect("stored");
+    let (_directory, path) = repository_path();
+    let gathered =
+        gather_explain_material(path, request("sha"), read_fn(repo)).await.expect("material");
+    assert_eq!(gathered.named_only, pictures);
+    for candidate in &gathered.material {
+        let text = String::from_utf8_lossy(&candidate.content);
+        assert!(!text.contains("oid sha256"), "{}: {text}", candidate.path);
+    }
+}
 
-    let hit = cached_explain_answer(
-        Arc::clone(&engine),
-        "repo-id".to_owned(),
-        "service-a".to_owned(),
-        "commit:sha".to_owned(),
-        "model-a".to_owned(),
-        EXPLAIN_DEFAULT_LANGUAGE.to_owned(),
-    )
-    .await
-    .expect("get");
-    assert!(hit.is_some());
+fn answer_once(content: &str) -> (String, std::thread::JoinHandle<()>) {
+    use std::io::{Read, Write};
 
-    let different_model = cached_explain_answer(
-        Arc::clone(&engine),
-        "repo-id".to_owned(),
-        "service-a".to_owned(),
-        "commit:sha".to_owned(),
-        "model-b".to_owned(),
-        EXPLAIN_DEFAULT_LANGUAGE.to_owned(),
-    )
-    .await
-    .expect("get");
-    assert!(different_model.is_none());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+    let address = format!("http://{}/v1", listener.local_addr().expect("address"));
+    let answer = serde_json::json!({
+        "choices": [{ "message": { "content": content }, "finish_reason": "stop" }]
+    })
+    .to_string();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().expect("connection");
+        socket.set_read_timeout(Some(std::time::Duration::from_secs(10))).expect("timeout");
+        let mut received = Vec::new();
+        loop {
+            let mut chunk = [0_u8; 4096];
+            let read = socket.read(&mut chunk).expect("request");
+            assert!(read > 0, "request ended early");
+            received.extend_from_slice(&chunk[..read]);
+            let text = String::from_utf8_lossy(&received);
+            if let Some((_, body)) = text.split_once("\r\n\r\n")
+                && serde_json::from_str::<serde_json::Value>(body).is_ok()
+            {
+                break;
+            }
+        }
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+            answer.len()
+        );
+        socket.write_all(response.as_bytes()).expect("response");
+    });
+    (address, server)
+}
 
-    let different_language = cached_explain_answer(
-        Arc::clone(&engine),
-        "repo-id".to_owned(),
-        "service-a".to_owned(),
-        "commit:sha".to_owned(),
-        "model-a".to_owned(),
-        "de".to_owned(),
-    )
-    .await
-    .expect("get");
-    assert!(different_language.is_none());
+async fn prepared_commit(store: &Arc<store::SqlStore>, path: PathBuf) -> PreparedExplainRequest {
+    std::fs::write(path.join("shown.bin"), [0_u8, 3, 4]).expect("shown binary");
+    let repo = Repository {
+        commits: HashMap::from([("sha".to_owned(), commit_node("sha", vec!["parent"]))]),
+        files: vec![diff_file(
+            Some("shown.bin"),
+            Some("shown.bin"),
+            DiffFileStatus::Modified,
+            true,
+            Vec::new(),
+        )],
+        ..Default::default()
+    };
+    let endpoint = RepositoryEndpoint::Local { path: path.clone() };
+    let clone = gitvane_core::ai_help::repository_clone(endpoint).await.expect("clone");
+    let material =
+        gather_explain_material(path, request("sha"), read_fn(repo)).await.expect("material");
+    prepare_explain(Arc::clone(store), clone, material).await.expect("prepared")
+}
 
-    let different_service = cached_explain_answer(
-        engine,
-        "repo-id".to_owned(),
-        "service-b".to_owned(),
-        "commit:sha".to_owned(),
-        "model-a".to_owned(),
-        EXPLAIN_DEFAULT_LANGUAGE.to_owned(),
-    )
-    .await
-    .expect("get");
-    assert!(different_service.is_none());
+#[tokio::test]
+async fn an_answer_that_was_cut_off_comes_back_from_the_cache_as_cut_off() {
+    let (_directory, path) = repository_path();
+    let (address, server) = answer_once(&"a".repeat(AI_HELP_MAX_ANSWER_BYTES + 1));
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = local_ai_help_store(scratch.path(), &address).await;
+    let cache = Arc::new(store::open_cache_engine(scratch.path()).expect("cache"));
+    let prepared = prepared_commit(&store, path).await;
+    let (_sender, cancel) = tokio::sync::watch::channel(false);
+    let (answer, response) =
+        send_explain(Arc::clone(&store), prepared.clone(), cancel).await.expect("answer");
+    server.join().expect("server");
+    assert!(response.cut_off);
+
+    let key = prepared.saved_answer_key().expect("no question for a local service");
+    save_explain_answer(store, Arc::clone(&cache), prepared, answer.clone()).await.expect("save");
+    let saved = saved_explain_answer(cache, key).await.expect("read").expect("saved answer");
+    assert!(saved.facts.cut_off);
+    assert_eq!(saved.facts.named_only, ["shown.bin"]);
+    assert_eq!(saved, answer);
+}
+
+#[tokio::test]
+async fn an_answer_that_arrives_after_ai_help_was_switched_off_is_not_saved() {
+    let (_directory, path) = repository_path();
+    let (address, server) = answer_once("late");
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = local_ai_help_store(scratch.path(), &address).await;
+    let cache = Arc::new(store::open_cache_engine(scratch.path()).expect("cache"));
+    let prepared = prepared_commit(&store, path).await;
+    let (_sender, cancel) = tokio::sync::watch::channel(false);
+    let (answer, _) =
+        send_explain(Arc::clone(&store), prepared.clone(), cancel).await.expect("answer");
+    server.join().expect("server");
+    let off = shared_types::ai_help::AiHelpSettings::default();
+    gitvane_core::ai_help::set_ai_help_settings(Arc::clone(&store), off).await.expect("off");
+
+    let key = prepared.saved_answer_key().expect("key");
+    save_explain_answer(store, Arc::clone(&cache), prepared, answer).await.expect_err("off");
+    assert_eq!(saved_explain_answer(cache, key).await.expect("read"), None);
 }
 
 #[tokio::test]

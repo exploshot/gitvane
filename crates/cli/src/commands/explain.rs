@@ -1,12 +1,13 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use gitvane_core::ai_help::repository_clone;
 use gitvane_core::explain::{
-    ExplainMaterialRequest, explain_answer_view, gather_explain_material, prepare_explain,
-    send_explain,
+    ExplainMaterialRequest, gather_explain_material, prepare_explain, send_explain,
 };
 use shared_errors::{AiHelpRefusal, Error, ExplainRefusal};
 use shared_types::ai_help::AiHelpConsentState;
+use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::explain::{ExplainSpan, StoredExplainAnswer};
 use workspace_runtime::reads::ReadOperation;
 
@@ -38,11 +39,13 @@ pub async fn run(target: &Target, revision: &str, path: Option<&str>) -> Result<
         path: path.map(str::to_owned),
         include_oldest: false,
     };
+    let endpoint = RepositoryEndpoint::Local { path: local.path().to_path_buf() };
+    let collected_from = repository_clone(endpoint).await?;
     let material = gather_explain_material(local.path().to_path_buf(), request, read).await?;
 
     let data_dir = data_dir::app_data_dir()?;
     let store = Arc::new(store::open_peer_sql_store(&data_dir)?);
-    let prepared = prepare_explain(Arc::clone(&store), material).await?;
+    let prepared = prepare_explain(Arc::clone(&store), collected_from, material).await?;
     let details = prepared.details();
 
     match details.consent {
@@ -73,7 +76,6 @@ pub async fn run(target: &Target, revision: &str, path: Option<&str>) -> Result<
     if let Some(paid_use_unsaved) = &response.paid_use_unsaved {
         eprintln!("{}", views::sanitize(paid_use_unsaved));
     }
-    let stored = explain_answer_view(answer)?;
-    let text = render_text(&stored);
-    Output::new(COMMAND, &stored, text)
+    let text = render_text(&answer);
+    Output::new(COMMAND, &answer, text)
 }

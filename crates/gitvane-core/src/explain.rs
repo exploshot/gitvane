@@ -3,26 +3,32 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use sha2::{Digest, Sha256};
 use shared_errors::{AsError, Error, ExplainRefusal, Result};
-use shared_types::ai_help::{AiHelpFunction, MaterialOmission};
+use shared_types::ai_help::{
+    AiHelpAnswerFacts, AiHelpConsentState, AiHelpFunction, AiHelpService, AiHelpSettings,
+    MaterialOmission,
+};
 use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::explain::{
-    EXPLAIN_DEFAULT_LANGUAGE, EXPLAIN_MAX_RANGE_COMMITS, ExplainAnswer, ExplainScope, ExplainSpan,
+    EXPLAIN_DEFAULT_LANGUAGE, EXPLAIN_MAX_RANGE_COMMITS, ExplainScope, ExplainSpan,
     StoredExplainAnswer,
 };
 use shared_types::text_safety::bounded_passage;
 use shared_types::{CommitNode, DiffFile, DiffTarget, GraphPageRequest, GraphSeedFilter};
-use store::SqlStore;
 use store::engine::Engine;
+use store::{ExplainAnswerKey, SqlStore};
 use tokio::sync::watch;
 use workspace_runtime::code_index::is_secret_path;
+use workspace_runtime::explain_answers::{ExplainAnswers, ForgottenAnswers};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use crate::ai_help::{
     AiHelpAskRequest, AiHelpAskResponse, AiHelpConsentQuestion, AiHelpPreparedRequest,
-    AiHelpRequestDetails, MaterialCandidate, blocking, commit_node_for_sha, everything_left_out,
-    former_paths, leave_out_ignored_or_unreadable_blocking, now_ms, prepare,
-    repository_cache_identity, send, text_candidate,
+    AiHelpRequestDetails, BINARY_MARKER, MaterialCandidate, RepositoryClone, blocking,
+    commit_node_for_sha, everything_left_out, forget_ai_help_consent, former_paths,
+    leave_out_ignored_or_unreadable_blocking, now_ms, prepare_collected, repository_cache_identity,
+    require_still_allowed, send, set_ai_help_consent, set_ai_help_settings, text_candidate,
 };
 
 const RANGE_SEPARATOR: &str = "..";
@@ -31,6 +37,7 @@ const FULL_SHA_LEN: usize = 40;
 const COMMIT_ENTRY_PREFIX: &str = "/explain/commit: ";
 const MERGE_ENTRY: &str = "/explain/merge";
 const TRUNCATED_ENTRY: &str = "/explain/truncated";
+const NO_ACCOUNT: &str = "";
 const PATH_ENTRY: &str = "/explain/path";
 const MERGE_NOTE: &str = "the explained commit is a merge; the material below shows only what it brought in beyond its first parent, not every commit it merged";
 const TRUNCATED_NOTE: &str = "the change below covers the whole range; this range has more commits than are listed, so only the most recent commit messages are shown";
@@ -161,14 +168,18 @@ pub struct ExplainMaterial {
     pub known_commits: Vec<String>,
     pub known_paths: Vec<String>,
     pub former_paths: HashMap<String, String>,
+    pub named_only: Vec<String>,
 }
 
-fn explain_material_from_diff(
-    files: &[DiffFile],
-    path_filter: Option<&str>,
-) -> (Vec<MaterialCandidate>, Vec<String>) {
-    let mut material = Vec::new();
-    let mut known_paths = Vec::new();
+#[derive(Default)]
+struct ChangedFiles {
+    material: Vec<MaterialCandidate>,
+    known_paths: Vec<String>,
+    named_only: Vec<String>,
+}
+
+fn explain_material_from_diff(files: &[DiffFile], path_filter: Option<&str>) -> ChangedFiles {
+    let mut changed = ChangedFiles::default();
     for file in files {
         let Some(path) = crate::ai_help::diff_candidate_path(file) else { continue };
         let matches_filter = path_filter
@@ -180,16 +191,18 @@ fn explain_material_from_diff(
             continue;
         };
         if !matches!(candidate.omission, Some(MaterialOmission::SecretLooking)) {
-            known_paths.push(path.clone());
+            changed.known_paths.push(path.clone());
         }
-        if file.binary && candidate.omission.is_none() {
-            candidate.content =
-                format!("{path} changed; it is a binary file, its content is not shown")
-                    .into_bytes();
+        if candidate.omission.is_none() && candidate.content == BINARY_MARKER {
+            candidate.content = format!(
+                "{path} changed; it is binary or kept in Git LFS, its content is not shown"
+            )
+            .into_bytes();
+            changed.named_only.push(path);
         }
-        material.push(candidate);
+        changed.material.push(candidate);
     }
-    (material, known_paths)
+    changed
 }
 
 fn commit_message_entry(commit: &CommitNode) -> String {
@@ -397,7 +410,8 @@ where
     let target = diff_target(path.clone(), &scope, &commits, &read).await?;
     let files = read(path.clone(), ReadOperation::Diff { target }).await?.into_diff()?;
     let renamed_from = former_paths(&files);
-    let (mut material, known_paths) = explain_material_from_diff(&files, request.path.as_deref());
+    let ChangedFiles { mut material, known_paths, named_only } =
+        explain_material_from_diff(&files, request.path.as_deref());
     if material.is_empty() {
         return Err(refused(ExplainRefusal::NothingToExplain).into());
     }
@@ -445,12 +459,14 @@ where
         known_commits,
         known_paths,
         former_paths: renamed_from,
+        named_only,
     })
 }
 
 #[derive(Debug, Clone)]
 pub struct PreparedExplainRequest {
     prepared: AiHelpPreparedRequest,
+    answer_key: ExplainAnswerKey,
     known_commits: Vec<String>,
     known_paths: Vec<String>,
 }
@@ -464,6 +480,14 @@ impl PreparedExplainRequest {
         self.prepared.consent_question()
     }
 
+    pub fn saved_answer_key(&self) -> Option<ExplainAnswerKey> {
+        matches!(
+            self.details().consent,
+            AiHelpConsentState::Granted | AiHelpConsentState::NotRequired
+        )
+        .then(|| self.answer_key.clone())
+    }
+
     #[must_use]
     pub fn size_shown(mut self) -> Self {
         self.prepared = self.prepared.size_shown();
@@ -471,25 +495,54 @@ impl PreparedExplainRequest {
     }
 }
 
+fn answer_key(
+    basis: &ExplainBasis,
+    instruction: &str,
+    details: &AiHelpRequestDetails,
+) -> ExplainAnswerKey {
+    let AiHelpRequestDetails { service, model, .. } = details;
+    ExplainAnswerKey {
+        repository_id: basis.repository_identity.clone(),
+        service: service.address.clone(),
+        account: match &service.account {
+            Some(account) => account.id.to_string(),
+            None => NO_ACCOUNT.to_owned(),
+        },
+        scope: basis.scope_key(),
+        model: model.clone(),
+        language: EXPLAIN_DEFAULT_LANGUAGE.to_owned(),
+        prompt: format!("{:x}", Sha256::digest(instruction)),
+    }
+}
+
 pub async fn prepare_explain(
     store: Arc<SqlStore>,
+    collected_from: RepositoryClone,
     material: ExplainMaterial,
 ) -> Result<PreparedExplainRequest> {
-    let ExplainMaterial { basis, instruction, material, known_commits, known_paths, former_paths } =
-        material;
+    let ExplainMaterial {
+        basis,
+        instruction,
+        material,
+        known_commits,
+        known_paths,
+        former_paths,
+        named_only,
+    } = material;
     let material =
         leave_out_ignored_or_unreadable_blocking(basis.repository.clone(), material, former_paths)
             .await?;
-    let repository = RepositoryEndpoint::Local { path: basis.repository };
-    let prepared = prepare(
-        store,
-        AiHelpAskRequest { repository, function: AiHelpFunction::Explain, instruction, material },
-    )
-    .await?;
+    let repository = RepositoryEndpoint::Local { path: basis.repository.clone() };
+    let function = AiHelpFunction::Explain;
+    let request =
+        AiHelpAskRequest { repository, function, instruction: instruction.clone(), material };
+    let mut prepared = prepare_collected(store, request, collected_from).await?;
     if everything_left_out(&prepared.details().included) {
         return Err(refused(ExplainRefusal::EverythingLeftOut));
     }
-    Ok(PreparedExplainRequest { prepared, known_commits, known_paths })
+    prepared.list_as_named_only(&named_only);
+    let answer_key = answer_key(&basis, &instruction, prepared.details());
+    Ok(PreparedExplainRequest { prepared, answer_key, known_commits, known_paths })
 }
 
 fn is_token_char(character: char) -> bool {
@@ -553,80 +606,94 @@ pub fn link_spans(
 
 pub async fn send_explain(
     store: Arc<SqlStore>,
-    prepared: PreparedExplainRequest,
+    request: PreparedExplainRequest,
     cancel: watch::Receiver<bool>,
-) -> Result<(ExplainAnswer, AiHelpAskResponse)> {
-    let PreparedExplainRequest { prepared, known_commits, known_paths } = prepared;
+) -> Result<(StoredExplainAnswer, AiHelpAskResponse)> {
+    let PreparedExplainRequest { prepared, known_commits, known_paths, .. } = request;
     let model = prepared.details().model.clone();
+    let facts = AiHelpAnswerFacts::from(prepared.details());
     let response = send(store, prepared, cancel).await?;
     let sanitized = bounded_passage(&response.text, usize::MAX);
-    let spans = link_spans(&sanitized, &known_commits, &known_paths);
-    Ok((ExplainAnswer { spans, model }, response))
-}
-
-pub async fn cached_explain_answer(
-    cache: Arc<Engine>,
-    repository_id: String,
-    service: String,
-    scope_key: String,
-    model: String,
-    language: String,
-) -> Result<Option<StoredExplainAnswer>> {
-    blocking(move || {
-        let answer = store::get_explain_answer(
-            &cache,
-            &repository_id,
-            &service,
-            &scope_key,
-            &model,
-            &language,
-        )?;
-        if answer.is_some() {
-            store::record_explain_answer_use(
-                &cache,
-                &repository_id,
-                &service,
-                &scope_key,
-                &model,
-                &language,
-                now_ms()?,
-            )?;
-        }
-        Ok(answer)
-    })
-    .await
-}
-
-pub fn explain_answer_view(answer: ExplainAnswer) -> Result<StoredExplainAnswer> {
-    Ok(StoredExplainAnswer {
-        spans: answer.spans,
-        model: answer.model,
+    let answer = StoredExplainAnswer {
+        spans: link_spans(&sanitized, &known_commits, &known_paths),
+        model,
         language: EXPLAIN_DEFAULT_LANGUAGE.to_owned(),
         set_at_ms: now_ms()?,
-    })
+        facts: AiHelpAnswerFacts { cut_off: response.cut_off, ..facts },
+    };
+    Ok((answer, response))
 }
 
-pub async fn store_explain_answer(
+pub async fn saved_explain_answer(
     cache: Arc<Engine>,
-    repository_id: String,
-    service: String,
-    scope_key: String,
-    answer: ExplainAnswer,
-) -> Result<StoredExplainAnswer> {
-    let stored = explain_answer_view(answer)?;
-    blocking({
-        let stored = stored.clone();
-        move || {
-            store::put_explain_answer(
-                &cache,
-                &repository_id,
-                &service,
-                &scope_key,
-                &stored,
-                stored.set_at_ms,
-            )
-        }
+    key: ExplainAnswerKey,
+) -> Result<Option<StoredExplainAnswer>> {
+    blocking(move || store::get_explain_answer(&cache, &key)).await
+}
+
+pub async fn record_explain_use(cache: Arc<Engine>, key: ExplainAnswerKey) -> Result<()> {
+    blocking(move || store::record_explain_answer_use(&cache, &key, now_ms()?)).await
+}
+
+pub async fn save_explain_answer(
+    store: Arc<SqlStore>,
+    cache: Arc<Engine>,
+    request: PreparedExplainRequest,
+    answer: StoredExplainAnswer,
+) -> Result<()> {
+    let PreparedExplainRequest { prepared, answer_key, .. } = request;
+    require_still_allowed(store, prepared).await?;
+    blocking(move || store::put_explain_answer(&cache, &answer_key, &answer, answer.set_at_ms))
+        .await
+}
+
+async fn forget_answers(answers: ExplainAnswers, forgotten: ForgottenAnswers) -> Result<()> {
+    blocking(move || answers.forget(&forgotten))
+        .await
+        .map_err(|error| Error::ExplainAnswersKept { detail: error.to_string() })
+}
+
+pub async fn save_ai_help_settings(
+    store: Arc<SqlStore>,
+    answers: ExplainAnswers,
+    settings: AiHelpSettings,
+) -> Result<()> {
+    let off = matches!(settings.service, AiHelpService::Off);
+    set_ai_help_settings(store, settings).await?;
+    if off { forget_answers(answers, ForgottenAnswers::All).await } else { Ok(()) }
+}
+
+pub async fn answer_ai_help_consent(
+    store: Arc<SqlStore>,
+    answers: ExplainAnswers,
+    question: AiHelpConsentQuestion,
+    granted: bool,
+) -> Result<()> {
+    let directory = question.repository_directory().to_owned();
+    set_ai_help_consent(store, question, granted).await?;
+    if granted {
+        return Ok(());
+    }
+    forget_answers(answers, ForgottenAnswers::Repository(directory)).await
+}
+
+pub async fn withdraw_ai_help_consent(
+    store: Arc<SqlStore>,
+    answers: ExplainAnswers,
+    id: String,
+) -> Result<bool> {
+    let listing = Arc::clone(&store);
+    let consent = id.clone();
+    let saved = blocking(move || {
+        Ok(store::list_ai_help_consents(&listing)?.into_iter().find(|saved| saved.id == consent))
     })
     .await?;
-    Ok(stored)
+    let withdrawn = forget_ai_help_consent(store, id).await?;
+    let forgotten = match saved.map(|saved| saved.repository_directory) {
+        Some(Ok(directory)) => ForgottenAnswers::Repository(directory),
+        Some(Err(_)) => ForgottenAnswers::All,
+        None => return Ok(withdrawn),
+    };
+    forget_answers(answers, forgotten).await?;
+    Ok(withdrawn)
 }

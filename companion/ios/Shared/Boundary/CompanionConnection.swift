@@ -15,7 +15,7 @@ protocol CompanionConnection: AnyObject, Sendable {
     func repositories() async throws -> [CompanionRepository]
     func status(repository: String) async throws -> CompanionStatus
     func worktrees(repository: String) async throws -> [CompanionWorktree]
-    func runs(repository: String) async throws -> [CompanionRun]
+    func runs(repository: String) async throws -> CompanionRunList
     func approvals() async throws -> [CompanionApproval]
     func pendingToolCalls() async throws -> [CompanionToolCall]
     func reviews(repository: String) async throws -> [CompanionReview]

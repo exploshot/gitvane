@@ -44,7 +44,7 @@ fn node_decisions(
     let Some(execution) = canvas.execution.filter(|_| canvas.read_only) else {
         return Vec::new();
     };
-    let decisions: Vec<FlowDecision> = allowed_flow_decisions(execution.state)
+    let decisions: Vec<FlowDecision> = allowed_flow_decisions(execution)
         .into_iter()
         .filter(|decision| matches!(decision, FlowDecision::Approve | FlowDecision::Reject))
         .collect();

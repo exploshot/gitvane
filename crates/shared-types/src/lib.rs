@@ -1130,6 +1130,16 @@ pub struct MergeConflict {
     pub theirs: Option<ConflictBlob>,
     pub hunks: Vec<ConflictHunk>,
     pub editor: Option<ConflictEditor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sides_only: Option<ConflictSidesOnly>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum ConflictSidesOnly {
+    Large { bytes: u64 },
+    Submodule,
+    Unreadable { reason: String },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

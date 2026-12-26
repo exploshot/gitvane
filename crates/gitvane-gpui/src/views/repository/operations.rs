@@ -711,6 +711,8 @@ impl RepositoryView {
                             save_required_plan(&error, job, failure, &retry_operations, retry_path);
                         match prompt {
                             Some(prompt) if view.discard_prompt.is_none() => {
+                                view.reload(cx);
+                                view.reread_conflicts(cx);
                                 view.open_discard_prompt(prompt, cx)
                             }
                             _ => {

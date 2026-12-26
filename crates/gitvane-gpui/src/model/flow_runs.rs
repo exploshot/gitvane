@@ -5,6 +5,8 @@ use shared_types::flow::{
     FlowNodeState,
 };
 
+use workspace_runtime::flow_execution::resumable;
+
 use super::flow_workspace::FlowDetailRow;
 use super::times::{SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
 use crate::atoms::BadgeTone;
@@ -35,12 +37,13 @@ super::enum_metadata! {
     destructive: bool = 1;
 }
 
-pub fn allowed_flow_decisions(state: FlowExecutionState) -> Vec<FlowDecision> {
+pub fn allowed_flow_decisions(execution: &FlowExecution) -> Vec<FlowDecision> {
+    let state = execution.state;
     let mut decisions = Vec::new();
     if state == FlowExecutionState::WaitingReview {
         decisions.extend([FlowDecision::Approve, FlowDecision::Reject]);
     }
-    if matches!(state, FlowExecutionState::Interrupted | FlowExecutionState::Unavailable) {
+    if resumable(execution) {
         decisions.push(FlowDecision::Resume);
     }
     if !matches!(
@@ -425,7 +428,7 @@ impl FlowRunsModel {
         let current = self.selected().is_some_and(|execution| {
             execution.id == shown.execution_id
                 && execution.revision == shown.revision
-                && allowed_flow_decisions(execution.state).contains(&shown.decision)
+                && allowed_flow_decisions(execution).contains(&shown.decision)
         });
         if current { DecisionGate::Send(shown) } else { DecisionGate::Stale }
     }

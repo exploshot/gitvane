@@ -51,6 +51,7 @@ const KEPT_BRANCHES_NEED_A_PLAIN_REBASE: &str =
     "only a rebase without a new base can leave other branches in place";
 const DELETE_WORKTREE_FILES: &str = "delete_worktree_files";
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
+const MARKERS_NOT_ASKED: &str = "this operation does not ask about conflict markers";
 const RESULT_MISMATCH: &str = "repository mutation response does not match its operation";
 const PURGE_PROGRESS_OVERFLOW: &str = "history purge progress exceeds supported job counters";
 const MERGE_MODES_CONFLICT: &str = "no_ff and ff_only cannot both be set";
@@ -445,6 +446,10 @@ pub enum MutationOperation {
         request: SwitchWithChangesRequest,
         operation: Box<MutationOperation>,
     },
+    KeepConflictMarkers {
+        #[serde(deserialize_with = "operation_that_asks")]
+        operation: Box<MutationOperation>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -566,9 +571,53 @@ pub(crate) enum MutationLeaseScope {
     Repository,
 }
 
+fn operation_that_asks<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Box<MutationOperation>, D::Error> {
+    let operation = Box::<MutationOperation>::deserialize(deserializer)?;
+    if operation.asks_about_markers() {
+        Ok(operation)
+    } else {
+        Err(serde::de::Error::custom(MARKERS_NOT_ASKED))
+    }
+}
+
 impl MutationOperation {
+    pub fn asks_about_markers(&self) -> bool {
+        matches!(
+            self,
+            Self::StageFile { .. }
+                | Self::StagePathspec { .. }
+                | Self::CreateCommit { .. }
+                | Self::AmendCommit { .. }
+                | Self::ContinueMerge { .. }
+                | Self::ContinueCherryPick {}
+                | Self::ContinueRevert {}
+                | Self::ContinueNativeRebase {}
+                | Self::ContinueRebase { .. }
+                | Self::ContinueBranchIntegrationMerge { .. }
+                | Self::ContinueBranchIntegrationRebase { .. }
+        )
+    }
+
+    pub fn keeping_markers(self) -> Self {
+        if self.asks_about_markers() {
+            Self::KeepConflictMarkers { operation: Box::new(self) }
+        } else {
+            self
+        }
+    }
+
+    pub fn guarded(&self) -> &Self {
+        match self {
+            Self::KeepConflictMarkers { operation } => operation,
+            operation => operation,
+        }
+    }
+
     pub(crate) fn lease_scope(&self) -> MutationLeaseScope {
         match self {
+            Self::KeepConflictMarkers { operation } => operation.lease_scope(),
             Self::Undo { .. } | Self::Redo { .. } => MutationLeaseScope::Repository,
             Self::SaveWorkingFile { .. }
             | Self::ApplySuggestion { .. }
@@ -702,6 +751,7 @@ impl MutationOperation {
             Self::MergeLocalPullRequest { .. } => "merge_local_pull_request",
             Self::SwitchWithChanges { .. } => "switch_with_changes",
             Self::MergeWithChanges { .. } => "merge_with_changes",
+            Self::KeepConflictMarkers { operation } => operation.command_name(),
         }
     }
 }
@@ -825,6 +875,7 @@ impl MutationResult {
     );
 
     pub fn matches(&self, operation: &MutationOperation) -> bool {
+        let operation = operation.guarded();
         if let MutationOperation::MergeWithChanges { operation, .. } = operation {
             return matches!(operation.as_ref(), MutationOperation::StartMerge { .. })
                 && self.matches(operation);
@@ -1269,6 +1320,34 @@ fn stopped_empty(path: &str) -> Result<bool, Error> {
     }))
 }
 
+fn refuse_conflict_markers(path: &str, operation: &MutationOperation) -> Result<(), Error> {
+    match operation {
+        MutationOperation::StageFile { path: file } => {
+            git_engine::refuse_marked_conflicts(path, std::slice::from_ref(file), true)
+        }
+        MutationOperation::StagePathspec { paths, .. } => {
+            git_engine::refuse_marked_conflicts(path, paths, false)
+        }
+        MutationOperation::CreateCommit { .. } | MutationOperation::AmendCommit { .. } => {
+            git_engine::refuse_staged_markers(path, false)
+        }
+        MutationOperation::ContinueMerge { .. }
+        | MutationOperation::ContinueCherryPick {}
+        | MutationOperation::ContinueRevert {}
+        | MutationOperation::ContinueNativeRebase {} => {
+            git_engine::refuse_staged_markers(path, true)
+        }
+        MutationOperation::ContinueRebase { pause }
+        | MutationOperation::ContinueBranchIntegrationRebase { pause, .. } => {
+            git_engine::refuse_staged_markers(&pause.sequencer_path, true)
+        }
+        MutationOperation::ContinueBranchIntegrationMerge { worktree_path, .. } => {
+            git_engine::refuse_staged_markers(worktree_path, true)
+        }
+        _ => Ok(()),
+    }
+}
+
 fn dispatch_mutation(
     path: &str,
     operation: MutationOperation,
@@ -1280,7 +1359,17 @@ fn dispatch_mutation(
 ) -> Result<MutationResult, Error> {
     let MutationSettings { environment, submodule_source, data_dir } = settings;
     checkpoint()?;
+    let operation = match operation {
+        MutationOperation::KeepConflictMarkers { operation } => *operation,
+        operation => {
+            refuse_conflict_markers(path, &operation)?;
+            operation
+        }
+    };
     match operation {
+        MutationOperation::KeepConflictMarkers { .. } => {
+            Err(Error::Validation { reason: RESULT_MISMATCH.to_owned() })
+        }
         MutationOperation::Undo { request } => {
             git_engine::apply_undo(path, &request, environment).map(MutationResult::Undo)
         }

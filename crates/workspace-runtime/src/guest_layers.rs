@@ -2,7 +2,9 @@ use crate::guest_pin_records;
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
-use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{
+    AgentRunError, Error, GuestFetchFailure, MicroVmRefusal, MicroVmStage, Result,
+};
 use shared_types::JobId;
 use shared_types::guest_artifact::{GuestArtifactPin, GuestLayerFetch};
 use shared_types::guest_manifest::{
@@ -316,6 +318,11 @@ pub async fn fetch_with_progress(
     let (operation, _fetching) = tokio::task::spawn_blocking(move || {
         let cache = GuestLayerCache::new(&root)?;
         let operation = cache.fetch_operation()?;
+        let mut wanted = Vec::new();
+        for artifact in ARTIFACTS {
+            wanted.push(pinned_artifact(architecture, artifact)?.oci_digest().to_owned());
+        }
+        cache.sweep_partial_downloads(&wanted)?;
         let mut markers = vec![cache.mark_fetching(fetch_pin.oci_digest())?];
         if name_owned != "base" {
             markers.push(
@@ -374,8 +381,7 @@ pub async fn fetch_with_progress(
                 Ok(())
             }
             .await;
-            cache.clear_staging(pin.oci_digest())?;
-            result?;
+            settle_staging(&cache, pin.oci_digest(), result)?;
         }
         base
     };
@@ -517,6 +523,7 @@ async fn fetch_base(
 ) -> Result<GuestManifest> {
     if let (Some(manifest), _) = current_base_view_off_runtime(data_dir, architecture, pin).await? {
         install_base_from_view_off_runtime(data_dir, &manifest, operation).await?;
+        cache.clear_staging(pin.oci_digest())?;
         return Ok(manifest);
     }
     let staging = staging_off_runtime(data_dir, pin.oci_digest()).await?;
@@ -546,8 +553,23 @@ async fn fetch_base(
         Ok(manifest)
     }
     .await;
-    cache.clear_staging(pin.oci_digest())?;
-    result
+    settle_staging(cache, pin.oci_digest(), result)
+}
+
+fn settle_staging<T>(cache: &GuestLayerCache, digest: &str, outcome: Result<T>) -> Result<T> {
+    let resumable = matches!(
+        &outcome,
+        Err(Error::MicroVmRefused {
+            reason: MicroVmRefusal::GuestLayerFetchFailed(failure), ..
+        }) if !matches!(
+            failure,
+            GuestFetchFailure::ResponseMalformed | GuestFetchFailure::StagingWrite
+        )
+    );
+    if !resumable {
+        cache.clear_staging(digest)?;
+    }
+    outcome
 }
 
 fn validate_layer_manifest(layer: &GuestLayer, bytes: &[u8]) -> Result<()> {

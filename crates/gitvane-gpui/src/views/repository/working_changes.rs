@@ -3,7 +3,7 @@ use shared_types::commit_suggestion::CommitSuggestionHintKind;
 
 use super::*;
 use crate::element_ids::{KEY_A, KEY_C};
-use crate::model::{RangeKey, WorkingRow};
+use crate::model::{DiscardSaveRequired, RangeKey, WorkingRow};
 
 impl RepositoryView {
     pub(super) fn load_identity(&mut self, cx: &mut Context<Self>) {
@@ -352,6 +352,7 @@ impl RepositoryView {
                         follow,
                         path.clone(),
                     );
+                    let prompt = prompt.map(|prompt| DiscardSaveRequired { action, ..prompt });
                     match (current || action.is_some(), prompt) {
                         (true, Some(prompt)) if view.discard_prompt.is_none() => {
                             view.open_discard_prompt(prompt, cx)

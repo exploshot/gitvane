@@ -404,7 +404,7 @@ fn submodule_add_set_url_and_sync_work_without_a_git_program() {
 
     let (exit, synced) = json_in(&parent.path, ["submodule", "sync", SUBMODULE_PATH]);
     assert_eq!(exit, 0, "{synced}");
-    let config = Repository::open(&parent.path).unwrap().config().unwrap();
+    let mut config = Repository::open(&parent.path).unwrap().config().unwrap();
     let key = format!("submodule.{SUBMODULE_PATH}.url");
     assert_eq!(config.snapshot().unwrap().get_str(&key).unwrap(), changed);
 }

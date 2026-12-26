@@ -228,7 +228,9 @@ fn split_suggest_prints_a_plan_and_commits_nothing() {
     let fixture = common::repository();
     common::configure_identity(&fixture.repo);
     stage_a_change(&fixture);
-    let (address, server) = stand_in_answering(r#"{"commits":[[1]],"rest":[]}"#.to_owned());
+    let (address, server) = stand_in_answering(
+        r#"{"commits":[{"subject":"add gadget","blocks":[1]}],"rest":[]}"#.to_owned(),
+    );
     configure_local_service(&fixture.path, &address);
 
     let output = gv_command(&fixture.path, ["split", "--suggest"])
@@ -241,6 +243,6 @@ fn split_suggest_prints_a_plan_and_commits_nothing() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.contains("\"fingerprint\"") && stdout.contains("\"blocks\""), "{stdout}");
+    assert!(stdout.contains("\"fingerprint\"") && stdout.contains("add gadget"), "{stdout}");
     assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
 }

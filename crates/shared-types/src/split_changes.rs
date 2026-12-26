@@ -104,13 +104,6 @@ impl SplitPlan {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SplitSuggestion {
-    pub commits: Vec<Vec<u32>>,
-    pub rest: Vec<u32>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SplitCommitRequest {

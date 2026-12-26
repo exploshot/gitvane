@@ -1,7 +1,8 @@
 use gitvane_core::ai_help::AiHelpAskResponse;
-use gitvane_core::split_suggestion::PreparedSplitSuggestion;
+use gitvane_core::split_suggestion::{
+    PreparedSplitSuggestion, SplitSuggestion, gather_split_conventions,
+};
 use shared_errors::{AiHelpRefusal, Error, Result};
-use shared_types::split_changes::SplitSuggestion;
 use tokio::sync::watch;
 
 use super::*;
@@ -20,7 +21,23 @@ impl RepositoryView {
             return push_failure(&self.messages, copy::SPLIT_SUGGEST_FAILED, &error, cx);
         };
         let run = self.split.ask.start();
-        let preparing = backend.split_suggestion_prepare(self.split.path.clone());
+        let runtime = self.runtime.clone();
+        let path = self.split.path.clone();
+        let identity_email = self.identity.as_ref().map(|identity| identity.email.clone());
+        let collected_from = backend.repository_clone(path.clone());
+        let bindings = backend.tracker_bindings(path.clone());
+        let preparing = async move {
+            let bindings = bindings.await?;
+            let collected_from = collected_from.await?;
+            let conventions = gather_split_conventions(
+                path.clone(),
+                identity_email,
+                bindings,
+                move |path, operation| runtime.read_operation(path, operation, Ok),
+            )
+            .await?;
+            backend.split_suggestion_prepare(collected_from, path, conventions).await
+        };
         self.spawn_tracked(copy::JOB_SUGGESTING_SPLIT, preparing, cx, move |view, outcome, cx| {
             view.split_suggestion_prepared(run, outcome, cx)
         });

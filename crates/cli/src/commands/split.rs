@@ -1,10 +1,13 @@
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use clap::Subcommand;
 use gitvane_core::ai_help::repository_clone;
-use gitvane_core::split_suggestion::{prepare_split_suggestion, send_split_suggestion};
+use gitvane_core::commit_suggestion::joined_message;
+use gitvane_core::split_suggestion::{
+    gather_split_conventions, prepare_split_suggestion, send_split_suggestion,
+};
 use shared_errors::{CommitSuggestionRefusal, Error};
 use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::split_changes::{SplitCommit, SplitCommitRequest, SplitPlan};
@@ -12,6 +15,7 @@ use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
 use super::ai;
+use super::commit::configured_identity;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
@@ -77,9 +81,19 @@ async fn suggest(target: &Target) -> Result<Output, Failure> {
     let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     let endpoint = RepositoryEndpoint::Local { path: local.path().to_path_buf() };
     let collected_from = repository_clone(endpoint).await?;
+    let read =
+        |_path: PathBuf, operation: ReadOperation| async move { target.read(operation).await };
+    let identity = configured_identity(target, SUGGEST).await?;
+    let conventions = gather_split_conventions(
+        local.path().to_path_buf(),
+        Some(identity.email),
+        store::get_repository_tracker_bindings(&store, local.path())?,
+        read,
+    )
+    .await?;
+    let path = local.path().to_path_buf();
     let mut prepared =
-        prepare_split_suggestion(Arc::clone(&store), collected_from, local.path().to_path_buf())
-            .await?;
+        prepare_split_suggestion(Arc::clone(&store), collected_from, path, conventions).await?;
     prepared.request = ai::approve_request(prepared.request).await?;
     let fingerprint = prepared.listing.fingerprint.clone();
     let (_sender, cancel) = tokio::sync::watch::channel(false);
@@ -90,13 +104,18 @@ async fn suggest(target: &Target) -> Result<Output, Failure> {
         commits: suggestion
             .commits
             .into_iter()
-            .map(|blocks| SplitCommit { message: String::new(), blocks })
+            .map(|commit| SplitCommit {
+                message: commit.message.map_or_else(String::new, |message| {
+                    joined_message(&message.title, message.body.as_deref())
+                }),
+                blocks: commit.blocks,
+            })
             .collect(),
     };
     let json = serde_json::to_string_pretty(&plan)
         .map_err(|error| Error::Validation { reason: error.to_string() })?;
     let text = format!(
-        "{json}\nBlocks left uncommitted: {:?}\nWrite a message for each commit, then run gv split create --plan FILE.\n",
+        "{json}\nBlocks left uncommitted: {:?}\nCheck the messages, write any that is empty, then run gv split create --plan FILE.\n",
         suggestion.rest
     );
     Output::new(SUGGEST, &plan, text)

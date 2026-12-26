@@ -374,7 +374,7 @@ fn command_panel(
             layout::inline(px(theme::SPACE_12_PX))
                 .justify_between()
                 .child(section_title(kind.label()))
-                .children(ref_pair(panel, chosen)),
+                .children(ref_pair(panel)),
         )
         .child(meta_text(match kind {
             CommandKind::Fetch => copy::FETCH_HINT,
@@ -440,7 +440,7 @@ fn detached_line(panel: &CommandPanelState) -> Option<&'static str> {
     }
 }
 
-fn ref_pair(panel: &CommandPanelState, chosen: Option<&str>) -> Option<Div> {
+fn ref_pair(panel: &CommandPanelState) -> Option<Div> {
     let branch = match panel.push_question {
         Some(question) => question.local.as_str(),
         None => panel.repository.current_branch()?,

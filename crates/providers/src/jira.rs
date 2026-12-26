@@ -1141,7 +1141,7 @@ fn fence_opening(line: &str) -> Option<(usize, &str)> {
     let line = line.trim_start();
     let rest = line.trim_start_matches('`');
     let ticks = line.len() - rest.len();
-    let language = rest.trim_end();
+    let language = rest.trim();
     let word = language.chars().all(|c| c.is_ascii_alphanumeric() || LANGUAGE_SIGNS.contains(c));
     (ticks >= MIN_FENCE && word).then_some((ticks, language))
 }

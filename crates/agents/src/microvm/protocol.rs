@@ -33,6 +33,7 @@ const STDIN_CHANNEL_ID: u8 = 3;
 const CONTROL_CHANNEL_ID: u8 = 4;
 const MCP_CHANNEL_ID: u8 = 5;
 const EGRESS_CHANNEL_ID: u8 = 6;
+const SHELL_CHANNEL_ID: u8 = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StdioChannel {
@@ -47,6 +48,7 @@ pub enum GuestChannel {
     Control,
     Mcp,
     Egress,
+    Shell,
 }
 
 impl GuestChannel {
@@ -58,6 +60,7 @@ impl GuestChannel {
             Self::Control => CONTROL_CHANNEL_ID,
             Self::Mcp => MCP_CHANNEL_ID,
             Self::Egress => EGRESS_CHANNEL_ID,
+            Self::Shell => SHELL_CHANNEL_ID,
         }
     }
 
@@ -73,6 +76,7 @@ impl GuestChannel {
             CONTROL_CHANNEL_ID => Ok(Self::Control),
             MCP_CHANNEL_ID => Ok(Self::Mcp),
             EGRESS_CHANNEL_ID => Ok(Self::Egress),
+            SHELL_CHANNEL_ID => Ok(Self::Shell),
             _ => Err(invalid_frame()),
         }
     }
@@ -256,12 +260,12 @@ fn checked_frame_len(
 pub struct GuestFrameValidator {
     session_id: MicroVmSessionId,
     nonce: [u8; HOST_NONCE_BYTES],
-    last_sequences: [u64; EGRESS_CHANNEL_ID as usize],
+    last_sequences: [u64; SHELL_CHANNEL_ID as usize],
 }
 
 impl GuestFrameValidator {
     pub fn new(session_id: MicroVmSessionId, nonce: [u8; HOST_NONCE_BYTES]) -> Self {
-        Self { session_id, nonce, last_sequences: [0; EGRESS_CHANNEL_ID as usize] }
+        Self { session_id, nonce, last_sequences: [0; SHELL_CHANNEL_ID as usize] }
     }
 
     pub fn accept(&mut self, frame: &GuestFrame) -> Result<()> {

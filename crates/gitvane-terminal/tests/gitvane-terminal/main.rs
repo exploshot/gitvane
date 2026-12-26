@@ -1,3 +1,5 @@
+#[path = "../../src/channel.rs"]
+mod channel;
 #[path = "../../src/environment.rs"]
 mod environment;
 #[path = "../../src/foreground.rs"]

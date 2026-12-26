@@ -1,4 +1,5 @@
 use super::*;
+use shared_errors::TerminalError;
 
 pub(super) struct SessionInner {
     pub(super) description: SessionDescription,
@@ -779,6 +780,53 @@ impl MicroVmSession {
             self.inner.stdin_closed.store(true, Ordering::Release);
         }
         Ok(())
+    }
+
+    pub async fn open_shell(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+        size: VmShellSize,
+    ) -> Result<VmShell> {
+        if run_id != self.inner.description.run_id || fence != self.inner.fence {
+            return Err(refused(MicroVmStage::Stream, MicroVmRefusal::StaleFence));
+        }
+        let id = self.inner.description.session_id.clone();
+        let stream = {
+            let _traffic = self.inner.traffic_lock.lock().await;
+            if self.run_is_over(&id)? {
+                return Err(Error::Terminal { reason: TerminalError::RunEnded });
+            }
+            let inner = Arc::clone(&self.inner);
+            let share_id = id.clone();
+            tokio::task::spawn_blocking(move || {
+                lock(&inner.share, &share_id)?
+                    .as_ref()
+                    .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?
+                    .revalidate()?;
+                inner.services.transport.open_shell(&inner.backend, &size.payload())
+            })
+            .await
+            .map_err(|_| failed(MicroVmStage::Stream, &id))??
+        };
+        let peer = id.clone();
+        let attached = tokio::task::spawn_blocking(move || {
+            VmShell::attach(stream, &peer, SHELL_READY_TIMEOUT)
+        })
+        .await
+        .map_err(|_| failed(MicroVmStage::Stream, &id))?;
+        match attached {
+            Err(Error::Terminal {
+                reason: TerminalError::NoGuestImageSupport | TerminalError::RunNotReady,
+            }) if self.run_is_over(&id)? => {
+                Err(Error::Terminal { reason: TerminalError::RunEnded })
+            }
+            other => other,
+        }
+    }
+
+    fn run_is_over(&self, id: &MicroVmSessionId) -> Result<bool> {
+        Ok(lock(&self.inner.report, id)?.is_some() || self.inner.stopping.load(Ordering::Acquire))
     }
 
     pub async fn open_host_mcp_channel(

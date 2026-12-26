@@ -269,13 +269,15 @@ pub fn terminal_end_message(
             .border_t_1()
             .border_color(rgb(theme::palette().border))
             .child(div().flex_1().child(muted_text(message)))
-            .child(icon_button(
-                terminal_restart_id(id),
-                IconName::RefreshCw,
-                copy::TERMINAL_RESTART,
-                IconButtonKind::Compact,
-                action_press(on_action, TerminalPanelAction::RestartTab(id)),
-            )),
+            .children((!tab.is_machine()).then(|| {
+                icon_button(
+                    terminal_restart_id(id),
+                    IconName::RefreshCw,
+                    copy::TERMINAL_RESTART,
+                    IconButtonKind::Compact,
+                    action_press(on_action, TerminalPanelAction::RestartTab(id)),
+                )
+            })),
     )
 }
 

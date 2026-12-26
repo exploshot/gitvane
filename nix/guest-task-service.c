@@ -3044,7 +3044,10 @@ static int execute(int channel, const struct task *task, int input_channel)
         if (kill(-child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
         if (!exited && kill(child, SIGKILL) != 0 && errno != ESRCH) { return -1; }
         if (!exited && waitpid(child, NULL, 0) < 0) { return -1; }
-        if (task->agent_overlay && merge_agent_overlay(cgroup, child) < 0) { return -1; }
+        int shell_stopped = close_run_shell() == 0;
+        if (!shell_stopped) { report_step("run shell did not stop"); }
+        if (task->agent_overlay
+            && (!shell_stopped || merge_agent_overlay(cgroup, child) < 0)) { return -1; }
         if (cancelled) {
             if (monotonic_ms(&terminal_deadline_ms) != 0) { return -1; }
             terminal_deadline_ms += TERMINAL_EXPIRY_SIGNAL_MS;
@@ -3068,9 +3071,11 @@ static int execute(int channel, const struct task *task, int input_channel)
         : WIFSIGNALED(status) ? -WTERMSIG(status) : -1;
     if (process_cap_exceeded(cgroup) != 0) { code = PROCESS_CAP_EXIT_CODE; }
     int merge_result = 0;
+    int shell_stopped = close_run_shell() == 0;
+    if (!shell_stopped) { report_step("run shell did not stop"); }
     if (task->agent_overlay) {
         report_step("agent overlay merge started");
-        merge_result = merge_agent_overlay(cgroup, child);
+        merge_result = shell_stopped ? merge_agent_overlay(cgroup, child) : -1;
         report_step(merge_result == 0 ? "agent overlay merge settled"
             : merge_result > 0 ? "agent overlay merge left residue"
             : "agent overlay merge failed");
@@ -3543,7 +3548,13 @@ static int serve_listener(int listener, int mcp_listener)
     size_t pending_length = 0;
     int pending_closed = 0;
     struct profile_state profile = { .directory = -1 };
+    pid_t shell_bridge_process = 0;
     for (;;) {
+        if (shell_bridge_process != 0) {
+            pid_t reaped = waitpid(shell_bridge_process, NULL, WNOHANG);
+            if (reaped == shell_bridge_process) { shell_bridge_process = 0; }
+            else if (reaped < 0 && errno != EINTR) { close(listener); return 1; }
+        }
         if (mcp_bridge != 0) {
             pid_t reaped = waitpid(mcp_bridge, NULL, WNOHANG);
             if (reaped == mcp_bridge) { mcp_bridge = 0; }
@@ -3554,6 +3565,9 @@ static int serve_listener(int listener, int mcp_listener)
             pid_t reaped = waitpid(active, &status, WNOHANG);
             if (reaped == active) {
                 active = 0; active_mcp = 0; expire_profile(&profile);
+                if (close_run_shell() != 0) {
+                    report_step("run shell did not stop"); close(listener); return 1;
+                }
                 if (input_channel >= 0) { close(input_channel); input_channel = -1; }
                 pending_length = 0; pending_closed = 0;
                 int recovered = recover_agent_overlays();
@@ -3671,6 +3685,9 @@ static int serve_listener(int listener, int mcp_listener)
         int is_mcp = result == 0 && length >= PROFILE_FRAME_METADATA_BYTES
             && bytes[0] == PROFILE_FRAME_VERSION
             && bytes[1] == MCP_FRAME_CHANNEL;
+        int is_shell = result == 0 && length >= PROFILE_FRAME_METADATA_BYTES
+            && bytes[0] == PROFILE_FRAME_VERSION
+            && bytes[1] == SHELL_FRAME_CHANNEL;
         if (is_control && !is_output) {
             result = control_channel < 0
                 ? session_control(channel, bytes, length, &profile, read_deadline_ms) : -1;
@@ -3701,14 +3718,25 @@ static int serve_listener(int listener, int mcp_listener)
                 if (child > 0) { mcp_bridge = child; }
             }
             if (result != 0) { report_step("mcp frame refused"); }
+        } else if (is_shell) {
+            const int inherited[] = { listener, mcp_listener, control_channel,
+                output_channel, active_channel, input_channel };
+            pid_t started = start_run_shell(channel, bytes, length,
+                profile.handshaken ? profile.identity : NULL,
+                active_mcp ? active : 0, shell_bridge_process != 0,
+                inherited, sizeof(inherited) / sizeof(inherited[0]));
+            if (started > 0) { shell_bridge_process = started; }
+            result = started >= 0 ? 0 : -1;
+            if (result != 0) { report_step("shell frame refused"); }
         } else if (result == 0) {
             result = parse_task(bytes, length, &task);
             report_step(result == 0 ? "request decoded" : "request rejected");
         }
-        if (!is_control && !is_output && !is_mcp && result == 0
+        if (!is_control && !is_output && !is_mcp && !is_shell && result == 0
             && strcmp(task.program, INBOX_DOORBELL_PROGRAM) == 0) {
             result = serve_inbox_doorbell(channel, &task);
-        } else if (!is_control && !is_output && !is_mcp && result == 0 && active == 0) {
+        } else if (!is_control && !is_output && !is_mcp && !is_shell && result == 0 && active == 0) {
+            if (open_run_shell_gate() != 0) { report_step("run shell gate not opened"); }
             uint64_t launch_started_ms;
             if (monotonic_ms(&launch_started_ms) != 0) {
                 result = send_dispatch_failure(channel);
@@ -3776,7 +3804,7 @@ static int serve_listener(int listener, int mcp_listener)
                     }
                 }
             }
-        } else if (!is_control && !is_output && !is_mcp && result == 0) {
+        } else if (!is_control && !is_output && !is_mcp && !is_shell && result == 0) {
             report_step("busy request refused");
             result = send_busy(channel);
         }

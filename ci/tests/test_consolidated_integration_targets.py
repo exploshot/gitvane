@@ -15,7 +15,7 @@ EXPECTED_MODULES = {
     'crates/store': ('store', 122),
     'crates/providers': ('providers', 66),
     'crates/shared-types': ('shared-types', 64),
-    'crates/workspace-runtime': ('workspace-runtime', 138),
+    'crates/workspace-runtime': ('workspace-runtime', 139),
     'crates/cli': ('cli', 111),
     'crates/gitvane-gpui': ('gitvane-gpui', 133),
 }
@@ -26,7 +26,7 @@ MIN_CONSOLIDATED_CRATES = 7
 MIN_MODULE_FILES = 500
 MIN_ACCOUNT_POOL_TESTS = 15
 ACCOUNT_POOL_TEST_COUNT = 18
-AGENTS_INTEGRATION_MODULE_FILES = 19
+AGENTS_INTEGRATION_MODULE_FILES = 20
 EXPECTED_AGENT_ROOT_FILES = 17
 EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 6
 POPULATION_SPEC = importlib.util.spec_from_file_location(

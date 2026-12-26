@@ -150,7 +150,7 @@ let
     version = "1";
     dontUnpack = true;
     buildPhase = ''
-      $CC -O2 -Wall -Wextra -Werror -static -D_GNU_SOURCE -include ${commandHeader} -include ${./guest-input.h} -include ${./guest-inbox.h} -include ${./guest-mcp-channel.h} -include ${./guest-sha256.h} -include ${./guest-profile-control.h} ${./guest-task-service.c} -o gitvane-task-service
+      $CC -O2 -Wall -Wextra -Werror -static -D_GNU_SOURCE -include ${commandHeader} -include ${./guest-input.h} -include ${./guest-inbox.h} -include ${./guest-mcp-channel.h} -include ${./guest-sha256.h} -include ${./guest-profile-control.h} -include ${./guest-shell.h} ${./guest-task-service.c} -o gitvane-task-service
       $CC -O2 -Wall -Wextra -Werror -static ${./guest-preview-proxy.c} -o gitvane-preview-proxy
     '';
     installPhase = ''
@@ -498,6 +498,9 @@ let
     ${busybox}/bin/mkdir -p /sys/fs/cgroup
     ${busybox}/bin/mount -t cgroup2 none /sys/fs/cgroup
     printf '+pids +memory' > /sys/fs/cgroup/cgroup.subtree_control
+    step devpts
+    ${busybox}/bin/mkdir -p /dev/pts
+    ${busybox}/bin/mount -t devpts -o nosuid,noexec,mode=0620,ptmxmode=0666 devpts /dev/pts
     step loopback
     ${busybox}/bin/ip link set lo up
     step run-tmpfs

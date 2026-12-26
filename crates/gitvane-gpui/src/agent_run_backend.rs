@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::machine_terminal::{machine_session, machine_size};
 use gitvane_core::agent_run_setup::{AgentTaskStart, agent_task_request, submit_agent_run};
 use gitvane_core::antigravity;
 use gitvane_core::model_providers::{
@@ -13,6 +14,7 @@ use gitvane_core::run_host::{self, RunOwner, RunOwners};
 use gitvane_core::waiting_tool_calls::{
     HostedToolCall, calls_waiting_elsewhere, calls_waiting_here, shown_call,
 };
+use gitvane_terminal::{GridSize, Session};
 use shared_errors::{Error, Result, RunHostUnavailableReason};
 use shared_types::account_registry::{AccountId, AccountRegistry, KeyAccountUse};
 use shared_types::agent_bus::{BusDeliveryId, BusPageRequest, BusPrincipalId, MailboxMode};
@@ -531,6 +533,17 @@ impl AgentRunBackend {
     pub fn cancel(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
         self.with_services(move |services| async move {
             run_host::cancel(&services, run_id, revision, |_| Ok(())).await
+        })
+    }
+
+    pub fn open_machine_terminal(
+        &self,
+        run_id: AgentRunId,
+        size: GridSize,
+    ) -> RuntimeFuture<Session> {
+        self.with_services(move |services| async move {
+            let shell = services.open_vm_terminal(run_id, machine_size(size)).await?;
+            machine_session(shell, size)
         })
     }
 

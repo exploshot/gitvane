@@ -11,6 +11,7 @@ use rustix::io::retry_on_intr;
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use shared_errors::{Error, TerminalError};
 
+use crate::channel::{self, ChannelInput, ChannelOutput};
 use crate::foreground;
 use crate::guard::FilteredPiece;
 use crate::keys::{
@@ -21,7 +22,7 @@ use crate::limits::{
     MAX_ROWS, MAX_SEARCH_QUERY_CHARS, MIN_COLUMNS, MIN_ROWS, READ_BYTES, REDRAW_INTERVAL,
     RESIZE_INTERVAL, SEARCH_BATCH_LINES, TERMINAL_CLOSE_GRACE,
 };
-use crate::links::TerminalLink;
+use crate::links::{TerminalLink, TerminalLinkKind};
 use crate::paste;
 use crate::pty;
 use crate::screen::{FindDirection, FindHit, Screen};
@@ -83,6 +84,7 @@ pub enum SessionEndReason {
     Exited { code: i32 },
     Signaled { signal: i32 },
     Failed { kind: std::io::ErrorKind },
+    RunEnded,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -99,13 +101,18 @@ struct ChildState {
     reaped: bool,
 }
 
+enum Peer {
+    Process(Pid),
+    Channel { input: Arc<dyn ChannelInput>, sizes: std::sync::mpsc::Sender<GridSize> },
+}
+
 struct SharedState {
     screen: Mutex<Screen>,
     controller: Mutex<Option<Arc<std::os::fd::OwnedFd>>>,
     input: Mutex<crate::input::InputQueue>,
     resize: Mutex<Option<GridSize>>,
     poller: polling::Poller,
-    child_pid: Pid,
+    peer: Peer,
     child: Mutex<ChildState>,
     io_finished: parking_lot::Condvar,
     notify: tokio::sync::Notify,
@@ -212,12 +219,17 @@ fn signal_groups(
     if child.reaped {
         return Ok(());
     }
+    let child_pid = match &shared.peer {
+        Peer::Process(child_pid) => *child_pid,
+        Peer::Channel { .. } if signal == Signal::CONT => return Ok(()),
+        Peer::Channel { input, .. } => return input.close().map_err(std::io::Error::other),
+    };
     let own_group = rustix::process::getpgrp();
     let (foreground, mut first_error) = match foreground::foreground_group(controller.as_fd()) {
-        Ok(group) => (group.filter(|group| *group != shared.child_pid), None),
+        Ok(group) => (group.filter(|group| *group != child_pid), None),
         Err(error) => (None, Some(std::io::Error::other(error))),
     };
-    for group in [foreground, Some(shared.child_pid)].into_iter().flatten() {
+    for group in [foreground, Some(child_pid)].into_iter().flatten() {
         if group != own_group {
             match kill_process_group(group, signal) {
                 Ok(()) | Err(rustix::io::Errno::SRCH) => {}
@@ -297,7 +309,13 @@ fn reader_loop(lifetime: &mut IoLifetime) -> std::io::Result<()> {
         if last_resize.is_none_or(|last| last.elapsed() >= RESIZE_INTERVAL)
             && let Some(size) = shared.resize.lock().take()
         {
-            pty::resize_pty(controller, size).map_err(std::io::Error::other)?;
+            match &shared.peer {
+                Peer::Process(_) => pty::resize_pty(controller, size),
+                Peer::Channel { sizes, .. } => {
+                    sizes.send(size).map_err(|_| Error::Terminal { reason: TerminalError::Ended })
+                }
+            }
+            .map_err(std::io::Error::other)?;
             shared.screen.lock().resize(size);
             last_resize = Some(Instant::now());
             notify(shared);
@@ -369,9 +387,22 @@ fn reader_loop(lifetime: &mut IoLifetime) -> std::io::Result<()> {
     }
 }
 
-fn waiter_loop(shared: &SharedState) {
+fn end_channel(shared: &SharedState, reason: SessionEndReason) {
+    shared.child.lock().ended = Some(reason);
+    notify(shared);
+    log_failure("poller", shared.poller.notify());
+    let mut child = shared.child.lock();
+    while !child.io_finished {
+        shared.io_finished.wait(&mut child);
+    }
+    child.reaped = true;
+    drop(child);
+    notify(shared);
+}
+
+fn waiter_loop(shared: &SharedState, child_pid: Pid) {
     let status = retry_on_intr(|| {
-        waitid(WaitId::Pid(shared.child_pid), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT)
+        waitid(WaitId::Pid(child_pid), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT)
     });
     let mut child = shared.child.lock();
     child.ended = Some(match status {
@@ -393,7 +424,7 @@ fn waiter_loop(shared: &SharedState) {
     while !child.io_finished {
         shared.io_finished.wait(&mut child);
     }
-    match retry_on_intr(|| waitid(WaitId::Pid(shared.child_pid), WaitIdOptions::EXITED)) {
+    match retry_on_intr(|| waitid(WaitId::Pid(child_pid), WaitIdOptions::EXITED)) {
         Ok(Some(_)) => {}
         Ok(None) => {
             child.ended = Some(SessionEndReason::Failed { kind: std::io::ErrorKind::InvalidData })
@@ -406,6 +437,21 @@ fn waiter_loop(shared: &SharedState) {
     child.reaped = true;
     drop(child);
     notify(shared);
+}
+
+fn start_reader(
+    shared: &Arc<SharedState>,
+    controller: &Arc<std::os::fd::OwnedFd>,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    let shared = Arc::clone(shared);
+    let controller = Arc::clone(controller);
+    std::thread::Builder::new().spawn(move || {
+        let mut lifetime = IoLifetime { shared, controller, escalated: false };
+        if reader_loop(&mut lifetime).is_err() {
+            lifetime.shared.closing.store(true, Ordering::Release);
+            notify(&lifetime.shared);
+        }
+    })
 }
 
 pub struct ClosingSession {
@@ -472,7 +518,7 @@ impl Session {
             input: Mutex::new(crate::input::InputQueue::default()),
             resize: Mutex::new(None),
             poller,
-            child_pid,
+            peer: Peer::Process(child_pid),
             child: Mutex::new(ChildState { ended: None, io_finished: false, reaped: false }),
             io_finished: parking_lot::Condvar::new(),
             notify: tokio::sync::Notify::new(),
@@ -483,17 +529,7 @@ impl Session {
             directory,
             force_close: AtomicBool::new(false),
         });
-        let reader = std::thread::Builder::new().spawn({
-            let shared = Arc::clone(&shared);
-            let controller = Arc::clone(&controller);
-            move || {
-                let mut lifetime = IoLifetime { shared, controller, escalated: false };
-                if reader_loop(&mut lifetime).is_err() {
-                    lifetime.shared.closing.store(true, Ordering::Release);
-                    notify(&lifetime.shared);
-                }
-            }
-        });
+        let reader = start_reader(&shared, &controller);
         let reader = match reader {
             Ok(reader) => reader,
             Err(error) => {
@@ -504,7 +540,7 @@ impl Session {
                     signal_groups(&lifetime.shared, &lifetime.controller, Signal::KILL),
                 );
                 drop(lifetime);
-                waiter_loop(&shared);
+                waiter_loop(&shared, child_pid);
                 return Err(Error::Terminal {
                     reason: TerminalError::Spawn { operation: "reader_thread", kind: error.kind() },
                 });
@@ -512,7 +548,7 @@ impl Session {
         };
         if let Err(error) = std::thread::Builder::new().spawn({
             let shared = Arc::clone(&shared);
-            move || waiter_loop(&shared)
+            move || waiter_loop(&shared, child_pid)
         }) {
             shared.force_close.store(true, Ordering::Release);
             shared.closing.store(true, Ordering::Release);
@@ -520,12 +556,63 @@ impl Session {
             if reader.join().is_err() {
                 tracing::warn!("the terminal reader thread ended with a panic");
             }
-            waiter_loop(&shared);
+            waiter_loop(&shared, child_pid);
             return Err(Error::Terminal {
                 reason: TerminalError::Spawn { operation: "waiter_thread", kind: error.kind() },
             });
         }
         Ok(Self { shared })
+    }
+
+    pub fn attach(
+        size: GridSize,
+        directory: PathBuf,
+        output: Box<dyn ChannelOutput>,
+        input: Arc<dyn ChannelInput>,
+    ) -> Result<Self, Error> {
+        let size = validate_grid_size(size)?;
+        let failed = |error| io_error("channel", error);
+        let (local, remote) = std::os::unix::net::UnixStream::pair().map_err(failed)?;
+        local.set_nonblocking(true).map_err(failed)?;
+        let keys = remote.try_clone().map_err(failed)?;
+        let poller = polling::Poller::new().map_err(|error| io_error("poller", error))?;
+        input.resize(size)?;
+        let (sizes, later_sizes) = std::sync::mpsc::channel();
+        let controller = Arc::new(std::os::fd::OwnedFd::from(local));
+        let shared = Arc::new(SharedState {
+            screen: Mutex::new(Screen::new(size)),
+            controller: Mutex::new(Some(Arc::clone(&controller))),
+            input: Mutex::new(crate::input::InputQueue::default()),
+            resize: Mutex::new(None),
+            poller,
+            peer: Peer::Channel { input: Arc::clone(&input), sizes },
+            child: Mutex::new(ChildState { ended: None, io_finished: false, reaped: false }),
+            io_finished: parking_lot::Condvar::new(),
+            notify: tokio::sync::Notify::new(),
+            closing: AtomicBool::new(false),
+            updated: AtomicBool::new(false),
+            handles: std::sync::atomic::AtomicUsize::new(1),
+            pending_bell: AtomicBool::new(false),
+            directory,
+            force_close: AtomicBool::new(true),
+        });
+        let session = Self { shared: Arc::clone(&shared) };
+        start_reader(&shared, &controller).map_err(failed)?;
+        let resizing = Arc::clone(&input);
+        std::thread::Builder::new()
+            .spawn(move || channel::forward_sizes(later_sizes, resizing))
+            .map_err(failed)?;
+        std::thread::Builder::new()
+            .spawn(move || channel::forward_input(keys, input))
+            .map_err(failed)?;
+        std::thread::Builder::new()
+            .spawn(move || end_channel(&shared, channel::forward_output(output, remote)))
+            .map_err(failed)?;
+        Ok(session)
+    }
+
+    pub fn runs_in_channel(&self) -> bool {
+        matches!(self.shared.peer, Peer::Channel { .. })
     }
 
     fn ensure_running(&self) -> Result<(), Error> {
@@ -563,6 +650,9 @@ impl Session {
     }
 
     pub fn running_program(&self) -> Result<Option<String>, Error> {
+        let Peer::Process(child_pid) = self.shared.peer else {
+            return Ok(None);
+        };
         let controller = self.shared.controller.lock().clone();
         let Some(controller) = controller else {
             return Ok(None);
@@ -578,7 +668,7 @@ impl Session {
         let Some(group) = group else {
             return Ok(None);
         };
-        if group == self.shared.child_pid {
+        if group == child_pid {
             return Ok(None);
         }
         foreground::group_process_name(group)
@@ -586,7 +676,7 @@ impl Session {
 
     pub fn working_directory(&self) -> Result<PathBuf, Error> {
         let controller = self.shared.controller.lock().clone();
-        let Some(_controller) = controller else {
+        let (Some(_controller), Peer::Process(child_pid)) = (controller, &self.shared.peer) else {
             return Ok(self.shared.directory.clone());
         };
         let unavailable = {
@@ -596,7 +686,7 @@ impl Session {
         if unavailable {
             return Ok(self.shared.directory.clone());
         }
-        foreground::process_working_directory(self.shared.child_pid)
+        foreground::process_working_directory(*child_pid)
             .ok_or_else(|| io_error("working_directory", std::io::ErrorKind::NotFound.into()))
     }
 
@@ -798,7 +888,11 @@ impl Session {
     }
 
     pub fn links_in_line(&self, line: i32) -> Vec<TerminalLink> {
-        self.shared.screen.lock().links_in_line(line)
+        let mut links = self.shared.screen.lock().links_in_line(line);
+        if self.runs_in_channel() {
+            links.retain(|link| matches!(link.kind, TerminalLinkKind::WebAddress(_)));
+        }
+        links
     }
 
     pub fn snapshot(&self, reuse: &mut ScreenSnapshot) {
@@ -829,6 +923,9 @@ impl Session {
 
     pub fn close(&self) -> ClosingSession {
         if !self.shared.closing.swap(true, Ordering::SeqCst) {
+            if let Peer::Channel { input, .. } = &self.shared.peer {
+                log_failure("channel", input.close());
+            }
             log_failure("poller", self.shared.poller.notify());
         }
         ClosingSession { shared: Arc::clone(&self.shared) }

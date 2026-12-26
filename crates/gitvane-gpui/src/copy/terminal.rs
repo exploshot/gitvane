@@ -93,6 +93,8 @@ pub fn removal_closes_terminal(programs: &[String]) -> String {
 pub const TERMINAL_INPUT_REJECTED: &str = "The terminal did not take that input";
 pub const TERMINAL_AGENT_RUN_NOTICE: &str =
     "An agent is working in this repository on this computer.";
+pub const TERMINAL_VM_SHARED_NOTICE: &str =
+    "The agent can read what you type here, and this shell can read its sign-in. Type no secrets.";
 
 pub const TERMINAL_QUIT_TITLE: &str = "Programs are still running in the terminal";
 pub const TERMINAL_QUIT_WARNING: &str =
@@ -106,6 +108,16 @@ pub const TERMINAL_LINK_PATH_REFUSED: &str =
 
 pub const TERMINAL_PANEL_HEIGHT_LOAD_FAILED: &str = "The terminal panel size could not be loaded";
 pub const TERMINAL_PANEL_HEIGHT_SAVE_FAILED: &str = "The terminal panel size could not be saved";
+
+pub const TERMINAL_VM_NO_IMAGE_SUPPORT: &str = "This image has no terminal";
+pub const TERMINAL_VM_RUN_NOT_READY: &str =
+    "A terminal can be opened while the agent is running, not before and not after";
+pub const TERMINAL_VM_RUN_ENDED: &str = "The run ended";
+pub const TERMINAL_VM_BUSY: &str = "This run already has a terminal";
+pub const TERMINAL_VM_SHELL_FAILED: &str = "The virtual machine could not start a shell";
+pub const TERMINAL_VM_NONE: &str = "This run has no virtual machine";
+pub const TERMINAL_VM_OTHER_PROCESS: &str =
+    "This run's virtual machine belongs to another GitVane process";
 
 pub fn terminal_error_message(error: &Error) -> &'static str {
     let Error::Terminal { reason } = error else {
@@ -122,5 +134,12 @@ pub fn terminal_error_message(error: &Error) -> &'static str {
         TerminalError::InvalidGridSize => TERMINAL_INVALID_GRID_SIZE,
         TerminalError::TextRequiresConfirmation => TERMINAL_TEXT_REQUIRES_CONFIRMATION,
         TerminalError::PasteTooLarge => TERMINAL_PASTE_TOO_LARGE,
+        TerminalError::NoGuestImageSupport => TERMINAL_VM_NO_IMAGE_SUPPORT,
+        TerminalError::RunNotReady => TERMINAL_VM_RUN_NOT_READY,
+        TerminalError::RunEnded => TERMINAL_VM_RUN_ENDED,
+        TerminalError::ShellBusy => TERMINAL_VM_BUSY,
+        TerminalError::GuestShellFailed => TERMINAL_VM_SHELL_FAILED,
+        TerminalError::NoMicroVm => TERMINAL_VM_NONE,
+        TerminalError::NotThisProcess => TERMINAL_VM_OTHER_PROCESS,
     }
 }

@@ -9,6 +9,7 @@ use gitvane_terminal::{
 };
 use shared_types::IsolationClass;
 
+use crate::machine_terminal::MACHINE_WORKTREE;
 use crate::{copy, theme};
 
 pub fn take_whole_lines(remainder: f32, delta: f32) -> (i32, f32) {
@@ -92,6 +93,7 @@ pub enum TerminalEndReason {
     Exited { code: i32, at_once: bool },
     Signaled { signal: i32, at_once: bool },
     Failed { kind: std::io::ErrorKind },
+    RunEnded,
 }
 
 impl From<SessionEndReason> for TerminalEndReason {
@@ -102,6 +104,7 @@ impl From<SessionEndReason> for TerminalEndReason {
                 TerminalEndReason::Signaled { signal, at_once: false }
             }
             SessionEndReason::Failed { kind } => TerminalEndReason::Failed { kind },
+            SessionEndReason::RunEnded => TerminalEndReason::RunEnded,
         }
     }
 }
@@ -119,6 +122,7 @@ impl TerminalEndReason {
                 copy::terminal_end_line(at_once, copy::terminal_signaled_message(signal))
             }
             TerminalEndReason::Failed { .. } => copy::TERMINAL_SHELL_FAILED.to_owned(),
+            TerminalEndReason::RunEnded => copy::TERMINAL_VM_RUN_ENDED.to_owned(),
         }
     }
 
@@ -133,7 +137,7 @@ impl TerminalEndReason {
             TerminalEndReason::Signaled { signal, .. } => {
                 TerminalEndReason::Signaled { signal, at_once }
             }
-            TerminalEndReason::Failed { .. } => self,
+            TerminalEndReason::Failed { .. } | TerminalEndReason::RunEnded => self,
         }
     }
 }
@@ -189,6 +193,7 @@ pub struct TerminalTab {
     session: Option<Session>,
     status: TerminalTabStatus,
     started: Instant,
+    machine: bool,
 }
 
 impl TerminalTab {
@@ -205,6 +210,10 @@ impl TerminalTab {
             Some(name) => name.clone(),
             None => default_tab_name(&self.directory),
         }
+    }
+
+    pub fn is_machine(&self) -> bool {
+        self.machine
     }
 
     pub fn status(&self) -> &TerminalTabStatus {
@@ -305,7 +314,36 @@ impl TerminalTabs {
         let id = TerminalTabId(self.next_id);
         self.next_id += 1;
         let started = Instant::now();
-        self.tabs.push(TerminalTab { id, directory, custom_name: None, session, status, started });
+        self.tabs.push(TerminalTab {
+            id,
+            directory,
+            custom_name: None,
+            session,
+            status,
+            started,
+            machine: false,
+        });
+        self.active = Some(id);
+        Some(id)
+    }
+
+    pub fn attach(&mut self, session: Session, name: String) -> Option<TerminalTabId> {
+        if self.is_full() {
+            session.close();
+            self.closing.push(session);
+            return None;
+        }
+        let id = TerminalTabId(self.next_id);
+        self.next_id += 1;
+        self.tabs.push(TerminalTab {
+            id,
+            directory: PathBuf::from(MACHINE_WORKTREE),
+            custom_name: Some(name),
+            session: Some(session),
+            status: TerminalTabStatus::Running,
+            started: Instant::now(),
+            machine: true,
+        });
         self.active = Some(id);
         Some(id)
     }

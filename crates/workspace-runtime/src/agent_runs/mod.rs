@@ -111,7 +111,11 @@ mod queries;
 mod reconcile;
 mod submit;
 mod terminal;
+mod vm_terminal;
 
+pub use agents::microvm::session::{
+    VmShell, VmShellEvent, VmShellInput, VmShellOutput, VmShellSize,
+};
 pub use artifacts::*;
 pub(crate) use choice::admit_agent_commit;
 pub use choice::{
@@ -125,6 +129,7 @@ pub use isolation::IsolationPreflight;
 pub use kept::KeptRow;
 use live_log::{LiveLog, LiveLogs, LogStream};
 pub use output::*;
+pub use vm_terminal::vm_terminal_availability;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentRunsUnavailableReason {

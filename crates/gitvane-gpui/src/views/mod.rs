@@ -27,8 +27,8 @@ mod terminal;
 mod update_recovery;
 
 pub use agents::{
-    AgentSetupSettingsRequested, AgentTerminalRequested, AgentWorktreeRequested, AgentsView,
-    ReleaseFollowUp,
+    AgentMachineTerminalOpened, AgentSetupSettingsRequested, AgentTerminalRequested,
+    AgentWorktreeRequested, AgentsView, ReleaseFollowUp,
 };
 pub use app_shell::AppShell;
 pub use app_update::{AppUpdates, report_install_outcome};

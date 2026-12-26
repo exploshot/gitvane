@@ -2486,6 +2486,30 @@ async fn teardown_residue_is_durable_and_never_clean() {
 }
 
 #[tokio::test]
+async fn a_shell_needs_the_run_and_fence_of_a_session_that_still_runs() {
+    let fixture = Fixture::new(None);
+    let run_id = fixture.spec.description().run_id;
+    let fence = RepositoryLeaseFence::new(FENCE).expect("fence");
+    let foreign = RepositoryLeaseFence::new(FENCE + 1).expect("foreign fence");
+    let size = agents::microvm::session::VmShellSize { rows: 24, columns: 80 };
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    assert!(matches!(
+        session.open_shell(run_id, foreign, size).await,
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::StaleFence, .. })
+    ));
+    assert!(matches!(
+        session.open_shell(run_id, fence, size).await,
+        Err(Error::Terminal { reason: shared_errors::TerminalError::NoGuestImageSupport })
+    ));
+    session.stop(STOP_GRACE).await.expect("stop");
+    assert!(matches!(
+        session.open_shell(run_id, fence, size).await,
+        Err(Error::Terminal { reason: shared_errors::TerminalError::RunEnded })
+    ));
+}
+
+#[tokio::test]
 async fn changed_worktree_identity_refuses_mcp() {
     let fixture = Fixture::new(None);
     let path = fixture.worktree.canonical_path.clone();

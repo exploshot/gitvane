@@ -280,6 +280,8 @@ mod team_thread_mirror;
 mod tool_patch;
 #[path = "../transport.rs"]
 mod transport;
+#[path = "../vm_terminal.rs"]
+mod vm_terminal;
 #[path = "../waiting_tool_calls.rs"]
 mod waiting_tool_calls;
 #[path = "../worker_control.rs"]

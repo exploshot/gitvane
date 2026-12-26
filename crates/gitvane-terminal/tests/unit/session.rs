@@ -1,3 +1,10 @@
+fn process_of(session: &Session) -> Pid {
+    match &session.shared.peer {
+        Peer::Process(child_pid) => *child_pid,
+        Peer::Channel { .. } => panic!("the terminal has no local process"),
+    }
+}
+
 mod lifecycle {
     use std::os::fd::{AsFd, AsRawFd};
     use std::os::unix::fs::PermissionsExt;
@@ -6,7 +13,7 @@ mod lifecycle {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
-    use super::{Session, SessionEndReason, SpawnRequest};
+    use super::{Session, SessionEndReason, SpawnRequest, process_of};
     use crate::shell::ResolvedShell;
     use crate::snapshot::ScreenSnapshot;
 
@@ -85,7 +92,7 @@ mod lifecycle {
             assert_eq!(
                 unsafe {
                     libc::waitpid(
-                        self.session.shared.child_pid.as_raw_pid(),
+                        process_of(&self.session).as_raw_pid(),
                         std::ptr::null_mut(),
                         libc::WNOHANG,
                     )
@@ -558,7 +565,7 @@ mod lifecycle {
         fixture.wait_text("JOB_READY4378");
         let controller = fixture.session.shared.controller.lock().clone().unwrap();
         let group = crate::foreground::foreground_group(controller.as_fd()).unwrap().unwrap();
-        assert_ne!(group, fixture.session.shared.child_pid);
+        assert_ne!(group, process_of(&fixture.session));
         let program = fixture.session.running_program().unwrap();
         assert!(matches!(program.as_deref(), Some("sh" | "bash" | "dash")), "{program:?}");
         assert_eq!(
@@ -918,7 +925,7 @@ mod crash_checks {
         .unwrap();
         std::fs::write(
             directory.join("shell-pid.pending"),
-            session.shared.child_pid.as_raw_pid().to_string(),
+            super::process_of(&session).as_raw_pid().to_string(),
         )
         .unwrap();
         std::fs::rename(directory.join("shell-pid.pending"), directory.join("shell-pid")).unwrap();
@@ -975,5 +982,171 @@ mod crash_checks {
             assert!(began.elapsed() < Duration::from_secs(10));
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+}
+
+mod channel_session {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, mpsc};
+    use std::time::{Duration, Instant};
+
+    use parking_lot::Mutex;
+    use shared_errors::{Error, TerminalError};
+
+    use super::{GridSize, Session, SessionEndReason};
+    use crate::channel::{ChannelEvent, ChannelInput, ChannelOutput};
+    use crate::snapshot::ScreenSnapshot;
+
+    const DEADLINE: Duration = Duration::from_secs(10);
+
+    struct Guest(mpsc::Receiver<ChannelEvent>);
+
+    impl ChannelOutput for Guest {
+        fn next_event(&mut self) -> Result<ChannelEvent, Error> {
+            self.0.recv().map_err(|_| Error::Terminal { reason: TerminalError::Ended })
+        }
+    }
+
+    #[derive(Default)]
+    struct Heard {
+        keys: Vec<u8>,
+        sizes: Vec<GridSize>,
+        closed: bool,
+    }
+
+    struct Keys {
+        heard: Arc<Mutex<Heard>>,
+        guest: Mutex<Option<mpsc::Sender<ChannelEvent>>>,
+    }
+
+    impl ChannelInput for Keys {
+        fn send(&self, bytes: &[u8]) -> Result<(), Error> {
+            self.heard.lock().keys.extend_from_slice(bytes);
+            Ok(())
+        }
+
+        fn resize(&self, size: GridSize) -> Result<(), Error> {
+            self.heard.lock().sizes.push(size);
+            Ok(())
+        }
+
+        fn close(&self) -> Result<(), Error> {
+            self.heard.lock().closed = true;
+            self.guest.lock().take();
+            Ok(())
+        }
+    }
+
+    fn until(done: impl Fn() -> bool) {
+        let began = Instant::now();
+        while !done() {
+            assert!(began.elapsed() < DEADLINE, "the channel terminal did not get there");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn attach() -> (Session, mpsc::Sender<ChannelEvent>, Arc<Mutex<Heard>>) {
+        let (guest, events) = mpsc::channel();
+        let heard = Arc::new(Mutex::new(Heard::default()));
+        let keys = Keys { heard: Arc::clone(&heard), guest: Mutex::new(Some(guest.clone())) };
+        let session = Session::attach(
+            crate::size(),
+            PathBuf::from("/worktree"),
+            Box::new(Guest(events)),
+            Arc::new(keys),
+        )
+        .unwrap();
+        (session, guest, heard)
+    }
+
+    fn text(session: &Session) -> String {
+        let mut snapshot = ScreenSnapshot::default();
+        session.snapshot(&mut snapshot);
+        snapshot.cells.iter().map(|cell| cell.glyph).collect()
+    }
+
+    #[test]
+    fn output_input_and_size_cross_the_channel_and_the_exit_ends_the_session() {
+        let (session, guest, heard) = attach();
+        assert!(session.runs_in_channel());
+        guest.send(ChannelEvent::Output(b"guest-ready".to_vec())).unwrap();
+        until(|| text(&session).contains("guest-ready"));
+        session.send_text("ls", false).unwrap();
+        until(|| heard.lock().keys == b"ls");
+        let wider = GridSize { columns: 120, ..crate::size() };
+        session.resize(wider).unwrap();
+        until(|| heard.lock().sizes.last() == Some(&wider));
+        assert_eq!(session.running_program().unwrap(), None);
+        assert_eq!(session.working_directory().unwrap(), PathBuf::from("/worktree"));
+        guest.send(ChannelEvent::Exited { code: 3 }).unwrap();
+        until(|| session.is_reaped());
+        assert_eq!(session.change().ended, Some(SessionEndReason::Exited { code: 3 }));
+        assert!(session.send_text("late", false).is_err());
+    }
+
+    #[test]
+    fn the_end_of_the_run_is_told_apart_from_an_exit() {
+        let (session, guest, _heard) = attach();
+        guest.send(ChannelEvent::RunEnded).unwrap();
+        until(|| session.is_reaped());
+        assert_eq!(session.change().ended, Some(SessionEndReason::RunEnded));
+    }
+
+    #[derive(Default)]
+    struct Stuck {
+        writer: Mutex<()>,
+        sending: AtomicBool,
+        closed: AtomicBool,
+    }
+
+    impl ChannelInput for Stuck {
+        fn send(&self, _bytes: &[u8]) -> Result<(), Error> {
+            let _writer = self.writer.lock();
+            self.sending.store(true, Ordering::Release);
+            until(|| self.closed.load(Ordering::Acquire));
+            Err(Error::Terminal { reason: TerminalError::Ended })
+        }
+
+        fn resize(&self, _size: GridSize) -> Result<(), Error> {
+            let _writer = self.writer.lock();
+            Ok(())
+        }
+
+        fn close(&self) -> Result<(), Error> {
+            self.closed.store(true, Ordering::Release);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_blocked_paste_holds_up_neither_the_screen_nor_closing() {
+        let (guest, events) = mpsc::channel();
+        let stuck = Arc::new(Stuck::default());
+        let session = Session::attach(
+            crate::size(),
+            PathBuf::from("/worktree"),
+            Box::new(Guest(events)),
+            Arc::clone(&stuck) as Arc<dyn ChannelInput>,
+        )
+        .unwrap();
+        session.send_text("paste", false).unwrap();
+        until(|| stuck.sending.load(Ordering::Acquire));
+        session.resize(GridSize { columns: 120, ..crate::size() }).unwrap();
+        guest.send(ChannelEvent::Output(b"still-drawing".to_vec())).unwrap();
+        until(|| text(&session).contains("still-drawing"));
+        let closing = session.close();
+        assert!(stuck.closed.load(Ordering::Acquire));
+        drop(guest);
+        until(|| closing.is_finished());
+    }
+
+    #[test]
+    fn closing_the_tab_closes_the_channel_without_a_process_to_wait_for() {
+        let (session, guest, heard) = attach();
+        drop(guest);
+        let closing = session.close();
+        until(|| closing.is_finished());
+        assert!(heard.lock().closed);
     }
 }

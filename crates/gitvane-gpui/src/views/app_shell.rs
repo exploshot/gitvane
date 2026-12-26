@@ -91,15 +91,16 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::{
-    AccountsRestored, AccountsSettingsRequested, AgentSetupRequested, AgentSetupSettingsRequested,
-    AgentTerminalRequested, AgentWorktreeRequested, AgentsView, AiHelpSettingsChanged, AppUpdates,
-    ChecksRequested, DashboardEvent, DashboardView, FeedbackView, ForgeCloneEvent, ForgeCloneView,
-    ForgeWizardRequested, IssueRequested, LocalPullRequestRequested, MultiplanReviewRequested,
-    OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged, PullRequestPanel,
-    PullRequestsSynced, ReleaseFollowUp, RepositoryActionRequested, RepositoryEvent,
-    RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView, SettingsApplied,
-    SettingsClosed, SettingsRepairAsked, SettingsView, SpaceSettingsRequested, SpacesView,
-    StatusFooter, TerminalFooterSummary, TerminalPasteRequest, TerminalView, TerminalViewEvent,
+    AccountsRestored, AccountsSettingsRequested, AgentMachineTerminalOpened, AgentSetupRequested,
+    AgentSetupSettingsRequested, AgentTerminalRequested, AgentWorktreeRequested, AgentsView,
+    AiHelpSettingsChanged, AppUpdates, ChecksRequested, DashboardEvent, DashboardView,
+    FeedbackView, ForgeCloneEvent, ForgeCloneView, ForgeWizardRequested, IssueRequested,
+    LocalPullRequestRequested, MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested,
+    ProviderAccountsChanged, PullRequestPanel, PullRequestsSynced, ReleaseFollowUp,
+    RepositoryActionRequested, RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent,
+    ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsRepairAsked,
+    SettingsView, SpaceSettingsRequested, SpacesView, StatusFooter, TerminalFooterSummary,
+    TerminalPasteRequest, TerminalView, TerminalViewEvent,
 };
 use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
@@ -923,6 +924,10 @@ impl AppShell {
         cx.subscribe(&agents, |this, _, event: &AgentTerminalRequested, cx| {
             let name = Some(event.name.clone());
             this.open_terminal_at(&event.repository, event.directory.clone(), name, cx)
+        })
+        .detach();
+        cx.subscribe(&agents, |this, _, event: &AgentMachineTerminalOpened, cx| {
+            this.show_machine_terminal(event.session.clone(), event.name.clone(), cx)
         })
         .detach();
         cx.subscribe(&agents, |this, _, event: &ReleaseFollowUp, cx| {

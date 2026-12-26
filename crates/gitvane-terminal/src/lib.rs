@@ -1,3 +1,4 @@
+mod channel;
 mod environment;
 mod foreground;
 mod guard;
@@ -12,6 +13,7 @@ mod session;
 mod shell;
 mod snapshot;
 
+pub use channel::{ChannelEvent, ChannelInput, ChannelOutput};
 pub use keys::{
     KeyCode, KeyModifiers, KeyOutcome, KeyPress, KeypadKey, MouseButton, MouseEventKind,
     MouseReport, ScrollBy, SelectionChange, SelectionKind,

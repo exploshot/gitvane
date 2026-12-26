@@ -367,6 +367,10 @@ pub trait GuestTransport: Send + Sync {
     fn close_stdin(&self, sequence: u64) -> Result<()>;
     fn close(&self, id: &MicroVmSessionId) -> Result<()>;
     fn open_mcp(&self, backend: &BackendHandle, hello: &[u8]) -> Result<Box<dyn VmStream>>;
+    fn open_shell(&self, backend: &BackendHandle, hello: &[u8]) -> Result<Box<dyn VmStream>> {
+        let _ = (backend, hello);
+        Err(Error::Terminal { reason: shared_errors::TerminalError::NoGuestImageSupport })
+    }
     fn start_egress(
         &self,
         backend: &BackendHandle,

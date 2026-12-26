@@ -248,6 +248,7 @@ fn announce_reach(operation: &TransportOperation) {
         | TransportOperation::Pull { .. }
         | TransportOperation::PullWithChanges { .. }
         | TransportOperation::PullAbortingConflicts { .. }
+        | TransportOperation::Unshallow { .. }
         | TransportOperation::PullSubtree { .. }
         | TransportOperation::AddSubtree { .. }
         | TransportOperation::UpdateSubmodule { .. } => interrupted::reaching(interrupted::FETCH),

@@ -95,7 +95,7 @@ fn leaf_row(
     let stash_buttons = stash.map(|index| {
         stash_row_actions(
             &row.id,
-            StashRowAction::ALL.into_iter().map(|action| {
+            StashRowAction::ALL.into_iter().map(move |action| {
                 let section = Rc::clone(&actions.section_action);
                 let ask = Rc::clone(&actions.stash_drop);
                 let target = row.id.clone();

@@ -1,4 +1,5 @@
 use super::*;
+use crate::jobs::is_endpoint_unsupported;
 
 impl RepositoryView {
     pub fn set_recents(&mut self, recents: Vec<RowView>, cx: &mut Context<Self>) {

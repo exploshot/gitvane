@@ -1,6 +1,6 @@
 use gitvane_core::agent_run_setup::run_account_profiles;
 use gitvane_core::antigravity::AntigravityAvailability;
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::account_registry::{
     AccountId, AccountProfile, AccountRegistry, AccountToolKind, KeyAccountUse, RunSpendingLimit,
 };
@@ -21,7 +21,9 @@ impl RunAccount {
         Ok(Self {
             id: account.id.clone(),
             name: copy::run_account_name(account, missing),
-            limit: account.run_spending_limit()?,
+            limit: account
+                .run_spending_limit()
+                .map_err(|reason| Error::AccountRegistry { reason })?,
             automatic: matches!(
                 account.key_account_use,
                 KeyAccountUse::WhenNeeded | KeyAccountUse::First

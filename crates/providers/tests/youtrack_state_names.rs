@@ -1,4 +1,4 @@
-use providers::issue_tracker::{creation_body, parse_state_options};
+use providers::issue_tracker::{creation_body, parse_state_options, required_field_prompt};
 use serde_json::{Value, json};
 use shared_types::NewTrackerIssue;
 
@@ -64,4 +64,21 @@ fn a_state_machine_offers_its_events() {
 fn states_reject_an_over_cap_bundle() {
     let values: Vec<Value> = (0..129).map(|n| json!({ "name": format!("S{n}") })).collect();
     assert!(parse_state_options(&issue(Value::Array(values))).is_err());
+}
+
+#[test]
+fn a_refused_creation_asks_for_the_field_with_its_option_and_values() {
+    let refused = json!({ "error": "Field required", "error_field": "Subsystem" });
+    let sample = json!([{ "customFields": [{
+        "name": "Subsystem",
+        "$type": "SingleEnumIssueCustomField",
+        "projectCustomField": { "bundle": { "values": [{ "name": "App" }, { "name": "CLI" }] } },
+    }] }]);
+    assert_eq!(
+        required_field_prompt(&refused, Ok(&sample)).unwrap(),
+        "YouTrack requires the field 'Subsystem' for this issue; add --field 'Subsystem=VALUE' \
+         with one of: App, CLI"
+    );
+    let other = json!({ "error": "bad_request", "error_field": "Subsystem" });
+    assert_eq!(required_field_prompt(&other, Ok(&sample)), None);
 }

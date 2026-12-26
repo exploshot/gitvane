@@ -22,7 +22,7 @@ pub use config::{
 pub use parser::parse_issue_preview;
 pub use writes::{
     MAX_COMMENT_BYTES, MAX_WRITE_DESCRIPTION_BYTES, STATE_NOT_ADMITTED, WRITE_REJECTED,
-    creation_body, parse_state_options, validate_comment,
+    creation_body, parse_state_options, required_field_prompt, validate_comment,
 };
 
 use crate::contract::auth::ApiToken;

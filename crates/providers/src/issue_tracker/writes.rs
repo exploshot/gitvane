@@ -55,6 +55,10 @@ const DURATION_REFUSED: &str = "issue tracker did not accept the duration";
 const PROJECT_MISMATCH: &str = "created issue is outside the requested project";
 const NOT_FOUND_TABLE: &str = "issue tracker issues";
 const NOT_FOUND_DETAIL: &str = "issue or project not found";
+const REQUIRED_ERROR: &str = "Field required";
+const REQUIRED_WORKFLOW: &str = "require";
+const SAMPLE_SELECTION: &str = "customFields(name,$type,projectCustomField(bundle(values(name))))";
+const MAX_OFFERED_VALUES: usize = 20;
 
 pub fn validate_comment(body: &str) -> Result<()> {
     if body.trim().is_empty() {
@@ -291,7 +295,11 @@ impl TrackerClient {
 
     pub async fn create_issue(&self, issue: &NewTrackerIssue) -> Result<String> {
         let body = creation_body(issue)?;
-        let response = self.post("api/issues", ISSUE_ID_ONLY, &body).await?;
+        let response = self.send("api/issues", ISSUE_ID_ONLY, &body).await?;
+        if response.status() == StatusCode::BAD_REQUEST {
+            return Err(self.creation_refusal(&issue.project_key, response).await);
+        }
+        let response = self.checked(response)?;
         let value = read_body(response).await.map_err(|_| failure(WRITE_RESPONSE_INVALID))?;
         let issue_id = wire::text(&value, ISSUE_ID_ONLY)?;
         validate_issue_id(&issue_id)?;
@@ -301,13 +309,53 @@ impl TrackerClient {
         Ok(issue_id)
     }
 
+    async fn creation_refusal(&self, project_key: &str, response: Response) -> Error {
+        let Ok(refused) = read_body(response).await else {
+            return invalid(WRITE_REJECTED);
+        };
+        if required_field(&refused).is_none() {
+            return refusal(&refused);
+        }
+        let sample = self.sample_fields(project_key).await;
+        match required_field_prompt(&refused, sample.as_ref()) {
+            Some(prompt) => invalid(&prompt),
+            None => refusal(&refused),
+        }
+    }
+
+    async fn sample_fields(&self, project_key: &str) -> Result<Value> {
+        let _permit =
+            REQUEST_LIMIT.acquire().await.map_err(|_| failure(REQUEST_CAPACITY_UNAVAILABLE))?;
+        let url = self.connection.endpoint("api/issues")?;
+        let query = format!("project: {project_key}");
+        let response = self
+            .client
+            .get(url)
+            .header(AUTHORIZATION, self.token.bearer_header_value()?)
+            .query(&[("fields", SAMPLE_SELECTION), ("query", query.as_str()), ("$top", "1")])
+            .send()
+            .await
+            .map_err(|_| failure(WRITE_UNREACHABLE))?;
+        read_body(self.checked(response)?).await.map_err(|_| failure(WRITE_RESPONSE_INVALID))
+    }
+
     async fn post(&self, path: &str, fields: &str, body: &Value) -> Result<Response> {
+        let response = self.send(path, fields, body).await?;
+        if response.status() == StatusCode::BAD_REQUEST {
+            return Err(match read_body(response).await {
+                Ok(body) => refusal(&body),
+                Err(_) => invalid(WRITE_REJECTED),
+            });
+        }
+        self.checked(response)
+    }
+
+    async fn send(&self, path: &str, fields: &str, body: &Value) -> Result<Response> {
         let _permit =
             REQUEST_LIMIT.acquire().await.map_err(|_| failure(REQUEST_CAPACITY_UNAVAILABLE))?;
         let url = self.connection.endpoint(path)?;
         let payload = serde_json::to_vec(body).map_err(|_| invalid(WRITE_REJECTED))?;
-        let response = self
-            .client
+        self.client
             .post(url)
             .header(AUTHORIZATION, self.token.bearer_header_value()?)
             .header(CONTENT_TYPE, JSON_CONTENT_TYPE)
@@ -315,11 +363,7 @@ impl TrackerClient {
             .body(payload)
             .send()
             .await
-            .map_err(|_| failure(WRITE_UNREACHABLE))?;
-        if response.status() == StatusCode::BAD_REQUEST {
-            return Err(refusal(response).await);
-        }
-        self.checked(response)
+            .map_err(|_| failure(WRITE_UNREACHABLE))
     }
 
     fn checked(&self, response: Response) -> Result<Response> {
@@ -344,22 +388,62 @@ impl TrackerClient {
     }
 }
 
-async fn refusal(response: Response) -> Error {
-    let body = match read_body(response).await {
-        Ok(body) => body,
-        Err(_) => return invalid(WRITE_REJECTED),
-    };
-    let words: String = ["error_description", "error"]
-        .into_iter()
-        .filter_map(|key| body.get(key).and_then(Value::as_str))
-        .take(1)
-        .flat_map(str::chars)
+fn shown(text: &str) -> String {
+    text.chars()
         .filter(|c| !c.is_control() && !is_bidi_control(*c))
         .take(MAX_REFUSAL_CHARS)
-        .collect();
-    if words.is_empty() {
-        invalid(WRITE_REJECTED)
-    } else {
-        invalid(&format!("{WRITE_REJECTED}: {words}"))
+        .collect()
+}
+
+fn refusal(body: &Value) -> Error {
+    let words = ["error_description", "error"]
+        .into_iter()
+        .find_map(|key| body.get(key).and_then(Value::as_str))
+        .map(shown);
+    match words {
+        Some(words) if !words.is_empty() => invalid(&format!("{WRITE_REJECTED}: {words}")),
+        _ => invalid(WRITE_REJECTED),
     }
+}
+
+fn required_field(refused: &Value) -> Option<&str> {
+    let said = |key: &str, value: &str| refused.get(key).and_then(Value::as_str) == Some(value);
+    let required = said("error", REQUIRED_ERROR) || said("error_workflow_type", REQUIRED_WORKFLOW);
+    refused.get("error_field").and_then(Value::as_str).filter(|_| required)
+}
+
+pub fn required_field_prompt(
+    refused: &Value,
+    sample: std::result::Result<&Value, &Error>,
+) -> Option<String> {
+    let name = required_field(refused)?;
+    let field = sample
+        .ok()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|issue| issue.get("customFields").and_then(Value::as_array))
+        .flatten()
+        .find(|field| field.get("name").and_then(Value::as_str) == Some(name));
+    let text =
+        field.and_then(|field| field.get("$type")).and_then(Value::as_str) == Some(TEXT_KIND);
+    let option = if text { "--text-field" } else { "--field" };
+    let values: Vec<String> = field
+        .and_then(|field| field.pointer("/projectCustomField/bundle/values"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|value| value.get("name").and_then(Value::as_str))
+        .take(MAX_OFFERED_VALUES)
+        .map(shown)
+        .collect();
+    let name = shown(name);
+    let mut prompt = format!(
+        "{TRACKER_NAME} requires the field '{name}' for this issue; add {option} '{name}=VALUE'"
+    );
+    if !values.is_empty() {
+        prompt.push_str(" with one of: ");
+        prompt.push_str(&values.join(", "));
+    }
+    Some(prompt)
 }

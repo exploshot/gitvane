@@ -174,10 +174,11 @@ impl Render for ReviewView {
             Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_blame(cx)))
         };
         let on_blame_hover = Self::blame_hover_action(&entity);
+        let slot = self.shown_slot();
         let on_lfs_download: LfsDownloadAction = {
             let entity = entity.clone();
             Rc::new(move |target: LfsDownloadTarget, cx: &mut App| {
-                entity.update(cx, |view, cx| view.start_lfs_download((), target, cx));
+                entity.update(cx, |view, cx| view.start_lfs_download(slot, target, cx));
             })
         };
         let picture_of = |email: &str| self.model.picture_of(email);
@@ -247,7 +248,7 @@ impl Render for ReviewView {
                 on_less_all: &no_less,
                 on_hunk_step: &on_hunk_step,
                 on_wrap: &on_wrap,
-                dependencies: Some(DependencyLens {
+                dependencies: own.then_some(DependencyLens {
                     model: &self.dependencies,
                     on_token: &on_dependency_token,
                 }),
@@ -270,7 +271,6 @@ impl Render for ReviewView {
             &on_layout,
         );
         let header = self.model.header();
-        let listing = self.listing();
         let target = self.model.target();
         let verdicts = ReviewVerdict::ALL
             .map(|verdict| VerdictControl { verdict, blocked: self.model.verdict_block(verdict) });
@@ -553,6 +553,8 @@ impl Render for ReviewView {
             .unzip();
         self.constellation.set_card_rows(card_rows);
         self.card_hunks = hunks;
+        let listing = self.listing();
+        let commits_unsynced = self.commits.answered() || self.snapshot_key.is_none();
         let canvas = (self.mode == ReviewMode::Constellation).then(|| {
             node_canvas(
                 &NodeCanvas {
@@ -688,6 +690,7 @@ impl Render for ReviewView {
                     ownership: self.ownership.rows(),
                     runs: &self.agent_runs,
                     commits: CommitList {
+                        unsynced: commits_unsynced,
                         listed: self.commits.listed(),
                         shown: self.commits.shown().map(|shown| shown.request.sha.as_str()),
                         head: self.model.head_oid(),

@@ -184,6 +184,7 @@ impl Render for ThreadsHost {
             ownership: &self.ownership,
             runs: &ReviewRuns::default(),
             commits: CommitList {
+                unsynced: false,
                 listed: None,
                 shown: None,
                 head: None,

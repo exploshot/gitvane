@@ -19,6 +19,7 @@ use crate::theme;
 
 pub struct CommitList<'a> {
     pub listed: Option<&'a [CommitNode]>,
+    pub unsynced: bool,
     pub shown: Option<&'a str>,
     pub head: Option<&'a str>,
     pub checks: &'a [ReviewCheck],
@@ -32,7 +33,11 @@ pub fn review_commits(props: &CommitList<'_>, on_action: &ReviewHandler) -> Div 
     let pane = v_flex().flex_1().min_h_0().child(all_changes(props.shown.is_none(), on_action));
     match props.listed {
         None => pane.child(empty_state(
-            copy::REVIEW_COMMITS_LOADING,
+            if props.unsynced {
+                copy::REVIEW_COMMITS_UNSYNCED
+            } else {
+                copy::REVIEW_COMMITS_LOADING
+            },
             None,
             REVIEW_COMMITS_EMPTY_SELECTOR,
         )),

@@ -6,8 +6,9 @@ use shared_types::CommitNode;
 use shared_types::provider::ProviderChangedFile;
 use workspace_runtime::review_inventory::LocalReviewFile;
 
+use super::file_tree::FileTree;
 use super::provider_review::{build_entries, review_rows, tree_paths};
-use super::{AgentMarks, Anchoring, DiffModel, FileEntry, FileTree, ReviewMarks, ReviewRow};
+use super::{AgentMarks, Anchoring, DiffModel, FileEntry, ReviewMarks, ReviewRow};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitRequest {
@@ -17,7 +18,6 @@ pub struct CommitRequest {
 
 pub struct ShownCommit {
     pub request: CommitRequest,
-    pub diff: DiffModel,
     files: Vec<ProviderChangedFile>,
     entries: Vec<FileEntry>,
     tree: FileTree,
@@ -32,11 +32,8 @@ impl ShownCommit {
         let entries = build_entries(&files)?;
         let mut tree = FileTree::default();
         tree.extend(&tree_paths(&files)?, 0);
-        let mut diff = DiffModel::default();
-        diff.set_anchoring(Anchoring::Commenting);
         let mut shown = Self {
             request,
-            diff,
             files,
             entries,
             tree,
@@ -84,12 +81,6 @@ impl ShownCommit {
         let next = self.selected?.checked_add_signed(delta)?;
         (next < self.files.len()).then_some(next)
     }
-
-    pub fn select(&mut self, index: usize) -> Option<(u64, &ProviderChangedFile)> {
-        let file = self.files.get(index)?;
-        self.selected = Some(index);
-        Some((self.diff.begin(&file.path), file))
-    }
 }
 
 #[derive(Default)]
@@ -99,6 +90,7 @@ pub struct PrCommits {
     opening: Option<CommitRequest>,
     shown: Option<ShownCommit>,
     pub marks: AgentMarks,
+    pub diff: DiffModel,
 }
 
 impl PrCommits {
@@ -130,8 +122,21 @@ impl PrCommits {
             return Ok(false);
         }
         self.opening = None;
+        self.diff.reset();
+        self.diff.set_anchoring(Anchoring::Commenting);
         self.shown = Some(ShownCommit::new(request, files)?);
         Ok(true)
+    }
+
+    pub fn select(&mut self, index: usize) -> Option<(u64, &ProviderChangedFile)> {
+        let commit = self.shown.as_mut()?;
+        let file = commit.files.get(index)?;
+        commit.selected = Some(index);
+        Some((self.diff.begin(&file.path), file))
+    }
+
+    pub fn answered(&self) -> bool {
+        self.head.is_some()
     }
 
     pub fn show_all(&mut self) {

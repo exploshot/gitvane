@@ -1,6 +1,7 @@
 mod checks;
 mod comments;
 mod commits;
+use commits::DiffSlot;
 mod file_diff;
 mod loading;
 mod rendering;
@@ -190,6 +191,7 @@ pub struct ReviewView {
     jobs: Entity<BackgroundJobs>,
     model: ProviderReviewModel,
     commits: PrCommits,
+    before_commit: Option<commits::ReviewPlace>,
     commit_scroll: ScrollHandle,
     drafts: ReviewDrafts,
     thread_compose: Option<ThreadCompose>,
@@ -351,6 +353,7 @@ impl ReviewView {
             jobs,
             model: ProviderReviewModel::new(target),
             commits: PrCommits::default(),
+            before_commit: None,
             commit_scroll: ScrollHandle::new(),
             drafts: ReviewDrafts::default(),
             thread_compose: None,
@@ -1012,7 +1015,10 @@ impl ReviewView {
                 | ReviewAction::AutoMerge
         );
         let rerun_dismissal = matches!(action, ReviewAction::CancelRerunCheckJob);
+        let mark_hidden =
+            matches!(action, ReviewAction::MarkRead) && self.commits.shown().is_some();
         self.thread_compose.is_none()
+            && !mark_hidden
             && (!self.drafts.editing() || (rerun_dismissal && self.drafts.composer().is_none()))
             && self.model.form().verdict().is_none()
             && permitted
@@ -1025,7 +1031,7 @@ impl ReviewView {
             return;
         }
         if mode == ReviewMode::Constellation {
-            self.commits.show_all();
+            self.leave_commit();
         }
         self.keep_draft_composer(cx);
         self.dismiss_ticket(cx);
@@ -1109,6 +1115,7 @@ impl ReviewView {
     }
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.leave_commit();
         if self.model.selected() == Some(index) || self.draft_saving() {
             return;
         }
@@ -1288,6 +1295,7 @@ impl ReviewView {
     }
 
     fn reveal_thread(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.leave_commit();
         let waiting = matches!(self.pending_jump.take(), Some(PendingJump::Thread(_)));
         if self.mode == ReviewMode::Constellation {
             self.reveal_thread_card(index);
@@ -1870,8 +1878,9 @@ impl ReviewView {
             ReviewAction::ShowCommit(index) => {
                 if !self.draft_saving() {
                     self.keep_draft_composer(cx);
+                    let from = self.mode;
                     self.set_mode(ReviewMode::Files, cx);
-                    self.show_commit(index, cx);
+                    self.show_commit(index, from, cx);
                 }
             }
             ReviewAction::ShowAllChanges => self.show_all_changes(cx),

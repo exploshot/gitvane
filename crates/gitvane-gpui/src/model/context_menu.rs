@@ -552,6 +552,9 @@ impl ContextItem {
             (C::FileNotes, Some(count)) if count > 0 => copy::menu_file_notes(count),
             (C::DeleteFolderBranches, Some(count)) => copy::menu_delete_folder_branches(count),
             (C::RestoreFile, Some(count)) if count > 1 => copy::menu_discard_files(count),
+            (C::StageFile | C::UnstageFile | C::IgnoreFile, Some(count)) if count > 1 => {
+                copy::menu_on_files(self.command.label(), count)
+            }
             (C::DeleteFolderRemoteBranches, Some(count)) => {
                 copy::menu_delete_folder_remote_branches(count)
             }
@@ -970,11 +973,14 @@ fn blocked(
     }
 }
 
-fn restored_count(target: &ContextTarget, command: ContextCommand) -> Option<usize> {
-    match (target, command) {
-        (ContextTarget::WorkingFile { chosen, .. }, C::RestoreFile) => {
-            Some(chosen.restorable.len())
-        }
+fn acted_count(target: &ContextTarget, command: ContextCommand) -> Option<usize> {
+    let ContextTarget::WorkingFile { chosen, .. } = target else {
+        return None;
+    };
+    match command {
+        C::RestoreFile => Some(chosen.restorable.len()),
+        C::StageFile | C::UnstageFile => Some(chosen.moving),
+        C::IgnoreFile => Some(chosen.ignorable),
         _ => None,
     }
 }
@@ -996,7 +1002,7 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
                         separated: false,
                         count: folder_deletion(target, *command)
                             .map(|deletion| deletion.branches.len())
-                            .or_else(|| restored_count(target, *command)),
+                            .or_else(|| acted_count(target, *command)),
                         checked: section_checked(target, *command),
                     }
                 })
@@ -1760,7 +1766,12 @@ impl ContextMenu {
         };
         Some(ManagementConfirmation {
             title: confirm.command.label(),
-            warning: confirm.command.warning()?,
+            warning: match acted_count(&open.target, confirm.command) {
+                Some(count) if confirm.command == C::RestoreFile && count > 1 => {
+                    copy::DISCARD_FILES_WARNING
+                }
+                _ => confirm.command.warning()?,
+            },
             confirm: copy::CONFIRM_ACTION,
             subject,
         })

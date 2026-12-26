@@ -492,6 +492,8 @@ fn a_selection_spans_rows_and_survives_a_refresh() {
     ]);
     assert!(matches!(model.apply(generation, Ok(refreshed)), WorkingEffect::Applied));
     assert_eq!(model.selection_paths(), ["a.rs", "c.rs"]);
+    model.toggle_group(WorkingGroup::Unstaged);
+    assert_eq!(model.selection_paths(), ["c.rs"]);
 }
 
 #[test]

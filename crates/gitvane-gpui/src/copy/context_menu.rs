@@ -78,6 +78,12 @@ pub fn menu_discard_files(count: usize) -> String {
     format!("Discard {count} files")
 }
 
+pub fn menu_on_files(verb: &str, count: usize) -> String {
+    format!("{verb} {count} files")
+}
+
+pub const DISCARD_FILES_WARNING: &str = super::discard::DISCARD_FILES_WARNING;
+
 pub fn selected_files(count: usize) -> String {
     format!("{count} files")
 }

@@ -193,6 +193,8 @@ fn paths_of<'a>(rows: impl IntoIterator<Item = &'a Rc<WorkingRow>>) -> Vec<Strin
 pub struct WorkingChoice {
     pub restorable: Vec<String>,
     pub all: Vec<String>,
+    pub moving: usize,
+    pub ignorable: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -518,7 +520,12 @@ impl WorkingTreeModel {
             .filter(|row| matches_query(&row.path, self.filter.trim()))
             .map(Rc::clone)
             .collect();
-        let shown: HashSet<WorkingSelection> = self.rows.iter().map(|row| row.key()).collect();
+        let shown: HashSet<WorkingSelection> = self
+            .rows
+            .iter()
+            .filter(|row| !self.collapsed.contains(&row.group.section()))
+            .map(|row| row.key())
+            .collect();
         self.marked.retain(|key| shown.contains(key));
         self.sections = sections_of(&self.rows, filtered, &self.collapsed);
         self.hovered = self.hovered.filter(|index| *index < self.rows.len());
@@ -649,9 +656,9 @@ impl WorkingTreeModel {
 
     pub fn selection(&self) -> Vec<&Rc<WorkingRow>> {
         if self.marked.is_empty() {
-            (0..self.rows.len())
-                .filter(|index| self.is_selected(*index))
-                .filter_map(|index| self.rows.get(index))
+            self.visible_files()
+                .filter(|(index, _)| self.is_selected(*index))
+                .map(|(_, row)| row)
                 .collect()
         } else {
             self.rows.iter().filter(|row| self.marked.contains(&row.key())).collect()
@@ -666,7 +673,13 @@ impl WorkingTreeModel {
         let chosen = self.chosen(index);
         let restorable =
             paths_of(chosen.iter().copied().filter(|row| row.group == WorkingGroup::Unstaged));
-        WorkingChoice { restorable, all: paths_of(chosen) }
+        let staged = self.rows.get(index).is_some_and(|row| row.group == WorkingGroup::Staged);
+        let moving = paths_of(
+            chosen.iter().copied().filter(|row| (row.group == WorkingGroup::Staged) == staged),
+        )
+        .len();
+        let ignorable = paths_of(chosen.iter().copied().filter(|row| row.group.can_ignore())).len();
+        WorkingChoice { restorable, moving, ignorable, all: paths_of(chosen) }
     }
 
     pub fn toggle(&self, index: usize) -> Option<WorkingMutation> {
@@ -778,7 +791,8 @@ impl WorkingTreeModel {
             return;
         };
         if self.marked.is_empty() {
-            self.marked.extend(self.selected.clone());
+            let focused: Vec<_> = self.selection().iter().map(|row| row.key()).collect();
+            self.marked.extend(focused);
         }
         if !self.marked.remove(&key) {
             self.marked.insert(key.clone());

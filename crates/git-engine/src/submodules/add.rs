@@ -531,7 +531,7 @@ fn clone_into(
         let mut builder = RepoBuilder::new();
         builder.fetch_options(options).clone_local(CloneLocal::None).with_checkout(checkout);
         if let Some(branch) = &request.branch {
-            builder.branch(branch);
+            builder.branch(branch).map_err(failed)?;
         }
         let outcome = builder.clone(url, &plan.folder);
         *folder_filled = outcome.is_ok();

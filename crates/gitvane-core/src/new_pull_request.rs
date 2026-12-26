@@ -25,7 +25,6 @@ use crate::repository_provider_links::{
 };
 
 pub const MAX_PULL_REQUEST_BODY_BYTES: usize = 65_536;
-const BRANCH_OPERATION: &str = "new_pull_request_branches";
 const TEXT_OPERATION: &str = "new_pull_request_text";
 const MERGE_BASE_WALK_COMMITS: usize = 1;
 const HEAD_LOOKUP_MAX_PAGES: usize = 20;
@@ -412,8 +411,9 @@ pub fn pull_request_text(
         [only] => split(only).0,
         _ => branch_title(head),
     };
-    let body = template.map_or_else(
-        || {
+    let body = match template {
+        Some(template) => template,
+        None => {
             let mut bodies: Vec<String> = messages
                 .iter()
                 .rev()
@@ -422,9 +422,8 @@ pub fn pull_request_text(
                 .collect();
             bodies.dedup();
             bounded(plain_text(&bodies.join("\n\n")))
-        },
-        |template| template,
-    );
+        }
+    };
     (title, body)
 }
 

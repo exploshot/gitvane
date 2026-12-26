@@ -118,6 +118,11 @@ impl Step<'_> {
             .ok_or_else(|| rejected(ReleaseRejection::ApprovalNeeded))?
             .results
             .push(ReleaseResult { node_id, at_ms, effect });
+        self.execution.revision = self
+            .execution
+            .revision
+            .checked_add(1)
+            .ok_or(Error::Flow { reason: FlowRejection::SimulationLimit })?;
         self.progress.persist(self.execution).await
     }
 

@@ -289,3 +289,5 @@ mod worktree_settings;
 
 #[path = "../release_contract.rs"]
 mod release_contract;
+#[path = "../release_run.rs"]
+mod release_run;

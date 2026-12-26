@@ -80,10 +80,15 @@ pub fn new_pull_request_modal(
         )
         .autofocus(true),
     );
+    let borrowed_names = offer
+        .borrowed_from
+        .as_deref()
+        .map(|source| muted_text(copy::base_names_from(&offer.repository.full_path, source)));
     let fields = layout::column(layout::NORMAL)
         .children(already_open)
         .child(target)
         .child(base)
+        .children(borrowed_names)
         .child(title)
         .child(description(
             (form.body(), form.preview()),
@@ -106,8 +111,8 @@ pub fn new_pull_request_modal(
         );
     let publish = match offer.head_state {
         HeadState::Published => None,
-        HeadState::Ahead => Some((copy::NEW_PR_PUSH, NewPullRequestAction::Push)),
-        HeadState::Diverged => Some((copy::NEW_PR_OPEN_PUSH, NewPullRequestAction::ShowPush)),
+        HeadState::Ahead => Some(copy::NEW_PR_PUSH),
+        HeadState::Diverged => Some(copy::NEW_PR_OPEN_PUSH),
     };
     let footer = modal_bar()
         .justify_end()
@@ -117,12 +122,12 @@ pub fn new_pull_request_modal(
             copy::CANCEL,
             press_if(idle, action_click(on_action, NewPullRequestAction::Cancel)),
         ))
-        .children(publish.map(|(label, action)| {
+        .children(publish.map(|label| {
             button(
                 ButtonKind::Secondary,
                 NEW_PR_PUSH_ID,
                 label,
-                press_if(idle, action_click(on_action, action)),
+                press_if(idle, action_click(on_action, NewPullRequestAction::Push)),
             )
         }))
         .child(match form.already_open() {

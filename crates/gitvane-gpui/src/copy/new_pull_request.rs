@@ -17,10 +17,8 @@ pub const NEW_PR_CREATE: &str = "Create pull request";
 pub const NEW_PR_TITLE_MISSING: &str = "Enter a title";
 pub const NEW_PR_FAILED: &str = "Could not create the pull request";
 pub const NEW_PR_LOAD_FAILED: &str = "Could not prepare the pull request";
-pub const NEW_PR_PUSH_FAILED: &str = "Could not push the branch";
 pub const JOB_PREPARING_PULL_REQUEST: &str = "Preparing pull request";
 pub const JOB_CREATING_PULL_REQUEST: &str = "Creating pull request";
-pub const JOB_PUSHING_NEW_PULL_REQUEST: &str = "Pushing branch";
 pub const PR_TEXT_EDIT: &str = "Edit title and description";
 pub const PR_TEXT_CHANGED_QUESTION: &str =
     "The text on the server changed while you were writing. Replace it with yours?";
@@ -47,6 +45,13 @@ pub fn pull_request_already_open(number: u64) -> String {
     format!(
         "A pull request for this branch is already open (#{number}). The text, reviewers and \
          labels of this form were not sent"
+    )
+}
+
+pub fn base_names_from(target: &str, source: &str) -> String {
+    format!(
+        "{target} has no remote here: base branches, template and commit messages come from \
+         {source}"
     )
 }
 

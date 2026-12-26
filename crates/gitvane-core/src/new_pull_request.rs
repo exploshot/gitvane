@@ -64,6 +64,7 @@ const FORGEJO_TEMPLATES: &[&str] = &[
 pub struct PullRequestOffer {
     pub repository: ProviderRepository,
     pub targets: Vec<String>,
+    pub borrowed_from: Option<String>,
     pub fork: Option<ProviderRepository>,
     pub remote_name: String,
     pub head_branch: String,
@@ -231,9 +232,9 @@ pub async fn offer_pull_request(
         false => Ok(Vec::new()),
     };
     let own_remote = linked_remote_name(&server.discovery, server.linked_endpoint()?, None)?;
-    let base_remote = match server.remote_of(&repository.full_path)? {
-        Some(remote) => remote,
-        None => own_remote.clone(),
+    let (base_remote, borrowed_from) = match server.remote_of(&repository.full_path)? {
+        Some(remote) => (remote, None),
+        None => (own_remote.clone(), Some(server.own.full_path.clone())),
     };
     let mut remote_name = match &head.remote {
         Some(remote) => remote.clone(),
@@ -264,6 +265,7 @@ pub async fn offer_pull_request(
     Ok(Some(PullRequestOffer {
         repository,
         targets,
+        borrowed_from,
         fork,
         remote_name,
         head_branch: head.branch,

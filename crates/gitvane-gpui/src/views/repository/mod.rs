@@ -31,6 +31,8 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 use workspace_runtime::repository_watch_hub::HubSubscription;
 
+use gitvane_core::new_pull_request::PullRequestOffer;
+
 use self::history_detail::HistoryDetail;
 use self::history_sidebar::HistorySidebar;
 use self::modal_focus::ModalFocus;
@@ -588,6 +590,7 @@ pub struct RepositoryView {
     local_pull_request_modal: modal_focus::ModalFocus,
     new_pull_request: NewPullRequestForm,
     new_pull_request_modal: modal_focus::ModalFocus,
+    pull_request_after_push: Option<PullRequestOffer>,
     pull_request_text: PullRequestTextEditor,
     pull_request_naming: crate::molecules::DialogFocus,
     management: ManagementModel,
@@ -897,6 +900,7 @@ impl RepositoryView {
             local_pull_request_modal: modal_focus::ModalFocus::new(cx),
             new_pull_request: NewPullRequestForm::default(),
             new_pull_request_modal: modal_focus::ModalFocus::new(cx),
+            pull_request_after_push: None,
             pull_request_text: PullRequestTextEditor::new(cx),
             pull_request_naming: crate::molecules::DialogFocus::new(cx),
             management: ManagementModel::default(),
@@ -1019,6 +1023,7 @@ impl RepositoryView {
         self.repository_pull_requests.local_form_mut().close();
         self.context.discard_typed();
         self.new_pull_request.discard();
+        self.pull_request_after_push = None;
         self.pull_request_text.discard();
     }
 

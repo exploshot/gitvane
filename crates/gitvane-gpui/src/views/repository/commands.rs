@@ -465,6 +465,9 @@ impl RepositoryView {
         }
         match outcome {
             Ok(report) => {
+                if plan.kind == CommandKind::Push && path == self.path {
+                    self.resume_new_pull_request(plan, cx);
+                }
                 if plan.kind == CommandKind::Pull {
                     self.commands.record_pull_outcome(plan.branch(), &report);
                 }

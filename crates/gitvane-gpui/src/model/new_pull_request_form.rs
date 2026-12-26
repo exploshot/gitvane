@@ -33,7 +33,6 @@ pub enum NewPullRequestAction {
     RemoveLabel(String),
     DismissLabels,
     Push,
-    ShowPush,
     Create,
     OpenExisting,
     Cancel,
@@ -243,14 +242,13 @@ impl NewPullRequestForm {
                 self.base_menu = false;
                 self.target_menu = false;
             }
-            Action::Escape | Action::ShowPush => self.open = self.busy,
+            Action::Escape | Action::Push => self.open = self.busy,
             Action::Cancel if !self.busy => self.close(),
             Action::Title(_)
             | Action::Body(_)
             | Action::Cancel
             | Action::Base(_)
             | Action::Target(_)
-            | Action::Push
             | Action::Create => {}
         }
     }

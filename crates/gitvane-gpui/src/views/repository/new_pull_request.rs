@@ -5,15 +5,13 @@ use gitvane_core::new_pull_request::{
 };
 use gpui::prelude::*;
 use gpui::{AnyElement, Context};
-use shared_errors::{Error, Result};
-use shared_types::PushRequest;
+use shared_errors::Result;
 use shared_types::provider::{ProviderRepository, ProviderReviewerCandidate};
-use workspace_runtime::transport::TransportOperation;
 
 use super::RepositoryView;
 use crate::atoms::ActionHandler;
 use crate::copy;
-use crate::model::{CommandKind, NewPullRequestAction};
+use crate::model::{CommandPlan, NewPullRequestAction};
 use crate::organisms::new_pull_request_modal;
 use crate::views::open_external;
 
@@ -25,6 +23,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         if self.new_pull_request.begin_load() {
+            self.pull_request_after_push = None;
             self.load_pull_request_offer(head, (None, None), published, cx);
         }
     }
@@ -87,7 +86,6 @@ impl RepositoryView {
             }
             NewPullRequestAction::OpenExisting => self.open_existing_pull_request(cx),
             NewPullRequestAction::Push => self.push_for_new_pull_request(cx),
-            NewPullRequestAction::ShowPush => self.open_push_for_new_pull_request(cx),
             NewPullRequestAction::Create => self.create_new_pull_request(cx),
             action @ NewPullRequestAction::EditReviewer(_) => {
                 self.new_pull_request.apply(&action);
@@ -126,52 +124,35 @@ impl RepositoryView {
         );
     }
 
-    fn open_push_for_new_pull_request(&mut self, cx: &mut Context<Self>) {
-        let Some(branch) = self.new_pull_request.shown().map(|offer| offer.head_branch.clone())
-        else {
+    fn push_for_new_pull_request(&mut self, cx: &mut Context<Self>) {
+        let Some(offer) = self.new_pull_request.shown().cloned() else {
             return;
         };
         let Some((remotes, _)) = self.command_context() else {
             return;
         };
-        self.new_pull_request.apply(&NewPullRequestAction::ShowPush);
-        match self.commands.run(CommandKind::Push, &remotes, Some(&branch)) {
-            Ok(plan) => self.spawn_command(vec![plan], None, cx),
+        match self.commands.push_to(&offer.remote_name, &remotes, &offer.head_branch) {
+            Ok(plan) => {
+                self.new_pull_request.apply(&NewPullRequestAction::Push);
+                self.pull_request_after_push = Some(offer);
+                self.spawn_command(vec![plan], None, cx);
+            }
             Err(refusal) => self.refuse_command(refusal, cx),
         }
     }
 
-    fn push_for_new_pull_request(&mut self, cx: &mut Context<Self>) {
-        let Some(offer) = self.new_pull_request.begin_work() else {
+    pub(super) fn resume_new_pull_request(&mut self, plan: &CommandPlan, cx: &mut Context<Self>) {
+        let Some(offer) = self.pull_request_after_push.take_if(|offer| {
+            plan.remote() == Some(offer.remote_name.as_str())
+                && plan.branch() == Some(offer.head_branch.as_str())
+        }) else {
             return;
         };
-        let request = PushRequest {
-            remote_name: offer.remote_name.clone(),
-            branch_name: offer.head_branch.clone(),
-        };
-        let pushing =
-            self.runtime.transport(self.path.clone(), TransportOperation::Push { request }, None);
-        let pushing = async move { pushing.await?.result.map(|_| ()) };
-        self.spawn_tracked(
-            copy::JOB_PUSHING_NEW_PULL_REQUEST,
-            pushing,
-            cx,
-            move |view, outcome: Result<(), Error>, cx| {
-                match outcome {
-                    Ok(()) => view.load_pull_request_offer(
-                        head_of(&offer),
-                        (Some(offer.base_branch), Some(offer.repository.full_path)),
-                        None,
-                        cx,
-                    ),
-                    Err(error) => {
-                        view.new_pull_request.finish_work();
-                        view.report_operation_error(copy::NEW_PR_PUSH_FAILED, &error, cx)
-                    }
-                }
-                cx.notify();
-            },
-        );
+        if self.new_pull_request.begin_load() {
+            let head = head_of(&offer);
+            let choice = (Some(offer.base_branch), Some(offer.repository.full_path));
+            self.load_pull_request_offer(head, choice, None, cx);
+        }
     }
 
     fn create_new_pull_request(&mut self, cx: &mut Context<Self>) {

@@ -829,6 +829,7 @@ fn typed_text_stays_with_its_branch_when_the_form_opens_for_another() {
             can_write: true,
         },
         targets: vec!["owner/name".to_owned()],
+        borrowed_from: None,
         fork: None,
         remote_name: "origin".to_owned(),
         head_branch: branch.to_owned(),

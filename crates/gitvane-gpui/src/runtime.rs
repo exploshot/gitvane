@@ -2523,6 +2523,7 @@ async fn history_log(
     Ok(HistorySearchOutcome {
         examined: u32::try_from(page.nodes.len())
             .map_err(|error| Error::Validation { reason: error.to_string() })?,
+        unread: 0,
         truncated: page.has_more || page.truncation.is_some(),
         hits: page
             .nodes

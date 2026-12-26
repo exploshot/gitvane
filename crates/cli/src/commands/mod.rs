@@ -806,6 +806,9 @@ pub enum Command {
         #[arg(help = transport::MISSING_PATH_HELP, long, requires = "missing",
             value_parser = crate::parse_text)]
         path: Option<String>,
+        #[arg(help = transport::MISSING_HISTORY_HELP, long, requires = "missing",
+            conflicts_with = "path")]
+        history: bool,
         #[command(flatten)]
         token: transport::TokenArgs,
     },
@@ -1430,8 +1433,8 @@ async fn dispatch(
         Command::CherryPick { args } => Box::pin(cherry_pick::run(args, target)).await,
         Command::Rebase { command } => Box::pin(rebase::run(command, target)).await,
         Command::Conflicts { command } => Box::pin(conflicts::run(command, target)).await,
-        Command::Fetch { missing: Some(revision), path, token, .. } => {
-            Box::pin(transport::fetch_missing(target, revision, path, &token)).await
+        Command::Fetch { missing: Some(revision), path, history, token, .. } => {
+            Box::pin(transport::fetch_missing(target, revision, path, history, &token)).await
         }
         Command::Fetch { remote_name, prune, no_tags, unshallow, token, .. } => {
             let options = transport::FetchOptions { prune, no_tags, unshallow };

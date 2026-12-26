@@ -731,7 +731,7 @@ pub(super) fn job_outcome(outcome: &Result<TransportResult>) -> JobOutcome {
 impl RepositoryView {
     pub(super) fn report_missing_files(
         &mut self,
-        summary: &'static str,
+        summary: impl Into<SharedString>,
         contents: MissingContents,
         cx: &mut Context<Self>,
     ) {

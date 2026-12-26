@@ -134,15 +134,19 @@ pub(super) const MISSING_PATH_HELP: &str =
     "With --missing: every version of this file up to that revision, for log and blame";
 pub(super) const REVISION_VALUE: &str = "REVISION";
 
+pub(super) const MISSING_HISTORY_HELP: &str =
+    "With --missing: every version of every file up to that revision, for a history search";
+
 pub async fn fetch_missing(
     target: &Target,
     revision: String,
     path: Option<String>,
+    history: bool,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
     let contents = match path {
-        Some(path) => MissingContents::History { revision, path },
-        None => MissingContents::Commit { revision },
+        None if !history => MissingContents::Commit { revision },
+        path => MissingContents::History { revision, path },
     };
     let response = target.transport(TransportOperation::FetchMissing { contents }, token).await?;
     let result = &response.result;

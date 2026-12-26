@@ -41,7 +41,9 @@ fn missing_valid(contents: &MissingContents) -> bool {
     let revision = |value: &str| text_valid(value, MAX_REFSPEC_BYTES);
     match contents {
         MissingContents::Commit { revision: from } => revision(from),
-        MissingContents::History { revision: from, path } => revision(from) && revision(path),
+        MissingContents::History { revision: from, path } => {
+            revision(from) && path.as_deref().is_none_or(revision)
+        }
         MissingContents::Diff { target } => match target {
             DiffTarget::TreeToTree { old_sha, new_sha } => revision(old_sha) && revision(new_sha),
             DiffTarget::EmptyTreeToTree { new_sha } => revision(new_sha),

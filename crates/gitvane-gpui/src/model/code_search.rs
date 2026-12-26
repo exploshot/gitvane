@@ -27,6 +27,7 @@ super::enum_metadata! {
         Empty => (Some(copy::CODE_SEARCH_EMPTY),),
         Found => (Some(copy::CODE_SEARCH_FOUND),),
         Truncated => (Some(copy::CODE_SEARCH_TRUNCATED),),
+        Unsearched => (Some(copy::CODE_SEARCH_UNSEARCHED),),
         Failed => (None,),
     }
     line: Option<&'static str> = 0;
@@ -53,6 +54,7 @@ pub struct CodeFileMatch {
 pub enum CodeSearchEffect {
     Stale,
     Applied,
+    Unsearched(u32),
     Failed(String),
 }
 
@@ -229,6 +231,7 @@ impl CodeSearchModel {
             CodeSearchStatus::Empty => Some(copy::CODE_SEARCH_NO_LINES),
             CodeSearchStatus::Truncated => Some(copy::CODE_SEARCH_FILES_TRUNCATED),
             CodeSearchStatus::Found
+            | CodeSearchStatus::Unsearched
             | CodeSearchStatus::Idle
             | CodeSearchStatus::Searching
             | CodeSearchStatus::Failed => None,
@@ -432,7 +435,9 @@ impl CodeSearchModel {
         }
         match outcome {
             Ok(found) => {
-                self.status = if found.hits.is_empty() {
+                self.status = if found.unread > 0 {
+                    CodeSearchStatus::Unsearched
+                } else if found.hits.is_empty() {
                     CodeSearchStatus::Empty
                 } else if found.truncated {
                     CodeSearchStatus::Truncated
@@ -440,7 +445,10 @@ impl CodeSearchModel {
                     CodeSearchStatus::Found
                 };
                 self.hits = found.hits;
-                CodeSearchEffect::Applied
+                match found.unread {
+                    0 => CodeSearchEffect::Applied,
+                    unread => CodeSearchEffect::Unsearched(unread),
+                }
             }
             Err(error) => {
                 self.status = CodeSearchStatus::Failed;

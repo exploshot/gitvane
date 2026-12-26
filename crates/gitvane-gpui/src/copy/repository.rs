@@ -189,6 +189,10 @@ pub const CODE_SEARCH_SCOPE: &str = "Code changes";
 pub const CODE_SEARCH_EMPTY: &str = "No matching commits";
 pub const CODE_SEARCH_FOUND: &str = "Matching commits";
 pub const CODE_SEARCH_TRUNCATED: &str = "Search stopped at its commit or result bound";
+pub const CODE_SEARCH_UNSEARCHED: &str = "Not every commit was searched";
+pub fn code_search_unsearched(commits: u32) -> String {
+    format!("Commits not searched, their contents are not cloned: {commits}")
+}
 pub const CODE_SEARCH_TOO_LONG: &str = "Search text is too long";
 pub const CODE_SEARCH_FAILED: &str = "Code history search is unavailable";
 pub const JOB_CODE_SEARCH: &str = "Searching code history";

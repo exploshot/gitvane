@@ -66,6 +66,9 @@ const SELECTION_SEPARATOR: char = '~';
 const HIDDEN_REF_PREFIX: char = '^';
 const RANGE_SEPARATOR: &str = "..";
 const SYMMETRIC_RANGE_SEPARATOR: &str = "...";
+const UNREAD_PREFIX: &str = "commits not searched: ";
+const UNREAD_SUFFIX: &str = " (this partial clone lacks their contents; fetch them with \
+    `gv fetch --missing HEAD --history`, then search again)\n";
 const RANGE_DEFAULT_REVISION: &str = "HEAD";
 const RANGE_SIDE_HIDDEN: &str = "range sides must be plain revisions, not ^revision";
 const SYMMETRIC_RANGE_UNSUPPORTED: &str = "symmetric A...B ranges are not supported; use A..B";
@@ -148,6 +151,9 @@ pub async fn search(
         .collect::<String>();
     if outcome.truncated {
         text.push_str(SEARCH_TRUNCATED);
+    }
+    if outcome.unread > 0 {
+        text.push_str(&format!("{UNREAD_PREFIX}{}{UNREAD_SUFFIX}", outcome.unread));
     }
     Output::new(COMMAND, &result, text)
 }

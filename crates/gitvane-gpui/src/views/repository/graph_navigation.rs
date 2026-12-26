@@ -2,6 +2,8 @@ use gitvane_terminal::TerminalLinkKind;
 
 use super::*;
 
+const HEAD_REVISION: &str = "HEAD";
+
 impl RepositoryView {
     pub fn open_terminal_link(
         &mut self,
@@ -188,7 +190,7 @@ impl RepositoryView {
                         view.refresh_code_index(cx);
                     }
                 }
-                CodeSearchEffect::Stale => {}
+                CodeSearchEffect::Unsearched(_) | CodeSearchEffect::Stale => {}
             },
         );
         cx.notify();
@@ -554,6 +556,11 @@ impl RepositoryView {
                             view.reveal_commit(&sha, cx);
                         }
                     }
+                    CodeSearchEffect::Unsearched(commits) => view.report_missing_files(
+                        copy::code_search_unsearched(commits),
+                        MissingContents::History { revision: HEAD_REVISION.to_owned(), path: None },
+                        cx,
+                    ),
                     CodeSearchEffect::Stale => {}
                 }
             },

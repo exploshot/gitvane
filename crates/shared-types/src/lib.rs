@@ -962,7 +962,7 @@ pub const EMPTY_TREE_SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 pub enum MissingContents {
     Commit { revision: String },
     Diff { target: DiffTarget },
-    History { revision: String, path: String },
+    History { revision: String, path: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1510,6 +1510,7 @@ pub struct HistorySearchHit {
 pub struct HistorySearchOutcome {
     pub hits: Vec<HistorySearchHit>,
     pub examined: u32,
+    pub unread: u32,
     pub truncated: bool,
 }
 

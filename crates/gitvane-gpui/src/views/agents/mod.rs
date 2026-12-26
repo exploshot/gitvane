@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
+use gitvane_terminal::{GridSize, Session};
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
@@ -84,6 +85,13 @@ pub struct AgentTerminalRequested {
 }
 
 impl EventEmitter<AgentTerminalRequested> for AgentsView {}
+
+pub struct AgentMachineTerminalOpened {
+    pub session: Session,
+    pub name: String,
+}
+
+impl EventEmitter<AgentMachineTerminalOpened> for AgentsView {}
 
 pub struct AgentsView {
     backend: FlowBackend,
@@ -673,6 +681,26 @@ impl AgentsView {
         );
     }
 
+    fn open_machine_terminal(&mut self, run_id: AgentRunId, name: String, cx: &mut Context<Self>) {
+        let size = GridSize {
+            columns: theme::TERMINAL_INITIAL_COLUMNS,
+            rows: theme::TERMINAL_INITIAL_ROWS,
+            cell_width: theme::TERMINAL_INITIAL_CELL_WIDTH_PX,
+            cell_height: theme::TERMINAL_INITIAL_CELL_HEIGHT_PX,
+        };
+        let work = self.runs_backend.open_machine_terminal(run_id, size);
+        self.runs_job(
+            RunsJob::new(
+                Some(copy::JOB_OPENING_MACHINE_TERMINAL),
+                copy::AGENT_RUNS_MACHINE_TERMINAL_FAILED,
+                copy::AGENT_RUNS_CONTROL_GROUP,
+            ),
+            work,
+            move |_, session, cx| cx.emit(AgentMachineTerminalOpened { session, name }),
+            cx,
+        );
+    }
+
     fn load_artifact_chunk(&mut self, cx: &mut Context<Self>) {
         let (Some(run_id), Some((artifact_id, offset))) =
             (self.selected_run_id(), self.runs.next_artifact_request())
@@ -893,7 +921,9 @@ impl AgentsView {
                 }
             }
             AgentRunAction::OpenTerminal => {
-                if let Some(repository) = self.repository.clone()
+                if let Some((run_id, name)) = self.runs.machine_terminal() {
+                    self.open_machine_terminal(run_id, name, cx);
+                } else if let Some(repository) = self.repository.clone()
                     && let Some((directory, name)) = self.runs.terminal_place()
                 {
                     cx.emit(AgentTerminalRequested { repository, directory, name });

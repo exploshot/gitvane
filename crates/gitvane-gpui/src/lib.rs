@@ -10,6 +10,7 @@ pub mod flow_backend;
 pub mod instrumentation;
 pub mod jobs;
 pub mod lru;
+pub mod machine_terminal;
 pub mod managed;
 pub mod messages;
 pub mod model;

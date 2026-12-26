@@ -113,6 +113,9 @@ mod submit;
 mod terminal;
 mod vm_terminal;
 
+pub use agents::microvm::session::{
+    VmShell, VmShellEvent, VmShellInput, VmShellOutput, VmShellSize,
+};
 pub use artifacts::*;
 pub(crate) use choice::admit_agent_commit;
 pub use choice::{

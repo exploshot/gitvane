@@ -1,5 +1,4 @@
 use super::*;
-use agents::microvm::session::{VmShell, VmShellSize};
 use shared_errors::TerminalError;
 
 const TERMINAL_USE_ARTIFACT_KIND: &str = "terminal-used";
@@ -41,7 +40,8 @@ impl RunServices {
             .history_root
             .as_deref()
             .ok_or_else(|| terminal_refusal(TerminalError::NotThisProcess))?;
-        let shell = handle.open_shell(RepositoryLeaseFence::new(fence)?, size).await?;
+        let fence = RepositoryLeaseFence::new(fence).map_err(|_| persistence())?;
+        let shell = handle.open_shell(fence, size).await?;
         let opened_at_ms = now_ms()?;
         self.store
             .write_agent_artifact(

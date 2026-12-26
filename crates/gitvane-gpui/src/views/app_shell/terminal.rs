@@ -385,6 +385,25 @@ impl AppShell {
                 }
             }
         }
+        self.show_terminal_panel(cx);
+    }
+
+    pub(super) fn show_machine_terminal(
+        &mut self,
+        session: Session,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.terminal.tabs.attach(session, name) else {
+            let reason = copy::TERMINAL_TABS_FULL;
+            self.report(reason, Error::Validation { reason: reason.to_owned() }, cx);
+            return;
+        };
+        self.create_terminal_view(id, cx);
+        self.show_terminal_panel(cx);
+    }
+
+    fn show_terminal_panel(&mut self, cx: &mut Context<Self>) {
         self.terminal.open = true;
         self.terminal.focus_wanted = true;
         if self.navigation.page() != ShellPage::Workspace {
@@ -726,7 +745,7 @@ impl AppShell {
     }
 
     fn restart_terminal_tab(&mut self, id: TerminalTabId, cx: &mut Context<Self>) {
-        let Some(tab) = self.terminal.tabs.tab(id) else {
+        let Some(tab) = self.terminal.tabs.tab(id).filter(|tab| !tab.is_machine()) else {
             return;
         };
         let Some(agent_folder) = self.agent_folders.access(tab.directory()) else {

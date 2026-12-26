@@ -25,7 +25,9 @@ use shared_types::{
 use workspace_runtime::agent_author::{
     AuthorArtifactUnavailableReason, AuthorPublishOutcome, AuthorPublishRefusal,
 };
-use workspace_runtime::agent_runs::{AgentRunsUnavailableReason, repository_unavailable_reason};
+use workspace_runtime::agent_runs::{
+    AgentRunsUnavailableReason, repository_unavailable_reason, vm_terminal_availability,
+};
 
 use super::agent_start_question::StartAnswer;
 use super::agent_task_draft::{TaskField, TaskKind};
@@ -1197,6 +1199,13 @@ impl AgentRunsModel {
         let run = &self.selected_detail()?.run;
         let host = run.required_isolation == IsolationClass::Host;
         host.then(|| self.openable_worktree()).flatten().map(|folder| (folder, run_title(run)))
+    }
+
+    pub fn machine_terminal(&self) -> Option<(AgentRunId, String)> {
+        let run = &self.selected_detail()?.run;
+        vm_terminal_availability(run.state, run.actual_isolation)
+            .ok()
+            .map(|()| (run.run_id, run_title(run)))
     }
 
     pub fn user_layer_line(&self) -> Option<String> {

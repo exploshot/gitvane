@@ -12,8 +12,8 @@ const PARAMETERS: &str = "GIT_CONFIG_PARAMETERS";
 pub(crate) const SYSTEM: &str = "GIT_CONFIG_SYSTEM";
 const GLOBAL: &str = "GIT_CONFIG_GLOBAL";
 const NOSYSTEM: &str = "GIT_CONFIG_NOSYSTEM";
-const HOME: &str = "HOME";
-const GLOBAL_FILE: &str = ".gitconfig";
+pub(crate) const HOME: &str = "HOME";
+pub(crate) const GLOBAL_FILE: &str = ".gitconfig";
 const WORKTREE: &str = "extensions.worktreeConfig";
 
 fn failure(error: git2::Error) -> Error {
@@ -29,15 +29,6 @@ fn variable(name: &str) -> Result<Option<String>, Error> {
         Ok(value) => Ok(Some(value)),
         Err(env::VarError::NotPresent) => Ok(None),
         Err(env::VarError::NotUnicode(_)) => Err(invalid()),
-    }
-}
-
-pub(crate) fn checked_global_file() -> Result<PathBuf, Error> {
-    match Config::find_global() {
-        Err(error) if error.code() == ErrorCode::NotFound => {
-            Ok(PathBuf::from(env::var_os(HOME).ok_or_else(invalid)?).join(GLOBAL_FILE))
-        }
-        result => result.map_err(failure),
     }
 }
 

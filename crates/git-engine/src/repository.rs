@@ -1,3 +1,4 @@
+use crate::caller_config::{GLOBAL_FILE, HOME};
 use crate::validation::canonical_input_path;
 #[cfg(unix)]
 use flate2::{Compression, write::ZlibEncoder};
@@ -1431,11 +1432,20 @@ fn owner_name(uid: u32) -> String {
     name.to_string_lossy().into_owned()
 }
 
+fn global_config_file() -> Result<PathBuf, Error> {
+    match Config::find_global() {
+        Err(error) if error.code() == ErrorCode::NotFound => std::env::var_os(HOME)
+            .map(|home| PathBuf::from(home).join(GLOBAL_FILE))
+            .ok_or_else(|| git_err(TRUST_OPERATION, error)),
+        result => result.map_err(|error| git_err(TRUST_OPERATION, error)),
+    }
+}
+
 pub fn trust_folder(folder: &Path) -> Result<(), Error> {
     let value = trusted_value(folder)
         .ok_or_else(|| Error::Validation { reason: UNTRUSTABLE_FOLDER.to_owned() })?;
     let failed = |error| git_err(TRUST_OPERATION, error);
-    let file = crate::caller_config::checked_global_file()?;
+    let file = global_config_file()?;
     let mut global = git2::Config::open(&file).map_err(failed)?;
     let mut present = false;
     match global.multivar(SAFE_DIRECTORY_KEY, None) {

@@ -38,7 +38,7 @@ fn commit(repository: &Repository, parents: &[git2::Oid], message: &str) -> git2
 
 fn repository(path: &std::path::Path) -> (Repository, git2::Oid) {
     let mut options = RepositoryInitOptions::new();
-    options.initial_head(MAIN_REF);
+    options.initial_head(MAIN_REF).unwrap();
     let repository = Repository::init_opts(path, &options).unwrap();
     let head = commit(&repository, &[], "base");
     repository.reference(MAIN_REF, head, true, "fixture").unwrap();

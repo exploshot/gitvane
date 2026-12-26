@@ -46,13 +46,13 @@ async fn run_with_runtime() -> ExitCode {
     }
 }
 
-fn report_interrupted(json: bool) {
-    let Some(reach) = interrupted::reached() else {
-        return;
-    };
+fn report_interrupted(json: bool) -> bool {
     if !interrupted::take_answer() {
-        return;
+        return false;
     }
+    let Some(reach) = interrupted::reached() else {
+        return true;
+    };
     let written = if json {
         json_line(&Reply::interrupted(reach))
             .and_then(|line| write_output(std::io::stdout().lock(), line))
@@ -62,6 +62,7 @@ fn report_interrupted(json: bool) {
     if let Err(error) = written {
         eprintln!("{ERROR_PREFIX}{error:?}");
     }
+    true
 }
 
 fn report_internal(error: &Error) -> ExitCode {

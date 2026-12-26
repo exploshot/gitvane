@@ -523,21 +523,37 @@ impl RepositoryView {
         let Some((generation, request)) = self.code_search.begin(ready, &pattern) else {
             return;
         };
-        let loading = self.runtime.history_search(self.path.clone(), request);
-        self.spawn_tracked(copy::JOB_CODE_SEARCH, loading, cx, move |view, outcome, cx| match view
-            .code_search
-            .apply(generation, outcome)
-        {
-            CodeSearchEffect::Failed(detail) => {
-                push_note(&view.messages, copy::CODE_SEARCH_FAILED, Some(detail), cx);
+        let (sender, mut found) = tokio::sync::mpsc::unbounded_channel();
+        let loading = self.runtime.history_search(self.path.clone(), request, sender);
+        let listener = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            while let Some(hit) = found.recv().await {
+                let Some(view) = this.upgrade() else { break };
+                view.update(cx, |view, cx| {
+                    view.code_search.add_hit(generation, hit);
+                    cx.notify();
+                });
             }
-            CodeSearchEffect::Applied => {
-                if let Some(sha) = view.code_search.oid_hit(&pattern).map(str::to_owned) {
-                    view.reveal_commit(&sha, cx);
-                }
-            }
-            CodeSearchEffect::Stale => {}
         });
+        self.spawn_single_flight(
+            LoadKind::FileSearch,
+            copy::JOB_CODE_SEARCH,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                drop(listener);
+                match view.code_search.apply(generation, outcome) {
+                    CodeSearchEffect::Failed(detail) => {
+                        push_note(&view.messages, copy::CODE_SEARCH_FAILED, Some(detail), cx);
+                    }
+                    CodeSearchEffect::Applied => {
+                        if let Some(sha) = view.code_search.oid_hit(&pattern).map(str::to_owned) {
+                            view.reveal_commit(&sha, cx);
+                        }
+                    }
+                    CodeSearchEffect::Stale => {}
+                }
+            },
+        );
         cx.notify();
     }
 

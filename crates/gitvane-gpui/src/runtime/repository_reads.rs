@@ -35,6 +35,7 @@ impl RepositoryRuntime {
             };
             let page = index_page(
                 &read,
+                &session.index_progress(),
                 request.cursor.as_ref(),
                 request.limit,
                 request.pinned_sha.as_deref(),
@@ -71,6 +72,7 @@ impl RepositoryRuntime {
             let read = |operation| session.load(path.clone(), operation);
             reveal_window(
                 &read,
+                &session.index_progress(),
                 snapshot.as_deref(),
                 &revision,
                 pinned_sha.as_deref(),
@@ -114,7 +116,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Vec<String>> {
         self.on_session(move |session| async move {
             let read = |operation| session.load(path.clone(), operation);
-            unreachable_commits(&read, &shas, seed_filter.as_ref()).await
+            unreachable_commits(&read, &session.index_progress(), &shas, seed_filter.as_ref()).await
         })
     }
 
@@ -365,6 +367,7 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         request: HistorySearchRequest,
+        found: HistoryHits,
     ) -> RuntimeFuture<HistorySearchOutcome> {
         self.on_session(move |session| async move {
             if let Some((base, head)) = commit_range(&request.pattern) {
@@ -373,10 +376,7 @@ impl RepositoryRuntime {
                 let range = LogFilter::default();
                 return history_log(&session, path, vec![base], vec![head], range).await;
             }
-            session
-                .load(path, ReadOperation::HistorySearch { request })
-                .await?
-                .into_history_search()
+            session.search_history(path, request, found).await
         })
     }
 

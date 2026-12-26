@@ -79,6 +79,40 @@ pub fn get_checkout_change_token(repo_path: &str) -> Result<String, Error> {
     })
 }
 
+pub fn get_watch_token(repo_path: &str) -> Result<String, Error> {
+    with_read_repository(repo_path, |repo| {
+        let mut bytes = Vec::new();
+        append_optional_text(&mut bytes, head_oid(repo)?.as_deref());
+        append_repository_metadata(repo, &mut bytes)?;
+        for entry in ["refs", "worktrees"] {
+            append_directories(&repo.commondir().join(entry), &mut bytes)?;
+        }
+        hash_token(&bytes)
+    })
+}
+
+fn append_directories(directory: &Path, bytes: &mut Vec<u8>) -> Result<(), Error> {
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(token_io(directory, err)),
+    };
+    let mut children = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|err| token_io(directory, err))?;
+        if entry.file_type().map_err(|err| token_io(directory, err))?.is_dir() {
+            children.push(entry.path());
+        }
+    }
+    children.sort();
+    for child in children {
+        append_bytes(bytes, child.as_os_str().as_encoded_bytes());
+        append_metadata(&child, bytes)?;
+        append_directories(&child, bytes)?;
+    }
+    Ok(())
+}
+
 fn hash_token(bytes: &[u8]) -> Result<String, Error> {
     Oid::hash_object(ObjectType::Blob, bytes)
         .map(|oid| oid.to_string())

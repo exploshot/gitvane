@@ -33,8 +33,9 @@ use shared_errors::Error;
 use shared_types::{
     BranchRef, CommitNode, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
     DiffTarget, FileBlame, FileHistoryEntry, GraphPage, GraphPageRequest, GraphRefsPage,
-    GraphRefsPageRequest, GraphSeedFilter, HistorySearchOutcome, HistorySearchRequest,
-    ImageBlobRead, JobId, RepositoryStatus, UassetSummaryRead, WorkingFileRead,
+    GraphRefsPageRequest, GraphSeedFilter, HistorySearchHit, HistorySearchOutcome,
+    HistorySearchRequest, ImageBlobRead, JobId, RepositoryStatus, UassetSummaryRead,
+    WorkingFileRead,
 };
 
 use crate::code_index::{CodeIndexReport, CodeIndexService, CodeSearchReport};
@@ -1202,7 +1203,10 @@ pub struct ReadServices {
     pub history_index: Option<Arc<HistoryIndexService>>,
     pub review_store: Option<ReviewStoreSource>,
     pub code_index: Option<Arc<CodeIndexService>>,
+    pub history_hits: Option<HistoryHits>,
 }
+
+pub type HistoryHits = tokio::sync::mpsc::UnboundedSender<HistorySearchHit>;
 
 #[derive(Clone)]
 pub struct ReviewStoreSource {
@@ -1577,8 +1581,19 @@ fn dispatch_read(
             Ok(ReadResult::MessageInsightsSample(sample))
         }
         ReadOperation::HistorySearch { request } => {
-            let outcome =
-                git_engine::search_history(path, &request, |completed| progress(completed, None))?;
+            let sent = Cell::new(0);
+            let outcome = git_engine::search_history(path, &request, |completed, hits| {
+                if let Some(found) = &services.history_hits {
+                    let unsent = hits.iter().skip(sent.replace(hits.len()));
+                    for hit in unsent {
+                        found.send(hit.clone()).map_err(|_| Error::HistoryIndexCancelled)?;
+                    }
+                    if found.is_closed() {
+                        return Err(Error::HistoryIndexCancelled);
+                    }
+                }
+                progress(completed, None)
+            })?;
             validated(ReadResult::HistorySearch(outcome), &ReadOperation::HistorySearch { request })
         }
         ReadOperation::LocalReviewSnapshot { id } => {

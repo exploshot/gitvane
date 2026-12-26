@@ -1379,6 +1379,7 @@ impl Local {
             code_index: Some(Arc::new(CodeIndexService::new(
                 workspace_runtime::app_data::app_data_dir(),
             ))),
+            history_hits: None,
         };
         let credential_guard = credential_source.operation_guard();
         Ok(Self {

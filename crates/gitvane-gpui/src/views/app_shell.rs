@@ -11,11 +11,11 @@ mod palette;
 
 use crate::views::withdraw_install;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use git_engine::RepositoryWatchImpact;
 use gitvane_core::app_update::RELEASE_TAG;
@@ -276,6 +276,8 @@ pub struct AppShell {
     clone_address: String,
     review_panes: Entity<ReviewPanes>,
     session_save_failed: bool,
+    saved_session: Option<WorkspaceSession>,
+    session_writer: Arc<tabs::SessionWriter>,
     automatic_fetch_settings_failed: bool,
     saved_on_dashboard: bool,
     local_pull_requests_generation: u64,
@@ -389,6 +391,8 @@ impl AppShell {
             clone_address: String::new(),
             review_panes: cx.new(|_| ReviewPanes::default()),
             session_save_failed: false,
+            saved_session: None,
+            session_writer: Arc::default(),
             automatic_fetch_settings_failed: false,
             saved_on_dashboard: false,
             local_pull_requests_generation: 0,
@@ -915,6 +919,11 @@ impl AppShell {
         self.settings = Some(settings);
         self.agents = Some(agents);
         self.store = Some(store_handle);
+        cx.on_app_quit(|shell, _| {
+            shell.write_session_before_quit();
+            std::future::ready(())
+        })
+        .detach();
         self.backend = Some(shared_backend);
         if let Some(settings) = self.stored_settings(cx) {
             self.apply_footer_settings(&settings, cx);

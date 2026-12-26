@@ -205,7 +205,7 @@ pub use branches::{
     list_branches_with_checkpoint, reference_commit,
 };
 pub use bundle::{bundle_create, bundle_fetch, bundle_verify};
-pub use change_token::{get_checkout_change_token, get_repository_change_token};
+pub use change_token::{get_checkout_change_token, get_repository_change_token, get_watch_token};
 pub use changelog::{ChangelogCommit, read_changelog_commits};
 pub use checkout::{checkout_branch, checkout_commit, create_branch, delete_branch};
 pub use checkout::{inspect_context_target, unmerged_branches};

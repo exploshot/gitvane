@@ -152,8 +152,7 @@ use crate::organisms::{
     working_tree,
 };
 use crate::runtime::{
-    DeferredListings, RepositoryRuntime, RuntimeFuture, SavedGraphView, StatusRequest,
-    WatchBaseline, both_started,
+    DeferredListings, RepositoryRuntime, RuntimeFuture, SavedGraphView, StatusRequest, both_started,
 };
 use crate::shortcuts::{
     REPOSITORY_CONTEXT, ShortcutRegistry, TAB_OWNER_CONTEXT, TEXT_FIELD_CONTEXT,
@@ -513,6 +512,7 @@ pub struct RepositoryView {
     background_loads: BTreeMap<u64, Task<()>>,
     pending: BTreeSet<LoadKind>,
     watch_settled: bool,
+    working_early: bool,
     worktree_queue: VecDeque<String>,
     coupling_paths: Vec<String>,
     ownership: OwnershipGapsModel,
@@ -835,6 +835,7 @@ impl RepositoryView {
             background_loads: BTreeMap::new(),
             pending: BTreeSet::new(),
             watch_settled: remote,
+            working_early: false,
             worktree_queue: VecDeque::new(),
             coupling_paths: Vec::new(),
             ownership: OwnershipGapsModel::default(),
@@ -1963,7 +1964,7 @@ async fn open_and_follow(
     view: &WeakEntity<RepositoryView>,
     messages: &Entity<MessageCentre>,
     saved: RuntimeFuture<SavedGraphView>,
-    watching: Option<(RuntimeFuture<WatchBaseline>, RuntimeFuture<HubSubscription>)>,
+    watching: Option<(RuntimeFuture<String>, RuntimeFuture<HubSubscription>)>,
     cx: &mut AsyncApp,
 ) {
     let saved = saved.await;
@@ -2002,7 +2003,7 @@ async fn open_and_follow(
         return;
     };
     let current = reading.await;
-    let unchanged = matches!((&baseline, &current), (Ok(before), Ok(now)) if before.holds(now));
+    let unchanged = matches!((&baseline, &current), (Ok(before), Ok(now)) if before == now);
     let Some(entity) = view.upgrade() else {
         return;
     };

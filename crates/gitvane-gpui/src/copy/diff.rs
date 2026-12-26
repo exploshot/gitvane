@@ -111,6 +111,7 @@ pub const DIFF_CONTEXT_ABOVE: &str = "Show context above";
 pub const DIFF_CONTEXT_BELOW: &str = "Show context below";
 pub const DIFF_CONTEXT_ALL_SHOWN: &str = "All context shown";
 pub const DIFF_CONTEXT_LESS: &str = "Show less context";
+pub const DIFF_SHOW_WHOLE_LINE: &str = "Show the whole line";
 pub const HUNK_COLLAPSE: &str = "Collapse change";
 pub const HUNK_EXPAND: &str = "Expand change";
 pub const HUNK_COLLAPSE_ALL: &str = "Collapse all changes";

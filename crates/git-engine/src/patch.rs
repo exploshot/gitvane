@@ -12,7 +12,7 @@ use shared_errors::Error;
 use shared_types::{PatchApplyOutcome, PatchApplyRequest};
 
 use crate::GitEnvironmentPolicy;
-use crate::checkout_filters::restoring_on_failure;
+use crate::checkout_filters::with_checkout_filters;
 use crate::diff::resolve_tree;
 use crate::discard::index_entry;
 use crate::external_filter::{FilterUse, with_clean_filters, with_filters};
@@ -251,11 +251,7 @@ fn apply_filtered(
     patched: &[(PathBuf, Oid)],
     apply: impl FnOnce() -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let environment = GitEnvironmentPolicy::ScrubInherited;
-    let changes = checkout_changes(diff)?;
-    restoring_on_failure(repo, &changes, environment, patched, || {
-        with_filters(repo, environment, FilterUse::Checkout, &|| Ok(()), apply)
-    })
+    with_checkout_filters(repo, &checkout_changes(diff)?, patched, apply)
 }
 
 pub(crate) fn hunk_range(hunk: &DiffHunk<'_>) -> (u32, u32, u32, u32) {

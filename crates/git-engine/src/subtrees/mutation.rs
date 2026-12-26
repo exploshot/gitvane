@@ -1,4 +1,4 @@
-use crate::checkout_filters::require_unfiltered_checkout;
+use crate::checkout_filters::guarded_checkout;
 use crate::external_filter::filtered_statuses;
 use std::cell::{Cell, OnceCell};
 use std::collections::hash_map::Entry;
@@ -1399,14 +1399,18 @@ fn checkout_scoped(
     checkout
         .path(format!("{literal_prefix}{CHILD_GLOB_SUFFIX}"))
         .map_err(|err| git_err(operation, err))?;
-    require_unfiltered_checkout(repo, Some(tree.as_object()), None, &checkout)?
-        .checkout_tree(tree.as_object(), Some(&mut checkout))
-        .map_err(|err| match err.code() {
-            ErrorCode::Conflict => {
-                refused(operation, prefix, SubtreeMutationRefusal::DirtyWorktree)
-            }
-            _ => recover(git_err(operation, err)),
+    let mut conflicted = false;
+    let written = guarded_checkout(repo, Some(tree.as_object()), None, &checkout)?.run(|| {
+        repo.checkout_tree(tree.as_object(), Some(&mut checkout)).map_err(|err| {
+            conflicted = err.code() == ErrorCode::Conflict;
+            git_err(operation, err)
         })
+    });
+    written.map_err(|err| match err {
+        _ if conflicted => refused(operation, prefix, SubtreeMutationRefusal::DirtyWorktree),
+        Error::CheckoutFilterFailed { .. } | Error::CheckoutFilterPartial { .. } => err,
+        _ => recover(err),
+    })
 }
 
 fn literal_pathspec_segment(path: &str) -> String {

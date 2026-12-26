@@ -5,11 +5,16 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use git2::{FileMode, Index, IndexEntry, IndexEntryExtendedFlag, IndexEntryFlag, Oid, Repository};
+use git2::{
+    ErrorCode, FileMode, Index, IndexEntry, IndexEntryExtendedFlag, IndexEntryFlag, ObjectType,
+    Oid, Repository,
+};
 use shared_errors::Error;
 
 use crate::discard::{GITLINK_MODE, LINK_MODE, index_entry};
-use crate::external_filter::{FilterUse, cancellation, with_filters};
+use crate::external_filter::{
+    FilterUse, cancellation, stored_form_filter, stored_form_refusal, with_filters,
+};
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::pathspecs::Pathspec;
 use crate::repository::git_err;
@@ -427,6 +432,11 @@ impl Addition<'_> {
             return Err(refused(path, NOT_ADDABLE));
         }
         if !self.options.intent_to_add {
+            if !metadata.is_symlink()
+                && let Some(driver) = stored_form_filter(self.repo, relative(path))?
+            {
+                return self.add_stored_form(index, path, &driver, metadata);
+            }
             return index.add_path(relative(path)).map_err(staging_failed);
         }
         let empty = self.repo.blob(&[]).map_err(staging_failed)?;
@@ -441,6 +451,47 @@ impl Addition<'_> {
         };
         let mut entry = index_entry(path.to_vec(), empty, mode);
         entry.flags_extended |= IndexEntryExtendedFlag::INTENT_TO_ADD.bits();
+        index.add(&entry).map_err(staging_failed)
+    }
+
+    // A private clone holds filtered files as stored: only such a form is
+    // taken, as it is. NGG-4444.
+    fn add_stored_form(
+        &self,
+        index: &mut Index,
+        path: &[u8],
+        driver: &str,
+        metadata: &Metadata,
+    ) -> Result<(), Error> {
+        let file = relative(path);
+        let content = fs::read(self.root.join(file)).map_err(|error| Error::Staging {
+            operation: INDEX_ADD_PATH,
+            detail: error.to_string(),
+        })?;
+        let written = Oid::hash_object_ext(ObjectType::Blob, &content, self.repo.object_format())
+            .map_err(staging_failed)?;
+        let head = self.repo.head().and_then(|head| head.peel_to_tree()).map_err(staging_failed)?;
+        let checked_out = match head.get_path(file) {
+            Ok(entry) => Some(entry.id()),
+            Err(error) if error.code() == ErrorCode::NotFound => None,
+            Err(error) => return Err(staging_failed(error)),
+        };
+        let mut sides = CONFLICT_STAGES
+            .iter()
+            .skip(1)
+            .filter_map(|stage| index.get_path(file, *stage))
+            .map(|entry| entry.id);
+        if checked_out != Some(written) && !sides.any(|side| side == written) {
+            return Err(stored_form_refusal(file, driver));
+        }
+        if CONFLICT_STAGES.iter().any(|stage| index.get_path(file, *stage).is_some()) {
+            index.conflict_remove(file).map_err(staging_failed)?;
+        }
+        let executable =
+            self.conventions.file_mode && metadata.permissions().mode() & EXECUTE_BITS != 0;
+        let mode = if executable { FileMode::BlobExecutable } else { FileMode::Blob };
+        let mut entry = index_entry(path.to_vec(), written, u32::from(mode));
+        read_stat(&mut entry, metadata);
         index.add(&entry).map_err(staging_failed)
     }
 

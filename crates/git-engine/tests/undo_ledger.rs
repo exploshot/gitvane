@@ -1764,3 +1764,42 @@ fn steps_with_identical_head_trees_do_not_report_file_moves() {
         assert!(!redone.step.moves_files);
     }
 }
+
+#[test]
+fn an_undo_runs_the_filter_program_and_a_failing_one_keeps_everything() {
+    for fails in [false, true] {
+        let (scratch, root) = init_checked_out_repo("undo-filtered", MAIN, &[("a.txt", "one\n")]);
+        let path = scratch.path();
+        let environment = GitEnvironmentPolicy::ScrubInherited;
+        let pending =
+            begin_undo(path, head_scope(UndoKind::Commit, "Commit"), environment).unwrap().unwrap();
+        let next = test_support::commit_child_tree(
+            &scratch.repo,
+            None,
+            root,
+            &[("a.txt", "two\n")],
+            "next",
+            &test_support::test_signature(),
+        );
+        set_branch(&scratch.repo, MAIN, next);
+        force_checkout(&scratch.repo);
+        finish_undo(path, pending, environment).unwrap();
+        test_support::configure_upper_filter(&scratch.repo, "*.txt");
+        if fails {
+            test_support::break_upper_filter(&scratch.repo);
+        }
+
+        let undone = git_engine::apply_undo(path, &undo_request(), environment);
+
+        let tip = scratch.repo.refname_to_id(MAIN).unwrap();
+        let content = std::fs::read_to_string(scratch.path.join("a.txt")).unwrap();
+        if fails {
+            let failed = undone.unwrap_err();
+            assert!(failed.to_string().contains("filter 'upper'"), "{failed}");
+            assert_eq!((tip, content.as_str()), (next, "two\n"));
+        } else {
+            undone.unwrap();
+            assert_eq!((tip, content.as_str()), (root, "ONE\n"));
+        }
+    }
+}

@@ -448,3 +448,38 @@ fn a_recorded_resolution_is_not_replaced_by_a_structural_one() {
 
     assert_eq!(std::fs::read_to_string(root.join(PATH)).unwrap(), RESOLVED_CONTENT);
 }
+
+#[test]
+fn a_structural_resolution_runs_the_filter_program_and_a_failing_one_keeps_the_conflict() {
+    common::configure_real_structural_helper();
+    let expected = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(CORPUS)
+        .join("rs_adjacent_functions/expected.rs");
+    let expected = std::fs::read_to_string(expected).unwrap();
+    let environment = git_engine::GitEnvironmentPolicy::ScrubInherited;
+    for fails in [false, true] {
+        let (directory, repo) = scenario("rs_adjacent_functions");
+        let path = directory.path().to_str().unwrap();
+        start_merge(path, BRANCH, false, None, environment, git_engine::StructuralPolicy::Disabled)
+            .unwrap();
+        test_support::configure_upper_filter(&repo, PATH);
+        if fails {
+            test_support::break_upper_filter(&repo);
+        }
+        let stopped = std::fs::read_to_string(directory.path().join(PATH)).unwrap();
+
+        let continued =
+            continue_merge(path, None, environment, git_engine::StructuralPolicy::Enabled);
+
+        let content = std::fs::read_to_string(directory.path().join(PATH)).unwrap();
+        if fails {
+            let failed = continued.unwrap_err();
+            assert!(failed.to_string().contains("filter 'upper'"), "{failed}");
+            assert!(refreshed_index(&repo).has_conflicts());
+            assert_eq!(content, stopped);
+        } else {
+            continued.unwrap();
+            assert_eq!(content, expected.to_ascii_uppercase());
+        }
+    }
+}

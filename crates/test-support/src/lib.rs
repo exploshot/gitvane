@@ -133,6 +133,20 @@ pub fn configure_identity(repo: &Repository, name: &str, email: &str) {
     config.set_str(USER_EMAIL_KEY, email).unwrap();
 }
 
+pub fn configure_upper_filter(repo: &Repository, pattern: &str) {
+    let info = repo.path().join("info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(info.join("attributes"), format!("{pattern} filter=upper\n")).unwrap();
+    let mut config = repo.config().unwrap();
+    config.set_str("filter.upper.smudge", "tr a-z A-Z").unwrap();
+    config.set_str("filter.upper.clean", "tr A-Z a-z").unwrap();
+    config.set_bool("filter.upper.required", true).unwrap();
+}
+
+pub fn break_upper_filter(repo: &Repository) {
+    repo.config().unwrap().set_str("filter.upper.smudge", "false").unwrap();
+}
+
 pub fn commit_file_at(repo: &Repository, path: &str, content: &str) {
     let workdir = repo.workdir().unwrap();
     std::fs::write(workdir.join(path), content).unwrap();

@@ -14,8 +14,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use git2::{
-    AttrCheckFlags, Config, DiffOptions, FilterDirection, Index, ObjectType, Oid, Repository,
-    StatusOptions, Statuses, Tree,
+    AttrCheckFlags, AttrValue, Config, DiffOptions, FilterDirection, Index, ObjectType, Oid,
+    Repository, StatusOptions, Statuses, Tree,
 };
 use rustix::io::{Errno, retry_on_intr};
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
@@ -35,6 +35,7 @@ use crate::lfs_pointer::{
 };
 use crate::lfs_server::LfsPermission;
 use crate::open_change::{IndexLock, is_ending};
+use crate::rebase::{private_clone_source, source_cleans};
 use crate::repository::git_err;
 use crate::worktree_encoding::{decode, encode, is_default};
 
@@ -493,6 +494,61 @@ struct Early {
     delayed: BTreeMap<String, BTreeMap<PathBuf, Driver>>,
 }
 
+// A private clone shows filtered files as stored, so what is typed there
+// would be filtered twice. LFS keeps pointers as they are. NGG-4444.
+pub(crate) fn stored_form_filter(repo: &Repository, path: &Path) -> Result<Option<String>, Error> {
+    if private_clone_source(repo)?.is_none() {
+        return Ok(None);
+    }
+    let failed = |error| git_err(OPERATION, error);
+    let value = repo
+        .get_attr_bytes(path, FILTER_SECTION, AttrCheckFlags::FILE_THEN_INDEX)
+        .map_err(failed)?;
+    let AttrValue::String(driver) = AttrValue::from_bytes(value) else {
+        return Ok(None);
+    };
+    if !source_cleans(repo, driver)? {
+        return Ok(None);
+    }
+    let config = repo.config().map_err(failed)?;
+    for setting in [PROCESS, CLEAN] {
+        let key = format!("{FILTER_SECTION}.{driver}.{setting}");
+        let command = optional(config.get_string(&key)).map_err(failed)?;
+        if command.as_deref().and_then(LfsCommand::parse).is_some() {
+            return Ok(None);
+        }
+    }
+    Ok(Some(driver.to_owned()))
+}
+
+pub(crate) fn require_editable_form(repo: &Repository, path: &Path) -> Result<(), Error> {
+    match stored_form_filter(repo, path)? {
+        None => Ok(()),
+        Some(driver) => Err(stored_form_refusal(path, &driver)),
+    }
+}
+
+pub(crate) fn stored_form_refusal(path: &Path, driver: &str) -> Error {
+    Error::Git {
+        operation: OPERATION,
+        detail: format!(
+            "'{}' is shown as stored by filter '{driver}': choose ours or theirs, \
+             edited text would be filtered twice",
+            path.display()
+        ),
+    }
+}
+
+pub(crate) fn configures_clean(config: &Config, driver: &str) -> Result<bool, git2::Error> {
+    for setting in [CLEAN, PROCESS] {
+        let key = format!("{FILTER_SECTION}.{driver}.{setting}");
+        if optional(config.get_string(&key))?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 struct Driver {
     name: String,
     required: bool,
@@ -606,7 +662,12 @@ impl Filters<'_> {
         let command = optional(self.config.get_string(&key(action)))?;
         let configured = process.as_deref().or(command.as_deref());
         let lfs = configured.and_then(LfsCommand::parse);
-        let required = required || self.filter_use == FilterUse::Capture;
+        let may_be_stored = self.filter_use != FilterUse::Compare
+            && (direction == FilterDirection::Clean || configured.is_some());
+        let in_private_clone = may_be_stored
+            && source_cleans(self.repo, driver)
+                .map_err(|error| git2::Error::from_str(&error.to_string()))?;
+        let required = required || in_private_clone || self.filter_use == FilterUse::Capture;
         let driver = Driver { name: driver.to_owned(), required };
         if self.early.collecting {
             return match process {

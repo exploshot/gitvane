@@ -11,8 +11,9 @@ use shared_types::{
     SwitchWithChangesRequest,
 };
 
+use crate::GitEnvironmentPolicy;
 use crate::discard::replaced_by_folded_name;
-use crate::external_filter::filtered_statuses;
+use crate::external_filter::{filtered_statuses, with_clean_filters};
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 use crate::tree_switch::with_names_as_on_disk;
@@ -242,7 +243,9 @@ fn tracked_carry_available(
         {
             return Ok(false);
         }
-        match index.add_path(path) {
+        match with_clean_filters(&repo, GitEnvironmentPolicy::ScrubInherited, || {
+            Ok(index.add_path(path))
+        })? {
             Ok(()) => {}
             Err(error) if error.code() == ErrorCode::NotFound => return Ok(false),
             Err(error) => return Err(git_err(SWITCH, error)),
@@ -324,7 +327,7 @@ pub fn resolve_head_state(repo_path: &str) -> Result<(Option<String>, Option<Str
 pub fn switch_with_changes(
     repo_path: &str,
     request: &SwitchWithChangesRequest,
-    environment: crate::GitEnvironmentPolicy,
+    environment: GitEnvironmentPolicy,
 ) -> Result<SwitchWithChangesOutcome, Error> {
     let change = crate::open_change::OpenChange::begin(SWITCH)?;
     let repo = open_repository(repo_path)?;
@@ -690,7 +693,7 @@ pub fn with_integration_changes<T>(
     repo_path: &str,
     request: &SwitchWithChangesRequest,
     mode: IntegrationChangesMode,
-    environment: crate::GitEnvironmentPolicy,
+    environment: GitEnvironmentPolicy,
     run: impl FnOnce() -> Result<T, Error>,
     completed: impl FnOnce(&T) -> bool,
 ) -> Result<(T, Option<SwitchReturnOutcome>), Error> {
@@ -777,7 +780,7 @@ fn perform_switch(
     target: &str,
     before: &(Option<Oid>, Option<String>),
     stash: Option<&StashEntry>,
-    environment: crate::GitEnvironmentPolicy,
+    environment: GitEnvironmentPolicy,
 ) -> Result<SwitchWithChangesOutcome, Error> {
     let (checkout, post_checkout_warning) = match crate::checkout::checkout_branch(
         repo_path,
@@ -859,7 +862,7 @@ fn stash_failure(
 fn restore_stash(
     repo_path: &str,
     stash: &StashEntry,
-    environment: crate::GitEnvironmentPolicy,
+    environment: GitEnvironmentPolicy,
 ) -> Result<SwitchReturnOutcome, Error> {
     let removal = crate::stash::pop_stash_reporting_removal(
         repo_path,
@@ -894,7 +897,7 @@ fn apply_pending_switch_return(
     repo_path: &str,
     branch: &str,
     outgoing_stash: Option<&StashEntry>,
-    environment: crate::GitEnvironmentPolicy,
+    environment: GitEnvironmentPolicy,
 ) -> Result<Option<SwitchReturnOutcome>, Error> {
     let repo = open_repository(repo_path)?;
     let message = format!("On {branch}: {}", return_message(&repo, branch)?);

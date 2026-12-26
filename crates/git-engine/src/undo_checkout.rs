@@ -458,6 +458,12 @@ impl Checkout {
         Ok(())
     }
 
+    pub(super) fn release_and_refresh(&mut self, repo: &Repository) {
+        self.lock = None;
+        let paths = self.paths.iter().map(|path| path.as_os_str().as_bytes());
+        crate::checkout_filters::refresh_stamps(repo, paths);
+    }
+
     pub(super) fn restore(&self, repo: &Repository) -> Result<(), Error> {
         if !self.started {
             return Ok(());
@@ -586,7 +592,6 @@ fn checkout_target(
     target: &git2::Object<'_>,
     checkout: &mut CheckoutBuilder<'_>,
 ) -> Result<(), Error> {
-    crate::checkout_filters::require_unfiltered_checkout(repo, Some(target), None, checkout)?
-        .checkout_tree(target, Some(checkout))
-        .map_err(git_error)
+    crate::checkout_filters::guarded_checkout(repo, Some(target), None, checkout)?
+        .run(|| repo.checkout_tree(target, Some(checkout)).map_err(git_error))
 }

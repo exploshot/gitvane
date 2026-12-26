@@ -1453,3 +1453,23 @@ fn reset_hard_saves_an_assume_unchanged_edit_of_the_same_size() {
     git_engine::restore_discard(repo_path, &id).unwrap();
     assert_eq!(std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(), edited);
 }
+
+#[test]
+fn restoring_a_file_runs_the_filter_program_and_a_failing_one_keeps_it() {
+    let fixture = BareRemoteFixture::new("discard-restore-filtered");
+    let workdir = fixture.local.workdir().unwrap().to_path_buf();
+    let repo_path = workdir.to_str().unwrap().to_string();
+    test_support::configure_upper_filter(&fixture.local, "*");
+    write_file(&workdir, TRACKED_FILE, DIRTY_CONTENT);
+    let restore = || git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false, &[]);
+
+    restore().unwrap();
+    let filtered = INITIAL_CONTENT.to_ascii_uppercase();
+    assert_eq!(std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(), filtered);
+
+    write_file(&workdir, TRACKED_FILE, DIRTY_CONTENT);
+    test_support::break_upper_filter(&fixture.local);
+    let failed = restore().unwrap_err();
+    assert!(failed.to_string().contains("filter 'upper'"), "{failed}");
+    assert_eq!(std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(), DIRTY_CONTENT);
+}

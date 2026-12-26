@@ -425,7 +425,9 @@ fn dispatch_transport(
                 authority,
                 environment,
             );
-            if context.cancellation_requested()? {
+            if context.cancellation_requested()?
+                && (outcome.is_err() || !git_engine::history_cut(path)?.is_empty())
+            {
                 return Err(context.complete_transport_cancellation()?);
             }
             outcome.map(TransportResult::Fetch)

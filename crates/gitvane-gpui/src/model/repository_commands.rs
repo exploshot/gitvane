@@ -44,14 +44,16 @@ impl CommandKind {
     pub fn cancelled(self) -> &'static str {
         match self {
             Self::Pull => copy::PULL_CANCELLED,
-            Self::Fetch | Self::Push => copy::FETCH_CANCELLED,
+            Self::Fetch => copy::FETCH_CANCELLED,
+            Self::Push => copy::PUSH_CANCELLED,
         }
     }
 
     pub fn cancel_failed(self) -> &'static str {
         match self {
             Self::Pull => copy::PULL_CANCEL_FAILED,
-            Self::Fetch | Self::Push => copy::FETCH_CANCEL_FAILED,
+            Self::Fetch => copy::FETCH_CANCEL_FAILED,
+            Self::Push => copy::PUSH_CANCEL_FAILED,
         }
     }
 

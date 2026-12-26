@@ -161,6 +161,13 @@ cleanup:
  * them out. When we get an ACK we hide that commit and continue
  * traversing until we're done
  */
+static void forget_negotiated_roots(git_remote *remote)
+{
+	git__free(remote->nego.shallow_roots);
+	remote->nego.shallow_roots = NULL;
+	remote->nego.shallow_roots_len = 0;
+}
+
 int git_fetch_negotiate(git_remote *remote, const git_fetch_options *opts)
 {
 	git_transport *t = remote->transport;
@@ -190,6 +197,8 @@ int git_fetch_negotiate(git_remote *remote, const git_fetch_options *opts)
 	remote->nego.refs = (const git_remote_head * const *)remote->refs.contents;
 	remote->nego.refs_len = remote->refs.length;
 
+	forget_negotiated_roots(remote);
+
 	if (git_repository__shallow_roots(&remote->nego.shallow_roots,
 	                                  &remote->nego.shallow_roots_len,
 	                                  remote->repo) < 0)
@@ -199,7 +208,8 @@ int git_fetch_negotiate(git_remote *remote, const git_fetch_options *opts)
 		remote->repo,
 		&remote->nego);
 
-	git__free(remote->nego.shallow_roots);
+	if (error)
+		forget_negotiated_roots(remote);
 
 	return error;
 }
@@ -246,23 +256,21 @@ int git_fetch_download_pack(git_remote *remote)
 {
 	git_oidarray shallow_roots = { NULL };
 	git_transport *t = remote->transport;
-	git_oid *before = NULL;
-	size_t before_len = 0;
 	int error;
 
 	if (!remote->need_pack)
 		return 0;
 
-	if ((error = git_repository__shallow_roots(&before, &before_len, remote->repo)) < 0)
-		return error;
-
 	if (!(error = t->download_pack(t, remote->repo, &remote->stats)) &&
 	    !(error = t->shallow_roots(&shallow_roots, t)) &&
-	    !(error = keep_roots_added_since(&shallow_roots, before, before_len, remote->repo)))
+	    !(error = keep_roots_added_since(&shallow_roots,
+	                                     remote->nego.shallow_roots,
+	                                     remote->nego.shallow_roots_len,
+	                                     remote->repo)))
 		error = git_repository__shallow_roots_write(remote->repo, &shallow_roots);
 
 	git_oidarray_dispose(&shallow_roots);
-	git__free(before);
+	forget_negotiated_roots(remote);
 	return error;
 }
 

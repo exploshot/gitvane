@@ -7,6 +7,7 @@
 
 #include "common.h"
 
+#include "grafts.h"
 #include "oidarray.h"
 #include "pack-objects.h"
 #include "refs.h"
@@ -632,6 +633,28 @@ static int local_adopt_shallow_roots(
 	return error;
 }
 
+static int local_graft_cuts(transport_local *t)
+{
+	git_array_oid_t no_parents = GIT_ARRAY_INIT;
+	git_grafts *grafts = NULL;
+	git_odb *odb = NULL;
+	size_t i;
+	int error;
+
+	if (!t->shallow_roots.count)
+		return 0;
+
+	if ((error = git_repository_shallow_grafts__weakptr(&grafts, t->repo)) < 0 ||
+	    (error = git_repository_odb__weakptr(&odb, t->repo)) < 0 ||
+	    (error = git_odb_set_commit_graph(odb, NULL)) < 0)
+		return error;
+
+	for (i = 0; !error && i < t->shallow_roots.count; i++)
+		error = git_grafts_add(grafts, &t->shallow_roots.ids[i], no_parents);
+
+	return error;
+}
+
 static int local_download_pack(
 		git_transport *transport,
 		git_repository *repo,
@@ -648,7 +671,8 @@ static int local_download_pack(
 	git_str progress_info = GIT_STR_INIT;
 	foreach_data data = {0};
 
-	if ((error = git_revwalk_new(&walk, t->repo)) < 0)
+	if ((error = local_graft_cuts(t)) < 0 ||
+	    (error = git_revwalk_new(&walk, t->repo)) < 0)
 		goto cleanup;
 
 	git_revwalk_sorting(walk, GIT_SORT_TIME);
@@ -680,8 +704,7 @@ static int local_download_pack(
 			goto cleanup;
 	}
 
-	if (!t->shallow_roots.count &&
-	    (error = git_reference_foreach(repo, foreach_reference_cb, walk)))
+	if ((error = git_reference_foreach(repo, foreach_reference_cb, walk)))
 		goto cleanup;
 
 	if ((error = git_packbuilder_insert_walk(pack, walk)))

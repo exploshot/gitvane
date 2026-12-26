@@ -41,6 +41,7 @@ pub const PULL_UP_TO_DATE: &str = "Already up to date";
 pub const PULL_PAUSED: &str = "Pull paused for conflict resolution";
 pub const PULL_CANCELLED: &str = "Pull cancelled";
 pub const FETCH_CANCELLED: &str = "Fetch cancelled";
+pub const PUSH_CANCELLED: &str = "Push cancelled";
 pub const PULL_LEFT_LOCAL_CHANGES: &str = "Pulled, with your uncommitted changes set aside";
 pub fn outcome_unknown(operation: &str) -> String {
     unanswered(operation, "history")
@@ -58,6 +59,7 @@ fn unanswered(operation: &str, check: &str) -> String {
 }
 pub const PULL_CANCEL_FAILED: &str = "Could not cancel the pull";
 pub const FETCH_CANCEL_FAILED: &str = "Could not cancel the fetch";
+pub const PUSH_CANCEL_FAILED: &str = "Could not cancel the push";
 pub const COMMAND_CANCEL_PULL: &str = "Cancel pull";
 pub const PULL_REBASE_HINT: &str =
     "Replay local commits on the upstream. A conflict restores the branch.";

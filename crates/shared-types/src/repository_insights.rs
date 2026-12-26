@@ -113,6 +113,7 @@ pub enum HistorySizeUnavailable {
     Head,
     Path,
     ScanLimit,
+    Shallow,
     Changed,
     RemoteSession,
 }

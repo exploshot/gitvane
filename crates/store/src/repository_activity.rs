@@ -17,9 +17,8 @@ use crate::schema::{
 
 const OPERATION: &str = "repository_activity";
 const SUBJECT: &str = "repository_activity_v1";
-const COUNT_CACHE_VERSION: &str = "activity_counts_v1";
-const LEGACY_LINE_CACHE_VERSION: &str = "non_merge_lines_v2";
-const LINE_STATISTICS_CACHE_VERSION: &str = "non_merge_lines_v3";
+const COUNT_CACHE_VERSION: &str = "activity_counts_v2";
+const LINE_STATISTICS_CACHE_VERSION: &str = "non_merge_lines_v4";
 const MAX_META_BYTES: u64 = 4096;
 const MAX_DAY_BYTES: u64 = 65536;
 const MAX_COMMIT_BYTES: u64 = 4096;
@@ -110,10 +109,6 @@ fn rebuilding_identity(snapshot: &str) -> String {
 
 fn line_identity(snapshot: &str) -> String {
     format!("{LINE_STATISTICS_CACHE_VERSION}:{snapshot}")
-}
-
-fn legacy_identity(snapshot: &str) -> String {
-    format!("{LEGACY_LINE_CACHE_VERSION}:{snapshot}")
 }
 
 fn active_identity(current: &str, snapshot: &str) -> bool {
@@ -524,6 +519,17 @@ pub(crate) fn evict_repository_activity(
     repository_key: &[u8; 32],
 ) -> Result<(), Error> {
     clear_activity(write, repository_key)?;
+    clear_line_statistics(write, repository_key)?;
+    write.open_table(META).map_err(failure)?.remove(repository_key.as_slice()).map_err(failure)?;
+    write
+        .open_table(LINE_META)
+        .map_err(failure)?
+        .remove(repository_key.as_slice())
+        .map_err(failure)?;
+    Ok(())
+}
+
+fn clear_line_statistics(write: &WriteTransaction, repository_key: &[u8; 32]) -> Result<(), Error> {
     let mut statistics = write.open_table(LINE_STATS).map_err(failure)?;
     let existing = statistics
         .range((repository_key.as_slice(), "")..=(repository_key.as_slice(), LAST_LINE_STAT_KEY))
@@ -536,12 +542,6 @@ pub(crate) fn evict_repository_activity(
     for oid in existing {
         statistics.remove((repository_key.as_slice(), oid.as_str())).map_err(failure)?;
     }
-    write.open_table(META).map_err(failure)?.remove(repository_key.as_slice()).map_err(failure)?;
-    write
-        .open_table(LINE_META)
-        .map_err(failure)?
-        .remove(repository_key.as_slice())
-        .map_err(failure)?;
     Ok(())
 }
 
@@ -580,21 +580,11 @@ pub fn begin_repository_activity(
             {
                 (previous.indexed_count, previous.ready)
             }
-            Some(previous)
-                if previous.snapshot == legacy_identity(snapshot)
-                    || previous.snapshot == snapshot && previous.indexed_count <= indexed_count =>
-            {
-                store_meta(
-                    &mut metadata,
-                    &repository_key,
-                    &ActivityMeta { snapshot: cache_identity(snapshot), ..previous.clone() },
-                )?;
-                (previous.indexed_count, previous.ready)
-            }
             Some(previous) if previous.snapshot != cache_identity(snapshot) => {
                 let compatible = previous.snapshot.starts_with(COUNT_CACHE_VERSION);
                 if !compatible {
                     clear_activity(&write, &repository_key)?;
+                    clear_line_statistics(&write, &repository_key)?;
                 }
                 store_meta(
                     &mut metadata,

@@ -93,6 +93,13 @@ impl Triage {
         };
     }
 
+    fn repurpose(&mut self, editor: Editor, input: String) {
+        self.comments.keep(&self.input);
+        self.edit_target = None;
+        self.editor = Some(editor);
+        self.input = input;
+    }
+
     pub(super) fn holds_comment(&self) -> bool {
         self.comments.holds(&self.input)
     }
@@ -906,8 +913,7 @@ impl RepositoryView {
                         false,
                         press(cx.listener(|this, _, _, cx| {
                             this.triage.filters.open = None;
-                            this.triage.editor = Some(Editor::Project);
-                            this.triage.input.clear();
+                            this.triage.repurpose(Editor::Project, String::new());
                             this.focus_search(TRIAGE_INPUT_ID, cx);
                         })),
                     ));
@@ -952,11 +958,8 @@ impl RepositoryView {
 
     fn show_query(&mut self, cx: &mut Context<Self>) {
         self.triage.filters.open = None;
-        self.triage.editor = Some(Editor::Build);
-        let state = &mut *self.triage;
-        state.comments.keep(&state.input);
-        state.edit_target = None;
-        state.input = state.filters.query();
+        let query = self.triage.filters.query();
+        self.triage.repurpose(Editor::Build, query);
         self.focus_search(TRIAGE_INPUT_ID, cx);
     }
 }

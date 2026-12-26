@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use gitvane_core::review_drafts::AnchorBase;
 use gpui::SharedString;
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::DiffSide;
 use shared_types::outbox::OutboxState;
 use shared_types::provider::{ProviderRepository, ProviderReviewSubmit};
@@ -28,6 +28,7 @@ pub struct DraftBinding {
 pub struct DraftSnapshot {
     pub binding: Option<DraftBinding>,
     pub draft: Option<ReviewDraftDto>,
+    pub unsettled: Option<Error>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -46,12 +47,6 @@ pub struct PendingRow {
     pub body: String,
     pub stale: bool,
     pub on_file: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HeadFollow {
-    Refresh,
-    TakeOver(DraftBinding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,8 +218,6 @@ pub struct ReviewDrafts {
     reload_pending: bool,
     discard_armed: bool,
     on_file: HashSet<String>,
-    refreshed_from: Option<String>,
-    placed_revision: Option<String>,
 }
 
 impl ReviewDrafts {
@@ -331,27 +324,12 @@ impl ReviewDrafts {
         }
     }
 
-    pub fn follow_head(&mut self, shown: &str) -> Option<HeadFollow> {
-        if self.phase != DraftPhase::Ready || self.busy || self.loading {
-            return None;
-        }
-        let draft = self
-            .draft
-            .as_ref()
-            .filter(|draft| draft.state == OutboxState::Queued && !draft.comments.is_empty())?;
-        let moved = draft.head_oid != shown;
-        if moved && self.refreshed_from.as_ref() != Some(&draft.head_oid) {
-            self.refreshed_from = Some(draft.head_oid.clone());
-            return Some(HeadFollow::Refresh);
-        }
-        let misplaced = moved || draft.comments.iter().any(is_stale);
-        if !misplaced || self.placed_revision.as_ref() == Some(&draft.revision) {
-            return None;
-        }
-        let binding = self.binding.clone()?;
-        self.placed_revision = Some(draft.revision.clone());
-        self.start_mutation();
-        Some(HeadFollow::TakeOver(binding))
+    pub fn behind(&self, shown: &str) -> bool {
+        self.draft.as_ref().is_some_and(|draft| {
+            draft.state == OutboxState::Queued
+                && !draft.comments.is_empty()
+                && draft.head_oid != shown
+        })
     }
 
     pub fn can_comment(&self) -> bool {

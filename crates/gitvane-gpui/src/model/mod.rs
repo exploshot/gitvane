@@ -671,7 +671,7 @@ pub(crate) use review_actions::refused;
 pub use review_actions::{ReviewForm, ReviewVerdict, body_block, verdict_block};
 pub use review_drafts::{
     ComposerSurface, DraftBinding, DraftCommentEdit, DraftComposer, DraftPhase, DraftRecovery,
-    DraftRecoveryAction, DraftRecoveryRequest, DraftSave, DraftSnapshot, DraftSubmit, HeadFollow,
+    DraftRecoveryAction, DraftRecoveryRequest, DraftSave, DraftSnapshot, DraftSubmit,
     PendingControls, PendingRow, ReviewDrafts, SubmitRoute, snapshot_route,
 };
 pub use review_insight::{

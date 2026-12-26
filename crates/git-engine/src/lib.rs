@@ -510,7 +510,7 @@ pub use anchor_source::{
 mod review_anchor;
 pub use review_anchor::{
     AnchorReconciliationRequest, AnchorRequest, MAX_ANCHOR_SPAN_LINES, MAX_REVISION_LINES,
-    RevisionText, build_anchor, reconcile_anchor,
+    RevisionText, build_anchor, carry_anchor, reconcile_anchor,
 };
 
 mod stack_graph;

@@ -8,8 +8,8 @@ use gitvane_core::cli_provider::{
 use gitvane_core::review_drafts::{
     apply_review_draft_anchors, compute_anchor_context_hash_in_repository,
     confirm_review_draft_submission_impl, delete_draft_comment_impl, discard_review_draft_impl,
-    load_review_draft_impl, plan_review_draft_anchors, reopen_unconfirmed_review_draft_impl,
-    resolve_planned_review_draft_anchors,
+    follow_recorded_head, load_review_draft_impl, plan_review_draft_anchors,
+    reopen_unconfirmed_review_draft_impl, resolve_planned_review_draft_anchors,
 };
 use providers::contract::time::SystemClock;
 use providers::transport::SpendCaller;
@@ -216,6 +216,7 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                     })?;
                     gitvane_core::stack_journal::block_on(async {
                         require_draft_for_checkout_impl(&sql, &common, &review_draft_id).await?;
+                        follow_recorded_head(&sql, &SystemClock, &review_draft_id).await?;
                         let mut plan = plan_review_draft_anchors(&sql, review_draft_id).await?;
                         let validated = resolve_planned_review_draft_anchors(workdir, &mut plan)?;
                         apply_review_draft_anchors(&sql, plan, validated, &SystemClock).await

@@ -11,10 +11,10 @@ use gitvane_core::cli_provider::{
 };
 use gitvane_core::provider_adapter::{ReviewPresence, ReviewSubmission};
 use gitvane_core::review_drafts::{
-    AnchorBase, ConnectedAccountIdentity, DraftChange, DraftLines, DraftPlace, OnFile,
+    AnchorBase, ConnectedAccountIdentity, DraftChange, DraftLines, DraftPlace,
     REVIEW_DRAFT_STALE_UNDECIDED, ReviewDraftProvider, ReviewProviderFuture,
-    change_review_draft_impl, load_review_draft_impl, save_review_draft_impl,
-    submit_review_draft_impl, submit_review_draft_on_file, take_over_review_draft,
+    change_review_draft_impl, load_review_draft_impl, save_review_draft_impl, settle_review_draft,
+    submit_review_draft_impl, submit_review_draft_on_file,
 };
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::{Error, Result};
@@ -162,6 +162,7 @@ async fn seed_pull_request(
     sql: &store::SqlStore,
     directory: &Path,
     head: &str,
+    base: Option<&str>,
 ) -> (RecordId, RecordId) {
     let local_repository_id = RecordId::generate().expect("local repository id");
     sql.seed_repository(RepositoryRecord {
@@ -211,7 +212,7 @@ async fn seed_pull_request(
         state: PullRequestState::Open,
         head_oid: CommitOid::parse(head).expect("head oid"),
         fetched_at: NOW,
-        base_oid: None,
+        base_oid: base.map(|oid| CommitOid::parse(oid).expect("base oid")),
         author: None,
         labels: None,
         review_decision: None,
@@ -230,7 +231,7 @@ async fn submission_snapshot(error: Option<Error>) {
     let directory = tempfile::tempdir().expect("fixture directory");
     let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("fixture store"));
     let (local_repository_id, pull_request_id) =
-        seed_pull_request(&sql, directory.path(), HEAD_OID).await;
+        seed_pull_request(&sql, directory.path(), HEAD_OID, None).await;
     let draft_id = RecordId::generate().expect("draft id");
     let draft = ReviewDraftRecord {
         id: draft_id.clone(),
@@ -517,8 +518,8 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
 
 const BASE_TEXT: &str = "keep\ngone\nalso\n";
 const MOVED_BASE_TEXT: &str = "top\nkeep\ngone\nalso\n";
-const OLDER_TEXT: &str = "one\ntwo\nthree\nfour\nfive\n";
-const NEWER_TEXT: &str = "zero\none\ntwo\nthree\nFOUR\nfive\n";
+const OLDER_TEXT: &str = "one\ntwo\nthree\nfour\nfive\nsix\n";
+const NEWER_TEXT: &str = "zero\none\ntwo\nthree\nFOUR\nfive\nsix\nfour\n";
 
 fn committed(repo: &git2::Repository, content: &str) -> String {
     test_support::commit_file_at(repo, REVIEW_PATH, content);
@@ -536,7 +537,7 @@ async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unask
     let directory = tempfile::tempdir().expect("store directory");
     let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
     let (local_repository_id, pull_request_id) =
-        seed_pull_request(&sql, Path::new(fixture.path()), &older).await;
+        seed_pull_request(&sql, Path::new(fixture.path()), &older, Some(&moved_base)).await;
     let add = |side: shared_types::DiffSide, line: u32| {
         let place = DraftPlace {
             pull_request_id: pull_request_id.as_str().to_owned(),
@@ -558,6 +559,15 @@ async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unask
     add(old, 2).await.expect("comment on a removed line");
     add(new, 2).await.expect("comment on an unchanged line");
     add(new, 4).await.expect("comment on a line that changes");
+    let draft_id = load_review_draft_impl(&sql, pull_request_id.as_str())
+        .await
+        .expect("draft read")
+        .map(|draft| RecordId::parse(&draft.id).expect("draft id"))
+        .expect("draft saved");
+    let (queued, sending) = (OutboxState::Queued, OutboxState::Sending);
+    sql.transition_review_draft_state(draft_id.clone(), queued, sending, NOW)
+        .await
+        .expect("send started");
     sql.advance_pull_request_head(
         pull_request_id.clone(),
         CommitOid::parse(&newer).expect("newer head"),
@@ -565,13 +575,15 @@ async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unask
     )
     .await
     .expect("head advanced");
+    sql.transition_review_draft_state(draft_id, sending, queued, NOW)
+        .await
+        .expect("failed send returned to drafting");
     add(new, 5).await.expect("comment typed before the head moved");
 
     let id = pull_request_id.as_str();
-    let tip = Some(moved_base.as_str());
-    take_over_review_draft(&sql, &SystemClock, fixture.path(), id, &newer, tip)
+    settle_review_draft(&sql, &SystemClock, fixture.path(), id, Some(&newer))
         .await
-        .expect("drafts taken over");
+        .expect("draft healed");
 
     let draft = load_review_draft_impl(&sql, pull_request_id.as_str())
         .await
@@ -611,8 +623,7 @@ async fn pending_comments_follow_a_moved_head_and_changed_code_is_not_sent_unask
         .filter(|comment| comment.anchor_state == AnchorStateDto::Stale)
         .map(|comment| comment.id.clone())
         .collect();
-    let on_file = OnFile { workdir: fixture.path(), comment_ids: &stale };
-    submit_review_draft_on_file(&sql, &provider, &SystemClock, request, on_file)
+    submit_review_draft_on_file(&sql, &provider, &SystemClock, request, &stale)
         .await
         .expect("sent with the changed comment on its file");
     let sent = provider.submission.lock().expect("submission lock").take().expect("provider call");

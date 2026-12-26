@@ -18,7 +18,6 @@ pub const REVIEW_PENDING_STALE: &str = "Stale";
 pub const REVIEW_PENDING_ON_FILE: &str = "Goes on the file";
 pub const REVIEW_PENDING_SEND_ON_FILE: &str = "Send on the file";
 pub const REVIEW_PENDING_NOT_ON_FILE: &str = "Do not send on the file";
-pub const JOB_PLACING_REVIEW_DRAFTS: &str = "Placing pending comments on the new commits";
 pub const REVIEW_DRAFT_PLACE_FAILED: &str =
     "Could not place the pending comments on the new commits";
 pub const REVIEW_DRAFT_KEPT: &str =

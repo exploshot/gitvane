@@ -55,14 +55,14 @@ use crate::model::{
     BlameCommit, BlameModel, CanvasBounds, CardTarget, CheckLog, CiInsightsBody, CommentRef,
     CommentTarget, CommitCard, ComposerSurface, ConstellationSession, DependencyInsightsModel,
     DependencySettled, DiffEffect, DiffLayout, DiffModel, DraftComposer, DraftRecoveryAction,
-    HeadFollow, InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange, LoadedReview,
-    LogSubject, MarkChange, OwnershipEffect, OwnershipGapsModel, PendingRow, PreviewFile,
-    PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect,
-    PullRequestBarState, PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect,
-    ReviewCheck, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewRuns,
-    ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SharedReviewFeed, SplitDrag,
-    SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite,
-    UnsavedWork, WriteKey, canvas_centre, failure_detail, files_failure_reportable, node_file,
+    InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange, LoadedReview, LogSubject,
+    MarkChange, OwnershipEffect, OwnershipGapsModel, PendingRow, PreviewFile, PreviewRuntimeState,
+    ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
+    PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewCheck,
+    ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewRuns, ReviewSideTab,
+    ReviewStackNav, ReviewTarget, ReviewVerdict, SharedReviewFeed, SplitDrag, SplitSide,
+    StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, UnsavedWork,
+    WriteKey, canvas_centre, failure_detail, files_failure_reportable, node_file,
     ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
     split_status_diagnostics, thread_slot,
 };
@@ -1833,7 +1833,11 @@ impl ReviewView {
             }
             ReviewAction::SubmitReview => {
                 if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx) {
+                    let behind = self.current_head().is_some_and(|head| self.drafts.behind(&head));
                     self.submit(cx);
+                    if behind {
+                        self.refresh(cx);
+                    }
                 }
             }
             ReviewAction::CancelSubmit => self.model.form_mut().close(),

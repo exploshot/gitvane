@@ -3,7 +3,6 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
-use gitvane_core::review_drafts::OnFile;
 use providers::transport::SpendCaller;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass, LocalReviewRefusal};
@@ -503,15 +502,14 @@ pub async fn run(
             let common = local.admission()?.common().to_path_buf();
             let sql = Arc::clone(&sql);
             let result = local
-                .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
+                .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
                     context.checkpoint()?;
-                    let workdir = review_path(canonical)?;
                     gitvane_core::stack_journal::block_on(linked.submit_draft(
                         &connection,
                         &sql,
                         &common,
                         request,
-                        OnFile { workdir, comment_ids: &on_file },
+                        &on_file,
                     ))
                 })
                 .await?;

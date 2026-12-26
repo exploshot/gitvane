@@ -16,6 +16,7 @@ fn ready() -> ReviewDrafts {
                     repo_path: "/repo".to_owned(),
                 }),
                 draft: None,
+                unsettled: None,
             },
         )
         .unwrap();
@@ -387,14 +388,25 @@ fn a_stale_comment_is_not_sent_unless_it_was_chosen_for_the_file() {
 }
 
 #[test]
-fn an_open_review_follows_drafts_that_moved_to_a_newer_head() {
-    use gitvane_gpui::model::HeadFollow;
+fn placing_drafts_on_a_newer_head_keeps_the_text_being_typed() {
+    use gitvane_gpui::model::{CommentTarget, ComposerSurface};
     let mut drafts = ready();
-    drafts.finish_save(Ok(saved_draft(1))).unwrap();
-    assert_eq!(drafts.follow_head("head"), None);
+    drafts.compose(
+        CommentTarget { path: "a.rs".into(), side: shared_types::DiffSide::New, first: 1, line: 2 },
+        ComposerSurface::Diff,
+        "head".into(),
+    );
+    drafts.composer_mut().unwrap().set_body("half typed".into());
     let mut moved = saved_draft(1);
     moved.head_oid = "newer".into();
-    drafts.finish_save(Ok(moved)).unwrap();
-    assert_eq!(drafts.follow_head("head"), Some(HeadFollow::Refresh));
-    assert_eq!(drafts.follow_head("newer"), None);
+    let generation = drafts.begin_load().expect("idle drafts admit a load");
+    let binding = DraftBinding {
+        pull_request_id: "pr".to_owned(),
+        local_repository_id: "repo".to_owned(),
+        repo_path: "/repo".to_owned(),
+    };
+    let snapshot = DraftSnapshot { binding: Some(binding), draft: Some(moved), unsettled: None };
+    drafts.apply(generation, snapshot).unwrap();
+    assert!(drafts.behind("head"));
+    assert_eq!(drafts.composer().map(|composer| composer.body()), Some("half typed"));
 }

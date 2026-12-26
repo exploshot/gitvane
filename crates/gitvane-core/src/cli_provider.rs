@@ -32,7 +32,7 @@ use crate::provider_commands::{map_linked_repository, persist_repository_rename,
 use crate::pull_requests::{get_pull_request_details_impl, list_cached_pull_requests_impl};
 use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
 use crate::review_drafts::{
-    ConnectedAccountIdentity, OnFile, ReviewDraftProvider, ReviewProviderFuture,
+    ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture, follow_recorded_head,
     reconcile_review_draft_submission_impl, save_review_draft_impl, submit_review_draft_on_file,
 };
 
@@ -475,7 +475,7 @@ impl LinkedAccount {
         sql: &SqlStore,
         common_git_dir: &Path,
         request: SubmitReviewDraftRequest,
-        on_file: OnFile<'_>,
+        on_file: &[String],
     ) -> Result<SubmitReviewDraftReceipt> {
         let cached = self.cached_repository(sql).await?;
         if request.repository.remote_id != cached.remote_repository_id
@@ -485,6 +485,7 @@ impl LinkedAccount {
         }
         require_draft_for_checkout_impl(sql, common_git_dir, &request.review_draft_id).await?;
         connection.adapter.verify_connection().await?;
+        follow_recorded_head(sql, &SystemClock, &request.review_draft_id).await?;
         submit_review_draft_on_file(sql, connection, &SystemClock, request, on_file).await
     }
 

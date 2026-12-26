@@ -3,9 +3,9 @@ use shared_errors::{Error, FlowRejection, ReleaseRejection, Result};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowNodeType, FlowPackage};
 use shared_types::release_flow::{
-    FlowReleaseSettings, PromoteBranchChange, PromoteBranchRequest, ReleaseAction, ReleaseApproval,
-    ReleaseEffect, ReleasePlan, ReleasePlanRequest, ReleasePreview, ReleaseResult, ReleaseRun,
-    ReleaseStep,
+    FlowReleaseSettings, PromoteBranchChange, PromoteBranchRequest, PromotionChange, ReleaseAction,
+    ReleaseApproval, ReleaseEffect, ReleasePlan, ReleasePlanRequest, ReleasePreview, ReleaseResult,
+    ReleaseRun, ReleaseStep,
 };
 
 use crate::flow_execution::{self, now_ms};
@@ -100,17 +100,7 @@ impl FlowService {
             .release
             .as_deref()
             .ok_or(Error::Release { reason: ReleaseRejection::ApprovalNeeded {} })?;
-        let promoted = run
-            .results
-            .iter()
-            .filter_map(|result| match &result.effect {
-                ReleaseEffect::Promoted { target_ref, .. } => Some(target_ref.as_str()),
-                ReleaseEffect::ConflictOpened { session, .. } => Some(session.target_ref.as_str()),
-                _ => None,
-            })
-            .filter_map(|reference| reference.strip_prefix(LOCAL_BRANCH_PREFIX))
-            .map(str::to_owned)
-            .collect();
+        let promoted = promoted_branches(run, &execution.current_node_id);
         let start = PreviewStart {
             tag_name: run.tag_name.clone(),
             first_node_id: Some(execution.current_node_id),
@@ -215,6 +205,31 @@ struct PreviewStart {
     tag_name: Option<String>,
     first_node_id: Option<String>,
     promoted: Vec<String>,
+}
+
+fn promoted_branches(run: &ReleaseRun, current_node_id: &str) -> Vec<String> {
+    let recorded = run.results.iter().filter_map(|result| match &result.effect {
+        ReleaseEffect::Promoted { target_ref, .. } => Some(target_ref.as_str()),
+        ReleaseEffect::ConflictOpened { session, .. } => Some(session.target_ref.as_str()),
+        _ => None,
+    });
+    let unrecorded = run
+        .approvals
+        .iter()
+        .rev()
+        .find_map(|approval| {
+            approval.plan.steps.iter().find(|step| step.node_id == current_node_id)
+        })
+        .and_then(|step| match &step.action {
+            ReleaseAction::Promote { change: PromotionChange::Nothing {}, .. } => None,
+            ReleaseAction::Promote { target_ref, .. } => Some(target_ref.as_str()),
+            _ => None,
+        });
+    recorded
+        .chain(unrecorded)
+        .filter_map(|reference| reference.strip_prefix(LOCAL_BRANCH_PREFIX))
+        .map(str::to_owned)
+        .collect()
 }
 
 async fn previewed(

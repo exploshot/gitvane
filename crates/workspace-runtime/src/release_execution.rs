@@ -189,7 +189,7 @@ impl Step<'_> {
             }
             _ => None,
         });
-        if let Some((session, worktree_path, before)) = open.clone() {
+        if let Some((session, worktree_path, before)) = open {
             let unchanged = matches!(change, PromotionChange::Nothing {});
             if let Some(after) = self.host.finish_conflict(session, worktree_path).await? {
                 if unchanged && after != base {

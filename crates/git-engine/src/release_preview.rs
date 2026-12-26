@@ -257,7 +257,12 @@ impl Preview<'_> {
         to: Oid,
     ) -> Result<Option<ReleaseSourceMove>, Error> {
         let local = reference(self.repo, &format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"))?;
-        if local == Some(to) {
+        let full = format!("{LOCAL_BRANCH_REF_PREFIX}{branch}");
+        let moved_earlier = self.steps.iter().any(|step| {
+            matches!(&step.action, ReleaseAction::Promote { target_ref, change, .. }
+                if *target_ref == full && !matches!(change, PromotionChange::Nothing {}))
+        });
+        if moved_earlier || local == Some(to) {
             return Ok(None);
         }
         self.checked_out(node, branch)?;

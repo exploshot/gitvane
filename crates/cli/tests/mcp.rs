@@ -2071,7 +2071,8 @@ async fn mcp_refuses_every_drive_of_a_release() {
     let fixture = common::repository();
     let root = fixture.temp.path().join("release-flow-data");
     let sql = store::open_app_sql_store(&root).expect("flow store");
-    let definition = workspace_runtime::flows::release_definition();
+    let mut definition = workspace_runtime::flows::release_definition();
+    definition.id = "refused-release".to_owned();
     let execution_id =
         shared_types::agent_runtime::AgentRunId::generate().expect("execution id").to_hex();
     let package = FlowPackage {

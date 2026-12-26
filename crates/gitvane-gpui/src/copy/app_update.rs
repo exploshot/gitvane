@@ -45,3 +45,47 @@ pub fn update_last_checked(age: &str, outcome: Option<&str>) -> String {
         None => format!("Last checked {age}"),
     }
 }
+pub const UPDATE_INSTALL: &str = "Install and restart";
+pub const UPDATE_HOW_INSTALL: &str = "GitVane downloads the new version, checks it against SHA256SUMS, \
+     replaces the app and starts it again. Your GitVane settings and records are copied first.";
+pub const UPDATE_UNSIGNED_NOTE: &str = "Releases are not signed by a developer yet: macOS does not \
+     check the update itself, and it asks for keychain access again afterwards.";
+pub const UPDATE_BLOCKED_NOT_BUNDLE: &str = "This copy is not an app bundle, so it cannot replace \
+     itself.";
+pub const UPDATE_BLOCKED_TRANSLOCATED: &str = "macOS runs this copy from a temporary place. Move \
+     GitVane to Applications to install updates from here.";
+pub const UPDATE_BLOCKED_READ_ONLY: &str = "GitVane runs from a read-only volume such as the disk \
+     image. Copy it to Applications to install updates from here.";
+pub const UPDATE_BLOCKED_NOT_WRITABLE: &str = "You may not change the folder GitVane is in, so it \
+     cannot replace itself.";
+pub const JOB_DOWNLOADING_UPDATE: &str = "Downloading the new version";
+pub const UPDATE_INSTALL_FAILED: &str = "The new version could not be installed";
+pub const UPDATE_DID_NOT_START: &str =
+    "The update did not start. The previous version was restored.";
+pub const UPDATE_BLOCKED_TITLE: &str = "The update did not start";
+pub const UPDATE_BLOCKED_TEXT: &str = "The new version changed your saved GitVane data, so this \
+     version cannot read it. Your repositories are not affected.";
+pub const UPDATE_TRY_AGAIN: &str = "Try the new version again";
+
+pub fn update_go_back(copied: &str) -> String {
+    format!("Go back to the copy from {copied}")
+}
+pub const JOB_INSTALLING_UPDATE: &str = "Installing the new version";
+pub const UPDATE_STARTING_TITLE: &str = "GitVane is already starting";
+pub const UPDATE_STARTING_TEXT: &str = "It is finishing an update. Close this window and wait.";
+
+pub fn update_set_aside(folder: &str) -> String {
+    format!(
+        "Going back does not delete the newer data: it is set aside in {folder}. What you changed \
+         since the copy is not in the old data."
+    )
+}
+pub const UPDATE_COPY_MISSING: &str = "The copy of the older data is missing, so there is nothing \
+     to go back to.";
+pub const UPDATE_BUSY_TITLE: &str = "Your GitVane data is in use";
+pub const UPDATE_RETRY: &str = "Try again";
+pub const UPDATE_QUIT: &str = "Quit";
+
+pub fn update_busy(holders: &str) -> String {
+    format!("Close these and try again: {holders}")
+}

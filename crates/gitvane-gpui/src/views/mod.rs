@@ -24,10 +24,12 @@ mod settings;
 mod spaces;
 mod status_footer;
 mod terminal;
+mod update_recovery;
 
 pub use agents::{AgentSetupSettingsRequested, AgentWorktreeRequested, AgentsView};
 pub use app_shell::AppShell;
-pub use app_update::AppUpdates;
+pub use app_update::{AppUpdates, report_install_outcome};
+pub(crate) use app_update::{pending_install_work, withdraw_install};
 pub(crate) use blame_host::report_inspection;
 pub use blame_host::{BlameCardParts, BlameHost};
 pub use ci_insights::{
@@ -60,6 +62,7 @@ pub use settings::{
 pub use spaces::{SpaceSettingsRequested, SpacesView};
 pub use status_footer::{StatusFooter, TerminalFooterSummary};
 pub use terminal::{TerminalPasteRequest, TerminalView, TerminalViewEvent};
+pub use update_recovery::{RecoveryOffer, UpdateRecovery};
 
 fn stage_width(window: &gpui::Window) -> f32 {
     f32::from(window.viewport_size().width) - crate::theme::STAGE_CHROME_PX

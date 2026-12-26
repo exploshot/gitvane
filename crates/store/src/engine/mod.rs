@@ -49,6 +49,7 @@ use redb::{ConcurrencyMode, Database, ReadableTableMetadata, StorageError, Trans
 use shared_errors::Error;
 use tokio::sync::watch;
 
+pub(crate) use self::format::format_marker_path;
 pub(crate) use self::registry::{ISSUE_MARKS, JIRA_PROGRESS, JIRA_QUEUE};
 pub(crate) use self::resilient::ResilientEngine;
 pub(crate) use self::shared::open_shared;
@@ -213,6 +214,12 @@ impl Engine {
 
     pub fn import(source: &Path, destination: &Path) -> Result<(), Error> {
         transfer::import(source, destination)
+    }
+
+    pub fn copy_to(&self, destination: &Path) -> Result<(), Error> {
+        let staging = backup_staging_path(destination);
+        transfer::sweep_staging(&staging)?;
+        transfer::backup(&self.database, &staging, destination)
     }
 
     pub fn export(&self, destination: &Path) -> Result<(), Error> {

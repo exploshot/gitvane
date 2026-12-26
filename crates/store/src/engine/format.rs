@@ -99,7 +99,7 @@ pub fn backup_staging_path(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn format_marker_path(path: &Path) -> PathBuf {
+pub(crate) fn format_marker_path(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(FORMAT_MARKER_SUFFIX);
     PathBuf::from(name)

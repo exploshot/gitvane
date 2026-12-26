@@ -3352,6 +3352,7 @@ dependencies = [
  "qrcodegen",
  "reqwest",
  "review-analysis",
+ "rustix",
  "semver",
  "serde",
  "serde_json",

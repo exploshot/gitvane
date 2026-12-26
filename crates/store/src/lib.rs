@@ -132,7 +132,9 @@ pub use automatic_review::{
     reopen_automatic_review, start_automatic_review, update_automatic_review, with_user_marks,
 };
 pub use dependency_policy::{get_dependency_policy_state, update_dependency_policy_state};
-pub use durable_engine::DURABLE_ENGINE_FILE_NAME;
+pub use durable_engine::{
+    DURABLE_ENGINE_FILE_NAME, copy_durable_store, durable_store_holders, restore_durable_store,
+};
 pub use legacy_state_notice::{
     LEGACY_STATE_FILE_NAME, LEGACY_STATE_MARKER_FILE_NAME, LegacyStateDiscarded,
     legacy_state_present, take_legacy_state_notice,

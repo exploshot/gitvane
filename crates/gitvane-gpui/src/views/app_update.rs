@@ -1,7 +1,14 @@
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
+use gitvane_core::app_install::{
+    BundleTools, InstallBlock, MacTools, StagedUpdate, UPDATES_DIRECTORY, UpdateNotice,
+    UpdateRequest, download_update, install_place, keep_notice, stage_update, swap_update,
+    take_notice,
+};
 use gitvane_core::app_update::{
     AvailableUpdate, UpdateCheck, automatic_check, awaits_stable, change_update_preferences,
     check_due, check_for_update, fits_channel, release_address, saved_update_preferences,
@@ -9,23 +16,27 @@ use gitvane_core::app_update::{
 };
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, ClipboardItem, Context, Div, Entity, Render, SharedString, WeakEntity, Window,
-    div,
+    AnyWindowHandle, App, AsyncApp, ClipboardItem, Context, Div, Entity, Global, Render,
+    SharedString, WeakEntity, Window, div,
 };
-use shared_errors::Result;
+use providers::app_releases::ReleaseSource;
+use shared_errors::{Error, Result};
 use shared_types::app_update::{AppUpdatePreferences, UpdateChannel, VersionCheckSettings};
 use store::SqlStore;
 use tokio::runtime::Handle;
+use workspace_runtime::app_data::app_data_dir;
+use workspace_runtime::blocking::run_blocking;
 
 use super::external_browser::open_external;
 use crate::atoms::ActionHandler;
 use crate::copy;
-use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with};
+use crate::jobs::{BackgroundJobs, JobCanceller, JobTracking, is_cancelled, spawn_tracked_with};
 use crate::messages::{MessageCentre, failure_detail};
 use crate::model::times::{epoch_seconds, relative_long};
 use crate::molecules::DialogFocus;
 use crate::organisms::{UpdateAction, UpdateSettings, update_dialog, update_settings};
-use crate::runtime::run_on;
+use crate::quit::QuitApplication;
+use crate::runtime::{RuntimeFuture, run_on};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +57,8 @@ pub struct AppUpdates {
     found: Option<AvailableUpdate>,
     outcome: Option<&'static str>,
     checking: bool,
+    place: std::result::Result<PathBuf, InstallBlock>,
+    installing: bool,
     open: bool,
     focus: DialogFocus,
 }
@@ -71,6 +84,11 @@ impl AppUpdates {
             found: None,
             outcome: None,
             checking: false,
+            place: match std::env::current_exe() {
+                Ok(executable) => install_place(&executable),
+                Err(_) => Err(InstallBlock::NotABundle),
+            },
+            installing: false,
             open: false,
             focus: DialogFocus::new(cx),
         };
@@ -217,6 +235,81 @@ impl AppUpdates {
         cx.notify();
     }
 
+    fn install(&mut self, cx: &mut Context<Self>) {
+        let version = self.fitting().map(|update| update.version.clone());
+        let (Ok(app), Some(version), false) = (self.place.clone(), version, self.installing) else {
+            return;
+        };
+        let data = match app_data_dir() {
+            Ok(directory) => directory,
+            Err(error) => return self.report_install(&error, cx),
+        };
+        let work = data.join(UPDATES_DIRECTORY);
+        let request = UpdateRequest { work, app, version, installed_tag: self.tag.to_owned() };
+        self.installing = true;
+        self.open = false;
+        let window = cx.active_window();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&cancelled);
+        let stopped = Arc::clone(&cancelled);
+        let canceller: JobCanceller = Rc::new(move |_, _| stop.store(true, Ordering::SeqCst));
+        let staging = run_on(&self.handle, async move {
+            download_update(&ReleaseSource::github(), &request, &cancelled).await?;
+            run_blocking("app_update_stage", move || stage_update(&MacTools, request)).await
+        });
+        spawn_tracked_with(
+            self.jobs.clone(),
+            self.messages.clone(),
+            Some(copy::JOB_DOWNLOADING_UPDATE),
+            JobTracking { canceller: Some(canceller), ..JobTracking::finished() },
+            staging,
+            cx,
+            move |updates, staged, cx| match stopped.load(Ordering::SeqCst) {
+                true => updates.stop_install(cx),
+                false => updates.restart_into(staged, data, window, cx),
+            },
+        );
+        cx.notify();
+    }
+
+    fn stop_install(&mut self, cx: &mut Context<Self>) {
+        self.installing = false;
+        cx.notify();
+    }
+
+    fn restart_into(
+        &mut self,
+        staged: Result<StagedUpdate>,
+        data: PathBuf,
+        window: Option<AnyWindowHandle>,
+        cx: &mut Context<Self>,
+    ) {
+        self.installing = false;
+        match staged {
+            Ok(update) => {
+                cx.set_global(PendingInstall { update, data, handle: self.handle.clone() });
+                let asked = window.map(|window| {
+                    window.update(cx, |_, window, cx| {
+                        window.dispatch_action(Box::new(QuitApplication), cx)
+                    })
+                });
+                if !matches!(asked, Some(Ok(()))) {
+                    withdraw_install(cx);
+                }
+            }
+            Err(error) if is_cancelled(&error) => {}
+            Err(error) => self.report_install(&error, cx),
+        }
+        cx.notify();
+    }
+
+    fn report_install(&mut self, error: &Error, cx: &mut Context<Self>) {
+        let detail = failure_detail(error);
+        self.messages.update(cx, |messages, cx| {
+            messages.push(copy::UPDATE_INSTALL_FAILED, Some(detail), cx)
+        });
+    }
+
     fn save(&mut self, change: impl FnOnce(&mut AppUpdatePreferences), cx: &mut Context<Self>) {
         match change_update_preferences(&self.store, change) {
             Ok(saved) => self.preferences = saved,
@@ -294,6 +387,7 @@ impl AppUpdates {
         match action {
             UpdateAction::SetAutomatic(automatic) => self.write_automatic(automatic, cx),
             UpdateAction::SetChannel(channel) => self.choose_channel(channel, cx),
+            UpdateAction::Install => self.install(cx),
             UpdateAction::CheckNow => {
                 self.read_saved(cx);
                 self.check(CheckTrigger::Manual, cx);
@@ -326,6 +420,50 @@ impl Render for AppUpdates {
         let Some(update) = shown else {
             return div().into_any_element();
         };
-        update_dialog(&update, &self.focus.trap, &Self::action_handler(cx))
+        let install = self.place.as_ref().map(|_| ()).map_err(|block| *block);
+        update_dialog(&update, install, &self.focus.trap, &Self::action_handler(cx))
     }
+}
+
+struct PendingInstall {
+    update: StagedUpdate,
+    data: PathBuf,
+    handle: Handle,
+}
+
+impl Global for PendingInstall {}
+
+pub fn withdraw_install(cx: &mut App) {
+    if cx.has_global::<PendingInstall>() {
+        cx.remove_global::<PendingInstall>();
+    }
+}
+
+pub fn pending_install_work(cx: &mut App) -> Option<RuntimeFuture<()>> {
+    if !cx.has_global::<PendingInstall>() {
+        return None;
+    }
+    let PendingInstall { update, data, handle } = cx.remove_global::<PendingInstall>();
+    let install = run_blocking("app_update_swap", move || swap_and_relaunch(&data, &update));
+    Some(run_on(&handle, install))
+}
+
+fn swap_and_relaunch(data: &Path, update: &StagedUpdate) -> Result<()> {
+    if let Err(error) = swap_update(&MacTools, data, update, std::process::id()) {
+        let notice = UpdateNotice::NotInstalled { detail: error.to_string() };
+        if let Err(lost) = keep_notice(data, &notice) {
+            tracing::error!(%error, %lost, "the failed update could not be recorded");
+        }
+    }
+    MacTools.launch(&update.request.app)
+}
+
+pub fn report_install_outcome(data_dir: &Path, messages: &Entity<MessageCentre>, cx: &mut App) {
+    let (title, detail) = match take_notice(data_dir) {
+        Ok(None) => return,
+        Ok(Some(UpdateNotice::DidNotStart { version })) => (copy::UPDATE_DID_NOT_START, version),
+        Ok(Some(UpdateNotice::NotInstalled { detail })) => (copy::UPDATE_INSTALL_FAILED, detail),
+        Err(error) => (copy::UPDATE_INSTALL_FAILED, error.to_string()),
+    };
+    messages.update(cx, |messages, cx| messages.push(title, Some(detail), cx));
 }

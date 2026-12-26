@@ -84,9 +84,8 @@ async fn settle_drafts(
         )
         .await;
         match fetched {
-            Err(Error::RevisionNotFound { .. } | Error::ReviewHeadChanged { .. })
-                if needed == Some(head) && shown.is_some() => {}
-            other => other.map_err(commit_missing)?,
+            Err(Error::RevisionNotFound { .. } | Error::ReviewHeadChanged { .. }) => {}
+            other => other?,
         }
     }
     let DraftBinding { pull_request_id, repo_path, .. } = binding;

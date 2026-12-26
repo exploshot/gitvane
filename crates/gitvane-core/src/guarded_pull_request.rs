@@ -6,7 +6,6 @@ use std::sync::Arc;
 use providers::contract::auth::ApiToken;
 use providers::transport::SpendCaller;
 use shared_errors::{Error, PullRequestStartRejection, Result};
-use shared_types::RemoteBranchReviewUnavailableReason;
 use shared_types::multiplan::ProviderPrIdentity;
 use store::{ProviderRepositoryRecord, RepositoryProviderLinkRecord, SqlStore};
 use workspace_runtime::blocking::run_blocking;
@@ -18,9 +17,9 @@ use crate::cli_provider::{
 };
 use crate::new_pull_request::{PullRequestRequests, offered_text};
 use crate::repository_provider_links::{
-    ORIGIN_REMOTE_NAME, RemoteBranchReviewSnapshotOutcome, RepositoryLinkDiscovery,
-    provider_origin_port, remote_matches_repository, repository_link_discovery,
-    require_remote_url_linked, snapshot_remote_branch_review_at, start_refused,
+    ORIGIN_REMOTE_NAME, RepositoryLinkDiscovery, provider_origin_port, published_snapshot,
+    remote_matches_repository, repository_link_discovery, require_remote_url_linked,
+    snapshot_remote_branch_review_at, start_refused,
 };
 use crate::stack_journal::block_on;
 
@@ -191,18 +190,12 @@ impl PreparedPullRequest {
         let remote_ref = format!("{REMOTE_REF_PREFIX}/{remote_name}/{}", proposal.head_branch);
         let git_dir = canonical_git_dir.clone();
         let snapshot = run_blocking(SNAPSHOT_OPERATION, move || {
-            snapshot_remote_branch_review_at(&git_dir, remote_ref)
+            published_snapshot(
+                snapshot_remote_branch_review_at(&git_dir, remote_ref.clone())?,
+                &remote_ref,
+            )
         })
         .await?;
-        let snapshot = match snapshot {
-            RemoteBranchReviewSnapshotOutcome::Snapshot(snapshot) => snapshot,
-            RemoteBranchReviewSnapshotOutcome::Unavailable(
-                RemoteBranchReviewUnavailableReason::InvalidRemoteReference,
-            ) => return Err(start_refused(PullRequestStartRejection::StaleRemoteBranch)),
-            RemoteBranchReviewSnapshotOutcome::Unavailable(_) => {
-                return Err(start_refused(PullRequestStartRejection::RemoteNotLinked));
-            }
-        };
         if snapshot.observed_oid != proposal.head_oid {
             return Err(start_refused(PullRequestStartRejection::StaleRemoteBranch));
         }
@@ -238,8 +231,7 @@ impl PreparedPullRequest {
         let base = self.creation.base_branch.clone();
         let kind = self.linked.profile.account.kind;
         self.creation.body = run_blocking(DESCRIPTION_OPERATION, move || {
-            offered_text(&checkout, (&remote, &remote), &head, Some(&base), kind)
-                .map(|text| text.body)
+            offered_text(&checkout, (&remote, &remote), &head, Some(&base), kind)?.description()
         })
         .await?;
         Ok(())

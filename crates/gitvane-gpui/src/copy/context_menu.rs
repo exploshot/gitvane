@@ -85,6 +85,20 @@ pub fn menu_on_files(verb: &str, count: usize) -> String {
 pub fn selected_files(count: usize) -> String {
     format!("{count} files")
 }
+
+pub fn not_discarded(new: usize, staged: usize, conflicted: usize) -> Option<String> {
+    let kinds = [
+        (new, "new file", "new files"),
+        (staged, "staged change", "staged changes"),
+        (conflicted, "conflicted file", "conflicted files"),
+    ];
+    let named: Vec<String> = kinds
+        .into_iter()
+        .filter(|(count, _, _)| *count > 0)
+        .map(|(count, one, many)| format!("{count} {}", if count == 1 { one } else { many }))
+        .collect();
+    (!named.is_empty()).then(|| format!("Not discarded: {}.", named.join(", ")))
+}
 pub const MENU_INSPECT_WORKTREE: &str = "Inspect worktree";
 pub const MENU_OPEN_WORKTREE_TAB: &str = "Open worktree in new tab";
 pub const MENU_COMPARE_WORKTREE: &str = "Compare WIP with ref";

@@ -1618,6 +1618,23 @@ fn is_merge(target: &ContextTarget) -> bool {
 
 const PATH_LINES: &str = "\n";
 
+fn discard_subject(chosen: &WorkingChoice) -> String {
+    let discarded = match chosen.restorable.as_slice() {
+        [path] => path.clone(),
+        paths => copy::selected_files(paths.len()),
+    };
+    let kept = |group| chosen.kept.iter().filter(|kept| **kept == group).count();
+    let stays = copy::not_discarded(
+        kept(WorkingGroup::Untracked),
+        kept(WorkingGroup::Staged),
+        kept(WorkingGroup::Conflicted),
+    );
+    match stays {
+        Some(stays) => [discarded, stays].join(PATH_LINES),
+        None => discarded,
+    }
+}
+
 fn subject(target: &ContextTarget) -> Option<String> {
     Some(match target {
         ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _) => branch.name.clone(),
@@ -1625,9 +1642,6 @@ fn subject(target: &ContextTarget) -> Option<String> {
         ContextTarget::Stash(entry) => entry.message.clone(),
         ContextTarget::Commit { sha, summary, .. } => {
             copy::confirm_commit_subject(&short_oid(sha), summary)
-        }
-        ContextTarget::WorkingFile { chosen, .. } if chosen.restorable.len() > 1 => {
-            copy::selected_files(chosen.restorable.len())
         }
         ContextTarget::WorkingFile { path, .. }
         | ContextTarget::File { path, .. }
@@ -1783,6 +1797,10 @@ impl ContextMenu {
         let tip_subject = tip(&open.target)
             .map(|tip| copy::confirm_commit_subject(&short_oid(tip.sha), tip.summary));
         let subject = match (confirm.command, is_merge(&open.target), tip_subject) {
+            (ContextCommand::RestoreFile, _, _) => match &open.target {
+                ContextTarget::WorkingFile { chosen, .. } => discard_subject(chosen),
+                _ => subject(&open.target)?,
+            },
             (ContextCommand::Revert, true, Some(commit)) => {
                 copy::confirm_mainline_subject(&commit, confirm.mainline)
             }

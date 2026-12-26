@@ -873,7 +873,7 @@ pub fn submission_run_action(
                 Some(target_branch),
                 bound.connection.adapter().scope().instance().kind(),
             )?
-            .body;
+            .description()?;
             let outcome = block_on(bound.connection.adapter().create_change_request(
                 &bound.identity,
                 branch_name,

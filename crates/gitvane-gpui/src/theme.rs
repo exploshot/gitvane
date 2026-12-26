@@ -1592,6 +1592,7 @@ pub const TERMINAL_PANEL_MAX_PX: f32 = 900.0;
 pub const TERMINAL_PANEL_DEFAULT_PX: f32 = 280.0;
 pub const TERMINAL_PANEL_MAX_STAGE_FRACTION: f32 = 0.6;
 pub const TERMINAL_MAX_WHEEL_REPORTS: u32 = 16;
+pub const TERMINAL_ENDED_AT_ONCE_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
 pub const TERMINAL_INITIAL_COLUMNS: u16 = 80;
 pub const TERMINAL_INITIAL_ROWS: u16 = 24;
 pub const TERMINAL_INITIAL_CELL_WIDTH_PX: u16 = 8;

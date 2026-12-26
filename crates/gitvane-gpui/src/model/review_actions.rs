@@ -108,6 +108,17 @@ impl ReviewForm {
         self.sent_drafts.clear();
     }
 
+    pub fn give_back(&mut self, verdict: ReviewVerdict, body: String) {
+        let typed = std::mem::replace(&mut self.body, body);
+        if !typed.trim().is_empty() && typed != self.body {
+            self.body.push_str("\n\n");
+            self.body.push_str(&typed);
+        }
+        if self.verdict.is_none() {
+            self.open(verdict);
+        }
+    }
+
     pub fn sent_drafts(&self) -> &[PendingRow] {
         &self.sent_drafts
     }

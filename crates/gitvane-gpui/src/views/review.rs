@@ -64,8 +64,8 @@ use crate::model::{
     ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SharedReviewFeed, SplitDrag,
     SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite,
     UnsavedWork, WriteKey, canvas_centre, failure_detail, files_failure_reportable, node_file,
-    ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
-    split_status_diagnostics, thread_slot,
+    ownership_window_start, patch_download_name, prepare_files, read_files, refused,
+    replay_held_for, split_status_diagnostics, thread_slot,
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
@@ -167,6 +167,7 @@ pub enum ReviewEvent {
 struct UnsentReview {
     verdict: ReviewVerdict,
     body: String,
+    queued: bool,
 }
 
 fn requires_linked_repository(error: &Error) -> bool {

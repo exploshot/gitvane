@@ -146,6 +146,7 @@ fn changed(kind: DiffFileStatus, path: &str, previous: Option<&str>) -> PreviewF
         binary: None,
         patch: None,
         blob_oid: None,
+        patch_gap: None,
     })
 }
 

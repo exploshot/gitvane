@@ -141,6 +141,18 @@ fn invalid_saved_location_fails_the_draft_without_a_retryable_composer() {
 }
 
 #[test]
+fn a_parked_edit_of_a_vanished_comment_is_handed_back() {
+    let mut drafts = ready();
+    drafts.finish_save(Ok(saved_draft(1))).unwrap();
+    drafts.begin_inline_edit(0);
+    drafts.set_inline_buffer("parked text".to_owned());
+    drafts.hold_inline_edit();
+    let mut empty = saved_draft(1);
+    empty.comments.clear();
+    assert_eq!(drafts.finish_save(Ok(empty)).unwrap(), ["parked text"]);
+}
+
+#[test]
 fn saved_locations_stay_aligned_after_deleting_a_comment() {
     let mut drafts = ready();
     let mut draft = saved_draft(1);

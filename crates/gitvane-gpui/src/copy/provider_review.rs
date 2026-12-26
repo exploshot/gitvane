@@ -73,6 +73,14 @@ pub const REVIEW_TAB_FILES: &str = "Files";
 pub const REVIEW_FILES_EMPTY: &str = "This pull request changes no files";
 pub const REVIEW_SELECT_FILE: &str = "Select a file to see its changes";
 pub const REVIEW_PATCH_UNAVAILABLE: &str = "The provider did not return a patch for this file";
+pub const REVIEW_PATCH_TOO_LARGE: &str = "This change is too large: the provider sends no patch";
+pub const REVIEW_PATCH_COLLAPSED: &str = "The provider collapsed this file and sent no patch";
+pub const REVIEW_PATCH_BINARY: &str = "This is a binary file: there is no text patch";
+pub const REVIEW_PATCH_NO_TEXT: &str =
+    "No text patch: the provider counts no changed lines (binary, empty or too large)";
+pub const REVIEW_STILL_QUEUED: &str = "The review is still in the outbox";
+pub const REVIEW_STILL_QUEUED_DETAIL: &str =
+    "It may still be sent from there, so submitting it again can post it twice.";
 pub const REVIEW_PATH_CHANGE_SEPARATOR: &str = " \u{2192} ";
 pub const REVIEW_NOTICE_SEPARATOR: &str = "  ";
 pub const REVIEW_MODE_LABEL: &str = "mode ";

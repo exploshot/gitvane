@@ -975,6 +975,7 @@ fn file_dto(value: domain::ChangedFile) -> ProviderChangedFile {
         binary: value.binary,
         patch: value.patch,
         blob_oid: value.blob_oid,
+        patch_gap: value.patch_gap,
     }
 }
 

@@ -499,6 +499,13 @@ pub fn sync_outcome(summary: &PrSyncSummary) -> SyncOutcome {
     SyncOutcome { notice, reload, failed, skipped }
 }
 
+pub fn replay_held_for(report: ReplayReport, key: &str) -> Result<()> {
+    if report.sent.iter().any(|sent| sent == key) {
+        return Ok(());
+    }
+    replay_held(report)
+}
+
 pub fn replay_held(report: ReplayReport) -> Result<()> {
     if report.conflicts.is_empty() && report.uncertain.is_empty() {
         Ok(())

@@ -63,6 +63,7 @@ impl ReviewView {
         let target = target.filter(|_| self.drafts.can_comment());
         if let (Some(target), Some(head)) = (target, self.current_head()) {
             self.drafts.compose(target, surface, head);
+            self.held_composes.refill(self.drafts.composer_mut());
             self.model.form_mut().dismiss();
             self.drafts_changed();
         }
@@ -177,7 +178,8 @@ impl ReviewView {
         self.spawn_tracked(copy::JOB_SAVING_REVIEW_DRAFT, saving, cx, move |view, outcome, cx| {
             let added = view.drafts.composer().is_some();
             let resave = match view.drafts.finish_save(outcome) {
-                Ok(()) => {
+                Ok(lost) => {
+                    view.report_lost_edits(lost, cx);
                     if announce {
                         view.messages.update(cx, |messages, cx| {
                             messages.push(copy::REVIEW_DRAFT_KEPT, None, cx)
@@ -361,7 +363,7 @@ impl ReviewView {
             Ok(request) => request,
             Err(error) => return self.report(copy::REVIEW_SUBMIT_FAILED, &error, cx),
         };
-        let unsent = UnsentReview { verdict, body: request.body.clone() };
+        let unsent = UnsentReview { verdict, body: request.body.clone(), queued: false };
         match self.drafts.begin_submit(&request, verdict) {
             SubmitRoute::Draft(plan) => {
                 let submitting = self.runtime.submit_review_draft(*plan);
@@ -389,13 +391,15 @@ impl ReviewView {
         let queueing = self.runtime.queue_provider_review(request);
         let runtime = self.runtime.clone();
         self.spawn_tracked(None, queueing, cx, move |view, outcome, cx| match outcome {
-            Ok(pull_request_id) => {
+            Ok((pull_request_id, key)) => {
                 cx.emit(ReviewEvent::OfflineStateChanged);
                 let replaying =
                     runtime.replay_pull_request_outbox(repository.clone(), pull_request_id, number);
-                let confirmed =
-                    Box::pin(async move { replaying.await.and_then(replay_held).map(|()| true) });
-                view.track_submission(confirmed, verdict, None, cx);
+                let confirmed = Box::pin(async move {
+                    replaying.await.and_then(|report| replay_held_for(report, &key)).map(|()| true)
+                });
+                let unsent = UnsentReview { queued: true, ..unsent };
+                view.track_submission(confirmed, verdict, Some(unsent), cx);
             }
             Err(error) => {
                 view.drafts.finish_operation();
@@ -436,10 +440,22 @@ impl ReviewView {
                         });
                     }
                     Err(error) => {
+                        view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
                         if let Some(unsent) = unsent {
+                            if unsent.queued {
+                                view.messages.update(cx, |messages, cx| {
+                                    let detail = copy::REVIEW_STILL_QUEUED_DETAIL.to_owned();
+                                    messages.push_severity(
+                                        MessageSeverity::Warning,
+                                        copy::REVIEW_STILL_QUEUED,
+                                        Some(detail),
+                                        None,
+                                        cx,
+                                    )
+                                });
+                            }
                             view.restore_review(unsent);
                         }
-                        view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
                         if let Some(line) =
                             view.model.local_comment_refusal(&error, &view.drafts.comment_paths())
                         {
@@ -455,9 +471,7 @@ impl ReviewView {
     }
 
     fn restore_review(&mut self, unsent: UnsentReview) {
-        let form = self.model.form_mut();
-        form.open(unsent.verdict);
-        form.set_body(unsent.body);
+        self.model.form_mut().give_back(unsent.verdict, unsent.body);
     }
 
     pub(super) fn submit_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {

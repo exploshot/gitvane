@@ -146,9 +146,11 @@ impl ReviewView {
         }
     }
 
-    fn report_lost_edit(&mut self, text: String, cx: &mut Context<Self>) {
-        let reason = format!("{}: {text}", copy::REVIEW_DRAFT_EDIT_GONE);
-        self.report(copy::REVIEW_DRAFT_EDIT_DROPPED, &Error::Validation { reason }, cx);
+    pub(super) fn report_lost_edits(&mut self, lost: Vec<String>, cx: &mut Context<Self>) {
+        for text in lost {
+            let reason = format!("{}: {text}", copy::REVIEW_DRAFT_EDIT_GONE);
+            self.report(copy::REVIEW_DRAFT_EDIT_DROPPED, &Error::Validation { reason }, cx);
+        }
     }
 
     fn settle_drafts_if_behind(&mut self, cx: &mut Context<Self>) {
@@ -176,10 +178,8 @@ impl ReviewView {
                         view.report(copy::REVIEW_DRAFT_PLACE_FAILED, &error, cx);
                     }
                     match view.drafts.apply(generation, snapshot) {
-                        Ok(gone) => {
-                            if let Some(text) = gone {
-                                view.report_lost_edit(text, cx);
-                            }
+                        Ok(lost) => {
+                            view.report_lost_edits(lost, cx);
                             view.drafts_changed();
                         }
                         Err(error) => {

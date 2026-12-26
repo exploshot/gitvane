@@ -667,7 +667,8 @@ pub use repository_pull_requests::{
     FreshnessView, LinkedView, LocalRowView, NO_COUNTS, OpenPullRequest, PrDensity,
     PullRequestFilter, PullRequestStateFilter, RepositoryPullRequestsAction,
     RepositoryPullRequestsBody, RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, StateCounts,
-    SyncIndicator, SyncOutcome, local_listing_error, not_linked_line, replay_held, sync_outcome,
+    SyncIndicator, SyncOutcome, local_listing_error, not_linked_line, replay_held, replay_held_for,
+    sync_outcome,
 };
 pub use repository_settings::{
     AgentAccessSettingsBody, DetectedTrackerBindings, PendingChange, RepositoryAccessBody,

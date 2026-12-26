@@ -21,8 +21,8 @@ use shared_errors::{Error, Result};
 use shared_types::AgentRunId;
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::remote_clone::{
-    CloneCancelOutcome, CloneCompletion, CloneDestination, CloneJobUpdate, CloneTransport,
-    RemoteCloneRequest,
+    CloneCancelOutcome, CloneCompletion, CloneDestination, CloneFailure, CloneJobUpdate,
+    CloneTransport, RemoteCloneRequest,
 };
 use shared_types::remote_protocol::RemoteCloneJobId;
 use tokio::runtime::Handle;
@@ -856,8 +856,9 @@ impl DashboardView {
 }
 
 struct Notice {
-    summary: &'static str,
+    summary: SharedString,
     detail: Option<String>,
+    next_step: bool,
     action: Option<ToastAction>,
 }
 
@@ -867,15 +868,16 @@ impl Notice {
             Error::Ipc { .. } => copy::RUNTIME_STOPPED,
             _ => summary,
         };
-        Self { summary, detail: Some(crate::messages::failure_detail(error)), action: None }
+        let detail = Some(crate::messages::failure_detail(error));
+        Self { summary: summary.into(), detail, next_step: false, action: None }
     }
 
     fn removed_without_undo(entry: RecentRepositoryEntry) -> Self {
-        Self { summary: copy::REMOVED_WITHOUT_UNDO, detail: Some(entry.path), action: None }
+        Self::reopen(copy::REMOVED_WITHOUT_UNDO, Some(entry.path))
     }
 
-    fn reopen(summary: &'static str, detail: Option<String>) -> Self {
-        Self { summary, detail, action: None }
+    fn reopen(summary: impl Into<SharedString>, detail: Option<String>) -> Self {
+        Self { summary: summary.into(), detail, next_step: false, action: None }
     }
 
     fn with_action(self, action: ToastAction) -> Self {
@@ -883,6 +885,11 @@ impl Notice {
     }
 
     fn deliver(self, messages: &Entity<MessageCentre>, cx: &mut AsyncApp) {
+        if let Some(step) = self.detail.clone().filter(|_| self.next_step) {
+            return messages.update(cx, |messages, cx| {
+                messages.push_next_step(self.summary, step, self.action, cx)
+            });
+        }
         match self.action {
             Some(action) => messages.update(cx, |messages, cx| {
                 messages.push_severity(
@@ -1105,7 +1112,11 @@ fn deliver_unsuccessful_clone(
         }
         Some(CloneCompletion::Failed { failure, detail }) => {
             let detail = detail.map(|text| text.as_str().to_owned());
-            let notice = Notice::reopen(copy::clone_failure(failure, transport), detail);
+            let next_step = failure == CloneFailure::HostKeyUntrusted
+                || (failure == CloneFailure::AuthenticationRejected
+                    && transport == CloneTransport::Ssh);
+            let summary = copy::clone_failure(failure, transport);
+            let notice = Notice { next_step, ..Notice::reopen(summary, detail) };
             match accounts {
                 Some(accounts) if clone_offers_accounts(failure, transport) => {
                     notice.with_action(accounts).deliver(messages, cx)

@@ -3,7 +3,7 @@ use super::support::ScriptedTransport;
 use git_engine::{
     GitEnvironmentPolicy, LfsEndpointSource, LfsObject, lfs_endpoint_source, lfs_object_to_download,
 };
-use providers::lfs::{LfsEndpoint, LfsTrust, fetch_object, request_download};
+use providers::lfs::{LfsEndpoint, LfsTrust, Reach, fetch_object, request_download};
 use providers::transport::HttpResponse;
 use reqwest::StatusCode;
 use reqwest::header::HeaderMap;
@@ -35,7 +35,8 @@ fn fixture(remote_url: &str) -> (LfsEndpointSource, LfsObject) {
     let blob_oid = repo.blob(pointer_text(OBJECT_OID, OBJECT_SIZE).as_bytes()).unwrap();
     let repo_path = repo.workdir().unwrap().to_str().unwrap().to_owned();
     let object =
-        lfs_object_to_download(&repo_path, &blob_oid.to_string(), LfsPreviewUse::Image).unwrap();
+        lfs_object_to_download(&repo_path, &blob_oid.to_string(), Some(LfsPreviewUse::Image))
+            .unwrap();
     let source =
         lfs_endpoint_source(&repo_path, "origin", GitEnvironmentPolicy::ScrubInherited, None)
             .unwrap();
@@ -238,7 +239,8 @@ fn foreign_fixture() -> (LfsEndpointSource, LfsObject) {
     let blob_oid = repo.blob(pointer_text(OBJECT_OID, OBJECT_SIZE).as_bytes()).unwrap();
     let repo_path = repo.workdir().unwrap().to_str().unwrap();
     let object =
-        lfs_object_to_download(repo_path, &blob_oid.to_string(), LfsPreviewUse::Image).unwrap();
+        lfs_object_to_download(repo_path, &blob_oid.to_string(), Some(LfsPreviewUse::Image))
+            .unwrap();
     let source = lfs_endpoint_source(
         repo_path,
         "origin",
@@ -392,26 +394,24 @@ async fn accepting_a_storage_host_does_not_allow_authorization_to_reach_it() {
 }
 
 #[tokio::test]
-async fn a_remote_workspace_endpoint_never_receives_a_credential() {
+async fn only_a_confirmed_remote_workspace_address_receives_a_credential() {
     let (local_source, object) = fixture("https://forge.example.test/owner/name.git");
-    let url = local_source.url().to_owned();
-    let host = local_source.remote().host();
-    assert!(matches!(
-        LfsEndpointSource::from_remote_workspace(url.clone(), None),
-        Err(Error::LfsDownload { host: Some(reported), reason: LfsDownloadRefusal::RemoteNeedsConsent }) if reported == host
-    ));
-    let source = LfsEndpointSource::from_remote_workspace(url, Some(host)).unwrap();
+    let source = LfsEndpointSource::from_remote_workspace(local_source.url()).unwrap();
+    let host = source.remote().host();
     assert!(source.is_foreign());
     let endpoint = LfsEndpoint::new(&source, Some(host)).unwrap();
     let credential = git_engine::GitCredential::UserPassPlaintext {
         username: "ada".to_owned(),
         secret: git_engine::SecretBytes::from(b"must-not-leak".to_vec()),
     };
-    let transport = ScriptedTransport::new(vec![batch_response(json!({
-        "objects": [{ "oid": OBJECT_OID, "size": OBJECT_SIZE,
-            "actions": {"download": {"href": "https://forge.example.test/storage/obj"}}
-        }]
-    }))]);
+    let reply = || {
+        ScriptedTransport::new(vec![batch_response(json!({
+            "objects": [{ "oid": OBJECT_OID, "size": OBJECT_SIZE,
+                "actions": {"download": {"href": "https://forge.example.test/storage/obj"}}
+            }]
+        }))])
+    };
+    let transport = reply();
     request_download(transport.as_ref(), &endpoint, Some(&credential), &object).await.unwrap();
     transport.assert_exhausted(1);
     assert_eq!(transport.header(0, "authorization"), None);
@@ -422,4 +422,22 @@ async fn a_remote_workspace_endpoint_never_receives_a_credential() {
         ),
         Err(Error::LfsDownload { reason: LfsDownloadRefusal::StorageAddressRefused, .. })
     ));
+    let address = reqwest::Url::parse(source.url()).unwrap();
+    let inside = ["127.0.0.1:443".parse().unwrap()];
+    let mut checked = 0;
+    for (reach, may_sign_in) in [
+        (Reach::Outside, true),
+        (Reach::Inside, true),
+        (Reach::Outside, false),
+        (Reach::Inside, false),
+    ] {
+        let confirmed = LfsEndpoint::new(&source, None).unwrap().confirmed(reach, may_sign_in);
+        let transport = reply();
+        request_download(transport.as_ref(), &confirmed, Some(&credential), &object).await.unwrap();
+        assert_eq!(transport.header(0, "authorization").is_some(), may_sign_in);
+        let is_open = confirmed.validate_storage_addresses(&address, &inside).is_ok();
+        assert_eq!(is_open, reach == Reach::Inside);
+        checked += 1;
+    }
+    assert_eq!(checked, 4);
 }

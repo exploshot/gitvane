@@ -802,7 +802,6 @@ fn failure(
     if matches!(
         method,
         RpcMethod::RepositoryMutation
-            | RpcMethod::RepositoryLfsStore
             | RpcMethod::RepositoryJobCancel
             | RpcMethod::RepositoryTransport
             | RpcMethod::RepositoryConflictDispatch

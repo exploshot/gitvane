@@ -14,7 +14,7 @@ pub enum LfsDownloadRefusal {
     NoRemote,
     #[error("this is not a Git LFS pointer")]
     NotAPointer,
-    #[error("the file is larger than the preview limit")]
+    #[error("the file is larger than the limit for this download")]
     TooLarge,
     #[error("the server does not have this file")]
     NotOnServer,
@@ -30,6 +30,10 @@ pub enum LfsDownloadRefusal {
     StorageAddressRefused,
     #[error("the storage host needs permission for this download on a private network")]
     StorageNeedsConsent,
+    #[error(
+        "the Git LFS server named by the repository is inside a private network; permission is required for this download"
+    )]
+    RepositoryServerInside,
     #[error("the storage answer named headers GitVane does not send")]
     StorageHeadersRefused,
     #[error("the storage server refused the download")]
@@ -52,6 +56,24 @@ pub enum LfsDownloadRefusal {
         "the remote workspace names a Git LFS server; permission is required for this download"
     )]
     RemoteNeedsConsent,
-    #[error("downloading a Git LFS file is not available for remote workspaces yet")]
+    #[error(
+        "the remote workspace names a Git LFS server inside a private network; permission is required for this download"
+    )]
+    RemoteInsideNeedsConsent,
+    #[error(
+        "the remote computer does not download Git LFS files; use Download on the file in GitVane"
+    )]
     RemoteWorkspace,
+    #[error("the .lfsconfig file of this repository could not be read, so nothing is downloaded")]
+    SettingsUnreadable,
+    #[error(
+        "the Git configuration only allows Git LFS transfers over SSH, which GitVane does not have"
+    )]
+    TransferUnsupported,
+    #[error(
+        "the address is on this computer or in a private network that is not the one of the repository's server"
+    )]
+    AddressNotAllowed,
+    #[error("the server only accepts a Negotiate or NTLM sign-in, which GitVane does not have")]
+    SignInUnsupported,
 }

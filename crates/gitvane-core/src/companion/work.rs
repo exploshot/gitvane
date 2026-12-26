@@ -655,6 +655,7 @@ pub(super) fn refusal(error: Error, otherwise: CompanionRejection) -> Error {
         | Error::ReferenceTransactionHookRejected { .. } => Refused::HookRefused,
         Error::Signing { .. } => Refused::SigningFailed,
         Error::Authentication { .. }
+        | Error::SshKeyRejected { .. }
         | Error::MissingCredential { .. }
         | Error::CredentialHelper { .. }
         | Error::AccountRefused { .. }

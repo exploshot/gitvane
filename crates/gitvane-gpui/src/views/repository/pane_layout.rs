@@ -624,7 +624,10 @@ impl RepositoryView {
         let branch_label = match &self.state {
             RepositoryState::Ready(data) => match data.current_branch() {
                 Some(name) => SharedString::from(name.to_owned()),
-                None => SharedString::from(copy::BRANCH_DETACHED),
+                None => match self.working.unborn_label() {
+                    Some(label) => SharedString::from(label),
+                    None => SharedString::from(copy::BRANCH_DETACHED),
+                },
             },
             _ => SharedString::from(copy::BRANCHES_LABEL),
         };

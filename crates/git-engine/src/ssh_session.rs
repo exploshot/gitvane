@@ -1,22 +1,31 @@
 use std::cell::RefCell;
-use std::ffi::{CString, OsString};
+use std::ffi::{CString, OsStr, OsString};
+use std::io::{Read, Seek};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::time::Duration;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::PathBuf;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use git2::{Config, Repository, SshExec, SshExecMonitor};
-use rustix::process::Pid;
-use shared_errors::{AutomaticFetchRefusal, Error, TransportCause};
+use rustix::io::Errno;
+use rustix::process::{Pid, Signal, kill_process_group};
+use shared_errors::{AutomaticFetchRefusal, Error, SSH_HOST_KEY_OPERATION, TransportCause};
 use shared_types::automatic_fetch::UNATTENDED_ENVIRONMENT;
 
 use super::TransportCheckpointPhase;
 use super::remote_urls::{NO_SUCH_REMOTE, REPOSITORY_ENVIRONMENT};
 use super::ssh_identity::{
-    SshConfig, command_timeout, prepare, repository_directory, ssh_config, ssh_url_options,
+    SshConfig, agent_available, command_timeout, host_and_port, offered_keys, prepare,
+    repository_directory, ssh_config, ssh_url_options,
 };
 use crate::GitEnvironmentPolicy;
+use crate::capped_output::read_capped_output;
 use crate::credentials::{
-    AllowedCredentialKinds, CredentialRequest, CredentialSource, RemoteIdentity, RemoteIntent,
-    SCHEME_SEPARATOR, SshTransport,
+    AllowedCredentialKinds, CredentialRequest, CredentialSource, IPV6_LITERAL_OPEN, PORT_SEPARATOR,
+    RemoteIdentity, RemoteIntent, SCHEME_SEPARATOR, SshTransport, USERINFO_SEPARATOR, up_to,
 };
 use crate::git_environment::{inherited_config_variables, optional_config};
 
@@ -47,6 +56,11 @@ const REMOTE_CONFIG_PREFIX: &str = "remote.";
 const UPLOAD_PACK_CONFIG_SUFFIX: &str = ".uploadpack";
 const RECEIVE_PACK_CONFIG_SUFFIX: &str = ".receivepack";
 const STDERR_LIMIT: usize = 8192;
+const PORT_FLAG: &str = "-p";
+const PATH_SEPARATOR: char = '/';
+const OPTION_PREFIX: char = '-';
+const POLL_INTERVAL: Duration = Duration::from_millis(20);
+const OUTPUT_DRAIN: Duration = Duration::from_secs(5);
 const COMMAND_NOT_FOUND_EXIT: i32 = 127;
 const SSH_TRANSPORT_FAILED: &str = "SSH transport command failed";
 const TRANSPORT_PROGRAM_MISSING: &str = "SSH transport program was not found";
@@ -170,6 +184,24 @@ impl<'a> SshSession<'a> {
         })
     }
 
+    fn offered_keys(&self, url: &str) -> Result<Vec<String>, Error> {
+        let directory = match &self.cwd {
+            Some(cwd) => PathBuf::from(OsStr::from_bytes(cwd.as_bytes())),
+            None => std::env::current_dir().map_err(|_| transport_failed())?,
+        };
+        let line = OsStr::from_bytes(self.command.as_bytes());
+        let mut query = if self.command_is_shell {
+            let mut script = line.to_os_string();
+            script.push(SHELL_ARGUMENTS);
+            let mut query = shared_types::child_environment::command(SHELL);
+            query.arg(SHELL_COMMAND_FLAG).arg(script).arg(SSH);
+            query
+        } else {
+            shared_types::child_environment::command(line)
+        };
+        offered_keys(&ssh_config(&mut query, url)?, url, &directory)
+    }
+
     pub(crate) fn exec(&self) -> SshExec<'_> {
         let mut supervision = self.supervision.borrow_mut();
         supervision.stderr.clear();
@@ -206,9 +238,112 @@ impl<'a> SshSession<'a> {
                 Some(Error::RemoteTransport { reason: TRANSPORT_PROGRAM_MISSING })
             }
             Some(_) => {
-                Some(classify_network_error(classify_failure(operation, &supervision.stderr), url))
+                let failed = classify_failure(operation, &supervision.stderr);
+                Some(match classify_network_error(failed, url) {
+                    Error::Authentication { host, username } => {
+                        let advice = key_advice(&host, self.offered_keys(url));
+                        Error::SshKeyRejected { host, username, advice }
+                    }
+                    other => other,
+                })
             }
         }
+    }
+
+    fn run(&self, url: &str, remote_command: &str, limit: usize) -> Result<Vec<u8>, Error> {
+        let failed = |_| transport_failed();
+        let mut errors = tempfile::tempfile().map_err(failed)?;
+        let mut command = self.remote_command(url, remote_command)?;
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(errors.try_clone().map_err(failed)?)
+            .spawn()
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => {
+                    Error::RemoteTransport { reason: TRANSPORT_PROGRAM_MISSING }
+                }
+                _ => transport_failed(),
+            })?;
+        let output = child.stdout.take().ok_or_else(transport_failed)?;
+        let (delivery, delivered) = mpsc::channel();
+        thread::spawn(move || delivery.send(read_capped_output(output, limit)));
+        let status = self.wait(&mut child)?;
+        let mut diagnostics = Vec::new();
+        errors.rewind().map_err(failed)?;
+        errors.take(STDERR_LIMIT as u64).read_to_end(&mut diagnostics).map_err(failed)?;
+        self.error_output(&diagnostics);
+        self.record_exit(status);
+        let (content, exceeded) = delivered
+            .recv_timeout(OUTPUT_DRAIN)
+            .map_err(|_| transport_failed())?
+            .map_err(|_| transport_failed())?;
+        if exceeded { Err(transport_failed()) } else { Ok(content) }
+    }
+
+    fn remote_command(&self, url: &str, remote_command: &str) -> Result<Command, Error> {
+        let destination = checked_destination(url)?;
+        let line = OsStr::from_bytes(self.command.as_bytes());
+        let mut command = if self.command_is_shell {
+            let mut script = line.to_os_string();
+            script.push(SHELL_ARGUMENTS);
+            let mut command = shared_types::child_environment::command(SHELL);
+            command.arg(SHELL_COMMAND_FLAG).arg(script).arg(SSH);
+            command
+        } else {
+            shared_types::child_environment::command(line)
+        };
+        if let (_, Some(port)) = ssh_url_options(url) {
+            command.arg(PORT_FLAG).arg(port);
+        }
+        command.arg(destination).arg(remote_command).env_clear();
+        for entry in &self.env {
+            let entry = entry.as_bytes();
+            if let Some(end) = entry.iter().position(|byte| *byte == b'=') {
+                command.env(OsStr::from_bytes(&entry[..end]), OsStr::from_bytes(&entry[end + 1..]));
+            }
+        }
+        if let Some(cwd) = &self.cwd {
+            command.current_dir(OsStr::from_bytes(cwd.as_bytes()));
+        }
+        if self.interactive {
+            command.process_group(0);
+        } else {
+            unsafe {
+                command.pre_exec(|| {
+                    rustix::process::setsid().map(|_| ()).map_err(std::io::Error::from)
+                });
+            }
+        }
+        Ok(command)
+    }
+
+    fn wait(&self, child: &mut Child) -> Result<ExitStatus, Error> {
+        let raw_pid = i32::try_from(child.id()).map_err(|_| transport_failed())?;
+        let group = Pid::from_raw(raw_pid).ok_or_else(transport_failed)?;
+        let started = Instant::now();
+        loop {
+            if let Some(status) = child.try_wait().map_err(|_| transport_failed())? {
+                return Ok(status);
+            }
+            if !self.keep_running(raw_pid, started.elapsed()) {
+                match kill_process_group(group, Signal::KILL) {
+                    Ok(()) | Err(Errno::SRCH) => {}
+                    Err(_) => return Err(transport_failed()),
+                }
+                return child.wait().map_err(|_| transport_failed());
+            }
+            thread::sleep(POLL_INTERVAL);
+        }
+    }
+
+    fn record_exit(&self, status: ExitStatus) {
+        let exit = match (status.code(), status.signal()) {
+            (Some(code), _) => (code, 0),
+            (None, Some(signal)) => (0, signal),
+            (None, None) => return,
+        };
+        self.supervision.borrow_mut().exit = Some(exit);
     }
 
     fn launch_checkpoint(&self) -> Result<(), Error> {
@@ -299,14 +434,56 @@ impl SshExecMonitor for SshSession<'_> {
     }
 }
 
+pub(crate) fn run_over_ssh(
+    url: &str,
+    source: &dyn CredentialSource,
+    context: SshContext<'_, '_>,
+    remote_command: &str,
+    limit: usize,
+) -> Result<Vec<u8>, Error> {
+    let session = SshSession::open(url, source, RemoteIntent::Fetch, context)?;
+    let answered = session.run(url, remote_command, limit);
+    session.release()?;
+    match session.failure(SSH, url) {
+        Some(failure) => Err(failure),
+        None => answered,
+    }
+}
+
+pub(super) fn checked_destination(url: &str) -> Result<String, Error> {
+    let destination = destination(url);
+    if destination.starts_with(OPTION_PREFIX) { Err(transport_failed()) } else { Ok(destination) }
+}
+
+fn destination(url: &str) -> String {
+    let (login, is_address) = match url.split_once(SCHEME_SEPARATOR) {
+        Some((_, remainder)) => (up_to(remainder, PATH_SEPARATOR), true),
+        None => (url, false),
+    };
+    let (user, host) = match login.split_once(USERINFO_SEPARATOR) {
+        Some((user, host)) if is_address || !user.contains(PORT_SEPARATOR) => (Some(user), host),
+        _ => (None, login),
+    };
+    let host = if is_address || host.starts_with(IPV6_LITERAL_OPEN) {
+        host_and_port(host).0
+    } else {
+        up_to(host, PORT_SEPARATOR)
+    };
+    match user {
+        Some(user) => format!("{user}{USERINFO_SEPARATOR}{host}"),
+        None => host.to_owned(),
+    }
+}
+
 fn authorize(
     source: &dyn CredentialSource,
     url: &str,
     intent: RemoteIntent,
 ) -> Result<SshTransport, Error> {
-    let request = CredentialRequest::for_remote_url(
-        url,
-        ssh_url_options(url).0,
+    let request = CredentialRequest::new(
+        RemoteIdentity::of_ssh_remote(url)?,
+        url.to_owned(),
+        ssh_url_options(url).0.map(str::to_owned),
         AllowedCredentialKinds {
             default_helper: false,
             username: true,
@@ -314,7 +491,7 @@ fn authorize(
             user_pass_plaintext: false,
         },
         intent,
-    )?;
+    );
     source.ssh_transport(&request)
 }
 
@@ -474,7 +651,7 @@ pub(super) fn classify_failure(operation: &'static str, stderr: &[u8]) -> Error 
 }
 
 fn host_key_failure(error: &Error, url: &str) -> Option<Error> {
-    let Error::Git { operation, detail } = error else {
+    let Error::Git { detail, .. } = error else {
         return None;
     };
     let distrusted = match detail.as_str() {
@@ -508,7 +685,24 @@ fn host_key_failure(error: &Error, url: &str) -> Option<Error> {
              publishes, accept it, then try again."
         )
     };
-    Some(Error::Git { operation, detail })
+    Some(Error::Git { operation: SSH_HOST_KEY_OPERATION, detail })
+}
+
+fn key_advice(host: &str, keys: Result<Vec<String>, Error>) -> String {
+    let agent = if agent_available() { " and any key in the SSH agent" } else { "" };
+    let tried = match keys {
+        Ok(names) if !names.is_empty() => {
+            format!("Keys offered: {}{agent}.", names.join(", "))
+        }
+        Ok(_) if agent.is_empty() => "No SSH key was found on this computer.".to_owned(),
+        Ok(_) => "No key file was found; only keys in the SSH agent were offered.".to_owned(),
+        Err(_) => "Which keys were offered could not be read.".to_owned(),
+    };
+    format!(
+        "'{host}' did not accept an SSH key. {tried} Create one with 'ssh-keygen -t ed25519' or \
+         add yours to the SSH agent, register it with your account on the host, then try again, \
+         or use an HTTPS address instead."
+    )
 }
 
 fn typed_host<'a>(url: &'a str, host: &str) -> Option<&'a str> {
@@ -542,7 +736,7 @@ fn classify_network_error(error: Error, url: &str) -> Error {
         }
         _ => return error,
     };
-    let identity = match RemoteIdentity::parse(url) {
+    let identity = match RemoteIdentity::of_ssh_remote(url) {
         Ok(identity) => identity,
         Err(validation) => return validation,
     };
@@ -553,3 +747,7 @@ fn classify_network_error(error: Error, url: &str) -> Error {
         None => Error::Authentication { host, username },
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/ssh_session.rs"]
+mod tests;

@@ -19,6 +19,7 @@ use crate::git_environment::optional_config;
 use crate::repository::{git_err, open_repository, with_read_repository};
 use crate::scan_checkpoint::with_deadline;
 use crate::sequence_state::open_sequence;
+use crate::switch::symbolic_head_branch;
 
 mod head_changes;
 mod ignore_rules;
@@ -513,7 +514,8 @@ fn head_info(repo: &Repository) -> Result<(Option<String>, Option<String>, bool)
             if err.code() == git2::ErrorCode::UnbornBranch
                 || err.code() == git2::ErrorCode::NotFound =>
         {
-            Ok((None, None, false))
+            let branch = symbolic_head_branch(repo).map_err(|err| git_err("unborn_head", err))?;
+            Ok((branch, None, false))
         }
         Err(err) => Err(git_err("head", err)),
     }

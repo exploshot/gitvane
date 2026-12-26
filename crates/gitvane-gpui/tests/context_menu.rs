@@ -3,6 +3,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     BranchContext, BranchWorktree, CommandKind, ContextAction, ContextCommand, ContextEffect,
     ContextMenu, ContextTarget, FolderDeletion, Inspection, Listing, OperationRefusal, PrimaryRef,
@@ -123,6 +124,7 @@ fn commit(parents: usize) -> ContextTarget {
         summary: String::new(),
         body: None,
         remote_branch: Some("refs/remotes/origin/feature".to_owned()),
+        has_remote: true,
         primary: Some(PrimaryRef { id: "refs/heads/feature".to_owned(), view: RefView::default() }),
         inspection: Inspection::Ready(ContextTargetState {
             rewrite_reachable: true,
@@ -502,4 +504,17 @@ fn enter_runs_the_highlighted_row_after_tab(cx: &mut TestAppContext) {
         harness.read_with(window, |harness, _| harness.chosen.borrow().clone()),
         [ContextAction::Activate(first.command)]
     );
+}
+
+#[test]
+fn a_pull_request_in_a_repository_without_remotes_asks_for_a_remote_first() {
+    let target = ContextTarget::Branch(
+        branch("feature", false, FEATURE_OID),
+        tipped_context().with_remote(false),
+    );
+    let reason = items(&target, None)
+        .into_iter()
+        .find(|item| item.command == ContextCommand::StartPullRequest)
+        .and_then(|item| item.reason);
+    assert_eq!(reason, Some(copy::MENU_REASON_NO_REMOTE));
 }

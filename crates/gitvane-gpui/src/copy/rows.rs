@@ -23,6 +23,9 @@ pub const PERMISSION_DENIED: &str = "macOS blocked access to this folder. Allow 
 #[cfg(not(target_os = "macos"))]
 pub const PERMISSION_DENIED: &str =
     "GitVane cannot read this folder. Check that your user may read it, then open it again.";
+pub fn permission_denied_at(path: &impl std::fmt::Display) -> String {
+    format!("{PERMISSION_DENIED} Folder: {path}")
+}
 pub const IDENTITY_CHANGED: &str = "This folder now holds a different repository.";
 pub const ACCESS_NEEDED: &str = "Access not granted. Reopen this repository to continue.";
 pub const ACCESS_RESTORE_FAILED: &str =

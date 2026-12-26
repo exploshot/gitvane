@@ -39,6 +39,8 @@ pub struct SubtreePushRequest {
     pub prefix: String,
     pub remote_url: String,
     pub git_ref: String,
+    #[serde(default)]
+    pub lfs_allowed: Vec<crate::LfsAllowance>,
     #[serde(skip)]
     pub configured_remote: Option<ConfiguredSubtreeRemote>,
 }

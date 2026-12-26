@@ -566,6 +566,7 @@ fn push(
         &layer(branch, oid),
         &fence,
         &RefusingCredentialSource,
+        &[],
     )
 }
 
@@ -724,7 +725,8 @@ fn malformed_lease_requests_are_refused_before_any_transport() {
                 ORIGIN,
                 &candidate,
                 &fence,
-                &RefusingCredentialSource
+                &RefusingCredentialSource,
+                &[]
             ),
             Err(Error::Dispatch { phase: DispatchPhase::PreSend, .. })
         ));
@@ -882,6 +884,7 @@ fn stack_push_and_rejected_push_agree_on_remote_commit_loss() {
                 expected_remote_oid: None,
                 skip_lfs_push: false,
                 no_verify: false,
+                lfs_allowed: Vec::new(),
             },
             git_engine::PUSH_LOSS_LIST_LIMIT,
             &RefusingCredentialSource,

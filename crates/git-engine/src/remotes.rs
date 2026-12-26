@@ -21,6 +21,7 @@ use crate::{
     GitEnvironmentPolicy,
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme},
     git_environment::{config_values, optional_config, spawn_error},
+    lfs_push,
     managed_review::{MAX_ADVERTISED_REFS, MAX_ADVERTISEMENT_BYTES},
     pre_push_hook,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
@@ -38,16 +39,17 @@ use crate::{
 };
 
 #[path = "remote_urls.rs"]
-mod remote_urls;
+pub(crate) mod remote_urls;
 #[path = "ssh_identity.rs"]
 mod ssh_identity;
 #[path = "ssh_session.rs"]
 mod ssh_session;
 
 pub(crate) use remote_urls::{blob_config_url, is_ssh};
+pub(crate) use ssh_identity::ssh_host_name;
 pub use ssh_identity::ssh_login_user;
-pub(crate) use ssh_session::SshContext;
 use ssh_session::SshSession;
+pub(crate) use ssh_session::{SshContext, run_over_ssh};
 
 const HTTP_PREFIX: &str = "http://";
 const HTTPS_PREFIX: &str = "https://";
@@ -166,8 +168,8 @@ const MAX_REMOTE_SHOW_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 const REMOTE_SHOW_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub use shared_types::{
-    DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushOutcome,
-    PushRefspecRequest, PushRequest, RefUpdate, RemoteEntry,
+    DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, LfsAllowance,
+    PushOutcome, PushRefspecRequest, PushRequest, RefUpdate, RemoteEntry,
 };
 
 struct PushTarget<'a> {
@@ -179,6 +181,7 @@ struct PushTarget<'a> {
     allow_non_branch_source: bool,
     skip_lfs_push: bool,
     no_verify: bool,
+    lfs_allowed: &'a [LfsAllowance],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1578,6 +1581,7 @@ pub fn push_branch_with_progress(
             allow_non_branch_source: false,
             skip_lfs_push: false,
             no_verify: false,
+            lfs_allowed: &request.lfs_allowed,
         },
         source,
         checkpoint,
@@ -1628,6 +1632,7 @@ pub fn push_refspec_with_progress(
             allow_non_branch_source: true,
             skip_lfs_push: request.skip_lfs_push,
             no_verify: request.no_verify,
+            lfs_allowed: &request.lfs_allowed,
         },
         source,
         checkpoint,
@@ -1648,7 +1653,7 @@ fn push_named_branch_with_checkpoint(
     let remote_name = validated_remote_name(target.remote_name)?;
     let source_branch = target.source_branch;
     let destination_branch = target.destination_branch;
-    let (mut source_ref, mut local_oid, source_is_tag) =
+    let (source_ref, mut local_oid, source_is_tag) =
         resolve_push_source(&repo, source_branch, target.allow_non_branch_source)?;
     if let Some(expected) = target.expected_local_oid
         && expected != local_oid
@@ -1703,10 +1708,7 @@ fn push_named_branch_with_checkpoint(
             .and_then(|object| object.peel_to_commit())
             .map_err(|_| Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() })?
             .id();
-        if commit != local_oid {
-            local_oid = commit;
-            source_ref = commit.to_string();
-        }
+        local_oid = commit;
     }
     let local_oid_text = local_oid.to_string();
     let overwrite_refusal = |observed: Option<Oid>| Error::PushOverwriteRefused {
@@ -1755,11 +1757,29 @@ fn push_named_branch_with_checkpoint(
     }
     let refspec_prefix =
         if target.expected_oid.is_some() { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
-    let upload_source =
-        if target.expected_local_oid.is_some() { &local_oid_text } else { &source_ref };
     let refspec =
-        validated_push_refspec(&format!("{refspec_prefix}{upload_source}:{destination_ref}"))?;
+        validated_push_refspec(&format!("{refspec_prefix}{local_oid_text}:{destination_ref}"))?;
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
+    let asked = || checkpoint(TransportCheckpointPhase::PushBeforeUpload);
+    let content = lfs_push::LfsPush {
+        remote_name: Some(&remote_name),
+        url: &session.url,
+        destination_ref: &destination_ref,
+        tip: local_oid,
+        advertised: advertised_oid,
+        allowed: target.lfs_allowed,
+        environment,
+    };
+    let unsent = match target.skip_lfs_push {
+        true => None,
+        false => lfs_push::upload_before_push(&repo, &content, &asked)?,
+    };
+    let unsent = match unsent {
+        Some(unsent) if target.no_verify || !pre_push_hook::calls_git_lfs(&repo)? => {
+            return Err(unsent.refusal(&content));
+        }
+        unsent => unsent,
+    };
     let warning = if target.no_verify {
         None
     } else {
@@ -1777,6 +1797,9 @@ fn push_named_branch_with_checkpoint(
             },
         )?
     };
+    if let Some(unsent) = unsent {
+        unsent.checked_after_hook(&content, &asked)?;
+    }
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     let non_fast_forward = Cell::new(false);
     let checkpoint_failure: RefCell<Option<Error>> = RefCell::new(None);
@@ -1909,6 +1932,7 @@ fn push_short_name_destination(
 
 pub(crate) struct DetachedPush<'a> {
     pub(crate) url: &'a str,
+    pub(crate) lfs_allowed: &'a [LfsAllowance],
     pub(crate) oid: Oid,
     pub(crate) destination_ref: &'a str,
     pub(crate) environment: GitEnvironmentPolicy,
@@ -1920,7 +1944,7 @@ pub(crate) fn push_commit_to_url(
     source: &dyn CredentialSource,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let DetachedPush { url, oid, destination_ref, environment } = push;
+    let DetachedPush { url, lfs_allowed, oid, destination_ref, environment } = push;
     let branch_name = destination_ref
         .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
         .or_else(|| destination_ref.strip_prefix(crate::team_document_refs::LOCAL_REF_PREFIX))
@@ -1940,6 +1964,17 @@ pub(crate) fn push_commit_to_url(
         });
     }
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
+    let content = lfs_push::LfsPush {
+        remote_name: None,
+        url: &session.url,
+        destination_ref,
+        tip: oid,
+        advertised: advertised_oid,
+        allowed: lfs_allowed,
+        environment,
+    };
+    let asked = || checkpoint(TransportCheckpointPhase::PushBeforeUpload);
+    lfs_push::upload_or_refuse(repo, &content, &asked)?;
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     let push_result = {
         let (mut callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Push)?;
@@ -2407,14 +2442,20 @@ pub(crate) enum AdvertisedPush {
     Refused { rejections: Vec<PushRejection>, observed_oid: Option<Oid> },
 }
 
+pub(crate) struct LeasedRef<'a> {
+    pub(crate) branch_ref: &'a str,
+    pub(crate) source_oid: Oid,
+    pub(crate) lfs_allowed: &'a [LfsAllowance],
+}
+
 pub(crate) fn force_push_ref_under_lease(
     repo: &Repository,
     remote: &mut Remote<'_>,
     source: &dyn CredentialSource,
-    branch_ref: &str,
-    source_oid: Oid,
+    leased: &LeasedRef<'_>,
     decide: impl FnOnce(Option<Oid>) -> Result<PushDecision, Error>,
 ) -> Result<AdvertisedPush, Error> {
+    let &LeasedRef { branch_ref, source_oid, lfs_allowed } = leased;
     validated_push_refspec(&format!("{FORCE_REFSPEC_PREFIX}{branch_ref}:{branch_ref}"))
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     let refspec = format!("{FORCE_REFSPEC_PREFIX}{source_oid}:{branch_ref}");
@@ -2423,6 +2464,19 @@ pub(crate) fn force_push_ref_under_lease(
         .to_string();
     let context = SshContext::new(repo, GitEnvironmentPolicy::ScrubInherited);
     let session = RemoteSession::open(&url, source, RemoteIntent::Push, context)
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+    let content = lfs_push::LfsPush {
+        remote_name: remote
+            .name()
+            .map_err(|error| git_err(OP_PUSH, error).with_dispatch_phase(DispatchPhase::PreSend))?,
+        url: &url,
+        destination_ref: branch_ref,
+        tip: source_oid,
+        advertised: None,
+        allowed: lfs_allowed,
+        environment: GitEnvironmentPolicy::ScrubInherited,
+    };
+    lfs_push::upload_or_refuse(repo, &content, &|| Ok(()))
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     {

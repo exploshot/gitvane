@@ -1390,7 +1390,7 @@ impl ManagementModel {
                 job: copy::JOB_PRUNING_WORKTREES,
                 failure: copy::WORKTREES_PRUNE_FAILED,
             }),
-            Pending::BreakLease(_) | Pending::RebindTeamDocuments => None,
+            Pending::BreakLease(_) | Pending::RebindTeamDocuments | Pending::SubtreeAddress => None,
             Pending::DropStash => self.pending_stash(stashes).map(drop_stash_plan),
             Pending::RemoveBranch => {
                 self.pending_branch().and_then(|(index, _)| self.branch_removal_plan(index))

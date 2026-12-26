@@ -294,6 +294,7 @@ pub fn management_form(
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .justify_end()
                 .gap_2()
                 .children(spec.secondary.iter().enumerate().map(|(index, (label, action))| {

@@ -1373,8 +1373,7 @@ impl RepositoryView {
             Ok(work) => spawn_pull_request_command(
                 &command,
                 work,
-                self.jobs.clone(),
-                self.messages.clone(),
+                (self.jobs.clone(), self.messages.clone()),
                 |view: &mut Self| view.repository_pull_requests.bar_mut(),
                 move |view: &mut Self, error: &Error, cx: &mut Context<Self>| {
                     is_checkout && view.switch_blocked(None, error, cx)

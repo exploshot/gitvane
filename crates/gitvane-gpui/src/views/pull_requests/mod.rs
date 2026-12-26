@@ -1301,8 +1301,7 @@ impl PullRequestPanel {
             Ok(work) => spawn_pull_request_command(
                 &command,
                 work,
-                self.jobs.clone(),
-                self.messages.clone(),
+                (self.jobs.clone(), self.messages.clone()),
                 |panel: &mut Self| &mut panel.bar,
                 |_: &mut Self, _: &Error, _: &mut Context<Self>| false,
                 move |panel: &mut Self, delivered, cx| {

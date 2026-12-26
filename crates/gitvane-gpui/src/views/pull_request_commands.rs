@@ -104,8 +104,7 @@ fn no_connection_detail(error: &Error) -> Option<String> {
 pub fn spawn_pull_request_command<V: 'static>(
     command: &PullRequestCommand,
     work: RuntimeFuture<PullRequestCommandOutcome>,
-    jobs: Entity<BackgroundJobs>,
-    messages: Entity<MessageCentre>,
+    (jobs, messages): (Entity<BackgroundJobs>, Entity<MessageCentre>),
     bar: fn(&mut V) -> &mut PullRequestBarState,
     on_blocked: impl Fn(&mut V, &Error, &mut Context<V>) -> bool + 'static,
     settled: impl FnOnce(&mut V, bool, &mut Context<V>) + 'static,

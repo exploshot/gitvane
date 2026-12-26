@@ -77,6 +77,11 @@ impl PullRequestTextForm {
         self.editing.iter().chain(self.kept.values()).any(Editing::holds_text)
     }
 
+    pub fn typed_texts(&self) -> impl Iterator<Item = &str> {
+        let editing = self.editing.iter().chain(self.kept.values());
+        editing.flat_map(|editing| [editing.typed.title.as_str(), editing.typed.body.as_str()])
+    }
+
     pub fn reopen(&mut self, target: &TextTarget) -> bool {
         if self.busy {
             return true;
@@ -129,9 +134,8 @@ impl PullRequestTextForm {
                     editing.typed = server;
                 }
             }
-            PullRequestTextAction::Escape => self.open = self.busy,
-            PullRequestTextAction::Cancel if !self.busy => self.close(),
-            PullRequestTextAction::Cancel | PullRequestTextAction::Save => {}
+            PullRequestTextAction::Cancel | PullRequestTextAction::Escape => self.open = self.busy,
+            PullRequestTextAction::Save => {}
         }
     }
 

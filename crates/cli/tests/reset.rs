@@ -144,7 +144,7 @@ fn revert_abort_on_conflict_refuses_dirty_worktree_without_changing_it() {
 
     assert_eq!(exit, 4, "{reply}");
     common::assert_failure(&reply, "revert_refused", "refused");
-    assert!(reply["message"].as_str().unwrap().contains("clean index and working tree"));
+    assert!(reply["message"].as_str().unwrap().contains("local changes are in the way"));
     assert_eq!(fixture.repo.head().unwrap().target(), Some(second));
     assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
     assert!(on_disk_conflicts(&fixture.repo).is_empty());

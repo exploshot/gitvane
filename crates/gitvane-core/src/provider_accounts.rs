@@ -557,6 +557,10 @@ impl Session {
         Ok(Self { store, adapter: restored.adapter })
     }
 
+    pub async fn token_expiry(&self) -> Result<Option<providers::gitlab::TokenExpiryDay>> {
+        self.adapter.token_expiry().await
+    }
+
     pub async fn map(&self, full_path: &str) -> Result<ProviderRepository> {
         self.adapter.mapped_repository_within_token_scope(full_path).await
     }

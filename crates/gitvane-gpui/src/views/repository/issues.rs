@@ -5,8 +5,8 @@ use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gpui::prelude::*;
 use gpui::{
-    AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Stateful,
-    WeakEntity, Window, div,
+    AnyElement, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point,
+    Stateful, WeakEntity, Window, div,
 };
 use shared_errors::Error;
 use shared_types::provider::{
@@ -18,26 +18,31 @@ use tokio::sync::mpsc;
 use workspace_runtime::mutations::MutationOperation;
 
 use super::issue_pill::refusal_line;
-use super::{RepositoryEvent, RepositoryState, RepositorySubview, RepositoryView};
-use crate::atoms::{TextInput, reveal_row, scrolled_rows, scrolled_top, text_input, viewport_rows};
+use super::{
+    RepositoryEvent, RepositoryState, RepositorySubview, RepositoryView, confirmation_overlay,
+};
+use crate::atoms::{
+    ClickHandler, TextInput, reveal_row, scrolled_rows, scrolled_top, text_input, viewport_rows,
+};
 use crate::copy;
 use crate::element_ids::{
     ISSUE_COMMENT_INPUT_ID, ISSUES_INPUT_ID, ISSUES_LIST_ID, ISSUES_PREFIX_INPUT_ID,
     JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID, KEY_J, KEY_K, KEY_SPACE,
 };
 use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
+use crate::messages::{MessageSeverity, ToastAction};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardKey, CardMove, IssueTarget, IssuesAction, IssuesBody, IssuesModel, ProviderReference,
-    failure_detail, near_end,
+    CardKey, CardMove, IssueTarget, IssuesAction, IssuesBody, IssuesModel, ManagementConfirmation,
+    ProviderReference, failure_detail, near_end,
 };
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
-    issue_comment_box, issue_sources, issues_panel,
+    issue_branch_panel, issue_comment_box, issue_sources, issues_panel,
 };
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{ISSUES_LIST_CONTEXT, IssueOpenInProvider, IssueStartWork};
-use crate::theme;
+use crate::theme::{self, local_branch_ref};
 use crate::views::{load_when_settled, open_external};
 
 const UNDATED_ISSUE_STAMP: i64 = i64::MIN;
@@ -53,7 +58,8 @@ type JiraWritten = (&'static str, Box<dyn FnOnce(&mut IssuesModel, &IssueTarget)
 pub(super) fn shift_issue_scroll(handle: &gpui::ScrollHandle, before: usize, after: usize) {
     if before != after {
         let offset = handle.offset();
-        let y = f32::from(offset.y) + (before as f32 - after as f32) * theme::ROW_H_PX;
+        let y =
+            f32::from(offset.y) + (before as f32 - after as f32) * theme::sized(theme::ROW_H_PX);
         handle.set_offset(gpui::point(offset.x, gpui::px(y.min(0.0))));
     }
 }
@@ -261,8 +267,8 @@ impl RepositoryView {
             return;
         }
         let total = self.issues.visible_count();
-        let window = scrolled_rows(&self.issues_scroll, total, theme::ROW_H_PX);
-        let viewport = viewport_rows(&self.issues_scroll, theme::ROW_H_PX);
+        let window = scrolled_rows(&self.issues_scroll, total, theme::sized(theme::ROW_H_PX));
+        let viewport = viewport_rows(&self.issues_scroll, theme::sized(theme::ROW_H_PX));
         if !near_end(total, window.end, viewport) || !self.issues.can_load_more() {
             return;
         }
@@ -437,6 +443,7 @@ impl RepositoryView {
                 error,
                 Error::Authentication { .. }
                     | Error::ProviderPermissionDenied { .. }
+                    | Error::ProviderSignOnRequired { .. }
                     | Error::ProviderResponse { status_code: 401 | 403, .. }
             )
         {
@@ -498,7 +505,7 @@ impl RepositoryView {
     }
 
     fn issue_anchor(&self) -> Option<(usize, IssueTarget)> {
-        let top = scrolled_top(&self.issues_scroll, theme::ROW_H_PX);
+        let top = scrolled_top(&self.issues_scroll, theme::sized(theme::ROW_H_PX));
         if top == 0 || self.triage.open {
             return None;
         }
@@ -1066,17 +1073,95 @@ impl RepositoryView {
         operation: MutationOperation,
         cx: &mut Context<Self>,
     ) {
+        self.issue_branch = Some((operation, cx.focus_handle()));
+        cx.notify();
+    }
+
+    pub(super) fn issue_branch_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (operation, focus) = self.issue_branch.as_ref()?;
+        let MutationOperation::CreateBranch { request } = operation else { return None };
+        let data = self.repository_data()?;
+        let trunk = data.trunk();
+        let current = data.current_branch();
+        let text = ManagementConfirmation {
+            title: copy::ISSUE_BRANCH_TITLE,
+            warning: copy::ISSUE_BRANCH_WARNING,
+            confirm: match trunk {
+                Some(_) => copy::ISSUE_BRANCH_FROM_DEFAULT,
+                None => copy::ISSUE_BRANCH_FROM_CURRENT,
+            },
+            subject: copy::issue_branch_base(&request.branch_name, trunk, current),
+        };
+        let from_current = (trunk.is_some() && trunk != current).then(|| {
+            let listener = cx.listener(|view, _, _, cx| view.create_issue_branch(false, cx));
+            Box::new(listener) as ClickHandler
+        });
+        let panel = issue_branch_panel(
+            &text,
+            from_current,
+            Box::new(cx.listener(|view, _, _, cx| view.create_issue_branch(true, cx))),
+            Box::new(cx.listener(|view, _, _, cx| view.close_issue_branch(cx))),
+        );
+        Some(confirmation_overlay(panel, focus, cx, |view, _, cx| view.close_issue_branch(cx)))
+    }
+
+    fn close_issue_branch(&mut self, cx: &mut Context<Self>) {
+        self.issue_branch = None;
+        cx.notify();
+    }
+
+    fn create_issue_branch(&mut self, from_trunk: bool, cx: &mut Context<Self>) {
+        let Some((mut operation, _)) = self.issue_branch.take() else { return };
+        let trunk = self.repository_data().and_then(|data| data.trunk());
+        if let (true, Some(trunk), MutationOperation::CreateBranch { request }) =
+            (from_trunk, trunk, &mut operation)
+        {
+            request.start_point = trunk.to_owned();
+        }
+        let created = match &operation {
+            MutationOperation::CreateBranch { request } => Some(request.branch_name.clone()),
+            _ => None,
+        };
         let working = self.runtime.mutate_all(self.path.clone(), vec![operation]);
         self.spawn_issue_write(
             copy::JOB_STARTING_ISSUE_WORK,
             copy::ISSUE_BRANCH_FAILED,
             working,
-            |view, _, cx| {
-                view.announce(copy::ISSUE_BRANCH_CREATED, cx);
+            move |view, _, cx| {
+                view.offer_branch_switch(created, cx);
                 view.reload(cx);
             },
             cx,
         );
+    }
+
+    fn offer_branch_switch(&mut self, branch: Option<String>, cx: &mut Context<Self>) {
+        let view = cx.entity().downgrade();
+        let origin = self.path.clone();
+        let line = match &branch {
+            Some(branch) => {
+                let repository = copy::hide_home(&origin.display().to_string());
+                copy::issue_branch_created(branch, &repository)
+            }
+            None => copy::ISSUE_BRANCH_CREATED.to_owned(),
+        };
+        let switch = branch.map(|branch| {
+            ToastAction::new(copy::ISSUE_BRANCH_SWITCH, move |_, cx| {
+                if let Some(view) = view.upgrade() {
+                    let full_name = local_branch_ref(&branch);
+                    view.update(cx, |view, cx| {
+                        if view.path == origin {
+                            view.switch_to_ref(&full_name, true, cx)
+                        } else {
+                            view.warn(copy::REFUSAL_TARGET_CHANGED, None, cx)
+                        }
+                    });
+                }
+            })
+        });
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(MessageSeverity::Info, line, None, switch, cx)
+        });
     }
 
     pub(super) fn issues_panel(
@@ -1234,7 +1319,7 @@ impl RepositoryView {
                         && view.issues.can_follow_cursor()
                         && let Some(i) = next.and_then(|key| view.issues.position_of(&key))
                     {
-                        reveal_row(&view.issues_scroll, i, theme::ROW_H_PX);
+                        reveal_row(&view.issues_scroll, i, theme::sized(theme::ROW_H_PX));
                         view.issues_action(IssuesAction::SelectIssue(i), cx);
                     }
                 }
@@ -1307,7 +1392,7 @@ impl RepositoryView {
                 self.issue_card.dismiss();
                 self.issues.move_cursor(movement);
                 if let Some(index) = self.issues.cursor_index() {
-                    reveal_row(&self.issues_scroll, index, theme::ROW_H_PX);
+                    reveal_row(&self.issues_scroll, index, theme::sized(theme::ROW_H_PX));
                     load_when_settled(
                         self,
                         |view| &mut view.issue_selection_settle,
@@ -1319,7 +1404,7 @@ impl RepositoryView {
             }
             Some(CardKey::Select) => {
                 if let Some(index) = self.issues.cursor_index() {
-                    reveal_row(&self.issues_scroll, index, theme::ROW_H_PX);
+                    reveal_row(&self.issues_scroll, index, theme::sized(theme::ROW_H_PX));
                     self.issues_action(IssuesAction::SelectIssue(index), cx);
                 }
             }

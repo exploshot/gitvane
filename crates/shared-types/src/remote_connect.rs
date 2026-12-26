@@ -370,6 +370,9 @@ pub struct RemoteLossCause {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum RemoteRepositoryEventKind {
     Reconnecting,
+    ReconnectFailed {
+        detail: String,
+    },
     Reconnected {
         catalog: RemoteConnectionCatalog,
     },
@@ -411,6 +414,10 @@ impl RemoteRepositoryEvent {
     }
     pub fn reconnecting(mut self) -> Self {
         self.event = RemoteRepositoryEventKind::Reconnecting;
+        self
+    }
+    pub fn reconnect_failed(mut self, detail: String) -> Self {
+        self.event = RemoteRepositoryEventKind::ReconnectFailed { detail };
         self
     }
     pub fn reconnected(mut self, catalog: RemoteConnectionCatalog) -> Self {

@@ -20,9 +20,9 @@ use crate::element_ids::{
 };
 use crate::model::{
     CiInsightsBody, ComparisonView, ConversationComment, LabelView, ManagementConfirmation,
-    OutboxConflictView, PreviewPanelView, PreviewSide, PullRequestBarAction, PullRequestBarView,
-    PullRequestControl, PullRequestRowView, RepositoryPullRequestsAction, ReviewTarget,
-    ReviewVerdict, ReviewerView, comment_block, control_block, link_references,
+    OutboxConflictView, OutboxIntent, PreviewPanelView, PreviewSide, PullRequestBarAction,
+    PullRequestBarView, PullRequestControl, PullRequestRowView, RepositoryPullRequestsAction,
+    ReviewTarget, ReviewVerdict, ReviewerView, comment_block, control_block, link_references,
 };
 use crate::molecules::{
     DetailColumns, DetailHeader, DraftEditor, IssueOpen, PickerChoice, PickerField, assignee_stack,
@@ -37,11 +37,10 @@ use crate::organisms::{
 };
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
-use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
 pub struct OutboxConflicts<'a> {
     pub views: &'a [OutboxConflictView],
-    pub on_action: &'a ActionHandler<PullRequestSnapshotOperation>,
+    pub on_action: &'a ActionHandler<OutboxIntent>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -139,7 +138,7 @@ fn comment_composer(
 
 fn body_text(text: impl Into<SharedString>) -> Div {
     div()
-        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
         .line_height(gpui::relative(theme::TYPE_BODY_LINE))
         .text_color(rgb(theme::palette().text_secondary))
         .child(text.into())
@@ -499,7 +498,11 @@ pub fn pull_request_detail(
             .map(|text| detail_overlay(detail.placement, action_confirmation(text, on_action))),
     )
     .children(detail.bar.verdict.verdict().map(|verdict| {
-        detail_overlay(detail.placement, verdict_dialog(&detail.bar, verdict, on_action))
+        let waiting = detail
+            .outbox
+            .as_ref()
+            .is_some_and(|outbox| outbox.views.iter().any(|view| view.review));
+        detail_overlay(detail.placement, verdict_dialog(&detail.bar, verdict, waiting, on_action))
     }))
     .into_any_element()
 }
@@ -507,6 +510,7 @@ pub fn pull_request_detail(
 fn verdict_dialog(
     bar: &PullRequestBarView,
     verdict: ReviewVerdict,
+    waiting: bool,
     on_action: &RepositoryPullRequestsHandler,
 ) -> AnyElement {
     let drafts = bar.verdict.sent_drafts();
@@ -514,10 +518,15 @@ fn verdict_dialog(
         &ReviewSubmitDialog {
             title: verdict.dialog_title(),
             placeholder: copy::REVIEW_BODY_PLACEHOLDER,
-            confirm_label: copy::REVIEW_SUBMIT_CONFIRM,
+            confirm_label: if waiting {
+                copy::REVIEW_SUBMIT_SECOND
+            } else {
+                copy::REVIEW_SUBMIT_CONFIRM
+            },
             busy_label: copy::REVIEW_SUBMIT_CONFIRM,
             confirm: RepositoryPullRequestsAction::bar(PullRequestBarAction::SubmitVerdict),
             cancel: RepositoryPullRequestsAction::bar(PullRequestBarAction::CancelVerdict),
+            note: waiting.then_some(copy::REVIEW_WAITING),
             dismiss: RepositoryPullRequestsAction::bar(PullRequestBarAction::DismissVerdict),
             type_text: |text| {
                 RepositoryPullRequestsAction::bar(PullRequestBarAction::TypeVerdictBody(text))

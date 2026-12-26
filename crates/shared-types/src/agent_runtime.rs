@@ -476,6 +476,8 @@ pub enum RunFailure {
         actual_bytes: usize,
     },
     RunnerLost,
+    AppClosed,
+    AppClosedLeftoversEnded,
     RunnerHostRejected {
         cause: Box<shared_errors::HostFailureCause>,
     },

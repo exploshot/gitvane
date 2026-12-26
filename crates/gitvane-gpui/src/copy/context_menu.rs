@@ -78,12 +78,36 @@ pub fn menu_discard_files(count: usize) -> String {
     format!("Discard {count} files")
 }
 
+pub const DISCARD_CHANGES_TITLE: &str = "Discard changes";
+
+pub fn menu_copy_paths(count: usize) -> String {
+    format!("Copy {count} paths")
+}
+
+pub fn menu_stash_untracked(count: usize) -> String {
+    format!("Stash {count} files, untracked included")
+}
+
 pub fn menu_on_files(verb: &str, count: usize) -> String {
     format!("{verb} {count} files")
 }
 
 pub fn selected_files(count: usize) -> String {
     format!("{count} files")
+}
+
+pub fn not_discarded(new: usize, staged: usize, conflicted: usize) -> Option<String> {
+    let kinds = [
+        (new, "new file", "new files"),
+        (staged, "staged change", "staged changes"),
+        (conflicted, "conflicted file", "conflicted files"),
+    ];
+    let named: Vec<String> = kinds
+        .into_iter()
+        .filter(|(count, _, _)| *count > 0)
+        .map(|(count, one, many)| format!("{count} {}", if count == 1 { one } else { many }))
+        .collect();
+    (!named.is_empty()).then(|| format!("Not discarded: {}.", named.join(", ")))
 }
 pub const MENU_INSPECT_WORKTREE: &str = "Inspect worktree";
 pub const MENU_OPEN_WORKTREE_TAB: &str = "Open worktree in new tab";
@@ -131,6 +155,28 @@ pub const MENU_REASON_NO_REMOTE_BRANCH: &str =
 pub const MENU_REASON_MERGE_IN_RANGE: &str =
     "A merge commit lies between here and the current branch";
 pub const MENU_REASON_MERGE_COMMIT: &str = "A merge commit cannot be cherry-picked";
+pub const PICK_DETACHED_TARGET: &str = "the detached HEAD";
+pub const CONFIRM_WARNING_CHERRY_PICK: &str = "The commits are applied oldest first.";
+
+pub fn menu_cherry_pick(count: usize) -> String {
+    format!("Cherry-pick {count} commits")
+}
+
+pub fn pick_heading(count: usize, target: &str) -> String {
+    format!("Cherry-pick {count} commits onto {target}")
+}
+
+pub fn pick_merges(names: &str) -> String {
+    format!("Merge commits cannot be cherry-picked: {names}")
+}
+
+pub fn named_picks(names: &[String], limit: usize, separator: &str) -> String {
+    let shown = names.iter().take(limit).cloned().collect::<Vec<_>>().join(separator);
+    match names.len().checked_sub(limit).filter(|rest| *rest > 0) {
+        Some(rest) => format!("{shown}{separator}and {rest} more"),
+        None => shown,
+    }
+}
 
 pub const PROMPT_RENAME: &str = "New branch name";
 pub const PROMPT_CREATE_TAG: &str = "Tag name";
@@ -185,12 +231,33 @@ pub const MAINLINE_HEADING: &str = "Revert against which parent?";
 pub const CONFIRM_ACTION: &str = "Confirm";
 pub const CONFIRM_WARNING_DELETE_BRANCH: &str =
     "The branch is deleted; commits only it holds can become unreachable.";
-pub const CONFIRM_WARNING_DELETE_TAG: &str = "The tag is deleted.";
+pub const CONFIRM_WARNING_DELETE_TAG: &str =
+    "The tag is deleted here only. If a remote has it too, the next fetch brings it back.";
+pub const TAG_DELETE_AT_REMOTE: &str = "Delete at the remote too";
+pub const TAG_DELETE_AT_REMOTE_TITLE: &str = "Delete the tag at the remote?";
+pub const TAG_DELETE_AT_REMOTE_WARNING: &str = "The tag is deleted on the remote for everyone.";
+pub const JOB_CHECKING_TAG: &str = "Looking for the tag at the remote";
+pub const TAG_REMOTE_CHECK_FAILED: &str = "Could not look for the tag at the remote";
+pub const JOB_DELETING_REMOTE_TAG: &str = "Deleting the tag at the remote";
+pub const REMOTE_TAG_DELETE_FAILED: &str = "Could not delete the tag at the remote";
+
+pub fn tag_at_remote_subject(remote: &str, tag: &str, object: &str, local: Option<&str>) -> String {
+    match local {
+        Some(local) => format!(
+            "{tag} at {remote} is another object ({object}) than the one deleted here ({local})"
+        ),
+        None => format!("{tag} at {remote}"),
+    }
+}
+
+pub fn tag_still_at_remote(tag: &str, remote: &str) -> String {
+    format!("Tag {tag} is still at {remote} and comes back with the next fetch.")
+}
 pub const CONFIRM_WARNING_RESET_HARD: &str = super::discard::DISCARD_RESET_WARNING;
 pub const CONFIRM_WARNING_DROP_COMMIT: &str = "History is rewritten without this commit.";
 pub const CONFIRM_WARNING_REVERT: &str = "A new commit is created that undoes this commit.";
 pub const CONFIRM_WARNING_RESTORE_FILE: &str = super::discard::DISCARD_FILE_WARNING;
-pub const CONFIRM_WARNING_DROP_STASH: &str = "The stash entry is deleted permanently.";
+pub const CONFIRM_WARNING_DROP_STASH: &str = super::management::DROP_STASH_WARNING;
 pub const CONFIRM_WARNING_MOVE_COMMIT: &str =
     "This commit may already be on a remote. Moving it rewrites published history.";
 
@@ -267,3 +334,23 @@ pub const SIDEBAR_LAYOUT_LOAD_FAILED: &str = "Could not restore the sidebar sect
 pub const SIDEBAR_LAYOUT_SAVE_FAILED: &str = "Could not save the sidebar section layout";
 pub const MENU_REASON_LAST_SECTION: &str = "At least one section stays visible";
 pub const MENU_CHECK_MARK: &str = "\u{2713}";
+
+pub const MENU_PUSH_TAG: &str = "Push tag";
+pub const CONFIRM_WARNING_PUSH_TAG: &str = "The tag is published on the remote for everyone.";
+pub const SIGN_TAG: &str = "Sign";
+pub const TAG_SIGNED_BY_CONFIG: &str = "tag.gpgSign is on: this tag is signed.";
+pub const TAG_SIGNING_NEEDS_MESSAGE: &str =
+    "tag.gpgSign is on: a signed tag needs a message, use the annotated tag.";
+pub const JOB_READING_SIGNING: &str = "Reading signing settings";
+
+pub fn menu_push_tag(remote: &str) -> String {
+    format!("Push tag to {remote}")
+}
+
+pub fn push_tag_subject(tag: &str, remote: &str) -> String {
+    format!("{tag} to {remote}")
+}
+
+pub fn tag_pushed(tag: &str) -> String {
+    format!("Pushed tag {tag}")
+}

@@ -28,7 +28,7 @@ const REMOTE_ID_PREFIX: &str = "remote:";
 const REMOTE_REF_PREFIX: &str = "refs/remotes/";
 const REMOTE_NAME_ID_PREFIX: &str = "remote-name:";
 const TAG_ID_PREFIX: &str = "tag:";
-const TAG_REF_PREFIX: &str = "refs/tags/";
+pub use shared_types::TAG_REF_PREFIX;
 const STASH_ID_PREFIX: &str = "stash:";
 const WORKTREE_ID_PREFIX: &str = "worktree:";
 const SUBMODULE_ID_PREFIX: &str = "submodule:";
@@ -711,7 +711,7 @@ impl RepositoryData {
             return Some(ContextTarget::Remote(branch, context));
         }
         if let Some(name) = id.strip_prefix(TAG_ID_PREFIX) {
-            return Some(ContextTarget::Tag(name.to_owned()));
+            return Some(ContextTarget::Tag(name.to_owned(), None));
         }
         self.stash_entry(id).cloned().map(ContextTarget::Stash)
     }
@@ -871,7 +871,13 @@ fn branch_tracking(trackers: &TrackerIndex, branch: &BranchRef) -> (u32, u32, To
                     Some((branch.ahead, branch.behind)),
                 ),
             ),
-            None => (0, 0, branch_card(full_name, BranchLink::Untracked, None)),
+            None => match &branch.upstream_gone {
+                Some(gone) => {
+                    let gone = copy::upstream_gone(gone);
+                    (0, 0, branch_card(full_name, BranchLink::Upstream(&gone), None))
+                }
+                None => (0, 0, branch_card(full_name, BranchLink::Untracked, None)),
+            },
         };
     }
     if matches!(branch.kind, RefKind::Tag) {
@@ -916,7 +922,7 @@ fn branch_row(
         behind,
         readout: None,
         tooltip: Some(tooltip),
-        meta: None,
+        meta: branch.upstream_gone.is_some().then(|| copy::UPSTREAM_GONE.to_owned()),
         overlap_hint: None,
     }
 }

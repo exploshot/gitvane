@@ -67,6 +67,8 @@ const NO_VALUES: &str = "none";
 const MERGE_STATE_LABEL: &str = "state";
 const MERGE_METHODS_LABEL: &str = "methods";
 const MERGE_ADMIN_DIRECT_LABEL: &str = "admin-direct";
+const MERGE_FAST_FORWARD_LABEL: &str = "fast-forward";
+const MERGE_READ_ONLY_LABEL: &str = "read-only";
 const MERGE_METHOD_SEPARATOR: &str = ",";
 const REVIEWER_USER: &str = "user";
 const REVIEWER_TEAM: &str = "team";
@@ -167,9 +169,12 @@ pub fn merge_options(options: &ProviderMergeOptions) -> String {
             .join(MERGE_METHOD_SEPARATOR)
     };
     format!(
-        "{MERGE_STATE_LABEL}\t{}\n{MERGE_METHODS_LABEL}\t{methods}\n{MERGE_ADMIN_DIRECT_LABEL}\t{}\n",
+        "{MERGE_STATE_LABEL}\t{}\n{MERGE_METHODS_LABEL}\t{methods}\n{MERGE_ADMIN_DIRECT_LABEL}\t{}\n\
+         {MERGE_FAST_FORWARD_LABEL}\t{}\n{MERGE_READ_ONLY_LABEL}\t{}\n",
         merge_state(options.mode),
-        options.admin_direct
+        options.admin_direct,
+        options.fast_forward,
+        options.read_only
     )
 }
 

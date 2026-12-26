@@ -64,8 +64,8 @@ use crate::model::{
     ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SharedReviewFeed, SplitDrag,
     SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite,
     UnsavedWork, WriteKey, canvas_centre, failure_detail, files_failure_reportable, node_file,
-    ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
-    split_status_diagnostics, thread_slot,
+    ownership_window_start, patch_download_name, prepare_files, read_files, refused, review_waits,
+    split_status_diagnostics, thread_slot, unsent_review,
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
@@ -73,8 +73,8 @@ use crate::model::{
 };
 use crate::model::{NoteAction, announce_review_change, note_markers};
 use crate::molecules::{
-    DraftEditor, DraftEditorExtra, GapAction, HashAction, IssueClick, IssueOpen, TicketLinks,
-    draft_editor, hovercard_host, keyed_hover, preview_runtime_hovercard,
+    DialogFocus, DraftEditor, DraftEditorExtra, GapAction, HashAction, IssueClick, IssueOpen,
+    TicketLinks, draft_editor, hovercard_host, keyed_hover, preview_runtime_hovercard,
 };
 use crate::organisms::{AgentMarkers, CardReview, ReviewNotes, ThreadAction, ThreadIntent};
 use crate::organisms::{
@@ -120,6 +120,7 @@ const REVIEW_CHECKS_FAILURE_GROUP: &str = "review-checks-failure:";
 const REVIEW_STATUS_DIAGNOSTICS_GROUP: &str = "review-status-diagnostics:";
 const REVIEW_DEPENDENCIES_GROUP: &str = "review-dependencies:";
 const REVIEW_FILES_CAPPED_GROUP: &str = "review-files-capped:";
+const REVIEW_COMMENTS_CAPPED_GROUP: &str = "review-comments-capped:";
 const REVIEW_IMAGE_UNLINKED_GROUP: &str = "review-image-unlinked:";
 const STATUS_RELOAD_LIMIT: u32 = 2;
 const LOCAL_REVIEW_FILES_FALLBACK: &str =
@@ -193,6 +194,7 @@ pub struct ReviewView {
     confirming_discard: bool,
     text_editor: PullRequestTextEditor,
     leaving: bool,
+    given_up_texts: Vec<String>,
     threads_writing: HashSet<WriteKey>,
     scroll: ScrollHandle,
     submit_scroll: ScrollHandle,
@@ -228,6 +230,7 @@ pub struct ReviewView {
     analysis_groups: ReviewGroups,
     stack: ReviewStackNav,
     stack_open: bool,
+    stack_focus: DialogFocus,
     agent_runs: ReviewRuns,
     ownership: OwnershipGapsModel,
     ownership_subscription: Option<crate::runtime::index_ready::IndexSubscription>,
@@ -350,6 +353,7 @@ impl ReviewView {
             confirming_discard: false,
             text_editor: PullRequestTextEditor::new(cx),
             leaving: false,
+            given_up_texts: Vec::new(),
             threads_writing: HashSet::new(),
             scroll: ScrollHandle::new(),
             submit_scroll: ScrollHandle::new(),
@@ -385,6 +389,7 @@ impl ReviewView {
             analysis_groups: ReviewGroups::default(),
             stack: ReviewStackNav::default(),
             stack_open: false,
+            stack_focus: DialogFocus::new(cx),
             agent_runs: ReviewRuns::default(),
             ownership: OwnershipGapsModel::default(),
             ownership_subscription: None,
@@ -440,6 +445,7 @@ impl ReviewView {
     }
 
     pub(crate) fn refresh_cached_target(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
+        self.load_waiting(cx);
         self.model.refresh_cached_target(target);
         cx.notify();
     }
@@ -483,7 +489,11 @@ impl ReviewView {
     }
 
     fn visible_files(&self) -> Vec<String> {
-        let window = scrolled_rows(&self.tree_scroll, self.model.rows().len(), theme::ROW_H_PX);
+        let window = scrolled_rows(
+            &self.tree_scroll,
+            self.model.rows().len(),
+            theme::sized(theme::ROW_H_PX),
+        );
         self.model.visible_paths(window)
     }
 
@@ -629,11 +639,19 @@ impl ReviewView {
             copy::JOB_LOADING_REVIEW_COMMENTS,
             loading,
             cx,
-            move |view, outcome, cx| match view.model.apply_comments(generation, outcome) {
-                Ok(refusals) => refusals
-                    .into_iter()
-                    .for_each(|(summary, refusal)| view.report(summary, &refusal, cx)),
-                Err(error) => view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx),
+            move |view, outcome, cx| {
+                if let Ok(page) = &outcome
+                    && page.unread_reviews > 0
+                {
+                    let line = copy::review_comments_capped(page.unread_reviews);
+                    view.notice_once(REVIEW_COMMENTS_CAPPED_GROUP, line, cx);
+                }
+                match view.model.apply_comments(generation, outcome) {
+                    Ok(refusals) => refusals
+                        .into_iter()
+                        .for_each(|(summary, refusal)| view.report(summary, &refusal, cx)),
+                    Err(error) => view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx),
+                }
             },
         );
     }
@@ -1909,6 +1927,7 @@ impl ReviewView {
             ReviewAction::SaveDraftComment => self.save_draft_comment(false, cx),
             ReviewAction::DiscardUnsentText => {
                 self.confirming_discard = false;
+                self.given_up_texts = self.typed_texts();
                 cx.emit(ReviewEvent::Discarded);
                 cx.notify();
             }

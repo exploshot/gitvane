@@ -25,6 +25,7 @@ open = { workspace = true }
 qrcodegen = { workspace = true }
 review-analysis = { workspace = true }
 semver = { workspace = true }
+rustix = { workspace = true, features = ["fs", "process"] }
 providers = { workspace = true }
 tracing = { workspace = true }
 providers-remote = { workspace = true }

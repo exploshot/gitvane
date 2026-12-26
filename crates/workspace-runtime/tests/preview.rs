@@ -762,6 +762,7 @@ struct FakeLauncher {
     recovered_with_snapshot: Mutex<Vec<bool>>,
     record_ownership: AtomicBool,
     gate: Option<Arc<LaunchGate>>,
+    install_fails: bool,
 }
 
 impl FakeLauncher {
@@ -775,6 +776,7 @@ impl FakeLauncher {
             recovered_with_snapshot: Mutex::new(Vec::new()),
             record_ownership: AtomicBool::new(false),
             gate: None,
+            install_fails: false,
         }
     }
 
@@ -801,8 +803,16 @@ impl PreviewGuestLauncher for FakeLauncher {
             start,
             readiness,
             limits,
+            failed_output,
             ..
         } = request;
+        if self.install_fails {
+            failed_output(b"npm ERR! missing".to_vec());
+            return Err(shared_errors::Error::MicroVmRefused {
+                stage: shared_errors::MicroVmStage::Stream,
+                reason: shared_errors::MicroVmRefusal::PreviewInstallFailed,
+            });
+        }
         if self.record_ownership.load(Ordering::SeqCst) {
             let root = snapshot_path.parent().expect("snapshot root");
             let ownership = agents::microvm::preview::PreviewVmOwnership {
@@ -1106,6 +1116,21 @@ async fn preview_launch_receives_authorized_image_toolchain_commands_and_limits(
         assert_eq!(launches[0].limits, PreviewGuestLimits::default());
     }
     fixture.service.stop(fixture.identity, generation).expect("stop");
+}
+
+#[tokio::test]
+async fn a_failed_install_is_named_and_keeps_its_log() {
+    let mut fake = FakeLauncher::new();
+    fake.install_fails = true;
+    let fixture = launch_fixture(Arc::new(fake), Arc::new(FakeClock::new()));
+    fixture.service.start(fixture.request.clone()).await.expect_err("the install fails");
+    let PreviewSessionOutcome::Session(session) =
+        fixture.service.session(fixture.identity).expect("session")
+    else {
+        panic!("session unavailable");
+    };
+    assert_eq!(session.failure, Some(shared_types::preview::PreviewFailure::Install));
+    assert_eq!(session.logs, b"npm ERR! missing");
 }
 
 #[tokio::test]

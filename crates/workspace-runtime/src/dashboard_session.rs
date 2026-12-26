@@ -27,7 +27,10 @@ use crate::explain_answers::{ExplainAnswers, ForgottenAnswers};
 use crate::grant_restoration::{EntryRestoration, GrantRestoration};
 use crate::graph_cache::GraphCacheService;
 use crate::history_index::HistoryIndexService;
-use crate::jobs::{GitScheduler, JobContext, JobLane, MutationInterruption, cancelled_progress_at};
+use crate::jobs::{
+    GitScheduler, JobContext, JobLane, MutationInterruption, cancelled_progress_at,
+    mutation_submission_job, named_job_for_scope,
+};
 use crate::lease_gate::LeaseMutationAdmission;
 use crate::lfs_files::ask_for_left_files;
 use crate::mutations::{
@@ -308,6 +311,7 @@ impl DashboardSession {
             ))),
             review_store: Some(crate::reads::ReviewStoreSource::ready(Arc::clone(&store))),
             code_index: None,
+            history_hits: None,
         };
         let watches = RepositoryWatchHub::new(runtime);
         let statuses = Arc::new(StatusCoalescer::default());
@@ -806,6 +810,25 @@ impl DashboardSession {
             return self.reopen.read(endpoint, operation, JobLane::Interactive).await;
         }
         self.execute_local_read(path, operation, job, self.services.clone()).await
+    }
+
+    pub async fn search_history(
+        &self,
+        path: PathBuf,
+        request: shared_types::HistorySearchRequest,
+        found: crate::reads::HistoryHits,
+    ) -> Result<shared_types::HistorySearchOutcome> {
+        let operation = ReadOperation::HistorySearch { request };
+        let result = match remote_endpoint(&path) {
+            Some(_) => self.read(path, operation).await,
+            None => {
+                let services = ReadServices { history_hits: Some(found), ..self.services.clone() };
+                let job = named_job_for_scope(operation.command_name(), &path)?;
+                let unshared = Some(mutation_submission_job(job)?);
+                self.execute_local_read(path, operation, unshared, services).await
+            }
+        };
+        result?.into_history_search()
     }
 
     pub async fn read_from_remote(

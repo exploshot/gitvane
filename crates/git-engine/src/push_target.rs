@@ -1,11 +1,16 @@
 use git2::{Config, ErrorCode, Repository};
 use shared_errors::Error;
-use shared_types::{PushRefspecRequest, branch_push_ref};
+use shared_types::{PushRefspecRequest, branch_push_ref, default_remote_name};
 
 use crate::{
-    GitEnvironmentPolicy, credentials::RemoteIntent, git_environment::optional_config,
-    pull::branch_upstream_config, ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
-    remotes::effective_remote_url, repository::git_err,
+    GitEnvironmentPolicy,
+    credentials::RemoteIntent,
+    git_environment::optional_config,
+    pull::branch_upstream_config,
+    pull_request_branch::NO_PUSH_REMOTE,
+    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
+    remotes::{effective_remote_url, effective_remotes},
+    repository::git_err,
 };
 
 const PUSH: &str = "push";
@@ -13,6 +18,7 @@ const PUSH_DEFAULT_CONFIG: &str = "push.default";
 const PUSH_DEFAULT_REMOTE_CONFIG: &str = "remote.pushDefault";
 const BRANCH_CONFIG_PREFIX: &str = "branch.";
 const PUSH_REMOTE_CONFIG_SUFFIX: &str = ".pushRemote";
+const RECORDED_PUSH_REF_SUFFIX: &str = ".gitvanePushRef";
 const REMOTE_CONFIG_PREFIX: &str = "remote.";
 const REMOTE_PUSH_CONFIG_SUFFIX: &str = ".push";
 const REMOTE_MIRROR_CONFIG_SUFFIX: &str = ".mirror";
@@ -24,9 +30,12 @@ const CURRENT: &str = "current";
 const NOTHING: &str = "nothing";
 const DETACHED_HEAD: &str = "push needs a branch: HEAD is detached";
 const INVALID_BRANCH_NAME: &str = "push branch name is not a valid local branch";
-const UNBORN_HEAD: &str = "push needs a branch: HEAD is unborn";
+const UNBORN_HEAD: &str = "there is nothing to push yet: make the first commit";
 pub(crate) const DEFAULT_REMOTE: &str = "origin";
-const NO_PUBLISH_REMOTE: &str = "no remote resolves for this branch: set branch pushRemote, remote.pushDefault, the branch remote, or add a remote named origin";
+const NO_PUSH_SOURCE: &str = "GitVane cannot tell where the source branch of this pull request is, \
+     so it does not push it; name a remote to push it elsewhere";
+const NO_PUBLISH_REMOTE: &str =
+    "no remote to push this branch to: add a remote, or name one for this branch";
 
 pub fn push_address_digest(
     repo_path: &str,
@@ -48,40 +57,10 @@ pub fn publish_push_target(
 ) -> Result<PushRefspecRequest, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
     let config = repo.config().map_err(|error| git_err(PUSH, error))?;
-    let (branch_ref, branch) = current_branch(&repo)?;
+    let (_, branch) = current_branch(&repo)?;
     let upstream = branch_upstream_config(&config, &branch)?;
-    let upstream_remote = upstream.as_ref().map(|(remote, _)| remote.clone());
-    let (remote_name, tracked) = match remote_name {
-        Some(remote) => (remote.to_owned(), None),
-        None => {
-            let resolved = match push_remote(&config, &branch, upstream_remote)? {
-                Some(remote) => remote,
-                None => default_remote(&repo)?,
-            };
-            let tracked = upstream
-                .as_ref()
-                .map(|(remote, merge_ref)| {
-                    upstream_branch_name(&branch, remote, merge_ref)
-                        .map(|tracked_branch| (remote.as_str(), tracked_branch))
-                })
-                .transpose()?;
-            (resolved, tracked)
-        }
-    };
-    reject_mapped_push(&config, &remote_name)?;
-    let push_default = optional_config(config.get_string(PUSH_DEFAULT_CONFIG), PUSH)?;
-    let destination_branch =
-        destination_branch(push_default.as_deref(), &branch, &remote_name, tracked, true)?;
-    Ok(PushRefspecRequest {
-        expected_local_oid: None,
-        remote_name,
-        source_branch: branch_ref,
-        destination_branch: branch_push_ref(&destination_branch),
-        expected_remote_oid: None,
-        skip_lfs_push: false,
-        no_verify: false,
-        lfs_allowed: Vec::new(),
-    })
+    let choice = TargetChoice { explicit: remote_name, remembered: None, publish: true };
+    push_target(&repo, &config, &branch, upstream, choice)
 }
 
 fn upstream_branch_name<'a>(
@@ -110,9 +89,10 @@ fn destination_branch(
             Some((remote, upstream_branch))
                 if !publish && remote == remote_name && upstream_branch != branch =>
             {
-                Err(validation(format!(
-                    "branch {branch} tracks {upstream_branch}; push.default=simple refuses the name mismatch"
-                )))
+                Err(Error::PushNameMismatch {
+                    branch: branch.to_owned(),
+                    upstream_branch: upstream_branch.to_owned(),
+                })
             }
             _ => Ok(branch.to_owned()),
         },
@@ -144,13 +124,10 @@ fn current_branch(repo: &Repository) -> Result<(String, String), Error> {
     Ok((branch_ref.to_owned(), branch.to_owned()))
 }
 
-fn default_remote(repo: &Repository) -> Result<String, Error> {
-    let remotes = repo.remotes().map_err(|err| git_err(PUSH, err))?;
-    if remotes.iter_bytes().any(|name| name == DEFAULT_REMOTE.as_bytes()) {
-        Ok(DEFAULT_REMOTE.to_owned())
-    } else {
-        Err(validation(NO_PUBLISH_REMOTE.to_owned()))
-    }
+fn default_remote(repo: &Repository, remembered: Option<&str>) -> Result<String, Error> {
+    default_remote_name(&effective_remotes(repo)?, remembered)
+        .map(str::to_owned)
+        .ok_or_else(|| validation(NO_PUBLISH_REMOTE.to_owned()))
 }
 
 pub fn configured_push_target(
@@ -159,28 +136,96 @@ pub fn configured_push_target(
 ) -> Result<PushRefspecRequest, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
     let config = repo.config().map_err(|error| git_err(PUSH, error))?;
-    let (branch_ref, branch) = current_branch(&repo)?;
-    let (branch_ref, branch) = (branch_ref.as_str(), branch.as_str());
-    let Some((upstream_remote, merge_ref)) = branch_upstream_config(&config, branch)? else {
+    let (_, branch) = current_branch(&repo)?;
+    let Some(upstream) = branch_upstream_config(&config, &branch)? else {
         return Err(validation(format!("branch {branch} has no configured upstream")));
     };
-    let upstream_branch = upstream_branch_name(branch, &upstream_remote, &merge_ref)?;
-    let remote_name = push_remote(&config, branch, Some(upstream_remote.clone()))?
-        .ok_or_else(|| validation(NO_PUBLISH_REMOTE.to_owned()))?;
-    reject_mapped_push(&config, &remote_name)?;
+    let choice = TargetChoice { explicit: None, remembered: None, publish: false };
+    push_target(&repo, &config, &branch, Some(upstream), choice)
+}
+
+pub fn branch_push_target(
+    repo_path: &str,
+    branch: Option<&str>,
+    remembered: Option<&str>,
+    environment: GitEnvironmentPolicy,
+) -> Result<PushRefspecRequest, Error> {
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    let config = repo.config().map_err(|error| git_err(PUSH, error))?;
+    let branch = match branch {
+        Some(branch) => branch.to_owned(),
+        None => current_branch(&repo)?.1,
+    };
+    let upstream = branch_upstream_config(&config, &branch)?;
+    let publish = upstream.is_none();
+    let choice = TargetChoice { explicit: None, remembered, publish };
+    push_target(&repo, &config, &branch, upstream, choice)
+}
+
+struct TargetChoice<'a> {
+    explicit: Option<&'a str>,
+    remembered: Option<&'a str>,
+    publish: bool,
+}
+
+fn push_target(
+    repo: &Repository,
+    config: &Config,
+    branch: &str,
+    upstream: Option<(String, String)>,
+    TargetChoice { explicit, remembered, publish }: TargetChoice<'_>,
+) -> Result<PushRefspecRequest, Error> {
+    let remote_name = match explicit {
+        Some(remote) => remote.to_owned(),
+        None => {
+            let upstream_remote = upstream.as_ref().map(|(remote, _)| remote.clone());
+            match push_remote(config, branch, upstream_remote)? {
+                Some(remote) => remote,
+                None => default_remote(repo, remembered)?,
+            }
+        }
+    };
+    let tracked = match (explicit, &upstream) {
+        (None, Some((remote, merge_ref))) => Some((
+            remote.as_str(),
+            upstream_branch_name(branch, remote, merge_ref)?,
+            merge_ref.as_str(),
+        )),
+        _ => None,
+    };
+    reject_mapped_push(config, &remote_name)?;
     let push_default = optional_config(config.get_string(PUSH_DEFAULT_CONFIG), PUSH)?;
-    let destination_branch = destination_branch(
-        push_default.as_deref(),
-        branch,
-        &remote_name,
-        Some((&upstream_remote, upstream_branch)),
-        false,
-    )?;
+    let branch_value = |suffix: &str| {
+        let key = format!("{BRANCH_CONFIG_PREFIX}{branch}{suffix}");
+        optional_config(config.get_string(&key), PUSH)
+    };
+    let recorded = match tracked {
+        Some((remote, upstream_branch, merge_ref))
+            if !publish
+                && remote == remote_name
+                && matches!(push_default.as_deref(), None | Some(SIMPLE))
+                && branch_value(PUSH_REMOTE_CONFIG_SUFFIX)?.is_some()
+                && branch_value(RECORDED_PUSH_REF_SUFFIX)?.as_deref() == Some(merge_ref) =>
+        {
+            Some(upstream_branch)
+        }
+        _ => None,
+    };
+    let destination = match recorded {
+        Some(upstream_branch) => upstream_branch.to_owned(),
+        None => destination_branch(
+            push_default.as_deref(),
+            branch,
+            &remote_name,
+            tracked.map(|(remote, upstream_branch, _)| (remote, upstream_branch)),
+            publish,
+        )?,
+    };
     Ok(PushRefspecRequest {
         expected_local_oid: None,
         remote_name,
-        source_branch: branch_ref.to_owned(),
-        destination_branch: branch_push_ref(&destination_branch),
+        source_branch: format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"),
+        destination_branch: branch_push_ref(&destination),
         expected_remote_oid: None,
         skip_lfs_push: false,
         no_verify: false,
@@ -223,6 +268,9 @@ fn push_remote(
 ) -> Result<Option<String>, Error> {
     let branch_key = format!("{BRANCH_CONFIG_PREFIX}{branch}{PUSH_REMOTE_CONFIG_SUFFIX}");
     if let Some(remote) = optional_config(config.get_string(&branch_key), PUSH)? {
+        if remote == NO_PUSH_REMOTE {
+            return Err(validation(NO_PUSH_SOURCE.to_owned()));
+        }
         return Ok(Some(remote));
     }
     match optional_config(config.get_string(PUSH_DEFAULT_REMOTE_CONFIG), PUSH)? {

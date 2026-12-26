@@ -22,7 +22,7 @@ pub use config::{
 pub use parser::parse_issue_preview;
 pub use writes::{
     MAX_COMMENT_BYTES, MAX_WRITE_DESCRIPTION_BYTES, STATE_NOT_ADMITTED, WRITE_REJECTED,
-    parse_state_names, validate_comment,
+    creation_body, parse_state_options, validate_comment,
 };
 
 use crate::contract::auth::ApiToken;
@@ -354,6 +354,16 @@ impl TrackerClient {
         Ok(Self { connection, token, client, assets, asset_generation })
     }
 
+    pub fn trusting(mut self, roots: TrackerTrustRoots) -> Result<Self> {
+        if !roots.certificates.is_empty() {
+            self.client = transport_builder()
+                .tls_certs_merge(roots.certificates)
+                .build()
+                .map_err(|_| failure("could not initialize issue tracker transport"))?;
+        }
+        Ok(self)
+    }
+
     pub fn from_keychain(connection: &TrackerConnection) -> Result<Option<Self>> {
         let connection = ValidatedTrackerConnection::new(connection)?;
         OsTrackerCredentialStore
@@ -386,11 +396,14 @@ impl TrackerClient {
                     issue_id: issue_id.to_owned(),
                 });
             }
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            StatusCode::UNAUTHORIZED => {
                 return Ok(TrackerIssueOutcome::SignInRequired {
                     connection_id: self.connection.connection().connection_id.clone(),
                     issue_id: issue_id.to_owned(),
                 });
+            }
+            StatusCode::FORBIDDEN => {
+                return Ok(self.unavailable(issue_id, TrackerUnavailableReason::PermissionDenied));
             }
             StatusCode::TOO_MANY_REQUESTS => {
                 return Ok(self.unavailable(
@@ -551,7 +564,10 @@ impl TrackerClient {
             .map_err(|_| failure("could not reach issue tracker"))?;
         match response.status() {
             StatusCode::OK => {}
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            StatusCode::FORBIDDEN => {
+                return Err(Error::ProviderPermissionDenied { provider: PROVIDER.to_owned() });
+            }
+            StatusCode::UNAUTHORIZED => {
                 return Err(Error::Authentication {
                     host: self.connection.host()?,
                     username: None,

@@ -7,6 +7,8 @@ pub const OPS_SKIP: &str = "Skip";
 pub const OPS_FORGET: &str = "Forget the sequence";
 pub const OPS_ABORT: &str = "Abort";
 pub const OPS_CONFLICTS: &str = "Conflicts";
+pub const CONFLICT_CHOICES_UNREAD: &str = "Could not bring back the conflict choices";
+pub const CONFLICT_CHOICES_UNSAVED: &str = "Could not keep the conflict choices";
 pub const OPS_CLOSE: &str = "Close";
 pub const OPS_CONFIRM: &str = "Confirm";
 pub const OPS_UNDO: &str = "Undo";
@@ -64,7 +66,13 @@ pub const ABORT_KEPT_HEAD: &str =
 pub const RECOVERIES_LOAD_FAILED: &str = "Could not load paused rebases";
 pub const CONFLICTS_LOAD_FAILED: &str = "Could not load the conflicts";
 pub const CONFLICTS_RESOLVE_FAILED: &str = "Could not resolve the conflicts";
-pub const REBASE_PAUSED: &str = "Rebase paused; resolve it from the rebase recoveries";
+pub const REBASE_PAUSED: &str =
+    "Rebase stopped to edit a commit: make your changes, amend or commit, then press Continue";
+pub const CONFLICT_MARKERS_TITLE: &str = "Conflict markers are still there";
+pub const CONFLICT_MARKERS_WARNING: &str =
+    "These files still contain conflict marker lines. Go on only if they belong there.";
+pub const CONFLICT_MARKERS_CONFIRM: &str = "Keep the markers";
+pub const CONFLICT_MARKERS_SUBJECT: &str = "Files with marker lines";
 pub const INTEGRATION_CONFLICTED: &str = "Stopped on conflicts";
 pub const INTEGRATION_APPLIED: &str = "Branches integrated";
 
@@ -91,6 +99,21 @@ pub const CONFLICT_OURS: &str = "Ours";
 pub const CONFLICT_THEIRS: &str = "Theirs";
 pub const CONFLICT_RESULT: &str = "Result";
 pub const CONFLICT_UNDECIDED: &str = "Choose a side";
+const BYTES_PER_MIB: u64 = 1024 * 1024;
+
+pub fn conflict_large_file(bytes: u64) -> String {
+    format!("Large file, {} MiB: take ours or theirs", bytes.div_ceil(BYTES_PER_MIB))
+}
+
+pub fn conflict_submodule(oid: &str) -> String {
+    let short: String = crate::model::short_oid(oid);
+    format!("Submodule at {short}")
+}
+
+pub fn conflict_unreadable(reason: &str) -> String {
+    format!("Cannot be resolved here: {reason}")
+}
+
 pub const CONFLICT_BINARY: &str = "Binary or non-text content";
 pub const CONFLICT_ABSENT: &str = "Absent on this side";
 pub const CONFLICT_SIDES_UNVERIFIED: &str =

@@ -977,7 +977,7 @@ async fn disconnect_after_mutation_admission_reports_unknown_and_retains_worker(
 }
 
 #[tokio::test(start_paused = true)]
-async fn mutation_timeout_reports_unknown_without_replaying_or_freeing_worker() -> TestResult {
+async fn a_mutation_outlasts_the_request_timeout_while_the_connection_is_alive() -> TestResult {
     let state = Arc::new(State::default());
     let (client, task) = connect(server(Arc::clone(&state), limits())?).await?;
     let client = Arc::new(client);
@@ -986,19 +986,19 @@ async fn mutation_timeout_reports_unknown_without_replaying_or_freeing_worker() 
         caller.request(grant()?, Operation::HeldMutation { value: 31 }).await
     });
     count(&state.started, 1).await?;
-    for _ in 0..31 {
+    for _ in 0..90 {
         tokio::time::advance(Duration::from_secs(1)).await;
         for _ in 0..10 {
             tokio::task::yield_now().await;
         }
     }
-    assert_unknown(timeout(WAIT, request).await???);
-    assert_eq!(state.finished.load(Ordering::SeqCst), 0);
-    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    assert!(!request.is_finished());
+    assert_eq!(state.cancelled.load(Ordering::SeqCst), 0);
     state.release.notify_waiters();
-    count(&state.finished, 1).await?;
+    assert_eq!(value(timeout(WAIT, request).await???)?, 31);
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
     client.close().await?;
-    let _connection_result = timeout(WAIT, task).await??;
+    timeout(WAIT, task).await???;
     Ok(())
 }
 

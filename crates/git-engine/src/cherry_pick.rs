@@ -1,19 +1,18 @@
-use git2::{Oid, Repository, RepositoryState, Status, StatusOptions};
+use git2::{Oid, Repository, RepositoryState};
 use shared_errors::Error;
 use shared_types::{CherryPickOutcome, CommitOutcome};
 
 use crate::commit_writer::{
     CleanUp, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource, RawIdentity, commit_index,
 };
-use crate::external_filter::filtered_statuses;
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::open_change::OpenChange;
 use crate::operation_state::SequencerFiles;
 use crate::programs::hooks::HookName;
 use crate::repository::{git_err, open_repository};
 use crate::sequence_state::{
-    PendingSequence, pending_sequence, refuse_open_sequence, repository_operation_in_progress,
-    sequence_head_moved,
+    PendingSequence, changes_in_the_way, pending_sequence, refuse_open_sequence,
+    repository_operation_in_progress, sequence_head_moved,
 };
 use crate::sequencer::{SequenceKind, SequenceProgress, StepAction, pick_todo_line, replay_author};
 
@@ -23,7 +22,6 @@ const INVALID_REVISION: &str = "cherry-pick revision is invalid";
 const MERGE_UNSUPPORTED: &str = "cherry-pick requires a non-merge commit";
 const ACTIVE_OPERATION: &str = "repository has an operation in progress";
 const UNBORN_HEAD: &str = "cherry-pick requires a committed HEAD";
-const DIRTY_WORKTREE: &str = "cherry-pick requires a clean index and working tree";
 const MISSING_IDENTITY: &str = "cherry-pick requires a configured committer identity";
 const NO_ACTIVE_CHERRY_PICK: &str = "no paused cherry-pick is recoverable in this repository";
 const NO_OPEN_SEQUENCE: &str = "no cherry-pick or revert sequence is waiting in this repository";
@@ -51,7 +49,10 @@ pub fn cherry_pick_commits(
     }
     head_outcome(&repo)?;
     let commits = resolve_commits(&repo, revisions)?;
-    require_clean_worktree(&repo)?;
+    let picked: Vec<(Oid, usize)> = commits.iter().map(|commit| (*commit, 0)).collect();
+    if let Some(reason) = changes_in_the_way(&repo, &picked)? {
+        return Err(Error::Validation { reason });
+    }
     require_identity(&repo, environment)?;
     let multi = commits.len() > 1;
     let outcome = run_sequence(&repo, environment, commits, multi)?;
@@ -383,17 +384,6 @@ fn head_oid(repo: &Repository) -> Result<Oid, Error> {
         .and_then(|head| head.peel_to_commit())
         .map(|commit| commit.id())
         .map_err(|error| git_err(OPERATION, error))
-}
-
-fn require_clean_worktree(repo: &Repository) -> Result<(), Error> {
-    let mut options = StatusOptions::new();
-    options.include_untracked(false).include_ignored(false).update_index(false);
-    crate::tree_switch::index_of_present_files(repo)?;
-    let statuses = filtered_statuses(repo, OPERATION, &mut options)?;
-    if statuses.iter().any(|entry| entry.status() != Status::CURRENT) {
-        return Err(validation_error(DIRTY_WORKTREE));
-    }
-    Ok(())
 }
 
 fn require_identity(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<(), Error> {

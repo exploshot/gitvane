@@ -151,6 +151,7 @@ pub fn resolve_merge_base(
     for oid in [base_oid, head_oid] {
         repo.find_commit(oid).map_err(|error| missing(oid.to_string(), error))?;
     }
+    crate::partial_history::require_common_history(&repo, base_oid, head_oid)?;
     repo.merge_base(base_oid, head_oid)
         .map(|oid| oid.to_string())
         .map_err(|error| missing(format!("{base_oid}...{head_oid}"), error))

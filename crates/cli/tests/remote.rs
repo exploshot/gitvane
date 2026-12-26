@@ -406,7 +406,7 @@ fn remote_add_local_and_worktree_names_match_git() {
         let expected = git_in(&stock.path, &arguments);
         let observed = gv_in(&actual.path, arguments);
         assert_eq!(expected.status.code(), Some(3));
-        assert_eq!(observed.status.code(), expected.status.code());
+        assert_eq!(observed.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_INTERNAL)));
         assert_eq!(observed.stderr, expected.stderr);
         assert_eq!(config_and_tracking(&actual.path), config_and_tracking(&stock.path));
         assert_eq!(std::fs::read(actual.repo.path().join("config.worktree")).ok(), worktree_config);
@@ -462,7 +462,7 @@ fn remote_add_ignores_global_name_like_git() {
 }
 
 #[test]
-fn remote_show_network_failure_keeps_git_exit_status() {
+fn remote_show_network_failure_reports_the_git_exit_status_in_json() {
     let fixture = common::repository();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("git://{}/missing.git", listener.local_addr().unwrap());
@@ -471,8 +471,11 @@ fn remote_show_network_failure_keeps_git_exit_status() {
     let expected = git_in(&fixture.path, &["remote", "show", "origin"]);
     let observed = gv_in(&fixture.path, ["remote", "show", "origin"]);
     assert_eq!(expected.status.code(), Some(128));
-    assert_eq!(observed.status.code(), expected.status.code());
+    assert_eq!(observed.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_INTERNAL)));
     assert!(!observed.stderr.is_empty());
+    let (exit, reply) = json_in(&fixture.path, ["remote", "show", "origin"]);
+    assert_eq!(exit, i32::from(gitvane_cli::reply::EXIT_INTERNAL));
+    assert_eq!(reply["gitExitCode"], 128);
 }
 
 #[test]

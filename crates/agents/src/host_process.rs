@@ -19,6 +19,10 @@ const HOST_PROCESS_GROUP_STOP_OPERATION: &str = "host_process_group_stop";
 const HOST_GROUP_KILL_BOUND: Duration = Duration::from_secs(2);
 #[cfg(target_os = "linux")]
 const HOST_STAT_THREAD_COUNT_INDEX: usize = 17;
+#[cfg(target_os = "macos")]
+const HOST_GROUP_MEMBERS_MAX: usize = 4_096;
+#[cfg(target_os = "macos")]
+const HOST_PROCESS_ARGUMENTS_MAX_BYTES: usize = 1_048_576;
 const HOST_GROUP_POLL_INTERVAL: Duration = Duration::from_millis(200);
 const HOST_RUN_SPAWNER_NAME: &str = "gitvane-host-run-spawner";
 
@@ -196,20 +200,9 @@ pub fn group_is_empty(group: Pid) -> Result<bool> {
 
 #[cfg(target_os = "linux")]
 fn group_has_no_live_members(group: Pid) -> Result<bool> {
-    let entries = std::fs::read_dir("/proc")
-        .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))?;
-    let mut seen = false;
-    for entry in entries {
-        let entry = entry.map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))?;
-        let Ok(process) = entry.file_name().to_string_lossy().parse::<i32>() else {
-            continue;
-        };
-        match rustix::process::getpgid(Pid::from_raw(process)) {
-            Ok(member) if member == group => seen = true,
-            Ok(_) | Err(rustix::io::Errno::SRCH | rustix::io::Errno::PERM) => continue,
-            Err(error) => return Err(fault(HOST_PROCESS_GROUP_STOP_OPERATION, error)),
-        }
-        let stat = match std::fs::read_to_string(entry.path().join("stat")) {
+    let members = group_members(group)?;
+    for process in &members {
+        let stat = match std::fs::read_to_string(format!("/proc/{process}/stat")) {
             Ok(stat) => stat,
             Err(error) if matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => {
                 continue;
@@ -235,7 +228,66 @@ fn group_has_no_live_members(group: Pid) -> Result<bool> {
             return Ok(false);
         }
     }
-    Ok(seen)
+    Ok(!members.is_empty())
+}
+
+#[cfg(target_os = "linux")]
+fn group_members(group: Pid) -> Result<Vec<i32>> {
+    let entries = std::fs::read_dir("/proc")
+        .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))?;
+    let mut members = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))?;
+        let Ok(process) = entry.file_name().to_string_lossy().parse::<i32>() else {
+            continue;
+        };
+        match rustix::process::getpgid(Pid::from_raw(process)) {
+            Ok(member) if member == group => members.push(process),
+            Ok(_) | Err(rustix::io::Errno::SRCH | rustix::io::Errno::PERM) => {}
+            Err(error) => return Err(fault(HOST_PROCESS_GROUP_STOP_OPERATION, error)),
+        }
+    }
+    Ok(members)
+}
+
+#[cfg(target_os = "macos")]
+fn group_members(group: Pid) -> Result<Vec<i32>> {
+    let mut members = vec![0_i32; HOST_GROUP_MEMBERS_MAX];
+    let size = std::mem::size_of_val(members.as_slice()) as libc::c_int;
+    let listed = unsafe {
+        libc::proc_listpgrppids(group.as_raw_nonzero().get(), members.as_mut_ptr().cast(), size)
+    };
+    let listed = usize::try_from(listed)
+        .map_err(|_| fault(HOST_PROCESS_GROUP_STOP_OPERATION, std::io::Error::last_os_error()))?;
+    members.truncate(listed);
+    Ok(members)
+}
+
+#[cfg(target_os = "linux")]
+fn process_environment(process: i32) -> std::io::Result<Vec<u8>> {
+    std::fs::read(format!("/proc/{process}/environ"))
+}
+
+#[cfg(target_os = "macos")]
+fn process_environment(process: i32) -> std::io::Result<Vec<u8>> {
+    let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, process];
+    let mut arguments = vec![0_u8; HOST_PROCESS_ARGUMENTS_MAX_BYTES];
+    let mut size = arguments.len();
+    let status = unsafe {
+        libc::sysctl(
+            name.as_mut_ptr(),
+            name.len() as libc::c_uint,
+            arguments.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if status != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    arguments.truncate(size);
+    Ok(arguments)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -289,6 +341,31 @@ pub(crate) async fn group_settled(group: Pid) -> Result<bool> {
     tokio::task::spawn_blocking(move || group_is_empty(group))
         .await
         .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))?
+}
+
+pub(crate) async fn end_leftover_group(
+    group: Pid,
+    marker: String,
+    grace: Duration,
+) -> Result<Option<bool>> {
+    if group_settled(group).await? {
+        return Ok(Some(false));
+    }
+    let members = group_members(group)?;
+    if members.is_empty() && group_settled(group).await? {
+        return Ok(Some(false));
+    }
+    let ours = group != rustix::process::getpgrp()
+        && members.iter().any(|member| {
+            process_environment(*member).is_ok_and(|environment| {
+                environment.split(|byte| *byte == 0).any(|entry| entry == marker.as_bytes())
+            })
+        });
+    if !ours {
+        let detail = format!("processes {members:?} still run and may not belong to the run");
+        return Err(fault(HOST_PROCESS_GROUP_STOP_OPERATION, detail));
+    }
+    Ok(terminate_group(group, None, grace).await?.then_some(true))
 }
 
 pub(crate) async fn stop_orphaned_process_group(group: Pid, grace: Duration) -> Result<bool> {

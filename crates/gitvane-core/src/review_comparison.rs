@@ -113,5 +113,6 @@ fn provider_file_of(file: LocalReviewFile) -> Result<ProviderChangedFile> {
         binary: None,
         patch: None,
         blob_oid: None,
+        patch_gap: None,
     })
 }

@@ -13,6 +13,14 @@ pub const TERMINAL_DIRECTORY_UNAVAILABLE: &str = "This folder is no longer avail
 pub const TERMINAL_PTY_FAILED: &str = "Could not open a pseudo terminal";
 pub const TERMINAL_SPAWN_FAILED: &str = "Could not start the shell";
 pub const TERMINAL_ENDED: &str = "The shell in this tab has ended";
+pub const TERMINAL_ENDED_AT_ONCE: &str = "The shell ended at once";
+
+pub fn terminal_end_line(at_once: bool, how: String) -> String {
+    match at_once {
+        true => format!("{TERMINAL_ENDED_AT_ONCE}. {how}"),
+        false => how,
+    }
+}
 pub const TERMINAL_INPUT_QUEUE_FULL: &str = "Too much typed input is still being sent";
 pub const TERMINAL_SEARCH_INVALID: &str = "That search could not be run";
 pub const TERMINAL_INVALID_GRID_SIZE: &str = "The terminal panel size is not usable";

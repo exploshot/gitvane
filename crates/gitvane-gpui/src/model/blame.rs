@@ -68,10 +68,14 @@ fn heat_of(timestamp: i64, now: i64) -> f32 {
 }
 
 fn commit_of(line: &FileBlameLine, now: i64) -> Result<BlameCommit> {
+    let author = match line.before_history {
+        true => copy::BLAME_BEFORE_HISTORY,
+        false => &line.author,
+    };
     Ok(BlameCommit {
         sha: line.sha.clone(),
         short: SharedString::from(super::rebase::short_oid(&line.sha)),
-        author: SharedString::from(line.author.clone()),
+        author: SharedString::from(author.to_owned()),
         email: SharedString::from(line.author_email.clone()),
         initials: SharedString::from(initials(&line.author)),
         age: SharedString::from(relative_short(line.timestamp, now)),

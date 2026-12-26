@@ -16,11 +16,12 @@ use crate::copy;
 use crate::element_ids::{
     AGENT_MAP_CONSOLE_ID, AGENT_MAP_OPEN_RUN_ID, AGENT_RUN_ARTIFACT_LOAD_MORE_ID,
     AGENT_RUN_CHANGE_AGENT_ACCESS_ID, AGENT_RUN_CONFIRMATION, AGENT_RUN_CONSOLE_ID,
-    AGENT_RUN_CONSOLE_SELECTOR, AGENT_RUN_FOLLOW_ID, AGENT_RUN_HISTORY_LOAD_MORE_ID,
-    AGENT_RUN_INSPECTOR_ID, AGENT_RUN_INSPECTOR_SELECTOR, AGENT_RUN_MISSING_SELECTOR,
-    AGENT_RUN_OPEN_FLOW_ID, AGENT_RUN_OPEN_WORKTREE_ID, AGENT_RUNS_EMPTY_SELECTOR,
-    agent_run_artifact_id, agent_run_console_tab_id, agent_run_detail_tab_id, agent_run_toolbar_id,
-    agent_tool_call_allow_id, agent_tool_call_deny_id,
+    AGENT_RUN_CONSOLE_SELECTOR, AGENT_RUN_EARLIER_ID, AGENT_RUN_FOLLOW_ID,
+    AGENT_RUN_HISTORY_LOAD_MORE_ID, AGENT_RUN_INSPECTOR_ID, AGENT_RUN_INSPECTOR_SELECTOR,
+    AGENT_RUN_MISSING_SELECTOR, AGENT_RUN_OPEN_FLOW_ID, AGENT_RUN_OPEN_WORKTREE_ID,
+    AGENT_RUNS_EMPTY_SELECTOR, agent_run_artifact_id, agent_run_console_tab_id,
+    agent_run_detail_tab_id, agent_run_toolbar_id, agent_tool_call_allow_id,
+    agent_tool_call_deny_id,
 };
 use crate::messages::escape_control;
 use crate::model::{
@@ -151,6 +152,16 @@ fn facts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
             });
             inspector_field_row(label, value, open)
         }
+        copy::AGENT_RUN_FACT_EARLIER => {
+            let open = model.earlier_run().map(|earlier| {
+                secondary_button(
+                    AGENT_RUN_EARLIER_ID,
+                    copy::AGENT_RUNS_OPEN_RUN,
+                    action_click(on_action, AgentRunAction::Select(earlier)),
+                )
+            });
+            inspector_field_row(label, value, open)
+        }
         copy::AGENT_RUN_FACT_FLOW => {
             let open = model.flow_link().map(|_| {
                 secondary_button(
@@ -241,7 +252,7 @@ fn console_lines(model: &AgentRunsModel) -> Vec<LogLine> {
 }
 
 pub fn sync_console(model: &AgentRunsModel, list: &ListState) {
-    resize_list(list, console_lines(model).len(), theme::LOG_ROW_PX);
+    resize_list(list, console_lines(model).len(), theme::sized(theme::LOG_ROW_PX));
 }
 
 fn artifact_row(
@@ -306,7 +317,7 @@ fn console(
 ) -> Div {
     let console = model.console();
     let lines = console_lines(model);
-    resize_list(list, lines.len(), theme::LOG_ROW_PX);
+    resize_list(list, lines.len(), theme::sized(theme::LOG_ROW_PX));
     let tabs = ConsoleTab::EVERY.into_iter().map(|tab| {
         selectable_tab(
             agent_run_console_tab_id(tab),

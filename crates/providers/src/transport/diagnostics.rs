@@ -90,7 +90,9 @@ impl ConnectionFailure {
         match self {
             Self::Dns => "the provider host name could not be resolved",
             Self::Timeout => "the provider did not answer within the configured timeout",
-            Self::Trust => "the provider certificate was not trusted by the configured trust store",
+            Self::Trust => {
+                "the provider certificate was not trusted; add its CA under Trusted CA certificate (PEM)"
+            }
             Self::Proxy => "the configured proxy refused or failed the connection",
             Self::ProxyAuthentication => "the configured proxy rejected its authentication",
             Self::Routing => "the provider host could not be reached",

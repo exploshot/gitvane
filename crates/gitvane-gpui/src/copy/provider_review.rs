@@ -73,6 +73,20 @@ pub const REVIEW_TAB_FILES: &str = "Files";
 pub const REVIEW_FILES_EMPTY: &str = "This pull request changes no files";
 pub const REVIEW_SELECT_FILE: &str = "Select a file to see its changes";
 pub const REVIEW_PATCH_UNAVAILABLE: &str = "The provider did not return a patch for this file";
+pub const REVIEW_PATCH_TOO_LARGE: &str = "This change is too large: the provider sends no patch";
+pub const REVIEW_PATCH_COLLAPSED: &str = "The provider collapsed this file and sent no patch";
+pub const REVIEW_PATCH_BINARY: &str = "This is a binary file: there is no text patch";
+pub const REVIEW_PATCH_NO_TEXT: &str =
+    "No text patch: the provider counts no changed lines (binary, empty or too large)";
+pub const REVIEW_PATCH_OVER_LIMIT: &str =
+    "This diff is larger than GitVane reads, so no patch is shown";
+pub const REVIEW_WAITING: &str = "A review of this pull request is waiting in the outbox.";
+pub const REVIEW_SUBMIT_SECOND: &str = "Submit a second review";
+pub const REVIEW_KEPT: &str = "The review was not sent and stays in the outbox";
+pub const REVIEW_UNKNOWN: &str =
+    "It is not known whether the review arrived. It stays in the outbox.";
+pub const REVIEW_UNCONFIRMED: &str =
+    "The review was not confirmed as sent. Check the outbox and the pull request.";
 pub const REVIEW_PATH_CHANGE_SEPARATOR: &str = " \u{2192} ";
 pub const REVIEW_NOTICE_SEPARATOR: &str = "  ";
 pub const REVIEW_MODE_LABEL: &str = "mode ";
@@ -98,6 +112,10 @@ pub fn review_heading(number: u64, title: &str) -> String {
 
 pub fn review_footer_label(full_path: &str, number: u64) -> String {
     format!("{full_path} \u{b7} #{number}")
+}
+
+pub fn review_comments_capped(unread: usize) -> String {
+    format!("The comments of {unread} older reviews are not shown. See them on the provider's page")
 }
 
 pub fn review_files_capped(missing: Option<u64>, limit: usize) -> String {

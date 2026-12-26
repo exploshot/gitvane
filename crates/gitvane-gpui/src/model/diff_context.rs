@@ -16,6 +16,7 @@ pub enum ContextIntent {
     Less,
     Fold,
     FoldAll,
+    WholeLine { old: bool },
 }
 
 #[derive(Debug, Clone)]

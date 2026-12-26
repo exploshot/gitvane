@@ -10,17 +10,18 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     PR_PREVIEW_ALLOW_HOSTS_ID, PR_PREVIEW_APPROVE_ID, PR_PREVIEW_BASE_PANEL_SELECTOR,
-    PR_PREVIEW_BASE_SUFFIX, PR_PREVIEW_CLOSE_ID, PR_PREVIEW_CONFIGURE_ID, PR_PREVIEW_EXPORT_ID,
-    PR_PREVIEW_INSTALL_ID, PR_PREVIEW_OPEN_ID, PR_PREVIEW_PANEL_SELECTOR, PR_PREVIEW_REFRESH_ID,
-    PR_PREVIEW_START_ID, PR_PREVIEW_STOP_ID,
+    PR_PREVIEW_BASE_SUFFIX, PR_PREVIEW_BROWSER_ID, PR_PREVIEW_CHECKOUT_ID, PR_PREVIEW_CLOSE_ID,
+    PR_PREVIEW_CONFIGURE_ID, PR_PREVIEW_EXPORT_ID, PR_PREVIEW_INSTALL_ID, PR_PREVIEW_OPEN_ID,
+    PR_PREVIEW_PANEL_SELECTOR, PR_PREVIEW_REFRESH_ID, PR_PREVIEW_START_ID, PR_PREVIEW_STOP_ID,
 };
+use crate::messages::escape_control;
 use crate::model::{PreviewAction, PreviewPanelView, PreviewSide, RepositoryPullRequestsAction};
 use crate::molecules::ruled_section;
 use crate::organisms::RepositoryPullRequestsHandler;
 use crate::theme;
 
 pub(super) fn lines(rows: &[String]) -> impl Iterator<Item = Div> {
-    rows.iter().map(|row| div().child(muted_text(SharedString::from(row.clone()))))
+    rows.iter().map(|row| div().child(muted_text(SharedString::from(escape_control(row)))))
 }
 
 pub(super) fn preview_controls(
@@ -59,6 +60,18 @@ pub(super) fn preview_controls(
             PreviewAction::Configure,
         ),
         (view.can_export, PR_PREVIEW_EXPORT_ID, copy::PREVIEW_EXPORT, PreviewAction::Export),
+        (
+            view.can_use_checkout,
+            PR_PREVIEW_CHECKOUT_ID,
+            copy::PREVIEW_USE_CHECKOUT,
+            PreviewAction::UseCheckoutFile,
+        ),
+        (
+            view.can_browse,
+            PR_PREVIEW_BROWSER_ID,
+            copy::PREVIEW_OPEN_BROWSER,
+            PreviewAction::OpenBrowser,
+        ),
         (view.can_start, PR_PREVIEW_START_ID, start_label, PreviewAction::Start),
         (view.can_stop, PR_PREVIEW_STOP_ID, copy::PREVIEW_STOP, PreviewAction::Stop),
         (view.can_clean, PR_PREVIEW_STOP_ID, copy::PREVIEW_CLEAN, PreviewAction::Stop),

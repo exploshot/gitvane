@@ -17,14 +17,14 @@ use crate::element_ids::{
     WORKTREE_ACTION_FORCE, WORKTREE_ACTION_OPEN, WORKTREE_ACTION_REMOVE, WORKTREE_ACTION_REVEAL,
     WORKTREE_ACTION_STOP_AGENT, WORKTREE_CELL_PATH, WORKTREES_CLOSE_ID, WORKTREES_CREATE_BRANCH_ID,
     WORKTREES_CREATE_CANCEL_ID, WORKTREES_CREATE_FROM_ID, WORKTREES_CREATE_MODE_EXISTING_ID,
-    WORKTREES_CREATE_MODE_NEW_ID, WORKTREES_CREATE_SUBMIT_ID, WORKTREES_EMPTY_SELECTOR,
-    WORKTREES_FILTER_ALL_ID, WORKTREES_FIND_ID, WORKTREES_LIST_ID, WORKTREES_MODAL_SELECTOR,
-    WORKTREES_NEW_ID, WORKTREES_PRUNE_ID, worktrees_action_id, worktrees_filter_id,
-    worktrees_header_id, worktrees_row_id,
+    WORKTREES_CREATE_MODE_NEW_ID, WORKTREES_CREATE_OPEN_ID, WORKTREES_CREATE_SUBMIT_ID,
+    WORKTREES_EMPTY_SELECTOR, WORKTREES_FILTER_ALL_ID, WORKTREES_FIND_ID, WORKTREES_LIST_ID,
+    WORKTREES_MODAL_SELECTOR, WORKTREES_NEW_ID, WORKTREES_PRUNE_ID, worktrees_action_id,
+    worktrees_filter_id, worktrees_header_id, worktrees_row_id,
 };
 use crate::model::{
-    ConsequenceView, ManagementAction, ManagementConfirmation, WorktreeEntry, WorktreeGroup,
-    WorktreeListRow, WorktreeModalAction, WorktreeModalModel, middle_ellipsis,
+    ConsequenceView, ManagementAction, ManagementConfirmation, WorktreeCreateNotice, WorktreeEntry,
+    WorktreeGroup, WorktreeListRow, WorktreeModalAction, WorktreeModalModel, middle_ellipsis,
 };
 use crate::molecules::{fixed_column, toggle_chip, worktree_overlap_mark};
 use crate::organisms::{
@@ -45,6 +45,7 @@ pub struct WorktreesModal<'a> {
     pub confirmation: Option<ManagementConfirmation>,
     pub consequence: &'a ConsequenceView,
     pub derived_path: Option<String>,
+    pub holder: Option<WorktreeCreateNotice>,
     pub focus: &'a FocusHandle,
     pub scroll: &'a ScrollHandle,
 }
@@ -166,6 +167,7 @@ fn toolbar(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
                 .children(chips),
         )
         .children(props.model.create().map(|_| create_row(props, on_action)))
+        .children(create_notice(props, on_action))
         .children(props.confirmation.as_ref().map(|text| {
             modal_confirmation(
                 text,
@@ -240,7 +242,7 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
             WORKTREES_CREATE_SUBMIT_ID,
             copy::WORKTREES_CREATE_SUBMIT,
             press_if(
-                !branch.trim().is_empty(),
+                !branch.trim().is_empty() && !props.model.adding() && props.holder.is_none(),
                 action_click(on_action, WorktreeModalAction::SubmitCreate),
             ),
         ))
@@ -252,6 +254,28 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
         ))
 }
 
+fn create_notice(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Option<Div> {
+    props.model.create()?;
+    let held = props.holder.as_ref();
+    let line = held.map(|notice| notice.line.as_str()).or_else(|| props.model.refusal())?;
+    let open = held.and_then(|notice| notice.open).map(|index| {
+        button(
+            ButtonKind::Secondary,
+            WORKTREES_CREATE_OPEN_ID,
+            copy::OPEN_THAT_WORKTREE,
+            press(action_click(
+                on_action,
+                WorktreeModalAction::Manage(ManagementAction::OpenWorktree(index)),
+            )),
+        )
+    });
+    let sentence = layout::flexible()
+        .type_secondary()
+        .text_color(rgb(theme::palette().danger))
+        .child(line.to_owned());
+    Some(modal_bar().child(sentence).children(open))
+}
+
 fn body(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
     if props.rows.is_empty() {
         return modal_empty(props.empty_line, WORKTREES_EMPTY_SELECTOR);
@@ -261,7 +285,7 @@ fn body(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
 
 fn grid_row() -> Div {
     layout::inline(px(theme::SPACE_12_PX))
-        .h(px(theme::WORKTREES_ROW_HEIGHT_PX))
+        .h(px(theme::sized(theme::WORKTREES_ROW_HEIGHT_PX)))
         .px(px(theme::SPACE_12_PX))
         .type_secondary()
 }
@@ -290,7 +314,7 @@ fn column_header() -> Div {
 
 fn list(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Stateful<Div> {
     let total = props.rows.len();
-    let window = scrolled_rows(props.scroll, total, theme::WORKTREES_ROW_HEIGHT_PX);
+    let window = scrolled_rows(props.scroll, total, theme::sized(theme::WORKTREES_ROW_HEIGHT_PX));
     let rows = window
         .clone()
         .filter_map(|position| {
@@ -308,7 +332,7 @@ fn list(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Stateful<Di
         props.scroll,
         total,
         window,
-        theme::WORKTREES_ROW_HEIGHT_PX,
+        theme::sized(theme::WORKTREES_ROW_HEIGHT_PX),
         rows,
     )
     .flex_1()

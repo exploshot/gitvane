@@ -55,6 +55,42 @@ async fn generic_mutation_cannot_merge_a_local_pull_request() {
 }
 
 #[tokio::test]
+async fn undoing_a_hard_reset_names_the_discarded_changes_to_bring_back() {
+    let (_root, path, scope, scheduler) = fixture();
+    let repository = git2::Repository::open(&path).unwrap();
+    let base = repository.head().unwrap().peel_to_commit().unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let tree = base.tree().unwrap();
+    repository.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&base]).unwrap();
+    std::fs::write(path.join("file.txt"), "not committed\n").unwrap();
+    let request = shared_types::ResetRequest {
+        branch_name: "main".to_owned(),
+        target_oid: base.id().to_string(),
+        target_expression: None,
+        mode: shared_types::ResetMode::Hard,
+        expected_oid: None,
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: Vec::new(),
+    };
+    let reset = MutationOperation::ResetBranch { request };
+    let reset =
+        execute_mutation(Arc::clone(&scope), &scheduler, path.clone(), reset, None).await.unwrap();
+    let MutationResult::ResetBranch(reset) = reset else { panic!("{reset:?}") };
+    let request = shared_types::UndoRequest {
+        entry_id: None,
+        expected_entry_oid: None,
+        confirm_published: false,
+    };
+    let undo = MutationOperation::Undo { request };
+
+    let undone = execute_mutation(scope, &scheduler, path, undo, None).await.unwrap();
+
+    let MutationResult::Undo(outcome) = undone else { panic!("{undone:?}") };
+    assert!(outcome.discard_id.is_some());
+    assert_eq!(outcome.discard_id, reset.discard.discard_id);
+}
+
+#[tokio::test]
 async fn bisect_step_refuses_a_worktree_path_outside_the_repository() {
     let (_root, path, scope, scheduler) = fixture();
     let outside = tempfile::tempdir().unwrap();
@@ -957,4 +993,143 @@ fn mutation_wire_refuses_unknown_parameters_and_wrong_result() {
         MutationResult::StageFile(()).into_create_commit(),
         Err(Error::Validation { .. })
     ));
+}
+
+#[tokio::test]
+async fn staging_a_file_with_conflict_markers_asks_first() {
+    let (_root, path, scope, scheduler) = fixture();
+    let repository = git2::Repository::open(&path).unwrap();
+    let base = repository.head().unwrap().peel_to_commit().unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let side = |content: &str| {
+        let blob = repository.blob(content.as_bytes()).unwrap();
+        let mut builder = repository.treebuilder(Some(&base.tree().unwrap())).unwrap();
+        builder.insert("file.txt", blob, 0o100644).unwrap();
+        let tree = repository.find_tree(builder.write().unwrap()).unwrap();
+        repository.commit(None, &signature, &signature, content, &tree, &[&base]).unwrap()
+    };
+    let (ours, theirs) = (side("ours\n"), side("theirs\n"));
+    repository.reference("refs/heads/main", ours, true, "ours").unwrap();
+    repository.checkout_head(Some(git2::build::CheckoutBuilder::new().force())).unwrap();
+    let incoming = repository.find_annotated_commit(theirs).unwrap();
+    repository.merge(&[&incoming], None, None).unwrap();
+    let stage = MutationOperation::StageFile { path: "file.txt".into() };
+
+    let refused =
+        execute_mutation(Arc::clone(&scope), &scheduler, path.clone(), stage.clone(), None).await;
+    assert!(
+        matches!(
+            &refused,
+            Err(Error::ConflictMarkers { files })
+                if files.len() == 1 && files[0].path == "file.txt" && !files[0].lines.is_empty()
+        ),
+        "{refused:?}"
+    );
+
+    let kept = MutationOperation::KeepConflictMarkers { operation: Box::new(stage) };
+    let staged = execute_mutation(Arc::clone(&scope), &scheduler, path.clone(), kept, None).await;
+    assert!(matches!(staged, Ok(MutationResult::StageFile(()))), "{staged:?}");
+
+    std::fs::write(path.join("README.rst"), "Install\n=======\n").unwrap();
+    let readme = MutationOperation::StageFile { path: "README.rst".into() };
+    execute_mutation(scope, &scheduler, path.clone(), readme, None).await.unwrap();
+    let kept_only = git_engine::refuse_staged_markers(path.to_str().unwrap(), false);
+    assert!(
+        matches!(&kept_only, Err(Error::ConflictMarkers { files }) if files.len() == 1),
+        "{kept_only:?}"
+    );
+}
+
+#[tokio::test]
+async fn continuing_an_integration_rebase_checks_the_sequencer_checkout() {
+    let (_root, path, scope, scheduler) = fixture();
+    let repository = git2::Repository::open(&path).unwrap();
+    let target_ref = repository.head().unwrap().name().unwrap().to_owned();
+    let base = repository.head().unwrap().peel_to_commit().unwrap();
+    subtree_commit(&repository, "file.txt", "source\n");
+    let source = repository.head().unwrap().peel_to_commit().unwrap();
+    repository.branch("feature", &source, false).unwrap();
+    repository.reset(base.as_object(), git2::ResetType::Hard, None).unwrap();
+    subtree_commit(&repository, "file.txt", "target\n");
+    let request = shared_types::BranchIntegrationRequest {
+        source_ref: "refs/heads/feature".to_owned(),
+        target_ref,
+        expected_source_oid: source.id().to_string(),
+        expected_target_oid: repository.head().unwrap().target().unwrap().to_string(),
+        operation: shared_types::BranchIntegrationOperation::Rebase,
+    };
+    let integrate = MutationOperation::IntegrateBranches { request: request.clone() };
+    let paused = execute_mutation(scope.clone(), &scheduler, path.clone(), integrate, None)
+        .await
+        .unwrap()
+        .into_integrate_branches()
+        .unwrap();
+    let shared_types::BranchIntegrationOutcome::Conflicted {
+        source_worktree_path: Some(source_worktree_path),
+        pause: Some(pause),
+        ..
+    } = paused
+    else {
+        panic!("{paused:?}");
+    };
+    let sequencer = git2::Repository::open(&pause.sequencer_path).unwrap();
+    let stage = |content: &str| {
+        std::fs::write(sequencer.workdir().unwrap().join("file.txt"), content).unwrap();
+        let mut index = sequencer.index().unwrap();
+        index.add_path(std::path::Path::new("file.txt")).unwrap();
+        index.write().unwrap();
+    };
+    let operation =
+        MutationOperation::ContinueBranchIntegrationRebase { source_worktree_path, request, pause };
+
+    stage("<<<<<<< ours\n");
+    let refused =
+        execute_mutation(scope.clone(), &scheduler, path.clone(), operation.clone(), None).await;
+    assert!(matches!(refused, Err(Error::ConflictMarkers { .. })), "{refused:?}");
+
+    stage("resolved\n");
+    let applied = execute_mutation(scope, &scheduler, path, operation, None).await.unwrap();
+    assert!(matches!(
+        applied.into_continue_branch_integration_rebase(),
+        Ok(shared_types::BranchIntegrationOutcome::Applied { .. })
+    ));
+}
+
+#[tokio::test]
+async fn removing_a_worktree_with_its_branch_can_be_undone_for_the_branch() {
+    let (_root, path, scope, scheduler) = fixture();
+    let repository = git2::Repository::open(&path).unwrap();
+    let head = repository.head().unwrap().peel_to_commit().unwrap();
+    let add = MutationOperation::AddWorktree {
+        name: "linked".into(),
+        worktree_path: "linked".into(),
+        branch_name: "topic".into(),
+        placement: git_engine::WorktreePlacement::ContainedInRepository,
+    };
+    let added = execute_mutation(Arc::clone(&scope), &scheduler, path.clone(), add, None)
+        .await
+        .unwrap()
+        .into_add_worktree()
+        .unwrap();
+    let remove = MutationOperation::RemoveWorktreeWithBranch {
+        confirm_without_backup: false,
+        confirmed_unsaved_paths: Vec::new(),
+        request: shared_types::WorktreeRemoveWithBranchRequest {
+            worktree_path: added.worktree.path,
+            branch_name: "topic".into(),
+        },
+        force: 0,
+    };
+    execute_mutation(Arc::clone(&scope), &scheduler, path.clone(), remove, None).await.unwrap();
+    let request = shared_types::UndoRequest {
+        entry_id: None,
+        expected_entry_oid: None,
+        confirm_published: false,
+    };
+    let undo = MutationOperation::Undo { request };
+
+    execute_mutation(scope, &scheduler, path, undo, None).await.unwrap();
+
+    let restored = repository.find_branch("topic", git2::BranchType::Local).unwrap();
+    assert_eq!(restored.get().target(), Some(head.id()));
 }

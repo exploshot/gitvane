@@ -1,5 +1,6 @@
 mod accounts;
 mod agent_channels;
+mod agent_cleanup;
 mod agent_environment;
 mod agent_runs;
 mod agent_setup;
@@ -80,6 +81,7 @@ use shared_types::remote_connect::{RemoteLossCause, RemoteLossLimit, RemoteLossS
 
 pub use accounts::*;
 pub use agent_channels::*;
+pub use agent_cleanup::*;
 pub use agent_environment::*;
 pub use agent_runs::*;
 pub use agent_setup::*;
@@ -193,6 +195,9 @@ pub const REMOTE_RUNTIME_UNAVAILABLE: &str =
     "No remote connection is available to restart the watcher";
 pub const REMOTE_WATCH_STOPPED: &str = "Remote repository changes are no longer tracked";
 pub const REMOTE_CONNECTION_LOST: &str = "Remote connection lost";
+pub const REMOTE_RECONNECT: &str = "Reconnect";
+pub const REMOTE_RECONNECT_FAILED: &str =
+    "The connection could not be restored. Resolve the cause below, then reconnect";
 pub fn remote_loss_detail(cause: &RemoteLossCause) -> String {
     let side = match cause.side {
         RemoteLossSide::TunnelSsh => "The SSH tunnel ended",

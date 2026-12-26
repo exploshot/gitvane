@@ -44,7 +44,7 @@ pub(crate) use refs::{stale_checkouts_refreshable, validate_operation_id};
 pub(crate) use replay::advanced_fork;
 use replay::{
     Carry, DriveOptions, Driven, Halt, HaltCause, LineOutcome, Outcome, RestackLine,
-    SecondaryParent, Seed, Stop, adopted_commits, drive, drive_seeded, restack_lines,
+    SecondaryParent, Seed, Stop, adopted_commits, drive, drive_seeded, line_commits, restack_lines,
 };
 use synthetic_anchor::Anchors;
 
@@ -362,6 +362,18 @@ fn preview_restack_inner(
     )?;
     let mut preview = build_preview(&repository, validated, &driven.outcomes, &collapses)?;
     preview.root_branch = root_branch.map(str::to_string);
+    let mut replaced = Vec::new();
+    for entry in &driven.outcomes {
+        let kept = matches!(
+            entry.outcome,
+            Outcome::Unchanged(_) | Outcome::Skipped(_) | Outcome::Settled(_)
+        );
+        if !kept {
+            replaced.extend(line_commits(&repository, &lines, entry.line)?);
+        }
+    }
+    let replaced = replaced.into_iter().map(Ok);
+    preview.signatures = crate::consequences::lost_signatures(&repository, replaced)?;
     scratch.reset().map_err(|err| git_err(OPERATION, err))?;
     Ok(preview)
 }
@@ -408,6 +420,7 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
     }
     let mut observed = build_preview(&repository, validated, &outcomes, &collapses)?;
     observed.root_branch = preview.root_branch.clone();
+    observed.signatures = preview.signatures;
     let suspension = match &suspended {
         Some(branch_name) => Some(stop_of(&stops, branch_name)?),
         None => None,
@@ -2198,6 +2211,7 @@ fn build_preview(
         before_edges,
         after_edges,
         leaving_branches: Vec::new(),
+        signatures: Default::default(),
     })
 }
 

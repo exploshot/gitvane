@@ -2,18 +2,20 @@ mod rendering;
 mod source_dialog;
 mod tabs;
 mod terminal;
+mod trust;
 
 mod account_watch;
 mod lfs_questions;
 mod notifications;
 mod palette;
 
+use crate::views::withdraw_install;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use git_engine::RepositoryWatchImpact;
 use gitvane_core::app_update::RELEASE_TAG;
@@ -96,8 +98,8 @@ use crate::views::{
     OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged, PullRequestPanel,
     PullRequestsSynced, RepositoryActionRequested, RepositoryEvent, RepositoryHeader,
     RepositoryView, ReviewEvent, ReviewRequested, ReviewView, SettingsApplied, SettingsClosed,
-    SettingsView, SpaceSettingsRequested, SpacesView, StatusFooter, TerminalFooterSummary,
-    TerminalPasteRequest, TerminalView, TerminalViewEvent,
+    SettingsRepairAsked, SettingsView, SpaceSettingsRequested, SpacesView, StatusFooter,
+    TerminalFooterSummary, TerminalPasteRequest, TerminalView, TerminalViewEvent,
 };
 use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
@@ -270,9 +272,12 @@ pub struct AppShell {
     review_origins: HashMap<TabKey, ReviewOrigin>,
     leaving: Option<PendingLeave>,
     asking_before_quit: bool,
+    trust: trust::FolderTrust,
     clone_address: String,
     review_panes: Entity<ReviewPanes>,
     session_save_failed: bool,
+    saved_session: Option<WorkspaceSession>,
+    session_writer: Arc<tabs::SessionWriter>,
     automatic_fetch_settings_failed: bool,
     saved_on_dashboard: bool,
     local_pull_requests_generation: u64,
@@ -382,9 +387,12 @@ impl AppShell {
             review_origins: HashMap::new(),
             leaving: None,
             asking_before_quit: false,
+            trust: trust::FolderTrust::new(cx),
             clone_address: String::new(),
             review_panes: cx.new(|_| ReviewPanes::default()),
             session_save_failed: false,
+            saved_session: None,
+            session_writer: Arc::default(),
             automatic_fetch_settings_failed: false,
             saved_on_dashboard: false,
             local_pull_requests_generation: 0,
@@ -444,6 +452,10 @@ impl AppShell {
                 {
                     this.return_to_clone_dialog(path, cx);
                 }
+            }
+            DashboardEvent::ForeignOwner { requested, refused, owner, trust } => {
+                let (refused, owner, trust) = (refused.clone(), owner.clone(), trust.clone());
+                this.ask_trust(requested, refused, owner, trust, cx);
             }
             DashboardEvent::OpenedRemote { endpoint, reconnect } => {
                 this.open_remote_repository(endpoint.clone(), reconnect.clone(), cx);
@@ -619,7 +631,7 @@ impl AppShell {
                     let after = shell.remote_health.health(Path::new(event.endpoint()));
                     let newly_stopped = after == Some(RemoteHealth::NotWatching) && before != after;
                     shell.apply_remote_invalidation(&event, newly_stopped, cx);
-                    shell.report_connection_loss(&event, cx);
+                    shell.follow_connection_loss(&event, cx);
                     cx.notify();
                 });
             }
@@ -652,6 +664,7 @@ impl AppShell {
         }
         for (index, path) in replacements {
             self.retire_tab_messages(index, cx);
+            self.carry_draft(index, &path, cx);
             let open = self.tabs.get_mut(index).ok_or_else(|| {
                 gitvane_core::live_jobs::connection_failure(
                     shared_errors::RemoteConnectError::InvalidEvent,
@@ -663,19 +676,42 @@ impl AppShell {
         Ok(())
     }
 
-    fn report_connection_loss(&self, event: &RemoteRepositoryEvent, cx: &mut Context<Self>) {
-        let RemoteRepositoryEventKind::Disconnected {
-            reason: RemoteDisconnectReason::TransportLost,
-            cause,
-        } = event.event()
-        else {
-            return;
+    fn carry_draft(&self, index: usize, successor: &Path, cx: &mut Context<Self>) {
+        let Some(open) = self.tabs.get(index) else { return };
+        if let Some(view) = open.view() {
+            view.read(cx).keep_draft();
+        }
+        if let Some(previous) = open.path() {
+            self.drafts.borrow_mut().relocate(previous, successor);
+        }
+    }
+
+    fn follow_connection_loss(&self, event: &RemoteRepositoryEvent, cx: &mut Context<Self>) {
+        let session = event.session_id().as_str().to_owned();
+        let key = MessageKey::bare(&session, MessageKind::RemoteConnectionLost);
+        let (summary, detail) = match event.event() {
+            RemoteRepositoryEventKind::Disconnected {
+                reason: RemoteDisconnectReason::TransportLost,
+                cause,
+            } => (copy::REMOTE_CONNECTION_LOST, cause.as_ref().map(copy::remote_loss_detail)),
+            RemoteRepositoryEventKind::ReconnectFailed { detail }
+                if self.has_tab_on_host(event.endpoint()) =>
+            {
+                (copy::REMOTE_RECONNECT_FAILED, Some(detail.clone()))
+            }
+            RemoteRepositoryEventKind::Reconnected { .. }
+                if !self.has_tab_on_host(event.endpoint()) =>
+            {
+                return self.messages.update(cx, |messages, cx| messages.dismiss_key(&key, cx));
+            }
+            _ => return,
         };
-        let session = event.session_id().as_str();
-        let key = MessageKey::bare(session, MessageKind::RemoteConnectionLost);
-        let detail = cause.as_ref().map(copy::remote_loss_detail);
+        let Some(remote) = self.remote_runtime() else { return };
+        let action = ToastAction::new(copy::REMOTE_RECONNECT, move |_, _| {
+            remote.reconnection().retry_now(&session)
+        });
         self.messages.update(cx, |messages, cx| {
-            messages.push_keyed(key, copy::REMOTE_CONNECTION_LOST, detail, cx)
+            messages.push_keyed_with_action(key, summary, detail, action, cx)
         });
     }
 
@@ -778,6 +814,7 @@ impl AppShell {
         let store_handle = Arc::clone(&store);
         self.load_palette_uses(&store, cx);
         self.watch_account_hints(&backend, cx);
+        self.watch_token_expiry(cx);
         let shared_backend = backend.clone();
         let flow_backend = backend.flow_backend();
         let agent_run_backend = backend.agent_run_backend();
@@ -862,6 +899,10 @@ impl AppShell {
             this.open_forge_clone(Some(WizardStep::Welcome), cx)
         })
         .detach();
+        cx.subscribe(&settings, |this, _, _: &SettingsRepairAsked, cx| {
+            this.select_page(ShellPage::Settings, cx)
+        })
+        .detach();
         cx.subscribe(&settings, |this, _, _: &SettingsClosed, cx| {
             this.navigation.close_overlay();
             this.show_page(cx)
@@ -878,6 +919,11 @@ impl AppShell {
         self.settings = Some(settings);
         self.agents = Some(agents);
         self.store = Some(store_handle);
+        cx.on_app_quit(|shell, _| {
+            shell.write_session_before_quit();
+            std::future::ready(())
+        })
+        .detach();
         self.backend = Some(shared_backend);
         if let Some(settings) = self.stored_settings(cx) {
             self.apply_footer_settings(&settings, cx);
@@ -1098,6 +1144,7 @@ impl AppShell {
         if let Some(backend) = self.backend.clone() {
             self.watch_account_hints(&backend, cx);
         }
+        self.check_token_expiry(cx);
         self.relink_open_repositories(cx);
         self.reload_unavailable_reviews(cx);
         if let Some(forge) = self.forge_clone.clone() {
@@ -1191,9 +1238,8 @@ impl AppShell {
     fn report(&self, summary: impl Into<SharedString>, error: Error, cx: &mut Context<Self>) {
         let detail = match error.validation_reason() {
             Some(reason) => reason.to_owned(),
-            None => error.to_string(),
+            None => crate::messages::failure_detail(&error),
         };
-        let summary = crate::messages::failure_headline(summary, &error);
         self.messages.update(cx, |messages, cx| messages.push(summary, Some(detail), cx));
     }
 
@@ -1280,7 +1326,10 @@ impl AppShell {
             ReviewEvent::Closed => this.close_review(&event_key, cx),
             ReviewEvent::Cleared => this.resume_leaving(None, cx),
             ReviewEvent::Discarded => this.resume_leaving(Some(review.entity_id()), cx),
-            ReviewEvent::Kept => this.leaving = None,
+            ReviewEvent::Kept => {
+                this.leaving = None;
+                withdraw_install(cx);
+            }
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
             ReviewEvent::ShowRepository(repository) => this.show_repository(repository, cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
@@ -1816,6 +1865,9 @@ impl AppShell {
             let background = Some(view.entity_id()) != active;
             view.update(cx, |view, cx| view.set_background(background, cx));
         }
+        if let Some(review) = self.tabs.active().and_then(OpenRepository::review) {
+            review.update(cx, |review, cx| review.load_waiting(cx));
+        }
         self.focus_settings = self.navigation.page() == ShellPage::Settings;
         self.focus_agents = self.navigation.page() == ShellPage::Agents;
         if let Some(agents) = &self.agents {
@@ -1903,7 +1955,10 @@ impl AppShell {
             RepositoryEvent::Pushed(pushed) => this.follow_push(pushed.clone(), cx),
             RepositoryEvent::Cleared => this.resume_leaving(None, cx),
             RepositoryEvent::Discarded => this.resume_leaving(Some(view.entity_id()), cx),
-            RepositoryEvent::Kept => this.leaving = None,
+            RepositoryEvent::Kept => {
+                this.leaving = None;
+                withdraw_install(cx);
+            }
         })
         .detach();
         view
@@ -2007,6 +2062,9 @@ impl AppShell {
             Ok(display) => display,
             Err(error) => return self.report(copy::OPEN_FAILED, error, cx),
         };
+        if self.refuse_foreign_folder(&path, cx) {
+            return;
+        }
         let label = SharedString::from(display.name.clone());
         self.navigation.reveal(ShellPage::Workspace);
         self.sync_dashboard_refresh(cx);

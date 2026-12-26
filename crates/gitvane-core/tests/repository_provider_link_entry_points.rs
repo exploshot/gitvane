@@ -62,6 +62,7 @@ async fn ownership_provider_kind_uses_connected_self_hosted_account() {
     let remote = [shared_types::RemoteEntry {
         name: "origin".to_owned(),
         sanitized_url: CUSTOM_GITLAB_REMOTE_URL.to_owned(),
+        for_pull_request: false,
     }];
     assert_eq!(
         resolve_ownership_provider_kind(&store, &remote).await.expect("account kind resolved"),
@@ -72,6 +73,7 @@ async fn ownership_provider_kind_uses_connected_self_hosted_account() {
         shared_types::RemoteEntry {
             name: "mirror".to_owned(),
             sanitized_url: REMOTE_URL.to_owned(),
+            for_pull_request: false,
         },
     ];
     assert_eq!(

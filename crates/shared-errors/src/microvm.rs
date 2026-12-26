@@ -212,6 +212,7 @@ pub enum MicroVmRefusal {
     AccountChoiceRequired,
     AntigravityProgramMissing,
     AntigravityDownloadFailed(AntigravityDownloadFailure),
+    PreviewInstallFailed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -433,6 +434,7 @@ impl fmt::Display for MicroVmRefusal {
             Self::GuestTaskLaunchFailed => formatter.write_str("guest task launch failed"),
             Self::GuestTaskBusy => formatter.write_str("guest task already running"),
             Self::PreviewNotReady => formatter.write_str("preview endpoint not ready"),
+            Self::PreviewInstallFailed => formatter.write_str("preview install command failed"),
             Self::GuestTaskTimedOut => formatter.write_str("guest task timed out"),
             Self::EgressDenied => formatter.write_str("egress denied"),
             Self::EgressSocketStalled => formatter.write_str("egress socket stalled"),

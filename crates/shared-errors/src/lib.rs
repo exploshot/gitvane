@@ -5,7 +5,9 @@ pub use credential_helper::{AccessRefusal, CredentialHelperFailure, HelperAnswer
 mod revert_file;
 pub use revert_file::RevertFileRefusal;
 mod undo;
-pub use undo::UndoRejection;
+pub use undo::{UNDO_MAX_STEPS, UNDO_RETENTION_DAYS, UndoRejection, undo_limits};
+
+pub const CONFLICT_MARKERS_CODE: &str = "conflict_markers";
 mod bisect;
 pub use bisect::BisectRejection;
 mod merge_cleanup;
@@ -18,8 +20,11 @@ mod copy;
 mod oauth_session;
 pub use oauth_session::OAuthSessionStartFailure;
 mod nested_reason;
+mod worktree_add;
 mod worktree_path;
 pub use nested_reason::NestedReason;
+pub use worktree_add::WorktreeAddRefusal;
+use worktree_add::worktree_add_message;
 pub use worktree_path::WorktreePathState;
 use worktree_path::registered_worktree_message;
 mod merge_recovery;
@@ -129,6 +134,35 @@ pub use switch::{SwitchMutationContext, SwitchMutationRefusal};
 
 use std::path::PathBuf;
 
+pub const BARE_REPOSITORY_SENTENCE: &str = "this is a bare repository without working files; \
+     history, branches, fetch and push work here, and work on files needs a clone or a worktree";
+pub const NEWER_SETTINGS_REASON: &str = "settings file was written by a newer version";
+pub const UNKNOWN_SETTING_REASON: &str = "unknown key or value";
+
+pub fn settings_file_sentence(
+    path: impl std::fmt::Display,
+    line: Option<u32>,
+    reason: &str,
+) -> String {
+    if reason.ends_with(NEWER_SETTINGS_REASON) {
+        return format!(
+            "{path} was written by a newer GitVane. Your settings stay unchanged; update GitVane \
+             to use them."
+        );
+    }
+    let place = match line {
+        Some(line) => format!("line {line} of {path}"),
+        None => path.to_string(),
+    };
+    if let Some((_, name)) = reason.split_once(UNKNOWN_SETTING_REASON) {
+        return format!(
+            "{place},{name}: GitVane does not know this setting. It may be a typing mistake or come \
+             from a newer version. Settings stay unchanged until it is corrected."
+        );
+    }
+    format!("GitVane cannot read {place}. Your settings stay unchanged until the file is repaired.")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CheckoutFilterRefusal {
     #[error(
@@ -205,7 +239,7 @@ fn render_conflict_paths(paths: &[String]) -> String {
 pub const MAX_DISPLAYED_CONFLICT_PATHS: usize = 10;
 
 pub(crate) fn render_saved_discard(id: &str) -> String {
-    format!("; the state before it is saved, `gv discard restore {id}` brings it back")
+    format!("; the state before it is saved as discard entry {id}")
 }
 
 pub fn render_conflict_location(paths: &[String]) -> String {
@@ -441,6 +475,15 @@ impl std::error::Error for MergeCleanupRecoveryCause {
     }
 }
 
+fn foreign_owner_step(trustable: bool) -> &'static str {
+    if trustable {
+        "If you trust it, use \"Trust this folder\" in the app or add it to safe.directory in \
+         your git settings."
+    } else {
+        "Open it as its owner, or change the owner of its files."
+    }
+}
+
 const ACCOUNT_NOT_CONNECTED_REASON: &str = "Provider account is not connected";
 const CALLBACK_UNMATCHED_REASON: &str = "provider OAuth callback did not match a pending sign-in";
 const PAGE_REPEATED_REASON: &str = "pagination cursor repeated the provider page";
@@ -458,6 +501,23 @@ const CONFIGURATION_ACCESS_STEP: &str =
 #[cfg(not(target_os = "macos"))]
 const CONFIGURATION_ACCESS_STEP: &str = "check that your user may read it, then try again";
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkedFile {
+    pub path: String,
+    pub lines: Vec<u32>,
+}
+
+impl std::fmt::Display for MarkedFile {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let lines: Vec<String> = self.lines.iter().map(u32::to_string).collect();
+        write!(formatter, "{} (line {})", self.path, lines.join(", "))
+    }
+}
+
+fn render_marked_files(files: &[MarkedFile]) -> String {
+    files.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")
+}
+
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
     #[error("{reason}")]
@@ -468,6 +528,8 @@ pub enum Error {
     ReviewHeadChanged { reason: String },
     #[error("{ACCOUNT_NOT_CONNECTED_REASON}")]
     ProviderAccountNotConnected,
+    #[error("the account was disconnected while this request ran")]
+    ProviderAccountDisconnected,
     #[error("{CALLBACK_UNMATCHED_REASON}")]
     OAuthCallbackUnmatched,
     #[error("{PAGE_REPEATED_REASON}")]
@@ -482,12 +544,29 @@ pub enum Error {
     DiffRangeMalformed,
     #[error("{STACK_CANDIDATE_REASON}")]
     StackCandidateStale,
+    #[error(
+        "these commits have no common history here: this repository is shallow. Fetch the full \
+         history, then try again"
+    )]
+    HistoryNotHere,
+    #[error(
+        "this remote does not have all of the older history: the repository is still shallow. \
+         Fetch the full history from another remote"
+    )]
+    HistoryStillCut,
+    #[error(
+        "this repository was cloned without all file contents; GitVane cannot load them later yet. \
+         Clone it again without a filter to have every file"
+    )]
+    ContentNotCloned,
     #[error("{reason}")]
     RelayWatch { reason: RelayWatchError },
     #[error("{reason}")]
     RelaySpace { reason: RelaySpaceError },
     #[error("{reason}")]
     PasswordManager { reason: PasswordManagerError },
+    #[error("the branch '{branch}' is not pushed to '{remote}' yet: push it first")]
+    BranchNotPushed { remote: String, branch: String },
     #[error("merge cleanup check '{check}' failed at {path}")]
     MergeCleanupValidation { path: PathBuf, check: MergeCleanupCheck },
     #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]
@@ -830,6 +909,12 @@ pub enum Error {
     #[error("no git repository found at or above '{}'", path.display())]
     RepositoryNotFound { path: PathBuf },
 
+    #[error(
+        "{path:?} belongs to another user ({owner}), so GitVane does not open it. {}",
+        foreign_owner_step(trust.is_some())
+    )]
+    RepositoryForeignOwner { path: PathBuf, owner: String, trust: Option<PathBuf> },
+
     #[error("a git repository already exists at '{}'", path.display())]
     RepositoryAlreadyExists { path: PathBuf },
 
@@ -842,7 +927,7 @@ pub enum Error {
     #[error("object {oid} is not in this partial clone and '{remote}' did not supply it: {detail}")]
     PartialCloneObjectMissing { oid: String, remote: String, detail: String },
 
-    #[error("file inspection refused for '{path}': {reason}")]
+    #[error("'{path}' cannot be shown: {reason}")]
     FileInspectionRefused { path: String, reason: &'static str },
 
     #[error("git operation '{operation}' exceeded its {timeout_milliseconds} ms deadline")]
@@ -921,13 +1006,13 @@ pub enum Error {
     RebaseRangeContainsMerge { merge_oid: String },
 
     #[error(
-        "rebase paused at {commit_oid} on conflicts{}; resolve conflicts and continue or abort, or run `gv conflicts list` to see them all",
+        "rebase paused at {commit_oid} on conflicts{}; resolve conflicts and continue or abort",
         render_conflict_location(paths)
     )]
     RebaseConflict { commit_oid: String, paths: Vec<String>, sequencer_path: PathBuf },
 
     #[error(
-        "merge paused on conflicts at HEAD {head_oid}{}; resolve conflicts and continue or abort, or run `gv conflicts list` to see them all",
+        "merge paused on conflicts at HEAD {head_oid}{}; resolve conflicts and continue or abort",
         render_conflict_location(paths)
     )]
     MergeConflict { head_oid: String, paths: Vec<String> },
@@ -957,6 +1042,9 @@ pub enum Error {
     #[error("stack restack {operation_id} paused on conflicts in branches {branches:?}")]
     StackRestackConflict { operation_id: String, branches: Vec<String> },
 
+    #[error("conflict markers are left in {}", render_marked_files(files))]
+    ConflictMarkers { files: Vec<MarkedFile> },
+
     #[error("conflict resolution failed for {path}: {detail}")]
     Conflict { path: PathBuf, detail: String },
 
@@ -976,6 +1064,9 @@ pub enum Error {
         check: Box<Error>,
         cleanup: Box<Error>,
     },
+
+    #[error("{}", worktree_add_message(reason, path))]
+    WorktreeAddRefused { path: String, reason: WorktreeAddRefusal },
 
     #[error("worktree index remains locked after bounded retries: {worktree_path}")]
     WorktreeLockedByAgent { worktree_path: String },
@@ -1068,7 +1159,11 @@ pub enum Error {
     )]
     ProviderClockSkew { skew_seconds: i64, bound_seconds: i64 },
 
-    #[error("the provider cannot serve this job log")]
+    #[error(
+        "there is no log for this job: a running job has it only when it finishes; a finished \
+         one may have been deleted or be hidden from this account, and running it again gives a \
+         new one"
+    )]
     ProviderJobLogUnavailable,
 
     #[error(
@@ -1114,6 +1209,9 @@ pub enum Error {
 
     #[error("{provider} denied access")]
     ProviderPermissionDenied { provider: String },
+
+    #[error("{provider} allows this only after you authorize single sign-on for the organization")]
+    ProviderSignOnRequired { provider: String, url: Option<String> },
 
     #[error("checkout of '{target}' refused: dirty worktree")]
     CheckoutRefused { target: String },
@@ -1167,6 +1265,11 @@ pub enum Error {
         render_push_rejections(rejections)
     )]
     PushRejected { remote_name: String, rejections: Vec<PushRejection> },
+
+    #[error(
+        "branch {branch} tracks {upstream_branch}; push.default=simple refuses the name mismatch"
+    )]
+    PushNameMismatch { branch: String, upstream_branch: String },
 
     #[error("the reference-transaction hook refused the update{}", hook_output_display(stderr))]
     ReferenceTransactionHookRejected { stderr: String },
@@ -1248,7 +1351,7 @@ pub enum Error {
     #[error("setting '{key}' refused: {reason}")]
     SettingsEdit { key: &'static str, reason: SettingsEditRejection },
 
-    #[error("settings file '{}' is invalid: {reason}", path.display())]
+    #[error("{} Cause: {reason}", settings_file_sentence(path.display(), *line, reason))]
     SettingsFile { path: PathBuf, line: Option<u32>, reason: String },
 
     #[error("provider response field '{field_path}' is invalid")]
@@ -1295,7 +1398,7 @@ pub enum Error {
     )]
     RepositoryNotInSession { path: Option<PathBuf> },
 
-    #[error("repository identity changed at '{}'; run `gv repo grant regrant {}` to grant access", path.display(), path.display())]
+    #[error("repository identity changed at '{}'", path.display())]
     RepositoryIdentityChanged { path: PathBuf },
 
     #[error("The repository changed on disk; reopen it.")]
@@ -1788,9 +1891,10 @@ mod code;
 pub use code::{
     BACKGROUND_RESERVE_CODE, ERROR_CODES, ErrorClass, JOB_CANCELLED_CODE, JOB_SUPERSEDED_CODE,
     PEER_DATABASE_NEWER_CODE, PROVIDER_FAILURE_CODE, PROVIDER_NOT_FOUND_CODE,
-    PROVIDER_NOT_FOUND_STATUS, PROVIDER_RESPONSE_FAILURE_CODE, RATE_LIMITED_CODE,
-    REMOTE_PROTOCOL_VERSION_MISMATCH_CODE, SECONDARY_RATE_LIMITED_CODE, canonical_error_code,
-    error_class_for_code, is_repository_unavailable_code,
+    PROVIDER_NOT_FOUND_STATUS, PROVIDER_RESPONSE_FAILURE_CODE, PUSH_NAME_MISMATCH_CODE,
+    PUSH_REJECTED_CODE, RATE_LIMITED_CODE, REMOTE_PROTOCOL_VERSION_MISMATCH_CODE,
+    SECONDARY_RATE_LIMITED_CODE, canonical_error_code, error_class_for_code,
+    is_repository_unavailable_code,
 };
 
 mod relay_watch;
@@ -1799,3 +1903,15 @@ mod password_manager;
 pub use password_manager::PasswordManagerError;
 mod relay_space;
 pub use relay_space::{RelayRefusal, RelaySpaceError};
+
+impl Error {
+    pub fn needs_worktree_prune(&self) -> bool {
+        match self {
+            Self::WorktreePathRegistered { state, .. } => *state == WorktreePathState::Missing,
+            Self::MergeCleanupValidation { check, .. }
+            | Self::MergeCleanupRecovery { check, .. }
+            | Self::MergeCleanupQuarantinedEntry { check, .. } => check.is_retried_by_prune(),
+            _ => false,
+        }
+    }
+}

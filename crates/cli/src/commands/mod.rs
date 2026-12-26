@@ -106,6 +106,8 @@ use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 const SCHEMA_ABOUT: &str = "Describe the JSON envelope, exit codes and error codes";
 const VERSION_ABOUT: &str = "Show this version and ask for a newer one";
 const VERSION_CHECK_HELP: &str = "Read the public release list and report a newer version";
+const VERSION_CHANNEL_HELP: &str = "Choose and save the update channel";
+const VERSION_AUTOMATIC_HELP: &str = "Switch checking for new versions on or off";
 const STATUS_ABOUT: &str = "Show the working tree status";
 const STATUS_SHORT_HELP: &str = "Print one XY line per changed path, untracked included";
 const STORE_ABOUT: &str = "Inspect, verify, compact, export and import the storage engine";
@@ -267,6 +269,10 @@ pub enum Command {
     Version {
         #[arg(long, help = VERSION_CHECK_HELP)]
         check: bool,
+        #[arg(long, value_enum, help = VERSION_CHANNEL_HELP)]
+        channel: Option<version::ChannelChoice>,
+        #[arg(long, value_enum, help = VERSION_AUTOMATIC_HELP)]
+        automatic: Option<version::CheckSwitch>,
     },
     #[command(about = "Find the commit that introduced a regression")]
     Bisect {
@@ -780,6 +786,8 @@ pub enum Command {
         prune: bool,
         #[arg(help = "Do not fetch tags", long)]
         no_tags: bool,
+        #[arg(help = "Fetch the full history of a shallow repository", long)]
+        unshallow: bool,
         #[command(flatten)]
         token: transport::TokenArgs,
     },
@@ -979,7 +987,9 @@ where
         Command::Space { command } => return Box::pin(space::run(command, global)).await,
         Command::Issue { command } => return Box::pin(issue::run(command, global)).await,
         Command::Feedback { command } => return Box::pin(feedback::run(command)).await,
-        Command::Version { check } => return Box::pin(version::run(check)).await,
+        Command::Version { check, channel, automatic } => {
+            return Box::pin(version::run(check, channel, automatic)).await;
+        }
         Command::Store { command } => return storage::run(command),
         Command::Insights { command: insights::InsightsCommand::Prs } => {
             return Box::pin(insights::prs(global)).await;
@@ -1114,7 +1124,20 @@ where
             return Err(error);
         }
     };
+    let moves_head = matches!(
+        &command,
+        Command::Checkout { .. }
+            | Command::Switch { .. }
+            | Command::Pull { .. }
+            | Command::Merge { .. }
+            | Command::Reset { .. }
+    );
+    let pins = if moves_head { Some(submodule::listing(&target).await) } else { None };
     let output = dispatch(command, &target, global, placement, mcp).await;
+    let output = match (output, pins) {
+        (Ok(output), Some(pins)) => Ok(submodule::note_left_behind(output, pins, &target).await),
+        (output, _) => output,
+    };
     if output.is_ok() && target.has_changed_remote() {
         Box::pin(load_remote_files(&target, mcp)).await;
     }
@@ -1165,7 +1188,9 @@ async fn dispatch(
         Command::Space { command } => Box::pin(space::run(command, global)).await,
         Command::Issue { command } => Box::pin(issue::run(command, global)).await,
         Command::Feedback { command } => Box::pin(feedback::run(command)).await,
-        Command::Version { check } => Box::pin(version::run(check)).await,
+        Command::Version { check, channel, automatic } => {
+            Box::pin(version::run(check, channel, automatic)).await
+        }
         Command::Store { command } => storage::run(command),
         Command::Mcp { .. } => {
             Err(shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into())
@@ -1386,8 +1411,9 @@ async fn dispatch(
         Command::CherryPick { args } => Box::pin(cherry_pick::run(args, target)).await,
         Command::Rebase { command } => Box::pin(rebase::run(command, target)).await,
         Command::Conflicts { command } => Box::pin(conflicts::run(command, target)).await,
-        Command::Fetch { remote_name, prune, no_tags, token } => {
-            Box::pin(transport::fetch(target, remote_name, prune, no_tags, &token)).await
+        Command::Fetch { remote_name, prune, no_tags, unshallow, token } => {
+            let options = transport::FetchOptions { prune, no_tags, unshallow };
+            Box::pin(transport::fetch(target, remote_name, options, &token)).await
         }
         Command::Pull { policy, changes, token } => {
             Box::pin(transport::pull(target, policy, changes, &token)).await

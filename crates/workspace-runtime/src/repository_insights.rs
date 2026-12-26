@@ -283,6 +283,10 @@ pub fn coupling_sample_at_head(
         },
         Err(error) => return repository_unavailable(error),
     };
+    let repository = match git_engine::history_cut(repo_path) {
+        Ok(cut) => format!("{repository}{}", cut.join(" ")),
+        Err(error) => return repository_unavailable(error),
+    };
     let cached = cache
         .map(|database| store::get_coupling_snapshot(database, &repository))
         .transpose()?

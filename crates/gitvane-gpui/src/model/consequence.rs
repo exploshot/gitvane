@@ -1,7 +1,7 @@
 use std::time::SystemTime;
 
 use gpui::SharedString;
-use shared_types::{ConsequenceBlocker, OperationConsequence};
+use shared_types::{ConsequenceBlocker, OperationConsequence, branches_above_sentence};
 
 use super::rebase::short_oid;
 use super::times::{epoch_seconds, fetch_relative};
@@ -57,6 +57,7 @@ pub struct ConsequenceView {
     pub prefer_revert: bool,
     pub rewrites_published: bool,
     pub reserves_space: bool,
+    pub listed: Vec<SharedString>,
 }
 
 impl ConsequenceView {
@@ -68,7 +69,17 @@ impl ConsequenceView {
             prefer_revert: false,
             rewrites_published: false,
             reserves_space: false,
+            listed: Vec::new(),
         }
+    }
+
+    pub fn listing(mut self, paths: &[String]) -> Self {
+        self.lines.retain(|line| {
+            !line.starts_with(copy::CONSEQUENCE_DISCARDED_PATHS)
+                && !paths.iter().any(|path| line.as_ref() == path)
+        });
+        self.listed = paths.iter().cloned().map(Into::into).collect();
+        self
     }
 
     pub fn unconfirmed() -> Self {
@@ -119,6 +130,7 @@ impl ConsequenceView {
                     .collect(),
                 confirmable: consequence.blockers.is_empty(),
                 reserves_space: true,
+                listed: Vec::new(),
             },
         }
     }
@@ -143,7 +155,9 @@ fn consequence_lines(consequence: &OperationConsequence) -> Vec<SharedString> {
         .map(|warning| warning.warning_text(current_fetch_note(warning).as_deref()))
         .into_iter()
         .filter(|line| !line.is_empty())
+        .chain(consequence.signatures.sentence())
         .chain(consequence.loss_sentences())
+        .chain(branches_above_sentence(&consequence.branches_above))
         .chain(sections.into_iter().filter(|(_, entries)| !entries.is_empty()).flat_map(
             |(label, entries)| {
                 std::iter::once(copy::consequence_heading(label, entries.len())).chain(entries)
@@ -178,12 +192,19 @@ impl RemoteRewriteNote {
                 Some(Self::same(copy::REMOTE_CHECK_UNKNOWN))
             }
             ConsequenceRead::Ready(consequence) => {
-                let warning = consequence.remote_rewrite.as_ref()?;
-                let fetch_note = current_fetch_note(warning);
-                let full = warning.warning_text(fetch_note.as_deref());
+                let published = consequence.remote_rewrite.as_ref().and_then(|warning| {
+                    let fetch_note = current_fetch_note(warning);
+                    let full = warning.warning_text(fetch_note.as_deref());
+                    (!full.is_empty())
+                        .then(|| (amend_summary(warning, fetch_note.as_deref()), full))
+                });
+                let above = branches_above_sentence(&consequence.branches_above);
+                let lines = consequence.signatures.sentence().into_iter().chain(above);
+                let (summary, full): (Vec<_>, Vec<_>) =
+                    published.into_iter().chain(lines.map(|line| (line.clone(), line))).unzip();
                 (!full.is_empty()).then(|| Self {
-                    summary: amend_summary(warning, fetch_note.as_deref()).into(),
-                    full: full.into(),
+                    summary: summary.join(" ").into(),
+                    full: full.join(" ").into(),
                 })
             }
         }

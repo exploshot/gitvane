@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 use shared_errors::{Error, Result};
@@ -12,6 +12,7 @@ use crate::engine::{
 };
 use crate::error::{store_err, store_failure};
 use crate::sql::agent_runs::{all_runs, stage_event_clock};
+use crate::sql::model_account_pool::SUBSCRIPTION_CLI_LANE;
 use crate::sql::subjects::AGENT_RUN_DELIVERIES_TABLE;
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
@@ -29,6 +30,7 @@ pub struct AgentRunTool {
     pub cli: Option<AgentCli>,
     pub provider: Option<String>,
     pub display_name: Option<String>,
+    pub subscription: bool,
 }
 
 fn delivery_key(delivery: &StoredAgentRunDelivery) -> RecordKey {
@@ -129,7 +131,14 @@ impl SqlStore {
         validate_repository_id(&repository_id)?;
         self.read_runs(move |snapshot| {
             let mut vendors = HashMap::new();
+            let mut subscriptions = HashSet::new();
+            let mut other_lanes = HashSet::new();
             for (_, binding) in snapshot.scan_prefix(&MODEL_POOL_BINDINGS, &RecordKey::new())? {
+                if binding.value.lane.as_deref() == Some(SUBSCRIPTION_CLI_LANE) {
+                    subscriptions.insert(binding.value.run_id.clone());
+                } else {
+                    other_lanes.insert(binding.value.run_id.clone());
+                }
                 if let Some(vendor) = binding.value.vendor {
                     vendors.insert(binding.value.run_id, vendor);
                 }
@@ -149,6 +158,8 @@ impl SqlStore {
                             .remove(&run.run_id)
                             .or(without_phone_origin(run.provider)),
                         display_name: run.display_name,
+                        subscription: subscriptions.contains(&run.run_id)
+                            && !other_lanes.contains(&run.run_id),
                     };
                     Ok((AgentRunId::try_from(run.run_id).map_err(|_| invalid_run())?, tool))
                 })

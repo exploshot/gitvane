@@ -12,13 +12,13 @@ use gitvane_core::cli_provider::{
 use gitvane_core::provider_adapter::{ReviewPresence, ReviewSubmission};
 use gitvane_core::review_drafts::{
     AnchorBase, ConnectedAccountIdentity, DraftChange, DraftLines, DraftPlace,
-    REVIEW_DRAFT_BASE_UNFETCHED, REVIEW_DRAFT_STALE_UNDECIDED, ReviewDraftProvider,
-    ReviewProviderFuture, change_review_draft_impl, load_review_draft_impl,
+    REVIEW_DRAFT_BASE_UNFETCHED, REVIEW_DRAFT_COMMIT_GONE, REVIEW_DRAFT_STALE_UNDECIDED,
+    ReviewDraftProvider, ReviewProviderFuture, change_review_draft_impl, load_review_draft_impl,
     reconcile_review_draft_submission_impl, save_review_draft_impl, settle_review_draft,
     submit_review_draft_impl, submit_review_draft_on_file,
 };
 use providers::contract::time::{Clock, SystemClock};
-use shared_errors::{Error, Result};
+use shared_errors::{DispatchPhase, Error, RateLimitKind, Result, TransportCause};
 use shared_types::provider::{ProviderRepository, ProviderReviewReceipt};
 use shared_types::review_draft_ipc::{
     AnchorStateDto, DraftCommentDto, ReviewDraftReconciliationStatus, ReviewDraftVerdictDto,
@@ -161,9 +161,48 @@ async fn submission_uses_the_draft_and_comments_saved_immediately_before_the_tra
 }
 
 #[tokio::test]
-async fn typed_refusals_return_the_submission_to_queued() {
-    submission_snapshot(Some(Error::ReviewHeadChanged { reason: "head moved".into() })).await;
-    submission_snapshot(Some(Error::ProviderAccountNotConnected)).await;
+async fn only_what_surely_wrote_nothing_returns_the_submission_to_queued() {
+    let provider = || "GitHub".to_owned();
+    let answered = |status_code| Error::ProviderResponse {
+        provider: provider(),
+        status_code,
+        detail: "answer".into(),
+    };
+    let denied = || Error::ProviderPermissionDenied { provider: provider() };
+    let after = |error: Error| error.with_dispatch_phase(DispatchPhase::PostSend);
+    let limited = Error::RateLimited {
+        provider: provider(),
+        kind: RateLimitKind::Primary,
+        detail: "limit".into(),
+        reset_at: None,
+    };
+    let offline = Error::Transport {
+        host: HOST.to_owned(),
+        username: None,
+        cause: TransportCause::Unreachable,
+    };
+    let cases = [
+        (Error::ReviewHeadChanged { reason: "head moved".into() }, OutboxState::Queued),
+        (Error::ProviderAccountNotConnected, OutboxState::Queued),
+        (after(denied()), OutboxState::Queued),
+        (after(answered(401)), OutboxState::Queued),
+        (after(limited), OutboxState::Queued),
+        (
+            after(Error::ProviderSignOnRequired { provider: provider(), url: None }),
+            OutboxState::Queued,
+        ),
+        (offline.with_dispatch_phase(DispatchPhase::PreSend), OutboxState::Queued),
+        (answered(401), OutboxState::Queued),
+        (after(answered(502)), OutboxState::Uncertain),
+        (after(answered(408)), OutboxState::Uncertain),
+        (after(Error::Validation { reason: "read back".into() }), OutboxState::Uncertain),
+        (Error::ReviewPartiallySubmitted { source: Box::new(denied()) }, OutboxState::Uncertain),
+    ];
+    assert!(cases.iter().any(|(_, state)| *state == OutboxState::Queued));
+    assert!(cases.iter().any(|(_, state)| *state == OutboxState::Uncertain));
+    for (error, state) in cases {
+        submission_snapshot(Some((error, state))).await;
+    }
 }
 
 async fn seed_pull_request(
@@ -235,7 +274,7 @@ async fn seed_pull_request(
     (local_repository_id, pull_request_id)
 }
 
-async fn submission_snapshot(error: Option<Error>) {
+async fn submission_snapshot(refusal: Option<(Error, OutboxState)>) {
     let directory = tempfile::tempdir().expect("fixture directory");
     let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("fixture store"));
     let (local_repository_id, pull_request_id) =
@@ -335,16 +374,14 @@ async fn submission_snapshot(error: Option<Error>) {
     };
     let provider = CapturingProvider {
         submission: Mutex::new(None),
-        error: error.clone(),
+        error: refusal.as_ref().map(|(error, _)| error.clone()),
         holds_inline: None,
     };
     let result = submit_review_draft_impl(&sql, &provider, &clock, request).await;
-    if let Some(error) = error {
+    if let Some((error, state)) = refusal {
         assert_eq!(result.unwrap_err().code(), error.code());
-        assert_eq!(
-            sql.find_review_draft(draft_id).await.unwrap().unwrap().state,
-            OutboxState::Queued
-        );
+        let persisted = sql.find_review_draft(draft_id).await.unwrap().unwrap();
+        assert_eq!(persisted.state, state, "{error:?}");
         return;
     }
     let receipt = result.expect("draft submitted");
@@ -745,4 +782,50 @@ async fn removed_line_comments_move_only_with_a_matching_base_and_head() {
         waiting,
         Err(Error::Validation { reason }) if reason == REVIEW_DRAFT_BASE_UNFETCHED
     ));
+}
+
+#[tokio::test]
+async fn comments_on_a_force_pushed_commit_stay_on_their_file_and_say_so() {
+    let fixture = test_support::init_repo("draft-force-push");
+    std::fs::create_dir_all(Path::new(fixture.path()).join("src")).expect("source directory");
+    let base = committed(&fixture.repo, BASE_TEXT);
+    let gone = committed(&fixture.repo, OLDER_TEXT);
+    fixture.repo.set_head_detached(git2::Oid::from_str(&base).expect("oid")).expect("rewound");
+    let pushed = committed(&fixture.repo, NEWER_TEXT);
+    let directory = tempfile::tempdir().expect("store directory");
+    let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
+    let (local_repository_id, pull_request_id) =
+        seed_pull_request(&sql, Path::new(fixture.path()), &gone, Some(&base)).await;
+    let place = DraftPlace {
+        pull_request_id: pull_request_id.as_str().to_owned(),
+        local_repository_id: local_repository_id.as_str().to_owned(),
+        repo_path: fixture.path().to_owned(),
+        base_oid: Some(base.clone()),
+        head_oid: gone.clone(),
+        anchor_base: AnchorBase::Draft,
+    };
+    let lines = DraftLines {
+        path: REVIEW_PATH.to_owned(),
+        side: shared_types::DiffSide::New,
+        first: 2,
+        line: 2,
+    };
+    let change = DraftChange::Add(lines, INITIAL_COMMENT.to_owned());
+    change_review_draft_impl(&sql, &SystemClock, place, change).await.expect("comment");
+    let (folder, file) = gone.split_at(2);
+    std::fs::remove_file(fixture.repo.path().join("objects").join(folder).join(file))
+        .expect("commit removed");
+    record_pair(&sql, &pull_request_id, &pushed, &base).await;
+
+    let id = pull_request_id.as_str();
+    let said = settle_review_draft(&sql, &SystemClock, fixture.path(), id, Some(&pushed)).await;
+    assert!(matches!(
+        said,
+        Err(Error::Validation { reason }) if reason == REVIEW_DRAFT_COMMIT_GONE
+    ));
+    let draft = load_review_draft_impl(&sql, id).await.expect("draft read").expect("draft kept");
+    assert_eq!(draft.head_oid, pushed);
+    let comment = &draft.comments[0];
+    assert_eq!(comment.path, REVIEW_PATH);
+    assert_eq!(comment.anchor_state, AnchorStateDto::Stale);
 }

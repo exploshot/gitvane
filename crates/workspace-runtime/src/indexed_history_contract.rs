@@ -339,6 +339,7 @@ impl ReadOperation {
             | Self::ConfiguredFetchRefspecs { .. }
             | Self::ConfiguredPushTarget {}
             | Self::PublishPushTarget { .. }
+            | Self::BranchPushTarget { .. }
             | Self::PushMappedRemote { .. }
             | Self::BuildRebase { .. }
             | Self::HistoryReorderPreflight { .. }
@@ -372,6 +373,7 @@ impl ReadOperation {
             | Self::IssuePrefixSources {}
             | Self::BranchRemoteContainment { .. }
             | Self::Tags { .. }
+            | Self::TagObject { .. }
             | Self::Status { .. }
             | Self::RefreshedStatus { .. }
             | Self::StatusSnapshot { .. }
@@ -382,6 +384,7 @@ impl ReadOperation {
             | Self::DiffStats { .. }
             | Self::DiffFile { .. }
             | Self::LfsFilesLeft { .. }
+            | Self::HistoryCut { .. }
             | Self::LfsDownloadInfo { .. }
             | Self::ImageBlob { .. }
             | Self::UassetSummary { .. }
@@ -918,6 +921,7 @@ impl ReadResult {
                 | Self::ConfiguredPullPolicy(_)
                 | Self::ConfiguredPushTarget(_)
                 | Self::PublishPushTarget(_)
+                | Self::BranchPushTarget(_)
                 | Self::PushMappedRemote(_)
                 | Self::BuildRebase(_)
                 | Self::HistoryReorderPreflight(_)
@@ -953,6 +957,7 @@ impl ReadResult {
                 | Self::BranchHygiene(_)
                 | Self::PrepareBranchCleanup(_)
                 | Self::Tags(_)
+                | Self::TagObject(_)
                 | Self::Status(_)
                 | Self::StatusSnapshot(_)
                 | Self::ChangeToken(_)
@@ -961,6 +966,7 @@ impl ReadResult {
                 | Self::DiffStats(_)
                 | Self::DiffFile(_)
                 | Self::LfsFilesLeft(_)
+                | Self::HistoryCut(_)
                 | Self::LfsDownloadInfo(_)
                 | Self::ImageBlob(_)
                 | Self::UassetSummary(_)

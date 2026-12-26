@@ -335,7 +335,7 @@ pub(super) fn step_editor(tab: &MultiplanTab, card: &PlanCardView, on: &Act) -> 
                 )))
                 .child(
                     layout::flexible()
-                        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+                        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
                         .child(step.label.clone()),
                 )
                 .child(small(

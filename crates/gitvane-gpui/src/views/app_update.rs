@@ -1,30 +1,42 @@
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
+use gitvane_core::app_install::{
+    BundleTools, InstallBlock, MacTools, StagedUpdate, UPDATES_DIRECTORY, UpdateNotice,
+    UpdateRequest, download_update, install_place, keep_notice, require_no_other_program,
+    require_no_runs, stage_update, swap_update, take_notice,
+};
 use gitvane_core::app_update::{
-    AvailableUpdate, UpdateCheck, check_due, check_for_update, release_address,
+    AvailableUpdate, UpdateCheck, automatic_check, awaits_stable, change_update_preferences,
+    check_due, check_for_update, fits_channel, release_address, saved_update_preferences,
+    set_automatic_check, update_channel,
 };
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, ClipboardItem, Context, Div, Entity, Render, SharedString, WeakEntity, Window,
-    div,
+    AnyWindowHandle, App, AsyncApp, ClipboardItem, Context, Div, Entity, Global, Render,
+    SharedString, WeakEntity, Window, div,
 };
-use shared_errors::Result;
-use shared_types::app_update::{AppUpdatePreferences, VersionCheckSettings};
-use store::{SqlStore, get_app_settings, get_app_update_preferences, put_app_update_preferences};
+use providers::app_releases::ReleaseSource;
+use shared_errors::{Error, Result};
+use shared_types::app_update::{AppUpdatePreferences, UpdateChannel, VersionCheckSettings};
+use store::SqlStore;
 use tokio::runtime::Handle;
-use workspace_runtime::operational_settings::update_app_settings;
+use workspace_runtime::app_data::app_data_dir;
+use workspace_runtime::blocking::run_blocking;
 
 use super::external_browser::open_external;
 use crate::atoms::ActionHandler;
 use crate::copy;
-use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with};
+use crate::jobs::{BackgroundJobs, JobCanceller, JobTracking, is_cancelled, spawn_tracked_with};
 use crate::messages::{MessageCentre, failure_detail};
 use crate::model::times::{epoch_seconds, relative_long};
 use crate::molecules::DialogFocus;
 use crate::organisms::{UpdateAction, UpdateSettings, update_dialog, update_settings};
-use crate::runtime::run_on;
+use crate::quit::QuitApplication;
+use crate::runtime::{RuntimeFuture, run_on};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,12 +51,14 @@ pub struct AppUpdates {
     handle: Handle,
     jobs: Entity<BackgroundJobs>,
     messages: Entity<MessageCentre>,
-    preferences: Option<AppUpdatePreferences>,
+    preferences: AppUpdatePreferences,
     automatic: bool,
     last_attempt: Option<SystemTime>,
     found: Option<AvailableUpdate>,
     outcome: Option<&'static str>,
     checking: bool,
+    place: std::result::Result<PathBuf, InstallBlock>,
+    installing: bool,
     open: bool,
     focus: DialogFocus,
 }
@@ -64,29 +78,32 @@ impl AppUpdates {
             handle,
             jobs,
             messages,
-            preferences: None,
+            preferences: AppUpdatePreferences::default(),
             automatic: VersionCheckSettings::default().automatic,
             last_attempt: None,
             found: None,
             outcome: None,
             checking: false,
+            place: match std::env::current_exe() {
+                Ok(executable) => install_place(&executable),
+                Err(_) => Err(InstallBlock::NotABundle),
+            },
+            installing: false,
             open: false,
             focus: DialogFocus::new(cx),
         };
-        match get_app_update_preferences(&updates.store) {
-            Ok(Some(saved)) => updates.preferences = Some(saved),
-            Ok(None) => updates.preferences = Some(AppUpdatePreferences::default()),
-            Err(error) => updates.report_store(error.to_string(), cx),
-        }
-        updates.read_automatic(cx);
+        updates.read_saved(cx);
         Self::schedule(cx);
         updates
     }
 
-    fn read_automatic(&mut self, cx: &mut Context<Self>) {
-        match get_app_settings(&self.store) {
-            Ok(Some(settings)) => self.automatic = settings.version_check.automatic,
-            Ok(None) => self.automatic = VersionCheckSettings::default().automatic,
+    fn read_saved(&mut self, cx: &mut Context<Self>) {
+        match saved_update_preferences(&self.store) {
+            Ok(saved) => self.preferences = saved,
+            Err(error) => self.report_store(error.to_string(), cx),
+        }
+        match automatic_check(&self.store) {
+            Ok(automatic) => self.automatic = automatic,
             Err(error) => {
                 self.automatic = false;
                 self.report_store(error.to_string(), cx);
@@ -102,13 +119,24 @@ impl AppUpdates {
     }
 
     fn write_automatic(&mut self, automatic: bool, cx: &mut Context<Self>) {
-        let written = update_app_settings(&self.store, |settings| {
-            settings.version_check.automatic = automatic;
-            Ok(())
-        });
-        match written {
-            Ok(settings) => self.set_automatic(settings.version_check.automatic, cx),
+        match set_automatic_check(&self.store, automatic) {
+            Ok(written) => self.set_automatic(written, cx),
             Err(error) => self.report_store(error.to_string(), cx),
+        }
+    }
+
+    fn channel(&self) -> UpdateChannel {
+        update_channel(self.preferences.channel, self.tag)
+    }
+
+    fn choose_channel(&mut self, channel: UpdateChannel, cx: &mut Context<Self>) {
+        if self.channel() == channel {
+            return;
+        }
+        self.save(|preferences| preferences.channel = Some(channel), cx);
+        self.outcome = None;
+        if self.automatic && self.channel() == channel {
+            self.check(CheckTrigger::Manual, cx);
         }
     }
 
@@ -128,7 +156,7 @@ impl AppUpdates {
         if !check_due(self.last_attempt, SystemTime::now(), theme::UPDATE_CHECK_INTERVAL) {
             return;
         }
-        self.read_automatic(cx);
+        self.read_saved(cx);
         if self.automatic {
             self.check(CheckTrigger::Scheduled, cx);
         }
@@ -141,7 +169,8 @@ impl AppUpdates {
         self.checking = true;
         self.last_attempt = Some(SystemTime::now());
         let tag = self.tag;
-        let request = run_on(&self.handle, async move { check_for_update(tag).await });
+        let channel = self.channel();
+        let request = run_on(&self.handle, async move { check_for_update(tag, channel).await });
         let work = async move {
             match (request.await, trigger) {
                 (Ok(check), _) => Ok(Some(check)),
@@ -163,13 +192,25 @@ impl AppUpdates {
             tracking,
             work,
             cx,
-            |updates, checked, cx| updates.apply(checked, cx),
+            move |updates, checked, cx| updates.apply(channel, checked, cx),
         );
         cx.notify();
     }
 
-    fn apply(&mut self, checked: Result<Option<UpdateCheck>>, cx: &mut Context<Self>) {
+    fn apply(
+        &mut self,
+        asked: UpdateChannel,
+        checked: Result<Option<UpdateCheck>>,
+        cx: &mut Context<Self>,
+    ) {
         self.checking = false;
+        if asked != self.channel() {
+            if self.automatic {
+                self.check(CheckTrigger::Manual, cx);
+            }
+            cx.notify();
+            return;
+        }
         match checked {
             Ok(Some(check)) => {
                 let (found, outcome) = match check {
@@ -194,14 +235,91 @@ impl AppUpdates {
         cx.notify();
     }
 
-    fn save(&mut self, change: impl FnOnce(&mut AppUpdatePreferences), cx: &mut Context<Self>) {
-        let Some(mut preferences) = self.preferences.clone() else {
-            self.report_store(copy::UPDATE_RECORD_UNREADABLE.to_owned(), cx);
+    fn install(&mut self, cx: &mut Context<Self>) {
+        let version = self.fitting().map(|update| update.version.clone());
+        let (Ok(app), Some(version), false) = (self.place.clone(), version, self.installing) else {
             return;
         };
-        change(&mut preferences);
-        match put_app_update_preferences(&self.store, &preferences) {
-            Ok(()) => self.preferences = Some(preferences),
+        let data = match app_data_dir() {
+            Ok(directory) => directory,
+            Err(error) => return self.report_install(&error, cx),
+        };
+        let work = data.join(UPDATES_DIRECTORY);
+        let request = UpdateRequest { work, app, version, installed_tag: self.tag.to_owned() };
+        self.installing = true;
+        self.open = false;
+        let window = cx.active_window();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&cancelled);
+        let stopped = Arc::clone(&cancelled);
+        let canceller: JobCanceller = Rc::new(move |_, _| stop.store(true, Ordering::SeqCst));
+        let store = data.clone();
+        let staging = run_on(&self.handle, async move {
+            download_update(&ReleaseSource::github(), &request, &cancelled).await?;
+            run_blocking("app_update_stage", move || {
+                let staged = stage_update(&MacTools, request)?;
+                require_no_runs(&store)?;
+                require_no_other_program(&MacTools, &store, std::process::id())?;
+                Ok(staged)
+            })
+            .await
+        });
+        spawn_tracked_with(
+            self.jobs.clone(),
+            self.messages.clone(),
+            Some(copy::JOB_DOWNLOADING_UPDATE),
+            JobTracking { canceller: Some(canceller), ..JobTracking::finished() },
+            staging,
+            cx,
+            move |updates, staged, cx| match stopped.load(Ordering::SeqCst) {
+                true => updates.stop_install(cx),
+                false => updates.restart_into(staged, data, window, cx),
+            },
+        );
+        cx.notify();
+    }
+
+    fn stop_install(&mut self, cx: &mut Context<Self>) {
+        self.installing = false;
+        cx.notify();
+    }
+
+    fn restart_into(
+        &mut self,
+        staged: Result<StagedUpdate>,
+        data: PathBuf,
+        window: Option<AnyWindowHandle>,
+        cx: &mut Context<Self>,
+    ) {
+        self.installing = false;
+        match staged {
+            Ok(update) => {
+                cx.set_global(PendingInstall { update, data, handle: self.handle.clone() });
+                let asked = window.map(|window| {
+                    window.update(cx, |_, window, cx| {
+                        window.dispatch_action(Box::new(QuitApplication), cx)
+                    })
+                });
+                if !matches!(asked, Some(Ok(()))) {
+                    withdraw_install(cx);
+                }
+            }
+            Err(error) if is_cancelled(&error) => {}
+            Err(error) => self.report_install(&error, cx),
+        }
+        cx.notify();
+    }
+
+    fn report_install(&mut self, error: &Error, cx: &mut Context<Self>) {
+        let detail = failure_detail(error);
+        self.messages.update(cx, |messages, cx| {
+            messages.push(copy::UPDATE_INSTALL_FAILED, Some(detail), cx)
+        });
+    }
+
+    fn save(&mut self, change: impl FnOnce(&mut AppUpdatePreferences), cx: &mut Context<Self>) {
+        match change_update_preferences(&self.store, change) {
+            Ok(saved) => self.preferences = saved,
             Err(error) => self.report_store(error.to_string(), cx),
         }
         cx.notify();
@@ -212,9 +330,14 @@ impl AppUpdates {
             .update(cx, |messages, cx| messages.push(copy::UPDATE_STORE_FAILED, Some(detail), cx));
     }
 
+    fn fitting(&self) -> Option<&AvailableUpdate> {
+        let channel = self.channel();
+        self.found.as_ref().filter(|update| fits_channel(update, channel))
+    }
+
     fn offered(&self) -> Option<&AvailableUpdate> {
-        let skipped = self.preferences.as_ref().and_then(|saved| saved.skipped_version.as_ref());
-        self.found.as_ref().filter(|update| skipped != Some(&update.version))
+        let skipped = self.preferences.skipped_version.as_ref();
+        self.fitting().filter(|update| skipped != Some(&update.version))
     }
 
     pub fn chip_label(&self) -> Option<SharedString> {
@@ -247,9 +370,9 @@ impl AppUpdates {
         if self.checking {
             return copy::UPDATE_CHECKING.to_owned();
         }
-        let found = self.found.as_ref().map(|update| copy::update_available(&update.version));
+        let found = self.fitting().map(|update| copy::update_available(&update.version));
         let outcome = found.as_deref().or(self.outcome);
-        let last_checked = self.preferences.as_ref().and_then(|saved| saved.last_checked);
+        let last_checked = self.preferences.last_checked;
         match (last_checked, outcome) {
             (Some(stamp), outcome) => {
                 let age = relative_long(epoch_seconds(SystemTime::now()), stamp);
@@ -270,7 +393,12 @@ impl AppUpdates {
     fn run(&mut self, action: UpdateAction, cx: &mut Context<Self>) {
         match action {
             UpdateAction::SetAutomatic(automatic) => self.write_automatic(automatic, cx),
-            UpdateAction::CheckNow => self.check(CheckTrigger::Manual, cx),
+            UpdateAction::SetChannel(channel) => self.choose_channel(channel, cx),
+            UpdateAction::Install => self.install(cx),
+            UpdateAction::CheckNow => {
+                self.read_saved(cx);
+                self.check(CheckTrigger::Manual, cx);
+            }
             UpdateAction::Open(address) => self.open_address(&address, cx),
             UpdateAction::CopyCommand(command) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(command.to_owned()))
@@ -283,6 +411,8 @@ impl AppUpdates {
     pub fn settings_section(&mut self, cx: &mut Context<Self>) -> Div {
         let state = UpdateSettings {
             automatic: self.automatic,
+            channel: self.channel(),
+            waits_for_stable: awaits_stable(self.channel(), self.tag) && self.fitting().is_none(),
             checking: self.checking,
             status: self.status_line().into(),
         };
@@ -292,11 +422,55 @@ impl AppUpdates {
 
 impl Render for AppUpdates {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = self.found.clone().filter(|_| self.open);
+        let shown = self.fitting().cloned().filter(|_| self.open);
         self.focus.follow_inside(shown.is_some(), window, cx);
         let Some(update) = shown else {
             return div().into_any_element();
         };
-        update_dialog(&update, &self.focus.trap, &Self::action_handler(cx))
+        let install = self.place.as_ref().map(|_| ()).map_err(|block| *block);
+        update_dialog(&update, install, &self.focus.trap, &Self::action_handler(cx))
     }
+}
+
+struct PendingInstall {
+    update: StagedUpdate,
+    data: PathBuf,
+    handle: Handle,
+}
+
+impl Global for PendingInstall {}
+
+pub fn withdraw_install(cx: &mut App) {
+    if cx.has_global::<PendingInstall>() {
+        cx.remove_global::<PendingInstall>();
+    }
+}
+
+pub fn pending_install_work(cx: &mut App) -> Option<RuntimeFuture<()>> {
+    if !cx.has_global::<PendingInstall>() {
+        return None;
+    }
+    let PendingInstall { update, data, handle } = cx.remove_global::<PendingInstall>();
+    let install = run_blocking("app_update_swap", move || swap_and_relaunch(&data, &update));
+    Some(run_on(&handle, install))
+}
+
+fn swap_and_relaunch(data: &Path, update: &StagedUpdate) -> Result<()> {
+    if let Err(error) = swap_update(&MacTools, data, update, std::process::id()) {
+        let notice = UpdateNotice::NotInstalled { detail: error.to_string() };
+        if let Err(lost) = keep_notice(data, &notice) {
+            tracing::error!(%error, %lost, "the failed update could not be recorded");
+        }
+    }
+    MacTools.launch(&update.request.app)
+}
+
+pub fn report_install_outcome(data_dir: &Path, messages: &Entity<MessageCentre>, cx: &mut App) {
+    let (title, detail) = match take_notice(data_dir) {
+        Ok(None) => return,
+        Ok(Some(UpdateNotice::DidNotStart { version })) => (copy::UPDATE_DID_NOT_START, version),
+        Ok(Some(UpdateNotice::NotInstalled { detail })) => (copy::UPDATE_INSTALL_FAILED, detail),
+        Err(error) => (copy::UPDATE_INSTALL_FAILED, error.to_string()),
+    };
+    messages.update(cx, |messages, cx| messages.push(title, Some(detail), cx));
 }

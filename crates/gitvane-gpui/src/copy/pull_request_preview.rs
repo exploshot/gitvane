@@ -76,6 +76,15 @@ pub const PREVIEW_PREFLIGHT_ISOLATION: &str =
     "The kernel cannot provide preview process isolation; use a kernel with pidfd support.";
 pub const PREVIEW_PREFLIGHT_HYPERVISOR: &str =
     "Hardware virtualization is unavailable; use a Mac that supports virtualization.";
+pub const PREVIEW_UNAVAILABLE_RUNNING: &str = "This preview is already running.";
+pub const PREVIEW_UNAVAILABLE_START_COMMAND: &str =
+    "GitVane does not know which command starts this project. Name it in .gitvane/preview.yaml.";
+pub const PREVIEW_OPEN_BROWSER: &str = "Open in browser";
+pub const PREVIEW_USE_CHECKOUT: &str = "Use the file from your checkout";
+pub const PREVIEW_CHECKOUT_COMMANDS: &str =
+    "Commands not from this revision: from your checkout or your own edit.";
+pub const PREVIEW_CHECKOUT_APPROVAL_REQUIRED: &str = "These commands are not from this revision: they come from your checkout or your own edit. Approve them to start the preview.";
+pub const PREVIEW_FAILURE_TIME_LIMIT: &str = "The preview reached its time limit of 60 minutes.";
 pub const PREVIEW_UNAVAILABLE_STORAGE: &str = "Preview storage is unavailable.";
 pub const PREVIEW_UNAVAILABLE_GROUP: &str = "pull-request-preview";
 pub const PREVIEW_BUSY: &str = "A preview is already in progress";

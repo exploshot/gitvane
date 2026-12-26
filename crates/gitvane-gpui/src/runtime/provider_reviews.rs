@@ -703,7 +703,10 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn queue_provider_review(&self, request: ProviderReviewSubmit) -> RuntimeFuture<String> {
+    pub fn queue_provider_review(
+        &self,
+        request: ProviderReviewSubmit,
+    ) -> RuntimeFuture<(String, String)> {
         self.on_providers(move |providers| async move {
             queue_review_submission(&providers?.environment, request).await
         })
@@ -775,9 +778,11 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         target: PullRequestCheckoutTarget,
-    ) -> RuntimeFuture<()> {
+    ) -> RuntimeFuture<PullRequestCheckedOut> {
+        let providers = self.providers();
         self.on_session(move |session| async move {
-            pull_request_checkout::check_out_pull_request(session, path, target).await
+            let provider = Arc::clone(providers?.environment.provider());
+            pull_request_checkout::check_out_pull_request(session, provider, path, target).await
         })
     }
 

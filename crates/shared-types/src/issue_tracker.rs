@@ -7,7 +7,10 @@ const TRACKER_CONNECTION_ID_LIMIT: usize = 64;
 const TRACKER_CONNECTION_LABEL_LIMIT: usize = 128;
 const TRACKER_CONNECTION_URL_LIMIT: usize = 2048;
 const JIRA_CLOUD_HOST_SUFFIX: &str = ".atlassian.net";
-const INVALID_TRACKER_CONNECTION: &str = "invalid issue tracker connection";
+const BAD_CONNECTION_NAME: &str = "the issue tracker connection id or name is invalid";
+const BAD_ADDRESS: &str = "the issue tracker address must look like https://host/path, \
+                           without spaces, sign-in, query or fragment";
+const BAD_ADDRESS_HOST: &str = "a Jira Cloud address ends in .atlassian.net";
 const TRACKER_ADDRESS_TOO_LONG: &str = "issue tracker address is too long";
 const TRACKER_ID_SEPARATOR: char = '-';
 const TRACKER_SCHEME_PREFIX: &str = "https://";
@@ -80,6 +83,8 @@ pub struct NewTrackerIssue {
     pub priority: Option<String>,
     pub assignee: Option<String>,
     pub issue_type: Option<String>,
+    pub list_fields: Vec<(String, String)>,
+    pub text_fields: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,16 +115,16 @@ pub fn validate_tracker_connection(connection: &TrackerConnection) -> Result<Url
         || connection.label.trim() != connection.label
         || connection.label.chars().any(char::is_control)
     {
-        return Err(invalid_tracker_connection());
+        return Err(invalid_tracker_connection(BAD_CONNECTION_NAME));
     }
     let raw = &connection.base_url;
     if raw.is_empty()
         || raw.chars().any(|character| character.is_control() || character.is_whitespace())
         || raw.contains(['\\', '%'])
     {
-        return Err(invalid_tracker_connection());
+        return Err(invalid_tracker_connection(BAD_ADDRESS));
     }
-    let mut base = Url::parse(raw).map_err(|_| invalid_tracker_connection())?;
+    let mut base = Url::parse(raw).map_err(|_| invalid_tracker_connection(BAD_ADDRESS))?;
     if base.scheme() != "https"
         || base.host_str().is_none()
         || !base.username().is_empty()
@@ -127,9 +132,9 @@ pub fn validate_tracker_connection(connection: &TrackerConnection) -> Result<Url
         || base.query().is_some()
         || base.fragment().is_some()
     {
-        return Err(invalid_tracker_connection());
+        return Err(invalid_tracker_connection(BAD_ADDRESS));
     }
-    let authority_end = raw.find("://").ok_or_else(invalid_tracker_connection)? + 3;
+    let authority_end = raw.find("://").ok_or_else(|| invalid_tracker_connection(BAD_ADDRESS))? + 3;
     let path = match raw[authority_end..].find('/') {
         Some(offset) => &raw[authority_end + offset..],
         None => "",
@@ -138,7 +143,7 @@ pub fn validate_tracker_connection(connection: &TrackerConnection) -> Result<Url
         || path.contains("//")
         || !path.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte))
     {
-        return Err(invalid_tracker_connection());
+        return Err(invalid_tracker_connection(BAD_ADDRESS));
     }
     if !base.path().ends_with('/') {
         base.set_path(&format!("{}/", base.path()));
@@ -147,7 +152,7 @@ pub fn validate_tracker_connection(connection: &TrackerConnection) -> Result<Url
         || connection.source == TrackerSource::Jira
             && !base.host_str().is_some_and(|host| host.ends_with(JIRA_CLOUD_HOST_SUFFIX))
     {
-        return Err(invalid_tracker_connection());
+        return Err(invalid_tracker_connection(BAD_ADDRESS_HOST));
     }
     Ok(base)
 }
@@ -175,7 +180,7 @@ pub fn derive_tracker_connection(
     let canonical = base.as_str();
     let label = canonical
         .strip_prefix(TRACKER_SCHEME_PREFIX)
-        .ok_or_else(invalid_tracker_connection)?
+        .ok_or_else(|| invalid_tracker_connection(BAD_ADDRESS))?
         .trim_end_matches('/');
     let slug: String = label
         .chars()
@@ -199,8 +204,8 @@ pub fn derive_tracker_connection(
     Ok(connection)
 }
 
-fn invalid_tracker_connection() -> Error {
-    Error::Validation { reason: INVALID_TRACKER_CONNECTION.to_owned() }
+fn invalid_tracker_connection(reason: &str) -> Error {
+    Error::Validation { reason: reason.to_owned() }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -369,6 +374,9 @@ pub enum TrackerIssueListFailure {
     RateLimited {
         #[serde(rename = "retryAfterSeconds")]
         retry_after_seconds: u64,
+    },
+    InvalidSetting {
+        reason: String,
     },
     InvalidResponse,
     InvalidResponseField {

@@ -17,16 +17,17 @@ use shared_types::agent_history::{AgentRunLog, AgentRunLogCursor};
 use shared_types::agent_runtime::{AgentRun, AgentRunId, AgentRunStep, RunState};
 use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::companion::{
-    COMPANION_AGENT_START_TARGET, COMPANION_FILE_STAGING_TARGET, CompanionAction,
-    CompanionActionRecord, CompanionAgentWork, CompanionAnchor, CompanionApproval,
+    COMPANION_AGENT_START_TARGET, COMPANION_FILE_STAGING_TARGET, COMPANION_PROTOCOL,
+    CompanionAction, CompanionActionRecord, CompanionAgentWork, CompanionAnchor, CompanionApproval,
     CompanionCapability, CompanionChange, CompanionDevice, CompanionDeviceInfo,
     CompanionDiffContent, CompanionDiffLine, CompanionDiffLineKind, CompanionFile,
     CompanionFileComment, CompanionFileDiff, CompanionIssueChange, CompanionNewPullRequest,
     CompanionOutcome, CompanionReply, CompanionRepository, CompanionRepositoryWork,
     CompanionRequest, CompanionReview, CompanionReviewComment, CompanionReviewFile,
-    CompanionReviewSummary, CompanionRewrite, CompanionRun, CompanionRunStep, CompanionStatus,
-    CompanionToolCall, CompanionWorktree, CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS,
-    PairingLink, bounded_host_addresses, pairing_addresses, valid_relay_scheme,
+    CompanionReviewSummary, CompanionRewrite, CompanionRun, CompanionRunStep, CompanionRuns,
+    CompanionStatus, CompanionToolCall, CompanionWorktree, CompanionWrite,
+    MAX_COMPANION_TEXT_CHARACTERS, PairingLink, bounded_host_addresses, pairing_addresses,
+    valid_relay_scheme,
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::provider::{ProviderChangedFile, ProviderReviewComment};
@@ -660,7 +661,8 @@ impl CompanionHost {
         let common = self.repository(repository)?.common;
         let id = common.to_str().ok_or_else(|| rejected(CompanionRejection::RepositoryUnknown))?;
         let page = self.session.store().list_agent_runs(id.to_owned(), None, RUN_PAGE).await?;
-        Ok(CompanionReply::Runs { runs: page.into_parts().0.iter().map(run_summary).collect() })
+        let runs = page.into_parts().0.iter().map(run_summary).collect();
+        Ok(CompanionReply::Runs { runs: CompanionRuns { runs, unknown: 0 } })
     }
 
     async fn pull_request(
@@ -1361,6 +1363,7 @@ impl CompanionHost {
         Ok(CompanionReply::Device {
             device: CompanionDeviceInfo {
                 host: format!("{HOST_NAME_PREFIX}{}", own.fingerprint()),
+                protocol: COMPANION_PROTOCOL,
                 capabilities: phone.capabilities,
                 relay,
                 addresses,
@@ -1479,7 +1482,7 @@ impl CompanionHost {
             }
             CompanionRequest::Approvals => self.approvals().await?,
             CompanionRequest::PendingToolCalls => self.pending_tool_calls(&device).await?,
-            CompanionRequest::Device { knows } => self.device(&device, &knows).await?,
+            CompanionRequest::Device { knows, .. } => self.device(&device, &knows).await?,
             CompanionRequest::WatchRun { run_id } => {
                 return self.watch(&device, run_id, &replies).await;
             }

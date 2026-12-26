@@ -16,7 +16,8 @@ use crate::element_ids::{
     AUTOMATIC_REVIEW_REQUESTED_ID, AUTOMATIC_REVIEW_STRICTNESS_ID, choice_id,
 };
 use crate::model::{
-    ReviewSettingsAction, ReviewSettingsForm, ReviewSettingsLoad, ReviewSettingsScope, account_name,
+    ReviewSettingsAction, ReviewSettingsForm, ReviewSettingsLoad, ReviewSettingsScope,
+    account_name, review_cost_line,
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
@@ -30,7 +31,7 @@ const STRICTNESS: [ReviewStrictness; 3] =
 fn row(
     id: &'static str,
     label: &'static str,
-    help: &'static str,
+    help: impl Into<SharedString>,
     stacked: bool,
     control: impl IntoElement,
 ) -> AnyElement {
@@ -211,7 +212,11 @@ pub fn automatic_review_settings_group(
         row(
             AUTOMATIC_REVIEW_OWN_ID,
             copy::REVIEW_CHECK_OWN,
-            copy::REVIEW_CHECK_OWN_HELP,
+            format!(
+                "{} {}",
+                copy::REVIEW_CHECK_OWN_HELP,
+                review_cost_line(settings, &load.accounts)
+            ),
             false,
             switch(
                 AUTOMATIC_REVIEW_OWN_ID,

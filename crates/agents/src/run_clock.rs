@@ -1,10 +1,11 @@
 use crate::MAX_WORKER_PROCESS_RUNTIME;
+use shared_types::agent_tooling::TOOL_CALL_WAIT;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-pub const MAX_RUN_USER_WAIT: Duration = Duration::from_secs(30 * 60);
+pub const MAX_RUN_USER_WAIT: Duration = TOOL_CALL_WAIT;
 
 pub fn longest_run(limit: Duration) -> Duration {
     limit.saturating_add(MAX_RUN_USER_WAIT).min(MAX_WORKER_PROCESS_RUNTIME)

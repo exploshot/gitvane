@@ -222,7 +222,7 @@ impl RunServices {
         {
             return Err(Error::invalid_agent_run(InvalidRequestSite::AuthorWorktreeNotRemovable));
         }
-        self.remove_run_worktree(&record).await
+        self.remove_run_worktree(&record, git_engine::remove_clean_agent_worktree).await
     }
 
     pub(super) async fn remove_ended_review_worktree(&self, run: AgentRun) -> Result<AgentRun> {
@@ -232,7 +232,7 @@ impl RunServices {
         {
             return Ok(run);
         }
-        match self.remove_run_worktree(&record).await {
+        match self.remove_run_worktree(&record, git_engine::remove_clean_agent_worktree).await {
             Ok(removed) => Ok(removed),
             Err(error) => {
                 tracing::warn!(%error, "the worktree of an ended automatic review stays");
@@ -241,14 +241,18 @@ impl RunServices {
         }
     }
 
-    async fn remove_run_worktree(&self, record: &AgentRunRecord) -> Result<AgentRun> {
+    pub(super) async fn remove_run_worktree(
+        &self,
+        record: &AgentRunRecord,
+        remove: fn(&str, &AgentWorktreeIdentity) -> Result<()>,
+    ) -> Result<AgentRun> {
         let admission = self.admit_source(record)?;
         let identity = recorded_worktree_identity(record)?;
         let source = admission
             .canonical()
             .to_str()
             .ok_or_else(|| Error::invalid_agent_run(InvalidRequestSite::PathNotUtf8))?;
-        git_engine::remove_clean_agent_worktree(source, &identity)?;
+        remove(source, &identity)?;
         let (next, step) = apply_run_transition(
             record,
             &RunTransition::Cleanup(WorktreeDisposition::Removed),

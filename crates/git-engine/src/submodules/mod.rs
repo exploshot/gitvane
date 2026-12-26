@@ -53,7 +53,6 @@ use crate::submodules::safe_read::{
 const GIT_DIRECTORY: &str = ".git";
 const INDEX_STAGE_MASK: u16 = 0x3000;
 const INDEX_STAGE_SHIFT: u16 = 12;
-const NO_WORKDIR_REASON: &str = "repository has no working directory";
 const UNKNOWN_PATH_REASON: &str = "submodule path is not present in this repository";
 const SCAN_OPERATION: &str = "submodule scan";
 const GITDIR_PREFIX: &str = "gitdir:";
@@ -1676,9 +1675,9 @@ fn remove_submodule_config_entries(repository: &Repository, name: &str) -> Resul
 }
 
 fn canonical_workdir(repository: &Repository) -> Result<PathBuf, Error> {
-    let workdir = repository
-        .workdir()
-        .ok_or_else(|| Error::Validation { reason: NO_WORKDIR_REASON.to_string() })?;
+    let workdir = repository.workdir().ok_or_else(|| Error::Validation {
+        reason: shared_errors::BARE_REPOSITORY_SENTENCE.to_string(),
+    })?;
     workdir.canonicalize().map_err(|error| Error::Repo {
         operation: CANONICAL_ROOT_REASON,
         path: None,

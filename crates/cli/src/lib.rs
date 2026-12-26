@@ -21,6 +21,7 @@ pub(crate) use value_enum;
 
 pub mod commands;
 pub mod data_dir;
+pub mod interrupted;
 pub mod legacy_state;
 pub mod lfs_checkout;
 mod live_client;
@@ -44,6 +45,19 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
+const JSON_FLAG: &str = "--json";
+const END_OF_OPTIONS: &str = "--";
+
+pub fn json_requested(arguments: &[OsString]) -> bool {
+    match Cli::try_parse_from(arguments) {
+        Ok(cli) => cli.global.json,
+        Err(_) => arguments
+            .iter()
+            .take_while(|argument| *argument != END_OF_OPTIONS)
+            .any(|argument| argument == JSON_FLAG),
+    }
+}
+
 pub(crate) const BUILD_ACCOUNT_RELAY_URL: Option<&str> =
     option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");
 const BUILD_COMMIT: Option<&str> = option_env!("GITVANE_BUILD_COMMIT");
@@ -55,6 +69,8 @@ pub(crate) fn version_label() -> &'static str {
 
 const ABOUT: &str = "Standalone GitVane repository operations";
 const REPO_HELP: &str = "Repository directory; defaults to discovery from the current directory";
+const KEEP_MARKERS_HELP: &str =
+    "Stage or continue although conflict marker lines are left in the files";
 const JSON_HELP: &str = "Emit versioned JSON; complete logs stream one response per page";
 const REMOTE_HELP: &str = "Private runtime directory of a running gitvane-daemon";
 const GRANT_HELP: &str = "Label of the daemon repository grant to target";
@@ -88,6 +104,8 @@ impl Cli {
 
 #[derive(Debug, Clone, Default, Args, PartialEq, Eq)]
 pub struct GlobalArgs {
+    #[arg(long, global = true, help = KEEP_MARKERS_HELP)]
+    pub keep_markers: bool,
     #[arg(skip)]
     pub interactive_credentials: bool,
     #[arg(

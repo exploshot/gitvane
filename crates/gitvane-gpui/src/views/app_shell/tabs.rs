@@ -1,4 +1,5 @@
 use super::*;
+use crate::views::withdraw_install;
 
 impl AppShell {
     pub(super) fn keeps_open_work(
@@ -40,7 +41,7 @@ impl AppShell {
     fn drop_given_up_work(&mut self, given_up: &[EntityId], cx: &mut Context<Self>) {
         for open in self.tabs.tabs() {
             if let Some(view) = open.view().filter(|view| given_up.contains(&view.entity_id())) {
-                view.update(cx, |view, _| view.close_given_up_conflicts());
+                view.update(cx, |view, cx| view.close_given_up_conflicts(cx));
             }
             if let Some(review) =
                 open.review().filter(|review| given_up.contains(&review.entity_id()))
@@ -84,6 +85,7 @@ impl AppShell {
                 Box::new(cx.listener(|shell, _: &ClickEvent, _, cx| {
                     shell.asking_before_quit = false;
                     shell.leaving = None;
+                    withdraw_install(cx);
                     cx.notify();
                 })),
             )
@@ -199,6 +201,7 @@ impl AppShell {
         self.foreign_active = None;
         if let Some(path) = closed.path() {
             self.close_terminal_tabs_for_repository(path, cx);
+            self.end_waiting_requests(path, &closed.label, cx);
         }
         if self.tabs.is_empty() {
             self.history.forget(ShellPage::Workspace);
@@ -317,6 +320,35 @@ impl AppShell {
         self.attach_reviews(cx);
         self.show_tabs(cx);
         self.persist_tabs(cx);
+        self.abandon_closed_reconnects(cx);
+    }
+
+    fn end_waiting_requests(&self, path: &Path, label: &str, cx: &mut Context<Self>) {
+        let Some(remote) = self.remote_runtime() else { return };
+        let Some(endpoint) = path.to_str() else { return };
+        let (summary, detail) = match remote.end_waiting(endpoint) {
+            Ok(true) => (copy::outcome_unknown(label), None),
+            Ok(false) => return,
+            Err(error) => (copy::outcome_unknown(label), Some(error.to_string())),
+        };
+        self.messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
+    }
+
+    pub(super) fn has_tab_on_host(&self, lost: &str) -> bool {
+        self.tabs
+            .tabs()
+            .iter()
+            .filter_map(OpenRepository::path)
+            .any(|open| crate::model::shares_remote_host(lost, open))
+    }
+
+    fn abandon_closed_reconnects(&self, cx: &mut Context<Self>) {
+        let Some(remote) = self.remote_runtime() else { return };
+        let abandoned = remote.reconnection().abandon_unless(|lost| self.has_tab_on_host(lost));
+        for session in abandoned {
+            let key = MessageKey::bare(session, MessageKind::RemoteConnectionLost);
+            self.messages.update(cx, |messages, cx| messages.dismiss_key(&key, cx));
+        }
     }
 
     fn report_host_lookups(&mut self, cx: &mut Context<Self>) {
@@ -515,20 +547,46 @@ impl AppShell {
         let Some(store) = self.store.clone() else {
             return;
         };
-        match get_workspace_session(&store) {
-            Ok(Some(stored)) => self.palette.merge_uses(stored.palette_uses),
-            Ok(None) => {}
-            Err(error) => self.report(copy::PALETTE_USE_FAILED, error, cx),
+        let session = match self.session_snapshot() {
+            Ok(session) => session,
+            Err(error) => return self.report_session_failure(error, cx),
+        };
+        if self.saved_session.as_ref() == Some(&session) {
+            return;
         }
-        let written =
-            self.session_snapshot().and_then(|session| put_workspace_session(&store, &session));
-        match written {
-            Ok(()) => self.session_save_failed = false,
-            Err(error) => {
-                if !std::mem::replace(&mut self.session_save_failed, true) {
-                    self.report(copy::TAB_SESSION_SAVE_FAILED, error, cx);
+        self.saved_session = Some(session.clone());
+        if let Err(error) = self.session_writer.queue(session) {
+            return self.report_session_failure(error, cx);
+        }
+        let writer = Arc::clone(&self.session_writer);
+        let writing = cx.background_executor().spawn(async move { writer.write(&store) });
+        cx.spawn(async move |shell: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let written = writing.await;
+            let Some(shell) = shell.upgrade() else { return };
+            shell.update(cx, |shell, cx| match written {
+                Ok(uses) => {
+                    shell.palette.merge_uses(uses);
+                    shell.session_save_failed = false;
                 }
-            }
+                Err(error) => {
+                    shell.saved_session = None;
+                    shell.report_session_failure(error, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn write_session_before_quit(&self) {
+        let Some(store) = &self.store else { return };
+        if let Err(error) = self.session_writer.write(store) {
+            tracing::warn!(%error, "{}", copy::TAB_SESSION_SAVE_FAILED);
+        }
+    }
+
+    fn report_session_failure(&mut self, error: Error, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.session_save_failed, true) {
+            self.report(copy::TAB_SESSION_SAVE_FAILED, error, cx);
         }
     }
 
@@ -678,5 +736,38 @@ impl AppShell {
             drag.cancel();
             cx.notify();
         }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct SessionWriter {
+    pending: Mutex<Option<WorkspaceSession>>,
+    writing: Mutex<()>,
+}
+
+fn session_queue_failed<T>(_: T) -> Error {
+    Error::Validation { reason: copy::TAB_SESSION_SAVE_FAILED.to_owned() }
+}
+
+impl SessionWriter {
+    fn queue(&self, session: WorkspaceSession) -> Result<(), Error> {
+        *self.pending.lock().map_err(session_queue_failed)? = Some(session);
+        Ok(())
+    }
+
+    fn write(&self, store: &SqlStore) -> Result<BTreeMap<String, u32>, Error> {
+        let _writing = self.writing.lock().map_err(session_queue_failed)?;
+        let queued = self.pending.lock().map_err(session_queue_failed)?.take();
+        let Some(mut session) = queued else {
+            return Ok(BTreeMap::new());
+        };
+        if let Some(stored) = get_workspace_session(store)? {
+            let mut palette = CommandPalette::default();
+            palette.merge_uses(std::mem::take(&mut session.palette_uses));
+            palette.merge_uses(stored.palette_uses);
+            session.palette_uses = palette.uses().clone();
+        }
+        put_workspace_session(store, &session)?;
+        Ok(session.palette_uses)
     }
 }

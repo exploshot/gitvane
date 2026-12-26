@@ -95,7 +95,7 @@ pub(crate) fn reach_masks(
     reach_tip_masks(repo, &tips, heads, &[], checkpoint)
 }
 
-fn reach_tip_masks(
+pub(crate) fn reach_tip_masks(
     repo: &Repository,
     tips: &[Oid],
     heads: &std::collections::HashSet<Oid>,

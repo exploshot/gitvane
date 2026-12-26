@@ -146,6 +146,7 @@ pub struct CommitComposer {
     pub staged: usize,
     pub committing: bool,
     pub commit_blocked: bool,
+    pub unfinished: Option<SharedString>,
     pub identity_absent: bool,
     pub amend_available: bool,
     pub author_editing: bool,
@@ -254,6 +255,7 @@ pub fn commit_composer(
             copy::COMPOSER_AUTHOR_EDIT
         };
         let commit_label = match (props.committing, props.amend, props.staged) {
+            _ if props.unfinished.is_some() => SharedString::from(copy::OPS_CONTINUE),
             (true, _, _) => SharedString::from(copy::COMPOSER_COMMITTING),
             (false, true, _) => SharedString::from(copy::COMPOSER_AMEND),
             (false, false, 0) => SharedString::from(copy::COMPOSER_STAGE_TO_COMMIT),
@@ -365,6 +367,7 @@ pub fn commit_composer(
             .child(options)
             .children(needed_fields)
             .children(props.identity_absent.then(|| muted_text(copy::COMPOSER_IDENTITY_MISSING)))
+            .children(props.unfinished.clone().map(muted_text))
             .child(primary_action(
                 COMPOSER_COMMIT_ID,
                 commit_label,

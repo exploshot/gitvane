@@ -112,14 +112,15 @@ impl RepositoryView {
     }
 
     fn select_local_review_file(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(title) = self.review_diff.file_titles().nth(index).cloned() else {
+        let Some(entry) = self.review_diff.file_entries().get(index) else {
             let error = Error::Validation { reason: copy::LOCAL_REVIEW_FILE_MISSING.to_owned() };
             self.report_operation_error(copy::LOCAL_REVIEW_LOAD_FAILED, &error, cx);
             return;
         };
+        let path = entry.path.clone();
         self.local_review.select_file(Some(index));
         self.open_diff(cx);
-        self.show_loaded_file(&title, cx);
+        self.show_loaded_file(&path, cx);
         self.select_dependency_file();
     }
 

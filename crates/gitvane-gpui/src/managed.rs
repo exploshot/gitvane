@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use chrono::NaiveDate;
 use gitvane_core::ai_help::{
     self, AiHelpAskResponse, AiHelpOverview, AiHelpPreparedRequest, AiHelpTestReport,
     LocalAiHelpSearch, RepositoryClone,
@@ -21,7 +23,7 @@ use gitvane_core::model_providers::{
     self, ModelProviderLoginPhase, ModelProviderLoginStatus, NewKeyAccount,
 };
 use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
-use gitvane_core::provider_accounts;
+use gitvane_core::provider_accounts::{self, SavedAccounts};
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::snapshot_quota;
 use gitvane_core::team_document_endpoint::local_key_vault;
@@ -34,7 +36,8 @@ use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::explain::StoredExplainAnswer;
 use shared_types::gitvane_account::GitVaneAccountStatus;
 use shared_types::provider::{
-    ProviderConnectRequest, ProviderKind, ProviderScopeProfile, ProviderSignInStatus,
+    ProviderAccount, ProviderConnectRequest, ProviderKind, ProviderScopeProfile,
+    ProviderSignInStatus, ProviderTokenKind,
 };
 use shared_types::settings_schema::SettingScope;
 use shared_types::user_guest_layer::UserLayerBuildRequest;
@@ -64,12 +67,14 @@ use crate::model::{
     AccountRequest, CommandKind, CommandReport, CommandsModel, DetectedTrackerBindings,
     EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ModelLogin, TrackerRequest, about_rows,
     companion_rows, consent_rows, fetch_outcome_rows, git_account_rows, guest_layer_rows,
-    layer_rows, model_provider_rows, push_outcome_rows, repository_engine_rows, tracker_rows,
+    layer_rows, model_provider_rows, note_token_expiry, push_outcome_rows, repository_engine_rows,
+    token_expiry_warning, tracker_rows,
 };
 use crate::remote::RemoteRuntime;
 use crate::runtime::companion::CompanionRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 use crate::space_backend::SpaceBackend;
+use crate::theme::PROVIDER_REFERENCE_TIMEOUT;
 
 pub(crate) const BUILD_ACCOUNT_RELAY_URL: Option<&str> =
     option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");
@@ -115,6 +120,40 @@ impl SignInSink for AccountSink {
     fn connect(&self, completion: SignInCompletion) -> ConnectFuture<'_> {
         Box::pin(self.provider.connect_oauth(completion))
     }
+}
+
+pub struct TokenExpiryWarning {
+    pub login: String,
+    pub summary: &'static str,
+    pub step: String,
+}
+
+type TokenExpiries = HashMap<String, (Option<NaiveDate>, Option<NaiveDate>)>;
+
+const REFUSED_TOKEN_STATUS: u16 = 401;
+
+fn expiring_accounts(listing: &SavedAccounts) -> impl Iterator<Item = &ProviderAccount> {
+    listing
+        .accounts
+        .iter()
+        .filter(|saved| {
+            saved.account.kind == ProviderKind::GitLab
+                && saved.token_kind == ProviderTokenKind::PersonalAccess
+        })
+        .map(|saved| &saved.account)
+}
+
+async fn read_token_expiry(
+    store: &Arc<SqlStore>,
+    connection_id: &str,
+) -> Result<Option<NaiveDate>> {
+    let read = async {
+        let session = provider_accounts::Session::open(Arc::clone(store), connection_id, None);
+        session.await?.token_expiry().await
+    };
+    tokio::time::timeout(PROVIDER_REFERENCE_TIMEOUT, read)
+        .await
+        .map_err(|_| Error::Ipc { detail: copy::TOKEN_EXPIRY_UNREAD.to_owned() })?
 }
 
 async fn blocking<T: Send + 'static>(
@@ -181,10 +220,14 @@ async fn transport(
     let mut options = runtime.command_options(path.clone()).await?;
     choose_remote(&mut options);
     let mut commands = CommandsModel::default();
+    let chosen = options.push_remote.clone().filter(|_| kind == CommandKind::Push);
     commands.set_options(options);
-    let plan = commands
-        .run(kind, &data.remotes, data.current_branch())
-        .map_err(|refusal| Error::Validation { reason: refusal.line().to_owned() })?;
+    let planned = match (chosen, data.current_branch()) {
+        (Some(remote), Some(branch)) => commands.push_to(&remote, &data.remotes, branch),
+        _ => commands.run(kind, &data.remotes, data.current_branch()),
+    };
+    let plan =
+        planned.map_err(|refusal| Error::Validation { reason: refusal.line().to_owned() })?;
     let settlement = runtime.transport(path, plan.operation.clone(), None).await?;
     let result = settlement.result?;
     let rows = transport_rows(&result)?;
@@ -228,6 +271,7 @@ pub struct ManagedBackend {
     sign_in: Option<Arc<SignInRegistry>>,
     gitvane_account: std::result::Result<SpaceBackend, String>,
     logins: Arc<LoginBook>,
+    token_expiries: Arc<tokio::sync::Mutex<TokenExpiries>>,
 }
 
 #[derive(Default)]
@@ -297,6 +341,7 @@ impl ManagedBackend {
             sign_in: None,
             gitvane_account: Err(copy::ACCOUNT_GITVANE_UNAVAILABLE.to_owned()),
             logins: Arc::default(),
+            token_expiries: Arc::default(),
         }
     }
 
@@ -668,9 +713,12 @@ impl ManagedBackend {
 
     pub fn connect(&self, request: ProviderConnectRequest) -> RuntimeFuture<()> {
         let provider = Arc::clone(&self.provider);
+        let expiries = Arc::clone(&self.token_expiries);
         run_on(&self.handle, async move {
             let transport = provider_accounts::connect_transport(&request)?;
-            provider.connect_with_transport(request, transport).await.map(|_| ())
+            let connected = provider.connect_with_transport(request, transport).await?;
+            expiries.lock().await.remove(&connected.connection_id);
+            Ok(())
         })
     }
 
@@ -861,6 +909,54 @@ impl ManagedBackend {
         })
     }
 
+    pub fn token_expiry_warnings(&self) -> RuntimeFuture<Vec<TokenExpiryWarning>> {
+        let store = Arc::clone(&self.store);
+        let expiries = Arc::clone(&self.token_expiries);
+        run_on(&self.handle, async move {
+            let today = chrono::Local::now().date_naive();
+            let listing = provider_accounts::list(&store)?;
+            expiries
+                .lock()
+                .await
+                .retain(|id, _| expiring_accounts(&listing).any(|one| one.connection_id == *id));
+            let mut warnings = Vec::new();
+            for account in expiring_accounts(&listing) {
+                let id = &account.connection_id;
+                if expiries.lock().await.get(id).is_some_and(|(checked, _)| *checked == Some(today))
+                {
+                    continue;
+                }
+                let expires = match read_token_expiry(&store, id).await {
+                    Ok(day) => day,
+                    Err(Error::ProviderResponse { status_code: REFUSED_TOKEN_STATUS, .. }) => {
+                        Some(today)
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "token expiry not read");
+                        expiries.lock().await.insert(id.clone(), (None, None));
+                        continue;
+                    }
+                };
+                let before = expiries.lock().await.insert(id.clone(), (Some(today), expires));
+                if before.is_some_and(|(checked, _)| checked == Some(today)) {
+                    continue;
+                }
+                if let Some(day) = expires
+                    && let Some(summary) = token_expiry_warning(day, today)
+                {
+                    let step = if day > today {
+                        format!("{}. {}", copy::token_expires(day), copy::TOKEN_REPLACE_STEP)
+                    } else {
+                        copy::TOKEN_REPLACE_STEP.to_owned()
+                    };
+                    let login = account.login.clone();
+                    warnings.push(TokenExpiryWarning { login, summary, step });
+                }
+            }
+            Ok(warnings)
+        })
+    }
+
     pub fn load(
         &self,
         page: ManagedPage,
@@ -873,14 +969,21 @@ impl ManagedBackend {
         let companion = self.companion.clone();
         let cache = self.cache.clone();
         let logins = Arc::clone(&self.logins);
+        let expiries = Arc::clone(&self.token_expiries);
         let repository = repository.map(Path::to_path_buf);
         run_on(&self.handle, async move {
             match page {
                 ManagedPage::GitAccounts => {
-                    blocking(move || {
-                        provider_accounts::list(&store).map(|listing| git_account_rows(&listing))
-                    })
-                    .await
+                    let listed = Arc::clone(&store);
+                    let listing = blocking(move || provider_accounts::list(&listed)).await?;
+                    let mut rows = git_account_rows(&listing);
+                    let today = chrono::Local::now().date_naive();
+                    for (id, (checked, expires)) in expiries.lock().await.iter() {
+                        if checked.is_none() || expires.is_some() {
+                            note_token_expiry(&mut rows, id, *expires, today);
+                        }
+                    }
+                    Ok(rows)
                 }
                 ManagedPage::TeamSpace => Ok(Vec::new()),
                 ManagedPage::AiHelp => Ok(Vec::new()),

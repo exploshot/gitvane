@@ -793,6 +793,19 @@ pub fn interrupt(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
     change_node(execution, FlowNodeState::Waiting, Some(outcome), now_ms)
 }
 
+pub const FAILED_STEP_NOTE: &str = "This step cannot be tried again. Its runs and what they \
+     changed stay here. Starting the flow again runs every step again and costs again.";
+
+pub fn resumable(execution: &FlowExecution) -> bool {
+    match execution.state {
+        FlowExecutionState::Interrupted => true,
+        FlowExecutionState::Unavailable => current_node(execution).is_ok_and(|node| {
+            node.kind == FlowNodeType::DeliveryIntegrate && delivery_approved(execution)
+        }),
+        _ => false,
+    }
+}
+
 pub async fn resume_with_progress(
     runner: &dyn FlowNodeRunner,
     progress: &dyn FlowProgress,
@@ -802,9 +815,7 @@ pub async fn resume_with_progress(
     let node = current_node(execution)?;
     let approved_delivery =
         node.kind == FlowNodeType::DeliveryIntegrate && delivery_approved(execution);
-    if execution.state != FlowExecutionState::Interrupted
-        && !(execution.state == FlowExecutionState::Unavailable && approved_delivery)
-    {
+    if !resumable(execution) {
         return Err(rejected(FlowRejection::Checkpoint));
     }
     execution.state = FlowExecutionState::Running;

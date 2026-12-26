@@ -1,7 +1,7 @@
 use crate::conflict_delivery::place_host_conflict_bundle;
 use crate::host_launch::HostKeyRunCredential;
 use crate::host_process::{
-    HostProcessIo, ProcessGroupGuard, group_settled, process_group_from_pid, spawn_host_run,
+    HostProcessIo, ProcessGroupGuard, end_leftover_group, process_group_from_pid, spawn_host_run,
     stop_orphaned_process_group,
 };
 use crate::microvm::session::failed_guest_exit;
@@ -41,6 +41,7 @@ const HOST_READ_CHUNK_BYTES: usize = 8 * 1024;
 const HOST_EVENT_QUEUE_CAPACITY: usize = 64;
 const HOST_OUTPUT_DRAIN_GRACE: Duration = Duration::from_secs(5);
 const HOST_GROUP_RECOVERY_GRACE: Duration = Duration::from_secs(5);
+const HOST_RUN_MARKER: &str = "GITVANE_HOST_RUN";
 const RUN_GATE_SHELL: &str = "/bin/sh";
 const RUN_GATE_NAME: &str = "gitvane-run";
 const RUN_GATE_SCRIPT: &str = "IFS= read -r gate && exec \"$@\"";
@@ -672,7 +673,8 @@ impl AgentRunner for HostRunner {
                     executable_path.as_path(),
                     &arguments,
                     &directory,
-                    environment.clone(),
+                    [environment.clone(), vec![(HOST_RUN_MARKER.into(), run_id.to_hex().into())]]
+                        .concat(),
                     &input,
                     &session_id,
                 )?;
@@ -772,15 +774,20 @@ async fn recover_lost_across_restart(
     let Some(identity_json) = persisted.identity_json else {
         return Ok(None);
     };
-    let stopped = match recorded_process(&identity_json).map_err(|_| runner_lost(run_id))? {
-        RecordedProcess::Ended => true,
-        RecordedProcess::LeaderGone(pid) => group_settled(process_group_from_pid(pid)?).await?,
+    let ended = match recorded_process(&identity_json).map_err(|_| runner_lost(run_id))? {
+        RecordedProcess::Ended => Some(false),
+        RecordedProcess::LeaderGone(pid) => {
+            let marker = format!("{HOST_RUN_MARKER}={}", run_id.to_hex());
+            end_leftover_group(process_group_from_pid(pid)?, marker, HOST_GROUP_RECOVERY_GRACE)
+                .await?
+        }
         RecordedProcess::Live(pid) => {
             stop_orphaned_process_group(process_group_from_pid(pid)?, HOST_GROUP_RECOVERY_GRACE)
                 .await?
+                .then_some(true)
         }
     };
-    Ok(stopped.then(|| RunnerStopProof::recovery_stopped(run_id, attempt, fence)))
+    Ok(ended.and_then(|ended| never_released().map(|proof| proof.having_ended_leftovers(ended))))
 }
 
 struct HostContainedSession {

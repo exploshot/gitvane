@@ -83,7 +83,7 @@ fn run_list(
     scroll: &ScrollHandle,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
-    let heights = RowHeights::uniform(order.len(), theme::ROW_H_PX);
+    let heights = RowHeights::uniform(order.len(), theme::sized(theme::ROW_H_PX));
     let leading = flow_leading_px(scroll, RUN_LIST_CHILD);
     let window = flow_window_after(scroll, &heights, leading);
     let rows = order[window.clone()]

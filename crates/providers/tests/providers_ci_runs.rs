@@ -267,3 +267,42 @@ async fn gitlab_run_stays_readable_without_trigger_jobs_and_graph() {
     assert_eq!(snapshot.jobs_validator, None);
     transport.assert_exhausted(4);
 }
+
+#[tokio::test]
+async fn forgejo_rerun_of_failed_checks_reruns_the_failed_runs_of_the_head() {
+    let listed = || response(repository("https://codeberg.org"));
+    let branch = |name: &str| json!({"repo": {"id": 42, "full_name": "group/project"}, "ref": name, "sha": HEAD});
+    let pull = json!({"id": 900, "number": 7, "title": "Review", "body": "", "state": "open",
+        "user": {"login": "author"}, "head": branch("topic"), "base": branch("main"),
+        "html_url": "https://codeberg.org/group/project/pulls/7",
+        "created_at": STARTED, "updated_at": STARTED});
+    let run = |id: u64| {
+        json!({"id":id,"workflow_id":"ci.yml","commit_sha":HEAD,"status":"failure",
+            "started":STARTED,"stopped":FINISHED})
+    };
+    let runs = json!({"total_count":2,"workflow_runs":[run(9), run(10)]});
+    let transport = ScriptedTransport::new(vec![
+        listed(),
+        response(pull),
+        listed(),
+        listed(),
+        response(runs),
+        listed(),
+        response(json!({})),
+        listed(),
+        status(StatusCode::FORBIDDEN),
+    ]);
+    let adapter = ForgejoAdapter::new(connected(ProviderKind::Forgejo, &transport)).unwrap();
+    let action = shared_types::provider::ProviderPullRequestAction::RerunFailedChecks;
+    let outcome = adapter
+        .pull_request_action(&identity(ProviderKind::Forgejo), 7, HEAD, &action)
+        .await
+        .unwrap();
+    let providers::contract::dto::WriteOutcome::Uncertain { detail } = outcome else {
+        panic!("a half restarted set of runs is not confirmed");
+    };
+    assert!(detail.contains("1 of 2"), "{detail}");
+    assert!(transport.path_and_query(4).contains("status=failure"));
+    assert!(transport.path_and_query(6).contains("/actions/runs/9/rerun?"));
+    transport.assert_exhausted(9);
+}

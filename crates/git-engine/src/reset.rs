@@ -40,7 +40,6 @@ const CHECKED_OUT_ELSEWHERE: &str = "branch is checked out in another worktree; 
 const AMBIGUOUS_HOLDER: &str = "branch is checked out in more than one worktree";
 const LOCKED_HOLDER: &str = "worktree holding the branch is locked";
 const MISSING_DELTA_PATH: &str = "diff delta carries neither an old nor a new path";
-const NO_WORKDIR: &str = "repository has no working directory";
 const PUSHED_COMMIT: &str = "reset would drop a commit already on a remote-tracking ref";
 const RESET_TARGET_CHANGED: &str = "reset target no longer resolves to the requested commit";
 const HEAD_REF: &str = "HEAD";
@@ -245,6 +244,9 @@ pub fn reset_hard_consequence(
         truncated: commits_truncated || paths_truncated,
         blockers: Vec::new(),
         loss: None,
+        branches_above: Vec::new(),
+        landed: Vec::new(),
+        signatures: Default::default(),
     })
 }
 
@@ -298,7 +300,9 @@ pub(crate) fn reset_hard_affected_paths(
 }
 
 pub(crate) fn resized_paths(repo: &Repository, index: &Index) -> Result<PathSet, Error> {
-    let root = repo.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKDIR.to_owned() })?;
+    let root = repo.workdir().ok_or_else(|| Error::Validation {
+        reason: shared_errors::BARE_REPOSITORY_SENTENCE.to_owned(),
+    })?;
     let mut resized = PathSet::new();
     for entry in index.iter().filter(|entry| entry.file_size != 0) {
         match std::fs::symlink_metadata(root.join(OsStr::from_bytes(&entry.path))) {

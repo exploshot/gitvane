@@ -5,20 +5,20 @@ use gitvane_core::provider_commands::run_provider_pull_request_action_impl;
 use gitvane_core::provider_service::{
     ProviderService, merge_options_on_provider, reviewer_candidates_on_provider,
 };
+use gitvane_core::review_checkout::{PullRequestToCheckOut, plan_pull_request_for_checkout};
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::provider::{
-    ProviderMergeMethod, ProviderPullRequestAction, ProviderPullRequestActionRequest,
-    ProviderRepository,
+    ProviderKind, ProviderMergeMethod, ProviderMergeMode, ProviderPullRequestAction,
+    ProviderPullRequestActionRequest, ProviderRepository,
 };
 use shared_types::{
-    BranchCreateRequest, CheckoutRefusalReason, CheckoutRequest, FetchOutcome, FetchRequest,
-    RefKind,
+    CheckoutRefusalReason, CheckoutRequest, FetchOutcome, FetchRequest, PullRequestBranch,
+    PullRequestBranchRequest,
 };
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::pull_request_checkout::{
-    PullRequestCheckoutHost, PullRequestCheckoutInput, plan_pull_request_checkout,
-    run_pull_request_checkout,
+    PullRequestCheckoutHost, run_pull_request_checkout,
 };
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::transport::TransportOperation;
@@ -37,14 +37,16 @@ use crate::views;
 const INVALID_REPOSITORY: &str = "pull request repository is invalid";
 const CHECKOUT_COMMAND: &str = "pr.checkout";
 const MERGE_OPTIONS_COMMAND: &str = "pr.merge-options";
+const PAST_TRAIN_WARNING: &str = "GitLab merges at once, without testing this change together \
+                                  with the changes on the merge train. The target branch may break.";
 const REVIEWERS_COMMAND: &str = "pr.reviewers";
-pub(crate) const DEFAULT_REMOTE_NAME: &str = "origin";
 const CHECKOUT_DIRTY: &str = "pull request checkout refused: the working tree has local changes";
 const REPOSITORY_HELP: &str = "Provider repository as JSON";
 const NUMBER_HELP: &str = "Pull request number";
 const EXPECTED_HEAD_HELP: &str = "Commit expected at the pull request head";
 pub(crate) const CONFIRM_HELP: &str = "Confirmation token from the preview";
-const REMOTE_NAME_HELP: &str = "Git remote that serves the pull request refs";
+const REMOTE_NAME_HELP: &str =
+    "Git remote that serves the pull request refs; by default the base repository's";
 
 #[derive(Debug, Clone, Copy)]
 pub struct ActionNames {
@@ -117,6 +119,8 @@ struct MergeOptionsReport {
     state: &'static str,
     methods: Vec<ProviderMergeMethod>,
     admin_direct: bool,
+    fast_forward: bool,
+    read_only: bool,
 }
 
 async fn linked_service(
@@ -166,6 +170,8 @@ pub async fn run_merge_options(
         state: views::merge_state(options.mode),
         methods: options.methods,
         admin_direct: options.admin_direct,
+        fast_forward: options.fast_forward,
+        read_only: options.read_only,
     };
     Output::new(MERGE_OPTIONS_COMMAND, &report, text)
 }
@@ -178,8 +184,8 @@ pub struct PullRequestCheckoutArgs {
     pub number: u64,
     #[arg(long, value_parser = crate::parse_text, help = EXPECTED_HEAD_HELP)]
     pub expected_head: String,
-    #[arg(long, value_parser = crate::parse_text, default_value = DEFAULT_REMOTE_NAME, help = REMOTE_NAME_HELP)]
-    pub remote_name: String,
+    #[arg(long, value_parser = crate::parse_text, help = REMOTE_NAME_HELP)]
+    pub remote_name: Option<String>,
     #[command(flatten)]
     pub token: TokenArgs,
 }
@@ -189,6 +195,7 @@ pub struct PullRequestCheckoutArgs {
 struct PullRequestCheckoutReport {
     branch_name: String,
     head_oid: String,
+    note: Option<String>,
 }
 
 pub async fn run_action(
@@ -217,9 +224,11 @@ pub async fn run_action(
     let detail =
         require_current_head(&service, &request.repository, request.number, &request.expected_head)
             .await?;
+    let past_train = past_merge_train(&service, linked.profile.account.kind, &request).await?;
     if args.confirm.is_none() {
         let (number, title) = (detail.request.number, &detail.request.title);
-        return numbered_write_preview(names.preview, request, number, title);
+        let preview = numbered_write_preview(names.preview, request, number, title)?;
+        return Ok(preview.with_warning(past_train));
     }
     let receipt =
         confirmed_provider_write(
@@ -232,7 +241,26 @@ pub async fn run_action(
             },
         )
         .await?;
-    confirmed_receipt_output(names.command, &receipt, receipt.confirmed, &receipt.detail)
+    let output =
+        confirmed_receipt_output(names.command, &receipt, receipt.confirmed, &receipt.detail)?;
+    Ok(output.with_warning(past_train))
+}
+
+async fn past_merge_train(
+    service: &ProviderService,
+    kind: ProviderKind,
+    request: &ProviderPullRequestActionRequest,
+) -> Result<Option<String>, Failure> {
+    if !matches!(request.action, ProviderPullRequestAction::Merge { .. })
+        || kind != ProviderKind::GitLab
+    {
+        return Ok(None);
+    }
+    let repository = request.repository.clone();
+    let options =
+        merge_options_on_provider(service, repository, request.number, &request.expected_head)
+            .await?;
+    Ok((options.mode == ProviderMergeMode::Enqueue).then(|| PAST_TRAIN_WARNING.to_owned()))
 }
 
 struct CliCheckoutHost<'a> {
@@ -254,19 +282,12 @@ impl PullRequestCheckoutHost for CliCheckoutHost<'_> {
         Ok(result.into_resolve_revision()?)
     }
 
-    async fn local_branch_tip(&self, branch_name: String) -> Result<Option<String>, Failure> {
-        let branches = self.target.read(ReadOperation::BranchRefs {}).await?.into_branches()?;
-        Ok(branches
-            .into_iter()
-            .find(|branch| {
-                matches!(branch.kind, RefKind::LocalBranch) && branch.name == branch_name
-            })
-            .map(|branch| branch.target_sha))
-    }
-
-    async fn create_branch(&self, request: BranchCreateRequest) -> Result<(), Failure> {
-        let result = self.target.mutate(MutationOperation::CreateBranch { request }).await?;
-        Ok(result.into_create_branch()?)
+    async fn prepare_branch(
+        &self,
+        request: PullRequestBranchRequest,
+    ) -> Result<PullRequestBranch, Failure> {
+        let operation = MutationOperation::PreparePullRequestBranch { request };
+        Ok(self.target.mutate(operation).await?.into_prepare_pull_request_branch()?)
     }
 
     async fn checkout(&self, request: CheckoutRequest) -> Result<(), Failure> {
@@ -298,21 +319,30 @@ pub async fn run_checkout(
     linked_write_link(sql, local, &linked, &cached, &repository).await?;
     let detail =
         require_current_head(&service, &repository, args.number, &args.expected_head).await?;
-    let head_branch =
-        if detail.request.from_fork { None } else { detail.request.source_branch.clone() };
-    let plan = plan_pull_request_checkout(PullRequestCheckoutInput {
+    let remotes = target.read(ReadOperation::Remotes {}).await?.into_list_remotes()?;
+    let checkout = PullRequestToCheckOut {
         provider: linked.profile.account.kind,
-        remote_name: args.remote_name,
+        repository,
         number: args.number,
-        head_branch,
-        expected_head: args.expected_head,
-    })?;
-    run_pull_request_checkout(&CliCheckoutHost { target, token: &args.token }, &plan).await?;
-    let report =
-        PullRequestCheckoutReport { branch_name: plan.branch_name, head_oid: plan.expected_head };
-    Output::new(
-        CHECKOUT_COMMAND,
-        &report,
-        format!("{}\t{}\n", views::sanitize(&report.branch_name), report.head_oid),
-    )
+        expected_head: detail.request.head_oid,
+        remote_name: args.remote_name,
+    };
+    let plan = plan_pull_request_for_checkout(&service, &remotes, checkout).await?;
+    let host = CliCheckoutHost { target, token: &args.token };
+    let checked_out = run_pull_request_checkout(&host, &plan).await?;
+    let note = checked_out.note();
+    let mut text = format!(
+        "{}\t{}\n",
+        views::sanitize(&checked_out.branch.branch_name),
+        plan.request.head_oid
+    );
+    if let Some(note) = &note {
+        text.push_str(&format!("{}\n", views::sanitize(note)));
+    }
+    let report = PullRequestCheckoutReport {
+        branch_name: checked_out.branch.branch_name,
+        head_oid: plan.request.head_oid,
+        note,
+    };
+    Output::new(CHECKOUT_COMMAND, &report, text)
 }

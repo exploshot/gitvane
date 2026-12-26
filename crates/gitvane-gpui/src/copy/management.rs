@@ -158,8 +158,8 @@ pub const SUBMODULE_SYNC_URL_FAILED: &str = "Could not sync the submodule URL";
 pub const SUBMODULE_UPDATE_FAILED: &str = "Could not update the submodule";
 pub const SUBMODULE_REMOVE_FAILED: &str = "Could not remove the submodule";
 pub const REMOVE_SUBMODULE_TITLE: &str = "Remove this submodule?";
-pub const REMOVE_SUBMODULE_WARNING: &str =
-    "The local checkout and configuration entries are removed. Parent history is not rewritten.";
+pub const REMOVE_SUBMODULE_WARNING: &str = "The local checkout and configuration entries are removed, which cannot be undone here. \
+     Parent history is not rewritten.";
 
 pub fn checkout_submodule_subject(path: &str, short_oid: &str) -> String {
     format!("{path} \u{2192} {short_oid}")
@@ -426,7 +426,8 @@ pub const LEASE_BREAK_TITLE: &str = "Stop this agent?";
 pub const LEASE_BREAK_WARNING: &str =
     "The agent is fenced from the worktree. The worktree stays reserved until the lease ends.";
 pub const DROP_STASH_TITLE: &str = "Drop this stash?";
-pub const DROP_STASH_WARNING: &str = "The stash entry is deleted and cannot be restored.";
+pub const DROP_STASH_WARNING: &str =
+    "The stash entry is removed. Undo brings it back for up to 30 days.";
 pub const REMOVE_BRANCH_TITLE: &str = "Remove this branch?";
 pub const REMOVE_BRANCH_WARNING: &str = super::discard::DISCARD_BRANCH_WARNING;
 
@@ -473,7 +474,7 @@ pub const JOB_CHECKING_REMOTE: &str = "Checking whether this rewrites published 
 pub const REMOVAL_PREVIEW_FAILED: &str = "The consequences could not be calculated";
 pub const CONSEQUENCE_DISCARDED_COMMITS: &str = "Commits discarded";
 pub const CONSEQUENCE_DELETED_REFS: &str = "Refs deleted";
-pub const CONSEQUENCE_DISCARDED_PATHS: &str = "Paths discarded";
+pub const CONSEQUENCE_DISCARDED_PATHS: &str = "Paths to discard";
 pub const CONSEQUENCE_CHANGED_PATHS: &str = "Paths this operation will change";
 pub const CONSEQUENCE_REMOVED_WORKTREES: &str = "Worktrees removed";
 pub const CONSEQUENCE_TRUNCATED: &str =
@@ -502,12 +503,24 @@ pub fn blocker_merge_unknown(branch_name: &str) -> String {
     format!("Branch {branch_name} is not known to be merged")
 }
 
+pub const WORKTREE_BRANCH_HELD_HERE: &str = "The branch is already checked out in this worktree.";
+
+pub fn worktree_branch_held_by_missing(path: &str) -> String {
+    format!(
+        "The branch is still held by the worktree at {path}, whose folder is gone. \
+         Use Prune stale, then create it again."
+    )
+}
+
 pub fn blocker_checked_out_elsewhere(worktree_path: &str) -> String {
     format!("The branch is checked out in another worktree at {worktree_path}.")
 }
 
 pub fn blocker_unmerged(branch_name: &str, checked_ref: &str) -> String {
-    format!("{branch_name} is not merged into {checked_ref}.")
+    format!(
+        "{branch_name} is not merged into {checked_ref}. Merge it first, or remove only the \
+         worktree and keep the branch."
+    )
 }
 
 pub fn blocker_outside_rewritable_range(oid: &str) -> String {
@@ -516,4 +529,21 @@ pub fn blocker_outside_rewritable_range(oid: &str) -> String {
 
 pub fn blocker_merge_commit(oid: &str) -> String {
     format!("{oid} is a merge commit, which this operation does not support.")
+}
+pub const PRUNE_WORKTREES_NEXT_STEP: &str = "Use Prune worktrees.";
+
+pub const SUBMODULES_LEFT_GROUP: &str = "submodules-left";
+pub const SUBMODULES_CHANGED: &str =
+    "Submodules changed meanwhile, so not all of them were updated.";
+
+pub fn submodules_left(behind: &[String], alone: &[String]) -> Option<String> {
+    let parts: Vec<String> = [
+        ("Submodules stayed at their earlier commit", behind),
+        ("Submodules not at the recorded commit, left as they are", alone),
+    ]
+    .into_iter()
+    .filter(|(_, paths)| !paths.is_empty())
+    .map(|(lead, paths)| format!("{lead}: {}", paths.join(", ")))
+    .collect();
+    (!parts.is_empty()).then(|| parts.join(". "))
 }

@@ -32,12 +32,12 @@ pub fn flow_rail_row_with_footer(
     let selector = view.selector.clone();
     let body = layout::inline(px(theme::SPACE_6_PX))
         .debug_selector(move || selector.to_string())
-        .min_h(px(theme::ROW_H_PX))
+        .min_h(px(theme::sized(theme::ROW_H_PX)))
         .when(view.detail.is_some(), |row| row.py_1())
         .mx(px(theme::REF_ROW_INSET_PX))
         .px(px(theme::SPACE_8_PX))
         .rounded(px(theme::RADIUS_SM_PX))
-        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
         .text_color(rgb(palette.text))
         .when(view.selected, |row| row.bg(palette.accent_bg.rgba()))
         .child(div().flex_none().child(leading))
@@ -49,7 +49,7 @@ pub fn flow_rail_row_with_footer(
                 .children(view.detail.map(|detail| {
                     div()
                         .truncate()
-                        .text_size(px(theme::TYPE_CAPTION_PX))
+                        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
                         .text_color(rgb(palette.text_muted))
                         .child(detail)
                 }))
@@ -58,7 +58,7 @@ pub fn flow_rail_row_with_footer(
         .children(view.meta.map(|meta| {
             div()
                 .flex_none()
-                .text_size(px(theme::TYPE_CAPTION_PX))
+                .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
                 .text_color(rgb(palette.text_muted))
                 .child(meta)
         }));

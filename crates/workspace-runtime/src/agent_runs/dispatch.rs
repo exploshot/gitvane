@@ -625,9 +625,13 @@ impl RunServices {
                         Ok(current) => current,
                         Err(error) => {
                             eprintln!("agent run settlement read failed: {error}");
-                            if terminal_confirmed {
-                                services.hand_off_terminal_recovery(run_id, recovery_failure).await;
-                            }
+                            services
+                                .hand_off_unread_end(
+                                    run_id,
+                                    inbox_failure.is_none(),
+                                    recovery_failure,
+                                )
+                                .await;
                             return;
                         }
                     };
@@ -641,9 +645,13 @@ impl RunServices {
                         Ok(now) => now.max(current.run.updated_at_ms),
                         Err(error) => {
                             eprintln!("agent run settlement clock failed: {error}");
-                            if terminal_confirmed {
-                                services.hand_off_terminal_recovery(run_id, recovery_failure).await;
-                            }
+                            services
+                                .hand_off_unread_end(
+                                    run_id,
+                                    inbox_failure.is_none(),
+                                    recovery_failure,
+                                )
+                                .await;
                             return;
                         }
                     };

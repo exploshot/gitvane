@@ -4,9 +4,10 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use crate::provider_adapter::{ReviewPresence, ReviewSubmission};
+use crate::stack_submission::definite_post_send_refusal;
 use providers::contract::dto::ReviewVerdict;
 use providers::contract::time::Clock;
-use shared_errors::{Error, ReviewAnchorRejection};
+use shared_errors::{DispatchPhase, Error, ReviewAnchorRejection};
 use shared_types::provider::{ProviderRepository, ProviderReviewReceipt};
 use shared_types::review_draft_ipc::{
     AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
@@ -19,9 +20,10 @@ use store::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABL
 use workspace_runtime::blocking::run_blocking;
 
 pub const REVIEW_DRAFT_HEAD_MOVED: &str = "The pull request has new commits since these comments were written. Check them once they are placed on the new commits, then send again";
-pub const REVIEW_DRAFT_STALE_UNDECIDED: &str = "The code of some pending comments has changed. For each comment marked Stale choose Send on the file (gv: --on-file), or delete it";
+pub const REVIEW_DRAFT_STALE_UNDECIDED: &str = "The code of some pending comments has changed. For each comment marked Stale choose Send on the file, or delete it";
 pub const REVIEW_DRAFT_APPROVAL_ON_FILE: &str = "A GitLab approval cannot carry a comment placed on the file. Send the review as a comment and approve it afterwards, or delete the comments marked Stale";
-pub const REVIEW_DRAFT_BASE_UNFETCHED: &str = "The target branch commit of this pull request is not in the local repository, so comments on removed lines cannot be placed. Fetch the repository, then reload the review (gv: fetch, then review draft reconcile)";
+pub const REVIEW_DRAFT_BASE_UNFETCHED: &str = "The target branch commit of this pull request is not in the local repository, so comments on removed lines cannot be placed. Fetch the repository, then refresh the review";
+pub const REVIEW_DRAFT_COMMIT_GONE: &str = "The commit some pending comments were written on is no longer available, most likely after a force-push. They stay on their files; send each on the file or delete it";
 pub const REVIEW_DRAFT_CHANGED: &str = "the review draft changed since it was shown";
 pub const REVIEW_DRAFT_LOCKED: &str =
     "The pending comments are locked by an earlier submission. Resolve them in the Pending tab";
@@ -269,8 +271,7 @@ const SUBMISSION_TARGET_MISMATCH: &str =
     "submit request repository and number do not match the review draft's own pull request";
 const UNREPRESENTABLE_STORED_PULL_REQUEST_NUMBER: &str =
     "stored pull request number is not representable as an unsigned index";
-const SUBMISSION_RECEIPT_LOST: &str =
-    "provider accepted the submission but the confirmed state could not be persisted";
+const SUBMISSION_RECEIPT_LOST: &str = "GitVane could not save what happened to this review. It may already be on the pull request, so look there before you send it again";
 const SUBMISSION_ROLLBACK_FAILED: &str =
     "provider submission failed and the rollback to drafting also failed";
 const SUBMISSION_TIMED_OUT: &str =
@@ -693,19 +694,16 @@ async fn submit_held_review_draft(
     )
     .await;
 
-    match submission {
-        Ok(Ok(receipt)) => land_provider_receipt(store, clock, draft_id, receipt).await,
-        Err(elapsed) => {
-            let receipt = ProviderReviewReceipt {
-                confirmed: false,
-                receipt_id: None,
-                detail: format!("{SUBMISSION_TIMED_OUT}: {elapsed}"),
-            };
-            land_provider_receipt(store, clock, draft_id, receipt).await
-        }
+    let receipt = match submission {
+        Ok(Ok(receipt)) => receipt,
+        Err(elapsed) => ProviderReviewReceipt {
+            confirmed: false,
+            receipt_id: None,
+            detail: format!("{SUBMISSION_TIMED_OUT}: {elapsed}"),
+        },
         Ok(Err(err)) if refused_before_write(&err) => {
             return_to_drafting(store, clock, draft_id, &err).await?;
-            Err(err)
+            return Err(err);
         }
         Ok(Err(err)) => {
             let receipt = ProviderReviewReceipt {
@@ -714,9 +712,20 @@ async fn submit_held_review_draft(
                 detail: err.to_string(),
             };
             land_provider_receipt(store, clock, draft_id, receipt).await?;
-            Err(err)
+            return Err(err);
         }
+    };
+    let confirmed = receipt.confirmed;
+    if let Err(lost) = land_provider_receipt(store, clock, draft_id.clone(), receipt.clone()).await
+        && land_provider_receipt(store, clock, draft_id, receipt.clone()).await.is_err()
+    {
+        return Err(lost);
     }
+    Ok(SubmitReviewDraftReceipt {
+        confirmed,
+        receipt_id: receipt.receipt_id,
+        detail: receipt.detail,
+    })
 }
 
 async fn return_to_drafting(
@@ -782,19 +791,19 @@ async fn outgoing(
 }
 
 fn refused_before_write(error: &Error) -> bool {
-    matches!(
-        error,
+    match error {
+        Error::Dispatch { phase: DispatchPhase::PreSend, .. } => true,
+        Error::Dispatch { source, .. } => definite_post_send_refusal(source),
         Error::Validation { .. }
-            | Error::ProviderAccountNotConnected
-            | Error::ReviewHeadChanged { .. }
-            | Error::Authentication { .. }
-            | Error::OAuthSessionUnavailable
-            | Error::ProviderPermissionDenied { .. }
-            | Error::ProviderRefused { .. }
-            | Error::ProviderAccountMismatch { .. }
-            | Error::ProviderRepositoryNotAdmitted { .. }
-            | Error::ProviderRepositoryIdentityChanged { .. }
-    )
+        | Error::ProviderAccountNotConnected
+        | Error::ReviewHeadChanged { .. }
+        | Error::Authentication { .. }
+        | Error::OAuthSessionUnavailable
+        | Error::ProviderAccountMismatch { .. }
+        | Error::ProviderRepositoryNotAdmitted { .. }
+        | Error::ProviderRepositoryIdentityChanged { .. } => true,
+        other => definite_post_send_refusal(other),
+    }
 }
 
 fn outcome(
@@ -947,13 +956,13 @@ async fn land_provider_receipt(
     clock: &dyn Clock,
     draft_id: store::RecordId,
     receipt: ProviderReviewReceipt,
-) -> Result<SubmitReviewDraftReceipt, Error> {
+) -> Result<(), Error> {
     // An unconfirmed write may or may not have landed on
     // the provider, so it lands in a terminal state that autosave
     // cannot revive into a re-submittable Drafting row.
     let landed =
         if receipt.confirmed { store::OutboxState::Sent } else { store::OutboxState::Uncertain };
-    match store
+    store
         .transition_review_draft_state(
             draft_id,
             store::OutboxState::Sending,
@@ -961,19 +970,10 @@ async fn land_provider_receipt(
             clock.unix_seconds()?,
         )
         .await
-    {
-        Ok(()) => Ok(SubmitReviewDraftReceipt {
-            confirmed: receipt.confirmed,
-            receipt_id: receipt.receipt_id,
-            detail: receipt.detail,
-        }),
-        Err(store_error) => Err(Error::Validation {
-            reason: format!(
-                "{SUBMISSION_RECEIPT_LOST}: receipt_id={:?} confirmed={} detail={:?} store_error={store_error}",
-                receipt.receipt_id, receipt.confirmed, receipt.detail
-            ),
-        }),
-    }
+        .map_err(|store_error| {
+            tracing::warn!(%store_error, "{SUBMISSION_RECEIPT_LOST}");
+            Error::Validation { reason: SUBMISSION_RECEIPT_LOST.to_owned() }
+        })
 }
 
 #[derive(Clone)]
@@ -1030,15 +1030,28 @@ impl AnchorReconciliationPlan {
             .collect()
     }
 
-    fn misses_base(&self, workdir: &str) -> Result<bool, Error> {
-        let removed = self.anchors.iter().any(|planned| {
-            matches!(planned, PlannedAnchor::Stale { request, .. }
-                if request.side == shared_types::DiffSide::Old)
-        });
-        match &self.base_tip {
-            Some(tip) if removed => Ok(!holds_commit(workdir, tip)?),
-            _ => Ok(false),
+    fn unplaced_reason(&self, workdir: &str) -> Result<Option<String>, Error> {
+        let mut gone = false;
+        let mut removed = false;
+        for request in self.stale_requests() {
+            if !holds_commit(workdir, &request.previous_oid)? {
+                gone = true;
+            } else if request.side == shared_types::DiffSide::Old {
+                removed = true;
+            }
         }
+        let unfetched = match &self.base_tip {
+            Some(tip) if removed => !holds_commit(workdir, tip)?,
+            _ => false,
+        };
+        let reasons: Vec<&str> = [
+            gone.then_some(REVIEW_DRAFT_COMMIT_GONE),
+            unfetched.then_some(REVIEW_DRAFT_BASE_UNFETCHED),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        Ok((!reasons.is_empty()).then(|| reasons.join(". ")))
     }
 
     fn place(&mut self, workdir: &str) -> Result<(), Error> {
@@ -1588,17 +1601,19 @@ pub async fn settle_review_draft(
     }
     plan.commented_on(commented_base);
     let workdir = workdir.to_owned();
-    let (plan, validated, unfetched) = run_blocking(SETTLE_OPERATION, move || {
-        let unfetched = plan.misses_base(&workdir)?;
+    let (plan, validated, unplaced) = run_blocking(SETTLE_OPERATION, move || {
+        let unplaced = plan.unplaced_reason(&workdir)?;
         let validated = resolve_planned_review_draft_anchors(&workdir, &mut plan)?;
-        Ok((plan, validated, unfetched))
+        Ok((plan, validated, unplaced))
     })
     .await?;
     match apply_review_draft_anchors(store, plan, validated, clock).await {
         Err(Error::Validation { reason }) if reason.starts_with(STALE_ANCHOR_PLAN) => Ok(()),
         Err(error) => Err(error),
-        Ok(_) if unfetched => Err(refused(REVIEW_DRAFT_BASE_UNFETCHED)),
-        Ok(_) => Ok(()),
+        Ok(_) => match unplaced {
+            Some(reason) => Err(Error::Validation { reason }),
+            None => Ok(()),
+        },
     }
 }
 

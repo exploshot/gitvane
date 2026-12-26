@@ -1,8 +1,9 @@
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::Read;
 
-use git2::{ErrorCode, Repository, RepositoryState};
-use shared_errors::Error;
+use git2::{ErrorCode, FileMode, Oid, Repository, RepositoryState};
+use shared_errors::{Error, render_conflict_location};
 
 use crate::repository::git_err;
 use crate::status::OpenSequence;
@@ -17,6 +18,8 @@ const SEQUENCE_LAST_STEP_PATH: &str = "sequencer/abort-safety";
 pub(crate) const SEQUENCE_START_PATH: &str = "sequencer/head";
 const MAX_SEQUENCE_START_BYTES: u64 = 80;
 const MAX_RECOVERY_PATH_CHARS: usize = 200;
+const IN_THE_WAY_OPERATION: &str = "changes_in_the_way";
+const IN_THE_WAY: &str = "commit or stash first: local changes are in the way";
 
 pub(crate) fn recovery_conflict_paths(
     operation: &'static str,
@@ -61,6 +64,41 @@ pub(crate) enum PendingSequence {
 pub(crate) fn repository_operation_in_progress(repo: &Repository) -> Result<bool, Error> {
     refuse_open_sequence(repo)?;
     Ok(repo.state() != RepositoryState::Clean)
+}
+
+pub(crate) fn changes_in_the_way(
+    repo: &Repository,
+    picked: &[(Oid, usize)],
+) -> Result<Option<String>, Error> {
+    let failed = |error| git_err(IN_THE_WAY_OPERATION, error);
+    let head = crate::staging::head_commit(repo)?;
+    let tree = head.map(|head| head.tree()).transpose().map_err(failed)?;
+    let staged = repo.diff_tree_to_index(tree.as_ref(), None, None).map_err(failed)?;
+    let mut blocking: BTreeSet<Vec<u8>> = staged
+        .deltas()
+        .filter_map(|delta| delta.new_file().path_bytes().map(<[u8]>::to_vec))
+        .collect();
+    let edited = crate::status::edited_paths(repo, false)?;
+    let mut touched = BTreeSet::new();
+    for (oid, parent) in picked {
+        let commit = repo.find_commit(*oid).map_err(failed)?;
+        let before = match commit.parents().nth(*parent) {
+            Some(parent) => Some(parent.tree().map_err(failed)?),
+            None => None,
+        };
+        let after = commit.tree().map_err(failed)?;
+        let diff = repo.diff_tree_to_tree(before.as_ref(), Some(&after), None).map_err(failed)?;
+        for delta in diff.deltas() {
+            let sides = [delta.old_file(), delta.new_file()];
+            let files = sides.iter().filter(|side| side.mode() != FileMode::Commit);
+            touched.extend(files.filter_map(|side| side.path_bytes()).map(<[u8]>::to_vec));
+        }
+    }
+    blocking.extend(edited.into_iter().filter(|path| touched.contains(path)));
+    let blocking: Vec<String> =
+        blocking.iter().map(|path| String::from_utf8_lossy(path).into_owned()).collect();
+    Ok((!blocking.is_empty())
+        .then(|| format!("{IN_THE_WAY}{}", render_conflict_location(&blocking))))
 }
 
 pub(crate) fn refuse_open_sequence(repo: &Repository) -> Result<(), Error> {

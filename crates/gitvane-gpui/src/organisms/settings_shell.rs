@@ -18,7 +18,7 @@ pub fn settings_page(header: Option<SettingsPageHeader>, body: impl IntoElement)
         v_flex()
             .child(
                 div()
-                    .text_size(px(theme::TYPE_CAPTION_PX))
+                    .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
                     .text_color(rgb(theme::palette().text_muted))
                     .child(header.breadcrumb),
             )

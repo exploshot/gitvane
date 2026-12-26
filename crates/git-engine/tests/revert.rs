@@ -244,7 +244,8 @@ fn failing_prepare_commit_msg_hook_preserves_tracked_edits_for_cli_and_gui_rever
 fn revert_refuses_a_dirty_worktree() {
     let fixture = fixture("revert-dirty");
     let (alpha, beta) = linear_history(&fixture);
-    fixture.dirty_worktree();
+    let touched = fixture.local.workdir().unwrap().join(FILE_A);
+    std::fs::write(&touched, DIRTY_CONTENT).unwrap();
 
     let result = revert_commit(
         &repo_path(&fixture),
@@ -256,7 +257,7 @@ fn revert_refuses_a_dirty_worktree() {
     let repo = reopen(&fixture);
     assert_eq!(repo.head().unwrap().target().unwrap(), beta);
     let workdir = repo.workdir().unwrap().to_path_buf();
-    assert_eq!(std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(), DIRTY_CONTENT);
+    assert_eq!(std::fs::read_to_string(workdir.join(FILE_A)).unwrap(), DIRTY_CONTENT);
 }
 
 #[test]

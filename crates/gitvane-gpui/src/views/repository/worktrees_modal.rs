@@ -25,6 +25,10 @@ impl WorktreesModalState {
         Self { model: WorktreeModalModel::default(), modal: ModalFocus::new(cx) }
     }
 
+    pub(super) fn finish_add(&mut self, refusal: Option<String>) {
+        self.model.finish_add(refusal);
+    }
+
     pub(super) fn open(&mut self) {
         self.model.reset();
         self.modal.open();
@@ -60,18 +64,23 @@ impl RepositoryView {
             WorktreeModalAction::CreateFrom(from) => {
                 self.worktrees_modal.model.edit_create(|draft| draft.from = from)
             }
-            WorktreeModalAction::SubmitCreate => {
-                let planned = self.worktrees_modal.model.create_plan(&self.path);
-                if planned.is_ok() {
-                    self.worktrees_modal.model.close_create();
-                }
-                self.spawn_or_refuse(planned, cx);
-            }
+            WorktreeModalAction::SubmitCreate => self.submit_worktree_create(cx),
             WorktreeModalAction::OpenSelected => self.open_selected_worktree(cx),
             WorktreeModalAction::Reveal(index) => self.reveal_worktree(index, cx),
             WorktreeModalAction::Manage(action) => self.management_action(action, cx),
         }
         cx.notify();
+    }
+
+    fn submit_worktree_create(&mut self, cx: &mut Context<Self>) {
+        if self.worktrees_modal.model.adding() {
+            return;
+        }
+        let planned = self.worktrees_modal.model.create_plan(&self.path);
+        if planned.is_ok() {
+            self.worktrees_modal.model.begin_add();
+        }
+        self.spawn_or_refuse(planned, cx);
     }
 
     fn reveal_worktree(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -115,7 +124,7 @@ impl RepositoryView {
         let rows = self.worktree_rows(&entries);
         if let Some(position) = self.worktrees_modal.model.step(step, &rows, &entries) {
             let scroll = &self.worktrees_modal.modal.scroll;
-            reveal_row(scroll, position, theme::WORKTREES_ROW_HEIGHT_PX);
+            reveal_row(scroll, position, theme::sized(theme::WORKTREES_ROW_HEIGHT_PX));
         }
         cx.notify();
         true
@@ -155,7 +164,7 @@ impl RepositoryView {
             return false;
         };
         let scroll = &self.worktrees_modal.modal.scroll;
-        let below = px((position + 1) as f32 * theme::WORKTREES_ROW_HEIGHT_PX);
+        let below = px((position + 1) as f32 * theme::sized(theme::WORKTREES_ROW_HEIGHT_PX));
         let at = point(
             scroll.bounds().left() + px(theme::SPACE_12_PX),
             scroll.bounds().top() + scroll.offset().y + below,
@@ -218,6 +227,7 @@ impl RepositoryView {
                 confirmation: self.management.confirmation(stashes),
                 consequence: &self.management.consequence_view(),
                 derived_path: model.derived_path(&self.path),
+                holder: model.branch_holder(self.management.worktree_listing()),
                 focus: &self.worktrees_modal.modal.focus,
                 scroll: &self.worktrees_modal.modal.scroll,
             },

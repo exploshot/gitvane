@@ -1,6 +1,10 @@
 use shared_errors::Error;
 use shared_types::provider::ProviderKind;
-use shared_types::{BranchCreateRequest, CheckoutRequest, FetchOutcome, FetchRequest};
+use shared_types::remote_clone::CloneUrl;
+use shared_types::{
+    CheckoutRequest, FetchOutcome, FetchRequest, PullRequestBranch, PullRequestBranchRequest,
+    PullRequestHeadSource,
+};
 
 const GITHUB_HEAD_PREFIX: &str = "refs/pull/";
 const GITLAB_HEAD_PREFIX: &str = "refs/merge-requests/";
@@ -18,8 +22,9 @@ const INVALID_REMOTE: &str = "pull request checkout remote name is invalid";
 const INVALID_BRANCH: &str = "pull request checkout branch name is invalid";
 const INVALID_NUMBER: &str = "pull request checkout number is invalid";
 const INVALID_HEAD: &str = "pull request checkout expected head is not a commit id";
-const HEAD_MISMATCH: &str = "fetched pull request head differs from the expected head";
-const BRANCH_DIVERGED: &str = "local branch already exists at a different commit";
+pub const PULL_REQUEST_HEAD_MOVED: &str = "The pull request has new commits since it was read; \
+     read the list again, then check it out once more";
+const URL_MARK: &str = "://";
 const OBJECT_ID_LENGTHS: [usize; 2] = [40, 64];
 
 #[derive(Debug, Clone)]
@@ -29,14 +34,61 @@ pub struct PullRequestCheckoutInput {
     pub number: u64,
     pub head_branch: Option<String>,
     pub expected_head: String,
+    pub head: PullRequestHeadSource,
+    pub maintainers_can_edit: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestCheckedOut {
+    pub branch: PullRequestBranch,
+    pub taken_name: Option<String>,
+    pub head: PullRequestHeadSource,
+    pub maintainers_can_edit: Option<bool>,
+}
+
+impl PullRequestCheckedOut {
+    pub fn note(&self) -> Option<String> {
+        let mut sentences = Vec::new();
+        if let Some(taken) = &self.taken_name {
+            sentences.push(format!(
+                "Checked out as {}, because the branch {taken} already exists.",
+                self.branch.branch_name
+            ));
+        }
+        if self.branch.local_commits {
+            sentences.push(
+                "The branch differs from the pull request head, so it was left where it is."
+                    .to_owned(),
+            );
+        }
+        match &self.head {
+            PullRequestHeadSource::Tracked { .. } => {}
+            PullRequestHeadSource::Unknown {} => sentences.push(
+                "GitVane cannot tell where its source branch is, so a push from it is refused."
+                    .to_owned(),
+            ),
+            PullRequestHeadSource::Fork { path, branch, .. } => {
+                sentences.push(format!("A push goes to {path}:{branch}."));
+                match self.maintainers_can_edit {
+                    Some(true) => sentences.push("Its author lets maintainers edit it.".to_owned()),
+                    Some(false) => sentences.push(
+                        "Its author does not let maintainers edit it, so a push may be refused."
+                            .to_owned(),
+                    ),
+                    None => {}
+                }
+            }
+        }
+        (!sentences.is_empty()).then(|| sentences.join(" "))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestCheckoutPlan {
     pub fetch: FetchRequest,
     pub fetched_ref: String,
-    pub branch_name: String,
-    pub expected_head: String,
+    pub request: PullRequestBranchRequest,
+    pub maintainers_can_edit: Option<bool>,
 }
 
 fn valid_name(value: &str) -> bool {
@@ -67,7 +119,11 @@ fn head_prefix(provider: ProviderKind) -> &'static str {
 pub fn plan_pull_request_checkout(
     input: PullRequestCheckoutInput,
 ) -> Result<PullRequestCheckoutPlan, Error> {
-    validated(&input.remote_name, INVALID_REMOTE)?;
+    if input.remote_name.contains(URL_MARK) {
+        CloneUrl::try_from(input.remote_name.clone())?;
+    } else {
+        validated(&input.remote_name, INVALID_REMOTE)?;
+    }
     if input.number == 0 {
         return Err(Error::Validation { reason: INVALID_NUMBER.to_owned() });
     }
@@ -93,8 +149,13 @@ pub fn plan_pull_request_checkout(
             download_tags: false,
         },
         fetched_ref,
-        branch_name,
-        expected_head: input.expected_head,
+        request: PullRequestBranchRequest {
+            number: input.number,
+            branch_name,
+            head_oid: input.expected_head,
+            head: input.head,
+        },
+        maintainers_can_edit: input.maintainers_can_edit,
     })
 }
 
@@ -106,14 +167,10 @@ pub trait PullRequestCheckoutHost {
         request: FetchRequest,
     ) -> impl Future<Output = Result<FetchOutcome, Self::Failure>>;
     fn resolve(&self, revision: String) -> impl Future<Output = Result<String, Self::Failure>>;
-    fn local_branch_tip(
+    fn prepare_branch(
         &self,
-        branch_name: String,
-    ) -> impl Future<Output = Result<Option<String>, Self::Failure>>;
-    fn create_branch(
-        &self,
-        request: BranchCreateRequest,
-    ) -> impl Future<Output = Result<(), Self::Failure>>;
+        request: PullRequestBranchRequest,
+    ) -> impl Future<Output = Result<PullRequestBranch, Self::Failure>>;
     fn checkout(&self, request: CheckoutRequest)
     -> impl Future<Output = Result<(), Self::Failure>>;
 }
@@ -121,22 +178,20 @@ pub trait PullRequestCheckoutHost {
 pub async fn run_pull_request_checkout<H: PullRequestCheckoutHost>(
     host: &H,
     plan: &PullRequestCheckoutPlan,
-) -> Result<(), H::Failure> {
+) -> Result<PullRequestCheckedOut, H::Failure> {
     host.fetch(plan.fetch.clone()).await?;
     let fetched = host.resolve(plan.fetched_ref.clone()).await?;
-    if !fetched.eq_ignore_ascii_case(&plan.expected_head) {
-        return Err(Error::Validation { reason: HEAD_MISMATCH.to_owned() }.into());
+    if !fetched.eq_ignore_ascii_case(&plan.request.head_oid) {
+        return Err(Error::Validation { reason: PULL_REQUEST_HEAD_MOVED.to_owned() }.into());
     }
-    match host.local_branch_tip(plan.branch_name.clone()).await? {
-        Some(tip) if tip.eq_ignore_ascii_case(&plan.expected_head) => {}
-        Some(_) => return Err(Error::Validation { reason: BRANCH_DIVERGED.to_owned() }.into()),
-        None => {
-            host.create_branch(BranchCreateRequest {
-                branch_name: plan.branch_name.clone(),
-                start_point: plan.expected_head.clone(),
-            })
-            .await?;
-        }
-    }
-    host.checkout(CheckoutRequest { target: plan.branch_name.clone() }).await
+    let branch = host.prepare_branch(plan.request.clone()).await?;
+    host.checkout(CheckoutRequest { target: branch.branch_name.clone() }).await?;
+    let wanted = &plan.request.branch_name;
+    let taken_name = (branch.branch_name != *wanted).then(|| wanted.clone());
+    Ok(PullRequestCheckedOut {
+        branch,
+        taken_name,
+        head: plan.request.head.clone(),
+        maintainers_can_edit: plan.maintainers_can_edit,
+    })
 }

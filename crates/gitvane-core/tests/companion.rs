@@ -479,7 +479,7 @@ async fn a_paired_phone_reads_its_own_rights_and_the_computers_address() {
 
     let (replies, mut queued) = mpsc::channel(REPLIES);
     allow_companion(&store, &phone.to_hex(), CompanionCapability::WriteReviews, true).unwrap();
-    let older = CompanionRequest::Device { knows: BTreeSet::new() };
+    let older = CompanionRequest::Device { knows: BTreeSet::new(), protocol: 0 };
     host.answer(phone, older, replies).await.unwrap();
     match queued.recv().await {
         Some(CompanionReply::Device { device }) => {
@@ -914,6 +914,7 @@ fn changed_file(
         binary: None,
         patch,
         blob_oid: None,
+        patch_gap: None,
     };
     SnapshotUpsert { id: path.to_owned(), provider_version: None, body }
 }

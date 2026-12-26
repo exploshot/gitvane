@@ -66,6 +66,8 @@ enum Refusal {
         "companion_busy": .linkBusy,
         "companion_host_unavailable": .refusedHostUnavailable,
         "companion_host_refused": .refusedHostRefused,
+        "companion_host_starting": .refusedHostStarting,
+        "companion_host_busy": .refusedHostBusy,
         "agent_tooling_call_not_waiting": .refusedCallNotWaiting,
         repositoryBusy: .refusedRepositoryBusy,
         "companion_operation_in_progress": .refusedOperationInProgress,
@@ -127,6 +129,7 @@ enum Refusal {
         case CompanionError.InvalidKey, is SecretStoreFailure, is DecodingError:
             String(localized: .failureKeychain)
         case CompanionError.InvalidAddress: String(localized: .pairingDamaged)
+        case CompanionError.OtherVersion: String(localized: .pairingOtherVersion)
         case CompanionError.WrongComputer: String(localized: .failureWrongComputer)
         case PairingRejection.notAPairingCode: String(localized: .pairingNotACode)
         case PairingRejection.otherVersion: String(localized: .pairingOtherVersion)

@@ -18,9 +18,7 @@ use shared_errors::Error;
 use crate::atoms::{TerminalCanvasStyle, TerminalLinkHover, TooltipExt, terminal_canvas};
 use crate::copy;
 use crate::element_ids::{TERMINAL_KEY_CONTEXT, terminal_surface_content_id, terminal_surface_id};
-use crate::model::{
-    LoadGate, TerminalEndReason, TerminalPanelAction, TerminalTabId, terminal_row_for_line,
-};
+use crate::model::{LoadGate, TerminalPanelAction, TerminalTabId, terminal_row_for_line};
 use crate::theme;
 
 pub use input::TerminalPasteRequest;
@@ -34,7 +32,7 @@ pub(super) struct ArmedLink {
 #[derive(Clone)]
 pub enum TerminalViewEvent {
     Bell,
-    Ended(TerminalEndReason),
+    Ended,
     LinkActivated(TerminalLinkKind, PathBuf),
     PasteNeedsConfirmation(TerminalPasteRequest),
     InputRejected(Error),
@@ -325,11 +323,9 @@ impl TerminalView {
         if change.bell {
             cx.emit(TerminalViewEvent::Bell);
         }
-        if let Some(reason) = change.ended
-            && !self.ended_emitted
-        {
+        if change.ended.is_some() && !self.ended_emitted {
             self.ended_emitted = true;
-            cx.emit(TerminalViewEvent::Ended(reason.into()));
+            cx.emit(TerminalViewEvent::Ended);
         }
         if self.visible && change.screen_updated {
             self.refresh_search_summary(cx);

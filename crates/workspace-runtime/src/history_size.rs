@@ -22,7 +22,7 @@ pub fn audit(
         return Ok(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Head });
     }
     if snapshot.shallow {
-        return Ok(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::ScanLimit });
+        return Ok(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Shallow });
     }
     if let Some(database) = cache
         && let Some(report) =

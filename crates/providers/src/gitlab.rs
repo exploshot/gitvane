@@ -8,8 +8,9 @@ use shared_errors::{DispatchPhase, Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::check_outcome::FORK_PIPELINE_NOT_COUNTED;
 use shared_types::provider::{
     ProviderCheckDiagnostic, ProviderCompatibility, ProviderCompatibilityVerdict,
-    ProviderDeployment, ProviderIssue, ProviderIssueState, ProviderMergeMethod, ProviderModeChange,
-    ProviderPullRequestAction, ProviderReviewerCandidate, REVIEWER_CANDIDATE_LIMIT,
+    ProviderDeployment, ProviderIssue, ProviderIssueState, ProviderMergeMethod, ProviderMergeMode,
+    ProviderMergeOptions, ProviderModeChange, ProviderPatchGap, ProviderPullRequestAction,
+    ProviderReviewerCandidate, REVIEWER_CANDIDATE_LIMIT,
 };
 
 use crate::contract::{
@@ -61,7 +62,13 @@ pub const GITLAB_UNAVAILABLE_CAPABILITIES: [Capability; 4] = [
 ];
 
 const MERGE_PIPELINE_REFS: [&str; 2] = ["merge", "train"];
+pub use chrono::NaiveDate as TokenExpiryDay;
+
 const GITLAB_DRAFT_PREFIX: &str = "Draft: ";
+const QUICK_ACTION_PREFIX: char = '/';
+const CODE_FENCE: &str = "```";
+pub const GITLAB_QUICK_ACTION_REFUSED: &str =
+    "GitLab would run a line that starts with / as a command. Change that line and send again.";
 const MINIMUM_VERSION_SEPARATOR: &str = ".";
 
 const GITLAB_QUERY_STATE_KEY: &str = "state";
@@ -106,6 +113,7 @@ const GITLAB_SERVER_DATE_FIELD: &str = "Date";
 
 const GITLAB_WRITE_SCOPE: &str = "api";
 const TOKEN_SELF_PATH: [&str; 2] = ["personal_access_tokens", "self"];
+const TOKEN_EXPIRY_FIELD: &str = "expires_at";
 const TOKEN_SCOPES_FIELD: &str = "scopes";
 const TOKEN_INTROSPECTION_ABSENT_STATUS: u16 = PROVIDER_NOT_FOUND_STATUS;
 
@@ -125,7 +133,17 @@ type ReviewLockKey = (AccountScope, RemoteRepositoryId, u64);
 type ReviewLockRegistry = tokio::sync::Mutex<HashMap<ReviewLockKey, Weak<tokio::sync::Mutex<()>>>>;
 static REVIEW_LOCKS: OnceLock<ReviewLockRegistry> = OnceLock::new();
 
-const GITHUB_MERGE_ONLY: &str = "GitHub merge controls require a GitHub account";
+const GITLAB_TRAIN_DEQUEUE: &str = "leave a GitLab merge train by cancelling auto-merge";
+const GITLAB_TRAIN_REQUIRED: &str =
+    "this project merges through its merge train; add the merge request to the train";
+const GITLAB_SQUASH_SET: &str =
+    "this merge request is set to squash; merge with squash or turn squash off in GitLab";
+const GITLAB_NOTHING_RUNNING: &str =
+    "no pipeline is running, so GitLab would merge at once; run the merge command for that";
+const GITLAB_NOT_SCHEDULED: &str = "auto-merge is not set on this merge request";
+const GITLAB_CANCEL_REFUSED: &str =
+    "GitLab could not cancel auto-merge; the merge request may already be merged";
+const GITLAB_MERGED_AT_ONCE: &str = "GitLab merged the merge request at once";
 const GITLAB_REBASE_MERGE_UNSUPPORTED: &str =
     "GitLab applies the merge method from the project settings; a rebase merge cannot be requested";
 const GITLAB_TITLE_MARKS_DRAFT: &str = "the title would turn the merge request into a draft";
@@ -146,6 +164,15 @@ const GITLAB_STATE_OPENED: &str = "opened";
 const GITLAB_STATE_EVENT_CLOSE: &str = "close";
 const GITLAB_STATE_EVENT_REOPEN: &str = "reopen";
 const GITLAB_MERGE_SEGMENT: &str = "merge";
+const GITLAB_CANCEL_AUTO_MERGE_SEGMENT: &str = "cancel_merge_when_pipeline_succeeds";
+const GITLAB_SCHEDULED_FIELD: &str = "merge_when_pipeline_succeeds";
+const GITLAB_FAST_FORWARD_METHOD: &str = "ff";
+const GITLAB_TRAINS_FIELD: &str = "merge_trains_enabled";
+const GITLAB_TRAIN_SKIP_FIELD: &str = "merge_trains_skip_train_allowed";
+const GITLAB_TRAIN_ENFORCEMENT_FIELD: &str = "merge_train_enforcement";
+const GITLAB_TRAIN_ENFORCED_FOR_ALL: &str = "enforce_for_all_users";
+const GITLAB_ACTIVE_PIPELINE: [&str; 6] =
+    ["created", "waiting_for_resource", "preparing", "pending", "running", "scheduled"];
 const GITLAB_CHILD_PIPELINE_SOURCE: &str = "parent_pipeline";
 const GITLAB_PIPELINES_SEGMENT: &str = "pipelines";
 const GITLAB_RETRY_SEGMENT: &str = "retry";
@@ -182,20 +209,36 @@ pub struct ReviewHeadReading {
     pub diff_refs_head: String,
 }
 
+fn note_body(body: &str) -> Result<&str> {
+    ReviewDraft {
+        body: body.into(),
+        verdict: ReviewVerdict::Commented,
+        commit_oid: None,
+        comments: Vec::new(),
+    }
+    .validated()?;
+    Ok(body)
+}
+
+fn note_id(id: &str) -> Result<String> {
+    positive_number(id.parse().map_err(|_| wire::rejected("note id"))?)
+}
+
+fn discussion_id(id: &str) -> Result<&str> {
+    if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        Ok(id)
+    } else {
+        Err(wire::rejected("discussion id"))
+    }
+}
+
 pub struct GitlabDraftNote {
     payload: Value,
 }
 
 impl GitlabDraftNote {
     pub fn body(text: &str) -> Result<Self> {
-        ReviewDraft {
-            body: text.into(),
-            verdict: ReviewVerdict::Commented,
-            commit_oid: None,
-            comments: Vec::new(),
-        }
-        .validated()?;
-        Ok(Self { payload: json!({"note":text}) })
+        Ok(Self { payload: json!({"note":note_body(text)?}) })
     }
 
     pub fn inline(
@@ -349,6 +392,12 @@ pub fn gitlab_capabilities() -> CapabilitySet {
         Capability::ForkRelationship,
         Capability::DraftChangeRequest,
         Capability::ReviewThreads,
+        Capability::ReviewThreadCreate,
+        Capability::ReviewThreadResolve,
+        Capability::ReviewCommentReply,
+        Capability::ReviewCommentEdit,
+        Capability::ReviewCommentDelete,
+        Capability::IssueCommentCreate,
         Capability::ReviewSubmission,
         Capability::InlineComment,
         Capability::Approvals,
@@ -507,6 +556,22 @@ impl GitlabAdapter {
         };
         *known = Some(access);
         Ok(access)
+    }
+
+    pub async fn token_expiry(&self) -> Result<Option<TokenExpiryDay>> {
+        if self.client.session().is_some() {
+            return Ok(None);
+        }
+        let value = match self.client.get(&TOKEN_SELF_PATH).await {
+            Ok(value) => value,
+            Err(Error::ProviderResponse {
+                status_code: TOKEN_INTROSPECTION_ABSENT_STATUS, ..
+            }) => return Ok(None),
+            Err(other) => return Err(other),
+        };
+        wire::optional_text(&value, TOKEN_EXPIRY_FIELD)?
+            .map(|day| day.parse().map_err(|_| wire::rejected(TOKEN_EXPIRY_FIELD)))
+            .transpose()
     }
 
     fn access_from_scopes<'a>(scopes: impl IntoIterator<Item = &'a str>) -> TokenWriteAccess {
@@ -864,14 +929,16 @@ impl GitlabAdapter {
         repository: &RepositoryIdentity,
         number: u64,
         expected_head: &str,
-        expected_base: &str,
+        expected_base: Option<&str>,
     ) -> Result<DiffVersion> {
         let expected_head = wire::commit_oid(expected_head, "expected_head")?;
         let value = self.verified_review_head(repository, number, &expected_head).await?;
         let refs = wire::object(&value, "diff_refs")?;
         let base_oid = wire::commit_oid(&wire::text(refs, "base_sha")?, "base_sha")?;
         let start_oid = wire::commit_oid(&wire::text(refs, "start_sha")?, "start_sha")?;
-        if base_oid != wire::commit_oid(expected_base, "expected_base")? {
+        if let Some(expected_base) = expected_base
+            && base_oid != wire::commit_oid(expected_base, "expected_base")?
+        {
             return Err(wire::rejected("review diff base changed"));
         }
         Ok(DiffVersion {
@@ -1063,7 +1130,11 @@ impl GitlabAdapter {
             table: GITLAB_REVIEW_LOCK_SUBJECT.to_owned(),
             detail: error.to_string(),
         })??;
-        if !self.pending_draft_note_ids(repository, number).await?.is_empty() {
+        let pending = self
+            .pending_draft_note_ids(repository, number)
+            .await
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        if !pending.is_empty() {
             return Err(Error::Validation { reason: GITLAB_DRAFT_NOTES_PENDING.to_owned() });
         }
         let mut created_ids = Vec::new();
@@ -1198,10 +1269,24 @@ impl GitlabAdapter {
         cursor: PageCursor,
     ) -> Result<Page<ReviewThread>> {
         let path = self.discussions_path(repository, number)?;
-        map_page(
-            self.client.page(&borrow_path(&path), &page_query(), cursor).await?,
-            parse_discussion,
-        )
+        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, |value| {
+            self.viewed_discussion(value)
+        })
+    }
+
+    fn viewed_discussion(&self, value: &Value) -> Result<ReviewThread> {
+        let mut thread = parse_discussion(value)?;
+        let viewer = self.scope().account().as_str();
+        for note in wire::list(value, "notes")? {
+            let authored = match wire::optional_object(note, "author")? {
+                Some(author) => wire::count(author, "id").is_ok_and(|id| id.to_string() == viewer),
+                None => false,
+            };
+            if authored && !is_system_note(note) {
+                thread.viewer_authored.push(wire::count(note, "id")?.to_string());
+            }
+        }
+        Ok(thread)
     }
 
     pub async fn discussions_if_changed(
@@ -1215,7 +1300,7 @@ impl GitlabAdapter {
         self.client
             .conditional_page(&borrow_path(&path), &page_query(), cursor, validator)
             .await?
-            .try_map(|page| map_page(page, parse_discussion))
+            .try_map(|page| map_page(page, |value| self.viewed_discussion(value)))
     }
 
     pub async fn discussions_since(
@@ -1412,20 +1497,17 @@ impl GitlabAdapter {
     ) -> Result<ChangeStanding> {
         let mut path = self.repository_path(repository)?;
         let project = self.client.get(&borrow_path(&path)).await?;
-        let merge_methods = match project.get("squash_option").and_then(Value::as_str) {
-            Some("never") => vec![ProviderMergeMethod::Merge],
-            Some("always") => vec![ProviderMergeMethod::Squash],
-            Some("default_on" | "default_off") => {
-                vec![ProviderMergeMethod::Merge, ProviderMergeMethod::Squash]
-            }
-            Some(_) | None => Vec::new(),
-        };
         path.extend(["merge_requests".into(), positive_number(number)?]);
         let current = self.client.get(&borrow_path(&path)).await?;
         let change = parse_change_request(&current, self.scope().instance(), repository)?;
         if change.number != number {
             return Err(wire::rejected("merge request number"));
         }
+        let merge_methods = if may_merge(&current) && !flag_on(&project, GITLAB_TRAINS_FIELD)? {
+            offered_merge_methods(&project, &current)?
+        } else {
+            Vec::new()
+        };
         let reviewers = wire::list(&current, "reviewers")?
             .iter()
             .map(|reviewer| wire::text(reviewer, "username"))
@@ -1435,9 +1517,46 @@ impl GitlabAdapter {
             labels: label_names(&current)?,
             reviewers,
             merge_methods: Some(merge_methods),
-            auto_merge: wire::optional_flag(&current, "merge_when_pipeline_succeeds")?
-                != Some(false),
+            auto_merge: wire::optional_flag(&current, GITLAB_SCHEDULED_FIELD)? == Some(true),
         })
+    }
+
+    pub async fn merge_options(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+    ) -> Result<ProviderMergeOptions> {
+        if self.token_write_access().await? == TokenWriteAccess::ReadOnly {
+            return Ok(ProviderMergeOptions {
+                mode: ProviderMergeMode::Blocked,
+                read_only: true,
+                ..Default::default()
+            });
+        }
+        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
+        let mut path = self.repository_path(repository)?;
+        let project = self.client.get(&borrow_path(&path)).await?;
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        let current = self.client.get(&borrow_path(&path)).await?;
+        if wire::commit_oid_field(&current, "sha")? != expected_head {
+            return Err(wire::review_head_changed());
+        }
+        let methods = offered_merge_methods(&project, &current)?;
+        let standing =
+            if methods.is_empty() { ProviderMergeMode::Blocked } else { merge_mode(&current)? };
+        let trains = flag_on(&project, GITLAB_TRAINS_FIELD)?;
+        let admin_direct =
+            trains && standing == ProviderMergeMode::Direct && may_skip_train(&project)?;
+        let mode = match standing {
+            ProviderMergeMode::Direct | ProviderMergeMode::EnableAuto if trains => {
+                ProviderMergeMode::Enqueue
+            }
+            other => other,
+        };
+        let fast_forward =
+            project.get("merge_method").and_then(Value::as_str) == Some(GITLAB_FAST_FORWARD_METHOD);
+        Ok(ProviderMergeOptions { mode, methods, fast_forward, admin_direct, read_only: false })
     }
 
     pub async fn head_pipeline(
@@ -1514,6 +1633,111 @@ impl GitlabAdapter {
             }
         }
     }
+    pub async fn create_discussion(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        note: GitlabDraftNote,
+    ) -> Result<WriteOutcome<String>> {
+        let payload = json!({ "body": note.payload["note"], "position": note.payload["position"] });
+        let path = self.merge_request_path(repository, number, &["discussions"])?;
+        map_write(self.client.post(&borrow_path(&path), payload).await?, |value| {
+            Ok(parse_discussion(value)?.id)
+        })
+    }
+
+    pub async fn create_merge_request_note(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        body: &str,
+    ) -> Result<WriteOutcome<String>> {
+        let path = self.merge_request_path(repository, number, &["notes"])?;
+        self.post_note(&path, body).await
+    }
+
+    pub async fn reply_to_discussion(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        discussion: &str,
+        body: &str,
+    ) -> Result<WriteOutcome<String>> {
+        let discussion = discussion_id(discussion)?;
+        let path =
+            self.merge_request_path(repository, number, &["discussions", discussion, "notes"])?;
+        self.post_note(&path, body).await
+    }
+
+    async fn post_note(&self, path: &[String], body: &str) -> Result<WriteOutcome<String>> {
+        let payload = json!({ "body": note_body(body)? });
+        map_write(self.client.post(&borrow_path(path), payload).await?, |value| {
+            Ok(wire::count(value, "id")?.to_string())
+        })
+    }
+
+    pub async fn set_discussion_resolved(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        discussion: &str,
+        resolved: bool,
+    ) -> Result<WriteOutcome<String>> {
+        let id = discussion_id(discussion)?;
+        let path = self.merge_request_path(repository, number, &["discussions", id])?;
+        let payload = json!({ "resolved": resolved });
+        map_write(self.client.put(&borrow_path(&path), payload).await?, |value| {
+            let thread = parse_discussion(value)?;
+            if thread.id == id && thread.resolved == resolved {
+                Ok(thread.id)
+            } else {
+                Err(wire::rejected("discussion resolution"))
+            }
+        })
+    }
+
+    pub async fn edit_merge_request_note(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        note: &str,
+        body: &str,
+    ) -> Result<WriteOutcome<String>> {
+        let note = note_id(note)?;
+        let path = self.merge_request_path(repository, number, &["notes", &note])?;
+        let payload = json!({ "body": note_body(body)? });
+        map_write(self.client.put(&borrow_path(&path), payload).await?, |value| {
+            if wire::count(value, "id")?.to_string() == note {
+                Ok(note.clone())
+            } else {
+                Err(wire::rejected("note id"))
+            }
+        })
+    }
+
+    pub async fn delete_merge_request_note(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        note: &str,
+    ) -> Result<WriteOutcome<String>> {
+        let note = note_id(note)?;
+        let path = self.merge_request_path(repository, number, &["notes", &note])?;
+        map_write(self.client.delete(&borrow_path(&path)).await?, |_| Ok(note.clone()))
+    }
+
+    fn merge_request_path(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        tail: &[&str],
+    ) -> Result<Vec<String>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        path.extend(tail.iter().map(|segment| (*segment).to_owned()));
+        Ok(path)
+    }
+
     pub async fn approve(
         &self,
         repository: &RepositoryIdentity,
@@ -1591,8 +1815,8 @@ impl GitlabAdapter {
             description,
             "description",
         ))?;
-        let title =
-            if draft { format!("{GITLAB_DRAFT_PREFIX}{}", request.title) } else { request.title };
+        pre_send(refuse_quick_action(&request.body))?;
+        let title = pre_send(draft_title(request.title, draft))?;
         let mut path = pre_send(self.repository_path(source))?;
         path.push("merge_requests".into());
         let mut payload = json!({"source_branch": request.source_branch, "target_branch": request.target_branch, "title": title, "description": request.body});
@@ -1622,9 +1846,39 @@ impl GitlabAdapter {
         let segments = borrow_path(&path);
         let outcome = match request {
             ActionRequest::Put(payload) => self.client.put(&segments, payload).await?,
+            ActionRequest::Post(payload) => self.client.post(&segments, payload).await?,
             ActionRequest::PostEmpty => self.client.post_empty(&segments).await?,
         };
+        if matches!(action, ProviderPullRequestAction::DisableAutoMerge)
+            && let WriteOutcome::Confirmed(reply)
+            | WriteOutcome::ConfirmedWithFault { value: reply, .. } = &outcome
+            && reply.get("status").and_then(Value::as_str) != Some("success")
+        {
+            return Err(wire::invalid(GITLAB_CANCEL_REFUSED));
+        }
+        if matches!(action, ProviderPullRequestAction::Enqueue) {
+            let entered = self.on_merge_train(repository, number).await;
+            return map_write(outcome, |_| entered);
+        }
         map_write(outcome, confirm)
+    }
+
+    async fn on_merge_train(&self, repository: &RepositoryIdentity, number: u64) -> Result<()> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        let current = self.client.get(&borrow_path(&path)).await?;
+        if wire::optional_flag(&current, GITLAB_SCHEDULED_FIELD)? == Some(true) {
+            return Ok(());
+        }
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_trains".into(), "merge_requests".into(), positive_number(number)?]);
+        let car = self.client.get(&borrow_path(&path)).await?;
+        let entered = car.get("merge_request").and_then(|request| request.get("iid"));
+        if entered.and_then(Value::as_u64) == Some(number) {
+            Ok(())
+        } else {
+            Err(wire::rejected("merge train"))
+        }
     }
 
     async fn prepare_pull_request_action(
@@ -1634,12 +1888,15 @@ impl GitlabAdapter {
         expected_head: &str,
         action: &ProviderPullRequestAction,
     ) -> Result<PreparedAction> {
-        if action.is_scheduled_merge() {
-            return Err(wire::invalid(GITHUB_MERGE_ONLY));
+        if matches!(action, ProviderPullRequestAction::Dequeue) {
+            return Err(wire::invalid(GITLAB_TRAIN_DEQUEUE));
         }
         if matches!(
             action,
             ProviderPullRequestAction::Merge { method: ProviderMergeMethod::Rebase }
+                | ProviderPullRequestAction::EnableAutoMerge {
+                    method: Some(ProviderMergeMethod::Rebase)
+                }
         ) {
             return Err(Error::Validation { reason: GITLAB_REBASE_MERGE_UNSUPPORTED.to_owned() });
         }
@@ -1656,11 +1913,23 @@ impl GitlabAdapter {
         }
         match action {
             ProviderPullRequestAction::Merge { method } => {
+                if *method == ProviderMergeMethod::Merge && squashes(&current)? {
+                    return Err(wire::invalid(GITLAB_SQUASH_SET));
+                }
+                let project_path = self.repository_path(repository)?;
+                let project = self.client.get(&borrow_path(&project_path)).await?;
+                let trains = flag_on(&project, GITLAB_TRAINS_FIELD)?;
+                if trains && !may_skip_train(&project)? {
+                    return Err(wire::invalid(GITLAB_TRAIN_REQUIRED));
+                }
                 path.push(GITLAB_MERGE_SEGMENT.into());
-                let payload = json!({
+                let mut payload = json!({
                     "sha": expected_head,
                     "squash": *method == ProviderMergeMethod::Squash,
                 });
+                if trains {
+                    payload["skip_merge_train"] = json!(true);
+                }
                 Ok(put_action(path, payload, state_confirmation(GITLAB_STATE_MERGED)))
             }
             ProviderPullRequestAction::Close => Ok(put_action(
@@ -1691,10 +1960,66 @@ impl GitlabAdapter {
             ProviderPullRequestAction::SetText { title, body } => {
                 set_text_action(path, &current, title, body)
             }
-            ProviderPullRequestAction::EnableAutoMerge { .. }
-            | ProviderPullRequestAction::DisableAutoMerge
-            | ProviderPullRequestAction::Enqueue
-            | ProviderPullRequestAction::Dequeue => Err(wire::invalid(GITHUB_MERGE_ONLY)),
+            ProviderPullRequestAction::EnableAutoMerge { method } => {
+                if !runs_pipeline(&current)? {
+                    return Err(wire::invalid(GITLAB_NOTHING_RUNNING));
+                }
+                if *method == Some(ProviderMergeMethod::Merge) && squashes(&current)? {
+                    return Err(wire::invalid(GITLAB_SQUASH_SET));
+                }
+                path.push(GITLAB_MERGE_SEGMENT.into());
+                let mut payload = json!({
+                    "sha": expected_head,
+                    "auto_merge": true,
+                    GITLAB_SCHEDULED_FIELD: true,
+                });
+                if let Some(method) = method {
+                    payload["squash"] = json!(*method == ProviderMergeMethod::Squash);
+                }
+                Ok(put_action(path, payload, |value| {
+                    if wire::optional_flag(value, GITLAB_SCHEDULED_FIELD)? == Some(true) {
+                        Ok(())
+                    } else if wire::text(value, "state")? == GITLAB_STATE_MERGED {
+                        Err(wire::invalid(GITLAB_MERGED_AT_ONCE))
+                    } else {
+                        Err(wire::rejected(GITLAB_SCHEDULED_FIELD))
+                    }
+                }))
+            }
+            ProviderPullRequestAction::DisableAutoMerge => {
+                if wire::optional_flag(&current, GITLAB_SCHEDULED_FIELD)? != Some(true)
+                    || wire::text(&current, "state")? != GITLAB_QUERY_STATE_OPENED
+                {
+                    return Err(wire::invalid(GITLAB_NOT_SCHEDULED));
+                }
+                path.push(GITLAB_CANCEL_AUTO_MERGE_SEGMENT.into());
+                Ok(PreparedAction {
+                    path,
+                    request: ActionRequest::PostEmpty,
+                    confirm: Box::new(|_| Ok(())),
+                })
+            }
+            ProviderPullRequestAction::Enqueue => {
+                let mut train = self.repository_path(repository)?;
+                train.extend([
+                    "merge_trains".into(),
+                    "merge_requests".into(),
+                    positive_number(number)?,
+                ]);
+                let mut payload = json!({
+                    "sha": expected_head,
+                    "auto_merge": runs_pipeline(&current)?,
+                });
+                if squashes(&current)? {
+                    payload["squash"] = json!(true);
+                }
+                Ok(PreparedAction {
+                    path: train,
+                    request: ActionRequest::Post(payload),
+                    confirm: Box::new(|_| Ok(())),
+                })
+            }
+            ProviderPullRequestAction::Dequeue => Err(wire::invalid(GITLAB_TRAIN_DEQUEUE)),
         }
     }
 
@@ -1885,6 +2210,7 @@ impl GitlabAdapter {
 
 enum ActionRequest {
     Put(Value),
+    Post(Value),
     PostEmpty,
 }
 
@@ -1894,6 +2220,64 @@ struct PreparedAction {
     path: Vec<String>,
     request: ActionRequest,
     confirm: ActionConfirmation,
+}
+
+fn offered_merge_methods(project: &Value, current: &Value) -> Result<Vec<ProviderMergeMethod>> {
+    use ProviderMergeMethod::{Merge, Squash};
+    let methods = match project.get("squash_option").and_then(Value::as_str) {
+        Some("never") => vec![Merge],
+        Some("always") => vec![Squash],
+        Some("default_on" | "default_off") | None => vec![Merge, Squash],
+        Some(_) => Vec::new(),
+    };
+    Ok(if methods.contains(&Squash) && squashes(current)? { vec![Squash] } else { methods })
+}
+
+fn may_skip_train(project: &Value) -> Result<bool> {
+    let enforcement = project.get(GITLAB_TRAIN_ENFORCEMENT_FIELD).and_then(Value::as_str);
+    Ok(flag_on(project, GITLAB_TRAIN_SKIP_FIELD)?
+        && enforcement != Some(GITLAB_TRAIN_ENFORCED_FOR_ALL))
+}
+
+fn flag_on(value: &Value, field: &str) -> Result<bool> {
+    Ok(wire::optional_flag(value, field)? == Some(true))
+}
+
+fn squashes(current: &Value) -> Result<bool> {
+    let outcome = wire::optional_flag(current, "squash_on_merge")?;
+    Ok(outcome.or(wire::optional_flag(current, "squash")?) == Some(true))
+}
+
+fn may_merge(current: &Value) -> bool {
+    current.get("user").and_then(|user| user.get("can_merge")) != Some(&Value::Bool(false))
+}
+
+fn runs_pipeline(current: &Value) -> Result<bool> {
+    Ok(wire::optional_object(current, "head_pipeline")?
+        .and_then(|pipeline| pipeline.get("status"))
+        .and_then(Value::as_str)
+        .is_some_and(|status| GITLAB_ACTIVE_PIPELINE.contains(&status)))
+}
+
+fn merge_mode(current: &Value) -> Result<ProviderMergeMode> {
+    if wire::text(current, "state")? != GITLAB_QUERY_STATE_OPENED || !may_merge(current) {
+        return Ok(ProviderMergeMode::Blocked);
+    }
+    if flag_on(current, GITLAB_SCHEDULED_FIELD)? {
+        return Ok(ProviderMergeMode::DisableAuto);
+    }
+    let running = runs_pipeline(current)?;
+    let standing = current
+        .get("detailed_merge_status")
+        .or_else(|| current.get("merge_status"))
+        .and_then(Value::as_str);
+    Ok(match standing {
+        Some("mergeable" | "can_be_merged") if !running => ProviderMergeMode::Direct,
+        Some("mergeable" | "can_be_merged" | "ci_still_running" | "ci_must_pass") if running => {
+            ProviderMergeMode::EnableAuto
+        }
+        _ => ProviderMergeMode::Blocked,
+    })
 }
 
 fn put_action(
@@ -1952,6 +2336,43 @@ fn strip_draft_marker(title: &str) -> Option<&str> {
         .filter(|stripped| !stripped.is_empty())
 }
 
+fn draft_title(title: String, draft: bool) -> Result<String> {
+    let lowered = title.trim_start().to_ascii_lowercase();
+    match (GITLAB_DRAFT_MARKERS.iter().any(|marker| lowered.starts_with(marker)), draft) {
+        (false, true) => Ok(format!("{GITLAB_DRAFT_PREFIX}{title}")),
+        (true, false) => Err(Error::Validation { reason: GITLAB_TITLE_MARKS_DRAFT.to_owned() }),
+        (true, true) | (false, false) => Ok(title),
+    }
+}
+
+fn refuse_quick_action(text: &str) -> Result<()> {
+    if holds_quick_action(text) {
+        return Err(Error::Validation { reason: GITLAB_QUICK_ACTION_REFUSED.to_owned() });
+    }
+    Ok(())
+}
+
+pub fn holds_quick_action(text: &str) -> bool {
+    let (mut fenced, mut hidden) = (false, false);
+    for line in text.lines() {
+        if line.starts_with(CODE_FENCE) {
+            (fenced, hidden) = (!fenced, false);
+        } else if is_quick_action_line(line) {
+            if !fenced {
+                return true;
+            }
+            hidden = true;
+        }
+    }
+    hidden
+}
+
+pub fn is_quick_action_line(line: &str) -> bool {
+    let mut characters = line.chars();
+    characters.next() == Some(QUICK_ACTION_PREFIX)
+        && characters.next().is_some_and(|character| character.is_ascii_alphabetic())
+}
+
 fn mark_ready_action(path: Vec<String>, current: &Value) -> Result<PreparedAction> {
     if !wire::flag(current, "draft")? {
         return Err(Error::Validation { reason: GITLAB_NOT_A_DRAFT.to_owned() });
@@ -1981,14 +2402,13 @@ fn set_text_action(
     body: &str,
 ) -> Result<PreparedAction> {
     let title = wire::bounded_text(title, "title")?;
-    let title = match (strip_draft_marker(&title).is_some(), wire::flag(current, "draft")?) {
-        (false, true) => format!("{GITLAB_DRAFT_PREFIX}{title}"),
-        (true, false) => {
-            return Err(Error::Validation { reason: GITLAB_TITLE_MARKS_DRAFT.to_owned() });
-        }
-        (true, true) | (false, false) => title,
-    };
-    let payload = json!({ "title": title, "description": validate_outgoing_description(body)? });
+    let title = draft_title(title, wire::flag(current, "draft")?)?;
+    let description = validate_outgoing_description(body)?;
+    let saved = wire::optional_raw(current, "description")?.map(|text| text.replace("\r\n", "\n"));
+    if saved != Some(body.replace("\r\n", "\n")) {
+        refuse_quick_action(&description)?;
+    }
+    let payload = json!({ "title": title, "description": description });
     Ok(put_action(path, payload, move |value| confirm_title(value, &title)))
 }
 
@@ -2139,6 +2559,7 @@ pub fn parse_change_request(
             || wire::optional_flag(value, "work_in_progress")? == Some(true),
         author: author_or_ghost(value)?,
         from_fork: source_id.as_ref() != Some(&target_id),
+        maintainers_can_edit: wire::optional_flag(value, "allow_collaboration")?,
         source: BranchAnchor {
             repository_id: source_id,
             full_path: None,
@@ -2190,9 +2611,14 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
     };
     let supplied_patch = wire::optional_patch(value, "diff")?;
     let binary = supplied_patch.as_deref().is_some_and(is_binary_diff);
-    let withheld = binary
-        || wire::optional_flag(value, "collapsed")? == Some(true)
-        || wire::optional_flag(value, "too_large")? == Some(true);
+    let patch_gap = if wire::optional_flag(value, "too_large")? == Some(true) {
+        Some(ProviderPatchGap::TooLarge)
+    } else if wire::optional_flag(value, "collapsed")? == Some(true) {
+        Some(ProviderPatchGap::Collapsed)
+    } else {
+        None
+    };
+    let withheld = binary || patch_gap.is_some();
     let patch = if withheld { None } else { supplied_patch.clone() };
     let additions = patch.as_deref().map(|patch| count_hunk_lines(patch, '+'));
     let deletions = patch.as_deref().map(|patch| count_hunk_lines(patch, '-'));
@@ -2224,6 +2650,7 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
         patch,
         supplied_patch,
         blob_oid: None,
+        patch_gap,
     })
 }
 
@@ -2313,7 +2740,14 @@ pub fn parse_discussion(value: &Value) -> Result<ReviewThread> {
         resolved: resolvable > 0 && unresolved == 0,
         anchor,
         comments,
+        resolvable: resolvable > 0,
+        replyable: notes.iter().all(|note| !is_system_note(note)),
+        viewer_authored: Vec::new(),
     })
+}
+
+fn is_system_note(note: &Value) -> bool {
+    matches!(wire::optional_flag(note, "system"), Ok(Some(true)) | Err(_))
 }
 pub fn parse_approvals(value: &Value) -> Result<ApprovalState> {
     let approvers = wire::list(value, "approved_by")?

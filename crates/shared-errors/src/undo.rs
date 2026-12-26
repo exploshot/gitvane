@@ -1,8 +1,15 @@
 use crate::render_conflict_paths;
 
+pub const UNDO_MAX_STEPS: usize = 200;
+pub const UNDO_RETENTION_DAYS: i64 = 30;
+
+pub fn undo_limits() -> String {
+    format!("steps are kept for {UNDO_RETENTION_DAYS} days, at most {UNDO_MAX_STEPS}")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum UndoRejection {
-    #[error("nothing to undo")]
+    #[error("nothing to undo; {}", undo_limits())]
     NothingToUndo,
     #[error("nothing to redo")]
     NothingToRedo,

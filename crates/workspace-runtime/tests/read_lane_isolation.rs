@@ -180,6 +180,7 @@ async fn background_review_fetch_allows_repository_reads_and_excludes_other_muta
         history_index: None,
         review_store: None,
         code_index: None,
+        history_hits: None,
     };
     let (fetch, release) = hold_started(
         &scheduler,
@@ -274,6 +275,7 @@ async fn change_token_stays_queued_behind_an_active_mutation_on_the_same_reposit
         history_index: None,
         review_store: None,
         code_index: None,
+        history_hits: None,
     };
 
     let (mutation, release) =

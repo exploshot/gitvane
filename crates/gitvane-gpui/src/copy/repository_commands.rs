@@ -1,4 +1,5 @@
 use super::GRAPH_REF_MENU_SWITCH;
+use crate::model::PushName;
 
 pub const COMMAND_FETCH: &str = "Fetch";
 pub const COMMAND_PULL: &str = "Pull";
@@ -36,19 +37,55 @@ pub const POLICY_FAST_FORWARD_ONLY_HINT: &str =
     "Refuse to pull unless the branch can fast-forward.";
 pub const POLICY_MERGE_HINT: &str = "Merge the upstream into your branch, creating a merge commit.";
 pub const PULL_HINT: &str = "Fetch and integrate the current branch's configured upstream.";
-pub const PUSH_HINT: &str = "Push the current local branch to the same branch name on this remote.";
+pub const PUSH_HINT: &str = "Push the current branch to the remote branch shown above.";
+pub const PUSH_ASKS_NAME: &str =
+    "The upstream has another name than this branch. Choose where to push.";
 pub const PULL_UP_TO_DATE: &str = "Already up to date";
 pub const PULL_PAUSED: &str = "Pull paused for conflict resolution";
 pub const PULL_CANCELLED: &str = "Pull cancelled";
+pub const FETCH_CANCELLED: &str = "Fetch cancelled";
+pub const PUSH_CANCELLED: &str = "Push cancelled";
 pub const PULL_LEFT_LOCAL_CHANGES: &str = "Pulled, with your uncommitted changes set aside";
-pub const TRANSPORT_OUTCOME_UNKNOWN: &str =
-    "The remote connection dropped before the result arrived; the view was reloaded";
+pub fn outcome_unknown(operation: &str) -> String {
+    unanswered(operation, "history")
+}
+
+pub fn outcome_unknown_files(operation: &str) -> String {
+    unanswered(operation, "changed files")
+}
+
+fn unanswered(operation: &str, check: &str) -> String {
+    format!(
+        "{operation}: no answer. It may still be running on the remote computer. Check the {check} \
+         before you do it again."
+    )
+}
 pub const PULL_CANCEL_FAILED: &str = "Could not cancel the pull";
+pub const FETCH_CANCEL_FAILED: &str = "Could not cancel the fetch";
+pub const PUSH_CANCEL_FAILED: &str = "Could not cancel the push";
 pub const COMMAND_CANCEL_PULL: &str = "Cancel pull";
 pub const PULL_REBASE_HINT: &str =
     "Replay local commits on the upstream. A conflict restores the branch.";
 pub const PULL_DETACHED: &str = "Check out a local branch before pulling.";
 pub const PUSH_DETACHED: &str = "Check out a local branch before pushing.";
+
+pub fn with_hint(label: &str, hint: &str) -> String {
+    format!("{label}: {hint}")
+}
+
+pub fn push_as(name: PushName, target: &str) -> String {
+    match name {
+        PushName::Upstream => format!("Push to {target}"),
+        PushName::New => format!("Publish as {target}"),
+    }
+}
+
+pub fn push_refused(reason: &str) -> String {
+    format!(
+        "{reason} Check the server's rules for this branch, or push to another branch and open \
+         a pull request."
+    )
+}
 
 pub fn command_submit(label: &str, remote: Option<&str>) -> String {
     match remote {
@@ -78,6 +115,8 @@ pub fn pull_target(oid: &str) -> String {
 }
 pub const PULL_REFUSED: &str = "Pull refused";
 pub const REFUSAL_MISSING_UPSTREAM: &str = "the branch has no upstream";
+pub const REFUSAL_UPSTREAM_GONE: &str = "the upstream branch is not on the remote";
+pub const PUSH_TARGET_CHANGED: &str = "The push target changed. Check it and push again.";
 pub const REFUSAL_DETACHED_HEAD: &str = "HEAD is detached";
 pub const REFUSAL_DIRTY_WORKTREE: &str = "the working tree has uncommitted changes";
 pub const REFUSAL_OPERATION_IN_PROGRESS: &str = "another operation is in progress";
@@ -108,6 +147,11 @@ pub const REASON_HOST_KEY: &str = "the host key is not trusted";
 pub const REASON_UNREACHABLE: &str = "the host could not be reached";
 pub const REASON_SSH_KEY: &str = "the SSH key was not accepted";
 pub const REASON_SIGN_IN: &str = "sign-in was refused";
+
+pub fn sign_in_refused(host: &str, account: Option<&str>) -> String {
+    let account = account.map(|name| format!(" as {name}")).into_iter().collect::<String>();
+    format!("{host} refused the sign-in{account}. Reconnect the account or check its access.")
+}
 
 pub fn failed_because(summary: &str, reason: &str) -> String {
     format!("{summary}: {reason}")
@@ -181,7 +225,8 @@ pub const REJECTED_PUSH_OVERWRITE: &str = "Overwrite the remote branch";
 
 pub fn rejected_push_count(remote: &str, branch: &str, total: usize, lost: usize) -> String {
     format!(
-        "{remote}/{branch} has {} that you do not have. {} will be lost on the remote.",
+        "{remote}/{branch} has {} that you do not have. {} will be lost on the remote, \
+         which cannot be undone here.",
         super::plural(total, "commit", "commits"),
         super::plural(lost, "commit", "commits")
     )
@@ -252,3 +297,14 @@ pub fn rejected_push_limit(limit: usize) -> String {
         "GitVane overwrites only when it can list every commit that would be lost. More than {limit} commits are too many; use Git on the command line."
     )
 }
+
+pub fn push_locks_unchecked(host: Option<&str>, reason: &str) -> String {
+    match host {
+        Some(host) => format!("Could not check locks on {host}: {reason}"),
+        None => format!("Could not check locks: {reason}"),
+    }
+}
+
+pub const COMMAND_UNSHALLOW: &str = "Fetch full history";
+pub const HISTORY_CUT_ROW: &str = "Older commits are not here: this repository is shallow";
+pub const HISTORY_CUT_LOAD_FAILED: &str = "Could not check where the history starts";

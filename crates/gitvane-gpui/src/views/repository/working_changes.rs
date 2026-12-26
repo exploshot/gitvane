@@ -1,8 +1,9 @@
+use gitvane_core::remote_routing::is_outcome_unknown;
 use shared_types::commit_suggestion::CommitSuggestionHintKind;
 
 use super::*;
 use crate::element_ids::{KEY_A, KEY_C};
-use crate::model::{RangeKey, WorkingRow};
+use crate::model::{DiscardSaveRequired, OperationKind, RangeKey, WorkingRow};
 
 impl RepositoryView {
     pub(super) fn load_identity(&mut self, cx: &mut Context<Self>) {
@@ -125,10 +126,10 @@ impl RepositoryView {
             return;
         };
         let side = row.group;
-        let title = row.entry.title.clone();
+        let path = row.entry.path.clone();
         self.supersede_reveal();
         self.open_diff(cx);
-        self.pending_file = Some(title);
+        self.pending_file = Some(path);
         self.clear_selection();
         self.load_working_diff(side, cx);
         self.select_dependency_file();
@@ -139,7 +140,7 @@ impl RepositoryView {
         if self.shown().is_selected(index)
             && let Some(position) = self.shown().list_position(index)
         {
-            reveal_row(&self.working_scroll, position, theme::COMMIT_ROW_HEIGHT_PX);
+            reveal_row(&self.working_scroll, position, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         }
     }
 
@@ -313,6 +314,7 @@ impl RepositoryView {
         let target = self.working_target();
         let path = self.shown_path();
         let retry_operations = operations.clone();
+        let before = self.rewritten_from(&path, &operations);
         let running = self.runtime.mutate_all(path.clone(), operations);
         self.spawn_tracked(job, running, cx, move |view, outcome, cx| {
             view.load_undo_steps(cx);
@@ -332,6 +334,16 @@ impl RepositoryView {
                         );
                     }
                     view.finish_mutation(action, path, cx);
+                    view.announce_branches_above(before, cx);
+                }
+                Err(error) if is_outcome_unknown(&error) => {
+                    let line = if action.is_some() {
+                        copy::outcome_unknown(job)
+                    } else {
+                        view.refresh_working(cx);
+                        copy::outcome_unknown_files(job)
+                    };
+                    view.warn(line, Some(error.to_string()), cx);
                 }
                 Err(error) => {
                     let prompt = save_required_mutation(
@@ -342,6 +354,7 @@ impl RepositoryView {
                         follow,
                         path.clone(),
                     );
+                    let prompt = prompt.map(|prompt| DiscardSaveRequired { action, ..prompt });
                     match (current || action.is_some(), prompt) {
                         (true, Some(prompt)) if view.discard_prompt.is_none() => {
                             view.open_discard_prompt(prompt, cx)
@@ -532,7 +545,30 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn unfinished_operation(&self) -> Option<OperationKind> {
+        match (self.working_target(), &self.state) {
+            (WorkingTarget::Current, RepositoryState::Ready(data))
+                if !self.pick_already_there() =>
+            {
+                data.operation().filter(|_| data.open_sequence.is_none())
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn submit_commit(&mut self, cx: &mut Context<Self>) {
+        if let Some(kind) = self.unfinished_operation() {
+            if self.shown().mutating() {
+                return push_note(&self.messages, copy::COMPOSER_BUSY, None, cx);
+            }
+            let action = OperationAction::Continue;
+            return match kind {
+                OperationKind::Merge => {
+                    self.spawn_merge_finish(action, self.composer.written_message(), cx)
+                }
+                _ => self.operation_action(action, cx),
+            };
+        }
         let action = if self.composer.push_after() {
             ComposerAction::CommitAndPush
         } else {
@@ -642,15 +678,17 @@ impl RepositoryView {
                                     view.hunk_mutation(HunkKind::Stage, file, hunk, cx)
                                 })
                             },
-                            Some((
-                                hunk_discard_id(file, hunk).into(),
-                                if chosen > 0 {
-                                    copy::ACTION_DISCARD_LINES
-                                } else {
-                                    copy::HUNK_DISCARD
-                                },
-                                on_discard,
-                            )),
+                            matches!(side, WorkingGroup::Unstaged).then(|| {
+                                (
+                                    hunk_discard_id(file, hunk).into(),
+                                    if chosen > 0 {
+                                        copy::ACTION_DISCARD_LINES
+                                    } else {
+                                        copy::HUNK_DISCARD
+                                    },
+                                    on_discard,
+                                )
+                            }),
                             clear,
                         )
                         .into_any_element(),
@@ -835,7 +873,13 @@ impl RepositoryView {
         let staged = self.shown().staged_count();
         let committing = self.shown().committing();
         let refusal = self.composer.checked(staged, self.identity.as_ref(), head).err();
-        let commit_blocked = self.shown().mutating() || refusal.is_some();
+        let unfinished = self.unfinished_operation().map(|kind| {
+            SharedString::from(copy::composer_unfinished_line(
+                kind.job_label(),
+                kind == OperationKind::Merge,
+            ))
+        });
+        let commit_blocked = self.shown().mutating() || (unfinished.is_none() && refusal.is_some());
         let remote_warning =
             self.noticed.remote_rewrite.as_ref().and_then(crate::model::RemoteRewriteNote::of);
         let docked = commit_composer(
@@ -853,6 +897,7 @@ impl RepositoryView {
                 staged,
                 committing,
                 commit_blocked,
+                unfinished,
                 identity_absent: self.identity_absent,
                 amend_available: head.is_some(),
                 author_editing: self.composer.author_editing(),

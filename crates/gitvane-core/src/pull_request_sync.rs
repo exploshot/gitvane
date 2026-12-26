@@ -185,7 +185,9 @@ pub fn classify_error_to_sync_failure(err: &Error) -> PullRequestSyncFailure {
         Error::Provider { .. } | Error::ProviderReconnectRequired { .. } => {
             provider_failure(err, PROVIDER_FAILURE_CODE, None)
         }
-        Error::ProviderAccountMismatch { .. } => provider_failure(err, err.code(), None),
+        Error::ProviderAccountMismatch { .. } | Error::ProviderAccountDisconnected => {
+            provider_failure(err, err.code(), None)
+        }
         _ => unclassified_failure(err.code()),
     }
 }

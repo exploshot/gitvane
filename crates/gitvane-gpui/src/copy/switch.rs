@@ -17,7 +17,7 @@ pub const SWITCH_DIALOG_IGNORED_HEADER: &str = "Ignored files";
 pub const SWITCH_DIALOG_TRACKED_HINT: &str =
     "Stashing takes every local change to tracked files, not only the files listed above.";
 pub const SWITCH_DIALOG_IGNORED_HINT: &str =
-    "Move these files out of the repository, then retry the operation.";
+    "Move or delete these files, then retry the operation.";
 pub const SWITCH_DIALOG_UNTRACKED_REQUIRED: &str =
     "Turn on the switch above to stash the untracked files blocking this operation.";
 pub const OPEN_THAT_WORKTREE: &str = "Open that worktree";
@@ -45,6 +45,10 @@ pub fn switch_dialog_untracked_checkbox(listed: usize) -> String {
 
 pub fn switch_refusal_detail(reason: &SwitchMutationRefusal) -> String {
     match reason {
+        SwitchMutationRefusal::FilesInTheWay { ignored, .. } if !ignored.is_empty() => format!(
+            "Ignored files are in the way of this switch{}. {SWITCH_DIALOG_IGNORED_HINT}",
+            render_conflict_location(ignored)
+        ),
         SwitchMutationRefusal::FilesInTheWay { tracked, untracked, ignored, .. } => {
             let paths: Vec<String> =
                 tracked.iter().chain(untracked).chain(ignored).cloned().collect();

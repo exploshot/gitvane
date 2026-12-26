@@ -261,7 +261,7 @@ pub use agent_setup::{
 };
 pub use agent_start_question::{
     AccountPreferenceQuestion, AgentStartQuestion, AgentStartQuestionModel, PendingAgentStart,
-    StartAnswer,
+    StartAnswer, account_preference_body,
 };
 pub use agent_task_draft::{
     AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,
@@ -276,7 +276,7 @@ pub use automatic_review::{
     LoadedReview, NoteAction, NoteGroups, NoticeScope, ReviewFeed, ReviewNotice,
     ReviewSettingsAction, ReviewSettingsForm, ReviewSettingsLoad, ReviewSettingsSave,
     ReviewSettingsScope, SharedReviewFeed, announce_review_change, note_groups, note_markers,
-    note_status, review_notice,
+    note_status, review_cost_line, review_notice,
 };
 pub use bisect::{
     BisectBarAction, BisectBarView, BisectCommitRef, BisectMarkKind, BisectMarks, BisectModel,
@@ -313,6 +313,7 @@ pub use code_notes::{
 };
 pub use code_search::{
     CodeFileMatch, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, FindScope, commit_range,
+    log_filter,
 };
 pub use command_palette::{
     CommandPalette, FileListing, PALETTE_RESULT_LIMIT, PaletteAction, PaletteEntry, PaletteNeed,
@@ -322,7 +323,7 @@ pub use comment_body::{BodySegment, anchor_segments, body_segments, suggestion_b
 pub use commit_card::{
     CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, near_end, reveal_span,
 };
-pub use commit_selection::{CommitSelection, RangeKey, SelectionGesture};
+pub use commit_selection::{CommitSelection, PickCommit, Picks, RangeKey, SelectionGesture};
 pub use commit_suggestion::{
     CommitSuggestionAvailability, CommitSuggestionModel, CommitSuggestionOutcome,
     commit_suggestion_availability,
@@ -331,7 +332,7 @@ pub use companion::{
     CompanionReadout, CompanionRowKind, companion_action_line, companion_identity,
     companion_row_kind, companion_rows,
 };
-pub use compare_files::{CompareFiles, RangeSummary};
+pub use compare_files::{CompareBasis, CompareFiles, RangeSummary};
 pub use compare_form::{CompareField, CompareForm};
 pub use composer::{
     AmendState, CommitDrafts, CommitMoment, ComposerAction, ComposerField, ComposerModel,
@@ -349,8 +350,8 @@ pub use constellation::{
 };
 pub use context_menu::{
     BranchContext, BranchWorktree, ContextAction, ContextCommand, ContextEffect, ContextItem,
-    ContextMenu, ContextTarget, FolderDeletion, Inspection, Picker, PrimaryRef, RefView, TipCommit,
-    apply_patch_plan, effect, items, submit,
+    ContextMenu, ContextTarget, FolderDeletion, Inspection, Picker, PrimaryRef, RefView,
+    TagSigning, TipCommit, apply_patch_plan, effect, items, submit,
 };
 pub use conversation::{ConversationComment, conversation_comments};
 pub use coupling::{Notice, coupling_notices};
@@ -509,8 +510,8 @@ pub use managed::{
     CliGate, DeliveryState, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail,
     ManagedPage, ManagedRow, ManagedState, ModelBusy, ModelLogin, about_rows,
     agent_status_loading_rows, agent_status_rows, cli_gate, delivery_rows, git_account_rows,
-    guest_layer_rows, has_trackers, layer_rows, model_provider_rows, snapshot_usage_rows,
-    tracker_rows,
+    guest_layer_rows, has_trackers, layer_rows, model_provider_rows, note_token_expiry,
+    snapshot_usage_rows, token_expiry_warning, tracker_rows,
 };
 pub use management::{
     BRANCH_INPUT, ConsequenceRequest, DEFAULT_STALE_AFTER_DAYS, DraftEdit, HealthTableRow,
@@ -574,7 +575,7 @@ pub use operations::{
     integration_slug, merge_local_changes, recovery_plan, recovery_rows, session_from_outcome,
     session_rows, submit_plan,
 };
-pub use outbox_conflicts::{OutboxConflictView, OutboxKey, OutboxList};
+pub use outbox_conflicts::{OutboxConflictView, OutboxIntent, OutboxKey, OutboxList, review_waits};
 pub use ownership_gaps::{
     OwnershipEffect, OwnershipGapsModel, OwnershipInputs, OwnershipLine, OwnershipRows,
     ownership_window_start,
@@ -608,8 +609,8 @@ pub use pull_request_actions::{
     CommentDraftKey, MERGE_METHODS, PendingWrite, PostedComment, PullRequestBarEffect,
     PullRequestBarState, PullRequestBarView, PullRequestCheckoutTarget, PullRequestCommand,
     PullRequestCommandOutcome, PullRequestControl, ReviewCommand, ReviewerSearchOutcome,
-    admin_merge_label, comment_block, control_block, labels_after_add, labels_after_remove,
-    merge_button_label, merge_method_label, verdict_control_block,
+    comment_block, control_block, labels_after_add, labels_after_remove, merge_button_label,
+    merge_method_label, verdict_control_block,
 };
 pub use pull_request_defer::{
     DEFAULT_DEFER_MINUTES, DEFER_PRESET_MINUTES, DeferAction, DeferPrompt, Deferrals, unix_millis,
@@ -626,7 +627,7 @@ pub use pull_requests::{
     PullRequestHead, PullRequestNotice, PullRequestRowDetail, PullRequestRowView,
     RepositoryOfflineMarks, ReviewSummary, ReviewerView, RowChange, RowCi, StackKey, StackLeads,
     ViewerSignals, ci_status_kind, collapse_stacks, filter_label, is_browsable, notice_text,
-    open_offline_synced_at, provider_failure_detail, pull_request_notices, row_has_conflicts,
+    open_offline_synced_at, provider_failure_detail, pull_request_notices, row_has_outbox,
     row_offline_texts, row_review_pending, stack_lead_of, state_pill, sync_failure_detail,
     sync_failure_reason, updated_ago,
 };
@@ -655,18 +656,19 @@ pub use repository::{
     unavailable_reason, watch_start_effect, with_saved_views, with_worktree_overlaps,
     with_worktree_readouts,
 };
-pub use repository::{TrackerIndex, tracker_index};
+pub use repository::{TAG_REF_PREFIX, TrackerIndex, tracker_index};
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
-    MenuAction, MenuChoice, MenuItem, PULL_POLICIES, RepositoryShortcut, SwitcherMenu,
-    ToolbarAction, ToolbarMenu, ToolbarReadiness, command_unavailable, default_remote_name,
-    policy_hint, policy_label, push_warning_lines,
+    MenuAction, MenuChoice, MenuItem, PULL_POLICIES, PushName, PushQuestion, RepositoryShortcut,
+    SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, command_unavailable,
+    default_remote_name, policy_hint, policy_label, push_warning_lines,
 };
 pub use repository_pull_requests::{
     FreshnessView, LinkedView, LocalRowView, NO_COUNTS, OpenPullRequest, PrDensity,
     PullRequestFilter, PullRequestStateFilter, RepositoryPullRequestsAction,
     RepositoryPullRequestsBody, RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, StateCounts,
     SyncIndicator, SyncOutcome, local_listing_error, not_linked_line, replay_held, sync_outcome,
+    unsent_review,
 };
 pub use repository_settings::{
     AgentAccessSettingsBody, DetectedTrackerBindings, PendingChange, RepositoryAccessBody,
@@ -708,7 +710,7 @@ pub use settings::{
 };
 pub use shell_chrome::{
     ChromeAction, HostLookupReports, RemoteHealth, RemoteHealthBoard, ShellHistory, TabStatus,
-    WindowControlAction, reconnected_repository,
+    WindowControlAction, reconnected_repository, shares_remote_host,
 };
 pub use shell_entries::{RepositoryDisplay, repository_display};
 pub use sidebar_focus::{
@@ -774,8 +776,8 @@ pub use working_tree::{
 pub use workspace_runtime::repository_insights::period_start;
 pub use worktree_health::{WorktreeFailure, WorktreeHealth};
 pub use worktree_modal::{
-    WorktreeCreateDraft, WorktreeEntry, WorktreeGroup, WorktreeListRow, WorktreeModalAction,
-    WorktreeModalModel, worktree_entries, worktree_list_rows,
+    WorktreeCreateDraft, WorktreeCreateNotice, WorktreeEntry, WorktreeGroup, WorktreeListRow,
+    WorktreeModalAction, WorktreeModalModel, worktree_entries, worktree_list_rows,
 };
 pub use worktree_overlap::worktree_overlap_hints;
 

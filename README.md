@@ -6,14 +6,15 @@ GitVane is a native desktop Git client with pull request review built in. It run
 
 GitVane is pre-release: the packages are `0.1.0` beta versions. Test builds are for trying the app, not for work on code you cannot afford to lose. Expect changes to settings, file formats and commands before 1.0.
 
-**Works now:** local Git workflows (commit graph, history search, staging of files, hunks and lines, branches, tags, stashes, remotes, submodules, worktrees, interactive rebase, conflict resolution, recovery after an interrupted operation), pull request review on GitHub, GitLab and Forgejo, stacks, dependency insights and `gv`.
+**Works now:** local Git workflows (commit graph, history search, staging of files, hunks and lines, branches, tags, stashes, remotes, submodules, worktrees, interactive rebase, conflict resolution, recovery after an interrupted operation), a built-in terminal, Git LFS without the `git-lfs` program, opening pull requests from the app, pull request review on GitHub, GitLab and Forgejo, stacks, dependency insights and `gv`.
 
 **Not there yet:**
 
 - Windows: no build.
 - macOS: Apple silicon only, and the app is not signed by Apple (see below).
 - Linux: the package is an x86_64 Debian `.deb` without `gv`; there is no AppImage.
-- No automatic update.
+- Updates: only macOS installs them from the app. Releases are not signed yet.
+- Git LFS with a custom transfer program, SSH-only transfer or a Negotiate or NTLM sign-in works only through your own `pre-push` hook that calls `git lfs`.
 - Parts of GitVane, commit, merge and rebase among them, still run the `git` program, so Git has to be installed.
 - Hosted sign-in and remote repositories over SSH are not yet checked against every host in a release test.
 - GitLab browser sign-in on macOS needs an app link handler that the macOS bundle does not declare yet. Use a token there.
@@ -41,7 +42,7 @@ The app has an ad hoc signature only, not one from Apple, so macOS 15 and later 
 2. Try to start GitVane once and close the message.
 3. Open **System Settings**, **Privacy & Security**, and choose **Open Anyway** for GitVane. Confirm, then start it again.
 
-macOS asks for this again after every update. Do it only for a download you have checked with `SHA256SUMS`.
+macOS asks for this again after every update you install by hand. Do it only for a download you have checked with `SHA256SUMS`.
 
 ### Linux
 
@@ -65,14 +66,21 @@ The first build takes a long time and a lot of disk space.
 
 ### Updates
 
-A release build asks GitHub shortly after start and once a day whether a newer version exists, and shows a small note at the bottom of the window. The request carries no account and nothing about you or your computer; you can switch it off in the settings. GitVane installs nothing by itself: install the new package over the old one. Test versions may ask for keychain access again after an update.
+A release build asks GitHub for the public release list shortly after start and once a day. When there is a newer version, it shows a small note at the bottom of the window. The request carries no account and nothing about you or your computer. You can switch it off in the settings. Nothing is downloaded or installed until you choose it.
+
+Choose stable or beta in the settings, or with `gv version --channel stable` or `--channel beta`. Beta also offers pre-releases. A lower version is never offered.
+
+- **macOS:** **Install and restart** downloads the new version over HTTPS, checks it against `SHA256SUMS`, replaces the app and starts it again. It keeps the previous app and copies your GitVane settings and records first. The release is not signed yet, so macOS does not check the update itself and asks for keychain access again. The app has to be in a folder you may change, such as `Applications`.
+- **Linux, NixOS and Nix:** GitVane only tells you. Install the new package over the old one, or run the Nix command it shows.
+
+A newer version may upgrade GitVane's data folder. An older one cannot open it afterwards.
 
 ## Privacy
 
 - No telemetry, usage data or crash reports are collected.
 - Repositories, caches and settings stay on your computer.
 - Provider tokens are stored in the keychain of your operating system.
-- GitVane contacts the remotes of your repositories and their LFS storage, the hosts you connect (GitHub, GitLab, Forgejo, YouTrack, Jira Cloud), their picture hosts (Gravatar for GitLab and Forgejo), the model service or agent account you set up, GitHub for the version check and the agent machine images, and the relay of a shared space. Advisory lookups for dependencies go online only when you set them to online.
+- GitVane contacts the remotes of your repositories and their LFS storage, the hosts you connect (GitHub, GitLab, Forgejo, YouTrack, Jira Cloud), their picture hosts (Gravatar for GitLab and Forgejo), the model service or agent account you set up, GitHub for the version check, update downloads and the agent machine images, and the relay of a shared space. Advisory lookups for dependencies go online only when you set them to online.
 - Feedback is sent only when you send it, to our help desk. You choose the fields and attachments. Logs are redacted and previewed before they leave your computer.
 
 ## Shared spaces (optional)

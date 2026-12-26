@@ -6,7 +6,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::track;
-use crate::model::ReleaseAction;
+use crate::model::{ReleaseAction, link_references};
 use crate::organisms::{ReleaseHandler, release_panel};
 use crate::picker::picked_save_path;
 
@@ -26,8 +26,8 @@ impl RepositoryView {
                 self.open_issue_in_list(&key, None, cx);
             }
             ReleaseAction::Copy => {
-                if let Some(report) = self.release.report() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(report.markdown.clone()));
+                if let Some(markdown) = self.release_markdown() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(markdown));
                     self.announce(copy::RELEASE_COPIED, cx);
                 }
             }
@@ -35,11 +35,15 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn release_markdown(&self) -> Option<String> {
+        let urls = self.repository_pull_requests.reference_urls();
+        self.release.report().map(|report| link_references(&report.markdown, urls.as_ref()))
+    }
+
     fn export_release(&mut self, cx: &mut Context<Self>) {
-        let Some(report) = self.release.report() else {
+        let Some(markdown) = self.release_markdown() else {
             return;
         };
-        let markdown = report.markdown.clone();
         let picked = cx.prompt_for_new_path(&self.path, Some(copy::RELEASE_EXPORT_FILENAME));
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
@@ -63,6 +67,11 @@ impl RepositoryView {
     }
 
     fn build_release(&mut self, cx: &mut Context<Self>) {
+        if self.repository_pull_requests.body().is_none()
+            && !self.repository_pull_requests.is_loading()
+        {
+            self.load_repository_pull_requests(false, cx);
+        }
         let (generation, from, to) = match self.release.begin_build() {
             Ok(range) => range,
             Err(refusal) => {

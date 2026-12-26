@@ -1,9 +1,33 @@
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubmoduleListing {
     pub entries: Vec<SubmoduleEntry>,
     pub truncation: Option<SubmoduleTruncation>,
     pub issues: Vec<SubmoduleIssue>,
+}
+
+impl SubmoduleListing {
+    pub fn repinned(&self, earlier: &Self) -> Vec<(String, Option<String>)> {
+        self.entries
+            .iter()
+            .filter(|entry| {
+                entry.presence == SubmodulePresence::Present
+                    && matches!(entry.metadata, SubmoduleMetadata::Configured { .. })
+                    && matches!(entry.head_pin, SubmodulePin::Pinned { .. })
+                    && !earlier.entries.iter().any(|before| {
+                        before.path == entry.path && before.head_pin == entry.head_pin
+                    })
+            })
+            .map(|entry| {
+                let before = earlier.entries.iter().find(|before| before.path == entry.path);
+                let pin = before.and_then(|before| match &before.head_pin {
+                    SubmodulePin::Pinned { oid } => Some(oid.clone()),
+                    _ => None,
+                });
+                (entry.path.clone(), pin)
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -125,6 +149,31 @@ pub enum SubmoduleIssueReason {
 pub struct SubmoduleInspection {
     pub entry: SubmoduleEntry,
     pub checkout: SubmoduleCheckout,
+}
+
+impl SubmoduleCheckout {
+    pub fn left_behind(&self, earlier: Option<&str>) -> Option<LeftBehind> {
+        let Self::Available { head, dirty, matches_head_pin: Some(false), .. } = self else {
+            return None;
+        };
+        let at_earlier = match head {
+            SubmoduleHead::Detached { oid } | SubmoduleHead::Branch { oid, .. } => {
+                earlier == Some(oid.as_str())
+            }
+            SubmoduleHead::Unborn => false,
+        };
+        Some(if at_earlier && *dirty == SubmoduleDirty::Clean {
+            LeftBehind::Updatable
+        } else {
+            LeftBehind::LeftAlone
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftBehind {
+    Updatable,
+    LeftAlone,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

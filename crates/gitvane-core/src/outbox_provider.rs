@@ -233,7 +233,9 @@ impl SendOutcome {
         match error {
             Error::ReviewHeadChanged { .. } => Ok(Self::HeadChanged),
             Error::ProviderRefused { .. } => Ok(Self::Invalid),
-            Error::ProviderPermissionDenied { .. } => Ok(Self::Rejected),
+            Error::ProviderPermissionDenied { .. } | Error::ProviderSignOnRequired { .. } => {
+                Ok(Self::Rejected)
+            }
             _ => outcome,
         }
     }
@@ -331,8 +333,9 @@ const PULL_REQUEST_NUMBER_UNREPRESENTABLE: &str =
 pub async fn queue_review_submission(
     environment: &ProviderEnvironment,
     request: ProviderReviewSubmit,
-) -> Result<String, Error> {
+) -> Result<(String, String), Error> {
     let store = environment.store();
+    let key = store::RecordId::generate()?.as_str().to_owned();
     let review = WorkspaceReview {
         connection_id: request.repository.connection_id.clone(),
         remote_id: request.repository.remote_id.clone(),
@@ -346,12 +349,12 @@ pub async fn queue_review_submission(
         .enqueue_outbox(
             pull_request_id.clone(),
             OutboxEnqueue {
-                idempotency_key: store::RecordId::generate()?.as_str().to_owned(),
+                idempotency_key: key.clone(),
                 expected_head: request.expected_head.clone(),
                 operation: OutboxOperation::Review(request),
             },
             SystemClock.unix_seconds()?,
         )
         .await?;
-    Ok(pull_request_id)
+    Ok((pull_request_id, key))
 }

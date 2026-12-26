@@ -9,7 +9,7 @@ pub enum StackRejection {
     #[error("stack '{stack_id}' has no nodes to land")]
     LandEmpty { stack_id: String },
     #[error(
-        "remote-tracking trunk '{remote}/{trunk_branch}' is unavailable or out of date; run `gv fetch` before landing"
+        "remote-tracking trunk '{remote}/{trunk_branch}' is unavailable or out of date; fetch before landing"
     )]
     LandTrunkUnavailable { remote: String, trunk_branch: String },
     #[error("stack branches outside remote-tracking trunk '{remote}/{trunk_branch}': {branches:?}")]
@@ -41,11 +41,11 @@ pub enum StackRejection {
     )]
     LandLayerConflicts { branch_name: String, number: u64, trunk_branch: String },
     #[error(
-        "pull request {number} for '{branch_name}' is merged, but neither its head nor its merge commit is on '{trunk_branch}'; run `gv fetch` and preview the land again, or bring the change to the trunk if it was merged into another branch"
+        "pull request {number} for '{branch_name}' is merged, but neither its head nor its merge commit is on '{trunk_branch}'; fetch and preview the land again, or bring the change to the trunk if it was merged into another branch"
     )]
     LandLayerNotOnTrunk { branch_name: String, number: u64, trunk_branch: String },
     #[error(
-        "'{branch_name}' still carries commits of '{lower_branch}' that are not on the trunk; update the local trunk, run `gv stack restack {stack_id}`, `gv stack submit-preview {stack_id}`, `gv stack submit`, then `gv stack land-preview {stack_id}`"
+        "'{branch_name}' still carries commits of '{lower_branch}' that are not on the trunk; update the local trunk, restack the stack, submit it and preview the land again"
     )]
     LandLayerCarriesLower { stack_id: String, branch_name: String, lower_branch: String },
     #[error("stack holds {count} nodes, more than the {max} an operation may scan")]
@@ -139,7 +139,7 @@ pub enum StackRejection {
         secondary_oid: String,
     },
     #[error(
-        "'{branch_name}' is merged, but local '{trunk_branch}' does not hold its change. Update {trunk_branch}; if it is already up to date, the change was reverted, edited again or squashed so that it cannot be compared: if {trunk_branch} already has it, run `gv stack update <stack> --mark-merged {branch_name}` and restack"
+        "'{branch_name}' is merged, but local '{trunk_branch}' does not hold its change. Update {trunk_branch}; if it is already up to date, the change was reverted, edited again or squashed so that it cannot be compared: if {trunk_branch} already has it, mark '{branch_name}' as merged and restack"
     )]
     RestackTrunkBehind { branch_name: String, trunk_branch: String },
     #[error(
@@ -156,6 +156,10 @@ pub enum StackRejection {
         "pull request {number} is merged, but the provider does not show that the merge queue merged it (last queue event: {event}); the landing ends here, preview the land again"
     )]
     LandMergedPastQueue { number: u64, event: String },
+    #[error(
+        "{detail}; push a fix and preview the land again, or add pull request {number} back to the merge queue"
+    )]
+    LandQueueRemoved { detail: String, number: u64 },
     #[error("'{branch_name}' is not a merged layer at the bottom of its stack")]
     LayerNotMergedAtBottom { branch_name: String },
     #[error("restack preview of stack '{stack_id}' no longer matches the repository")]

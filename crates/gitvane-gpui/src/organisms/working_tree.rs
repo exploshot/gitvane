@@ -162,24 +162,29 @@ fn file_row(
         .size_full()
         .items_center()
         .pr(px(theme::WORKING_ROW_INSET_PX))
-        .child(layout::flexible().h_full().child(changed_file_row(
-            working_row_id(index),
-            row.entry.title.clone(),
-            0,
-            &row.entry,
-            model.is_highlighted(index),
-            Some(reveal),
-            move |event, _, cx| {
-                let modifiers = event.modifiers();
-                if modifiers.secondary(cx) {
-                    mark(index, cx)
-                } else if modifiers.shift {
-                    extend(index, cx)
-                } else {
-                    select(index, cx)
-                }
-            },
-        )))
+        .child(
+            layout::flexible().h_full().child(
+                changed_file_row(
+                    working_row_id(index),
+                    row.entry.title.clone(),
+                    0,
+                    &row.entry,
+                    model.is_highlighted(index),
+                    Some(reveal),
+                    move |event, _, cx| {
+                        let modifiers = event.modifiers();
+                        if modifiers.secondary(cx) {
+                            mark(index, cx)
+                        } else if modifiers.shift {
+                            extend(index, cx)
+                        } else {
+                            select(index, cx)
+                        }
+                    },
+                )
+                .when(model.is_selected(index), |row| row.aria_active_descendant()),
+            ),
+        )
         .into_any_element()
 }
 
@@ -205,21 +210,21 @@ fn list_row(row: &ListRow, props: &WorkingTree, actions: &WorkingActions) -> Any
 fn file_list(props: &WorkingTree, actions: &WorkingActions) -> Stateful<Div> {
     let listed: Vec<_> = props
         .model
-        .sections()
-        .iter()
+        .listed_sections()
         .flat_map(|section| {
             let files = section.files.iter().map(|(index, row)| ListRow::File(*index, row));
             std::iter::once(ListRow::Heading(section)).chain(files)
         })
         .collect();
-    let window = scrolled_rows(props.scroll, listed.len(), theme::COMMIT_ROW_HEIGHT_PX);
+    let window =
+        scrolled_rows(props.scroll, listed.len(), theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
     let rows = listed[window.clone()].iter().map(|row| list_row(row, props, actions)).collect();
     virtual_list(
         WORKING_LIST_ID,
         props.scroll,
         listed.len(),
         window,
-        theme::COMMIT_ROW_HEIGHT_PX,
+        theme::sized(theme::COMMIT_ROW_HEIGHT_PX),
         rows,
     )
 }

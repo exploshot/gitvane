@@ -18,6 +18,9 @@ use workspace_runtime::repository_operation::RepositoryOperation;
 const COMMAND: &str = "log";
 pub const DEFAULT_LIMIT: u32 = 50;
 const BLAME_COMMAND: &str = "blame";
+const HISTORY_CUT_LINE: &str =
+    "older commits are not here: this repository is shallow (gv fetch --unshallow)\n";
+const BEFORE_HISTORY: &str = "older than the history here";
 
 pub async fn follow(target: &Target, path: &str) -> Result<Output, Failure> {
     let path = target.path_argument(path)?;
@@ -47,9 +50,10 @@ pub async fn blame(target: &Target, path: &str, revision: Option<&str>) -> Resul
         .lines
         .iter()
         .map(|line| {
+            let author = if line.before_history { BEFORE_HISTORY } else { &line.author };
             views::sanitized_line([
                 &short_sha(&line.sha),
-                &line.author,
+                author,
                 &line.number.to_string(),
                 &line.content,
             ])
@@ -466,6 +470,12 @@ pub async fn stream_json(
     .await
 }
 
+async fn history_cut(target: &Target) -> Result<Vec<String>, Failure> {
+    let result = target.read(ReadOperation::HistoryCut {}).await?;
+    expect_read!(result, HistoryCut(cut), COMMAND);
+    Ok(cut)
+}
+
 async fn walk(
     target: &Target,
     options: WalkOptions,
@@ -493,6 +503,7 @@ async fn walk(
         if !render_text || graph || oneline { None } else { Some(decorations(target).await?) };
     let cursor_budget_bytes =
         log_cursor_budget(target, &selection.refs_digest, limit, &filter, graph, oneline)?;
+    let cut = if render_text { history_cut(target).await? } else { Vec::new() };
     let mut cursor = cursor;
     loop {
         let request = GraphPageRequest {
@@ -561,6 +572,9 @@ async fn walk(
                     .filter(|_| !complete_history && !limit_requested)
                     .map(cursor_hint);
                 text.push_str(&views::log(&page, decorations, hint.as_deref()));
+            }
+            if page.nodes.iter().any(|node| cut.contains(&node.sha)) {
+                text.push_str(HISTORY_CUT_LINE);
             }
             if let Some(reason) = page.truncation
                 && (!complete_history || next.is_none())

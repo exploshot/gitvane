@@ -6,9 +6,7 @@ pub enum BranchIntegrationRejection {
     Stale { branch_ref: String },
     #[error("{target_ref} is not a strict ancestor of {source_ref}")]
     NonFastForward { source_ref: String, target_ref: String },
-    #[error(
-        "{branch_ref} is checked out in another worktree: {path}; to move it, run gv reset <branch> <rev> --mode hard --expected-oid <current tip>"
-    )]
+    #[error("{branch_ref} is checked out in another worktree: {path}; move it there")]
     CheckedOutElsewhere { branch_ref: String, path: String },
     #[error("target worktree has local changes: {} ({omitted} additional paths omitted)", .paths.join(", "))]
     DirtyTarget { paths: Vec<String>, omitted: usize },

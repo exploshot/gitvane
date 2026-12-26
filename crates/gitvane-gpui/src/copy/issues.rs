@@ -19,7 +19,7 @@ pub fn issues_filtered_detail(total: usize) -> String {
 }
 pub const ISSUES_LINK_HINT: &str =
     "Not linked to a tracker: enter the issue key prefix, then link a connection";
-pub const ISSUES_PLACEHOLDER: &str = "Search issues";
+pub const ISSUES_PLACEHOLDER: &str = "Search loaded issues";
 pub const ISSUES_PREFIX_PLACEHOLDER: &str = "Issue key prefix, for example PROJ";
 pub const ISSUES_STALE: &str = "Showing cached issues; the tracker could not be reached";
 pub const ISSUE_OPEN: &str = "Open";
@@ -62,6 +62,30 @@ pub const ISSUE_PROVIDER_URL_REFUSED: &str = "The provider returned an unsafe is
 pub const ISSUES_LINK_FAILED: &str = "Could not link the issue tracker";
 pub const ISSUE_BRANCH_FAILED: &str = "Could not create the issue branch";
 pub const ISSUE_BRANCH_CREATED: &str = "Issue branch created.";
+pub const ISSUE_BRANCH_SWITCH: &str = "Switch to it";
+pub const ISSUE_BRANCH_TITLE: &str = "Create issue branch";
+pub const ISSUE_BRANCH_WARNING: &str = "The new branch holds what its base holds now.";
+pub const ISSUE_BRANCH_FROM_DEFAULT: &str = "Create from default branch";
+pub const ISSUE_BRANCH_FROM_CURRENT: &str = "Create from current checkout";
+const ISSUE_BRANCH_DETACHED: &str = "a detached commit";
+
+pub fn issue_branch_base(branch: &str, trunk: Option<&str>, current: Option<&str>) -> String {
+    let current = match current {
+        Some(current) => current,
+        None => ISSUE_BRANCH_DETACHED,
+    };
+    match trunk {
+        Some(trunk) => format!(
+            "{branch} from local {trunk} (default), which may be behind the remote. Checked out: \
+             {current}."
+        ),
+        None => format!("{branch} from {current}, the current checkout."),
+    }
+}
+
+pub fn issue_branch_created(branch: &str, repository: &str) -> String {
+    format!("Branch {branch} created in {repository}.")
+}
 pub const ISSUES_LINKED: &str = "Issue tracker linked.";
 pub const ISSUES_LIST_FAILURE: &str = "Some issues could not be listed";
 pub const ISSUES_FAILURE_UNKNOWN_SOURCE: &str = "An unknown tracker connection";
@@ -80,6 +104,9 @@ pub fn issues_failure_rate_limited(seconds: u64) -> String {
     format!("The tracker rate limited the request; retry in {seconds} s")
 }
 
+pub fn issues_failure_setting(reason: &str) -> String {
+    format!("Check the tracker connection: {reason}")
+}
 pub fn issues_failure_field(path: &str) -> String {
     format!("The tracker sent an unreadable response in {path}")
 }

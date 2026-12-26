@@ -39,6 +39,7 @@ pub enum BisectVerdict {
     Bad,
     Skip,
     Next,
+    TakeBack,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

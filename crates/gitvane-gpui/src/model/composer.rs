@@ -250,6 +250,10 @@ impl ComposerModel {
         self.snapshot().message()
     }
 
+    pub fn written_message(&self) -> Option<String> {
+        Some(self.message()).filter(|message| !message.trim().is_empty())
+    }
+
     pub fn snapshot(&self) -> ComposerSnapshot {
         ComposerSnapshot { summary: self.summary.clone(), description: self.description.clone() }
     }
@@ -406,6 +410,12 @@ impl CommitDrafts {
 
     pub fn take(&mut self, path: &Path) -> Option<ComposerModel> {
         self.drafts.remove(path)
+    }
+
+    pub fn relocate(&mut self, from: &Path, to: &Path) {
+        if let Some(draft) = self.drafts.remove(from) {
+            self.drafts.insert(to.to_path_buf(), draft);
+        }
     }
 
     pub fn keep(&mut self, path: PathBuf, composer: &ComposerModel) {

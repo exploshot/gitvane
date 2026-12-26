@@ -119,14 +119,6 @@ pub fn agent_bus_panel(
         action_press_if(model.draft_ready(), on_action, ChannelAction::SendSteer),
     ));
     let snapshot = model.bus_snapshot();
-    let question = model.question().map(|entry| {
-        titled_section(
-            copy::AGENT_BUS_QUESTION_HEADING,
-            [],
-            [message_row(entry)],
-            copy::AGENT_BUS_EMPTY,
-        )
-    });
     let held =
         snapshot.into_iter().flat_map(|snapshot| &snapshot.held).flat_map(|(principal, rows)| {
             rows.iter().map(move |row| held_row(principal, row, on_action))
@@ -152,7 +144,6 @@ pub fn agent_bus_panel(
                 action_click(on_action, ChannelAction::AllThreads),
             )
         }))
-        .children(question)
         .child(steer_row)
         .child(titled_section(
             copy::AGENT_BUS_CONVERSATION,

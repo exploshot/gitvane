@@ -26,6 +26,7 @@ fn completed() -> ProviderReviewModel {
         mode_change: None,
         binary: None,
         blob_oid: None,
+        patch_gap: None,
     }];
     assert!(model.apply(generation, detail).unwrap());
     let local = [LISTED, LEFT_OUT]

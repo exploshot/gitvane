@@ -30,7 +30,7 @@ impl RepositoryView {
             return;
         };
         let bounds = self.graph_scroll.bounds();
-        let row_bottom = px((index + 1) as f32 * theme::COMMIT_ROW_HEIGHT_PX);
+        let row_bottom = px((index + 1) as f32 * theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         let offset = self.graph_scroll.offset().y;
         self.card.track_pointer(point(bounds.left(), bounds.top() + row_bottom + offset));
         self.card.open_pinned(sha);
@@ -191,7 +191,7 @@ impl RepositoryView {
         };
         self.card.dismiss();
         self.card.set_cursor(Some(key.id().to_owned()));
-        reveal_row(&self.graph_scroll, target, theme::COMMIT_ROW_HEIGHT_PX);
+        reveal_row(&self.graph_scroll, target, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         cx.notify();
     }
 
@@ -240,7 +240,7 @@ impl RepositoryView {
 
     fn page_rows(&self) -> usize {
         let shown = f32::from(self.graph_scroll.bounds().size.height);
-        ((shown / theme::COMMIT_ROW_HEIGHT_PX) as usize).max(1)
+        ((shown / theme::sized(theme::COMMIT_ROW_HEIGHT_PX)) as usize).max(1)
     }
 
     fn choose_row(&mut self, sha: &str, gesture: SelectionGesture, cx: &mut Context<Self>) {
@@ -299,7 +299,7 @@ impl RepositoryView {
                     return;
                 };
                 let scroll = &self.graph_scroll;
-                let below = px((row + 1) as f32 * theme::COMMIT_ROW_HEIGHT_PX);
+                let below = px((row + 1) as f32 * theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
                 let position = point(
                     scroll.bounds().left() + px(theme::SPACE_12_PX),
                     scroll.bounds().top() + scroll.offset().y + below,
@@ -334,7 +334,7 @@ impl RepositoryView {
             self.graph_members.replace(&start);
         }
         self.choose_row(&sha, SelectionGesture::Range, cx);
-        reveal_row(&self.graph_scroll, row, theme::COMMIT_ROW_HEIGHT_PX);
+        reveal_row(&self.graph_scroll, row, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
     }
 
     pub(super) fn files_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -367,7 +367,7 @@ impl RepositoryView {
         reveal_row_after(
             &self.detail_scroll,
             target,
-            theme::COMMIT_ROW_HEIGHT_PX,
+            theme::sized(theme::COMMIT_ROW_HEIGHT_PX),
             flow_leading_px(&self.detail_scroll, theme::DETAIL_LIST_CHILD_INDEX),
         );
     }

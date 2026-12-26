@@ -28,6 +28,7 @@ fn local(name: &str, tip: &str) -> BranchRef {
         target_sha: tip.to_owned(),
         is_head: false,
         upstream: None,
+        upstream_gone: None,
         ahead: 0,
         behind: 0,
     }

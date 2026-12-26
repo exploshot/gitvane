@@ -3270,7 +3270,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
             "-c".to_owned(),
             "mcp_servers.gitvane.args=[]".to_owned(),
             "-c".to_owned(),
-            "mcp_servers.gitvane.tool_timeout_sec=720".to_owned(),
+            "mcp_servers.gitvane.tool_timeout_sec=1920".to_owned(),
             "exec".to_owned(),
             "--json".to_owned(),
             "--model".to_owned(),

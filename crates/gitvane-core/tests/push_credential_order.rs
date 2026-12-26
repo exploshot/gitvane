@@ -398,10 +398,12 @@ fn provider_issue_admission_requires_the_granted_repository_to_resolve_unambiguo
     let allowed = RemoteEntry {
         name: "origin".to_owned(),
         sanitized_url: "git@github.com:team/allowed.git".to_owned(),
+        for_pull_request: false,
     };
     let other = RemoteEntry {
         name: "other".to_owned(),
         sanitized_url: "https://github.com/team/other.git".to_owned(),
+        for_pull_request: false,
     };
     assert!(
         admit_provider_issue_repository(

@@ -1,4 +1,4 @@
-pub(crate) use publication::{checkout_rebase_tree, source_has_pending_changes};
+pub(crate) use publication::source_has_pending_changes;
 use publication::{
     conflict_paths, path_to_str, path_to_string, persist_rebase_result, preflight_rebase_checkout,
     rebase_step_index, remove_recovery_refs, require_clean_source, restore_original_checkout,
@@ -245,6 +245,7 @@ pub fn build_rebase_plan(
     let repository = open_repository(repo_path)?;
     let upstream = validated_oid(upstream_oid)?;
     let head = validated_oid(head_oid)?;
+    crate::partial_history::require_common_history(&repository, upstream, head)?;
     let range = commit_range(&repository, upstream, head, REBASE_BUILD_STEP)?;
     let steps = range
         .into_iter()

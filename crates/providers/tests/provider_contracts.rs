@@ -710,6 +710,43 @@ async fn github_review_head_changes_prevent_submission() {
 }
 
 #[tokio::test]
+async fn a_single_sign_on_demand_offers_only_an_address_on_github_or_the_connected_host() {
+    let cases = [
+        ("required; url=https://github.com/orgs/acme/sso", true),
+        ("required; url=https://evil.example/orgs/acme/sso", false),
+        ("required; url=https://github.com.evil.example/sso", false),
+        ("required; url=https://github.com@evil.example/sso", false),
+        ("required; url=http://github.com/orgs/acme/sso", false),
+    ];
+    assert!(cases.iter().any(|(_, offered)| *offered));
+    assert!(cases.iter().any(|(_, offered)| !*offered));
+    for (header, offered) in cases {
+        let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+        let transport = ScriptedTransport::new(vec![
+            response(github_repository(scope.instance())),
+            response(github_pull(scope.instance())),
+            response_with(StatusCode::FORBIDDEN, &[("x-github-sso", header)]),
+        ]);
+        let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+        let draft = ReviewDraft {
+            body: "review".into(),
+            verdict: ReviewVerdict::Commented,
+            commit_oid: Some(HEAD.into()),
+            comments: Vec::new(),
+        };
+        let error = adapter.submit_review(&identity(&scope), 7, HEAD, draft).await.unwrap_err();
+        let Error::Dispatch { source, .. } = error else {
+            panic!("{header}: not a dispatched refusal");
+        };
+        let Error::ProviderSignOnRequired { url, .. } = *source else {
+            panic!("{header}: not a sign-on refusal");
+        };
+        assert_eq!(url.is_some(), offered, "{header}");
+        transport.assert_exhausted(3);
+    }
+}
+
+#[tokio::test]
 async fn github_review_submission_is_pinned_to_the_inspected_head() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
     let transport = ScriptedTransport::new(vec![
@@ -1718,6 +1755,19 @@ async fn github_job_log_success_follows_redirect_and_strips_ansi_escapes() {
 }
 
 #[tokio::test]
+async fn a_job_log_the_provider_deleted_is_unavailable() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        text_response(StatusCode::GONE, ""),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.job_log(&identity(&scope), "77", None).await.unwrap();
+    assert!(matches!(outcome, CapabilityOutcome::Unavailable { .. }));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
 async fn gitlab_job_log_success_reads_trace_and_keeps_sgr_colour() {
     let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
     let transport = ScriptedTransport::new(vec![text_response(
@@ -2143,7 +2193,7 @@ mod github_merge_controls {
         let transport = ScriptedTransport::new(Vec::new());
         let gitlab = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
         assert!(
-            gitlab.pull_request_action(&identity(&scope), 7, HEAD, &Action::Enqueue).await.is_err()
+            gitlab.pull_request_action(&identity(&scope), 7, HEAD, &Action::Dequeue).await.is_err()
         );
         assert_eq!(transport.requests.lock().unwrap().len(), 0);
     }
@@ -2473,7 +2523,7 @@ async fn a_gitlab_head_counts_a_merged_result_pipeline_and_no_child_or_fork_pipe
 
 #[tokio::test]
 async fn a_gitlab_merge_counts_as_scheduled_unless_the_provider_says_it_is_not() {
-    let cases = [(Some(true), true), (Some(false), false), (None, true)];
+    let cases = [(Some(true), true), (Some(false), false), (None, false)];
     assert_eq!(cases.len(), 3);
     for (answer, scheduled) in cases {
         let scope = account_scope(ProviderKind::GitLab, Deployment::SelfHosted, "1");
@@ -2533,4 +2583,36 @@ async fn a_forgejo_timeline_tells_whether_a_merge_is_scheduled() {
     let cancelled = ["pull_scheduled_merge", "pull_cancel_scheduled_merge"];
     assert!(!forgejo_scheduled(&cancelled, false).await);
     assert!(forgejo_scheduled(&["pull_cancel_scheduled_merge"], true).await);
+}
+
+#[tokio::test]
+async fn a_graphql_error_refuses_a_mutation_only_without_its_result() {
+    let errors = json!([{"type": "FORBIDDEN", "message": "Resource not accessible"}]);
+    let answered = json!({"thread": {"id": "thread-1", "isResolved": true}});
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![
+        response(json!({"data": {"resolveReviewThread": answered}, "errors": errors})),
+        response(json!({"data": {"resolveReviewThread": null}, "errors": errors})),
+    ]);
+    let adapter = GithubAdapter::new(client(scope, transport.clone())).unwrap();
+
+    let applied = adapter.resolve_review_thread("thread-1").await.unwrap();
+    let refused = adapter.resolve_review_thread("thread-1").await;
+
+    assert!(matches!(applied, WriteOutcome::Uncertain { .. }));
+    assert!(matches!(refused, Err(Error::Dispatch { .. })));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn gitlab_refuses_a_description_that_would_run_a_command_before_sending() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(Vec::new());
+    let adapter =
+        gitlab::GitlabAdapter::new(client(scope.clone(), Arc::clone(&transport))).unwrap();
+    let created = adapter
+        .create_change_request(&identity(&scope), "topic", "main", "Title", "text\n/merge", false)
+        .await;
+    assert!(created.is_err(), "{created:?}");
+    transport.assert_zero_requests();
 }

@@ -12,8 +12,8 @@ const PARAMETERS: &str = "GIT_CONFIG_PARAMETERS";
 pub(crate) const SYSTEM: &str = "GIT_CONFIG_SYSTEM";
 const GLOBAL: &str = "GIT_CONFIG_GLOBAL";
 const NOSYSTEM: &str = "GIT_CONFIG_NOSYSTEM";
-const HOME: &str = "HOME";
-const GLOBAL_FILE: &str = ".gitconfig";
+pub(crate) const HOME: &str = "HOME";
+pub(crate) const GLOBAL_FILE: &str = ".gitconfig";
 const WORKTREE: &str = "extensions.worktreeConfig";
 
 fn failure(error: git2::Error) -> Error {

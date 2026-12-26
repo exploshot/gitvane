@@ -14,8 +14,11 @@ use git2::{
 use shared_errors::{
     AccessRefusal, AutomaticFetchRefusal, DispatchPhase, Error, PushRejection, StackRejection,
 };
+use shared_types::remote_clone::CloneUrl;
 use shared_types::{automatic_fetch::AutomaticFetchStatus, branch_push_ref};
 
+use crate::partial_history::complete_from_local;
+use crate::pull_request_branch::PULL_REQUEST_REMOTE_KEY;
 use crate::{
     GitEnvironmentPolicy,
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme},
@@ -53,6 +56,8 @@ use ssh_session::SshSession;
 pub(crate) use ssh_session::{SshContext, run_over_ssh};
 
 const NON_UTF8_REPOSITORY_PATH: &str = "the repository path is not valid UTF-8";
+const UNSHALLOW_DEPTH: i32 = i32::MAX;
+const UNSHALLOW_CANCELLED: &str = "the fetch of the full history was cancelled";
 const HTTP_PREFIX: &str = "http://";
 const HTTPS_PREFIX: &str = "https://";
 const GIT_PREFIX: &str = "git://";
@@ -1300,6 +1305,14 @@ pub fn list_remote_url_views_pinned(directory: &std::fs::File) -> Result<RemoteU
     }
 }
 
+pub(crate) fn effective_remotes(repo: &Repository) -> Result<Vec<RemoteEntry>, Error> {
+    let config = repo
+        .config()
+        .and_then(|mut config| config.snapshot())
+        .map_err(|error| git_err(OP_REMOTES, error))?;
+    Ok(remotes_in_config(&config)?.effective)
+}
+
 fn remotes_in_config(config: &git2::Config) -> Result<RemoteUrlViews, Error> {
     let mut names = BTreeSet::new();
     let mut rewrites = Vec::new();
@@ -1340,9 +1353,14 @@ fn remotes_in_config(config: &git2::Config) -> Result<RemoteUrlViews, Error> {
         };
         let rewritten =
             if url.is_empty() { String::new() } else { rewrite_remote_url(&rewrites, &url) };
-        effective
-            .push(RemoteEntry { name: name.clone(), sanitized_url: displayed_url(&rewritten) });
-        configured.push(RemoteEntry { name, sanitized_url: displayed_url(&url) });
+        let marker = format!("{REMOTE_CONFIG_PREFIX}{name}.{PULL_REQUEST_REMOTE_KEY}");
+        let for_pull_request = optional_config(config.get_bool(&marker), OP_REMOTES)? == Some(true);
+        effective.push(RemoteEntry {
+            name: name.clone(),
+            sanitized_url: displayed_url(&rewritten),
+            for_pull_request,
+        });
+        configured.push(RemoteEntry { name, sanitized_url: displayed_url(&url), for_pull_request });
     }
     Ok(RemoteUrlViews { effective, configured })
 }
@@ -1738,7 +1756,7 @@ pub fn fetch_remote(
     source: &dyn CredentialSource,
     environment: GitEnvironmentPolicy,
 ) -> Result<FetchOutcome, Error> {
-    fetch_remote_inner(repo_path, request, source, &|| false, None, environment)
+    fetch_remote_inner(repo_path, request, source, &|| false, None, environment, History::AsCloned)
         .map(|(outcome, _)| outcome)
 }
 
@@ -1749,8 +1767,30 @@ pub fn fetch_remote_with_checkpoint(
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
     environment: GitEnvironmentPolicy,
 ) -> Result<FetchOutcome, Error> {
-    fetch_remote_inner(repo_path, request, source, &|| false, Some(checkpoint), environment)
+    let history = History::AsCloned;
+    let checkpoint = Some(checkpoint);
+    fetch_remote_inner(repo_path, request, source, &|| false, checkpoint, environment, history)
         .map(|(outcome, _)| outcome)
+}
+
+pub fn unshallow_remote(
+    repo_path: &str,
+    request: &FetchRequest,
+    source: &dyn CredentialSource,
+    cancelled: &dyn Fn() -> bool,
+    checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
+    environment: GitEnvironmentPolicy,
+) -> Result<FetchOutcome, Error> {
+    let history = History::Full;
+    let checkpoint = Some(checkpoint);
+    fetch_remote_inner(repo_path, request, source, cancelled, checkpoint, environment, history)
+        .map(|(outcome, _)| outcome)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum History {
+    AsCloned,
+    Full,
 }
 
 pub(crate) fn fetch_remote_cancellable(
@@ -1761,7 +1801,9 @@ pub(crate) fn fetch_remote_cancellable(
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
     environment: GitEnvironmentPolicy,
 ) -> Result<bool, Error> {
-    fetch_remote_inner(repo_path, request, source, cancelled, Some(checkpoint), environment)
+    let history = History::AsCloned;
+    let checkpoint = Some(checkpoint);
+    fetch_remote_inner(repo_path, request, source, cancelled, checkpoint, environment, history)
         .map(|(_, completed)| completed)
 }
 
@@ -1772,9 +1814,15 @@ fn fetch_remote_inner(
     cancelled: &dyn Fn() -> bool,
     checkpoint: Option<&dyn Fn(TransportCheckpointPhase) -> Result<(), Error>>,
     environment: GitEnvironmentPolicy,
+    history: History,
 ) -> Result<(FetchOutcome, bool), Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
-    let remote_name = validated_remote_name(&request.remote_name)?;
+    let direct = request.remote_name.contains(SCHEME_SEPARATOR);
+    let remote_name = if direct {
+        String::from(CloneUrl::try_from(request.remote_name.clone())?)
+    } else {
+        validated_remote_name(&request.remote_name)?
+    };
     let refspecs = validated_fetch_refspecs(&request.refspecs)?;
     if source.unattended() && !fetch_preserves_local_branches(&refspecs)? {
         return Err(Error::AutomaticFetchRefused {
@@ -1787,6 +1835,7 @@ fn fetch_remote_inner(
         return Ok((FetchOutcome { remote_name, updates: Vec::new() }, false));
     }
     let configured_remote = match repo.find_remote(&remote_name) {
+        _ if direct => None,
         Ok(remote) => Some(remote),
         Err(error)
             if error.code() == ErrorCode::NotFound
@@ -1799,13 +1848,17 @@ fn fetch_remote_inner(
     let config = repo.config().map_err(|error| git_err(OP_FETCH, error))?;
     let tag_policy = fetch_tag_policy(&config, &remote_name, request.download_tags)?;
     let prune = request.prune || configured_fetch_prune(&config, &remote_name)?;
-    let effective_url =
-        effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Fetch)?;
+    let effective_url = if direct {
+        remote_name.clone()
+    } else {
+        effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Fetch)?
+    };
     if source.unattended()
         && let Some(reason) = unattended_fetch_refusal(&config, &remote_name, &effective_url)?
     {
         return Err(Error::AutomaticFetchRefused { remote_name, reason });
     }
+    let local = filesystem_remote_path(&effective_url, Some(remote_base(&repo)))?;
     let private = fetches_private_refs(&refspecs);
     let proxied = match &configured_remote {
         Some(_) if private => {
@@ -1858,6 +1911,9 @@ fn fetch_remote_inner(
         options.follow_redirects(RemoteRedirect::None);
         options.prune(if prune { FetchPrune::On } else { FetchPrune::Off });
         options.download_tags(tag_policy);
+        if history == History::Full && local.is_none() && repo.is_shallow() {
+            options.depth(UNSHALLOW_DEPTH);
+        }
         let (transferred, closed) = download_and_disconnect(&mut remote, &refspecs, options);
         if let Err(err) = transferred {
             if interrupted.get() || cancelled() {
@@ -1887,6 +1943,15 @@ fn fetch_remote_inner(
         };
         checkpoint(phase)?;
         checkpoint(phase)?;
+    }
+    if history == History::Full
+        && let Some(local) = &local
+        && repo.is_shallow()
+    {
+        complete_from_local(&repo, local, &|| match cancelled() {
+            true => Err(Error::RemoteTransport { reason: UNSHALLOW_CANCELLED }),
+            false => Ok(()),
+        })?;
     }
     let followed_tags = match tag_policy {
         AutotagOption::Auto => followed_tags(&repo, &remote, &refspecs)?,
@@ -1929,6 +1994,9 @@ fn fetch_remote_inner(
         });
     }
     change.complete();
+    if history == History::Full && repo.is_shallow() {
+        return Err(Error::HistoryStillCut);
+    }
     Ok((FetchOutcome { remote_name, updates: recorded }, true))
 }
 
@@ -2326,8 +2394,8 @@ fn push_named_branch_with_checkpoint(
         allowed: target.lfs_allowed,
         environment,
     };
-    let unsent = match target.skip_lfs_push {
-        true => None,
+    let (unsent, unchecked) = match target.skip_lfs_push {
+        true => (None, None),
         false => lfs_push::upload_before_push(&repo, &content, &asked)?,
     };
     let unsent = match unsent {
@@ -2458,6 +2526,7 @@ fn push_named_branch_with_checkpoint(
         return Err(Error::PushRejected { remote_name, rejections: rejected });
     }
     let mut warnings: Vec<_> = warning.into_iter().collect();
+    warnings.extend(unchecked);
     if !is_tag
         && update_pushed_tracking_refs(&repo, &remote_name, &destination_ref, local_oid).is_err()
     {
@@ -2499,7 +2568,7 @@ pub(crate) fn push_commit_to_url(
     push: DetachedPush<'_>,
     source: &dyn CredentialSource,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
-) -> Result<(), Error> {
+) -> Result<Option<shared_types::PushWarning>, Error> {
     let DetachedPush { url, lfs_allowed, oid, destination_ref, environment } = push;
     let branch_name = destination_ref
         .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
@@ -2530,7 +2599,7 @@ pub(crate) fn push_commit_to_url(
         environment,
     };
     let asked = || checkpoint(TransportCheckpointPhase::PushBeforeUpload);
-    lfs_push::upload_or_refuse(repo, &content, &asked)?;
+    let unchecked = lfs_push::upload_or_refuse(repo, &content, &asked)?;
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     let push_result = {
         let (mut callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Push)?;
@@ -2549,7 +2618,7 @@ pub(crate) fn push_commit_to_url(
     session.authenticated()?;
     let rejected = bounded_push_rejections(rejections.take());
     if rejected.is_empty() {
-        Ok(())
+        Ok(unchecked)
     } else {
         Err(Error::PushRejected { remote_name: url.to_owned(), rejections: rejected })
     }
@@ -2787,8 +2856,7 @@ pub fn remote_tip(
 ) -> Result<String, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
     let remote_name = validated_remote_name(remote_name)?;
-    let branch_name = validated_branch_name(branch_name)?;
-    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
+    let (branch_ref, _) = deletion_target(branch_name)?;
     let effective_url =
         effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Push)?;
     let context =
@@ -3146,6 +3214,9 @@ pub fn configured_remote_credential_identity(
     intent: RemoteIntent,
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<RemoteIdentity>, Error> {
+    if remote_name.contains(SCHEME_SEPARATOR) {
+        return remote_credential_identity(remote_name);
+    }
     let name = validated_remote_name(remote_name)?;
     let url = if environment == GitEnvironmentPolicy::HonourCaller {
         match intent {

@@ -23,6 +23,7 @@ const SETTLEMENT_OPERATION: &str = "repository_mutation";
 #[derive(Debug, Clone)]
 pub enum TransportOperation {
     Fetch { request: FetchRequest },
+    Unshallow { request: FetchRequest },
     UpdateSubmodule { submodule_path: String },
     Pull { request: PullRequest },
     PullWithChanges { request: PullRequest, changes: shared_types::SwitchWithChangesRequest },
@@ -60,6 +61,7 @@ impl TransportOperation {
     pub fn command_name(&self) -> &'static str {
         match self {
             Self::Fetch { .. } => "fetch_remote",
+            Self::Unshallow { .. } => "unshallow_remote",
             Self::UpdateSubmodule { .. } => "update_submodule_to_recorded_commit",
             Self::Pull { .. } => "pull_pausing_conflicts",
             Self::PullWithChanges { .. } => "pull_with_changes",
@@ -93,6 +95,7 @@ impl TransportResult {
         matches!(
             (self, operation),
             (Self::Fetch(_), TransportOperation::Fetch { .. })
+                | (Self::Fetch(_), TransportOperation::Unshallow { .. })
                 | (Self::UpdateSubmodule(_), TransportOperation::UpdateSubmodule { .. })
                 | (Self::Pull(_), TransportOperation::Pull { .. })
                 | (Self::Pull(_), TransportOperation::PullAbortingConflicts { .. })
@@ -412,6 +415,23 @@ fn dispatch_transport(
             environment,
         )
         .map(TransportResult::Fetch),
+        TransportOperation::Unshallow { request } => {
+            let cancelled = || !matches!(context.cancellation_requested(), Ok(false));
+            let outcome = git_engine::unshallow_remote(
+                path,
+                &request,
+                credentials,
+                &cancelled,
+                authority,
+                environment,
+            );
+            if context.cancellation_requested()?
+                && (outcome.is_err() || !git_engine::history_cut(path)?.is_empty())
+            {
+                return Err(context.complete_transport_cancellation()?);
+            }
+            outcome.map(TransportResult::Fetch)
+        }
         TransportOperation::UpdateSubmodule { submodule_path } => {
             crate::subproject_path::validate_subproject_path(
                 std::path::Path::new(path),

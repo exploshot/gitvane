@@ -121,7 +121,7 @@ pub fn toast_card(
     .border_color(rgb(props.kind.border()))
     .bg(rgb(palette.panel_background))
     .shadow(theme::shadow_lg())
-    .text_size(px(theme::TYPE_ROW_PRIMARY_PX))
+    .text_size(px(theme::sized(theme::TYPE_ROW_PRIMARY_PX)))
     .text_color(rgb(palette.text))
 }
 

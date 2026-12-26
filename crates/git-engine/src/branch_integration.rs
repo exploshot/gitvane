@@ -259,6 +259,7 @@ fn incoming_merge_paths(
     source: Oid,
     target: Oid,
 ) -> Result<std::collections::BTreeSet<String>, Error> {
+    crate::partial_history::require_common_history(repo, source, target)?;
     let base_tree = match repo.merge_base(source, target) {
         Ok(base) => Some(
             repo.find_commit(base)
@@ -498,15 +499,18 @@ fn candidate(
         target_commit_count,
         moved_commit_ids: source_commits(repo, source_oid, target_oid)?,
         remote_rewrite: if include_warning && rebase_reason.is_none() {
-            Some(crate::consequences::remote_rewrite(
-                repo_path.to_str().ok_or_else(|| Error::Validation {
-                    reason: NON_UTF8_SESSION_PATH.to_owned(),
-                })?,
-                repo,
-                (source_ref, source_oid),
-                &[target_oid],
-                &|| Ok(()),
-            )?)
+            Some(
+                crate::consequences::remote_rewrite(
+                    repo_path.to_str().ok_or_else(|| Error::Validation {
+                        reason: NON_UTF8_SESSION_PATH.to_owned(),
+                    })?,
+                    repo,
+                    (source_ref, source_oid),
+                    &[target_oid],
+                    &|| Ok(()),
+                )?
+                .0,
+            )
         } else {
             None
         },
@@ -633,6 +637,7 @@ fn require_candidate(
             branch_ref: request.target_ref.clone(),
         }));
     }
+    crate::partial_history::require_common_history(repo, source_oid, target_oid)?;
     let worktrees = list_worktrees(repo_path)?;
     let repo_root = canonical_path(current_path(repo)?)?;
     let source_reason = source_worktree_reason(&repo_root, &request.source_ref, &worktrees)?;

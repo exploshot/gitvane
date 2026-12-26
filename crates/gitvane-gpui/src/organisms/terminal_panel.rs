@@ -70,7 +70,7 @@ fn terminal_tab(
         .flex()
         .items_center()
         .gap(px(theme::SPACE_8_PX))
-        .h(px(theme::TERMINAL_TAB_HEIGHT_PX))
+        .h(px(theme::sized(theme::TERMINAL_TAB_HEIGHT_PX)))
         .min_w(px(theme::TERMINAL_TAB_MIN_WIDTH_PX))
         .max_w(px(theme::TERMINAL_TAB_MAX_WIDTH_PX))
         .px(px(theme::SPACE_8_PX));
@@ -133,7 +133,7 @@ pub fn terminal_tab_bar(
         .flex()
         .items_center()
         .gap(px(theme::SPACE_4_PX))
-        .h(px(theme::TERMINAL_TAB_HEIGHT_PX))
+        .h(px(theme::sized(theme::TERMINAL_TAB_HEIGHT_PX)))
         .px(px(theme::SPACE_4_PX))
         .border_b_1()
         .border_color(rgb(theme::palette().border))
@@ -294,6 +294,7 @@ fn program_confirmation(
         prefer_revert: false,
         rewrites_published: false,
         reserves_space: true,
+        listed: Vec::new(),
     };
     trapped_modal(
         labelled_confirmation(
@@ -375,7 +376,7 @@ fn terminal_paste_header(preview: &PastePreview) -> Div {
 fn paste_preview_columns() -> Option<usize> {
     columns_for(
         theme::CONFIRM_MODAL_WIDTH_PX - theme::SPACE_12_PX * 2.0,
-        theme::TYPE_ROW_SECONDARY_PX,
+        theme::sized(theme::TYPE_ROW_SECONDARY_PX),
     )
 }
 
@@ -387,7 +388,7 @@ fn paste_preview_row(line: &PastePreviewLine, columns: Option<usize>) -> AnyElem
         .size_full()
         .px(px(theme::SPACE_12_PX))
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
         .children(rows.into_iter().map(|segment| {
             div().h(px(theme::TERMINAL_PASTE_LINE_HEIGHT_PX)).child(segment.to_owned())
         }))

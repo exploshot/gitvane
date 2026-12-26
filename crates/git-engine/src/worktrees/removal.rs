@@ -146,7 +146,7 @@ fn worktree_removal_path(bytes: &[u8]) -> Result<&Path, Error> {
     Ok(Path::new(std::str::from_utf8(bytes).map_err(remove_error)?))
 }
 
-fn worktree_removal_status(
+pub(crate) fn worktree_removal_status(
     repo: &Repository,
     checkout: &Path,
     scanned: Option<&[StatusEntry]>,
@@ -787,21 +787,22 @@ pub fn preview_worktree_removal_with_branch(
     let (state, blockers, _) = inspect_worktree_removal(&repo, request, PREVIEW_OPERATION, 0)?;
     let (discarded_paths, truncated) = bounded_worktree_status_paths(&state.worktree.path)?;
     let worktree_path = state.worktree.path;
+    let branch = DestructiveOperation::DeleteBranches {
+        branch_names: vec![request.branch_name.clone()],
+        remote: None,
+    };
+    let lost = crate::deletion_loss::preview(repo_path, &branch, &|| Ok(()))?;
 
     Ok(OperationConsequence {
-        remote_rewrite: None,
         operation: DestructiveOperation::RemoveWorktreeWithBranch {
             worktree_path: worktree_path.clone(),
             branch_name: request.branch_name.clone(),
         },
-        discarded_commits: Vec::new(),
-        deleted_refs: vec![format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name)],
         discarded_paths,
-        changed_paths: Vec::new(),
         removed_worktree_paths: vec![worktree_path],
-        truncated,
+        truncated: truncated || lost.truncated,
         blockers,
-        loss: None,
+        ..lost
     })
 }
 
@@ -937,6 +938,7 @@ fn worktree_removal_blockers(
     let branch_name = branch_name.to_string();
     match merged {
         Some(true) => {}
+        Some(false) if crate::branch_hygiene::landed_note(repo, &branch_name)?.is_some() => {}
         Some(false) => {
             blockers.push(ConsequenceBlocker::BranchUnmerged { branch_name, checked_ref });
         }

@@ -5584,6 +5584,12 @@ impl Window {
         self.next_frame.dispatch_tree.set_key_context(context);
     }
 
+    pub(crate) fn nearest_focus_is_focused(&self) -> bool {
+        let tree = &self.next_frame.dispatch_tree;
+        let nearest = tree.active_focus_id();
+        nearest.is_some() && nearest == self.focus
+    }
+
     /// Sets the focus handle for the current element. This handle will be used to manage focus state
     /// and keyboard event dispatch for the element.
     ///

@@ -9,6 +9,8 @@ use shared_types::bisect::{
     BisectOrigin, BisectPhase, BisectPreview, BisectRequest, BisectState, BisectVerdict,
 };
 
+use workspace_runtime::mutations::HeadState;
+
 use super::LoadGate;
 use crate::copy;
 use crate::theme;
@@ -63,7 +65,7 @@ pub fn bisect_marks(state: &BisectState, possible: Arc<HashSet<String>>) -> Bise
             BisectVerdict::Good => BisectMarkKind::Good,
             BisectVerdict::Bad => BisectMarkKind::Bad,
             BisectVerdict::Skip => BisectMarkKind::Skipped,
-            BisectVerdict::Next => continue,
+            BisectVerdict::Next | BisectVerdict::TakeBack => continue,
         };
         other.insert(mark.commit_oid.clone(), kind);
     }
@@ -184,6 +186,7 @@ pub fn bisect_verdict_label(verdict: BisectVerdict) -> &'static str {
         BisectVerdict::Bad => copy::BISECT_BAD,
         BisectVerdict::Skip => copy::BISECT_SKIP,
         BisectVerdict::Next => copy::BISECT_BAR_TESTING,
+        BisectVerdict::TakeBack => copy::BISECT_TAKE_BACK,
     }
 }
 
@@ -201,6 +204,7 @@ pub enum BisectBarAction {
     Bad,
     Skip,
     Next,
+    TakeBack,
     Reveal,
     OpenWorktree,
     ViewResult,
@@ -255,6 +259,7 @@ const TESTING_ACTIONS: &[BisectBarAction] = &[
     BisectBarAction::Good,
     BisectBarAction::Bad,
     BisectBarAction::Skip,
+    BisectBarAction::TakeBack,
     BisectBarAction::OpenWorktree,
     BisectBarAction::Stop,
 ];
@@ -262,6 +267,7 @@ const OWN_TESTING_ACTIONS: &[BisectBarAction] = &[
     BisectBarAction::Good,
     BisectBarAction::Bad,
     BisectBarAction::Skip,
+    BisectBarAction::TakeBack,
     BisectBarAction::OpenWorktree,
     BisectBarAction::Automatic,
     BisectBarAction::Stop,
@@ -271,7 +277,9 @@ const OFF_COMMIT_ACTIONS: &[BisectBarAction] =
 const OPEN_ONLY_ACTIONS: &[BisectBarAction] =
     &[BisectBarAction::OpenWorktree, BisectBarAction::Stop];
 const STOP_ONLY_ACTIONS: &[BisectBarAction] = &[BisectBarAction::Stop];
-const RESULT_ACTIONS: &[BisectBarAction] = &[BisectBarAction::ViewResult, BisectBarAction::Stop];
+const FIXED_SINCE_ACTIONS: &[BisectBarAction] = &[BisectBarAction::TakeBack, BisectBarAction::Stop];
+const RESULT_ACTIONS: &[BisectBarAction] =
+    &[BisectBarAction::ViewResult, BisectBarAction::TakeBack, BisectBarAction::Stop];
 
 pub fn bisect_bar<'a>(
     state: &'a BisectState,
@@ -284,7 +292,7 @@ pub fn bisect_bar<'a>(
         BisectPhase::Found { .. } => (copy::BISECT_RESULT_TITLE.to_owned(), RESULT_ACTIONS),
         BisectPhase::Ambiguous => (copy::BISECT_RESULT_AMBIGUOUS_TITLE.to_owned(), RESULT_ACTIONS),
         BisectPhase::FixedSince { .. } => {
-            (copy::BISECT_BAR_FIXED_SINCE.to_owned(), STOP_ONLY_ACTIONS)
+            (copy::BISECT_BAR_FIXED_SINCE.to_owned(), FIXED_SINCE_ACTIONS)
         }
         BisectPhase::NeedsGood => (copy::BISECT_BAR_NEEDS_GOOD.to_owned(), TESTING_ACTIONS),
         BisectPhase::NeedsBad => (copy::BISECT_BAR_NEEDS_BAD.to_owned(), TESTING_ACTIONS),
@@ -442,7 +450,8 @@ pub struct BisectModel {
     pub selected_candidate: Option<String>,
     pub stop_target: Option<String>,
     pub stop_stage: Option<BisectStopStage>,
-    pub revert_confirm: Option<String>,
+    pub revert_confirm: Option<(String, HeadState)>,
+    loaded_worktree: Option<String>,
     pub pull_requests: Option<CommitPullRequestsOutcome>,
     pull_requests_for: Option<String>,
     pull_request_loads: LoadGate,
@@ -464,6 +473,12 @@ impl BisectModel {
         }
         self.result_seen = key;
         opens
+    }
+
+    pub fn first_load_of(&mut self, worktree_path: &str) -> bool {
+        let first = self.loaded_worktree.as_deref() != Some(worktree_path);
+        self.loaded_worktree = Some(worktree_path.to_owned());
+        first
     }
 
     pub fn open_result(&mut self) {

@@ -33,8 +33,9 @@ use shared_errors::Error;
 use shared_types::{
     BranchRef, CommitNode, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
     DiffTarget, FileBlame, FileHistoryEntry, GraphPage, GraphPageRequest, GraphRefsPage,
-    GraphRefsPageRequest, GraphSeedFilter, HistorySearchOutcome, HistorySearchRequest,
-    ImageBlobRead, JobId, RepositoryStatus, UassetSummaryRead, WorkingFileRead,
+    GraphRefsPageRequest, GraphSeedFilter, HistorySearchHit, HistorySearchOutcome,
+    HistorySearchRequest, ImageBlobRead, JobId, RepositoryStatus, UassetSummaryRead,
+    WorkingFileRead,
 };
 
 use crate::code_index::{CodeIndexReport, CodeIndexService, CodeSearchReport};
@@ -47,7 +48,6 @@ use crate::message_insights::{MessageInsightsSample, analyze_sample};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use shared_types::MessageInsights;
 
-const DEFAULT_REMOTE: &str = "origin";
 const STARTUP_TARGET: &str = "gitvane::startup";
 const RANGE_READ_EVENT: &str = "history_range_read";
 const MILLIS_PER_SECOND: f64 = 1000.0;
@@ -70,22 +70,7 @@ pub type InProgressOperations = git_engine::InProgressOperations;
 
 pub const MAX_ISSUE_PREFIX_REFS: usize = 256;
 
-pub fn default_remote_name<'a>(
-    remotes: &'a [RemoteEntry],
-    remembered: Option<&str>,
-) -> Option<&'a str> {
-    let named = |name: &str| remotes.iter().find(|remote| remote.name == name);
-    if let Some(remembered) = remembered.and_then(named) {
-        return Some(&remembered.name);
-    }
-    if let Some(origin) = named(DEFAULT_REMOTE) {
-        return Some(&origin.name);
-    }
-    match remotes {
-        [only] => Some(&only.name),
-        _ => None,
-    }
-}
+pub use shared_types::default_remote_name;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -136,6 +121,7 @@ pub fn retry_automatic_refresh<T>(
     deny_unknown_fields
 )]
 pub enum ReadOperation {
+    HistoryCut {},
     LfsFilesLeft {
         only_failed: bool,
     },
@@ -221,6 +207,10 @@ pub enum ReadOperation {
     ConfiguredPushTarget {},
     PublishPushTarget {
         remote_name: Option<String>,
+    },
+    BranchPushTarget {
+        branch: Option<String>,
+        remembered: Option<String>,
     },
     PushMappedRemote {
         remote_name: String,
@@ -375,6 +365,9 @@ pub enum ReadOperation {
         stale_after_days: u32,
     },
     Tags {},
+    TagObject {
+        name: String,
+    },
     ResolveHeadState {},
     ResolveHeadCommit {},
     ResolveRevision {
@@ -526,6 +519,7 @@ pub struct RevealRead {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ReadResult {
+    HistoryCut(Vec<String>),
     LfsFilesLeft(Vec<shared_types::LeftLfsFile>),
     LfsDownloadInfo(shared_types::RemoteLfsDownloadInfo),
     OwnershipGaps(shared_types::repository_insights::OwnershipGaps),
@@ -552,6 +546,7 @@ pub enum ReadResult {
     ConfiguredPullPolicy(Option<shared_types::PullPolicy>),
     ConfiguredPushTarget(shared_types::PushRefspecRequest),
     PublishPushTarget(shared_types::PushRefspecRequest),
+    BranchPushTarget(shared_types::PushRefspecRequest),
     PushMappedRemote(()),
     BuildRebase(RebasePlan),
     HistoryReorderPreflight(shared_types::history_reorder::HistoryReorderPreflight),
@@ -607,6 +602,7 @@ pub enum ReadResult {
     PrepareBranchCleanup(crate::branch_hygiene::BranchCleanupPreparation),
     BranchHygiene(shared_types::BranchHygieneReport),
     Tags(Vec<String>),
+    TagObject(String),
     ResolveHeadState((Option<String>, Option<String>)),
     ResolveHeadCommit(Option<String>),
     ResolveRevision(String),
@@ -677,6 +673,7 @@ impl ReadOperation {
             Self::ConfiguredPullPolicy { .. } => "configured_pull_policy",
             Self::ConfiguredPushTarget { .. } => "configured_push_target",
             Self::PublishPushTarget { .. } => "publish_push_target",
+            Self::BranchPushTarget { .. } => "branch_push_target",
             Self::PushMappedRemote { .. } => "push_mapped_remote",
             Self::CommitPatch { .. } => "create_patch_from_commit",
             Self::BuildRebase { .. } => "build_rebase_plan",
@@ -731,6 +728,7 @@ impl ReadOperation {
             Self::BranchHygiene { .. } => "classify_branch_hygiene",
             Self::PrepareBranchCleanup { .. } => "prepare_branch_cleanup",
             Self::Tags { .. } => "list_tags",
+            Self::TagObject { .. } => "tag_object",
             Self::ResolveHeadState {} => "resolve_head_state",
             Self::ResolveHeadCommit {} => "resolve_head_commit",
             Self::ResolveRevision { .. } => "resolve_revision",
@@ -746,6 +744,7 @@ impl ReadOperation {
             Self::DiffStats { .. } => "get_diff_file_stats",
             Self::DiffFile { .. } => "get_diff_file",
             Self::LfsFilesLeft { .. } => "read_lfs_files_left",
+            Self::HistoryCut { .. } => "read_history_cut",
             Self::LfsDownloadInfo { .. } => "read_lfs_download_info",
             Self::ImageBlob { .. } => "read_image_blob",
             Self::UassetSummary { .. } => "read_uasset_summary",
@@ -804,6 +803,7 @@ impl ReadOperation {
             | Self::ConfiguredPullPolicy { .. }
             | Self::ConfiguredPushTarget {}
             | Self::PublishPushTarget { .. }
+            | Self::BranchPushTarget { .. }
             | Self::PushMappedRemote { .. } => GitOperationKind::Read,
             Self::BuildRebase { .. } => GitOperationKind::Read,
             Self::HistoryReorderPreflight { .. } => GitOperationKind::Read,
@@ -857,6 +857,7 @@ impl ReadOperation {
             Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,
             Self::PrepareBranchCleanup { .. } => GitOperationKind::HeavyRead,
             Self::Tags { .. } => GitOperationKind::Read,
+            Self::TagObject { .. } => GitOperationKind::Read,
             Self::ResolveHeadState {} => GitOperationKind::Read,
             Self::ResolveHeadCommit {} => GitOperationKind::Read,
             Self::ResolveRevision { .. } => GitOperationKind::Read,
@@ -878,6 +879,7 @@ impl ReadOperation {
             Self::DiffStats { .. } => GitOperationKind::BackgroundRead,
             Self::DiffFile { .. } => GitOperationKind::Read,
             Self::LfsFilesLeft { .. } => GitOperationKind::Read,
+            Self::HistoryCut { .. } => GitOperationKind::Read,
             Self::LfsDownloadInfo { .. } => GitOperationKind::Read,
             Self::ImageBlob { .. } => GitOperationKind::Read,
             Self::UassetSummary { .. } => GitOperationKind::Read,
@@ -934,6 +936,7 @@ impl ReadResult {
         into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
         into_build_rebase_plan => BuildRebase: RebasePlan,
         into_history_reorder_preflight => HistoryReorderPreflight: shared_types::history_reorder::HistoryReorderPreflight,
+        into_branch_push_target => BranchPushTarget: shared_types::PushRefspecRequest,
         into_rebase_availability => RebaseAvailability: shared_types::RebaseAvailability,
         into_parse_rebase_plan => ParseRebase: RebasePlan,
         into_merge_recovery => MergeRecovery: shared_types::MergeRecoveryState,
@@ -983,6 +986,7 @@ impl ReadResult {
         into_branch_hygiene => BranchHygiene: shared_types::BranchHygieneReport,
         into_prepare_branch_cleanup => PrepareBranchCleanup: crate::branch_hygiene::BranchCleanupPreparation,
         into_tags => Tags: Vec<String>,
+        into_tag_object => TagObject: String,
         into_configured_fetch_refspecs => ConfiguredFetchRefspecs: Vec<String>,
         into_resolve_merge_base => ResolveMergeBase: String,
         into_is_ancestor => IsAncestor: bool,
@@ -996,6 +1000,7 @@ impl ReadResult {
         into_diff_files => DiffFiles: Vec<DiffFileSummary>,
         into_diff_stats => DiffStats: Vec<DiffFileStats>,
         into_diff_file => DiffFile: DiffFile,
+        into_history_cut => HistoryCut: Vec<String>,
         into_lfs_files_left => LfsFilesLeft: Vec<shared_types::LeftLfsFile>,
         into_lfs_download_info => LfsDownloadInfo: shared_types::RemoteLfsDownloadInfo,
         into_image_blob => ImageBlob: ImageBlobRead,
@@ -1074,6 +1079,7 @@ impl ReadResult {
                 | (Self::ConfiguredPullPolicy(_), ReadOperation::ConfiguredPullPolicy { .. })
                 | (Self::ConfiguredPushTarget(_), ReadOperation::ConfiguredPushTarget {})
                 | (Self::PublishPushTarget(_), ReadOperation::PublishPushTarget { .. })
+                | (Self::BranchPushTarget(_), ReadOperation::BranchPushTarget { .. })
                 | (Self::PushMappedRemote(_), ReadOperation::PushMappedRemote { .. })
                 | (Self::BuildRebase(_), ReadOperation::BuildRebase { .. })
                 | (Self::HistoryReorderPreflight(_), ReadOperation::HistoryReorderPreflight { .. })
@@ -1140,6 +1146,7 @@ impl ReadResult {
                 | (Self::BranchHygiene(_), ReadOperation::BranchHygiene { .. })
                 | (Self::PrepareBranchCleanup(_), ReadOperation::PrepareBranchCleanup { .. })
                 | (Self::Tags(_), ReadOperation::Tags { .. })
+                | (Self::TagObject(_), ReadOperation::TagObject { .. })
                 | (Self::ResolveHeadState(_), ReadOperation::ResolveHeadState {})
                 | (Self::ResolveHeadCommit(_), ReadOperation::ResolveHeadCommit {})
                 | (Self::ResolveRevision(_), ReadOperation::ResolveRevision { .. })
@@ -1155,6 +1162,7 @@ impl ReadResult {
                 | (Self::DiffStats(_), ReadOperation::DiffStats { .. })
                 | (Self::DiffFile(_), ReadOperation::DiffFile { .. })
                 | (Self::LfsFilesLeft(_), ReadOperation::LfsFilesLeft { .. })
+                | (Self::HistoryCut(_), ReadOperation::HistoryCut { .. })
                 | (Self::LfsDownloadInfo(_), ReadOperation::LfsDownloadInfo { .. })
                 | (Self::ImageBlob(_), ReadOperation::ImageBlob { .. })
                 | (Self::UassetSummary(_), ReadOperation::UassetSummary { .. })
@@ -1195,7 +1203,10 @@ pub struct ReadServices {
     pub history_index: Option<Arc<HistoryIndexService>>,
     pub review_store: Option<ReviewStoreSource>,
     pub code_index: Option<Arc<CodeIndexService>>,
+    pub history_hits: Option<HistoryHits>,
 }
+
+pub type HistoryHits = tokio::sync::mpsc::UnboundedSender<HistorySearchHit>;
 
 #[derive(Clone)]
 pub struct ReviewStoreSource {
@@ -1347,7 +1358,7 @@ pub async fn execute_read_in_lane(
                     context.checkpoint()?;
                     let path = authority.canonical_path()?;
                     let result = authority.admission.with_binding(|| {
-                        dispatch_read(
+                        dispatch_explained_read(
                             path,
                             operation.clone(),
                             &services,
@@ -1437,7 +1448,7 @@ where
             context.checkpoint()?;
             let path = authority.canonical_path()?;
             let result = authority.admission.with_binding(|| {
-                dispatch_read(
+                dispatch_explained_read(
                     path,
                     operation,
                     &services,
@@ -1505,6 +1516,20 @@ fn validated(result: ReadResult, request: &ReadOperation) -> Result<ReadResult, 
     Ok(result)
 }
 
+fn dispatch_explained_read(
+    path: &str,
+    operation: ReadOperation,
+    services: &ReadServices,
+    authority: &ReadAuthority,
+    environment: GitEnvironmentPolicy,
+    checkpoint: &(impl Fn() -> Result<(), Error> + Sync),
+    progress: &impl Fn(u32, Option<u32>) -> Result<(), Error>,
+) -> Result<ReadResult, Error> {
+    let asked = format!("{operation:?}");
+    dispatch_read(path, operation, services, authority, environment, checkpoint, progress)
+        .map_err(|error| git_engine::explain_missing_content(path, &asked, error))
+}
+
 fn dispatch_read(
     path: &str,
     operation: ReadOperation,
@@ -1556,8 +1581,19 @@ fn dispatch_read(
             Ok(ReadResult::MessageInsightsSample(sample))
         }
         ReadOperation::HistorySearch { request } => {
-            let outcome =
-                git_engine::search_history(path, &request, |completed| progress(completed, None))?;
+            let sent = Cell::new(0);
+            let outcome = git_engine::search_history(path, &request, |completed, hits| {
+                if let Some(found) = &services.history_hits {
+                    let unsent = hits.iter().skip(sent.replace(hits.len()));
+                    for hit in unsent {
+                        found.send(hit.clone()).map_err(|_| Error::HistoryIndexCancelled)?;
+                    }
+                    if found.is_closed() {
+                        return Err(Error::HistoryIndexCancelled);
+                    }
+                }
+                progress(completed, None)
+            })?;
             validated(ReadResult::HistorySearch(outcome), &ReadOperation::HistorySearch { request })
         }
         ReadOperation::LocalReviewSnapshot { id } => {
@@ -1785,6 +1821,13 @@ fn dispatch_read(
             git_engine::publish_push_target(path, remote_name.as_deref(), environment)
                 .map(ReadResult::PublishPushTarget)
         }
+        ReadOperation::BranchPushTarget { branch, remembered } => git_engine::branch_push_target(
+            path,
+            branch.as_deref(),
+            remembered.as_deref(),
+            environment,
+        )
+        .map(ReadResult::BranchPushTarget),
         ReadOperation::PushMappedRemote { remote_name } => {
             git_engine::reject_push_mapped_remote(path, &remote_name, environment)
                 .map(ReadResult::PushMappedRemote)
@@ -2177,6 +2220,9 @@ fn dispatch_read(
             )?))
         }
         ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path, environment)?)),
+        ReadOperation::TagObject { name } => {
+            git_engine::tag_object(path, &name).map(ReadResult::TagObject)
+        }
         ReadOperation::ResolveHeadState {} => {
             git_engine::resolve_head_state(path).map(ReadResult::ResolveHeadState)
         }
@@ -2252,6 +2298,7 @@ fn dispatch_read(
         ReadOperation::DiffFile { target, path: file } => Ok(ReadResult::DiffFile(
             git_engine::get_diff_file_with_checkpoint(path, &target, &file, checkpoint)?,
         )),
+        ReadOperation::HistoryCut {} => git_engine::history_cut(path).map(ReadResult::HistoryCut),
         ReadOperation::LfsFilesLeft { only_failed } => {
             crate::lfs_files::take_left_files(Path::new(path), only_failed)
                 .map(ReadResult::LfsFilesLeft)

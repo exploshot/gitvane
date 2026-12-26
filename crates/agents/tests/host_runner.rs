@@ -422,24 +422,66 @@ async fn a_restart_counts_a_run_as_stopped_only_when_its_whole_group_is_gone() {
                     RepositoryLeaseFence::new(1).expect("fence"),
                 )
                 .await
-                .expect("recovery check")
-                .is_some()
+                .map(|proof| proof.is_some())
         }
     };
     let group = rustix::process::Pid::from_raw(leader_pid.try_into().expect("pid")).expect("pid");
-    assert!(!recover(leader_pid, 0).await, "a child of the run is still working");
+    assert!(recover(leader_pid, 0).await.is_err(), "an unproven group is only reported");
     rustix::process::test_kill_process_group(group).expect("the check signals nothing");
     rustix::process::kill_process_group(group, rustix::process::Signal::KILL).expect("group ends");
     let mut stopped = false;
     for _ in 0..100 {
-        stopped = recover(leader_pid, 0).await;
+        stopped = matches!(recover(leader_pid, 0).await, Ok(true));
         if stopped {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(stopped, "an empty group is a stopped run");
-    assert!(recover(std::process::id(), 1).await, "a reused number is not the run");
+    assert!(
+        matches!(recover(std::process::id(), 1).await, Ok(true)),
+        "a reused number is not the run"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_restart_ends_the_processes_a_run_left_behind() {
+    let run_id = AgentRunId::generate().expect("run id");
+    let mut leader = std::process::Command::new("/bin/sh")
+        .args(["-c", "/bin/sh -c 'echo; while :; do sleep 1; done' & exit 0"])
+        .env("GITVANE_HOST_RUN", run_id.to_hex())
+        .stdout(std::process::Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .expect("leader");
+    let mut ready = [0_u8];
+    let mut output = leader.stdout.take().expect("leader output");
+    std::io::Read::read_exact(&mut output, &mut ready).expect("child ready");
+    let mut identity: serde_json::Value =
+        serde_json::from_str(&agents::current_process_identity_json().expect("process identity"))
+            .expect("identity json");
+    identity["pid"] = leader.id().into();
+    leader.wait().expect("leader reaped");
+    let identity_json = identity.to_string();
+    let runner = HostRunner::new(
+        Arc::new(|| Ok(TEST_OUTPUT_BYTES)),
+        Arc::new(move |_run_id| {
+            Ok(Some(PersistedHostProcessIdentity {
+                attempt: RunAttempt::new(0),
+                fence: 1,
+                identity_json: Some(identity_json.clone()),
+            }))
+        }),
+        Arc::new(|_run_id, _identity| Ok(())),
+    );
+
+    let proof = runner
+        .recover_lost(run_id, RunAttempt::new(0), RepositoryLeaseFence::new(1).expect("fence"))
+        .await
+        .expect("recovery check");
+
+    assert!(proof.is_some_and(agents::RunnerStopProof::ended_leftovers));
 }
 
 #[tokio::test]
@@ -478,6 +520,18 @@ async fn a_program_works_only_after_its_identity_is_stored() {
 }
 
 #[cfg(target_os = "linux")]
+const STAT_FIELDS_BETWEEN_STATE_AND_START_TIME: usize = 18;
+
+#[cfg(target_os = "linux")]
+fn running_since(pid: &str) -> Option<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let mut fields = stat.rsplit_once(')').expect("stat").1.split_whitespace();
+    let state = fields.next().expect("process state");
+    let started = fields.nth(STAT_FIELDS_BETWEEN_STATE_AND_START_TIME).expect("start time");
+    (!matches!(state, "Z" | "X")).then(|| started.to_owned())
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn host_run_outlives_its_starting_thread_and_ends_with_the_program() {
     const DIRECTORY: &str = "GITVANE_HOST_RUN_PARENT_TEST";
@@ -508,10 +562,6 @@ fn host_run_outlives_its_starting_thread_and_ends_with_the_program() {
         .env(DIRECTORY, &directory)
         .spawn()
         .expect("program that owns the run");
-    let live = |pid: &str| {
-        std::fs::read_to_string(format!("/proc/{pid}/stat"))
-            .is_ok_and(|stat| !stat.rsplit_once(')').expect("stat").1.trim_start().starts_with('Z'))
-    };
     let wait = |done: &dyn Fn() -> bool| {
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while !done() && std::time::Instant::now() < deadline {
@@ -523,10 +573,14 @@ fn host_run_outlives_its_starting_thread_and_ends_with_the_program() {
     let started = wait(&|| pid_file.exists());
     std::thread::sleep(Duration::from_millis(500));
     let pid = std::fs::read_to_string(&pid_file);
-    let outlived = pid.as_ref().is_ok_and(|pid| live(pid.trim()));
+    let run = pid.as_ref().ok().and_then(|pid| running_since(pid.trim()));
     program.kill().expect("program killed");
     program.wait().expect("program reaped");
-    assert!(started && outlived, "the run ended with the thread that started it");
+    assert!(started && run.is_some(), "the run ended with the thread that started it");
     let pid = pid.expect("run pid");
-    assert!(wait(&|| !live(pid.trim())), "the run survived the program");
+    assert!(
+        wait(&|| running_since(pid.trim()) != run),
+        "the run survived the program: {:?}",
+        std::fs::read_to_string(format!("/proc/{}/status", pid.trim()))
+    );
 }

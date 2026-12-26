@@ -1,12 +1,13 @@
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
-    CommandKind, CommandRefusal, CommandsModel, command_unavailable, default_remote_name,
+    CommandKind, CommandRefusal, CommandsModel, PushName, PushQuestion, command_unavailable,
+    default_remote_name,
 };
 use gpui::Entity;
 use shared_errors::Error;
 use shared_types::{
-    FetchOutcome, PullPolicy, PushOutcome, PushWarning, RefUpdate, RemoteEntry,
+    FetchOutcome, PullPolicy, PushOutcome, PushRefspecRequest, PushWarning, RefUpdate, RemoteEntry,
     RepositoryCommandOptions, RepositoryUnavailableReason,
 };
 use workspace_runtime::transport::{TransportOperation, TransportResult};
@@ -16,7 +17,11 @@ const OTHER_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
 const BRANCH: &str = "main";
 
 fn remote(name: &str) -> RemoteEntry {
-    RemoteEntry { name: name.to_owned(), sanitized_url: format!("https://example.com/{name}.git") }
+    RemoteEntry {
+        name: name.to_owned(),
+        sanitized_url: format!("https://example.com/{name}.git"),
+        for_pull_request: false,
+    }
 }
 
 fn remotes() -> Vec<RemoteEntry> {
@@ -411,4 +416,76 @@ fn rejected_push_overwrite_reloads_when_remote_moves_before_confirm() {
     assert_eq!(git(&repository, &["rev-parse", "HEAD"]), local_head);
     support::redraw(window);
     assert!(support::bounds(window, "rejected-push-modal".into()).is_some());
+}
+
+fn pushed_to(plan: &gitvane_gpui::model::CommandPlan) -> (&str, &str) {
+    let TransportOperation::PushRefspec { request } = &plan.operation else {
+        panic!("expected push")
+    };
+    (&request.remote_name, &request.destination_branch)
+}
+
+#[test]
+fn a_toolbar_push_takes_the_configured_target() {
+    let mut commands = model(RepositoryCommandOptions::default());
+    let mut plan = commands.run(CommandKind::Push, &remotes(), Some(BRANCH)).unwrap();
+    assert!(plan.follows_target());
+    let target = |source: &str| PushRefspecRequest {
+        expected_local_oid: None,
+        remote_name: "upstream".to_owned(),
+        source_branch: format!("refs/heads/{source}"),
+        destination_branch: "other".to_owned(),
+        expected_remote_oid: None,
+        skip_lfs_push: false,
+        no_verify: false,
+        lfs_allowed: Vec::new(),
+    };
+    assert!(!plan.aim(target("feature")));
+    assert_eq!(pushed_to(&plan), ("origin", BRANCH));
+    assert!(plan.aim(target(BRANCH)));
+    assert_eq!(pushed_to(&plan), ("upstream", "other"));
+    assert!(!plan.follows_target());
+    let mut outcome = push_outcome(Vec::new());
+    outcome.remote_name = "upstream".to_owned();
+    outcome.branch_name = "other".to_owned();
+    assert!(plan.report(TransportResult::PushRefspec(outcome)).is_ok());
+}
+
+#[test]
+fn a_name_mismatch_asks_and_pushes_to_the_chosen_name() {
+    for (name, destination) in [(PushName::Upstream, "old"), (PushName::New, "renamed")] {
+        let mut commands = model(RepositoryCommandOptions::default());
+        let mut plan = commands.run(CommandKind::Push, &remotes(), Some("renamed")).unwrap();
+        commands.finish();
+        if let TransportOperation::PushRefspec { request } = &mut plan.operation {
+            request.no_verify = true;
+        }
+        let question = PushQuestion {
+            remote: "origin".to_owned(),
+            upstream: "old".to_owned(),
+            local: "renamed".to_owned(),
+            path: "/repo".into(),
+            plan,
+        };
+        commands.ask_push_name(question).unwrap();
+        assert_eq!(commands.open(), Some(CommandKind::Push));
+        let (_, plan) = commands.answer_push_name(name).unwrap().unwrap();
+        assert_eq!(pushed_to(&plan), ("origin", destination));
+        assert!(plan.skips_hooks());
+        assert!(!plan.follows_target());
+        assert!(commands.push_question().is_none());
+    }
+}
+
+#[test]
+fn a_refused_push_says_what_the_server_said() {
+    let note = gitvane_gpui::messages::failure_note(&Error::PushRejected {
+        remote_name: "origin".to_owned(),
+        rejections: vec![shared_errors::PushRejection {
+            ref_name: "refs/heads/main".to_owned(),
+            reason: "protected\u{202e} branch".to_owned(),
+        }],
+    });
+    assert!(note.contains("protected"), "{note}");
+    assert!(!note.contains('\u{202e}'), "{note}");
 }

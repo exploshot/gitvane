@@ -211,6 +211,7 @@ pub fn push_team_document(
         source,
         checkpoint,
     )
+    .map(drop)
 }
 
 pub fn fetch_team_documents(

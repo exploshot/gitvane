@@ -6,9 +6,9 @@ use std::sync::Arc;
 use gpui::{AnyElement, Div, ElementId, ListState, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, CountStyle, IconButtonKind, IconName, ScrollRegion,
-    SurfaceVariant, TooltipExt, action_click, action_press, action_press_if, badge, button,
-    count_pill, highlight_card, icon, icon_badge, icon_button, measured_list, meta_text,
+    ActionHandler, BadgeTone, ButtonKind, ConfirmKeys, CountStyle, IconButtonKind, IconName,
+    ScrollRegion, SurfaceVariant, TooltipExt, action_click, action_press, action_press_if, badge,
+    button, count_pill, highlight_card, icon, icon_badge, icon_button, measured_list, meta_text,
     muted_text, order_circle, pressable, resize_list, section_title, side_card, surface,
     text_action, toned_bar, underline_tab,
 };
@@ -23,7 +23,7 @@ use crate::element_ids::{
     REVIEW_PROVIDER_PENDING_REQUEST_CHANGES_ID, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_SIDE_TABS_ID,
-    REVIEW_STACK_CHOICE_ID, REVIEW_STACK_CLOSE_ID, REVIEW_THREADS_CLEAR_ID,
+    REVIEW_STACK_CHOICE_ID, REVIEW_STACK_CLOSE_ID, REVIEW_STACK_KEYS_ID, REVIEW_THREADS_CLEAR_ID,
     REVIEW_THREADS_COLLAPSE_ID, REVIEW_THREADS_COMPOSE_ID, REVIEW_THREADS_EMPTY_SELECTOR,
     REVIEW_THREADS_EXPAND_ID, REVIEW_THREADS_TOOLBAR_ID, choice_id, review_check_bar_id,
     review_check_id, review_group_file_id, review_group_id, review_group_notes_id,
@@ -40,9 +40,9 @@ use crate::model::{
     ThreadFilter, ThreadListIntent, ThreadUi, grouped_threads, updated_ago,
 };
 use crate::molecules::{
-    CentreTabView, DraftEditor, changed_file_row, dismissable_overlay, draft_editor, empty_state,
-    icon_empty_state, open_run_control, ownership_section, section_caption, toggle_chip,
-    window_layer,
+    CentreTabView, DraftEditor, FocusTrap, changed_file_row, dismissable_overlay, draft_editor,
+    empty_state, icon_empty_state, open_run_control, ownership_section, section_caption,
+    toggle_chip, window_layer,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::{ReviewNotes, ci_insights_content, danger_tint_panel, review_notes_block};
@@ -622,19 +622,21 @@ fn group_file_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<Any
         .iter()
         .map(|file| match file {
             GroupFile::Loaded(index, entry) => {
-                let row = div().h(px(theme::ROW_H_PX)).flex_1().min_w_0().child(changed_file_row(
-                    review_group_file_id(*index),
-                    entry.path.clone(),
-                    0,
-                    entry,
-                    props.selected_file == Some(*index),
-                    None,
-                    action_click(on_action, ReviewAction::SelectFile(*index)),
-                ));
+                let row = div().h(px(theme::sized(theme::ROW_H_PX))).flex_1().min_w_0().child(
+                    changed_file_row(
+                        review_group_file_id(*index),
+                        entry.path.clone(),
+                        0,
+                        entry,
+                        props.selected_file == Some(*index),
+                        None,
+                        action_click(on_action, ReviewAction::SelectFile(*index)),
+                    ),
+                );
                 noted_file(*index, entry.path.as_ref(), row, props, on_action)
             }
             GroupFile::Unloaded(path) => layout::inline(layout::NORMAL)
-                .h(px(theme::ROW_H_PX))
+                .h(px(theme::sized(theme::ROW_H_PX)))
                 .px(px(theme::SPACE_16_PX))
                 .type_primary()
                 .child(layout::flexible().truncate().child(SharedString::from(*path)))
@@ -780,7 +782,6 @@ fn stack_choice(nav: &ReviewStackNav, on_action: &ReviewHandler) -> Option<Div> 
 }
 
 pub fn stack_modal(nav: &ReviewStackNav, on_action: &ReviewHandler) -> AnyElement {
-    let dismiss = Rc::clone(on_action);
     let gate = nav.chosen().and_then(|stack| stack.gate.as_ref());
     let others = nav.chosen().map_or(&[][..], |stack| stack.others.as_slice());
     let row = |(index, layer): (usize, &ReviewStackLayer)| {
@@ -794,37 +795,46 @@ pub fn stack_modal(nav: &ReviewStackNav, on_action: &ReviewHandler) -> AnyElemen
             ),
         )
     };
-    window_layer(
-        dismissable_overlay(
-            surface(SurfaceVariant::Menu)
-                .w(px(theme::CONFIRM_MODAL_WIDTH_PX))
-                .gap_2()
-                .p_3()
-                .child(
-                    layout::inline(layout::NORMAL)
-                        .child(section_title(copy::REVIEW_STACK_TITLE))
-                        .children(gate.map(|gate| badge(gate.label.clone(), gate.tone))),
-                )
-                .children(stack_choice(nav, on_action))
-                .children(nav.layers().iter().enumerate().map(row))
-                .children(
-                    nav.chosen()
-                        .is_some_and(ReviewStack::lower_layers_settled)
-                        .then(|| muted_text(copy::REVIEW_STACK_LOWER_SETTLED)),
-                )
-                .children(
-                    (!others.is_empty()).then(|| muted_text(copy::REVIEW_STACK_OTHER_BRANCHES)),
-                )
-                .children((nav.layers().len()..).zip(others).map(row))
-                .child(text_action(
-                    REVIEW_STACK_CLOSE_ID,
-                    copy::REVIEW_STACK_CLOSE,
-                    action_press(on_action, ReviewAction::SetStackModal(false)),
-                )),
-            move |_, _, cx| dismiss(ReviewAction::SetStackModal(false), cx),
-        ),
-        1,
+    let content = surface(SurfaceVariant::Menu)
+        .w(px(theme::CONFIRM_MODAL_WIDTH_PX))
+        .gap_2()
+        .p_3()
+        .child(
+            layout::inline(layout::NORMAL)
+                .child(section_title(copy::REVIEW_STACK_TITLE))
+                .children(gate.map(|gate| badge(gate.label.clone(), gate.tone))),
+        )
+        .children(stack_choice(nav, on_action))
+        .children(nav.layers().iter().enumerate().map(row))
+        .children(
+            nav.chosen()
+                .is_some_and(ReviewStack::lower_layers_settled)
+                .then(|| muted_text(copy::REVIEW_STACK_LOWER_SETTLED)),
+        )
+        .children((!others.is_empty()).then(|| muted_text(copy::REVIEW_STACK_OTHER_BRANCHES)))
+        .children((nav.layers().len()..).zip(others).map(row))
+        .child(text_action(
+            REVIEW_STACK_CLOSE_ID,
+            copy::REVIEW_STACK_CLOSE,
+            action_press(on_action, ReviewAction::SetStackModal(false)),
+        ));
+    let cancel = Rc::clone(on_action);
+    let dismiss = Rc::clone(on_action);
+    ConfirmKeys::new(
+        REVIEW_STACK_KEYS_ID,
+        None,
+        Rc::new(move |_, cx| cancel(ReviewAction::SetStackModal(false), cx)),
+        move |focus| {
+            window_layer(
+                dismissable_overlay(content.trap_focus(focus), move |_, _, cx| {
+                    dismiss(ReviewAction::SetStackModal(false), cx)
+                }),
+                1,
+            )
+            .into_any_element()
+        },
     )
+    .into_any_element()
 }
 
 fn analysis_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {

@@ -348,7 +348,7 @@ pub fn push_subtree_with_remote(
         split_prefix_history(PUSH_OPERATION, prefix, &repo, &head, &prefix_path, checkpoint)?;
     checkpoint()?;
     let checkpoint: &dyn Fn() -> Result<(), Error> = &phase_checkpoint;
-    if networked {
+    let unchecked = if networked {
         push_commit_to_url(
             &repo,
             DetachedPush {
@@ -363,7 +363,7 @@ pub fn push_subtree_with_remote(
                 checkpoint()?;
                 transport_checkpoint(phase)
             },
-        )?;
+        )?
     } else {
         transport_checkpoint(crate::TransportCheckpointPhase::PushBeforeUpload)?;
         let content = crate::lfs_push::LfsPush {
@@ -375,11 +375,13 @@ pub fn push_subtree_with_remote(
             allowed: &request.lfs_allowed,
             environment,
         };
-        crate::lfs_push::upload_or_refuse(&repo, &content, checkpoint)?;
+        let unchecked = crate::lfs_push::upload_or_refuse(&repo, &content, checkpoint)?;
         push_split_ref(PUSH_OPERATION, &repo, &address, &format!("{split}:{destination}"))?;
-    }
+        unchecked
+    };
     checkpoint()?;
-    Ok(SubtreePushOutcome { split_commit: split.to_string(), skipped })
+    let warnings = unchecked.into_iter().collect();
+    Ok(SubtreePushOutcome { split_commit: split.to_string(), skipped, warnings })
 }
 
 fn push_destination(operation: &'static str, prefix: &str, git_ref: &str) -> Result<String, Error> {

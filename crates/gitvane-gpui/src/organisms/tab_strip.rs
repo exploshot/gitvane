@@ -211,7 +211,7 @@ fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction
     let primary = pressable(
         layout::inline(layout::NORMAL)
             .px_3()
-            .h(px(theme::CONTROL_H_LG_PX))
+            .h(px(theme::sized(theme::CONTROL_H_LG_PX)))
             .bg(rgb(palette.surface_raised))
             .type_primary()
             .child(icon(IconName::Folder, palette.text_secondary))
@@ -224,7 +224,7 @@ fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction
         gpui_base::h_flex()
             .justify_center()
             .w(px(theme::SPLIT_CHEVRON_WIDTH_PX))
-            .h(px(theme::CONTROL_H_LG_PX))
+            .h(px(theme::sized(theme::CONTROL_H_LG_PX)))
             .bg(rgb(palette.surface_raised))
             .child(icon(IconName::ChevronDown, palette.text_secondary)),
         SOURCE_MENU_ID,
@@ -255,7 +255,7 @@ fn search_trigger(hint: Option<SharedString>) -> Stateful<Div> {
                 .flex_shrink_1()
                 .min_w_0()
                 .w(px(theme::SEARCH_TRIGGER_WIDTH_PX))
-                .h(px(theme::CONTROL_H_LG_PX))
+                .h(px(theme::sized(theme::CONTROL_H_LG_PX)))
                 .rounded(px(theme::RADIUS_MD_PX))
                 .bg(rgb(palette.surface_raised))
                 .type_primary()
@@ -293,7 +293,7 @@ pub fn tab_strip(
         .debug_selector(|| TAB_STRIP_SELECTOR.to_owned())
         .flex_1()
         .min_w_0()
-        .h(px(theme::CONTROL_H_LG_PX))
+        .h(px(theme::sized(theme::CONTROL_H_LG_PX)))
         .id(TAB_STRIP_SCROLL_ID)
         .children(tabs.into_iter().map(|tab| {
             let press = Rc::clone(on_press);

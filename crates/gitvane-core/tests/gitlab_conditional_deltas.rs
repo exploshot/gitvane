@@ -200,6 +200,7 @@ async fn only_an_older_gitlab_pipeline_of_the_same_source_and_ref_is_superseded(
         source: anchor("feature"),
         target: anchor("main"),
         from_fork: false,
+        maintainers_can_edit: None,
         head_oid: HEAD.to_owned(),
         base_oid: None,
         changed_files: None,

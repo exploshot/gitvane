@@ -1,12 +1,23 @@
-use crate::quote::push_quoted;
+use crate::quote::{display_names, push_path};
 use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
+use serde::Serialize;
+use std::collections::BTreeMap;
 use std::io::IsTerminal;
 use workspace_runtime::reads::ReadOperation;
 
 const COMMAND: &str = "ls-files";
 const NUL: char = '\0';
 const NEWLINE: char = '\n';
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Listing<'a> {
+    #[serde(flatten)]
+    result: OperationResult<&'a [String]>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    display_names: BTreeMap<&'a str, String>,
+}
 
 pub async fn run(
     target: &Target,
@@ -22,12 +33,17 @@ pub async fn run(
         if nul {
             text.push_str(path);
         } else {
-            push_quoted(&mut text, path, false);
+            let shown = match git_engine::readable_path(path) {
+                Some(name) => git_engine::marked_name(&name),
+                None => path.clone(),
+            };
+            push_path(&mut text, path, &shown, false);
         }
         text.push(separator);
     }
-    let mut output =
-        Output::new(COMMAND, &OperationResult { operation: COMMAND, data: paths }, text)?;
+    let result = OperationResult { operation: COMMAND, data: paths.as_slice() };
+    let listing = Listing { result, display_names: display_names(&paths) };
+    let mut output = Output::new(COMMAND, &listing, text)?;
     output.raw_text = nul && !std::io::stdout().is_terminal();
     Ok(output)
 }

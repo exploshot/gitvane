@@ -122,8 +122,11 @@ use providers::contract::time::SystemClock;
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::lfs::LfsProgress;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
-use shared_errors::{Error, JobCancellationCause, Result, RunHostUnavailableReason};
+use shared_errors::{
+    Error, InvalidRequestSite, JobCancellationCause, Result, RunHostUnavailableReason,
+};
 use shared_types::DependencyInsightSettings;
+use shared_types::PushRefspecRequest;
 use shared_types::RepositoryAgentChoice;
 use shared_types::WorktreeStateRead;
 use shared_types::agent_bus::BusReviewBridge;
@@ -190,7 +193,7 @@ use tokio::task::JoinHandle;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_commit_marks::{LoadedCommitMarks, agent_commit_marks};
 use workspace_runtime::agent_leases::parse_agent_lease_id;
-use workspace_runtime::agent_runs::{IsolationPreflight, RunServices};
+use workspace_runtime::agent_runs::{IsolationPreflight, KeptRow, RunServices};
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::build_window::{DueBuildReport, run_all_due_builds};
@@ -223,10 +226,11 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::open_reviews::{OpenReviewEnforcer, OpenReviews};
 use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::preview::{PreviewPairStart, PreviewReview, PreviewService};
+use workspace_runtime::pull_request_checkout::PullRequestCheckedOut;
 use workspace_runtime::pull_request_snapshot::{SnapshotPriority, stored_files_at_head};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 use workspace_runtime::pull_request_sync_coordinator::{PullRequestSyncCoordinator, SyncEvent};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::{HistoryHits, ReadOperation, ReadResult};
 use workspace_runtime::repository_watch_hub::{HubSubscription, RepositoryWatchHub};
 use workspace_runtime::review_inventory::LocalReviewFile;
 use workspace_runtime::review_precompute::in_background_lane;
@@ -744,6 +748,20 @@ pub struct DeferredListings {
     pub tags: Listing<Vec<String>>,
     pub worktrees: Listing<Vec<Worktree>>,
     pub submodules: Listing<SubmoduleListing>,
+    pub history_cut: Result<Vec<String>>,
+    pub push_target: Result<PushRefspecRequest>,
+}
+
+async fn read_push_target(
+    session: &Arc<DashboardSession>,
+    path: &Path,
+    branch: Option<String>,
+) -> Result<PushRefspecRequest> {
+    let remembered = session.command_options(path.to_path_buf()).await?.push_remote;
+    session
+        .load(path.to_path_buf(), ReadOperation::BranchPushTarget { branch, remembered })
+        .await?
+        .into_branch_push_target()
 }
 
 async fn read_listing<T: Send + 'static>(
@@ -823,16 +841,17 @@ async fn with_configured_refspecs(
     path: &Path,
     operation: TransportOperation,
 ) -> Result<TransportOperation> {
-    match operation {
-        TransportOperation::Fetch { mut request } if request.refspecs.is_empty() => {
-            let read =
-                ReadOperation::ConfiguredFetchRefspecs { remote_name: request.remote_name.clone() };
-            request.refspecs =
-                session.read(path.to_path_buf(), read).await?.into_configured_fetch_refspecs()?;
-            Ok(TransportOperation::Fetch { request })
-        }
-        operation => Ok(operation),
+    let mut operation = operation;
+    if let TransportOperation::Fetch { request } | TransportOperation::Unshallow { request } =
+        &mut operation
+        && request.refspecs.is_empty()
+    {
+        let read =
+            ReadOperation::ConfiguredFetchRefspecs { remote_name: request.remote_name.clone() };
+        request.refspecs =
+            session.read(path.to_path_buf(), read).await?.into_configured_fetch_refspecs()?;
     }
+    Ok(operation)
 }
 
 pub type CloneUpdates = mpsc::UnboundedReceiver<CloneJobUpdate>;
@@ -1222,18 +1241,6 @@ pub enum ReleaseSource {
     Registry,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct WatchBaseline {
-    refs: git_engine::RepositoryWatchSnapshot,
-    token: String,
-}
-
-impl WatchBaseline {
-    pub fn holds(&self, current: &Self) -> bool {
-        !self.refs.truncated && self == current
-    }
-}
-
 pub struct SavedGraphView {
     pub pinned_ref: Option<String>,
     pub open_summary: Option<shared_types::RepositoryOpenSummary>,
@@ -1252,6 +1259,7 @@ pub struct RepositoryRuntime {
     run_services: Arc<RunServicesSlot>,
     watches: RepositoryWatchHub,
     lfs_downloads: Arc<LfsDownloads>,
+    pub(crate) runs_ending: Arc<tokio::sync::watch::Sender<bool>>,
 }
 
 pub enum CorpusRefreshEvent {
@@ -1381,6 +1389,7 @@ impl RepositoryRuntime {
             preview: None,
             run_services: Arc::new(RunServicesSlot::default()),
             lfs_downloads: Arc::new(LfsDownloads::new()),
+            runs_ending: Arc::default(),
         }
     }
 
@@ -1601,6 +1610,25 @@ impl RepositoryRuntime {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
             Ok(active_agent_runs(&cell, &session, path).await?.len())
+        })
+    }
+
+    pub fn kept_worktrees(&self, path: PathBuf) -> RuntimeFuture<Vec<KeptRow>> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            let path = path
+                .into_os_string()
+                .into_string()
+                .map_err(|_| Error::invalid_agent_run(InvalidRequestSite::PathNotUtf8))?;
+            resolve_run_services(&cell, &session)?.kept_worktrees(path).await
+        })
+    }
+
+    pub fn discard_kept_worktree(&self, run_id: AgentRunId) -> RuntimeFuture<()> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            resolve_run_services(&cell, &session)?.discard_kept_worktree(run_id).await?;
+            Ok(())
         })
     }
 
@@ -1909,9 +1937,19 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn push_target(
+        &self,
+        path: PathBuf,
+        branch: Option<String>,
+    ) -> ReadFuture<PushRefspecRequest> {
+        self.on_session_started(move |session| async move {
+            read_push_target(&session, &path, branch).await
+        })
+    }
+
     pub fn load_listings(&self, path: PathBuf) -> ReadFuture<DeferredListings> {
         self.on_session_started(move |session| async move {
-            let (tags, worktrees, submodules) = tokio::join!(
+            let (tags, worktrees, submodules, history_cut, push_target) = tokio::join!(
                 in_background_lane(read_listing(
                     &session,
                     &path,
@@ -1925,8 +1963,15 @@ impl RepositoryRuntime {
                     ReadOperation::Submodules {},
                     ReadResult::into_list_submodules
                 )),
+                in_background_lane(async {
+                    session
+                        .load(path.clone(), ReadOperation::HistoryCut {})
+                        .await?
+                        .into_history_cut()
+                }),
+                in_background_lane(read_push_target(&session, &path, None)),
             );
-            Ok(DeferredListings { tags, worktrees, submodules })
+            Ok(DeferredListings { tags, worktrees, submodules, history_cut, push_target })
         })
     }
 
@@ -1986,6 +2031,7 @@ impl RepositoryRuntime {
             let remote = shared_types::RemoteEntry {
                 name: remote_name,
                 sanitized_url: report.remote_url.clone(),
+                for_pull_request: false,
             };
             let protection = branch_protection(providers, remote, &report.branch_name).await;
             Ok((report, protection, policy))
@@ -2318,14 +2364,10 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn watch_baseline(&self, path: PathBuf) -> RuntimeFuture<WatchBaseline> {
+    pub fn watch_baseline(&self, path: PathBuf) -> RuntimeFuture<String> {
         self.blocking(WATCH_OPERATION, move || {
             local_path(&path)?;
-            let repo_path = path_text(&path)?;
-            Ok(WatchBaseline {
-                refs: git_engine::repository_watch_snapshot(repo_path)?,
-                token: git_engine::get_checkout_change_token(repo_path)?,
-            })
+            git_engine::get_watch_token(path_text(&path)?)
         })
     }
 
@@ -2349,21 +2391,22 @@ async fn resolve_revision(
         .into_resolve_revision()
 }
 
-async fn history_range(
+async fn history_log(
     session: &Arc<DashboardSession>,
     path: PathBuf,
-    base: String,
-    head: String,
+    hidden_refs: Vec<String>,
+    positive_refs: Vec<String>,
+    filter: git_engine::LogFilter,
 ) -> Result<HistorySearchOutcome> {
     let operation = ReadOperation::LogPage {
         request: GraphPageRequest {
-            seed_filter: Some(GraphSeedFilter { hidden_refs: vec![base], solo_ref: None }),
+            seed_filter: Some(GraphSeedFilter { hidden_refs, solo_ref: None }),
             pinned_sha: None,
             cursor: None,
             limit: HISTORY_RANGE_LIMIT,
         },
-        positive_refs: vec![head],
-        filter: git_engine::LogFilter::default(),
+        positive_refs,
+        filter,
         graph: false,
         oneline: false,
         cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,

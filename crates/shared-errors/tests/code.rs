@@ -127,6 +127,7 @@ fn every_lfs_download_refusal_has_a_registered_code() {
         LfsDownloadRefusal::TooManyWaiting,
         LfsDownloadRefusal::StoreUnsafe,
         LfsDownloadRefusal::StoreFull,
+        LfsDownloadRefusal::LeftListNotKept,
         LfsDownloadRefusal::RemoteNeedsConsent,
         LfsDownloadRefusal::RemoteInsideNeedsConsent,
         LfsDownloadRefusal::RemoteWorkspace,
@@ -165,6 +166,7 @@ fn every_lfs_download_refusal_has_a_registered_code() {
             LfsDownloadRefusal::TooManyWaiting => "lfs_download_too_many_waiting",
             LfsDownloadRefusal::StoreUnsafe => "lfs_download_store_unsafe",
             LfsDownloadRefusal::StoreFull => "lfs_download_store_full",
+            LfsDownloadRefusal::LeftListNotKept => "lfs_download_left_list_not_kept",
             LfsDownloadRefusal::RemoteNeedsConsent => "lfs_download_remote_needs_consent",
             LfsDownloadRefusal::RemoteInsideNeedsConsent => {
                 "lfs_download_remote_inside_needs_consent"

@@ -16,6 +16,8 @@ pub enum BisectRejection {
     NotRunning,
     #[error("the commit moved since it was shown")]
     CommitMoved,
+    #[error("there is no answer to take back")]
+    NothingToTakeBack,
     #[error(
         "local changes in {total} files would be overwritten: {}; commit or stash them first",
         render_conflict_paths(paths)
@@ -29,9 +31,7 @@ pub enum BisectRejection {
     Git { detail: String },
     #[error("the automatic run could not confirm the command ended; nothing was marked")]
     RunUnconfirmed,
-    #[error(
-        "automatic runs require a bisect started by GitVane in its own worktree; use gv bisect start, or use git bisect run for a bisect started elsewhere or in the main checkout"
-    )]
+    #[error("automatic runs require a bisect started by GitVane in its own worktree")]
     RunRequiresOwnWorktree,
     #[error("too many commits are still possible, the graph marks them once fewer are left")]
     TooManyPossibleCommits,

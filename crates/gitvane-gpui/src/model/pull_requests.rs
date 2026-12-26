@@ -100,8 +100,8 @@ pub fn open_offline_synced_at(
     (!ready.is_empty()).then(|| ready.iter().filter_map(|mark| mark.synced_at).min())
 }
 
-pub fn row_has_conflicts(marks: &RepositoryOfflineMarks, row: &PullRequestRowView) -> bool {
-    row_mark(marks, row).is_some_and(|mark| mark.has_conflicts())
+pub fn row_has_outbox(marks: &RepositoryOfflineMarks, row: &PullRequestRowView) -> bool {
+    row_mark(marks, row).is_some_and(|mark| mark.has_outbox())
 }
 
 pub fn row_review_pending(marks: &RepositoryOfflineMarks, row: &PullRequestRowView) -> bool {
@@ -117,6 +117,10 @@ pub fn row_offline_texts(
 }
 
 impl OfflineMark {
+    pub fn has_outbox(&self) -> bool {
+        self.has_conflicts() || self.queued > 0 || self.reviewing
+    }
+
     pub fn has_conflicts(&self) -> bool {
         self.conflicts > 0
     }

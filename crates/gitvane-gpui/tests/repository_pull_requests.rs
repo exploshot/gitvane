@@ -321,7 +321,8 @@ mod github_merge {
             Mode::Direct | Mode::EnableAuto => vec![Method::Squash],
             _ => vec![],
         };
-        bar.finish_merge_options(revision, Ok(Options { mode, methods, admin_direct: false }));
+        let options = Options { mode, methods, ..Default::default() };
+        bar.finish_merge_options(revision, Ok(options));
     }
 
     #[test]
@@ -403,6 +404,16 @@ mod github_merge {
     }
 
     #[test]
+    fn a_gitlab_merge_bar_offers_only_the_methods_the_project_allows() {
+        let mut row = row();
+        row.provider_kind = Some(ProviderKind::GitLab);
+        let mut bar = PullRequestBarState::default();
+        set_mode(&mut bar, &row, Mode::Direct);
+        assert_eq!(bar.view_for(&row, false).allowed, [false, true, false]);
+        assert!(matches!(bar.apply(Click::Merge(Method::Merge), &row, false), Effect::Refused(_)));
+    }
+
+    #[test]
     fn unavailable_or_stale_options_never_fall_back_to_direct_merge() {
         let mut row = row();
         let mut bar = PullRequestBarState::default();
@@ -412,7 +423,7 @@ mod github_merge {
         let current = bar.begin_merge_options(&row, false).unwrap();
         bar.finish_merge_options(
             old,
-            Ok(Options { mode: Mode::Direct, methods: vec![Method::Squash], admin_direct: false }),
+            Ok(Options { methods: vec![Method::Squash], ..Default::default() }),
         );
         assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
         bar.finish_merge_options(
@@ -839,11 +850,12 @@ fn typed_text_stays_with_its_branch_when_the_form_opens_for_another() {
         title: branch.to_owned(),
         body: String::new(),
         labels: Ok(Vec::new()),
+        template_failure: None,
     };
     let mut form = NewPullRequestForm::default();
     form.receive(offer("first"));
     form.apply(&NewPullRequestAction::Title("mine".to_owned()));
-    form.apply(&NewPullRequestAction::Escape);
+    form.apply(&NewPullRequestAction::Cancel);
 
     form.receive(offer("second"));
     assert_eq!(form.title(), "second");

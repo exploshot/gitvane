@@ -159,7 +159,7 @@ impl RenderOnce for UassetCompare {
         layout::column(layout::COMPACT)
             .debug_selector(|| UASSET_COMPARE_SELECTOR.to_owned())
             .w_full()
-            .h(px(theme::DIFF_UASSET_BLOCK_ROWS as f32 * theme::ROW_H_DENSE_PX))
+            .h(px(theme::DIFF_UASSET_BLOCK_ROWS as f32 * theme::sized(theme::ROW_H_DENSE_PX)))
             .overflow_hidden()
             .p(px(theme::SPACE_8_PX))
             .bg(rgb(theme::palette().surface))

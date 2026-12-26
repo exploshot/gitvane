@@ -18,6 +18,7 @@ use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
 use crate::remote::RemoteRuntime;
 use crate::runtime::{DashboardRuntime, RepositoryRuntime, RuntimeFuture, run_on};
 use crate::shortcuts::Platform;
+use crate::views::{pending_install_work, withdraw_install};
 
 actions!(gitvane, [QuitApplication]);
 
@@ -26,7 +27,7 @@ pub const QUIT_DRAIN_OPERATION: &str = "quit_drain";
 pub const RUNTIME_SHUTDOWN_BUDGET: Duration = Duration::from_secs(1);
 pub const PREVIEW_STOP_BUDGET: Duration = Duration::from_secs(8);
 const PREVIEWS_NOT_STOPPED: &str =
-    "a running preview was not stopped before the quit; the next start cleans it up";
+    "a running preview or test command was not stopped before the quit";
 pub const EXIT_BUDGET: Duration = Duration::from_secs(3);
 pub const LAST_RESORT_EXIT_BUDGET: Duration = Duration::from_secs(60);
 const EXIT_QUIT: i32 = 0;
@@ -77,6 +78,10 @@ impl Default for QuitGate {
 }
 
 impl QuitGate {
+    pub fn idle(&self) -> bool {
+        self.stage.get() == QuitStage::Idle
+    }
+
     pub fn request(&self) -> QuitStep {
         match self.stage.get() {
             QuitStage::Idle => {
@@ -214,10 +219,12 @@ pub fn drain(
     })
 }
 
-pub fn stop_previews(runtime: &RepositoryRuntime) -> RuntimeFuture<()> {
+pub fn stop_repository_runs(runtime: &RepositoryRuntime) -> RuntimeFuture<()> {
     let host = runtime.preview_host();
+    let bisect_runs = runtime.end_bisect_runs();
     run_on(&runtime.handle, async move {
-        if let Err(error) = bounded(PREVIEW_STOP_BUDGET, async { host?.stop_all().await }).await {
+        let stopping = async { tokio::join!(bisect_runs, async { host?.stop_all().await }).1 };
+        if let Err(error) = bounded(PREVIEW_STOP_BUDGET, stopping).await {
             tracing::warn!(%error, "{PREVIEWS_NOT_STOPPED}");
         }
         Ok(())
@@ -277,8 +284,17 @@ where
             let outcome = track(&jobs, &messages, copy::JOB_QUIT_DRAIN, work, cx).await;
             gate.settle(outcome.is_ok());
             match outcome {
-                Ok(()) => cx.update(|cx| terminate(cx)),
+                Ok(()) => {
+                    if let Some(install) = cx.update(pending_install_work) {
+                        let label = copy::JOB_INSTALLING_UPDATE;
+                        if let Err(error) = track(&jobs, &messages, label, install, cx).await {
+                            tracing::error!(%error, "GitVane could not be started again");
+                        }
+                    }
+                    cx.update(|cx| terminate(cx))
+                }
                 Err(error) => {
+                    cx.update(withdraw_install);
                     let force = ToastAction::new(copy::FORCE_QUIT, move |_, cx| {
                         gate.force();
                         terminate(cx)

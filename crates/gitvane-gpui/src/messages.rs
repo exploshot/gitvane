@@ -1,3 +1,4 @@
+pub(crate) use shared_types::text_safety::escape_control;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::path::Path;
@@ -13,8 +14,8 @@ use gpui::{
 };
 use providers::feedback::FEEDBACK_PROVIDER;
 use shared_errors::{
-    AgentRunError, CredentialStoreUnavailableReason, Error, InvalidRequestSite,
-    PreviewSourceUnavailableReason, SSH_HOST_KEY_OPERATION, StderrTail,
+    AgentRunError, AiHelpRefusal, CredentialStoreUnavailableReason, Error, InvalidRequestSite,
+    PUSH_REJECTED_CODE, PreviewSourceUnavailableReason, SSH_HOST_KEY_OPERATION, StderrTail,
 };
 use shared_types::agent_tooling::redact_tool_text_credentials;
 use shared_types::companion::{CompanionActionRecord, CompanionOutcome};
@@ -91,11 +92,19 @@ pub fn failure_detail(error: &Error) -> String {
         return detail;
     }
     match error {
+        Error::AiHelp { reason: AiHelpRefusal::Off } => return copy::AI_HELP_OFF_DETAIL.to_owned(),
+        Error::AiHelp { reason: AiHelpRefusal::ConsentRequired } => {
+            return copy::AI_HELP_CONSENT_DETAIL.to_owned();
+        }
+        error if error.needs_worktree_prune() => {
+            return format!("{error}. {}", copy::PRUNE_WORKTREES_NEXT_STEP);
+        }
         Error::ReviewHeadChanged { reason } => return reason.clone(),
         Error::Validation { reason }
             if reason == copy::REVIEW_DRAFT_HEAD_MOVED
                 || reason == copy::REVIEW_DRAFT_APPROVAL_ON_FILE
                 || reason.starts_with(copy::REVIEW_DRAFT_EDIT_GONE)
+                || reason.starts_with(copy::REVIEW_DRAFT_COMMIT_GONE)
                 || reason.starts_with(copy::REVIEW_DRAFT_BASE_UNFETCHED)
                 || reason.starts_with(copy::REVIEW_DRAFT_STALE_UNDECIDED) =>
         {
@@ -122,7 +131,7 @@ pub fn failure_detail(error: &Error) -> String {
     ) {
         return detail;
     }
-    if let Error::CredentialStoreUnavailable { reason } = error {
+    if let Error::CredentialStoreUnavailable { reason } = root_cause(error) {
         copy::credential_note(*reason).to_owned()
     } else if is_endpoint_unsupported(error) {
         copy::REMOTE_REPOSITORY_UNSUPPORTED.to_owned()
@@ -140,16 +149,6 @@ pub fn failure_detail(error: &Error) -> String {
     }
 }
 
-pub fn failure_headline(summary: impl Into<SharedString>, error: &Error) -> SharedString {
-    match root_cause(error) {
-        Error::PreviewSourceUnavailable {
-            path,
-            reason: PreviewSourceUnavailableReason::PermissionDenied,
-        } => copy::folder_unreadable(path).into(),
-        _ => summary.into(),
-    }
-}
-
 pub fn failure_note(error: &Error) -> String {
     match root_cause(error) {
         Error::Commit { detail, .. } => output_note(copy::COMMIT_STOPPED, detail),
@@ -157,6 +156,13 @@ pub fn failure_note(error: &Error) -> String {
         Error::PushHookRejected { stderr, .. }
         | Error::ReferenceTransactionHookRejected { stderr } => {
             output_note(copy::HOOK_REFUSED, stderr)
+        }
+        refused if refused.code() == PUSH_REJECTED_CODE => {
+            let reason = escape_control(&plain_line(&refused.to_string()));
+            copy::push_refused(&copy::as_sentence(&reason))
+        }
+        Error::SubtreeMutationRefused { reason, .. } => {
+            plain_line(&copy::as_sentence(&reason.to_string()))
         }
         Error::Git { .. }
         | Error::Repo { .. }
@@ -170,7 +176,6 @@ pub fn failure_note(error: &Error) -> String {
         | Error::CheckoutFilterFailed { .. }
         | Error::CheckoutFilterPartial { .. }
         | Error::PatchRejected { .. }
-        | Error::PushRejected { .. }
         | Error::ProviderRefused { .. }
         | Error::RemoteConnection { .. }
         | Error::Ipc { .. } => copy::REASON_IN_DETAILS.to_owned(),
@@ -189,6 +194,16 @@ fn output_note(sentence: &str, output: &str) -> String {
 fn plain_line(text: &str) -> String {
     let line = copy::hide_home(&text.split_whitespace().collect::<Vec<_>>().join(" "));
     middle_ellipsis(&redact_tool_text_credentials(&line), theme::MESSAGE_NOTE_CHARS)
+}
+
+fn sign_on_action(error: &Error) -> Option<ToastAction> {
+    match root_cause(error) {
+        Error::ProviderSignOnRequired { url: Some(url), .. } => {
+            let url = url.clone();
+            Some(ToastAction::new(copy::OPEN_SIGN_ON_PAGE, move |_, cx| cx.open_url(&url)))
+        }
+        _ => None,
+    }
 }
 
 fn root_cause(error: &Error) -> &Error {
@@ -215,11 +230,17 @@ pub struct CommandFailure {
     pub note: String,
     pub detail: String,
     pub next_step: bool,
+    pub sign_in_refused: bool,
 }
 
 pub fn command_failure(summary: &str, remote: Option<&str>, error: &Error) -> CommandFailure {
     let cause = root_cause(error);
-    let reason = failure_detail(cause);
+    let reason = match cause {
+        Error::Authentication { host, username } => {
+            copy::sign_in_refused(host, username.as_deref())
+        }
+        other => failure_detail(other),
+    };
     let reason = match remote {
         Some(remote) => copy::remote_failure_detail(remote, &reason),
         None => reason,
@@ -230,7 +251,15 @@ pub fn command_failure(summary: &str, remote: Option<&str>, error: &Error) -> Co
         Some(short) => copy::failed_because(summary, short),
         None => summary.to_owned(),
     };
-    CommandFailure { summary, note: failure_note(cause), detail: reason, next_step }
+    let sign_in_refused =
+        matches!(cause, Error::Authentication { .. } | Error::AccountRefused { .. });
+    CommandFailure {
+        summary,
+        note: failure_note(cause),
+        detail: reason,
+        next_step,
+        sign_in_refused,
+    }
 }
 
 pub fn deliver_from_task(
@@ -372,22 +401,6 @@ impl MessageKey {
     pub fn bare(group: impl Into<String>, kind: MessageKind) -> Self {
         Self { group: group.into(), kind, code: None }
     }
-}
-
-pub(crate) fn needs_escape(character: char) -> bool {
-    character.is_control() || shared_types::text_safety::is_invisible_format(character)
-}
-
-pub(crate) fn escape_control(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    for character in text.chars() {
-        if needs_escape(character) {
-            escaped.extend(character.escape_debug());
-        } else {
-            escaped.push(character);
-        }
-    }
-    escaped
 }
 
 fn join_lines(lines: &[String]) -> String {
@@ -763,13 +776,16 @@ impl MessageCentre {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
-        if let Error::CredentialStoreUnavailable { reason } = error
+        if let Error::CredentialStoreUnavailable { reason } = root_cause(error)
             && reason.is_unanswered()
         {
             self.push_keychain(*reason, cx);
         } else if !is_superseded(error) {
             let detail = failure_detail(error);
-            let summary = failure_headline(summary, error);
+            let action = match (sign_on_action(error), action) {
+                (Some(sign_on), Some(action)) => Some(sign_on.beside(action)),
+                (sign_on, action) => sign_on.or(action),
+            };
             self.push_noted(summary, &failure_note(error), &detail, action, cx);
         }
     }
@@ -997,13 +1013,28 @@ impl MessageCentre {
         &mut self,
         key: MessageKey,
         summary: impl Into<SharedString>,
-        detail: String,
+        detail: impl Into<Option<String>>,
         action: ToastAction,
         cx: &mut Context<Self>,
     ) {
-        let detail = Some(escape_control(&detail));
+        let detail = detail.into().map(|detail| escape_control(&detail));
         let origin = MessageOrigin::keyed(key, None);
         self.publish(origin, MessageSeverity::Error, summary.into(), detail, Some(action), cx);
+    }
+
+    pub fn push_keyed_noted(
+        &mut self,
+        key: MessageKey,
+        summary: impl Into<SharedString>,
+        note: &str,
+        detail: &str,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) {
+        let note = Some(SharedString::from(escape_control(note)));
+        let origin = MessageOrigin { note, ..MessageOrigin::keyed(key, None) };
+        let detail = Some(escape_control(detail));
+        self.publish(origin, MessageSeverity::Error, summary.into(), detail, action, cx);
     }
 
     pub fn push_keyed_severity(
@@ -1015,6 +1046,21 @@ impl MessageCentre {
         cx: &mut Context<Self>,
     ) {
         self.push_keyed_in(key, severity, None, summary, detail, cx);
+    }
+
+    pub fn replace_warning(
+        &mut self,
+        key: MessageKey,
+        summary: Option<String>,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_key(&key, cx);
+        let Some(summary) = summary else {
+            return;
+        };
+        let origin = MessageOrigin::keyed(key, None);
+        self.publish(origin, MessageSeverity::Warning, summary.into(), None, action, cx);
     }
 
     pub fn push_keyed_in(

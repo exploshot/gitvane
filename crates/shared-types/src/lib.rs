@@ -365,10 +365,10 @@ pub use stack::{
 pub mod submodule;
 
 pub use submodule::{
-    SubmoduleCheckout, SubmoduleDirty, SubmoduleDirtyUnknown, SubmoduleEntry, SubmoduleHead,
-    SubmoduleIndexPin, SubmoduleInspection, SubmoduleIssue, SubmoduleIssueReason, SubmoduleListing,
-    SubmoduleMetadata, SubmoduleOpenFailure, SubmodulePin, SubmodulePresence, SubmoduleRefusal,
-    SubmoduleTruncation, SubmoduleUrl, SubmoduleUrlScheme,
+    LeftBehind, SubmoduleCheckout, SubmoduleDirty, SubmoduleDirtyUnknown, SubmoduleEntry,
+    SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleIssue, SubmoduleIssueReason,
+    SubmoduleListing, SubmoduleMetadata, SubmoduleOpenFailure, SubmodulePin, SubmodulePresence,
+    SubmoduleRefusal, SubmoduleTruncation, SubmoduleUrl, SubmoduleUrlScheme,
 };
 
 pub mod subtree;
@@ -494,6 +494,7 @@ pub struct FileBlameLine {
     pub summary: String,
     pub parent_sha: Option<String>,
     pub parent_path: Option<String>,
+    pub before_history: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -536,6 +537,39 @@ pub enum RefKind {
     Tag,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum PullRequestHeadSource {
+    Tracked {
+        remote: String,
+        branch: String,
+    },
+    Fork {
+        base_remote: Option<String>,
+        base_path: String,
+        path: String,
+        url: String,
+        branch: String,
+    },
+    Unknown {},
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PullRequestBranchRequest {
+    pub number: u64,
+    pub branch_name: String,
+    pub head_oid: String,
+    pub head: PullRequestHeadSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestBranch {
+    pub branch_name: String,
+    pub local_commits: bool,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchRef {
@@ -546,6 +580,7 @@ pub struct BranchRef {
     pub target_sha: String,
     pub is_head: bool,
     pub upstream: Option<String>,
+    pub upstream_gone: Option<String>,
     pub ahead: u32,
     pub behind: u32,
 }
@@ -1130,9 +1165,19 @@ pub struct MergeConflict {
     pub theirs: Option<ConflictBlob>,
     pub hunks: Vec<ConflictHunk>,
     pub editor: Option<ConflictEditor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sides_only: Option<ConflictSidesOnly>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum ConflictSidesOnly {
+    Large { bytes: u64 },
+    Submodule,
+    Unreadable { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum ConflictResolutionChoice {
     Ours,
@@ -1734,7 +1779,29 @@ impl WorktreeViewPatch {
 pub struct RemoteEntry {
     pub name: String,
     pub sanitized_url: String,
+    #[serde(default)]
+    pub for_pull_request: bool,
 }
+
+pub fn default_remote_name<'a>(
+    remotes: &'a [RemoteEntry],
+    remembered: Option<&str>,
+) -> Option<&'a str> {
+    let named = |name: &str| remotes.iter().find(|remote| remote.name == name);
+    if let Some(remembered) = remembered.and_then(named) {
+        return Some(&remembered.name);
+    }
+    if let Some(origin) = named(DEFAULT_REMOTE_NAME) {
+        return Some(&origin.name);
+    }
+    let mut own = remotes.iter().filter(|remote| !remote.for_pull_request);
+    match (own.next(), own.next()) {
+        (Some(only), None) => Some(&only.name),
+        _ => None,
+    }
+}
+
+const DEFAULT_REMOTE_NAME: &str = "origin";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1778,6 +1845,8 @@ pub struct PushRequest {
     #[serde(default)]
     pub lfs_allowed: Vec<LfsAllowance>,
 }
+
+pub const TAG_REF_PREFIX: &str = "refs/tags/";
 
 pub fn branch_push_ref(branch_name: &str) -> String {
     if branch_name.starts_with("refs/") {
@@ -1881,6 +1950,7 @@ pub struct PushOutcome {
 pub enum PushWarning {
     IgnoredHook { path: String },
     TrackingRefStale,
+    LocksUnchecked { host: Option<String>, reason: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -2264,6 +2334,41 @@ pub struct OperationConsequence {
     pub remote_rewrite: Option<RemoteRewrite>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loss: Option<DeletionLoss>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branches_above: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub landed: Vec<String>,
+    #[serde(default, skip_serializing_if = "SignatureLoss::is_none")]
+    pub signatures: SignatureLoss,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureLoss {
+    pub commits: usize,
+    pub signing_configured: bool,
+}
+
+impl SignatureLoss {
+    pub fn is_none(&self) -> bool {
+        self.commits == 0
+    }
+
+    pub fn sentence(&self) -> Option<String> {
+        let again = if self.signing_configured { " and have to be signed again" } else { "" };
+        (!self.is_none())
+            .then(|| format!("{} signed commit(s) lose their signature{again}.", self.commits))
+    }
+}
+
+pub fn branches_above_sentence(branches: &[String]) -> Option<String> {
+    let mut named = branches.iter().take(MAX_NAMED_BRANCHES).cloned().collect::<Vec<_>>();
+    if branches.len() > MAX_NAMED_BRANCHES {
+        named.push(format!("{} more", branches.len() - MAX_NAMED_BRANCHES));
+    }
+    (!named.is_empty()).then(|| {
+        format!("Branches built on rewritten commits keep the old ones: {}.", named.join(", "))
+    })
 }
 
 impl OperationConsequence {
@@ -2279,15 +2384,18 @@ impl OperationConsequence {
             blockers: Vec::new(),
             remote_rewrite: None,
             loss: None,
+            branches_above: Vec::new(),
+            landed: Vec::new(),
+            signatures: SignatureLoss::default(),
         }
     }
 
     pub fn loss_sentences(&self) -> Vec<String> {
         let Some(loss) = &self.loss else {
-            return Vec::new();
+            return self.landed.clone();
         };
         let at_least = if self.truncated { "At least " } else { "" };
-        match loss {
+        let mut sentences = match loss {
             DeletionLoss::Branches { merged, published } => vec![
                 match self.discarded_commits.len() {
                     0 => "No commits are lost: another branch, tag or HEAD keeps them.".to_owned(),
@@ -2333,7 +2441,9 @@ impl OperationConsequence {
                     ),
                 },
             ],
-        }
+        };
+        sentences.extend(self.landed.iter().cloned());
+        sentences
     }
 }
 

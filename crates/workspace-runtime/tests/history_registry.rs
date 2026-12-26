@@ -34,6 +34,7 @@ async fn gui_revert_conflict_restores_clean_checkout() {
                 commit_oid: reverted.to_string(),
                 mainline_parent_index: Some(1),
             },
+            expected_head: None,
         },
         None,
     )

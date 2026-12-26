@@ -188,9 +188,9 @@ fn collect_local_branches(
             continue;
         };
 
-        let (upstream, upstream_target) = match listing {
+        let (upstream, upstream_target, upstream_gone) = match listing {
             Listing::Complete { .. } => local_branch_upstream_info(repo, tracking, &name)?,
-            Listing::Bounded(_) => (None, None),
+            Listing::Bounded(_) => (None, None, None),
         };
         if let Some(upstream_target) =
             upstream_target.filter(|_| matches!(listing, Listing::Complete { counting: Some(_) }))
@@ -206,6 +206,7 @@ fn collect_local_branches(
             target_sha: target.to_string(),
             is_head: branch.is_head(),
             upstream,
+            upstream_gone,
             ahead: 0,
             behind: 0,
         });
@@ -247,7 +248,7 @@ pub fn count_branch_divergence(
     let repo = open_repository(repo_path)?;
     let tracking = TrackingIndex::load(&repo)?;
     for branch in branches.iter_mut().filter(|held| matches!(held.kind, RefKind::LocalBranch)) {
-        let (_, Some(upstream)) = local_branch_upstream_info(&repo, &tracking, &branch.name)?
+        let (_, Some(upstream), _) = local_branch_upstream_info(&repo, &tracking, &branch.name)?
         else {
             continue;
         };
@@ -263,21 +264,25 @@ pub fn count_branch_divergence(
 }
 
 pub fn is_default_branch(repo_path: &str, name: &str) -> Result<bool, Error> {
-    let repo = open_repository(repo_path)?;
+    let names = default_branch_names(&open_repository(repo_path)?)?;
+    Ok(names.iter().any(|default| default == name))
+}
+
+pub(crate) fn default_branch_names(repo: &Repository) -> Result<Vec<String>, Error> {
     let failed = |err| git_err(DEFAULT_BRANCH, err);
-    let mut known = false;
+    let mut names = Vec::new();
     for head in repo.references_glob(REMOTE_HEAD_GLOB).map_err(failed)? {
         let head = head.map_err(failed)?;
         let remote = head.name().map_err(failed)?.strip_suffix(HEAD_SUFFIX);
         let target = head.symbolic_target().map_err(failed)?;
         if let (Some(remote), Some(target)) = (remote, target) {
-            known = true;
-            if target.strip_prefix(remote) == Some(name) {
-                return Ok(true);
-            }
+            names.extend(target.strip_prefix(remote).map(str::to_owned));
         }
     }
-    Ok(!known && CONVENTIONAL_DEFAULT_BRANCHES.contains(&name))
+    if names.is_empty() {
+        names.extend(CONVENTIONAL_DEFAULT_BRANCHES.map(str::to_owned));
+    }
+    Ok(names)
 }
 
 pub fn reference_commit(repo_path: &str, full_name: &str) -> Result<Option<String>, Error> {
@@ -330,6 +335,7 @@ fn collect_remote_branches(
             target_sha: target.to_string(),
             is_head: false,
             upstream: None,
+            upstream_gone: None,
             ahead: 0,
             behind: 0,
         });
@@ -359,6 +365,7 @@ fn collect_tags(repo: &Repository, out: &mut Vec<BranchRef>) -> Result<(), Error
             target_sha: target.to_string(),
             is_head: false,
             upstream: None,
+            upstream_gone: None,
             ahead: 0,
             behind: 0,
         });
@@ -383,22 +390,23 @@ fn branch_identity(branch: &Branch) -> Result<Option<(String, String, Oid)>, Err
     Ok(Some((name, full_name, target)))
 }
 
+type UpstreamInfo = (Option<String>, Option<Oid>, Option<String>);
+
 fn local_branch_upstream_info(
     repo: &Repository,
     tracking: &TrackingIndex,
     name: &str,
-) -> Result<(Option<String>, Option<Oid>), Error> {
+) -> Result<UpstreamInfo, Error> {
     let Some(reference) = tracking.upstream_reference(name)? else {
-        return Ok((None, None));
-    };
-    let resolved = match repo.find_reference(&reference) {
-        Ok(found) => found,
-        Err(err) if err.code() == ErrorCode::NotFound => return Ok((None, None)),
-        Err(err) => return Err(git_err("branch_upstream", err)),
+        return Ok((None, None, None));
     };
     let shown = reference
         .strip_prefix(REMOTE_BRANCH_REF_PREFIX)
         .or_else(|| reference.strip_prefix(LOCAL_BRANCH_REF_PREFIX))
         .map(str::to_owned);
-    Ok((shown, resolved.target()))
+    match repo.find_reference(&reference) {
+        Ok(resolved) => Ok((shown, resolved.target(), None)),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok((None, None, shown)),
+        Err(err) => Err(git_err("branch_upstream", err)),
+    }
 }

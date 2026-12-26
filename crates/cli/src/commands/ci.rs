@@ -1,3 +1,4 @@
+use crate::interrupted;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -320,6 +321,7 @@ async fn answer(command: CiCommand, target: &Target) -> std::result::Result<Outp
             let session = session(target).await?;
             match workflow {
                 Some(workflow) => {
+                    interrupted::reaching(interrupted::PROVIDER);
                     session.start(&workflow, &reference, None, &values).await?;
                     Output::new(START_COMMAND, &reference, STARTED.to_owned())
                 }
@@ -331,11 +333,13 @@ async fn answer(command: CiCommand, target: &Target) -> std::result::Result<Outp
             }
         }
         CiCommand::Cancel { run, .. } => {
+            interrupted::reaching(interrupted::PROVIDER);
             session(target).await?.act(CiAction::Cancel, &run).await?;
             Output::new(CANCEL_COMMAND, &run, CANCELLED.to_owned())
         }
         CiCommand::Rerun { run, failed, .. } => {
             let action = if failed { CiAction::RerunFailed } else { CiAction::RerunAll };
+            interrupted::reaching(interrupted::PROVIDER);
             session(target).await?.act(action, &run).await?;
             Output::new(RERUN_COMMAND, &run, RERUN.to_owned())
         }

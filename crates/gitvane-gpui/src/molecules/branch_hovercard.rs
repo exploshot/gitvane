@@ -22,7 +22,7 @@ pub fn branch_hovercard(card: &BranchCardView) -> impl IntoElement {
         .child(
             div()
                 .flex_none()
-                .text_size(px(theme::TYPE_CAPTION_PX))
+                .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
                 .font_weight(gpui::FontWeight::NORMAL)
                 .text_color(rgb(palette.text_muted))
                 .child(entry.kind_label()),

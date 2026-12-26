@@ -243,9 +243,9 @@ impl ReviewDrafts {
         generation == self.generation
     }
 
-    pub fn apply(&mut self, generation: u64, snapshot: DraftSnapshot) -> Result<Option<String>> {
+    pub fn apply(&mut self, generation: u64, snapshot: DraftSnapshot) -> Result<Vec<String>> {
         if !self.admits(generation) {
-            return Ok(None);
+            return Ok(Vec::new());
         }
         let locations = draft_locations(snapshot.draft.as_ref())?;
         self.loading = false;
@@ -255,7 +255,7 @@ impl ReviewDrafts {
         self.binding = snapshot.binding;
         self.draft = snapshot.draft;
         self.locations = locations;
-        self.prune_held_edits();
+        let mut lost = self.prune_held_edits();
         let draft = self.draft.as_ref();
         self.on_file.retain(|id| {
             draft.is_some_and(|draft| {
@@ -265,14 +265,19 @@ impl ReviewDrafts {
         let gone = self.inline.take_if(|edit| {
             !draft.is_some_and(|draft| draft.comments.iter().any(|comment| comment.id == edit.id))
         });
-        Ok(gone.map(|edit| edit.buffer))
+        lost.extend(gone.map(|edit| edit.buffer));
+        Ok(lost)
     }
 
-    fn prune_held_edits(&mut self) {
+    fn prune_held_edits(&mut self) -> Vec<String> {
         let draft = self.draft.as_ref();
-        self.held_edits.retain(|held| {
-            draft.is_some_and(|draft| draft.comments.iter().any(|comment| comment.id == held.id))
-        });
+        let (kept, lost): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.held_edits).into_iter().partition(|held| {
+                draft
+                    .is_some_and(|draft| draft.comments.iter().any(|comment| comment.id == held.id))
+            });
+        self.held_edits = kept;
+        lost.into_iter().map(|edit| edit.buffer).collect()
     }
 
     pub fn new_failure(&mut self, failure: Option<&Error>) -> bool {
@@ -564,6 +569,12 @@ impl ReviewDrafts {
         self.unsaved_text() && body.and_then(body_refusal).is_some()
     }
 
+    pub fn typed_texts(&self) -> impl Iterator<Item = &str> {
+        let composed = self.composer.iter().map(|composer| composer.body.as_str());
+        let edited = self.inline.iter().chain(&self.held_edits).map(|edit| edit.buffer.as_str());
+        composed.chain(edited).chain(self.held_composers.iter().map(|held| held.2.as_str()))
+    }
+
     pub fn drop_unsaved_text(&mut self) {
         self.composer = None;
         self.inline = None;
@@ -631,7 +642,7 @@ impl ReviewDrafts {
         Ok(DraftSave { binding, base_oid, head_oid, anchor_base: AnchorBase::Draft, edit })
     }
 
-    pub fn finish_save(&mut self, outcome: Result<ReviewDraftDto>) -> Result<()> {
+    pub fn finish_save(&mut self, outcome: Result<ReviewDraftDto>) -> Result<Vec<String>> {
         self.busy = false;
         self.saving = false;
         if let Some(composer) = self.composer.as_mut() {
@@ -646,13 +657,13 @@ impl ReviewDrafts {
                 .any(|comment| comment.id == edit.id && comment.body != edit.buffer)
         });
         self.draft = Some(draft);
-        self.prune_held_edits();
+        let lost = self.prune_held_edits();
         self.locations.clear();
         self.locations = draft_locations(self.draft.as_ref()).inspect_err(|_| {
             self.phase = DraftPhase::Failed;
             self.inline = None;
         })?;
-        Ok(())
+        Ok(lost)
     }
 
     pub fn begin_delete(&mut self, index: usize) -> Result<String> {
@@ -669,7 +680,6 @@ impl ReviewDrafts {
             .ok_or_else(|| refused(copy::REVIEW_DRAFT_COMMENT_MISSING))?
             .id
             .clone();
-        self.held_edits.retain(|held| held.id != id);
         self.start_mutation();
         Ok(id)
     }
@@ -685,6 +695,7 @@ impl ReviewDrafts {
             .ok_or_else(|| refused(copy::REVIEW_DRAFT_COMMENT_MISSING))?;
         draft.comments.remove(index);
         self.locations.remove(index);
+        self.held_edits.retain(|held| held.id != id);
         Ok(())
     }
 

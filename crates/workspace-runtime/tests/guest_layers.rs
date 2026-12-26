@@ -2,6 +2,7 @@ use sha2::Digest;
 use sha2::Sha256;
 use shared_errors::AgentRunError;
 use shared_errors::Error;
+use shared_errors::GuestFetchFailure;
 use shared_errors::MicroVmRefusal;
 use shared_errors::MicroVmStage;
 use shared_types::guest_artifact::GuestArtifactPin;
@@ -546,4 +547,39 @@ fn corrupt_kernel_requires_base_refetch() {
     assert!(current_base_view(&cache, architecture, &pin).expect("current view").0.is_some());
     fs::write(root.path().join("guest-image/kernel"), b"corrupt kernel").expect("corrupt kernel");
     assert!(current_base_view(&cache, architecture, &pin).expect("refetch required").0.is_none());
+}
+
+struct DroppedConnection;
+
+impl GuestLayerFetch<GuestLayerStaging> for DroppedConnection {
+    fn fetch<'a>(
+        &'a self,
+        _pin: &'a GuestArtifactPin,
+        _name: &'a str,
+        staging: &'a GuestLayerStaging,
+    ) -> GuestLayerFetchFuture<'a> {
+        let written = fs::write(staging.path().join("rootfs.squashfs.part"), DISK_BYTES);
+        Box::pin(async move {
+            written.expect("partial download");
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::GuestLayerFetchFailed(GuestFetchFailure::Unreachable),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_connection_keeps_the_partial_download_until_the_cache_is_cleaned() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let architecture = host_architecture().expect("architecture");
+    let pin = pinned_artifact(architecture, "base").expect("pin");
+    assert!(fetch(root.path(), "base", &DroppedConnection).await.is_err());
+    let cache = GuestLayerCache::new(root.path()).expect("cache");
+    let staged = cache.staging(pin.oci_digest()).expect("staging");
+    let partial = staged.path().join("rootfs.squashfs.part");
+    assert!(partial.exists());
+    drop(staged);
+    cache.prune().expect("prune");
+    assert!(!partial.exists());
 }

@@ -199,6 +199,13 @@ fn forge_kind(host: &str, configured: &[ConfiguredForgeHost]) -> ForgeKind {
     }
 }
 
+pub fn sibling_repository_url(url: &str, path: &str, sibling: &str) -> Option<String> {
+    let stem = url.trim_end_matches(PATH_SEPARATOR).trim_end_matches(GIT_SUFFIX);
+    let start = stem.len().checked_sub(path.len())?;
+    let (root, held) = stem.split_at_checked(start)?;
+    held.eq_ignore_ascii_case(path).then(|| format!("{root}{sibling}"))
+}
+
 pub fn normalized_remote_identity(text: &str) -> Option<String> {
     let (authority, path) = match text.split_once(SCHEME_SEPARATOR) {
         Some((_, rest)) => rest.split_once(PATH_SEPARATOR)?,

@@ -34,7 +34,7 @@ fn insights_button(toggle: &InsightsToggle) -> Div {
         IconButtonKind::Toggle { pressed: toggle.pressed },
         press(move |_, _, cx| action(cx)),
     )
-    .size(px(theme::CONTROL_H_SM_PX));
+    .size(px(theme::sized(theme::CONTROL_H_SM_PX)));
     div()
         .absolute()
         .top_0()
@@ -82,11 +82,11 @@ pub fn graph_column_header(
         .flex()
         .flex_none()
         .items_center()
-        .h(px(theme::TABLE_HEADER_H_PX))
+        .h(px(theme::sized(theme::TABLE_HEADER_H_PX)))
         .bg(rgb(palette.panel_background))
         .border_b_1()
         .border_color(rgb(palette.panel_border))
-        .text_size(px(theme::TYPE_CAPTION_PX))
+        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(palette.text_secondary))
         .children(GraphColumn::ALL.map(|column| column_cell(columns, column, on_begin)))

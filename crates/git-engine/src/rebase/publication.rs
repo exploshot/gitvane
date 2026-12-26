@@ -429,12 +429,9 @@ pub(super) fn preflight_rebase_checkout(
     checkout_rebase_tree(source, &tree, None, session.publication_only, true)
 }
 
-// A plain comparison never sees a filtered file as unchanged, so safe
-// checkout took an untouched LFS file for a conflict; run it through the
-// same clean-filter session statuses and diffs already use. Restricting
-// to the sparse cone keeps a sparse checkout from gaining every
-// out-of-cone path the target tree carries. NGG-4426.
-pub(crate) fn checkout_rebase_tree(
+// Restricted to the sparse cone, or a sparse checkout gains every path
+// of the target tree. See NGG-4426.
+fn checkout_rebase_tree(
     source: &Repository,
     tree: &git2::Tree<'_>,
     baseline: Option<&git2::Tree<'_>>,
@@ -443,7 +440,10 @@ pub(crate) fn checkout_rebase_tree(
 ) -> Result<(), Error> {
     let mut conflicting_paths = Vec::new();
     let mut checkout = git2::build::CheckoutBuilder::new();
-    checkout.safe().notify_on(git2::CheckoutNotificationType::CONFLICT).disable_pathspec_match(true);
+    checkout
+        .safe()
+        .notify_on(git2::CheckoutNotificationType::CONFLICT)
+        .disable_pathspec_match(true);
     if let Some(baseline) = baseline {
         checkout.baseline(baseline);
     }
@@ -468,7 +468,8 @@ pub(crate) fn checkout_rebase_tree(
     }
     let session_result: Result<Result<(), git2::Error>, Error> =
         with_clean_filters(source, GitEnvironmentPolicy::ScrubInherited, || {
-            let repo = require_unfiltered_checkout(source, Some(tree.as_object()), None, &checkout)?;
+            let repo =
+                require_unfiltered_checkout(source, Some(tree.as_object()), None, &checkout)?;
             Ok(repo.checkout_tree(tree.as_object(), Some(&mut checkout)))
         });
     let result = session_result?;

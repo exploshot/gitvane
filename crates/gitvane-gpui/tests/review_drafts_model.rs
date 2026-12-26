@@ -1,6 +1,9 @@
+use gitvane_gpui::copy;
+use gitvane_gpui::model::unsent_review;
 use gitvane_gpui::model::{
     DraftBinding, DraftPhase, DraftSnapshot, ReviewDrafts, ReviewVerdict, SubmitRoute,
 };
+use shared_types::outbox::ReplayReport;
 use shared_types::provider::{ProviderRepository, ProviderReviewAction, ProviderReviewSubmit};
 
 fn ready() -> ReviewDrafts {
@@ -38,6 +41,18 @@ fn submission() -> ProviderReviewSubmit {
         action: ProviderReviewAction::Approve,
         body: String::new(),
     }
+}
+
+#[test]
+fn an_unsent_review_is_called_sent_only_when_it_was_confirmed() {
+    let mut report = ReplayReport::default();
+    report.uncertain.push("mine".into());
+    assert_eq!(unsent_review(&report, "mine"), Some(copy::REVIEW_UNKNOWN));
+    assert_eq!(unsent_review(&report, "behind"), Some(copy::REVIEW_KEPT));
+    report.uncertain.clear();
+    report.sent.push("mine".into());
+    assert_eq!(unsent_review(&report, "mine"), None);
+    assert_eq!(unsent_review(&report, "other"), Some(copy::REVIEW_UNCONFIRMED));
 }
 
 #[test]
@@ -138,6 +153,18 @@ fn invalid_saved_location_fails_the_draft_without_a_retryable_composer() {
         .unwrap();
     assert_eq!(drafts.phase(), DraftPhase::Ready);
     assert_eq!(drafts.rows().len(), 1);
+}
+
+#[test]
+fn a_parked_edit_of_a_vanished_comment_is_handed_back() {
+    let mut drafts = ready();
+    drafts.finish_save(Ok(saved_draft(1))).unwrap();
+    drafts.begin_inline_edit(0);
+    drafts.set_inline_buffer("parked text".to_owned());
+    drafts.hold_inline_edit();
+    let mut empty = saved_draft(1);
+    empty.comments.clear();
+    assert_eq!(drafts.finish_save(Ok(empty)).unwrap(), ["parked text"]);
 }
 
 #[test]

@@ -54,6 +54,17 @@ pub const SETTINGS_UNAVAILABLE: &str = "Settings are unavailable";
 pub const SETTINGS_NOT_ATTACHED: &str = "The settings view is not attached to the shell";
 pub const SETTINGS_REPOSITORY_UNAVAILABLE: &str = "Repository settings are unavailable";
 pub const SETTINGS_INVALID: &str = "A settings file is invalid";
+pub const SETTINGS_SHOW_FILE: &str = "Show file";
+pub const SETTINGS_START_DEFAULTS: &str = "Start with default settings";
+pub const SETTINGS_START_DEFAULTS_TITLE: &str = "Start with default settings?";
+pub const SETTINGS_START_DEFAULTS_WARNING: &str = "Every setting goes back to its default, except \
+     that the agent network, the team relay, automatic fetch and the version check are turned off \
+     and dependency checks stay offline.";
+pub const SETTINGS_START_REPOSITORY_DEFAULTS_WARNING: &str = "Every setting of this repository goes \
+     back to its default, except that automatic pull request sync is turned off.";
+pub fn settings_kept_as(path: &std::path::Path) -> String {
+    format!("The damaged file is kept unchanged as {}.", super::home_relative(path))
+}
 pub const SETTINGS_WRITE_FAILED: &str = "The setting could not be saved";
 pub const SETTINGS_OPEN_FAILED: &str = "The settings file could not be located";
 pub const SETTINGS_LOAD_FAILED: &str = "Settings could not be loaded";

@@ -90,7 +90,10 @@ pub async fn run(args: CherryPickArgs, target: &Target) -> Result<Output, Failur
     } else if args.forget_sequence {
         (MutationOperation::ForgetSequence {}, FORGOTTEN_TEXT)
     } else {
-        (MutationOperation::CherryPickCommits { revisions: args.revisions }, PICKED_TEXT)
+        (
+            MutationOperation::CherryPickCommits { revisions: args.revisions, expected_head: None },
+            PICKED_TEXT,
+        )
     };
     let result = target.mutate(operation.clone()).await?;
     if !result.matches(&operation) {

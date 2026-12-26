@@ -1259,3 +1259,51 @@ fn a_failed_update_takes_back_only_the_link_it_wrote() {
     assert!(removed.update().is_err());
     assert!(link.is_file());
 }
+
+#[test]
+fn a_submodule_update_from_a_local_remote_keeps_the_history_cut() {
+    let fixture = Fixture::new();
+    init_child(fixture.root(), ORIGIN_PATH, CHILD_BODY);
+    let source = fixture.root().join(ORIGIN_PATH);
+    let cut = setup_bound_submodule(&fixture, source.to_str().unwrap());
+    let child = Repository::open(fixture.parent_path().join(UPDATED_PATH)).unwrap();
+    let shallow = child.commondir().join("shallow");
+    std::fs::write(&shallow, format!("{cut}\n")).unwrap();
+    let recorded = advance_recorded_submodule_commit(&fixture, &source);
+
+    git_engine::update_submodule_to_recorded_commit(
+        &fixture.parent_argument(),
+        UPDATED_PATH,
+        None,
+        || Ok(()),
+    )
+    .unwrap();
+
+    assert!(child.find_commit(recorded).is_ok());
+    assert_eq!(std::fs::read_to_string(shallow).unwrap(), format!("{cut}\n"));
+}
+
+#[test]
+fn a_submodule_left_at_the_earlier_commit_is_named_and_updatable_only_when_clean() {
+    let fixture = Fixture::new();
+    fixture.init_alpha(HTTPS_URL);
+    let earlier = fixture.list();
+    fixture.stage_gitlink(ALPHA_PATH, synthetic_oid(7));
+    fixture.commit_parent();
+
+    let moved = fixture.list().repinned(&earlier);
+    let [(path, Some(before))] = moved.as_slice() else {
+        panic!("one moved submodule with its earlier pin: {moved:?}");
+    };
+    assert_eq!(path, ALPHA_PATH);
+    assert!(fixture.list().repinned(&fixture.list()).is_empty());
+    let left = || fixture.inspect(ALPHA_PATH).checkout.left_behind(Some(before));
+    assert_eq!(left(), Some(shared_types::LeftBehind::Updatable));
+    let alpha = fixture.parent_path().join(ALPHA_PATH);
+    write_file(&alpha, CHILD_FILE, "edited\n");
+    assert_eq!(left(), Some(shared_types::LeftBehind::LeftAlone));
+    let child = Repository::open(&alpha).unwrap();
+    test_support::stage(&child, CHILD_FILE);
+    commit(&child, "own commit\n");
+    assert_eq!(left(), Some(shared_types::LeftBehind::LeftAlone));
+}

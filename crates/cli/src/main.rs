@@ -1,7 +1,7 @@
 use clap::{Parser, error::ErrorKind};
 use gitvane_cli::reply::{EXIT_INTERNAL, EXIT_INVALID_INPUT, Failure, Output, Reply};
 use gitvane_cli::{
-    Cli, commands,
+    Cli, commands, interrupted, json_requested,
     output::{CLOSED_OUTPUT_EXIT_CODE, write_error, write_output},
     views,
 };
@@ -10,7 +10,6 @@ use shared_errors::Error;
 use std::{io::IsTerminal, process::ExitCode, sync::Arc};
 use workspace_runtime::interrupt::{Signals, wait_if_ending};
 
-const JSON_FLAG: &str = "--json";
 const VERSION_FLAG: &str = "--version";
 const WARNING_PREFIX: &str = "warning: ";
 const ERROR_PREFIX: &str = "Error: ";
@@ -51,8 +50,28 @@ async fn run_with_runtime() -> ExitCode {
     }
 }
 
+fn report_interrupted(json: bool) -> bool {
+    if !interrupted::take_answer() {
+        return false;
+    }
+    let Some(reach) = interrupted::reached() else {
+        return true;
+    };
+    let written = if json {
+        json_line(&Reply::interrupted(reach))
+            .and_then(|line| write_output(std::io::stdout().lock(), line))
+    } else {
+        write_error(std::io::stderr().lock(), format!("{}\n", reach.message))
+    };
+    if let Err(error) = written {
+        eprintln!("{ERROR_PREFIX}{error:?}");
+    }
+    true
+}
+
 fn report_internal(error: &Error) -> ExitCode {
-    let json = std::env::args_os().any(|argument| argument == JSON_FLAG);
+    let arguments: Vec<_> = std::env::args_os().collect();
+    let json = json_requested(&arguments);
     let report = if json {
         json_line(&Reply::failure(&Failure::from(error.clone())))
     } else {
@@ -245,10 +264,13 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
         };
     }
     if !commands::handles_signals(&cli.command) {
-        tokio::spawn(Signals::listen()?.exit_unless_completed());
+        tokio::spawn(Signals::listen()?.exit_unless_completed(move || report_interrupted(json)));
     }
     let outcome = commands::run(cli.command, &cli.global).await;
     wait_if_ending().await;
+    if !interrupted::take_answer() {
+        std::future::pending::<()>().await;
+    }
     match outcome {
         Ok(output) if json => {
             write_output(std::io::stdout().lock(), &json_line(&Reply::from_output(&output))?)?;
@@ -301,7 +323,7 @@ fn usage(arguments: &[std::ffi::OsString], error: &clap::Error) -> Result<ExitCo
         write_output(std::io::stdout().lock(), error.to_string())?;
         return Ok(ExitCode::SUCCESS);
     }
-    if arguments.iter().any(|argument| argument == JSON_FLAG) {
+    if json_requested(arguments) {
         let failure = Failure::from_clap(error)?;
         write_output(std::io::stdout().lock(), &json_line(&Reply::failure(&failure))?)?;
     } else {

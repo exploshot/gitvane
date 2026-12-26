@@ -24,6 +24,7 @@ const REVERSE_LINK_OPERATION: &str = "resolve_reverse_repository_provider_link";
 const REPOSITORY_PATH_CHECK_OPERATION: &str = "check_repository_path";
 const DANGLING_LINK_REPOSITORY: &str =
     "repository provider link references a repository that is absent";
+const REMOTE_REF_ROOT: &str = "refs/remotes/";
 pub const REVIEW_TAB_RESOLUTION_OPERATION: &str = "resolve_review_tab_repository";
 pub const REVIEW_TAB_ACCOUNT_NOT_IN_STORE: &str =
     "provider account for this connection is not recorded in the local store";
@@ -328,6 +329,31 @@ pub fn snapshot_remote_branch_review_at(
     })
 }
 
+pub fn published_snapshot(
+    outcome: RemoteBranchReviewSnapshotOutcome,
+    remote_ref_name: &str,
+) -> Result<RemoteBranchReviewSnapshot, Error> {
+    match outcome {
+        RemoteBranchReviewSnapshotOutcome::Snapshot(snapshot) => Ok(snapshot),
+        RemoteBranchReviewSnapshotOutcome::Unavailable(
+            RemoteBranchReviewUnavailableReason::InvalidRemoteReference,
+        ) => Err(not_pushed(remote_ref_name)),
+        RemoteBranchReviewSnapshotOutcome::Unavailable(_) => {
+            Err(start_refused(PullRequestStartRejection::RemoteNotLinked))
+        }
+    }
+}
+
+fn not_pushed(remote_ref_name: &str) -> Error {
+    let named = remote_ref_name.strip_prefix(REMOTE_REF_ROOT).and_then(|name| name.split_once('/'));
+    match named {
+        Some((remote, branch)) => {
+            Error::BranchNotPushed { remote: remote.to_owned(), branch: branch.to_owned() }
+        }
+        None => start_refused(PullRequestStartRejection::StaleRemoteBranch),
+    }
+}
+
 pub async fn resolve_remote_branch_review_provider_target(
     store: &store::SqlStore,
     provider: &crate::provider_service::ProviderService,
@@ -569,9 +595,7 @@ where
     S: PullRequestStartSource<E>,
     E: From<Error>,
 {
-    let RemoteBranchReviewSnapshotOutcome::Snapshot(first) = first else {
-        return Err(start_refused::<E>(PullRequestStartRejection::RemoteNotLinked));
-    };
+    let first = published_snapshot(first, &request.remote_ref_name)?;
     if first.observed_oid != request.expected_oid {
         return Err(start_refused::<E>(PullRequestStartRejection::StaleRemoteBranch));
     }

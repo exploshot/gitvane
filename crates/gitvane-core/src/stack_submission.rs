@@ -13,12 +13,12 @@ use providers::transport::pagination::PageCursor;
 use shared_errors::{DispatchPhase, Error, StackRejection};
 use shared_types::provider::ProviderRequestState;
 use shared_types::{
-    JobId, LfsAllowance, ProviderRepositoryKey, Stack, StackOperation, StackOperationId,
-    StackOperationKind, StackOperationState, StackOperationStep, StackProviderBinding,
-    StackProviderSyncStep, StackStepAction, StackStepState, StackSubmissionAction,
-    StackSubmissionOutcome, StackSubmissionPreview, StackSubmissionPreviewRequest,
-    StackSubmissionReceipt, StackSubmissionRejection, StackSubmissionRemoteTip,
-    StackSubmissionUncertainDelivery,
+    JobId, LfsAllowance, ProviderRepositoryKey, PushWarning, Stack, StackOperation,
+    StackOperationId, StackOperationKind, StackOperationState, StackOperationStep,
+    StackProviderBinding, StackProviderSyncStep, StackStepAction, StackStepState,
+    StackSubmissionAction, StackSubmissionOutcome, StackSubmissionPreview,
+    StackSubmissionPreviewRequest, StackSubmissionReceipt, StackSubmissionRejection,
+    StackSubmissionRemoteTip, StackSubmissionUncertainDelivery,
 };
 
 use crate::provider_adapter::Adapter;
@@ -32,6 +32,7 @@ pub const PREVIEW_COMMAND: &str = "preview_stack_submission";
 pub const CONFIRM_COMMAND: &str = "confirm_stack_submission";
 pub const STACK_NOT_FOUND: &str = "stack is not present in the local store; stacks from before the \
      storage-engine migration (S5) were not carried over";
+const LOCKS_UNCHECKED: &str = "Git LFS: could not check locks";
 const STACK_OPERATION_NOT_FOUND: &str = "stack operation is not present in the local store";
 const REPOSITORY_NOT_CACHED: &str = "bound provider repository is not cached";
 const OPEN_REQUEST_PAGE_LIMIT: &str = "the repository has too many open change requests to match";
@@ -200,7 +201,7 @@ pub fn submission_push_remote(
         return remotes
             .iter()
             .find(|remote| remote.name == PREFERRED_REMOTE)
-            .or_else(|| remotes.first())
+            .or_else(|| remotes.iter().find(|remote| !remote.for_pull_request))
             .map(|remote| remote.name.clone())
             .ok_or_else(|| stale(stack));
     }
@@ -700,12 +701,14 @@ pub fn classify_action_error(error: Error, action: &StackSubmissionAction) -> Ac
     }
 }
 
-fn definite_post_send_refusal(error: &Error) -> bool {
+pub(crate) fn definite_post_send_refusal(error: &Error) -> bool {
     match error {
         Error::PushRejected { .. }
         | Error::PushNonFastForward { .. }
         | Error::RateLimited { .. } => true,
-        Error::ProviderRefused { .. } | Error::ProviderPermissionDenied { .. } => true,
+        Error::ProviderRefused { .. }
+        | Error::ProviderPermissionDenied { .. }
+        | Error::ProviderSignOnRequired { .. } => true,
         Error::ProviderResponse { status_code, .. } => {
             (PROVIDER_CLIENT_ERROR_MIN..=PROVIDER_CLIENT_ERROR_MAX).contains(status_code)
                 && *status_code != PROVIDER_REQUEST_TIMEOUT
@@ -873,7 +876,7 @@ pub fn submission_run_action(
                 Some(target_branch),
                 bound.connection.adapter().scope().instance().kind(),
             )?
-            .body;
+            .description()?;
             let outcome = block_on(bound.connection.adapter().create_change_request(
                 &bound.identity,
                 branch_name,
@@ -1039,6 +1042,18 @@ pub struct ConfirmedSubmission {
     pub draft: bool,
 }
 
+fn locks_unchecked_line(warning: &PushWarning) -> Option<String> {
+    match warning {
+        PushWarning::LocksUnchecked { host: Some(host), reason } => {
+            Some(format!("{LOCKS_UNCHECKED} on {host}: {reason}"))
+        }
+        PushWarning::LocksUnchecked { host: None, reason } => {
+            Some(format!("{LOCKS_UNCHECKED}: {reason}"))
+        }
+        PushWarning::IgnoredHook { .. } | PushWarning::TrackingRefStale => None,
+    }
+}
+
 pub fn confirm_stack_submission_impl(
     canonical: &Path,
     store: Arc<store::SqlStore>,
@@ -1076,12 +1091,15 @@ pub fn confirm_stack_submission_impl(
         creation.as_ref(),
     )?;
     git_engine::refuse_pushes_over_unseen_commits(&repo_path, &preview.planned_actions)?;
-    git_engine::upload_submission_content(
+    let unchecked = git_engine::upload_submission_content(
         &repo_path,
         &expected_remote,
         &preview.planned_actions,
         &lfs_allowed,
     )?;
+    for warning in unchecked.iter().filter_map(locks_unchecked_line) {
+        provider.report_credential_warning(warning);
+    }
     block_on(crate::stack_submission_sources::persist_observed_sources(
         &store,
         &stack,

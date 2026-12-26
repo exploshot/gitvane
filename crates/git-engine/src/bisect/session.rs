@@ -106,8 +106,11 @@ pub(super) fn step(
         BisectVerdict::Good => Some(terms.good.as_str()),
         BisectVerdict::Bad => Some(terms.bad.as_str()),
         BisectVerdict::Skip => Some(SKIP),
-        BisectVerdict::Next => None,
+        BisectVerdict::Next | BisectVerdict::TakeBack => None,
     };
+    if matches!(verdict, BisectVerdict::TakeBack) {
+        return take_back(repo, &terms, oid, environment);
+    }
     if let Some(term) = term {
         repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
         if !read::bisect_file_present(repo, TERMS)? {
@@ -128,6 +131,48 @@ pub(super) fn step(
         }
     }
     next(repo, environment)
+}
+
+fn take_back(
+    repo: &Repository,
+    terms: &BisectTerms,
+    current: Oid,
+    environment: GitEnvironmentPolicy,
+) -> Result<SessionEnd, Error> {
+    let log = read::log_without_last_answer(repo, terms)?;
+    for name in bisect_refs(repo, OPERATION)? {
+        remove_ref(repo, &name, environment)?;
+    }
+    for (label, oid) in log.split(|&byte| byte == b'\n').filter_map(read::logged_mark) {
+        if label == terms.bad || label == terms.good || label == SKIP {
+            set_ref(repo, &mark_ref(terms, label, oid), oid, environment)?;
+        }
+    }
+    write(repo, LOG, &log)?;
+    remove_file(repo, ANCESTORS)?;
+    remove_ref(repo, EXPECTED, environment)?;
+    let marks = read::read_current_marks(repo, terms)?;
+    if marks.bad.is_none() || marks.good.is_empty() {
+        return Ok(SessionEnd::Next(current));
+    }
+    next(repo, environment)
+}
+
+fn mark_ref(terms: &BisectTerms, term: &str, oid: Oid) -> String {
+    if term == terms.bad {
+        format!("{REF_PREFIX}{term}")
+    } else {
+        format!("{REF_PREFIX}{term}-{oid}")
+    }
+}
+
+fn bisect_refs(repo: &Repository, operation: &'static str) -> Result<Vec<String>, Error> {
+    let failed = |error| git_err(operation, error);
+    let mut names = Vec::new();
+    for reference in repo.references_glob("refs/bisect/*").map_err(failed)? {
+        names.push(reference.map_err(failed)?.name().map_err(failed)?.to_owned());
+    }
+    Ok(names)
 }
 
 fn next(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<SessionEnd, Error> {
@@ -230,11 +275,7 @@ fn mark(
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let terms = read::read_bisect_terms(repo)?;
-    let name = if term == terms.bad {
-        format!("{REF_PREFIX}{term}")
-    } else {
-        format!("{REF_PREFIX}{term}-{oid}")
-    };
+    let name = mark_ref(&terms, term, oid);
     let mut log = entry(repo, term, oid)?;
     if log_command {
         log.extend(format!("git bisect {term} {oid}\n").as_bytes());
@@ -377,18 +418,7 @@ pub(super) fn reset(
             switch_head(repo, oid, branch.as_deref(), target, environment)?;
         }
     }
-    let mut names = Vec::new();
-    for reference in
-        repo.references_glob("refs/bisect/*").map_err(|error| git_err(operation, error))?
-    {
-        names.push(
-            reference
-                .map_err(|error| git_err(operation, error))?
-                .name()
-                .map_err(|error| git_err(operation, error))?
-                .to_owned(),
-        );
-    }
+    let mut names = bisect_refs(repo, operation)?;
     names.extend([BISECT_HEAD.to_owned(), EXPECTED.to_owned()]);
     for name in names {
         remove_ref(repo, &name, environment)?;

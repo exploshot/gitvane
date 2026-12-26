@@ -1,3 +1,4 @@
+use crate::branch_hygiene::landed_note;
 use crate::checkout_filters::require_unfiltered_checkout;
 use crate::open_change::OpenChange;
 use crate::ref_transaction::transaction;
@@ -40,6 +41,8 @@ const INVALID_STATE: &str =
 pub(crate) const BRANCH_EXISTS: &str = "branch already exists";
 const UNMERGED_BRANCH: &str = "is not merged into HEAD, its upstream or any remote branch";
 const UNKNOWN_MERGE: &str = "may or may not be merged; the history is too long to check";
+const KEEP_OR_FORCE: &str =
+    "Merge it into the current branch first, or force the deletion to discard its commits";
 const NON_UTF8_REMOTE: &str = "remote name is not UTF-8";
 const WORKTREE_REQUIRED: &str = "checkout requires a working directory";
 const OCCUPIED_BRANCH: &str = "branch is checked out in another worktree";
@@ -327,13 +330,14 @@ fn delete_branch_internal(
         let (merged, _) = branch_merge_status(repo, &branch, DELETE)?;
         let doubt = match merged {
             Some(true) => None,
+            Some(false) if landed_note(repo, &request.branch_name)?.is_some() => None,
             Some(false) => Some(UNMERGED_BRANCH),
             None => Some(UNKNOWN_MERGE),
         };
         if let Some(doubt) = doubt {
             return Err(Error::BranchMutationRefused {
                 branch_name: request.branch_name.clone(),
-                detail: format!("{} {doubt}; explicit opt-in required", request.branch_name),
+                detail: format!("{} {doubt}. {KEEP_OR_FORCE}", request.branch_name),
             });
         }
     }
@@ -660,7 +664,8 @@ pub fn unmerged_branches(
             }
             None => false,
         };
-        if !in_upstream {
+        checkpoint()?;
+        if !in_upstream && landed_note(&repo, name)?.is_none() {
             unmerged.push(name.clone());
         }
     }

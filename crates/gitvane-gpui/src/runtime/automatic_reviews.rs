@@ -41,7 +41,7 @@ pub fn load_review_settings(
             None => None,
         },
         default: default_review_settings(store)?,
-        accounts: run_accounts(&registry, antigravity::availability(&data_directory)?),
+        accounts: run_accounts(&registry, antigravity::availability(&data_directory)?)?,
     })
 }
 

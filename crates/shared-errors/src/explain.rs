@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[serde(rename_all = "camelCase")]
 pub enum ExplainRefusal {
-    #[error("commit explanations run only against a local repository; see NGG-4382")]
+    #[error("commit explanations run only against a local repository")]
     RemoteWorkspaceUnsupported,
     #[error("there is nothing to explain here")]
     NothingToExplain,
@@ -11,6 +11,6 @@ pub enum ExplainRefusal {
     SelectionChanged,
     #[error("this range mixes unrelated history and cannot be explained as one change")]
     RangeNotExpressible,
-    #[error("every change in this material was left out; there is nothing to send")]
-    EverythingLeftOut,
+    #[error("there is nothing to send, every change was left out: {files}")]
+    EverythingLeftOut { files: String },
 }

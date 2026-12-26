@@ -14,6 +14,7 @@ use shared_types::{ConsequenceBlocker, WorktreeLockRequest, WorktreeRemoveWithBr
 use std::os::unix::{fs::MetadataExt, process::CommandExt};
 use test_support::test_signature;
 
+const ENV: git_engine::GitEnvironmentPolicy = git_engine::GitEnvironmentPolicy::ScrubInherited;
 #[cfg(unix)]
 const UNREADABLE_DIRECTORY_MODE: u32 = 0o000;
 
@@ -1935,7 +1936,7 @@ fn failed_worktree_add_rolls_back_parents_branch_and_admin_files() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("checkout of overlong tree entry must fail after branch creation");
-    assert!(matches!(error, Error::Git { .. }));
+    assert!(matches!(error, Error::WorktreeAddRefused { .. }));
     assert!(!target.exists());
     assert!(!fixture.path.join("new-parent").exists());
     assert!(!admin.exists());
@@ -2376,4 +2377,52 @@ fn prune_drops_orphaned_admin_snapshot_with_reachable_head() {
 #[test]
 fn prune_keeps_orphaned_admin_snapshot_with_unreachable_head() {
     prune_orphaned_admin_snapshot(false);
+}
+
+fn refused_add(fixture: &Fixture, target: &Path) -> shared_errors::WorktreeAddRefusal {
+    let error = git_engine::add_worktree_with_placement(
+        repo_path(fixture),
+        "refused",
+        target.to_str().unwrap(),
+        "refused-branch",
+        git_engine::WorktreePlacement::OutsideRepository,
+        ENV,
+    )
+    .unwrap_err();
+    let repo = git2::Repository::open(repo_path(fixture)).unwrap();
+    assert!(repo.find_branch("refused-branch", git2::BranchType::Local).is_err());
+    assert_eq!(repo.worktrees().unwrap().len(), 0);
+    match error {
+        shared_errors::Error::WorktreeAddRefused { path, reason } => {
+            assert!(path.ends_with(target.file_name().unwrap().to_str().unwrap()), "{path}");
+            reason
+        }
+        other => panic!("expected a worktree add refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn add_into_a_folder_with_files_is_refused_with_its_path_and_keeps_them() {
+    let fixture = build_fixture("refused-occupied");
+    let scratch = tempfile::tempdir().unwrap();
+    let target = scratch.path().join("occupied");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("existing"), "keep").unwrap();
+
+    assert_eq!(refused_add(&fixture, &target), shared_errors::WorktreeAddRefusal::FolderInUse);
+    assert_eq!(std::fs::read_to_string(target.join("existing")).unwrap(), "keep");
+}
+
+#[test]
+fn add_below_a_file_is_refused_and_leaves_nothing_behind() {
+    let fixture = build_fixture("refused-parent");
+    let scratch = tempfile::tempdir().unwrap();
+    let blocker = scratch.path().join("blocker");
+    std::fs::write(&blocker, "file").unwrap();
+
+    assert_eq!(
+        refused_add(&fixture, &blocker.join("child")),
+        shared_errors::WorktreeAddRefusal::ParentUnavailable
+    );
+    assert_eq!(std::fs::read_to_string(&blocker).unwrap(), "file");
 }

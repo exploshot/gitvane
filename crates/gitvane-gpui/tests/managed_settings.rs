@@ -25,6 +25,7 @@ use gitvane_gpui::model::{
     AccountAction, AccountField, AccountForm, AccountRequest, FeedbackField, FeedbackForm, Listing,
     ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState, RepositoryData,
     RepositoryTarget, SettingsDestination, about_rows, git_account_rows, repository_engine_rows,
+    token_expiry_warning,
 };
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
@@ -342,6 +343,7 @@ fn engine_rows_disable_push_on_a_detached_head() {
     let remotes = vec![RemoteEntry {
         name: ORIGIN.to_owned(),
         sanitized_url: "https://example.test/repo.git".to_owned(),
+        for_pull_request: false,
     }];
     let detached = RepositoryData {
         trunk: Listing::Listed("main".to_owned()),
@@ -593,4 +595,13 @@ fn the_anonymous_choice_survives_a_restart_and_a_sent_draft() {
     assert!(!form.anonymous());
     form.clear_draft();
     assert!(!form.anonymous());
+}
+
+#[test]
+fn an_access_token_close_to_its_end_is_warned_about() {
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 26).unwrap();
+    let warned = |days| token_expiry_warning(today + chrono::Days::new(days), today);
+    assert_eq!(warned(4), Some(copy::TOKEN_EXPIRES_SOON));
+    assert_eq!(warned(0), Some(copy::TOKEN_EXPIRED));
+    assert_eq!(warned(60), None);
 }

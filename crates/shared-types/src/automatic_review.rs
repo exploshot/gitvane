@@ -9,6 +9,7 @@ use crate::{DiffSide, multiplan::ProviderPrIdentity};
 
 pub const DEFAULT_DAILY_REVIEWS: u16 = 10;
 pub const MAX_DAILY_REVIEWS: u16 = 100;
+pub const REVIEW_RUNS: u16 = 2;
 pub const MAX_REVIEW_FINDINGS: usize = 32;
 pub const MAX_FINDING_PATTERN_BYTES: usize = 48;
 pub const AUTOMATIC_REVIEW_TOOLS: [GitVaneTool; 5] = [

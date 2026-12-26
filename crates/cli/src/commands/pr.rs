@@ -1,3 +1,4 @@
+use crate::interrupted;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -1031,6 +1032,17 @@ fn cache_operation(command: &PrCacheCommand) -> (PullRequestSnapshotOperation, T
     }
 }
 
+fn announce_reach(operation: &PullRequestSnapshotOperation) {
+    if matches!(
+        operation,
+        PullRequestSnapshotOperation::OutboxFlush
+            | PullRequestSnapshotOperation::OutboxRetry { .. }
+            | PullRequestSnapshotOperation::ThreadPostBack { .. }
+    ) {
+        interrupted::reaching(interrupted::PROVIDER);
+    }
+}
+
 fn snapshot_operation(command: &PrCommand) -> Option<(PullRequestSnapshotOperation, TokenArgs)> {
     match command {
         PrCommand::Cache { command } => Some(cache_operation(command)),
@@ -1139,6 +1151,7 @@ pub async fn run(
     if matches!(target, Target::Remote(_))
         && let Some((operation, token)) = snapshot_operation(&command)
     {
+        announce_reach(&operation);
         return crate::commands::pr_snapshot::operate_remote(target, operation, &token).await;
     }
     let local = target.local()?;
@@ -1310,6 +1323,7 @@ pub async fn run(
                     Error::Validation { reason: SNAPSHOT_COMMAND_MISMATCH.to_owned() }.into()
                 );
             };
+            announce_reach(&operation);
             crate::commands::pr_snapshot::operate_local(local, &sql, operation, &token).await
         }
     }

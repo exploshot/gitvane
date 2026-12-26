@@ -44,15 +44,15 @@ use crate::model::TextTarget;
 use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, ContextItem, ConversationComment,
     DeferPrompt, Deferrals, EscapeStep, LinkedIssueKeys, LocalPullRequestGroup, MergeShortcutKind,
-    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet,
-    PrListSort, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
-    PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice,
-    PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem,
-    Rect, RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
-    ReviewVerdict, ReviewerPool, SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide,
-    StackKey, check_items, cursor_target, escape_step, filter_chips, has_review_targets,
-    local_pull_request_count, pull_request_notices, review_targets, row_has_conflicts,
-    stack_lead_of, sync_failure_detail, unix_millis,
+    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxIntent, OutboxKey,
+    OutboxList, PrFacet, PrListSort, PullRequestBarAction, PullRequestBarEffect,
+    PullRequestBarState, PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestKeys,
+    PullRequestNotice, PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState,
+    QuestionAction, QueueItem, Rect, RepositoryAction, RepositoryOfflineMarks,
+    RepositoryPullRequestsAction, ReviewTarget, ReviewVerdict, ReviewerPool, SavedPullRequests,
+    SourceState, SplitDrag, SplitLayout, SplitSide, StackKey, check_items, cursor_target,
+    escape_step, filter_chips, has_review_targets, local_pull_request_count, pull_request_notices,
+    review_targets, row_has_outbox, stack_lead_of, sync_failure_detail, unix_millis,
 };
 use crate::molecules::{IssueClick, IssueOpen};
 use crate::organisms::{
@@ -277,7 +277,7 @@ impl PullRequestPanel {
             header_menu: None,
             sort: PrListSort::default(),
             state_filter: PullRequestStateFilter::default(),
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             pull_requests: None,
             text_editor: PullRequestTextEditor::new(cx),
             viewer_teams: HashMap::new(),
@@ -786,8 +786,7 @@ impl PullRequestPanel {
     }
 
     fn load_outbox(&mut self, cx: &mut Context<Self>) {
-        let Some(row) = self.selected_row().filter(|row| row_has_conflicts(&self.offline, row))
-        else {
+        let Some(row) = self.selected_row().filter(|row| row_has_outbox(&self.offline, row)) else {
             self.outbox.clear();
             return;
         };
@@ -806,6 +805,13 @@ impl PullRequestPanel {
                 Err(error) => panel.report_error(copy::OUTBOX_LOAD_FAILED, &error, cx),
             }
         });
+    }
+
+    fn outbox_intent(&mut self, intent: OutboxIntent, cx: &mut Context<Self>) {
+        if let Some(operation) = self.outbox.apply(intent, cx) {
+            self.resolve_outbox(operation, cx);
+        }
+        cx.notify();
     }
 
     fn resolve_outbox(&mut self, operation: PullRequestSnapshotOperation, cx: &mut Context<Self>) {
@@ -1671,8 +1677,7 @@ impl PullRequestPanel {
         let (preview, comparison) = self.preview_host.as_ref().map_or((None, None), |host| {
             host.read(cx).panels(self.selected_row().map(|row| row.number))
         });
-        let on_outbox: ActionHandler<PullRequestSnapshotOperation> =
-            forward(cx.entity(), Self::resolve_outbox);
+        let on_outbox: ActionHandler<OutboxIntent> = forward(cx.entity(), Self::outbox_intent);
         let selected = self.selected_row();
         let on_issue =
             selected.as_ref().map(|row| Self::issue_open(cx.entity(), ReviewTarget::from_row(row)));

@@ -1,16 +1,17 @@
 use std::rc::Rc;
 
 use gitvane_core::new_pull_request::{
-    HeadChoice, HeadState, PullRequestOffer, PullRequestRequests, PullRequestSubmission,
+    HeadChoice, HeadState, PullRequestOffer, PullRequestSubmission,
 };
 use gpui::{AnyElement, Context};
 use shared_errors::Result;
-use shared_types::provider::{ProviderRepository, ProviderReviewerCandidate};
+use shared_types::provider::ProviderReviewerCandidate;
 
 use super::RepositoryView;
 use crate::atoms::ActionHandler;
 use crate::copy;
-use crate::model::{CommandPlan, NewPullRequestAction};
+use crate::messages::{MessageSeverity, ToastAction};
+use crate::model::{CommandKind, CommandPlan, NewPullRequestAction};
 use crate::organisms::new_pull_request_modal;
 use crate::views::open_external;
 
@@ -34,6 +35,7 @@ impl RepositoryView {
         published: Option<(String, String)>,
         cx: &mut Context<Self>,
     ) {
+        let branch = head.branch.clone();
         let loading = self.runtime.offer_pull_request(self.path.clone(), head, choice);
         self.spawn_tracked(
             copy::JOB_PREPARING_PULL_REQUEST,
@@ -46,7 +48,7 @@ impl RepositoryView {
                     (Ok(None), Some((remote_ref_name, expected_oid))) => {
                         view.start_pull_request(remote_ref_name, expected_oid, cx)
                     }
-                    (Ok(None), None) => view.warn(copy::NEW_PR_NEEDS_PUSH, None, cx),
+                    (Ok(None), None) => view.ask_for_push(branch, cx),
                     (Err(error), _) => {
                         view.report_operation_error(copy::NEW_PR_LOAD_FAILED, &error, cx)
                     }
@@ -54,6 +56,29 @@ impl RepositoryView {
                 cx.notify();
             },
         );
+    }
+
+    fn ask_for_push(&mut self, branch: String, cx: &mut Context<Self>) {
+        let view = cx.entity().downgrade();
+        let push = ToastAction::new(copy::COMMAND_PUSH, move |_, cx| {
+            if let Some(view) = view.upgrade() {
+                view.update(cx, |view, cx| view.push_branch(&branch, cx));
+            }
+        });
+        self.messages.update(cx, |messages, cx| {
+            let severity = MessageSeverity::Warning;
+            messages.push_severity(severity, copy::NEW_PR_NEEDS_PUSH, None, Some(push), cx)
+        });
+    }
+
+    fn push_branch(&mut self, branch: &str, cx: &mut Context<Self>) {
+        let Some((remotes, _)) = self.command_context() else {
+            return;
+        };
+        match self.commands.run(CommandKind::Push, &remotes, Some(branch)) {
+            Ok(plan) => self.spawn_command(vec![plan], None, cx),
+            Err(refusal) => self.refuse_command(refusal, cx),
+        }
     }
 
     fn show_pull_request_offer(&mut self, offer: PullRequestOffer, cx: &mut Context<Self>) {
@@ -65,6 +90,9 @@ impl RepositoryView {
         }
         if let Err(detail) = &offer.labels {
             self.warn(copy::NEW_PR_LABELS_UNAVAILABLE, Some(detail.clone()), cx);
+        }
+        if let Some(detail) = &offer.template_failure {
+            self.warn(copy::NEW_PR_TEMPLATE_UNREADABLE, Some(detail.clone()), cx);
         }
         self.new_pull_request.receive(offer);
     }
@@ -164,19 +192,17 @@ impl RepositoryView {
             }
         };
         let requests = self.new_pull_request.requests();
-        let creating = self.runtime.submit_pull_request(repository.clone(), new);
+        let not_set = copy::requests_not_set(&requests.reviewers, &requests.labels);
+        let creating = self.runtime.submit_pull_request(repository, new, requests);
         self.spawn_tracked(
             copy::JOB_CREATING_PULL_REQUEST,
             creating,
             cx,
-            move |view, outcome: Result<PullRequestSubmission>, cx| {
+            move |view, outcome: Result<(PullRequestSubmission, Result<()>)>, cx| {
                 match outcome {
-                    Ok(submission) => {
+                    Ok((submission, asked)) => {
                         view.new_pull_request.settle(&submission);
                         match submission {
-                            PullRequestSubmission::Opened(number) if !requests.is_empty() => {
-                                view.request_for_new_pull_request(repository, number, requests, cx);
-                            }
                             PullRequestSubmission::Opened(_) => {}
                             PullRequestSubmission::AlreadyOpen { number, .. } => {
                                 view.warn(copy::pull_request_already_open(number), None, cx)
@@ -184,6 +210,9 @@ impl RepositoryView {
                             PullRequestSubmission::Unsure => {
                                 view.warn(copy::NEW_PR_UNSURE, None, cx)
                             }
+                        }
+                        if let Err(error) = asked {
+                            view.report_operation_error(not_set, &error, cx);
                         }
                         view.load_repository_pull_requests(false, cx);
                     }
@@ -193,29 +222,6 @@ impl RepositoryView {
                     }
                 }
                 cx.notify();
-            },
-        );
-    }
-
-    fn request_for_new_pull_request(
-        &mut self,
-        repository: ProviderRepository,
-        number: u64,
-        requests: PullRequestRequests,
-        cx: &mut Context<Self>,
-    ) {
-        let names = copy::requests_not_set(&requests.reviewers, &requests.labels);
-        let asking = self.runtime.request_for_pull_request(repository, number, requests);
-        self.spawn_tracked(
-            copy::JOB_REQUESTING_NEW_PULL_REQUEST,
-            asking,
-            cx,
-            move |view, outcome: Result<()>, cx| {
-                if let Err(error) = outcome {
-                    view.warn(copy::NEW_PR_REQUESTS_FAILED, Some(names), cx);
-                    view.report_operation_error(copy::NEW_PR_REQUESTS_FAILED, &error, cx);
-                }
-                view.load_repository_pull_requests(false, cx);
             },
         );
     }

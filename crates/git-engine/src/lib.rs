@@ -15,6 +15,7 @@ mod change_token;
 mod changelog;
 mod checkout;
 mod checkout_filters;
+mod pull_request_branch;
 pub use checkout_filters::require_unfiltered_checkout;
 mod cherry_pick;
 #[cfg(unix)]
@@ -24,6 +25,7 @@ mod command_failure;
 mod commit;
 mod commit_churn;
 pub use commit_churn::commit_churn;
+pub use log_walk::apply_author_mailmap;
 mod commit_graph;
 mod commit_heat;
 pub use commit_heat::{CommitHeat, commit_heat_batch};
@@ -34,6 +36,7 @@ mod bundle_file;
 mod caller_config;
 mod capped_output;
 mod code_index;
+mod conflict_leftovers;
 mod conflicts;
 mod consequences;
 mod credential_config;
@@ -99,6 +102,7 @@ mod operation_state;
 mod path_identity;
 mod pathspecs;
 pub use pathspecs::rooted_pathspec_magic;
+mod partial_history;
 mod pre_push_hook;
 mod preview_configuration_export;
 mod preview_snapshot;
@@ -180,20 +184,22 @@ pub use agent_snapshot::{
     reconcile_microvm_worktree_gitdir, stage_microvm_worktree_gitdir,
 };
 pub use agent_worktrees::{
-    AGENT_WORKTREE_DIRECTORY, AgentWorktreeIdentity, AgentWorktreeInspection,
-    GUEST_SETUP_MERGE_BUILDING, GUEST_SETUP_MERGE_DELETE, GUEST_SETUP_MERGE_INSTALL,
-    GUEST_SETUP_MERGE_NEXT, GUEST_SETUP_MERGE_OLD, GUEST_SETUP_MERGE_READY,
-    GUEST_SETUP_MERGE_SETTLED, GUEST_SETUP_MERGE_STAGE_PREFIX, agent_worktree_path,
-    committed_agent_worktree_head, create_agent_worktree, create_private_builder_worktree,
-    identify_agent_worktree, inspect_agent_worktree, inspect_agent_worktree_pinned,
-    position_agent_worktree, recover_agent_worktree_microvm_gitdir, refuse_filtered_agent_worktree,
-    remove_clean_agent_worktree, validate_agent_worktree_directory,
+    AGENT_WORKTREE_DIRECTORY, AgentWorktreeHoldings, AgentWorktreeIdentity,
+    AgentWorktreeInspection, GUEST_SETUP_MERGE_BUILDING, GUEST_SETUP_MERGE_DELETE,
+    GUEST_SETUP_MERGE_INSTALL, GUEST_SETUP_MERGE_NEXT, GUEST_SETUP_MERGE_OLD,
+    GUEST_SETUP_MERGE_READY, GUEST_SETUP_MERGE_SETTLED, GUEST_SETUP_MERGE_STAGE_PREFIX,
+    agent_worktree_holdings, agent_worktree_path, committed_agent_worktree_head,
+    create_agent_worktree, create_private_builder_worktree, identify_agent_worktree,
+    inspect_agent_worktree, inspect_agent_worktree_pinned, position_agent_worktree,
+    recover_agent_worktree_microvm_gitdir, refuse_filtered_agent_worktree,
+    remove_clean_agent_worktree, remove_unheld_agent_worktree, uncommitted_agent_worktree_files,
+    validate_agent_worktree_directory,
 };
 pub use archive::{ArchiveFormat, MAX_ARCHIVE_BYTES, archive_tree};
 pub use bisect::{
-    BisectRangeQuery, BisectStopOptions, is_own_bisect_worktree_path, possible_bisect_commits,
-    preview_bisect, read_bisect_states, start_bisect, step_bisect, stop_bisect,
-    validate_bisect_run_worktree,
+    BisectRangeQuery, BisectStopOptions, is_own_bisect_worktree_path, mark_bisect_run,
+    possible_bisect_commits, preview_bisect, read_bisect_states, start_bisect, step_bisect,
+    stop_bisect, take_bisect_run_mark, validate_bisect_run_worktree,
 };
 pub use branch_containment::{list_branch_remote_containment, list_branches_containing};
 pub use branch_fast_forward::fast_forward_branch;
@@ -212,7 +218,7 @@ pub use branches::{
     list_branches_with_checkpoint, reference_commit,
 };
 pub use bundle::{bundle_create, bundle_fetch, bundle_verify};
-pub use change_token::{get_checkout_change_token, get_repository_change_token};
+pub use change_token::{get_checkout_change_token, get_repository_change_token, get_watch_token};
 pub use changelog::{ChangelogCommit, read_changelog_commits};
 pub use checkout::{checkout_branch, checkout_commit, create_branch, delete_branch};
 pub use checkout::{inspect_context_target, unmerged_branches};
@@ -234,6 +240,9 @@ pub use commit_graph::{
     get_initial_commit_graph_from_snapshot_with_cache,
 };
 pub use commit_writer::EMPTY_INDEX;
+pub use conflict_leftovers::{
+    refuse_marked_conflicts, refuse_sequencer_markers, refuse_staged_markers,
+};
 pub use conflicts::{
     MAX_CONFLICT_RESOLUTIONS, MAX_MERGED_CONFLICT_BATCH_BYTES, MAX_MERGED_CONFLICT_CONTENT_BYTES,
     compose_conflict_both, get_merge_conflicts, resolve_merge_conflicts,
@@ -348,7 +357,9 @@ pub use overlap::{
 };
 pub use own_commits::{amended_commits, is_own_commit, worktree_created_commits};
 pub use patch::{HunkRange, MAX_PATCH_BYTES, apply_patch, create_patch_from_commit, revert_hunk};
-pub use path_identity::{is_raw_path_identity, literal_path_identity};
+pub use path_identity::{
+    is_raw_path_identity, literal_path_identity, marked_name, readable_path, shown_path,
+};
 pub use preview_configuration_export::{
     export_preview_configuration_file, read_preview_configuration_file,
     save_preview_configuration_file,
@@ -364,8 +375,10 @@ pub use pull::{
     pull_branch, pull_branch_aborting_conflicts_with_checkpoint, pull_branch_with_changes,
     pull_branch_with_checkpoint, pull_remote_name, range_has_merge,
 };
+pub use pull_request_branch::prepare_pull_request_branch;
 pub use push_target::{
-    configured_push_target, publish_push_target, push_address_digest, reject_push_mapped_remote,
+    branch_push_target, configured_push_target, publish_push_target, push_address_digest,
+    reject_push_mapped_remote,
 };
 #[cfg(unix)]
 pub use rebase::verify_retained_rebase_sequencer_directory;
@@ -392,13 +405,13 @@ pub use remotes::{
     missing_review_commits, push_branch, push_branch_with_checkpoint, push_branch_with_progress,
     push_refspec_with_checkpoint, push_refspec_with_progress, rejected_push,
     remote_credential_identity, remote_tip, remove_remote, rename_remote, show_remote,
-    ssh_login_user,
+    ssh_login_user, unshallow_remote,
 };
 pub use repository::{
     RepositoryMetadata, configure_repository_selection, discover_repository_root,
     linked_worktree_registration_intact, repository_identity, repository_metadata,
-    status_relative_paths, take_read_open_time, with_child_repository_binding,
-    with_repository_binding,
+    status_relative_paths, take_read_open_time, trust_folder, trustable_folder,
+    with_child_repository_binding, with_repository_binding,
 };
 #[cfg(unix)]
 pub use repository::{
@@ -464,7 +477,10 @@ pub use switch::{
     IntegrationChangesMode, resolve_head_state, switch_with_changes, unborn_branch,
     with_integration_changes,
 };
-pub use tags::{TagTarget, create_tag, delete_tag, list_tags, tag_targets};
+pub use tags::{
+    TAG_LIST_LIMIT, TAGS_TRUNCATED_NOTICE, TagTarget, create_tag, delete_tag, list_tags,
+    tag_object, tag_targets,
+};
 pub use team_document_refs::{
     Converged, MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH, SkippedTeamDocumentRef, TeamDocumentReads,
     TeamDocumentUpdate, fetch_team_documents, publish_team_document, push_team_document,
@@ -632,4 +648,5 @@ pub use managed_review::{
 pub use managed_review_commits::{ManagedReviewCommitDelta, managed_review_commit_nodes_since};
 
 mod push_loss;
+pub use partial_history::{explain_missing_content, history_cut};
 pub use push_loss::{PUSH_LOSS_EXPANDED_LIMIT, PUSH_LOSS_LIST_LIMIT, PUSH_LOSS_MAX_COMMITS};

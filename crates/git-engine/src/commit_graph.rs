@@ -170,10 +170,12 @@ fn graph_window(
     while window.len() < limit {
         let Some(oid) = frontier.pop() else { break };
         let node = match cached.get(&oid.to_string()) {
-            Some(node) => node.clone(),
-            None => {
+            Some(node) if !node.parents.is_empty() => node.clone(),
+            known => {
                 let node = commit_node(&repo, oid)?;
-                new_nodes.push(node.clone());
+                if known.is_none_or(|known| known.parents != node.parents) {
+                    new_nodes.push(node.clone());
+                }
                 node
             }
         };

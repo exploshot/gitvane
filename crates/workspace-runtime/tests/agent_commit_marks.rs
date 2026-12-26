@@ -5,6 +5,7 @@ use shared_types::agent_runtime::{
     WorktreeDisposition,
 };
 use store::{AgentRunRecord, StoredAgentRunCommits};
+use workspace_runtime::agent_author::{PullRequestRef, runs_behind_pull_request};
 use workspace_runtime::agent_commit_marks::agent_commit_marks;
 
 const BRANCH: &str = "refs/heads/work";
@@ -109,6 +110,14 @@ async fn marks_only_commits_the_run_created_and_their_amendments() {
     assert_eq!(loaded.marks.len(), 2);
     assert_eq!([changed(created), changed(amended)], [Some(false), Some(true)]);
     assert_eq!([changed(by_hand), changed(unknown)], [None, None]);
-    let again = agent_commit_marks(&store, path, Some(loaded.clock)).await.expect("unchanged");
+    let again =
+        agent_commit_marks(&store, path.clone(), Some(loaded.clock)).await.expect("unchanged");
     assert!(again.is_none());
+
+    for (head, expected) in [(created, vec![kept]), (by_hand, Vec::new())] {
+        let head = PullRequestRef::Head(head.to_string());
+        let found = runs_behind_pull_request(&store, path.clone(), head, None).await.expect("runs");
+        let runs: Vec<_> = found.expect("first load").runs.iter().map(|run| run.run_id).collect();
+        assert_eq!(runs, expected);
+    }
 }

@@ -57,6 +57,8 @@ const COMMENT_ABOUT: &str = "Add a comment to a local review";
 const CREATE_COMPLETE: &str = "local review created";
 const COMMENT_COMPLETE: &str = "local review comment saved";
 const FILE_LINE_REQUIRED: &str = "file and line must be supplied together";
+const RUNS_ABOUT: &str = "List the agent runs that made a pull request head";
+const RUNS_COMMAND: &str = "review.runs";
 const REVIEW_REF_TABLE: &str = "local reviews";
 const REVIEW_MISSING: &str = "local review was not found";
 const REVIEW_CLOCK_INVALID: &str = "system clock cannot represent review comment time";
@@ -226,6 +228,11 @@ pub enum ReviewCommand {
         #[arg(help = ID_HELP, value_parser = crate::parse_text)]
         id: String,
     },
+    #[command(about = RUNS_ABOUT)]
+    Runs {
+        #[arg(help = HEAD_HELP, long, value_parser = crate::parse_text)]
+        head: String,
+    },
     #[command(about = COMMENT_ABOUT)]
     Comment {
         #[arg(help = ID_HELP, value_parser = crate::parse_text)]
@@ -389,6 +396,18 @@ pub async fn run(
             }
             let text = detail_text(&detail);
             Output::new(SHOW_COMMAND, &LocalReviewResult::Show(detail), text)
+        }
+        ReviewCommand::Runs { head } => {
+            let sql = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
+            let path = local.repository_path()?.to_owned();
+            let found =
+                runs_behind_pull_request(&sql, path, PullRequestRef::Head(head), None).await?;
+            let runs: Vec<String> = found
+                .into_iter()
+                .flat_map(|found| found.runs)
+                .map(|run| run.run_id.to_hex())
+                .collect();
+            Output::new(RUNS_COMMAND, &runs, runs.join("\n"))
         }
         ReviewCommand::Comment { id, revision, thread, comment_id, body, file, line, old } => {
             let id = git_engine::LocalPullRequestId::parse(&id)?;

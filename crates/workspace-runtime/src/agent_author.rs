@@ -19,6 +19,7 @@ use shared_types::review_target::ReviewTarget;
 use shared_types::{LocalPullRequestRecord, LocalRepositoryIdentity, LocalReviewProjectionFailure};
 use store::{AgentRunRecord, SqlStore, StoredAgentRunDelivery, StoredDeliveredCommits};
 
+use crate::agent_commit_marks::agent_commit_marks;
 use crate::agent_deliveries::record_delivery;
 use crate::agent_runs::{RunServices, admit_agent_commit};
 use crate::blocking::run_blocking;
@@ -533,6 +534,7 @@ fn pull_request_ids(repo_path: &str, pull_request: PullRequestRef) -> Result<Vec
 pub struct PullRequestRunsStamp {
     repository_id: String,
     pull_requests: Vec<String>,
+    head: Option<String>,
     run_clock: u64,
 }
 
@@ -549,6 +551,11 @@ pub async fn runs_behind_pull_request(
     pull_request: PullRequestRef,
     known: Option<PullRequestRunsStamp>,
 ) -> Result<Option<PullRequestRuns>> {
+    let head = match &pull_request {
+        PullRequestRef::Head(head) => Some(head.clone()),
+        PullRequestRef::Local(_) => None,
+    };
+    let path = repo_path.clone();
     let (repository_id, pull_requests) = run_blocking(PULL_REQUEST_LOOKUP_OPERATION, move || {
         let repository_id = git_engine::repository_identity(&repo_path)?
             .to_str()
@@ -558,16 +565,27 @@ pub async fn runs_behind_pull_request(
     })
     .await?;
     let run_clock = store.agent_run_event_clock().await?;
-    let stamp = PullRequestRunsStamp { repository_id, pull_requests, run_clock };
+    let stamp = PullRequestRunsStamp { repository_id, pull_requests, head, run_clock };
     if known.as_ref() == Some(&stamp) {
         return Ok(None);
     }
+    let made_head = match &stamp.head {
+        Some(head) => agent_commit_marks(store, path, None)
+            .await?
+            .and_then(|loaded| loaded.marks.get(head).map(|mark| mark.run_id)),
+        None => None,
+    };
     let mut runs = Vec::new();
     let mut unreadable = 0;
-    if !stamp.pull_requests.is_empty() {
+    if !stamp.pull_requests.is_empty() || made_head.is_some() {
         for record in store.agent_run_records([stamp.repository_id.clone()].into()).await? {
             match record.and_then(|record| Ok((authored_pull_request(&record)?, record.run))) {
-                Ok((Some(id), run)) if stamp.pull_requests.contains(&id) => runs.push(run),
+                Ok((id, run))
+                    if made_head == Some(run.run_id)
+                        || id.is_some_and(|id| stamp.pull_requests.contains(&id)) =>
+                {
+                    runs.push(run);
+                }
                 Ok(_) => {}
                 Err(_) => unreadable += 1,
             }

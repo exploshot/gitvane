@@ -1,5 +1,12 @@
-use gitvane_gpui::model::{DecisionGate, DecisionRequest, FlowDecision, FlowLibraryModel};
+use std::path::PathBuf;
+
+use gitvane_gpui::model::{
+    DecisionGate, DecisionRequest, FlowDecision, FlowLibraryModel, ReleaseSubject, RepositoryChoice,
+};
 use shared_types::flow::{FlowExecution, FlowExecutionState, FlowPackage};
+use shared_types::release_flow::{
+    ReleaseEffect, ReleasePlan, ReleasePreview, ReleaseResult, ReleaseRun,
+};
 use workspace_runtime::{flow_execution, flows};
 
 const FLOW_ID: &str = "11111111111111111111111111111111";
@@ -54,4 +61,96 @@ fn a_decision_is_sent_once_and_only_for_the_shown_revision() {
     assert_eq!(model.request_decision(reject), DecisionGate::Ignored);
     model.apply_execution(FlowExecution { revision: revision + 1, ..waiting });
     assert_eq!(model.confirm_decision(), DecisionGate::Stale);
+}
+
+fn released(results: Vec<ReleaseEffect>) -> FlowExecution {
+    let mut execution = execution("1", FLOW_ID, FlowExecutionState::Unavailable);
+    execution.release = Some(Box::new(ReleaseRun {
+        tag_name: Some("v1".to_owned()),
+        approvals: Vec::new(),
+        results: results
+            .into_iter()
+            .map(|effect| ReleaseResult { node_id: "step".to_owned(), at_ms: 0, effect })
+            .collect(),
+    }));
+    execution
+}
+
+fn attempted(reference: &str) -> ReleaseEffect {
+    ReleaseEffect::PushUnknown {
+        remote: "origin".to_owned(),
+        ref_name: reference.to_owned(),
+        after: Some("bbbbbbbbbb".to_owned()),
+    }
+}
+
+#[test]
+fn stopping_an_open_release_names_what_was_done_and_offers_the_local_part_back() {
+    let mut model = selected_model(vec![released(vec![
+        ReleaseEffect::Promoted {
+            target_ref: "refs/heads/release".to_owned(),
+            before: Some("aaaaaaaaaa".to_owned()),
+            after: "bbbbbbbbbb".to_owned(),
+        },
+        ReleaseEffect::Tagged {
+            name: "v1".to_owned(),
+            object: "cccccccccc".to_owned(),
+            target: "bbbbbbbbbb".to_owned(),
+            created: true,
+        },
+        attempted("refs/heads/release"),
+        ReleaseEffect::Pushed {
+            remote: "origin".to_owned(),
+            ref_name: "refs/heads/release".to_owned(),
+            before: None,
+            after: "bbbbbbbbbb".to_owned(),
+            found_done: false,
+        },
+        attempted("refs/tags/v1"),
+        ReleaseEffect::PushRefused {
+            remote: "origin".to_owned(),
+            ref_name: "refs/tags/v1".to_owned(),
+            detail: "protected".to_owned(),
+        },
+    ])]);
+    model.continue_release("1");
+    model.ask_release_stop().expect("stop");
+    let stop = model.release().stopping().expect("asked");
+    assert_eq!(stop.done.len(), 3);
+    assert_eq!(stop.put_back, vec!["Remove the local tag v1".to_owned()]);
+    assert!(stop.pushed);
+    let request = model.release_mut().begin_stop(true).expect("request");
+    assert_eq!((request.id.as_str(), request.put_back), ("1", true));
+    assert!(model.release().is_open());
+}
+
+#[test]
+fn a_preview_of_another_tag_is_dropped_and_asked_again() {
+    let mut model = FlowLibraryModel::default();
+    let path = PathBuf::from("/workspace/repository");
+    model.set_repositories(vec![RepositoryChoice { path, label: "repository".to_owned() }], None);
+    model.open_release(ReleaseSubject::New { flow_id: FLOW_ID.to_owned(), version: 1 });
+    model.release_mut().set_tag("v1".to_owned());
+    let asked = model.release_mut().begin_load().expect("asked");
+    model.release_mut().set_tag("v2".to_owned());
+    let preview = ReleasePreview {
+        plan: ReleasePlan { steps: Vec::new() },
+        blocks: Vec::new(),
+        notices: Vec::new(),
+        commits: Vec::new(),
+        suggested_tag: None,
+    };
+    assert!(model.receive_release_preview(&asked, preview, "digest".to_owned()));
+    assert!(!model.release().can_approve());
+    let again = model.release_mut().begin_load().expect("asked again");
+    assert_eq!(again.tag_name.as_deref(), Some("v2"));
+}
+
+#[test]
+fn a_release_without_a_repository_asks_for_one() {
+    let mut model = FlowLibraryModel::default();
+    model.open_release(ReleaseSubject::New { flow_id: FLOW_ID.to_owned(), version: 1 });
+    assert!(model.release().is_open());
+    assert_eq!(model.release().path(), None);
+    assert!(model.release_mut().begin_load().is_none());
 }

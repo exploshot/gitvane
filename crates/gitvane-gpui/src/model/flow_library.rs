@@ -16,7 +16,7 @@ use super::flow_runs::{DecisionGate, DecisionRequest, FlowRunsModel, FlowTab, Ru
 use super::flow_simulation::FlowSimulationModel;
 use super::flow_workspace::{FlowRunForm, RepositoryChoice, RunDraft, RunField};
 use super::node_canvas::Point2;
-use super::release_start::{ReleaseStartAction, ReleaseStartModel, ReleaseSubject};
+use super::release_start::{ReleaseAsk, ReleaseStartAction, ReleaseStartModel, ReleaseSubject};
 use super::run_account::RunAccount;
 use crate::copy;
 use shared_types::release_flow::ReleasePreview;
@@ -1013,16 +1013,35 @@ impl FlowLibraryModel {
 
     pub fn open_release(&mut self, subject: ReleaseSubject) {
         let first = self.repositories.first().map(|choice| choice.path.as_path());
-        if let Some(path) = self.run.repository().or(first) {
-            self.release.open(subject, path.to_string_lossy().into_owned());
-            self.focus = Some(FlowField::ReleaseTag);
-        }
+        let path = self.run.repository().or(first).map(|path| path.to_string_lossy().into_owned());
+        self.release.open(subject, path);
+        self.focus = Some(FlowField::ReleaseTag);
     }
 
-    pub fn receive_release_preview(&mut self, preview: ReleasePreview, digest: String) {
-        let definition = self.release_definition().cloned();
+    pub fn receive_release_preview(
+        &mut self,
+        asked: &ReleaseAsk,
+        preview: ReleasePreview,
+        digest: String,
+    ) -> bool {
         self.release.finish_load();
+        if !self.release.asks(asked) {
+            return self.release.is_open();
+        }
+        let definition = self.release_definition().cloned();
         self.release.receive(preview, digest, definition.as_ref());
+        false
+    }
+
+    pub fn ask_release_stop(&mut self) -> Result<()> {
+        let Some(ReleaseSubject::Continue { id, .. }) = self.release.subject() else {
+            return Ok(());
+        };
+        let execution = self
+            .runs
+            .execution(id)
+            .ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })?;
+        self.release.ask_stop(execution)
     }
 
     pub fn continue_release(&mut self, id: &str) {
@@ -1030,13 +1049,19 @@ impl FlowLibraryModel {
             let subject =
                 ReleaseSubject::Continue { id: id.to_owned(), revision: execution.revision };
             let path = execution.package.repository_path.clone();
-            self.release.open(subject, path);
+            self.release.open(subject, Some(path));
         }
     }
 
     pub fn close_release(&mut self) {
         self.release.close();
         self.focus = Some(FlowField::Search);
+    }
+
+    pub fn close_stopped_release(&mut self) {
+        if self.release.stop_sent() {
+            self.close_release();
+        }
     }
 
     pub fn release_definition(&self) -> Option<&FlowDefinition> {

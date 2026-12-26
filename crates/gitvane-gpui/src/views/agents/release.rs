@@ -5,10 +5,11 @@ use shared_types::branch_integration::BranchIntegrationRequest;
 use shared_types::flow::FlowExecution;
 use workspace_runtime::release_service::pull_request_offer;
 
-use super::AgentsView;
 use super::reload_state::RunsJob;
+use super::{AgentsView, report_to};
 use crate::copy;
-use crate::model::{FlowTab, ReleaseStartAction, release_conflict};
+use crate::messages::MessageKind;
+use crate::model::{FlowTab, ReleaseAsk, ReleaseStartAction, release_conflict};
 
 pub enum ReleaseFollowUp {
     Conflict { path: PathBuf, request: Box<BranchIntegrationRequest> },
@@ -23,6 +24,21 @@ impl AgentsView {
             ReleaseStartAction::Preview => self.preview_release(cx),
             ReleaseStartAction::Approve => self.approve_release(cx),
             ReleaseStartAction::Close => self.model.close_release(),
+            ReleaseStartAction::AskStop => {
+                if let Err(error) = self.model.ask_release_stop() {
+                    report_to(
+                        &self.messages,
+                        copy::FLOWS_START_GROUP,
+                        MessageKind::FlowLibraryFailed,
+                        None,
+                        copy::RELEASE_STOP_FAILED,
+                        error.to_string(),
+                        cx,
+                    );
+                }
+            }
+            ReleaseStartAction::KeepOpen => self.model.release_mut().keep_open(),
+            ReleaseStartAction::Stop { put_back } => self.stop_release(put_back, cx),
             ReleaseStartAction::Continue(id) => {
                 self.model.continue_release(&id);
                 self.preview_release(cx);
@@ -47,10 +63,14 @@ impl AgentsView {
     }
 
     pub(super) fn preview_release(&mut self, cx: &mut Context<Self>) {
-        let Some((subject, path, tag_name)) = self.model.release_mut().begin_load() else {
+        let Some(asked) = self.model.release_mut().begin_load() else {
             return;
         };
-        let work = self.backend.release_preview(subject, path, tag_name);
+        let work = self.backend.release_preview(
+            asked.subject.clone(),
+            asked.path.clone(),
+            asked.tag_name.clone(),
+        );
         let job = RunsJob::pending(
             copy::JOB_RELEASE_PREVIEW,
             copy::RELEASE_PREVIEW_FAILED,
@@ -60,18 +80,20 @@ impl AgentsView {
         self.runs_job(
             job,
             work,
-            |view, (preview, digest), _| view.model.receive_release_preview(preview, digest),
+            move |view, (preview, digest), cx| {
+                if view.model.receive_release_preview(&asked, preview, digest) {
+                    view.preview_release(cx);
+                }
+            },
             cx,
         );
     }
 
     fn approve_release(&mut self, cx: &mut Context<Self>) {
-        let release = self.model.release_mut();
-        let path = release.path().to_owned();
-        let tag_name = release.tag_name();
-        let Some((subject, digest, commands)) = release.begin_approval() else {
+        let Some((asked, digest, commands)) = self.model.release_mut().begin_approval() else {
             return;
         };
+        let ReleaseAsk { subject, path, tag_name } = asked;
         let work = self.backend.release_approve(subject, path, tag_name, digest, commands);
         let job = RunsJob::pending(
             copy::JOB_RELEASE_RUN,
@@ -89,6 +111,31 @@ impl AgentsView {
                 view.model.select_tab(FlowTab::Runs);
                 view.model.show_started(execution);
                 view.load_runs(flow_id, cx);
+            },
+            cx,
+        );
+    }
+
+    fn stop_release(&mut self, put_back: bool, cx: &mut Context<Self>) {
+        let Some(request) = self.model.release_mut().begin_stop(put_back) else {
+            return;
+        };
+        let work = self.backend.release_close(request);
+        let job = RunsJob::pending(
+            copy::JOB_RELEASE_STOP,
+            copy::RELEASE_STOP_FAILED,
+            copy::FLOWS_START_GROUP,
+        )
+        .failing(|view| {
+            view.model.close_stopped_release();
+            view.store_changed = true;
+        });
+        self.runs_job(
+            job,
+            work,
+            |view, execution, _| {
+                view.model.close_stopped_release();
+                view.model.apply_execution(execution);
             },
             cx,
         );

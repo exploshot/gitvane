@@ -1,4 +1,4 @@
-use shared_errors::ReleaseRejection;
+use shared_errors::{Error, FlowRejection, ReleaseRejection, Result};
 use shared_types::TAG_REF_PREFIX;
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::branch_integration::BranchIntegrationRequest;
@@ -6,7 +6,7 @@ use shared_types::flow::{FlowDefinition, FlowExecution, FlowExecutionState};
 use shared_types::release_flow::{
     PromotionChange, ReleaseAction, ReleaseEffect, ReleaseObject, ReleasePreview, ReleaseTagState,
 };
-use workspace_runtime::release_service::command_digest;
+use workspace_runtime::release_service::{command_digest, put_backs, settled_results};
 
 use crate::copy;
 
@@ -23,6 +23,9 @@ pub enum ReleaseStartAction {
     Preview,
     Approve,
     Close,
+    AskStop,
+    KeepOpen,
+    Stop { put_back: bool },
     Continue(String),
     OpenConflict(String),
     OpenPullRequest(String),
@@ -34,10 +37,34 @@ pub struct ReleaseStepRow {
     pub details: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseAsk {
+    pub subject: ReleaseSubject,
+    pub path: String,
+    pub tag_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseStop {
+    pub done: Vec<String>,
+    pub put_back: Vec<String>,
+    pub pushed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseStopRequest {
+    pub id: String,
+    pub revision: u64,
+    pub path: String,
+    pub put_back: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct ReleaseStartModel {
     subject: Option<ReleaseSubject>,
-    path: String,
+    path: Option<String>,
+    stop: Option<ReleaseStop>,
+    stop_sent: bool,
     tag: String,
     preview: Option<(ReleasePreview, String)>,
     steps: Vec<ReleaseStepRow>,
@@ -49,7 +76,7 @@ impl ReleaseStartModel {
         self.subject.as_ref()
     }
 
-    pub fn open(&mut self, subject: ReleaseSubject, path: String) {
+    pub fn open(&mut self, subject: ReleaseSubject, path: Option<String>) {
         *self = Self { subject: Some(subject), path, ..Self::default() };
     }
 
@@ -69,8 +96,8 @@ impl ReleaseStartModel {
         &self.tag
     }
 
-    pub fn path(&self) -> &str {
-        &self.path
+    pub fn path(&self) -> Option<&str> {
+        self.path.as_deref()
     }
 
     pub fn names_tag(&self) -> bool {
@@ -84,8 +111,8 @@ impl ReleaseStartModel {
     }
 
     pub fn set_path(&mut self, path: String) {
-        if self.names_tag() && self.path != path {
-            self.path = path;
+        if self.names_tag() && self.path.as_ref() != Some(&path) {
+            self.path = Some(path);
             self.set_tag(self.tag.clone());
         }
     }
@@ -95,20 +122,72 @@ impl ReleaseStartModel {
         (!tag.is_empty()).then(|| tag.to_owned())
     }
 
-    pub fn begin_load(&mut self) -> Option<(ReleaseSubject, String, Option<String>)> {
+    fn ask(&self) -> Option<ReleaseAsk> {
+        Some(ReleaseAsk {
+            subject: self.subject.clone()?,
+            path: self.path.clone()?,
+            tag_name: self.tag_name(),
+        })
+    }
+
+    pub fn begin_load(&mut self) -> Option<ReleaseAsk> {
         if self.loading {
             return None;
         }
-        let subject = self.subject.clone()?;
+        let ask = self.ask()?;
         self.loading = true;
-        Some((subject, self.path.clone(), self.tag_name()))
+        Some(ask)
     }
 
-    pub fn begin_approval(&mut self) -> Option<(ReleaseSubject, String, Vec<String>)> {
+    pub fn asks(&self, asked: &ReleaseAsk) -> bool {
+        self.ask().as_ref() == Some(asked)
+    }
+
+    pub fn can_stop(&self) -> bool {
+        matches!(self.subject, Some(ReleaseSubject::Continue { .. }))
+    }
+
+    pub fn stopping(&self) -> Option<&ReleaseStop> {
+        self.stop.as_ref()
+    }
+
+    pub fn ask_stop(&mut self, execution: &FlowExecution) -> Result<()> {
+        self.stop = Some(release_stop(execution)?);
+        Ok(())
+    }
+
+    pub fn keep_open(&mut self) {
+        self.stop = None;
+    }
+
+    pub fn begin_stop(&mut self, put_back: bool) -> Option<ReleaseStopRequest> {
+        if self.loading {
+            return None;
+        }
+        let restore = put_back && !self.stop.as_ref()?.put_back.is_empty();
+        let Some(ReleaseSubject::Continue { id, revision }) = &self.subject else {
+            return None;
+        };
+        let request = ReleaseStopRequest {
+            id: id.clone(),
+            revision: *revision,
+            path: self.path.clone()?,
+            put_back: restore,
+        };
+        self.loading = true;
+        self.stop_sent = true;
+        Some(request)
+    }
+
+    pub fn stop_sent(&self) -> bool {
+        self.stop_sent
+    }
+
+    pub fn begin_approval(&mut self) -> Option<(ReleaseAsk, String, Vec<String>)> {
         if !self.can_approve() {
             return None;
         }
-        let subject = self.subject.clone()?;
+        let ask = self.ask()?;
         let (preview, digest) = self.preview.as_ref()?;
         let commands = preview
             .plan
@@ -121,7 +200,7 @@ impl ReleaseStartModel {
             .collect();
         let digest = digest.clone();
         self.loading = true;
-        Some((subject, digest, commands))
+        Some((ask, digest, commands))
     }
 
     pub fn finish_load(&mut self) {
@@ -191,6 +270,61 @@ impl ReleaseStartModel {
 
     pub fn can_approve(&self) -> bool {
         !self.loading && self.preview.as_ref().is_some_and(|(preview, _)| preview.blocks.is_empty())
+    }
+}
+
+fn release_stop(execution: &FlowExecution) -> Result<ReleaseStop> {
+    let run = execution
+        .release
+        .as_deref()
+        .ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })?;
+    let results = settled_results(run);
+    let done = results.iter().filter_map(|result| done_line(&result.effect)).collect();
+    let put_back =
+        put_backs(execution)?.iter().filter_map(|result| put_back_line(&result.effect)).collect();
+    let pushed = results.iter().any(|result| {
+        matches!(result.effect, ReleaseEffect::Pushed { .. } | ReleaseEffect::PushUnknown { .. })
+    });
+    Ok(ReleaseStop { done, put_back, pushed })
+}
+
+fn done_line(effect: &ReleaseEffect) -> Option<String> {
+    match effect {
+        ReleaseEffect::Promoted { target_ref, after, .. } => {
+            Some(copy::release_promoted(target_ref, &short(after)))
+        }
+        ReleaseEffect::Tagged { name, target, created: true, .. } => {
+            Some(copy::release_tag(name, &short(target)))
+        }
+        ReleaseEffect::Pushed { remote, ref_name, found_done: false, .. } => {
+            Some(copy::release_was_pushed(ref_name, remote))
+        }
+        ReleaseEffect::Pushed { remote, ref_name, found_done: true, .. } => {
+            Some(copy::release_was_there(ref_name, remote))
+        }
+        ReleaseEffect::ConflictOpened { session, .. } => Some(copy::release_merge_opened(
+            &session.source_ref,
+            &session.target_ref,
+            &short(&session.expected_target_oid),
+        )),
+        ReleaseEffect::PushUnknown { remote, ref_name, .. } => {
+            Some(copy::release_maybe_pushed(ref_name, remote))
+        }
+        ReleaseEffect::PutBack { target_ref, to, .. } => {
+            Some(copy::release_was_put_back(target_ref, to.as_deref().map(short)))
+        }
+        ReleaseEffect::TagRemoved { name, .. } => Some(copy::release_was_tag_removed(name)),
+        _ => None,
+    }
+}
+
+fn put_back_line(effect: &ReleaseEffect) -> Option<String> {
+    match effect {
+        ReleaseEffect::Promoted { target_ref, before, .. } => {
+            Some(copy::release_put_back(target_ref, before.as_deref().map(short)))
+        }
+        ReleaseEffect::Tagged { name, .. } => Some(copy::release_tag_removed(name)),
+        _ => None,
     }
 }
 

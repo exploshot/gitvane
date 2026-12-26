@@ -297,6 +297,16 @@ pub const RELEASE_TAG_LABEL: &str = "Tag name";
 pub const RELEASE_PREVIEW: &str = "Preview";
 pub const RELEASE_APPROVE: &str = "Approve and run";
 pub const RELEASE_CONTINUE: &str = "Continue release";
+pub const RELEASE_STOP: &str = "Stop release";
+pub const RELEASE_STOP_BACK: &str = "Back";
+pub const RELEASE_STOP_PUT_BACK: &str = "Put back and stop";
+pub const RELEASE_STOP_QUESTION: &str = "Stop this release?";
+pub const RELEASE_STOP_DONE: &str = "Done so far";
+pub const RELEASE_STOP_NOTHING_DONE: &str = "Nothing was promoted, tagged or pushed.";
+pub const RELEASE_STOP_LOCAL: &str = "Only on this computer, can be put back";
+pub const RELEASE_STOP_PUSHED_STAYS: &str = "What was pushed stays on the server.";
+pub const RELEASE_STOP_FAILED: &str = "The release was not stopped";
+pub const JOB_RELEASE_STOP: &str = "Stopping the release";
 pub const RELEASE_RESOLVE: &str = "Resolve conflicts";
 pub const RELEASE_OPEN_PULL_REQUEST: &str = "Open pull request";
 pub const RELEASE_NOTHING: &str = "Nothing to promote";
@@ -318,6 +328,48 @@ pub const RELEASE_RUN_FAILED: &str = "The release did not run";
 
 pub fn release_fetch(remote: &str, url: &str) -> String {
     format!("Fetch {remote} ({url})")
+}
+
+pub fn release_promoted(target: &str, after: &str) -> String {
+    format!("Promoted {target} to {after}")
+}
+
+pub fn release_was_pushed(reference: &str, remote: &str) -> String {
+    format!("Pushed {reference} to {remote}")
+}
+
+pub fn release_maybe_pushed(reference: &str, remote: &str) -> String {
+    format!("{reference} may have reached {remote}")
+}
+
+pub fn release_was_there(reference: &str, remote: &str) -> String {
+    format!("{reference} was already on {remote}")
+}
+
+pub fn release_merge_opened(source: &str, target: &str, base: &str) -> String {
+    format!("Opened a merge of {source} into {target}, with {target} at {base}")
+}
+
+pub fn release_was_put_back(target: &str, before: Option<String>) -> String {
+    match before {
+        Some(before) => format!("Moved {target} back to {before}"),
+        None => format!("Removed {target} again"),
+    }
+}
+
+pub fn release_was_tag_removed(name: &str) -> String {
+    format!("Removed the local tag {name}")
+}
+
+pub fn release_put_back(target: &str, before: Option<String>) -> String {
+    match before {
+        Some(before) => format!("Put {target} back to {before}"),
+        None => format!("Remove {target} again"),
+    }
+}
+
+pub fn release_tag_removed(name: &str) -> String {
+    format!("Remove the local tag {name}")
 }
 
 pub fn release_promote(source: &str, target: &str) -> String {

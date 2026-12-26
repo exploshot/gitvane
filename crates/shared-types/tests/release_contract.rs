@@ -257,6 +257,11 @@ fn release_plan_and_effect_contracts_round_trip() {
             to: None,
         },
         ReleaseEffect::TagRemoved { name: "v1.0.0".into(), object: "a".repeat(40) },
+        ReleaseEffect::PushNotSent {
+            remote: "origin".into(),
+            ref_name: "refs/heads/main".into(),
+            detail: "hook".into(),
+        },
     ];
     let run = round_trip(ReleaseRun {
         tag_name: Some("v1.0.0".into()),
@@ -276,7 +281,7 @@ fn release_plan_and_effect_contracts_round_trip() {
             })
             .collect(),
     });
-    assert_eq!(run.results.len(), 11);
+    assert_eq!(run.results.len(), 12);
     for change in [
         PromoteBranchChange::FastForward { to: "a".repeat(40) },
         PromoteBranchChange::Merge {

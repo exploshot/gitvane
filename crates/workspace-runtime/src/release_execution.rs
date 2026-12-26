@@ -447,7 +447,24 @@ impl Step<'_> {
                 Err(error @ Error::PushHookRejected { .. }) => {
                     let ref_name = pushed.ref_name;
                     let detail = error.to_string();
+                    self.record(ReleaseEffect::PushNotSent {
+                        remote: remote.clone(),
+                        ref_name: ref_name.clone(),
+                        detail: detail.clone(),
+                    })
+                    .await?;
                     return Err(rejected(ReleaseRejection::HookRefused { ref_name, detail }));
+                }
+                Err(
+                    error @ (Error::PushNonFastForward { .. } | Error::PushOverwriteRefused { .. }),
+                ) => {
+                    self.record(ReleaseEffect::PushNotSent {
+                        remote: remote.clone(),
+                        ref_name: pushed.ref_name,
+                        detail: error.to_string(),
+                    })
+                    .await?;
+                    return Err(error);
                 }
                 Err(error @ Error::PushRejected { .. }) => {
                     let ref_name = pushed.ref_name;

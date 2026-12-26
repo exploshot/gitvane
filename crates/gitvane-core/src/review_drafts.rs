@@ -1052,10 +1052,7 @@ impl AnchorReconciliationPlan {
             _ => None,
         };
         let held = tip.unwrap_or(&self.commented_base);
-        let next_base = match history.source.commit_time(held)? {
-            Some(_) => history.repository.merge_base(held, head)?,
-            None => None,
-        };
+        let next_base = history.shared_base(held, head)?;
         for planned in std::mem::take(&mut self.anchors) {
             match planned {
                 PlannedAnchor::Stale { request, .. } if !history.holds(&request)? => {}
@@ -1109,6 +1106,15 @@ impl CommentedHistory {
         Ok(previous.read_blob_text(&request.path)?.is_some())
     }
 
+    fn shared_base(&self, one: &str, other: &str) -> Result<Option<String>, Error> {
+        for oid in [one, other] {
+            if self.source.commit_time(oid)?.is_none() {
+                return Ok(None);
+            }
+        }
+        self.repository.merge_base(one, other)
+    }
+
     fn quoted(
         &self,
         recorded_base: &str,
@@ -1144,7 +1150,7 @@ impl CommentedHistory {
         request: &StaleAnchorRequest,
         context_hash: &str,
     ) -> Result<Option<String>, Error> {
-        let merge_base = self.repository.merge_base(recorded_base, &request.previous_oid)?;
+        let merge_base = self.shared_base(recorded_base, &request.previous_oid)?;
         let last = usize::try_from(request.line_end)
             .map_err(|_| invalid_line(UNREPRESENTABLE_LINE_END))?;
         for revision in merge_base.iter().map(String::as_str).chain([recorded_base]) {
@@ -1518,10 +1524,9 @@ pub async fn follow_recorded_head(
 }
 
 fn merge_base_moved(workdir: &str, before: &str, after: &str, head: &str) -> Result<bool, Error> {
-    let history =
-        git_engine::StackRepository::open(workdir, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
-    let shared = history.merge_base(before, head)?;
-    Ok(shared.is_none() || shared != history.merge_base(after, head)?)
+    let history = CommentedHistory::open(workdir)?;
+    let shared = history.shared_base(before, head)?;
+    Ok(shared.is_none() || shared != history.shared_base(after, head)?)
 }
 
 async fn draft_workdir(

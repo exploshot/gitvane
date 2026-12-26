@@ -50,6 +50,7 @@ impl RepositoryView {
             }
             WorktreeModalAction::OpenCreate => self.worktrees_modal.model.open_create(),
             WorktreeModalAction::CloseCreate => self.worktrees_modal.model.close_create(),
+            WorktreeModalAction::DismissCreate => self.worktrees_modal.model.dismiss_create(),
             WorktreeModalAction::CreateExisting(existing) => {
                 self.worktrees_modal.model.edit_create(|draft| draft.existing = existing)
             }

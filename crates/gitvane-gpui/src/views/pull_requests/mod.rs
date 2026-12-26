@@ -1325,6 +1325,14 @@ impl PullRequestPanel {
         }
     }
 
+    pub fn unsent_text(&self) -> Vec<&'static str> {
+        self.bar.unsent_text()
+    }
+
+    pub fn discard_unsent_text(&mut self) {
+        self.bar.discard_unsent_text();
+    }
+
     pub fn open_in_browser(&self, url: Option<String>, cx: &mut Context<Self>) {
         open_external(Ok(url), copy::REVIEW_OPEN_FAILED, &self.messages, None, cx);
     }

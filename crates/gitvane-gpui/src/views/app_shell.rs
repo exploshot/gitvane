@@ -46,13 +46,14 @@ use crate::model::{
     ReviewSideTab, ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind,
     SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField,
     SourceForm, SourceKind, SourceState, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus,
-    TaskBase, WizardStep, default_clone_folder, local_listing_error, repository_display,
-    unavailable_line, unavailable_reason,
+    TaskBase, UnsavedWork, WizardStep, default_clone_folder, local_listing_error,
+    repository_display, unavailable_line, unavailable_reason,
 };
 use crate::molecules::{
     FocusTrap, IssueClick, WindowControlHandler, backdrop, dismissable_overlay,
     perform_window_control, window_layer, window_resize_edges,
 };
+use crate::organisms::unsent_confirmation;
 use crate::organisms::{
     PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction, TabPressHandler,
     TabScroll, TabStrip, command_palette, icon_rail, repository_recovery, shortcuts_modal,
@@ -254,6 +255,8 @@ pub struct AppShell {
     last_repository: Option<PathBuf>,
     review_origins: HashMap<TabKey, ReviewOrigin>,
     leaving: Option<Leaving>,
+    asking_before_quit: bool,
+    clone_address: String,
     review_panes: Entity<ReviewPanes>,
     session_save_failed: bool,
     automatic_fetch_settings_failed: bool,
@@ -358,6 +361,8 @@ impl AppShell {
             last_repository: None,
             review_origins: HashMap::new(),
             leaving: None,
+            asking_before_quit: false,
+            clone_address: String::new(),
             review_panes: cx.new(|_| ReviewPanes::default()),
             session_save_failed: false,
             automatic_fetch_settings_failed: false,

@@ -419,3 +419,30 @@ fn a_conflicted_row_offers_only_the_ignore_pattern_mutation_without_enabling_sou
         .expect("Ignore menu item");
     assert!(ignore.enabled);
 }
+
+#[test]
+fn a_typed_commit_message_is_asked_about_before_quit() {
+    use gitvane_gpui::model::{CommitDrafts, ComposerModel, UnsavedWork};
+    let mut composer = ComposerModel::default();
+    let mut drafts = CommitDrafts::default();
+    drafts.keep("/repo".into(), &composer);
+    assert!(
+        !composer.holds_text() && UnsavedWork::of_quit(drafts.holds_text(), Vec::new()).is_empty()
+    );
+    composer.set_active_text("half a message".into());
+    drafts.keep("/repo".into(), &composer);
+    let work = UnsavedWork::of_quit(drafts.holds_text(), Vec::new());
+    assert_eq!(work.names(), gitvane_gpui::copy::REVIEW_UNSENT_COMMIT_MESSAGE);
+}
+
+#[test]
+fn a_closed_agent_task_text_comes_back_for_its_repository_only() {
+    use gitvane_gpui::model::{AgentTaskDraft, TaskDrafts, TaskField};
+    let (first, second) = (std::path::Path::new("/first"), std::path::Path::new("/second"));
+    let mut typed = AgentTaskDraft::default();
+    typed.set(TaskField::Instructions, "look at the parser".into());
+    let mut drafts = TaskDrafts::default();
+    drafts.keep(Some(first), Some(typed.clone()));
+    assert_eq!(drafts.resume(Some(second)), Some(AgentTaskDraft::default()));
+    assert_eq!(drafts.resume(Some(first)), Some(typed));
+}

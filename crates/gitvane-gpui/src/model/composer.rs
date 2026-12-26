@@ -320,6 +320,12 @@ impl ComposerModel {
             && self.author_email.is_empty()
     }
 
+    pub fn holds_text(&self) -> bool {
+        [&self.summary, &self.description, &self.author_name, &self.author_email]
+            .iter()
+            .any(|text| !text.trim().is_empty())
+    }
+
     fn draft(&self) -> Self {
         Self { field: ComposerField::Summary, ..self.clone() }
     }
@@ -374,6 +380,14 @@ pub struct CommitDrafts {
 }
 
 impl CommitDrafts {
+    pub fn holds_text(&self) -> bool {
+        self.drafts.values().any(ComposerModel::holds_text)
+    }
+
+    pub fn clear(&mut self) {
+        self.drafts.clear();
+    }
+
     pub fn take(&mut self, path: &Path) -> Option<ComposerModel> {
         self.drafts.remove(path)
     }

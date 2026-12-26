@@ -261,7 +261,7 @@ pub use agent_start_question::{
 };
 pub use agent_task_draft::{
     AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,
-    TASK_KINDS, TaskBase, TaskField, TaskKind, TaskKindOption, TaskSubmission,
+    TASK_KINDS, TaskBase, TaskDrafts, TaskField, TaskKind, TaskKindOption, TaskSubmission,
 };
 pub use ai_help_flow::{AskPhase, AskRun, AskStep};
 pub use ai_help_form::{

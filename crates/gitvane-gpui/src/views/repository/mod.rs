@@ -985,6 +985,15 @@ impl RepositoryView {
         clear
     }
 
+    pub fn composer_holds_text(&self) -> bool {
+        self.composer.holds_text()
+    }
+
+    pub fn discard_typed_text(&mut self) {
+        self.composer = ComposerModel::default();
+        self.issues.discard_comment_drafts();
+    }
+
     pub(super) fn unsent_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.confirming_discard.then(|| {
             let work = UnsavedWork::of_bar(self.repository_pull_requests.bar());

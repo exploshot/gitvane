@@ -435,3 +435,23 @@ fn a_long_conflicting_lines_text_ends_inside_the_buttons_padding() {
         line_button.right()
     );
 }
+
+#[test]
+fn a_changed_file_keeps_unchanged_hunk_choices_and_is_named() {
+    let conflict = |second_theirs: &[u8]| {
+        fixture_conflict(
+            vec![hunk(b"FIRST\n", b"THEIRS_FIRST\n"), hunk(b"SECOND\n", second_theirs)],
+            b"before\nFIRST\nbetween\nSECOND\nafter\n",
+            vec![(1, 2), (3, 4)],
+        )
+    };
+    let mut model = model_of(conflict(b"THEIRS_SECOND\n"));
+    assert!(model.choose_hunk(0, HunkChoice::Side(ConflictSide::Theirs)));
+    assert!(model.choose_hunk(1, HunkChoice::Side(ConflictSide::Theirs)));
+    let mut changed = conflict(b"REWRITTEN\n");
+    changed.workdir_oid = Some("changed".to_owned());
+    let mut reread = model_of(changed);
+    assert_eq!(reread.carry_choices(&model), vec!["file.txt".to_owned()]);
+    let text = reread.selected().unwrap().editor.as_ref().unwrap().text();
+    assert!(text.contains("THEIRS_FIRST") && !text.contains("REWRITTEN"));
+}

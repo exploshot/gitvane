@@ -928,6 +928,12 @@ impl RepositoryView {
                     if !view.operations.finish_conflicts_load(epoch, scope, &conflicts) {
                         return;
                     }
+                    for path in view.operations.take_lost_choices() {
+                        let detail = copy::conflict_choices_lost(&path);
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push(copy::CONFLICT_CHOICES_LOST, Some(detail), cx)
+                        });
+                    }
                     view.dismiss_commit_card(cx);
                     view.settle_hover(None, cx);
                 }

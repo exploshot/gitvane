@@ -60,6 +60,7 @@ impl AppShell {
     }
 
     pub(super) fn open_source_dialog(&mut self, kind: SourceKind, cx: &mut Context<Self>) {
+        self.park_clone_address();
         self.return_to_clone = false;
         self.sessions_error_reported = false;
         let mut seed = None;
@@ -75,6 +76,7 @@ impl AppShell {
             form.preselect(recent);
         }
         if kind == SourceKind::Clone {
+            form.set_text(SourceField::Url, std::mem::take(&mut self.clone_address));
             match default_clone_folder(self.last_clone_folder.as_deref()) {
                 Ok(folder) => form.set_text(SourceField::Destination, folder),
                 Err(error) => self.report(copy::CLONE_TITLE, error, cx),
@@ -251,7 +253,21 @@ impl AppShell {
         }
     }
 
+    fn park_clone_address(&mut self) {
+        if let Some(form) = self.source_dialog.as_ref()
+            && form.kind() == SourceKind::Clone
+        {
+            form.text(SourceField::Url).clone_into(&mut self.clone_address);
+        }
+    }
+
+    fn cancel_source_dialog(&mut self) {
+        self.source_dialog = None;
+        self.return_to_clone = false;
+    }
+
     pub(super) fn close_source_dialog(&mut self) {
+        self.park_clone_address();
         self.source_dialog = None;
         self.return_to_clone = false;
     }
@@ -483,7 +499,7 @@ impl AppShell {
             }
             SourceDialogAction::Submit => self.submit_source(cx),
             SourceDialogAction::Enter => self.source_enter(cx),
-            SourceDialogAction::Cancel => self.close_source_dialog(),
+            SourceDialogAction::Cancel => self.cancel_source_dialog(),
             SourceDialogAction::SelectHost(index) => self.select_host(index, cx),
             SourceDialogAction::EnterManual => {
                 if let Some(form) = self.source_dialog.as_mut() {

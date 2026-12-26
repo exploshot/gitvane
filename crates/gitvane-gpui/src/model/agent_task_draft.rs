@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::copy;
@@ -264,5 +265,28 @@ impl AgentTaskDraft {
             base_branch: self.base_branch.clone(),
             account: self.account.clone(),
         })
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct TaskDrafts {
+    kept: HashMap<PathBuf, AgentTaskDraft>,
+}
+
+impl TaskDrafts {
+    pub fn keep(&mut self, repository: Option<&Path>, draft: Option<AgentTaskDraft>) {
+        if let (Some(repository), Some(mut draft)) = (repository, draft)
+            && !draft.pending
+            && draft.fields.iter().any(|field| !field.trim().is_empty())
+        {
+            draft.branch_menu = false;
+            draft.account_menu = false;
+            self.kept.insert(repository.to_path_buf(), draft);
+        }
+    }
+
+    pub fn resume(&mut self, repository: Option<&Path>) -> Option<AgentTaskDraft> {
+        let kept = repository.and_then(|repository| self.kept.remove(repository));
+        kept.or(Some(AgentTaskDraft::default()))
     }
 }

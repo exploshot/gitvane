@@ -188,7 +188,8 @@ impl Render for AppShell {
                 dismissable_overlay(
                     source_dialog(form, &on_source, &self.clone_target_focus, cx),
                     cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                        this.source_action(SourceDialogAction::Cancel, cx)
+                        this.close_source_dialog();
+                        cx.notify();
                     }),
                 )
                 .trap_focus(&self.source_focus)
@@ -453,6 +454,7 @@ impl Render for AppShell {
             .children(self.dashboard.read(cx).consent())
             .children(palette_overlay)
             .children(source_overlay)
+            .children(self.quit_question(cx))
             .children(self.forge_clone.clone())
             .children(self.spaces.clone())
             .children(self.updates.clone())

@@ -19,9 +19,54 @@ impl AppShell {
         refused
     }
 
+    fn unsent_before_quit(&self, cx: &App) -> UnsavedWork {
+        let views = || self.tabs.tabs().iter().filter_map(OpenRepository::view);
+        let composing = self.drafts.borrow().holds_text()
+            || views().any(|view| view.read(cx).composer_holds_text());
+        let issue = views()
+            .any(|view| view.read(cx).issues.holds_comment_draft())
+            .then_some(copy::REVIEW_UNSENT_ISSUE_COMMENT);
+        let panel = self.dashboard.read(cx).pull_request_panel();
+        let panel = panel.into_iter().flat_map(|panel| panel.read(cx).unsent_text());
+        UnsavedWork::of_quit(composing, issue.into_iter().chain(panel).collect())
+    }
+
+    pub(super) fn quit_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.asking_before_quit.then(|| {
+            unsent_confirmation(
+                self.unsent_before_quit(cx).names(),
+                Box::new(cx.listener(|shell, _: &ClickEvent, _, cx| shell.discard_and_quit(cx))),
+                Box::new(cx.listener(|shell, _: &ClickEvent, _, cx| {
+                    shell.asking_before_quit = false;
+                    cx.notify();
+                })),
+            )
+        })
+    }
+
+    fn discard_and_quit(&mut self, cx: &mut Context<Self>) {
+        self.asking_before_quit = false;
+        self.drafts.borrow_mut().clear();
+        let views: Vec<_> =
+            self.tabs.tabs().iter().filter_map(OpenRepository::view).cloned().collect();
+        for view in views {
+            view.update(cx, |view, _| view.discard_typed_text());
+        }
+        if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
+            panel.update(cx, |panel, _| panel.discard_unsent_text());
+        }
+        self.resume_leaving(cx);
+        cx.notify();
+    }
+
     fn quit_refused(&mut self, cx: &mut Context<Self>) -> bool {
         let open = self.tabs.tabs().len();
-        let refused = (0..open).any(|index| self.keeps_open_work(index, cx));
+        let mut refused = (0..open).any(|index| self.keeps_open_work(index, cx));
+        if !refused {
+            self.asking_before_quit = !self.unsent_before_quit(cx).is_empty();
+            refused = self.asking_before_quit;
+            cx.notify();
+        }
         if refused {
             self.leaving = Some(Leaving::Quit);
         }

@@ -870,6 +870,14 @@ fn ensure_same_worktree(repo: &Repository, entry: &DiscardEntry) -> Result<(), E
     }
 }
 
+pub(crate) fn is_kept(repo: &Repository, id: &str) -> Result<bool, Error> {
+    match repo.find_reference(&discard_ref_name(id)) {
+        Ok(_) => Ok(true),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
+        Err(error) => Err(git_error(error)),
+    }
+}
+
 pub fn list_discards(repo_path: &str) -> Result<DiscardListing, Error> {
     let repo = open_repository(repo_path)?;
     let identity = worktree_identity(&repo);

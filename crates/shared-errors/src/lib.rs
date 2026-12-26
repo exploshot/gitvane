@@ -5,7 +5,7 @@ pub use credential_helper::{AccessRefusal, CredentialHelperFailure, HelperAnswer
 mod revert_file;
 pub use revert_file::RevertFileRefusal;
 mod undo;
-pub use undo::UndoRejection;
+pub use undo::{UNDO_MAX_STEPS, UNDO_RETENTION_DAYS, UndoRejection, undo_limits};
 mod bisect;
 pub use bisect::BisectRejection;
 mod merge_cleanup;

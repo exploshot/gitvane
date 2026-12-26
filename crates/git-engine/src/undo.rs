@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use git2::{ErrorCode, ObjectType, Oid, Reference, Repository, RepositoryState, Signature};
-use shared_errors::Error;
+use shared_errors::{Error, UNDO_MAX_STEPS, UNDO_RETENTION_DAYS};
 use shared_types::{UndoKind, UndoRefEffect, UndoStep, UndoStepStatus, UndoStepsListing};
 
 use crate::git_environment::GitEnvironmentPolicy;
@@ -25,8 +25,6 @@ const UNDO_FAMILY: &str = "undo";
 const OPERATION: &str = "undo";
 const UNDO_MESSAGE_VERSION: u32 = 1;
 const RECORDING_VERSION: u32 = 2;
-const UNDO_MAX_STEPS: usize = 200;
-const UNDO_RETENTION_DAYS: i64 = 30;
 const UNDO_RETENTION_SECONDS: i64 = UNDO_RETENTION_DAYS * 24 * 60 * 60;
 const MILLIS_PER_SECOND: i64 = 1_000;
 const SIGNATURE_NAME: &str = "gitvane";
@@ -73,6 +71,8 @@ struct UndoMessage {
     stash_entry: Option<StashRecord>,
     #[serde(default)]
     changed_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    discard_id: Option<String>,
     #[serde(default)]
     branch_config_before: Option<Vec<BranchConfig>>,
     #[serde(default)]
@@ -116,6 +116,7 @@ pub struct UndoScope {
 
 // NGG-4364
 pub struct PendingUndo {
+    pub discard_id: Option<String>,
     recording_version: u32,
     ref_name: String,
     entry_id: String,
@@ -610,6 +611,7 @@ pub fn begin_undo(
             None => return Err(invalid(MALFORMED_MANIFEST)),
         };
         return Ok(Some(PendingUndo {
+            discard_id: message.discard_id,
             recording_version: message.recording_version,
             ref_name,
             entry_id,
@@ -654,6 +656,7 @@ pub fn begin_undo(
         stash_records: stash_records.clone(),
         stash_entry: None,
         changed_at_ms: created_at_ms,
+        discard_id: None,
         branch_config_before: branch_config_before.clone(),
         branch_config_after: None,
         version: UNDO_MESSAGE_VERSION,
@@ -678,6 +681,7 @@ pub fn begin_undo(
     let entry_id = oid.to_string();
     tidy_and_evict(&mut repo, &identity, environment, &BTreeSet::from([entry_id.clone()]));
     Ok(Some(PendingUndo {
+        discard_id: None,
         recording_version: RECORDING_VERSION,
         ref_name,
         entry_id,
@@ -763,6 +767,7 @@ pub fn finish_undo(
         stash_entry,
         pop_after,
         changed_at_ms: next_timestamp(&repo)?,
+        discard_id: pending.discard_id,
         branch_config_before: pending.branch_config_before.clone(),
         branch_config_after: Some(branch_configs(
             &repo,

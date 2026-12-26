@@ -1,4 +1,4 @@
-use shared_errors::UndoRejection;
+use shared_errors::{UndoRejection, undo_limits};
 use shared_types::{UndoKind, UndoOutcome, UndoStep, text_safety::sanitize};
 
 pub const UNDO_LABEL: &str = "Undo";
@@ -11,6 +11,7 @@ pub const UNDO_JOB: &str = "Undoing Git step";
 pub const REDO_JOB: &str = "Redoing Git step";
 pub const UNDO_FAILED: &str = "Could not undo the Git step.";
 pub const REDO_FAILED: &str = "Could not redo the Git step.";
+pub const REDO_ENDS_NOTE: &str = "The next change ends Redo.";
 pub const UNDO_FILES_WARNING: &str =
     "This step may change files and the index. Other local changes are kept.";
 pub const UNDO_REMOTE_NOTE: &str = "These branches contained the commits at the last fetch. The commits stay there. Your branch may be behind. This does not push.";
@@ -72,13 +73,35 @@ pub fn undo_result(outcome: &UndoOutcome, redo: bool) -> String {
     text
 }
 
+fn ref_name(name: &str) -> String {
+    if let Some(branch) = name.strip_prefix("refs/heads/") {
+        format!("Branch {branch}")
+    } else if let Some(tag) = name.strip_prefix("refs/tags/") {
+        format!("Tag {tag}")
+    } else {
+        name.to_owned()
+    }
+}
+
+fn ref_moved(name: &str, actual: Option<&str>) -> String {
+    let now = match actual {
+        None => "was deleted".to_owned(),
+        Some(target) if target.starts_with("refs/") => format!("is now on {}", ref_name(target)),
+        Some(oid) => format!("now points at {}", crate::model::short_oid(oid)),
+    };
+    format!(
+        "{} {now} since this step. Nothing changed; to go back, set it by hand in the history.",
+        ref_name(name)
+    )
+}
+
 pub fn undo_rejection(reason: &UndoRejection) -> String {
     let text = match reason {
-        UndoRejection::NothingToUndo => "There is nothing to undo.".to_owned(),
-        UndoRejection::NothingToRedo => "There is nothing to redo.".to_owned(),
-        UndoRejection::RefMoved { name, .. } => {
-            format!("{name} moved since this step. Nothing changed.")
+        UndoRejection::NothingToUndo => {
+            format!("There is nothing to undo ({}).", undo_limits())
         }
+        UndoRejection::NothingToRedo => "There is nothing to redo.".to_owned(),
+        UndoRejection::RefMoved { name, actual, .. } => ref_moved(name, actual.as_deref()),
         UndoRejection::OperationInProgress => UNDO_OPERATION_IN_PROGRESS.to_owned(),
         UndoRejection::LocalChanges { paths, total } => {
             format!("Local changes block this step ({total} paths): {}.", paths.join(", "))

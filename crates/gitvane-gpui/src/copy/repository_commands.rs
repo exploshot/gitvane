@@ -193,7 +193,8 @@ pub const REJECTED_PUSH_OVERWRITE: &str = "Overwrite the remote branch";
 
 pub fn rejected_push_count(remote: &str, branch: &str, total: usize, lost: usize) -> String {
     format!(
-        "{remote}/{branch} has {} that you do not have. {} will be lost on the remote.",
+        "{remote}/{branch} has {} that you do not have. {} will be lost on the remote, \
+         which cannot be undone here.",
         super::plural(total, "commit", "commits"),
         super::plural(lost, "commit", "commits")
     )

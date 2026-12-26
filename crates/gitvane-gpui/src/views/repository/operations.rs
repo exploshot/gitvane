@@ -650,6 +650,11 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| match outcome {
                     Ok(results) => {
+                        if let [MutationOperation::DeleteTag { name }] = retry_operations.as_slice()
+                            && let [MutationResult::DeleteTag(object)] = results.as_slice()
+                        {
+                            view.find_tag_at_remotes(name, object, cx);
+                        }
                         let integrated = results.iter().any(|result| {
                             matches!(
                                 result,

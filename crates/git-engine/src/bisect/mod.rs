@@ -138,6 +138,29 @@ pub fn validate_bisect_run_worktree(
     Ok(())
 }
 
+const RUN_MARK_FILE: &str = "gitvane-bisect-run";
+
+fn run_mark(worktree_path: &str) -> Result<std::path::PathBuf, Error> {
+    let linked = crate::repository::open_admitted_linked_worktree(
+        Path::new(worktree_path),
+        OWNERSHIP_OPERATION,
+    )?;
+    Ok(linked.path().join(RUN_MARK_FILE))
+}
+
+pub fn mark_bisect_run(worktree_path: &str) -> Result<(), Error> {
+    std::fs::write(run_mark(worktree_path)?, [])
+        .map_err(|error| Error::Git { operation: OWNERSHIP_OPERATION, detail: error.to_string() })
+}
+
+pub fn take_bisect_run_mark(worktree_path: &str) -> Result<bool, Error> {
+    match std::fs::remove_file(run_mark(worktree_path)?) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(Error::Git { operation: OWNERSHIP_OPERATION, detail: error.to_string() }),
+    }
+}
+
 fn require_same_repository(
     repo_path: &str,
     linked: &Repository,

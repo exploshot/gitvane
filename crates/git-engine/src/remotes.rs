@@ -2227,8 +2227,7 @@ pub fn remote_tip(
 ) -> Result<String, Error> {
     let repo = crate::caller_config::open(repo_path, environment)?;
     let remote_name = validated_remote_name(remote_name)?;
-    let branch_name = validated_branch_name(branch_name)?;
-    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
+    let (branch_ref, _) = deletion_target(branch_name)?;
     let effective_url =
         effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Push)?;
     let context =

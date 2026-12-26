@@ -8,6 +8,7 @@ use crate::model::{
 };
 use crate::organisms::discard_confirmation;
 use crate::runtime::bisect::BisectRunEvent;
+use crate::runtime::is_remote_path;
 
 use super::*;
 
@@ -39,6 +40,19 @@ impl RepositoryView {
     pub(super) fn sync_bisect(&mut self, data: &RepositoryData, cx: &mut Context<Self>) {
         let open_path = self.path.to_string_lossy();
         let primary = primary_bisect(&data.bisect_states, &open_path);
+        if let Some((state, _)) = primary
+            && !is_remote_path(&self.path)
+            && self.bisect.first_load_of(&state.worktree_path)
+        {
+            let taking = self.runtime.take_interrupted_bisect_run(state.worktree_path.clone());
+            self.spawn_tracked(None, taking, cx, |view, outcome, cx| match outcome {
+                Ok(true) => view.warn(copy::BISECT_RUN_INTERRUPTED, None, cx),
+                Ok(false) => {}
+                Err(error) => {
+                    view.report_operation_error(copy::BISECT_RUN_ACCESS_FAILED, &error, cx)
+                }
+            });
+        }
         let state = primary.map(|(state, _)| state);
         if let Some((generation, query)) = self.bisect.possible_range.refresh(state) {
             self.load_possible_bisect_commits(query, generation, cx);
@@ -469,7 +483,11 @@ impl RepositoryView {
                 },
                 pull_requests: self.bisect.pull_requests.as_ref(),
                 revert_target: self.bisect.revert_target(&result),
-                revert_confirm: self.bisect.revert_confirm.as_deref(),
+                revert_confirm: self
+                    .bisect
+                    .revert_confirm
+                    .as_ref()
+                    .map(|(sha, (_, branch))| (sha.as_str(), branch.as_deref())),
                 tested_scroll: &self.bisect_tested_scroll,
                 candidate_scroll: &self.bisect_result_modal.scroll,
                 focus: &self.bisect_result_modal.focus,
@@ -527,7 +545,11 @@ impl RepositoryView {
         match parents {
             Some(0) => self.warn(OperationRefusal::RootCommit.line(), None, cx),
             Some(1) => {
-                self.bisect.revert_confirm = Some(sha);
+                let RepositoryState::Ready(data) = &self.state else {
+                    return;
+                };
+                let head = (data.head_oid(&self.path), data.current_branch().map(str::to_owned));
+                self.bisect.revert_confirm = Some((sha, head));
                 cx.notify();
             }
             Some(_) => self.warn(OperationRefusal::ActionUnsupported.line(), None, cx),
@@ -536,7 +558,7 @@ impl RepositoryView {
     }
 
     pub(super) fn bisect_revert_confirm(&mut self, cx: &mut Context<Self>) {
-        let Some(sha) = self.bisect.revert_confirm.take() else {
+        let Some((sha, head)) = self.bisect.revert_confirm.take() else {
             return;
         };
         self.bisect.close_result();
@@ -544,6 +566,7 @@ impl RepositoryView {
             OperationPlan {
                 operations: vec![MutationOperation::RevertCommit {
                     request: RevertRequest { commit_oid: sha, mainline_parent_index: None },
+                    expected_head: Some(head),
                 }],
                 job: copy::JOB_CONTEXT_REVERT,
                 failure: copy::REVERT_FAILED,

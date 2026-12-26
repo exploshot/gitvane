@@ -136,7 +136,8 @@ pub async fn revert(args: RevertArgs, target: &Target) -> Result<Output, Failure
         return Output::new(REVERT_COMMAND, &result, text);
     }
     if args.abort_on_conflict {
-        let result = target.mutate(MutationOperation::RevertCommit { request }).await?;
+        let result =
+            target.mutate(MutationOperation::RevertCommit { request, expected_head: None }).await?;
         expect_mutation!(&result, RevertCommit(outcome), REVERT_COMMAND);
         let text = views::revert(outcome);
         return Output::new(REVERT_COMMAND, &result, text);

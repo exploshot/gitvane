@@ -1252,6 +1252,7 @@ pub struct RepositoryRuntime {
     run_services: Arc<RunServicesSlot>,
     watches: RepositoryWatchHub,
     lfs_downloads: Arc<LfsDownloads>,
+    pub(crate) runs_ending: Arc<tokio::sync::watch::Sender<bool>>,
 }
 
 pub enum CorpusRefreshEvent {
@@ -1381,6 +1382,7 @@ impl RepositoryRuntime {
             preview: None,
             run_services: Arc::new(RunServicesSlot::default()),
             lfs_downloads: Arc::new(LfsDownloads::new()),
+            runs_ending: Arc::default(),
         }
     }
 

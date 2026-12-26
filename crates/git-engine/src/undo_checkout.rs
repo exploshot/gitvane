@@ -386,7 +386,12 @@ impl Checkout {
         }
         let baseline = repo.find_tree(source).map_err(object_error)?;
         let target = repo.find_tree(destination).map_err(object_error)?;
-        crate::checkout::require_no_folded_names_replaced(repo, Some(target.as_object()), None)?;
+        crate::checkout::require_no_folded_names_replaced(
+            repo,
+            Some(target.as_object()),
+            None,
+            None,
+        )?;
         let mut checkout = CheckoutBuilder::new();
         checkout
             .safe()

@@ -32,6 +32,7 @@ use crate::ref_ledger::DISCARD_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 use crate::reset::diff_paths;
 use crate::sequence_state::{pending_sequence, repository_operation_in_progress};
+use crate::tree_switch::INDEX_STAGES;
 use crate::validation::is_absent;
 use crate::worktree_file::{Durability, Standing, replace};
 
@@ -234,8 +235,8 @@ pub(crate) fn replaced_by_folded_name(
         };
         for file in standing(repo, path)? {
             let relative = Path::new(OsStr::from_bytes(&file));
-            if index.get_path(relative, 0).is_none()
-                && !(path.is_ascii() && is_listed_exactly(repo, relative, &mut listings)?)
+            if !INDEX_STAGES.iter().any(|&stage| index.get_path(relative, stage).is_some())
+                && !is_listed_exactly(repo, relative, &mut listings)?
                 && !renamed.contains(&file_identity(repo, relative)?)
                 && !(file == path && is_unchanged(repo, relative, added.id())?)
             {
@@ -253,12 +254,15 @@ fn tracked_files_removed(
 ) -> Result<BTreeSet<(u64, u64)>, Error> {
     let root = workdir(repo)?;
     let mut removed = BTreeSet::new();
-    for delta in diff.deltas().filter(|delta| delta.status() == Delta::Deleted) {
+    let gone = |status| matches!(status, Delta::Deleted | Delta::Conflicted);
+    for delta in diff.deltas().filter(|delta| gone(delta.status())) {
         let Some(path) = delta.old_file().path_bytes() else {
             continue;
         };
         let relative = Path::new(OsStr::from_bytes(path));
-        let is_tracked = index.get_path(relative, 0).is_some_and(|entry| entry.path == path);
+        let is_tracked = INDEX_STAGES
+            .iter()
+            .any(|&stage| index.get_path(relative, stage).is_some_and(|entry| entry.path == path));
         let stands = occupant(root, relative)?
             .is_some_and(|(found, metadata)| found == relative && !metadata.is_dir());
         if is_tracked && stands {

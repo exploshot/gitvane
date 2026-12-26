@@ -344,3 +344,51 @@ fn a_rebase_never_overwrites_an_untracked_file_that_differs_only_in_case() {
         );
     }
 }
+
+#[test]
+fn an_abort_succeeds_over_a_conflicted_file_with_a_non_ascii_name() {
+    const NAME: &str = "gr\u{fc}n.txt";
+    for rebasing in [false, true] {
+        let fixture = Fixture::new();
+        let root = fixture.path();
+        write_file(root, NAME, "base\n");
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "base"]);
+        git(root, &["checkout", "-qb", "topic"]);
+        write_file(root, NAME, "topic\n");
+        git(root, &["commit", "-qam", "topic"]);
+        git(root, &["checkout", "-q", "main"]);
+        write_file(root, NAME, "main\n");
+        git(root, &["commit", "-qam", "main"]);
+        let path = fixture.path_argument();
+        let topic = git(root, &["rev-parse", "topic"]);
+        let head = git(root, &["rev-parse", "HEAD"]);
+        let environment = git_engine::GitEnvironmentPolicy::ScrubInherited;
+        let policy = git_engine::StructuralPolicy::Disabled;
+
+        let stopped = if rebasing {
+            format!(
+                "{:?}",
+                git_engine::run_native_rebase(&path, &topic, &head, environment, policy)
+            )
+        } else {
+            format!(
+                "{:?}",
+                git_engine::start_merge(&path, "topic", false, None, environment, policy)
+            )
+        };
+        assert!(
+            !git_engine::get_merge_conflicts(&path).expect("conflicts").is_empty(),
+            "{stopped}"
+        );
+
+        let aborted = if rebasing {
+            git_engine::abort_native_rebase(&path, environment).map(drop)
+        } else {
+            git_engine::abort_merge(&path, environment).map(drop)
+        };
+
+        aborted.expect("abort");
+        assert_eq!(std::fs::read_to_string(root.join(NAME)).unwrap(), "main\n");
+    }
+}

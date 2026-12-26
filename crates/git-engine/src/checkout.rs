@@ -3,6 +3,8 @@ use crate::checkout_filters::require_unfiltered_checkout;
 use crate::open_change::OpenChange;
 use crate::ref_transaction::transaction;
 use std::collections::{BTreeSet, HashSet};
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use git2::{
@@ -879,8 +881,18 @@ pub(crate) fn require_no_folded_names_replaced(
     repo: &Repository,
     object: Option<&git2::Object<'_>>,
     index: Option<&Index>,
+    checkout: Option<&CheckoutBuilder<'_>>,
 ) -> Result<(), Error> {
-    let replaced = folded_names_replaced(repo, object, index)?;
+    let mut replaced = folded_names_replaced(repo, object, index)?;
+    if let Some(paths) = checkout.and_then(CheckoutBuilder::literal_paths) {
+        replaced.retain(|file| {
+            let file = Path::new(OsStr::from_bytes(file));
+            paths.iter().any(|written| {
+                let written = Path::new(OsStr::from_bytes(written.as_bytes()));
+                file.starts_with(written) || written.starts_with(file)
+            })
+        });
+    }
     if replaced.is_empty() {
         return Ok(());
     }
@@ -906,7 +918,6 @@ pub(crate) fn safe_checkout(
     };
     crate::promisor::prepare_checkout(repo, environment, &tree)?;
     let _change = OpenChange::begin(CHECKOUT)?;
-    require_no_folded_names_replaced(repo, Some(object), None)?;
     let index = repo.index().map_err(|err| git_err(CHECKOUT, err))?;
     let sparse = crate::status::SparsePatterns::read(repo, &index)?;
     if sparse.is_configured() && !crate::checkout_filters::requires_filters(repo, object)? {

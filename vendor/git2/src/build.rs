@@ -7,8 +7,8 @@ use std::path::Path;
 use std::ptr;
 
 use crate::util::{self, Binding};
-use crate::{panic, raw, Error, FetchOptions, IntoCString, Oid, Repository, Tree};
 use crate::{CheckoutNotificationType, DiffFile, FileMode, Remote};
+use crate::{Error, FetchOptions, IntoCString, Oid, Repository, Tree, panic, raw};
 
 /// A builder struct which is used to build configuration for cloning a new git
 /// repository.
@@ -239,17 +239,10 @@ impl<'cb> RepoBuilder<'cb> {
     pub fn clone(&mut self, url: &str, into: &Path) -> Result<Repository, Error> {
         let mut opts: raw::git_clone_options = unsafe { mem::zeroed() };
         unsafe {
-            try_call!(raw::git_clone_options_init(
-                &mut opts,
-                raw::GIT_CLONE_OPTIONS_VERSION
-            ));
+            try_call!(raw::git_clone_options_init(&mut opts, raw::GIT_CLONE_OPTIONS_VERSION));
         }
         opts.bare = self.bare as c_int;
-        opts.checkout_branch = self
-            .branch
-            .as_ref()
-            .map(|s| s.as_ptr())
-            .unwrap_or(ptr::null());
+        opts.checkout_branch = self.branch.as_ref().map(|s| s.as_ptr()).unwrap_or(ptr::null());
 
         opts.local = match self.clone_local {
             Some(local) => local as raw::git_clone_local_t,
@@ -626,6 +619,13 @@ impl<'cb> CheckoutBuilder<'cb> {
         self
     }
 
+    /// The paths that limit this checkout; `None` when it writes everything
+    /// or matches them as patterns.
+    pub fn literal_paths(&self) -> Option<&[CString]> {
+        let literal = self.checkout_opts & raw::GIT_CHECKOUT_DISABLE_PATHSPEC_MATCH as u32 != 0;
+        (literal && !self.paths.is_empty()).then_some(self.paths.as_slice())
+    }
+
     /// Copies the options as a dry run; `None` when they already are one.
     pub fn checkout_probe(&self) -> Option<CheckoutBuilder<'_>> {
         if self.checkout_opts & raw::GIT_CHECKOUT_DRY_RUN as u32 != 0 {
@@ -723,11 +723,7 @@ extern "C" fn progress_cb(
         } else {
             Some(util::bytes2path(unsafe { CStr::from_ptr(path) }.to_bytes()))
         };
-        if callback(path, completed as usize, total as usize) {
-            0
-        } else {
-            raw::GIT_EUSER
-        }
+        if callback(path, completed as usize, total as usize) { 0 } else { raw::GIT_EUSER }
     })
     .unwrap_or(-1)
 }
@@ -753,31 +749,18 @@ extern "C" fn notify_cb(
             Some(util::bytes2path(unsafe { CStr::from_ptr(path) }.to_bytes()))
         };
 
-        let baseline = if baseline.is_null() {
-            None
-        } else {
-            Some(unsafe { DiffFile::from_raw(baseline) })
-        };
+        let baseline =
+            if baseline.is_null() { None } else { Some(unsafe { DiffFile::from_raw(baseline) }) };
 
-        let target = if target.is_null() {
-            None
-        } else {
-            Some(unsafe { DiffFile::from_raw(target) })
-        };
+        let target =
+            if target.is_null() { None } else { Some(unsafe { DiffFile::from_raw(target) }) };
 
-        let workdir = if workdir.is_null() {
-            None
-        } else {
-            Some(unsafe { DiffFile::from_raw(workdir) })
-        };
+        let workdir =
+            if workdir.is_null() { None } else { Some(unsafe { DiffFile::from_raw(workdir) }) };
 
         let why = CheckoutNotificationType::from_bits_truncate(why as u32);
         let keep_going = callback(why, path, baseline, target, workdir);
-        if keep_going {
-            0
-        } else {
-            -1
-        }
+        if keep_going { 0 } else { -1 }
     })
     .unwrap_or(-1)
 }
@@ -793,10 +776,7 @@ impl Default for TreeUpdateBuilder {
 impl TreeUpdateBuilder {
     /// Create a new empty series of updates.
     pub fn new() -> Self {
-        Self {
-            updates: Vec::new(),
-            paths: Vec::new(),
-        }
+        Self { updates: Vec::new(), paths: Vec::new() }
     }
 
     /// Add an update removing the specified `path` from a tree.
@@ -858,7 +838,7 @@ impl TreeUpdateBuilder {
 mod tests {
     use super::{CheckoutBuilder, RepoBuilder, TreeUpdateBuilder};
     use crate::util::Binding;
-    use crate::{raw, CheckoutNotificationType, FileMode, Repository};
+    use crate::{CheckoutNotificationType, FileMode, Repository, raw};
     use std::fs;
     use std::path::Path;
     use tempfile::TempDir;
@@ -876,10 +856,7 @@ mod tests {
         let url = if cfg!(unix) {
             format!("file://{}/bare", td.path().display())
         } else {
-            format!(
-                "file:///{}/bare",
-                td.path().display().to_string().replace("\\", "/")
-            )
+            format!("file:///{}/bare", td.path().display().to_string().replace("\\", "/"))
         };
 
         let dst = td.path().join("foo");
@@ -951,16 +928,11 @@ mod tests {
 
             let tree = repo.find_tree(id).unwrap();
             let sig = repo.signature().unwrap();
-            repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
-                .unwrap();
+            repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[]).unwrap();
         }
 
         let repo = Repository::open_bare(td.path().join(".git")).unwrap();
-        let tree = repo
-            .revparse_single("main")
-            .unwrap()
-            .peel_to_tree()
-            .unwrap();
+        let tree = repo.revparse_single("main").unwrap().peel_to_tree().unwrap();
         let mut index = repo.index().unwrap();
         index.read_tree(&tree).unwrap();
 
@@ -973,8 +945,7 @@ mod tests {
             assert!(workdir.is_none());
             true
         });
-        repo.checkout_index(Some(&mut index), Some(&mut checkout_opts))
-            .unwrap();
+        repo.checkout_index(Some(&mut index), Some(&mut checkout_opts)).unwrap();
     }
 
     #[test]
@@ -985,9 +956,7 @@ mod tests {
         fs::write(&foo, "changed").unwrap();
 
         let mut opts = CheckoutBuilder::new();
-        opts.force()
-            .notify_on(CheckoutNotificationType::all())
-            .notify(|_, _, _, _, _| false);
+        opts.force().notify_on(CheckoutNotificationType::all()).notify(|_, _, _, _, _| false);
         assert!(repo.checkout_head(Some(&mut opts)).is_err());
         assert_eq!(fs::read_to_string(&foo).unwrap(), "changed");
     }
@@ -1000,9 +969,7 @@ mod tests {
 
         let mut called = false;
         let mut opts = CheckoutBuilder::new();
-        opts.target_dir(cd.path())
-            .force()
-            .progress(|_, _, _| called = true);
+        opts.target_dir(cd.path()).force().progress(|_, _, _| called = true);
         // A builder without callbacks, standing in for a payload `opts` already holds.
         let mut other = CheckoutBuilder::new();
         unsafe {
@@ -1032,13 +999,10 @@ mod tests {
         let mut progress = CheckoutBuilder::new();
         progress.force().progress(|_, _, _| progressed = true);
         let mut notify = CheckoutBuilder::new();
-        notify
-            .force()
-            .notify_on(CheckoutNotificationType::all())
-            .notify(|_, _, _, _, _| {
-                notified = true;
-                true
-            });
+        notify.force().notify_on(CheckoutNotificationType::all()).notify(|_, _, _, _, _| {
+            notified = true;
+            true
+        });
         // Each builder installs one callback on the same options.
         unsafe {
             let mut raw_opts = std::mem::zeroed();
@@ -1063,11 +1027,9 @@ mod tests {
 
         let mut calls = Vec::new();
         let mut opts = CheckoutBuilder::new();
-        opts.target_dir(cd.path())
-            .force()
-            .progress(|path, completed, total| {
-                calls.push((path.map(Path::to_path_buf), completed, total));
-            });
+        opts.target_dir(cd.path()).force().progress(|path, completed, total| {
+            calls.push((path.map(Path::to_path_buf), completed, total));
+        });
         t!(repo.checkout_head(Some(&mut opts)));
         drop(opts);
 

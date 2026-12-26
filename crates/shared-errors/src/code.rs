@@ -265,6 +265,8 @@ define_error_codes! {
     Error::Multiplan { reason: MultiplanRejection::InvalidClock } => "multiplan_invalid_clock", InvalidInput,
     Error::ModelProviderLoginUnavailable => "model_provider_login_unavailable", Unavailable,
     Error::ModelProviderLoginFailed => "model_provider_login_failed", Unavailable,
+    Error::ModelProviderLoginRejected { .. } => "model_provider_login_rejected", Unavailable,
+    Error::ModelProviderLoginTimedOut => "model_provider_login_timed_out", Unavailable,
     Error::ModelProviderLoginBusy => "model_provider_login_busy", Busy,
     Error::ModelProviderLoginCancelled => "model_provider_login_cancelled", Refused,
     Error::ModelProviderLoginBrowserUnavailable => "model_provider_login_browser_unavailable", Unavailable,

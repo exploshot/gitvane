@@ -56,6 +56,11 @@ const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 const CODEX_HOME: &str = "CODEX_HOME";
 const LOGIN_OUTPUT_LIMIT: usize = 65_536;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
+const LOGIN_OUTPUT_DRAIN: Duration = Duration::from_secs(2);
+const LOGIN_REFUSAL_PREFIXES: [&str; 2] = ["Login failed: ", "Error logging in: "];
+const LOGIN_REFUSAL_LIMIT: usize = 200;
+const LOGIN_REFUSAL_WORD_LIMIT: usize = 40;
+const LINK_MARKER: &str = "://";
 const LOGIN_CODE_QUEUE: usize = 1;
 const LOGIN_CREDENTIAL_POLL: Duration = Duration::from_secs(1);
 const LOGIN_BROWSER_MESSAGE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -873,6 +878,7 @@ pub fn login_environment(
     let path =
         std::env::join_paths(std::iter::once(directory.to_path_buf()).chain(cli_launch_paths()?))
             .map_err(|_| Error::ModelProviderLoginUnavailable)?;
+    let path = agents::path_with_keychain_stand_in(profile, &path)?;
     let profile = profile.as_os_str().to_os_string();
     let mut environment = vec![
         (OsString::from("PATH"), path),
@@ -1406,8 +1412,39 @@ fn remove_incomplete_profile(
     Err(login_error())
 }
 
+fn keep_login_output(captured: &mut String, chunk: &[u8]) {
+    let remaining = LOGIN_OUTPUT_LIMIT.saturating_sub(captured.len());
+    captured.push_str(&String::from_utf8_lossy(&chunk[..chunk.len().min(remaining)]));
+}
+
+fn login_refusal(captured: &str, exit: std::process::ExitStatus) -> Error {
+    let said = captured.lines().rev().find_map(|line| {
+        LOGIN_REFUSAL_PREFIXES
+            .iter()
+            .find_map(|prefix| line.split_once(prefix).map(|(_, said)| said))
+    });
+    let detail = match said {
+        Some(said) => said
+            .split_whitespace()
+            .filter(|word| !word.contains(LINK_MARKER) && word.len() <= LOGIN_REFUSAL_WORD_LIMIT)
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .filter(|character| !character.is_control())
+            .take(LOGIN_REFUSAL_LIMIT)
+            .collect(),
+        None => exit.to_string(),
+    };
+    Error::ModelProviderLoginRejected { detail }
+}
+
 pub fn login_failure(status: &ModelProviderLoginStatus) -> Error {
-    if let Some(error @ Error::MicroVmRefused { .. }) = &status.failure {
+    if let Some(
+        error @ (Error::MicroVmRefused { .. }
+        | Error::ModelProviderLoginRejected { .. }
+        | Error::ModelProviderLoginTimedOut),
+    ) = &status.failure
+    {
         return error.clone();
     }
     match status.code.as_deref() {
@@ -1587,14 +1624,13 @@ async fn run_login(
                 }
             }
             _ = &mut deadline => {
-                return Err(login_error());
+                return Err(Error::ModelProviderLoginTimedOut);
             }
             chunk = output.recv(), if output_open && child_running => {
                 if let Some(chunk) = chunk {
                     let chunk = chunk?;
                     if captured.len() < LOGIN_OUTPUT_LIMIT {
-                        let remaining = LOGIN_OUTPUT_LIMIT - captured.len();
-                        captured.push_str(&String::from_utf8_lossy(&chunk[..chunk.len().min(remaining)]));
+                        keep_login_output(&mut captured, &chunk);
                         if !browser_attempted {
                             match classify_login_output(tool, &captured) {
                                 LoginOutput::Open(url) => {
@@ -1613,8 +1649,17 @@ async fn run_login(
                 }
             }
             exit = child.wait(), if child_running => {
-                if !exit.map_err(|_| login_error())?.success() {
-                    return Err(login_error());
+                let exit = exit.map_err(|_| login_error())?;
+                if !exit.success() {
+                    let drained = tokio::time::timeout(LOGIN_OUTPUT_DRAIN, async {
+                        while let Some(Ok(chunk)) = output.recv().await {
+                            keep_login_output(&mut captured, &chunk);
+                        }
+                    });
+                    if drained.await.is_err() {
+                        eprintln!("model provider login output stayed open after it ended");
+                    }
+                    return Err(login_refusal(&captured, exit));
                 }
                 return Ok(LoginExit::SignedIn);
             }

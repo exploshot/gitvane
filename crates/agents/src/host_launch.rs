@@ -124,6 +124,7 @@ impl HostKeyRunCredential {
     }
 }
 
+const PATH_ENV: &str = "PATH";
 const HOST_ENVIRONMENT_PASSTHROUGH: &[&str] =
     &[CLAUDE_CONFIG_DIR_KEY, CODEX_HOME_KEY, STAGED_CONFLICT_BUNDLE_PATH_ENV];
 
@@ -179,6 +180,13 @@ pub async fn host_cli_environment(
         .filter(|(key, _)| HOST_ENVIRONMENT_PASSTHROUGH.contains(&key.as_str()))
     {
         environment.push((OsString::from(key.as_str()), OsString::from(value.as_str())));
+    }
+    if let Some((_, profile)) =
+        spec.environment.iter().find(|(key, _)| key == CLAUDE_CONFIG_DIR_KEY)
+    {
+        for (_, path) in environment.iter_mut().filter(|(key, _)| key == PATH_ENV) {
+            *path = crate::path_with_keychain_stand_in(Path::new(profile.as_str()), path)?;
+        }
     }
     environment.push((
         OsString::from(GIT_DIR_ENV),

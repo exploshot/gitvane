@@ -70,11 +70,13 @@ fn codex_browser_url_stays_on_openai_hosts() {
 
 #[test]
 fn login_environment_contains_only_path_profile_and_browser_handoff_values() {
-    let profile = Path::new("/tmp/model-provider-profiles/account-1");
+    let root = tempfile::tempdir().expect("profile root");
+    let profile = &root.path().join("account-1");
     let browser_helper = std::env::current_exe().expect("helper");
     let browser_socket = profile.join("browser/socket");
     let discovered_paths = cli_search_paths().expect("CLI search paths");
-    let mut expected_path = vec![Path::new("/bin").to_path_buf()];
+    let mut expected_path =
+        vec![root.path().join(".keychain-stand-in"), Path::new("/bin").to_path_buf()];
     expected_path.extend(discovered_paths);
     for (tool, config_key) in
         [(AccountToolKind::ClaudeCode, "CLAUDE_CONFIG_DIR"), (AccountToolKind::Codex, "CODEX_HOME")]
@@ -112,6 +114,26 @@ fn login_environment_contains_only_path_profile_and_browser_handoff_values() {
             }
         }
     }
+}
+
+#[test]
+fn a_sign_in_cannot_reach_the_keychain() {
+    let root = tempfile::tempdir().expect("profile root");
+    let environment = login_environment(
+        AccountToolKind::ClaudeCode,
+        &root.path().join("account-1"),
+        Path::new("/bin/sh"),
+        &root.path().join("socket"),
+        &std::env::current_exe().expect("helper"),
+    )
+    .expect("login environment");
+    let path = environment.iter().find(|(key, _)| key == "PATH").expect("PATH");
+    let first = std::env::split_paths(&path.1).next().expect("first directory");
+    let answer = std::process::Command::new(first.join("security"))
+        .args(["find-generic-password", "-s", "Claude Code-credentials"])
+        .status()
+        .expect("the stand-in answers");
+    assert_eq!(answer.code(), Some(44));
 }
 
 #[test]

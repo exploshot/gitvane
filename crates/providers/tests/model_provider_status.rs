@@ -19,13 +19,20 @@ fn endpoint_probe_only_accepts_https_loopback_authorities() {
 
 #[test]
 fn terminal_login_commands_use_the_selected_profile() {
-    let profile = Path::new("/tmp/model provider's profile");
-    assert_eq!(
-        terminal_login_command(AccountToolKind::ClaudeCode, profile).expect("terminal command"),
-        "/usr/bin/env -i PATH=\"$PATH\" HOME='/tmp/model provider'\\''s profile' XDG_CONFIG_HOME='/tmp/model provider'\\''s profile' CLAUDE_CONFIG_DIR='/tmp/model provider'\\''s profile' claude auth login"
-    );
-    assert_eq!(
-        terminal_login_command(AccountToolKind::Codex, profile).expect("terminal command"),
-        "/usr/bin/env -i PATH=\"$PATH\" HOME='/tmp/model provider'\\''s profile' XDG_CONFIG_HOME='/tmp/model provider'\\''s profile' CODEX_HOME='/tmp/model provider'\\''s profile' codex login"
-    );
+    let root = tempfile::tempdir().expect("profile root");
+    let profile = root.path().join("model provider's profile");
+    let quoted = |path: &Path| format!("'{}'", path.display().to_string().replace('\'', "'\\''"));
+    let stand_in = quoted(&root.path().join(".keychain-stand-in"));
+    let home = quoted(&profile);
+    for (tool, key, program) in [
+        (AccountToolKind::ClaudeCode, "CLAUDE_CONFIG_DIR", "claude auth login"),
+        (AccountToolKind::Codex, "CODEX_HOME", "codex login"),
+    ] {
+        assert_eq!(
+            terminal_login_command(tool, &profile).expect("terminal command"),
+            format!(
+                "/usr/bin/env -i PATH={stand_in}:\"$PATH\" HOME={home} XDG_CONFIG_HOME={home} {key}={home} {program}"
+            )
+        );
+    }
 }

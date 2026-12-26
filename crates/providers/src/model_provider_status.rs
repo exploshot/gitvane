@@ -15,7 +15,6 @@ const CODEX_CONFIG_DIRECTORY: &str = "CODEX_HOME";
 const CLAUDE_PROGRAM: &str = "claude";
 const CODEX_PROGRAM: &str = "codex";
 const ENV_EXECUTABLE: &str = "/usr/bin/env";
-const TERMINAL_PATH: &str = "PATH=\"$PATH\"";
 const MODEL_PROVIDER_PROBE_TASK_FAILED: &str = "model provider probe task failed";
 
 pub async fn next_probe_result(
@@ -41,11 +40,19 @@ fn subscription_command(
 
 pub fn terminal_login_command(tool: AccountToolKind, profile: &Path) -> Result<String> {
     let (environment, program, arguments) = subscription_command(tool)?;
+    let stand_in = agents::keychain_stand_in(profile)?;
+    let stand_in =
+        stand_in.to_str().ok_or(Error::AgentRun { reason: AgentRunError::Persistence })?;
+    let stand_in = quoted(stand_in);
     let profile = profile.to_str().ok_or(Error::AgentRun { reason: AgentRunError::Persistence })?;
-    let escaped = profile.replace('\'', "'\\''");
+    let profile = quoted(profile);
     Ok(format!(
-        "{ENV_EXECUTABLE} -i {TERMINAL_PATH} HOME='{escaped}' XDG_CONFIG_HOME='{escaped}' {environment}='{escaped}' {program} {arguments}"
+        "{ENV_EXECUTABLE} -i PATH={stand_in}:\"$PATH\" HOME={profile} XDG_CONFIG_HOME={profile} {environment}={profile} {program} {arguments}"
     ))
+}
+
+fn quoted(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 pub fn endpoint_allowed(raw: &str) -> bool {

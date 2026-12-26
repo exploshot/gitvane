@@ -82,7 +82,9 @@ actor FixtureConnection: CompanionConnection {
     func repositories() async throws -> [CompanionRepository] { world.repositories }
     func status(repository: String) async throws -> CompanionStatus { world.status(repository) }
     func worktrees(repository: String) async throws -> [CompanionWorktree] { world.worktrees(repository) }
-    func runs(repository: String) async throws -> [CompanionRun] { world.runs[repository] ?? [] }
+    func runs(repository: String) async throws -> CompanionRunList {
+        CompanionRunList(runs: world.runs[repository] ?? [], unknown: 0)
+    }
     func approvals() async throws -> [CompanionApproval] { world.approvals }
 
     func inbox(from: UInt32, refresh: Bool) async throws -> CompanionInbox {

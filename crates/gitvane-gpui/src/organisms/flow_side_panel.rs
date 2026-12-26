@@ -24,7 +24,8 @@ use crate::organisms::{
 };
 use crate::theme;
 use gpui_base::v_flex;
-use shared_types::flow::FlowExecution;
+use shared_types::flow::{FlowExecution, FlowExecutionState};
+use workspace_runtime::flow_execution::{FAILED_STEP_NOTE, resumable};
 
 fn field_rows(rows: Vec<FlowDetailRow>) -> Div {
     layout::column(layout::NORMAL)
@@ -86,7 +87,7 @@ fn run_body(
     now_seconds: i64,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
-    let decisions = allowed_flow_decisions(execution.state)
+    let decisions = allowed_flow_decisions(execution)
         .into_iter()
         .map(|decision| flow_decision_button(&execution.id, execution, decision, on_action));
     v_flex()
@@ -110,6 +111,10 @@ fn run_body(
         .child(section_title(copy::FLOW_STEPS_TITLE))
         .child(run_steps(execution, selected, now_seconds, on_action))
         .child(run_links(execution, on_action))
+        .children(
+            (execution.state == FlowExecutionState::Unavailable && !resumable(execution))
+                .then(|| muted_text(FAILED_STEP_NOTE)),
+        )
         .child(section_title(copy::FLOW_RUN_EVENTS_TITLE))
         .children(execution_output_lines(execution, now_seconds).into_iter().map(muted_text))
         .child(layout::wrap(layout::NORMAL).items_center().children(decisions).child(text_action(

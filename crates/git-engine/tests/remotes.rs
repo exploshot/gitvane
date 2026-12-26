@@ -517,6 +517,11 @@ fn a_tag_push_sends_the_tag_object_and_reports_it_to_the_hook() {
     let inner = local.find_object(annotated, None).unwrap();
     let nested = annotate("nested", &inner, ANNOTATED_TAG_MESSAGE);
     let light = local.tag_lightweight("light", &commit, false).unwrap();
+    let blob = local.blob(b"only the tag holds this").unwrap();
+    let mut builder = local.treebuilder(None).unwrap();
+    builder.insert("held", blob, 0o100644).unwrap();
+    let tree = local.find_object(builder.write().unwrap(), None).unwrap();
+    let treed = annotate("treed", &tree, ANNOTATED_TAG_MESSAGE);
     let push = |source: String, destination: String, expected: Option<Oid>| {
         let request = PushRefspecRequest {
             source_branch: source,
@@ -534,9 +539,13 @@ fn a_tag_push_sends_the_tag_object_and_reports_it_to_the_hook() {
     };
     let zero = Oid::ZERO_SHA1.to_string();
 
-    for (name, object) in
-        [("annotated", annotated), ("signed", signed), ("nested", nested), ("light", light)]
-    {
+    for (name, object) in [
+        ("annotated", annotated),
+        ("signed", signed),
+        ("nested", nested),
+        ("light", light),
+        ("treed", treed),
+    ] {
         let reference = format!("refs/tags/{name}");
         let outcome = push(reference.clone(), reference.clone(), None).unwrap();
         assert_eq!(outcome.local_oid, object.to_string(), "{name}");
@@ -546,6 +555,8 @@ fn a_tag_push_sends_the_tag_object_and_reports_it_to_the_hook() {
             format!("{reference} {object} {reference} {zero}\n")
         );
     }
+
+    assert!(fixture.remote.find_blob(blob).is_ok());
 
     push(annotated.to_string(), "refs/tags/by-id".to_owned(), None).unwrap();
     assert_eq!(fixture.remote.refname_to_id("refs/tags/by-id").unwrap(), annotated);

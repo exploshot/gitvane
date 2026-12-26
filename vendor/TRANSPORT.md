@@ -181,6 +181,11 @@ A deletion therefore needs the whole working file to match. Applying to the
 working directory refuses to overwrite an ignored file or a file where a parent
 directory is needed.
 
+## push.c
+
+A pushed tag of a tree packs the tree with its content, as git does, not the
+tree object alone.
+
 ## Build
 
 `crates/git-engine/Cargo.toml` enables `vendored-libgit2`, preventing automatic

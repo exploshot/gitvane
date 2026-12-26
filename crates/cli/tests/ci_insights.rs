@@ -238,7 +238,7 @@ fn ci_start_refuses_a_repository_without_commits() {
     git2::Repository::init(directory.path()).expect("repository");
     let output = crate::common::gv_in_isolated(
         directory.path(),
-        ["--json", "ci", "start", "--workflow", "build", "--yes"],
+        ["--json", "ci", "start", "build", "--yes"],
     );
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).expect("gv reply");
     assert!(reply.to_string().contains("No branch is checked out"), "{reply}");

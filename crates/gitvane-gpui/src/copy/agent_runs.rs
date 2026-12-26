@@ -83,7 +83,7 @@ pub fn agent_runs_failure_with_detail(label: &str, detail: &str) -> String {
 }
 
 pub fn agent_runs_cli_exit(code: i32) -> String {
-    format!("Agent CLI exited with code {code}")
+    format!("Agent CLI exited with code {code}. Open the Output tab to see why.")
 }
 
 pub fn agent_runs_runner_exit(code: i32) -> String {
@@ -373,10 +373,13 @@ pub const AGENT_RUN_FAILURE_INBOX: &str = "Inbox delivery failed";
 pub const AGENT_RUN_FAILURE_USER_LAYER: &str = "Layer base incompatible";
 pub const AGENT_RUN_FAILURE_BUNDLE_MISMATCH: &str = "Staged bundle mismatch";
 pub const AGENT_RUN_FAILURE_RUNNER: &str = "Runner failed";
+pub const AGENT_RUN_FAILURE_APP_CLOSED: &str = "The run stopped when GitVane closed. Its log and \
+    changes are kept. Choose Run again to start over.";
 pub const AGENT_RUN_FAILURE_EGRESS_STALLED: &str = "Network egress stalled";
 pub const AGENT_RUN_FAILURE_ATTEMPTS_EXHAUSTED: &str = "Attempts exhausted";
 pub const AGENT_RUN_FAILURE_STOP_UNCONFIRMED: &str = "Stop was not confirmed";
-pub const AGENT_RUN_FAILURE_PERSISTENCE: &str = "Run state could not be saved";
+pub const AGENT_RUN_FAILURE_PERSISTENCE: &str = "GitVane could not read or save the state of \
+    this run. Open the Output tab, then choose Run again.";
 
 pub const AGENT_RUNS_TITLE: &str = "Agents";
 pub const AGENT_RUNS_LOAD_MORE: &str = "Load more";

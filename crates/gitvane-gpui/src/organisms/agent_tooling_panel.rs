@@ -4,7 +4,7 @@ use gpui::{AnyElement, Div, div, px};
 use gpui_base::v_flex;
 use shared_types::agent_tooling::{
     McpServerActivation, McpServerStatus, SavedToolApproval, ToolApprovalScope, ToolCallRecord,
-    ToolDecision, ToolGrantPreviewDecision,
+    ToolDecision, ToolDecisionSource, ToolGrantPreviewDecision,
 };
 
 use super::{consequence_confirmation, scrim_modal};
@@ -202,9 +202,13 @@ fn call_row(call: &ToolCallRecord) -> Div {
     let arguments = digest_line((copy::AGENT_TOOLING_ARGUMENT_DIGEST, call.argument_sha256()));
     let output =
         call.result_sha256().map(|digest| digest_line((copy::AGENT_TOOLING_RESULT_DIGEST, digest)));
+    let unanswered = ToolDecision::Denied { source: ToolDecisionSource::Unanswered };
+    let next =
+        (call.decision() == unanswered).then(|| meta_text(copy::AGENT_TOOLING_UNANSWERED_NEXT));
     v_flex()
         .child(div().type_primary().truncate().child(headline))
         .child(meta_text(detail))
+        .children(next)
         .child(arguments)
         .children(output)
 }

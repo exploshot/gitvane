@@ -1303,7 +1303,7 @@ fn fetch_remote_inner(
     {
         return Err(Error::AutomaticFetchRefused { remote_name, reason });
     }
-    let local = filesystem_remote_path(&effective_url, repo.workdir())?;
+    let local = filesystem_remote_path(&effective_url, Some(remote_base(&repo)))?;
     let private = fetches_private_refs(&refspecs);
     let proxied = match &configured_remote {
         Some(_) if private => {

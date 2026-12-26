@@ -21,8 +21,7 @@ const DELETE_COMMAND: &str = "tag.delete";
 const CREATE_COMMAND: &str = "tag.create";
 const DEFAULT_TARGET: &str = "HEAD";
 const REF_NOT_FOUND_CODE: &str = "git_ref_not_found";
-const KEPT_AT_REMOTES: &str =
-    "A remote that has this tag brings it back with the next fetch; --remote deletes it there too.";
+const KEPT_AT_REMOTES: &str = "A remote that has this tag brings it back with the next fetch; --remote-name deletes it there too.";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum TagCommand {
@@ -33,7 +32,7 @@ pub enum TagCommand {
         #[arg(help = "Tag to delete", value_parser = crate::parse_text)]
         name: String,
         #[arg(help = "Delete the tag at this remote too", long, value_name = "REMOTE", value_parser = crate::parse_text)]
-        remote: Option<String>,
+        remote_name: Option<String>,
         #[command(flatten)]
         token: TokenArgs,
     },
@@ -59,7 +58,9 @@ pub async fn run(command: TagCommand, target: &Target) -> Result<Output, Failure
             let output = Output::new(LIST_COMMAND, &result, views::tags(tags))?;
             Ok(output.with_warning(truncated.then(|| git_engine::TAGS_TRUNCATED_NOTICE.to_owned())))
         }
-        TagCommand::Delete { name, remote, token } => delete(target, name, remote, &token).await,
+        TagCommand::Delete { name, remote_name, token } => {
+            delete(target, name, remote_name, &token).await
+        }
         TagCommand::Create { name, target: revision, message, sign } => {
             create(target, name, revision, message, sign).await
         }
@@ -88,10 +89,10 @@ async fn create(
 async fn delete(
     target: &Target,
     name: String,
-    remote: Option<String>,
+    remote_name: Option<String>,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    let note = match remote {
+    let note = match remote_name {
         Some(remote) => delete_at_remote(target, &name, remote, token).await?,
         None => KEPT_AT_REMOTES.to_owned(),
     };

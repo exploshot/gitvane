@@ -124,7 +124,7 @@ fn a_persons_branch_is_not_moved_to_the_fork_and_the_push_goes_to_the_fork() {
     );
     assert_eq!(
         push_target(path, "1-main").unwrap(),
-        ("fork-ada-project".to_owned(), MAIN_REF.to_owned())
+        ("fork-ada-project".to_owned(), "main".to_owned())
     );
 }
 

@@ -611,7 +611,7 @@ fn copy_from_local_remotes(
     Ok((missing, failure))
 }
 
-fn local_source(repo: &Repository, address: &str) -> Result<Option<Repository>, Error> {
+pub(crate) fn local_source(repo: &Repository, address: &str) -> Result<Option<Repository>, Error> {
     match filesystem_remote_path(address, repo.workdir())? {
         Some(path) => Repository::open(path).map(Some).map_err(git_failure),
         None => Ok(None),

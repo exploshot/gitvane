@@ -9,10 +9,10 @@ use shared_types::LfsAllowance;
 use crate::GitEnvironmentPolicy;
 use crate::command_failure::printable;
 use crate::git_environment::optional_config;
-use crate::lfs_fetch::{repository_root, tracked_config, with_source};
+use crate::lfs_fetch::{local_source, repository_root, tracked_config, with_source};
 use crate::lfs_pointer::{LfsObject, committed_pointer, store_object_file, verified_object_file};
 use crate::lfs_server::{LfsDestination, LfsServer, PushAddress, push_address};
-use crate::remotes::{filesystem_remote_path, rewritten_configured_url};
+use crate::remotes::rewritten_configured_url;
 use crate::repository::git_err;
 
 const OPERATION: &str = "lfs_push";
@@ -292,10 +292,7 @@ fn local_destination(
         PushAddress::Repository => return Ok(None),
         PushAddress::Remote => push.url.to_owned(),
     };
-    match filesystem_remote_path(&url, repo.workdir())? {
-        Some(path) => Repository::open(path).map(Some).map_err(failed),
-        None => Ok(None),
-    }
+    local_source(repo, &url)
 }
 
 fn repository_path(repo: &Repository) -> Result<&str, Error> {

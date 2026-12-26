@@ -20,7 +20,8 @@ const TRANSFER_BUFFER_BYTES: usize = 16 * 1024;
 const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
 const BAD_GATEWAY_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
-const PROBE_DEADLINE: Duration = Duration::from_secs(15);
+const PROBE_QUIET_LIMIT: Duration = Duration::from_secs(15);
+const PROBE_LIMIT: Duration = Duration::from_secs(120);
 const PROBE_INTERVAL: Duration = Duration::from_millis(150);
 const ADMISSION_DISCONNECT_GRACE: Duration = Duration::from_millis(200);
 const RESPONSE_READ_TIMEOUT: Duration = Duration::from_millis(100);
@@ -36,7 +37,6 @@ const HTTP_EARLY_HINTS: u16 = 103;
 const MAX_INFORMATIONAL_HEADS: usize = 8;
 const CAPABILITY_BYTES: usize = 32;
 const OS_ASSIGNED_PORT: u16 = 0;
-const MAX_PROBES: usize = 64;
 const BOOTSTRAP_PATH: &str = "/__gitvane_preview_bootstrap/";
 const CAPABILITY_COOKIE: &str = "__gitvane_preview_capability";
 const FORBIDDEN_RESPONSE: &[u8] =
@@ -226,21 +226,23 @@ impl PreviewForwarder {
         Ok(format!("{}{BOOTSTRAP_PATH}{token}", self.endpoint()))
     }
 
-    pub fn probe(&self, route: &str) -> Result<()> {
+    pub fn probe(&self, route: &str, output: &dyn Fn() -> Option<u64>) -> Result<()> {
         if !route.starts_with('/') || route.contains('\r') || route.contains('\n') {
             return Err(failure());
         }
-        let deadline = Instant::now() + PROBE_DEADLINE;
-        for _ in 0..MAX_PROBES {
-            if self.probe_once(route).is_ok() {
-                return Ok(());
+        let started = Instant::now();
+        let mut heard = (started, 0);
+        while self.probe_once(route).is_err() {
+            let received = output().ok_or_else(failure)?;
+            if received != heard.1 {
+                heard = (Instant::now(), received);
             }
-            if Instant::now() >= deadline {
+            if heard.0.elapsed() >= PROBE_QUIET_LIMIT || started.elapsed() >= PROBE_LIMIT {
                 return Err(failure());
             }
             thread::sleep(PROBE_INTERVAL);
         }
-        Err(failure())
+        Ok(())
     }
 
     pub fn probe_once(&self, route: &str) -> Result<()> {

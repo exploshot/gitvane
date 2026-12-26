@@ -3,7 +3,7 @@ use std::fs::File;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use agents::microvm::preview::PreviewVmOwnership;
@@ -17,12 +17,13 @@ use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Resul
 pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
     GuestLiveness, PREVIEW_DEFAULT_MEMORY_BYTES, PreviewAdapterSnapshot, PreviewApproval,
-    PreviewComparisonIdentities, PreviewComparisonIdentityOutcome, PreviewConfigurationEdit,
-    PreviewConfigurationOutcome, PreviewExportOutcome, PreviewFailure, PreviewIdentity,
-    PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
-    PreviewProposalLayer, PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewSettings,
-    PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
-    PreviewUnavailable, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
+    PreviewComparisonIdentities, PreviewComparisonIdentityOutcome, PreviewConfigurationDraft,
+    PreviewConfigurationEdit, PreviewConfigurationOutcome, PreviewExportOutcome, PreviewFailure,
+    PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase,
+    PreviewProposal, PreviewProposalLayer, PreviewRejection, PreviewSession, PreviewSessionOutcome,
+    PreviewSettings, PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome,
+    PreviewStopReason, PreviewUnavailable, StartPreviewRequest, preview_revision_is_current,
+    resolve_preview_proposal,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 use store::{LocalDirectoryPath, RecordId, SqlStore, StoredPreviewPlace};
@@ -1144,6 +1145,47 @@ impl PreviewService {
         self.configuration_source(repository_path, identity, &context, detection_only).await
     }
 
+    async fn checkout_draft(
+        &self,
+        repository_path: &str,
+        identity: &PreviewIdentity,
+    ) -> Result<Option<std::result::Result<PreviewConfigurationDraft, PreviewRejection>>> {
+        let Ok(context) = self.configuration_context(repository_path, identity).await? else {
+            return Ok(None);
+        };
+        let Ok(images) = self.managed_images().await? else {
+            return Ok(None);
+        };
+        let path = repository_path.to_owned();
+        let revision = identity.revision.clone();
+        self.scheduled_repository(repository_path, move || {
+            crate::preview_configuration::checkout_configuration(
+                &path,
+                &revision,
+                &context,
+                &|toolchain| images.get(toolchain).cloned(),
+            )
+        })
+        .await
+    }
+
+    pub async fn use_checkout_configuration(
+        &self,
+        repository_path: &str,
+        identity: PreviewIdentity,
+    ) -> Result<PreviewConfigurationOutcome> {
+        Ok(match self.checkout_draft(repository_path, &identity).await? {
+            Some(Ok(draft)) => {
+                let prior = self.settings(identity.clone())?.map(|held| held.proposal_sha256);
+                let (layers, context) = (draft.layers.clone(), draft.context.clone());
+                self.save_proposals(identity, layers, context, prior)?;
+                PreviewConfigurationOutcome::Draft(Box::new(draft))
+            }
+            Some(Err(rejection)) => PreviewConfigurationOutcome::Rejected(rejection),
+            None => PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Configuration),
+        })
+    }
+
     pub async fn open_review(
         &self,
         common: &Path,
@@ -1162,10 +1204,9 @@ impl PreviewService {
             Err(error) => (Vec::new(), Some(error)),
         };
         let mut settings = self.settings(identity.clone())?;
-        if settings.is_none()
-            && preflight_error.is_none()
-            && !preconditions.iter().any(|reason| reason.is_image())
-        {
+        let readable =
+            preflight_error.is_none() && !preconditions.iter().any(|reason| reason.is_image());
+        if settings.is_none() && readable {
             match self.read_configuration(repository_path, &identity, false).await? {
                 PreviewConfigurationOutcome::Draft(draft) => {
                     let draft = *draft;
@@ -1180,9 +1221,23 @@ impl PreviewService {
                 PreviewConfigurationOutcome::Unavailable(reason) => preconditions.push(reason),
             }
         }
+        let draft = match readable {
+            true => self.checkout_draft(repository_path, &identity).await?,
+            false => None,
+        };
+        let checkout = match draft {
+            None => CheckoutFile::Absent,
+            Some(Ok(draft))
+                if settings.as_ref().is_some_and(|held| held.proposal == draft.proposal) =>
+            {
+                CheckoutFile::Used
+            }
+            Some(_) => CheckoutFile::Offered,
+        };
         let session = self.session(identity.clone())?;
         Ok(PreviewReview::Opened(Box::new(PreviewReviewState {
             identity,
+            checkout,
             settings,
             session,
             preconditions,
@@ -1516,7 +1571,13 @@ impl PreviewService {
                     terminal = Some((PreviewStopReason::Completed, Some(PreviewFailure::Guest)));
                 }
                 (Ok(_), Err(error)) => {
-                    terminal = Some((PreviewStopReason::Completed, Some(PreviewFailure::Guest)));
+                    let failure = match &error {
+                        Error::MicroVmRefused {
+                            reason: MicroVmRefusal::GuestTaskTimedOut, ..
+                        } => PreviewFailure::TimeLimit,
+                        _ => PreviewFailure::Guest,
+                    };
+                    terminal = Some((PreviewStopReason::Completed, Some(failure)));
                     guest_failure = Some(error);
                 }
             }
@@ -1773,7 +1834,7 @@ impl PreviewService {
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
             }
             if live.contains_key(&request.identity) {
-                return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
+                return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Running));
             }
             let admitted = match capacity {
                 Some(capacity) => self.store.begin_preview_session_with_capacity(
@@ -1798,7 +1859,14 @@ impl PreviewService {
                     return Ok(PreviewStartOutcome::Unavailable(reason));
                 }
                 Err(Error::Validation { .. }) => {
-                    return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
+                    let held = self.store.get_preview_session(request.identity.clone())?;
+                    let ended = [PreviewPhase::Stopped, PreviewPhase::Failed];
+                    let running = held.is_some_and(|held| !ended.contains(&held.phase));
+                    return Ok(PreviewStartOutcome::Unavailable(if running {
+                        PreviewUnavailable::Running
+                    } else {
+                        PreviewUnavailable::Session
+                    }));
                 }
                 Err(error) => return Err(error),
             };
@@ -1917,6 +1985,9 @@ impl PreviewService {
         let store = Arc::clone(&self.store);
         let launch_identity = session.identity.clone();
         let launch_generation = session.generation;
+        let live_sessions = Arc::clone(&self.live);
+        let failed_output = Arc::new(OnceLock::new());
+        let output_sink = Arc::clone(&failed_output);
         let launched = tokio::task::spawn_blocking(move || {
             let held =
                 File::open(&directory).map_err(|error| Error::Ipc { detail: error.to_string() })?;
@@ -1931,6 +2002,17 @@ impl PreviewService {
                     readiness: &launch_proposal.readiness,
                     egress_hosts: &launch_proposal.egress_hosts,
                     limits: PreviewGuestLimits::default(),
+                    stopped: &|| {
+                        live_sessions.lock().is_ok_and(|live| {
+                            matches!(
+                                live.get(&launch_identity),
+                                Some(PreviewWorkspace::Starting { cancelled: true })
+                            )
+                        })
+                    },
+                    failed_output: &|bytes| {
+                        output_sink.get_or_init(|| bytes);
+                    },
                 },
                 &|ownership| {
                     if ownership.launched {
@@ -1960,10 +2042,6 @@ impl PreviewService {
             Err(error) => Err(Error::Ipc { detail: error.to_string() }),
         };
         let launch_residue = matches!(&launch_result, Err(Error::MicroVmTeardown { .. }));
-        let readiness_failed = matches!(
-            &launch_result,
-            Err(Error::MicroVmRefused { reason: MicroVmRefusal::PreviewNotReady, .. })
-        );
         let guest = match launch_result {
             Ok(guest) => guest,
             Err(error) => {
@@ -1973,6 +2051,9 @@ impl PreviewService {
                     _ => return Err(state_error()),
                 };
                 drop(live);
+                if let Some(output) = failed_output.get() {
+                    self.push_logs(&session.identity, vec![output.clone()])?;
+                }
                 let cleanup = self.drain_recorded_residue(
                     &session.identity,
                     session.generation,
@@ -1990,7 +2071,7 @@ impl PreviewService {
                 } else {
                     PreviewPhase::Failed
                 };
-                self.store.advance_preview_session(
+                let mut ended = self.store.advance_preview_session(
                     session.identity,
                     session.generation,
                     phase,
@@ -1998,10 +2079,16 @@ impl PreviewService {
                         Some(if cleanup_failed {
                             PreviewFailure::Cleanup
                         } else {
-                            if readiness_failed {
-                                PreviewFailure::Readiness
-                            } else {
-                                PreviewFailure::Start
+                            match &error {
+                                Error::MicroVmRefused {
+                                    reason: MicroVmRefusal::PreviewNotReady,
+                                    ..
+                                } => PreviewFailure::Readiness,
+                                Error::MicroVmRefused {
+                                    reason: MicroVmRefusal::PreviewInstallFailed,
+                                    ..
+                                } => PreviewFailure::Install,
+                                _ => PreviewFailure::Start,
                             }
                         })
                     } else {
@@ -2010,6 +2097,8 @@ impl PreviewService {
                     cancelled.then_some(PreviewStopReason::Cancelled),
                     cleanup_failed,
                 )?;
+                self.attach_logs(&ended.identity.clone(), &mut ended)?;
+                self.persist_session_logs(&ended)?;
                 return finish_cleanup(Err(error), cleanup.map(|_| ()));
             }
         };
@@ -2268,7 +2357,10 @@ impl PreviewService {
         identity: &PreviewIdentity,
         guest: &Arc<dyn PreviewGuest>,
     ) -> Result<()> {
-        let chunks = guest.logs()?;
+        self.push_logs(identity, guest.logs()?)
+    }
+
+    fn push_logs(&self, identity: &PreviewIdentity, chunks: Vec<Vec<u8>>) -> Result<()> {
         let mut logs = self.logs.lock().map_err(|_| state_error())?;
         let capacity =
             PREVIEW_LOG_CAPACITY_BYTES.checked_div(logs.len()).ok_or_else(state_error)?;
@@ -2542,9 +2634,18 @@ impl PreviewService {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CheckoutFile {
+    #[default]
+    Absent,
+    Offered,
+    Used,
+}
+
 #[derive(Debug, Clone)]
 pub struct PreviewReviewState {
     pub identity: PreviewIdentity,
+    pub checkout: CheckoutFile,
     pub settings: Option<PreviewSettings>,
     pub session: PreviewSessionOutcome,
     pub preconditions: Vec<PreviewUnavailable>,

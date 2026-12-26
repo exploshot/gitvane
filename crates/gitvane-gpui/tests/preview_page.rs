@@ -59,6 +59,7 @@ fn checked(session: PreviewSessionOutcome, preconditions: Vec<PreviewUnavailable
     model.begin_open(NUMBER).expect("the target is known");
     let state = PreviewReviewState {
         identity: identity(),
+        checkout: Default::default(),
         settings: None,
         session,
         preconditions,
@@ -225,6 +226,7 @@ fn the_configuration_form_starts_from_the_proposal_and_keeps_a_refused_value() {
     let mut model = opened(PreviewSessionOutcome::Absent);
     let state = PreviewReviewState {
         identity: identity(),
+        checkout: Default::default(),
         settings: Some(configured()),
         session: PreviewSessionOutcome::Absent,
         preconditions: Vec::new(),

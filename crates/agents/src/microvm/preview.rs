@@ -5,7 +5,7 @@ use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -105,6 +105,8 @@ pub struct PreviewLaunchRequest<'a> {
     pub readiness: &'a PreviewReadiness,
     pub egress_hosts: &'a [String],
     pub limits: PreviewGuestLimits,
+    pub stopped: &'a dyn Fn() -> bool,
+    pub failed_output: &'a dyn Fn(Vec<u8>),
 }
 
 #[derive(Clone)]
@@ -320,10 +322,7 @@ impl MicroVmPreviewLauncher {
             .as_ref()
             .ok_or_else(|| refused(MicroVmStage::Egress, MicroVmRefusal::EgressDenied))?;
         let state = Arc::clone(state);
-        let log = Box::new(move |line: &str| match state.lock() {
-            Ok(mut state) => state.push(line.as_bytes()),
-            Err(poisoned) => poisoned.into_inner().push(line.as_bytes()),
-        });
+        let log = Box::new(move |line: &str| locked(&state).push(line.as_bytes()));
         InstallEgress::start(backend, id, gateways(hosts)?, log).map(Some)
     }
 }
@@ -357,6 +356,8 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             readiness,
             egress_hosts,
             limits,
+            stopped,
+            failed_output,
             ..
         } = request;
         let config = self.config.as_ref().map_err(|(stage, reason)| refused(*stage, *reason))?;
@@ -468,11 +469,20 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
         let state = Arc::new(Mutex::new(PreviewTaskState::new()));
         let launched =
             self.open_install_egress(&backend, &id, egress_hosts, &state).and_then(|egress| {
-                launch_tasks(&backend, &id, install, start, max_processes, &state, egress)
+                launch_tasks(
+                    &backend,
+                    &id,
+                    [install, start],
+                    max_processes,
+                    &state,
+                    egress,
+                    stopped,
+                )
             });
         let reader = match launched {
             Ok(reader) => reader,
             Err(error) => {
+                failed_output(locked(&state).tail());
                 if backend.stop(DEFAULT_STOP_GRACE).is_err() {
                     retain_base_view_lease(&id, base_view_lease.take());
                     let residue = vec![
@@ -517,12 +527,18 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
                     return Err(error);
                 }
             };
-        if let Err(error) = forwarder.probe(&readiness.route) {
+        let output = || {
+            let state = guest.state.lock().ok()?;
+            (!stopped() && state.terminal.is_none()).then_some(state.received)
+        };
+        if let Err(error) = forwarder.probe(&readiness.route, &output) {
+            let exited = locked(&guest.state).terminal.is_some();
+            failed_output(locked(&guest.state).tail());
             let forwarding_stop = forwarder.stop();
             guest.stop();
             forwarding_stop?;
             return Err(match error {
-                Error::MicroVmRefused { .. } => {
+                Error::MicroVmRefused { .. } if !exited => {
                     refused(MicroVmStage::Stream, MicroVmRefusal::PreviewNotReady)
                 }
                 other => other,
@@ -533,17 +549,31 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
     }
 }
 
+fn locked(state: &Mutex<PreviewTaskState>) -> MutexGuard<'_, PreviewTaskState> {
+    match state.lock() {
+        Ok(state) => state,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
 struct PreviewTaskState {
     logs: VecDeque<u8>,
+    received: u64,
     terminal: Option<bool>,
+    time_limit: bool,
 }
 
 impl PreviewTaskState {
     fn new() -> Self {
-        Self { logs: VecDeque::new(), terminal: None }
+        Self { logs: VecDeque::new(), received: 0, terminal: None, time_limit: false }
+    }
+
+    fn tail(&self) -> Vec<u8> {
+        self.logs.iter().copied().collect()
     }
 
     fn push(&mut self, bytes: &[u8]) {
+        self.received = self.received.saturating_add(1);
         for byte in bytes {
             if self.logs.len() == LOG_CAPACITY_BYTES {
                 self.logs.pop_front();
@@ -634,6 +664,9 @@ impl PreviewGuest for MicroVmPreviewGuest {
         match state.terminal {
             None => Ok(None),
             Some(true) => Ok(Some(())),
+            Some(false) if state.time_limit => {
+                Err(refused(MicroVmStage::Stream, MicroVmRefusal::GuestTaskTimedOut))
+            }
             Some(false) => Err(Error::MicroVmFailed {
                 stage: MicroVmStage::Stream,
                 session_id: self.id.clone(),
@@ -674,11 +707,11 @@ impl PreviewGuest for MicroVmPreviewGuest {
 fn launch_tasks(
     backend: &Arc<BackendHandle>,
     id: &MicroVmSessionId,
-    install: &PreviewCommand,
-    start: &PreviewCommand,
+    [install, start]: [&PreviewCommand; 2],
     max_processes: u16,
     state: &Arc<Mutex<PreviewTaskState>>,
     egress: Option<InstallEgress>,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<JoinHandle<()>> {
     let install_environment: Vec<_> = match &egress {
         Some(_) => registry_environment().collect(),
@@ -692,17 +725,16 @@ fn launch_tasks(
     let deadline = Instant::now() + TASK_RUNTIME + FRAME_DRAIN;
     loop {
         let (event, residue) = protocol.next(&mut install_stream, deadline)?;
+        if stopped() {
+            return Err(refused(MicroVmStage::Stream, MicroVmRefusal::GuestStreamClosed));
+        }
         match event {
             SessionEvent::Stdout { bytes, .. } | SessionEvent::Stderr { bytes, .. } => {
                 state.lock().map_err(|_| invalid())?.push(bytes.as_slice());
             }
             SessionEvent::Exited { outcome: GuestExit::Code { code: 0 }, .. } if !residue => break,
             SessionEvent::Exited { .. } => {
-                return Err(Error::MicroVmFailed {
-                    stage: MicroVmStage::Stream,
-                    session_id: id.clone(),
-                    cause: None,
-                });
+                return Err(refused(MicroVmStage::Stream, MicroVmRefusal::PreviewInstallFailed));
             }
             _ => {}
         }
@@ -724,7 +756,8 @@ fn launch_tasks(
     let reader = std::thread::Builder::new()
         .name("gitvane-preview-output".to_owned())
         .spawn(move || {
-            let deadline = Instant::now() + TASK_RUNTIME + FRAME_DRAIN;
+            let started = Instant::now();
+            let deadline = started + TASK_RUNTIME + FRAME_DRAIN;
             loop {
                 let event = protocol.next(&mut start_stream, deadline);
                 let mut state = match reader_state.lock() {
@@ -746,11 +779,13 @@ fn launch_tasks(
                         return;
                     }
                     Ok((SessionEvent::Exited { .. }, _)) => {
+                        state.time_limit = started.elapsed() >= TASK_RUNTIME;
                         state.terminal = Some(false);
                         return;
                     }
                     Ok(_) => {}
                     Err(_) => {
+                        state.time_limit = started.elapsed() >= TASK_RUNTIME;
                         state.terminal = Some(false);
                         return;
                     }

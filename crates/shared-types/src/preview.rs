@@ -84,6 +84,7 @@ pub enum PreviewRejection {
     NoProjectDetected,
     ProjectRootUnavailable,
     ExportExists,
+    UnknownStartCommand,
 }
 
 const UNSUPPORTED_VERSION_TEXT: &str = "proposal schema version is unsupported";
@@ -737,6 +738,8 @@ pub enum PreviewUnavailable {
     Sidecars,
     Isolation,
     Hypervisor,
+    Running,
+    StartCommand,
 }
 
 impl PreviewUnavailable {
@@ -918,6 +921,7 @@ pub enum PreviewFailure {
     Guest,
     Cleanup,
     Unknown,
+    TimeLimit,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -10,9 +10,10 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     PR_PREVIEW_ALLOW_HOSTS_ID, PR_PREVIEW_APPROVE_ID, PR_PREVIEW_BASE_PANEL_SELECTOR,
-    PR_PREVIEW_BASE_SUFFIX, PR_PREVIEW_CLOSE_ID, PR_PREVIEW_CONFIGURE_ID, PR_PREVIEW_EXPORT_ID,
-    PR_PREVIEW_INSTALL_ID, PR_PREVIEW_OPEN_ID, PR_PREVIEW_PANEL_SELECTOR, PR_PREVIEW_REFRESH_ID,
-    PR_PREVIEW_START_ID, PR_PREVIEW_STOP_ID,
+    PR_PREVIEW_BASE_SUFFIX, PR_PREVIEW_BROWSER_ID, PR_PREVIEW_CHECKOUT_ID, PR_PREVIEW_CLOSE_ID,
+    PR_PREVIEW_CONFIGURE_ID, PR_PREVIEW_EXPORT_ID, PR_PREVIEW_INSTALL_ID, PR_PREVIEW_OPEN_ID,
+    PR_PREVIEW_PANEL_SELECTOR, PR_PREVIEW_REFRESH_ID, PR_PREVIEW_SHOW_ID, PR_PREVIEW_START_ID,
+    PR_PREVIEW_STOP_ID,
 };
 use crate::model::{PreviewAction, PreviewPanelView, PreviewSide, RepositoryPullRequestsAction};
 use crate::molecules::ruled_section;
@@ -28,7 +29,11 @@ pub(super) fn preview_controls(
     side: PreviewSide,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    let start_label = if view.retry { copy::MANAGED_RETRY } else { copy::PREVIEW_START };
+    let start_label = match (view.timed_out, view.retry) {
+        (true, _) => copy::PREVIEW_START_AGAIN,
+        (false, true) => copy::MANAGED_RETRY,
+        (false, false) => copy::PREVIEW_START,
+    };
     let (title_prefix, selector) = match side {
         PreviewSide::Head => (copy::PREVIEW_TITLE_PREFIX, PR_PREVIEW_PANEL_SELECTOR),
         PreviewSide::Base => (copy::PREVIEW_BASE_TITLE_PREFIX, PR_PREVIEW_BASE_PANEL_SELECTOR),
@@ -59,6 +64,19 @@ pub(super) fn preview_controls(
             PreviewAction::Configure,
         ),
         (view.can_export, PR_PREVIEW_EXPORT_ID, copy::PREVIEW_EXPORT, PreviewAction::Export),
+        (
+            view.can_use_checkout,
+            PR_PREVIEW_CHECKOUT_ID,
+            copy::PREVIEW_USE_CHECKOUT,
+            PreviewAction::UseCheckoutFile,
+        ),
+        (
+            view.can_browse,
+            PR_PREVIEW_BROWSER_ID,
+            copy::PREVIEW_OPEN_BROWSER,
+            PreviewAction::OpenBrowser,
+        ),
+        (view.can_show, PR_PREVIEW_SHOW_ID, copy::PREVIEW_SHOW, PreviewAction::Refresh),
         (view.can_start, PR_PREVIEW_START_ID, start_label, PreviewAction::Start),
         (view.can_stop, PR_PREVIEW_STOP_ID, copy::PREVIEW_STOP, PreviewAction::Stop),
         (view.can_clean, PR_PREVIEW_STOP_ID, copy::PREVIEW_CLEAN, PreviewAction::Stop),

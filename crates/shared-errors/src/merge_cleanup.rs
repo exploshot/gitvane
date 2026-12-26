@@ -39,14 +39,14 @@ cleanup_checks! {
     BranchIdentity => "cleanup branch matches its registered checkout HEAD",
     DetachProvenance => "detached HEAD transition names the recorded branch",
     Orphaned => "cleanup record names a checkout that is neither present nor registered",
-    SnapshotUnmatched => "prune snapshot has unexpected contents; inspect and preserve the extra entries before retrying gv worktree prune",
-    SnapshotLocked => "saved worktree is locked; restore and inspect the saved admin directory before unlocking it and retrying gv worktree prune",
-    SnapshotMetadata => "saved admin entry is not recognized as disposable metadata; restore and inspect the named entry before retrying gv worktree prune",
+    SnapshotUnmatched => "prune snapshot has unexpected contents; inspect and preserve the extra entries before retrying the worktree prune",
+    SnapshotLocked => "saved worktree is locked; restore and inspect the saved admin directory before unlocking it and retrying the worktree prune",
+    SnapshotMetadata => "saved admin entry is not recognized as disposable metadata; restore and inspect the named entry before retrying the worktree prune",
     SnapshotCheckout => "worktree directory still exists, so its saved registration is kept; if the worktree works, delete only this saved copy",
     SnapshotRegistration => "worktree admin registration still exists; inspect its lock and operation state, then prune the unused registration and retry gv worktree prune",
-    SnapshotHead => "saved HEAD could not be verified; restore the saved worktree and inspect its HEAD and reflog before retrying gv worktree prune",
-    SnapshotHeadUnreachable => "saved HEAD is unreachable from local and remote branches; restore the saved worktree and preserve its HEAD on a branch before retrying gv worktree prune",
-    SnapshotIndex => "saved index differs from HEAD or has conflicts; restore the saved worktree and commit or preserve its staged work before retrying gv worktree prune",
+    SnapshotHead => "saved HEAD could not be verified; restore the saved worktree and inspect its HEAD and reflog before retrying the worktree prune",
+    SnapshotHeadUnreachable => "saved HEAD is unreachable from local and remote branches; restore the saved worktree and preserve its HEAD on a branch before retrying the worktree prune",
+    SnapshotIndex => "saved index differs from HEAD or has conflicts; restore the saved worktree and commit or preserve its staged work before retrying the worktree prune",
     ScopeDiscovery => "pending cleanup ownership discovery",
     SnapshotRecording => "recorded checkout snapshot validation",
     SnapshotRemoval => "recorded backup snapshot removal",
@@ -103,4 +103,19 @@ cleanup_checks! {
     CheckStagingRoot => "staging root matches repository identity",
     CheckOrphanJournal => "journal has a published pointer",
     JournallessStagingIdentity => "journal-less pointer staging device and inode match; move the foreign staging directory aside before retrying",
+}
+
+impl MergeCleanupCheck {
+    pub(crate) fn is_retried_by_prune(self) -> bool {
+        matches!(
+            self,
+            Self::SnapshotUnmatched
+                | Self::SnapshotLocked
+                | Self::SnapshotMetadata
+                | Self::SnapshotRegistration
+                | Self::SnapshotHead
+                | Self::SnapshotHeadUnreachable
+                | Self::SnapshotIndex
+        )
+    }
 }

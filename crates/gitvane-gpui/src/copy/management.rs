@@ -517,3 +517,4 @@ pub fn blocker_outside_rewritable_range(oid: &str) -> String {
 pub fn blocker_merge_commit(oid: &str) -> String {
     format!("{oid} is a merge commit, which this operation does not support.")
 }
+pub const PRUNE_WORKTREES_NEXT_STEP: &str = "Use Prune worktrees.";

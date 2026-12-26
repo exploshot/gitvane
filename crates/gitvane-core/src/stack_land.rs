@@ -87,6 +87,8 @@ pub struct StackLandReceipt {
     pub results_bottom_to_top: Vec<StackLandResult>,
     pub recoverable: bool,
     pub failure: Option<String>,
+    #[serde(skip)]
+    pub cause: Option<StackRejection>,
     pub restack_needed: bool,
     pub trunk_missing: bool,
 }
@@ -747,12 +749,7 @@ fn queue_step(
                 Some(reason) => format!("{QUEUE_REMOVED}: {reason}"),
                 None => QUEUE_REMOVED.to_owned(),
             };
-            return Err(Error::Validation {
-                reason: format!(
-                    "{reason}; push a fix and preview the land again, or add pull request \
-                     {number} back with `gv pr enqueue`"
-                ),
-            });
+            return Err(rejection(StackRejection::LandQueueRemoved { detail: reason, number }));
         }
         MergeQueueStanding::ChecksPending => {
             return Err(rejection(StackRejection::LandChecksPending {
@@ -804,6 +801,7 @@ fn run_land(
     let mut results_bottom_to_top = Vec::with_capacity(preview.requests_bottom_to_top.len());
     let mut recoverable = false;
     let mut failure = None;
+    let mut cause = None;
     let mut restack_needed = false;
     let mut trunk_missing = false;
     for plan in &preview.requests_bottom_to_top {
@@ -849,6 +847,9 @@ fn run_land(
                 );
                 recoverable = true;
                 failure = Some(error.to_string());
+                if let Error::Stack { reason } = error {
+                    cause = Some(reason);
+                }
                 break;
             }
         }
@@ -861,6 +862,7 @@ fn run_land(
         results_bottom_to_top,
         recoverable,
         failure,
+        cause,
         restack_needed,
         trunk_missing,
     })
@@ -1477,6 +1479,7 @@ fn persist_or_receipt(
     if let Err(error) = persist_landed(store, preview, &receipt, expected) {
         receipt.recoverable = true;
         receipt.failure = Some(error.to_string());
+        receipt.cause = None;
     }
     receipt
 }
@@ -1570,6 +1573,7 @@ fn landed_receipt(preview: &StackLandPreview) -> StackLandReceipt {
             .collect(),
         recoverable: false,
         failure: None,
+        cause: None,
         restack_needed: false,
         trunk_missing: false,
     }

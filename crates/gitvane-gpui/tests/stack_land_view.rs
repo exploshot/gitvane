@@ -110,6 +110,7 @@ fn receipt(bottom: StackLandState, top: StackLandState) -> StackLandReceipt {
     StackLandReceipt {
         stack_id: bound_stack().id,
         results_bottom_to_top: vec![result(BOTTOM, 11, bottom), result(TOP, 12, top)],
+        cause: None,
         recoverable: true,
         failure: None,
         restack_needed: false,

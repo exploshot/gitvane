@@ -613,6 +613,7 @@ define_error_codes! {
     Error::FeedbackLogUnavailable { .. } => "feedback_log_unavailable", Unavailable,
     Error::FeedbackSnapshotFailed { .. } => "feedback_snapshot_failed", Unavailable,
     Error::Validation { .. } => "validation", InvalidInput,
+    Error::BranchNotPushed { .. } => "validation", InvalidInput,
     Error::SettingsFile { .. } => "settings_file", InvalidInput,
     Error::SettingsEdit { reason: SettingsEditRejection::UnknownKey, .. } => "settings_edit_unknown_key", NotFound,
     Error::SettingsEdit { reason: SettingsEditRejection::WrongScope, .. } => "settings_edit_wrong_scope", InvalidInput,

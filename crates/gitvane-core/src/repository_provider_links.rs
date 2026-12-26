@@ -347,12 +347,9 @@ pub fn published_snapshot(
 fn not_pushed(remote_ref_name: &str) -> Error {
     let named = remote_ref_name.strip_prefix(REMOTE_REF_ROOT).and_then(|name| name.split_once('/'));
     match named {
-        Some((remote, branch)) => Error::Validation {
-            reason: format!(
-                "the branch '{branch}' is not pushed to '{remote}' yet: push it first, \
-                 with Push in the app or `gv push {remote} {branch}`"
-            ),
-        },
+        Some((remote, branch)) => {
+            Error::BranchNotPushed { remote: remote.to_owned(), branch: branch.to_owned() }
+        }
         None => start_refused(PullRequestStartRejection::StaleRemoteBranch),
     }
 }

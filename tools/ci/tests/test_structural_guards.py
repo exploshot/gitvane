@@ -157,5 +157,21 @@ class LfsProgramTests(unittest.TestCase):
         self.assertEqual(guards.check_lfs_program(read, listing), [])
 
 
+class GvTextTests(unittest.TestCase):
+    def test_a_gv_command_in_a_user_text_fails(self):
+        for source in ('"run `gv fetch`"', '"then run gv push"'):
+            self.assertEqual(len(guards.check_gv_texts(*fixture({VIEW: source, **self.left()}))), 1)
+
+    def test_empty_tree_fails(self):
+        self.assertTrue(guards.check_gv_texts(*fixture({})))
+
+    def test_live_tree_names_only_the_listed_places(self):
+        read, listing = guards.tree_reader(guards.ROOT)
+        self.assertEqual(guards.check_gv_texts(read, listing), [])
+
+    def left(self):
+        return {path: '`gv x`' * count for path, count in guards.GV_TEXTS_LEFT.items()}
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -25,6 +25,9 @@ LFS_PROGRAM_NAMES = {LFS_FILTER_PATH: 1, LFS_HOOK_PATH: 2}
 LFS_PROGRAM_LITERAL = re.compile(r'"(?:[^"\n]*/)?git[- ]lfs(?=["\s])')
 LFS_PROGRAM_CONSTANT = 'LFS_PROGRAM'
 LFS_PROGRAM_COMPARISON = 'ends_with(LFS_PROGRAM)'
+GV_TEXT_CRATES = ('shared-errors', 'gitvane-core', 'gitvane-gpui', 'git-engine')
+GV_COMMAND_TEXT = re.compile(r'`gv |\brun gv\b')
+GV_TEXTS_LEFT = {'crates/git-engine/src/sequence_state.rs': 1}
 RAW_OPEN = re.compile(r'(?:br|cr|r)(#*)"')
 
 
@@ -286,6 +289,17 @@ def check_lfs_program(read, listing):
     return problems
 
 
+def check_gv_texts(read, listing):
+    prefixes = tuple(f'crates/{name}/src/' for name in GV_TEXT_CRATES)
+    paths = rust_files(listing, prefixes)
+    if not paths:
+        return ['no source files to check for gv command texts']
+    counts = {path: len(GV_COMMAND_TEXT.findall(read(path))) for path in paths}
+    return [f'{path}: {count} texts name a gv command, expected {GV_TEXTS_LEFT.get(path, 0)}; '
+            'the error carries the reason and gv adds its command'
+            for path, count in sorted(counts.items()) if count != GV_TEXTS_LEFT.get(path, 0)]
+
+
 def load_allowlist(path):
     return json.loads(path.read_text())
 
@@ -309,7 +323,8 @@ def run_all(read, listing):
     return (check_key_bindings(read, listing)
             + check_capped_lookups(read, listing, load_allowlist(CAPPED_ALLOWLIST_PATH))
             + check_scroll_atoms(read, listing)
-            + check_lfs_program(read, listing))
+            + check_lfs_program(read, listing)
+            + check_gv_texts(read, listing))
 
 
 def main(argv):

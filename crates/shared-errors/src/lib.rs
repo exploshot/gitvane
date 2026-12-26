@@ -469,6 +469,8 @@ pub enum Error {
     RelaySpace { reason: RelaySpaceError },
     #[error("{reason}")]
     PasswordManager { reason: PasswordManagerError },
+    #[error("the branch '{branch}' is not pushed to '{remote}' yet: push it first")]
+    BranchNotPushed { remote: String, branch: String },
     #[error("merge cleanup check '{check}' failed at {path}")]
     MergeCleanupValidation { path: PathBuf, check: MergeCleanupCheck },
     #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]
@@ -1768,3 +1770,15 @@ mod password_manager;
 pub use password_manager::PasswordManagerError;
 mod relay_space;
 pub use relay_space::{RelayRefusal, RelaySpaceError};
+
+impl Error {
+    pub fn needs_worktree_prune(&self) -> bool {
+        match self {
+            Self::WorktreePathRegistered { state, .. } => *state == WorktreePathState::Missing,
+            Self::MergeCleanupValidation { check, .. }
+            | Self::MergeCleanupRecovery { check, .. }
+            | Self::MergeCleanupQuarantinedEntry { check, .. } => check.is_retried_by_prune(),
+            _ => false,
+        }
+    }
+}

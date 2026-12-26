@@ -1926,6 +1926,12 @@ pub const REVIEW_PREVIEW_INSTALL_CONFIRMATION: ConfirmationIds = ConfirmationIds
     cancel_id: REVIEW_PREVIEW_INSTALL_CANCEL_ID,
     selector: REVIEW_PREVIEW_INSTALL_SELECTOR,
 };
+pub const REVIEW_UNSENT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "review-unsent-discard",
+    cancel_id: "review-unsent-keep",
+    selector: "review-unsent-confirmation",
+};
+pub const REVIEW_SUBMIT_DRAFTS_ID: &str = "review-submit-drafts";
 pub const REVIEW_CHECK_RERUN_CONFIRM_ID: &str = "review-check-rerun-confirm";
 pub const REVIEW_CHECK_RERUN_CANCEL_ID: &str = "review-check-rerun-cancel";
 pub const REVIEW_CHECK_RERUN_CONFIRM_SELECTOR: &str = "review-check-rerun-confirmation";

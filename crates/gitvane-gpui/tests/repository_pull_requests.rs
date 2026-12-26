@@ -349,7 +349,7 @@ mod github_merge {
         ));
         assert!(matches!(
             bar.apply(Click::OpenVerdict(ReviewVerdict::Comment), &row, false),
-            Effect::None
+            Effect::CountDrafts(..)
         ));
     }
 

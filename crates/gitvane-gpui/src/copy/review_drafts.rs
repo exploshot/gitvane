@@ -15,7 +15,20 @@ pub const REVIEW_PENDING_DELETE: &str = "Remove";
 pub const REVIEW_PENDING_EDIT_SAVE: &str = "Save";
 pub const REVIEW_PENDING_EDIT_PLACEHOLDER: &str = "Edit the pending comment";
 pub const REVIEW_PENDING_STALE: &str = "Stale";
-pub const REVIEW_DRAFT_DISCARDED: &str = "The unsaved comment text was discarded";
+pub const REVIEW_DRAFT_KEPT: &str =
+    "Saved as a draft comment. It is not sent until you submit your review.";
+pub const REVIEW_UNSENT_TITLE: &str = "Discard the unfinished text?";
+pub const REVIEW_UNSENT_SUMMARY: &str = "Review summary";
+pub const REVIEW_UNSENT_QUICK_REVIEW: &str = "Quick review text";
+pub const REVIEW_UNSENT_PR_COMMENT: &str = "Pull request comment";
+pub const REVIEW_UNSENT_COMMENT: &str = "Draft comment";
+pub const REVIEW_UNSENT_WARNING: &str = "This text is not saved. It is lost if you close.";
+pub const REVIEW_UNSENT_DISCARD: &str = "Discard and close";
+pub const REVIEW_UNSENT_KEEP: &str = "Keep editing";
+pub const REVIEW_SUBMIT_DRAFTS_HEADING: &str = "Draft comments sent with this review";
+pub const REVIEW_DRAFTS_CHANGED_UNSENT: &str =
+    "The review was not sent because its draft comments changed.";
+pub const REVIEW_DRAFTS_COUNT_FAILED: &str = "The draft comments could not be counted";
 pub const REVIEW_DRAFT_INSERT_SUGGESTION: &str = "Insert suggestion";
 pub const REVIEW_DRAFT_SUGGESTION_UNAVAILABLE: &str =
     "The selected lines are not fully visible in the diff";
@@ -29,6 +42,13 @@ pub use gitvane_core::review_drafts::{
 pub fn review_pending_count(count: usize) -> String {
     super::plural(count, "pending comment", "pending comments")
 }
+pub fn review_drafts_go_along(count: usize) -> String {
+    match count {
+        1 => "1 draft comment goes along".to_owned(),
+        _ => format!("{count} draft comments go along"),
+    }
+}
+
 pub fn review_pending_location<T: std::fmt::Display + PartialOrd>(
     path: &str,
     first: T,

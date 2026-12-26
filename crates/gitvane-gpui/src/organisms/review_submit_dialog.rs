@@ -1,11 +1,16 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, FocusHandle, KeyDownEvent, Window};
+use gpui::{AnyElement, App, Div, FocusHandle, KeyDownEvent, SharedString, Window, div, px};
 
-use crate::atoms::{ActionHandler, SurfaceVariant, section_title, surface};
+use crate::atoms::{
+    ActionHandler, ScrollRegion, SurfaceVariant, meta_text, section_title, surface,
+};
 use crate::copy;
 use crate::element_ids::{
     REVIEW_SUBMIT_BODY_ID, REVIEW_SUBMIT_CANCEL_ID, REVIEW_SUBMIT_CONFIRM_ID,
+    REVIEW_SUBMIT_DRAFTS_ID,
 };
+use crate::model::PendingRow;
+use crate::molecules::content_layout as layout;
 use crate::molecules::{DraftEditor, FocusTrap, draft_editor, window_layer};
 use crate::organisms::modal_frame;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
@@ -51,14 +56,35 @@ pub fn review_submit_panel<A: Clone + 'static>(
     ))
 }
 
+fn listed_drafts(title: String, rows: &[PendingRow]) -> Div {
+    let entries = rows.iter().map(|row| {
+        div().child(meta_text(row.location.clone())).child(SharedString::from(row.body.clone()))
+    });
+    div().child(section_title(title)).child(
+        layout::column(layout::NORMAL)
+            .max_h(px(theme::CONFIRMATION_LINES_MAX_HEIGHT_PX))
+            .scroll_y_fit(REVIEW_SUBMIT_DRAFTS_ID)
+            .children(entries),
+    )
+}
+
+pub fn sent_drafts_summary(rows: &[PendingRow]) -> Div {
+    listed_drafts(copy::review_drafts_go_along(rows.len()), rows)
+}
+
 pub fn review_submit_dialog(
     dialog: &ReviewSubmitDialog<'_>,
+    drafts: &[PendingRow],
     focus: &FocusHandle,
     on_key: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
     on_action: &ReviewHandler,
 ) -> AnyElement {
+    let panel = review_submit_panel(dialog, on_action).children(
+        (!drafts.is_empty())
+            .then(|| listed_drafts(copy::REVIEW_SUBMIT_DRAFTS_HEADING.to_owned(), drafts)),
+    );
     window_layer(
-        modal_frame(review_submit_panel(dialog, on_action)).trap_focus(focus).on_key_down(on_key),
+        modal_frame(panel).trap_focus(focus).on_key_down(on_key),
         theme::MODAL_SHELL_PRIORITY,
     )
 }

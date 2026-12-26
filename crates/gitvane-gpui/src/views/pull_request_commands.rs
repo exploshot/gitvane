@@ -45,17 +45,21 @@ pub fn pull_request_command_work(
             Ok(Box::pin(async move { checkout.await.map(|()| PullRequestCommandOutcome::Done) }))
         }
         PullRequestCommand::Review(command) => {
-            let ReviewCommand { submit, verdict, review } = *command;
+            let ReviewCommand { submit, verdict, review, shown_drafts } = *command;
             let loading = runtime.load_review_drafts(review);
             let runtime = runtime.clone();
             Ok(Box::pin(async move {
                 let snapshot = loading.await?;
-                match snapshot_route(
+                let route = snapshot_route(
                     snapshot.binding.as_ref(),
                     snapshot.draft.as_ref(),
                     &submit,
                     verdict,
-                ) {
+                );
+                if let Some(rows) = route.changed_drafts(&shown_drafts)? {
+                    return Ok(PullRequestCommandOutcome::DraftsChanged(rows));
+                }
+                match route {
                     SubmitRoute::Draft(plan) => {
                         let confirmed = runtime.submit_review_draft(*plan).await?;
                         confirmed.then_some(PullRequestCommandOutcome::Done).ok_or_else(|| {
@@ -100,8 +104,8 @@ fn no_connection_detail(error: &Error) -> Option<String> {
 pub fn spawn_pull_request_command<V: 'static>(
     command: &PullRequestCommand,
     work: RuntimeFuture<PullRequestCommandOutcome>,
-    jobs: Entity<BackgroundJobs>,
-    messages: Entity<MessageCentre>,
+    (jobs, messages): (Entity<BackgroundJobs>, Entity<MessageCentre>),
+    bar: fn(&mut V) -> &mut PullRequestBarState,
     on_blocked: impl Fn(&mut V, &Error, &mut Context<V>) -> bool + 'static,
     settled: impl FnOnce(&mut V, bool, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
@@ -112,12 +116,17 @@ pub fn spawn_pull_request_command<V: 'static>(
     cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
         let outcome = track(&jobs, &messages, job_label, work, cx).await;
         let delivered = outcome.is_ok()
+            && !matches!(outcome, Ok(PullRequestCommandOutcome::DraftsChanged(_)))
             && !(confirmation_required
                 && matches!(outcome, Ok(PullRequestCommandOutcome::Uncertain(_))));
+        let mut reopened = false;
         let blocked = if let Some(view) = this.upgrade() {
             view.update(cx, |view, cx| {
                 let blocked = matches!(&outcome, Err(error) if on_blocked(view, error, cx));
                 settled(view, delivered, cx);
+                if let Ok(PullRequestCommandOutcome::DraftsChanged(rows)) = &outcome {
+                    reopened = bar(view).reopen_verdict(rows.clone());
+                }
                 cx.notify();
                 blocked
             })
@@ -127,6 +136,11 @@ pub fn spawn_pull_request_command<V: 'static>(
         if !blocked {
             messages.update(cx, |messages, cx| match outcome {
                 Ok(PullRequestCommandOutcome::Done) => {}
+                Ok(PullRequestCommandOutcome::DraftsChanged(_)) => {
+                    if !reopened {
+                        messages.push_warning(copy::REVIEW_DRAFTS_CHANGED_UNSENT, cx)
+                    }
+                }
                 Ok(PullRequestCommandOutcome::Uncertain(detail)) => messages.push_severity(
                     MessageSeverity::Warning,
                     copy::PR_ACTION_UNCONFIRMED,
@@ -138,6 +152,36 @@ pub fn spawn_pull_request_command<V: 'static>(
                     Some(detail) => messages.push(failure_summary, Some(detail), cx),
                     None => messages.push_error(failure_summary, &error, cx),
                 },
+            });
+        }
+    })
+    .detach();
+}
+
+pub fn spawn_sent_drafts<V: 'static>(
+    revision: u64,
+    command: ReviewCommand,
+    runtime: &RepositoryRuntime,
+    messages: Entity<MessageCentre>,
+    bar: fn(&mut V) -> &mut PullRequestBarState,
+    cx: &mut Context<V>,
+) {
+    let ReviewCommand { submit, verdict, review, .. } = command;
+    let loading = runtime.load_review_drafts(review);
+    cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
+        let rows = loading.await.and_then(|snapshot| {
+            snapshot_route(snapshot.binding.as_ref(), snapshot.draft.as_ref(), &submit, verdict)
+                .sent_rows()
+        });
+        if let Some(view) = this.upgrade() {
+            view.update(cx, |view, cx| {
+                match rows {
+                    Ok(rows) => bar(view).show_sent_drafts(revision, rows),
+                    Err(error) => messages.update(cx, |messages, cx| {
+                        messages.push_error(copy::REVIEW_DRAFTS_COUNT_FAILED, &error, cx)
+                    }),
+                }
+                cx.notify();
             });
         }
     })

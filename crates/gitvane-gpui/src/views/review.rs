@@ -56,15 +56,15 @@ use crate::model::{
     CommentTarget, CommitCard, ComposerSurface, ConstellationSession, DependencyInsightsModel,
     DependencySettled, DiffEffect, DiffLayout, DiffModel, DraftComposer, DraftRecoveryAction,
     InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange, LoadedReview, LogSubject,
-    MarkChange, OwnershipEffect, OwnershipGapsModel, PreviewFile, PreviewRuntimeState,
+    MarkChange, OwnershipEffect, OwnershipGapsModel, PendingRow, PreviewFile, PreviewRuntimeState,
     ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
     PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewCheck,
     ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewRuns, ReviewSideTab,
     ReviewStackNav, ReviewTarget, ReviewVerdict, SharedReviewFeed, SplitDrag, SplitSide,
-    StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
-    canvas_centre, failure_detail, files_failure_reportable, node_file, ownership_window_start,
-    patch_download_name, prepare_files, read_files, refused, replay_held, split_status_diagnostics,
-    thread_slot,
+    StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, UnsavedWork,
+    WriteKey, canvas_centre, failure_detail, files_failure_reportable, node_file,
+    ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
+    split_status_diagnostics, thread_slot,
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
@@ -84,7 +84,7 @@ use crate::organisms::{
     ReviewMarkControl, ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl,
     check_log_modal, diff_viewer, discard_confirmation, node_canvas, pull_request_detail,
     pull_request_detail_loading, revert_hunk_action, review_preview_dock, review_submit_dialog,
-    review_workspace, scrim_modal, stack_modal, step_hunk,
+    review_workspace, scrim_modal, stack_modal, step_hunk, unsent_confirmation,
 };
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
@@ -99,7 +99,8 @@ use crate::views::pane_persistence::PanePersistence;
 use crate::views::{
     BlameCardParts, BlameHost, RepositoryView, dependency_card_host, dependency_token_hover,
     drive_hover_card, open_external, pull_request_command_work, spawn_ci_insights,
-    spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search, spawn_token_releases,
+    spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search, spawn_sent_drafts,
+    spawn_token_releases,
 };
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
@@ -138,6 +139,7 @@ enum Advance {
 
 pub enum ReviewEvent {
     Closed,
+    Cleared,
     OpenRepository,
     OpenReview(ReviewTarget),
     StepReview(ReviewTarget),
@@ -184,6 +186,8 @@ pub struct ReviewView {
     drafts: ReviewDrafts,
     thread_compose: Option<ThreadCompose>,
     confirming_pending_delete: bool,
+    confirming_discard: bool,
+    leaving: bool,
     threads_writing: HashSet<WriteKey>,
     scroll: ScrollHandle,
     pending_jump: Option<PendingJump>,
@@ -322,6 +326,8 @@ impl ReviewView {
             drafts: ReviewDrafts::default(),
             thread_compose: None,
             confirming_pending_delete: false,
+            confirming_discard: false,
+            leaving: false,
             threads_writing: HashSet::new(),
             scroll: ScrollHandle::new(),
             pending_jump: None,
@@ -968,7 +974,7 @@ impl ReviewView {
         if mode == self.mode || self.draft_saving() {
             return;
         }
-        self.discard_draft_composer(cx);
+        self.keep_draft_composer(cx);
         self.dismiss_ticket(cx);
         self.mode = mode;
         cx.notify();
@@ -1053,7 +1059,7 @@ impl ReviewView {
         if self.model.selected() == Some(index) || self.draft_saving() {
             return;
         }
-        self.discard_draft_composer(cx);
+        self.keep_draft_composer(cx);
         self.dismiss_ticket(cx);
         self.pending_jump = None;
         self.scroll.set_offset(point(px(0.0), px(0.0)));
@@ -1237,7 +1243,7 @@ impl ReviewView {
             .and_then(|thread| thread.path.as_deref())
             .is_some_and(|path| self.model.selected_file().is_none_or(|file| file.path != path))
         {
-            self.discard_draft_composer(cx);
+            self.keep_draft_composer(cx);
         }
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         let selected = self.model.selected();
@@ -1818,7 +1824,7 @@ impl ReviewView {
                 if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx)
                     && self.model.verdict_block(verdict).is_none()
                 {
-                    self.discard_draft_composer(cx);
+                    self.keep_draft_composer(cx);
                     self.model.form_mut().open(verdict);
                 }
             }
@@ -1868,7 +1874,9 @@ impl ReviewView {
             ReviewAction::CancelRerunCheckJob => {
                 self.model.cancel_rerun_confirm();
             }
-            ReviewAction::SaveDraftComment => self.save_draft_comment(cx),
+            ReviewAction::SaveDraftComment => self.save_draft_comment(false, cx),
+            ReviewAction::DiscardUnsentText => self.discard_unsent_text(cx),
+            ReviewAction::KeepUnsentText => self.confirming_discard = false,
             ReviewAction::CommentNow => self.comment_now(cx),
             ReviewAction::OpenConversationComment => {
                 self.open_thread_compose(Ok((ThreadComposeKind::Conversation, String::new())), cx)

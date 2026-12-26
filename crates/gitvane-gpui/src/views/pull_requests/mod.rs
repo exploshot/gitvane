@@ -69,7 +69,7 @@ use crate::views::scoped_view::ScopedView;
 use crate::views::{
     RepositoryView, SpacesView, load_when_settled, open_external, pull_request_command_work,
     spawn_ci_insights, spawn_conversation, spawn_merge_options, spawn_pull_request_command,
-    spawn_reviewer_search,
+    spawn_reviewer_search, spawn_sent_drafts,
 };
 use gpui_base::v_flex;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
@@ -1266,6 +1266,21 @@ impl PullRequestPanel {
                     cx,
                 );
             }
+            PullRequestBarEffect::CountDrafts(revision, command) => {
+                match self.runtime.repositories() {
+                    Ok(runtime) => spawn_sent_drafts(
+                        revision,
+                        *command,
+                        runtime,
+                        self.messages.clone(),
+                        |panel: &mut Self| &mut panel.bar,
+                        cx,
+                    ),
+                    Err(error) => self.messages.update(cx, |messages, cx| {
+                        messages.push_error(copy::REVIEW_DRAFTS_COUNT_FAILED, &error, cx)
+                    }),
+                }
+            }
             PullRequestBarEffect::Refused(reason) => {
                 self.messages.update(cx, |messages, cx| messages.push_warning(reason, cx))
             }
@@ -1286,8 +1301,8 @@ impl PullRequestPanel {
             Ok(work) => spawn_pull_request_command(
                 &command,
                 work,
-                self.jobs.clone(),
-                self.messages.clone(),
+                (self.jobs.clone(), self.messages.clone()),
+                |panel: &mut Self| &mut panel.bar,
                 |_: &mut Self, _: &Error, _: &mut Context<Self>| false,
                 move |panel: &mut Self, delivered, cx| {
                     let posted = panel.bar.finish(delivered, posted_comment.as_ref());

@@ -194,7 +194,7 @@ pub use diff_viewer::{
 };
 pub use discard_confirmation::{
     consequence_confirmation, consequence_confirmation_without_shortcut, danger_panel,
-    danger_tint_panel, discard_confirmation, labelled_confirmation,
+    danger_tint_panel, discard_confirmation, labelled_confirmation, unsent_confirmation,
 };
 pub use discards_modal::{
     DiscardsModal, DiscardsModalHandler, discards_delete_confirmation_panel, discards_modal,
@@ -301,7 +301,9 @@ pub use repository_sidebar::{
 pub use review_notes::{ReviewNotes, review_notes_block};
 pub use review_preview_dock::{PreviewDock, review_preview_dock};
 pub use review_side_pane::{PendingEdit, RerunUi, ReviewSide, review_side_pane, stack_modal};
-pub use review_submit_dialog::{ReviewSubmitDialog, review_submit_dialog, review_submit_panel};
+pub use review_submit_dialog::{
+    ReviewSubmitDialog, review_submit_dialog, review_submit_panel, sent_drafts_summary,
+};
 pub use revision_browser::{RevisionBrowser, RevisionBrowserHandler, revision_browser};
 pub use saved_pull_requests::{SavedHandler, filter_popover, saved_forms};
 pub use secret_save_dialog::secret_save_dialog;

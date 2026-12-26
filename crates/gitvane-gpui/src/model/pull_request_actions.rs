@@ -14,9 +14,9 @@ use shared_types::provider::{
 use super::review_actions::{approval_rejects_body, offered_verdicts};
 use crate::copy;
 use crate::model::{
-    LabelView, ManagementConfirmation, PlanSeed, PullRequestBarAction, PullRequestRowView,
-    REVIEWER_QUERY_MIN_CHARS, ReviewForm, ReviewTarget, ReviewVerdict, ReviewerPool,
-    ReviewerSuggestion, accepted_reviewer, rank_reviewer_suggestions, verdict_block,
+    LabelView, ManagementConfirmation, PendingRow, PlanSeed, PullRequestBarAction,
+    PullRequestRowView, REVIEWER_QUERY_MIN_CHARS, ReviewForm, ReviewTarget, ReviewVerdict,
+    ReviewerPool, ReviewerSuggestion, accepted_reviewer, rank_reviewer_suggestions, verdict_block,
 };
 
 super::enum_metadata! {
@@ -173,6 +173,7 @@ pub struct ReviewCommand {
     pub submit: ProviderReviewSubmit,
     pub verdict: ReviewVerdict,
     pub review: WorkspaceReview,
+    pub shown_drafts: Vec<PendingRow>,
 }
 
 impl PullRequestCommand {
@@ -242,6 +243,7 @@ impl PullRequestCommand {
 pub enum PullRequestCommandOutcome {
     Done,
     Uncertain(String),
+    DraftsChanged(Vec<PendingRow>),
 }
 
 impl From<ProviderPullRequestActionReceipt> for PullRequestCommandOutcome {
@@ -259,6 +261,7 @@ pub enum PullRequestBarEffect {
     Copy(String),
     Run(PullRequestCommand),
     SearchReviewers(String),
+    CountDrafts(u64, Box<ReviewCommand>),
     Refused(&'static str),
     Failed(Error),
 }
@@ -280,6 +283,32 @@ fn write_block(row: &PullRequestRowView, bar: &PullRequestBarView) -> Option<&'s
 pub fn comment_block(row: &PullRequestRowView, bar: &PullRequestBarView) -> Option<&'static str> {
     account_block(row, bar)
         .or_else(|| bar.comment_draft.trim().is_empty().then_some(copy::PR_COMMENT_EMPTY))
+}
+
+fn review_command(
+    row: &PullRequestRowView,
+    verdict: ReviewVerdict,
+    body: String,
+    shown_drafts: Vec<PendingRow>,
+) -> Result<ReviewCommand> {
+    let (repository, expected_head) = pinned(row)?;
+    Ok(ReviewCommand {
+        submit: ProviderReviewSubmit {
+            repository,
+            number: row.number,
+            expected_head,
+            action: verdict.action(),
+            body,
+        },
+        verdict,
+        review: WorkspaceReview {
+            connection_id: row.connection_id.clone(),
+            remote_id: row.repository_remote_id.clone(),
+            full_path: row.repository.clone(),
+            number: row.number,
+        },
+        shown_drafts,
+    })
 }
 
 pub fn control_block(
@@ -467,6 +496,8 @@ pub struct PullRequestBarState {
     reported_reviewer_failures: HashSet<Discriminant<Error>>,
     adding_reviewer: bool,
     verdict: ReviewForm,
+    submitted: Option<ReviewForm>,
+    verdict_revision: u64,
     busy: bool,
 }
 
@@ -498,11 +529,44 @@ impl PullRequestBarState {
     pub fn reset(&mut self) {
         *self = Self {
             revision: self.revision.wrapping_add(1),
+            verdict_revision: self.verdict_revision.wrapping_add(1),
             reviewer_revision: self.reviewer_revision.wrapping_add(1),
             comment_drafts: std::mem::take(&mut self.comment_drafts),
             posting_comments: std::mem::take(&mut self.posting_comments),
             ..Self::default()
         };
+    }
+
+    pub fn unsent_text(&self) -> Vec<&'static str> {
+        let verdict =
+            (!self.verdict.body().trim().is_empty()).then_some(copy::REVIEW_UNSENT_QUICK_REVIEW);
+        let comment = self
+            .comment_drafts
+            .iter()
+            .any(|(key, draft)| !self.posting_comments.contains(key) && !draft.trim().is_empty())
+            .then_some(copy::REVIEW_UNSENT_PR_COMMENT);
+        verdict.into_iter().chain(comment).collect()
+    }
+
+    pub fn discard_unsent_text(&mut self) {
+        self.verdict.close();
+        self.submitted = None;
+        self.comment_drafts.retain(|key, _| self.posting_comments.contains(key));
+    }
+
+    pub fn show_sent_drafts(&mut self, revision: u64, rows: Vec<PendingRow>) {
+        if revision == self.verdict_revision {
+            self.verdict.show_sent_drafts(rows);
+        }
+    }
+
+    pub fn reopen_verdict(&mut self, rows: Vec<PendingRow>) -> bool {
+        let Some(mut form) = self.submitted.take() else {
+            return false;
+        };
+        form.show_sent_drafts(rows);
+        self.verdict = form;
+        true
     }
 
     pub fn finish(&mut self, delivered: bool, posted: Option<&PostedComment>) -> bool {
@@ -755,7 +819,14 @@ impl PullRequestBarState {
                         self.verdict.open(verdict);
                         self.verdict
                             .set_approval_without_body(approval_rejects_body(row.provider_kind));
-                        PullRequestBarEffect::None
+                        self.verdict_revision = self.verdict_revision.wrapping_add(1);
+                        match review_command(row, verdict, String::new(), Vec::new()) {
+                            Ok(command) => PullRequestBarEffect::CountDrafts(
+                                self.verdict_revision,
+                                Box::new(command),
+                            ),
+                            Err(error) => PullRequestBarEffect::Failed(error),
+                        }
                     }
                 }
             }
@@ -776,25 +847,13 @@ impl PullRequestBarState {
                 {
                     return PullRequestBarEffect::Refused(reason);
                 }
-                let command = pinned(row).and_then(|(repository, expected_head)| {
-                    let body = self.verdict.begin_submit()?;
-                    Ok(PullRequestCommand::Review(Box::new(ReviewCommand {
-                        submit: ProviderReviewSubmit {
-                            repository,
-                            number: row.number,
-                            expected_head,
-                            action: verdict.action(),
-                            body,
-                        },
-                        verdict,
-                        review: WorkspaceReview {
-                            connection_id: row.connection_id.clone(),
-                            remote_id: row.repository_remote_id.clone(),
-                            full_path: row.repository.clone(),
-                            number: row.number,
-                        },
-                    })))
-                });
+                let shown = self.verdict.sent_drafts().to_vec();
+                self.submitted = Some(self.verdict.clone());
+                let command = self
+                    .verdict
+                    .begin_submit()
+                    .and_then(|body| review_command(row, verdict, body, shown))
+                    .map(|command| PullRequestCommand::Review(Box::new(command)));
                 self.run(PullRequestControl::Review, row, &view, command)
             }
             PullRequestBarAction::Confirm => match self.pending.take() {

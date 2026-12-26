@@ -24,6 +24,7 @@ use store::{
     ProviderRepositoryRecord, PullRequestSyncScope, RecordId, SqlStore,
 };
 
+use crate::new_pull_request::{PullRequestRequests, send_requests};
 use crate::provider_accounts::session_dependencies;
 use crate::provider_adapter::{
     self, Adapter, AdapterCredential, ReviewPresence, ReviewSubmission, SessionDependencies,
@@ -53,6 +54,7 @@ const DRAFT_REPOSITORY_MISMATCH: &str = "review draft belongs to another reposit
 const DRAFT_NOT_FOUND: &str = "review draft was not found";
 const DRAFT_COMMENT_NOT_FOUND: &str = "draft comment was not found in this review draft";
 const NO_DEFAULT_BRANCH: &str = "the provider repository reports no default branch";
+const READ_ONLY_REQUESTS: &str = "the account may not set reviewers or labels";
 const CREATED_PULL_REQUEST_MISMATCH: &str =
     "the provider created a pull request that does not match the request";
 const PULL_REQUEST_NOT_IN_REPOSITORY: &str = "pull request is not in this repository";
@@ -412,6 +414,21 @@ impl LinkedAccount {
             });
         }
         summary.default_branch.ok_or_else(|| invalid(NO_DEFAULT_BRANCH))
+    }
+
+    pub(crate) async fn request_for(
+        &self,
+        sql: &SqlStore,
+        connection: &HeadlessConnection,
+        number: u64,
+        head: &str,
+        requests: &PullRequestRequests,
+    ) -> Result<()> {
+        if !connection.can_review {
+            return Err(Error::Validation { reason: READ_ONLY_REQUESTS.to_owned() });
+        }
+        let identity = self.repository_identity(sql, connection).await?;
+        send_requests(&connection.adapter, &identity, number, head, requests).await
     }
 
     pub async fn create_pull_request(

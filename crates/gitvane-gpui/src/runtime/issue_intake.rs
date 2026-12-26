@@ -1,4 +1,12 @@
+use super::PullRequestTextAccess;
 use super::*;
+use gitvane_core::new_pull_request::{
+    HeadChoice, PullRequestOffer, PullRequestRequests, PullRequestSubmission, offer_pull_request,
+    request_on_provider, submit_pull_request,
+};
+use gitvane_core::provider_adapter::NewPullRequest;
+use gitvane_core::provider_service::reviewer_candidates_on_provider;
+use shared_types::provider::{ProviderRepository, ProviderReviewerCandidate};
 
 impl RepositoryRuntime {
     pub fn with_issues(mut self, store: Arc<store::SqlStore>) -> Self {
@@ -124,6 +132,65 @@ impl RepositoryRuntime {
             let repository = repository_text(&path)?;
             let configured = tracker_bindings(&session, &issues, &path).await?;
             issues.preview_sources(repository, &issue_id, configured).await
+        })
+    }
+
+    pub fn offer_pull_request(
+        &self,
+        path: PathBuf,
+        head: HeadChoice,
+        choice: (Option<String>, Option<String>),
+    ) -> RuntimeFuture<Option<PullRequestOffer>> {
+        self.on_providers(move |providers| async move {
+            let environment = providers?.environment;
+            let metadata = git_engine::repository_metadata(repository_text(&path)?)?;
+            offer_pull_request(
+                environment.store(),
+                environment.provider(),
+                (path, metadata.common().to_path_buf()),
+                head,
+                choice,
+            )
+            .await
+        })
+    }
+
+    pub fn submit_pull_request(
+        &self,
+        repository: ProviderRepository,
+        new: NewPullRequest,
+    ) -> RuntimeFuture<PullRequestSubmission> {
+        self.on_providers(move |providers| async move {
+            let environment = providers?.environment;
+            submit_pull_request(environment.provider(), repository, &new).await
+        })
+    }
+
+    pub fn request_for_pull_request(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+        requests: PullRequestRequests,
+    ) -> RuntimeFuture<()> {
+        self.on_providers(move |providers| async move {
+            let environment = providers?.environment;
+            request_on_provider(environment.provider(), repository, number, &requests).await
+        })
+    }
+
+    pub fn pull_request_text_access(&self) -> Result<PullRequestTextAccess> {
+        let environment = self.providers()?.environment;
+        Ok(PullRequestTextAccess::new(self.handle.clone(), environment))
+    }
+
+    pub fn reviewers_for(
+        &self,
+        repository: ProviderRepository,
+        query: String,
+    ) -> RuntimeFuture<Vec<ProviderReviewerCandidate>> {
+        self.on_providers(move |providers| async move {
+            let environment = providers?.environment;
+            reviewer_candidates_on_provider(environment.provider(), repository, &query).await
         })
     }
 

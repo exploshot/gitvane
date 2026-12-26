@@ -653,6 +653,17 @@ impl CommandsModel {
         self.plan_with(kind, &options, false, remotes, branch)
     }
 
+    pub fn push_to(
+        &mut self,
+        remote_name: &str,
+        remotes: &[RemoteEntry],
+        branch: &str,
+    ) -> Planned<CommandPlan> {
+        let mut options = self.options.clone().ok_or(CommandRefusal::OptionsUnavailable)?;
+        options.push_remote = Some(remote_name.to_owned());
+        self.plan_with(CommandKind::Push, &options, false, remotes, Some(branch))
+    }
+
     fn plan_with(
         &mut self,
         kind: CommandKind,

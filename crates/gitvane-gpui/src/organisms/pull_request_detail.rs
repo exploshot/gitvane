@@ -5,9 +5,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant, TooltipExt,
-    action_click, action_press_if, badge, caps_title, edit_action, icon_button, label_badge,
-    meta_text, muted_text, surface, text_input,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SharedClickHandler,
+    SurfaceVariant, TooltipExt, action_press_if, badge, caps_title, edit_action, icon_button,
+    label_badge, meta_text, muted_text, surface, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -25,10 +25,10 @@ use crate::model::{
     ReviewVerdict, ReviewerView, comment_block, control_block, link_references,
 };
 use crate::molecules::{
-    DetailColumns, DetailHeader, DraftEditor, DropdownAlign, IssueOpen, SwitcherChoice,
-    assignee_stack, choice_row, control_button, detail_columns, detail_header, draft_editor,
-    dropdown_host, empty_state, issue_key_links, outbox_conflict_row, pr_person_row,
-    pr_state_badges, pull_request_action_bar, section_frame,
+    DetailColumns, DetailHeader, DraftEditor, IssueOpen, PickerChoice, PickerField, assignee_stack,
+    control_button, detail_columns, detail_header, draft_editor, empty_state, issue_key_links,
+    outbox_conflict_row, picker_input, pr_person_row, pr_state_badges, pull_request_action_bar,
+    section_frame,
 };
 use crate::organisms::conversation_comment_row;
 use crate::organisms::{
@@ -61,6 +61,7 @@ pub struct PullRequestDetail<'a> {
     pub conversation: Option<&'a [ConversationComment]>,
     pub issues: &'a [SharedString],
     pub on_issue: Option<&'a IssueOpen>,
+    pub on_edit_text: Option<&'a SharedClickHandler>,
     pub bar: PullRequestBarView,
     pub confirmation: Option<ManagementConfirmation>,
     pub outbox: Option<OutboxConflicts<'a>>,
@@ -145,53 +146,29 @@ fn body_text(text: impl Into<SharedString>) -> Div {
 }
 
 fn reviewer_input(bar: &PullRequestBarView, on_action: &RepositoryPullRequestsHandler) -> Div {
-    let input = text_input(
-        REPO_PR_REVIEWER_INPUT_ID,
-        &bar.reviewer_draft,
-        copy::PR_REVIEWER_PLACEHOLDER,
-        edit_action(on_action, |text| {
-            RepositoryPullRequestsAction::bar(PullRequestBarAction::EditReviewerDraft(text))
-        }),
-    )
-    .on_enter_action(
-        on_action,
-        RepositoryPullRequestsAction::bar(PullRequestBarAction::AddReviewer),
-    );
-    let panel = (!bar.reviewer_suggestions.is_empty()).then(|| {
-        v_flex()
-            .children(bar.reviewer_suggestions.iter().enumerate().map(|(index, suggestion)| {
-                let login = SharedString::from(suggestion.login.clone());
-                choice_row(SwitcherChoice {
-                    id: repo_pr_reviewer_suggestion_id(index),
-                    leading: None,
-                    title: login.clone(),
-                    tooltip: login,
-                    detail: suggestion.detail.clone().map(SharedString::from),
-                    meta: None,
-                    highlighted: false,
-                    on_click: Box::new(action_click(
-                        on_action,
-                        RepositoryPullRequestsAction::bar(PullRequestBarAction::PickReviewer(
-                            suggestion.login.clone(),
-                        )),
-                    )),
-                })
-            }))
-            .into_any_element()
-    });
-    let handler = Rc::clone(on_action);
-    dropdown_host(
-        REPO_PR_REVIEWER_SUGGESTIONS_ID,
-        input,
-        panel,
-        theme::PR_REVIEWER_SUGGESTIONS_WIDTH_PX,
-        DropdownAlign::Start,
-        move |_, _, cx| {
-            handler(
-                RepositoryPullRequestsAction::bar(PullRequestBarAction::DismissReviewerSuggestions),
-                cx,
-            )
+    let action = RepositoryPullRequestsAction::bar;
+    let choices = bar
+        .reviewer_suggestions
+        .iter()
+        .map(|suggestion| PickerChoice {
+            name: suggestion.login.clone(),
+            detail: suggestion.detail.clone(),
+            pick: action(PullRequestBarAction::PickReviewer(suggestion.login.clone())),
+        })
+        .collect();
+    picker_input(
+        PickerField {
+            id: REPO_PR_REVIEWER_INPUT_ID,
+            suggestions_id: REPO_PR_REVIEWER_SUGGESTIONS_ID,
+            suggestion_id: repo_pr_reviewer_suggestion_id,
+            draft: &bar.reviewer_draft,
+            placeholder: copy::PR_REVIEWER_PLACEHOLDER,
         },
+        choices,
+        move |text| action(PullRequestBarAction::EditReviewerDraft(text)),
+        action(PullRequestBarAction::AddReviewer),
+        action(PullRequestBarAction::DismissReviewerSuggestions),
+        on_action,
     )
 }
 
@@ -447,6 +424,15 @@ pub fn pull_request_detail(
     let side = layout::column(layout::NORMAL).children(side_sections(detail, bar, on_action));
     let read = layout::column(layout::NORMAL)
         .children(description_section(row))
+        .children(detail.on_edit_text.map(|edit| {
+            let edit = Rc::clone(edit);
+            layout::inline(layout::NORMAL).child(crate::atoms::button(
+                ButtonKind::Secondary,
+                crate::element_ids::PR_TEXT_EDIT_ID,
+                copy::PR_TEXT_EDIT,
+                Some(Box::new(move |event, window, cx| edit(event, window, cx))),
+            ))
+        }))
         .children(detail.conversation.and_then(conversation_section))
         .children(
             ReviewTarget::from_row(row)

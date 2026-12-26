@@ -24,6 +24,7 @@ use crate::element_ids::{
 };
 use crate::jobs::retry_superseded;
 use crate::messages::{MessageKey, MessageKind, MessageSeverity, failure_detail};
+use crate::model::TextTarget;
 use crate::model::times::epoch_seconds;
 use crate::model::{
     EscapeStep, HighlightStep, LinkedIssueKeys, OutboxKey, PrDensity, PrFacet, PreviewAction,
@@ -43,6 +44,7 @@ use crate::pull_requests::now_seconds;
 use crate::pull_requests::{OfflineSet, ProviderRequestMode};
 use crate::shortcuts::{PULL_REQUESTS_LIST_CONTEXT, PullRequestApprove};
 use crate::theme;
+use crate::views::pull_request_text::edit_text_click;
 use crate::views::{
     load_when_settled, pull_request_command_work, spawn_ci_insights, spawn_conversation,
     spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search, spawn_sent_drafts,
@@ -1420,6 +1422,14 @@ impl RepositoryView {
         let (preview, comparison) =
             self.preview_host.read(cx).panels(model.selected_row().map(|row| row.number));
         let (_, on_issue, _) = self.card_actions(&cx.entity());
+        let on_edit_text = model.selected_row().and_then(|row| {
+            let target = TextTarget {
+                repository: ReviewTarget::from_row(row).repository().ok()?,
+                number: row.number,
+            };
+            let access = |view: &Self| view.runtime.pull_request_text_access();
+            Some(edit_text_click(access, target, cx))
+        });
         match model.selected_row() {
             Some(row) => pull_request_detail(
                 &PullRequestDetail {
@@ -1433,6 +1443,7 @@ impl RepositoryView {
                     conversation: model.conversation(),
                     issues: model.linked_issues().keys_of(row),
                     on_issue: Some(&on_issue),
+                    on_edit_text: on_edit_text.as_ref(),
                     bar: model.bar().view_for(row, true),
                     confirmation: model.bar().confirmation(row),
                     outbox: Some(OutboxConflicts {

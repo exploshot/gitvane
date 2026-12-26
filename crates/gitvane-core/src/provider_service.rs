@@ -1476,7 +1476,7 @@ pub async fn open_pull_request_on_provider(
     state: &ProviderService,
     repository: ProviderRepository,
     new: &NewPullRequest,
-) -> Result<bool, Error> {
+) -> Result<Option<u64>, Error> {
     let connection = state.connection(&repository.connection_id).await?;
     open_pull_request(&connection.adapter, connection.can_review(), &repository, new).await
 }

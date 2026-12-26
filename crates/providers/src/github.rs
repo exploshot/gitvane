@@ -562,6 +562,23 @@ impl GithubAdapter {
         self.list_change_requests_with_state(repository, cursor, false).await
     }
 
+    pub async fn list_change_requests_from(
+        &self,
+        repository: &RepositoryIdentity,
+        (head_path, branch): (&str, &str),
+        cursor: PageCursor,
+    ) -> Result<Page<ChangeRequest>> {
+        let owner = RepositoryLocator::parse(head_path)?;
+        let mut path = self.repository_path(repository).await?;
+        path.push("pulls".into());
+        let mut query = self.client.page_query();
+        query.push(("head", format!("{}:{branch}", owner.require_flat()?.0)));
+        let page = self.client.page(&borrow_path(&path), &query, cursor).await?;
+        map_page(page, |value| {
+            parse_change_request(value, self.scope().instance(), repository.remote_id())
+        })
+    }
+
     pub async fn list_all_change_requests(
         &self,
         repository: &RepositoryIdentity,
@@ -1482,18 +1499,57 @@ impl GithubAdapter {
             body,
             "body",
         ))?;
+        let head = request.source_branch.clone();
+        self.post_change_request(repository, head, request, draft).await
+    }
+
+    pub async fn create_fork_change_request(
+        &self,
+        repository: &RepositoryIdentity,
+        (fork, source_branch): (&RepositoryIdentity, &str),
+        target_branch: &str,
+        title: &str,
+        body: &str,
+        draft: bool,
+    ) -> Result<WriteOutcome<ChangeRequest>> {
+        let request = pre_send(wire::OutgoingChangeRequest::new(
+            source_branch,
+            target_branch,
+            title,
+            body,
+            "body",
+        ))?;
+        let owner = fork.locator().namespace().join("/");
+        let head = format!("{owner}:{}", request.source_branch);
+        self.post_change_request(repository, head, request, draft).await
+    }
+
+    async fn post_change_request(
+        &self,
+        repository: &RepositoryIdentity,
+        head: String,
+        request: wire::OutgoingChangeRequest,
+        draft: bool,
+    ) -> Result<WriteOutcome<ChangeRequest>> {
         let mut path = pre_send(self.repository_path(repository).await)?;
         path.push("pulls".into());
         let outcome = self
             .client
             .post(
                 &borrow_path(&path),
-                json!({"title": request.title, "head": request.source_branch, "base": request.target_branch, "body": request.body, "draft": draft}),
+                json!({"title": request.title, "head": head, "base": request.target_branch, "body": request.body, "draft": draft}),
             )
             .await?;
         map_write(outcome, |value| {
             parse_change_request(value, self.scope().instance(), repository.remote_id())
         })
+    }
+
+    pub async fn repository_labels(&self, repository: &RepositoryIdentity) -> Result<Vec<String>> {
+        let mut path = self.repository_path(repository).await?;
+        path.push("labels".into());
+        let rows = crate::provider_issues::issue_rows(&self.client, &borrow_path(&path)).await?;
+        rows.items.iter().map(|label| wire::text(label, "name")).collect()
     }
 
     // Capability probe (404/422 on GET /stacks means unavailable).

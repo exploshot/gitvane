@@ -1761,6 +1761,8 @@ pub const STACK_PREVIEW_SUBMISSION_ID: &str = "stack-preview-submission";
 pub const STACK_CHECK_UPSTREAM_ID: &str = "stack-check-upstream";
 pub const STACK_SUBMIT_SUBTREE_ID: &str = "stack-submit-subtree";
 pub const STACK_SUBMIT_ID: &str = "stack-submit";
+pub const STACK_DRAFT_ID: &str = "stack-draft";
+pub const MULTIPLAN_DRAFT_ID: &str = "multiplan-draft";
 pub const STACK_LAND_ID: &str = "stack-land";
 pub const STACK_CONTINUE_LAND_ID: &str = "stack-continue-land";
 pub const STACK_STOP_LANDING_ID: &str = "stack-stop-landing";
@@ -2191,6 +2193,36 @@ pub const REPO_PR_VIEW_NAME_ID: &str = "repo-pr-view-name";
 pub const REPO_PR_VIEW_NAMING_SUBMIT_ID: &str = "repo-pr-view-naming-submit";
 pub const REPO_PR_VIEW_NAMING_CANCEL_ID: &str = "repo-pr-view-naming-cancel";
 pub const REPO_PR_LOCAL_TITLE_ID: &str = "repo-pr-local-title";
+pub const NEW_PR_FORM_SELECTOR: &str = "new-pr-form";
+pub const NEW_PR_SCROLL_ID: &str = "new-pr-scroll";
+pub const NEW_PR_BASE_ID: &str = "new-pr-base";
+pub const NEW_PR_TITLE_ID: &str = "new-pr-title";
+pub const NEW_PR_BODY_ID: &str = "new-pr-body";
+pub const NEW_PR_PREVIEW_ID: &str = "new-pr-preview";
+prefixed_id!(
+    new_pr_reviewer_suggestion_id,
+    NEW_PR_REVIEWER_SUGGESTION_PREFIX = "new-pr-reviewer-suggestion-",
+    usize
+);
+prefixed_id!(
+    new_pr_label_suggestion_id,
+    NEW_PR_LABEL_SUGGESTION_PREFIX = "new-pr-label-suggestion-",
+    usize
+);
+pub const NEW_PR_REVIEWER_SUGGESTIONS_ID: &str = "new-pr-reviewer-suggestions";
+pub const NEW_PR_LABEL_SUGGESTIONS_ID: &str = "new-pr-label-suggestions";
+pub const NEW_PR_REVIEWER_REMOVE_PREFIX: &str = "new-pr-reviewer-remove-";
+pub const NEW_PR_LABEL_REMOVE_PREFIX: &str = "new-pr-label-remove-";
+pub const NEW_PR_REVIEWERS_ID: &str = "new-pr-reviewers";
+pub const NEW_PR_LABELS_ID: &str = "new-pr-labels";
+pub const NEW_PR_DRAFT_ID: &str = "new-pr-draft";
+pub const NEW_PR_PUSH_ID: &str = "new-pr-push";
+pub const NEW_PR_TARGET_ID: &str = "new-pr-target";
+pub const NEW_PR_OPEN_EXISTING_ID: &str = "new-pr-open-existing";
+pub const NEW_PR_CANCEL_ID: &str = "new-pr-cancel";
+pub const NEW_PR_CREATE_ID: &str = "new-pr-create";
+pub const PR_TEXT_TAKE_SERVER_ID: &str = "pr-text-take-server";
+pub const PR_TEXT_EDIT_ID: &str = "pr-text-edit";
 pub const REPO_PR_LOCAL_CANCEL_ID: &str = "repo-pr-local-cancel";
 pub const REPO_PR_LOCAL_BASE_ID: &str = "repo-pr-local-base";
 pub const REPO_PR_LOCAL_HEAD_ID: &str = "repo-pr-local-head";

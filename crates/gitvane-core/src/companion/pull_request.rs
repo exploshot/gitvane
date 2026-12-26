@@ -29,6 +29,7 @@ use super::{
     CompanionHost, MAX_COMMENT_CHARACTERS, MAX_DIFF_LINE_CHARACTERS, Right, Work, digest, rejected,
     sendable, text, within_budget,
 };
+use crate::new_pull_request::creation_outcome_unknown;
 use crate::provider_adapter::NewPullRequest;
 use crate::provider_commands::{
     get_provider_job_log_impl, get_provider_review_status_impl,
@@ -236,15 +237,12 @@ fn creation_failure(error: Error) -> Error {
         Error::Dispatch { source, .. } => source.as_ref(),
         other => other,
     };
-    let reason = match cause {
-        Error::Authentication { .. }
-        | Error::ProviderRefused { .. }
-        | Error::ProviderPermissionDenied { .. }
-        | Error::ProviderResponse { status_code: 400..=499, .. } => {
-            CompanionRejection::ReviewActionUnavailable
-        }
-        Error::RateLimited { .. } => CompanionRejection::ProviderBusy,
-        _ => CompanionRejection::OutcomeUnknown,
+    let reason = if creation_outcome_unknown(&error) {
+        CompanionRejection::OutcomeUnknown
+    } else if matches!(cause, Error::RateLimited { .. }) {
+        CompanionRejection::ProviderBusy
+    } else {
+        CompanionRejection::ReviewActionUnavailable
     };
     tracing::warn!(code = error.code(), "a pull request was not confirmed");
     rejected(reason)
@@ -509,7 +507,7 @@ impl CompanionHost {
         if source == target || !names.contains(&source) || !names.contains(&target) {
             return Err(rejected(CompanionRejection::StateChanged));
         }
-        let new = NewPullRequest { source, target, title, body, draft };
+        let new = NewPullRequest { source, fork: None, target, title, body, draft };
         let environment = Arc::clone(&self.providers);
         Ok(Box::pin(async move {
             right.require()?;
@@ -519,7 +517,7 @@ impl CompanionHost {
             let confirmed = open_pull_request_on_provider(provider, repository, &new)
                 .await
                 .map_err(creation_failure)?;
-            if !confirmed {
+            if confirmed.is_none() {
                 return Err(rejected(CompanionRejection::OutcomeUnknown));
             }
             Ok(())

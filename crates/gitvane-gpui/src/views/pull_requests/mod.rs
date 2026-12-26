@@ -26,6 +26,9 @@ use shared_types::pull_request_inbox::PrInboxFilter;
 use store::SavedPaneWidths;
 use tokio::sync::mpsc::unbounded_channel;
 
+use super::pull_request_text::{
+    PullRequestTextEditor, PullRequestTextHost, edit_text_click, pull_request_text_view,
+};
 use crate::atoms::{
     ActionHandler, ClickHandler, SearchInput, SearchKey, TextEditHandler, search_key, search_state,
     split_gutter, split_pane_handle, typing_in_field,
@@ -37,6 +40,7 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, PR_SWEEP_GROUP, deliver_from_task,
     failure_detail,
 };
+use crate::model::TextTarget;
 use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, ContextItem, ConversationComment,
     DeferPrompt, Deferrals, EscapeStep, LinkedIssueKeys, LocalPullRequestGroup, MergeShortcutKind,
@@ -153,6 +157,7 @@ pub struct PullRequestPanel {
     runtime: Arc<PullRequestRuntime>,
     list_keys: PullRequestKeys,
     messages: Entity<MessageCentre>,
+    text_editor: PullRequestTextEditor,
     jobs: Entity<BackgroundJobs>,
     inbox_filter: PrInboxFilter,
     saved: SavedPullRequests,
@@ -239,6 +244,20 @@ enum SearchTarget {
     List,
 }
 
+impl PullRequestTextHost for PullRequestPanel {
+    fn text_editor(&mut self) -> &mut PullRequestTextEditor {
+        &mut self.text_editor
+    }
+
+    fn text_jobs(&self) -> (Entity<BackgroundJobs>, Entity<MessageCentre>) {
+        (self.jobs.clone(), self.messages.clone())
+    }
+
+    fn text_saved(&mut self, cx: &mut Context<Self>) {
+        self.reload(false, cx);
+    }
+}
+
 impl PullRequestPanel {
     pub fn new(
         runtime: Arc<PullRequestRuntime>,
@@ -260,6 +279,7 @@ impl PullRequestPanel {
             state_filter: PullRequestStateFilter::default(),
             focus: cx.focus_handle(),
             pull_requests: None,
+            text_editor: PullRequestTextEditor::new(cx),
             viewer_teams: HashMap::new(),
             deferrals: Deferrals::new(),
             show_deferred: false,
@@ -1332,11 +1352,13 @@ impl PullRequestPanel {
     }
 
     pub fn unsent_text(&self) -> Vec<&'static str> {
-        self.bar.unsent_text()
+        let text = self.text_editor.holds_text().then_some(copy::REVIEW_UNSENT_PULL_REQUEST_TEXT);
+        self.bar.unsent_text().into_iter().chain(text).collect()
     }
 
     pub fn discard_unsent_text(&mut self) {
         self.bar.discard_unsent_text();
+        self.text_editor.discard();
     }
 
     pub fn open_in_browser(&self, url: Option<String>, cx: &mut Context<Self>) {
@@ -1625,6 +1647,8 @@ impl PullRequestPanel {
                         on_approve: on_panel(Self::approve_multiplan_pr),
                         on_start: on_panel(Self::start_multiplan_pr_build),
                         on_open_pr: on_panel(Self::open_multiplan_pull_request),
+                        draft_pr: self.multiplan.draft_pr(),
+                        on_toggle_draft_pr: on_tab(MultiplanTab::toggle_draft_pr),
                         on_copy_hash: on_tab(MultiplanTab::mark_hash_copied),
                     },
                 },
@@ -1652,6 +1676,14 @@ impl PullRequestPanel {
         let selected = self.selected_row();
         let on_issue =
             selected.as_ref().map(|row| Self::issue_open(cx.entity(), ReviewTarget::from_row(row)));
+        let on_edit_text = selected.as_ref().and_then(|row| {
+            let target = TextTarget {
+                repository: ReviewTarget::from_row(row).repository().ok()?,
+                number: row.number,
+            };
+            let access = |view: &Self| Ok(view.runtime.pull_request_text_access());
+            Some(edit_text_click(access, target, cx))
+        });
         let loading = matches!(self.state, PullRequestCardState::Loading);
         let body = match (multiplan_detail_body, &selected) {
             (Some(body), _) => body,
@@ -1667,6 +1699,7 @@ impl PullRequestPanel {
                     conversation: self.conversation.as_deref(),
                     issues: self.linked_issues.keys_of(row),
                     on_issue: on_issue.as_ref(),
+                    on_edit_text: on_edit_text.as_ref(),
                     bar: self.bar.view_for(row, false),
                     confirmation: self.bar.confirmation(row),
                     outbox: Some(OutboxConflicts {
@@ -1689,6 +1722,7 @@ impl PullRequestPanel {
 impl Render for PullRequestPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.saved_dialog.follow_inside(self.saved.dialog_open(), window, cx);
+        let text_editor = pull_request_text_view(self, window, cx);
         let pr_search = search_state(
             &mut self.search,
             copy::REPO_PR_SEARCH_PLACEHOLDER,
@@ -1903,5 +1937,6 @@ impl Render for PullRequestPanel {
             .children(defer_modal)
             .children(preview_modal)
             .children(preview_form)
+            .children(text_editor)
     }
 }

@@ -1411,7 +1411,7 @@ async fn submit(
     let credentials = submission_credentials(local, &store, &token, &preview.remote_name).await?;
     let provider = submission_provider(local, &store, &token).await?;
     let job = stack_job_id();
-    let submission = ConfirmedSubmission { preview, lfs_allowed: lfs.allowances() };
+    let submission = ConfirmedSubmission { preview, lfs_allowed: lfs.allowances(), draft: false };
     let receipt = local
         .stack_mutation(MutationInterruption::ResumableAtSafePoint, move |canonical, context| {
             gitvane_core::stack_submission::confirm_stack_submission_impl(

@@ -887,6 +887,7 @@ pub struct MultiplanTab {
     derived_target: Option<(String, String)>,
     confirmed: bool,
     open_pr_armed: bool,
+    draft_pr: bool,
     pub(super) busy: bool,
     composing: bool,
     creating: Rc<Cell<bool>>,
@@ -935,6 +936,7 @@ impl Default for MultiplanTab {
             derived_target: None,
             confirmed: false,
             open_pr_armed: false,
+            draft_pr: false,
             busy: false,
             composing: false,
             creating: Rc::default(),
@@ -1684,6 +1686,14 @@ impl MultiplanTab {
     pub fn toggle_confirmed(&mut self) -> Result<()> {
         self.confirmed = !self.confirmed;
         self.rebuild_approval()
+    }
+
+    pub fn draft_pr(&self) -> bool {
+        self.draft_pr
+    }
+
+    pub fn toggle_draft_pr(&mut self) {
+        self.draft_pr = !self.draft_pr;
     }
 
     pub fn arm_open_pr(&mut self) -> Result<bool> {

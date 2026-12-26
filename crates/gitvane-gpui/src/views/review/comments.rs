@@ -298,6 +298,8 @@ impl ReviewView {
             &self.bar,
         );
         work.hold(self.held_composes.titles());
+        let text = self.text_editor.holds_text().then_some(copy::REVIEW_UNSENT_PULL_REQUEST_TEXT);
+        work.hold(text);
         work
     }
 
@@ -320,6 +322,7 @@ impl ReviewView {
 
     pub(crate) fn drop_given_up_text(&mut self, cx: &mut Context<Self>) {
         self.thread_compose = None;
+        self.text_editor.discard();
         self.held_composes.clear();
         self.model.form_mut().close();
         self.bar.discard_unsent_text();

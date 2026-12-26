@@ -140,6 +140,7 @@ mod multiplan_approval;
 mod multiplan_edit;
 mod multiplan_panel;
 mod multiplan_scene;
+mod new_pull_request_form;
 mod node_canvas;
 mod operations;
 mod outbox_conflicts;
@@ -162,6 +163,7 @@ mod pull_request_actions;
 mod pull_request_defer;
 mod pull_request_keys;
 mod pull_request_preview;
+mod pull_request_text_form;
 mod pull_requests;
 mod queue;
 mod rebase;
@@ -553,12 +555,14 @@ pub use multiplan_panel::{
     QuestionAction, RepositoryAction,
 };
 pub use multiplan_scene::{MultiplanLens, MultiplanScene, MultiplanSceneCard};
+pub use new_pull_request_form::{NewPullRequestAction, NewPullRequestForm};
 pub use node_canvas::{
     Anchor, CULL_MARGIN_PX, CanvasBounds, CardEdge, FIT_PADDING_PX, HALF, MINIMAP_MARGIN_PX,
     MINIMAP_MIN_MARK_PX, MINIMAP_WIDTH_PX, Minimap, PanZoom, Point2, Rect, Scene, SceneEdge,
     SceneFrame, UNIT_SCALE, Viewport, ZOOM_STEP_FACTOR, canvas_centre, dashed, hit_test,
     minimap_frame, minimap_shown, route_bounds, step_target, visible_indices,
 };
+pub use pull_request_text_form::{PullRequestTextAction, PullRequestTextForm, TextTarget};
 pub use undo::{UndoConfirmation, UndoModel, undo_request};
 
 pub use gitvane_core::stack_plan::PlanSeed;

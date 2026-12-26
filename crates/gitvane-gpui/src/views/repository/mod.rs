@@ -31,10 +31,13 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 use workspace_runtime::repository_watch_hub::HubSubscription;
 
+use gitvane_core::new_pull_request::PullRequestOffer;
+
 use self::history_detail::HistoryDetail;
 use self::history_sidebar::HistorySidebar;
 use self::modal_focus::ModalFocus;
 use self::operations::{push_failure, push_note};
+use super::pull_request_text::{PullRequestTextEditor, PullRequestTextHost};
 use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, IconSize,
     RunOpen, ScrollRegion, SearchInput, SurfaceVariant, TextInput, TooltipExt, adorned_input_field,
@@ -74,6 +77,7 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
     report_syntax_failures,
 };
+use crate::model::NewPullRequestForm;
 use crate::model::UnsavedWork;
 use crate::model::times::{epoch_seconds, relative_bucket};
 use crate::model::{
@@ -218,6 +222,7 @@ mod lfs_push;
 mod local_review;
 mod management;
 pub(crate) mod modal_focus;
+mod new_pull_request;
 pub(super) mod operations;
 mod ownership;
 mod palette;
@@ -583,6 +588,10 @@ pub struct RepositoryView {
     undo: crate::model::UndoModel,
     undo_modal: modal_focus::ModalFocus,
     local_pull_request_modal: modal_focus::ModalFocus,
+    new_pull_request: NewPullRequestForm,
+    new_pull_request_modal: modal_focus::ModalFocus,
+    pull_request_after_push: Option<PullRequestOffer>,
+    pull_request_text: PullRequestTextEditor,
     pull_request_naming: crate::molecules::DialogFocus,
     management: ManagementModel,
     ci: ci::CiView,
@@ -889,6 +898,10 @@ impl RepositoryView {
             undo: crate::model::UndoModel::default(),
             undo_modal: modal_focus::ModalFocus::new(cx),
             local_pull_request_modal: modal_focus::ModalFocus::new(cx),
+            new_pull_request: NewPullRequestForm::default(),
+            new_pull_request_modal: modal_focus::ModalFocus::new(cx),
+            pull_request_after_push: None,
+            pull_request_text: PullRequestTextEditor::new(cx),
             pull_request_naming: crate::molecules::DialogFocus::new(cx),
             management: ManagementModel::default(),
             ci: ci::CiView::new(cx),
@@ -989,7 +1002,8 @@ impl RepositoryView {
     fn unsent_work(&self) -> UnsavedWork {
         let mut work = UnsavedWork::of_bar(self.repository_pull_requests.bar());
         let comment = self.triage.holds_comment().then_some(copy::REVIEW_UNSENT_ISSUE_COMMENT);
-        let form = self.repository_pull_requests.local_form().holds_text();
+        let form = self.repository_pull_requests.local_form().holds_text()
+            || self.new_pull_request.holds_text();
         let pull_request = form.then_some(copy::REVIEW_UNSENT_NEW_PULL_REQUEST);
         let prompts = self.context.typed_commands().map(|command| {
             if command == ContextCommand::PastePatch {
@@ -998,7 +1012,9 @@ impl RepositoryView {
                 copy::REVIEW_UNSENT_MESSAGE_REWRITE
             }
         });
-        work.hold(comment.into_iter().chain(pull_request).chain(prompts));
+        let text =
+            self.pull_request_text.holds_text().then_some(copy::REVIEW_UNSENT_PULL_REQUEST_TEXT);
+        work.hold(comment.into_iter().chain(pull_request).chain(text).chain(prompts));
         work
     }
 
@@ -1006,6 +1022,9 @@ impl RepositoryView {
         self.triage.discard_comments();
         self.repository_pull_requests.local_form_mut().close();
         self.context.discard_typed();
+        self.new_pull_request.discard();
+        self.pull_request_after_push = None;
+        self.pull_request_text.discard();
     }
 
     pub fn guard_conflicts_before_leaving(
@@ -1205,6 +1224,8 @@ impl RepositoryView {
             || self.rejected_push.pending.is_some()
             || self.operations.dialog.is_some()
             || self.repository_pull_requests.local_form().is_open()
+            || self.new_pull_request.shown().is_some()
+            || self.pull_request_text.shown()
             || self.bisect.preview.open
             || self.bisect.result_open
             || self.bisect.stop_stage.is_some()
@@ -2040,4 +2061,18 @@ fn switcher_spec(menu: SwitcherMenu) -> SwitcherSpec {
 
 fn term_matches(term: &str, values: &[&str]) -> bool {
     values.iter().any(|value| value.to_lowercase().contains(term))
+}
+
+impl PullRequestTextHost for RepositoryView {
+    fn text_editor(&mut self) -> &mut PullRequestTextEditor {
+        &mut self.pull_request_text
+    }
+
+    fn text_jobs(&self) -> (Entity<BackgroundJobs>, Entity<MessageCentre>) {
+        (self.jobs.clone(), self.messages.clone())
+    }
+
+    fn text_saved(&mut self, cx: &mut Context<Self>) {
+        self.load_repository_pull_requests(false, cx);
+    }
 }

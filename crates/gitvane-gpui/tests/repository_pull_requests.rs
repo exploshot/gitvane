@@ -1,3 +1,5 @@
+use gitvane_core::new_pull_request::{HeadState, PullRequestOffer};
+use gitvane_core::pull_request_text::{PullRequestText, TextWrite};
 use gitvane_core::repository_pull_requests::RepositoryPullRequests;
 use gitvane_gpui::atoms::{ActionHandler, ClickHandler};
 use gitvane_gpui::copy;
@@ -9,6 +11,10 @@ use gitvane_gpui::model::{
     RepositoryOfflineMarks, RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewBucket,
     ReviewVerdict, SavedField, SavedKind, SavedPullRequests, Suggestion, qualifier_names,
 };
+use gitvane_gpui::model::{
+    NewPullRequestAction, NewPullRequestForm, PullRequestTextAction, PullRequestTextForm,
+    TextTarget,
+};
 use gitvane_gpui::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use gitvane_gpui::organisms::{PullRequestRows, SavedHandler, pull_request_browser};
 use gpui::{
@@ -17,6 +23,7 @@ use gpui::{
 use pull_request_support::{FULL_PATH, NOW, pull_request};
 use shared_types::StaleRemoteUrl;
 use shared_types::pr_query::{PrQuery, PrQueryRange, PrQueryReview, PrQueryState};
+use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_ipc::{
     PrReviewDecision, PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
     PullRequestReviewerDisplayState,
@@ -560,6 +567,7 @@ mod stack_layers_detail {
                     conversation: None,
                     issues: &[],
                     on_issue: None,
+                    on_edit_text: None,
                     bar: self.bar.view_for(&self.row, true),
                     confirmation: self.bar.confirmation(&self.row),
                     outbox: None,
@@ -808,6 +816,41 @@ fn scrolling_at_a_fixed_bottom_renews_only_one_bounded_search_round() {
         assert!(model.begin_search_walk().is_none());
         assert!(model.begin_scroll_page().is_none());
     }
+}
+
+#[test]
+fn typed_text_stays_with_its_branch_when_the_form_opens_for_another() {
+    let offer = |branch: &str| PullRequestOffer {
+        repository: ProviderRepository {
+            connection_id: "connection".to_owned(),
+            remote_id: "1".to_owned(),
+            full_path: "owner/name".to_owned(),
+            web_url: "https://example.com/owner/name".to_owned(),
+            can_write: true,
+        },
+        targets: vec!["owner/name".to_owned()],
+        borrowed_from: None,
+        fork: None,
+        remote_name: "origin".to_owned(),
+        head_branch: branch.to_owned(),
+        head_state: HeadState::Published,
+        bases: vec!["main".to_owned()],
+        base_branch: "main".to_owned(),
+        title: branch.to_owned(),
+        body: String::new(),
+        labels: Ok(Vec::new()),
+    };
+    let mut form = NewPullRequestForm::default();
+    form.receive(offer("first"));
+    form.apply(&NewPullRequestAction::Title("mine".to_owned()));
+    form.apply(&NewPullRequestAction::Escape);
+
+    form.receive(offer("second"));
+    assert_eq!(form.title(), "second");
+    assert!(form.holds_text());
+
+    form.receive(offer("first"));
+    assert_eq!(form.title(), "mine");
 }
 
 #[test]
@@ -1490,4 +1533,31 @@ fn a_click_on_the_check_mark_asks_for_the_checks_and_nothing_else() {
             RepositoryPullRequestsAction::Bar(Box::new(PullRequestBarAction::OpenChecks)),
         ]
     );
+}
+
+#[test]
+fn a_text_changed_on_the_server_is_asked_about_before_it_is_replaced() {
+    let target = TextTarget {
+        repository: ProviderRepository {
+            connection_id: "connection".to_owned(),
+            remote_id: "1".to_owned(),
+            full_path: "owner/name".to_owned(),
+            web_url: "https://example.com/owner/name".to_owned(),
+            can_write: true,
+        },
+        number: 1,
+    };
+    let text = |title: &str| PullRequestText { title: title.to_owned(), body: String::new() };
+    let mut form = PullRequestTextForm::default();
+    assert!(!form.reopen(&target));
+    form.receive(target, text("seen"));
+    form.apply(&PullRequestTextAction::Title("mine".to_owned()));
+    assert!(form.begin_save().expect("complete").is_some());
+
+    form.finish_save(Some(TextWrite::Changed(text("theirs"))));
+
+    assert!(form.changed_on_server());
+    assert_eq!(form.shown(), Some(("mine", "")));
+    let (_, seen, new) = form.begin_save().expect("complete").expect("asked again");
+    assert_eq!((seen, new), (text("theirs"), text("mine")));
 }

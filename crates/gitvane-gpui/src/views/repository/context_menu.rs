@@ -508,7 +508,7 @@ impl RepositoryView {
         );
     }
 
-    fn start_pull_request(
+    pub(super) fn start_pull_request(
         &mut self,
         remote_ref_name: String,
         expected_oid: String,
@@ -807,8 +807,8 @@ impl RepositoryView {
             ContextEffect::ApplyPatch => self.apply_patch_file(cx),
             ContextEffect::OpenReview(target) => cx.emit(RepositoryEvent::OpenReview(target)),
             ContextEffect::OpenReviewInBrowser(target) => self.open_review_in_browser(target, cx),
-            ContextEffect::StartPullRequest { remote_ref_name, expected_oid } => {
-                self.start_pull_request(remote_ref_name, expected_oid, cx)
+            ContextEffect::StartPullRequest { head, published } => {
+                self.open_new_pull_request(head, published, cx)
             }
             ContextEffect::Pin(reference) => self.pin_graph(reference, cx),
             ContextEffect::ToggleSection(kind) => self.toggle_section_visibility(kind, cx),

@@ -1,8 +1,10 @@
 use super::*;
+use crate::views::pull_request_text::pull_request_text_view;
 
 impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         report_syntax_failures(&self.messages, cx);
+        let text_editor = pull_request_text_view(self, window, cx);
         self.prepare_ci(window, cx);
         let render_started = Instant::now();
         if self.dependency_config_focus_pending {
@@ -87,6 +89,12 @@ impl Render for RepositoryView {
             && self.local_pull_request_modal.focus.contains_focused(window, cx)
         {
             window.focus(&self.pull_requests_focus, cx);
+        }
+        self.new_pull_request_modal.take_focus(window, cx);
+        if self.new_pull_request.shown().is_none()
+            && self.new_pull_request_modal.focus.contains_focused(window, cx)
+        {
+            window.focus(&self.root_focus, cx);
         }
         self.undo_modal.take_focus(window, cx);
         if self.undo.confirmation.is_none() && self.undo_modal.focus.contains_focused(window, cx) {
@@ -194,6 +202,8 @@ impl Render for RepositoryView {
             .children(self.bisect_run_modal(cx))
             .children(self.pull_request_naming_modal(cx))
             .children(self.local_pull_request_form_modal(cx))
+            .children(self.new_pull_request_view(cx))
+            .children(text_editor)
             .children(self.git_undo_modal(cx))
             .children(self.rejected_push_modal(cx))
             .children(self.discard_modal(cx))

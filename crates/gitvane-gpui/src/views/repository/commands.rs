@@ -248,7 +248,7 @@ impl RepositoryView {
         });
     }
 
-    fn refuse_command(&mut self, refusal: CommandRefusal, cx: &mut Context<Self>) {
+    pub(super) fn refuse_command(&mut self, refusal: CommandRefusal, cx: &mut Context<Self>) {
         self.warn(refusal.line(), None, cx);
     }
 
@@ -284,7 +284,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn spawn_command(
+    pub(super) fn spawn_command(
         &mut self,
         plans: Vec<CommandPlan>,
         save: Option<RepositoryCommandOptions>,
@@ -465,6 +465,9 @@ impl RepositoryView {
         }
         match outcome {
             Ok(report) => {
+                if plan.kind == CommandKind::Push && path == self.path {
+                    self.resume_new_pull_request(plan, cx);
+                }
                 if plan.kind == CommandKind::Pull {
                     self.commands.record_pull_outcome(plan.branch(), &report);
                 }

@@ -11,6 +11,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 use super::Options;
 use super::credential::Credential;
+use super::store::Patience;
 use crate::git_config_credentials::{APPROVE_ACTION, FILL_ACTION, REJECT_ACTION};
 
 const SOCKET_OPTION: &str = "socket";
@@ -24,7 +25,8 @@ const HOME_SOCKET: &str = "socket";
 const CACHE_HOME: &str = "XDG_CACHE_HOME";
 const CACHE_BENEATH_HOME: &str = ".cache";
 const CACHE_SOCKET: &str = "git/credential/socket";
-const ANSWER_WAIT: Duration = Duration::from_secs(5);
+pub(super) const ANSWER_WAIT: Duration = Duration::from_secs(5);
+const CANCEL_CHECK: Duration = Duration::from_millis(20);
 const MAX_ANSWER_BYTES: usize = 64 * 1024;
 const ANSWER_CHUNK_BYTES: usize = 4 * 1024;
 const OTHERS_WRITE: u32 = 0o022;
@@ -55,7 +57,7 @@ pub(super) fn run(
     action: &str,
     input: &[u8],
     credential: Credential,
-    timeout: Option<Duration>,
+    patience: &Patience<'_>,
 ) -> io::Result<Vec<u8>> {
     let mut socket = None;
     let mut kept_seconds = DEFAULT_TIMEOUT_SECONDS;
@@ -73,14 +75,12 @@ pub(super) fn run(
     let Some(daemon) = path.map(|path| connect(&path)).transpose()?.flatten() else {
         return remember(socket, action, credential, kept_seconds);
     };
-    let wait = timeout.map_or(ANSWER_WAIT, |timeout| timeout.min(ANSWER_WAIT));
-    let deadline = Instant::now() + wait;
-    daemon.set_write_timeout(Some(wait))?;
+    daemon.set_write_timeout(Some(patience.limit()))?;
     let mut sender = &daemon;
     sender.write_all(format!("action={action}\ntimeout={kept_seconds}\n").as_bytes())?;
     sender.write_all(input)?;
     daemon.shutdown(Shutdown::Write)?;
-    read_answer(&daemon, deadline)
+    read_answer(&daemon, patience)
 }
 
 fn connect(socket: &Path) -> io::Result<Option<UnixStream>> {
@@ -107,14 +107,14 @@ fn connect(socket: &Path) -> io::Result<Option<UnixStream>> {
     }
 }
 
-fn read_answer(mut daemon: &UnixStream, deadline: Instant) -> io::Result<Vec<u8>> {
+fn read_answer(mut daemon: &UnixStream, patience: &Patience<'_>) -> io::Result<Vec<u8>> {
     let mut answer = Vec::new();
     let mut chunk = [0; ANSWER_CHUNK_BYTES];
+    let slice = Timespec::try_from(CANCEL_CHECK).map_err(|_| ErrorKind::InvalidInput)?;
     loop {
-        let left = deadline.checked_duration_since(Instant::now()).ok_or(ErrorKind::TimedOut)?;
-        let left = Timespec::try_from(left).map_err(|_| ErrorKind::InvalidInput)?;
-        match poll(&mut [PollFd::new(daemon, PollFlags::IN)], Some(&left)) {
-            Ok(0) => return Err(ErrorKind::TimedOut.into()),
+        patience.check()?;
+        match poll(&mut [PollFd::new(daemon, PollFlags::IN)], Some(&slice)) {
+            Ok(0) => continue,
             Ok(_) => {}
             Err(error) if error == rustix::io::Errno::INTR => continue,
             Err(error) => return Err(error.into()),

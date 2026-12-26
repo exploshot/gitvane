@@ -51,10 +51,13 @@ impl Native {
         let options = options(words, action, known).ok_or(ErrorKind::InvalidInput)?;
         match self {
             Self::Store => {
-                let patience = store::Patience::new(timeout, cancelled);
+                let patience = store::Patience::new(timeout, store::LOCK_WAIT, cancelled);
                 store::run(options, repository, action, &credential, &patience)
             }
-            Self::Cache => cache::run(options, action, input, credential, timeout),
+            Self::Cache => {
+                let patience = store::Patience::new(timeout, cache::ANSWER_WAIT, cancelled);
+                cache::run(options, action, input, credential, &patience)
+            }
         }
     }
 }

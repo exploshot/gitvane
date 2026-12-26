@@ -2322,6 +2322,7 @@ pub const LOCAL_REVIEW_SEND_AGENT_ID: &str = "local-review-send-agent";
 pub const LOCAL_REVIEW_SEND_AGENT_SELECTOR: &str = "local-review-send-agent-dialog";
 pub const LOCAL_REVIEW_SEND_AGENT_CANCEL_ID: &str = "local-review-send-agent-cancel";
 pub const LOCAL_REVIEW_SEND_AGENT_CONFIRM_ID: &str = "local-review-send-agent-confirm";
+pub const LOCAL_REVIEW_UNVERIFIED_PREFIX: &str = "local-review-unverified-";
 pub const LOCAL_REVIEW_MERGE_CONFIRM_SELECTOR: &str = "local-review-merge-confirmation";
 pub const LOCAL_REVIEW_MERGE_CONFIRM_ID: &str = "local-review-merge-confirm";
 pub const LOCAL_REVIEW_MERGE_CANCEL_ID: &str = "local-review-merge-cancel";

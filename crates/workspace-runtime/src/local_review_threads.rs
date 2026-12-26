@@ -7,13 +7,14 @@ use shared_types::{
 };
 use store::SqlStore;
 use team_docs::{
-    CommentMeta, MAX_COMMENT_BODY_BYTES, MAX_COMMENTS_PER_THREAD, MAX_REVIEW_THREADS, ReviewThread,
+    MAX_COMMENT_BODY_BYTES, MAX_COMMENTS_PER_THREAD, MAX_REVIEW_THREADS, ReviewThread,
     ReviewThreadDocument, ThreadAnchor,
 };
 
 use crate::branch_review::{ReviewScope, persist_scoped};
 use crate::local_review_import::{
-    author_name, import, malformed_record, migrated_revision_oid, migration_failure,
+    author_name, comment_meta, import, malformed_record, migrated_revision_oid, migration_failure,
+    read_author,
 };
 
 const NO_CURRENT_ANCHOR: &str = "no anchor for the current head";
@@ -58,8 +59,8 @@ pub(crate) fn shared_thread(thread: ReviewThread, head: &str) -> Result<LocalRev
         .map(|comment| {
             let meta = comment.meta.ok_or_else(malformed_record)?;
             Ok(LocalReviewComment {
+                author: read_author(&comment.author, meta.kind),
                 id: comment.id,
-                author: meta.kind,
                 body: comment.body,
                 created_at: meta.created_at,
             })
@@ -161,7 +162,7 @@ impl<'a> ReviewThreads<'a> {
                 &request.comment_id,
                 &author_name(&request.author),
                 &request.body,
-                &CommentMeta { created_at: request.created_at, kind: request.author.clone() },
+                &comment_meta(request.created_at, &request.author),
             )
         })
     }
@@ -179,7 +180,7 @@ impl<'a> ReviewThreads<'a> {
                 &request.comment_id,
                 &author_name(&request.author),
                 &request.body,
-                &CommentMeta { created_at: request.created_at, kind: request.author.clone() },
+                &comment_meta(request.created_at, &request.author),
             )
         })
     }

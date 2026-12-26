@@ -226,12 +226,15 @@ impl RepositoryView {
             LocalReviewAction::AskSend => self.ask_local_review_send(cx),
             LocalReviewAction::CancelSend => self.local_review.cancel_send(),
             LocalReviewAction::ConfirmSend => self.send_local_review_comments(cx),
+            LocalReviewAction::ToggleUnverified(index) => {
+                self.local_review.toggle_unverified(index)
+            }
         }
         cx.notify();
     }
 
     fn ask_local_review_send(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.local_review.open_id().map(str::to_owned) else {
+        let Some(id) = self.local_review.id().map(str::to_owned) else {
             return;
         };
         let finding = self.runtime.local_review_send_target(self.path.clone(), id.clone());
@@ -256,11 +259,10 @@ impl RepositoryView {
     }
 
     fn send_local_review_comments(&mut self, cx: &mut Context<Self>) {
-        let Some((id, send)) = self.local_review.take_send() else {
+        let Some((id, message, run)) = self.local_review.take_send() else {
             return;
         };
-        let sending =
-            self.runtime.send_local_review_comments(self.path.clone(), id, send.message, send.run);
+        let sending = self.runtime.send_local_review_comments(self.path.clone(), id, message, run);
         self.spawn_tracked(copy::JOB_BRIDGING_REVIEW_COMMENT, sending, cx, |view, outcome, cx| {
             match outcome {
                 Ok(bridge) => {

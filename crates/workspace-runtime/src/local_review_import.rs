@@ -10,7 +10,8 @@ use team_docs::{
 use crate::branch_review::{ReviewScope, load_scoped, persist_scoped};
 use crate::local_review_quality::thread;
 
-const IMPORTED_HUMAN_AUTHOR: &str = "human";
+const PERSON_AUTHOR: &str = "person";
+const UNVERIFIED_AUTHOR: &str = "human";
 const REVIEW_REF_TABLE: &str = "local_pull_request";
 const MIGRATION_OPERATION: &str = "migrate_local_pull_request_manifest";
 const REVIEW_MISSING: &str = "local pull request was not found";
@@ -24,8 +25,24 @@ pub(crate) struct ImportedThreads {
 
 pub(crate) fn author_name(author: &LocalReviewAuthor) -> String {
     match author {
-        LocalReviewAuthor::Human => IMPORTED_HUMAN_AUTHOR.to_owned(),
+        LocalReviewAuthor::Human => PERSON_AUTHOR.to_owned(),
+        LocalReviewAuthor::Unverified => UNVERIFIED_AUTHOR.to_owned(),
         LocalReviewAuthor::Agent { name } => name.clone(),
+    }
+}
+
+pub(crate) fn comment_meta(created_at: i64, author: &LocalReviewAuthor) -> CommentMeta {
+    let kind = match author {
+        LocalReviewAuthor::Unverified => LocalReviewAuthor::Human,
+        known => known.clone(),
+    };
+    CommentMeta { created_at, kind }
+}
+
+pub(crate) fn read_author(stored: &str, kind: LocalReviewAuthor) -> LocalReviewAuthor {
+    match kind {
+        LocalReviewAuthor::Human if stored != PERSON_AUTHOR => LocalReviewAuthor::Unverified,
+        known => known,
     }
 }
 
@@ -41,7 +58,7 @@ fn converted(thread: LocalReviewThread) -> ReviewThread {
                 id: comment.id,
                 author: author_name(&comment.author),
                 body: comment.body,
-                meta: Some(CommentMeta { created_at: comment.created_at, kind: comment.author }),
+                meta: Some(comment_meta(comment.created_at, &comment.author)),
             })
             .collect(),
     }

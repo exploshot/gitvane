@@ -57,11 +57,11 @@ fn the_message_shown_before_sending_is_the_message_that_is_sent_once() {
     model.ask_send(ID, run);
     let sending = model.sending().expect("message").clone();
     assert_eq!((sending.run, sending.recipient.as_str()), (run, run.to_hex().as_str()));
-    let shown = sending.message.clone();
+    let shown = sending.message.clone().expect("own comments");
     assert!(shown.ends_with("\"src/a.rs\" line 3\nrename this"));
     let reload = model.begin_reload().expect("reload").0;
     assert!(model.apply(reload, snapshot("changed later")));
-    assert_eq!(model.take_send(), Some((ID.to_owned(), sending)));
+    assert_eq!(model.take_send(), Some((ID.to_owned(), shown.clone(), run)));
     assert_eq!(model.take_send(), None);
     assert!(shown.ends_with("rename this"));
 }
@@ -76,4 +76,22 @@ fn a_cancelled_send_sends_nothing() {
     model.ask_send(ID, AgentRunId::generate().expect("run id"));
     model.cancel_send();
     assert_eq!(model.take_send(), None);
+}
+
+#[test]
+fn a_comment_of_unknown_author_is_sent_only_after_it_is_chosen() {
+    let mut model = LocalReviewModel::default();
+    let generation = model.open(ID.to_owned());
+    let mut stored = snapshot("older comment");
+    stored.threads[0].comments[0].author = LocalReviewAuthor::Unverified;
+    assert!(model.apply(generation, stored));
+    let run = AgentRunId::generate().expect("run id");
+    model.ask_send(ID, run);
+    assert_eq!(model.sending().expect("dialog").unverified.len(), 1);
+    assert_eq!(model.take_send(), None);
+
+    model.toggle_unverified(0);
+
+    let (_, message, _) = model.take_send().expect("chosen comment");
+    assert!(message.ends_with("older comment"));
 }

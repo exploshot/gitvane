@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
@@ -22,28 +23,66 @@ const REVIEW_REFERENCE_PREFIX: &str = "local-review";
 const LOCAL_REVIEW_TABLE: &str = "local reviews";
 const IDENTITY_OPERATION: &str = "local review identity";
 
-// Only what the person wrote goes to an agent; a path is quoted as data.
-#[must_use]
-pub fn local_review_message(id: &str, threads: &[LocalReviewThread]) -> Option<String> {
-    let notes: Vec<String> = threads
-        .iter()
-        .filter(|thread| !thread.resolved)
-        .flat_map(|thread| {
-            let outdated = match thread.anchor_outcome {
-                LocalReviewAnchorOutcome::Orphaned { .. } => OUTDATED_NOTE,
-                LocalReviewAnchorOutcome::Kept | LocalReviewAnchorOutcome::Moved { .. } => "",
-            };
-            thread.comments.iter().filter(|comment| comment.author == LocalReviewAuthor::Human).map(
-                move |comment| {
-                    format!(
-                        "{:?} line {}{outdated}\n{}",
-                        thread.anchor.file_path,
-                        thread.anchor.line_start,
-                        shown_text(&comment.body.trim().replace("\r\n", "\n"))
-                    )
-                },
-            )
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CommentKey {
+    pub thread_id: String,
+    pub comment_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnverifiedComment {
+    pub key: CommentKey,
+    pub note: String,
+}
+
+struct OpenNote {
+    key: CommentKey,
+    author: LocalReviewAuthor,
+    note: String,
+}
+
+// A path is quoted as data.
+fn open_notes(threads: &[LocalReviewThread]) -> impl Iterator<Item = OpenNote> {
+    threads.iter().filter(|thread| !thread.resolved).flat_map(|thread| {
+        let outdated = match thread.anchor_outcome {
+            LocalReviewAnchorOutcome::Orphaned { .. } => OUTDATED_NOTE,
+            LocalReviewAnchorOutcome::Kept | LocalReviewAnchorOutcome::Moved { .. } => "",
+        };
+        thread.comments.iter().map(move |comment| OpenNote {
+            key: CommentKey { thread_id: thread.id.clone(), comment_id: comment.id.clone() },
+            author: comment.author.clone(),
+            note: format!(
+                "{:?} line {}{outdated}\n{}",
+                thread.anchor.file_path,
+                thread.anchor.line_start,
+                shown_text(&comment.body.trim().replace("\r\n", "\n"))
+            ),
         })
+    })
+}
+
+#[must_use]
+pub fn unverified_comments(threads: &[LocalReviewThread]) -> Vec<UnverifiedComment> {
+    open_notes(threads)
+        .filter(|open| open.author == LocalReviewAuthor::Unverified)
+        .map(|open| UnverifiedComment { key: open.key, note: open.note })
+        .collect()
+}
+
+// Only what the person wrote, or chose, goes to an agent.
+#[must_use]
+pub fn local_review_message(
+    id: &str,
+    threads: &[LocalReviewThread],
+    chosen: &BTreeSet<CommentKey>,
+) -> Option<String> {
+    let notes: Vec<String> = open_notes(threads)
+        .filter(|open| match open.author {
+            LocalReviewAuthor::Human => true,
+            LocalReviewAuthor::Unverified => chosen.contains(&open.key),
+            LocalReviewAuthor::Agent { .. } => false,
+        })
+        .map(|open| open.note)
         .collect();
     (!notes.is_empty()).then(|| format!("{MESSAGE_HEADING} {id}\n\n{}", notes.join("\n\n")))
 }
@@ -57,7 +96,7 @@ pub fn read_local_review_message(
         LocalReviewSnapshotRead::Found {
             threads: LocalReviewThreadListOutcome::Listed { result },
             ..
-        } => Ok(local_review_message(id.as_str(), &result.threads)),
+        } => Ok(local_review_message(id.as_str(), &result.threads, &BTreeSet::new())),
         LocalReviewSnapshotRead::Found {
             threads: LocalReviewThreadListOutcome::Refused { reason },
             ..

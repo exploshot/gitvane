@@ -3,8 +3,11 @@ use shared_types::{
     AgentRunId, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict, LocalPullRequestRecord,
     LocalPullRequestState, LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewThread,
 };
+use std::collections::BTreeSet;
 use workspace_runtime::local_agent_review::ReviewCancel;
-use workspace_runtime::local_review_bridge::local_review_message;
+use workspace_runtime::local_review_bridge::{
+    CommentKey, UnverifiedComment, local_review_message, unverified_comments,
+};
 
 use super::detail::FileEntry;
 use super::provider_review::ReviewAvailability;
@@ -15,9 +18,11 @@ use crate::copy;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingSend {
-    pub message: String,
+    pub message: Option<String>,
     pub recipient: String,
     pub run: AgentRunId,
+    pub unverified: Vec<UnverifiedComment>,
+    pub chosen: BTreeSet<CommentKey>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,6 +103,7 @@ pub enum LocalReviewAction {
     AskSend,
     ConfirmSend,
     CancelSend,
+    ToggleUnverified(usize),
     Runs(ReviewRunsIntent),
 }
 
@@ -232,6 +238,7 @@ fn state_label(state: LocalPullRequestState) -> &'static str {
 fn author_label(author: &LocalReviewAuthor) -> String {
     match author {
         LocalReviewAuthor::Human => copy::LOCAL_REVIEW_AUTHOR_YOU.to_owned(),
+        LocalReviewAuthor::Unverified => copy::LOCAL_REVIEW_AUTHOR_UNVERIFIED.to_owned(),
         LocalReviewAuthor::Agent { name } => name.clone(),
     }
 }
@@ -423,17 +430,21 @@ impl LocalReviewModel {
         }
     }
 
-    fn message(&self) -> Option<String> {
-        let id = self.id.as_deref()?;
-        local_review_message(id, &self.snapshot.as_ref()?.threads)
+    fn threads(&self) -> &[LocalReviewThread] {
+        match &self.snapshot {
+            Some(snapshot) => &snapshot.threads,
+            None => &[],
+        }
+    }
+
+    fn message(&self, chosen: &BTreeSet<CommentKey>) -> Option<String> {
+        local_review_message(self.id.as_deref()?, self.threads(), chosen)
     }
 
     fn sendable(&self) -> bool {
-        !self.runs.entries().is_empty() && self.message().is_some()
-    }
-
-    pub fn open_id(&self) -> Option<&str> {
-        self.id.as_deref()
+        !self.runs.entries().is_empty()
+            && (self.message(&BTreeSet::new()).is_some()
+                || !unverified_comments(self.threads()).is_empty())
     }
 
     pub fn ask_send(&mut self, id: &str, run: AgentRunId) {
@@ -445,7 +456,29 @@ impl LocalReviewModel {
             Some(entry) => entry.label.to_string(),
             None => run.to_hex(),
         };
-        self.sending = self.message().map(|message| PendingSend { message, recipient, run });
+        let chosen = BTreeSet::new();
+        let message = self.message(&chosen);
+        let unverified = unverified_comments(self.threads());
+        self.sending = (message.is_some() || !unverified.is_empty()).then_some(PendingSend {
+            message,
+            recipient,
+            run,
+            unverified,
+            chosen,
+        });
+    }
+
+    pub fn toggle_unverified(&mut self, index: usize) {
+        let Some(mut sending) = self.sending.take() else {
+            return;
+        };
+        if let Some(comment) = sending.unverified.get(index)
+            && !sending.chosen.remove(&comment.key)
+        {
+            sending.chosen.insert(comment.key.clone());
+        }
+        sending.message = self.message(&sending.chosen);
+        self.sending = Some(sending);
     }
 
     pub fn sending(&self) -> Option<&PendingSend> {
@@ -456,9 +489,10 @@ impl LocalReviewModel {
         self.sending = None;
     }
 
-    pub fn take_send(&mut self) -> Option<(String, PendingSend)> {
+    pub fn take_send(&mut self) -> Option<(String, String, AgentRunId)> {
+        let message = self.sending.as_ref()?.message.clone()?;
         let sending = self.sending.take()?;
-        Some((self.id.clone()?, sending))
+        Some((self.id.clone()?, message, sending.run))
     }
 
     pub fn record(&self) -> Option<&LocalPullRequestRecord> {

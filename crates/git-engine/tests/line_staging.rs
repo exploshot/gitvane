@@ -312,3 +312,21 @@ fn lines_of_a_deleted_file_are_staged_as_removed() {
     git_engine::unstage_hunk(path, &selected(path, true, &[b"two\n"])).unwrap();
     assert_eq!(entry(&repo), Some((0o100644, b"two\n".to_vec())));
 }
+
+#[test]
+fn a_deleted_file_behind_a_link_to_outside_leaves_other_parts_stageable() {
+    let (directory, repo) = repository_with_base();
+    let path = directory.path().to_str().unwrap();
+    std::fs::create_dir(directory.path().join("assets")).unwrap();
+    test_support::write_and_stage(&repo, "assets/a", b"inside\n");
+    test_support::write_and_stage(&repo, FRESH, b"one\n");
+    test_support::commit_all(&repo, "assets", Some(repo.head().unwrap().target().unwrap()));
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::remove_dir_all(directory.path().join("assets")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), directory.path().join("assets")).unwrap();
+    std::fs::write(directory.path().join(FRESH), b"one\ntwo\n").unwrap();
+
+    git_engine::stage_hunk(path, &selected(path, false, &[b"two\n"])).unwrap();
+
+    assert_eq!(entry(&repo), Some((0o100644, b"one\ntwo\n".to_vec())));
+}

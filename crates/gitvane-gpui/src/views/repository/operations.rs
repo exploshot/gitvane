@@ -764,6 +764,16 @@ impl RepositoryView {
                                 .is_some_and(|shown| shown.scope() == scope)
                         });
                         let completed = matches!(outcome, OperationOutcome::Completed);
+                        if completed
+                            && retry_operations.iter().any(|operation| {
+                                matches!(
+                                    operation,
+                                    MutationOperation::ContinueMerge { message: Some(_), .. }
+                                )
+                            })
+                        {
+                            view.composer.reset_commit();
+                        }
                         view.finish_plan_outcome(outcome, job, discard, ends, integrated, cx);
                         if completed {
                             view.announce_branches_above(before, cx);
@@ -863,6 +873,7 @@ impl RepositoryView {
 
     fn spawn_merge_finish(&mut self, action: OperationAction, cx: &mut Context<Self>) {
         let reading = self.runtime.merge_token(self.path.clone());
+        let typed = self.composer.typed_message();
         let failure = match action {
             OperationAction::Abort => copy::ABORT_FAILED,
             _ => copy::CONTINUE_FAILED,
@@ -870,7 +881,8 @@ impl RepositoryView {
         self.spawn_tracked(copy::JOB_LOADING_CONFLICTS, reading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(token) => {
-                    let plan = finish_plan(OperationKind::Merge, action, token);
+                    let plan = finish_plan(OperationKind::Merge, action, token)
+                        .map(|plan| plan.with_merge_message(typed));
                     view.run_plan(Some(plan), cx);
                 }
                 Err(error) => view.report_operation_error(failure, &error, cx),

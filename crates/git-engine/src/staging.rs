@@ -810,6 +810,9 @@ fn apply_one_sided(
     let content = recompose(&base, &hunks, &masks, reverse)?;
     let gone = content.is_empty() && created == reverse;
     let relative = crate::validation::validated_path(path)?;
+    let plain =
+        delta.status() == Delta::Untracked && !crate::status::Conventions::read(repo)?.file_mode;
+    let mode = if plain { FileMode::Blob } else { present.mode() };
     let Some((mut index, lock)) = IndexLock::try_take(repo, INDEX_WRITE)? else {
         return Err(Error::WorktreeLockedByAgent {
             worktree_path: repo.path().display().to_string(),
@@ -827,7 +830,7 @@ fn apply_one_sided(
             mtime: unread,
             dev: 0,
             ino: 0,
-            mode: u32::from(present.mode()),
+            mode: u32::from(mode),
             uid: 0,
             gid: 0,
             file_size: u32::try_from(content.len()).map_err(|_| unsupported_partial())?,
@@ -1206,6 +1209,7 @@ fn write_partial_index(repo: &Repository, path: &str, content: &[u8]) -> Result<
         .ok_or_else(selection_error)?;
     entry.id = repo.blob(content).map_err(|err| staging_err("partial_blob_write", err))?;
     entry.file_size = u32::try_from(content.len()).map_err(|_| unsupported_partial())?;
+    entry.flags_extended &= !git2::IndexEntryExtendedFlag::INTENT_TO_ADD.bits();
     entry.ctime = git2::IndexTime::new(INVALIDATED_STAT_TIME, INVALIDATED_STAT_NANOSECONDS);
     entry.mtime = git2::IndexTime::new(INVALIDATED_STAT_TIME, INVALIDATED_STAT_NANOSECONDS);
     index.add(&entry).map_err(|err| staging_err("index_add", err))?;
@@ -1305,7 +1309,7 @@ fn find_selection(
                 {
                     match delta.new_file().path_bytes() {
                         Some(path) => {
-                            Some(snapshot_path(repo, &crate::path_identity::encode(path))?)
+                            matchable_snapshot(repo, &crate::path_identity::encode(path))?
                         }
                         None => None,
                     }
@@ -1328,6 +1332,14 @@ fn find_selection(
         }
     }
     Err(selection_error())
+}
+
+fn matchable_snapshot(repo: &Repository, path: &str) -> Result<Option<Oid>, Error> {
+    match snapshot_path(repo, path) {
+        Ok(snapshot) => Ok(Some(snapshot)),
+        Err(Error::Validation { .. }) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) fn snapshot(repo: &Repository) -> Result<Oid, Error> {

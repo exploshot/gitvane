@@ -171,7 +171,11 @@ pub(crate) async fn create(
 async fn refuse_unfinished(target: &Target, command: &'static str) -> Result<(), Failure> {
     let progress = target.read(ReadOperation::InProgressOperations {}).await?;
     expect_read!(progress, InProgressOperations(progress), command);
-    let InProgressOperations { merging, rebasing, cherry_picking, reverting, .. } = progress;
+    let InProgressOperations { merging, rebasing, cherry_picking, reverting, open_sequence } =
+        progress;
+    if open_sequence.is_some() {
+        return Ok(());
+    }
     let next = [
         (rebasing, CONTINUE_REBASE),
         (cherry_picking, CONTINUE_CHERRY_PICK),

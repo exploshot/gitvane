@@ -514,6 +514,17 @@ pub fn recovery_plan(
     Ok(OperationPlan { operations: vec![operation], job, failure })
 }
 
+impl OperationPlan {
+    pub fn with_merge_message(mut self, typed: Option<String>) -> Self {
+        for operation in &mut self.operations {
+            if let MutationOperation::ContinueMerge { message, .. } = operation {
+                message.clone_from(&typed);
+            }
+        }
+        self
+    }
+}
+
 pub fn integration_leftover(result: &MutationResult) -> Option<&IntegrationLeftover> {
     match result {
         MutationResult::ContinueBranchIntegrationMerge(outcome)

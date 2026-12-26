@@ -157,3 +157,19 @@ fn commit_amend_prints_no_warning_for_an_unpublished_commit() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.is_empty(), "{stderr}");
 }
+
+#[test]
+fn commit_works_beside_a_cherry_pick_sequence_left_open() {
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    let sequencer = fixture.repo.path().join("sequencer");
+    fs::create_dir(&sequencer).unwrap();
+    let head = fixture.repo.head().unwrap().target().unwrap();
+    fs::write(sequencer.join("todo"), format!("pick {head} left over\n")).unwrap();
+    test_support::write_and_stage(&fixture.repo, NEW_FILE, "content\n");
+
+    let (exit, reply) = json_in(&fixture.path, ["commit", "-m", MESSAGE]);
+
+    assert_eq!(exit, 0);
+    common::assert_success(&reply, "commit", "createCommit");
+}

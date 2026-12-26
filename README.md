@@ -88,7 +88,7 @@ A shared space lets people share branch reviews, local pull request reviews and 
 
 ## Report a problem
 
-- **Bugs and ideas:** open a [GitHub issue](https://github.com/exploshot/gitvane/issues), or choose **Send feedback** in the app. Feedback goes to our help desk and can include a screenshot and redacted logs. Anonymous reports reply to feedback@gitvane.dev.
+- **Bugs and ideas:** open a [GitHub issue](https://github.com/exploshot/gitvane/issues), or choose **Send feedback** in the app. Feedback goes to our help desk and can include a screenshot and redacted logs. If you send it anonymously, we cannot reply to you.
 - **Security problems:** do not open a public issue. Follow [`SECURITY.md`](SECURITY.md) and use private vulnerability reporting.
 
 Before 1.0, only the newest version gets fixes.

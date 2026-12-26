@@ -163,13 +163,43 @@ class GitStartTests(unittest.TestCase):
 
     def test_a_started_git_fails(self):
         for source in ('Command::new("git")', 'command("/usr/bin/git-lfs")', 'program: OsStr::new("git"),',
-                       'const TOOL: &str = "git"; fn f() { command(TOOL); }'):
+                       'const TOOL: &str = "git"; fn f() { command(TOOL); }',
+                       'let tool = "git"; Command::new(tool)', 'let mut tool: &str = "git-lfs"; command(&tool)'):
             self.assertEqual(len(self.check(VIEW, source)), 1, source)
 
     def test_a_script_that_needs_git_fails(self):
         script = 'crates/providers/remote/src/probe.sh'
         self.assertEqual(len(self.check(script, 'command -v git >/dev/null\n')), 1)
         self.assertEqual(self.check(script, '[ -e "$entry/.git" ]\n'), [])
+        for line in ('if git -C "$entry" rev-parse; then :; fi\n', 'while ! git fetch; do :; done\n',
+                     'then /usr/bin/git pull\n'):
+            self.assertEqual(len(self.check(script, line)), 1, line)
+
+    def test_an_absolute_or_joined_git_path_fails(self):
+        for source in ('let tool = "/usr/local/bin/git";', 'format!("{directory}/git-lfs")',
+                       'directory.join("git")', 'const TOOL: &str = "git-lfs"; fn f() { directory.push(TOOL) }'):
+            self.assertEqual(len(self.check(VIEW, source)), 1, source)
+        self.assertEqual(self.check(VIEW, 'cache.join("git/credential/socket"); root.join(".git")'), [])
+
+    def test_a_shell_text_with_git_fails(self):
+        for source in ('command("sh").arg("-c").arg("git fetch")', 'args(["-c", "cd x && git pull"])',
+                       'const FLAG: &str = "-c"; const RUN: &str = "exec git push"; fn f() { c.arg(FLAG).arg(RUN) }',
+                       'let line = "sh -c \'git status\'";'):
+            self.assertEqual(len(self.check(VIEW, source)), 1, source)
+        self.assertEqual(self.check(VIEW, 'args(["-c", "exec \\"$0\\" --git-dir"]); bail("run git am --abort")'), [])
+
+    def test_a_constant_of_the_same_crate_counts(self):
+        names = 'crates/gitvane-gpui/src/names.rs'
+        sources = {names: 'pub const TOOL: &str = "git";', VIEW: 'command(names::TOOL)'}
+        self.assertEqual(len(guards.check_git_starts(*fixture(sources))), 1)
+        other = {'crates/store/src/names.rs': sources[names], VIEW: sources[VIEW]}
+        self.assertEqual(guards.check_git_starts(*fixture(other)), [])
+
+    def test_an_allowed_start_passes_and_a_gone_one_fails(self):
+        for (path, text), reason in guards.GIT_START_ALLOWED.items():
+            self.assertTrue(reason)
+            self.assertEqual(self.check(path, f'const PROGRAM: &str = "{text}";'), [])
+            self.assertEqual(len(self.check(path, '')), 1)
 
     def test_the_name_as_data_passes(self):
         self.assertEqual(self.check(VIEW, 'const TOOL: &str = "git"; fn f() { match x { TOOL => 1 } }'), [])

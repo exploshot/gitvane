@@ -247,6 +247,7 @@ fn an_unreadable_worktree_is_not_reported_as_changed() {
     let path = directory.path().canonicalize().expect("canonical").join("repository");
     let repository = Repository::init(&path).expect("repository");
     let base = commit(&repository, None, "base");
+    repository.set_head("refs/heads/main").expect("head");
     let repository_path = path.to_str().expect("repository path");
     let mut run = record(format!("author:{base}:Review"), RunState::Completed);
     let identity = git_engine::create_agent_worktree(

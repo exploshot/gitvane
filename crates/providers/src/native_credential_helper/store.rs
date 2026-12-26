@@ -13,7 +13,7 @@ use crate::git_config_credentials::{APPROVE_ACTION, FILL_ACTION, REJECT_ACTION};
 
 pub(super) const OPTIONS: &[&str] = &["file"];
 const HOME: &str = "HOME";
-const LOCK_WAIT: Duration = Duration::from_secs(1);
+pub(super) const LOCK_WAIT: Duration = Duration::from_secs(1);
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const HOME_FILE: &str = ".git-credentials";
 const CONFIG_HOME: &str = "XDG_CONFIG_HOME";
@@ -29,12 +29,20 @@ pub(super) struct Patience<'a> {
 }
 
 impl<'a> Patience<'a> {
-    pub(super) fn new(timeout: Option<Duration>, cancelled: &'a AtomicBool) -> Self {
-        let limit = timeout.map_or(LOCK_WAIT, |timeout| timeout.min(LOCK_WAIT));
+    pub(super) fn new(
+        timeout: Option<Duration>,
+        longest: Duration,
+        cancelled: &'a AtomicBool,
+    ) -> Self {
+        let limit = timeout.map_or(longest, |timeout| timeout.min(longest));
         Self { limit, started: Instant::now(), cancelled }
     }
 
-    fn check(&self) -> io::Result<()> {
+    pub(super) fn limit(&self) -> Duration {
+        self.limit
+    }
+
+    pub(super) fn check(&self) -> io::Result<()> {
         if self.cancelled.load(Ordering::Acquire) {
             return Err(ErrorKind::ConnectionAborted.into());
         }

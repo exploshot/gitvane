@@ -11,7 +11,6 @@ use workspace_runtime::jobs::{named_job_for_request, named_job_for_scope};
 use workspace_runtime::transport::TransportResult;
 
 use super::lfs_push::LfsResend;
-use super::operations::push_note;
 use super::{LoadKind, PushedRef, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::{
@@ -248,7 +247,7 @@ impl RepositoryView {
         });
     }
 
-    fn refuse_command(&mut self, refusal: CommandRefusal, cx: &mut Context<Self>) {
+    pub(super) fn refuse_command(&mut self, refusal: CommandRefusal, cx: &mut Context<Self>) {
         self.warn(refusal.line(), None, cx);
     }
 
@@ -278,13 +277,15 @@ impl RepositoryView {
                     messages.push_next_step(failure.summary, failure.detail, None, cx)
                 });
             } else {
-                push_note(&self.messages, failure.summary, Some(failure.detail), cx);
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_noted(failure.summary, &failure.note, &failure.detail, None, cx)
+                });
             }
         }
         cx.notify();
     }
 
-    fn spawn_command(
+    pub(super) fn spawn_command(
         &mut self,
         plans: Vec<CommandPlan>,
         save: Option<RepositoryCommandOptions>,
@@ -465,6 +466,9 @@ impl RepositoryView {
         }
         match outcome {
             Ok(report) => {
+                if plan.kind == CommandKind::Push && path == self.path {
+                    self.resume_new_pull_request(plan, cx);
+                }
                 if plan.kind == CommandKind::Pull {
                     self.commands.record_pull_outcome(plan.branch(), &report);
                 }

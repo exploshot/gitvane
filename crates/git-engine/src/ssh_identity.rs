@@ -33,10 +33,11 @@ const SSH_NONE: &str = "none";
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const TIMEOUT_CONFIGURATION_INVALID: &str = "SSH command timeout is invalid";
 const PASSWD_BUFFER_BYTES: usize = 16384;
-const SSH_IDENTITY_UNAVAILABLE: &str = "configured SSH identity is missing or unreadable";
-const SSH_CONFIG_UNAVAILABLE: &str = "SSH configuration could not be resolved";
+const SSH_IDENTITY_UNAVAILABLE: &str =
+    "the SSH key set for this host is missing or unreadable; check IdentityFile in your SSH config";
+const SSH_CONFIG_UNAVAILABLE: &str = "the SSH configuration could not be read; check ~/.ssh/config";
 const SSH_LOCAL_USER_UNAVAILABLE: &str = "local account name could not be resolved";
-const TRANSPORT_PROGRAM_MISSING: &str = "SSH transport program was not found";
+const TRANSPORT_PROGRAM_MISSING: &str = "the ssh program was not found; install OpenSSH";
 const SSH_OUTPUT_LIMIT: &str = "SSH command output exceeded the limit";
 const SSH_COMMAND_TIMEOUT: &str = "SSH transport command timed out";
 const SSH_ACCEPTED_KEYS: [&str; 2] = ["pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes"];
@@ -110,6 +111,32 @@ pub(super) fn prepare(repo: &Repository, config: &Config, url: &str) -> Result<(
     Err(Error::RemoteTransport { reason: SSH_IDENTITY_UNAVAILABLE })
 }
 
+pub(super) fn offered_keys(
+    config: &SshConfig,
+    url: &str,
+    repository_directory: &Path,
+) -> Result<Vec<String>, Error> {
+    let destination = checked_destination(url)?;
+    let original_host = after_userinfo(&destination);
+    let mut names = Vec::new();
+    for identity in config.identities() {
+        let Some(path) = expand_identity(identity, config, original_host, repository_directory)?
+        else {
+            continue;
+        };
+        if let Some(name) = path.file_name()
+            && identity_usable(&path)?
+        {
+            names.push(name.to_string_lossy().escape_debug().to_string());
+        }
+    }
+    Ok(names)
+}
+
+pub(super) fn agent_available() -> bool {
+    std::env::var_os(SSH_AGENT_VARIABLE).is_some_and(|socket| !socket.is_empty())
+}
+
 fn identity_usable(path: &Path) -> Result<bool, Error> {
     let metadata = match std::fs::metadata(path) {
         Ok(metadata) => metadata,
@@ -129,10 +156,6 @@ fn identity_usable(path: &Path) -> Result<bool, Error> {
 fn identity_skipped(error: &std::io::Error) -> bool {
     matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied)
         || error.raw_os_error() == Some(libc::ENOTDIR)
-}
-
-fn agent_available() -> bool {
-    std::env::var_os(SSH_AGENT_VARIABLE).is_some_and(|socket| !socket.is_empty())
 }
 
 pub fn ssh_login_user(request: &CredentialRequest) -> Result<String, Error> {

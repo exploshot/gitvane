@@ -13,8 +13,8 @@ gpui_kit_assets::icon_assets!(pub IconAssets, [
     GitMerge, GitPullRequest, Github, Gitlab, Globe, GripVertical, House, Info, KeyRound, Keyboard,
     Layers, ListFilter, ListOrdered, Loader, LoaderCircle, Maximize2, MessageSquare,
     MessageSquarePlus, Minimize2, Minus, Palette, PanelRightClose, PanelRightOpen, Pencil, Pilcrow,
-    Pin, Plus, Redo2, RefreshCw, ScanSearch, Search, Server, Settings, Shield, Square, Tag, Trash,
-    TriangleAlert, Undo2, Upload, X, ZoomIn, ZoomOut,
+    Pin, Plus, Redo2, RefreshCw, ScanSearch, Search, Server, Settings, Shield, Square, Tag,
+    Terminal, Trash, TriangleAlert, Undo2, Upload, X, ZoomIn, ZoomOut,
 ]);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

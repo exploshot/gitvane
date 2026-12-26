@@ -642,17 +642,13 @@ pub(crate) fn stage_reconcile_head(
     updated.fetched_at = observed_at;
     stage_put(writes, &updated)?;
     revisions.bump(snapshot, writes, &updated.provider_repository_id)?;
-    let drafts = if head_changed {
-        review_draft::stage_reconcile_head(
-            snapshot,
-            writes,
-            pull_request_id,
-            head_oid,
-            observed_at,
-        )?
-    } else {
-        DraftReconciliation::default()
-    };
+    let drafts = review_draft::stage_reconcile_head(
+        snapshot,
+        writes,
+        pull_request_id,
+        head_oid,
+        observed_at,
+    )?;
     Ok(HeadReconciliation {
         advanced_drafts: drafts.advanced_drafts,
         staled_comments: drafts.staled_comments,

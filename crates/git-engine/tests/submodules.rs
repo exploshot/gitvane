@@ -96,7 +96,6 @@ const HTTPS_URL: &str = "https://carol:s3cr3t@example.test/org/repo.git?token=ab
 const UNREACHABLE_HTTPS_URL: &str = "https://127.0.0.1:1/repository.git";
 const HTTPS_DISPLAY: &str = "https://example.test/org/repo.git";
 const SCP_URL: &str = "git@example.test:org/repo.git";
-const SCP_DISPLAY: &str = "example.test:org/repo.git";
 const RELATIVE_URL: &str = "../sibling.git";
 const REJECTED_URL: &str = "--upload-pack=/tmp/x";
 const SECRET_FRAGMENT: &str = "s3cr3t";
@@ -474,10 +473,9 @@ fn declared_urls_drop_userinfo_query_and_fragment() {
     assert!(!https.display.contains(FRAGMENT_MARKER));
 
     let scp = configured_url(&entry_at(&listing, BETA_PATH).metadata).unwrap();
-    assert_eq!(scp.display, SCP_DISPLAY);
+    assert_eq!(scp.display, SCP_URL);
     assert_eq!(scp.scheme, SubmoduleUrlScheme::ScpLike);
-    assert!(scp.redacted);
-    assert!(!scp.display.contains(USERINFO_MARKER));
+    assert!(!scp.redacted);
 
     let relative = configured_url(&entry_at(&listing, GAMMA_PATH).metadata).unwrap();
     assert_eq!(relative.display, RELATIVE_URL);

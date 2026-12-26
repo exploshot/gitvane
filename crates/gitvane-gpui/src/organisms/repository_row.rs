@@ -30,7 +30,12 @@ fn ready_state(summary: &ReadySummary) -> Div {
     }
 }
 
-fn unavailable_state(label: &'static str, tone: BadgeTone, icon: IconName, path: &str) -> Div {
+fn unavailable_state(
+    label: impl Into<SharedString>,
+    tone: BadgeTone,
+    icon: IconName,
+    path: &str,
+) -> Div {
     let selector = unavailable_state_selector(path);
     div().min_w_0().debug_selector(move || selector).child(icon_badge(icon, label, tone))
 }
@@ -41,7 +46,7 @@ fn state_badge(row: &RowView) -> Div {
         RowBody::Ready(summary) => ready_state(summary),
         RowBody::Stale(_) => icon_badge(IconName::Clock, copy::STATE_STALE, BadgeTone::Warning),
         RowBody::Unavailable(message) => {
-            unavailable_state(message, BadgeTone::Danger, IconName::CircleX, &row.path)
+            unavailable_state(message.clone(), BadgeTone::Danger, IconName::CircleX, &row.path)
         }
         RowBody::Remote { live: false } => unavailable_state(
             copy::STATE_SESSION_CLOSED,

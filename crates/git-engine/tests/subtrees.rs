@@ -1,5 +1,6 @@
+use std::fs;
 use std::net::TcpListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use git2::{Oid, Repository};
 use shared_errors::{Error, SubtreeMutationRefusal, SubtreeTrailerRejection};
@@ -63,8 +64,10 @@ impl Fixture {
                 remote_url: remote_url.to_owned(),
                 git_ref: git_ref.to_owned(),
                 squash,
+                address_confirmed: false,
                 configured_remote: None,
             },
+            &git_engine::MissingCredentialSource,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             checkpoint,
         )
@@ -85,8 +88,10 @@ impl Fixture {
                 remote_url: remote_url.to_owned(),
                 git_ref: git_ref.to_owned(),
                 squash,
+                address_confirmed: false,
                 configured_remote: None,
             },
+            &git_engine::MissingCredentialSource,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             checkpoint,
         )
@@ -343,7 +348,7 @@ fn subtree_fetch_refuses_userinfo_in_a_configured_remote() {
     let error = main.add("vendor/lib", "origin", "main", true, &|| Ok(())).unwrap_err();
     assert!(matches!(
         error,
-        Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::UrlRejected, .. }
+        Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::UrlCredentials, .. }
     ));
     assert!(!error.to_string().contains("subtree-secret"));
     assert!(
@@ -999,4 +1004,223 @@ fn the_token_of_a_subtree_push_belongs_to_the_address_it_goes_to() {
         .remote_set_pushurl("origin", Some("https://push.example.test/lib.git"))
         .unwrap();
     assert_eq!(host(), "push.example.test");
+}
+
+fn push_to(main: &Fixture, address: &str) -> Result<Option<git_engine::RemoteIdentity>, Error> {
+    let request = shared_types::SubtreePushRequest {
+        prefix: "vendor/lib".to_owned(),
+        remote_url: address.to_owned(),
+        git_ref: "main".to_owned(),
+        lfs_allowed: Vec::new(),
+        configured_remote: None,
+    };
+    git_engine::subtree_push_credential_identity(
+        &main.path_argument(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+}
+
+#[test]
+fn a_plain_ssh_user_name_is_part_of_an_accepted_address() {
+    let main = Fixture::main();
+
+    for address in [
+        "git@forge.example.test:team/lib.git",
+        "ssh://git@forge.example.test/team/lib.git",
+        "ssh://git@forge.example.test:2222/team/lib.git",
+    ] {
+        let identity = push_to(&main, address).unwrap();
+        assert!(identity.is_some(), "{address}");
+    }
+}
+
+#[test]
+fn an_address_with_credentials_is_refused_without_repeating_them() {
+    let main = Fixture::main();
+
+    for address in [
+        "ssh://git:subtree-secret@forge.example.test/team/lib.git",
+        "git:subtree-secret@forge.example.test:team/lib.git",
+        "https://subtree-secret@forge.example.test/team/lib.git",
+        "https://git:subtree-secret@forge.example.test/team/lib.git",
+    ] {
+        let error = push_to(&main, address).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                Error::SubtreeMutationRefused {
+                    reason: SubtreeMutationRefusal::UrlCredentials,
+                    ..
+                }
+            ),
+            "{address}: {error:?}"
+        );
+        assert!(!error.to_string().contains("subtree-secret"), "{address}");
+    }
+}
+
+#[test]
+fn an_address_that_smuggles_an_option_or_a_control_character_stays_refused() {
+    let main = Fixture::main();
+
+    for address in [
+        "ssh://-oProxyCommand=x@forge.example.test/team/lib.git",
+        "-oProxyCommand=x@forge.example.test:team/lib.git",
+        "git@-oProxyCommand=x:team/lib.git",
+        "-oProxyCommand=x:team/lib.git",
+        "git@forge.example.test:team/lib\n.git",
+    ] {
+        let error = push_to(&main, address).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::UrlRejected, .. }
+            ),
+            "{address}: {error:?}"
+        );
+    }
+}
+
+const SSH_ADDRESS: &str = "git@forge.example.test:team/lib.git";
+
+#[derive(Default)]
+struct SshSignIns(std::sync::atomic::AtomicUsize);
+
+impl git_engine::CredentialSource for SshSignIns {
+    fn credential(
+        &self,
+        request: &git_engine::CredentialRequest,
+    ) -> Result<git_engine::GitCredential, Error> {
+        git_engine::MissingCredentialSource.credential(request)
+    }
+
+    fn ssh_transport(
+        &self,
+        _: &git_engine::CredentialRequest,
+    ) -> Result<git_engine::SshTransport, Error> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(git_engine::SshTransport::UserConfig)
+    }
+}
+
+impl SshSignIns {
+    fn count(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+fn serve_over_ssh(main: &Fixture, served: &Fixture) -> PathBuf {
+    let calls = main.repository.path().join("ssh-calls");
+    let script = main.repository.path().join("ssh-stand-in.sh");
+    let text = format!(
+        "printf '%s\\n' \"$*\" >> '{}'\ncase \"$*\" in *git-upload-pack*) exec git-upload-pack '{}' ;; esac\n",
+        calls.display(),
+        served.path_argument()
+    );
+    fs::write(&script, text).unwrap();
+    let command = format!("sh '{}'", script.display());
+    main.repository.config().unwrap().set_str("core.sshCommand", &command).unwrap();
+    calls
+}
+
+fn add_over_ssh(
+    main: &Fixture,
+    address_confirmed: bool,
+    signs: &SshSignIns,
+) -> Result<shared_types::SubtreeEntry, Error> {
+    let request = shared_types::SubtreeAddRequest {
+        prefix: "vendor/lib".to_owned(),
+        remote_url: SSH_ADDRESS.to_owned(),
+        git_ref: "HEAD".to_owned(),
+        squash: true,
+        address_confirmed,
+        configured_remote: None,
+    };
+    git_engine::add_subtree_with_remote(
+        &main.path_argument(),
+        &request,
+        signs,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
+    )
+}
+
+fn assert_unconfirmed(error: Error) {
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::UrlUnconfirmed, .. }
+        ),
+        "{error:?}"
+    );
+}
+
+fn served_library() -> Fixture {
+    let served = Fixture::new();
+    served.add_root_file("lib.txt", "lib v1\n");
+    served.commit_with_message("remote lib commit");
+    served
+}
+
+#[test]
+fn a_confirmed_ssh_address_is_added_with_the_sign_in_of_the_person() {
+    let served = served_library();
+    let main = Fixture::main();
+    serve_over_ssh(&main, &served);
+    let signs = SshSignIns::default();
+
+    let entry = add_over_ssh(&main, true, &signs).unwrap();
+
+    assert_eq!(entry.remote_hint.as_deref(), Some(SSH_ADDRESS));
+    assert!(signs.count() > 0);
+    let added = main.repository.workdir().unwrap().join("vendor/lib/lib.txt");
+    assert_eq!(fs::read_to_string(added).unwrap(), "lib v1\n");
+}
+
+#[test]
+fn an_address_from_the_history_gets_no_sign_in_without_a_yes() {
+    let served = served_library();
+    let main = Fixture::main();
+    let calls = serve_over_ssh(&main, &served);
+    let signs = SshSignIns::default();
+    let recorded = add_over_ssh(&main, true, &signs).unwrap().remote_hint.unwrap();
+    let signed = signs.count();
+    let called = fs::read_to_string(&calls).unwrap();
+    let request = shared_types::SubtreePullRequest {
+        prefix: "vendor/lib".to_owned(),
+        remote_url: recorded,
+        git_ref: "HEAD".to_owned(),
+        squash: true,
+        address_confirmed: false,
+        configured_remote: None,
+    };
+
+    let error = git_engine::pull_subtree_with_remote(
+        &main.path_argument(),
+        &request,
+        &signs,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
+    )
+    .unwrap_err();
+
+    assert_unconfirmed(error);
+    assert_eq!(signs.count(), signed);
+    assert_eq!(fs::read_to_string(&calls).unwrap(), called);
+}
+
+#[test]
+fn an_address_equal_to_a_configured_remote_needs_no_further_yes() {
+    let served = served_library();
+    let main = Fixture::main();
+    serve_over_ssh(&main, &served);
+    let signs = SshSignIns::default();
+    assert_unconfirmed(add_over_ssh(&main, false, &signs).unwrap_err());
+    assert_eq!(signs.count(), 0);
+    main.repository.remote("upstream", SSH_ADDRESS).unwrap();
+
+    add_over_ssh(&main, false, &signs).unwrap();
+
+    assert!(signs.count() > 0);
 }

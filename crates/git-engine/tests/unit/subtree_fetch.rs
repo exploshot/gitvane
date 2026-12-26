@@ -9,7 +9,7 @@ use std::sync::{
 use git2::Repository;
 use shared_errors::Error;
 
-use super::perform_fetch;
+use super::{SubtreeFetch, perform_fetch};
 
 const OPERATION: &str = "subtree_fetch_test";
 const HTTP_REQUEST_LIMIT: usize = 16_384;
@@ -53,7 +53,17 @@ fn fetch(
     configured: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<git2::Oid, Error> {
-    perform_fetch(OPERATION, "vendor/source", repo, url, "main", configured, checkpoint)
+    let wanted = SubtreeFetch {
+        operation: OPERATION,
+        prefix: "vendor/source",
+        url,
+        git_ref: "main",
+        configured,
+        signs_in: false,
+        credentials: &crate::MissingCredentialSource,
+        environment: crate::GitEnvironmentPolicy::ScrubInherited,
+    };
+    perform_fetch(repo, &wanted, checkpoint)
 }
 
 fn assert_clean(repo: &Repository) {
@@ -333,13 +343,10 @@ fn malformed_and_forbidden_headers_never_echo_secrets() {
         assert!(matches!(&error, Error::Git { detail, .. } if detail == super::FETCH_FAILED));
         assert!(!error.to_string().contains("subtree-secret"));
     }
-    let error = super::fetch_error(
-        OPERATION,
-        git2::Error::from_str(
-            "certificate failure Authorization: Bearer subtree-secret; token subtree-secret; http://username:password@host/repo",
-        ),
-        &[SECRET_HEADER],
+    let failure = git2::Error::from_str(
+        "certificate failure Authorization: Bearer subtree-secret; token subtree-secret; http://username:password@host/repo",
     );
+    let error = super::without_headers(super::git_err(OPERATION, failure), &[SECRET_HEADER]);
     let message = error.to_string();
     assert!(message.contains("certificate failure"));
     for secret in [SECRET_HEADER, "Bearer subtree-secret", "subtree-secret", "username", "password"]

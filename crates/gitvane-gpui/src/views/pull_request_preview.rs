@@ -98,6 +98,7 @@ struct PreviewPages {
     shown: PreviewSide,
     viewport: PreviewViewport,
     reviewed: Option<ReviewedFiles>,
+    places: PreviewPlaces,
 }
 
 impl PreviewPages {
@@ -176,20 +177,38 @@ impl PullRequestPreviewHost {
         (held != Some(digest)).then(|| [source.clone(), target.clone()])
     }
 
-    fn keep_place(&self, side: PreviewSide, cx: &mut App) {
+    fn keep_place(&mut self, side: PreviewSide, cx: &mut Context<Self>) {
         let Some(page) = self.preview_pages.side(side).filter(|page| page.loaded) else {
             return;
         };
-        if let Some(route) = page.view.as_ref().and_then(WebViewHandle::route) {
-            cx.default_global::<PreviewPlaces>().remember(&page.key.0, &route);
+        let Some(route) = page.view.as_ref().and_then(WebViewHandle::route) else {
+            return;
+        };
+        let identity = page.key.0.clone();
+        if !self.preview_pages.places.remember(&identity, &route) {
+            return;
         }
+        let saving = self.runtime.preview_keep_place(self.path.clone(), identity, route);
+        spawn_tracked_with(
+            self.jobs.clone(),
+            self.messages.clone(),
+            Some(copy::JOB_KEEPING_PREVIEW_PLACE),
+            JobTracking::routine(),
+            saving,
+            cx,
+            |view, outcome, cx| {
+                if let Err(error) = outcome {
+                    view.report_operation_error(copy::PREVIEW_PLACE_SAVE_FAILED, &error, cx);
+                }
+            },
+        );
     }
 
-    fn restore_place(&self, side: PreviewSide, cx: &mut App) {
+    fn restore_place(&self, side: PreviewSide) {
         let Some(page) = self.preview_pages.side(side).filter(|page| page.loaded) else {
             return;
         };
-        let place = cx.default_global::<PreviewPlaces>().place(&page.key.0);
+        let place = self.preview_pages.places.place(&page.key.0);
         if let (Some(view), Some(place)) = (&page.view, place)
             && view.route().as_deref() != Some(place)
         {
@@ -428,7 +447,7 @@ impl PullRequestPreviewHost {
             PreviewAction::Show => {
                 self.keep_place(self.preview_pages.shown, cx);
                 self.preview_pages.shown = side;
-                self.restore_place(side, cx);
+                self.restore_place(side);
                 self.reveal_preview_file(side);
                 self.load_preview_routes(side, cx);
             }
@@ -671,12 +690,24 @@ impl PullRequestPreviewHost {
         let Some(key) = live else {
             return;
         };
+        let kept = self.runtime.preview_kept_place(key.0.clone());
         let opening = self.runtime.preview_page_address(key.0.clone(), key.1);
         self.spawn_tracked(
             copy::JOB_OPENING_PREVIEW_PAGE,
-            opening,
+            async move { Ok::<_, shared_errors::Error>((kept.await, opening.await?)) },
             cx,
-            move |view, address, cx| view.show_preview_page(side, key, address, cx),
+            move |view, outcome, cx| {
+                let address = outcome.map(|(kept, address)| {
+                    match kept {
+                        Ok(place) => view.preview_pages.places.load(&key.0, place),
+                        Err(error) => {
+                            view.report_operation_error(copy::PREVIEW_PLACE_UNREADABLE, &error, cx);
+                        }
+                    }
+                    address
+                });
+                view.show_preview_page(side, key, address, cx)
+            },
         );
     }
 
@@ -755,7 +786,7 @@ impl PullRequestPreviewHost {
             return;
         };
         if !std::mem::replace(&mut page.loaded, true) {
-            self.restore_place(side, cx);
+            self.restore_place(side);
         } else if self.preview_pages.shown == side {
             self.keep_place(side, cx);
         }

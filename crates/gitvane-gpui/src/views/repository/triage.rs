@@ -12,7 +12,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     ReviewTarget,
-    triage::{Facet, Filters},
+    triage::{Facet, Filters, IssueComments},
 };
 use crate::model::{
     times::{epoch_seconds, relative_short},
@@ -70,6 +70,7 @@ pub(super) struct Triage {
     pub(super) inbox: Inbox,
     editor: Option<Editor>,
     limit_draft: Option<(Editor, String)>,
+    comments: IssueComments,
     transitions: Vec<IssueTransition>,
     busy: bool,
     queue_busy: bool,
@@ -84,7 +85,27 @@ pub(super) struct Triage {
 
 impl Triage {
     pub(super) fn close(&mut self) {
-        *self = Self { generation: self.generation.wrapping_add(1), ..Self::default() };
+        self.comments.keep(&self.input);
+        *self = Self {
+            generation: self.generation.wrapping_add(1),
+            comments: std::mem::take(&mut self.comments),
+            ..Self::default()
+        };
+    }
+
+    fn repurpose(&mut self, editor: Editor, input: String) {
+        self.comments.keep(&self.input);
+        self.edit_target = None;
+        self.editor = Some(editor);
+        self.input = input;
+    }
+
+    pub(super) fn holds_comment(&self) -> bool {
+        self.comments.holds(&self.input)
+    }
+
+    pub(super) fn discard_comments(&mut self) {
+        self.comments.discard();
     }
 
     pub(super) fn edit(&mut self, text: String) {
@@ -297,6 +318,7 @@ impl RepositoryView {
         {
             return;
         }
+        state.comments.keep(&state.input);
         state.edit_target = None;
         state.limit_draft = None;
         state.input = match editor {
@@ -380,7 +402,11 @@ impl RepositoryView {
                     );
                     return;
                 }
-                String::new()
+                if editor == Editor::Comment {
+                    state.comments.open(&issue.connection_id, &issue.issue_id)
+                } else {
+                    String::new()
+                }
             }
         };
         state.editor = Some(editor);
@@ -444,6 +470,7 @@ impl RepositoryView {
                         return;
                     }
                     let Some((key, field, base)) = state.edit_target.take() else { return };
+                    state.comments.cancel();
                     let value = if field == JiraField::Assignee && input == ASSIGNEE_CLEAR {
                         String::new()
                     } else {
@@ -526,6 +553,7 @@ impl RepositoryView {
             }
             "t" if !state.busy && !state.queue_busy && state.connections.len() > 1 => {
                 state.view_revision = state.view_revision.wrapping_add(1);
+                state.comments.keep(&state.input);
                 state.connections.rotate_left(1);
                 state.inbox = Inbox::default();
                 state.queue_open = false;
@@ -667,6 +695,7 @@ impl RepositoryView {
                         "triage-cancel",
                         copy::TRIAGE_CANCEL,
                         cx.listener(|this, _, window, cx| {
+                            this.triage.comments.cancel();
                             this.finish_triage_input(false, window, cx)
                         }),
                     )),
@@ -884,8 +913,7 @@ impl RepositoryView {
                         false,
                         press(cx.listener(|this, _, _, cx| {
                             this.triage.filters.open = None;
-                            this.triage.editor = Some(Editor::Project);
-                            this.triage.input.clear();
+                            this.triage.repurpose(Editor::Project, String::new());
                             this.focus_search(TRIAGE_INPUT_ID, cx);
                         })),
                     ));
@@ -930,8 +958,8 @@ impl RepositoryView {
 
     fn show_query(&mut self, cx: &mut Context<Self>) {
         self.triage.filters.open = None;
-        self.triage.editor = Some(Editor::Build);
-        self.triage.input = self.triage.filters.query();
+        let query = self.triage.filters.query();
+        self.triage.repurpose(Editor::Build, query);
         self.focus_search(TRIAGE_INPUT_ID, cx);
     }
 }

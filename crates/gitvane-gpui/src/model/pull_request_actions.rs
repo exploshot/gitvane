@@ -487,6 +487,7 @@ pub struct PullRequestBarState {
     adding_label: bool,
     comment_drafts: HashMap<CommentDraftKey, String>,
     posting_comments: HashSet<CommentDraftKey>,
+    held_summaries: HashMap<CommentDraftKey, String>,
     reviewer_pool: ReviewerPool,
     reviewer_provider: Vec<ProviderReviewerCandidate>,
     reviewer_open: bool,
@@ -533,13 +534,14 @@ impl PullRequestBarState {
             reviewer_revision: self.reviewer_revision.wrapping_add(1),
             comment_drafts: std::mem::take(&mut self.comment_drafts),
             posting_comments: std::mem::take(&mut self.posting_comments),
+            held_summaries: std::mem::take(&mut self.held_summaries),
             ..Self::default()
         };
     }
 
     pub fn unsent_text(&self) -> Vec<&'static str> {
-        let verdict =
-            (!self.verdict.body().trim().is_empty()).then_some(copy::REVIEW_UNSENT_QUICK_REVIEW);
+        let verdict = (!self.verdict.body().trim().is_empty() || !self.held_summaries.is_empty())
+            .then_some(copy::REVIEW_UNSENT_QUICK_REVIEW);
         let comment = self
             .comment_drafts
             .iter()
@@ -551,6 +553,7 @@ impl PullRequestBarState {
     pub fn discard_unsent_text(&mut self) {
         self.verdict.close();
         self.submitted = None;
+        self.held_summaries.clear();
         self.comment_drafts.retain(|key, _| self.posting_comments.contains(key));
     }
 
@@ -817,6 +820,9 @@ impl PullRequestBarState {
                     Some(reason) => PullRequestBarEffect::Refused(reason),
                     None => {
                         self.verdict.open(verdict);
+                        if let Some(body) = self.held_summaries.remove(&CommentDraftKey::of(row)) {
+                            self.verdict.set_body(body);
+                        }
                         self.verdict
                             .set_approval_without_body(approval_rejects_body(row.provider_kind));
                         self.verdict_revision = self.verdict_revision.wrapping_add(1);
@@ -835,6 +841,14 @@ impl PullRequestBarState {
                 PullRequestBarEffect::None
             }
             PullRequestBarAction::CancelVerdict => {
+                self.verdict.close();
+                PullRequestBarEffect::None
+            }
+            PullRequestBarAction::DismissVerdict => {
+                if !self.verdict.body().trim().is_empty() {
+                    let body = self.verdict.body().to_owned();
+                    self.held_summaries.insert(CommentDraftKey::of(row), body);
+                }
                 self.verdict.close();
                 PullRequestBarEffect::None
             }

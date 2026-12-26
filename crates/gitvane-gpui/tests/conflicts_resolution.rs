@@ -1,10 +1,13 @@
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
 
 use gitvane_gpui::element_ids::{
     CONFLICT_LINE_PICKER_SECTION_SELECTOR, CONFLICT_OURS_ID, CONFLICT_PANE_OURS_SLUG,
     CONFLICT_PANE_THEIRS_SLUG, CONFLICTS_LEAVE_MODAL_SELECTOR, CONFLICTS_PANEL_SELECTOR,
     CONFLICTS_SUBMIT_ID, DISCARD_CANCEL_ID, DISCARD_CONFIRM_ID, OPERATION_CONFLICTS_SLUG,
-    conflict_hunk_line_id, conflict_pick_lines_selector, operation_button_id,
+    TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_FOOTER_TOGGLE_ID, conflict_hunk_line_id,
+    conflict_pick_lines_selector, operation_button_id,
 };
 use gitvane_gpui::model::{
     ConflictScope, ConflictSide, ConflictsModel, HunkChoice, OperationRefusal, PaneText,
@@ -12,6 +15,7 @@ use gitvane_gpui::model::{
 use gitvane_gpui::quit::QuitApplication;
 use gitvane_gpui::shortcuts::CloseTab;
 use gitvane_gpui::views::AppShell;
+use gitvane_terminal::Session;
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use shared_types::{
     ConflictBlob, ConflictEditor, ConflictEditorHunk, ConflictHunk, ConflictOutsideLine,
@@ -19,6 +23,7 @@ use shared_types::{
 };
 use tokio::runtime::Runtime;
 
+use crate::terminal_panel::run_until_busy;
 use crate::{click_support, git_fixture, repository_mount, support};
 
 const CONFLICTED_FILE: &str = "shared.txt";
@@ -174,6 +179,13 @@ fn mount_with_a_conflicting_line<'a>(
     ours_line: &str,
     theirs_line: &str,
 ) -> (Entity<AppShell>, &'a mut VisualTestContext) {
+    stop_a_merge_on_a_conflict(root, branch, ours_line, theirs_line);
+    let (shell, _, window) = repository_mount::mount(cx, tokio, root);
+    choose_ours(window);
+    (shell, window)
+}
+
+fn stop_a_merge_on_a_conflict(root: &Path, branch: &str, ours_line: &str, theirs_line: &str) {
     let repository = repository_mount::init_repository(root);
     let write = |body: &str| {
         let files = [(CONFLICTED_FILE.to_owned(), format!("{body}\n{}", "same\n".repeat(200)))];
@@ -189,8 +201,9 @@ fn mount_with_a_conflicting_line<'a>(
         .output()
         .expect("merge");
     assert!(!merge.status.success(), "the merge must stop on the conflict");
+}
 
-    let (shell, _, window) = repository_mount::mount(cx, tokio, root);
+fn choose_ours(window: &mut VisualTestContext) {
     let open_conflicts = operation_button_id(OPERATION_CONFLICTS_SLUG).to_string();
     repository_mount::wait_until(window, "the conflicts button never rendered", |window| {
         support::bounds(window, open_conflicts.clone()).is_some()
@@ -201,7 +214,6 @@ fn mount_with_a_conflicting_line<'a>(
     });
     click_support::click(window, CONFLICT_OURS_ID.to_owned());
     support::redraw(window);
-    (shell, window)
 }
 
 const MERGED_VIEW: &[u8] = b"a\nours\nfrom-theirs\n";
@@ -474,4 +486,49 @@ fn leaving_with_conflict_choices_goes_on_after_the_yes() {
     click_support::click(window, DISCARD_CONFIRM_ID.to_owned());
     support::redraw(window);
     assert!(shell.read_with(&*window, |shell, _| shell.repository_view().is_none()));
+}
+
+#[test]
+fn a_yes_does_not_outlive_the_leaving_it_answered() {
+    let root = tempfile::tempdir().expect("root");
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
+    stop_a_merge_on_a_conflict(root.path(), "topic", "ours", "theirs");
+    let tracker: Rc<RefCell<Vec<Session>>> = Rc::new(RefCell::new(Vec::new()));
+    let (shell, _, window) = repository_mount::mount_with_terminal_sessions(
+        &mut cx,
+        &tokio,
+        root.path(),
+        Rc::clone(&tracker),
+    );
+    choose_ours(window);
+    click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
+    repository_mount::wait_until(window, "the terminal session was never tracked", |_window| {
+        !tracker.borrow().is_empty()
+    });
+    let session = tracker.borrow()[0].clone();
+    run_until_busy(&session, "sleep 3; exit 0");
+
+    window.dispatch_action(CloseTab);
+    support::redraw(window);
+    click_support::click(window, DISCARD_CONFIRM_ID.to_owned());
+    repository_mount::wait_until(window, "the busy question never appeared", |window| {
+        support::bounds(window, TERMINAL_CLOSE_TAB_CONFIRMATION.selector.to_owned()).is_some()
+    });
+    repository_mount::wait_until(window, "the program never ended the question", |window| {
+        support::bounds(window, TERMINAL_CLOSE_TAB_CONFIRMATION.selector.to_owned()).is_none()
+    });
+
+    window.dispatch_action(CloseTab);
+    support::redraw(window);
+    assert!(support::bounds(window, CONFLICTS_LEAVE_MODAL_SELECTOR.to_owned()).is_some());
+    assert!(shell.read_with(&*window, |shell, _| shell.repository_view().is_some()));
+}
+
+#[test]
+fn lost_conflict_choices_name_the_first_files_and_count_the_rest() {
+    let paths = ["a.rs", "b.rs", "c.rs", "d.rs", "e.rs"].map(String::from);
+    let step = gitvane_gpui::copy::conflict_choices_lost(&paths);
+    assert!(step.starts_with("a.rs, b.rs, c.rs and 2 more changed on disk."), "{step}");
 }

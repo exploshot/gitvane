@@ -39,6 +39,7 @@ use crate::operational_repository::{
     open_repository_tracked, restore_repository_grant_with_store, revoke_repository_grant,
     roll_back_open,
 };
+use crate::preview::forget_preview_places;
 use crate::reads::{
     LaneReadRequest, ReadOperation, ReadResult, ReadServices, execute_read, execute_read_in_lane,
 };
@@ -107,6 +108,7 @@ pub struct ProviderAccounts {
 pub struct RemovedRecent {
     pub entry: RecentRepositoryEntry,
     pub answers_kept: Option<Error>,
+    pub places_kept: Option<Error>,
 }
 
 pub struct DashboardSession {
@@ -919,7 +921,9 @@ impl DashboardSession {
     pub async fn remove_recent(&self, path: &str) -> Result<RemovedRecent> {
         let entry = self.remove_recent_entry(path).await?;
         let answers_kept = self.forget_explain_answers(path).await.err();
-        Ok(RemovedRecent { entry, answers_kept })
+        let places_kept =
+            forget_preview_places(Arc::clone(&self.store), path.to_owned()).await.err();
+        Ok(RemovedRecent { entry, answers_kept, places_kept })
     }
 
     async fn remove_recent_entry(&self, path: &str) -> Result<RecentRepositoryEntry> {

@@ -5,7 +5,6 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::remote_consent::DeploymentConsentService;
 use gitvane_core::remote_reopen::{
     CloneProgressReceiver, RemoteSession, RemoteSessionConnector, RequestFuture, SessionFuture,
@@ -31,7 +30,6 @@ use gpui::prelude::*;
 use gpui::{
     ClipboardItem, Context, Entity, Render, TestAppContext, VisualTestContext, Window, div,
 };
-use providers::transport::SpendCaller;
 use providers_remote::Cancellation;
 use shared_errors::{Error, Result};
 use shared_types::remote_connect::RemoteConnectIntent;
@@ -51,6 +49,7 @@ use workspace_runtime::dashboard_reopen::RemoteReopener;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
 use crate::click_support;
+use crate::repository_mount;
 use crate::support;
 use crate::wait_support;
 
@@ -211,18 +210,6 @@ struct Fixture {
     runtime: RepositoryRuntime,
 }
 
-fn provider_wired(
-    runtime: RepositoryRuntime,
-    database: &Arc<store::SqlStore>,
-    data: &Path,
-) -> RepositoryRuntime {
-    let environment = Arc::new(
-        ProviderEnvironment::from_store(Arc::clone(database), SpendCaller::ManualRefresh).unwrap(),
-    );
-    let cache = Arc::new(store::open_gui_cache_store(data).unwrap());
-    runtime.with_providers(environment, cache, data.to_path_buf())
-}
-
 fn fixture() -> Fixture {
     let tokio = Runtime::new().unwrap();
     let root = tempfile::tempdir().unwrap();
@@ -253,7 +240,7 @@ fn fixture() -> Fixture {
         None,
     ));
     let dashboard = crate::support::open_session(&tokio, Arc::clone(&database));
-    let runtime = provider_wired(
+    let runtime = repository_mount::with_providers(
         RepositoryRuntime::new(tokio.handle().clone(), dashboard).with_remote(remote),
         &database,
         root.path(),
@@ -390,7 +377,7 @@ fn local_fixture() -> LocalFixture {
     let database = Arc::new(store::open_app_sql_store(root.path()).unwrap());
     let dashboard = crate::support::open_session(&tokio, Arc::clone(&database));
     tokio.block_on(dashboard.open_repository(repository.path().to_path_buf())).unwrap();
-    let runtime = provider_wired(
+    let runtime = repository_mount::with_providers(
         RepositoryRuntime::new(tokio.handle().clone(), dashboard),
         &database,
         root.path(),

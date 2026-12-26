@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gitvane_core::multiplan_pull_request::{
     MultiplanPullRequestRequest, prepare_multiplan_pull_request,
 };
+use gitvane_core::new_pull_request::PullRequestRequests;
 use gitvane_core::team_document_endpoint::local_key_vault;
 use serde::Serialize;
 use shared_errors::{Error, MultiplanRejection};
@@ -627,6 +628,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 &local,
                 &store,
                 prepared,
+                PullRequestRequests::default(),
                 write.confirm,
             )
             .await

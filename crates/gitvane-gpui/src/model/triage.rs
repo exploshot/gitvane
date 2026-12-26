@@ -404,3 +404,44 @@ fn apply_edit(issue: &mut TrackerIssuePreview, edit: &JiraEdit) {
         }
     }
 }
+
+type IssueOwner = (String, String);
+
+#[derive(Debug, Default)]
+pub struct IssueComments {
+    held: BTreeMap<IssueOwner, String>,
+    writing: Option<IssueOwner>,
+}
+
+impl IssueComments {
+    pub fn open(&mut self, connection_id: &str, issue_id: &str) -> String {
+        let owner = (connection_id.to_owned(), issue_id.to_owned());
+        let mut typed = String::new();
+        if let Some(held) = self.held.remove(&owner) {
+            typed = held;
+        }
+        self.writing = Some(owner);
+        typed
+    }
+
+    pub fn keep(&mut self, input: &str) {
+        if let Some(owner) = self.writing.take()
+            && !input.trim().is_empty()
+        {
+            self.held.insert(owner, input.to_owned());
+        }
+    }
+
+    pub fn cancel(&mut self) {
+        self.writing = None;
+    }
+
+    pub fn holds(&self, input: &str) -> bool {
+        !self.held.is_empty() || (self.writing.is_some() && !input.trim().is_empty())
+    }
+
+    pub fn discard(&mut self) {
+        self.held.clear();
+        self.writing = None;
+    }
+}

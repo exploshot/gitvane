@@ -1,0 +1,55 @@
+use gitvane_gpui::model::AgentRunsModel;
+use shared_types::agent_runtime::{IsolationClass, RunAttempt, RunGroupId, WorktreeDisposition};
+use shared_types::{AgentRun, AgentRunId, RunKind, RunState};
+
+fn run(byte: u8, state: RunState, actual_isolation: Option<IsolationClass>) -> AgentRun {
+    AgentRun {
+        run_id: AgentRunId::from_bytes([byte; 16]),
+        run_group_id: RunGroupId::new("group".to_owned()).expect("run group id"),
+        repository_id: "/workspace/repository".to_owned(),
+        display_name: None,
+        provider: None,
+        ticket_ref: None,
+        worktree_id: None,
+        worktree_path: None,
+        kind: RunKind::Author,
+        state,
+        required_isolation: IsolationClass::Host,
+        actual_isolation,
+        attempt: RunAttempt::new(1),
+        revision: 1,
+        disposition: WorktreeDisposition::None,
+        failure: None,
+        waiting_reset_at_ms: None,
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    }
+}
+
+#[test]
+fn host_running_is_true_only_while_a_host_run_is_active() {
+    let mut model = AgentRunsModel::default();
+    assert!(!model.host_running());
+
+    model.apply_run(run(1, RunState::Running, Some(IsolationClass::Host)));
+    assert!(model.host_running());
+
+    let mut completed = run(1, RunState::Completed, Some(IsolationClass::Host));
+    completed.revision = 2;
+    model.apply_run(completed);
+    assert!(!model.host_running());
+}
+
+#[test]
+fn host_running_ignores_microvm_runs() {
+    let mut model = AgentRunsModel::default();
+    model.apply_run(run(2, RunState::Running, Some(IsolationClass::MicroVm)));
+    assert!(!model.host_running());
+}
+
+#[test]
+fn host_running_ignores_a_run_not_yet_assigned_an_isolation() {
+    let mut model = AgentRunsModel::default();
+    model.apply_run(run(3, RunState::Preparing, None));
+    assert!(!model.host_running());
+}

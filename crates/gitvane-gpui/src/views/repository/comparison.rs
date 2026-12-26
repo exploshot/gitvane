@@ -135,7 +135,7 @@ impl RepositoryView {
 
     pub(super) fn clear_selection(&mut self) {
         self.supersede_reveal();
-        self.context.close();
+        self.context.dismiss();
         self.shown_stash = None;
         self.confirming_stash = None;
         self.graph_selected = None;

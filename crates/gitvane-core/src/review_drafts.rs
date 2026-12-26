@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::future::Future;
 use std::num::NonZeroU32;
 use std::pin::Pin;
@@ -20,8 +18,10 @@ use store::engine::{DRAFT_COMMENTS, REVIEW_DRAFTS};
 use store::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE};
 use workspace_runtime::blocking::run_blocking;
 
-pub const REVIEW_DRAFT_HEAD_MOVED: &str =
-    "The pull request head moved since the pending comments were written";
+pub const REVIEW_DRAFT_HEAD_MOVED: &str = "The pull request has new commits since these comments were written. Check them once they are placed on the new commits, then send again";
+pub const REVIEW_DRAFT_STALE_UNDECIDED: &str = "The code of some pending comments has changed. For each comment marked Stale choose Send on the file (gv: --on-file), or delete it";
+pub const REVIEW_DRAFT_APPROVAL_ON_FILE: &str = "A GitLab approval cannot carry a comment placed on the file. Send the review as a comment and approve it afterwards, or delete the comments marked Stale";
+pub const REVIEW_DRAFT_BASE_UNFETCHED: &str = "The target branch commit of this pull request is not in the local repository, so comments on removed lines cannot be placed. Fetch the repository, then reload the review (gv: fetch, then review draft reconcile)";
 pub const REVIEW_DRAFT_CHANGED: &str = "the review draft changed since it was shown";
 pub const REVIEW_DRAFT_LOCKED: &str =
     "The pending comments are locked by an earlier submission. Resolve them in the Pending tab";
@@ -29,6 +29,13 @@ const REVIEW_DRAFT_BASE_MISSING: &str = "The provider did not report the base co
 pub const REVIEW_DRAFT_LINE_INVALID: &str = "The commented line number is out of range";
 const REVIEW_DRAFT_NOT_FOUND: &str = "The pending comment no longer exists";
 const ANCHOR_HASH_OPERATION: &str = "review_draft_anchor_hash";
+const SETTLE_OPERATION: &str = "review_draft_settle";
+const UNKNOWN_FILE_COMMENT: &str =
+    "a comment chosen for the file is not a stale comment of this draft";
+const REVIEW_DRAFT_CHECKOUT_MISSING: &str = "the checkout of the review draft is not known";
+const FILE_NOTE_UNQUOTABLE: &str = "The old lines are no longer available locally";
+const FILE_NOTE_HEADING: &str = "On an earlier version of the code";
+const FILE_NOTE_INDENT: &str = "    ";
 
 pub struct DraftPlace {
     pub pull_request_id: String,
@@ -55,6 +62,10 @@ pub struct DraftLines {
 pub enum DraftChange {
     Add(DraftLines, String),
     Replace { id: String, body: String, revision: Option<String> },
+}
+
+fn head_moved() -> Error {
+    Error::ReviewHeadChanged { reason: REVIEW_DRAFT_HEAD_MOVED.to_owned() }
 }
 
 fn refused(reason: &'static str) -> Error {
@@ -153,9 +164,6 @@ pub async fn change_review_draft_impl(
         Some(draft) => {
             if draft.state != store::OutboxState::Queued {
                 return Err(refused(REVIEW_DRAFT_LOCKED));
-            }
-            if draft.head_oid != place.head_oid {
-                return Err(refused(REVIEW_DRAFT_HEAD_MOVED));
             }
             let (verdict, body) = (draft.verdict, draft.body.clone());
             review_draft_request(draft, verdict, body, clock)?
@@ -414,6 +422,10 @@ pub async fn save_review_draft_impl(
         body: draft.body,
         updated_at: draft.updated_at,
     };
+    let stored = store.find_review_draft(record.id.clone()).await?;
+    if stored.is_some_and(|stored| stored.head_oid != record.head_oid) {
+        return Err(head_moved());
+    }
     let mut comments = Vec::with_capacity(draft.comments.len());
     for comment in draft.comments {
         u32::try_from(comment.line_start).map_err(|_| invalid_line(UNREPRESENTABLE_LINE_START))?;
@@ -513,7 +525,7 @@ async fn ensure_submission_target_matches_draft(
     provider: &impl ReviewDraftProvider,
     draft: &store::ReviewDraftRecord,
     request: &SubmitReviewDraftRequest,
-) -> Result<String, Error> {
+) -> Result<(String, bool), Error> {
     let pull_request =
         store.find_pull_request(draft.pull_request_id.clone()).await?.ok_or_else(|| {
             missing_record(
@@ -555,7 +567,8 @@ async fn ensure_submission_target_matches_draft(
             reason: format!("{SUBMISSION_TARGET_MISMATCH}: draft {}", draft.id),
         });
     }
-    Ok(provider_repository.full_path)
+    let gitlab = requested_identity.provider_kind == store::StoredProviderKind::GitLab;
+    Ok((provider_repository.full_path, gitlab))
 }
 
 pub async fn submit_review_draft_impl(
@@ -575,7 +588,18 @@ pub async fn submit_review_draft_within(
     request: SubmitReviewDraftRequest,
     provider_timeout: Duration,
 ) -> Result<SubmitReviewDraftReceipt, Error> {
-    submit_held_review_draft(store, provider, clock, request, None, provider_timeout).await
+    submit_held_review_draft(store, provider, clock, request, None, &[], provider_timeout).await
+}
+
+pub async fn submit_review_draft_on_file(
+    store: &store::SqlStore,
+    provider: &impl ReviewDraftProvider,
+    clock: &dyn Clock,
+    request: SubmitReviewDraftRequest,
+    on_file: &[String],
+) -> Result<SubmitReviewDraftReceipt, Error> {
+    let timeout = SUBMIT_REVIEW_PROVIDER_TIMEOUT;
+    submit_held_review_draft(store, provider, clock, request, None, on_file, timeout).await
 }
 
 pub(crate) async fn submit_review_draft_at_revision(
@@ -584,9 +608,11 @@ pub(crate) async fn submit_review_draft_at_revision(
     clock: &dyn Clock,
     request: SubmitReviewDraftRequest,
     revision: String,
+    on_file: &[String],
 ) -> Result<SubmitReviewDraftReceipt, Error> {
     let timeout = SUBMIT_REVIEW_PROVIDER_TIMEOUT;
-    submit_held_review_draft(store, provider, clock, request, Some(revision), timeout).await
+    let revision = Some(revision);
+    submit_held_review_draft(store, provider, clock, request, revision, on_file, timeout).await
 }
 
 async fn submit_held_review_draft(
@@ -595,6 +621,7 @@ async fn submit_held_review_draft(
     clock: &dyn Clock,
     request: SubmitReviewDraftRequest,
     expected_revision: Option<String>,
+    on_file: &[String],
     provider_timeout: Duration,
 ) -> Result<SubmitReviewDraftReceipt, Error> {
     let draft_id = store::RecordId::parse(&request.review_draft_id)?;
@@ -609,7 +636,7 @@ async fn submit_held_review_draft(
             reason: format!("{SUBMISSION_REQUIRES_DRAFTING}: draft {}", draft.id),
         });
     }
-    let current_path =
+    let (current_path, gitlab) =
         ensure_submission_target_matches_draft(store, provider, &draft, &request).await?;
     let server_started_at = provider.server_clock_seconds(request.repository.clone()).await?;
     let (draft, stored_comments, _submission_guard) = store
@@ -622,8 +649,33 @@ async fn submit_held_review_draft(
         )
         .await?;
 
+    let approves_with_note =
+        gitlab && !on_file.is_empty() && draft.verdict == store::ReviewDraftVerdict::Approved;
+    let allowed = base_unfetched(store, &draft, &stored_comments)
+        .await
+        .and_then(|unfetched| {
+            let undecided = match unfetched {
+                true => REVIEW_DRAFT_BASE_UNFETCHED,
+                false => REVIEW_DRAFT_STALE_UNDECIDED,
+            };
+            refuse_unchosen(&stored_comments, on_file, undecided)
+        })
+        .and_then(|()| match approves_with_note {
+            true => Err(refused(REVIEW_DRAFT_APPROVAL_ON_FILE)),
+            false => Ok(()),
+        });
+    let prepared = match allowed {
+        Ok(()) => outgoing(store, &draft, stored_comments).await,
+        Err(refusal) => Err(refusal),
+    };
+    let (body, comments) = match prepared {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            return_to_drafting(store, clock, draft_id, &error).await?;
+            return Err(error);
+        }
+    };
     let verdict = provider_verdict(draft.verdict);
-    let comments = provider_comments(stored_comments)?;
 
     let submission = tokio::time::timeout(
         provider_timeout,
@@ -634,7 +686,7 @@ async fn submit_held_review_draft(
                 expected_head: draft.head_oid.as_str().to_string(),
                 expected_base: Some(draft.base_oid.as_str().to_string()),
                 verdict,
-                body: draft.body,
+                body,
                 comments,
             },
         ),
@@ -652,22 +704,8 @@ async fn submit_held_review_draft(
             land_provider_receipt(store, clock, draft_id, receipt).await
         }
         Ok(Err(err)) if refused_before_write(&err) => {
-            let rollback = store
-                .transition_review_draft_state(
-                    draft_id,
-                    store::OutboxState::Sending,
-                    store::OutboxState::Queued,
-                    clock.unix_seconds()?,
-                )
-                .await;
-            match rollback {
-                Ok(()) => Err(err),
-                Err(rollback_error) => Err(Error::Validation {
-                    reason: format!(
-                        "{SUBMISSION_ROLLBACK_FAILED}: submission_error={err:?} rollback_error={rollback_error}"
-                    ),
-                }),
-            }
+            return_to_drafting(store, clock, draft_id, &err).await?;
+            Err(err)
         }
         Ok(Err(err)) => {
             let receipt = ProviderReviewReceipt {
@@ -679,6 +717,68 @@ async fn submit_held_review_draft(
             Err(err)
         }
     }
+}
+
+async fn return_to_drafting(
+    store: &store::SqlStore,
+    clock: &dyn Clock,
+    draft_id: store::RecordId,
+    cause: &Error,
+) -> Result<(), Error> {
+    let (from, to) = (store::OutboxState::Sending, store::OutboxState::Queued);
+    store
+        .transition_review_draft_state(draft_id, from, to, clock.unix_seconds()?)
+        .await
+        .map_err(|rollback_error| Error::Validation {
+            reason: format!(
+                "{SUBMISSION_ROLLBACK_FAILED}: submission_error={cause:?} rollback_error={rollback_error}"
+            ),
+        })
+}
+
+fn refuse_unchosen(
+    stored: &[store::StoredDraftComment],
+    on_file: &[String],
+    undecided_reason: &str,
+) -> Result<(), Error> {
+    let stale =
+        |comment: &&store::StoredDraftComment| comment.anchor_state == store::AnchorState::Stale;
+    let chosen = |comment: &store::StoredDraftComment| {
+        on_file.iter().any(|id| id == comment.comment.id.as_str())
+    };
+    if on_file.len() != stored.iter().filter(stale).filter(|comment| chosen(comment)).count() {
+        return Err(refused(UNKNOWN_FILE_COMMENT));
+    }
+    let undecided: Vec<String> = stored
+        .iter()
+        .filter(stale)
+        .filter(|comment| !chosen(comment))
+        .map(|stored| {
+            let (path, line) = (stored.comment.path.as_str(), stored.comment.line_end);
+            format!("{path}:{line} ({})", stored.comment.id.as_str())
+        })
+        .collect();
+    match undecided.is_empty() {
+        true => Ok(()),
+        false => Err(Error::Validation {
+            reason: format!("{undecided_reason}: {}", undecided.join(", ")),
+        }),
+    }
+}
+
+async fn outgoing(
+    store: &store::SqlStore,
+    draft: &store::ReviewDraftRecord,
+    stored: Vec<store::StoredDraftComment>,
+) -> Result<(String, Vec<providers::contract::dto::DraftComment>), Error> {
+    let (filed, inline): (Vec<_>, Vec<_>) =
+        stored.into_iter().partition(|stored| stored.anchor_state == store::AnchorState::Stale);
+    let mut sections = Vec::from_iter((!draft.body.is_empty()).then(|| draft.body.clone()));
+    if !filed.is_empty() {
+        let workdir = draft_workdir(store, draft).await?;
+        sections.extend(file_notes(&workdir, draft.base_oid.as_str(), &filed)?);
+    }
+    Ok((sections.join("\n\n"), provider_comments(inline)?))
 }
 
 fn refused_before_write(error: &Error) -> bool {
@@ -759,21 +859,49 @@ pub async fn reconcile_review_draft_submission_impl(
     }
     ensure_submission_target_matches_draft(store, provider, &draft, &request).await?;
     let stored_comments = store.list_draft_comments(draft_id.clone()).await?;
+    let filed_any =
+        stored_comments.iter().any(|stored| stored.anchor_state == store::AnchorState::Stale);
+    let sent_inline = match filed_any {
+        true => Some(provider_comments(stored_comments.clone())?),
+        false => None,
+    };
+    let (body, comments) = outgoing(store, &draft, stored_comments).await?;
     let server_started_at = store.find_review_draft_submission_started_at(draft_id.clone()).await?;
-    let presence = provider
+    let mut presence = provider
         .reconcile_review(
-            request.repository,
+            request.repository.clone(),
             ReviewSubmission {
                 number: request.number,
                 expected_head: draft.head_oid.as_str().to_string(),
                 expected_base: Some(draft.base_oid.as_str().to_string()),
                 verdict: provider_verdict(draft.verdict),
-                body: draft.body,
-                comments: provider_comments(stored_comments)?,
+                body,
+                comments,
             },
             server_started_at,
         )
         .await?;
+    if matches!(presence, ReviewPresence::NotPosted { .. })
+        && let Some(comments) = sent_inline
+    {
+        let inline = provider
+            .reconcile_review(
+                request.repository,
+                ReviewSubmission {
+                    number: request.number,
+                    expected_head: draft.head_oid.as_str().to_string(),
+                    expected_base: Some(draft.base_oid.as_str().to_string()),
+                    verdict: provider_verdict(draft.verdict),
+                    body: draft.body.clone(),
+                    comments,
+                },
+                server_started_at,
+            )
+            .await?;
+        if !matches!(inline, ReviewPresence::NotPosted { .. }) {
+            presence = inline;
+        }
+    }
     match presence {
         ReviewPresence::Posted { expected } => {
             store.confirm_review_draft_submission(draft_id, clock.unix_seconds()?).await?;
@@ -854,7 +982,7 @@ pub struct StaleAnchorRequest {
     pub side: shared_types::DiffSide,
     pub line_start: u32,
     pub line_end: u32,
-    pub anchor_head_oid: String,
+    pub previous_oid: String,
 }
 
 #[derive(Clone)]
@@ -867,6 +995,9 @@ pub enum PlannedAnchor {
 pub struct AnchorReconciliationPlan {
     draft: store::ReviewDraftRecord,
     anchors: Vec<PlannedAnchor>,
+    base_tip: Option<String>,
+    commented_base: String,
+    base_oid: String,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -875,8 +1006,14 @@ pub struct ValidatedAnchorResolutions {
 }
 
 impl AnchorReconciliationPlan {
+    pub fn commented_on(&mut self, base: Option<String>) {
+        if let Some(base) = base {
+            self.commented_base = base;
+        }
+    }
+
     pub fn base_oid(&self) -> &str {
-        self.draft.base_oid.as_str()
+        &self.base_oid
     }
 
     pub fn head_oid(&self) -> &str {
@@ -891,6 +1028,157 @@ impl AnchorReconciliationPlan {
                 PlannedAnchor::Fresh(_) => None,
             })
             .collect()
+    }
+
+    fn misses_base(&self, workdir: &str) -> Result<bool, Error> {
+        let removed = self.anchors.iter().any(|planned| {
+            matches!(planned, PlannedAnchor::Stale { request, .. }
+                if request.side == shared_types::DiffSide::Old)
+        });
+        match &self.base_tip {
+            Some(tip) if removed => Ok(!holds_commit(workdir, tip)?),
+            _ => Ok(false),
+        }
+    }
+
+    fn place(&mut self, workdir: &str) -> Result<(), Error> {
+        if self.stale_requests().is_empty() {
+            return Ok(());
+        }
+        let history = CommentedHistory::open(workdir)?;
+        let head = self.draft.head_oid.as_str();
+        let tip = match &self.base_tip {
+            Some(tip) if history.source.commit_time(tip)?.is_some() => Some(tip),
+            _ => None,
+        };
+        let held = tip.unwrap_or(&self.commented_base);
+        let next_base = history.shared_base(held, head)?;
+        for planned in std::mem::take(&mut self.anchors) {
+            match planned {
+                PlannedAnchor::Stale { request, .. } if !history.holds(&request)? => {}
+                PlannedAnchor::Stale { comment, mut request }
+                    if request.side == shared_types::DiffSide::Old =>
+                {
+                    let found = match tip.and(next_base.as_ref()) {
+                        Some(_) => history.old_revision(
+                            &self.commented_base,
+                            &request,
+                            &comment.comment.context_hash,
+                        )?,
+                        None => None,
+                    };
+                    if let Some(revision) = found {
+                        request.previous_oid = revision;
+                        self.anchors.push(PlannedAnchor::Stale { comment, request });
+                    }
+                }
+                other => self.anchors.push(other),
+            }
+        }
+        if let Some(next_base) = next_base {
+            self.base_oid = next_base;
+        }
+        Ok(())
+    }
+}
+
+struct CommentedHistory {
+    repository: git_engine::StackRepository,
+    source: git_engine::RevisionBlobSource,
+}
+
+impl CommentedHistory {
+    fn open(workdir: &str) -> Result<Self, Error> {
+        Ok(Self {
+            repository: git_engine::StackRepository::open(
+                workdir,
+                git_engine::STACK_ANCESTRY_MAX_COMMITS,
+            )?,
+            source: git_engine::RevisionBlobSource::open(workdir)?,
+        })
+    }
+
+    fn holds(&self, request: &StaleAnchorRequest) -> Result<bool, Error> {
+        if self.source.commit_time(&request.previous_oid)?.is_none() {
+            return Ok(false);
+        }
+        let previous = self.source.revision(&request.previous_oid)?;
+        Ok(previous.read_blob_text(&request.path)?.is_some())
+    }
+
+    fn shared_base(&self, one: &str, other: &str) -> Result<Option<String>, Error> {
+        for oid in [one, other] {
+            if self.source.commit_time(oid)?.is_none() {
+                return Ok(None);
+            }
+        }
+        self.repository.merge_base(one, other)
+    }
+
+    fn quoted(
+        &self,
+        recorded_base: &str,
+        request: &StaleAnchorRequest,
+        context_hash: &str,
+    ) -> Result<Option<String>, Error> {
+        if !self.holds(request)? {
+            return Ok(None);
+        }
+        let revision = match request.side {
+            shared_types::DiffSide::Old => {
+                self.old_revision(recorded_base, request, context_hash)?
+            }
+            shared_types::DiffSide::New => Some(request.previous_oid.clone()),
+        };
+        let Some(revision) = revision else {
+            return Ok(None);
+        };
+        let first = usize::try_from(request.line_start)
+            .map_err(|_| invalid_line(UNREPRESENTABLE_LINE_START))?;
+        let last = usize::try_from(request.line_end)
+            .map_err(|_| invalid_line(UNREPRESENTABLE_LINE_END))?;
+        let text = self.source.revision(&revision)?.read_blob_text(&request.path)?;
+        Ok(text.map(|text| {
+            let lines = text.lines().take(last).skip(first.saturating_sub(1));
+            lines.map(|line| format!("{FILE_NOTE_INDENT}{line}")).collect::<Vec<_>>().join("\n")
+        }))
+    }
+
+    fn old_revision(
+        &self,
+        recorded_base: &str,
+        request: &StaleAnchorRequest,
+        context_hash: &str,
+    ) -> Result<Option<String>, Error> {
+        let merge_base = self.shared_base(recorded_base, &request.previous_oid)?;
+        let last = usize::try_from(request.line_end)
+            .map_err(|_| invalid_line(UNREPRESENTABLE_LINE_END))?;
+        for revision in merge_base.iter().map(String::as_str).chain([recorded_base]) {
+            if self.source.commit_time(revision)?.is_none() {
+                continue;
+            }
+            let Some(text) = self.source.revision(revision)?.read_blob_text(&request.path)? else {
+                continue;
+            };
+            if text.lines().count() < last {
+                continue;
+            }
+            let anchor = git_engine::build_anchor(
+                &git_engine::AnchorRequest {
+                    file_path: &request.path,
+                    side: request.side,
+                    line_start: request.line_start,
+                    line_end: request.line_end,
+                    base_oid: revision,
+                    head_oid: &request.previous_oid,
+                },
+                &git_engine::RevisionText::from_text(&text)?,
+            )?;
+            if anchor.context_hash == context_hash {
+                return Ok(Some(revision.to_owned()));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -919,11 +1207,18 @@ pub async fn plan_review_draft_anchors(
                     .map_err(|_| invalid_line(UNREPRESENTABLE_LINE_START))?,
                 line_end: u32::try_from(stored.comment.line_end)
                     .map_err(|_| invalid_line(UNREPRESENTABLE_LINE_END))?,
-                anchor_head_oid: stored.comment.anchor_head_oid.as_str().to_string(),
+                previous_oid: stored.comment.anchor_head_oid.as_str().to_string(),
             },
         });
     }
-    Ok(AnchorReconciliationPlan { draft, anchors })
+    let pull_request = store.find_pull_request(draft.pull_request_id.clone()).await?;
+    let base_tip = pull_request
+        .filter(|record| record.head_oid == draft.head_oid)
+        .and_then(|record| record.base_oid);
+    let base_tip = base_tip.map(|oid| oid.as_str().to_owned());
+    let base_oid = draft.base_oid.as_str().to_owned();
+    let commented_base = base_oid.clone();
+    Ok(AnchorReconciliationPlan { draft, anchors, base_tip, commented_base, base_oid })
 }
 
 pub async fn apply_review_draft_anchors(
@@ -954,56 +1249,10 @@ pub async fn apply_review_draft_anchors(
             }
         };
         let comment_id = stored_comment.comment.id.as_str().to_string();
-        match resolution {
-            shared_types::AnchorResolution::Exact { .. } => {
-                outcomes.push(DraftCommentAnchorOutcome::Unchanged { comment_id });
-            }
+        let (anchor, line_shift) = match resolution {
+            shared_types::AnchorResolution::Exact { anchor } => (anchor, None),
             shared_types::AnchorResolution::Relocated { anchor, line_shift, .. } => {
-                let relocated_at = match relocated_at {
-                    Some(timestamp) => timestamp,
-                    None => {
-                        let timestamp = clock.unix_seconds()?;
-                        relocated_at = Some(timestamp);
-                        timestamp
-                    }
-                };
-                let relocated_start = i32::try_from(anchor.line_start)
-                    .map_err(|_| invalid_line(RELOCATED_LINE_START))?;
-                let relocated_end =
-                    i32::try_from(anchor.line_end).map_err(|_| invalid_line(RELOCATED_LINE_END))?;
-                let anchor_head_oid = store::CommitOid::parse(&anchor.head_oid)?;
-                let updated = store
-                    .relocate_draft_comment_if_current(
-                        expected_draft.clone(),
-                        stored_comment.clone(),
-                        relocated_start,
-                        relocated_end,
-                        anchor_head_oid,
-                        relocated_at,
-                    )
-                    .await?;
-                if !updated {
-                    let current_comments =
-                        store.list_draft_comments(expected_draft.id.clone()).await?;
-                    if !current_comments
-                        .iter()
-                        .any(|current| current.comment.id == stored_comment.comment.id)
-                    {
-                        return Err(missing_record(
-                            DRAFT_COMMENTS.name(),
-                            format!("{DELETED_DURING_RELOCATION}: {comment_id}"),
-                        ));
-                    }
-                    return Err(Error::Validation {
-                        reason: format!("{STALE_ANCHOR_PLAN}: {comment_id}"),
-                    });
-                }
-                outcomes.push(DraftCommentAnchorOutcome::Relocated {
-                    comment_id,
-                    line_start: relocated_start,
-                    line_end: relocated_end,
-                    line_shift,
-                });
+                (anchor, Some(line_shift))
             }
             shared_types::AnchorResolution::Orphaned { previous, reason, snippet } => {
                 outcomes.push(DraftCommentAnchorOutcome::Orphaned {
@@ -1012,8 +1261,58 @@ pub async fn apply_review_draft_anchors(
                     reason,
                     snippet,
                 });
+                continue;
             }
+        };
+        let relocated_at = match relocated_at {
+            Some(timestamp) => timestamp,
+            None => {
+                let timestamp = clock.unix_seconds()?;
+                relocated_at = Some(timestamp);
+                timestamp
+            }
+        };
+        let relocated_start =
+            i32::try_from(anchor.line_start).map_err(|_| invalid_line(RELOCATED_LINE_START))?;
+        let relocated_end =
+            i32::try_from(anchor.line_end).map_err(|_| invalid_line(RELOCATED_LINE_END))?;
+        let anchor_head_oid = expected_draft.head_oid.clone();
+        let placement = store::CommentPlacement {
+            line_start: relocated_start,
+            line_end: relocated_end,
+            anchor_head_oid,
+            context_hash: anchor.context_hash,
+            updated_at: relocated_at,
+        };
+        let updated = store
+            .relocate_draft_comment_if_current(
+                expected_draft.clone(),
+                stored_comment.clone(),
+                placement,
+            )
+            .await?;
+        if !updated {
+            let current_comments = store.list_draft_comments(expected_draft.id.clone()).await?;
+            if !current_comments
+                .iter()
+                .any(|current| current.comment.id == stored_comment.comment.id)
+            {
+                return Err(missing_record(
+                    DRAFT_COMMENTS.name(),
+                    format!("{DELETED_DURING_RELOCATION}: {comment_id}"),
+                ));
+            }
+            return Err(Error::Validation { reason: format!("{STALE_ANCHOR_PLAN}: {comment_id}") });
         }
+        outcomes.push(match line_shift {
+            Some(line_shift) => DraftCommentAnchorOutcome::Relocated {
+                comment_id,
+                line_start: relocated_start,
+                line_end: relocated_end,
+                line_shift,
+            },
+            None => DraftCommentAnchorOutcome::Unchanged { comment_id },
+        });
     }
     Ok(ReconcileReviewDraftAnchorsResponse { outcomes })
 }
@@ -1067,79 +1366,269 @@ pub fn validate_review_draft_anchor_resolutions(
         return Err(Error::ReviewAnchor { reason: ReviewAnchorRejection::ResolutionMismatch });
     }
     for resolution in &resolutions {
-        if let shared_types::AnchorResolution::Relocated { anchor, .. } = resolution {
-            let target_diff = git_engine::checked_review_file_diff(
-                workdir,
-                base_oid,
-                head_oid,
-                &anchor.file_path,
-                None,
-                git_engine::ReviewDiffContent::Committed,
-                &|| Ok(()),
+        require_in_target_diff(workdir, base_oid, head_oid, resolution)?;
+    }
+    Ok(ValidatedAnchorResolutions { resolutions })
+}
+
+fn require_in_target_diff(
+    workdir: &str,
+    base_oid: &str,
+    head_oid: &str,
+    resolution: &shared_types::AnchorResolution,
+) -> Result<(), Error> {
+    if let shared_types::AnchorResolution::Relocated { anchor, .. }
+    | shared_types::AnchorResolution::Exact { anchor } = resolution
+    {
+        let target_diff = git_engine::checked_review_file_diff(
+            workdir,
+            base_oid,
+            head_oid,
+            &anchor.file_path,
+            None,
+            git_engine::ReviewDiffContent::Committed,
+            &|| Ok(()),
+        )?;
+        let line_count = target_diff
+            .and_then(|diff| diff.context)
+            .map(|context| match anchor.side {
+                shared_types::DiffSide::Old => context.old_line_count,
+                shared_types::DiffSide::New => context.new_line_count,
+            })
+            .ok_or(Error::ReviewAnchor {
+                reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
+            })?;
+        if anchor.line_start == 0
+            || anchor.line_start > anchor.line_end
+            || anchor.line_end > line_count
+        {
+            return Err(Error::ReviewAnchor {
+                reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
+            });
+        }
+        if anchor.side == shared_types::DiffSide::Old {
+            let source = git_engine::RevisionBlobSource::open(workdir)?;
+            let reader = source.revision(base_oid)?;
+            let text = reader.read_blob_text(&anchor.file_path)?.ok_or(Error::ReviewAnchor {
+                reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
+            })?;
+            let revision = git_engine::RevisionText::from_text(&text)?;
+            let base_anchor = git_engine::build_anchor(
+                &git_engine::AnchorRequest {
+                    file_path: &anchor.file_path,
+                    side: anchor.side,
+                    line_start: anchor.line_start,
+                    line_end: anchor.line_end,
+                    base_oid,
+                    head_oid,
+                },
+                &revision,
             )?;
-            let line_count = target_diff
-                .and_then(|diff| diff.context)
-                .map(|context| match anchor.side {
-                    shared_types::DiffSide::Old => context.old_line_count,
-                    shared_types::DiffSide::New => context.new_line_count,
-                })
-                .ok_or(Error::ReviewAnchor {
-                    reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
-                })?;
-            if anchor.line_start == 0
-                || anchor.line_start > anchor.line_end
-                || anchor.line_end > line_count
+            if base_anchor.target_hash != anchor.target_hash
+                || base_anchor.context_hash != anchor.context_hash
             {
                 return Err(Error::ReviewAnchor {
                     reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
                 });
             }
-            if anchor.side == shared_types::DiffSide::Old {
-                let source = git_engine::RevisionBlobSource::open(workdir)?;
-                let reader = source.revision(base_oid)?;
-                let text =
-                    reader.read_blob_text(&anchor.file_path)?.ok_or(Error::ReviewAnchor {
-                        reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
-                    })?;
-                let revision = git_engine::RevisionText::from_text(&text)?;
-                let base_anchor = git_engine::build_anchor(
-                    &git_engine::AnchorRequest {
-                        file_path: &anchor.file_path,
-                        side: anchor.side,
-                        line_start: anchor.line_start,
-                        line_end: anchor.line_end,
-                        base_oid,
-                        head_oid,
-                    },
-                    &revision,
-                )?;
-                if base_anchor.target_hash != anchor.target_hash
-                    || base_anchor.context_hash != anchor.context_hash
-                {
-                    return Err(Error::ReviewAnchor {
-                        reason: ReviewAnchorRejection::RelocatedLineOutsideTargetDiff,
-                    });
-                }
+        }
+    }
+    Ok(())
+}
+
+pub fn resolve_planned_review_draft_anchors(
+    workdir: &str,
+    plan: &mut AnchorReconciliationPlan,
+) -> Result<ValidatedAnchorResolutions, Error> {
+    plan.place(workdir)?;
+    let base_oid = plan.base_oid().to_owned();
+    let head_oid = plan.head_oid().to_owned();
+    let mut resolutions = Vec::with_capacity(plan.anchors.len());
+    for planned in std::mem::take(&mut plan.anchors) {
+        let PlannedAnchor::Stale { request, .. } = &planned else {
+            plan.anchors.push(planned);
+            continue;
+        };
+        match resolve_in_target_diff(workdir, &base_oid, &head_oid, request) {
+            Ok(resolution) => {
+                resolutions.push(resolution);
+                plan.anchors.push(planned);
             }
+            Err(
+                Error::ReviewAnchor { .. }
+                | Error::Validation { .. }
+                | Error::RevisionNotFound { .. }
+                | Error::Git { .. },
+            ) => {}
+            Err(error) => return Err(error),
         }
     }
     Ok(ValidatedAnchorResolutions { resolutions })
 }
 
-pub fn resolve_planned_review_draft_anchors(
+fn resolve_in_target_diff(
     workdir: &str,
-    plan: &AnchorReconciliationPlan,
-) -> Result<ValidatedAnchorResolutions, Error> {
-    let requests = plan.stale_requests();
-    let base_oid = plan.base_oid();
-    let head_oid = plan.head_oid();
-    let resolutions = resolve_review_draft_anchors(
+    base_oid: &str,
+    head_oid: &str,
+    request: &StaleAnchorRequest,
+) -> Result<shared_types::AnchorResolution, Error> {
+    let resolution = resolve_review_draft_anchors(
         workdir.to_owned(),
         base_oid.to_owned(),
         head_oid.to_owned(),
-        requests.clone(),
-    )?;
-    validate_review_draft_anchor_resolutions(workdir, base_oid, head_oid, requests, resolutions)
+        vec![request.clone()],
+    )?
+    .pop()
+    .ok_or_else(|| refused(MISSING_ANCHOR_RESOLUTION))?;
+    require_in_target_diff(workdir, base_oid, head_oid, &resolution)?;
+    Ok(resolution)
+}
+
+pub async fn follow_recorded_head(
+    store: &store::SqlStore,
+    clock: &dyn Clock,
+    review_draft_id: &str,
+) -> Result<Option<String>, Error> {
+    let id = store::RecordId::parse(review_draft_id)?;
+    let Some(draft) = store.find_review_draft(id).await? else {
+        return Err(missing_record(REVIEW_DRAFTS.name(), review_draft_id.to_owned()));
+    };
+    let record =
+        store.find_pull_request(draft.pull_request_id.clone()).await?.ok_or_else(|| {
+            missing_record(PULL_REQUEST_TABLE, draft.pull_request_id.as_str().to_owned())
+        })?;
+    if draft.state != store::OutboxState::Queued {
+        return Ok(None);
+    }
+    if record.head_oid != draft.head_oid {
+        let observed_at = clock.unix_seconds()?;
+        store
+            .advance_pull_request_head(
+                draft.pull_request_id.clone(),
+                record.head_oid.clone(),
+                observed_at,
+            )
+            .await?;
+    }
+    let Some(base) = record.base_oid.filter(|base| *base != draft.base_oid) else {
+        return Ok(None);
+    };
+    let workdir = draft_workdir(store, &draft).await?;
+    let (before, after) = (draft.base_oid.as_str().to_owned(), base.as_str().to_owned());
+    let head = record.head_oid.as_str().to_owned();
+    let moved =
+        run_blocking(SETTLE_OPERATION, move || merge_base_moved(&workdir, &before, &after, &head))
+            .await?;
+    store.follow_review_draft_base(draft.id, base, moved, clock.unix_seconds()?).await?;
+    Ok(Some(draft.base_oid.as_str().to_owned()))
+}
+
+fn merge_base_moved(workdir: &str, before: &str, after: &str, head: &str) -> Result<bool, Error> {
+    let history = CommentedHistory::open(workdir)?;
+    let shared = history.shared_base(before, head)?;
+    Ok(shared.is_none() || shared != history.shared_base(after, head)?)
+}
+
+async fn draft_workdir(
+    store: &store::SqlStore,
+    draft: &store::ReviewDraftRecord,
+) -> Result<String, Error> {
+    let repository =
+        store.find_repository(draft.local_repository_id.clone()).await?.ok_or_else(|| {
+            missing_record(REVIEW_DRAFTS.name(), REVIEW_DRAFT_CHECKOUT_MISSING.to_owned())
+        })?;
+    Ok(repository.canonical_git_dir.as_str().to_owned())
+}
+
+fn holds_commit(workdir: &str, oid: &str) -> Result<bool, Error> {
+    Ok(git_engine::RevisionBlobSource::open(workdir)?.commit_time(oid)?.is_some())
+}
+
+fn stale_on_removed_line(stored: &store::StoredDraftComment) -> bool {
+    stored.anchor_state == store::AnchorState::Stale
+        && stored.comment.side == store::DiffSide::Original
+}
+
+async fn base_unfetched(
+    store: &store::SqlStore,
+    draft: &store::ReviewDraftRecord,
+    stored: &[store::StoredDraftComment],
+) -> Result<bool, Error> {
+    if !stored.iter().any(stale_on_removed_line) {
+        return Ok(false);
+    }
+    let workdir = draft_workdir(store, draft).await?;
+    Ok(!holds_commit(&workdir, draft.base_oid.as_str())?)
+}
+
+pub async fn settle_review_draft(
+    store: &store::SqlStore,
+    clock: &dyn Clock,
+    workdir: &str,
+    pull_request_id: &str,
+    shown_head: Option<&str>,
+) -> Result<(), Error> {
+    let live = load_review_draft_impl(store, pull_request_id).await?;
+    let Some(draft) = live.filter(|draft| draft.state == store::OutboxState::Queued) else {
+        return Ok(());
+    };
+    let id = store::RecordId::parse(pull_request_id)?;
+    let record = store.find_pull_request(id).await?;
+    let followed = record.is_some_and(|record| {
+        let recorded = record.head_oid.as_str();
+        recorded == draft.head_oid || shown_head == Some(recorded)
+    });
+    let commented_base = match followed {
+        true => follow_recorded_head(store, clock, &draft.id).await?,
+        false => None,
+    };
+    let mut plan = plan_review_draft_anchors(store, draft.id).await?;
+    if plan.stale_requests().is_empty() {
+        return Ok(());
+    }
+    plan.commented_on(commented_base);
+    let workdir = workdir.to_owned();
+    let (plan, validated, unfetched) = run_blocking(SETTLE_OPERATION, move || {
+        let unfetched = plan.misses_base(&workdir)?;
+        let validated = resolve_planned_review_draft_anchors(&workdir, &mut plan)?;
+        Ok((plan, validated, unfetched))
+    })
+    .await?;
+    match apply_review_draft_anchors(store, plan, validated, clock).await {
+        Err(Error::Validation { reason }) if reason.starts_with(STALE_ANCHOR_PLAN) => Ok(()),
+        Err(error) => Err(error),
+        Ok(_) if unfetched => Err(refused(REVIEW_DRAFT_BASE_UNFETCHED)),
+        Ok(_) => Ok(()),
+    }
+}
+
+fn file_notes(
+    workdir: &str,
+    recorded_base: &str,
+    filed: &[store::StoredDraftComment],
+) -> Result<Vec<String>, Error> {
+    let history = CommentedHistory::open(workdir)?;
+    let mut notes = Vec::with_capacity(filed.len());
+    for stored in filed {
+        let comment = &stored.comment;
+        let path = comment.path.as_str();
+        let request = StaleAnchorRequest {
+            path: path.to_owned(),
+            side: anchor_side(comment.side),
+            line_start: u32::try_from(comment.line_start)
+                .map_err(|_| invalid_line(UNREPRESENTABLE_LINE_START))?,
+            line_end: u32::try_from(comment.line_end)
+                .map_err(|_| invalid_line(UNREPRESENTABLE_LINE_END))?,
+            previous_oid: comment.anchor_head_oid.as_str().to_owned(),
+        };
+        let quoted = history.quoted(recorded_base, &request, &comment.context_hash)?;
+        let quoted = match &quoted {
+            Some(lines) => lines.as_str(),
+            None => FILE_NOTE_UNQUOTABLE,
+        };
+        notes.push(format!("**`{path}`** {FILE_NOTE_HEADING}:\n\n{quoted}\n\n{}", comment.body));
+    }
+    Ok(notes)
 }
 
 pub fn resolve_review_draft_anchors(
@@ -1149,19 +1638,19 @@ pub fn resolve_review_draft_anchors(
     requests: Vec<StaleAnchorRequest>,
 ) -> Result<Vec<shared_types::AnchorResolution>, Error> {
     let source = git_engine::RevisionBlobSource::open(&workdir)?;
-    let head_reader = source.revision(&head_oid)?;
-    let mut anchor_readers: HashMap<String, git_engine::RevisionBlobReader<'_>> = HashMap::new();
     let mut resolved = Vec::with_capacity(requests.len());
     for request in &requests {
-        let previous_reader = match anchor_readers.entry(request.anchor_head_oid.clone()) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(source.revision(&request.anchor_head_oid)?),
-        };
-        let previous_source = previous_reader.read_blob_text(&request.path)?.ok_or_else(|| {
+        let previous = source.revision(&request.previous_oid)?;
+        let previous_source = previous.read_blob_text(&request.path)?.ok_or_else(|| {
             Error::Validation { reason: format!("{MISSING_PREVIOUS_TEXT}: {}", request.path) }
         })?;
+        let next_oid = match request.side {
+            shared_types::DiffSide::Old => &base_oid,
+            shared_types::DiffSide::New => &head_oid,
+        };
         let previous_text = git_engine::RevisionText::from_text(&previous_source)?;
-        let next_text = head_reader
+        let next_text = source
+            .revision(next_oid)?
             .read_blob_text(&request.path)?
             .map(|text| git_engine::RevisionText::from_text(&text))
             .transpose()?;
@@ -1172,18 +1661,18 @@ pub fn resolve_review_draft_anchors(
                 line_start: request.line_start,
                 line_end: request.line_end,
                 base_oid: &base_oid,
-                head_oid: &request.anchor_head_oid,
+                head_oid: &request.previous_oid,
             },
             &previous_text,
         )?;
         let transition = shared_types::HeadTransition {
             previous_base_oid: base_oid.clone(),
-            previous_head_oid: request.anchor_head_oid.clone(),
+            previous_head_oid: request.previous_oid.clone(),
             next_base_oid: base_oid.clone(),
             next_head_oid: head_oid.clone(),
             renames: Vec::new(),
         };
-        resolved.push(git_engine::reconcile_anchor(&git_engine::AnchorReconciliationRequest {
+        resolved.push(git_engine::carry_anchor(&git_engine::AnchorReconciliationRequest {
             anchor: &anchor,
             transition: &transition,
             previous: &previous_text,

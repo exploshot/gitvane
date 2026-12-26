@@ -19,7 +19,7 @@ use super::operations::{OperationPlan, OperationRefusal, cherry_pick_plan};
 use super::provider_review::{ReviewLookup, ReviewTarget};
 use super::rebase::short_oid;
 use super::repository_commands::CommandKind;
-use super::working_tree::{StashSelection, WorkingGroup};
+use super::working_tree::{StashSelection, WorkingChoice, WorkingGroup};
 use super::{
     ARRANGEABLE_SECTIONS, IssueTarget, IssuesAction, RELEASE_MINIMUM_TAGS, RefSectionKind,
     RepositorySurface, SavedAction, SavedKind, SavedRow, SidebarLayout, ViewMove,
@@ -31,7 +31,9 @@ use crate::shortcuts::{
     MOVE_COMMIT_DOWN_ID, MOVE_COMMIT_UP_ID, STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID,
 };
 use ContextCommand as C;
+use gitvane_core::new_pull_request::HeadChoice;
 
+const REMOTE_REFERENCE_ROOT: &str = "refs/remotes/";
 const REMOTE_NAME_SEPARATOR: &str = "/";
 const REMOTE_HEAD_NAME: &str = "HEAD";
 const FIRST_MAINLINE_PARENT: u32 = 1;
@@ -252,6 +254,7 @@ pub enum ContextTarget {
     WorkingFile {
         path: String,
         group: WorkingGroup,
+        chosen: WorkingChoice,
         stash: StashSelection,
         checkout: PathBuf,
     },
@@ -550,6 +553,10 @@ impl ContextItem {
         match (self.command, self.count) {
             (C::FileNotes, Some(count)) if count > 0 => copy::menu_file_notes(count),
             (C::DeleteFolderBranches, Some(count)) => copy::menu_delete_folder_branches(count),
+            (C::RestoreFile, Some(count)) if count > 1 => copy::menu_discard_files(count),
+            (C::StageFile | C::UnstageFile | C::IgnoreFile, Some(count)) if count > 1 => {
+                copy::menu_on_files(self.command.label(), count)
+            }
             (C::DeleteFolderRemoteBranches, Some(count)) => {
                 copy::menu_delete_folder_remote_branches(count)
             }
@@ -575,7 +582,7 @@ pub enum ContextEffect {
     SetFolders { keys: Vec<String>, collapsed: bool },
     CompareWithWorkdir(String),
     ApplyPatch,
-    StartPullRequest { remote_ref_name: String, expected_oid: String },
+    StartPullRequest { head: HeadChoice, published: Option<(String, String)> },
     OpenReview(ReviewTarget),
     OpenReviewInBrowser(ReviewTarget),
     Pin(Option<String>),
@@ -901,7 +908,6 @@ fn blocked(
         }
         (ContextTarget::Branch(_, context), C::StartPullRequest) => {
             needs(context.has_remote, copy::MENU_REASON_NO_REMOTE)
-                .or(needs(context.upstream.is_some(), copy::MENU_REASON_NO_UPSTREAM))
         }
         (_, C::PinToLeft | C::HideRef | C::ShowRef | C::SoloRef | C::UnsoloRef) => {
             needs(ref_view(target).is_some(), copy::MENU_REASON_NO_REF)
@@ -968,6 +974,18 @@ fn blocked(
     }
 }
 
+fn acted_count(target: &ContextTarget, command: ContextCommand) -> Option<usize> {
+    let ContextTarget::WorkingFile { chosen, .. } = target else {
+        return None;
+    };
+    match command {
+        C::RestoreFile => Some(chosen.restorable.len()),
+        C::StageFile | C::UnstageFile => Some(chosen.moving),
+        C::IgnoreFile => Some(chosen.ignorable),
+        _ => None,
+    }
+}
+
 pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextItem> {
     layout(target)
         .iter()
@@ -984,7 +1002,8 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
                         reason,
                         separated: false,
                         count: folder_deletion(target, *command)
-                            .map(|deletion| deletion.branches.len()),
+                            .map(|deletion| deletion.branches.len())
+                            .or_else(|| acted_count(target, *command)),
                         checked: section_checked(target, *command),
                     }
                 })
@@ -1009,6 +1028,22 @@ pub fn apply_patch_plan(patch_text: String) -> OperationPlan {
         job: copy::JOB_APPLYING_PATCH,
         failure: copy::PATCH_APPLY_FAILED,
     }
+}
+
+fn published_pull_request(
+    local: Option<&str>,
+    remote_ref_name: String,
+    expected_oid: String,
+) -> Result<ContextEffect, OperationRefusal> {
+    let (remote, branch) = remote_ref_name
+        .strip_prefix(REMOTE_REFERENCE_ROOT)
+        .and_then(|name| name.split_once('/'))
+        .ok_or(OperationRefusal::ActionUnsupported)?;
+    let head = match local {
+        Some(local) => HeadChoice { branch: local.to_owned(), remote: None },
+        None => HeadChoice { branch: branch.to_owned(), remote: Some(remote.to_owned()) },
+    };
+    Ok(ContextEffect::StartPullRequest { head, published: Some((remote_ref_name, expected_oid)) })
 }
 
 fn stash_effect(plan: ManagementPlan) -> ContextEffect {
@@ -1089,10 +1124,10 @@ fn effect_on_mainline(
             ContextEffect::Issue(target.clone(), IssuesAction::StartWork)
         }
         (ContextTarget::Issue(target), C::CopyKey) => ContextEffect::Copy(target.issue_id.clone()),
-        (
-            ContextTarget::File { path, .. } | ContextTarget::WorkingFile { path, .. },
-            C::CopyPath,
-        ) => ContextEffect::Copy(path.clone()),
+        (ContextTarget::File { path, .. }, C::CopyPath) => ContextEffect::Copy(path.clone()),
+        (ContextTarget::WorkingFile { chosen, .. }, C::CopyPath) => {
+            ContextEffect::Copy(chosen.all.join(PATH_LINES))
+        }
         (
             ContextTarget::File { path, .. } | ContextTarget::WorkingFile { path, .. },
             C::OpenDefault,
@@ -1190,10 +1225,10 @@ fn effect_on_mainline(
         (ContextTarget::WorkingFile { path, group, .. }, C::StageFile | C::UnstageFile) => {
             ContextEffect::ToggleWorkingFile { path: path.clone(), group: *group }
         }
-        (ContextTarget::WorkingFile { path, checkout, .. }, C::RestoreFile) => plan(
+        (ContextTarget::WorkingFile { chosen, checkout, .. }, C::RestoreFile) => plan(
             command,
             MutationOperation::RestorePaths {
-                paths: vec![path.clone()],
+                paths: chosen.restorable.clone(),
                 confirm_without_backup: false,
                 confirmed_unsaved_paths: Vec::new(),
             },
@@ -1273,17 +1308,25 @@ fn effect_on_mainline(
         (ContextTarget::Commit { sha, remote_branch, .. }, C::StartPullRequest) => {
             let remote_ref_name =
                 remote_branch.clone().ok_or(OperationRefusal::ActionUnsupported)?;
-            ContextEffect::StartPullRequest { remote_ref_name, expected_oid: sha.clone() }
+            published_pull_request(None, remote_ref_name, sha.clone())?
         }
         (
-            ContextTarget::Branch(_, BranchContext { upstream: Some(remote), .. }),
+            ContextTarget::Branch(branch, BranchContext { upstream: None, .. }),
             C::StartPullRequest,
-        )
-        | (ContextTarget::Remote(remote, _), C::StartPullRequest) => {
-            ContextEffect::StartPullRequest {
-                remote_ref_name: remote.full_name.clone(),
-                expected_oid: remote.target_sha.clone(),
-            }
+        ) => {
+            let head = HeadChoice { branch: branch.name.clone(), remote: None };
+            ContextEffect::StartPullRequest { head, published: None }
+        }
+        (
+            ContextTarget::Branch(branch, BranchContext { upstream: Some(remote), .. }),
+            C::StartPullRequest,
+        ) => published_pull_request(
+            Some(&branch.name),
+            remote.full_name.clone(),
+            remote.target_sha.clone(),
+        )?,
+        (ContextTarget::Remote(remote, _), C::StartPullRequest) => {
+            published_pull_request(None, remote.full_name.clone(), remote.target_sha.clone())?
         }
         (_, C::PinToLeft) => {
             let (id, _) = ref_view(target).ok_or(OperationRefusal::ActionUnsupported)?;
@@ -1529,7 +1572,31 @@ fn head_tip(head: Option<&BranchRef>) -> Option<HeadTip> {
 #[derive(Debug, Default)]
 pub struct ContextMenu {
     open: Option<Open>,
+    held: Vec<HeldPrompt>,
     generation: u64,
+}
+
+#[derive(Debug)]
+struct HeldPrompt {
+    command: ContextCommand,
+    commit: Option<String>,
+    text: String,
+}
+
+impl Open {
+    fn commit(&self) -> Option<&str> {
+        tip(&self.target).map(|tip| tip.sha)
+    }
+
+    fn typed_prompt(&self) -> Option<(ContextCommand, &str)> {
+        let prompt = self.prompt.as_ref()?;
+        let multiline =
+            matches!(prompt.command, ContextCommand::EditMessage | ContextCommand::PastePatch);
+        let text = prompt.text.as_deref()?;
+        let changed = !text.trim().is_empty()
+            && initial_text(&self.target, prompt.command, 0).as_deref() != Some(text);
+        (multiline && changed).then_some((prompt.command, text))
+    }
 }
 
 fn initial_text(target: &ContextTarget, command: ContextCommand, stage: usize) -> Option<String> {
@@ -1549,6 +1616,8 @@ fn is_merge(target: &ContextTarget) -> bool {
     tip(target).is_some_and(|tip| tip.parent_labels.len() > MERGE_PARENT_COUNT)
 }
 
+const PATH_LINES: &str = "\n";
+
 fn subject(target: &ContextTarget) -> Option<String> {
     Some(match target {
         ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _) => branch.name.clone(),
@@ -1556,6 +1625,9 @@ fn subject(target: &ContextTarget) -> Option<String> {
         ContextTarget::Stash(entry) => entry.message.clone(),
         ContextTarget::Commit { sha, summary, .. } => {
             copy::confirm_commit_subject(&short_oid(sha), summary)
+        }
+        ContextTarget::WorkingFile { chosen, .. } if chosen.restorable.len() > 1 => {
+            copy::selected_files(chosen.restorable.len())
         }
         ContextTarget::WorkingFile { path, .. }
         | ContextTarget::File { path, .. }
@@ -1633,7 +1705,37 @@ impl ContextMenu {
         }
     }
 
+    fn keep_typed(&mut self) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        if let Some((command, text)) = open.typed_prompt() {
+            let commit = open.commit().map(str::to_owned);
+            let held = HeldPrompt { command, commit, text: text.to_owned() };
+            self.held.retain(|old| (old.command, &old.commit) != (command, &held.commit));
+            self.held.push(held);
+        }
+    }
+
+    pub fn dismiss(&mut self) {
+        self.keep_typed();
+        self.close();
+    }
+
+    pub fn typed_commands(&self) -> impl Iterator<Item = ContextCommand> {
+        let open = self.open.as_ref().and_then(Open::typed_prompt).map(|(command, _)| command);
+        self.held.iter().map(|held| held.command).chain(open)
+    }
+
+    pub fn discard_typed(&mut self) {
+        self.held.clear();
+        if self.open.as_ref().and_then(Open::typed_prompt).is_some() {
+            self.close();
+        }
+    }
+
     pub fn open(&mut self, target: ContextTarget) {
+        self.keep_typed();
         self.generation += 1;
         self.open = Some(Open {
             target,
@@ -1689,7 +1791,12 @@ impl ContextMenu {
         };
         Some(ManagementConfirmation {
             title: confirm.command.label(),
-            warning: confirm.command.warning()?,
+            warning: match acted_count(&open.target, confirm.command) {
+                Some(count) if confirm.command == C::RestoreFile && count > 1 => {
+                    copy::DISCARD_FILES_WARNING
+                }
+                _ => confirm.command.warning()?,
+            },
             confirm: copy::CONFIRM_ACTION,
             subject,
         })
@@ -1756,8 +1863,8 @@ impl ContextMenu {
                 _ => return None,
             },
             C::RestoreFile => match &open.target {
-                ContextTarget::WorkingFile { path, .. } => {
-                    DestructiveOperation::DiscardFiles { paths: vec![path.clone()] }
+                ContextTarget::WorkingFile { chosen, .. } => {
+                    DestructiveOperation::DiscardFiles { paths: chosen.restorable.clone() }
                 }
                 _ => return None,
             },
@@ -1853,7 +1960,15 @@ impl ContextMenu {
             return Ok(None);
         };
         if !command.prompt_stages().is_empty() {
-            let text = initial_text(&open.target, command, 0);
+            let commit = open.commit();
+            let held = self
+                .held
+                .iter()
+                .position(|held| held.command == command && held.commit.as_deref() == commit);
+            let text = match held {
+                Some(index) => Some(self.held.remove(index).text),
+                None => initial_text(&open.target, command, 0),
+            };
             open.prompt = Some(Prompt { command, answers: Vec::new(), text });
             return Ok(None);
         }

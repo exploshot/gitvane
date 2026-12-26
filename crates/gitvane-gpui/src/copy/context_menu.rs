@@ -74,6 +74,17 @@ pub const MENU_FILE_NOTES: &str = "Notes...";
 pub fn menu_file_notes(count: usize) -> String {
     format!("Notes ({count})...")
 }
+pub fn menu_discard_files(count: usize) -> String {
+    format!("Discard {count} files")
+}
+
+pub fn menu_on_files(verb: &str, count: usize) -> String {
+    format!("{verb} {count} files")
+}
+
+pub fn selected_files(count: usize) -> String {
+    format!("{count} files")
+}
 pub const MENU_INSPECT_WORKTREE: &str = "Inspect worktree";
 pub const MENU_OPEN_WORKTREE_TAB: &str = "Open worktree in new tab";
 pub const MENU_COMPARE_WORKTREE: &str = "Compare WIP with ref";
@@ -114,8 +125,6 @@ pub const GRAPH_VIEW_LOAD_FAILED: &str = "Could not restore the graph pin and fi
 pub const GRAPH_FILTER_SAVE_FAILED: &str = "Could not save the graph filter";
 pub const PINNED_REF_SAVE_FAILED: &str = "Could not save the pinned graph reference";
 pub const MENU_REASON_NO_REMOTE: &str = "Add a remote first: a pull request needs one";
-pub const MENU_REASON_NO_UPSTREAM: &str =
-    "Push the branch first: a pull request needs an upstream branch";
 pub const MENU_REASON_PULL_REQUESTS_UNAVAILABLE: &str = "Pull requests are not loaded";
 pub const MENU_REASON_NO_REMOTE_BRANCH: &str =
     "Push first: a pull request needs a remote branch on this commit";

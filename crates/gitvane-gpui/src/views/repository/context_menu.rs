@@ -264,6 +264,7 @@ impl RepositoryView {
             .map(|row| ContextTarget::WorkingFile {
                 path: row.path.clone(),
                 group: row.group,
+                chosen: self.shown().choice(index),
                 stash: self.shown().stash_selection(index),
                 checkout: self.shown_path(),
             })
@@ -507,7 +508,7 @@ impl RepositoryView {
         );
     }
 
-    fn start_pull_request(
+    pub(super) fn start_pull_request(
         &mut self,
         remote_ref_name: String,
         expected_oid: String,
@@ -640,7 +641,7 @@ impl RepositoryView {
 
     pub(super) fn context_action(&mut self, action: ContextAction, cx: &mut Context<Self>) {
         match action {
-            ContextAction::Dismiss => self.context.close(),
+            ContextAction::Dismiss => self.context.dismiss(),
             ContextAction::Move(step) => {
                 let enabled = self.context_enabled();
                 self.context.step_highlight(step, &enabled);
@@ -675,7 +676,7 @@ impl RepositoryView {
             ContextAction::Submit
                 if !self.context.preview_current(self.context_head().as_ref()) =>
             {
-                self.context.close();
+                self.context.dismiss();
                 self.refuse_operation(OperationRefusal::TargetChanged, cx);
             }
             ContextAction::Submit => match self.context.submit_prompt() {
@@ -725,7 +726,7 @@ impl RepositoryView {
         if matches!(&self.context_return, ContextReturn::Holding { viewport, .. }
             if *viewport != window.viewport_size())
         {
-            self.context.close();
+            self.context.dismiss();
         }
         match (&self.context_return, self.context.is_open()) {
             (ContextReturn::Idle, true) => {
@@ -751,7 +752,7 @@ impl RepositoryView {
 
     pub(super) fn dismiss_context_on_scroll(&mut self, cx: &mut Context<Self>) {
         if self.context.is_open() && !self.context.awaiting_input() {
-            self.context.close();
+            self.context.dismiss();
             cx.notify();
         }
     }
@@ -806,8 +807,8 @@ impl RepositoryView {
             ContextEffect::ApplyPatch => self.apply_patch_file(cx),
             ContextEffect::OpenReview(target) => cx.emit(RepositoryEvent::OpenReview(target)),
             ContextEffect::OpenReviewInBrowser(target) => self.open_review_in_browser(target, cx),
-            ContextEffect::StartPullRequest { remote_ref_name, expected_oid } => {
-                self.start_pull_request(remote_ref_name, expected_oid, cx)
+            ContextEffect::StartPullRequest { head, published } => {
+                self.open_new_pull_request(head, published, cx)
             }
             ContextEffect::Pin(reference) => self.pin_graph(reference, cx),
             ContextEffect::ToggleSection(kind) => self.toggle_section_visibility(kind, cx),

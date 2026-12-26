@@ -1,23 +1,28 @@
 use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::TERMINAL_KEY_CONTEXT;
 use gitvane_gpui::model::ReviewTarget;
 use gitvane_gpui::shortcuts::{
-    CANCEL_DIALOG_ID, COMMIT_STAGED_ID, CONFIRM_DIALOG_ID, Chord, DIFF_NEXT_HUNK_ID,
-    DIFF_PREVIOUS_HUNK_ID, FOCUS_SEARCH_ID, ISSUE_OPEN_IN_PROVIDER_ID, ISSUE_START_WORK_ID,
-    MOVE_COMMIT_DOWN_ID, MOVE_COMMIT_UP_ID, MOVE_TAB_LEFT_ID, MOVE_TAB_RIGHT_ID, OPEN_SHORTCUTS_ID,
+    APP_SHELL_CONTEXT, CANCEL_DIALOG_ID, CLOSE_TAB_ID, COMMIT_STAGED_ID, CONFIRM_DIALOG_ID, Chord,
+    DIFF_NEXT_HUNK_ID, DIFF_PREVIOUS_HUNK_ID, FOCUS_SEARCH_ID, ISSUE_OPEN_IN_PROVIDER_ID,
+    ISSUE_START_WORK_ID, MOVE_COMMIT_DOWN_ID, MOVE_COMMIT_UP_ID, MOVE_TAB_LEFT_ID,
+    MOVE_TAB_RIGHT_ID, NEW_TAB_ID, OPEN_COMMAND_PALETTE_ID, OPEN_SETTINGS_ID, OPEN_SHORTCUTS_ID,
     PULL_REQUEST_APPROVE_ID, Platform, REFRESH_REPOSITORY_ID, REVIEW_APPROVE_ID,
     REVIEW_AUTO_MERGE_ID, REVIEW_COMMENT_ID, REVIEW_FIT_ID, REVIEW_MERGE_ID, REVIEW_NEXT_FILE_ID,
     REVIEW_NEXT_PULL_REQUEST_ID, REVIEW_NEXT_STACK_ID, REVIEW_PREVIOUS_FILE_ID,
     REVIEW_PREVIOUS_PULL_REQUEST_ID, REVIEW_PREVIOUS_STACK_ID, REVIEW_REQUEST_CHANGES_ID,
     REVIEW_SHORTCUT_SHEET_ID, REVIEW_SHOW_CONSTELLATION_ID, REVIEW_SHOW_FILES_ID, REVIEW_SUBMIT_ID,
     REVIEW_TOGGLE_NODE_ID, REVIEW_TOGGLE_REVIEWED_ID, REVIEW_TOGGLE_TREE_ID, STAGE_SELECTED_ID,
-    ShortcutRegistry, TOGGLE_BLAME_ID, UNSTAGE_SELECTED_ID, capture_component_bindings,
+    ShortcutRegistry, TOGGLE_BLAME_ID, TOGGLE_TERMINAL_ID, TOGGLE_TERMINAL_PANEL_ID,
+    UNSTAGE_SELECTED_ID, ZOOM_IN_ID, ZOOM_OUT_ID, ZOOM_RESET_ID, capture_component_bindings,
     rebind_keys,
 };
-use gpui::{App, KeyContext, Keystroke, TestAppContext};
+use gpui::{App, KeyContext, Keystroke, OperatingSystem, TestAppContext};
 use pull_request_support::pull_request;
 use shared_types::durable::KeyboardSettings;
 
 use crate::pull_request_support;
+
+const MINIMUM_SHORTCUT_POPULATION: usize = 30;
 
 fn settings(bindings: &[(&str, &str)]) -> KeyboardSettings {
     KeyboardSettings {
@@ -233,4 +238,150 @@ fn discard_initially_focuses_cancel_and_keeps_escape_cancellation() {
     crate::support::redraw(window);
     window.simulate_keystrokes("escape");
     assert_eq!(observed.get(), 3);
+}
+
+fn bound_in_context(cx: &App, keystroke: &str, stack: &[KeyContext]) -> bool {
+    let parsed = Keystroke::parse_with_os(keystroke, OperatingSystem::Linux).expect("keystroke");
+    let (bindings, _) = cx.key_bindings().borrow().bindings_for_input(&[parsed], stack);
+    !bindings.is_empty()
+}
+
+const OTHER_TERMINAL_EXEMPT_IDS: &[&str] =
+    &[TOGGLE_TERMINAL_ID, TOGGLE_TERMINAL_PANEL_ID, OPEN_COMMAND_PALETTE_ID];
+
+const MAC_TERMINAL_EXEMPT_IDS: &[&str] = &[
+    TOGGLE_TERMINAL_ID,
+    TOGGLE_TERMINAL_PANEL_ID,
+    OPEN_COMMAND_PALETTE_ID,
+    OPEN_SETTINGS_ID,
+    OPEN_SHORTCUTS_ID,
+    ZOOM_IN_ID,
+    ZOOM_OUT_ID,
+    ZOOM_RESET_ID,
+    CONFIRM_DIALOG_ID,
+];
+
+fn hand_written_exempt_ids(platform: Platform) -> &'static [&'static str] {
+    match platform {
+        Platform::Other => OTHER_TERMINAL_EXEMPT_IDS,
+        Platform::Mac => MAC_TERMINAL_EXEMPT_IDS,
+    }
+}
+
+fn assert_every_binding_matches_terminal_exemption(platform: Platform) -> usize {
+    let cx = TestAppContext::single();
+    let mut checked = 0;
+    let exempt_ids = hand_written_exempt_ids(platform);
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        capture_component_bindings(cx);
+        let registry = ShortcutRegistry::defaults(platform);
+        let bindings = registry.bindings(cx).expect("registry bindings");
+        rebind_keys(bindings, cx).expect("bound");
+
+        let terminal_stack = [KeyContext::parse(TERMINAL_KEY_CONTEXT).expect("terminal context")];
+
+        for entry in registry.entries() {
+            let Some(chord) = entry.chord.clone() else { continue };
+            checked += 1;
+            let keystroke = chord.keystroke(platform);
+            let exempt = exempt_ids.contains(&entry.id);
+            let bound = bound_in_context(cx, &keystroke, &terminal_stack);
+            assert!(
+                !bound || exempt,
+                "{} is bound inside the terminal but is not on the hand-written exempt list",
+                entry.id
+            );
+            if exempt && entry.context.is_none() {
+                assert!(
+                    bound,
+                    "{} is on the hand-written exempt list but was not bound inside the terminal",
+                    entry.id
+                );
+            }
+        }
+    });
+    checked
+}
+
+#[test]
+fn terminal_focus_suppresses_an_ordinary_shortcut_but_not_its_own_toggle() {
+    let cx = TestAppContext::single();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        capture_component_bindings(cx);
+        let registry = ShortcutRegistry::defaults(Platform::Other);
+        let bindings = registry.bindings(cx).expect("registry bindings");
+        rebind_keys(bindings, cx).expect("bound");
+
+        let toggle_keystroke = registry
+            .entries()
+            .iter()
+            .find(|entry| entry.id == TOGGLE_TERMINAL_ID)
+            .and_then(|entry| entry.chord.clone())
+            .expect("toggle terminal is bound")
+            .keystroke(Platform::Other);
+        let refresh_keystroke = registry
+            .entries()
+            .iter()
+            .find(|entry| entry.id == REFRESH_REPOSITORY_ID)
+            .and_then(|entry| entry.chord.clone())
+            .expect("refresh repository is bound")
+            .keystroke(Platform::Other);
+
+        let terminal_stack = [KeyContext::parse(TERMINAL_KEY_CONTEXT).expect("terminal context")];
+        let outside_terminal_stack =
+            [KeyContext::parse(APP_SHELL_CONTEXT).expect("app shell context")];
+
+        assert!(bound_in_context(cx, &toggle_keystroke, &terminal_stack));
+        assert!(bound_in_context(cx, &refresh_keystroke, &outside_terminal_stack));
+        assert!(!bound_in_context(cx, &refresh_keystroke, &terminal_stack));
+    });
+    let checked = assert_every_binding_matches_terminal_exemption(Platform::Other);
+    assert!(
+        checked >= MINIMUM_SHORTCUT_POPULATION,
+        "only checked {checked} bindings, below the floor of {MINIMUM_SHORTCUT_POPULATION}"
+    );
+}
+
+#[test]
+fn terminal_focus_claims_macos_close_new_tab_and_find() {
+    let cx = TestAppContext::single();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        capture_component_bindings(cx);
+        let registry = ShortcutRegistry::defaults(Platform::Mac);
+        let bindings = registry.bindings(cx).expect("registry bindings");
+        rebind_keys(bindings, cx).expect("bound");
+
+        let terminal_stack = [KeyContext::parse(TERMINAL_KEY_CONTEXT).expect("terminal context")];
+        let outside_terminal_stack =
+            [KeyContext::parse(APP_SHELL_CONTEXT).expect("app shell context")];
+        let claimed = [CLOSE_TAB_ID, NEW_TAB_ID, FOCUS_SEARCH_ID];
+        let mut claimed_checked = 0;
+        for id in claimed {
+            claimed_checked += 1;
+            let keystroke = registry
+                .entries()
+                .iter()
+                .find(|entry| entry.id == id)
+                .and_then(|entry| entry.chord.clone())
+                .unwrap_or_else(|| panic!("{id} is bound"))
+                .keystroke(Platform::Mac);
+            assert!(
+                bound_in_context(cx, &keystroke, &outside_terminal_stack),
+                "{id} should bind outside the terminal"
+            );
+            assert!(
+                !bound_in_context(cx, &keystroke, &terminal_stack),
+                "{id} must leave Cmd+W/T/F to the terminal's own listener"
+            );
+        }
+        assert_eq!(claimed_checked, claimed.len());
+    });
+    let checked = assert_every_binding_matches_terminal_exemption(Platform::Mac);
+    assert!(
+        checked >= MINIMUM_SHORTCUT_POPULATION,
+        "only checked {checked} bindings, below the floor of {MINIMUM_SHORTCUT_POPULATION}"
+    );
 }

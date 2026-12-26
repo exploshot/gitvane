@@ -1,4 +1,4 @@
-use store::{AnchorState, OutboxConflictReason, OutboxState};
+use store::{AnchorState, CommentPlacement, OutboxConflictReason, OutboxState};
 
 use crate::sql_support::{
     BASE_TIMESTAMP, DRAFT_COMMENT_ID_SEED, draft_comment, open_store, review_draft, scratch,
@@ -130,10 +130,13 @@ async fn relocating_a_comment_moves_its_lines_and_marks_it_fresh() {
         .relocate_draft_comment_if_current(
             draft.clone(),
             stale[0].clone(),
-            RELOCATED_START,
-            RELOCATED_END,
-            relocated_head.clone(),
-            DISCARDED_AT,
+            CommentPlacement {
+                line_start: RELOCATED_START,
+                line_end: RELOCATED_END,
+                anchor_head_oid: relocated_head.clone(),
+                context_hash: comment.context_hash.clone(),
+                updated_at: DISCARDED_AT,
+            },
         )
         .await
         .expect("comment relocated");

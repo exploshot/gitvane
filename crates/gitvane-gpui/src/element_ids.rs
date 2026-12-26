@@ -4,7 +4,7 @@ use std::fmt::Debug;
 use crate::messages::MessageSeverity;
 use crate::model::{
     ConsoleTab, ContextDirection, ContextIntent, FlowDecision, LineAnchor, PackageId, RunControl,
-    StashRowAction,
+    StashRowAction, TerminalTabId,
 };
 use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::SharedString;
@@ -113,6 +113,7 @@ pub const UPDATE_CHECK_ROW_SELECTOR: &str = "settings-update-check-row";
 pub const TOOLBAR_COMPACT_COMMANDS_ID: &str = "toolbar-compact-commands";
 pub const HOVERCARD_BRIDGE_ID: &str = "hovercard-bridge";
 pub const KEY_ENTER: &str = "enter";
+pub const KEY_A: &str = "a";
 pub const KEY_SPACE: &str = "space";
 
 pub fn is_destructive_dialog_cancel_key(key: &str) -> bool {
@@ -133,6 +134,8 @@ pub const KEY_MENU: &str = "menu";
 pub const KEY_F10: &str = "f10";
 pub const KEY_HOME: &str = "home";
 pub const KEY_END: &str = "end";
+pub const KEY_PAGE_UP: &str = "pageup";
+pub const KEY_PAGE_DOWN: &str = "pagedown";
 pub const FOOTER_DETACHED_SELECTOR: &str = "footer-detached";
 pub const FOOTER_REVIEW_SELECTOR: &str = "footer-review";
 pub const FOOTER_CHANGES_SELECTOR: &str = "footer-changes";
@@ -1758,6 +1761,8 @@ pub const STACK_PREVIEW_SUBMISSION_ID: &str = "stack-preview-submission";
 pub const STACK_CHECK_UPSTREAM_ID: &str = "stack-check-upstream";
 pub const STACK_SUBMIT_SUBTREE_ID: &str = "stack-submit-subtree";
 pub const STACK_SUBMIT_ID: &str = "stack-submit";
+pub const STACK_DRAFT_ID: &str = "stack-draft";
+pub const MULTIPLAN_DRAFT_ID: &str = "multiplan-draft";
 pub const STACK_LAND_ID: &str = "stack-land";
 pub const STACK_CONTINUE_LAND_ID: &str = "stack-continue-land";
 pub const STACK_STOP_LANDING_ID: &str = "stack-stop-landing";
@@ -1932,6 +1937,7 @@ pub const REVIEW_UNSENT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     selector: "review-unsent-confirmation",
 };
 pub const REVIEW_SUBMIT_DRAFTS_ID: &str = "review-submit-drafts";
+pub const REVIEW_SUBMIT_DRAFTS_FRAME_ID: &str = "review-submit-drafts-frame";
 pub const REVIEW_CHECK_RERUN_CONFIRM_ID: &str = "review-check-rerun-confirm";
 pub const REVIEW_CHECK_RERUN_CANCEL_ID: &str = "review-check-rerun-cancel";
 pub const REVIEW_CHECK_RERUN_CONFIRM_SELECTOR: &str = "review-check-rerun-confirmation";
@@ -2105,6 +2111,11 @@ prefixed_id!(
     REVIEW_PENDING_DELETE_PREFIX = "review-pending-delete-",
     usize
 );
+prefixed_id!(
+    review_pending_on_file_id,
+    REVIEW_PENDING_ON_FILE_PREFIX = "review-pending-on-file-",
+    usize
+);
 prefixed_id!(review_pending_field_id, REVIEW_PENDING_FIELD_PREFIX = "review-pending-field-", usize);
 prefixed_id!(review_pending_save_id, REVIEW_PENDING_SAVE_PREFIX = "review-pending-save-", usize);
 prefixed_id!(
@@ -2182,6 +2193,36 @@ pub const REPO_PR_VIEW_NAME_ID: &str = "repo-pr-view-name";
 pub const REPO_PR_VIEW_NAMING_SUBMIT_ID: &str = "repo-pr-view-naming-submit";
 pub const REPO_PR_VIEW_NAMING_CANCEL_ID: &str = "repo-pr-view-naming-cancel";
 pub const REPO_PR_LOCAL_TITLE_ID: &str = "repo-pr-local-title";
+pub const NEW_PR_FORM_SELECTOR: &str = "new-pr-form";
+pub const NEW_PR_SCROLL_ID: &str = "new-pr-scroll";
+pub const NEW_PR_BASE_ID: &str = "new-pr-base";
+pub const NEW_PR_TITLE_ID: &str = "new-pr-title";
+pub const NEW_PR_BODY_ID: &str = "new-pr-body";
+pub const NEW_PR_PREVIEW_ID: &str = "new-pr-preview";
+prefixed_id!(
+    new_pr_reviewer_suggestion_id,
+    NEW_PR_REVIEWER_SUGGESTION_PREFIX = "new-pr-reviewer-suggestion-",
+    usize
+);
+prefixed_id!(
+    new_pr_label_suggestion_id,
+    NEW_PR_LABEL_SUGGESTION_PREFIX = "new-pr-label-suggestion-",
+    usize
+);
+pub const NEW_PR_REVIEWER_SUGGESTIONS_ID: &str = "new-pr-reviewer-suggestions";
+pub const NEW_PR_LABEL_SUGGESTIONS_ID: &str = "new-pr-label-suggestions";
+pub const NEW_PR_REVIEWER_REMOVE_PREFIX: &str = "new-pr-reviewer-remove-";
+pub const NEW_PR_LABEL_REMOVE_PREFIX: &str = "new-pr-label-remove-";
+pub const NEW_PR_REVIEWERS_ID: &str = "new-pr-reviewers";
+pub const NEW_PR_LABELS_ID: &str = "new-pr-labels";
+pub const NEW_PR_DRAFT_ID: &str = "new-pr-draft";
+pub const NEW_PR_PUSH_ID: &str = "new-pr-push";
+pub const NEW_PR_TARGET_ID: &str = "new-pr-target";
+pub const NEW_PR_OPEN_EXISTING_ID: &str = "new-pr-open-existing";
+pub const NEW_PR_CANCEL_ID: &str = "new-pr-cancel";
+pub const NEW_PR_CREATE_ID: &str = "new-pr-create";
+pub const PR_TEXT_TAKE_SERVER_ID: &str = "pr-text-take-server";
+pub const PR_TEXT_EDIT_ID: &str = "pr-text-edit";
 pub const REPO_PR_LOCAL_CANCEL_ID: &str = "repo-pr-local-cancel";
 pub const REPO_PR_LOCAL_BASE_ID: &str = "repo-pr-local-base";
 pub const REPO_PR_LOCAL_HEAD_ID: &str = "repo-pr-local-head";
@@ -2794,6 +2835,7 @@ pub const PR_PREVIEW_COMPARISON_SCROLL_ID: &str = "pr-preview-comparison-scroll"
 pub const LFS_CONSENT_SELECTOR: &str = "lfs-consent";
 pub const LFS_CONSENT_BODY_ID: &str = "lfs-consent-body";
 pub const LFS_CONSENT_CANCEL_ID: &str = "lfs-consent-cancel";
+
 pub const LFS_CONSENT_ACCEPT_ID: &str = "lfs-consent-accept";
 
 pub const CI_OPEN_ID: &str = "ci-open";
@@ -2833,4 +2875,54 @@ pub const CI_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: "ci-confirm",
     cancel_id: "ci-confirm-cancel",
     selector: "ci-confirmation",
+};
+
+pub const TERMINAL_KEY_CONTEXT: &str = "Terminal TextField TabOwner";
+pub const TERMINAL_TAB_BAR_SELECTOR: &str = "terminal-tab-bar";
+pub const TERMINAL_NEW_TAB_ID: &str = "terminal-new-tab";
+pub const TERMINAL_SEARCH_TOGGLE_ID: &str = "terminal-search-toggle";
+pub const TERMINAL_SEARCH_BAR_SELECTOR: &str = "terminal-search-bar";
+pub const TERMINAL_SEARCH_INPUT_ID: &str = "terminal-search-input";
+pub const TERMINAL_SEARCH_NEXT_ID: &str = "terminal-search-next";
+pub const TERMINAL_SEARCH_PREVIOUS_ID: &str = "terminal-search-previous";
+pub const TERMINAL_SEARCH_CLOSE_ID: &str = "terminal-search-close";
+
+pub const TERMINAL_CLOSE_TAB_CONFIRM_ID: &str = "terminal-close-tab-confirm";
+pub const TERMINAL_CLOSE_TAB_CANCEL_ID: &str = "terminal-close-tab-cancel";
+pub const TERMINAL_CLOSE_TAB_SELECTOR: &str = "terminal-close-tab";
+pub const TERMINAL_CLOSE_TAB_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: TERMINAL_CLOSE_TAB_CONFIRM_ID,
+    cancel_id: TERMINAL_CLOSE_TAB_CANCEL_ID,
+    selector: TERMINAL_CLOSE_TAB_SELECTOR,
+};
+
+pub const TERMINAL_PASTE_CONFIRM_ID: &str = "terminal-paste-confirm";
+pub const TERMINAL_PASTE_CANCEL_ID: &str = "terminal-paste-cancel";
+pub const TERMINAL_PASTE_SELECTOR: &str = "terminal-paste-confirm-modal";
+pub const TERMINAL_PASTE_KEYS_ID: &str = "terminal-paste-keys";
+pub const TERMINAL_PASTE_LIST_ID: &str = "terminal-paste-list";
+
+formatted_id!(terminal_footer_tab_count_id(count: usize) -> String, "terminal-footer-tab-count-{count}");
+formatted_id!(terminal_tab_id(tab: TerminalTabId) -> SharedString, "terminal-tab-{tab}");
+formatted_id!(terminal_tab_close_id(tab: TerminalTabId) -> SharedString, "terminal-tab-close-{tab}");
+formatted_id!(terminal_tab_rename_input_id(tab: TerminalTabId) -> SharedString, "terminal-tab-rename-{tab}");
+formatted_id!(terminal_tab_rename_button_id(tab: TerminalTabId) -> SharedString, "terminal-tab-rename-button-{tab}");
+formatted_id!(terminal_tab_rename_commit_id(tab: TerminalTabId) -> SharedString, "terminal-tab-rename-commit-{tab}");
+formatted_id!(terminal_tab_rename_cancel_id(tab: TerminalTabId) -> SharedString, "terminal-tab-rename-cancel-{tab}");
+formatted_id!(terminal_surface_id(tab: TerminalTabId) -> SharedString, "terminal-surface-{tab}");
+formatted_id!(terminal_surface_content_id(tab: TerminalTabId) -> SharedString, "terminal-surface-content-{tab}");
+formatted_id!(terminal_restart_id(tab: TerminalTabId) -> SharedString, "terminal-restart-{tab}");
+
+pub const TERMINAL_PANEL_SELECTOR: &str = "terminal-panel";
+pub const TERMINAL_FOOTER_TOGGLE_ID: &str = "terminal-footer-toggle";
+pub const TERMINAL_RESIZE_HANDLE_ID: &str = "terminal-resize-handle";
+
+pub const TERMINAL_TAB_LIST_ID: &str = "terminal-tab-list";
+pub const TERMINAL_QUIT_CONFIRM_ID: &str = "terminal-quit-confirm";
+pub const TERMINAL_QUIT_CANCEL_ID: &str = "terminal-quit-cancel";
+pub const TERMINAL_QUIT_SELECTOR: &str = "terminal-quit-confirm";
+pub const TERMINAL_QUIT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: TERMINAL_QUIT_CONFIRM_ID,
+    cancel_id: TERMINAL_QUIT_CANCEL_ID,
+    selector: TERMINAL_QUIT_SELECTOR,
 };

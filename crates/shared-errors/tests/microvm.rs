@@ -74,6 +74,6 @@ fn remote_wire_withholds_host_derived_detail_and_keeps_static_reasons() {
     let static_reason = Error::Validation { reason: "invalid remote input".to_owned() };
     assert_eq!(
         static_reason.user_message(shared_errors::MessageAudience::Remote),
-        "validation rejected input: invalid remote input"
+        "invalid remote input"
     );
 }

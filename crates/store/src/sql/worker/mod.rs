@@ -63,9 +63,10 @@ use crate::sql::pull_request_sync::{
     PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
 };
 use crate::sql::records::{
-    DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
-    PullRequestRecord, RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord,
-    RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
+    CommentPlacement, DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryListing,
+    ProviderRepositoryRecord, PullRequestRecord, RepositoryProviderLinkOutcome,
+    RepositoryProviderLinkRecord, RepositoryRecord, ReviewDraftRecord, StoredDraftComment,
+    WorktreeRecord,
 };
 use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::pull_request::HeadReconciliation;

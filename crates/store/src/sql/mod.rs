@@ -142,7 +142,7 @@ pub use recent_repositories::{
     remove_recent_repository, replace_recent_repositories, set_pinned_repository,
 };
 pub use records::{
-    DraftCommentRecord, MAX_BODY_BYTES, MAX_TEXT_FIELD_BYTES, MIN_LINE_NUMBER,
+    CommentPlacement, DraftCommentRecord, MAX_BODY_BYTES, MAX_TEXT_FIELD_BYTES, MIN_LINE_NUMBER,
     ProviderAccountRecord, ProviderRepositoryHistoryRecord, ProviderRepositoryListing,
     ProviderRepositoryRecord, PullRequestFacts, PullRequestRecord, PullRequestReviewer,
     RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord, RepositoryRecord,

@@ -433,6 +433,15 @@ pub struct DraftCommentRecord {
     pub updated_at: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct CommentPlacement {
+    pub line_start: i32,
+    pub line_end: i32,
+    pub anchor_head_oid: CommitOid,
+    pub context_hash: String,
+    pub updated_at: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StoredDraftComment {
     pub comment: DraftCommentRecord,

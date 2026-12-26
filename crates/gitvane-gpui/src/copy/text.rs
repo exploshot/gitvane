@@ -4,7 +4,7 @@ pub const DOT_SEPARATOR: &str = " · ";
 pub const LIST_SEPARATOR: &str = ", ";
 
 const HOME_VARIABLE: &str = "HOME";
-const HOME_MARK: char = '~';
+const HOME_MARK: &str = "~";
 
 pub const MARKDOWN_NOTE: &str = "Note";
 pub const MARKDOWN_TIP: &str = "Tip";
@@ -27,6 +27,13 @@ pub fn home_relative(path: impl AsRef<std::path::Path>) -> String {
         Some(rest) if rest.as_os_str().is_empty() => HOME_MARK.to_string(),
         Some(rest) => format!("{HOME_MARK}{}{}", std::path::MAIN_SEPARATOR, rest.display()),
         None => path.display().to_string(),
+    }
+}
+
+pub fn hide_home(line: &str) -> String {
+    match HOME.as_deref().filter(|home| home.parent().is_some()).and_then(std::path::Path::to_str) {
+        Some(home) => line.replace(home, HOME_MARK),
+        None => line.to_owned(),
     }
 }
 

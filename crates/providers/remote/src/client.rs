@@ -51,6 +51,7 @@ use crate::connection::{
     HeartbeatTick, REQUEST_BUFFER_COPIES, Socket, TICK, TransportLimits, send, transport,
 };
 
+const CLOSE_UNANSWERED: &str = "remote peer did not finish closing the session";
 const LOCAL_DAEMON_AUTH_HOST: &str = "GitVane daemon";
 
 const WIDEST_PROVISIONAL_REQUEST_ID: u64 = u64::MAX;
@@ -461,6 +462,12 @@ struct SessionOutcome<'a> {
     terminal: &'a watch::Sender<Option<TerminalSession>>,
 }
 
+async fn finish_close(socket: &mut Socket) -> Result<()> {
+    timeout(HANDSHAKE_TIMEOUT, async { while let Some(Ok(_)) = socket.next().await {} })
+        .await
+        .map_err(|_| transport(CLOSE_UNANSWERED))
+}
+
 async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'static>(
     mut socket: Socket,
     mut commands: mpsc::Receiver<Command<P, R>>,
@@ -570,7 +577,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                         }
                         Some(Command::Close) | None => {
                             send(&mut socket, Message::Close(None)).await?;
-                            return Ok(());
+                            return finish_close(&mut socket).await;
                         },
                     }
                 }

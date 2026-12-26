@@ -1,3 +1,5 @@
+use crate::render_conflict_paths;
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BisectRejection {
     #[error("the good and bad commit are the same commit")]
@@ -14,7 +16,10 @@ pub enum BisectRejection {
     NotRunning,
     #[error("the commit moved since it was shown")]
     CommitMoved,
-    #[error("local changes would be overwritten ({total} paths): {paths:?}")]
+    #[error(
+        "local changes in {total} files would be overwritten: {}; commit or stash them first",
+        render_conflict_paths(paths)
+    )]
     LocalChanges { paths: Vec<String>, total: usize },
     #[error("this bisect was started with --no-checkout and is read-only")]
     WithoutCheckout,

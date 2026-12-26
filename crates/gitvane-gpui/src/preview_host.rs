@@ -19,7 +19,7 @@ use workspace_runtime::preview::{
 use workspace_runtime::preview_adapter::read_report;
 use workspace_runtime::preview_routes::PreviewFileRoutes;
 
-use crate::model::{preview_edit_result, preview_rejection_line};
+use crate::model::{preview_edit_result, preview_rejection_line, storable_route};
 
 const PREVIEW_LOCK_POISONED: &str = "pull request preview service lock is poisoned";
 const PREVIEW_PATH_NOT_TEXT: &str = "repository path is not valid text";
@@ -188,6 +188,25 @@ pub async fn copy_configuration(
     run_blocking(PREVIEW_COPY_OPERATION, move || copying.copy_configuration(source, target))
         .await?;
     open(service, dashboard, path, pull_request_id, revision).await
+}
+
+pub async fn kept_place(
+    service: Arc<PreviewService>,
+    identity: PreviewIdentity,
+) -> Result<Option<String>> {
+    service.kept_place(identity).await
+}
+
+pub async fn keep_place(
+    service: Arc<PreviewService>,
+    path: PathBuf,
+    identity: PreviewIdentity,
+    route: String,
+) -> Result<()> {
+    if !storable_route(&route) {
+        return Ok(());
+    }
+    service.keep_place(repository_text(&path)?, identity, route).await
 }
 
 pub async fn file_routes(

@@ -159,6 +159,8 @@ fn transport_rows(result: &TransportResult) -> Result<Vec<ManagedRow>> {
         TransportResult::Pull(_)
         | TransportResult::UpdateSubmodule(_)
         | TransportResult::PushSubtree(_)
+        | TransportResult::AddSubtree(_)
+        | TransportResult::PullSubtree(_)
         | TransportResult::DeleteRemoteBranch(_)
         | TransportResult::RemoteTip(_)
         | TransportResult::TeamDocumentSync(_) => {

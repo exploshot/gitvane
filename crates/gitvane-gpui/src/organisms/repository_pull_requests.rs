@@ -194,6 +194,7 @@ fn local_form(
         .flex()
         .flex_col()
         .gap_2()
+        .child(muted_text(copy::LOCAL_PR_STAYS_HERE))
         .child(branch_select(
             REPO_PR_LOCAL_BASE_ID,
             copy::REPO_PR_LOCAL_BASE,
@@ -220,7 +221,8 @@ fn local_form(
                     RepositoryPullRequestsAction::EditLocal(LocalPullRequestField::Title, text)
                 }),
             )
-            .on_enter_action(on_action, RepositoryPullRequestsAction::CreateLocal),
+            .on_enter_action(on_action, RepositoryPullRequestsAction::CreateLocal)
+            .selector(REPO_PR_LOCAL_TITLE_ID),
         ))
 }
 

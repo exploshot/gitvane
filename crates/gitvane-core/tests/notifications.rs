@@ -347,6 +347,37 @@ fn agent_runs_and_questions_open_their_run() {
     assert!(watch.observe_calls(&[call(run_id, "here")], &[]).is_empty());
 }
 
+#[test]
+fn host_running_follows_an_active_host_run_in_any_known_repository() {
+    let mut watch = AgentRunWatch::default();
+    assert!(!watch.host_running(REPOSITORY));
+
+    let host_run =
+        AgentRun { actual_isolation: Some(IsolationClass::Host), ..run(RunState::Running) };
+    watch.observe_runs(
+        vec![WatchedRun {
+            run: host_run,
+            repository: Some(REPOSITORY.to_owned()),
+            automatic: false,
+        }],
+        1,
+    );
+    assert!(watch.host_running(REPOSITORY));
+    assert!(!watch.host_running("/other/repository"));
+
+    let finished =
+        AgentRun { actual_isolation: Some(IsolationClass::Host), ..run(RunState::Completed) };
+    watch.observe_runs(
+        vec![WatchedRun {
+            run: finished,
+            repository: Some(REPOSITORY.to_owned()),
+            automatic: false,
+        }],
+        2,
+    );
+    assert!(!watch.host_running(REPOSITORY));
+}
+
 #[tokio::test]
 async fn a_push_is_watched_in_the_repository_of_the_remote_pushed_to() {
     let directory = tempfile::tempdir().unwrap();

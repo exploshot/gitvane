@@ -78,6 +78,7 @@ mod multiplan;
 mod multiplan_edit;
 mod multiplan_panel;
 mod name_prompt;
+mod new_pull_request;
 mod node_canvas;
 mod operations;
 mod presence_overlay;
@@ -122,6 +123,7 @@ mod status_bar;
 mod submodule_modal;
 mod switch_dialog;
 mod tab_strip;
+mod terminal_panel;
 mod working_tree;
 mod worktrees_modal;
 
@@ -233,11 +235,13 @@ pub use message_list::message_list;
 pub use modal_overlay::{
     ModalSections, ModalShell, modal_bar, modal_confirmation, modal_empty, modal_find_bar,
     modal_footer, modal_frame, modal_frame_sized, modal_shell, modal_title_bar, scrim_modal,
+    trapped_modal,
 };
 pub use model_provider_form::{model_provider_dialog, model_provider_form};
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view, revision_scrubber};
 pub use multiplan_panel::{MultiplanDetailHandlers, PanelHandlers, multiplan_detail};
 pub use name_prompt::{NamePromptIds, name_prompt};
+pub use new_pull_request::{new_pull_request_modal, pull_request_text_modal};
 pub use node_canvas::{
     CanvasAction, CanvasHandler, CanvasLight, HunkSource, LayerFocus, NodeCanvas, canvas_layers,
     framed_canvas, node_canvas, pan_zoom_action, visible_cards, wire_layer,
@@ -330,6 +334,10 @@ pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar
 pub use submodule_modal::{SubmoduleModal, SubmoduleModalHandler, submodule_modal};
 pub use switch_dialog::{SwitchDialogHandler, switch_dialog};
 pub use tab_strip::{RepositoryTab, TabPressHandler, TabScroll, TabStrip, tab_strip};
+pub use terminal_panel::{
+    leaving_confirmation, terminal_busy_confirmation, terminal_end_message,
+    terminal_paste_confirmation, terminal_search_bar, terminal_tab_bar,
+};
 pub use working_tree::{
     WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,
     WorkingTree, working_tree,

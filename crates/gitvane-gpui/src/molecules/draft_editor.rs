@@ -25,6 +25,7 @@ pub struct DraftEditor<'a, A> {
     pub type_text: fn(String) -> A,
     pub save: A,
     pub cancel: A,
+    pub dismiss: Option<A>,
     pub extra: Option<DraftEditorExtra<A>>,
 }
 
@@ -39,7 +40,7 @@ pub fn draft_editor<A: Clone + 'static>(
     on_action: &ActionHandler<A>,
 ) -> Div {
     let dismiss = std::rc::Rc::clone(on_action);
-    let dismissal = editor.cancel.clone();
+    let dismissal = editor.dismiss;
     let busy = editor.busy;
     let submit = std::rc::Rc::clone(on_action);
     let submission = editor.save.clone();
@@ -53,7 +54,9 @@ pub fn draft_editor<A: Clone + 'static>(
         })
         .on_key_down(move |event: &KeyDownEvent, _, cx| {
             if event.keystroke.key == KEY_ESCAPE && !busy {
-                dismiss(dismissal.clone(), cx);
+                if let Some(action) = dismissal.clone() {
+                    dismiss(action, cx);
+                }
                 cx.stop_propagation();
             }
         })

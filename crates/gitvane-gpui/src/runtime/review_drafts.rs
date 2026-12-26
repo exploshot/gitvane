@@ -6,22 +6,27 @@ use gitvane_core::review_analysis::{
     admitted_linked_review_repository, resolve_review_pull_request_id,
     resolve_review_repository_record,
 };
-use gitvane_core::review_checkout::{DraftSubmission, submit_review_draft_for_checkout};
+use gitvane_core::review_checkout::{
+    DraftSubmission, fetch_recorded_base, submit_review_draft_for_checkout,
+};
 use gitvane_core::review_drafts::{
     DraftChange, DraftLines, DraftPlace, REVIEW_DRAFT_HEAD_MOVED, change_review_draft_impl,
     confirm_review_draft_submission_impl, delete_draft_comment_impl, discard_review_draft_impl,
     load_review_draft_impl, reconcile_review_draft_submission_impl,
-    reopen_unconfirmed_review_draft_impl,
+    reopen_unconfirmed_review_draft_impl, settle_review_draft,
 };
 use gitvane_core::stack_journal::block_on;
 use providers::contract::time::SystemClock;
-use shared_errors::Error;
+use shared_errors::{Error, Result};
 use shared_types::WorkspaceReview;
-use shared_types::review_draft_ipc::{ReviewDraftDto, SubmitReviewDraftRequest};
+use shared_types::review_draft_ipc::{AnchorStateDto, ReviewDraftDto, SubmitReviewDraftRequest};
+use store::SqlStore;
+use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::MutationInterruption;
 
 use super::pull_request_checkout::ensure_pull_request_head;
 use super::{RepositoryRuntime, RuntimeFuture, repository_text, run_on};
+use crate::copy;
 use crate::model::{
     DraftBinding, DraftCommentEdit, DraftRecoveryAction, DraftRecoveryRequest, DraftSave,
     DraftSnapshot, DraftSubmit, PullRequestCheckoutTarget,
@@ -42,8 +47,64 @@ fn draft_change(edit: DraftCommentEdit) -> DraftChange {
     }
 }
 
+fn commit_missing(error: Error) -> Error {
+    match error {
+        Error::RevisionNotFound { .. } => {
+            Error::ReviewHeadChanged { reason: copy::REVIEW_DRAFT_COMMIT_MISSING.to_owned() }
+        }
+        other => other,
+    }
+}
+
+async fn settle_drafts(
+    session: Arc<DashboardSession>,
+    store: &Arc<SqlStore>,
+    connection_id: String,
+    number: u64,
+    binding: &DraftBinding,
+    shown_head: Option<&str>,
+    draft: Option<&ReviewDraftDto>,
+) -> Result<Option<ReviewDraftDto>> {
+    let Some(draft) = draft else {
+        return Ok(None);
+    };
+    let stale = draft.comments.iter().any(|c| c.anchor_state == AnchorStateDto::Stale);
+    let needed = stale.then_some(draft.head_oid.as_str());
+    let shown = shown_head.filter(|shown| needed != Some(*shown));
+    for head in needed.into_iter().chain(shown) {
+        let fetched = ensure_pull_request_head(
+            Arc::clone(&session),
+            PathBuf::from(&binding.repo_path),
+            PullRequestCheckoutTarget {
+                connection_id: connection_id.clone(),
+                number,
+                head_branch: None,
+                expected_head: head.to_owned(),
+            },
+        )
+        .await;
+        match fetched {
+            Err(Error::RevisionNotFound { .. } | Error::ReviewHeadChanged { .. })
+                if needed == Some(head) && shown.is_some() => {}
+            other => other.map_err(commit_missing)?,
+        }
+    }
+    let DraftBinding { pull_request_id, repo_path, .. } = binding;
+    let path = PathBuf::from(repo_path);
+    let fetched = fetch_recorded_base(&session, store, path, &draft.id, &[]).await;
+    let settled =
+        settle_review_draft(store, &SystemClock, repo_path, pull_request_id, shown_head).await;
+    fetched?;
+    settled.map_err(commit_missing)?;
+    load_review_draft_impl(store, pull_request_id).await
+}
+
 impl RepositoryRuntime {
-    pub fn load_review_drafts(&self, review: WorkspaceReview) -> RuntimeFuture<DraftSnapshot> {
+    pub fn load_review_drafts(
+        &self,
+        review: WorkspaceReview,
+        shown_head: Option<String>,
+    ) -> RuntimeFuture<DraftSnapshot> {
         let providers = self.providers();
         self.on_session(move |session| async move {
             let environment = providers?.environment;
@@ -55,7 +116,7 @@ impl RepositoryRuntime {
             let Some((link, admission)) =
                 admitted_linked_review_repository(&repository.id, store, &scope).await?
             else {
-                return Ok(DraftSnapshot { binding: None, draft: None });
+                return Ok(DraftSnapshot { binding: None, draft: None, unsettled: None });
             };
             let pull_request_id = resolve_review_pull_request_id(&review, store, provider).await?;
             let draft = load_review_draft_impl(store, &pull_request_id).await?;
@@ -64,7 +125,26 @@ impl RepositoryRuntime {
                 local_repository_id: link.local_repository_id.as_str().to_owned(),
                 repo_path: repository_text(admission.local())?.to_owned(),
             };
-            Ok(DraftSnapshot { binding: Some(binding), draft })
+            let settled = settle_drafts(
+                session,
+                environment.store(),
+                review.connection_id,
+                review.number,
+                &binding,
+                shown_head.as_deref(),
+                draft.as_ref(),
+            )
+            .await;
+            let (draft, unsettled) = match settled {
+                Ok(Some(settled)) => (Some(settled), None),
+                Ok(None) => (draft, None),
+                Err(error) => {
+                    let kept =
+                        load_review_draft_impl(environment.store(), &binding.pull_request_id);
+                    (kept.await?, Some(error))
+                }
+            };
+            Ok(DraftSnapshot { binding: Some(binding), draft, unsettled })
         })
     }
 
@@ -86,7 +166,8 @@ impl RepositoryRuntime {
                     expected_head: save.head_oid.clone(),
                 },
             )
-            .await?;
+            .await
+            .map_err(commit_missing)?;
             let DraftSave { binding, base_oid, head_oid, anchor_base, edit } = save;
             let place = DraftPlace {
                 pull_request_id: binding.pull_request_id,
@@ -98,6 +179,7 @@ impl RepositoryRuntime {
             };
             change_review_draft_impl(environment.store(), &SystemClock, place, draft_change(edit))
                 .await
+                .map_err(commit_missing)
         })
     }
 
@@ -113,10 +195,20 @@ impl RepositoryRuntime {
         let providers = self.providers();
         self.on_session(move |session| async move {
             let environment = providers?.environment;
-            let DraftSubmit { binding, draft, repository, number, verdict, body, head_oid } =
-                submit;
+            let DraftSubmit {
+                binding,
+                draft,
+                repository,
+                number,
+                verdict,
+                body,
+                head_oid,
+                on_file,
+            } = submit;
             if draft.head_oid != head_oid {
-                return Err(Error::Validation { reason: REVIEW_DRAFT_HEAD_MOVED.to_owned() });
+                return Err(Error::ReviewHeadChanged {
+                    reason: REVIEW_DRAFT_HEAD_MOVED.to_owned(),
+                });
             }
             let submission = DraftSubmission {
                 path: PathBuf::from(binding.repo_path),
@@ -125,6 +217,7 @@ impl RepositoryRuntime {
                 body,
                 repository,
                 number,
+                on_file,
             };
             submit_review_draft_for_checkout(
                 &session,

@@ -98,6 +98,7 @@ mod ownership_gaps;
 mod pr_flow_insights_cache;
 mod pr_inbox_filters;
 mod preview;
+mod preview_place;
 mod provider_profiles;
 mod pull_request_deferrals;
 mod repository_command_options;
@@ -205,6 +206,7 @@ pub use preview::{
     DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace,
     StoredPreviewMapping,
 };
+pub use preview_place::{PREVIEW_PLACE_LIMIT, StoredPreviewPlace};
 pub use sql::ProfileChangeFeed;
 pub use sql::StackGroup;
 pub use sql::agent_egress_host_approvals::{
@@ -292,10 +294,10 @@ pub use dependency_inventory_cache::{get_dependency_inventory, put_dependency_in
 pub use durable::{
     DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, get_app_settings,
     get_app_update_preferences, get_password_vault, get_pull_request_panes, get_review_panes,
-    get_scheduled_advisory_corpus_snapshot, get_window_bounds, get_workspace_session,
-    put_app_settings, put_app_update_preferences, put_password_vault, put_pull_request_panes,
-    put_review_panes, put_window_bounds, put_workspace_session, store_identity,
-    update_app_settings,
+    get_scheduled_advisory_corpus_snapshot, get_terminal_panel_height, get_window_bounds,
+    get_workspace_session, put_app_settings, put_app_update_preferences, put_password_vault,
+    put_pull_request_panes, put_review_panes, put_terminal_panel_height, put_window_bounds,
+    put_workspace_session, store_identity, update_app_settings,
 };
 pub use explain_cache::{
     EXPLAIN_ANSWERS_PER_REPOSITORY_BUDGET, ExplainAnswerKey, forget_explain_answers,
@@ -368,14 +370,15 @@ pub use sql::multiplan::{
 pub use sql::network_mount::{is_local_linux_filesystem, is_local_macos_filesystem};
 pub use sql::{
     AnchorState, CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
-    CREDENTIAL_REFERENCE_SCHEME, CURRENT_ACCOUNT_IDENTITY, CommitOid, ConflictRetrySchedule,
-    CredentialReference, DEFAULT_PRESET_COUNT, DRAFT_COMMENT_LIST_LIMIT, DURABLE_RECORD_LIST_LIMIT,
-    DefaultPresetSeed, DiffSide, DraftCommentRecord, FIRST_INBOX_SWEEP_GENERATION,
-    FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore, HeadReconciliation,
-    LONG_OID_LENGTH, LocalDirectoryPath, MAX_BODY_BYTES, MAX_CONFIGURED_REVIEW_TEAMMATES,
-    MAX_DRAFT_COMMENTS_PER_DRAFT, MAX_DROPPED_ENTITY_CHANGES_PER_STACK, MAX_LABEL_BYTES,
-    MAX_LOCAL_CHECK_RUNS_PER_HEAD, MAX_PATH_BYTES, MAX_PR_INBOX_ACCOUNTS, MAX_PROVIDER_HOST_BYTES,
-    MAX_PULL_REQUEST_LABELS, MAX_PULL_REQUEST_PAGE_SIZE, MAX_PULL_REQUEST_REVIEWERS,
+    CREDENTIAL_REFERENCE_SCHEME, CURRENT_ACCOUNT_IDENTITY, CommentPlacement, CommitOid,
+    ConflictRetrySchedule, CredentialReference, DEFAULT_PRESET_COUNT, DRAFT_COMMENT_LIST_LIMIT,
+    DURABLE_RECORD_LIST_LIMIT, DefaultPresetSeed, DiffSide, DraftCommentRecord,
+    FIRST_INBOX_SWEEP_GENERATION, FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore,
+    HeadReconciliation, LONG_OID_LENGTH, LocalDirectoryPath, MAX_BODY_BYTES,
+    MAX_CONFIGURED_REVIEW_TEAMMATES, MAX_DRAFT_COMMENTS_PER_DRAFT,
+    MAX_DROPPED_ENTITY_CHANGES_PER_STACK, MAX_LABEL_BYTES, MAX_LOCAL_CHECK_RUNS_PER_HEAD,
+    MAX_PATH_BYTES, MAX_PR_INBOX_ACCOUNTS, MAX_PROVIDER_HOST_BYTES, MAX_PULL_REQUEST_LABELS,
+    MAX_PULL_REQUEST_PAGE_SIZE, MAX_PULL_REQUEST_REVIEWERS,
     MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES, MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES,
     MAX_SERIALIZED_LABELS_JSON_BYTES, MAX_TEXT_FIELD_BYTES, MIN_LINE_NUMBER, OutboxConflictReason,
     OutboxState, PRESET_ASSIGNED_TO_ME_NAME, PRESET_ASSIGNED_TO_ME_SLOT, PRESET_FAILING_CI_NAME,

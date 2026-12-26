@@ -226,13 +226,15 @@ impl RepositoryView {
             }
             OperationAction::ConfirmCloseConflicts => {
                 self.operations.conflicts_leave_confirm = false;
-                self.operations.close_conflicts();
                 if std::mem::take(&mut self.conflicts_leave_resumes) {
-                    cx.emit(RepositoryEvent::Cleared);
+                    cx.emit(RepositoryEvent::Discarded);
+                } else {
+                    self.operations.close_conflicts();
                 }
             }
             OperationAction::CancelCloseConflicts => {
-                self.operations.conflicts_leave_confirm = false
+                self.operations.conflicts_leave_confirm = false;
+                cx.emit(RepositoryEvent::Kept);
             }
             OperationAction::ToggleStepMenu(index) => self.with_rebase(|d| d.toggle_menu(index)),
             OperationAction::SetStepAction(index, action) => {
@@ -928,10 +930,11 @@ impl RepositoryView {
                     if !view.operations.finish_conflicts_load(epoch, scope, &conflicts) {
                         return;
                     }
-                    for path in view.operations.take_lost_choices() {
-                        let detail = copy::conflict_choices_lost(&path);
+                    let lost = view.operations.take_lost_choices();
+                    if !lost.is_empty() {
+                        let step = copy::conflict_choices_lost(&lost);
                         view.messages.update(cx, |messages, cx| {
-                            messages.push(copy::CONFLICT_CHOICES_LOST, Some(detail), cx)
+                            messages.push_next_step(copy::CONFLICT_CHOICES_LOST, step, None, cx)
                         });
                     }
                     view.dismiss_commit_card(cx);

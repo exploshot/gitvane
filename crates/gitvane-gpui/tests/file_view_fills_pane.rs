@@ -26,7 +26,8 @@ fn the_file_view_fills_the_diff_pane_height() {
     let head = git_fixture::git(&repository, &["rev-parse", "HEAD"]);
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let (_shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    let (_shell, _dashboard, window, messages) =
+        repository_mount::mount_with_messages(&mut cx, &tokio, root.path());
     repository_mount::wait_until(window, "the commit row never rendered", |window| {
         support::bounds(window, commit_row_selector(&head)).is_some()
     });
@@ -35,10 +36,12 @@ fn the_file_view_fills_the_diff_pane_height() {
         support::bounds(window, DIFF_MODE_FILE_ID.to_owned()).is_some()
     });
     click_support::click(window, DIFF_MODE_FILE_ID.to_owned());
-    click_support::click(window, DIFF_FOCUS_ID.to_owned());
     repository_mount::wait_until(window, "the file view input never rendered", |window| {
         support::bounds(window, FILE_VIEW_INPUT_SELECTOR.to_owned()).is_some()
     });
+    messages.update(window, |messages, cx| messages.clear(cx));
+    support::redraw(window);
+    click_support::click(window, DIFF_FOCUS_ID.to_owned());
     repository_mount::wait_until(window, "the file view never filled the focused pane", |window| {
         support::bounds(window, FILE_VIEW_INPUT_SELECTOR.to_owned())
             .is_some_and(|input| input.size.height > px(MIN_FILLED_HEIGHT_PX))

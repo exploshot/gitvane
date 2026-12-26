@@ -1,14 +1,19 @@
+use crate::render_conflict_paths;
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum UndoRejection {
     #[error("nothing to undo")]
     NothingToUndo,
     #[error("nothing to redo")]
     NothingToRedo,
-    #[error("reference {name} moved: expected {expected:?}, found {actual:?}")]
+    #[error("{name} moved since this step was recorded, so it cannot be undone")]
     RefMoved { name: String, expected: Option<String>, actual: Option<String> },
     #[error("repository has an operation in progress")]
     OperationInProgress,
-    #[error("local changes would be overwritten ({total} paths): {paths:?}")]
+    #[error(
+        "local changes in {total} files would be overwritten: {}; commit or stash them first",
+        render_conflict_paths(paths)
+    )]
     LocalChanges { paths: Vec<String>, total: usize },
     #[error("branch {branch} is checked out in {worktree_path}")]
     CheckedOutElsewhere { branch: String, worktree_path: String },

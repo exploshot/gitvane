@@ -1586,6 +1586,8 @@ fn uncertain_pull_request_write_stops_submission() {
         ActionExecutionContext, ActionResult, BoundRepositories, BoundRepository,
         submission_run_action,
     };
+    let stacked = stacked_fixture();
+    let repo_path = stacked.fixture.path.to_str().unwrap().to_owned();
     let transport = SubmissionTransport::new(vec![
         submission_repository_response(),
         Err(providers::transport::TransportFault::new(
@@ -1593,7 +1595,7 @@ fn uncertain_pull_request_write_stops_submission() {
         )),
     ]);
     let (adapter, identity) = submission_adapter(Arc::clone(&transport));
-    let action = create_action("feature", "main");
+    let action = create_action(&stacked.node_branch, &stacked.trunk_branch);
     let preview = create_preview(vec![action.clone()]);
     let mut repositories = BoundRepositories::new();
     repositories.insert(
@@ -1619,7 +1621,7 @@ fn uncertain_pull_request_write_stops_submission() {
                 None,
                 &ActionExecutionContext {
                     lfs_allowed: &[],
-                    repo_path: "unused",
+                    repo_path: &repo_path,
                     remote_name: "origin",
                     preview: &preview,
                     repositories: &repositories,
@@ -1627,6 +1629,7 @@ fn uncertain_pull_request_write_stops_submission() {
                     report_warning: &|_| {},
                     record_created_binding: &|_, _| panic!("uncertain write cannot bind"),
                     layer_title: &|branch| Ok(branch.to_string()),
+                    draft: false,
                 },
             )
             .unwrap()

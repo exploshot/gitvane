@@ -1,8 +1,11 @@
 use super::*;
+use crate::model::TextTarget;
+use crate::views::pull_request_text::{edit_text_click, pull_request_text_view};
 
 impl Render for ReviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         report_syntax_failures(&self.messages, cx);
+        let text_editor = pull_request_text_view(self, window, cx);
         let visible = self.visible_files();
         self.model.protect_files(visible);
         let check_log_find = self.prepare_check_log(window, cx);
@@ -123,6 +126,7 @@ impl Render for ReviewView {
                             type_text: ReviewAction::TypeBody,
                             save: ReviewAction::SaveDraftComment,
                             cancel: ReviewAction::CancelDraftComment,
+                            dismiss: Some(ReviewAction::DismissDraftComment),
                             extra: Some(DraftEditorExtra {
                                 id: REVIEW_COMPOSER_NOW_ID.into(),
                                 label: copy::REVIEW_COMMENT_NOW,
@@ -274,6 +278,7 @@ impl Render for ReviewView {
                 busy_label: copy::THREAD_COMPOSE_BUSY,
                 confirm: ReviewAction::SubmitThreadCompose,
                 cancel: ReviewAction::CancelThreadCompose,
+                dismiss: ReviewAction::DismissReviewDialog,
                 type_text: ReviewAction::TypeBody,
                 body: compose.body(),
                 submitting: compose.saving(),
@@ -286,6 +291,7 @@ impl Render for ReviewView {
                 busy_label: copy::REVIEW_DRAFT_SAVING,
                 confirm: ReviewAction::SaveDraftComment,
                 cancel: ReviewAction::CancelDraftComment,
+                dismiss: ReviewAction::DismissReviewDialog,
                 type_text: ReviewAction::TypeBody,
                 body: composer.body(),
                 submitting: composer.saving(),
@@ -298,6 +304,7 @@ impl Render for ReviewView {
                 busy_label: copy::REVIEW_SUBMIT_CONFIRM,
                 confirm: ReviewAction::SubmitReview,
                 cancel: ReviewAction::CancelSubmit,
+                dismiss: ReviewAction::DismissReviewDialog,
                 type_text: ReviewAction::TypeBody,
                 body: form.body(),
                 submitting: false,
@@ -313,6 +320,7 @@ impl Render for ReviewView {
             review_submit_dialog(
                 &props,
                 listed,
+                &self.submit_scroll,
                 &self.submit_focus,
                 cx.listener(|this, event: &KeyDownEvent, _, cx| this.submit_key(event, cx)),
                 &on_action,
@@ -426,6 +434,14 @@ impl Render for ReviewView {
                 }
             })
         };
+        let on_edit_text = self.model.pull_request_row().and_then(|row| {
+            let target = TextTarget {
+                repository: ReviewTarget::from_row(row).repository().ok()?,
+                number: row.number,
+            };
+            let access = |view: &Self| view.runtime.pull_request_text_access();
+            Some(edit_text_click(access, target, cx))
+        });
         let overview = match self.model.pull_request_row() {
             Some(row) => pull_request_detail(
                 &PullRequestDetail {
@@ -440,6 +456,7 @@ impl Render for ReviewView {
                     conversation: None,
                     issues: &[],
                     on_issue: None,
+                    on_edit_text: on_edit_text.as_ref(),
                     bar: PullRequestBarView {
                         review_open: true,
                         ..self.bar.view_for(row, self.linked.is_some())
@@ -450,7 +467,7 @@ impl Render for ReviewView {
             ),
             None => pull_request_detail_loading(),
         };
-        let pending_controls = self.drafts.controls(self.current_head().as_deref());
+        let pending_controls = self.drafts.controls();
         let canvas_size = self.canvas_bounds.get();
         self.constellation.settle((canvas_size.width, canvas_size.height));
         let on_canvas: CanvasHandler = {
@@ -671,6 +688,7 @@ impl Render for ReviewView {
         .children(dialog)
         .children(install_dialog)
         .children(unsent_dialog)
+        .children(text_editor)
         .children(lfs_consent)
         .children(self.stack_open.then(|| stack_modal(&self.stack, &on_action)))
         .children(preview_card)

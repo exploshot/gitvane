@@ -33,6 +33,7 @@ mod status_icon;
 mod stepper;
 mod surface;
 mod tab_pill;
+mod terminal_canvas;
 mod text_field;
 mod toggle;
 mod tooltip;
@@ -66,7 +67,8 @@ pub use input_field::{
     name_input_field, search_counter, search_key, search_state,
 };
 pub use label::{
-    caps_title, clamped_text, heading, marked_text, meta_text, mono_text, muted_text, section_title,
+    caps_title, clamped_text, heading, marked_text, meta_text, mono_text, muted_text,
+    section_title, steady_hint,
 };
 pub use lane_canvas::{
     EdgeTone, Stroke, canvas_background, diamond_layer, edge_layer, edge_layer_scaled, lane_canvas,
@@ -107,6 +109,9 @@ pub use surface::{
     surface, surface_style, toolbar_divider, vertical_divider,
 };
 pub use tab_pill::{compact_tab, tab_pill, toolbar_tab, underline_tab};
+pub use terminal_canvas::{
+    GlyphRun, TerminalCanvasStyle, TerminalLinkHover, cell_bounds, glyph_runs, terminal_canvas,
+};
 pub use text_field::{TextEditHandler, TextInput, edit_action, text_input, typing_in_field};
 pub use toggle::toggle;
 pub use tooltip::TooltipExt;

@@ -11,6 +11,16 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { store::put_review_panes(&store, &widths) })
     }
 
+    pub fn terminal_panel_height(&self) -> RuntimeFuture<Option<f32>> {
+        let store = self.session.store();
+        run_on(&self.handle, async move { store::get_terminal_panel_height(&store) })
+    }
+
+    pub fn save_terminal_panel_height(&self, height: f32) -> RuntimeFuture<()> {
+        let store = self.session.store();
+        run_on(&self.handle, async move { store::put_terminal_panel_height(&store, height) })
+    }
+
     pub fn pane_layout(
         &self,
         path: PathBuf,

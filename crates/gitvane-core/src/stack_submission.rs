@@ -1,3 +1,4 @@
+use crate::new_pull_request::offered_text;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -800,6 +801,7 @@ pub struct ActionExecutionContext<'a> {
     pub record_created_binding:
         &'a dyn Fn(&str, &StackProviderBinding) -> shared_errors::Result<()>,
     pub layer_title: &'a dyn Fn(&str) -> shared_errors::Result<String>,
+    pub draft: bool,
 }
 
 pub fn submission_run_action(
@@ -864,13 +866,21 @@ pub fn submission_run_action(
                 .find(|layer| layer.branch_name == *branch_name)
                 .ok_or_else(step_mismatch)?;
             let title = (context.layer_title)(branch_name)?;
+            let body = offered_text(
+                Path::new(context.repo_path),
+                (context.remote_name, context.remote_name),
+                branch_name,
+                Some(target_branch),
+                bound.connection.adapter().scope().instance().kind(),
+            )?
+            .body;
             let outcome = block_on(bound.connection.adapter().create_change_request(
                 &bound.identity,
                 branch_name,
                 target_branch,
                 &title,
-                "",
-                false,
+                &body,
+                context.draft,
             ));
             match outcome {
                 Ok(
@@ -1026,6 +1036,7 @@ pub fn execute_submission_action(
 pub struct ConfirmedSubmission {
     pub preview: StackSubmissionPreview,
     pub lfs_allowed: Vec<LfsAllowance>,
+    pub draft: bool,
 }
 
 pub fn confirm_stack_submission_impl(
@@ -1037,7 +1048,7 @@ pub fn confirm_stack_submission_impl(
     job: JobId,
     context: &dyn StackJobContext,
 ) -> shared_errors::Result<StackSubmissionReceipt> {
-    let ConfirmedSubmission { preview, lfs_allowed } = submission;
+    let ConfirmedSubmission { preview, lfs_allowed, draft } = submission;
     let repo_path = path_to_utf8_owned(canonical)?;
     let repository_credentials = credentials.for_repository(canonical, Arc::default());
     let identity = path_to_utf8_owned(&git_engine::repository_identity(&repo_path)?)?;
@@ -1139,6 +1150,7 @@ pub fn confirm_stack_submission_impl(
                 report_warning: &report_warning,
                 record_created_binding: &record_creation,
                 layer_title: &layer_title,
+                draft,
             },
         )?;
         match result {

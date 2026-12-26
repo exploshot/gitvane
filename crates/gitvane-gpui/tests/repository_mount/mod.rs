@@ -1,4 +1,5 @@
 use providers::transport::SpendCaller;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -83,10 +84,46 @@ pub fn mount_with_messages<'a>(
     tokio: &Runtime,
     root: &Path,
 ) -> (Entity<AppShell>, Entity<DashboardView>, &'a mut VisualTestContext, Entity<MessageCentre>) {
+    mount_inner(cx, tokio, root, None)
+}
+
+pub fn with_providers(
+    runtime: RepositoryRuntime,
+    database: &Arc<SqlStore>,
+    data: &Path,
+) -> RepositoryRuntime {
+    let environment = Arc::new(
+        ProviderEnvironment::from_store(Arc::clone(database), SpendCaller::ManualRefresh)
+            .expect("provider environment"),
+    );
+    let cache = Arc::new(store::open_gui_cache_store(data).expect("cache store"));
+    runtime.with_providers(environment, cache, data.to_path_buf())
+}
+
+pub fn mount_with_terminal_sessions<'a>(
+    cx: &'a mut TestAppContext,
+    tokio: &Runtime,
+    root: &Path,
+    tracker: Rc<RefCell<Vec<gitvane_terminal::Session>>>,
+) -> (Entity<AppShell>, Entity<DashboardView>, &'a mut VisualTestContext) {
+    let (shell, dashboard, window, _) = mount_inner(cx, tokio, root, Some(tracker));
+    (shell, dashboard, window)
+}
+
+fn mount_inner<'a>(
+    cx: &'a mut TestAppContext,
+    tokio: &Runtime,
+    root: &Path,
+    terminal_sessions: Option<Rc<RefCell<Vec<gitvane_terminal::Session>>>>,
+) -> (Entity<AppShell>, Entity<DashboardView>, &'a mut VisualTestContext, Entity<MessageCentre>) {
     let data = root.join(STATE_DIRECTORY);
     let (database, session, canonical) = open_store_session(tokio, root);
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session))
         .with_dependency_insights(Arc::clone(&database), data.clone());
+    let runtime = match terminal_sessions {
+        Some(_) => with_providers(runtime, &database, &data),
+        None => runtime,
+    };
     let backend = ManagedBackend::new(
         tokio.handle().clone(),
         Arc::clone(&database),
@@ -105,9 +142,13 @@ pub fn mount_with_messages<'a>(
     cx.update(gpui_component::init);
     let shell_messages = messages.clone();
     let (shell, window) = cx.add_window_view(move |_, cx| {
-        AppShell::new(shell_dashboard, shell_messages, cx)
+        let shell = AppShell::new(shell_dashboard, shell_messages, cx)
             .with_repository(runtime, cx)
-            .with_settings(database, backend, cx)
+            .with_settings(database, backend, cx);
+        match terminal_sessions {
+            Some(tracker) => shell.with_terminal_sessions_tracker(tracker),
+            None => shell,
+        }
     });
     dashboard.update(window, |dashboard, cx| dashboard.open_path(canonical, cx));
     wait_until(window, "repository never became ready", |window| {

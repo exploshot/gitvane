@@ -105,7 +105,6 @@ impl ReviewForm {
 
     pub fn open(&mut self, verdict: ReviewVerdict) {
         self.verdict = Some(verdict);
-        self.body.clear();
         self.sent_drafts.clear();
     }
 
@@ -118,8 +117,12 @@ impl ReviewForm {
     }
 
     pub fn close(&mut self) {
-        self.verdict = None;
+        self.dismiss();
         self.body.clear();
+    }
+
+    pub fn dismiss(&mut self) {
+        self.verdict = None;
     }
 
     pub fn verdict(&self) -> Option<ReviewVerdict> {

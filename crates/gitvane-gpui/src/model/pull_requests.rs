@@ -448,6 +448,7 @@ pub enum PullRequestBarAction {
     TypeVerdictBody(String),
     SubmitVerdict,
     CancelVerdict,
+    DismissVerdict,
     Confirm,
     Cancel,
 }

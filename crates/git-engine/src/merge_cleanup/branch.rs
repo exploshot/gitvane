@@ -1,5 +1,7 @@
 use super::*;
 
+const CLEANUP_RECORD: &str = "merge cleanup record";
+
 pub(super) fn remove_backup_checkout(backup: &Path, staging: &Path) -> Result<(), Error> {
     let directory = backup.parent().ok_or_else(cleanup_operation_active)?;
     #[cfg(unix)]
@@ -212,10 +214,10 @@ pub fn merge_cleanup_candidate(repo_path: &str) -> Result<MergeCleanupCandidate,
     let repo = open_repository(repo_path)?;
     let mut merge_head_text = String::new();
     std::fs::File::open(repo.path().join(MERGE_HEAD))
-        .map_err(|error| Error::Validation { reason: error.to_string() })?
+        .map_err(unreadable)?
         .take(MAX_MERGE_HEAD_BYTES + 1)
         .read_to_string(&mut merge_head_text)
-        .map_err(|error| Error::Validation { reason: error.to_string() })?;
+        .map_err(unreadable)?;
     if merge_head_text.len() as u64 > MAX_MERGE_HEAD_BYTES {
         return Err(Error::Validation { reason: MERGE_HEAD_TOO_LARGE.to_owned() });
     }
@@ -251,13 +253,11 @@ pub fn record_merge_cleanup(
     candidate: &MergeCleanupCandidate,
 ) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
-    let data = serde_json::to_vec(candidate)
-        .map_err(|error| Error::Validation { reason: error.to_string() })?;
+    let data = serde_json::to_vec(candidate).map_err(unreadable)?;
     if data.len() as u64 > MAX_RECORD_BYTES {
         return Err(Error::Validation { reason: RECORD_TOO_LARGE.to_owned() });
     }
-    std::fs::write(record_path(&repo), data)
-        .map_err(|error| Error::Validation { reason: error.to_string() })
+    std::fs::write(record_path(&repo), data).map_err(unreadable)
 }
 
 pub fn read_merge_cleanup_record(repo_path: &str) -> Result<Option<MergeCleanupCandidate>, Error> {
@@ -265,18 +265,14 @@ pub fn read_merge_cleanup_record(repo_path: &str) -> Result<Option<MergeCleanupC
     let file = match std::fs::File::open(record_path(&repo)) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(Error::Validation { reason: error.to_string() }),
+        Err(error) => return Err(unreadable(error)),
     };
     let mut data = Vec::new();
-    file.take(MAX_RECORD_BYTES + 1)
-        .read_to_end(&mut data)
-        .map_err(|error| Error::Validation { reason: error.to_string() })?;
+    file.take(MAX_RECORD_BYTES + 1).read_to_end(&mut data).map_err(unreadable)?;
     if data.len() as u64 > MAX_RECORD_BYTES {
         return Err(Error::Validation { reason: RECORD_TOO_LARGE.to_owned() });
     }
-    serde_json::from_slice(&data)
-        .map(Some)
-        .map_err(|error| Error::Validation { reason: error.to_string() })
+    serde_json::from_slice(&data).map(Some).map_err(unreadable)
 }
 
 pub fn clear_merge_cleanup_record(repo_path: &str) -> Result<(), Error> {
@@ -284,7 +280,7 @@ pub fn clear_merge_cleanup_record(repo_path: &str) -> Result<(), Error> {
     match std::fs::remove_file(record_path(&repo)) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(Error::Validation { reason: error.to_string() }),
+        Err(error) => Err(unreadable(error)),
     }
 }
 
@@ -723,4 +719,8 @@ fn cleanup_branch_inner(
         worktree_removed: bound.map(|(path, _)| path),
         skipped_reason: None,
     })
+}
+
+fn unreadable(error: impl std::fmt::Display) -> Error {
+    Error::Repo { operation: CLEANUP_RECORD, path: None, detail: error.to_string() }
 }

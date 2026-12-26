@@ -7,7 +7,7 @@ use crate::atoms::{flow_leading_px, reveal_row, reveal_row_after};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     BranchCardView, CardKey, CardMove, CommitCard, CommitCardView, DetailRow, GraphRowKey,
-    SelectionGesture, cursor_target,
+    RangeKey, SelectionGesture, cursor_target,
 };
 use crate::molecules::{HovercardActions, IssueClick, IssueHover};
 use crate::theme;
@@ -179,11 +179,11 @@ impl RepositoryView {
     fn move_row_cursor(
         &mut self,
         movement: CardMove,
+        steps: usize,
         current: Option<usize>,
         cx: &mut Context<Self>,
     ) {
-        let total = self.graph.display_len();
-        let Some(target) = cursor_target(movement, current, total) else {
+        let Some(target) = self.row_target(movement, steps, current) else {
             return;
         };
         let Some(key) = self.graph.row_at(target) else {
@@ -207,23 +207,134 @@ impl RepositoryView {
             }
             return;
         }
+        if let Some(key) = RangeKey::of(&event.keystroke) {
+            self.range_key(key, current, cx);
+            return;
+        }
         let Some(key) = CardKey::of(&event.keystroke) else {
             return;
         };
         match (key, focused) {
-            (CardKey::Dismiss, _) => self.dismiss_commit_card(cx),
+            (CardKey::Dismiss, _) => self.collapse_selection(cx),
             (CardKey::Open, Some(GraphRowKey::Commit(sha))) => self.pin_commit_card(sha, cx),
             (CardKey::Select, Some(GraphRowKey::Commit(sha))) => {
-                if let Some((_, parents)) = self.graph.locate(&sha) {
-                    self.choose_commit(&sha, parents, SelectionGesture::Replace, cx);
-                }
+                self.choose_row(&sha, SelectionGesture::Replace, cx);
             }
             (CardKey::Select, Some(GraphRowKey::Worktree(path))) => {
                 self.select_worktree(&path, cx);
             }
-            (CardKey::Move(movement), _) => self.move_row_cursor(movement, current, cx),
+            (CardKey::Move(movement), _) => self.move_row_cursor(movement, 1, current, cx),
             (CardKey::Open | CardKey::Select, _) => {}
         }
+    }
+
+    fn row_target(
+        &self,
+        movement: CardMove,
+        steps: usize,
+        current: Option<usize>,
+    ) -> Option<usize> {
+        let total = self.graph.display_len();
+        (0..steps).fold(current, |row, _| cursor_target(movement, row, total))
+    }
+
+    fn page_rows(&self) -> usize {
+        let shown = f32::from(self.graph_scroll.bounds().size.height);
+        ((shown / theme::COMMIT_ROW_HEIGHT_PX) as usize).max(1)
+    }
+
+    fn choose_row(&mut self, sha: &str, gesture: SelectionGesture, cx: &mut Context<Self>) {
+        if let Some((_, parents)) = self.graph.locate(sha) {
+            self.choose_commit(sha, parents, gesture, cx);
+        }
+    }
+
+    fn collapse_selection(&mut self, cx: &mut Context<Self>) {
+        match self.graph_members.end().filter(|_| self.graph_members.len() > 1) {
+            Some(end) => {
+                let end = end.to_owned();
+                self.choose_row(&end, SelectionGesture::Replace, cx);
+            }
+            None => self.dismiss_commit_card(cx),
+        }
+    }
+
+    fn commit_at(&self, row: Option<usize>) -> Option<String> {
+        match self.graph.row_at(row?)? {
+            GraphRowKey::Commit(sha) => Some(sha),
+            GraphRowKey::Worktree(_) => None,
+        }
+    }
+
+    fn nearest_commit(&self, mut row: usize, direction: CardMove) -> Option<(usize, String)> {
+        let total = self.graph.display_len();
+        loop {
+            if let Some(sha) = self.commit_at(Some(row)) {
+                return Some((row, sha));
+            }
+            let next = cursor_target(direction, Some(row), total)?;
+            if next == row {
+                return None;
+            }
+            row = next;
+        }
+    }
+
+    fn range_key(&mut self, key: RangeKey, current: Option<usize>, cx: &mut Context<Self>) {
+        match key {
+            RangeKey::Extend(movement) => self.extend_selection(movement, 1, current, cx),
+            RangeKey::ExtendPage(movement) => {
+                self.extend_selection(movement, self.page_rows(), current, cx)
+            }
+            RangeKey::Page(movement) => {
+                self.move_row_cursor(movement, self.page_rows(), current, cx)
+            }
+            RangeKey::Toggle => {
+                if let Some(sha) = self.commit_at(current) {
+                    self.choose_row(&sha, SelectionGesture::Toggle, cx);
+                }
+            }
+            RangeKey::Menu => {
+                let (Some(row), Some(sha)) = (current, self.commit_at(current)) else {
+                    return;
+                };
+                let scroll = &self.graph_scroll;
+                let below = px((row + 1) as f32 * theme::COMMIT_ROW_HEIGHT_PX);
+                let position = point(
+                    scroll.bounds().left() + px(theme::SPACE_12_PX),
+                    scroll.bounds().top() + scroll.offset().y + below,
+                );
+                self.open_commit_menu(&sha, position, cx);
+            }
+        }
+    }
+
+    fn extend_selection(
+        &mut self,
+        movement: CardMove,
+        steps: usize,
+        current: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let (onward, back) = match movement {
+            CardMove::Next | CardMove::Last => (CardMove::Next, CardMove::Previous),
+            CardMove::Previous | CardMove::First => (CardMove::Previous, CardMove::Next),
+        };
+        let Some(target) = self.row_target(movement, steps, current) else {
+            return;
+        };
+        let found =
+            self.nearest_commit(target, onward).or_else(|| self.nearest_commit(target, back));
+        let Some((row, sha)) = found else {
+            return;
+        };
+        if self.graph_members.anchor().is_none()
+            && let Some(start) = self.commit_at(current)
+        {
+            self.graph_members.replace(&start);
+        }
+        self.choose_row(&sha, SelectionGesture::Range, cx);
+        reveal_row(&self.graph_scroll, row, theme::COMMIT_ROW_HEIGHT_PX);
     }
 
     pub(super) fn files_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {

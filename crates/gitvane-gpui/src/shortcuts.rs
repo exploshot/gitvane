@@ -71,7 +71,9 @@ actions!(
         ToggleBlame,
         PullRequestApprove,
         IssueStartWork,
-        IssueOpenInProvider
+        IssueOpenInProvider,
+        ToggleTerminal,
+        ToggleTerminalPanel
     ]
 );
 
@@ -91,6 +93,7 @@ pub const ISSUES_LIST_CONTEXT: &str = "IssuesList";
 const ISSUES_LIST_SCOPE: &str = "IssuesList && !TextField";
 const OUTSIDE_TEXT_FIELD: &str = "!TextField";
 const OUTSIDE_CODE_EDITOR: &str = "!CodeEditor";
+const OUTSIDE_TERMINAL: &str = "!Terminal";
 const GIT_UNDO_SCOPE: &str = "!TextField && !CodeEditor && !Input && !Modal";
 pub const MODAL_CONTEXT: &str = "Modal";
 pub const CODE_EDITOR_CONTEXT: &str = "CodeEditor";
@@ -370,13 +373,28 @@ impl ListKeyHint {
     }
 }
 
-static LIST_KEY_HINTS: [ListKeyHint; 6] = [
+static LIST_KEY_HINTS: [ListKeyHint; 13] = [
     ListKeyHint { id: "next", keys: &["j", "down"], label: copy::SHORTCUT_LIST_NEXT_LABEL },
     ListKeyHint { id: "previous", keys: &["k", "up"], label: copy::SHORTCUT_LIST_PREVIOUS_LABEL },
     ListKeyHint { id: "first", keys: &["g", "g"], label: copy::SHORTCUT_LIST_FIRST_LABEL },
     ListKeyHint { id: "last", keys: &["shift-g", "end"], label: copy::SHORTCUT_LIST_LAST_LABEL },
     ListKeyHint { id: "search", keys: &["/"], label: copy::SHORTCUT_LIST_SEARCH_LABEL },
     ListKeyHint { id: "open", keys: &["enter"], label: copy::SHORTCUT_LIST_OPEN_LABEL },
+    ListKeyHint {
+        id: "extend",
+        keys: &["shift-up", "shift-down"],
+        label: copy::SHORTCUT_LIST_EXTEND_LABEL,
+    },
+    ListKeyHint {
+        id: "extend-far",
+        keys: &["shift-pageup", "shift-pagedown", "shift-home", "shift-end"],
+        label: copy::SHORTCUT_LIST_EXTEND_FAR_LABEL,
+    },
+    ListKeyHint { id: "toggle", keys: &["shift-space"], label: copy::SHORTCUT_LIST_TOGGLE_LABEL },
+    ListKeyHint { id: "collapse", keys: &["escape"], label: copy::SHORTCUT_LIST_COLLAPSE_LABEL },
+    ListKeyHint { id: "menu", keys: &["shift-f10"], label: copy::SHORTCUT_LIST_MENU_LABEL },
+    ListKeyHint { id: "all", keys: &["ctrl-a", "cmd-a"], label: copy::SHORTCUT_LIST_ALL_LABEL },
+    ListKeyHint { id: "copy", keys: &["ctrl-c", "cmd-c"], label: copy::SHORTCUT_LIST_COPY_LABEL },
 ];
 
 pub const REVIEW_NEXT_THREAD_KEY: ReviewFixedKey =
@@ -607,6 +625,16 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
         )
         .aliased(&ISSUE_OPEN_ALIASES)
         .scoped(ISSUES_LIST_SCOPE),
+        workspace::<ToggleTerminal>(
+            TOGGLE_TERMINAL_ID,
+            copy::SHORTCUT_TOGGLE_TERMINAL_LABEL,
+            primary_shift("j"),
+        ),
+        workspace::<ToggleTerminalPanel>(
+            TOGGLE_TERMINAL_PANEL_ID,
+            copy::SHORTCUT_TOGGLE_TERMINAL_PANEL_LABEL,
+            primary_alt("j"),
+        ),
     ]
 });
 
@@ -813,12 +841,44 @@ impl ShortcutRegistry {
         })
     }
 
+    fn claimed_by_terminal(chord: &Chord) -> bool {
+        chord.primary && !chord.alt && !chord.shift && matches!(chord.key.as_str(), "w" | "t" | "f")
+    }
+
+    fn terminal_exempt(&self, entry: &ShortcutEntry, chord: &Chord) -> bool {
+        [TOGGLE_TERMINAL_ID, TOGGLE_TERMINAL_PANEL_ID].contains(&entry.id)
+            || (entry.id == OPEN_COMMAND_PALETTE_ID && chord.shift)
+            || (self.platform == Platform::Mac
+                && chord.primary
+                && entry.group != copy::SHORTCUT_GROUP_REPO_ACTIONS
+                && !Self::claimed_by_terminal(chord))
+    }
+
+    fn suppressed_in_terminal(scope: &str) -> String {
+        format!("{scope} && {OUTSIDE_TERMINAL}")
+    }
+
+    fn bound_context(
+        &self,
+        entry: &ShortcutEntry,
+        chord: &Chord,
+    ) -> Result<Option<Rc<KeyBindingContextPredicate>>> {
+        if self.terminal_exempt(entry, chord) {
+            return entry.context.map(parse_context).transpose();
+        }
+        let scope = match entry.context {
+            Some(context) => Self::suppressed_in_terminal(context),
+            None => OUTSIDE_TERMINAL.to_owned(),
+        };
+        parse_context(&scope).map(Some)
+    }
+
     pub fn bindings(&self, cx: &App) -> Result<Vec<KeyBinding>> {
         let mut bindings = self
             .bound_chords()
             .map(|(entry, chord)| {
                 let keystroke = chord.keystroke(self.platform);
-                let context = entry.context.map(parse_context).transpose()?;
+                let context = self.bound_context(entry, chord)?;
                 KeyBinding::load(&keystroke, (entry.action)(), context, false, None, cx)
                     .map_err(|error| Error::Validation { reason: error.to_string() })
             })
@@ -841,9 +901,17 @@ impl ShortcutRegistry {
         .into_iter()
         .map(|(key, action)| (key, action, FOCUS_TRAVERSAL_SCOPE));
         for (keystroke, action, scope) in fixed.chain(focus) {
+            let scope = Self::suppressed_in_terminal(scope);
             bindings.push(
-                KeyBinding::load(keystroke, action(), Some(parse_context(scope)?), false, None, cx)
-                    .map_err(|error| Error::Validation { reason: error.to_string() })?,
+                KeyBinding::load(
+                    keystroke,
+                    action(),
+                    Some(parse_context(&scope)?),
+                    false,
+                    None,
+                    cx,
+                )
+                .map_err(|error| Error::Validation { reason: error.to_string() })?,
             );
         }
         Ok(bindings)

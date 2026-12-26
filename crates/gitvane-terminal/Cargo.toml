@@ -1,0 +1,32 @@
+[package]
+autotests = false
+name = "gitvane-terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "gitvane_terminal"
+path = "src/lib.rs"
+test = false
+
+[dependencies]
+alacritty_terminal = { workspace = true }
+git-engine = { workspace = true }
+libc = { workspace = true }
+parking_lot = { workspace = true }
+polling = { workspace = true }
+rustix = { workspace = true, features = ["pty"] }
+shared-errors = { workspace = true }
+shared-types = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
+tracing = { workspace = true }
+unicode-width = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+test-support = { workspace = true }
+
+[[test]]
+name = "gitvane_terminal_integration"
+path = "tests/gitvane-terminal/main.rs"

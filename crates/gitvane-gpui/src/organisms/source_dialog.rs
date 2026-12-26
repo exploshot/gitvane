@@ -8,7 +8,7 @@ use shared_types::remote_connect::RemoteDirectoryEntry;
 
 use crate::atoms::{
     ActionHandler, FocusRing, ScrollRegion, action_click, dialog_panel, edit_action, meta_text,
-    press, secondary_button, section_title, text_input,
+    press, secondary_button, section_title, steady_hint, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -332,7 +332,7 @@ fn fields_body(
             SourceField::Url => vec![
                 layout::column(layout::COMPACT)
                     .child(source_field(form, *field, on_action))
-                    .child(meta_text(form.url_hint()))
+                    .child(steady_hint(form.url_hint()))
                     .into_any_element(),
             ],
             SourceField::Destination => vec![

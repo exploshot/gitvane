@@ -176,7 +176,7 @@ fn row_items(row: &RowView) -> Vec<QueueItem> {
         RowBody::Unavailable(message) if row.actions.primary == RecentAction::Relocate => {
             vec![item(
                 QueueKind::PathMissing,
-                (*message).to_owned(),
+                message.clone(),
                 None,
                 copy::RELOCATE_REPOSITORY.to_owned(),
                 QueueTarget::Relocate(row.path.clone()),

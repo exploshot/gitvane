@@ -14,6 +14,7 @@ mod hover_card;
 mod pane_persistence;
 mod pull_request_commands;
 pub(crate) mod pull_request_preview;
+pub(crate) mod pull_request_text;
 mod pull_requests;
 mod repository;
 mod review;
@@ -22,6 +23,7 @@ mod secret_save;
 mod settings;
 mod spaces;
 mod status_footer;
+mod terminal;
 
 pub use agents::{AgentSetupSettingsRequested, AgentWorktreeRequested, AgentsView};
 pub use app_shell::AppShell;
@@ -47,7 +49,7 @@ pub use pull_request_commands::{
 pub use pull_requests::{
     AccountsRestored, AccountsSettingsRequested, ChecksRequested, IssueRequested,
     LocalPullRequestRequested, MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested,
-    PullRequestPanel, RepositoryActionRequested, ReviewRequested,
+    PullRequestPanel, PullRequestsSynced, RepositoryActionRequested, ReviewRequested,
 };
 pub use repository::{PushedRef, RepositoryEvent, RepositoryHeader, RepositoryView};
 pub use review::{ReviewEvent, ReviewView};
@@ -56,7 +58,8 @@ pub use settings::{
     SettingsApplied, SettingsClosed, SettingsView,
 };
 pub use spaces::{SpaceSettingsRequested, SpacesView};
-pub use status_footer::StatusFooter;
+pub use status_footer::{StatusFooter, TerminalFooterSummary};
+pub use terminal::{TerminalPasteRequest, TerminalView, TerminalViewEvent};
 
 fn stage_width(window: &gpui::Window) -> f32 {
     f32::from(window.viewport_size().width) - crate::theme::STAGE_CHROME_PX

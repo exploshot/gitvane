@@ -101,6 +101,8 @@ pub const CONFLICT_SHOW_ANCESTOR: &str = "Show base";
 pub const CONFLICT_HIDE_ANCESTOR: &str = "Hide base";
 pub const CONFLICT_RESULT_PLACEHOLDER: &str = "Result is empty";
 pub const CONFLICT_HUNKS_HEADING: &str = "Conflicts in this file";
+pub const CONFLICT_NO_MARKERS: &str =
+    "This file has no conflict markers. Take one side as a whole with the buttons above.";
 pub const CONFLICT_STATE_UNRESOLVED: &str = "unresolved";
 pub const CONFLICT_STATE_BOTH: &str = "both";
 pub const CONFLICT_STATE_NEITHER: &str = "neither";

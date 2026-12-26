@@ -4,8 +4,8 @@ use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     ConsequenceRead, HealthTableRow, HistoryPurgeModel, Listing, ManagementAction, ManagementBody,
     ManagementModel, ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal, PurgeStep,
-    PurgeTarget, SubmodulePage, mutation_unavailable_reason, remove_worktree_plan, repository_name,
-    worktree_entries,
+    PurgeTarget, SubmodulePage, SubtreeMode, mutation_unavailable_reason, remove_worktree_plan,
+    repository_name, worktree_entries,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::history_purge::{
@@ -20,6 +20,7 @@ use shared_types::{
     WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::transport::TransportOperation;
 
 const REPOSITORY: &str = "/work/repo";
 const OID: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -342,10 +343,8 @@ fn submodule_removal_needs_confirmation() {
     ));
 }
 
-fn subtree_model(hint: Option<&str>, complete: bool) -> ManagementModel {
-    let mut model = ManagementModel::default();
-    model.open(ManagementTab::Subtrees);
-    model.set_subtrees(Listing::Listed(SubtreeListing {
+fn subtree_listing(hint: Option<&str>, complete: bool) -> Listing<SubtreeListing> {
+    Listing::Listed(SubtreeListing {
         entries: vec![SubtreeEntry {
             prefix: SUBTREE_PREFIX.to_owned(),
             split_commit: None,
@@ -355,7 +354,13 @@ fn subtree_model(hint: Option<&str>, complete: bool) -> ManagementModel {
         }],
         complete,
         malformed_count: 0,
-    }));
+    })
+}
+
+fn subtree_model(hint: Option<&str>, complete: bool) -> ManagementModel {
+    let mut model = ManagementModel::default();
+    model.open(ManagementTab::Subtrees);
+    model.set_subtrees(subtree_listing(hint, complete));
     model
 }
 
@@ -363,8 +368,8 @@ fn subtree_model(hint: Option<&str>, complete: bool) -> ManagementModel {
 fn subtree_pull_plans_the_recorded_remote_and_refuses_without_one() {
     let plan = subtree_model(Some(SUBTREE_REMOTE), true).subtree_pull_plan(0);
     assert!(matches!(
-        plan.map(|plan| plan.operation),
-        Ok(MutationOperation::PullSubtree { request })
+        plan.map(|plan| plan.request),
+        Ok(TransportOperation::PullSubtree { request })
             if request.prefix == SUBTREE_PREFIX
                 && request.remote_url == SUBTREE_REMOTE
                 && !request.squash
@@ -388,8 +393,8 @@ fn subtree_pull_ignores_a_draft_that_names_another_prefix() {
         fill(&mut model, &draft);
         assert!(
             matches!(
-                model.subtree_pull_plan(0).map(|plan| plan.operation),
-                Ok(MutationOperation::PullSubtree { request })
+                model.subtree_pull_plan(0).map(|plan| plan.request),
+                Ok(TransportOperation::PullSubtree { request })
                     if request.remote_url == SUBTREE_REMOTE
                         && request.git_ref == "HEAD"
                         && !request.squash
@@ -754,4 +759,31 @@ fn a_pending_submodule_removal_keeps_its_path_when_the_list_is_reloaded() {
     model.request_submodule_removal(0);
     model.set_submodules(listing(&["first"]));
     assert!(!model.has_pending());
+}
+
+#[test]
+fn an_untouched_trailer_address_is_signed_in_to_only_after_the_question_is_answered() {
+    let trailer = "github.com@other.example:team/lib";
+    let mut model = subtree_model(Some(trailer), true);
+    assert_eq!(model.draft_subtree(SubtreeMode::Pull, 0), Ok(true));
+    model.set_subtrees(subtree_listing(Some(SUBTREE_REMOTE), true));
+    assert_eq!(model.draft_subtree(SubtreeMode::Pull, 0), Ok(false));
+    let Ok(plan) = model.subtree_pull_plan(0) else { panic!("no plan") };
+    let TransportOperation::PullSubtree { request } = &plan.request else { panic!("no pull") };
+    assert_eq!(request.remote_url, trailer);
+    assert!(!request.address_confirmed);
+    assert!(matches!(model.request_subtree_address(plan), Ok(None)));
+    let subject = model.confirmation(&[]).map(|text| text.subject).unwrap_or_default();
+    assert!(subject.contains("Host: other.example"), "{subject}");
+    assert!(subject.contains("User: github.com"), "{subject}");
+    let answered = model.take_subtree_address().map(|plan| plan.request);
+    assert!(matches!(
+        answered,
+        Some(TransportOperation::PullSubtree { request }) if request.address_confirmed
+    ));
+    fill(&mut model, &[SUBTREE_PREFIX, SUBTREE_REMOTE, "HEAD"]);
+    assert!(matches!(
+        model.subtree_pull_plan(0).map(|plan| plan.request),
+        Ok(TransportOperation::PullSubtree { request }) if request.address_confirmed
+    ));
 }

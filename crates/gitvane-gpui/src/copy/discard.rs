@@ -117,6 +117,7 @@ pub fn discard_conflict_line(conflict: &DiscardConflict) -> String {
 }
 
 pub const DISCARD_FILE_WARNING: &str = "Working-tree changes to this file are discarded. You can bring this back: discarded changes are kept for 14 days or 500 MB per repository, whichever comes first. Ignored files are not saved.";
+pub const DISCARD_FILES_WARNING: &str = "Working-tree changes to these files are discarded. You can bring this back: discarded changes are kept for 14 days or 500 MB per repository, whichever comes first. Ignored files are not saved.";
 pub const DISCARD_RESET_WARNING: &str = "The current branch moves to this commit and uncommitted changes are discarded. You can bring this back: discarded changes are kept for 14 days or 500 MB per repository, whichever comes first. Ignored files are not saved.";
 pub const DISCARD_WORKTREE_WARNING: &str = "Local changes are saved before the directory is removed and can be brought back in a checkout at the same commit. Ignored files are not saved.";
 

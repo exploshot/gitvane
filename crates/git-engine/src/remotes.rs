@@ -26,6 +26,7 @@ use crate::{
     pre_push_hook,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     ref_write::strip_prefix_ignore_case,
+    remote_address::displayed_url,
     remote_guard::{
         CredentialAttempts, FirstSeen, bounded_push_rejections, certificate_pin,
         classify_remote_error, credential_request, into_cred, is_scp_like_remote_url,
@@ -1339,11 +1340,9 @@ fn remotes_in_config(config: &git2::Config) -> Result<RemoteUrlViews, Error> {
         };
         let rewritten =
             if url.is_empty() { String::new() } else { rewrite_remote_url(&rewrites, &url) };
-        effective.push(RemoteEntry {
-            name: name.clone(),
-            sanitized_url: url_without_userinfo(&rewritten),
-        });
-        configured.push(RemoteEntry { name, sanitized_url: url_without_userinfo(&url) });
+        effective
+            .push(RemoteEntry { name: name.clone(), sanitized_url: displayed_url(&rewritten) });
+        configured.push(RemoteEntry { name, sanitized_url: displayed_url(&url) });
     }
     Ok(RemoteUrlViews { effective, configured })
 }

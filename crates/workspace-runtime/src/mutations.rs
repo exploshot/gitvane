@@ -35,11 +35,8 @@ use shared_types::{
     StashApplyRequest, StashDropRequest, StashEntry, StashListing, StashPopRequest,
     StashSaveRequest,
 };
-use shared_types::{
-    SubtreeAddRequest, SubtreeEntry, SubtreePullRequest, WorktreeLockRequest,
-    WorktreeRemoveWithBranchRequest, WorktreeState,
-};
 use shared_types::{SwitchWithChangesOutcome, SwitchWithChangesRequest};
+use shared_types::{WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -83,6 +80,9 @@ pub enum MutationOperation {
     },
     IgnoreFile {
         file: String,
+    },
+    IgnorePaths {
+        paths: Vec<String>,
     },
     WriteProjectConfig {
         files: Vec<ProjectFileWrite>,
@@ -413,13 +413,6 @@ pub enum MutationOperation {
         commit_oid: String,
     },
 
-    AddSubtree {
-        request: SubtreeAddRequest,
-    },
-    PullSubtree {
-        request: SubtreePullRequest,
-    },
-
     SaveStash {
         request: StashSaveRequest,
     },
@@ -455,6 +448,7 @@ pub enum MutationResult {
     SaveWorkingFile(WorkingFileSave),
     ApplySuggestion(WorkingFileSave),
     IgnoreFile(()),
+    IgnorePaths(()),
     WriteProjectConfig(usize),
     WriteDependencyBump(usize),
     DiscardHunk(DiscardCaptureOutcome),
@@ -543,9 +537,6 @@ pub enum MutationResult {
     RemoveSubmodule(()),
     CheckoutSubmoduleCommit(()),
 
-    AddSubtree(SubtreeEntry),
-    PullSubtree(SubtreeEntry),
-
     SaveStash(StashEntry),
     ApplyStash(StashListing),
     PopStash(StashListing),
@@ -607,6 +598,7 @@ impl MutationOperation {
             Self::SaveWorkingFile { .. } => "save_working_file",
             Self::ApplySuggestion { .. } => "apply_suggestion",
             Self::IgnoreFile { .. } => "ignore_file",
+            Self::IgnorePaths { .. } => "ignore_paths",
             Self::WriteProjectConfig { .. } => "write_project_config",
             Self::WriteDependencyBump { .. } => "write_dependency_bump",
             Self::DiscardHunk { .. } => "discard_hunk",
@@ -694,8 +686,6 @@ impl MutationOperation {
             Self::UpdateSubmoduleToRecordedCommit { .. } => "update_submodule_to_recorded_commit",
             Self::RemoveSubmodule { .. } => "remove_submodule",
             Self::CheckoutSubmoduleCommit { .. } => "checkout_submodule_commit",
-            Self::AddSubtree { .. } => "add_subtree",
-            Self::PullSubtree { .. } => "pull_subtree",
             Self::SaveStash { .. } => "save_stash",
             Self::ApplyStash { .. } => "apply_stash",
             Self::PopStash { .. } => "pop_stash",
@@ -738,6 +728,7 @@ impl MutationResult {
         into_save_working_file => SaveWorkingFile: WorkingFileSave,
         into_apply_suggestion => ApplySuggestion: WorkingFileSave,
         into_ignore_file => IgnoreFile: (),
+        into_ignore_paths => IgnorePaths: (),
         into_write_project_config => WriteProjectConfig: usize,
         into_write_dependency_bump => WriteDependencyBump: usize,
         into_discard_hunk => DiscardHunk: DiscardCaptureOutcome,
@@ -817,8 +808,6 @@ impl MutationResult {
         into_update_submodule_to_recorded_commit => UpdateSubmoduleToRecordedCommit: (),
         into_remove_submodule => RemoveSubmodule: (),
         into_checkout_submodule_commit => CheckoutSubmoduleCommit: (),
-        into_add_subtree => AddSubtree: SubtreeEntry,
-        into_pull_subtree => PullSubtree: SubtreeEntry,
         into_save_stash => SaveStash: StashEntry,
         into_apply_stash => ApplyStash: StashListing,
         into_pop_stash => PopStash: StashListing,
@@ -838,6 +827,7 @@ impl MutationResult {
                 | (Self::SaveWorkingFile(_), MutationOperation::SaveWorkingFile { .. })
                 | (Self::ApplySuggestion(_), MutationOperation::ApplySuggestion { .. })
                 | (Self::IgnoreFile(_), MutationOperation::IgnoreFile { .. })
+                | (Self::IgnorePaths(_), MutationOperation::IgnorePaths { .. })
                 | (Self::WriteProjectConfig(_), MutationOperation::WriteProjectConfig { .. })
                 | (Self::WriteDependencyBump(_), MutationOperation::WriteDependencyBump { .. })
                 | (Self::DiscardHunk(_), MutationOperation::DiscardHunk { .. })
@@ -957,8 +947,6 @@ impl MutationResult {
                     Self::CheckoutSubmoduleCommit(_),
                     MutationOperation::CheckoutSubmoduleCommit { .. },
                 )
-                | (Self::AddSubtree(_), MutationOperation::AddSubtree { .. })
-                | (Self::PullSubtree(_), MutationOperation::PullSubtree { .. })
                 | (Self::SaveStash(_), MutationOperation::SaveStash { .. })
                 | (Self::ApplyStash(_), MutationOperation::ApplyStash { .. })
                 | (Self::PopStash(_), MutationOperation::PopStash { .. })
@@ -1272,6 +1260,9 @@ fn dispatch_mutation(
         }
         MutationOperation::IgnoreFile { file } => {
             git_engine::ignore_file(path, &file).map(MutationResult::IgnoreFile)
+        }
+        MutationOperation::IgnorePaths { paths } => {
+            git_engine::ignore_paths(path, &paths).map(MutationResult::IgnorePaths)
         }
         MutationOperation::WriteProjectConfig { files } => {
             git_engine::write_project_files(path, &files, &CONFIG_PATHS)
@@ -1931,14 +1922,6 @@ fn dispatch_mutation(
             )?;
             git_engine::checkout_submodule_commit(path, &submodule_path, &commit_oid)
                 .map(MutationResult::CheckoutSubmoduleCommit)
-        }
-        MutationOperation::AddSubtree { request } => {
-            git_engine::add_subtree_with_remote(path, &request, environment, checkpoint)
-                .map(MutationResult::AddSubtree)
-        }
-        MutationOperation::PullSubtree { request } => {
-            git_engine::pull_subtree_with_remote(path, &request, environment, checkpoint)
-                .map(MutationResult::PullSubtree)
         }
         MutationOperation::SaveStash { request } => {
             git_engine::save_stash(path, &request).map(MutationResult::SaveStash)

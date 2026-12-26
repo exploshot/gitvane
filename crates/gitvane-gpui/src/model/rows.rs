@@ -41,7 +41,7 @@ pub enum RowBody {
     Loading,
     Ready(ReadySummary),
     Stale(ReadySummary),
-    Unavailable(&'static str),
+    Unavailable(String),
     Remote { live: bool },
 }
 
@@ -151,7 +151,10 @@ where
             RowBody::Ready(ready_summary(report, zone))
         }
         RowState::Stale { report, .. } => RowBody::Stale(ready_summary(report, zone)),
-        RowState::Unavailable(reason) => RowBody::Unavailable(unavailable_copy(reason)),
+        RowState::Unavailable(UnavailableReason::PermissionDenied) => {
+            RowBody::Unavailable(copy::folder_denied(&row.entry.path))
+        }
+        RowState::Unavailable(reason) => RowBody::Unavailable(unavailable_copy(reason).to_owned()),
         RowState::Remote { live } => RowBody::Remote { live: *live },
     }
 }

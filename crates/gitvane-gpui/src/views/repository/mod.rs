@@ -31,10 +31,13 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 use workspace_runtime::repository_watch_hub::HubSubscription;
 
+use gitvane_core::new_pull_request::PullRequestOffer;
+
 use self::history_detail::HistoryDetail;
 use self::history_sidebar::HistorySidebar;
 use self::modal_focus::ModalFocus;
 use self::operations::{push_failure, push_note};
+use super::pull_request_text::{PullRequestTextEditor, PullRequestTextHost};
 use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, IconSize,
     RunOpen, ScrollRegion, SearchInput, SurfaceVariant, TextInput, TooltipExt, adorned_input_field,
@@ -74,9 +77,12 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
     report_syntax_failures,
 };
+use crate::model::NewPullRequestForm;
 use crate::model::UnsavedWork;
 use crate::model::times::{epoch_seconds, relative_bucket};
-use crate::model::{AgentMarks, GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest, MarkPlan};
+use crate::model::{
+    AgentMarks, ContextCommand, GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest, MarkPlan,
+};
 use crate::model::{
     AskStep, BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CiViewAction,
     CodeSearchEffect, CodeSearchModel, CommandAction, CommandPalette, CommandsModel, CommitCard,
@@ -216,6 +222,7 @@ mod lfs_push;
 mod local_review;
 mod management;
 pub(crate) mod modal_focus;
+mod new_pull_request;
 pub(super) mod operations;
 mod ownership;
 mod palette;
@@ -286,6 +293,8 @@ pub enum RepositoryEvent {
     WorkingTreeChanged,
     Pushed(PushedRef),
     Cleared,
+    Kept,
+    Discarded,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -402,6 +411,8 @@ pub struct RepositoryView {
     history_worktrees: Listing<Vec<Worktree>>,
     reload_everything: bool,
     working_unread: bool,
+    background: bool,
+    held_impact: RepositoryWatchImpact,
     open_probe: RepositoryOpenProbe,
     divergence_loads: LoadGate,
     divergence_requested: Vec<DivergenceKey<String>>,
@@ -579,6 +590,10 @@ pub struct RepositoryView {
     undo: crate::model::UndoModel,
     undo_modal: modal_focus::ModalFocus,
     local_pull_request_modal: modal_focus::ModalFocus,
+    new_pull_request: NewPullRequestForm,
+    new_pull_request_modal: modal_focus::ModalFocus,
+    pull_request_after_push: Option<PullRequestOffer>,
+    pull_request_text: PullRequestTextEditor,
     pull_request_naming: crate::molecules::DialogFocus,
     management: ManagementModel,
     ci: ci::CiView,
@@ -707,6 +722,8 @@ impl RepositoryView {
             history_worktrees: Listing::Pending,
             reload_everything: false,
             working_unread: false,
+            background: false,
+            held_impact: RepositoryWatchImpact::default(),
             open_probe: RepositoryOpenProbe::start(),
             divergence_loads: LoadGate::default(),
             divergence_requested: Vec::new(),
@@ -885,6 +902,10 @@ impl RepositoryView {
             undo: crate::model::UndoModel::default(),
             undo_modal: modal_focus::ModalFocus::new(cx),
             local_pull_request_modal: modal_focus::ModalFocus::new(cx),
+            new_pull_request: NewPullRequestForm::default(),
+            new_pull_request_modal: modal_focus::ModalFocus::new(cx),
+            pull_request_after_push: None,
+            pull_request_text: PullRequestTextEditor::new(cx),
             pull_request_naming: crate::molecules::DialogFocus::new(cx),
             management: ManagementModel::default(),
             ci: ci::CiView::new(cx),
@@ -982,16 +1003,61 @@ impl RepositoryView {
         !dirty
     }
 
-    pub fn guard_leaving(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.guard_conflicts_choices(cx) {
+    fn unsent_work(&self) -> UnsavedWork {
+        let mut work = UnsavedWork::of_bar(self.repository_pull_requests.bar());
+        let comment = self.triage.holds_comment().then_some(copy::REVIEW_UNSENT_ISSUE_COMMENT);
+        let form = self.repository_pull_requests.local_form().holds_text()
+            || self.new_pull_request.holds_text();
+        let pull_request = form.then_some(copy::REVIEW_UNSENT_NEW_PULL_REQUEST);
+        let prompts = self.context.typed_commands().map(|command| {
+            if command == ContextCommand::PastePatch {
+                copy::REVIEW_UNSENT_PATCH
+            } else {
+                copy::REVIEW_UNSENT_MESSAGE_REWRITE
+            }
+        });
+        let text =
+            self.pull_request_text.holds_text().then_some(copy::REVIEW_UNSENT_PULL_REQUEST_TEXT);
+        work.hold(comment.into_iter().chain(pull_request).chain(text).chain(prompts));
+        work
+    }
+
+    fn discard_form_text(&mut self) {
+        self.triage.discard_comments();
+        self.repository_pull_requests.local_form_mut().close();
+        self.context.discard_typed();
+        self.new_pull_request.discard();
+        self.pull_request_after_push = None;
+        self.pull_request_text.discard();
+    }
+
+    pub fn guard_conflicts_before_leaving(
+        &mut self,
+        given_up: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let clear = given_up || self.guard_conflicts_choices(cx);
+        if !clear {
             self.conflicts_leave_resumes = true;
-            return false;
         }
-        self.guard_unsent_text(cx)
+        clear
+    }
+
+    pub fn close_given_up_conflicts(&mut self) {
+        self.operations.close_conflicts();
+    }
+
+    pub fn bar_unsent_text(&self) -> Vec<&'static str> {
+        self.unsent_work().into_lost()
+    }
+
+    pub fn discard_bar_text(&mut self) {
+        self.repository_pull_requests.bar_mut().discard_unsent_text();
+        self.discard_form_text();
     }
 
     pub fn guard_unsent_text(&mut self, cx: &mut Context<Self>) -> bool {
-        let clear = UnsavedWork::of_bar(self.repository_pull_requests.bar()).is_empty();
+        let clear = self.unsent_work().is_empty();
         if !clear {
             self.confirming_discard = true;
             cx.notify();
@@ -1011,17 +1077,17 @@ impl RepositoryView {
 
     pub(super) fn unsent_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.confirming_discard.then(|| {
-            let work = UnsavedWork::of_bar(self.repository_pull_requests.bar());
             unsent_confirmation(
-                work.names(),
+                self.unsent_work().names(),
                 Box::new(cx.listener(|view, _: &ClickEvent, _, cx| {
                     view.confirming_discard = false;
-                    view.repository_pull_requests.bar_mut().discard_unsent_text();
+                    view.discard_bar_text();
                     cx.emit(RepositoryEvent::Cleared);
                     cx.notify();
                 })),
                 Box::new(cx.listener(|view, _: &ClickEvent, _, cx| {
                     view.confirming_discard = false;
+                    cx.emit(RepositoryEvent::Kept);
                     cx.notify();
                 })),
             )
@@ -1162,6 +1228,8 @@ impl RepositoryView {
             || self.rejected_push.pending.is_some()
             || self.operations.dialog.is_some()
             || self.repository_pull_requests.local_form().is_open()
+            || self.new_pull_request.shown().is_some()
+            || self.pull_request_text.shown()
             || self.bisect.preview.open
             || self.bisect.result_open
             || self.bisect.stop_stage.is_some()
@@ -1997,4 +2065,18 @@ fn switcher_spec(menu: SwitcherMenu) -> SwitcherSpec {
 
 fn term_matches(term: &str, values: &[&str]) -> bool {
     values.iter().any(|value| value.to_lowercase().contains(term))
+}
+
+impl PullRequestTextHost for RepositoryView {
+    fn text_editor(&mut self) -> &mut PullRequestTextEditor {
+        &mut self.pull_request_text
+    }
+
+    fn text_jobs(&self) -> (Entity<BackgroundJobs>, Entity<MessageCentre>) {
+        (self.jobs.clone(), self.messages.clone())
+    }
+
+    fn text_saved(&mut self, cx: &mut Context<Self>) {
+        self.load_repository_pull_requests(false, cx);
+    }
 }

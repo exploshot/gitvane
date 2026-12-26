@@ -738,7 +738,10 @@ impl DashboardView {
         let removing = self.runtime.remove_recent(path);
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match removing.await {
-            Ok(RemovedRecent { entry, answers_kept }) => {
+            Ok(RemovedRecent { entry, answers_kept, places_kept }) => {
+                if let Some(error) = places_kept {
+                    Notice::failure(copy::PREVIEW_PLACE_KEPT, &error).deliver(&messages, cx);
+                }
                 if let Some(error) = answers_kept {
                     Notice::failure(copy::AI_HELP_ANSWERS_KEPT, &error).deliver(&messages, cx);
                 }
@@ -859,6 +862,7 @@ struct Notice {
     summary: SharedString,
     detail: Option<String>,
     next_step: bool,
+    note: Option<String>,
     action: Option<ToastAction>,
 }
 
@@ -869,7 +873,9 @@ impl Notice {
             _ => summary,
         };
         let detail = Some(crate::messages::failure_detail(error));
-        Self { summary: summary.into(), detail, next_step: false, action: None }
+        let note = Some(crate::messages::failure_note(error));
+        let summary = crate::messages::failure_headline(summary, error);
+        Self { summary, detail, next_step: false, note, action: None }
     }
 
     fn removed_without_undo(entry: RecentRepositoryEntry) -> Self {
@@ -877,7 +883,7 @@ impl Notice {
     }
 
     fn reopen(summary: impl Into<SharedString>, detail: Option<String>) -> Self {
-        Self { summary: summary.into(), detail, next_step: false, action: None }
+        Self { summary: summary.into(), detail, next_step: false, note: None, action: None }
     }
 
     fn with_action(self, action: ToastAction) -> Self {
@@ -888,6 +894,11 @@ impl Notice {
         if let Some(step) = self.detail.clone().filter(|_| self.next_step) {
             return messages.update(cx, |messages, cx| {
                 messages.push_next_step(self.summary, step, self.action, cx)
+            });
+        }
+        if let (Some(note), Some(detail)) = (&self.note, &self.detail) {
+            return messages.update(cx, |messages, cx| {
+                messages.push_noted(self.summary, note, detail, self.action, cx)
             });
         }
         match self.action {
@@ -1112,7 +1123,9 @@ fn deliver_unsuccessful_clone(
         }
         Some(CloneCompletion::Failed { failure, detail }) => {
             let detail = detail.map(|text| text.as_str().to_owned());
-            let next_step = failure == CloneFailure::HostKeyUntrusted;
+            let next_step = failure == CloneFailure::HostKeyUntrusted
+                || (failure == CloneFailure::AuthenticationRejected
+                    && transport == CloneTransport::Ssh);
             let summary = copy::clone_failure(failure, transport);
             let notice = Notice { next_step, ..Notice::reopen(summary, detail) };
             match accounts {

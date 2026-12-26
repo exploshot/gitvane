@@ -108,6 +108,7 @@ impl RepositoryView {
             SplitSide::ReviewTree | SplitSide::ReviewSide | SplitSide::ReviewPreview => {
                 self.review_panes.reset(side)
             }
+            SplitSide::Terminal => {}
         }
         cx.notify();
     }
@@ -130,6 +131,7 @@ impl RepositoryView {
             SplitSide::ReviewTree | SplitSide::ReviewPreview => {
                 self.review_panes.layout(side).width()
             }
+            SplitSide::Terminal => side.default_size(),
         };
         self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), size));
         cx.notify();
@@ -171,6 +173,7 @@ impl RepositoryView {
                 side @ (SplitSide::ReviewTree
                 | SplitSide::ReviewSide
                 | SplitSide::ReviewPreview) => self.review_panes.layout_mut(side).set_width(size),
+                SplitSide::Terminal => {}
             }
             self.diff_pane_touched = true;
         } else {
@@ -1032,7 +1035,11 @@ impl RepositoryView {
                     window.focus(&this.rows_focus, cx)
                 }),
             )
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.graph_key(event, cx)))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if !this.management_focus.contains_focused(window, cx) {
+                    this.graph_key(event, cx)
+                }
+            }))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_commit_card(cx)));
         Some(rows.size_full().into_any_element())
     }

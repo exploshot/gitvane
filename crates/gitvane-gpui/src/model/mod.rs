@@ -140,6 +140,7 @@ mod multiplan_approval;
 mod multiplan_edit;
 mod multiplan_panel;
 mod multiplan_scene;
+mod new_pull_request_form;
 mod node_canvas;
 mod operations;
 mod outbox_conflicts;
@@ -162,6 +163,7 @@ mod pull_request_actions;
 mod pull_request_defer;
 mod pull_request_keys;
 mod pull_request_preview;
+mod pull_request_text_form;
 mod pull_requests;
 mod queue;
 mod rebase;
@@ -205,6 +207,8 @@ mod submodule_history;
 mod switch_dialog;
 mod tab_drag;
 mod tab_model;
+mod terminal_colors;
+mod terminal_tabs;
 mod text_flow;
 mod thread_anchor;
 mod thread_ui;
@@ -318,7 +322,7 @@ pub use comment_body::{BodySegment, anchor_segments, body_segments, suggestion_b
 pub use commit_card::{
     CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, near_end, reveal_span,
 };
-pub use commit_selection::{CommitSelection, SelectionGesture};
+pub use commit_selection::{CommitSelection, RangeKey, SelectionGesture};
 pub use commit_suggestion::{
     CommitSuggestionAvailability, CommitSuggestionModel, CommitSuggestionOutcome,
     commit_suggestion_availability,
@@ -512,9 +516,10 @@ pub use management::{
     BRANCH_INPUT, ConsequenceRequest, DEFAULT_STALE_AFTER_DAYS, DraftEdit, HealthTableRow,
     InspectorField, ManagementAction, ManagementBatch, ManagementBody, ManagementConfirmation,
     ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementRow,
-    ManagementTab, PRIMARY_FIELD, RequestPlan, SubmoduleInspectorView, SubtreeDraft, SubtreeMode,
-    SubtreePushPlan, SubtreeSubmission, TeamDocumentNamePlan, TeamDocumentSyncPlan,
-    branch_busy_blocker, remove_worktree_plan, stash_label, worktree_unavailable_line,
+    ManagementTab, PRIMARY_FIELD, RequestPlan, SubmoduleInspectorView, SubtreeDraft,
+    SubtreeFetchPlan, SubtreeMode, SubtreePushPlan, SubtreeSubmission, TeamDocumentNamePlan,
+    TeamDocumentSyncPlan, branch_busy_blocker, remove_worktree_plan, stash_label,
+    worktree_unavailable_line,
 };
 pub use menu_highlight::{HighlightStep, MenuHighlight};
 pub use mermaid_class::parse_class_diagram;
@@ -550,12 +555,14 @@ pub use multiplan_panel::{
     QuestionAction, RepositoryAction,
 };
 pub use multiplan_scene::{MultiplanLens, MultiplanScene, MultiplanSceneCard};
+pub use new_pull_request_form::{NewPullRequestAction, NewPullRequestForm};
 pub use node_canvas::{
     Anchor, CULL_MARGIN_PX, CanvasBounds, CardEdge, FIT_PADDING_PX, HALF, MINIMAP_MARGIN_PX,
     MINIMAP_MIN_MARK_PX, MINIMAP_WIDTH_PX, Minimap, PanZoom, Point2, Rect, Scene, SceneEdge,
     SceneFrame, UNIT_SCALE, Viewport, ZOOM_STEP_FACTOR, canvas_centre, dashed, hit_test,
     minimap_frame, minimap_shown, route_bounds, step_target, visible_indices,
 };
+pub use pull_request_text_form::{PullRequestTextAction, PullRequestTextForm, TextTarget};
 pub use undo::{UndoConfirmation, UndoModel, undo_request};
 
 pub use gitvane_core::stack_plan::PlanSeed;
@@ -585,7 +592,7 @@ pub use pr_saved_views::{AccountViews, ViewChipView, ViewScope};
 pub use presence::{CanvasPresence, PresenceChange, PresenceMark};
 pub use preview_comparison::{ComparisonAction, ComparisonView, PreviewComparison};
 pub use preview_components::{PreviewComponents, PreviewFile, PreviewFileView, PreviewStep};
-pub use preview_places::{PreviewPlaces, PreviewViewport};
+pub use preview_places::{PreviewPlaces, PreviewViewport, storable_route};
 pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{
     CardTarget, CardValue, CardView, PillCardBody, ProviderReference, colour_code,
@@ -738,21 +745,31 @@ pub use submodule_history::{SubmoduleHistory, SubmoduleModalAction, SubmodulePag
 pub use switch_dialog::{SwitchDialogAction, SwitchDialogOperation, SwitchDialogState};
 pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabKey, TabModel};
-pub use text_flow::{HOffset, RowHeights, TextFlow, WrappedText, char_count};
+pub use terminal_colors::{
+    TerminalPaletteColors, terminal_color_hsla, terminal_color_rgb, terminal_palette_colors,
+};
+pub use terminal_tabs::{
+    TerminalEndReason, TerminalOpenRequest, TerminalPanelAction, TerminalTab, TerminalTabId,
+    TerminalTabStatus, TerminalTabs, take_whole_lines, terminal_line_for_row,
+    terminal_row_for_line,
+};
+pub use text_flow::{
+    HOffset, RowHeights, TextFlow, WrappedText, char_count, columns_for, line_rows, wrapped_rows,
+};
 pub use thread_anchor::{
     HunkLine, ThreadAnchor, ThreadSlot, anchored_lines, anchored_original, draft_lines, hunk_tail,
     parse_hunk, place,
 };
 pub use thread_ui::{
-    CommentPrompt, CommentPromptKind, CommentRef, MINIMIZE_CLASSIFIERS, REACTIONS, StateGroup,
-    ThreadCompose, ThreadComposeKind, ThreadDisplay, ThreadFilter, ThreadListIntent, ThreadUi,
-    ThreadWrite, WriteKey, grouped_threads, thread_slot,
+    CommentPrompt, CommentPromptKind, CommentRef, HeldComposes, MINIMIZE_CLASSIFIERS, REACTIONS,
+    StateGroup, ThreadCompose, ThreadComposeKind, ThreadDisplay, ThreadFilter, ThreadListIntent,
+    ThreadUi, ThreadWrite, WriteKey, grouped_threads, thread_slot,
 };
 pub use tooltip::{TooltipCard, TooltipRow};
 pub use unsaved_work::UnsavedWork;
 pub use working_tree::{
-    ChangeCounts, HunkAction, StashSelection, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingRow, WorkingSection, WorkingSelection, WorkingStatus, WorkingTreeModel,
+    ChangeCounts, HunkAction, StashSelection, WorkingChoice, WorkingEffect, WorkingGroup,
+    WorkingMutation, WorkingRow, WorkingSection, WorkingSelection, WorkingStatus, WorkingTreeModel,
 };
 pub use workspace_runtime::repository_insights::period_start;
 pub use worktree_health::{WorktreeFailure, WorktreeHealth};

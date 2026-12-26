@@ -79,6 +79,7 @@ mod overlay_frame;
 mod ownership_panel;
 mod panel_header;
 mod picker_dropdown;
+mod picker_input;
 mod picture;
 mod popover;
 mod pr_query_box;
@@ -239,6 +240,7 @@ pub use overlay_frame::{DialogFocus, FocusTrap, backdrop, dismissable_overlay, w
 pub use ownership_panel::{ownership_panel, ownership_section};
 pub use panel_header::{panel_frame, panel_header, untitled_panel_header};
 pub use picker_dropdown::{PickerRow, picker_dropdown};
+pub use picker_input::{PickerChoice, PickerField, picker_input};
 pub(crate) use picture::{PICTURE_ACTIVE_WINDOW, PICTURE_BYTE_BUDGET, Picture, rendered_bytes};
 pub use popover::{
     DismissHandler, DropdownAlign, dropdown_host, hovercard_host, keyed_hover, open_on_arrows,

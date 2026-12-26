@@ -16,6 +16,7 @@ use shared_errors::{
     AgentRunError, CredentialStoreUnavailableReason, Error, InvalidRequestSite,
     PreviewSourceUnavailableReason, SSH_HOST_KEY_OPERATION, StderrTail,
 };
+use shared_types::agent_tooling::redact_tool_text_credentials;
 use shared_types::companion::{CompanionActionRecord, CompanionOutcome};
 use tokio::sync::broadcast;
 
@@ -25,7 +26,9 @@ use crate::element_ids::{
     TOAST_ACTION_ID, TOAST_BESIDE_ACTION_ID, TOAST_HOST_ID, TOAST_SCROLL_ID, toast_action_selector,
 };
 use crate::jobs::{BackgroundJobs, is_endpoint_unsupported, is_superseded};
-use crate::model::{SyntaxFailure, WorktreeFailure, companion_action_line, take_syntax_failures};
+use crate::model::{
+    SyntaxFailure, WorktreeFailure, companion_action_line, middle_ellipsis, take_syntax_failures,
+};
 use crate::molecules::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 use crate::theme;
 
@@ -88,6 +91,16 @@ pub fn failure_detail(error: &Error) -> String {
         return detail;
     }
     match error {
+        Error::ReviewHeadChanged { reason } => return reason.clone(),
+        Error::Validation { reason }
+            if reason == copy::REVIEW_DRAFT_HEAD_MOVED
+                || reason == copy::REVIEW_DRAFT_APPROVAL_ON_FILE
+                || reason.starts_with(copy::REVIEW_DRAFT_EDIT_GONE)
+                || reason.starts_with(copy::REVIEW_DRAFT_BASE_UNFETCHED)
+                || reason.starts_with(copy::REVIEW_DRAFT_STALE_UNDECIDED) =>
+        {
+            return reason.clone();
+        }
         Error::FeedbackDeliveryUncertain { detail } | Error::Git { detail, .. } => {
             return detail.clone();
         }
@@ -100,7 +113,7 @@ pub fn failure_detail(error: &Error) -> String {
         Error::PreviewSourceUnavailable {
             path,
             reason: PreviewSourceUnavailableReason::PermissionDenied,
-        } => return copy::permission_denied_at(&path.display()),
+        } => return copy::folder_denied(path),
         _ => {}
     }
     if let Some(detail) = crate::model::provider_failure_detail(
@@ -127,6 +140,57 @@ pub fn failure_detail(error: &Error) -> String {
     }
 }
 
+pub fn failure_headline(summary: impl Into<SharedString>, error: &Error) -> SharedString {
+    match root_cause(error) {
+        Error::PreviewSourceUnavailable {
+            path,
+            reason: PreviewSourceUnavailableReason::PermissionDenied,
+        } => copy::folder_unreadable(path).into(),
+        _ => summary.into(),
+    }
+}
+
+pub fn failure_note(error: &Error) -> String {
+    match root_cause(error) {
+        Error::Commit { detail, .. } => output_note(copy::COMMIT_STOPPED, detail),
+        Error::Signing { detail } => output_note(copy::SIGNING_STOPPED, detail),
+        Error::PushHookRejected { stderr, .. }
+        | Error::ReferenceTransactionHookRejected { stderr } => {
+            output_note(copy::HOOK_REFUSED, stderr)
+        }
+        Error::Git { .. }
+        | Error::Repo { .. }
+        | Error::Staging { .. }
+        | Error::Worktree { .. }
+        | Error::Diff { .. }
+        | Error::Rebase { .. }
+        | Error::Agent { .. }
+        | Error::Store { .. }
+        | Error::WorkingFile { .. }
+        | Error::CheckoutFilterFailed { .. }
+        | Error::CheckoutFilterPartial { .. }
+        | Error::PatchRejected { .. }
+        | Error::PushRejected { .. }
+        | Error::ProviderRefused { .. }
+        | Error::RemoteConnection { .. }
+        | Error::Ipc { .. } => copy::REASON_IN_DETAILS.to_owned(),
+        other => plain_line(&failure_detail(other)),
+    }
+}
+
+fn output_note(sentence: &str, output: &str) -> String {
+    let last = output.lines().rev().find(|line| line.chars().any(char::is_alphanumeric));
+    match last {
+        Some(line) => format!("{sentence} {}", plain_line(line)),
+        None => sentence.to_owned(),
+    }
+}
+
+fn plain_line(text: &str) -> String {
+    let line = copy::hide_home(&text.split_whitespace().collect::<Vec<_>>().join(" "));
+    middle_ellipsis(&redact_tool_text_credentials(&line), theme::MESSAGE_NOTE_CHARS)
+}
+
 fn root_cause(error: &Error) -> &Error {
     match error {
         Error::Dispatch { source, .. } => root_cause(source),
@@ -141,12 +205,14 @@ fn next_step_reason(error: &Error) -> Option<&'static str> {
         }
         Error::Transport { .. } => Some(copy::REASON_UNREACHABLE),
         Error::Authentication { .. } => Some(copy::REASON_SIGN_IN),
+        Error::SshKeyRejected { .. } => Some(copy::REASON_SSH_KEY),
         _ => None,
     }
 }
 
 pub struct CommandFailure {
     pub summary: String,
+    pub note: String,
     pub detail: String,
     pub next_step: bool,
 }
@@ -164,7 +230,7 @@ pub fn command_failure(summary: &str, remote: Option<&str>, error: &Error) -> Co
         Some(short) => copy::failed_because(summary, short),
         None => summary.to_owned(),
     };
-    CommandFailure { summary, detail: reason, next_step }
+    CommandFailure { summary, note: failure_note(cause), detail: reason, next_step }
 }
 
 pub fn deliver_from_task(
@@ -270,6 +336,7 @@ pub enum MessageKind {
     OwnershipUnavailable,
     StackRemoteNotice,
     LfsDownloadFailed,
+    TerminalInputRejected,
     KeychainUnavailable,
 }
 
@@ -388,6 +455,7 @@ struct MessageOrigin {
     source: &'static str,
     repository: Option<SharedString>,
     detail_in_body: bool,
+    note: Option<SharedString>,
 }
 
 impl MessageOrigin {
@@ -397,11 +465,18 @@ impl MessageOrigin {
             source: copy::MESSAGE_SOURCE_OPERATION,
             repository: None,
             detail_in_body: false,
+            note: None,
         }
     }
 
     fn keyed(key: MessageKey, repository: Option<SharedString>) -> Self {
-        Self { source: key.kind.source(), key: Some(key), repository, detail_in_body: false }
+        Self {
+            source: key.kind.source(),
+            key: Some(key),
+            repository,
+            detail_in_body: false,
+            note: None,
+        }
     }
 }
 
@@ -486,6 +561,7 @@ struct Toast {
     entries: Vec<u64>,
     summary: SharedString,
     details: Option<SharedString>,
+    note: Option<SharedString>,
     kind: ToastKind,
     action: Option<ToastAction>,
     settling: Option<Rc<Subscription>>,
@@ -506,6 +582,7 @@ impl Toast {
             entries: Vec::new(),
             summary,
             details: None,
+            note: None,
             kind,
             action: None,
             settling: None,
@@ -691,14 +768,25 @@ impl MessageCentre {
         {
             self.push_keychain(*reason, cx);
         } else if !is_superseded(error) {
-            self.push_severity(
-                MessageSeverity::Error,
-                summary,
-                Some(failure_detail(error)),
-                action,
-                cx,
-            );
+            let detail = failure_detail(error);
+            let summary = failure_headline(summary, error);
+            self.push_noted(summary, &failure_note(error), &detail, action, cx);
         }
+    }
+
+    pub fn push_noted(
+        &mut self,
+        summary: impl Into<SharedString>,
+        note: &str,
+        detail: &str,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) {
+        let note = Some(SharedString::from(escape_control(note)));
+        let origin = MessageOrigin { note, ..MessageOrigin::operation() };
+        let lines: Vec<String> = detail.lines().map(escape_control).collect();
+        let detail = Some(lines.join("\n"));
+        self.publish(origin, MessageSeverity::Error, summary.into(), detail, action, cx);
     }
 
     pub fn offer_keychain_actions(&mut self, ask_again: ToastAction, set_aside: ToastAction) {
@@ -834,12 +922,22 @@ impl MessageCentre {
         {
             return;
         }
-        let details = detail.clone().map(SharedString::from);
+        let note = origin.note.clone();
+        let listed = match (&note, &detail) {
+            (Some(note), Some(detail)) if note.as_ref() != detail => {
+                Some(format!("{note}\n{detail}"))
+            }
+            _ => detail.clone(),
+        };
+        let details = detail
+            .filter(|detail| note.as_deref() != Some(detail.as_str()))
+            .map(SharedString::from);
         let detail_in_body = origin.detail_in_body;
-        let id = self.insert(severity, summary.clone(), detail, origin, action.clone());
+        let id = self.insert(severity, summary.clone(), listed, origin, action.clone());
         let toast = Toast {
             entries: vec![id],
             details,
+            note,
             detail_in_body,
             action,
             ..Toast::new(id, severity.toast_kind(), summary, cx)
@@ -1332,6 +1430,7 @@ impl MessageCentre {
             kind: toast.kind,
             summary: toast.summary,
             details: toast.details,
+            note: toast.note,
             details_open: toast.details_open,
             detail_in_body: toast.detail_in_body,
             details_max_height_px,

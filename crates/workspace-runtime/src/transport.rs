@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, JobId,
-    PullOutcome, PullRequest, PullStatus, PushOutcome, PushRequest, SubtreePushOutcome,
-    SubtreePushRequest,
+    PullOutcome, PullRequest, PullStatus, PushOutcome, PushRequest, SubtreeAddRequest,
+    SubtreeEntry, SubtreePullRequest, SubtreePushOutcome, SubtreePushRequest,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,6 +30,8 @@ pub enum TransportOperation {
     Push { request: PushRequest },
     PushRefspec { request: shared_types::PushRefspecRequest },
     PushSubtree { request: SubtreePushRequest },
+    AddSubtree { request: SubtreeAddRequest },
+    PullSubtree { request: SubtreePullRequest },
     DeleteRemoteBranch { request: DeleteRemoteBranchRequest },
     RemoteTip { remote_name: String, branch_name: String },
     TeamDocumentSync { request: TeamDocumentSyncRequest },
@@ -43,6 +45,8 @@ pub enum TransportResult {
     Push(PushOutcome),
     PushRefspec(PushOutcome),
     PushSubtree(SubtreePushOutcome),
+    AddSubtree(SubtreeEntry),
+    PullSubtree(SubtreeEntry),
     DeleteRemoteBranch(DeleteRemoteBranchOutcome),
     RemoteTip(String),
     TeamDocumentSync(TeamDocumentSyncOutcome),
@@ -63,6 +67,8 @@ impl TransportOperation {
             Self::Push { .. } => "push_branch",
             Self::PushRefspec { .. } => "push_refspec",
             Self::PushSubtree { .. } => "push_subtree",
+            Self::AddSubtree { .. } => "add_subtree",
+            Self::PullSubtree { .. } => "pull_subtree",
             Self::DeleteRemoteBranch { .. } => "delete_remote_branch",
             Self::RemoteTip { .. } => "remote_tip",
             Self::TeamDocumentSync { .. } => "team_document_sync",
@@ -78,6 +84,8 @@ impl TransportResult {
         into_push_branch => Push: PushOutcome,
         into_push_refspec => PushRefspec: PushOutcome,
         into_push_subtree => PushSubtree: SubtreePushOutcome,
+        into_add_subtree => AddSubtree: SubtreeEntry,
+        into_pull_subtree => PullSubtree: SubtreeEntry,
         into_remote_tip => RemoteTip: String,
         into_team_document_sync => TeamDocumentSync: TeamDocumentSyncOutcome,
     );
@@ -92,6 +100,8 @@ impl TransportResult {
                 | (Self::Push(_), TransportOperation::Push { .. })
                 | (Self::PushRefspec(_), TransportOperation::PushRefspec { .. })
                 | (Self::PushSubtree(_), TransportOperation::PushSubtree { .. })
+                | (Self::AddSubtree(_), TransportOperation::AddSubtree { .. })
+                | (Self::PullSubtree(_), TransportOperation::PullSubtree { .. })
                 | (Self::DeleteRemoteBranch(_), TransportOperation::DeleteRemoteBranch { .. })
                 | (Self::RemoteTip(_), TransportOperation::RemoteTip { .. })
                 | (Self::TeamDocumentSync(_), TransportOperation::TeamDocumentSync { .. })
@@ -474,6 +484,20 @@ fn dispatch_transport(
             authority,
         )
         .map(TransportResult::PushSubtree),
+        TransportOperation::AddSubtree { request } => {
+            authority(git_engine::TransportCheckpointPhase::FetchBeforeLocalBranchUpdate)?;
+            git_engine::add_subtree_with_remote(path, &request, credentials, environment, &|| {
+                authority(git_engine::TransportCheckpointPhase::BeforeDispatch)
+            })
+            .map(TransportResult::AddSubtree)
+        }
+        TransportOperation::PullSubtree { request } => {
+            authority(git_engine::TransportCheckpointPhase::FetchBeforeLocalBranchUpdate)?;
+            git_engine::pull_subtree_with_remote(path, &request, credentials, environment, &|| {
+                authority(git_engine::TransportCheckpointPhase::BeforeDispatch)
+            })
+            .map(TransportResult::PullSubtree)
+        }
         TransportOperation::Pull { request }
         | TransportOperation::PullAbortingConflicts { request }
         | TransportOperation::PullWithChanges { request, .. } => {

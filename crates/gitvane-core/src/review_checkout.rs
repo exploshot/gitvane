@@ -9,7 +9,11 @@ use shared_types::review_draft_ipc::{
     ReviewDraftDto, ReviewDraftVerdictDto, SubmitReviewDraftRequest,
 };
 use shared_types::{FetchOutcome, FetchRequest, RefDeleteRequest};
-use store::SqlStore;
+use store::engine::REVIEW_DRAFTS;
+use store::{
+    DiffSide, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE, RecordId,
+    SqlStore, StoredProviderKind,
+};
 use workspace_runtime::automatic_review::running_reviews;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
@@ -34,6 +38,8 @@ pub const PR_CHECKOUT_NO_REMOTE: &str =
     "This repository has no remote to fetch the pull request from";
 const BRANCH_SOURCE_PREFIX: &str = "+refs/heads/";
 const REVIEW_BRANCHES: &str = "review branches";
+const PR_NUMBER_UNREPRESENTABLE: &str =
+    "stored pull request number is not representable as an unsigned index";
 const REVIEW_SIDES: [&str; 2] = ["source", "target"];
 
 pub async fn fetch_pull_request(
@@ -99,6 +105,66 @@ pub async fn ensure_pull_request_head(
     let plan = plan_pull_request_fetch(session, &path, provider.await?, number, None, head).await?;
     fetch_pull_request(session, path.clone(), plan.fetch).await?;
     resolve_revision(session, path, plan.expected_head).await.map(drop)
+}
+
+pub async fn fetch_recorded_base(
+    session: &DashboardSession,
+    store: &SqlStore,
+    path: PathBuf,
+    review_draft_id: &str,
+    on_file: &[String],
+) -> Result<()> {
+    let id = RecordId::parse(review_draft_id)?;
+    let comments = store.list_draft_comments(id.clone()).await?;
+    if !comments.iter().any(|stored| {
+        stored.comment.side == DiffSide::Original
+            && !on_file.iter().any(|chosen| chosen == stored.comment.id.as_str())
+    }) {
+        return Ok(());
+    }
+    let missing =
+        |table: &'static str| Error::RecordNotFound { table, detail: review_draft_id.to_owned() };
+    let draft = store.find_review_draft(id).await?.ok_or_else(|| missing(REVIEW_DRAFTS.name()))?;
+    let record = store
+        .find_pull_request(draft.pull_request_id)
+        .await?
+        .ok_or_else(|| missing(PULL_REQUEST_TABLE))?;
+    let branch = record.facts.base_ref_name.or(record.display.base_branch);
+    let (Some(base), Some(branch)) = (record.base_oid, branch) else {
+        return Ok(());
+    };
+    match resolve_revision(session, path.clone(), base.as_str().to_owned()).await {
+        Err(Error::RevisionNotFound { .. }) => {}
+        resolved => return resolved.map(drop),
+    }
+    let repository = store
+        .find_provider_repository(record.provider_repository_id)
+        .await?
+        .ok_or_else(|| missing(PROVIDER_REPOSITORY_TABLE))?;
+    let account = store
+        .find_provider_account(repository.provider_account_id)
+        .await?
+        .ok_or_else(|| missing(PROVIDER_ACCOUNT_TABLE))?;
+    let number = u64::try_from(record.number)
+        .map_err(|_| Error::Validation { reason: PR_NUMBER_UNREPRESENTABLE.to_owned() })?;
+    fetch_review_branches(
+        session,
+        &path,
+        provider_kind_of(account.provider_kind),
+        number,
+        record.head_oid.as_str(),
+        None,
+        Some(&branch),
+    )
+    .await
+}
+
+pub(crate) fn provider_kind_of(kind: StoredProviderKind) -> ProviderKind {
+    match kind {
+        StoredProviderKind::GitHub => ProviderKind::GitHub,
+        StoredProviderKind::GitLab => ProviderKind::GitLab,
+        StoredProviderKind::Forgejo => ProviderKind::Forgejo,
+    }
 }
 
 fn review_branch_ref(remote: &str, number: u64, side: &str) -> String {
@@ -186,6 +252,7 @@ pub struct DraftSubmission {
     pub body: String,
     pub repository: ProviderRepository,
     pub number: u64,
+    pub on_file: Vec<String>,
 }
 
 pub async fn submit_review_draft_for_checkout(
@@ -195,7 +262,7 @@ pub async fn submit_review_draft_for_checkout(
     submission: DraftSubmission,
     admit: impl FnOnce() -> Result<()> + Send + 'static,
 ) -> Result<bool> {
-    let DraftSubmission { path, draft, verdict, body, repository, number } = submission;
+    let DraftSubmission { path, draft, verdict, body, repository, number, on_file } = submission;
     let request = review_draft_request(draft, verdict, body, &SystemClock)?;
     let saved = save_review_draft_impl(&store, request).await?;
     let common = session.stack_identity(&path)?;
@@ -211,6 +278,7 @@ pub async fn submit_review_draft_for_checkout(
                     &SystemClock,
                     request,
                     saved.revision,
+                    &on_file,
                 )
                 .await?;
                 Ok(receipt.confirmed)

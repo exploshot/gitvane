@@ -57,7 +57,8 @@ pub async fn prepare_multiplan_pull_request<Failure: From<Error>>(
         body: request.body,
         draft: request.draft,
     };
-    let prepared = PreparedPullRequest::prepare(
+    let undescribed = proposal.body.is_empty();
+    let mut prepared = PreparedPullRequest::prepare(
         sql,
         linked,
         token,
@@ -66,6 +67,9 @@ pub async fn prepare_multiplan_pull_request<Failure: From<Error>>(
         proposal,
     )
     .await?;
+    if undescribed {
+        prepared.describe_from_repository(&repository_path).await?;
+    }
     let plan_link = PlanLink { multiplan_id: request.multiplan_id, pr_key: request.pr_key };
     Ok((repository_path, prepared.with_plan_link(plan_link)))
 }

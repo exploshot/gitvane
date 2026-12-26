@@ -70,7 +70,7 @@ impl RepositoryActions for IdleActions {
         Box::pin(async move {
             let entry =
                 RecentRepositoryEntry { path, opened_at: 1, availability: None, remote: None };
-            Ok(RemovedRecent { entry, answers_kept: None })
+            Ok(RemovedRecent { entry, answers_kept: None, places_kept: None })
         })
     }
 

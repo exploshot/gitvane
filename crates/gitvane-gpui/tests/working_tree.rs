@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
+use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     ChangeCounts, CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal,
-    DiffModel, HunkAction, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
+    DiffModel, HeadChip, HunkAction, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
     WorkingTreeModel,
 };
 use shared_errors::Error;
@@ -409,6 +410,7 @@ fn a_conflicted_row_offers_only_the_ignore_pattern_mutation_without_enabling_sou
     let target = ContextTarget::WorkingFile {
         path: "conflict.rs".to_owned(),
         group: WorkingGroup::Conflicted,
+        chosen: Default::default(),
         stash: Default::default(),
         checkout: Default::default(),
     };
@@ -476,4 +478,51 @@ fn a_kept_address_carries_no_user_password_or_token() {
     ] {
         assert_eq!(without_credentials(typed), kept, "{typed}");
     }
+}
+
+#[test]
+fn a_selection_spans_rows_and_survives_a_refresh() {
+    let mut model = mixed();
+    model.select(index_of(&model, WorkingGroup::Staged, "b.rs"));
+    model.extend(index_of(&model, WorkingGroup::Untracked, "c.rs"));
+    assert_eq!(model.selection_paths(), ["b.rs", "a.rs", "c.rs"]);
+    let generation = model.begin();
+    let refreshed = status(vec![
+        entry("a.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
+        entry("c.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Untracked),
+    ]);
+    assert!(matches!(model.apply(generation, Ok(refreshed)), WorkingEffect::Applied));
+    assert_eq!(model.selection_paths(), ["a.rs", "c.rs"]);
+    model.toggle_group(WorkingGroup::Unstaged);
+    assert_eq!(model.selection_paths(), ["c.rs"]);
+}
+
+#[test]
+fn three_selected_files_are_staged_in_one_operation() {
+    let mut model = loaded(
+        ["a.rs", "b.rs", "c[1].rs"]
+            .map(|path| entry(path, WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified))
+            .into(),
+    );
+    model.mark_all();
+    let plan = model.move_selected(WorkingGroup::Unstaged).expect("plan");
+    assert_eq!(
+        paths(&plan),
+        [(true, ":(literal)a.rs,:(literal)b.rs,:(literal)c[1].rs".to_owned())]
+    );
+}
+
+#[test]
+fn a_branch_without_commits_keeps_its_name_and_says_so_beside_it() {
+    let chip = HeadChip {
+        color: 0,
+        id: String::new(),
+        name: "master".to_owned(),
+        tracking: None,
+        changes: Some(0),
+        unborn: true,
+    };
+    assert_eq!(chip.name, "master");
+    assert_eq!(chip.status(), copy::HISTORY_EMPTY);
+    assert_eq!(chip.label(), copy::unborn_branch_label("master"));
 }

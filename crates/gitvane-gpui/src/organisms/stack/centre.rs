@@ -10,13 +10,13 @@ use super::table::branch_table;
 use super::{StackCards, StackHandler, StackTree};
 use crate::atoms::{
     ButtonKind, IconName, action_click, action_press, clamped_text, meta_text, muted_text,
-    scroll_column, secondary_button,
+    scroll_column, secondary_button, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
     STACK_ALERT_PREVIEW_ID, STACK_ALERT_SELECTOR, STACK_APPLY_ID, STACK_CENTRE_COLUMN_ID,
     STACK_CENTRE_SELECTOR, STACK_CHECK_UPSTREAM_ID, STACK_CONTINUE_LAND_ID, STACK_DISCARD_ID,
-    STACK_EMPTY_SELECTOR, STACK_IMPORT_ID, STACK_LAND_ID, STACK_MENU_ID,
+    STACK_DRAFT_ID, STACK_EMPTY_SELECTOR, STACK_IMPORT_ID, STACK_LAND_ID, STACK_MENU_ID,
     STACK_MERGE_MATCHED_SELECTOR, STACK_MERGE_UNMATCHED_SELECTOR, STACK_NAME_ID,
     STACK_NO_SELECTION_SELECTOR, STACK_PLAN_ENTRY_ID, STACK_PREVIEW_ID,
     STACK_PREVIEW_SUBMISSION_ID, STACK_PROVENANCE_SELECTOR, STACK_RENAME_ID, STACK_RESTACK_ID,
@@ -202,6 +202,15 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
                 copy::STACK_ACTION_STOP_LANDING,
                 action_press(on_action, StackAction::StopLanding),
             )
+        }))
+        .children(sections.can_submit.then(|| {
+            layout::inline(layout::COMPACT)
+                .child(toggle(
+                    STACK_DRAFT_ID,
+                    sections.draft,
+                    Some(Box::new(action_click(on_action, StackAction::ToggleDraft))),
+                ))
+                .child(muted_text(copy::NEW_PR_DRAFT))
         }))
         .children((sections.can_apply || sections.can_submit).then(|| {
             secondary_button(

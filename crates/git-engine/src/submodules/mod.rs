@@ -1672,9 +1672,11 @@ fn canonical_workdir(repository: &Repository) -> Result<PathBuf, Error> {
     let workdir = repository
         .workdir()
         .ok_or_else(|| Error::Validation { reason: NO_WORKDIR_REASON.to_string() })?;
-    workdir
-        .canonicalize()
-        .map_err(|error| Error::Validation { reason: format!("{CANONICAL_ROOT_REASON}: {error}") })
+    workdir.canonicalize().map_err(|error| Error::Repo {
+        operation: CANONICAL_ROOT_REASON,
+        path: None,
+        detail: error.to_string(),
+    })
 }
 
 fn discover<'repo>(

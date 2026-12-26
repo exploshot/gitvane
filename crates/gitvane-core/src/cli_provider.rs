@@ -24,6 +24,7 @@ use store::{
     ProviderRepositoryRecord, PullRequestSyncScope, RecordId, SqlStore,
 };
 
+use crate::new_pull_request::{PullRequestRequests, send_requests};
 use crate::provider_accounts::session_dependencies;
 use crate::provider_adapter::{
     self, Adapter, AdapterCredential, ReviewPresence, ReviewSubmission, SessionDependencies,
@@ -32,8 +33,8 @@ use crate::provider_commands::{map_linked_repository, persist_repository_rename,
 use crate::pull_requests::{get_pull_request_details_impl, list_cached_pull_requests_impl};
 use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
 use crate::review_drafts::{
-    ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture,
-    reconcile_review_draft_submission_impl, save_review_draft_impl, submit_review_draft_impl,
+    ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture, follow_recorded_head,
+    reconcile_review_draft_submission_impl, save_review_draft_impl, submit_review_draft_on_file,
 };
 
 const ACCOUNT_NOT_LINKED: &str = "no provider account is linked to this repository";
@@ -53,6 +54,7 @@ const DRAFT_REPOSITORY_MISMATCH: &str = "review draft belongs to another reposit
 const DRAFT_NOT_FOUND: &str = "review draft was not found";
 const DRAFT_COMMENT_NOT_FOUND: &str = "draft comment was not found in this review draft";
 const NO_DEFAULT_BRANCH: &str = "the provider repository reports no default branch";
+const READ_ONLY_REQUESTS: &str = "the account may not set reviewers or labels";
 const CREATED_PULL_REQUEST_MISMATCH: &str =
     "the provider created a pull request that does not match the request";
 const PULL_REQUEST_NOT_IN_REPOSITORY: &str = "pull request is not in this repository";
@@ -414,6 +416,21 @@ impl LinkedAccount {
         summary.default_branch.ok_or_else(|| invalid(NO_DEFAULT_BRANCH))
     }
 
+    pub(crate) async fn request_for(
+        &self,
+        sql: &SqlStore,
+        connection: &HeadlessConnection,
+        number: u64,
+        head: &str,
+        requests: &PullRequestRequests,
+    ) -> Result<()> {
+        if !connection.can_review {
+            return Err(Error::Validation { reason: READ_ONLY_REQUESTS.to_owned() });
+        }
+        let identity = self.repository_identity(sql, connection).await?;
+        send_requests(&connection.adapter, &identity, number, head, requests).await
+    }
+
     pub async fn create_pull_request(
         &self,
         sql: &SqlStore,
@@ -475,6 +492,7 @@ impl LinkedAccount {
         sql: &SqlStore,
         common_git_dir: &Path,
         request: SubmitReviewDraftRequest,
+        on_file: &[String],
     ) -> Result<SubmitReviewDraftReceipt> {
         let cached = self.cached_repository(sql).await?;
         if request.repository.remote_id != cached.remote_repository_id
@@ -484,7 +502,8 @@ impl LinkedAccount {
         }
         require_draft_for_checkout_impl(sql, common_git_dir, &request.review_draft_id).await?;
         connection.adapter.verify_connection().await?;
-        submit_review_draft_impl(sql, connection, &SystemClock, request).await
+        follow_recorded_head(sql, &SystemClock, &request.review_draft_id).await?;
+        submit_review_draft_on_file(sql, connection, &SystemClock, request, on_file).await
     }
 
     pub async fn reconcile_draft(

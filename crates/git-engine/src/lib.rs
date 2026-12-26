@@ -110,6 +110,7 @@ mod push_target;
 mod rebase;
 mod ref_ledger;
 mod ref_prefixes;
+mod remote_address;
 mod remote_guard;
 mod remotes;
 mod repository;
@@ -376,6 +377,7 @@ pub use rebase::{
     parse_rebase_plan, rebase_availability,
 };
 pub use ref_write::{delete_ref, review_branches, set_ref};
+pub use remote_address::remote_login;
 pub use remote_guard::{is_scp_like_remote_url, validated_fetch_refspec};
 pub use remotes::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushDecision,
@@ -435,7 +437,8 @@ pub use stack_submission::{
     verify_submission_preview_is_current_for_creation,
 };
 pub use staging::{
-    discard_hunk, ignore_file, restore_paths, stage_file, stage_hunk, unstage_file, unstage_hunk,
+    discard_hunk, ignore_file, ignore_paths, restore_paths, stage_file, stage_hunk, unstage_file,
+    unstage_hunk,
 };
 pub use stash::{
     StashShowConfig, apply_stash, drop_stash, list_stashes, pop_stash, save_stash,
@@ -541,7 +544,7 @@ pub use anchor_source::{
 mod review_anchor;
 pub use review_anchor::{
     AnchorReconciliationRequest, AnchorRequest, MAX_ANCHOR_SPAN_LINES, MAX_REVISION_LINES,
-    RevisionText, build_anchor, reconcile_anchor,
+    RevisionText, build_anchor, carry_anchor, reconcile_anchor,
 };
 
 mod stack_graph;

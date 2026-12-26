@@ -120,10 +120,21 @@ pub fn agent_access_body(
 ) -> Div {
     let content = layout::column(layout::NORMAL).p_3().children(sentence.map(muted_text)).children(
         options.iter().map(|option| {
+            let on_this_computer =
+                option.answer == StartAnswer::Access(RepositoryAgentChoice::OnThisComputer);
+            let detail = match (on_this_computer, option.detail.is_empty()) {
+                (true, _) => Some(SharedString::from(format!(
+                    "{} {}",
+                    option.detail,
+                    copy::AGENT_ACCESS_HOST_TERMINAL_NOTE
+                ))),
+                (false, true) => None,
+                (false, false) => Some(SharedString::from(option.detail)),
+            };
             radio_row(
                 option.id.into(),
                 option.label,
-                (!option.detail.is_empty()).then(|| SharedString::from(option.detail)),
+                detail,
                 picked == Some(option.answer),
                 Box::new(action_click(on_pick, option.answer)),
             )

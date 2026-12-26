@@ -5,6 +5,7 @@ mod loading;
 mod rendering;
 
 use super::pull_request_preview::PreviewPreflightRefreshed;
+use super::pull_request_text::{PullRequestTextEditor, PullRequestTextHost};
 use crate::molecules::content_layout as layout;
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -55,14 +56,14 @@ use crate::model::{
     BlameCommit, BlameModel, CanvasBounds, CardTarget, CheckLog, CiInsightsBody, CommentRef,
     CommentTarget, CommitCard, ComposerSurface, ConstellationSession, DependencyInsightsModel,
     DependencySettled, DiffEffect, DiffLayout, DiffModel, DraftComposer, DraftRecoveryAction,
-    InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange, LoadedReview, LogSubject,
-    MarkChange, OwnershipEffect, OwnershipGapsModel, PendingRow, PreviewFile, PreviewRuntimeState,
-    ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
-    PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewCheck,
-    ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewRuns, ReviewSideTab,
-    ReviewStackNav, ReviewTarget, ReviewVerdict, SharedReviewFeed, SplitDrag, SplitSide,
-    StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, UnsavedWork,
-    WriteKey, canvas_centre, failure_detail, files_failure_reportable, node_file,
+    HeldComposes, InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange, LoadedReview,
+    LogSubject, MarkChange, OwnershipEffect, OwnershipGapsModel, PendingRow, PreviewFile,
+    PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect,
+    PullRequestBarState, PullRequestBarView, PullRequestCommand, RangeGesture, RangeSource, Rect,
+    ReviewCheck, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewPanes, ReviewRuns,
+    ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SharedReviewFeed, SplitDrag,
+    SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite,
+    UnsavedWork, WriteKey, canvas_centre, failure_detail, files_failure_reportable, node_file,
     ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
     split_status_diagnostics, thread_slot,
 };
@@ -140,6 +141,8 @@ enum Advance {
 pub enum ReviewEvent {
     Closed,
     Cleared,
+    Kept,
+    Discarded,
     OpenRepository,
     OpenReview(ReviewTarget),
     StepReview(ReviewTarget),
@@ -185,11 +188,14 @@ pub struct ReviewView {
     model: ProviderReviewModel,
     drafts: ReviewDrafts,
     thread_compose: Option<ThreadCompose>,
+    held_composes: HeldComposes,
     confirming_pending_delete: bool,
     confirming_discard: bool,
+    text_editor: PullRequestTextEditor,
     leaving: bool,
     threads_writing: HashSet<WriteKey>,
     scroll: ScrollHandle,
+    submit_scroll: ScrollHandle,
     pending_jump: Option<PendingJump>,
     tree_scroll: ScrollHandle,
     side_list: ListState,
@@ -295,6 +301,20 @@ impl EventEmitter<ReviewEvent> for ReviewView {}
 
 tracked_view!(ReviewView);
 
+impl PullRequestTextHost for ReviewView {
+    fn text_editor(&mut self) -> &mut PullRequestTextEditor {
+        &mut self.text_editor
+    }
+
+    fn text_jobs(&self) -> (Entity<BackgroundJobs>, Entity<MessageCentre>) {
+        (self.jobs.clone(), self.messages.clone())
+    }
+
+    fn text_saved(&mut self, cx: &mut Context<Self>) {
+        self.refresh(cx);
+    }
+}
+
 impl ReviewView {
     pub fn new(
         runtime: RepositoryRuntime,
@@ -325,11 +345,14 @@ impl ReviewView {
             model: ProviderReviewModel::new(target),
             drafts: ReviewDrafts::default(),
             thread_compose: None,
+            held_composes: HeldComposes::default(),
             confirming_pending_delete: false,
             confirming_discard: false,
+            text_editor: PullRequestTextEditor::new(cx),
             leaving: false,
             threads_writing: HashSet::new(),
             scroll: ScrollHandle::new(),
+            submit_scroll: ScrollHandle::new(),
             pending_jump: None,
             tree_scroll: ScrollHandle::new(),
             side_list: ListState::new(0, ListAlignment::Top, px(theme::LIST_OVERDRAW_PX))
@@ -1826,14 +1849,23 @@ impl ReviewView {
                 {
                     self.keep_draft_composer(cx);
                     self.model.form_mut().open(verdict);
+                    self.load_drafts(cx);
                 }
             }
             ReviewAction::SubmitReview => {
                 if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx) {
+                    let behind =
+                        self.current_head().is_some_and(|head| self.drafts.needs_placing(&head));
                     self.submit(cx);
+                    if behind {
+                        self.refresh(cx);
+                    }
                 }
             }
             ReviewAction::CancelSubmit => self.model.form_mut().close(),
+            ReviewAction::DismissReviewDialog => self.dismiss_review_dialog(cx),
+            ReviewAction::DismissDraftComment => self.dismiss_draft_composer(cx),
+            ReviewAction::DismissDraftEdit => self.drafts.hold_inline_edit(),
             ReviewAction::TypeBody(body) => self.type_body(body),
             ReviewAction::InsertSuggestion => self.insert_suggestion(cx),
             ReviewAction::Thread(intent) => self.thread_intent(intent, cx),
@@ -1875,8 +1907,15 @@ impl ReviewView {
                 self.model.cancel_rerun_confirm();
             }
             ReviewAction::SaveDraftComment => self.save_draft_comment(false, cx),
-            ReviewAction::DiscardUnsentText => self.discard_unsent_text(cx),
-            ReviewAction::KeepUnsentText => self.confirming_discard = false,
+            ReviewAction::DiscardUnsentText => {
+                self.confirming_discard = false;
+                cx.emit(ReviewEvent::Discarded);
+                cx.notify();
+            }
+            ReviewAction::KeepUnsentText => {
+                self.confirming_discard = false;
+                cx.emit(ReviewEvent::Kept);
+            }
             ReviewAction::CommentNow => self.comment_now(cx),
             ReviewAction::OpenConversationComment => {
                 self.open_thread_compose(Ok((ThreadComposeKind::Conversation, String::new())), cx)
@@ -1904,6 +1943,7 @@ impl ReviewView {
             ReviewAction::TypeDraftEdit(buffer) => self.drafts.set_inline_buffer(buffer),
             ReviewAction::CancelDraftEdit => self.drafts.cancel_inline_edit(),
             ReviewAction::DeleteDraftComment(index) => self.delete_draft_comment(index, cx),
+            ReviewAction::ToggleDraftOnFile(index) => self.drafts.toggle_on_file(index),
             ReviewAction::RecoverDraft(action) => self.recover_draft(action, cx),
             ReviewAction::ToggleNode => {
                 if let Some(unit) = self.constellation.selected() {

@@ -231,6 +231,15 @@ impl Adapter {
             draft: bool,
         ) -> Result<domain::WriteOutcome<domain::ChangeRequest>, Error> => create_change_request;
 
+        async fn create_fork_change_request(
+            repository: &identity::RepositoryIdentity,
+            head: (&identity::RepositoryIdentity, &str),
+            target_branch: &str,
+            title: &str,
+            body: &str,
+            draft: bool,
+        ) -> Result<domain::WriteOutcome<domain::ChangeRequest>, Error> => create_fork_change_request;
+
         async fn pull_request_action(
             repository: &identity::RepositoryIdentity,
             number: u64,
@@ -240,6 +249,10 @@ impl Adapter {
     }
 
     forward_async_adapter_methods_via_forgejo_rest! {
+        async fn repository_labels(
+            repository: &identity::RepositoryIdentity,
+        ) -> Result<Vec<String>, Error> => repository_labels;
+
         async fn issue(
             repository: &identity::RepositoryIdentity,
             number: u64,
@@ -295,6 +308,12 @@ impl Adapter {
             repository: &identity::RepositoryIdentity,
             cursor: PageCursor,
         ) -> Result<Page<domain::ChangeRequest>, Error> => list_change_requests;
+
+        async fn requests_from(
+            repository: &identity::RepositoryIdentity,
+            head: (&str, &str),
+            cursor: PageCursor,
+        ) -> Result<Page<domain::ChangeRequest>, Error> => list_change_requests_from;
 
         async fn requests_all(
             repository: &identity::RepositoryIdentity,
@@ -1406,6 +1425,7 @@ pub async fn submit_review(
 
 pub struct NewPullRequest {
     pub source: String,
+    pub fork: Option<ProviderRepository>,
     pub target: String,
     pub title: String,
     pub body: String,
@@ -1417,20 +1437,37 @@ pub async fn open_pull_request(
     can_write: bool,
     repository: &ProviderRepository,
     new: &NewPullRequest,
-) -> Result<bool, Error> {
+) -> Result<Option<u64>, Error> {
     if !can_write {
         return Err(invalid(READ_ONLY_OAUTH));
     }
     let repository = repository_identity(adapter.scope(), repository)?;
-    let NewPullRequest { source, target, title, body, draft } = new;
-    let outcome =
-        adapter.create_change_request(&repository, source, target, title, body, *draft).await?;
+    let NewPullRequest { source, fork, target, title, body, draft } = new;
+    let fork = fork.as_ref().map(|fork| repository_identity(adapter.scope(), fork)).transpose()?;
+    let outcome = match &fork {
+        Some(fork) => {
+            adapter
+                .create_fork_change_request(
+                    &repository,
+                    (fork, source),
+                    target,
+                    title,
+                    body,
+                    *draft,
+                )
+                .await?
+        }
+        None => {
+            adapter.create_change_request(&repository, source, target, title, body, *draft).await?
+        }
+    };
     Ok(match outcome {
         domain::WriteOutcome::Confirmed(created)
         | domain::WriteOutcome::ConfirmedWithFault { value: created, .. } => {
-            created.source.ref_name == *source && created.target.ref_name == *target
+            (created.source.ref_name == *source && created.target.ref_name == *target)
+                .then_some(created.number)
         }
-        domain::WriteOutcome::Uncertain { .. } => false,
+        domain::WriteOutcome::Uncertain { .. } => None,
     })
 }
 

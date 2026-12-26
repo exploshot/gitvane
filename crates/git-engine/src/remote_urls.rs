@@ -31,8 +31,10 @@ pub(super) const REPOSITORY_ENVIRONMENT: [&str; 14] = [
     "GIT_SHALLOW_FILE",
 ];
 pub(super) const NO_SUCH_REMOTE: &str = "no such remote";
-const MULTIPLE_PUSH_URLS_UNSUPPORTED: &str = "SSH push has multiple configured push URLs";
-const SSH_REMOTE_URL_INVALID: &str = "SSH remote URL configuration is invalid";
+const MULTIPLE_PUSH_URLS_UNSUPPORTED: &str =
+    "this remote has several push URLs; keep one in the remote settings to push over SSH";
+const SSH_REMOTE_URL_INVALID: &str =
+    "the SSH address of this remote is invalid; correct it in the remote settings";
 
 pub(crate) fn is_ssh(url: &str) -> Result<bool, Error> {
     Ok(!is_filesystem_url(url) && RemoteIdentity::parse(url)?.scheme() == RemoteScheme::Ssh)

@@ -1,6 +1,7 @@
 mod rendering;
 mod source_dialog;
 mod tabs;
+mod terminal;
 
 mod account_watch;
 mod lfs_questions;
@@ -17,21 +18,24 @@ use std::sync::Arc;
 use git_engine::RepositoryWatchImpact;
 use gitvane_core::app_update::RELEASE_TAG;
 use gitvane_core::remote_repository_events::RepositoryEvents;
+use gitvane_terminal::{FindDirection, GridSize, Session, TerminalLinkKind, TerminalPalette};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AsyncApp, ClickEvent, Context, Entity, EntityId, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Point, Render, ScrollHandle, SharedString,
-    StyleRefinement, Subscription, WeakEntity, Window, div, px, rgb,
+    AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EntityId, FocusHandle, Focusable,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Point, Render,
+    ScrollHandle, SharedString, Stateful, StyleRefinement, Subscription, WeakEntity, Window, div,
+    px, rgb,
 };
 use providers::avatar::AvatarFetcher;
 
 use gpui_component::input::{MoveDown, MoveUp};
 
-use crate::atoms::{ActionHandler, FocusRing, SearchInput};
+use crate::atoms::{ActionHandler, FocusRing, SearchInput, split_pane_handle};
 use crate::avatar_images;
 use crate::copy;
 use crate::element_ids::{
     KEY_ESCAPE, SHELL_STAGE_SELECTOR, TAB_RESTORING_BODY_ID, TAB_UNAVAILABLE_BODY_ID,
+    TERMINAL_PANEL_SELECTOR, TERMINAL_RESIZE_HANDLE_ID,
 };
 use crate::jobs::{JobTracking, spawn_tracked_with, track};
 use crate::managed::ManagedBackend;
@@ -46,19 +50,22 @@ use crate::model::{
     RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes,
     ReviewSideTab, ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind,
     SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField,
-    SourceForm, SourceKind, SourceState, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus,
-    TaskBase, UnsavedWork, WizardStep, default_clone_folder, local_listing_error,
-    repository_display, unavailable_line, unavailable_reason, without_credentials,
+    SourceForm, SourceKind, SourceState, SplitDrag, SplitSide, TabDrag, TabEntry, TabKey, TabModel,
+    TabRect, TabStatus, TaskBase, TerminalEndReason, TerminalOpenRequest, TerminalPanelAction,
+    TerminalTab, TerminalTabId, TerminalTabStatus, TerminalTabs, UnsavedWork, WizardStep,
+    default_clone_folder, is_browsable, local_listing_error, repository_display,
+    terminal_palette_colors, unavailable_line, unavailable_reason, without_credentials,
 };
 use crate::molecules::{
-    FocusTrap, IssueClick, WindowControlHandler, backdrop, dismissable_overlay,
+    DialogFocus, FocusTrap, IssueClick, WindowControlHandler, backdrop, dismissable_overlay,
     perform_window_control, window_layer, window_resize_edges,
 };
-use crate::organisms::unsent_confirmation;
 use crate::organisms::{
     CheckoutQuestion, LfsConsent, PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab,
     ReviewAction, TabPressHandler, TabScroll, TabStrip, command_palette, icon_rail,
-    repository_recovery, shortcuts_modal, source_dialog, tab_strip,
+    leaving_confirmation, repository_recovery, shortcuts_modal, source_dialog, tab_strip,
+    terminal_busy_confirmation, terminal_end_message, terminal_paste_confirmation,
+    terminal_search_bar, terminal_tab_bar,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::pull_requests::blocked_credential;
@@ -77,8 +84,8 @@ use crate::shortcuts::{
     ReviewRequestChanges, ReviewShortcutHelp, ReviewShowConstellation, ReviewShowFiles,
     ReviewSubmit, ReviewToggleCheckWrap, ReviewToggleNode, ReviewToggleTree, ShortcutRegistry,
     ShowAgents, ShowPullRequests, ShowRepository, StageSelected, TEXT_FIELD_CONTEXT,
-    TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
-    rebind_keys,
+    TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, ToggleTerminal, ToggleTerminalPanel,
+    UnstageSelected, ZoomIn, ZoomOut, ZoomReset, rebind_keys,
 };
 use crate::theme;
 use crate::views::{
@@ -87,9 +94,10 @@ use crate::views::{
     DashboardEvent, DashboardView, FeedbackView, ForgeCloneEvent, ForgeCloneView,
     ForgeWizardRequested, IssueRequested, LocalPullRequestRequested, MultiplanReviewRequested,
     OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged, PullRequestPanel,
-    RepositoryActionRequested, RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent,
-    ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView,
-    SpaceSettingsRequested, SpacesView, StatusFooter,
+    PullRequestsSynced, RepositoryActionRequested, RepositoryEvent, RepositoryHeader,
+    RepositoryView, ReviewEvent, ReviewRequested, ReviewView, SettingsApplied, SettingsClosed,
+    SettingsView, SpaceSettingsRequested, SpacesView, StatusFooter, TerminalFooterSummary,
+    TerminalPasteRequest, TerminalView, TerminalViewEvent,
 };
 use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
@@ -127,6 +135,11 @@ enum Leaving {
     Review(TabKey),
     Step(TabKey, Box<ReviewTarget>),
     Quit,
+}
+
+struct PendingLeave {
+    target: Leaving,
+    given_up: Vec<EntityId>,
 }
 
 enum TabContent {
@@ -255,7 +268,7 @@ pub struct AppShell {
     foreign_active: Option<String>,
     last_repository: Option<PathBuf>,
     review_origins: HashMap<TabKey, ReviewOrigin>,
-    leaving: Option<Leaving>,
+    leaving: Option<PendingLeave>,
     asking_before_quit: bool,
     clone_address: String,
     review_panes: Entity<ReviewPanes>,
@@ -277,6 +290,7 @@ pub struct AppShell {
     return_to_clone: bool,
     sessions_error_reported: bool,
     feedback: Entity<FeedbackView>,
+    pending_feedback_capture_arm: bool,
     clone_target_focus: FocusRing,
     source_focus: FocusHandle,
     focus_source: bool,
@@ -288,6 +302,7 @@ pub struct AppShell {
     focus_agents: bool,
     tab_agents: Option<(PathBuf, usize)>,
     run_states: Vec<(AgentRunId, &'static str)>,
+    terminal_host_agent: Option<PathBuf>,
     store: Option<Arc<SqlStore>>,
     backend: Option<ManagedBackend>,
     account_watch: Option<gpui::Task<()>>,
@@ -300,6 +315,7 @@ pub struct AppShell {
     palette_ranking: Option<gpui::Task<()>>,
     palette_debounce: Option<gpui::Task<()>>,
     palette_watch: Vec<gpui::Subscription>,
+    terminal: terminal::TerminalPanelState,
     lfs_questions: Vec<CheckoutQuestion>,
     lfs_consent: Option<LfsConsent<CheckoutQuestion>>,
     remote_lfs_fills: HashMap<PathBuf, lfs_questions::WaitingRemoteLfs>,
@@ -386,6 +402,7 @@ impl AppShell {
             return_to_clone: false,
             sessions_error_reported: false,
             feedback,
+            pending_feedback_capture_arm: false,
             clone_target_focus: FocusRing::default(),
             source_focus: cx.focus_handle(),
             focus_source: false,
@@ -397,6 +414,7 @@ impl AppShell {
             focus_agents: false,
             tab_agents: None,
             run_states: Vec::new(),
+            terminal_host_agent: None,
             store: None,
             backend: None,
             account_watch: None,
@@ -409,6 +427,7 @@ impl AppShell {
             palette_ranking: None,
             palette_debounce: None,
             palette_watch: Vec::new(),
+            terminal: terminal::TerminalPanelState::new(cx),
             lfs_questions: Vec::new(),
             lfs_consent: None,
             remote_lfs_fills: HashMap::new(),
@@ -462,6 +481,12 @@ impl AppShell {
             cx.subscribe(&panel, |this, _, _: &AccountsRestored, cx| {
                 this.relink_open_repositories(cx);
                 this.reload_unavailable_reviews(cx);
+            })
+            .detach();
+            cx.subscribe(&panel, |this, _, _: &PullRequestsSynced, cx| {
+                for view in this.tabs.tabs().iter().filter_map(OpenRepository::review) {
+                    view.update(cx, |view, cx| view.pull_requests_synced(cx));
+                }
             })
             .detach();
             cx.subscribe(&panel, |this, _, _: &OfflineStateChanged, cx| {
@@ -524,6 +549,7 @@ impl AppShell {
         }
         self.first_run_wizard(&runtime, cx);
         self.repository_runtime = Some(runtime);
+        self.load_terminal_panel_height(cx);
         self
     }
 
@@ -770,6 +796,11 @@ impl AppShell {
                 this.tab_agents = running;
                 cx.notify();
             }
+            let host_agent = agents.read(cx).host_run_active();
+            if this.terminal_host_agent != host_agent {
+                this.terminal_host_agent = host_agent;
+                cx.notify();
+            }
             let runs = agents.read(cx).run_rows();
             if let SourceState::Ready(rows) = &runs {
                 let states = rows.iter().map(|row| (row.id, row.state_label)).collect();
@@ -851,6 +882,14 @@ impl AppShell {
         if let Some(settings) = self.stored_settings(cx) {
             self.apply_footer_settings(&settings, cx);
         }
+        cx.observe(&self.feedback, |this, feedback, cx| {
+            let open = feedback.read(cx).is_open();
+            this.set_terminal_redacted(open, cx);
+            if open && feedback.update(cx, |feedback, _| feedback.take_capture_wanted()) {
+                this.pending_feedback_capture_arm = true;
+            }
+        })
+        .detach();
         self
     }
 
@@ -915,11 +954,22 @@ impl AppShell {
     }
 
     fn close_review(&mut self, key: &TabKey, cx: &mut Context<Self>) {
+        self.close_review_leaving(key, Vec::new(), cx);
+    }
+
+    fn close_review_leaving(
+        &mut self,
+        key: &TabKey,
+        given_up: Vec<EntityId>,
+        cx: &mut Context<Self>,
+    ) {
         let origin = self.review_origins.remove(key);
-        self.close_tab_for(key, cx);
+        self.close_tab_for(key, given_up, cx);
         if self.tabs.index_of(key).is_some() {
             self.review_origins.extend(origin.map(|origin| (key.clone(), origin)));
-            self.leaving = Some(Leaving::Review(key.clone()));
+            if let Some(pending) = &mut self.leaving {
+                pending.target = Leaving::Review(key.clone());
+            }
             return;
         }
         match origin {
@@ -1067,6 +1117,12 @@ impl AppShell {
             Err(error) => return self.report(copy::SETTINGS_APPLY_FAILED, error, cx),
         };
         theme::apply(&settings.appearance, cx);
+        self.refresh_terminal_palette(cx);
+        self.refresh_terminal_font_size(cx);
+        self.set_terminal_ask_before_multiline_paste(
+            settings.general.ask_before_multiline_paste,
+            cx,
+        );
         self.apply_footer_settings(&settings, cx);
         self.last_clone_folder = settings.clone_folder.clone();
         let registry = ShortcutRegistry::with_overrides(Platform::current(), &settings.keyboard);
@@ -1137,6 +1193,7 @@ impl AppShell {
             Some(reason) => reason.to_owned(),
             None => error.to_string(),
         };
+        let summary = crate::messages::failure_headline(summary, &error);
         self.messages.update(cx, |messages, cx| messages.push(summary, Some(detail), cx));
     }
 
@@ -1221,7 +1278,9 @@ impl AppShell {
         let event_key = key.clone();
         cx.subscribe(&view, move |this, review, event: &ReviewEvent, cx| match event {
             ReviewEvent::Closed => this.close_review(&event_key, cx),
-            ReviewEvent::Cleared => this.resume_leaving(cx),
+            ReviewEvent::Cleared => this.resume_leaving(None, cx),
+            ReviewEvent::Discarded => this.resume_leaving(Some(review.entity_id()), cx),
+            ReviewEvent::Kept => this.leaving = None,
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
             ReviewEvent::ShowRepository(repository) => this.show_repository(repository, cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
@@ -1281,10 +1340,21 @@ impl AppShell {
     }
 
     fn step_review(&mut self, from: &TabKey, target: ReviewTarget, cx: &mut Context<Self>) {
+        self.step_review_leaving(from, target, Vec::new(), cx);
+    }
+
+    fn step_review_leaving(
+        &mut self,
+        from: &TabKey,
+        target: ReviewTarget,
+        given_up: Vec<EntityId>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(index) = self.tabs.index_of(from)
-            && self.keeps_open_work(index, cx)
+            && self.keeps_open_work(index, &given_up, cx)
         {
-            self.leaving = Some(Leaving::Step(from.clone(), Box::new(target)));
+            let target = Leaving::Step(from.clone(), Box::new(target));
+            self.leaving = Some(PendingLeave { target, given_up });
             return;
         }
         let next = TabKey::Review(target.key());
@@ -1304,7 +1374,7 @@ impl AppShell {
         if let Some(origin) = self.review_origins.remove(from) {
             self.review_origins.insert(next, origin);
         }
-        self.close_tab_for(from, cx);
+        self.close_tab_for(from, given_up, cx);
     }
 
     fn preview_review(
@@ -1741,6 +1811,11 @@ impl AppShell {
             settings.update(cx, |settings, cx| settings.leave(cx));
         }
         self.sync_dashboard_refresh(cx);
+        let active = self.repository_view().map(|view| view.entity_id());
+        for view in self.open_repository_views() {
+            let background = Some(view.entity_id()) != active;
+            view.update(cx, |view, cx| view.set_background(background, cx));
+        }
         self.focus_settings = self.navigation.page() == ShellPage::Settings;
         self.focus_agents = self.navigation.page() == ShellPage::Agents;
         if let Some(agents) = &self.agents {
@@ -1826,7 +1901,9 @@ impl AppShell {
                 this.dashboard.read(cx).refresh_path(watched.display().to_string())
             }
             RepositoryEvent::Pushed(pushed) => this.follow_push(pushed.clone(), cx),
-            RepositoryEvent::Cleared => this.resume_leaving(cx),
+            RepositoryEvent::Cleared => this.resume_leaving(None, cx),
+            RepositoryEvent::Discarded => this.resume_leaving(Some(view.entity_id()), cx),
+            RepositoryEvent::Kept => this.leaving = None,
         })
         .detach();
         view

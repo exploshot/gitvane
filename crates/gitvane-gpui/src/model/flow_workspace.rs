@@ -39,9 +39,23 @@ pub struct FlowRunForm {
     target_branch: String,
     plan: String,
     repository: Option<PathBuf>,
+    typed: bool,
 }
 
 impl FlowRunForm {
+    pub fn holds_text(&self) -> bool {
+        self.typed
+            && [&self.title, &self.brief, &self.plan].iter().any(|text| !text.trim().is_empty())
+    }
+
+    pub fn discard(&mut self) {
+        self.close();
+        self.typed = false;
+        self.title.clear();
+        self.brief.clear();
+        self.plan.clear();
+    }
+
     pub fn is_open(&self) -> bool {
         self.open
     }
@@ -62,6 +76,7 @@ impl FlowRunForm {
         }
         self.repository = Some(draft.repository);
         self.open = true;
+        self.typed = false;
     }
 
     pub fn close(&mut self) {
@@ -83,6 +98,7 @@ impl FlowRunForm {
     }
 
     pub fn set_text(&mut self, field: RunField, text: String) {
+        self.typed |= field != RunField::TargetBranch;
         match field {
             RunField::Title => self.title = text,
             RunField::Brief => self.brief = text,

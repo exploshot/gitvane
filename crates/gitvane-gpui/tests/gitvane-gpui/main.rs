@@ -4,6 +4,8 @@ mod account_watch;
 mod agent_marks;
 #[path = "../agent_run_history.rs"]
 mod agent_run_history;
+#[path = "../agent_runs_host_running.rs"]
+mod agent_runs_host_running;
 #[path = "../agent_start_question.rs"]
 mod agent_start_question;
 #[path = "../agent_threads.rs"]
@@ -36,6 +38,8 @@ mod commit_composer_layout;
 mod commit_detail;
 #[path = "../commit_graph.rs"]
 mod commit_graph;
+#[path = "../commit_range_keys.rs"]
+mod commit_range_keys;
 #[path = "../commit_suggestion.rs"]
 mod commit_suggestion;
 #[path = "../compare_files_window.rs"]
@@ -135,6 +139,8 @@ mod network_startup;
 const NETWORK_STARTUP_BINARY: &str = env!("CARGO_BIN_EXE_gitvane-gpui");
 #[path = "../operations.rs"]
 mod operations;
+#[path = "../paste_wrap.rs"]
+mod paste_wrap;
 #[path = "../preview_page.rs"]
 mod preview_page;
 #[path = "../provider_card.rs"]
@@ -237,6 +243,16 @@ mod switch_dialog;
 mod system_notification_text;
 #[path = "../tab_model.rs"]
 mod tab_model;
+#[path = "../terminal_canvas.rs"]
+mod terminal_canvas;
+#[path = "../terminal_colors.rs"]
+mod terminal_colors;
+#[path = "../terminal_multiline_paste_setting.rs"]
+mod terminal_multiline_paste_setting;
+#[path = "../terminal_panel.rs"]
+mod terminal_panel;
+#[path = "../terminal_tabs.rs"]
+mod terminal_tabs;
 #[path = "../triage_l3715.rs"]
 mod triage_l3715;
 #[path = "../uasset_preview.rs"]

@@ -58,6 +58,7 @@ impl ReviewView {
                             view.sync_blame(cx);
                             view.constellation.set_drawable(HashSet::new());
                             view.absorb_files(0, cx);
+                            view.settle_drafts_if_behind(cx);
                             view.reconcile_constellation_head(cx);
                             view.load_comments(generation, cx);
                             view.load_review_marks(false, cx);
@@ -139,23 +140,54 @@ impl ReviewView {
         }
     }
 
-    fn load_drafts(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn pull_requests_synced(&mut self, cx: &mut Context<Self>) {
+        if self.drafts.count() > 0 && !self.drafts.inline_open() {
+            self.load_drafts(cx);
+        }
+    }
+
+    fn report_lost_edit(&mut self, text: String, cx: &mut Context<Self>) {
+        let reason = format!("{}: {text}", copy::REVIEW_DRAFT_EDIT_GONE);
+        self.report(copy::REVIEW_DRAFT_EDIT_DROPPED, &Error::Validation { reason }, cx);
+    }
+
+    fn settle_drafts_if_behind(&mut self, cx: &mut Context<Self>) {
+        if self.current_head().is_some_and(|head| self.drafts.needs_placing(&head)) {
+            self.load_drafts(cx);
+        }
+    }
+
+    pub(super) fn load_drafts(&mut self, cx: &mut Context<Self>) {
         let Some(generation) = self.drafts.begin_load() else {
             return;
         };
-        let loading = self.runtime.load_review_drafts(self.model.target().workspace_review());
+        let review = self.model.target().workspace_review();
+        let loading = self.runtime.load_review_drafts(review, self.current_head());
         self.spawn_tracked(
             copy::JOB_LOADING_REVIEW_DRAFTS,
             loading,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(snapshot) => match view.drafts.apply(generation, snapshot) {
-                    Ok(()) => view.drafts_changed(),
-                    Err(error) => {
-                        view.drafts.fail(generation);
-                        view.report(copy::REVIEW_DRAFT_MARKS_FAILED, &error, cx);
+                Ok(mut snapshot) => {
+                    let unsettled = snapshot.unsettled.take();
+                    if view.drafts.new_failure(unsettled.as_ref())
+                        && let Some(error) = unsettled
+                    {
+                        view.report(copy::REVIEW_DRAFT_PLACE_FAILED, &error, cx);
                     }
-                },
+                    match view.drafts.apply(generation, snapshot) {
+                        Ok(gone) => {
+                            if let Some(text) = gone {
+                                view.report_lost_edit(text, cx);
+                            }
+                            view.drafts_changed();
+                        }
+                        Err(error) => {
+                            view.drafts.fail(generation);
+                            view.report(copy::REVIEW_DRAFT_MARKS_FAILED, &error, cx);
+                        }
+                    }
+                }
                 Err(error) => {
                     if view.drafts.fail(generation) {
                         view.report(copy::REVIEW_DRAFTS_LOAD_FAILED, &error, cx);

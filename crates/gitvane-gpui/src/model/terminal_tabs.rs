@@ -4,7 +4,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use gitvane_terminal::{GridSize, Session, SessionChange, SessionEndReason, SpawnRequest};
+use gitvane_terminal::{
+    AgentFolderAccess, GridSize, Session, SessionChange, SessionEndReason, SpawnRequest,
+};
 use shared_types::IsolationClass;
 
 use crate::{copy, theme};
@@ -21,6 +23,13 @@ pub fn terminal_line_for_row(display_offset: usize, row: u16) -> i32 {
 
 pub fn terminal_row_for_line(display_offset: usize, line: i32) -> Option<u16> {
     u16::try_from(line + display_offset as i32).ok()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalFolder {
+    pub path: PathBuf,
+    pub branch: Option<String>,
+    pub programs: Vec<String>,
 }
 
 pub struct AgentFolder {
@@ -53,6 +62,13 @@ impl AgentFolders {
             None => !directory
                 .components()
                 .any(|part| part.as_os_str() == git_engine::AGENT_WORKTREE_DIRECTORY),
+        }
+    }
+
+    pub fn access(&self, directory: &Path) -> AgentFolderAccess {
+        match self.contained.get(directory) {
+            Some(false) => AgentFolderAccess::HostRun,
+            Some(true) | None => AgentFolderAccess::Refused,
         }
     }
 
@@ -134,6 +150,7 @@ pub struct TerminalOpenRequest {
     pub descriptor_limit: Option<u64>,
     pub environment: Vec<(OsString, OsString)>,
     pub shell: Option<PathBuf>,
+    pub agent_folder: AgentFolderAccess,
 }
 
 fn default_tab_name(directory: &Path) -> String {
@@ -154,6 +171,7 @@ fn spawn(request: TerminalOpenRequest) -> (Option<Session>, TerminalTabStatus) {
         descriptor_limit: request.descriptor_limit,
         environment: request.environment,
         shell: request.shell,
+        agent_folder: request.agent_folder,
     };
     match Session::spawn(spawn_request) {
         Ok(session) => (Some(session), TerminalTabStatus::Running),
@@ -263,7 +281,9 @@ impl TerminalTabs {
     }
 
     pub fn in_directory(&self, directory: &Path) -> Option<TerminalTabId> {
-        let here = |tab: &&TerminalTab| tab.directory == directory;
+        let here = |tab: &&TerminalTab| {
+            tab.directory == directory && tab.status == TerminalTabStatus::Running
+        };
         self.active().filter(here).or_else(|| self.tabs.iter().find(here)).map(TerminalTab::id)
     }
 

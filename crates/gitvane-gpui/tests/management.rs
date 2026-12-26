@@ -1,11 +1,11 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     ConsequenceRead, HealthTableRow, HistoryPurgeModel, Listing, ManagementAction, ManagementBody,
     ManagementModel, ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal, PurgeStep,
-    PurgeTarget, SubmodulePage, SubtreeMode, mutation_unavailable_reason, remove_worktree_plan,
-    repository_name, worktree_entries,
+    PurgeTarget, SubmodulePage, SubtreeMode, TerminalFolder, mutation_unavailable_reason,
+    remove_worktree_plan, repository_name, worktree_entries,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::history_purge::{
@@ -137,6 +137,14 @@ fn removal_needs_confirmation() {
     assert!(model.confirm(&[]).is_some());
 }
 
+fn terminal_in(path: &str, branch: Option<&str>) -> TerminalFolder {
+    TerminalFolder {
+        path: path.into(),
+        branch: branch.map(str::to_owned),
+        programs: vec!["cargo".to_owned()],
+    }
+}
+
 #[test]
 fn removing_a_worktree_with_an_open_terminal_says_that_the_terminal_closes() {
     let mut model = ManagementModel::default();
@@ -146,10 +154,11 @@ fn removing_a_worktree_with_an_open_terminal_says_that_the_terminal_closes() {
     model.request_removal(0);
     assert!(model.consequence_view().lines.is_empty());
 
-    model.set_terminal_folders(vec!["/work/a".into()], Default::default());
+    model.set_terminal_folders(vec![terminal_in("/work/a", None)], Default::default());
 
-    assert_eq!(model.consequence_view().lines, [copy::REMOVE_WORKTREE_CLOSES_TERMINAL]);
-    assert_eq!(model.removal_path(), Some("/work/a".into()));
+    let line = copy::removal_closes_terminal(&["cargo".to_owned()]);
+    assert_eq!(model.consequence_view().lines, [line]);
+    assert_eq!(model.removal_paths(), [PathBuf::from("/work/a")]);
 }
 
 #[test]
@@ -274,6 +283,9 @@ fn branch_removal_is_offered_only_for_removable_branches_and_confirmed() {
     model.set_consequence(&check.subject, check.generation, ConsequenceRead::Unchecked);
     let confirmation = model.confirmation(&[]);
     assert_eq!(confirmation.map(|text| text.title), Some(copy::REMOVE_BRANCH_TITLE));
+    let folders = vec![terminal_in("/work/topic", Some("topic"))];
+    model.set_terminal_folders(folders, Default::default());
+    assert_eq!(model.removal_paths(), [PathBuf::from("/work/topic")]);
     assert!(matches!(
         model.confirm(&[]).map(|plan| plan.operation),
         Some(MutationOperation::RemoveBranchAndWorktree { .. })

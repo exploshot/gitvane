@@ -29,7 +29,8 @@ use super::repository::stash_row_label;
 use super::submodule_history::{SubmoduleHistory, SubmodulePage};
 use crate::copy;
 use crate::element_ids;
-use crate::model::AgentFolders;
+use crate::messages::escape_control;
+use crate::model::{AgentFolders, TerminalFolder};
 
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 
@@ -485,7 +486,7 @@ enum Pending {
 
 #[derive(Debug, Default)]
 pub struct ManagementModel {
-    terminal_folders: Vec<PathBuf>,
+    terminal_folders: Vec<TerminalFolder>,
     agent_folders: AgentFolders,
     rebind: Option<RebindPlan>,
     subtree_address: Option<(SubtreeFetchPlan, String)>,
@@ -1002,13 +1003,17 @@ impl ManagementModel {
         let mut view = self
             .pending
             .map_or_else(ConsequenceView::none, |pending| self.consequence_view_for(pending));
-        if self.removal_path().is_some_and(|path| self.terminal_folders.contains(&path)) {
-            view.lines.push(copy::REMOVE_WORKTREE_CLOSES_TERMINAL.into());
+        let closing = self.closing_terminals();
+        if !closing.is_empty() {
+            let programs = closing.iter().flat_map(|folder| &folder.programs);
+            let programs: Vec<String> =
+                programs.map(|name| escape_control(name).to_string()).collect();
+            view.lines.push(copy::removal_closes_terminal(&programs).into());
         }
         view
     }
 
-    pub fn set_terminal_folders(&mut self, folders: Vec<PathBuf>, agents: AgentFolders) {
+    pub fn set_terminal_folders(&mut self, folders: Vec<TerminalFolder>, agents: AgentFolders) {
         self.terminal_folders = folders;
         self.agent_folders = agents;
     }
@@ -1017,7 +1022,30 @@ impl ManagementModel {
         target.offering_terminal(&self.agent_folders)
     }
 
-    pub fn removal_path(&self) -> Option<PathBuf> {
+    pub fn asks_removal(&self) -> bool {
+        matches!(self.pending, Some(Pending::RemoveBranch | Pending::RemoveSelectedBranches))
+            || self.removed_worktree().is_some()
+    }
+
+    pub fn removal_paths(&self) -> Vec<PathBuf> {
+        self.closing_terminals().iter().map(|folder| folder.path.clone()).collect()
+    }
+
+    fn closing_terminals(&self) -> Vec<&TerminalFolder> {
+        let removed = self.removed_worktree();
+        let closes = |folder: &&TerminalFolder| match (self.pending, &folder.branch) {
+            (Some(Pending::RemoveBranch), Some(branch)) => {
+                self.pending_subject.as_ref() == Some(branch)
+            }
+            (Some(Pending::RemoveSelectedBranches), Some(branch)) => {
+                self.health.selected.contains(branch)
+            }
+            _ => removed.as_ref() == Some(&folder.path),
+        };
+        self.terminal_folders.iter().filter(closes).collect()
+    }
+
+    fn removed_worktree(&self) -> Option<PathBuf> {
         match self.pending? {
             Pending::RemoveWorktree(index)
             | Pending::ForceRemoveWorktree(index)

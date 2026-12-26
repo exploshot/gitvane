@@ -12,6 +12,7 @@ const POLL_BUDGET: Duration = Duration::from_secs(5);
 
 fn request() -> TerminalOpenRequest {
     TerminalOpenRequest {
+        agent_folder: Default::default(),
         directory: PathBuf::from("."),
         size: GridSize { columns: 80, rows: 24, cell_width: 8, cell_height: 16 },
         descriptor_limit: None,

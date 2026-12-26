@@ -79,9 +79,17 @@ pub const TERMINAL_UNAVAILABLE_REMOTE: &str =
 pub const TERMINAL_AGENT_FOLDER_NOTICE: &str =
     "An agent is working in this folder on this computer.";
 pub const TERMINAL_UNAVAILABLE_AGENT_FOLDER: &str =
-    "An agent folder has a terminal only for a run on this computer, not for a microVM run";
+    "No terminal for this agent folder: its run is in a microVM or is not loaded yet";
 pub const TERMINAL_TABS_FULL: &str = "No more terminal tabs can be opened. Close one first.";
-pub const REMOVE_WORKTREE_CLOSES_TERMINAL: &str = "The terminal tab in this folder is closed first and its programs end, even if the removal then fails.";
+pub const REMOVAL_CLOSES_TERMINAL: &str =
+    "Terminal tabs in the removed folder are closed first, even if the removal then fails.";
+
+pub fn removal_closes_terminal(programs: &[String]) -> String {
+    match programs {
+        [] => REMOVAL_CLOSES_TERMINAL.to_owned(),
+        running => format!("{REMOVAL_CLOSES_TERMINAL} Running there: {}.", running.join(", ")),
+    }
+}
 pub const TERMINAL_INPUT_REJECTED: &str = "The terminal did not take that input";
 pub const TERMINAL_AGENT_RUN_NOTICE: &str =
     "An agent is working in this repository on this computer.";

@@ -53,9 +53,9 @@ use crate::model::{
     ReviewSideTab, ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind,
     SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField,
     SourceForm, SourceKind, SourceState, SplitDrag, SplitSide, TabDrag, TabEntry, TabKey, TabModel,
-    TabRect, TabStatus, TaskBase, TerminalEndReason, TerminalOpenRequest, TerminalPanelAction,
-    TerminalTab, TerminalTabId, TerminalTabStatus, TerminalTabs, UnsavedWork, WizardStep,
-    default_clone_folder, is_browsable, local_listing_error, repository_display,
+    TabRect, TabStatus, TaskBase, TerminalEndReason, TerminalFolder, TerminalOpenRequest,
+    TerminalPanelAction, TerminalTab, TerminalTabId, TerminalTabStatus, TerminalTabs, UnsavedWork,
+    WizardStep, default_clone_folder, is_browsable, local_listing_error, repository_display,
     terminal_palette_colors, unavailable_line, unavailable_reason, without_credentials,
 };
 use crate::molecules::{

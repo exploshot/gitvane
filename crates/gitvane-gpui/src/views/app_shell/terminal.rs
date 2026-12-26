@@ -178,12 +178,6 @@ impl AppShell {
         self.agent_folders.is_working(directory).then_some(copy::TERMINAL_AGENT_FOLDER_NOTICE)
     }
 
-    fn refuses_terminal(&self, directory: &Path) -> bool {
-        !self.agent_folders.allows_terminal(directory)
-            || std::fs::canonicalize(directory)
-                .is_ok_and(|resolved| !self.agent_folders.allows_terminal(&resolved))
-    }
-
     pub(super) fn terminal_panel_open(&self) -> bool {
         self.terminal.open
     }
@@ -218,7 +212,18 @@ impl AppShell {
     pub(super) fn sync_terminal_footer(&self, cx: &mut Context<Self>) {
         if let Some(view) = self.repository_view() {
             let tabs = self.terminal.tabs.iter();
-            let folders = tabs.map(|tab| tab.directory().to_path_buf()).collect();
+            let asking = view.read(cx).asks_removal();
+            let folders = tabs
+                .map(|tab| TerminalFolder {
+                    path: tab.directory().to_path_buf(),
+                    branch: None,
+                    programs: asking
+                        .then(|| tab.running_program_label())
+                        .flatten()
+                        .into_iter()
+                        .collect(),
+                })
+                .collect();
             let agents = self.agent_folders.clone();
             view.update(cx, |view, _| view.set_terminal_folders(folders, agents));
         }
@@ -362,7 +367,7 @@ impl AppShell {
         let existing = self.terminal.tabs.in_directory(&directory);
         let refusal = if repository.to_str().is_some_and(is_remote_endpoint) {
             Some(copy::TERMINAL_UNAVAILABLE_REMOTE)
-        } else if self.refuses_terminal(&directory) {
+        } else if !self.agent_folders.allows_terminal(&directory) {
             Some(copy::TERMINAL_UNAVAILABLE_AGENT_FOLDER)
         } else {
             (existing.is_none() && self.terminal.tabs.is_full()).then_some(copy::TERMINAL_TABS_FULL)
@@ -395,12 +400,13 @@ impl AppShell {
         directory: PathBuf,
         cx: &mut Context<Self>,
     ) -> Option<TerminalTabId> {
-        if self.refuses_terminal(&directory) {
+        if !self.agent_folders.allows_terminal(&directory) {
             let reason = copy::TERMINAL_UNAVAILABLE_AGENT_FOLDER;
             self.report(reason, Error::Validation { reason: reason.to_owned() }, cx);
             return None;
         }
         let request = TerminalOpenRequest {
+            agent_folder: self.agent_folders.access(&directory),
             directory,
             size: GridSize {
                 columns: theme::TERMINAL_INITIAL_COLUMNS,
@@ -615,8 +621,10 @@ impl AppShell {
                     return;
                 };
                 let shell_directory = shell_directory.to_path_buf();
+                let opened = repository.clone();
                 let follow = move |shell: &mut Self, cx: &mut Context<Self>| {
-                    if let Some(view) = shell.repository_view().cloned() {
+                    let tab = shell.tabs.index_of_path(&opened).and_then(|i| shell.tabs.get(i));
+                    if let Some(view) = tab.and_then(OpenRepository::view).cloned() {
                         view.update(cx, |view, cx| {
                             view.open_terminal_link(other, &shell_directory, cx)
                         });
@@ -722,12 +730,13 @@ impl AppShell {
         let Some(tab) = self.terminal.tabs.tab(id) else {
             return;
         };
-        if self.refuses_terminal(tab.directory()) {
+        if !self.agent_folders.allows_terminal(tab.directory()) {
             let reason = copy::TERMINAL_UNAVAILABLE_AGENT_FOLDER;
             self.report(reason, Error::Validation { reason: reason.to_owned() }, cx);
             return;
         }
         let request = TerminalOpenRequest {
+            agent_folder: self.agent_folders.access(tab.directory()),
             directory: tab.directory().to_path_buf(),
             size: GridSize {
                 columns: theme::TERMINAL_INITIAL_COLUMNS,

@@ -182,7 +182,24 @@ pub(crate) fn with_checkout_filters(
     restoring_on_failure(repo, changes, environment, also_written, || {
         with_filters(repo, environment, FilterUse::Checkout, &|| Ok(()), write)
             .map_err(filter_failure)
-    })
+    })?;
+    refresh_stamps(repo, changes.keys().map(Vec::as_slice));
+    Ok(())
+}
+
+// Without a fresh stamp every status runs the clean program again.
+pub(crate) fn refresh_stamps<'a>(repo: &Repository, paths: impl Iterator<Item = &'a [u8]>) {
+    let paths: Vec<String> = paths.map(encode).collect();
+    let refreshed = has_filter_commands(repo).and_then(|filtered| {
+        if filtered {
+            refresh_index(repo, GitEnvironmentPolicy::ScrubInherited, &paths)
+        } else {
+            Ok(())
+        }
+    });
+    if let Err(error) = refreshed {
+        tracing::warn!(%error, "file times were not refreshed");
+    }
 }
 
 fn attribute_index(repo: &Repository, index: &Index) -> Result<Index, Error> {
@@ -221,16 +238,51 @@ fn planned_changes(
     };
     drop(probe);
     probed.map_err(|error| git_err(OPERATION, error))?;
+    add_removals(repo, object, index, &mut changes)?;
     Ok(changes)
+}
+
+// libgit2 reports no removal to a checkout's notify callback, and a
+// failing program must leave removed files in place. NGG-4444.
+fn add_removals(
+    repo: &Repository,
+    object: Option<&Object<'_>>,
+    index: Option<&Index>,
+    changes: &mut Changes,
+) -> Result<(), Error> {
+    let target = match (object, index) {
+        (Some(object), _) => object.peel_to_tree(),
+        (None, None) => repo.head().and_then(|head| head.peel_to_tree()),
+        (None, Some(_)) => return Ok(()),
+    }
+    .map_err(|error| git_err(OPERATION, error))?;
+    let diff = repo
+        .diff_tree_to_index(Some(&target), None, None)
+        .map_err(|error| git_err(OPERATION, error))?;
+    for delta in diff.deltas().filter(|delta| delta.status() == git2::Delta::Added) {
+        let file = delta.new_file();
+        if let Some(path) = file.path_bytes() {
+            let change = Change { old: Some((file.id(), u32::from(file.mode()))), new: None };
+            changes.entry(path.to_vec()).or_insert(change);
+        }
+    }
+    Ok(())
 }
 
 // Runs the programs before a reference moves, so that a failing one
 // leaves everything as it was. NGG-4444.
 pub(crate) fn require_working_filters(repo: &Repository, from: Oid, to: Oid) -> Result<(), Error> {
-    if !has_filter_commands(repo)? || crate::agent_worktrees::is_managed_filter_worktree(repo)? {
+    let failed = |error| git_err(OPERATION, error);
+    if crate::agent_worktrees::is_managed_filter_worktree(repo)? {
+        let target = repo.find_object(to, None).map_err(failed)?;
+        let mut checkout = CheckoutBuilder::new();
+        checkout.force();
+        require_unfiltered_checkout(repo, Some(&target), None, &checkout)?;
         return Ok(());
     }
-    let failed = |error| git_err(OPERATION, error);
+    if !has_filter_commands(repo)? {
+        return Ok(());
+    }
     let tree = |oid| repo.find_commit(oid).and_then(|commit| commit.tree()).map_err(failed);
     let diff =
         repo.diff_tree_to_tree(Some(&tree(from)?), Some(&tree(to)?), None).map_err(failed)?;

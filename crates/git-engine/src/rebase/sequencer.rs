@@ -264,14 +264,17 @@ fn populate_sequencer(
             upstream_commit.tree().map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
         let mut checkout = git2::build::CheckoutBuilder::new();
         checkout.force();
-        guarded_checkout(&repository, Some(upstream_tree.as_object()), None, &checkout)?.run(
-            || {
-                repository
-                    .checkout_tree(upstream_tree.as_object(), Some(&mut checkout))
-                    .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))
-            },
+        crate::checkout::require_no_folded_names_replaced(
+            &repository,
+            Some(upstream_tree.as_object()),
+            None,
+            Some(&checkout),
         )?;
+        repository
+            .checkout_tree(upstream_tree.as_object(), Some(&mut checkout))
+            .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
     }
+    inherit_filters(source_repository, &repository)?;
     #[cfg(unix)]
     {
         write_initial_sequencer_file(
@@ -295,6 +298,40 @@ fn populate_sequencer(
         write_rebase_session(&repository, session)?;
     }
     Ok(repository)
+}
+
+// The clone's files stay as stored, its settings clean what the person
+// resolves there. NGG-4444.
+fn inherit_filters(source: &Repository, clone: &Repository) -> Result<(), Error> {
+    let failed = |err| rebase_git_error(REBASE_EXECUTE_STEP, err);
+    let settings = source.config().map_err(failed)?;
+    let mut local = clone
+        .config()
+        .and_then(|config| config.open_level(git2::ConfigLevel::Local))
+        .map_err(failed)?;
+    let mut entries = settings.entries(Some(INHERITED_SETTINGS)).map_err(failed)?;
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(failed)?;
+        let name = entry.name().map_err(failed)?;
+        if entry.has_value() {
+            local.set_str(name, entry.value().map_err(failed)?)
+        } else {
+            local.set_bool(name, true)
+        }
+        .map_err(failed)?;
+    }
+    let file_failed = |err: std::io::Error| rebase_error(REBASE_EXECUTE_STEP, err.to_string());
+    match fs::read(source.commondir().join(INFO_ATTRIBUTES_FILE)) {
+        Ok(attributes) => {
+            let target = clone.path().join(INFO_ATTRIBUTES_FILE);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(file_failed)?;
+            }
+            fs::write(target, attributes).map_err(file_failed)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(file_failed(error)),
+    }
 }
 
 pub(super) fn discard_sequencer(source: &Repository, path: &Path, error: Error) -> Error {

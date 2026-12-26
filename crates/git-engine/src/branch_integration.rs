@@ -1215,6 +1215,7 @@ fn merge(
             (worktree, path, Some(name))
         };
         let mut marked = false;
+        let mut stopped = false;
         let merged = (|| -> Result<(String, Vec<String>), Error> {
             let path = path
                 .to_str()
@@ -1240,7 +1241,7 @@ fn merge(
             checkout.safe();
             write_session(&worktree, request)?;
             marked = true;
-            let write = || {
+            let mut write = || {
                 worktree
                     .merge(&[&annotated], Some(&mut MergeOptions::new()), Some(&mut checkout))
                     .map_err(|error| git_err(OPERATION, error))
@@ -1249,6 +1250,7 @@ fn merge(
                 Some(guarded) => guarded.run(write)?,
                 None => write()?,
             }
+            stopped = true;
             let mut worktree_index = worktree.index().map_err(|error| git_err(OPERATION, error))?;
             if let Err(error) =
                 structural_replay::record_stop_files(&worktree, mode.environment, &worktree_index)
@@ -1270,7 +1272,7 @@ fn merge(
                         drop(worktree);
                         prune_temporary(repo, name)
                     }
-                    None if marked => remove_session(&worktree),
+                    None if marked && !stopped => remove_session(&worktree),
                     None => Ok(()),
                 };
                 return Err(with_rollback(error, cleanup));

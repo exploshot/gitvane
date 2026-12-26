@@ -237,6 +237,19 @@ pub(super) fn checkpoint_commit(
     finish_commit(repository, session, head)
 }
 
+// Resolving writes files as the person sees them; a later pick compares
+// them with what is stored. NGG-4444.
+fn restore_stored_form(repository: &Repository) -> Result<(), Error> {
+    if !crate::checkout_filters::has_filter_commands(repository)? {
+        return Ok(());
+    }
+    let mut checkout = git2::build::CheckoutBuilder::new();
+    checkout.force();
+    repository
+        .checkout_head(Some(&mut checkout))
+        .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))
+}
+
 pub(super) fn finish_commit(
     repository: &Repository,
     session: &mut RebaseSession,
@@ -263,6 +276,7 @@ pub(super) fn finish_commit(
     session.rewritten.push((step.commit_oid.clone(), head.to_string()));
     repository.set_head_detached(head).map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
     repository.cleanup_state().map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
+    restore_stored_form(repository)?;
     session.phase =
         if step.action == RebaseAction::Edit { SessionPhase::Edit } else { SessionPhase::Replay };
     session.edit_commit_oid = step.commit_oid.clone();

@@ -21,7 +21,10 @@ use crate::{
     GitEnvironmentPolicy,
     diff::{live_diff, patch_identity, selected_delta_index, selection_id},
     discard::{DiscardRequest, Files, capture_around, standing},
-    external_filter::{FilterUse, commit_index, comparing_edits, with_clean_filters, with_filters},
+    external_filter::{
+        FilterUse, commit_index, comparing_edits, require_filter_settings, with_clean_filters,
+        with_filters,
+    },
     index_add::{AddOptions, add_to_index, remove_from_index},
     merge_cleanup::is_hidden,
     patch::{hunk_range, matching_hunks},
@@ -670,6 +673,9 @@ fn apply_selection(
     let path =
         present.path_bytes().map(crate::path_identity::encode).ok_or_else(unsupported_partial)?;
     validated_repo_path(&repo, &path)?;
+    if !staged && matches!(location, ApplyLocation::Index) {
+        require_filter_settings(&repo, present.path().ok_or_else(unsupported_partial)?)?;
+    }
     if !one_sided || (!staged && delta.status() != Delta::Deleted) {
         validate_partial_path(&repo, &path)?;
     }

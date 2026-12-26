@@ -1245,9 +1245,14 @@ fn a_subtree_pull_runs_the_filter_program_and_a_failing_one_keeps_everything() {
     for fails in [false, true] {
         let remote = Fixture::main();
         remote.add_root_file("library.txt", "one\n");
+        remote.add_root_file("removed.txt", "kept\n");
         remote.commit_with_message("library one");
         let main = vendored_lib_fixture(&remote);
         remote.add_root_file("library.txt", "two\n");
+        std::fs::remove_file(remote.directory.path().join("removed.txt")).unwrap();
+        let mut index = remote.repository.index().unwrap();
+        index.remove_path(Path::new("removed.txt")).unwrap();
+        index.write().unwrap();
         remote.commit_with_message("library two");
         test_support::configure_upper_filter(&main.repository, LIBRARY);
         if fails {
@@ -1263,6 +1268,7 @@ fn a_subtree_pull_runs_the_filter_program_and_a_failing_one_keeps_everything() {
             assert!(failed.to_string().contains("filter 'upper'"), "{failed}");
             assert_eq!(main.repository.head().unwrap().target(), Some(head));
             assert_eq!(content, "one\n");
+            assert!(main.directory.path().join("vendor/lib/removed.txt").is_file());
         } else {
             pulled.unwrap();
             assert_eq!(content, "TWO\n");

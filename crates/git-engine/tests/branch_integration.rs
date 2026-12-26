@@ -1002,3 +1002,61 @@ fn a_rebase_runs_the_filter_program_and_a_failing_one_keeps_the_checkout() {
         }
     }
 }
+
+#[test]
+fn a_resolution_in_a_filtered_file_is_committed_cleaned_or_refused() {
+    for configured in [true, false] {
+        let fixture = Fixture::new();
+        let repository = &fixture.repository;
+        let main = fixture.conflicting_main();
+        if configured {
+            test_support::configure_upper_filter(repository, FILE);
+        } else {
+            let info = repository.path().join("info");
+            fs::create_dir_all(&info).expect("info directory");
+            fs::write(info.join("attributes"), format!("{FILE} filter=absent\n"))
+                .expect("attributes");
+        }
+        let RebaseConflict { request, worktree_path, source_path, pause, .. } =
+            fixture.rebase_onto(main, true);
+        let conflicts = git_engine::get_branch_integration_conflicts(
+            fixture.path(),
+            Some(&source_path),
+            &worktree_path,
+            &request,
+            Some(&pause),
+        )
+        .expect("conflicts");
+        let resolved = git_engine::resolve_branch_integration_conflicts(
+            fixture.path(),
+            Some(&source_path),
+            &worktree_path,
+            &request,
+            Some(&pause),
+            &[ConflictResolution {
+                workdir_oid: conflicts[0].workdir_oid.clone(),
+                path: FILE.to_owned(),
+                choice: ConflictResolutionChoice::Merged { content: b"TYPED BY HAND\n".to_vec() },
+            }],
+        );
+        if !configured {
+            let refused = resolved.expect_err("no settings");
+            assert!(refused.to_string().contains("filter 'absent'"), "{refused}");
+            continue;
+        }
+        resolved.expect("resolve");
+        git_engine::continue_branch_integration_rebase(
+            fixture.path(),
+            &source_path,
+            &request,
+            pause,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
+        )
+        .expect("continue");
+        let tree = repository.find_commit(tip(repository, FEATURE)).expect("tip").tree();
+        let entry = tree.expect("tree").get_path(Path::new(FILE)).expect("file");
+        let blob = repository.find_blob(entry.id()).expect("blob");
+        assert_eq!(blob.content(), b"typed by hand\n");
+    }
+}

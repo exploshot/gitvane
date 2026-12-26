@@ -4189,13 +4189,25 @@ fn reconcile_recomputes_a_stale_fork_through_the_restack_rule() {
 
 #[test]
 fn a_restack_runs_the_filter_program_and_a_failing_one_moves_nothing() {
-    for fails in [false, true] {
-        let name = if fails { "restack-filter-broken" } else { "restack-filtered" };
+    for (name, fails, fails_after_move) in [
+        ("restack-filtered", false, false),
+        ("restack-filter-broken", true, false),
+        ("restack-filter-broken-late", true, true),
+    ] {
         let scenario = linear_scenario(name);
         let linked = link_worktree(&scenario, BRANCH_C);
         let preview = scenario.preview();
         test_support::configure_upper_filter(scenario.repo(), TRACKED_FILE);
-        if fails {
+        if fails_after_move {
+            let branch = scenario.repo().commondir().join(format!("{REF_PREFIX}{BRANCH_C}"));
+            let smudge = format!(
+                "test \"$(cat '{}')\" = {} && tr a-z A-Z",
+                branch.display(),
+                scenario.original(BRANCH_C)
+            );
+            let mut config = scenario.repo().config().unwrap();
+            config.set_str("filter.upper.smudge", &smudge).unwrap();
+        } else if fails {
             test_support::break_upper_filter(scenario.repo());
         }
         let mut journal = RecordingJournal::default();

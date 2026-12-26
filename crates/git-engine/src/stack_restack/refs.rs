@@ -12,7 +12,7 @@ use shared_types::{StackOperationId, StackRefreshedCheckout};
 use crate::checkout::folded_names_replaced;
 #[cfg(not(target_os = "macos"))]
 use crate::checkout_filters::guarded_checkout;
-use crate::checkout_filters::require_working_filters;
+use crate::checkout_filters::{refresh_stamps, require_working_filters};
 use crate::discard::marked_changes;
 use crate::external_filter::{comparing_edits, filtered_statuses};
 use crate::git_environment::GitEnvironmentPolicy;
@@ -535,6 +535,29 @@ pub(super) fn require_clean_checkouts(
     Ok(())
 }
 
+// A failed refresh takes the references back. NGG-4444.
+pub(super) fn move_and_refresh(
+    repository: &Repository,
+    moves: &[BranchMove],
+    checkouts: &[CheckedOutBranch],
+) -> Result<(), Error> {
+    move_branches(repository, moves)?;
+    refresh_checkouts(checkouts).map_err(|error| {
+        let back: Vec<BranchMove> = moves
+            .iter()
+            .map(|moved| BranchMove {
+                branch_name: moved.branch_name.clone(),
+                expected: moved.target,
+                target: moved.expected,
+            })
+            .collect();
+        match move_branches(repository, &back).and_then(|()| refresh_checkouts(checkouts)) {
+            Ok(()) => error,
+            Err(cleanup) => error.with_cleanup(cleanup),
+        }
+    })
+}
+
 pub(super) fn refresh_checkouts(checkouts: &[CheckedOutBranch]) -> Result<(), Error> {
     for checkout in checkouts {
         let (repository, guard) = match checkout.presence {
@@ -738,6 +761,7 @@ fn force_checkout_head(
     restore_sparse_flags(&mut index, &sparse)?;
     guard.verify()?;
     index.write().map_err(|err| git_err(OPERATION, err))?;
+    refresh_stamps(repository, included.iter().map(Vec::as_slice));
     guard.verify()
 }
 

@@ -180,7 +180,7 @@ pub fn derive_tracker_connection(
     let canonical = base.as_str();
     let label = canonical
         .strip_prefix(TRACKER_SCHEME_PREFIX)
-        .ok_or_else(invalid_tracker_connection)?
+        .ok_or_else(|| invalid_tracker_connection(BAD_ADDRESS))?
         .trim_end_matches('/');
     let slug: String = label
         .chars()

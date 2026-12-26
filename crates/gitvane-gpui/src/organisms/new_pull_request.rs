@@ -82,9 +82,10 @@ pub fn new_pull_request_modal(
         )
         .autofocus(true),
     );
-    let borrowed_names = offer.borrowed_from.as_deref().map(|source| {
-        muted_text(copy::base_names_from(&offer.repository.full_path, source)).truncate()
-    });
+    let borrowed_names = offer
+        .borrowed_from
+        .as_deref()
+        .map(|source| muted_text(copy::base_names_from(&offer.repository.full_path, source)));
     let fields = layout::column(layout::NORMAL)
         .children(already_open)
         .child(
@@ -248,13 +249,15 @@ fn chosen(
     on_action: &ActionHandler<NewPullRequestAction>,
 ) -> Div {
     let chips = layout::wrap(layout::NORMAL).children(names.iter().map(|name| {
-        layout::inline(layout::COMPACT).child(muted_text(name.clone())).child(icon_button(
-            verdict_id(remove_prefix, name),
-            IconName::Minus,
-            copy::NEW_PR_REMOVE,
-            IconButtonKind::Compact,
-            action_press_if(true, on_action, remove(name.clone())),
-        ))
+        layout::inline(layout::COMPACT)
+            .child(muted_text(name.clone()).max_w(px(theme::NEW_PR_CHIP_NAME_WIDTH_PX)).truncate())
+            .child(icon_button(
+                verdict_id(remove_prefix, name),
+                IconName::Minus,
+                copy::NEW_PR_REMOVE,
+                IconButtonKind::Compact,
+                action_press_if(true, on_action, remove(name.clone())),
+            ))
     }));
     layout::column(layout::COMPACT).child(
         layout::inline(layout::NORMAL)

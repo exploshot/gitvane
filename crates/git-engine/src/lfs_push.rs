@@ -410,7 +410,7 @@ fn refuse_locked(
         Ok(Some(locks)) => locks,
         Ok(None) if required.is_none() => return Ok(()),
         Ok(None) => return Err(rejected(push, vec![LOCKS_UNSUPPORTED.to_owned()])),
-        Err(error) if required.is_none() => {
+        Err(error) if required.is_none() && is_server_answer(&error) => {
             tracing::warn!(%error, "the Git LFS locks were not checked before the push");
             return Ok(());
         }
@@ -425,6 +425,22 @@ fn refuse_locked(
         })
         .collect();
     if reasons.is_empty() { Ok(()) } else { Err(rejected(push, reasons)) }
+}
+
+fn is_server_answer(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::LfsDownload {
+            reason: LfsDownloadRefusal::TimedOut
+                | LfsDownloadRefusal::Unreachable
+                | LfsDownloadRefusal::SignInRefused
+                | LfsDownloadRefusal::AccessRefused
+                | LfsDownloadRefusal::RateLimited
+                | LfsDownloadRefusal::StorageRefused
+                | LfsDownloadRefusal::AnswerInvalid,
+            ..
+        }
+    )
 }
 
 fn one_line(text: &str) -> String {

@@ -1550,7 +1550,7 @@ impl Published {
         push_refspec_with_checkpoint(
             self.fixture.root().to_str().unwrap(),
             &request,
-            &MissingCredentialSource,
+            &UserSsh,
             checkpoint,
             GitEnvironmentPolicy::ScrubInherited,
         )
@@ -1956,7 +1956,7 @@ fn a_subtree_push_to_a_url_checks_the_content_before_it_is_sent() {
     });
     let request = SubtreePushRequest {
         prefix: "lib".to_owned(),
-        remote_url: "git@127.0.0.1:team/files.git".to_owned(),
+        remote_url: "127.0.0.1:team/files.git".to_owned(),
         git_ref: "main".to_owned(),
         lfs_allowed: Vec::new(),
         configured_remote: None,
@@ -2120,6 +2120,9 @@ fn name_private_server_in_repository(published: &mut Published) -> String {
 fn a_yes_for_this_push_reaches_only_the_asked_address() {
     let mut published = Published::new();
     let origin = name_private_server_in_repository(&mut published);
+    let base = format!("https://127.0.0.1:{}", published.forge.port);
+    published.fixture.repository.remote_set_url("origin", "git@127.0.0.1:team/files.git").unwrap();
+    receive_over_ssh(&published, &base);
     let storage = format!("https://{origin}/objects");
     published.forge.serve(move |request| {
         if request.target.ends_with(LOCKS_TARGET) {

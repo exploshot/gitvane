@@ -670,7 +670,6 @@ pub fn set_submodule_url(
     address: &str,
     pin: Option<&str>,
 ) -> Result<(), Error> {
-    let failed = |error| git_err(SET_URL_OPERATION, error);
     let repository = open_repository(repo_path)?;
     let workdir = canonical_workdir(&repository)?;
     let exact = normalized_path(path).ok_or_else(|| refused(FOLDER_REFUSED))?;

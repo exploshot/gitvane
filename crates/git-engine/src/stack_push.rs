@@ -11,6 +11,7 @@ use shared_types::{
 use crate::{
     GitEnvironmentPolicy,
     credentials::{CredentialSource, RemoteIntent},
+    promisor::{PushContents, fetch_for_push},
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     remotes::{
         AdvertisedPush, LeasedRef, PushDecision, RemoteSession, SshContext, advertised_ref_oid,

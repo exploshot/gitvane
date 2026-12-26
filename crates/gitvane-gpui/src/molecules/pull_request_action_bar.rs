@@ -19,7 +19,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     MERGE_METHODS, PullRequestBarAction, PullRequestBarView, PullRequestControl,
-    PullRequestRowView, ReviewVerdict, admin_merge_label, control_block, verdict_control_block,
+    PullRequestRowView, ReviewVerdict, control_block, verdict_control_block,
 };
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -170,7 +170,7 @@ fn merge_methods_panel<A: Clone + 'static>(
                 .map(|(index, method)| {
                     menu_row(
                         choice_id(REPO_PR_MERGE_METHODS_ID, admin_offset + index),
-                        admin_merge_label(method),
+                        view.admin_label(method),
                         false,
                         action_press(on_action, wrap(PullRequestBarAction::AdminMerge(method))),
                     )

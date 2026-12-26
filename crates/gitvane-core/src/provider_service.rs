@@ -1379,7 +1379,7 @@ pub async fn merge_options_on_provider(
     if !connection.can_review() {
         return Ok(ProviderMergeOptions { read_only: true, ..blocked });
     }
-    if !current.can_write {
+    if !current.can_write && !matches!(connection.adapter, Adapter::GitLab(_)) {
         return Ok(blocked);
     }
     match &connection.adapter {
@@ -1398,7 +1398,13 @@ pub async fn change_standing_on_provider(
     let connection = state.connection(&current.connection_id).await?;
     let identity = core::repository_identity(connection.adapter.scope(), &current)?;
     let mut standing = connection.adapter.change_standing(&identity, number).await?;
-    if !connection.can_review() || !current.can_write {
+    let writable = match &connection.adapter {
+        Adapter::GitLab(adapter) => {
+            adapter.token_write_access().await? != TokenWriteAccess::ReadOnly
+        }
+        Adapter::GitHub(_) | Adapter::Forgejo(_) => current.can_write,
+    };
+    if !connection.can_review() || !writable {
         standing.merge_methods = standing.merge_methods.map(|_| Vec::new());
     }
     Ok(standing)

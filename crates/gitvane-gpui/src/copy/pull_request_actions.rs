@@ -39,6 +39,13 @@ pub const PR_FAST_FORWARD_MERGE: &str = "Fast-forward merge";
 pub const PR_MERGE_WHEN_PIPELINE: &str = "Merge when pipeline succeeds";
 pub const PR_SQUASH_WHEN_PIPELINE: &str = "Squash when pipeline succeeds";
 pub const PR_CANCEL_AUTO_MERGE: &str = "Cancel auto-merge";
+pub const PR_ADD_TO_TRAIN: &str = "Add to merge train";
+pub const PR_GITLAB_TRAIN_WARNING: &str =
+    "GitLab adds the merge request to the merge train, which merges it after its pipeline passes.";
+pub const PR_SKIP_TRAIN: &str = "Merge now, past the train";
+pub const PR_SKIP_TRAIN_SQUASH: &str = "Squash and merge now, past the train";
+pub const PR_SKIP_TRAIN_WARNING: &str =
+    "GitLab merges at once, past the merge train, and restarts the train's pipelines.";
 pub const PR_GITLAB_MERGE_WARNING: &str = "GitLab merges the merge request into its target branch.";
 pub const PR_GITLAB_AUTO_WARNING: &str =
     "GitLab merges the merge request when the pipeline succeeds. This may happen immediately.";

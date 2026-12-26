@@ -609,8 +609,8 @@ pub use pull_request_actions::{
     CommentDraftKey, MERGE_METHODS, PendingWrite, PostedComment, PullRequestBarEffect,
     PullRequestBarState, PullRequestBarView, PullRequestCheckoutTarget, PullRequestCommand,
     PullRequestCommandOutcome, PullRequestControl, ReviewCommand, ReviewerSearchOutcome,
-    admin_merge_label, comment_block, control_block, labels_after_add, labels_after_remove,
-    merge_button_label, merge_method_label, verdict_control_block,
+    comment_block, control_block, labels_after_add, labels_after_remove, merge_button_label,
+    merge_method_label, verdict_control_block,
 };
 pub use pull_request_defer::{
     DEFAULT_DEFER_MINUTES, DEFER_PRESET_MINUTES, DeferAction, DeferPrompt, Deferrals, unix_millis,

@@ -2193,7 +2193,7 @@ mod github_merge_controls {
         let transport = ScriptedTransport::new(Vec::new());
         let gitlab = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
         assert!(
-            gitlab.pull_request_action(&identity(&scope), 7, HEAD, &Action::Enqueue).await.is_err()
+            gitlab.pull_request_action(&identity(&scope), 7, HEAD, &Action::Dequeue).await.is_err()
         );
         assert_eq!(transport.requests.lock().unwrap().len(), 0);
     }

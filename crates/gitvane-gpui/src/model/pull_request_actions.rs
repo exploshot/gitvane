@@ -71,7 +71,7 @@ pub fn merge_button_label(method: ProviderMergeMethod) -> &'static str {
     }
 }
 
-pub fn admin_merge_label(method: ProviderMergeMethod) -> &'static str {
+fn admin_merge_label(method: ProviderMergeMethod) -> &'static str {
     match method {
         ProviderMergeMethod::Merge => copy::PR_ADMIN_MERGE,
         ProviderMergeMethod::Squash => copy::PR_ADMIN_MERGE_SQUASH,
@@ -622,6 +622,7 @@ impl PullRequestBarState {
                 let gitlab = view.provider == Some(ProviderKind::GitLab);
                 let warning = match view.mode {
                     ProviderMergeMode::Direct if gitlab => copy::PR_GITLAB_MERGE_WARNING,
+                    ProviderMergeMode::Enqueue if gitlab => copy::PR_GITLAB_TRAIN_WARNING,
                     ProviderMergeMode::EnableAuto if gitlab => copy::PR_GITLAB_AUTO_WARNING,
                     ProviderMergeMode::DisableAuto if gitlab => copy::PR_GITLAB_CANCEL_WARNING,
                     ProviderMergeMode::Direct => copy::PR_CONFIRM_MERGE_WARNING,
@@ -648,12 +649,13 @@ impl PullRequestBarState {
                 if !view.accepts_admin(method) {
                     return None;
                 }
-                ManagementConfirmation {
-                    title: copy::PR_CONFIRM_ADMIN_MERGE_TITLE,
-                    warning: copy::PR_CONFIRM_ADMIN_MERGE_WARNING,
-                    confirm: admin_merge_label(method),
-                    subject,
-                }
+                let confirm = view.admin_label(method);
+                let (title, warning) = if view.provider == Some(ProviderKind::GitLab) {
+                    (confirm, copy::PR_SKIP_TRAIN_WARNING)
+                } else {
+                    (copy::PR_CONFIRM_ADMIN_MERGE_TITLE, copy::PR_CONFIRM_ADMIN_MERGE_WARNING)
+                };
+                ManagementConfirmation { title, warning, confirm, subject }
             }
             PendingWrite::Close => ManagementConfirmation {
                 title: copy::PR_CONFIRM_CLOSE_TITLE,
@@ -1155,6 +1157,7 @@ impl PullRequestBarView {
                 _ => copy::PR_MERGE_WHEN_PIPELINE,
             },
             ProviderMergeMode::DisableAuto if gitlab => copy::PR_CANCEL_AUTO_MERGE,
+            ProviderMergeMode::Enqueue if gitlab => copy::PR_ADD_TO_TRAIN,
             ProviderMergeMode::EnableAuto => match method {
                 ProviderMergeMethod::Merge => copy::PR_AUTO_MERGE,
                 ProviderMergeMethod::Squash => copy::PR_AUTO_SQUASH,
@@ -1164,7 +1167,7 @@ impl PullRequestBarView {
             ProviderMergeMode::DisableAuto => copy::PR_DISABLE_AUTO,
             ProviderMergeMode::Enqueue => copy::PR_ENQUEUE,
             ProviderMergeMode::Dequeue => copy::PR_DEQUEUE,
-            ProviderMergeMode::Blocked if self.admin_direct => admin_merge_label(method),
+            ProviderMergeMode::Blocked if self.admin_direct => self.admin_label(method),
             ProviderMergeMode::Blocked => copy::PR_ACTION_MERGE,
         }
     }
@@ -1173,6 +1176,14 @@ impl PullRequestBarView {
         match self.mode {
             ProviderMergeMode::Direct if !self.fast_forwards(method) => merge_method_label(method),
             _ => self.merge_label(method),
+        }
+    }
+
+    pub fn admin_label(&self, method: ProviderMergeMethod) -> &'static str {
+        match (self.provider, method) {
+            (Some(ProviderKind::GitLab), ProviderMergeMethod::Squash) => copy::PR_SKIP_TRAIN_SQUASH,
+            (Some(ProviderKind::GitLab), _) => copy::PR_SKIP_TRAIN,
+            _ => admin_merge_label(method),
         }
     }
 

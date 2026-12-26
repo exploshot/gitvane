@@ -232,6 +232,16 @@ pub fn rejected_push_count(remote: &str, branch: &str, total: usize, lost: usize
     )
 }
 
+pub fn rejected_push_cut(remote: &str, branch: &str, at_least: usize) -> String {
+    let loss = match at_least {
+        0 => format!("How much would be lost on {remote}/{branch} is not known."),
+        count => {
+            format!("At least {} will be lost on {remote}/{branch}.", remote_commit_count(count))
+        }
+    };
+    format!("{loss} Older commits are not here: fetch the full history first.")
+}
+
 fn remote_commit_count(count: usize) -> String {
     let limit = git_engine::PUSH_LOSS_MAX_COMMITS;
     if count > limit {

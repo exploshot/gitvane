@@ -5,6 +5,10 @@ use super::plural;
 pub const SPLIT_OPEN: &str = "Split into commits";
 pub const PALETTE_ACTION_SPLIT: &str = "Split changes into several commits";
 pub const SPLIT_NOT_WHILE_AMENDING: &str = "Turn off Amend to split the changes into new commits.";
+pub fn split_waits(operation: &str) -> String {
+    format!("{operation} in progress. Split the changes once it is finished.")
+}
+
 pub const SPLIT_PLAN_RESET: &str = "The changes are no longer the ones in your plan. Your messages are kept; assign the changes again.";
 pub const SPLIT_HINT: &str = "Select changes, then move them into a commit";
 pub const SPLIT_ADD: &str = "Add commit";

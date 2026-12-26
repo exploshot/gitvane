@@ -373,7 +373,7 @@ impl RepositoryView {
                         view.report_stage_warnings(&results, cx);
                         for result in &results {
                             if let MutationResult::CreateSplitCommits(outcome) = result {
-                                view.report_split(outcome, cx);
+                                view.report_split(&path, outcome, cx);
                                 view.reload(cx);
                             }
                         }

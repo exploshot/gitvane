@@ -225,6 +225,11 @@ impl SplitModel {
         self.touched
     }
 
+    pub fn committed(&mut self, made: usize) {
+        self.commits.drain(..made.min(self.commits.len()));
+        self.touched = true;
+    }
+
     pub fn can_undo_suggestion(&self) -> bool {
         self.suggested.is_some()
     }

@@ -711,6 +711,8 @@ pub(super) async fn delete_remote_branch(
 }
 
 const LOSS_UNKNOWN: &str = "It is not known which remote commits an overwrite would drop.\n";
+const LOSS_CUT: &str = "Older commits are not here, so the loss cannot be counted; run `gv fetch \
+     --unshallow`.\n";
 const PULL_FIRST: &str = "To keep them, run gv pull and then gv push.\n";
 
 fn counted(count: usize) -> String {
@@ -745,6 +747,15 @@ async fn rejected_push_text(
     let mut text = String::new();
     match &report.comparison {
         RemoteCommitLoss::Unknown => text.push_str(LOSS_UNKNOWN),
+        RemoteCommitLoss::Cut { at_least } => {
+            if *at_least > 0 {
+                text.push_str(&format!(
+                    "An overwrite would drop at least {}.\n",
+                    counted(*at_least)
+                ));
+            }
+            text.push_str(LOSS_CUT);
+        }
         RemoteCommitLoss::Known { commits, total, lost_total } => {
             text.push_str(&format!(
                 "{} commits are only on the remote, an overwrite would drop {}:\n",

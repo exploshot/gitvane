@@ -240,6 +240,11 @@ impl RepositoryView {
                 has_comparison = true;
                 default_branch = *is_default_branch;
                 needs_expand = lost_unlisted(commits, *lost_total);
+                if !needs_expand && *lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT {
+                    summary.push(' ');
+                    summary
+                        .push_str(&copy::rejected_push_limit(git_engine::PUSH_LOSS_EXPANDED_LIMIT));
+                }
                 rows = commits
                     .iter()
                     .map(|commit| {
@@ -267,6 +272,13 @@ impl RepositoryView {
                         .into_any_element(),
                     );
                 }
+            }
+            Some(Ok(RejectedPush { comparison: RemoteCommitLoss::Cut { at_least }, .. })) => {
+                summary = copy::rejected_push_cut(
+                    &request.remote_name,
+                    &request.destination_branch,
+                    *at_least,
+                );
             }
             Some(Ok(_)) => summary = copy::REJECTED_PUSH_UNKNOWN.to_owned(),
             Some(Err(error)) => summary = error.to_string(),
@@ -371,12 +383,6 @@ impl RepositoryView {
                 .as_ref()
                 .err()
                 .map(|reason| copy::rejected_push_protection_unknown(reason))
-        } else if can_overwrite
-            && matches!(&self.rejected_push.report, Some(Ok(RejectedPush {
-                comparison: RemoteCommitLoss::Known { lost_total, .. }, ..
-            })) if *lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT)
-        {
-            Some(copy::rejected_push_limit(git_engine::PUSH_LOSS_EXPANDED_LIMIT))
         } else if !can_pull {
             Some(copy::REJECTED_PUSH_NO_TARGET.to_owned())
         } else if own {

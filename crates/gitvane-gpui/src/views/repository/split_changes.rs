@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gitvane_core::split_suggestion::PreparedSplitSuggestion;
@@ -13,8 +13,7 @@ use super::modal_focus::ModalFocus;
 use super::working_changes::commit_moment;
 use super::*;
 use crate::model::{
-    AskFlow, AskPhase, DiscardRetry, DiscardSaveRequired, OperationKind, SplitAction, SplitModel,
-    SplitPlans,
+    AskFlow, AskPhase, DiscardRetry, DiscardSaveRequired, SplitAction, SplitModel, SplitPlans,
 };
 use crate::organisms::{SplitHandler, SplitModal, ai_help_consent_dialog, split_modal};
 
@@ -62,14 +61,13 @@ impl RepositoryView {
             return push_note(&self.messages, copy::SPLIT_NOT_WHILE_AMENDING, None, cx);
         }
         if let Some(kind) = self.unfinished_operation() {
-            let merge = kind == OperationKind::Merge;
-            let line = copy::composer_unfinished_line(kind.job_label(), merge);
+            let line = copy::split_waits(kind.job_label());
             return push_note(&self.messages, line, None, cx);
         }
         if !self.release_source(cx) {
             return;
         }
-        if self.shown().mutating() {
+        if self.split.creating || self.shown().mutating() {
             return push_note(&self.messages, copy::COMPOSER_BUSY, None, cx);
         }
         self.cancel_split_suggestion();
@@ -191,11 +189,8 @@ impl RepositoryView {
                 Ok(outcome) => {
                     if current {
                         view.split.open = false;
-                        view.split.model = None;
-                    } else {
-                        view.split.kept.resume(&path);
                     }
-                    view.report_split(&outcome, cx);
+                    view.report_split(&path, &outcome, cx);
                 }
                 Err(error) => {
                     let prompt = save_required_mutation(
@@ -225,7 +220,27 @@ impl RepositoryView {
         });
     }
 
-    pub(super) fn report_split(&mut self, outcome: &SplitOutcome, cx: &mut Context<Self>) {
+    fn settle_split_plan(&mut self, worktree: &Path, outcome: &SplitOutcome) {
+        let plan = if self.split.path == worktree {
+            self.split.model.take()
+        } else {
+            self.split.kept.resume(worktree)
+        };
+        if outcome.stopped.is_some()
+            && let Some(mut plan) = plan
+        {
+            plan.committed(outcome.commits.len());
+            self.split.kept.keep(worktree, Some(plan));
+        }
+    }
+
+    pub(super) fn report_split(
+        &mut self,
+        worktree: &Path,
+        outcome: &SplitOutcome,
+        cx: &mut Context<Self>,
+    ) {
+        self.settle_split_plan(worktree, outcome);
         if outcome.hook_changed_files {
             let paths = Some(outcome.hook_changed_paths.join("\n"));
             self.warn(copy::SPLIT_HOOK_EDITED, paths, cx);

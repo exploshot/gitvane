@@ -90,6 +90,8 @@ pub enum CompanionRejection {
     SignInNeeded,
     #[error("the push was rejected; do it on the computer")]
     PushRefused,
+    #[error("older commits are not on the computer; fetch the full history there")]
+    HistoryCut,
     #[error("the default or a protected branch is not overwritten from the phone")]
     BranchProtected,
     #[error("the branch has diverged; pull on the computer")]

@@ -605,8 +605,14 @@ impl Source {
             .map_err(|_| rejected(CompanionRejection::CommandTimedOut))??
             .into_rejected_push()?;
         let tip = remote.remote_oid.ok_or_else(nothing)?;
-        let RemoteCommitLoss::Known { commits, total, lost_total } = remote.comparison else {
-            return Err(rejected(CompanionRejection::PushRefused));
+        let (commits, total, lost_total) = match remote.comparison {
+            RemoteCommitLoss::Known { commits, total, lost_total } => (commits, total, lost_total),
+            RemoteCommitLoss::Cut { .. } => {
+                return Err(rejected(CompanionRejection::HistoryCut));
+            }
+            RemoteCommitLoss::Unknown => {
+                return Err(rejected(CompanionRejection::PushRefused));
+            }
         };
         if lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT
             || total > git_engine::PUSH_LOSS_MAX_COMMITS

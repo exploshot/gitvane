@@ -4186,6 +4186,17 @@
         }
       }
     },
+    "refusedHistoryCut" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Older commits are not on the computer, so the loss cannot be counted. Fetch the full history there."
+          }
+        }
+      }
+    },
     "refusedIdentityMissing" : {
       "extractionState" : "manual",
       "localizations" : {

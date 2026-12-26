@@ -213,6 +213,7 @@ pub struct ReviewDrafts {
     locations: Vec<CommentTarget>,
     composer: Option<DraftComposer>,
     inline: Option<InlineEdit>,
+    reported_failure: Option<String>,
     busy: bool,
     loading: bool,
     reload_pending: bool,
@@ -262,6 +263,13 @@ impl ReviewDrafts {
             !draft.is_some_and(|draft| draft.comments.iter().any(|comment| comment.id == edit.id))
         });
         Ok(gone.map(|edit| edit.buffer))
+    }
+
+    pub fn new_failure(&mut self, failure: Option<&Error>) -> bool {
+        let failure = failure.map(ToString::to_string);
+        let new = failure.is_some() && failure != self.reported_failure;
+        self.reported_failure = failure;
+        new
     }
 
     pub fn fail(&mut self, generation: u64) -> bool {

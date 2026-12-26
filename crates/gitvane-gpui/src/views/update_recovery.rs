@@ -58,30 +58,51 @@ pub struct UpdateRecovery {
     tag: &'static str,
     offer: RecoveryOffer,
     refusal: Option<String>,
+    working: bool,
 }
 
 impl UpdateRecovery {
     pub fn new(data: PathBuf, app: PathBuf, tag: &'static str, offer: RecoveryOffer) -> Self {
-        Self { data, app, tag, offer, refusal: None }
+        Self { data, app, tag, offer, refusal: None, working: false }
     }
 
     fn restart_after(
         &mut self,
-        change: impl FnOnce(&Starting<'_>) -> Result<()>,
+        change: impl FnOnce(&Starting<'_>) -> Result<()> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
-        let start = Starting {
-            tools: &MacTools,
-            data: &self.data,
-            app: &self.app,
-            tag: self.tag,
-            process: std::process::id(),
-        };
-        match change(&start).and_then(|()| MacTools.launch(&self.app)) {
-            Ok(()) => App::quit(cx),
-            Err(error) => self.refusal = Some(failure_detail(&error)),
+        if self.working {
+            return;
         }
+        self.working = true;
+        self.refusal = None;
         cx.notify();
+        let (data, app, tag) = (self.data.clone(), self.app.clone(), self.tag);
+        let restart = cx.background_executor().spawn(async move {
+            let start = Starting {
+                tools: &MacTools,
+                data: &data,
+                app: &app,
+                tag,
+                process: std::process::id(),
+            };
+            change(&start).and_then(|()| MacTools.launch(&app))
+        });
+        cx.spawn(async move |view, cx| {
+            let outcome = restart.await;
+            let shown = view.update(cx, |view, cx| {
+                view.working = false;
+                match outcome {
+                    Ok(()) => App::quit(cx),
+                    Err(error) => view.refusal = Some(failure_detail(&error)),
+                }
+                cx.notify();
+            });
+            if let Err(error) = shown {
+                tracing::warn!(%error, "the recovery window closed before the restart ended");
+            }
+        })
+        .detach();
     }
 }
 
@@ -128,7 +149,8 @@ impl Render for UpdateRecovery {
                     copy::update_go_back(&copied),
                     cx,
                     move |view, cx| {
-                        view.restart_after(|start| go_back_to_copy(start, &set_aside), cx)
+                        let set_aside = set_aside.clone();
+                        view.restart_after(move |start| go_back_to_copy(start, &set_aside), cx)
                     },
                 );
                 vec![muted_text(aside).into_any_element(), try_again(cx), go_back]

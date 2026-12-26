@@ -18,6 +18,7 @@ use shared_types::remote_clone::CloneUrl;
 use shared_types::{automatic_fetch::AutomaticFetchStatus, branch_push_ref};
 
 use crate::partial_history::complete_from_local;
+use crate::promisor::{PushContents, fetch_for_push};
 use crate::pull_request_branch::PULL_REQUEST_REMOTE_KEY;
 use crate::{
     GitEnvironmentPolicy,
@@ -1458,18 +1459,27 @@ pub(crate) struct PromisedObjects<'a> {
     pub(crate) wanted: &'a [Oid],
 }
 
+pub(crate) fn promised_fetch_url(
+    repo: &Repository,
+    remote_name: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<String, Error> {
+    let directory = remote_base(repo)
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_owned() })?;
+    let remote_name = validated_remote_name(remote_name)?;
+    effective_remote_url(repo, directory, &remote_name, environment, RemoteIntent::Fetch)
+}
+
 pub(crate) fn fetch_promised_objects(
     request: &PromisedObjects<'_>,
     source: &dyn CredentialSource,
+    intent: RemoteIntent,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), Error> {
     let PromisedObjects { repo, quarantine, environment, wanted, .. } = *request;
     let remote_name = validated_remote_name(request.remote_name)?;
-    let directory = remote_base(repo)
-        .to_str()
-        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_owned() })?;
-    let url =
-        effective_remote_url(repo, directory, &remote_name, environment, RemoteIntent::Fetch)?;
+    let url = promised_fetch_url(repo, &remote_name, environment)?;
     if let Some(path) = filesystem_remote_path(&url, Some(remote_base(repo)))? {
         return pack_local_objects(&path, request, cancelled);
     }
@@ -1489,8 +1499,8 @@ pub(crate) fn fetch_promised_objects(
         cancelled: Some(cancelled),
         ..SshContext::new(repo, environment)
     };
-    let session = RemoteSession::open(fetch_url(&remote)?, source, RemoteIntent::Fetch, context)?;
-    let (mut callbacks, proxy) = session.connection_options(&remote, RemoteIntent::Fetch)?;
+    let session = RemoteSession::open(fetch_url(&remote)?, source, intent, context)?;
+    let (mut callbacks, proxy) = session.connection_options(&remote, intent)?;
     callbacks.transfer_progress(|_| !cancelled());
     callbacks.sideband_progress(|_| !cancelled());
     let mut options = FetchOptions::new();
@@ -2396,6 +2406,13 @@ fn push_named_branch_with_checkpoint(
         if target.expected_oid.is_some() { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
     let refspec =
         validated_push_refspec(&format!("{refspec_prefix}{local_oid_text}:{destination_ref}"))?;
+    let contents = PushContents {
+        url: &effective_url,
+        source,
+        advertised: advertised_tips(&remote)?,
+        pushed: local_oid,
+    };
+    fetch_for_push(&repo, environment, contents)?;
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
     let asked = || checkpoint(TransportCheckpointPhase::PushBeforeUpload);
     let content = lfs_push::LfsPush {
@@ -2555,6 +2572,11 @@ fn push_named_branch_with_checkpoint(
     })
 }
 
+fn advertised_tips(remote: &Remote<'_>) -> Result<Vec<Oid>, Error> {
+    let heads = remote.list().map_err(|error| git_err(OP_LIST_REMOTE_HEADS, error))?;
+    Ok(heads.iter().map(RemoteHead::oid).collect())
+}
+
 fn push_short_name_destination(
     name: &str,
     source_is_tag: bool,
@@ -2601,6 +2623,8 @@ pub(crate) fn push_commit_to_url(
             local_oid: oid_text,
         });
     }
+    let contents = PushContents { url, source, advertised: advertised_tips(&remote)?, pushed: oid };
+    fetch_for_push(repo, environment, contents)?;
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
     let content = lfs_push::LfsPush {
         remote_name: None,

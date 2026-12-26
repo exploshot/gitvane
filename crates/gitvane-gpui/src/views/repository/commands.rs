@@ -7,14 +7,15 @@ use gitvane_core::remote_routing::is_outcome_unknown;
 use gpui::{App, AsyncApp, Context, Entity, SharedString, WeakEntity};
 use shared_errors::{Error, PUSH_NAME_MISMATCH_CODE, Result, StackRejection};
 use shared_types::{
-    FetchRequest, JobId, PullStatus, PushRefspecRequest, RefKind, RemoteEntry,
+    FetchRequest, JobId, MissingContents, PullStatus, PushRefspecRequest, RefKind, RemoteEntry,
     RepositoryCommandOptions,
 };
 use workspace_runtime::jobs::{named_job_for_request, named_job_for_scope};
-use workspace_runtime::transport::TransportResult;
+use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use super::lfs_push::LfsResend;
-use super::{LoadKind, PushedRef, RepositoryEvent, RepositoryState, RepositoryView};
+use super::operations::push_note;
+use super::{DiffSlot, LoadKind, PushedRef, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::{
     BackgroundJobs, JobCanceller, JobOutcome, describe, discard, is_endpoint_unsupported,
@@ -724,6 +725,81 @@ pub(super) fn job_outcome(outcome: &Result<TransportResult>) -> JobOutcome {
         Err(error) if error.is_job_cancelled() => JobOutcome::Cancelled,
         Err(Error::RebasedLocalChanges { .. }) => JobOutcome::Finished,
         Err(_) => JobOutcome::Failed,
+    }
+}
+
+impl RepositoryView {
+    pub(super) fn report_missing_files(
+        &mut self,
+        summary: &'static str,
+        contents: MissingContents,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.entity().downgrade();
+        let messages = self.messages.clone();
+        let action = ToastAction::new(copy::FETCH_MISSING_FILES, move |_, cx| {
+            let contents = contents.clone();
+            if view.update(cx, |view, cx| view.fetch_missing_files(contents, cx)).is_err() {
+                let messages = messages.clone();
+                cx.defer(move |cx| push_note(&messages, copy::RETRY_UNAVAILABLE, None, cx));
+            }
+        });
+        let action = action.tracked(self.jobs.clone(), copy::JOB_FETCHING_MISSING_FILES);
+        let missing = Error::ContentNotCloned;
+        self.report_operation_error_with_action(summary, &missing, Some(action), cx);
+    }
+
+    fn fetch_missing_files(&mut self, contents: MissingContents, cx: &mut Context<Self>) {
+        let operation = TransportOperation::FetchMissing { contents };
+        let scheduled =
+            match named_job_for_request(operation.command_name(), &self.path, &operation) {
+                Ok(scheduled) => scheduled,
+                Err(error) => {
+                    self.report_operation_error(copy::FETCH_MISSING_FAILED, &error, cx);
+                    return;
+                }
+            };
+        let canceller = transport_canceller(
+            self.runtime.clone(),
+            self.messages.clone(),
+            scheduled.clone(),
+            copy::FETCH_MISSING_CANCEL_FAILED,
+        );
+        let job = self.jobs.update(cx, |jobs, cx| {
+            jobs.start_cancellable(copy::JOB_FETCHING_MISSING_FILES, canceller, cx)
+        });
+        let fetching = self.runtime.transport(self.path.clone(), operation, Some(scheduled));
+        let jobs = self.jobs.clone();
+        let messages = self.messages.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = match fetching.await {
+                Ok(settlement) => settlement.result,
+                Err(error) => Err(error),
+            };
+            settle(&jobs, &messages, job, job_outcome(&outcome), cx);
+            let applied = this.update(cx, |view, cx| match &outcome {
+                Ok(_) => {
+                    view.reload_shown_diff(DiffSlot::History, cx);
+                    view.retry_blame(cx);
+                    view.reload_history(cx);
+                }
+                Err(error) if error.is_job_cancelled() => {}
+                Err(error) => {
+                    view.report_operation_error(copy::FETCH_MISSING_FAILED, error, cx);
+                }
+            });
+            if applied.is_err()
+                && let Err(error) = outcome
+            {
+                deliver_from_task(
+                    &messages,
+                    copy::FETCH_MISSING_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                );
+            }
+        })
+        .detach();
     }
 }
 

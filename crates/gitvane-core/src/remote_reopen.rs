@@ -627,7 +627,9 @@ impl RemoteSession for HeadlessSession {
             let fetch = matches!(
                 operation,
                 RepositoryOperation::Transport(
-                    TransportOperation::Fetch { .. } | TransportOperation::Unshallow { .. }
+                    TransportOperation::Fetch { .. }
+                        | TransportOperation::Unshallow { .. }
+                        | TransportOperation::FetchMissing { .. }
                 )
             );
             let _writing = (write && !fetch).then_some(token);

@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,10 +13,13 @@ use git2::{
 use shared_errors::Error;
 
 use crate::GitEnvironmentPolicy;
-use crate::credentials::{CredentialSource, MissingCredentialSource, RepositoryCredentials};
+use crate::credentials::{
+    CredentialSource, MissingCredentialSource, RemoteIdentity, RemoteIntent, RepositoryCredentials,
+};
 use crate::external_filter::cancellation;
 use crate::git_environment::optional_config;
-use crate::remotes::{PromisedObjects, fetch_promised_objects};
+use crate::lfs_fetch::free_bytes;
+use crate::remotes::{PromisedObjects, fetch_promised_objects, promised_fetch_url};
 use crate::repository::{git_err, open_repository_path};
 use crate::status::SparsePatterns;
 
@@ -38,6 +41,15 @@ const NOT_SENT: &str = "the remote did not send it";
 const STATE_UNAVAILABLE: &str = "the state of the object request is unavailable";
 const CREDENTIALS_ALREADY_SET: &str = "the credentials for missing objects are already set";
 const UNNAMED_PACK: &str = "a fetched pack has no name";
+const PATH_SEPARATOR: u8 = b'/';
+const DISK_FULL: &str = "the disk is full";
+const CANCELLED: &str = "the request for missing files was cancelled";
+
+pub(crate) struct Demand<'a> {
+    pub(crate) source: &'a dyn CredentialSource,
+    pub(crate) intent: RemoteIntent,
+    pub(crate) cancelled: &'a dyn Fn() -> bool,
+}
 
 static CREDENTIALS: OnceLock<Arc<dyn RepositoryCredentials>> = OnceLock::new();
 
@@ -94,7 +106,7 @@ pub(crate) fn object_lookup_error(
     Ok(git_err(operation, error))
 }
 
-fn promisor_remote(repo: &Repository) -> Result<Option<String>, Error> {
+pub(crate) fn promisor_remote(repo: &Repository) -> Result<Option<String>, Error> {
     let config = repo.config().map_err(failed)?;
     match optional_config(config.get_string(PARTIAL_CLONE_KEY), OPERATION)? {
         Some(name) if !name.is_empty() => Ok(Some(name)),
@@ -116,8 +128,26 @@ fn flagged_remote(config: &Config) -> Result<Option<String>, Error> {
     Ok(None)
 }
 
+struct TreeContents {
+    fetched: usize,
+    blobs: BTreeMap<Oid, Vec<u8>>,
+}
+
+fn named(error: Error, paths: &BTreeMap<Oid, Vec<u8>>) -> Error {
+    let Error::PartialCloneObjectMissing { oid, remote, detail } = error else {
+        return error;
+    };
+    match paths.iter().find(|(wanted, _)| wanted.to_string() == oid) {
+        Some((_, path)) if !path.is_empty() => Error::PushContentMissing {
+            path: crate::path_identity::encode(path),
+            reason: format!("{remote}: {detail}"),
+        },
+        _ => Error::PartialCloneObjectMissing { oid, remote, detail },
+    }
+}
+
 #[derive(Clone)]
-struct Promisor {
+pub(crate) struct Promisor {
     git_directory: PathBuf,
     remote_name: String,
     environment: GitEnvironmentPolicy,
@@ -127,7 +157,7 @@ pub(crate) fn attach(repo: &Repository, environment: GitEnvironmentPolicy) -> Re
     attached(repo, environment).map(|_| ())
 }
 
-fn configured(
+pub(crate) fn configured(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<Promisor>, Error> {
@@ -147,31 +177,50 @@ pub(crate) fn complete_trees(
     let Some(promisor) = configured(repo, environment)? else {
         return Ok(());
     };
-    let mut seen = roots.clone();
-    let mut level = roots;
-    while !level.is_empty() {
-        promisor.fetch_absent(repo, level.clone())?;
-        let mut below = BTreeSet::new();
-        let mut blobs = BTreeSet::new();
-        for oid in level {
-            for entry in repo.find_tree(oid).map_err(failed)?.iter() {
-                match entry.kind() {
-                    Some(ObjectType::Tree) if seen.insert(entry.id()) => {
-                        below.insert(entry.id());
-                    }
-                    Some(ObjectType::Blob) => {
-                        blobs.insert(entry.id());
-                    }
-                    _ => {}
-                }
-            }
-        }
-        if !blobs.is_empty() {
-            promisor.fetch_absent(repo, blobs)?;
-        }
-        level = below;
-    }
-    Ok(())
+    promisor.walk_trees(repo, roots, true, None).map(|_| ())
+}
+
+pub(crate) struct PushContents<'a> {
+    pub(crate) url: &'a str,
+    pub(crate) source: &'a dyn CredentialSource,
+    pub(crate) advertised: Vec<Oid>,
+    pub(crate) pushed: Oid,
+}
+
+pub(crate) fn fetch_for_push(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    push: PushContents<'_>,
+) -> Result<(), Error> {
+    let Some(promisor) = configured(repo, environment)? else {
+        return Ok(());
+    };
+    let fetch_url = promised_fetch_url(repo, &promisor.remote_name, environment)?;
+    let same_host = matches!(
+        (RemoteIdentity::parse(&fetch_url), RemoteIdentity::parse(push.url)),
+        (Ok(fetched), Ok(pushed)) if fetched == pushed
+    );
+    let normal;
+    let (source, intent) = if same_host {
+        (push.source, RemoteIntent::Push)
+    } else {
+        normal = promisor.configured_source()?;
+        (normal.as_ref(), RemoteIntent::Fetch)
+    };
+    let cancelled = || cancellation().is_err();
+    let demand = Demand { source, intent, cancelled: &cancelled };
+    promisor.fetch_pushed(repo, push.advertised, push.pushed, &demand)
+}
+
+pub(crate) fn fetch_listed(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+    wanted: BTreeSet<Oid>,
+) -> Result<(), Error> {
+    let Some(promisor) = configured(repo, environment)? else {
+        return Ok(());
+    };
+    promisor.fetch_absent(repo, wanted, None).map(|_| ())
 }
 
 fn attached(
@@ -213,7 +262,7 @@ pub(crate) fn prepare_checkout(
         0
     })
     .map_err(failed)?;
-    promisor.fetch_absent(repo, wanted)
+    promisor.fetch_absent(repo, wanted, None).map(|_| ())
 }
 
 impl Promisor {
@@ -221,7 +270,7 @@ impl Promisor {
         let outcome = match refusals.lock() {
             Ok(mut refusals) => match refusals.get(&oid) {
                 Some(refusal) => Err(refusal.clone()),
-                None => self.fetch(&[oid]).inspect_err(|refusal| {
+                None => self.fetch(&[oid], None).inspect_err(|refusal| {
                     refusals.insert(oid, refusal.clone());
                 }),
             },
@@ -236,7 +285,123 @@ impl Promisor {
         }
     }
 
-    fn fetch_absent(&self, repo: &Repository, wanted: BTreeSet<Oid>) -> Result<(), Error> {
+    pub(crate) fn walk_trees(
+        &self,
+        repo: &Repository,
+        roots: BTreeSet<Oid>,
+        with_blobs: bool,
+        demand: Option<&Demand<'_>>,
+    ) -> Result<usize, Error> {
+        let mut found = self.read_trees(repo, roots, &mut BTreeSet::new(), demand)?;
+        if with_blobs {
+            let blobs = found.blobs.into_keys().collect();
+            found.fetched += self.fetch_absent(repo, blobs, demand)?;
+        }
+        Ok(found.fetched)
+    }
+
+    fn read_trees(
+        &self,
+        repo: &Repository,
+        roots: BTreeSet<Oid>,
+        seen: &mut BTreeSet<Oid>,
+        demand: Option<&Demand<'_>>,
+    ) -> Result<TreeContents, Error> {
+        let mut found = TreeContents { fetched: 0, blobs: BTreeMap::new() };
+        let mut level: BTreeMap<Oid, Vec<u8>> = roots
+            .into_iter()
+            .filter(|oid| seen.insert(*oid))
+            .map(|oid| (oid, Vec::new()))
+            .collect();
+        while !level.is_empty() {
+            let wanted = level.keys().copied().collect();
+            found.fetched +=
+                self.fetch_absent(repo, wanted, demand).map_err(|error| named(error, &level))?;
+            let mut below = BTreeMap::new();
+            for (oid, folder) in level {
+                for entry in repo.find_tree(oid).map_err(failed)?.iter() {
+                    let kind = entry.kind();
+                    if !matches!(kind, Some(ObjectType::Tree | ObjectType::Blob))
+                        || !seen.insert(entry.id())
+                    {
+                        continue;
+                    }
+                    let mut path = folder.clone();
+                    if !path.is_empty() {
+                        path.push(PATH_SEPARATOR);
+                    }
+                    path.extend_from_slice(entry.name_bytes());
+                    if kind == Some(ObjectType::Tree) {
+                        below.insert(entry.id(), path);
+                    } else {
+                        found.blobs.insert(entry.id(), path);
+                    }
+                }
+            }
+            level = below;
+        }
+        Ok(found)
+    }
+
+    fn fetch_pushed(
+        &self,
+        repo: &Repository,
+        advertised: Vec<Oid>,
+        pushed: Oid,
+        demand: &Demand<'_>,
+    ) -> Result<(), Error> {
+        let mut walk = repo.revwalk().map_err(failed)?;
+        let mut held_roots = BTreeSet::new();
+        for tip in advertised {
+            match repo.find_object(tip, None).and_then(|object| object.peel_to_commit()) {
+                Ok(commit) => {
+                    held_roots.insert(commit.tree_id());
+                    walk.hide(commit.id()).map_err(failed)?;
+                }
+                Err(error)
+                    if matches!(
+                        error.code(),
+                        ErrorCode::NotFound | ErrorCode::InvalidSpec | ErrorCode::Peel
+                    ) => {}
+                Err(error) => return Err(failed(error)),
+            }
+        }
+        let mut object = repo.find_object(pushed, None).map_err(failed)?;
+        while let Some(tag) = object.as_tag() {
+            object = tag.target().map_err(failed)?;
+        }
+        let mut new_roots = BTreeSet::new();
+        match object.kind() {
+            Some(ObjectType::Commit) => {
+                walk.push(object.id()).map_err(failed)?;
+                for oid in walk {
+                    let commit = repo.find_commit(oid.map_err(failed)?).map_err(failed)?;
+                    new_roots.insert(commit.tree_id());
+                }
+            }
+            Some(ObjectType::Tree) => {
+                new_roots.insert(object.id());
+            }
+            _ => {}
+        }
+        if new_roots.is_empty() && held_roots.is_empty() {
+            return Ok(());
+        }
+        let mut seen = BTreeSet::new();
+        self.read_trees(repo, held_roots, &mut seen, Some(demand))?;
+        let blobs = self.read_trees(repo, new_roots, &mut seen, Some(demand))?.blobs;
+        let wanted = blobs.keys().copied().collect();
+        self.fetch_absent(repo, wanted, Some(demand))
+            .map(|_| ())
+            .map_err(|error| named(error, &blobs))
+    }
+
+    pub(crate) fn fetch_absent(
+        &self,
+        repo: &Repository,
+        wanted: BTreeSet<Oid>,
+        demand: Option<&Demand<'_>>,
+    ) -> Result<usize, Error> {
         let odb = repo.odb().map_err(failed)?;
         odb.refresh().map_err(failed)?;
         let empty_tree =
@@ -246,18 +411,38 @@ impl Promisor {
             .filter(|oid| *oid != empty_tree && !odb.exists_ext(*oid, OdbLookupFlags::NO_REFRESH))
             .collect();
         for batch in absent.chunks(MAX_WANTED_OBJECTS) {
-            self.fetch(batch)?;
+            self.fetch(batch, demand)?;
         }
-        odb.refresh().map_err(failed)
+        odb.refresh().map_err(failed)?;
+        Ok(absent.len())
     }
 
-    fn fetch(&self, wanted: &[Oid]) -> Result<(), Error> {
+    fn fetch(&self, wanted: &[Oid], demand: Option<&Demand<'_>>) -> Result<(), Error> {
         let Some(first) = wanted.first() else {
             return Ok(());
         };
-        cancellation()?;
+        let check = || match demand {
+            Some(demand) if (demand.cancelled)() => {
+                Err(Error::Git { operation: OPERATION, detail: CANCELLED.to_owned() })
+            }
+            Some(_) => Ok(()),
+            None => cancellation(),
+        };
+        check()?;
         REFUSED.set(None);
-        let absent = self.fetch_pack(wanted).map_err(|error| match cancellation() {
+        let fetched = match demand {
+            Some(demand) => self.fetch_pack(wanted, demand),
+            None => {
+                let source = self.configured_source()?;
+                let demand = Demand {
+                    source: source.as_ref(),
+                    intent: RemoteIntent::Fetch,
+                    cancelled: &|| cancellation().is_err(),
+                };
+                self.fetch_pack(wanted, &demand)
+            }
+        };
+        let absent = fetched.map_err(|error| match check() {
             Ok(()) => missing(*first, &self.remote_name, error.to_string()),
             Err(cancelled) => cancelled,
         })?;
@@ -267,7 +452,17 @@ impl Promisor {
         }
     }
 
-    fn fetch_pack(&self, wanted: &[Oid]) -> Result<Option<Oid>, Error> {
+    fn configured_source(&self) -> Result<Arc<dyn CredentialSource>, Error> {
+        let repo = open_repository_path(&self.git_directory)?;
+        Ok(match CREDENTIALS.get() {
+            Some(credentials) => {
+                credentials.for_repository(repo.path(), Arc::new(AtomicBool::new(false)))
+            }
+            None => Arc::new(MissingCredentialSource),
+        })
+    }
+
+    fn fetch_pack(&self, wanted: &[Oid], demand: &Demand<'_>) -> Result<Option<Oid>, Error> {
         let repo = open_repository_path(&self.git_directory)?;
         crate::caller_config::apply(&repo, self.environment)?;
         let objects = repo.commondir().join(OBJECTS_DIRECTORY);
@@ -280,14 +475,12 @@ impl Promisor {
         let quarantine = Repository::init_opts(directory.path(), &options).map_err(failed)?;
         let config = repo.config().map_err(failed)?;
         quarantine.set_config(&config).map_err(failed)?;
-        let source: Arc<dyn CredentialSource> = match CREDENTIALS.get() {
-            Some(credentials) => {
-                credentials.for_repository(repo.path(), Arc::new(AtomicBool::new(false)))
-            }
-            None => Arc::new(MissingCredentialSource),
-        };
+        if free_bytes(&objects)? == 0 {
+            return Err(disk_full());
+        }
+        let no_room = || !matches!(free_bytes(&objects), Ok(free) if free > 0);
         let packs = directory.path().join(OBJECTS_DIRECTORY).join(PACK_DIRECTORY);
-        fetch_promised_objects(
+        let fetched = fetch_promised_objects(
             &PromisedObjects {
                 repo: &repo,
                 quarantine: &quarantine,
@@ -296,9 +489,14 @@ impl Promisor {
                 environment: self.environment,
                 wanted,
             },
-            source.as_ref(),
-            &|| cancellation().is_err(),
-        )?;
+            demand.source,
+            demand.intent,
+            &|| (demand.cancelled)() || no_room(),
+        );
+        if fetched.is_err() && no_room() {
+            return Err(disk_full());
+        }
+        fetched?;
         let odb = quarantine.odb().map_err(failed)?;
         odb.refresh().map_err(failed)?;
         if let Some(absent) = wanted.iter().find(|oid| !odb.exists(**oid)) {
@@ -307,6 +505,10 @@ impl Promisor {
         keep_packs(&packs, &objects.join(PACK_DIRECTORY))?;
         Ok(None)
     }
+}
+
+fn disk_full() -> Error {
+    Error::Validation { reason: DISK_FULL.to_owned() }
 }
 
 fn keep_packs(fetched: &Path, kept: &Path) -> Result<(), Error> {

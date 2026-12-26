@@ -800,6 +800,12 @@ pub enum Command {
         no_tags: bool,
         #[arg(help = "Fetch the full history of a shallow repository", long)]
         unshallow: bool,
+        #[arg(help = transport::MISSING_HELP, long, value_name = transport::REVISION_VALUE,
+            value_parser = crate::parse_text, conflicts_with_all = ["remote_name", "unshallow", "prune", "no_tags"])]
+        missing: Option<String>,
+        #[arg(help = transport::MISSING_PATH_HELP, long, requires = "missing",
+            value_parser = crate::parse_text)]
+        path: Option<String>,
         #[command(flatten)]
         token: transport::TokenArgs,
     },
@@ -1424,7 +1430,10 @@ async fn dispatch(
         Command::CherryPick { args } => Box::pin(cherry_pick::run(args, target)).await,
         Command::Rebase { command } => Box::pin(rebase::run(command, target)).await,
         Command::Conflicts { command } => Box::pin(conflicts::run(command, target)).await,
-        Command::Fetch { remote_name, prune, no_tags, unshallow, token } => {
+        Command::Fetch { missing: Some(revision), path, token, .. } => {
+            Box::pin(transport::fetch_missing(target, revision, path, &token)).await
+        }
+        Command::Fetch { remote_name, prune, no_tags, unshallow, token, .. } => {
             let options = transport::FetchOptions { prune, no_tags, unshallow };
             Box::pin(transport::fetch(target, remote_name, options, &token)).await
         }

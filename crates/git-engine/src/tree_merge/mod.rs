@@ -8,7 +8,9 @@ use std::ops::Bound;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use git2::{ErrorCode, FileFavor, Index, ObjectType, Oid, Repository, Tree, TreeWalkMode};
+use git2::{
+    ErrorCode, FileFavor, FileMode, Index, ObjectType, Oid, Repository, Tree, TreeWalkMode,
+};
 use shared_errors::Error;
 
 use content::{
@@ -227,6 +229,8 @@ fn merge_trees_at_depth(
             None => (base_entries_unshifted, ours_entries, theirs_entries_unshifted),
         }
     };
+    let contents = contents_to_read(&base_entries, &ours_entries, &theirs_entries);
+    crate::promisor::fetch_listed(repo, policy, contents)?;
     let touched_keys: BTreeSet<Vec<u8>> = base_entries
         .keys()
         .chain(ours_entries.keys())
@@ -483,6 +487,30 @@ fn flatten_tree(tree: &Tree<'_>) -> Result<FlatEntries, Error> {
     })
     .map_err(|error| git_err(OPERATION, error))?;
     Ok(entries)
+}
+
+fn contents_to_read(base: &FlatEntries, ours: &FlatEntries, theirs: &FlatEntries) -> BTreeSet<Oid> {
+    let renames = [ours, theirs].into_iter().flat_map(|side| {
+        let added: Vec<Entry> = only_in(side, base);
+        let deleted: Vec<Entry> = only_in(base, side);
+        let possible = !added.is_empty() && !deleted.is_empty();
+        possible.then(|| added.into_iter().chain(deleted)).into_iter().flatten()
+    });
+    let paths: BTreeSet<&Vec<u8>> = base.keys().chain(ours.keys()).chain(theirs.keys()).collect();
+    let merged = paths.into_iter().flat_map(|path| {
+        let [base, ours, theirs] = [base, ours, theirs].map(|side| side.get(path).copied());
+        let changed_twice = ours != base && theirs != base && ours != theirs;
+        changed_twice.then_some([base, ours, theirs]).into_iter().flatten().flatten()
+    });
+    renames
+        .chain(merged)
+        .filter(|(_, mode)| *mode != i32::from(FileMode::Commit))
+        .map(|(oid, _)| oid)
+        .collect()
+}
+
+fn only_in(side: &FlatEntries, other: &FlatEntries) -> Vec<Entry> {
+    side.iter().filter(|(path, _)| !other.contains_key(*path)).map(|(_, entry)| *entry).collect()
 }
 
 struct TouchedEntries {

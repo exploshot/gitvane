@@ -620,6 +620,13 @@ int git_diff__oid_for_file(
 	return git_diff__oid_for_entry(out, diff, &entry, mode, NULL);
 }
 
+static bool is_intent_to_add(git_index *index, const char *path)
+{
+	const git_index_entry *entry = git_index_get_bypath(index, path, 0);
+
+	return entry && (entry->flags_extended & GIT_INDEX_ENTRY_INTENT_TO_ADD) != 0;
+}
+
 int git_diff__oid_for_entry(
 	git_oid *out,
 	git_diff *d,
@@ -705,7 +712,8 @@ int git_diff__oid_for_entry(
 
 	/* update index for entry if requested */
 	if (!error && update_match && diff->index &&
-	    git_oid_equal(out, update_match)) {
+	    git_oid_equal(out, update_match) &&
+	    !is_intent_to_add(diff->index, entry.path)) {
 		git_index_entry updated_entry;
 
 		memcpy(&updated_entry, &entry, sizeof(git_index_entry));

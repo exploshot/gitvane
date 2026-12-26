@@ -436,6 +436,19 @@ static int calculate_work(git_push *push)
 	return 0;
 }
 
+static bool only_deletes(git_push *push)
+{
+	push_spec *spec;
+	unsigned int i;
+
+	git_vector_foreach(&push->specs, i, spec) {
+		if (!git_oid_is_zero(&spec->loid))
+			return false;
+	}
+
+	return true;
+}
+
 static int do_push(git_push *push)
 {
 	int error = 0;
@@ -482,7 +495,7 @@ static int do_push(git_push *push)
 		error = 0;
 	}
 
-	if ((error = queue_objects(push)) < 0 ||
+	if ((!only_deletes(push) && (error = queue_objects(push)) < 0) ||
 	    (error = transport->push(transport, push)) < 0)
 		goto on_error;
 

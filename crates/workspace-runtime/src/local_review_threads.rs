@@ -27,13 +27,13 @@ fn own_digest(
     thread_id: &str,
     (comment_id, body): (&str, &str),
     anchor: &ReviewAnchor,
-) -> String {
+) -> Result<String> {
     let name = scoped_name::<Threads>(scope);
-    let line = anchor.line_start.to_string();
-    let parts = [name.as_str(), thread_id, comment_id, body, anchor.file_path.as_str(), &line];
+    let place = ThreadAnchor::kept(anchor.clone()).encode()?;
+    let parts = [name.as_str(), thread_id, comment_id, body, place.as_str()];
     let digest =
         parts.iter().fold(Sha256::new(), |hash, part| hash.chain_update(part).chain_update([0]));
-    format!("{:x}", digest.finalize())
+    Ok(format!("{:x}", digest.finalize()))
 }
 
 pub(crate) fn keep_own_at(
@@ -44,9 +44,9 @@ pub(crate) fn keep_own_at(
 ) -> Result<()> {
     for comment in &thread.comments {
         let written = (comment.id.as_str(), comment.body.as_str());
-        let before = own_digest(scope, &thread.id, written, from);
+        let before = own_digest(scope, &thread.id, written, from)?;
         if store::is_own_review_comment(store, &before)? {
-            let after = own_digest(scope, &thread.id, written, to);
+            let after = own_digest(scope, &thread.id, written, to)?;
             store::record_own_review_comment(store, &after)?;
         }
     }
@@ -61,7 +61,7 @@ fn recorded(
 ) -> Result<bool> {
     for comment in &thread.comments {
         let written = (comment.id.as_str(), comment.body.as_str());
-        if store::is_own_review_comment(store, &own_digest(scope, &thread.id, written, anchor))? {
+        if store::is_own_review_comment(store, &own_digest(scope, &thread.id, written, anchor)?)? {
             return Ok(true);
         }
     }
@@ -247,7 +247,7 @@ impl<'a> ReviewThreads<'a> {
         if *author != LocalReviewAuthor::Human {
             return Ok(());
         }
-        let digest = own_digest(&self.scope, thread_id, comment, anchor);
+        let digest = own_digest(&self.scope, thread_id, comment, anchor)?;
         store::record_own_review_comment(self.store, &digest)
     }
 
@@ -292,7 +292,7 @@ impl<'a> ReviewThreads<'a> {
             .map(|comment| {
                 let meta = comment.meta.ok_or_else(malformed_record)?;
                 let written = (comment.id.as_str(), comment.body.as_str());
-                let digest = own_digest(&self.scope, &thread.id, written, &anchor);
+                let digest = own_digest(&self.scope, &thread.id, written, &anchor)?;
                 let author = match meta.kind {
                     LocalReviewAuthor::Human
                         if !store::is_own_review_comment(self.store, &digest)? =>

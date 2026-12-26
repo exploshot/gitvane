@@ -99,15 +99,17 @@ impl RunServices {
                                 report.settled.checked_add(1).ok_or_else(persistence)?;
                         }
                         Ok(None) => {}
-                        Err(
-                            Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }
-                            | Error::Git { .. }
-                            | Error::Repo { .. },
-                        ) => unavailable = true,
+                        Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {
+                            unavailable = true
+                        }
                         Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
                             recovery_refused = true
                         }
-                        Err(error) => return Err(error),
+                        Err(error @ Error::AgentRun { .. }) => return Err(error),
+                        Err(error) => {
+                            tracing::warn!(%error, "an agent worktree could not be recovered");
+                            unavailable = true;
+                        }
                     }
                 }
                 let recovery_runner =

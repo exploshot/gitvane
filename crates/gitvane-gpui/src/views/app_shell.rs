@@ -455,7 +455,7 @@ impl AppShell {
             }
             DashboardEvent::ForeignOwner { requested, refused, owner, trust } => {
                 let (refused, owner, trust) = (refused.clone(), owner.clone(), trust.clone());
-                this.ask_trust(requested, refused, owner, trust, cx);
+                this.ask_trust(requested, refused, owner, trust, None, cx);
             }
             DashboardEvent::OpenedRemote { endpoint, reconnect } => {
                 this.open_remote_repository(endpoint.clone(), reconnect.clone(), cx);
@@ -1506,15 +1506,11 @@ impl AppShell {
         };
         let tab = self.tabs.index_of_path(&path).and_then(|index| self.tabs.get(index));
         if tab.is_some_and(|tab| tab.view().is_none()) {
-            let previous = self.tabs.active_index();
+            let previous = self.active_tab_key();
             let review = review.clone();
             let opened = path.clone();
             return self.open_checked_repository(path, cx, move |shell, cx| {
-                if let Some(previous) = previous
-                    && shell.tabs.activate(previous)
-                {
-                    shell.tab_changed(cx);
-                }
+                shell.reactivate(previous, cx);
                 shell.attach_preview(&opened, number, &review, cx);
             });
         }

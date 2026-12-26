@@ -1115,7 +1115,6 @@ impl ReviewView {
     }
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.leave_commit();
         if self.model.selected() == Some(index) || self.draft_saving() {
             return;
         }
@@ -1406,6 +1405,7 @@ impl ReviewView {
             let error = Error::Validation { reason: copy::review_thread_file_missing(path) };
             return self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
         };
+        self.leave_commit();
         self.set_mode(ReviewMode::Files, cx);
         self.select(index, cx);
         self.pending_jump = line.map(|line| PendingJump::Line(path.to_owned(), line));

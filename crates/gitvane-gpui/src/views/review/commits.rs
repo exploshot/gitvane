@@ -2,7 +2,7 @@ use super::*;
 use crate::model::MarkPlan;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum DiffSlot {
+pub(in crate::views) enum DiffSlot {
     Request,
     Commit,
 }

@@ -540,7 +540,13 @@ impl RepositoryWatchService {
                     _ if !crate::status_cache::event_invalidates(&result) => {
                         Ok(RepositoryWatchImpact::default())
                     }
-                    Ok(event) if !halted && !event.need_rescan() => relevance.impact(&event.paths),
+                    Ok(event) if !halted => relevance.impact(&event.paths).map(|impact| {
+                        if event.need_rescan() && !impact.is_none() {
+                            RepositoryWatchImpact::everything()
+                        } else {
+                            impact
+                        }
+                    }),
                     _ => Ok(RepositoryWatchImpact::everything()),
                 };
                 let (impact, relevant) = match impact {
@@ -689,7 +695,9 @@ impl RepositoryWatchService {
         };
         let exit_event = event_template.clone();
         let policy = self.profile.policy();
+        let root = crate::status_cache::canonical_root(repo_path)?;
         let worker_context = RecoveryWorker {
+            root,
             policy,
             watcher,
             relevance: worker_relevance,
@@ -1015,6 +1023,7 @@ fn ignored_git_metadata(relative: &std::path::Path) -> bool {
 }
 
 struct RecoveryWorker {
+    root: PathBuf,
     policy: CoalescePolicy,
     watcher: RecommendedWatcher,
     relevance: Option<git_engine::RepositoryWatchRelevance>,
@@ -1177,13 +1186,15 @@ fn run_events(
                 while let Some(wait) = emit_gap_remaining(
                     last_emit.map(|emitted| emitted.elapsed()),
                     worker.policy.min_emit_gap,
-                ) {
+                )
+                .max(status_pause(&worker)?)
+                {
                     if stop.load(Ordering::Acquire) {
                         return Ok(());
                     }
-                    match receiver.recv_timeout(wait) {
-                        Ok(()) => {}
-                        Err(mpsc::RecvTimeoutError::Timeout) => break,
+                    match receiver.recv_timeout(wait.min(worker.policy.max_window)) {
+                        Ok(()) => register_new_directories(&mut worker, &emit, &mut event, &stop)?,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
                         Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
                     }
                 }
@@ -1233,6 +1244,16 @@ fn run_events(
         }
     }
     Ok(())
+}
+
+fn status_pause(worker: &RecoveryWorker) -> Result<Option<Duration>, Error> {
+    let touched = lock(&worker.pending_impact)?.checkouts.clone();
+    if touched.is_empty() {
+        return crate::status_cache::read_pause(&worker.root);
+    }
+    touched
+        .iter()
+        .try_fold(None, |longest, root| Ok(longest.max(crate::status_cache::read_pause(root)?)))
 }
 
 fn watch_relevance(

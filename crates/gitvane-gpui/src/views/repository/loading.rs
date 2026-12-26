@@ -853,6 +853,10 @@ impl RepositoryView {
         impact: &RepositoryWatchImpact,
         cx: &mut Context<Self>,
     ) {
+        if self.background {
+            self.held_impact.merge(impact.clone());
+            return;
+        }
         let (stale, submodules) = match &self.state {
             RepositoryState::Ready(data) => (
                 impact.repository || (impact.current && data.operation().is_some()),
@@ -880,6 +884,14 @@ impl RepositoryView {
         }
         if impact.touches_checkout() {
             cx.emit(RepositoryEvent::WorkingTreeChanged);
+        }
+    }
+
+    pub(crate) fn set_background(&mut self, background: bool, cx: &mut Context<Self>) {
+        self.background = background;
+        if !background && !self.held_impact.is_none() {
+            let held = std::mem::take(&mut self.held_impact);
+            self.refresh_impact(&held, cx);
         }
     }
 

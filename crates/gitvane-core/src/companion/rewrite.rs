@@ -346,7 +346,7 @@ fn is_discardable(entry: &StatusEntry) -> bool {
 }
 
 fn discard(path: &str, rewrite: &CompanionRewrite, file: Option<&str>) -> Result<Planned> {
-    let status = git_engine::get_repository_status(path)?;
+    let status = workspace_runtime::status_cache::current_status(path)?;
     let chosen: Vec<&StatusEntry> = match file {
         Some(key) => vec![listed_entry(path, &status, key)?],
         None => {

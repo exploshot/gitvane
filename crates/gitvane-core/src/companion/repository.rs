@@ -567,7 +567,7 @@ impl RepositoryReader {
         run_blocking(COMPANION_OPERATION, move || {
             let root =
                 path.to_str().ok_or_else(|| rejected(CompanionRejection::RepositoryUnknown))?;
-            let status = git_engine::get_repository_status(root)?;
+            let status = workspace_runtime::status_cache::current_status(root)?;
             listed_entry(root, &status, &key).map(|entry| entry.path.clone())
         })
         .await

@@ -2,13 +2,17 @@ use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, TryLockError};
+use std::time::{Duration, Instant};
 
 use shared_errors::{Error, Result};
 use shared_types::RepositoryStatus;
 
 const STATUS_CACHE_OPERATION: &str = "status_cache";
 const STATUS_CACHE_POISONED: &str = "status cache lock poisoned";
+const READ_PAUSE_FACTOR: u32 = 2;
+const MAX_READ_PAUSE: Duration = Duration::from_secs(120);
+const RUNNING_READ_POLL: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum StatusLookup {
@@ -31,11 +35,39 @@ struct Root {
 
 static ROOTS: LazyLock<Mutex<HashMap<PathBuf, Root>>> = LazyLock::new(Mutex::default);
 
+#[derive(Default)]
+struct Reads {
+    latest: Mutex<Option<(Instant, RepositoryStatus)>>,
+    cost: Mutex<Option<(Instant, Duration)>>,
+}
+
+static READS: LazyLock<Mutex<HashMap<PathBuf, Arc<Reads>>>> = LazyLock::new(Mutex::default);
+
+fn poisoned() -> Error {
+    Error::Git { operation: STATUS_CACHE_OPERATION, detail: STATUS_CACHE_POISONED.to_owned() }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
+    mutex.lock().map_err(|_| poisoned())
+}
+
 fn roots() -> Result<MutexGuard<'static, HashMap<PathBuf, Root>>> {
-    ROOTS.lock().map_err(|_| Error::Git {
-        operation: STATUS_CACHE_OPERATION,
-        detail: STATUS_CACHE_POISONED.to_owned(),
-    })
+    lock(&ROOTS)
+}
+
+pub fn read_pause(root: &Path) -> Result<Option<Duration>> {
+    let Some(reads) = lock(&READS)?.get(root).cloned() else {
+        return Ok(None);
+    };
+    match reads.latest.try_lock() {
+        Err(TryLockError::WouldBlock) => return Ok(Some(RUNNING_READ_POLL)),
+        Err(TryLockError::Poisoned(_)) => return Err(poisoned()),
+        Ok(_) => {}
+    }
+    Ok(lock(&reads.cost)?.and_then(|(ended, took)| {
+        let pause = (took * READ_PAUSE_FACTOR).min(MAX_READ_PAUSE);
+        pause.checked_sub(ended.elapsed()).filter(|left| !left.is_zero())
+    }))
 }
 
 pub struct WatchPresence {
@@ -106,7 +138,7 @@ fn cache_key(path: &str) -> Result<Option<String>> {
     }
 }
 
-fn canonical_root(path: &str) -> Result<PathBuf> {
+pub(crate) fn canonical_root(path: &str) -> Result<PathBuf> {
     Path::new(path).canonicalize().map_err(|error| match error.kind() {
         ErrorKind::NotFound | ErrorKind::PermissionDenied | ErrorKind::NotADirectory => {
             Error::RepositoryPathUnavailable { path: PathBuf::from(path) }
@@ -115,30 +147,43 @@ fn canonical_root(path: &str) -> Result<PathBuf> {
     })
 }
 
+pub fn current_status(path: &str) -> Result<RepositoryStatus> {
+    read_status(path, StatusLookup::Bypass, || git_engine::get_repository_status(path))
+}
+
 pub fn read_status(
     path: &str,
     lookup: StatusLookup,
     read: impl FnOnce() -> Result<RepositoryStatus>,
 ) -> Result<RepositoryStatus> {
-    if roots()?.is_empty() {
-        return read();
-    }
+    let asked = Instant::now();
     let root = canonical_root(path)?;
-    let Some(generation) = watched_generation(&root)? else {
-        return read();
-    };
-    let Some(token) = cache_key(path)? else {
-        return read();
+    let reads = Arc::clone(lock(&READS)?.entry(root.clone()).or_default());
+    let mut latest = lock(&reads.latest)?;
+    if let Some((started, status)) = latest.as_ref()
+        && *started > asked
+    {
+        return Ok(status.clone());
+    }
+    let watched = match watched_generation(&root)? {
+        Some(generation) => cache_key(path)?.map(|token| (generation, token)),
+        None => None,
     };
     if lookup == StatusLookup::Use
+        && let Some((generation, token)) = &watched
         && let Some(entry) = roots()?.get(&root).and_then(|entry| entry.cached.as_ref())
-        && entry.generation == generation
-        && entry.token == token
+        && entry.generation == *generation
+        && entry.token == *token
     {
         return Ok(entry.status.clone());
     }
-    let status = read()?;
-    if let Some(entry) = roots()?.get_mut(&root)
+    let started = Instant::now();
+    let outcome = read();
+    *lock(&reads.cost)? = Some((Instant::now(), started.elapsed()));
+    let status = outcome?;
+    *latest = Some((started, status.clone()));
+    if let Some((generation, token)) = watched
+        && let Some(entry) = roots()?.get_mut(&root)
         && entry.generation == generation
     {
         entry.cached = Some(Cached { generation, token, status: status.clone() });

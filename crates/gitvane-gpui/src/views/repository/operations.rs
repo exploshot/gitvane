@@ -842,106 +842,117 @@ impl RepositoryView {
         let retry_path = path.clone();
         let before = self.rewritten_from(&path, &operations);
         let working = self.runtime.mutate_all(path, operations);
+        let merges_message = retry_operations.iter().any(|operation| {
+            matches!(operation, MutationOperation::ContinueMerge { message: Some(_), .. })
+        });
+        let (drafts, runtime) = (Rc::clone(&self.drafts), self.runtime.clone());
+        let sent = self.composer.stored_draft().filter(|_| retry_path == self.shown_path());
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, job, working, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(results) => {
-                        if let [MutationOperation::DeleteTag { name }] = retry_operations.as_slice()
-                            && let [MutationResult::DeleteTag(object)] = results.as_slice()
-                        {
-                            view.find_tag_at_remotes(name, object, cx);
-                        }
-                        let integrated = results.iter().any(|result| {
-                            matches!(
-                                result,
-                                MutationResult::ContinueBranchIntegrationMerge(
-                                    shared_types::BranchIntegrationOutcome::Applied { .. }
-                                ) | MutationResult::ContinueBranchIntegrationRebase(
-                                    shared_types::BranchIntegrationOutcome::Applied { .. }
-                                )
+            let merged = merges_message
+                && outcome.as_ref().is_ok_and(|results| {
+                    let classified = classify_results(results, request.as_ref());
+                    matches!(classified, OperationOutcome::Completed)
+                });
+            let Some(view) = this.upgrade() else {
+                if merged {
+                    drafts.borrow_mut().note_committed(&retry_path, sent);
+                    if let Err(error) = runtime.save_commit_draft(retry_path, None).await {
+                        messages.update(cx, |messages, cx| {
+                            messages.push_error(copy::COMMIT_DRAFT_FAILED, &error, cx)
+                        });
+                    }
+                }
+                return;
+            };
+            view.update(cx, |view, cx| match outcome {
+                Ok(results) => {
+                    if let [MutationOperation::DeleteTag { name }] = retry_operations.as_slice()
+                        && let [MutationResult::DeleteTag(object)] = results.as_slice()
+                    {
+                        view.find_tag_at_remotes(name, object, cx);
+                    }
+                    let integrated = results.iter().any(|result| {
+                        matches!(
+                            result,
+                            MutationResult::ContinueBranchIntegrationMerge(
+                                shared_types::BranchIntegrationOutcome::Applied { .. }
+                            ) | MutationResult::ContinueBranchIntegrationRebase(
+                                shared_types::BranchIntegrationOutcome::Applied { .. }
                             )
-                        });
-                        for changes in results.iter().filter_map(merge_local_changes) {
-                            view.announce_local_changes(changes, cx);
-                        }
-                        let outcome = classify_results(&results, request.as_ref());
-                        for leftover in results.iter().filter_map(integration_leftover) {
-                            view.warn_leftover(Some(leftover), cx);
-                        }
-                        let discard = discard_capture(&results)
-                            .map(|capture| (discard_summary(&retry_operations).text(), capture));
-                        let ends = ending.as_ref().is_some_and(|scope| {
-                            view.operations
-                                .conflicts
-                                .as_ref()
-                                .is_some_and(|shown| shown.scope() == scope)
-                        });
-                        let completed = matches!(outcome, OperationOutcome::Completed);
-                        if completed
-                            && retry_operations.iter().any(|operation| {
-                                matches!(
-                                    operation,
-                                    MutationOperation::ContinueMerge { message: Some(_), .. }
-                                )
+                        )
+                    });
+                    for changes in results.iter().filter_map(merge_local_changes) {
+                        view.announce_local_changes(changes, cx);
+                    }
+                    let outcome = classify_results(&results, request.as_ref());
+                    for leftover in results.iter().filter_map(integration_leftover) {
+                        view.warn_leftover(Some(leftover), cx);
+                    }
+                    let discard = discard_capture(&results)
+                        .map(|capture| (discard_summary(&retry_operations).text(), capture));
+                    let ends = ending.as_ref().is_some_and(|scope| {
+                        view.operations
+                            .conflicts
+                            .as_ref()
+                            .is_some_and(|shown| shown.scope() == scope)
+                    });
+                    let completed = matches!(outcome, OperationOutcome::Completed);
+                    if merged {
+                        view.forget_committed_message(&retry_path, cx);
+                    }
+                    view.finish_plan_outcome(outcome, job, discard, ends, integrated, cx);
+                    if completed {
+                        view.announce_branches_above(before, cx);
+                    }
+                }
+                Err(error) if gitvane_core::remote_routing::is_outcome_unknown(&error) => {
+                    view.warn(copy::outcome_unknown(job), Some(error.to_string()), cx);
+                }
+                Err(error) => {
+                    if retry_path == view.path {
+                        let operations = retry_operations
+                            .iter()
+                            .map(|operation| match operation {
+                                MutationOperation::MergeWithChanges { operation, .. } => {
+                                    operation.as_ref().clone()
+                                }
+                                operation => operation.clone(),
                             })
-                        {
-                            view.forget_committed_message(&retry_path, cx);
-                        }
-                        view.finish_plan_outcome(outcome, job, discard, ends, integrated, cx);
-                        if completed {
-                            view.announce_branches_above(before, cx);
-                        }
-                    }
-                    Err(error) if gitvane_core::remote_routing::is_outcome_unknown(&error) => {
-                        view.warn(copy::outcome_unknown(job), Some(error.to_string()), cx);
-                    }
-                    Err(error) => {
-                        if retry_path == view.path {
-                            let operations = retry_operations
-                                .iter()
-                                .map(|operation| match operation {
-                                    MutationOperation::MergeWithChanges { operation, .. } => {
-                                        operation.as_ref().clone()
-                                    }
-                                    operation => operation.clone(),
-                                })
-                                .collect::<Vec<_>>();
-                            if matches!(
-                                operations.as_slice(),
-                                [MutationOperation::StartMerge { .. }]
-                            ) && view.integration_blocked(
+                            .collect::<Vec<_>>();
+                        if matches!(operations.as_slice(), [MutationOperation::StartMerge { .. }])
+                            && view.integration_blocked(
                                 crate::model::SwitchDialogOperation::Merge(Box::new(
                                     OperationPlan { operations, job, failure },
                                 )),
                                 &error,
                                 cx,
-                            ) {
-                                return;
-                            }
+                            )
+                        {
+                            return;
                         }
-                        let prompt =
-                            save_required_plan(&error, job, failure, &retry_operations, retry_path);
-                        match prompt {
-                            Some(prompt) if view.discard_prompt.is_none() => {
+                    }
+                    let prompt =
+                        save_required_plan(&error, job, failure, &retry_operations, retry_path);
+                    match prompt {
+                        Some(prompt) if view.discard_prompt.is_none() => {
+                            view.reload(cx);
+                            view.reread_conflicts(cx);
+                            view.open_discard_prompt(prompt, cx)
+                        }
+                        _ => {
+                            view.report_operation_error(failure, &error, cx);
+                            if !matches!(view.state, RepositoryState::Unavailable(_)) {
+                                view.load_recoverable(cx);
                                 view.reload(cx);
                                 view.reread_conflicts(cx);
-                                view.open_discard_prompt(prompt, cx)
-                            }
-                            _ => {
-                                view.report_operation_error(failure, &error, cx);
-                                if !matches!(view.state, RepositoryState::Unavailable(_)) {
-                                    view.load_recoverable(cx);
-                                    view.reload(cx);
-                                    view.reread_conflicts(cx);
-                                }
                             }
                         }
                     }
-                });
-            }
+                }
+            });
         })
         .detach();
     }

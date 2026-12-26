@@ -495,6 +495,7 @@ impl CommitDrafts {
 
     pub fn note_committed(&mut self, path: &Path, sent: Option<CommitDraft>) {
         self.drafts.remove(path);
+        self.replaced.remove(path);
         self.unsaved.remove(path);
         if let Some(sent) = sent {
             self.committed.insert(path.to_path_buf(), sent);

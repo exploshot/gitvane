@@ -75,7 +75,10 @@ pub fn issue_branch_base(branch: &str, trunk: Option<&str>, current: Option<&str
         None => ISSUE_BRANCH_DETACHED,
     };
     match trunk {
-        Some(trunk) => format!("{branch} from {trunk} (default). Checked out: {current}."),
+        Some(trunk) => format!(
+            "{branch} from local {trunk} (default), which may be behind the remote. Checked out: \
+             {current}."
+        ),
         None => format!("{branch} from {current}, the current checkout."),
     }
 }

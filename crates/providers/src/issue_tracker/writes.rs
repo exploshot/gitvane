@@ -27,7 +27,8 @@ const PRIORITY_FIELD: &str = "Priority";
 const TYPE_FIELD: &str = "Type";
 const ASSIGNEE_FIELD: &str = "Assignee";
 const MAX_STATE_VALUES: usize = 128;
-const STATE_SELECTION: &str = "customFields(name,$type,possibleEvents(id,presentation),\
+const EVENT_STATE_SEPARATOR: char = '@';
+const STATE_SELECTION: &str = "customFields(name,$type,possibleEvents(id,presentation),value(name),\
 projectCustomField(bundle(values(name))))";
 const TEXT_KIND: &str = "TextIssueCustomField";
 const STATE_MACHINE_KIND: &str = "StateMachineIssueCustomField";
@@ -112,12 +113,18 @@ pub fn parse_state_options(issue: &Value) -> Result<Vec<(IssueTransition, bool)>
     if values.len() > MAX_STATE_VALUES {
         return Err(wire::rejected(STATE_VALUES_REJECTED));
     }
+    let current =
+        if event { wire::text(wire::object(state, "value")?, "name")? } else { String::new() };
     values
         .iter()
         .map(|row| {
             let name = wire::text(row, label)?;
             single_line(&name, MAX_FIELD_VALUE_BYTES, STATE_FIELD)?;
-            let id = if event { wire::text(row, "id")? } else { name.clone() };
+            let id = if event {
+                format!("{}{EVENT_STATE_SEPARATOR}{current}", wire::text(row, "id")?)
+            } else {
+                name.clone()
+            };
             Ok((IssueTransition { id, name }, event))
         })
         .collect()
@@ -147,7 +154,7 @@ fn update_fields(update: &TrackerFieldUpdate) -> Result<Vec<Value>> {
     Ok(fields)
 }
 
-fn creation_body(issue: &NewTrackerIssue) -> Result<Value> {
+pub fn creation_body(issue: &NewTrackerIssue) -> Result<Value> {
     validate_prefix(&issue.project_key)?;
     let summary = single_line(&issue.summary, MAX_SUMMARY_BYTES, SUMMARY_NAME)?;
     let mut fields = Vec::new();
@@ -160,11 +167,6 @@ fn creation_body(issue: &NewTrackerIssue) -> Result<Value> {
     if let Some(assignee) = &issue.assignee {
         fields.push(assignee_field(assignee)?);
     }
-    let mut body = json!({
-        "project": { "shortName": issue.project_key },
-        "summary": summary,
-        "customFields": fields,
-    });
     for (name, value) in &issue.list_fields {
         fields.push(named_field(name, ENUM_KIND, value)?);
     }
@@ -172,6 +174,11 @@ fn creation_body(issue: &NewTrackerIssue) -> Result<Value> {
         let name = single_line(name, MAX_FIELD_VALUE_BYTES, FIELD_NAME)?;
         fields.push(json!({ "name": name, "$type": TEXT_KIND, "value": { "text": value } }));
     }
+    let mut body = json!({
+        "project": { "shortName": issue.project_key },
+        "summary": summary,
+        "customFields": fields,
+    });
     if let Some(description) = &issue.description {
         if description.len() > MAX_WRITE_DESCRIPTION_BYTES {
             return Err(invalid(DESCRIPTION_TOO_LARGE));
@@ -214,15 +221,16 @@ impl TrackerClient {
         let Some((option, event)) = offered.into_iter().find(|(option, _)| option.id == id) else {
             return Err(invalid(STATE_NOT_ADMITTED));
         };
-        if !event {
+        let Some((event_id, _)) = option.id.split_once(EVENT_STATE_SEPARATOR).filter(|_| event)
+        else {
             let update =
                 TrackerFieldUpdate { state: Some(option.name), ..TrackerFieldUpdate::default() };
             return self.update_issue_fields(issue_id, &update).await;
-        }
+        };
         let field = json!({
             "name": STATE_FIELD,
             "$type": STATE_MACHINE_KIND,
-            "event": { "id": option.id, "$type": EVENT_KIND },
+            "event": { "id": event_id, "$type": EVENT_KIND },
         });
         let body = json!({ "customFields": [field] });
         self.post(&format!("api/issues/{issue_id}"), ISSUE_ID_ONLY, &body).await?;

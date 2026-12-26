@@ -431,12 +431,25 @@ fn cloud_v3_search_rejects_mismatched_issue_identity() {
 }
 
 #[test]
-fn a_comment_of_several_lines_keeps_its_paragraphs_lists_and_code() {
-    let document = adf_text("one\ntwo\n\n- first\n\n```rust\nfn a() {}\n```");
-    let blocks = document["content"].as_array().expect("blocks");
-    let kinds: Vec<&str> = blocks.iter().filter_map(|block| block["type"].as_str()).collect();
-    assert_eq!(kinds, ["paragraph", "bulletList", "codeBlock"]);
-    assert_eq!(blocks[0]["content"][1]["type"], "hardBreak");
+fn a_comment_arrives_as_typed() {
+    let cases: [(&str, &[&str], &str); 5] = [
+        ("2024. We drop it\n3. x", &["paragraph"], "2024\\. We drop it\n3\\. x"),
+        ("one\n\ntwo\n  - nested", &["paragraph"], "one\n\ntwo\n  \\- nested"),
+        ("```x``` is wrong\nnext", &["paragraph"], "\\`\\`\\`x\\`\\`\\` is wrong\nnext"),
+        ("````\nopen", &["paragraph"], "\\`\\`\\`\\`\nopen"),
+        (
+            "before\n```rust\nfn a() {}\n```\nafter",
+            &["paragraph", "codeBlock", "paragraph"],
+            "before\n```rust\nfn a() {}\n```\nafter",
+        ),
+    ];
+    for (typed, blocks, read) in cases {
+        let document = adf_text(typed);
+        let sent = document["content"].as_array().expect("blocks");
+        let kinds: Vec<&str> = sent.iter().filter_map(|block| block["type"].as_str()).collect();
+        assert_eq!(kinds, blocks, "{typed}");
+        assert_eq!(adf_to_markdown(&document).expect("markdown"), read, "{typed}");
+    }
 }
 
 #[test]

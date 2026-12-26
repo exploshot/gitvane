@@ -1,5 +1,31 @@
-use providers::issue_tracker::parse_state_options;
+use providers::issue_tracker::{creation_body, parse_state_options};
 use serde_json::{Value, json};
+use shared_types::NewTrackerIssue;
+
+#[test]
+fn a_new_issue_carries_its_list_and_text_fields() {
+    let body = creation_body(&NewTrackerIssue {
+        project_key: "PROJ".to_owned(),
+        summary: "Summary".to_owned(),
+        description: None,
+        priority: None,
+        assignee: None,
+        issue_type: None,
+        list_fields: vec![("Subsystem".to_owned(), "Core".to_owned())],
+        text_fields: vec![("Steps".to_owned(), "open it".to_owned())],
+    })
+    .expect("body");
+    let sent: Vec<(&str, &Value)> = body["customFields"]
+        .as_array()
+        .expect("fields")
+        .iter()
+        .filter_map(|field| Some((field["name"].as_str()?, &field["value"])))
+        .collect();
+    assert_eq!(
+        sent,
+        [("Subsystem", &json!({ "name": "Core" })), ("Steps", &json!({ "text": "open it" }))]
+    );
+}
 
 fn issue(values: Value) -> Value {
     json!({ "customFields": [
@@ -28,9 +54,10 @@ fn states_come_from_the_field_of_the_issue_itself() {
 fn a_state_machine_offers_its_events() {
     let value = json!({ "customFields": [
         { "name": "State", "$type": "StateMachineIssueCustomField",
+          "value": { "name": "Open" },
           "possibleEvents": [{ "id": "start", "presentation": "Start work" }] }
     ] });
-    assert_eq!(names(&value), [owned("start", "Start work", true)]);
+    assert_eq!(names(&value), [owned("start@Open", "Start work", true)]);
 }
 
 #[test]

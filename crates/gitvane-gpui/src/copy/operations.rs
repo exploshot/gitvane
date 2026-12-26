@@ -7,6 +7,7 @@ pub const OPS_SKIP: &str = "Skip";
 pub const OPS_FORGET: &str = "Forget the sequence";
 pub const OPS_ABORT: &str = "Abort";
 pub const OPS_CONFLICTS: &str = "Conflicts";
+pub const CONFLICT_CHOICES_UNSAVED: &str = "Could not keep the conflict choices";
 pub const OPS_CLOSE: &str = "Close";
 pub const OPS_CONFIRM: &str = "Confirm";
 pub const OPS_UNDO: &str = "Undo";

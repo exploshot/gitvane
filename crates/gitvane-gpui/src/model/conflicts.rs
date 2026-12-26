@@ -1,6 +1,7 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
+use shared_errors::Error;
 use shared_types::{
     BranchIntegrationOperation, BranchIntegrationSession, ConflictBlob, ConflictHunk,
     ConflictResolution, ConflictResolutionChoice, ConflictSidesOnly, DiffLineOrigin, MergeConflict,
@@ -14,7 +15,7 @@ use crate::theme::CONFLICT_HISTORY_LIMIT;
 
 const LINE_BREAK: char = '\n';
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConflictSide {
     Ours,
     Theirs,
@@ -86,7 +87,7 @@ pub struct ConflictFile {
     pub unverified: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct LineSelection {
     pub ours: Vec<bool>,
     pub theirs: Vec<bool>,
@@ -102,7 +103,7 @@ impl LineSelection {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub enum HunkChoice {
     Side(ConflictSide),
     Both(ConflictSide),
@@ -149,7 +150,7 @@ pub struct ResultEditor {
     edited: Option<HandEdit>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 struct HandEdit {
     text: String,
     places: Vec<Option<Range<usize>>>,
@@ -525,7 +526,7 @@ fn titles_of(conflict: &MergeConflict) -> [String; 2] {
     titles
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 struct FileChoiceSnapshot {
     choice: Option<ConflictSide>,
     hunk: usize,
@@ -634,6 +635,13 @@ impl ConflictFile {
             editor.edited.clone_from(&snapshot.edited);
         }
     }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct KeptChoice {
+    path: String,
+    workdir_oid: Option<String>,
+    choice: FileChoiceSnapshot,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -861,6 +869,35 @@ impl ConflictsModel {
 
     pub fn has_choices(&self) -> bool {
         self.files.iter().any(ConflictFile::has_choice)
+    }
+
+    pub fn kept_choices(&self) -> Result<String, Error> {
+        let kept: Vec<KeptChoice> = self
+            .files
+            .iter()
+            .filter(|file| file.has_choice())
+            .map(|file| KeptChoice {
+                path: file.path.clone(),
+                workdir_oid: file.workdir_oid.clone(),
+                choice: file.choice_snapshot(),
+            })
+            .collect();
+        serde_json::to_string(&kept)
+            .map_err(|error| Error::Validation { reason: error.to_string() })
+    }
+
+    pub fn restore_choices(&mut self, kept: &str) -> Result<(), Error> {
+        let kept: Vec<KeptChoice> = serde_json::from_str(kept)
+            .map_err(|error| Error::Validation { reason: error.to_string() })?;
+        for file in &mut self.files {
+            if let Some(saved) = kept
+                .iter()
+                .find(|saved| saved.path == file.path && saved.workdir_oid == file.workdir_oid)
+            {
+                file.restore_choice(&saved.choice);
+            }
+        }
+        Ok(())
     }
 
     pub fn carry_choices(&mut self, previous: &Self) -> Vec<String> {

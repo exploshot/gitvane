@@ -533,3 +533,39 @@ fn lost_conflict_choices_name_the_first_files_and_count_the_rest() {
     let step = gitvane_gpui::copy::conflict_choices_lost(&paths);
     assert!(step.starts_with("a.rs, b.rs, c.rs and 2 more changed on disk."), "{step}");
 }
+
+#[gpui::test]
+fn conflicts_of_an_applied_stash_can_be_opened_without_an_operation(cx: &mut TestAppContext) {
+    let tokio = Runtime::new().expect("tokio");
+    let root = tempfile::tempdir().expect("temp");
+    let repository = repository_mount::init_repository(root.path());
+    let write = |body: &str| {
+        let files = [(CONFLICTED_FILE.to_owned(), format!("{body}\n"))];
+        repository_mount::commit_files(&repository, &files, "line");
+    };
+    write("base");
+    std::fs::write(repository.join(CONFLICTED_FILE), "stashed\n").expect("edit");
+    git_fixture::git(&repository, &["stash"]);
+    write("ours");
+    let applied = test_support::isolated_git_command(&repository)
+        .args(["stash", "apply"])
+        .output()
+        .expect("stash apply");
+    assert!(!applied.status.success(), "the stash must conflict");
+
+    let (_shell, _, window) = repository_mount::mount(cx, &tokio, root.path());
+
+    choose_ours(window);
+}
+
+#[test]
+fn kept_choices_come_back_in_a_newly_loaded_list() {
+    let mut before = model_of(one_sided_merge());
+    assert!(before.choose_hunk(0, HunkChoice::Side(ConflictSide::Theirs)));
+    let kept = before.kept_choices().expect("kept");
+
+    let mut after = model_of(one_sided_merge());
+    after.restore_choices(&kept).expect("restored");
+
+    assert_eq!(written(&after), written(&before));
+}

@@ -450,7 +450,10 @@ pub fn pending_install_work(cx: &mut App) -> Option<RuntimeFuture<()>> {
 
 fn swap_and_relaunch(data: &Path, update: &StagedUpdate) -> Result<()> {
     if let Err(error) = swap_update(&MacTools, data, update, std::process::id()) {
-        keep_notice(data, &UpdateNotice::NotInstalled { detail: error.to_string() })?;
+        let notice = UpdateNotice::NotInstalled { detail: error.to_string() };
+        if let Err(lost) = keep_notice(data, &notice) {
+            tracing::error!(%error, %lost, "the failed update could not be recorded");
+        }
     }
     MacTools.launch(&update.request.app)
 }

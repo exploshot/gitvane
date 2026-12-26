@@ -80,3 +80,12 @@ pub fn update_set_aside(folder: &str) -> String {
          since the copy is not in the old data."
     )
 }
+pub const UPDATE_COPY_MISSING: &str = "The copy of the older data is missing, so there is nothing \
+     to go back to.";
+pub const UPDATE_BUSY_TITLE: &str = "Your GitVane data is in use";
+pub const UPDATE_RETRY: &str = "Try again";
+pub const UPDATE_QUIT: &str = "Quit";
+
+pub fn update_busy(holders: &str) -> String {
+    format!("Close these and try again: {holders}")
+}

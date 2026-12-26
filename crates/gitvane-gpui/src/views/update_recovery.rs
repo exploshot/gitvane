@@ -5,31 +5,33 @@ use gitvane_core::app_install::{
     BundleTools, MacTools, Starting, go_back_to_copy, try_update_again,
 };
 use gpui::prelude::*;
-use gpui::{App, Context, Render, Window, div, px, rgb};
+use gpui::{AnyElement, App, Context, Render, SharedString, Window, div, px, rgb};
 use shared_errors::Result;
 
 use crate::atoms::{ButtonKind, button, muted_text, section_title};
 use crate::copy;
-use crate::element_ids::{UPDATE_GO_BACK_ID, UPDATE_TRY_AGAIN_ID};
+use crate::element_ids::{UPDATE_GO_BACK_ID, UPDATE_QUIT_ID, UPDATE_RETRY_ID, UPDATE_TRY_AGAIN_ID};
 use crate::messages::failure_detail;
 use crate::model::times::{epoch_seconds, relative_long};
 use crate::theme;
+
+#[derive(Debug, Clone)]
+pub enum RecoveryOffer {
+    Blocked(Option<(SystemTime, PathBuf)>),
+    Starting,
+    Busy(String),
+}
 
 pub struct UpdateRecovery {
     data: PathBuf,
     app: PathBuf,
     tag: &'static str,
-    offer: Option<(SystemTime, PathBuf)>,
+    offer: RecoveryOffer,
     refusal: Option<String>,
 }
 
 impl UpdateRecovery {
-    pub fn new(
-        data: PathBuf,
-        app: PathBuf,
-        tag: &'static str,
-        offer: Option<(SystemTime, PathBuf)>,
-    ) -> Self {
+    pub fn new(data: PathBuf, app: PathBuf, tag: &'static str, offer: RecoveryOffer) -> Self {
         Self { data, app, tag, offer, refusal: None }
     }
 
@@ -53,39 +55,60 @@ impl UpdateRecovery {
     }
 }
 
+fn choice(
+    kind: ButtonKind,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    cx: &mut Context<UpdateRecovery>,
+    act: impl Fn(&mut UpdateRecovery, &mut Context<UpdateRecovery>) + 'static,
+) -> AnyElement {
+    let press = cx.listener(move |view, _, _, cx| act(view, cx));
+    button(kind, id, label, Some(Box::new(press))).into_any_element()
+}
+
+fn try_again(cx: &mut Context<UpdateRecovery>) -> AnyElement {
+    choice(ButtonKind::Primary, UPDATE_TRY_AGAIN_ID, copy::UPDATE_TRY_AGAIN, cx, |view, cx| {
+        view.restart_after(try_update_again, cx)
+    })
+}
+
 impl Render for UpdateRecovery {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (title, text) = match self.offer {
-            Some(_) => (copy::UPDATE_BLOCKED_TITLE, copy::UPDATE_BLOCKED_TEXT),
-            None => (copy::UPDATE_STARTING_TITLE, copy::UPDATE_STARTING_TEXT),
+            RecoveryOffer::Blocked(_) => (copy::UPDATE_BLOCKED_TITLE, copy::UPDATE_BLOCKED_TEXT),
+            RecoveryOffer::Starting => (copy::UPDATE_STARTING_TITLE, copy::UPDATE_STARTING_TEXT),
+            RecoveryOffer::Busy(_) => (copy::UPDATE_BUSY_TITLE, ""),
         };
-        let choices = self.offer.clone().map(|(copied, set_aside)| {
-            let now = epoch_seconds(SystemTime::now());
-            let copied = relative_long(now, epoch_seconds(copied));
-            let aside = copy::update_set_aside(&set_aside.display().to_string());
-            div()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap(px(theme::SPACE_12_PX))
-                .child(muted_text(aside))
-                .child(button(
-                    ButtonKind::Primary,
-                    UPDATE_TRY_AGAIN_ID,
-                    copy::UPDATE_TRY_AGAIN,
-                    Some(Box::new(
-                        cx.listener(|view, _, _, cx| view.restart_after(try_update_again, cx)),
-                    )),
-                ))
-                .child(button(
+        let choices: Vec<AnyElement> = match self.offer.clone() {
+            RecoveryOffer::Starting => Vec::new(),
+            RecoveryOffer::Blocked(None) => {
+                vec![muted_text(copy::UPDATE_COPY_MISSING).into_any_element(), try_again(cx)]
+            }
+            RecoveryOffer::Blocked(Some((copied, set_aside))) => {
+                let now = epoch_seconds(SystemTime::now());
+                let copied = relative_long(now, epoch_seconds(copied));
+                let aside = copy::update_set_aside(&set_aside.display().to_string());
+                let go_back = choice(
                     ButtonKind::Secondary,
                     UPDATE_GO_BACK_ID,
                     copy::update_go_back(&copied),
-                    Some(Box::new(cx.listener(move |view, _, _, cx| {
+                    cx,
+                    move |view, cx| {
                         view.restart_after(|start| go_back_to_copy(start, &set_aside), cx)
-                    }))),
-                ))
-        });
+                    },
+                );
+                vec![muted_text(aside).into_any_element(), try_again(cx), go_back]
+            }
+            RecoveryOffer::Busy(holders) => vec![
+                muted_text(copy::update_busy(&holders)).into_any_element(),
+                choice(ButtonKind::Primary, UPDATE_RETRY_ID, copy::UPDATE_RETRY, cx, |view, cx| {
+                    view.restart_after(|_| Ok(()), cx)
+                }),
+                choice(ButtonKind::Secondary, UPDATE_QUIT_ID, copy::UPDATE_QUIT, cx, |_, cx| {
+                    App::quit(cx)
+                }),
+            ],
+        };
         div()
             .size_full()
             .flex()

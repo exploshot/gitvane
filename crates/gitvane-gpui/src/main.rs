@@ -7,7 +7,7 @@ use std::time::SystemTime;
 
 use gitvane_core::app_install::{
     BundleTools, MacTools, Starting, Startup, confirm_update, install_place, recover_update,
-    set_aside_folder, start_failed, store_opened,
+    set_aside_folder, start_failed, store_holders, store_opened,
 };
 use gitvane_core::app_update::RELEASE_TAG;
 use gitvane_core::lfs_checkout::{
@@ -41,7 +41,7 @@ use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime, RuntimeFuture};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry, capture_component_bindings};
 use gitvane_gpui::theme::{self, TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
-use gitvane_gpui::views::{UpdateRecovery, report_install_outcome};
+use gitvane_gpui::views::{RecoveryOffer, UpdateRecovery, report_install_outcome};
 use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement, restore_rect};
 use gpui::{App, AppContext, AsyncApp, TitlebarOptions, WindowOptions, point, px, size};
 use gpui_platform::application;
@@ -112,7 +112,16 @@ fn update_startup(
 
 fn store_failed(data_dir: PathBuf, error: Error) {
     match update_startup(&data_dir, |start| start_failed(start, &error)) {
-        Ok(Startup::Blocked { copied }) => return offer_update_recovery(data_dir, Some(copied)),
+        Ok(Startup::Blocked { copied }) => {
+            let offer = blocked_offer(&data_dir, copied);
+            return offer_update_recovery(data_dir, offer);
+        }
+        Ok(Startup::Busy) => match store_holders(&MacTools, &data_dir, std::process::id()) {
+            Ok(holders) => {
+                return offer_update_recovery(data_dir, RecoveryOffer::Busy(holders));
+            }
+            Err(lost) => tracing::error!(%lost, "the holders of the store are unknown"),
+        },
         Ok(Startup::Restored(app)) => {
             if let Err(lost) = MacTools.launch(&app) {
                 tracing::error!(%lost, "the previous version could not be started");
@@ -124,18 +133,21 @@ fn store_failed(data_dir: PathBuf, error: Error) {
     fail(STAGE_STORE, error)
 }
 
-fn offer_update_recovery(data_dir: PathBuf, copied: Option<SystemTime>) {
+fn blocked_offer(data_dir: &Path, copied: Option<SystemTime>) -> RecoveryOffer {
+    let Some(copied) = copied else {
+        return RecoveryOffer::Blocked(None);
+    };
+    match set_aside_folder(data_dir) {
+        Ok(set_aside) => RecoveryOffer::Blocked(Some((copied, set_aside))),
+        Err(error) => fail(STAGE_WINDOW, error),
+    }
+}
+
+fn offer_update_recovery(data_dir: PathBuf, offer: RecoveryOffer) {
     let bundle = match started_bundle() {
         Ok(Some(bundle)) => bundle,
         Ok(None) => return,
         Err(error) => fail(STAGE_WINDOW, error),
-    };
-    let offer = match copied {
-        Some(copied) => match set_aside_folder(&data_dir) {
-            Ok(set_aside) => Some((copied, set_aside)),
-            Err(error) => fail(STAGE_WINDOW, error),
-        },
-        None => None,
     };
     application().with_assets(IconAssets).run(move |cx: &mut App| {
         gpui_component::init(cx);
@@ -187,13 +199,18 @@ fn main() {
         Err(error) => fail(STAGE_DATA_DIR, error),
     };
     let update_failure = match update_startup(&data_dir, recover_update) {
-        Ok(Startup::Continue) => None,
+        Ok(Startup::Continue | Startup::Busy) => None,
         Ok(Startup::Restored(app)) => match MacTools.launch(&app) {
             Ok(()) => return,
             Err(error) => fail(STAGE_WINDOW, error),
         },
-        Ok(Startup::AlreadyStarting) => return offer_update_recovery(data_dir, None),
-        Ok(Startup::Blocked { copied }) => return offer_update_recovery(data_dir, Some(copied)),
+        Ok(Startup::AlreadyStarting) => {
+            return offer_update_recovery(data_dir, RecoveryOffer::Starting);
+        }
+        Ok(Startup::Blocked { copied }) => {
+            let offer = blocked_offer(&data_dir, copied);
+            return offer_update_recovery(data_dir, offer);
+        }
         Err(error) => Some(error),
     };
     let update_data_dir = data_dir.clone();

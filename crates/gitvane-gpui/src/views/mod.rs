@@ -62,7 +62,7 @@ pub use settings::{
 pub use spaces::{SpaceSettingsRequested, SpacesView};
 pub use status_footer::{StatusFooter, TerminalFooterSummary};
 pub use terminal::{TerminalPasteRequest, TerminalView, TerminalViewEvent};
-pub use update_recovery::UpdateRecovery;
+pub use update_recovery::{RecoveryOffer, UpdateRecovery};
 
 fn stage_width(window: &gpui::Window) -> f32 {
     f32::from(window.viewport_size().width) - crate::theme::STAGE_CHROME_PX

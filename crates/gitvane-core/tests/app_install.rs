@@ -45,10 +45,12 @@ impl BundleTools for FakeTools {
         fs::remove_dir_all(mount).map_err(failed)
     }
 
-    fn info(&self, _: &Path) -> Result<BundleInfo> {
+    fn info(&self, app: &Path) -> Result<BundleInfo> {
+        let content = app.join("content");
+        let old = content.exists() && fs::read_to_string(content).map_err(failed)? == "old";
         Ok(BundleInfo {
             identifier: self.identifier.to_owned(),
-            release_tag: "v0.2.0".to_owned(),
+            release_tag: if old { "v0.1.0" } else { "v0.2.0" }.to_owned(),
             executable: "gitvane-gpui".to_owned(),
         })
     }
@@ -223,7 +225,7 @@ fn a_busy_start_does_not_count() -> Outcome {
     ];
     for error in busy.iter().chain(&busy) {
         assert_eq!(recover_update(&new)?, Startup::Continue);
-        assert_eq!(start_failed(&new, error)?, Startup::Continue);
+        assert_eq!(start_failed(&new, error)?, Startup::Busy);
     }
     assert_eq!(installed.content()?, "new");
     Ok(())
@@ -252,12 +254,13 @@ fn going_back_keeps_both_stores_and_the_new_version_stays_available() -> Outcome
     fs::write(data.join("updates/store-before-update.redb"), "old store")?;
     let old = installed.start("v0.1.0");
     try_update_again(&old)?;
-    assert_eq!(installed.content()?, "new");
     try_update_again(&old)?;
+    assert_eq!(installed.content()?, "new");
     let set_aside = set_aside_folder(data)?;
     go_back_to_copy(&old, &set_aside)?;
     assert_eq!(fs::read_to_string(data.join("durable.engine.redb"))?, "old store");
     assert_eq!(fs::read_to_string(set_aside.join("durable.engine.redb"))?, "new store");
+    assert_eq!(installed.content()?, "old");
     assert!(!installed.has(RECORD));
     Ok(())
 }

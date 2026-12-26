@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read};
 use std::os::unix::fs::OpenOptionsExt;
@@ -19,6 +20,8 @@ use sha2::{Digest, Sha256};
 use shared_errors::{AgentBusRejection, Error, Result};
 use shared_types::child_environment::command;
 use store::{APP_IDENTIFIER, copy_durable_store, durable_store_holders, restore_durable_store};
+
+use workspace_runtime::app_data::DATA_DIR_ENV_VAR;
 
 use crate::app_update::tag_version;
 
@@ -190,7 +193,14 @@ impl BundleTools for MacTools {
     }
 
     fn launch(&self, app: &Path) -> Result<()> {
-        run(command(OPEN).arg("-n").arg(app), QUICK_TOOL_LIMIT).map(drop)
+        let mut open = command(OPEN);
+        open.arg("-n");
+        if let Some(folder) = std::env::var_os(DATA_DIR_ENV_VAR) {
+            let mut variable = OsString::from(format!("{DATA_DIR_ENV_VAR}="));
+            variable.push(folder);
+            open.arg("--env").arg(variable);
+        }
+        run(open.arg(app), QUICK_TOOL_LIMIT).map(drop)
     }
 
     fn process_name(&self, process: u32) -> Result<String> {
@@ -282,6 +292,16 @@ fn other_holders(data: &Path, process: u32) -> Result<Vec<u32>> {
     Ok(holders)
 }
 
+fn described(tools: &dyn BundleTools, process: u32) -> Result<String> {
+    Ok(format!("{} ({process})", tools.process_name(process)?))
+}
+
+pub fn store_holders(tools: &dyn BundleTools, data: &Path, process: u32) -> Result<String> {
+    let names: Result<Vec<String>> =
+        other_holders(data, process)?.into_iter().map(|holder| described(tools, holder)).collect();
+    Ok(names?.join(", "))
+}
+
 fn require_store_free(tools: &dyn BundleTools, data: &Path, process: u32) -> Result<()> {
     let holders = other_holders(data, process)?;
     if holders.is_empty() {
@@ -298,7 +318,7 @@ fn require_store_free(tools: &dyn BundleTools, data: &Path, process: u32) -> Res
             Some(_) | None => {}
         }
         if other_holders(data, process)?.contains(&holder) {
-            names.push(format!("{name} ({holder})"));
+            names.push(described(tools, holder)?);
         }
     }
     match names.is_empty() {
@@ -476,8 +496,9 @@ pub fn swap_update(
 pub enum Startup {
     Continue,
     AlreadyStarting,
+    Busy,
     Restored(PathBuf),
-    Blocked { copied: SystemTime },
+    Blocked { copied: Option<SystemTime> },
 }
 
 pub struct Starting<'a> {
@@ -513,6 +534,25 @@ impl Starting<'_> {
     fn put_back(&self) -> Result<Startup> {
         exchange(&sibling(self.app, PREVIOUS_APP)?, self.app)?;
         Ok(Startup::Restored(self.app.to_path_buf()))
+    }
+
+    fn copied(&self) -> Result<Option<SystemTime>> {
+        match fs::metadata(self.work().join(STORE_COPY)) {
+            Ok(found) => found.modified().map(Some).map_err(files),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(files(error)),
+        }
+    }
+
+    fn place(&self, record: &UpdateRecord, new_version: bool) -> Result<()> {
+        if self.runs_at(record, self.app)? == new_version {
+            return Ok(());
+        }
+        exchange(&sibling(self.app, PREVIOUS_APP)?, self.app)
+    }
+
+    fn runs_at(&self, record: &UpdateRecord, app: &Path) -> Result<bool> {
+        Ok(self.tools.info(app)?.release_tag == format!("v{}", record.version))
     }
 
     fn still_starting(&self, process: u32) -> bool {
@@ -561,17 +601,16 @@ pub fn start_failed(start: &Starting<'_>, error: &Error) -> Result<Startup> {
         if !matches!(error, Error::Migration { .. }) {
             return Ok(Startup::Continue);
         }
-        let copy = start.work().join(STORE_COPY);
-        let copied = fs::metadata(copy).and_then(|found| found.modified()).map_err(files)?;
-        return Ok(Startup::Blocked { copied });
+        return Ok(Startup::Blocked { copied: start.copied()? });
     }
     if record.process != start.process {
         return Ok(Startup::Continue);
     }
     if busy(error) {
         record.starts = record.starts.saturating_sub(1);
+        record.process = 0;
         start.save(&record)?;
-        return Ok(Startup::Continue);
+        return Ok(Startup::Busy);
     }
     record.starts = FAILED_STARTS;
     start.save(&record)?;
@@ -592,11 +631,10 @@ pub fn store_opened(start: &Starting<'_>) -> Result<()> {
 
 pub fn try_update_again(start: &Starting<'_>) -> Result<()> {
     let mut record = start.record()?.ok_or_else(|| refused(NOTHING_TO_GO_BACK))?;
-    let previous = sibling(start.app, PREVIOUS_APP)?;
     record.starts = 0;
     record.process = start.process;
     start.save(&record)?;
-    exchange(&previous, start.app)
+    start.place(&record, true)
 }
 
 pub fn set_aside_folder(data: &Path) -> Result<PathBuf> {
@@ -605,9 +643,10 @@ pub fn set_aside_folder(data: &Path) -> Result<PathBuf> {
 }
 
 pub fn go_back_to_copy(start: &Starting<'_>, set_aside: &Path) -> Result<()> {
-    start.record()?.ok_or_else(|| refused(NOTHING_TO_GO_BACK))?;
+    let record = start.record()?.ok_or_else(|| refused(NOTHING_TO_GO_BACK))?;
     require_store_free(start.tools, start.data, start.process)?;
     restore_durable_store(start.data, &start.work().join(STORE_COPY), set_aside)?;
+    start.place(&record, false)?;
     start.forget()
 }
 

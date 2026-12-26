@@ -194,6 +194,7 @@ fn local_form(
         .flex()
         .flex_col()
         .gap_2()
+        .child(muted_text(copy::LOCAL_PR_STAYS_HERE))
         .child(branch_select(
             REPO_PR_LOCAL_BASE_ID,
             copy::REPO_PR_LOCAL_BASE,

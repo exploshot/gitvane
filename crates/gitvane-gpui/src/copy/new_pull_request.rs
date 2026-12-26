@@ -1,3 +1,5 @@
+pub const LOCAL_PR_STAYS_HERE: &str =
+    "A local pull request stays on this computer. Nothing is sent to a server.";
 pub const NEW_PR_TITLE: &str = "New pull request";
 pub const NEW_PR_BASE_FIELD: &str = "Base branch";
 pub const NEW_PR_TITLE_FIELD: &str = "Title";

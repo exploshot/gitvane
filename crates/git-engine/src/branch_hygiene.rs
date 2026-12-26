@@ -34,9 +34,8 @@ pub const BRANCH_HYGIENE_MAX_WALK_COMMITS: usize = 5_000;
 pub const BRANCH_REMOVAL_BACKUP_REF_PREFIX: &str = "refs/ngg/branch-removal/";
 
 const OPERATION: &str = "branch_hygiene";
-const LANDED_HEAD_BASE: &str = "HEAD";
 const SHORT_OID_LENGTH: usize = 7;
-const CLASSIFIER_REVISION: u32 = 1;
+const CLASSIFIER_REVISION: u32 = 2;
 const GRAFTS_PATH: &str = "info/grafts";
 const WORKTREE_ADMIN_TIME_OPERATION: &str = "worktree_admin_time";
 const BRANCH_BOUND_RANGE: RangeInclusive<usize> = 1..=BRANCH_HYGIENE_MAX_BRANCHES;
@@ -269,7 +268,12 @@ pub(crate) fn landed_note(
         return Ok(None);
     };
     let defaults = crate::branches::default_branch_names(repository)?;
-    let mut bases = vec![LANDED_HEAD_BASE.to_owned()];
+    let mut bases = Vec::new();
+    match repository.head() {
+        Ok(head) => bases.push(head.name().map_err(failed)?.to_owned()),
+        Err(err) if matches!(err.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) => {}
+        Err(err) => return Err(failed(err)),
+    }
     for remote in repository.branches(Some(BranchType::Remote)).map_err(failed)? {
         let (remote, _) = remote.map_err(failed)?;
         let name = remote.get().name().map_err(failed)?;
@@ -298,12 +302,11 @@ pub(crate) fn landed_note(
         let commit = repository.find_commit(validated_oid(oid)?).map_err(failed)?;
         let message = String::from_utf8_lossy(commit.message_bytes());
         let subject: String = message.lines().take(1).collect();
-        let merge = match evidence.equivalence {
-            BranchContentEquivalence::PatchIdentity => "rebase merge",
-            _ => "squash merge",
-        };
+        let target = base
+            .trim_start_matches(LOCAL_BRANCH_REF_PREFIX)
+            .trim_start_matches(REMOTE_BRANCH_REF_PREFIX);
         return Ok(Some(format!(
-            "{branch_name} landed by {merge} as {oid:.SHORT_OID_LENGTH$} \"{subject}\"."
+            "{branch_name} landed as {oid:.SHORT_OID_LENGTH$} on {target} \"{subject}\"."
         )));
     }
     Ok(None)

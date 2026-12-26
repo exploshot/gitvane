@@ -783,25 +783,22 @@ pub fn preview_worktree_removal_with_branch(
     let (state, blockers, _) = inspect_worktree_removal(&repo, request, PREVIEW_OPERATION, 0)?;
     let (discarded_paths, truncated) = bounded_worktree_status_paths(&state.worktree.path)?;
     let worktree_path = state.worktree.path;
+    let branch = DestructiveOperation::DeleteBranches {
+        branch_names: vec![request.branch_name.clone()],
+        remote: None,
+    };
+    let lost = crate::deletion_loss::preview(repo_path, &branch, &|| Ok(()))?;
 
     Ok(OperationConsequence {
-        remote_rewrite: None,
         operation: DestructiveOperation::RemoveWorktreeWithBranch {
             worktree_path: worktree_path.clone(),
             branch_name: request.branch_name.clone(),
         },
-        discarded_commits: Vec::new(),
-        deleted_refs: vec![format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name)],
         discarded_paths,
-        changed_paths: Vec::new(),
         removed_worktree_paths: vec![worktree_path],
-        truncated,
+        truncated: truncated || lost.truncated,
         blockers,
-        loss: None,
-        branches_above: Vec::new(),
-        landed: crate::branch_hygiene::landed_note(&repo, &request.branch_name)?
-            .into_iter()
-            .collect(),
+        ..lost
     })
 }
 

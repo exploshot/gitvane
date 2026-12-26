@@ -971,6 +971,7 @@ fn fold_redo_does_not_double_the_message(twin: &TwinRepos) {
     reinserted.append(&mut replayed);
     fs::write(&todo_path, reinserted).expect("reinsert the already-applied squash");
     resume(&twin.gitvane_path).expect("the redo is a no-op, not a second fold");
+    assert!(git_succeeds(&twin.git_path, &["rebase", "--continue"]));
     assert_eq!(real_git(&twin.gitvane_path, &["log", "-1", "--format=%B"]), expected);
     assert!(!rebase_in_progress(&twin.gitvane_path));
     assert_results_match(twin);

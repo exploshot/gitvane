@@ -344,10 +344,8 @@ pub fn require_no_runs(data: &Path) -> Result<()> {
         if !worker_lives(&record)? {
             continue;
         }
-        let repository = match &record.source_worktree_path {
-            Some(path) => path,
-            None => &record.run.repository_id,
-        };
+        let repository =
+            record.source_worktree_path.as_ref().map_or(&record.run.repository_id, |path| path);
         let name = match record.run.display_name.or(record.run.ticket_ref) {
             Some(name) => name,
             None => record.run.run_id.to_hex(),
@@ -357,6 +355,19 @@ pub fn require_no_runs(data: &Path) -> Result<()> {
     match names.is_empty() {
         true => Ok(()),
         false => Err(refused(&format!("{RUNS_AT_WORK}: {}", names.join(", ")))),
+    }
+}
+
+pub fn require_no_other_program(tools: &dyn BundleTools, data: &Path, process: u32) -> Result<()> {
+    let mut names = Vec::new();
+    for holder in other_holders(data, process)? {
+        if let Some(name) = running_name(tools, holder)?.filter(|name| name != DAEMON_NAME) {
+            names.push(described(&name, holder));
+        }
+    }
+    match names.is_empty() {
+        true => Ok(()),
+        false => Err(refused(&format!("{STORE_IN_USE}: {}", names.join(", ")))),
     }
 }
 

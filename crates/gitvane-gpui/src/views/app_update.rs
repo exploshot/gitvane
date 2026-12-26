@@ -6,8 +6,8 @@ use std::time::SystemTime;
 
 use gitvane_core::app_install::{
     BundleTools, InstallBlock, MacTools, StagedUpdate, UPDATES_DIRECTORY, UpdateNotice,
-    UpdateRequest, download_update, install_place, keep_notice, require_no_runs, stage_update,
-    swap_update, take_notice,
+    UpdateRequest, download_update, install_place, keep_notice, require_no_other_program,
+    require_no_runs, stage_update, swap_update, take_notice,
 };
 use gitvane_core::app_update::{
     AvailableUpdate, UpdateCheck, automatic_check, awaits_stable, change_update_preferences,
@@ -259,6 +259,7 @@ impl AppUpdates {
             run_blocking("app_update_stage", move || {
                 let staged = stage_update(&MacTools, request)?;
                 require_no_runs(&store)?;
+                require_no_other_program(&MacTools, &store, std::process::id())?;
                 Ok(staged)
             })
             .await

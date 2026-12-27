@@ -46,12 +46,18 @@ const MANIFEST_FILE: &str = "manifest.json";
 const KERNEL_FILE: &str = "kernel";
 const BASE_DISK_FILE: &str = "rootfs.squashfs";
 const SCRATCH_DIRECTORY: &str = "microvm-scratch";
+#[cfg(target_os = "macos")]
+const BACKUP_EXCLUSION_ATTRIBUTE: &str = "com.apple.metadata:com_apple_backup_excludeItem";
+#[cfg(target_os = "macos")]
+const BACKUP_EXCLUSION_VALUE: &[u8] = b"bplist00_\x10\x11com.apple.backupd\x08\0\0\0\0\0\0\x01\x01\
+\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x1c";
 const SCRATCH_ROOT_ENVIRONMENT: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
 const RUNTIME_DIRECTORY: &str = "microvm-runtime";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const WRITABLE_MODE_BITS: u32 = 0o222;
 const SECURE_DIRECTORY_MODE: u32 = 0o700;
 const UNTRUSTED_MODE_BITS: u32 = 0o077;
+const OTHERS_WRITE_BITS: u32 = 0o022;
 const SINGLE_LINK: u64 = 1;
 const SHA256_BYTES: usize = 32;
 const SHA256_HEX_BYTES: usize = SHA256_BYTES * 2;
@@ -928,17 +934,29 @@ fn open_scratch_root(app_data_dir: &Path) -> Result<ScratchRoot> {
             store::configured_microvm_scratch_root_in(app_data_dir)?.map(std::ffi::OsString::from)
         }
     };
-    let path = match configured {
-        Some(raw) if raw.to_str().is_some_and(shared_types::durable::scratch_root_shape_valid) => {
-            PathBuf::from(raw)
-        }
-        Some(_) => return Err(invalid()),
-        None => {
-            let app_data = app_data_dir.canonicalize().map_err(|_| invalid())?;
-            secure_directory(app_data.join(SCRATCH_DIRECTORY)).map_err(|_| invalid())?
-        }
+    let parent = match configured {
+        Some(raw) => chosen_folder(&raw).ok_or_else(invalid)?,
+        None => app_data_dir.canonicalize().map_err(|_| invalid())?,
     };
+    let path = secure_directory(parent.join(SCRATCH_DIRECTORY)).map_err(|_| invalid())?;
+    #[cfg(target_os = "macos")]
+    rustix::fs::setxattr(
+        &path,
+        BACKUP_EXCLUSION_ATTRIBUTE,
+        BACKUP_EXCLUSION_VALUE,
+        rustix::fs::XattrFlags::empty(),
+    )
+    .map_err(|_| invalid())?;
     ScratchRoot::new(path).map_err(|_| invalid())
+}
+
+fn chosen_folder(raw: &std::ffi::OsStr) -> Option<PathBuf> {
+    let path = raw.to_str().filter(|text| shared_types::durable::scratch_root_shape_valid(text))?;
+    let metadata = fs::symlink_metadata(path).ok()?;
+    (metadata.is_dir()
+        && metadata.uid() == rustix::process::geteuid().as_raw()
+        && metadata.mode() & OTHERS_WRITE_BITS == 0)
+        .then(|| PathBuf::from(path))
 }
 
 #[cfg(target_os = "macos")]

@@ -423,8 +423,8 @@ impl fmt::Display for MicroVmRefusal {
             Self::UserNamespaceDenied => formatter.write_str("user namespace denied"),
             Self::UnsafeWorktree => formatter.write_str("unsafe worktree"),
             Self::ScratchRootInvalid => formatter.write_str(
-                "the working folder for virtual machines cannot be used, choose a folder of \
-                 your own that only you can open, on a connected disk",
+                "the working folder for virtual machines cannot be used, choose a real folder \
+                 of your own that no one else can change, on a connected disk",
             ),
             Self::ScratchSpaceShort { required_bytes, available_bytes } => write!(
                 formatter,

@@ -129,8 +129,22 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
 
 #[cfg(target_os = "macos")]
 fn scratch_refusal_case(setting: Option<&std::ffi::OsStr>, expected: Option<MicroVmRefusal>) {
+    use std::os::unix::fs::PermissionsExt;
     const CHILD: &str = "GITVANE_RESTORED_SCRATCH_CHILD";
     const SETTING: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
+    if let Some(expected) = std::env::var_os(CHILD) {
+        let root = tempfile::tempdir().expect("app data");
+        let app_data = root.path().canonicalize().expect("canonical app data");
+        let actual = workspace_runtime::agent_run_microvm::scratch_root_refusal(&app_data)
+            .expect("scratch preflight");
+        assert_eq!(std::ffi::OsString::from(format!("{actual:?}")), expected);
+        if actual.is_none() {
+            let parent = std::env::var_os(SETTING).map_or(app_data, std::path::PathBuf::from);
+            let own = fs::metadata(parent.join("microvm-scratch")).expect("own folder");
+            assert_eq!(own.permissions().mode() & 0o777, 0o700);
+        }
+        return;
+    }
     let mut command = git_fixtures::test_process(&git_fixtures::this_test());
     command.arg("--nocapture").env(CHILD, format!("{expected:?}"));
     match setting {
@@ -149,19 +163,18 @@ fn scratch_refusal_case(setting: Option<&std::ffi::OsStr>, expected: Option<Micr
 #[cfg(target_os = "macos")]
 #[test]
 fn mac_bundle_uses_its_own_private_folder_without_a_setting() {
-    use std::os::unix::fs::PermissionsExt;
-    const CHILD: &str = "GITVANE_RESTORED_SCRATCH_CHILD";
-    if let Some(expected) = std::env::var_os(CHILD) {
-        let root = tempfile::tempdir().expect("app data");
-        let app_data = root.path().canonicalize().expect("canonical app data");
-        let actual = workspace_runtime::agent_run_microvm::scratch_root_refusal(&app_data)
-            .expect("scratch preflight");
-        assert_eq!(std::ffi::OsString::from(format!("{actual:?}")), expected);
-        let own = fs::metadata(app_data.join("microvm-scratch")).expect("own folder");
-        assert_eq!(own.permissions().mode() & 0o777, 0o700);
-        return;
-    }
     scratch_refusal_case(None, None);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_bundle_uses_its_own_folder_inside_a_chosen_one() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().expect("scratch parent");
+    let chosen = root.path().canonicalize().expect("canonical root").join("chosen");
+    fs::create_dir(&chosen).expect("chosen folder");
+    fs::set_permissions(&chosen, fs::Permissions::from_mode(0o755)).expect("finder mode");
+    scratch_refusal_case(Some(chosen.as_os_str()), None);
 }
 
 #[cfg(target_os = "macos")]
@@ -177,7 +190,7 @@ fn bundle_refuses_an_unsafe_scratch_root() {
     std::os::unix::fs::symlink(&private, &linked).expect("linked scratch");
     let open = private.with_file_name("open");
     fs::create_dir(&open).expect("open root");
-    fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).expect("open mode");
+    fs::set_permissions(&open, fs::Permissions::from_mode(0o777)).expect("open mode");
     let cases = [
         open.into_os_string(),
         linked.into_os_string(),

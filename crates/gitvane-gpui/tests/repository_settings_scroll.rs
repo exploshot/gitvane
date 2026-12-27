@@ -1,5 +1,6 @@
 use gitvane_gpui::element_ids::{
-    REPO_SETTINGS_PANEL_SELECTOR, SETTINGS_PAGE_SELECTOR, repo_settings_tab_id,
+    AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED, REPO_SETTINGS_CLOSE_ID, REPO_SETTINGS_PANEL_SELECTOR,
+    SETTINGS_PAGE_SELECTOR, repo_settings_tab_id,
 };
 use gitvane_gpui::model::{RepositorySettingsTab, RepositorySurface};
 use gpui::{ScrollDelta, ScrollWheelEvent, TestAppContext, point, px, size};
@@ -32,7 +33,13 @@ fn only_the_settings_page_scrolls_under_a_fixed_header_and_tab_list() {
     });
     let agents = repo_settings_tab_id(RepositorySettingsTab::Agents.slug()).to_string();
     crate::click_support::click(window, agents.clone());
-    redraw(window);
+    let choice = AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED.to_owned();
+    wait_until(window, "agent choices never appeared", |window| {
+        redraw(window);
+        bounds(window, choice.clone()).is_some()
+    });
+    let before = bounds(window, choice.clone()).expect("agent choice");
+    let back = bounds(window, REPO_SETTINGS_CLOSE_ID.to_owned()).expect("back link");
     let tab = bounds(window, agents.clone()).expect("agents tab");
     let page = bounds(window, SETTINGS_PAGE_SELECTOR.to_owned()).expect("page");
     let panel = bounds(window, REPO_SETTINGS_PANEL_SELECTOR.to_owned()).expect("panel");
@@ -43,6 +50,9 @@ fn only_the_settings_page_scrolls_under_a_fixed_header_and_tab_list() {
         ..Default::default()
     });
     redraw(window);
+    let after = bounds(window, choice).expect("agent choice");
+    assert!(after.top() < before.top(), "the content did not overflow and scroll: {after:?}");
+    assert_eq!(bounds(window, REPO_SETTINGS_CLOSE_ID.to_owned()), Some(back));
     assert_eq!(bounds(window, agents), Some(tab), "the tab list scrolled with the content");
     assert_eq!(bounds(window, REPO_SETTINGS_PANEL_SELECTOR.to_owned()), Some(panel));
 }

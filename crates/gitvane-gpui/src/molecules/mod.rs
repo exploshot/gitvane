@@ -180,7 +180,7 @@ pub use empty_state::{
     searched_empty_state,
 };
 pub use engine_metrics_badge::engine_metrics_badge;
-pub use explained_title::explained_title;
+pub use explained_title::{explained_heading, explained_input, explained_title};
 pub use facet_dropdown::{FacetOptionItem, facet_option_row};
 pub use file_selector::{RowContext, file_selector, windowed_file_selector};
 pub use filter_chip::{filter_chip, toggle_chip};
@@ -286,8 +286,9 @@ pub use settings_group::{
     danger_group, explained_group, settings_group, settings_groups, settings_rows,
 };
 pub use settings_row_frame::{
-    SelectState, SettingRowMeta, choice_list, compact_toggle_row, field_row, label_actions_row,
-    labeled_input, select_control, select_row, setting_row_frame, settings_row_frame,
+    SelectState, SettingRowMeta, choice_list, compact_toggle_row, explained_select_row, field_row,
+    label_actions_row, labeled_input, select_control, select_row, setting_row_frame,
+    settings_row_frame,
 };
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
 pub use sidebar_header::{SidebarHeader, sidebar_header, sidebar_rail};

@@ -4,7 +4,7 @@ use gpui::{AnyElement, Div, FocusHandle, div, px};
 use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, press, press_if,
-    section_title, stepper, text_input,
+    stepper, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -13,7 +13,9 @@ use crate::element_ids::{
 };
 use crate::model::{ModelField, ModelForm, ModelFormAction, ModelLane};
 use crate::molecules::content_layout as layout;
-use crate::molecules::{SelectState, labeled_input, select_row, settings_row_frame};
+use crate::molecules::{
+    SelectState, explained_heading, explained_input, explained_select_row, settings_row_frame,
+};
 use crate::organisms::discard_confirmation;
 use crate::organisms::scrim_modal;
 use crate::theme;
@@ -33,10 +35,13 @@ fn field_row(
     )
     .autofocus(form.fields().first() == Some(&field))
     .on_enter_action(on_action, ModelFormAction::Submit);
+    let about = copy::model_field_about(field);
+    let key = model_field_id(label);
     if field == ModelField::Key {
-        labeled_input(label, crate::molecules::secret_input(id, form.text(field), input))
+        let secret = crate::molecules::secret_input(id, form.text(field), input);
+        explained_input(&key, label, about, secret)
     } else {
-        labeled_input(label, input)
+        explained_input(&key, label, about, input)
     }
 }
 
@@ -55,7 +60,12 @@ fn remove_confirmation(label: &str, on_action: &ActionHandler<ModelFormAction>) 
 fn concurrency_row(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div {
     settings_row_frame(
         MODEL_CONCURRENCY_KEY.to_owned(),
-        [section_title(copy::MODEL_FIELD_CONCURRENCY).into_any_element()],
+        [explained_heading(
+            MODEL_CONCURRENCY_KEY,
+            copy::MODEL_FIELD_CONCURRENCY,
+            &copy::ABOUT_MODEL_CONCURRENCY,
+        )
+        .into_any_element()],
         [stepper(
             MODEL_CONCURRENCY_KEY,
             muted_text(form.cap().to_string()),
@@ -79,9 +89,10 @@ pub fn model_provider_dialog(
 ) -> Option<AnyElement> {
     let (title, submit) = form.dialog()?;
     let lane = form.adding().then(|| {
-        select_row(
+        explained_select_row(
             MODEL_LANE_ID,
             copy::MODEL_FIELD_LANE,
+            &copy::ABOUT_MODEL_LANE,
             form.lane().label(),
             SelectState { open: form.lane_menu(), enabled: true },
             ModelFormAction::SetLaneMenu,

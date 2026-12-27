@@ -7,12 +7,14 @@ use gpui::{
     rgb,
 };
 
+use super::explained_title::{explained_heading, explained_input};
 use super::menu_row::{menu_highlight, menu_row};
 use super::popover::{DropdownAlign, dropdown_host, open_on_arrows};
 use crate::atoms::{
     ActionHandler, BadgeTone, IconName, IconSize, TextInput, action_click, badge, chevron_action,
     muted_text, press, press_if, reveal_row, scrolled_rows, section_title, virtual_list,
 };
+use crate::copy::About;
 use crate::element_ids::{KEY_ENTER, KEY_SPACE, choice_id, select_trigger_selector};
 use crate::model::{HighlightStep, MenuHighlight};
 use crate::theme;
@@ -50,8 +52,11 @@ pub fn compact_toggle_row(
     selector: String,
     label: SharedString,
     help: SharedString,
+    about: &'static About,
     control: AnyElement,
 ) -> Div {
+    let title = explained_heading(&selector, label, about);
+    let help = (!help.is_empty()).then(|| muted_text(help));
     div()
         .debug_selector(move || selector.clone())
         .flex()
@@ -59,13 +64,14 @@ pub fn compact_toggle_row(
         .justify_between()
         .gap_x_4()
         .py_2()
-        .child(v_flex().min_w_0().gap_1().child(section_title(label)).child(muted_text(help)))
+        .child(v_flex().min_w_0().gap_1().child(title).children(help))
         .child(control)
 }
 
 pub struct SettingRowMeta {
     pub label: SharedString,
     pub help: SharedString,
+    pub about: &'static About,
     pub tag: Option<&'static str>,
     pub modified: bool,
     pub stacked: bool,
@@ -77,11 +83,12 @@ pub fn setting_row_frame(
     control: AnyElement,
     reset: Option<AnyElement>,
 ) -> Div {
-    let title = layout::inline(layout::NORMAL)
-        .child(section_title(meta.label))
+    let title = explained_heading(&selector, meta.label, meta.about)
         .children(meta.tag.map(|tag| badge(tag, BadgeTone::Neutral)));
     let column = layout::inline(layout::NORMAL).child(control).children(reset);
-    let mut details = vec![title.into_any_element(), muted_text(meta.help).into_any_element()];
+    let help = (!meta.help.is_empty()).then(|| muted_text(meta.help).into_any_element());
+    let mut details: Vec<AnyElement> =
+        std::iter::once(title.into_any_element()).chain(help).collect();
     let mut controls = Vec::new();
     if meta.stacked {
         details.push(column.w_full().min_w_0().justify_start().into_any_element());
@@ -270,6 +277,22 @@ pub fn select_control<A: Clone + 'static>(
         align,
         move |_, _, cx| dismiss(close.clone(), cx),
     )
+}
+
+pub fn explained_select_row<A: Clone + 'static>(
+    selector: &'static str,
+    label: &'static str,
+    about: &'static About,
+    value: impl Into<SharedString>,
+    state: SelectState,
+    set_open: impl Fn(bool) -> A,
+    choices: Vec<(impl Into<SharedString>, A)>,
+    on_action: &ActionHandler<A>,
+) -> Div {
+    let control =
+        select_control(selector, value, state, set_open, choices, DropdownAlign::Start, on_action)
+            .w(px(theme::SETTINGS_CONTROL_WIDTH_PX));
+    explained_input(selector, label, about, control).debug_selector(move || selector.to_owned())
 }
 
 pub fn field_row(id: SharedString, label: &'static str, input: TextInput) -> Div {

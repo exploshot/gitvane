@@ -13,14 +13,14 @@ use workspace_runtime::signing_rows::SigningRow;
 
 use crate::atoms::{
     ActionHandler, IconButtonKind, IconName, SliderRange, TooltipExt, action_click, color_swatch,
-    icon_button, info_hint, muted_text, press, press_if, pressable, slider_state, stepper,
-    sync_slider, tab_pill, text_action, text_input, toggle, value_slider,
+    icon_button, muted_text, press, press_if, pressable, slider_state, stepper, sync_slider,
+    tab_pill, text_action, text_input, toggle, value_slider,
 };
 use crate::copy;
 use crate::element_ids::{
     SETTING_CONTROL_ENABLE, SETTING_CONTROL_OVERRIDE, SETTING_CONTROL_RULE_ADD,
-    SETTING_CONTROL_SLIDER, SETTING_CONTROL_TEXT, info_hint_id, setting_control_id,
-    setting_reset_id, setting_row_selector,
+    SETTING_CONTROL_SLIDER, SETTING_CONTROL_TEXT, setting_control_id, setting_reset_id,
+    setting_row_selector,
 };
 use crate::model::{cli_gate, setting_enabled};
 use crate::molecules::{
@@ -428,24 +428,14 @@ pub fn setting_row(
                 SettingDisplay::Bindings(_) => copy::SETTINGS_SHORTCUT_HINT.into(),
                 _ => text.description.into(),
             },
+            about: copy::setting_about(id),
             tag: origin_tag(row, scope),
             modified: row.modified,
             stacked: is_wide(&row.display),
         },
-        explained_control(id, key, control(Some(id), key, &row.display, state, handlers, host)),
+        control(Some(id), key, &row.display, state, handlers, host).into_any_element(),
         reset,
     )
-}
-
-fn explained_control(id: SettingId, key: &str, control: impl IntoElement) -> AnyElement {
-    let about = copy::setting_about(id);
-    if about.is_empty() {
-        return control.into_any_element();
-    }
-    layout::inline(layout::NORMAL)
-        .child(info_hint(info_hint_id(key), copy::setting_copy(id).label, about))
-        .child(control)
-        .into_any_element()
 }
 
 pub fn setting_sections(
@@ -495,6 +485,7 @@ pub fn signing_row(
         SettingRowMeta {
             label: copy::signing_label(row.key).into(),
             help: copy::signing_description(row.key).into(),
+            about: copy::signing_about(row.key),
             tag: None,
             modified: false,
             stacked: is_wide(&row.display),

@@ -33,6 +33,7 @@ fn row(
     id: &'static str,
     label: &'static str,
     help: impl Into<SharedString>,
+    about: &'static copy::About,
     stacked: bool,
     control: impl IntoElement,
 ) -> AnyElement {
@@ -41,6 +42,7 @@ fn row(
         SettingRowMeta {
             label: label.into(),
             help: help.into(),
+            about,
             tag: None,
             modified: false,
             stacked,
@@ -173,6 +175,7 @@ pub fn automatic_review_settings_group(
             AUTOMATIC_REVIEW_DEFAULT_ID,
             copy::REVIEW_USE_DEFAULT,
             copy::REVIEW_USE_DEFAULT_HELP,
+            &copy::ABOUT_REVIEW_USE_DEFAULT,
             false,
             switch(
                 AUTOMATIC_REVIEW_DEFAULT_ID,
@@ -188,6 +191,7 @@ pub fn automatic_review_settings_group(
             AUTOMATIC_REVIEW_FORGET_ID,
             copy::REVIEW_FORGET,
             copy::REVIEW_FORGET_HELP,
+            &copy::ABOUT_REVIEW_HIDDEN_KINDS,
             false,
             text_action(
                 AUTOMATIC_REVIEW_FORGET_ID,
@@ -201,6 +205,7 @@ pub fn automatic_review_settings_group(
             AUTOMATIC_REVIEW_REQUESTED_ID,
             copy::REVIEW_PREPARE_REQUESTED,
             copy::REVIEW_PREPARE_REQUESTED_HELP,
+            &copy::ABOUT_REVIEW_REQUESTED,
             false,
             switch(
                 AUTOMATIC_REVIEW_REQUESTED_ID,
@@ -218,6 +223,7 @@ pub fn automatic_review_settings_group(
                 copy::REVIEW_CHECK_OWN_HELP,
                 review_cost_line(settings, &load.accounts)
             ),
+            &copy::ABOUT_REVIEW_OWN,
             false,
             switch(
                 AUTOMATIC_REVIEW_OWN_ID,
@@ -231,6 +237,7 @@ pub fn automatic_review_settings_group(
             AUTOMATIC_REVIEW_STRICTNESS_ID,
             copy::REVIEW_STRICTNESS,
             copy::REVIEW_STRICTNESS_HELP,
+            &copy::ABOUT_REVIEW_STRICTNESS,
             false,
             strictness_control(load, on_action),
         ),
@@ -238,6 +245,7 @@ pub fn automatic_review_settings_group(
             AUTOMATIC_REVIEW_ACCOUNT_ID,
             copy::REVIEW_ACCOUNT,
             copy::REVIEW_ACCOUNT_HELP,
+            &copy::ABOUT_REVIEW_ACCOUNT,
             false,
             account_control(form, load, on_action),
         ),
@@ -245,6 +253,7 @@ pub fn automatic_review_settings_group(
             AUTOMATIC_REVIEW_MODEL_ID,
             copy::REVIEW_MODEL,
             copy::REVIEW_MODEL_HELP,
+            &copy::ABOUT_REVIEW_MODEL,
             true,
             model_control(form, load, on_action),
         ),
@@ -252,6 +261,7 @@ pub fn automatic_review_settings_group(
             AUTOMATIC_REVIEW_LIMIT_ID,
             copy::REVIEW_DAILY_LIMIT,
             copy::REVIEW_DAILY_LIMIT_HELP,
+            &copy::ABOUT_REVIEW_DAILY_LIMIT,
             false,
             limit_control(load, on_action),
         ),

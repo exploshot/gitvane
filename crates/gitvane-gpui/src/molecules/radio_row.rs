@@ -4,7 +4,6 @@ use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{ClickHandler, hover_wash, meta_text, pressable, selected_wash};
 use crate::copy::About;
-use crate::element_ids::info_hint_id;
 use crate::molecules::explained_title;
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -33,7 +32,7 @@ fn titled(
 ) -> Div {
     let name = div().type_primary().child(label);
     match about {
-        Some((title, about)) => explained_title(name, info_hint_id(id), title, about),
+        Some((title, about)) => explained_title(name, id, title, about),
         None => name,
     }
 }

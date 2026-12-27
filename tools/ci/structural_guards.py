@@ -46,7 +46,7 @@ GV_TEXTS_LEFT = {
     'crates/gitvane-gpui/src/copy/agent_channels.rs': 3,
     'crates/gitvane-gpui/src/copy/agent_runs.rs': 1,
     'crates/gitvane-gpui/src/copy/jobs.rs': 1,
-    'crates/gitvane-gpui/src/copy/settings.rs': 1,
+    'crates/gitvane-gpui/src/copy/about.rs': 1,
     'crates/shared-errors/src/lib.rs': 4,
     'crates/shared-errors/src/team_document.rs': 3,
 }
@@ -414,10 +414,18 @@ def named_texts(read, paths):
                 yield name or '', re.sub(r'\\\n\s*', '', match.group(2))
 
 
+SETTING_TEXTS = COPY_SRC + 'about.rs'
+UNEXPLAINED_ROW = re.compile(r'\b(labeled_input|select_row|radio_row)\(')
+SETTING_SOURCES = tuple(f'{GPUI_SRC}/organisms/{name}.rs' for name in (
+    'account_connect', 'ai_help', 'app_update', 'automatic_review_settings', 'layer_build',
+    'model_provider_form', 'repository_access', 'repository_settings', 'setting_row'))
+
+
 def check_explanation_texts(read, listing, allowlist):
     app = '\n'.join(read(path) for path in rust_files(listing, (GPUI_SRC + '/',)))
     used = set(re.findall(r'\b[A-Z][A-Z0-9_]+\b', app))
-    own = list(named_texts(read, rust_files(listing, (COPY_SRC,))))
+    shown = [path for path in rust_files(listing, (COPY_SRC,)) if path != SETTING_TEXTS]
+    own = list(named_texts(read, shown))
     core = [(name, text) for name, text in named_texts(read, rust_files(listing, (CORE_SRC,)))
             if name in used]
     if not own or not core:
@@ -429,6 +437,16 @@ def check_explanation_texts(read, listing, allowlist):
                 for name, length in sorted(long_texts.items()) if name not in allowlist]
     return problems + [f'{name}: allowed as a long text but none is; remove the entry'
                        for name in sorted(allowlist.keys() - long_texts.keys())]
+
+
+def check_setting_info(read, listing):
+    present = [path for path in SETTING_SOURCES if path in listing]
+    if len(present) != len(SETTING_SOURCES):
+        return ['setting info: a settings source is missing; update SETTING_SOURCES']
+    problems = [f'{path}: {match} builds a setting without an info text; use the explained row'
+                for path in present for match in UNEXPLAINED_ROW.findall(read(path))]
+    texts = read(SETTING_TEXTS)
+    return problems + ([f'{SETTING_TEXTS}: an empty info text'] if '""' in texts else [])
 
 
 def load_allowlist(path):
@@ -514,6 +532,7 @@ def run_all(read, listing):
             + check_lfs_program(read, listing)
             + check_git_starts(read, listing)
             + check_gv_texts(read, listing)
+            + check_setting_info(read, listing)
             + check_explanation_texts(read, listing, load_allowlist(EXPLANATION_ALLOWLIST_PATH)))
 
 

@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div};
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, action_click, action_press, action_press_if, badge, button, info_hint,
+    BadgeTone, ButtonKind, TooltipExt, action_click, action_press_if, badge, button, info_hint,
     muted_text, section_title, text_action,
 };
 use crate::copy;
@@ -12,11 +12,11 @@ use crate::element_ids::{
     repo_settings_action_id, repo_settings_row_id,
 };
 use crate::model::{
-    ManagementConfirmation, RepositoryAccessBody, RepositoryGrantRow, RepositorySettingsAction,
-    RepositorySettingsTab,
+    ManagementConfirmation, OpenFolder, RepositoryAccessBody, RepositoryGrantRow,
+    RepositorySettingsAction, RepositorySettingsTab, RevokeRefusal,
 };
 use crate::molecules::{empty_state, explained_group, settings_row_frame};
-use crate::organisms::{RepositorySettingsHandler, discard_confirmation, scrim_modal};
+use crate::organisms::{RepositorySettingsHandler, discard_confirmation};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,11 +25,7 @@ pub enum AccessListing {
     Everywhere,
 }
 
-fn grant_row(
-    index: usize,
-    grant: &RepositoryGrantRow,
-    on_action: &RepositorySettingsHandler,
-) -> Div {
+fn grant_row(index: usize, grant: &RepositoryGrantRow, revoke: Option<AnyElement>) -> Div {
     let (status, tone) = if grant.active {
         (copy::REPO_SETTINGS_GRANT_ACTIVE, BadgeTone::Success)
     } else {
@@ -46,13 +42,25 @@ fn grant_row(
                 .child(muted_text(grant.granted.clone()))
                 .into_any_element(),
         ],
-        [text_action(
-            repo_settings_action_id(index, copy::ACTION_REVOKE),
-            copy::ACTION_REVOKE,
-            action_press(on_action, RepositorySettingsAction::RevokeGrant(grant.identity.clone())),
-        )
-        .into_any_element()],
+        revoke,
     )
+}
+
+fn revoke_action(
+    index: usize,
+    grant: &RepositoryGrantRow,
+    open: &[OpenFolder],
+    on_action: &RepositorySettingsHandler,
+) -> AnyElement {
+    let held = open.iter().any(|folder| grant.holds(folder));
+    let revoke = RepositorySettingsAction::RevokeGrant(grant.identity.clone());
+    text_action(
+        repo_settings_action_id(index, copy::ACTION_REVOKE),
+        copy::ACTION_REVOKE,
+        action_press_if(!held, on_action, revoke),
+    )
+    .when(held, |action| action.hint(RevokeRefusal::OpenRepository.line()))
+    .into_any_element()
 }
 
 pub fn repository_access_group(
@@ -84,6 +92,11 @@ pub fn repository_access_group(
             (copy::REPO_SETTINGS_GROUP_ACCESS_ALL, copy::REPO_SETTINGS_GRANTS_EMPTY)
         }
     };
+    let here = listing == AccessListing::ThisRepository;
+    let note = |shown: bool, text: &'static str| shown.then(|| muted_text(text).into_any_element());
+    let held = body.grants.as_ref().is_some_and(|grants| !grants.is_empty());
+    let elsewhere = note(here && body.elsewhere, copy::REPO_SETTINGS_GRANT_ELSEWHERE);
+    let way = note(here && held, copy::REPO_SETTINGS_REVOKE_WHERE);
     let grants: Vec<AnyElement> = match &body.grants {
         Some(grants) if grants.is_empty() => {
             vec![empty_state(empty, None, REPO_SETTINGS_NOTICE_SELECTOR).into_any_element()]
@@ -91,19 +104,23 @@ pub fn repository_access_group(
         Some(grants) => grants
             .iter()
             .enumerate()
-            .map(|(index, grant)| grant_row(index, grant, on_action).into_any_element())
+            .map(|(index, grant)| {
+                let revoke = (!here).then(|| revoke_action(index, grant, &body.open, on_action));
+                grant_row(index, grant, revoke).into_any_element()
+            })
             .collect(),
         None => Vec::new(),
     };
     let about = info_hint(info_hint_id(title), title, &copy::ABOUT_REPOSITORY_ACCESS);
-    explained_group(title, Some(about.into_any_element()), None, authorize, grants)
+    let rows = elsewhere.into_iter().chain(grants).chain(way);
+    explained_group(title, Some(about.into_any_element()), None, authorize, rows)
 }
 
 pub fn access_confirmation(
     text: ManagementConfirmation,
     on_action: &RepositorySettingsHandler,
-) -> AnyElement {
-    let card = discard_confirmation(
+) -> Div {
+    discard_confirmation(
         DISCARD_CONFIRMATION,
         text.title,
         &text.subject,
@@ -111,6 +128,5 @@ pub fn access_confirmation(
         text.confirm,
         Box::new(action_click(on_action, RepositorySettingsAction::ConfirmRevoke)),
         Box::new(action_click(on_action, RepositorySettingsAction::CancelRevoke)),
-    );
-    scrim_modal(gpui::div().child(card))
+    )
 }

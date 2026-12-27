@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{Context, Div, IntoElement, SharedString};
@@ -46,6 +47,10 @@ impl GrantHost for RepositoryView {
     fn grant_services(&self) -> Option<GrantServices> {
         Some((self.runtime.clone(), self.jobs.clone(), self.messages.clone()))
     }
+
+    fn open_folders(&self) -> Vec<PathBuf> {
+        vec![self.path.clone()]
+    }
 }
 
 impl RepositoryView {
@@ -73,8 +78,8 @@ impl RepositoryView {
                 }
             }
             RepositorySettingsAction::RevokeGrant(identity) => {
-                let open = self.path.display().to_string();
-                if let Err(refusal) = self.settings.request_revoke(&identity, Some(&open)) {
+                let open = self.settings.access().open;
+                if let Err(refusal) = self.settings.request_revoke(&identity, &open) {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
@@ -415,6 +420,7 @@ impl RepositoryView {
         let path = self.path.display().to_string();
         let context = RepositorySettingsContext {
             path: &path,
+            remote: is_remote_path(&self.path),
             head: match data.current_branch() {
                 Some(name) => RepositoryHead::Branch(name),
                 None => RepositoryHead::Detached,

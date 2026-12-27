@@ -1,4 +1,7 @@
+use std::path::{Path, PathBuf};
+
 use gpui::{AsyncApp, Context, Entity, WeakEntity};
+use shared_errors::Error;
 
 use crate::copy;
 use crate::jobs::{
@@ -16,6 +19,7 @@ pub(super) type GrantServices = (RepositoryRuntime, Entity<BackgroundJobs>, Enti
 pub(super) trait GrantHost: Sized + 'static {
     fn grant_model(&mut self) -> &mut RepositorySettingsModel;
     fn grant_services(&self) -> Option<GrantServices>;
+    fn open_folders(&self) -> Vec<PathBuf>;
 }
 
 pub(super) fn load_grants<V: GrantHost>(view: &mut V, cx: &mut Context<V>) {
@@ -23,6 +27,7 @@ pub(super) fn load_grants<V: GrantHost>(view: &mut V, cx: &mut Context<V>) {
         return;
     };
     let reading = runtime.repository_grants();
+    let open = view.open_folders();
     spawn_tracked_with(
         jobs,
         messages.clone(),
@@ -32,7 +37,10 @@ pub(super) fn load_grants<V: GrantHost>(view: &mut V, cx: &mut Context<V>) {
         cx,
         move |view: &mut V, outcome, cx| {
             match outcome.and_then(|grants| view.grant_model().set_grants(grants)) {
-                Ok(()) => report_notes(view.grant_model(), &messages, cx),
+                Ok(()) => {
+                    locate_grants(view.grant_model(), &open, &runtime, &messages, cx);
+                    report_notes(view.grant_model(), &messages, cx)
+                }
                 Err(error) if is_endpoint_unsupported(&error) => {
                     view.grant_model().mark_unavailable()
                 }
@@ -105,6 +113,28 @@ pub(super) fn authorize_grant<V: GrantHost>(view: &mut V, cx: &mut Context<V>) {
         }
     })
     .detach();
+}
+
+fn locate_grants<V: 'static>(
+    model: &mut RepositorySettingsModel,
+    open: &[PathBuf],
+    runtime: &RepositoryRuntime,
+    messages: &Entity<MessageCentre>,
+    cx: &mut Context<V>,
+) {
+    let mut failed = Vec::new();
+    model.locate(open, |path| match runtime.common_directory(Path::new(path)) {
+        Ok(common) => Some(common),
+        Err(Error::RepositoryNotInSession { .. }) => None,
+        Err(error) => {
+            failed.push(error);
+            None
+        }
+    });
+    for error in failed {
+        messages
+            .update(cx, |messages, cx| messages.push_error(copy::GRANTS_LOAD_FAILED, &error, cx));
+    }
 }
 
 fn report_notes<V: 'static>(

@@ -111,29 +111,6 @@ const fn setting(
     SettingCopy { label, description, section, keywords }
 }
 
-pub const fn setting_about(id: SettingId) -> &'static [&'static str] {
-    match id {
-        SettingId::ShowPointer => &[
-            "This covers shared programmes. You see the others' pointer, selection and typing too.",
-            "Devices connect directly when they can, so members can see each other's IP address.",
-        ],
-        SettingId::TeamRelay => &[
-            "Choose your GitVane account's relay (none without an account), your own, or none.",
-            "The relay sees your IP address, which devices talk, when and how much.",
-            "Signing out in the app applies at once. Signing out with gv while the app runs, signing in or changing this applies after a restart.",
-        ],
-        SettingId::ShareWeeklyTotals => &[
-            "Weekly figures about this device's agent runs go to the spaces its repositories are linked to.",
-            "Titles, paths, user names and prompts are never written.",
-            "Per agent and repository: runs, finished, succeeded, reached a pull request, merged, edited afterwards and duration.",
-            "It starts with the last four finished weeks and corrects them when a figure changes.",
-            "Every member of the space sees this device's totals; the relay cannot.",
-            "Turning this off or unlinking removes the totals, but members can still read earlier ones in the document's history.",
-        ],
-        _ => &[],
-    }
-}
-
 #[rustfmt::skip]
 pub const fn setting_copy(id: SettingId) -> SettingCopy {
     match id {
@@ -145,8 +122,8 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::FeedbackEmail => setting("Feedback email", "Address remembered for feedback reports.", "Feedback", "contact report mail"),
         SettingId::FeedbackIdentified => setting("Identify feedback", "Attach your email to feedback reports instead of sending them anonymously.", "Feedback", "anonymous identity report"),
         SettingId::ShowPointer => setting("Show my pointer to other members", "Members of the space see your pointer, selection and typing, and devices may see each other's IP address.", "Shared programmes", "presence cursor live team multiplayer"),
-        SettingId::TeamRelay => setting("Relay", "For devices that cannot connect directly. A relay cannot read content, but sees your IP address and when you talk.", "Shared programmes", "relay network phone companion roaming self-hosted"),
-        SettingId::TeamRelayUrl => setting("Own relay address", "Used when Relay is set to Own address: https, without user name or password. Empty means no relay. A change applies after a restart.", "Shared programmes", "relay server url self-hosted"),
+        SettingId::TeamRelay => setting("Relay", "The relay sees your IP address and when you talk.", "Shared programmes", "relay network phone companion roaming self-hosted"),
+        SettingId::TeamRelayUrl => setting("Own relay address", "Https, without user name or password.", "Shared programmes", "relay server url self-hosted"),
         SettingId::ShareWeeklyTotals => setting("Share weekly agent totals", "Members get your totals every week, starting with the last four weeks. They can still read them after you turn it off.", "Shared spaces", "agents statistics insights team privacy"),
         SettingId::NotifyChecks => setting("Checks", "Checks of your pull requests, of those that wait for your review and of branches you push.", "Kinds", "ci build failed passed desktop"),
         SettingId::NotifyAgentWaiting => setting("Agent waits for an answer", "A run started in this window or in an open repository asks for your decision.", "Kinds", "question tool approval desktop"),
@@ -169,7 +146,7 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::ScalePercent => setting("Interface scale", "Zoom of the whole interface.", "Text", "zoom dpi"),
         SettingId::ContentWidth => setting("Content width", "Fluid or readable page width.", "Layout", ""),
         SettingId::GraphHoverLineage => setting("Graph hover highlight", "Which commits stay bright while hovering a commit in the graph.", "Layout", "history lineage dim"),
-        SettingId::MarkAgentCommits => setting("Mark commits written by agents", "Show an icon on commits written by agent runs on this computer. A commit without a mark does not mean that a person wrote it.", "Layout", "agent run icon author"),
+        SettingId::MarkAgentCommits => setting("Mark commits written by agents", "No icon does not mean that a person wrote it.", "Layout", "agent run icon author"),
         SettingId::DiffLayout => setting("Diff layout", "Unified or split diff.", "Diff", "split unified side by side"),
         SettingId::DiffScope => setting("Diff view", "Show one file at a time or scroll through every changed file, in changes and in commits.", "Diff", "scrolling per file all files"),
         SettingId::AfterReviewSubmit => setting("After submitting a review", "Open the next pull request in the list, close the review, or keep it open.", "Review", "close next pull request submit keep open"),

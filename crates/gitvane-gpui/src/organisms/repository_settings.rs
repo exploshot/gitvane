@@ -74,6 +74,7 @@ fn row(index: usize, entry: &RepositorySettingsRow, on_action: &RepositorySettin
         SettingRowMeta {
             label: entry.label.clone().into(),
             help: help.into(),
+            about: entry.about,
             tag: None,
             modified: false,
             stacked: false,
@@ -215,6 +216,7 @@ fn tool_row(
         SettingRowMeta {
             label: label.into(),
             help: help.into(),
+            about: copy::tool_about(group),
             tag: (body.tools.is_some() && current.is_none()).then_some(copy::AGENT_TOOLS_MIXED),
             modified: false,
             stacked: false,
@@ -245,6 +247,7 @@ fn notes_row(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHandl
         SettingRowMeta {
             label: copy::AGENT_NOTES_LABEL.into(),
             help: copy::AGENT_NOTES_HELP.into(),
+            about: &copy::ABOUT_AGENT_NOTES,
             tag: None,
             modified: false,
             stacked: false,
@@ -358,6 +361,7 @@ pub fn repository_settings_panel(
             .chain(sections.map(IntoElement::into_any_element)),
     );
     let header = SettingsPageHeader {
+        about: None,
         breadcrumb: copy::breadcrumb(
             copy::REPO_SETTINGS_TITLE,
             copy::REPO_SETTINGS_NAV_CAPTION,

@@ -19,7 +19,9 @@ use crate::element_ids::{
     ACCOUNT_GITVANE_MODAL_SELECTOR, ACCOUNT_GITVANE_OPEN_ID, ACCOUNT_GITVANE_ROW_SELECTOR,
 };
 use crate::model::AccountAction;
-use crate::molecules::{DeviceCodeActions, DeviceCodeIds, device_code_panel, settings_row_frame};
+use crate::molecules::{
+    DeviceCodeActions, DeviceCodeIds, device_code_panel, explained_heading, settings_row_frame,
+};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -49,7 +51,12 @@ pub fn gitvane_account_row(
         _ => None,
     };
     let mut details = vec![
-        section_title(copy::ACCOUNT_GITVANE_TITLE).into_any_element(),
+        explained_heading(
+            ACCOUNT_GITVANE_ROW_SELECTOR,
+            copy::ACCOUNT_GITVANE_TITLE,
+            &copy::ABOUT_GITVANE_ACCOUNT,
+        )
+        .into_any_element(),
         muted_text(copy::gitvane_state_line(status.state)).into_any_element(),
     ];
     if let Some(GitVaneEndpointStatus::Unbound { code }) = &status.endpoint {

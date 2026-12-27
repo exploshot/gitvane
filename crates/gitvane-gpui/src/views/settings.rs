@@ -202,6 +202,7 @@ pub struct SettingsView {
     managed: Option<(ManagedPage, ManagedState)>,
     access: RepositorySettingsModel,
     repository: Option<PathBuf>,
+    open_repositories: Vec<PathBuf>,
     signing_generation: u64,
     outcome: Vec<ManagedRow>,
     agent_status: Option<AgentStatuses>,
@@ -266,6 +267,7 @@ impl SettingsView {
             managed: None,
             access: Default::default(),
             repository: None,
+            open_repositories: Vec::new(),
             signing_generation: 0,
             outcome: Vec::new(),
             agent_status: None,
@@ -380,6 +382,10 @@ impl SettingsView {
         cx.notify();
     }
 
+    pub fn set_open_repositories(&mut self, repositories: Vec<PathBuf>) {
+        self.open_repositories = repositories;
+    }
+
     pub fn open_at(&mut self, destination: SettingsDestination, cx: &mut Context<Self>) {
         self.load_signing(cx);
         match destination {
@@ -405,6 +411,7 @@ impl SettingsView {
         self.repair = None;
         self.accounts.clear_tracker_removal();
         self.engine.clear_revoke();
+        self.access.cancel_revoke();
     }
 
     fn cancel_question(&mut self, cx: &mut Context<Self>) {
@@ -420,6 +427,7 @@ impl SettingsView {
         let question = match (&self.repair, self.managed_page()) {
             (Some(repair), _) => Some(self.repair_question(repair, cx)),
             (None, Some(ManagedPage::GitAccounts)) => self.tracker_removal_question(cx),
+            (None, Some(ManagedPage::RepositoryAccess)) => self.repository_access_question(cx),
             (
                 None,
                 Some(ManagedPage::EngineRemotes | ManagedPage::Companion | ManagedPage::AiHelp),
@@ -1940,6 +1948,7 @@ impl SettingsView {
                     .into(),
                 title,
                 description,
+                about: self.managed_page().map(copy::page_about),
             }),
             body,
         )
@@ -2096,7 +2105,6 @@ impl Render for SettingsView {
         );
         let page = self.render_page(&page, window, cx);
         let account_modal = self.account_modal(window, cx);
-        let access_modal = self.repository_access_modal(cx);
         let gitvane_modal = self.gitvane_modal(window, cx);
         let question_modal = self.question_modal(window, cx);
         let model_modal = self.model_modal(window, cx);
@@ -2122,7 +2130,6 @@ impl Render for SettingsView {
         settings_shell(copy::SETTINGS_TITLE, subtitle, controls, close, tree, page)
             .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
             .children(account_modal)
-            .children(access_modal)
             .children(gitvane_modal)
             .children(companion_dialog)
             .children(question_modal)

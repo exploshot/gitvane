@@ -11,12 +11,16 @@ use crate::element_ids::{
     LAYER_BUILD_ID, LAYER_BUILD_SELECTOR, LAYER_REFRESH_ID, LAYER_SOURCE_ID, layer_field_id,
 };
 use crate::model::{LayerAction, LayerField, LayerForm, LayerSource};
-use crate::molecules::{SelectState, labeled_input, select_row, settings_group, settings_groups};
+use crate::molecules::{
+    SelectState, explained_input, explained_select_row, settings_group, settings_groups,
+};
 
 fn field_row(form: &LayerForm, field: LayerField, on_action: &ActionHandler<LayerAction>) -> Div {
     layout::column(layout::COMPACT)
-        .child(labeled_input(
+        .child(explained_input(
             field.label(),
+            field.label(),
+            copy::layer_field_about(field),
             text_input(
                 layer_field_id(field.label()),
                 form.text(field),
@@ -40,9 +44,10 @@ pub fn layer_build(
             None,
             [div()
                 .py_3()
-                .child(select_row(
+                .child(explained_select_row(
                     LAYER_SOURCE_ID,
                     copy::LAYER_SOURCE,
+                    &copy::ABOUT_LAYER_SOURCE,
                     form.source_label(),
                     SelectState { open: form.source_menu(), enabled: true },
                     LayerAction::SetSourceMenu,

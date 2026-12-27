@@ -124,13 +124,21 @@ pub struct RepositorySettingsRow {
 }
 
 impl RepositorySettingsRow {
-    fn plain(label: &str, detail: impl Into<String>) -> Self {
-        Self { label: label.to_owned(), detail: detail.into(), actions: Vec::new(), toggled: None }
+    fn plain(about: &'static copy::About, label: &str, detail: impl Into<String>) -> Self {
+        let (label, detail) = (label.to_owned(), detail.into());
+        Self { about, label, detail, actions: Vec::new(), toggled: None }
     }
 
-    fn toggle(label: &str, detail: &str, enabled: bool, action: RepositorySettingsAction) -> Self {
+    fn toggle(
+        about: &'static copy::About,
+        label: &str,
+        detail: &str,
+        enabled: bool,
+        action: RepositorySettingsAction,
+    ) -> Self {
         let verb = if enabled { copy::ACTION_DISABLE } else { copy::ACTION_ENABLE };
         Self {
+            about,
             label: label.to_owned(),
             detail: detail.to_owned(),
             actions: vec![(action, verb)],
@@ -146,12 +154,45 @@ pub struct RepositoryGrantRow {
     pub granted: String,
     pub active: bool,
     pub identity_changed: bool,
+    pub common: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenFolder {
+    pub path: String,
+    pub common: Option<PathBuf>,
+}
+
+impl RepositoryGrantRow {
+    pub fn holds(&self, folder: &OpenFolder) -> bool {
+        self.path == folder.path
+            || folder
+                .common
+                .as_deref()
+                .zip(self.common.as_deref())
+                .is_some_and(|(folder, grant)| folder.starts_with(grant))
+    }
+}
+
+fn covering(grants: &[RepositoryGrantRow], folder: &OpenFolder) -> Rc<[RepositoryGrantRow]> {
+    grants
+        .iter()
+        .filter(|grant| grant.holds(folder))
+        .max_by_key(|grant| {
+            let depth = grant.common.as_ref().map(|common| common.as_os_str().len());
+            (grant.path == folder.path, depth)
+        })
+        .cloned()
+        .into_iter()
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepositoryAccessBody {
     pub authorizing: bool,
     pub grants: Option<Rc<[RepositoryGrantRow]>>,
+    pub open: Rc<[OpenFolder]>,
+    pub elsewhere: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,6 +239,7 @@ impl<'a> RepositoryHead<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct RepositorySettingsContext<'a> {
     pub path: &'a str,
+    pub remote: bool,
     pub head: RepositoryHead<'a>,
     pub remotes: &'a [RemoteEntry],
 }
@@ -225,6 +267,7 @@ pub struct RepositorySettingsModel {
     lookup_report: Option<String>,
     provider: Option<LinkedRepository>,
     grants: Option<Rc<[RepositoryGrantRow]>>,
+    open: Rc<[OpenFolder]>,
     unreadable: usize,
     reported_unreadable: usize,
     reported_identity_changes: Vec<String>,
@@ -295,6 +338,7 @@ fn grant_entry(grant: &RepositoryGrantView) -> Result<RepositoryGrantRow> {
         granted: format!("{}: {}", copy::REPO_SETTINGS_GRANT_GRANTED, granted),
         active: grant.active,
         identity_changed: grant.identity_changed,
+        common: None,
     })
 }
 
@@ -331,6 +375,7 @@ impl RepositorySettingsModel {
 
     pub fn lfs_address_row(&self) -> Option<RepositorySettingsRow> {
         self.lfs_address.as_ref().map(|address| RepositorySettingsRow {
+            about: &copy::ABOUT_REPOSITORY_LFS_ADDRESS,
             label: copy::REPO_SETTINGS_LFS_ADDRESS.to_owned(),
             detail: address.clone(),
             actions: vec![(
@@ -509,6 +554,21 @@ impl RepositorySettingsModel {
         Ok(())
     }
 
+    pub fn locate(&mut self, open: &[PathBuf], mut common: impl FnMut(&str) -> Option<PathBuf>) {
+        self.grants = self.grants.take().map(|rows| {
+            rows.iter()
+                .map(|row| RepositoryGrantRow { common: common(&row.path), ..row.clone() })
+                .collect()
+        });
+        self.open = open
+            .iter()
+            .map(|path| {
+                let path = path.display().to_string();
+                OpenFolder { common: common(&path), path }
+            })
+            .collect();
+    }
+
     pub fn take_unreadable_report(&mut self) -> Option<usize> {
         if self.unreadable == self.reported_unreadable {
             return None;
@@ -549,10 +609,10 @@ impl RepositorySettingsModel {
     pub fn request_revoke(
         &mut self,
         identity: &str,
-        open_path: Option<&str>,
+        open: &[OpenFolder],
     ) -> std::result::Result<(), RevokeRefusal> {
         let entry = self.grant(identity).ok_or(RevokeRefusal::Stale)?;
-        if open_path == Some(entry.path.as_str()) {
+        if open.iter().any(|folder| entry.holds(folder)) {
             return Err(RevokeRefusal::OpenRepository);
         }
         self.pending_change = Some(PendingChange::Revoke(identity.to_owned()));
@@ -645,12 +705,11 @@ impl RepositorySettingsModel {
             RepositorySettingsTab::Rules => {
                 Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_RULES_UNAVAILABLE))
             }
+            RepositorySettingsTab::Access if context.remote => {
+                Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_ACCESS_REMOTE))
+            }
             RepositorySettingsTab::Access => {
-                let mut access = self.access();
-                access.grants = access.grants.map(|grants| {
-                    grants.iter().filter(|grant| grant.path == context.path).cloned().collect()
-                });
-                Some(RepositorySettingsBody::Access(access))
+                Some(RepositorySettingsBody::Access(self.access_of(context.path)))
             }
             RepositorySettingsTab::Agents => Some(self.agent_access_body()),
         })
@@ -685,10 +744,23 @@ impl RepositorySettingsModel {
         };
         let enabled = settings.structural_merge();
         Some(RepositorySettingsBody::Rows(vec![
-            RepositorySettingsRow::plain(copy::REPO_SETTINGS_PATH, context.path),
-            RepositorySettingsRow::plain(copy::REPO_SETTINGS_BRANCH, context.head.label()),
-            RepositorySettingsRow::plain(copy::REPO_SETTINGS_REMOTES, remotes),
+            RepositorySettingsRow::plain(
+                &copy::ABOUT_REPOSITORY_PATH,
+                copy::REPO_SETTINGS_PATH,
+                context.path,
+            ),
+            RepositorySettingsRow::plain(
+                &copy::ABOUT_REPOSITORY_BRANCH,
+                copy::REPO_SETTINGS_BRANCH,
+                context.head.label(),
+            ),
+            RepositorySettingsRow::plain(
+                &copy::ABOUT_REPOSITORY_REMOTES,
+                copy::REPO_SETTINGS_REMOTES,
+                remotes,
+            ),
             RepositorySettingsRow::toggle(
+                &copy::ABOUT_REPOSITORY_STRUCTURAL_MERGE,
                 copy::REPO_SETTINGS_STRUCTURAL_MERGE,
                 state_text(enabled),
                 enabled,
@@ -701,6 +773,7 @@ impl RepositorySettingsModel {
         self.trackers
             .iter()
             .map(|tracker| RepositorySettingsRow {
+                about: &copy::ABOUT_REPOSITORY_TRACKER,
                 label: tracker.label.clone(),
                 detail: tracker_detail(tracker, self.binding(&tracker.connection_id)),
                 actions: vec![
@@ -736,6 +809,7 @@ impl RepositorySettingsModel {
                 RemoteIntegrationStatus::Unknown | RemoteIntegrationStatus::Unchecked(_) => None,
             };
             RepositorySettingsRow {
+                about: &copy::ABOUT_REPOSITORY_REMOTE,
                 label: integration.name.clone(),
                 detail: integration_line(&integration.status),
                 actions: action.into_iter().collect(),
@@ -755,7 +829,21 @@ impl RepositorySettingsModel {
     }
 
     pub fn access(&self) -> RepositoryAccessBody {
-        RepositoryAccessBody { authorizing: self.authorizing, grants: self.grants.clone() }
+        RepositoryAccessBody {
+            authorizing: self.authorizing,
+            grants: self.grants.clone(),
+            open: self.open.clone(),
+            elsewhere: false,
+        }
+    }
+
+    fn access_of(&self, path: &str) -> RepositoryAccessBody {
+        let found = self.open.iter().find(|folder| folder.path == path);
+        let common = found.and_then(|folder| folder.common.clone());
+        let folder = OpenFolder { path: path.to_owned(), common };
+        let grants = self.grants.as_ref().map(|grants| covering(grants, &folder));
+        let elsewhere = grants.iter().flat_map(|rows| rows.iter()).any(|row| row.path != path);
+        RepositoryAccessBody { grants, elsewhere, ..self.access() }
     }
 }
 

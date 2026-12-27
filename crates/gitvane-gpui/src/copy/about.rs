@@ -1,10 +1,62 @@
+use shared_types::companion::CompanionCapability;
+use shared_types::settings_id::SettingId;
+use workspace_runtime::signing_rows::SigningKey;
+use workspace_runtime::tool_permissions::ToolGroup;
+
+use crate::model::{AccountField, AiHelpFormField, LayerField, ManagedPage, ModelField};
+
 pub type About = [&str; 3];
 
+const OFF: &str = "Off by default.";
+const ON: &str = "On by default.";
+const NEXT_RUN: &str = "A change counts for runs that start afterwards.";
+const AT_ONCE: &str = "A change applies at once.";
+const NO_DEFAULT: &str = "There is no default.";
+const EMPTY: &str = "Empty by default.";
+const VM_ONLY: &str = "It only limits runs in a microVM.";
+const SHOWN: &str = "This line only shows a value; nothing changes here.";
+const ASK_TOOL: &str = "Not allowed hides the tool; Ask me asks you for each use.";
+const AFTER_SAVE: &str = "It applies to the next request after saving.";
+const QUIET: &str = "Off stays quiet.";
+const PHONE_CHANGE: &str = "On lets this phone do it; off takes it away.";
+const PHONE_DEFAULT: &str = "Off for a newly paired phone.";
+const PRESELECTED: &str = "The preselected choice is the default.";
+const FOLLOWS: &str = "The fields below follow your choice.";
+
+pub const ABOUT_REPOSITORY_PATH: About =
+    ["The folder this repository lives in.", SHOWN, NO_DEFAULT];
+pub const ABOUT_REPOSITORY_BRANCH: About =
+    ["The branch that is checked out now.", SHOWN, NO_DEFAULT];
+pub const ABOUT_REPOSITORY_REMOTES: About =
+    ["The remotes this repository fetches from and pushes to.", SHOWN, NO_DEFAULT];
+pub const ABOUT_REPOSITORY_STRUCTURAL_MERGE: About = [
+    "Merges code in this repository by its structure, which resolves more conflicts than comparing lines.",
+    "Off compares lines only; it affects this repository.",
+    ON,
+];
+pub const ABOUT_REPOSITORY_LFS_ADDRESS: About = [
+    "The other address you allowed for large files of this repository.",
+    "Forgetting it makes GitVane ask again before using it.",
+    NO_DEFAULT,
+];
+pub const ABOUT_REPOSITORY_REMOTE: About = [
+    "The provider account connected to this remote.",
+    "Disconnecting stops pull requests and checks for it.",
+    "No account is connected until you connect one.",
+];
+pub const ABOUT_REPOSITORY_TRACKER: About = [
+    "An issue tracker linked to this repository.",
+    "Removing the link stops ticket links and cards for it.",
+    "No tracker is linked until you link one.",
+];
+pub const ABOUT_REPOSITORY_ACCESS: About = [
+    "GitVane may only open folders you chose in the system folder picker.",
+    "Revoke takes access back. Choose the folder again, then retry from its tab.",
+    "Access never expires by itself.",
+];
 pub const ABOUT_AGENT_ON_THIS_COMPUTER: About = [
-    "It can read and change your files, use your keys and your network, change GitVane's \
-     settings and approve its own requests.",
-    "A separate worktree only avoids mix-ups; a program it leaves in the background can keep \
-     running after Stop.",
+    "It can read and change your files, use your keys and your network, change GitVane's settings and approve its own requests.",
+    "A separate worktree only avoids mix-ups; a program it leaves in the background can keep running after Stop.",
     "Nothing is chosen until you choose; your approvals protect you reliably only in a microVM.",
 ];
 pub const ABOUT_AGENT_IN_MICRO_VM: About = [
@@ -17,8 +69,741 @@ pub const ABOUT_AGENT_NOT_ALLOWED: About = [
     "If agents are running, GitVane asks before it stops them.",
     "Nothing is chosen until you choose.",
 ];
-pub const ABOUT_REPOSITORY_ACCESS: About = [
-    "GitVane may only open folders you chose in the system folder picker.",
-    "Revoke takes access back. Choose the folder again, then retry from its tab.",
-    "Access never expires by itself.",
+pub const ABOUT_AGENT_NOTES: About = [
+    "Lets an agent add notes on code here; members of a linked space see them with the agent's name. It changes and removes only notes of its own run.",
+    "On works once you have added a note yourself. Without a microVM the agent can act as you and write notes even when this is off.",
+    OFF,
 ];
+pub const ABOUT_REVIEW_USE_DEFAULT: About = [
+    "Uses the automatic review settings of the application for this repository.",
+    "Off lets this repository have its own.",
+    ON,
+];
+pub const ABOUT_REVIEW_REQUESTED: About = [
+    "Prepares private notes when someone asks you to review a pull request.",
+    "On starts agent runs with your model account; drafts are left out.",
+    OFF,
+];
+pub const ABOUT_REVIEW_OWN: About = [
+    "Prepares private notes on your own pull requests after opening and after each push.",
+    "On starts agent runs with your model account, drafts included.",
+    OFF,
+];
+pub const ABOUT_REVIEW_STRICTNESS: About = [
+    "What is worth a note.",
+    "Likely bugs only, also design, or also style.",
+    "The default is likely bugs.",
+];
+pub const ABOUT_REVIEW_ACCOUNT: About = [
+    "The model account that runs and pays the prepared reviews.",
+    "A chosen account is the only one used; automatic picks one and switches after a limit.",
+    "The default is automatic.",
+];
+pub const ABOUT_REVIEW_MODEL: About = [
+    "The model used for prepared reviews.",
+    "Press Return to save a change.",
+    "Empty by default, which uses the model of the account.",
+];
+pub const ABOUT_REVIEW_DAILY_LIMIT: About = [
+    "The most prepared reviews per day for each repository.",
+    "A higher number allows more agent runs.",
+    "The default is 10.",
+];
+pub const ABOUT_REVIEW_HIDDEN_KINDS: About = [
+    "Kinds of notes you marked as not useful are not shown again.",
+    "Forgetting them shows those kinds again.",
+    "No kind is hidden until you mark one.",
+];
+pub const ABOUT_UPDATE_AUTOMATIC: About = [
+    "Asks GitHub for new releases at start and daily, without an account or your data.",
+    "Off asks only when you press Check now. Nothing downloads or installs by itself.",
+    ON,
+];
+pub const ABOUT_UPDATE_CHANNEL: About = [
+    "Which releases are offered to you.",
+    "Stable offers finished versions, beta also pre-releases, always the higher version.",
+    "The default follows the version you installed.",
+];
+pub const ABOUT_UPDATE_CHECK: About = [
+    "Shows when the release list was last read.",
+    "Check now reads it again.",
+    "It is also read by itself while automatic checks are on.",
+];
+pub const ABOUT_CLI_LINK: About = [
+    "Makes GitVane's command line tool available in your terminal.",
+    "Setting it up adds a link; removing it deletes only that link.",
+    "It is not set up until you do it.",
+];
+pub const ABOUT_GITVANE_ACCOUNT: About = [
+    "Your GitVane account, used for shared spaces and the account relay.",
+    "Signing out stops both for this device.",
+    "You are signed out until you connect.",
+];
+pub const ABOUT_DANGER_RESET: About = [
+    "Removes every setting this repository overrides.",
+    "The repository then follows the global values.",
+    "It asks before it does so.",
+];
+pub const ABOUT_ACCOUNT_SCOPE: About = [
+    "How much access a sign-in asks the provider for.",
+    "Less access limits what GitVane can do for you.",
+    PRESELECTED,
+];
+pub const ABOUT_ACCOUNT_KIND: About =
+    ["The service this connection talks to.", FOLLOWS, PRESELECTED];
+pub const ABOUT_ACCOUNT_HOSTING: About = [
+    "Whether the service is the public one or your own server.",
+    "Your own server needs its addresses.",
+    "The default is the public service.",
+];
+pub const ABOUT_ACCOUNT_TOKEN_KIND: About =
+    ["The kind of access token you enter.", "Choose the kind your provider issued.", PRESELECTED];
+pub const ABOUT_AI_SERVICE: About = [
+    "What answers AI help requests: nothing, a server on this computer or one of your accounts.",
+    "Off sends nothing anywhere.",
+    "The default is off.",
+];
+pub const ABOUT_AI_ACCOUNT: About = [
+    "The model account that answers AI help requests.",
+    "What you send goes to that account's service.",
+    NO_DEFAULT,
+];
+pub const ABOUT_AI_ASSIGNMENT: About = [
+    "Whether all functions share one model or each has its own.",
+    "Per function shows one model field for each.",
+    "The default is one shared model.",
+];
+pub const ABOUT_MODEL_LANE: About = ["The kind of model account you add.", FOLLOWS, PRESELECTED];
+pub const ABOUT_MODEL_CONCURRENCY: About = [
+    "How many runs may use this account at the same time.",
+    "Further runs wait or take another account.",
+    "The preset number is the default.",
+];
+pub const ABOUT_LAYER_SOURCE: About = ["What a new layer is built from.", FOLLOWS, PRESELECTED];
+
+pub const fn setting_about(id: SettingId) -> &'static About {
+    match id {
+        SettingId::AutomaticFetchScope => &[
+            "Which repositories GitVane fetches in the background.",
+            "Off fetches nothing; All covers every repository you have open or listed.",
+            "The default is the active repository.",
+        ],
+        SettingId::AutomaticFetchInterval => &[
+            "How long GitVane waits between two successful automatic fetches.",
+            "A shorter time shows remote changes sooner and uses the network more.",
+            "The default is 15 minutes.",
+        ],
+        SettingId::AutomaticFetchPrune => &[
+            "Removes remote-tracking branches that are gone on the remote while fetching in the background.",
+            "Off keeps them until you prune yourself.",
+            OFF,
+        ],
+        SettingId::RestoreSessionOnLaunch => &[
+            "Opens the tabs you had open when you last closed GitVane.",
+            "Off starts without them.",
+            OFF,
+        ],
+        SettingId::AskBeforeMultilinePaste => &[
+            "Asks before a paste of several lines reaches the built-in terminal.",
+            "Off sends it at once; text with hidden or control characters still asks.",
+            ON,
+        ],
+        SettingId::FeedbackEmail => &[
+            "The address GitVane fills into the feedback form.",
+            "It is only sent with a report when you choose to identify it.",
+            EMPTY,
+        ],
+        SettingId::FeedbackIdentified => &[
+            "Attaches your email address to the feedback reports you send.",
+            "Off sends reports anonymously.",
+            OFF,
+        ],
+        SettingId::ShowPointer => &[
+            "In shared programmes, other members see your pointer, selection and typing, and you see theirs.",
+            "On shares them; devices connect directly when they can, so members can see each other's IP address.",
+            "The default is to ask you first.",
+        ],
+        SettingId::TeamRelay => &[
+            "The server that carries traffic between devices that cannot connect directly. It sees your IP address, which devices talk, when and how much, but not the content.",
+            "Account uses your GitVane account's relay, Own your address, Off none. Signing out in the app applies at once. Signing out with gv while the app runs, signing in or changing this applies after a restart.",
+            "The default is the account relay.",
+        ],
+        SettingId::TeamRelayUrl => &[
+            "The address of your own relay, used when Relay is set to Own.",
+            "An https address without user name or password; a change applies after a restart.",
+            "Empty by default, which means no relay.",
+        ],
+        SettingId::ShareWeeklyTotals => &[
+            "Sends weekly figures about this device's agent runs to the spaces its repositories are linked to: per agent and repository the runs, results and duration, never titles, paths, user names or prompts.",
+            "On starts with the last four finished weeks and every member of the space sees them. Off or unlinking removes them, but earlier ones stay readable in the document's history.",
+            OFF,
+        ],
+        SettingId::NotifyChecks => &[
+            "Desktop notices about checks of your pull requests, of those waiting for your review and of branches you push.",
+            "You can choose none, failed checks only or every check.",
+            OFF,
+        ],
+        SettingId::NotifyAgentWaiting => &[
+            "A desktop notice when an agent run asks for your decision.",
+            "Off shows the question only inside GitVane.",
+            OFF,
+        ],
+        SettingId::NotifyAgentFinished => {
+            &["A desktop notice when an agent run on this computer completes.", QUIET, OFF]
+        }
+        SettingId::NotifyAgentFailed => {
+            &["A desktop notice when an agent run on this computer fails.", QUIET, OFF]
+        }
+        SettingId::NotifyNightBuild => {
+            &["One desktop summary of the scheduled programme builds.", QUIET, OFF]
+        }
+        SettingId::NotifyReviewRequested => {
+            &["A desktop notice when someone asks you to review a pull request.", QUIET, OFF]
+        }
+        SettingId::NotifyReviewReceived => &[
+            "A desktop notice when your pull request is approved or changes are requested.",
+            QUIET,
+            OFF,
+        ],
+        SettingId::NotifyTitles => &[
+            "Adds pull request titles and run names to desktop notices.",
+            "On can show them on a locked screen.",
+            OFF,
+        ],
+        SettingId::NotifyQuietHours => &[
+            "Holds desktop notices during the hours below and shows them afterwards.",
+            "Off shows notices at any time.",
+            OFF,
+        ],
+        SettingId::NotifyQuietFrom => &[
+            "The time the quiet hours start, written as HH:MM.",
+            "It only counts while Quiet hours is on.",
+            "The default is 22:00.",
+        ],
+        SettingId::NotifyQuietUntil => &[
+            "The time the quiet hours end, written as HH:MM.",
+            "It only counts while Quiet hours is on.",
+            "The default is 07:00.",
+        ],
+        SettingId::NotifyNightSummaryAt => &[
+            "The time of the morning summary of programme builds, written as HH:MM.",
+            "It only counts while Night build summary is on.",
+            "The default is 08:00.",
+        ],
+        SettingId::Density => &[
+            "How tall rows are in lists and the commit graph.",
+            "Compact shows more rows, spacious is easier to hit.",
+            "The default is comfortable.",
+        ],
+        SettingId::Theme => &[
+            "Whether GitVane is light or dark.",
+            "System follows your operating system.",
+            "The default is system.",
+        ],
+        SettingId::Accent => &[
+            "The colour of highlights, links and selected items.",
+            AT_ONCE,
+            "The default is violet.",
+        ],
+        SettingId::SyntaxScheme => &[
+            "The colours of code in diffs, files and the built-in editor.",
+            AT_ONCE,
+            "The default is classic.",
+        ],
+        SettingId::SyntaxColors => &[
+            "Your own colour for one kind of syntax element in one language.",
+            "A colour set here wins over the scheme; reset removes it.",
+            NO_DEFAULT,
+        ],
+        SettingId::FontSizePx => {
+            &["The base size of the interface text.", AT_ONCE, "The default is 13 pixels."]
+        }
+        SettingId::ScalePercent => {
+            &["Zooms the whole interface.", AT_ONCE, "The default is 100 percent."]
+        }
+        SettingId::ContentWidth => &[
+            "How wide pages are.",
+            "Fluid uses the whole window, readable limits the width.",
+            "The default is fluid.",
+        ],
+        SettingId::GraphHoverLineage => &[
+            "Which commits stay bright while the pointer is over a commit in the graph.",
+            "You can keep its ancestors, its descendants, both, or turn the effect off.",
+            "The default is ancestors.",
+        ],
+        SettingId::MarkAgentCommits => &[
+            "Shows an icon on commits written by agent runs on this computer.",
+            "A commit without the icon does not mean that a person wrote it.",
+            OFF,
+        ],
+        SettingId::DiffLayout => &[
+            "Whether a diff shows old and new lines in one column or side by side.",
+            AT_ONCE,
+            "The default is unified.",
+        ],
+        SettingId::DiffScope => &[
+            "Whether changes show one file at a time or all files in one scrolling list.",
+            "It applies to working changes and to commits.",
+            "The default is one file at a time.",
+        ],
+        SettingId::AfterReviewSubmit => &[
+            "What happens after you submit a review.",
+            "Open the next pull request, close the review or keep it open.",
+            "The default is to open the next one.",
+        ],
+        SettingId::ReviewOrder => &[
+            "Rules that decide in which order a review lists its files.",
+            "A rule moves matching files up or down.",
+            NO_DEFAULT,
+        ],
+        SettingId::DependencyNetworkMode => &[
+            "Whether GitVane asks advisory sources about your dependencies.",
+            "Offline never contacts them and uses the data already stored.",
+            "The default is online.",
+        ],
+        SettingId::EnabledEcosystems => &[
+            "Which package ecosystems are scanned for dependencies.",
+            "A switched-off ecosystem is not scanned.",
+            "npm and Cargo are on by default.",
+        ],
+        SettingId::SyncCadenceHours => &[
+            "How often advisory data is fetched again.",
+            "A smaller number finds new advisories sooner.",
+            "The default is 24 hours.",
+        ],
+        SettingId::CorpusBudgetBytes => &[
+            "How much disk the stored advisory data may use.",
+            "A smaller budget keeps less data.",
+            "The default is 1 GiB.",
+        ],
+        SettingId::DefaultIntegration => &[
+            "What GitVane does when you integrate a branch.",
+            "Fast-forward or merge, always merge, or rebase.",
+            "The default is fast-forward or merge.",
+        ],
+        SettingId::ShowIntegrationChoiceMenu => &[
+            "Offers the other ways of integrating next to the default one.",
+            "Off shows only the default.",
+            ON,
+        ],
+        SettingId::GraphPageSize => &[
+            "How many commits the graph loads at a time.",
+            "A larger page needs fewer reloads and more memory.",
+            "The default is 5,000.",
+        ],
+        SettingId::GraphNodeLimit => &[
+            "The most commits one graph view keeps.",
+            "A higher limit reaches further back and uses more memory.",
+            "The default is 200,000.",
+        ],
+        SettingId::RefreshIntervalMs => &[
+            "How long GitVane waits between two status refreshes.",
+            "A shorter time shows changes sooner and uses more processor time.",
+            "The default is 15 seconds.",
+        ],
+        SettingId::ReconciliationIntervalMs => &[
+            "How often GitVane reads the whole repository again to catch missed changes.",
+            "A shorter time uses more processor time.",
+            "The default is 60 seconds.",
+        ],
+        SettingId::OfflineQuotaBytes => &[
+            "How much disk offline pull request copies may use.",
+            "A smaller quota keeps fewer pull requests offline.",
+            "The default is 2 GiB.",
+        ],
+        SettingId::ShowEngineMetrics => &[
+            "Shows timings of the storage engine in the status bar.",
+            "It is meant for finding slowness.",
+            OFF,
+        ],
+        SettingId::KeyboardBindings => &[
+            "The key combination of every shortcut.",
+            "Recording a new one replaces it; reset brings the original back.",
+            "Every shortcut starts with its built-in keys.",
+        ],
+        SettingId::ReviewerCli => {
+            &["The agent program used for review runs.", NEXT_RUN, "The default is Codex."]
+        }
+        SettingId::FeatureCli => {
+            &["The agent program used for feature runs.", NEXT_RUN, "The default is Codex."]
+        }
+        SettingId::ConflictCli => {
+            &["The agent program used for conflict runs.", NEXT_RUN, "The default is Codex."]
+        }
+        SettingId::CodexModel => &[
+            "The model the Codex CLI uses.",
+            NEXT_RUN,
+            "Empty by default, which uses the program's own model.",
+        ],
+        SettingId::ClaudeCodeModel => &[
+            "The model the Claude Code CLI uses.",
+            NEXT_RUN,
+            "Empty by default, which uses the program's own model.",
+        ],
+        SettingId::AntigravityModel => &[
+            "The model the Antigravity CLI uses.",
+            NEXT_RUN,
+            "Empty by default, which uses the program's own model.",
+        ],
+        SettingId::MaxConcurrentAgents => &[
+            "How many agent runs may work at the same time.",
+            "Further runs wait their turn.",
+            "The default is 4.",
+        ],
+        SettingId::NetworkPolicy => &[
+            "Which network access agent runs in a microVM have.",
+            "Off gives none, the allow list only the listed destinations.",
+            "The default is the allow list.",
+        ],
+        SettingId::MicrovmScratchRoot => &[
+            "The folder for the temporary disks of virtual machines.",
+            NEXT_RUN,
+            "Empty by default, which uses the folder GitVane manages.",
+        ],
+        SettingId::CpuCount => {
+            &["How many virtual processors a run gets.", VM_ONLY, "The default is 2."]
+        }
+        SettingId::MemoryBytes => {
+            &["How much memory a run gets.", VM_ONLY, "The default is 1 GiB."]
+        }
+        SettingId::RuntimeSeconds => &[
+            "The longest time one run may take.",
+            "A run that reaches it is stopped.",
+            "The default is one hour.",
+        ],
+        SettingId::OutputBytes => {
+            &["The most output one run may produce.", VM_ONLY, "The default is 64 MiB."]
+        }
+        SettingId::WorktreeParentTemplate => &[
+            "The folder new worktrees are created in.",
+            "It applies to worktrees you create afterwards.",
+            EMPTY,
+        ],
+        SettingId::WorktreeBranchPrefix => &[
+            "Text put in front of the branch name of a new worktree.",
+            "It applies to worktrees you create afterwards.",
+            EMPTY,
+        ],
+        SettingId::PruneStaleOnOpen => &[
+            "Removes records of worktrees whose folders are gone when a repository opens.",
+            "Off leaves them until you prune yourself.",
+            OFF,
+        ],
+        SettingId::StructuralMerge => &[
+            "Merges code by its structure, which resolves more conflicts than comparing lines.",
+            "Off compares lines only.",
+            ON,
+        ],
+        SettingId::PullRequestsAutomaticSync => &[
+            "Keeps the pull requests of a repository up to date in the background.",
+            "Off updates them only when you refresh.",
+            ON,
+        ],
+        SettingId::FetchPrune => &[
+            "Removes remote-tracking branches that are gone on the remote when you fetch.",
+            "Off keeps them.",
+            OFF,
+        ],
+        SettingId::FetchTags => &[
+            "Fetches the tags of the remote together with its branches.",
+            "Off leaves tags out.",
+            ON,
+        ],
+    }
+}
+pub const fn signing_about(key: SigningKey) -> &'static About {
+    match key {
+        SigningKey::Format => &[
+            "The kind of signature put on commits and tags.",
+            "OpenPGP, SSH and X.509 need matching keys.",
+            "Git uses OpenPGP when nothing is set.",
+        ],
+        SigningKey::Key => &[
+            "The key identifier or public key file used to sign.",
+            "It applies to the next commit or tag.",
+            NO_DEFAULT,
+        ],
+        SigningKey::CommitSign => {
+            &["Signs every commit you make.", "Off makes unsigned commits.", OFF]
+        }
+        SigningKey::TagSign => &["Signs every tag you make.", "Off makes unsigned tags.", OFF],
+        SigningKey::GpgProgram => &[
+            "The program that creates OpenPGP and X.509 signatures.",
+            "Set it when yours is not found by name.",
+            "Git uses gpg when nothing is set.",
+        ],
+        SigningKey::SshProgram => &[
+            "The program that creates SSH signatures.",
+            "Set it when yours is not found by name.",
+            "Git uses ssh-keygen when nothing is set.",
+        ],
+    }
+}
+pub const fn tool_about(group: ToolGroup) -> &'static About {
+    match group {
+        ToolGroup::Read => &[
+            "Lets an agent see status, changes and files of its run's own copy and search it.",
+            ASK_TOOL,
+            NEXT_RUN,
+        ],
+        ToolGroup::Worktree => &[
+            "Lets an agent suggest how to resolve a conflict in its run's own copy.",
+            ASK_TOOL,
+            NEXT_RUN,
+        ],
+        ToolGroup::Reviews => {
+            &["Lets an agent draft a suggestion for a review.", ASK_TOOL, NEXT_RUN]
+        }
+        ToolGroup::Tickets => {
+            &["Lets an agent suggest links between tickets in a team document.", ASK_TOOL, NEXT_RUN]
+        }
+        ToolGroup::Delivery => {
+            &["Lets an agent suggest the commit that is handed over to you.", ASK_TOOL, NEXT_RUN]
+        }
+    }
+}
+pub const fn capability_about(capability: CompanionCapability) -> &'static About {
+    match capability {
+        CompanionCapability::SubmitReviews => &[
+            "This phone may approve pull requests and request changes.",
+            PHONE_CHANGE,
+            PHONE_DEFAULT,
+        ],
+        CompanionCapability::WriteReviews => &[
+            "This phone may write, answer and submit review comments.",
+            PHONE_CHANGE,
+            PHONE_DEFAULT,
+        ],
+        CompanionCapability::ManagePullRequests => &[
+            "This phone may rerun checks and change reviewers, labels and draft state.",
+            PHONE_CHANGE,
+            PHONE_DEFAULT,
+        ],
+        CompanionCapability::MergePullRequests => &[
+            "This phone may merge pull requests; Face ID is asked each time.",
+            PHONE_CHANGE,
+            PHONE_DEFAULT,
+        ],
+        CompanionCapability::ChangeRepository => &[
+            "This phone may stage, commit, stash and switch branches.",
+            PHONE_CHANGE,
+            PHONE_DEFAULT,
+        ],
+        CompanionCapability::SyncRepository => &[
+            "This phone may fetch, pull and push the current branch, never force push.",
+            PHONE_CHANGE,
+            PHONE_DEFAULT,
+        ],
+        CompanionCapability::RewriteRepository => &[
+            "This phone may delete, discard, rebase and restack; Face ID is asked each time.",
+            PHONE_CHANGE,
+            PHONE_DEFAULT,
+        ],
+        CompanionCapability::OverwriteRemote => &[
+            "This phone may overwrite the remote after a rejected push; it needs fetch, pull and push too.",
+            PHONE_CHANGE,
+            PHONE_DEFAULT,
+        ],
+        CompanionCapability::StartAgents => &[
+            "This phone may start, pause, resume and stop agent runs and flows; Face ID for each start.",
+            PHONE_CHANGE,
+            PHONE_DEFAULT,
+        ],
+        CompanionCapability::WriteIssues => &[
+            "This phone may comment on issues and change their state.",
+            PHONE_CHANGE,
+            PHONE_DEFAULT,
+        ],
+        CompanionCapability::DecideApprovals => {
+            &["This phone may approve or reject waiting flows.", PHONE_CHANGE, PHONE_DEFAULT]
+        }
+        CompanionCapability::DecideToolCalls => &[
+            "This phone may allow or deny single tool calls and read their arguments.",
+            PHONE_CHANGE,
+            PHONE_DEFAULT,
+        ],
+        CompanionCapability::ReadToolOutput => &[
+            "This phone may read what agent tools returned, file contents included.",
+            PHONE_CHANGE,
+            PHONE_DEFAULT,
+        ],
+        CompanionCapability::SteerRuns => {
+            &["This phone may send instructions to running agents.", PHONE_CHANGE, PHONE_DEFAULT]
+        }
+        CompanionCapability::CancelRuns => {
+            &["This phone may cancel agent runs.", PHONE_CHANGE, PHONE_DEFAULT]
+        }
+    }
+}
+pub const fn account_field_about(field: AccountField) -> &'static About {
+    match field {
+        AccountField::ApiOrigin => &[
+            "The address of the server's programming interface.",
+            "Change it for a self-hosted server.",
+            NO_DEFAULT,
+        ],
+        AccountField::WebOrigin => {
+            &["The address of the server's web pages.", "Links you open go there.", NO_DEFAULT]
+        }
+        AccountField::Token => &[
+            "The access token GitVane signs in with.",
+            "It is kept in the system keychain.",
+            "When editing, empty keeps the stored token.",
+        ],
+        AccountField::Proxy => &[
+            "A proxy server for connections to this account.",
+            "Empty connects directly or as the system says.",
+            EMPTY,
+        ],
+        AccountField::TrustedRoot => &[
+            "An extra certificate to trust for this server.",
+            "Needed for a server with its own certificate authority.",
+            EMPTY,
+        ],
+        AccountField::BaseUrl => &[
+            "The address of the tracker.",
+            "It cannot be changed for a stored connection.",
+            NO_DEFAULT,
+        ],
+        AccountField::Email => &[
+            "The address of your account at the tracker.",
+            "It is used together with the token to sign in.",
+            NO_DEFAULT,
+        ],
+        AccountField::Label => &[
+            "The name this connection has in GitVane.",
+            "It changes only what you see.",
+            NO_DEFAULT,
+        ],
+        AccountField::Prefixes => &[
+            "Ticket prefixes that belong to this connection in the open repository.",
+            "Ticket keys with these prefixes link to it.",
+            EMPTY,
+        ],
+    }
+}
+pub const fn ai_help_field_about(field: AiHelpFormField) -> &'static About {
+    match field {
+        AiHelpFormField::Address => &[
+            "The address of the model server on this computer.",
+            "AI help sends its requests there.",
+            NO_DEFAULT,
+        ],
+        AiHelpFormField::SharedModel => {
+            &["The model used for all AI help functions.", AFTER_SAVE, NO_DEFAULT]
+        }
+        AiHelpFormField::MessageModel => {
+            &["The model that writes commit messages.", AFTER_SAVE, NO_DEFAULT]
+        }
+        AiHelpFormField::ExplainModel => {
+            &["The model that explains changes.", AFTER_SAVE, NO_DEFAULT]
+        }
+        AiHelpFormField::SplitModel => {
+            &["The model that suggests how to split changes.", AFTER_SAVE, NO_DEFAULT]
+        }
+    }
+}
+pub const fn model_field_about(field: ModelField) -> &'static About {
+    match field {
+        ModelField::Label => {
+            &["The name this account has in GitVane.", "It changes only what you see.", NO_DEFAULT]
+        }
+        ModelField::Url => &[
+            "The address of the service that answers the requests.",
+            "Requests and the key go to this address.",
+            NO_DEFAULT,
+        ],
+        ModelField::Model => &["The model this account asks for.", NEXT_RUN, NO_DEFAULT],
+        ModelField::Key => &[
+            "The API key of the service, billed by that service.",
+            "It is kept in the system keychain.",
+            NO_DEFAULT,
+        ],
+        ModelField::Code => &[
+            "The code the sign-in page shows you.",
+            "Submitting it finishes the sign-in.",
+            NO_DEFAULT,
+        ],
+        ModelField::LimitUsd => &[
+            "The most one run may spend with this account, in US dollars.",
+            "A run that reaches it is stopped.",
+            "The stored limit is shown here.",
+        ],
+        ModelField::LimitTokens => &[
+            "The most tokens one run may use with this account.",
+            "A run that reaches it is stopped.",
+            "The stored limit is shown here.",
+        ],
+    }
+}
+pub const fn layer_field_about(field: LayerField) -> &'static About {
+    match field {
+        LayerField::Name => {
+            &["The name of the new layer.", "You pick the layer by this name.", NO_DEFAULT]
+        }
+        LayerField::Packages => &[
+            "The packages built into the layer.",
+            "They are available to runs that use the layer.",
+            EMPTY,
+        ],
+        LayerField::Flake => &[
+            "A Nix flake that describes the layer.",
+            "It is only read when the source is a flake.",
+            EMPTY,
+        ],
+    }
+}
+pub const fn page_about(page: ManagedPage) -> &'static About {
+    match page {
+        ManagedPage::GitAccounts => &[
+            "Your connections to Git hosts and issue trackers.",
+            "Connecting enables pull requests, checks and tickets; removing one stops them.",
+            "Nothing is connected until you connect it.",
+        ],
+        ManagedPage::TeamSpace => &[
+            "Spaces share reviews, programmes and notes on code with your team.",
+            "Linking a repository shares them with every member; removing a device ends its access.",
+            "Nothing is shared until you link it.",
+        ],
+        ManagedPage::ModelProviders => &[
+            "The subscriptions and API keys agents run with. The menu of an account enables it, orders it, limits its parallel runs and spending and says whether it is picked automatically.",
+            "A disabled account is not used; the order decides which one is tried first.",
+            "A new account is enabled.",
+        ],
+        ManagedPage::AiHelp => &[
+            "Short answers from a model for commit messages, explanations and splitting changes.",
+            "Saving a service turns it on; GitVane asks before content leaves this computer.",
+            "AI help is off.",
+        ],
+        ManagedPage::GuestImage => &[
+            "The system image agent runs in a microVM start from.",
+            "Fetching downloads it; removing frees the disk space.",
+            "It is not downloaded until you fetch it.",
+        ],
+        ManagedPage::UserLayers => &[
+            "Your own additions to the guest image.",
+            "Activating a layer makes its packages available to new runs.",
+            "No layer is active until you choose one.",
+        ],
+        ManagedPage::EngineRemotes => &[
+            "The remotes and remote computers GitVane works with.",
+            "Fetch and push act on the current branch; revoking an approval asks again next time.",
+            "Nothing is approved until you approve it.",
+        ],
+        ManagedPage::RepositoryAccess => &[
+            "The folders GitVane may open on this computer.",
+            "Revoke takes access back; choose the folder again to restore it.",
+            "Access never expires by itself.",
+        ],
+        ManagedPage::Companion => &[
+            "Phones that follow your repositories, agent runs and approvals.",
+            "Each permission of a phone can be switched on or off under Manage.",
+            "A newly paired phone can only read.",
+        ],
+        ManagedPage::About => &[
+            "The installed version, where GitVane keeps its data and how much it uses.",
+            "Refreshing reads the sizes again.",
+            SHOWN,
+        ],
+    }
+}

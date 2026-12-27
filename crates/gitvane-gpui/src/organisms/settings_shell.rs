@@ -3,7 +3,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{ScrollRegion, heading, muted_text};
+use crate::copy::About;
 use crate::element_ids::{SETTINGS_PAGE_ID, SETTINGS_PAGE_SELECTOR};
+use crate::molecules::explained_title;
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -11,6 +13,7 @@ pub struct SettingsPageHeader {
     pub breadcrumb: SharedString,
     pub title: &'static str,
     pub description: &'static str,
+    pub about: Option<&'static About>,
 }
 
 pub fn settings_page(header: Option<SettingsPageHeader>, body: impl IntoElement) -> AnyElement {
@@ -22,7 +25,12 @@ pub fn settings_page(header: Option<SettingsPageHeader>, body: impl IntoElement)
                     .text_color(rgb(theme::palette().text_muted))
                     .child(header.breadcrumb),
             )
-            .child(heading(header.title))
+            .child(match header.about {
+                Some(about) => {
+                    explained_title(heading(header.title), SETTINGS_PAGE_ID, header.title, about)
+                }
+                None => div().child(heading(header.title)),
+            })
             .child(muted_text(header.description))
     });
     gpui_base::v_flex()

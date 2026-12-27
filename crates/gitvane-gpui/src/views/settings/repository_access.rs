@@ -1,6 +1,7 @@
+use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui::{AnyElement, Context, Div, ParentElement, div};
+use gpui::{Context, Div, ParentElement, div};
 
 use super::SettingsView;
 use crate::model::{PendingChange, RepositorySettingsAction, RepositorySettingsModel};
@@ -18,6 +19,10 @@ impl GrantHost for SettingsView {
         let runtime = self.backend.as_ref()?.engine()?.clone();
         Some((runtime, self.jobs.clone(), self.messages.clone()))
     }
+
+    fn open_folders(&self) -> Vec<PathBuf> {
+        self.open_repositories.clone()
+    }
 }
 
 impl SettingsView {
@@ -34,7 +39,7 @@ impl SettingsView {
         div().child(group)
     }
 
-    pub(super) fn repository_access_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn repository_access_question(&self, cx: &mut Context<Self>) -> Option<Div> {
         let confirmation = self.access.confirmation()?;
         Some(access_confirmation(confirmation, &self.access_handler(cx)))
     }
@@ -49,8 +54,8 @@ impl SettingsView {
             RepositorySettingsAction::Authorize => authorize_grant(self, cx),
             RepositorySettingsAction::CancelRevoke => self.access.cancel_revoke(),
             RepositorySettingsAction::RevokeGrant(identity) => {
-                let open = self.repository.as_ref().map(|path| path.display().to_string());
-                let asked = self.access.request_revoke(&identity, open.as_deref());
+                let open = self.access.access().open;
+                let asked = self.access.request_revoke(&identity, &open);
                 if let Err(refusal) = asked {
                     self.messages
                         .update(cx, |messages, cx| messages.push_warning(refusal.line(), cx));

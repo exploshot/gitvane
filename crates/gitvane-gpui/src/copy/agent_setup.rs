@@ -28,7 +28,7 @@ pub const AGENT_SETUP_STEP_READY: &str = "Check readiness";
 pub const AGENT_SETUP_READY: &str = "Everything is ready. Start a run from the Runs tab.";
 
 pub const GUEST_IMAGE_EXPLANATION: &str = "The guest image is the base system every agent microVM boots from. GitVane downloads it once and keeps it unchanged.";
-pub const GUEST_LAYER_EXPLANATION: &str = "A guest layer adds tools such as Codex, Claude Code or a Rust toolchain on top of the guest image. Layers are optional extras; the image itself never changes.";
+pub const GUEST_LAYER_EXPLANATION: &str = "A guest layer adds tools such as Codex, Claude Code or Rust to the guest image. The image itself never changes.";
 
 pub const AGENT_SETUP_GAP_PROVIDER: &str = "No model provider is connected and enabled.";
 pub const AGENT_SETUP_GAP_IMAGE: &str = "The guest image is not installed or cannot boot.";

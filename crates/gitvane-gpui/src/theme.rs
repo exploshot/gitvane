@@ -1342,6 +1342,8 @@ pub const CI_COLUMN_WIDTH_PX: f32 = 54.0;
 pub const INSIGHTS_CI_RUNS_PER_CHECK: usize = 5;
 pub const CI_BAR_HEIGHT_PX: f32 = 6.0;
 
+pub const INFO_CARD_WIDTH_PX: f32 = 320.0;
+pub const INFO_CARD_PRIORITY: usize = 2;
 pub const TOOLTIP_MIN_WIDTH_PX: f32 = 96.0;
 pub const TOOLTIP_MAX_WIDTH_PX: f32 = 360.0;
 pub const TOOLTIP_CONTENT_WIDTH_PX: f32 =

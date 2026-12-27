@@ -266,9 +266,7 @@ pub const ACCOUNT_PREFERENCE_KEY_FIRST_LABEL: &str = "API key first";
 pub const ACCOUNT_PREFERENCE_ALLOW_LABEL: &str = "Agents may use it";
 pub const ACCOUNT_PREFERENCE_DENY_LABEL: &str = "Only when I choose it for a run";
 
-pub const ACCOUNT_PREFERENCE_NO_TOTAL_LIMIT: &str = "Outside flows there is no total limit over \
-    several runs; a flow run has a total limit of its own. Change the limit per run in Settings, \
-    Model providers.";
+pub const ACCOUNT_PREFERENCE_NO_TOTAL_LIMIT: &str = "Outside flows there is no total limit over several runs; flow runs have their own. Change the limit per run in Model providers.";
 
 pub fn account_run_limits<'a>(accounts: impl Iterator<Item = &'a RunAccount>) -> String {
     let lines: Vec<String> = accounts
@@ -294,20 +292,22 @@ pub const AGENT_ACCESS_WAITING_FOR_CHOICE: &str =
     "Waiting for you to choose where agents may run in this repository";
 
 pub const AGENT_TOOLS_GROUP: &str = "GitVane tools for agents";
-pub const AGENT_TOOLS_DESCRIPTION: &str = "What agents in this repository may do through GitVane. This counts only once agents are \
-     allowed in this repository. A change counts for new runs; agents that run now lose these \
-     tools until they start again. Without a microVM the agent also has its own access to your \
-     files, and these settings do not limit it.";
+pub const AGENT_TOOLS_DESCRIPTION: &str =
+    "Without a microVM these settings do not limit the agent.";
 pub const AGENT_TOOLS_MIXED: &str = "Mixed";
 pub const AGENT_TOOLS_SAVE_FAILED: &str = "Could not save what agents may do";
 pub const AGENT_TOOLS_LOAD_FAILED: &str = "Could not load what agents may do";
 
 pub const AGENT_NOTES_LABEL: &str = "Add notes on code";
-pub const AGENT_NOTES_HELP: &str = "When on, an agent may add notes to files of this \
-    repository, once you have added one yourself. Through GitVane it changes and removes only the notes of its own run. Only the computer that wrote a note can remove it. Its \
-    notes are marked with its name. If the repository is linked to a space, members see them. \
-    These limits hold for agents in a microVM. An agent that runs on this computer without one \
-    can act as you, so it can write, change and remove notes even when this is off.";
+pub const AGENT_TOOLS_ABOUT: &[&str] = &[
+    "Sets what agents in this repository may do through GitVane, once agents are allowed here.",
+    "A change counts for new runs. Running agents lose these tools until they start again.",
+    "Without a microVM the agent also has your own access to files; these settings do not limit it.",
+    "Notes: an agent may add them once you have added one. It changes and removes only those of its own run.",
+    "Notes carry the agent's name, members of a linked space see them, and only this computer can remove them.",
+    "An agent on this computer without a microVM can act as you, so it can edit notes even when this is off.",
+];
+pub const AGENT_NOTES_HELP: &str = "Lets an agent add notes here; members of a linked space see them. Without a microVM it can write them even when off.";
 
 pub fn agent_notes_choice(allowed: bool) -> &'static str {
     match allowed {
@@ -391,9 +391,7 @@ pub const AGENT_RUN_FAILURE_INBOX: &str = "Inbox delivery failed";
 pub const AGENT_RUN_FAILURE_USER_LAYER: &str = "Layer base incompatible";
 pub const AGENT_RUN_FAILURE_BUNDLE_MISMATCH: &str = "Staged bundle mismatch";
 pub const AGENT_RUN_FAILURE_RUNNER: &str = "Runner failed";
-pub const AGENT_RUN_FAILURE_LEFTOVERS_ENDED: &str = "The run stopped when GitVane closed. \
-    Processes it had left running were ended. Its log and changes are kept. Run again starts anew \
-    and does not continue this run.";
+pub const AGENT_RUN_FAILURE_LEFTOVERS_ENDED: &str = "GitVane closed, so the run stopped and its processes were ended. Log and changes are kept; Run again starts a new run.";
 pub const AGENT_RUN_FAILURE_APP_CLOSED: &str = "The run stopped when GitVane closed. Its log and \
     changes are kept. Run again starts anew and does not continue this run.";
 pub const AGENT_RUN_FAILURE_EGRESS_STALLED: &str = "Network egress stalled";

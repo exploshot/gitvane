@@ -253,7 +253,13 @@ pub const TRIAGE_APPLY: &str = "Apply";
 pub const TRIAGE_CANCEL: &str = "Cancel";
 pub const TRIAGE_EMPTY: &str = "Enter JQL to save your first view.";
 pub const TRIAGE_NO_STATUS: &str = "Enter a transition name or ID to verify on publish";
-pub const TRIAGE_KEYS: &str = "J/K Navigate   Space Triage   U Unmark   / Search   F Filters   H Hide triaged   C Comment   A Assign   P Priority   S Status   Q JQL   T Account   V View   R Sync   O Outbox   Z Undo   Esc Back";
+pub const TRIAGE_KEYS: &str = "Keyboard shortcuts";
+pub const TRIAGE_KEY_LIST: &[&str] = &[
+    "J / K  navigate    Space  triage    U  unmark    Z  undo    Esc  back",
+    "/  search    F  filters    H  hide triaged    V  view    R  sync",
+    "C  comment    A  assign    P  priority    S  status",
+    "Q  JQL    T  account    O  outbox",
+];
 pub const TRIAGE_PARTIAL: &str = "Partial details";
 pub const TRIAGE_ALL: &str = "Show triaged";
 pub const TRIAGE_HIDE: &str = "Hide triaged";

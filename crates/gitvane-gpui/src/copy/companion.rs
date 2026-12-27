@@ -52,8 +52,7 @@ pub const COMPANION_REMOVE_TITLE: &str = "Remove this phone?";
 pub const COMPANION_REMOVE_WARNING: &str =
     "The phone is disconnected at once and has to be paired again.";
 pub const COMPANION_REMOVED_ELSEWHERE: &str = "This phone was removed";
-pub const COMPANION_ALWAYS_READS: &str = "A paired phone can always read repositories, the pull \
-    request inbox, issues, stored reviews, agent runs with the agent's answers, and approvals.";
+pub const COMPANION_ALWAYS_READS: &str = "A paired phone can always read repositories, pull requests, issues, reviews, agent runs with answers, and approvals.";
 pub const COMPANION_REVIEW: &str = "Review phone";
 pub const COMPANION_REVIEW_HINT: &str = "A phone is waiting to be confirmed.";
 pub const COMPANION_EXPIRED: &str = "This code has expired";

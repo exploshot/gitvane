@@ -25,6 +25,12 @@ VIEWS_SRC = GPUI_SRC + '/views/'
 COLUMN_START = re.compile(r'(?<![A-Za-z0-9_])(?:v_flex|flex_col)\(\)')
 CHAIN_LINK = re.compile(r'\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:::<[^()]*>)?\(')
 CONDITIONAL_CHILD_CALLS = ('children', 'when', 'when_some')
+EXPLANATION_ALLOWLIST_PATH = Path(__file__).resolve().parent / 'explanation_text_allowlist.json'
+COPY_SRC = GPUI_SRC + '/copy/'
+CORE_SRC = 'crates/gitvane-core/src/'
+EXPLANATION_LIMIT = 140
+LOSS_WARNING_NAME = re.compile(r'DISCARD_\w+|\w+_ABORT_WARNING')
+COPY_ITEM = re.compile(r'\b(?:const(?:\s+fn)?|static|fn)\s+(\w+)\s*[:(<]|"((?:[^"\\]|\\.)*)"', re.S)
 LFS_FILTER_PATH = 'crates/git-engine/src/external_filter.rs'
 LFS_HOOK_PATH = 'crates/git-engine/src/pre_push_hook.rs'
 LFS_HOOK_SEARCH = 'hooks::hook_mentions(repo, environment, HookName::PrePush, &LFS_CALLS)'
@@ -396,6 +402,33 @@ def check_gv_texts(read, listing):
     return problems
 
 
+def named_texts(read, paths):
+    for path in paths:
+        name = None
+        for match in COPY_ITEM.finditer(read(path)):
+            if match.group(1):
+                name = match.group(1)
+            else:
+                yield name or '', re.sub(r'\\\n\s*', '', match.group(2))
+
+
+def check_explanation_texts(read, listing, allowlist):
+    app = '\n'.join(read(path) for path in rust_files(listing, (GPUI_SRC + '/',)))
+    used = set(re.findall(r'\b[A-Z][A-Z0-9_]+\b', app))
+    own = list(named_texts(read, rust_files(listing, (COPY_SRC,))))
+    core = [(name, text) for name, text in named_texts(read, rust_files(listing, (CORE_SRC,)))
+            if name in used]
+    if not own or not core:
+        return ['explanation texts: none found in the app copy or in gitvane-core']
+    long_texts = {name: len(text) for name, text in own + core
+                  if len(text) > EXPLANATION_LIMIT and not LOSS_WARNING_NAME.fullmatch(name)}
+    problems = [f'{name}: a text of {length} characters stands permanently; shorten it or move '
+                f'it behind an info hint ({EXPLANATION_LIMIT} at most)'
+                for name, length in sorted(long_texts.items()) if name not in allowlist]
+    return problems + [f'{name}: allowed as a long text but none is; remove the entry'
+                       for name in sorted(allowlist.keys() - long_texts.keys())]
+
+
 def load_allowlist(path):
     return json.loads(path.read_text())
 
@@ -469,7 +502,8 @@ def run_all(read, listing):
             + check_conditional_rows(read, listing, load_allowlist(CONDITIONAL_ROW_ALLOWLIST_PATH))
             + check_lfs_program(read, listing)
             + check_git_starts(read, listing)
-            + check_gv_texts(read, listing))
+            + check_gv_texts(read, listing)
+            + check_explanation_texts(read, listing, load_allowlist(EXPLANATION_ALLOWLIST_PATH)))
 
 
 def main(argv):

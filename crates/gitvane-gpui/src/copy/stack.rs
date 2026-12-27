@@ -241,7 +241,7 @@ pub const STACK_REFUSED_TIP_DIVERGED: &str =
     "A branch moved after this restack; restoring it would discard work.";
 pub const STACK_REFUSED_CHECKOUT_STALE: &str =
     "A worktree still holds the restacked files of a branch this restore already moved back.";
-pub const STACK_REFUSED_CHECKOUT_STALE_UNREFRESHABLE: &str = "The main or current worktree still holds the restacked files of a branch this restore moved back. Check that branch out again there to refresh it.";
+pub const STACK_REFUSED_CHECKOUT_STALE_UNREFRESHABLE: &str = "A worktree still holds the restacked files of a branch this restore moved back. Check that branch out again there.";
 pub const STACK_REFUSED_CHECKOUT_MISSING: &str = "A branch in this restore point is checked out in a locked worktree whose directory is missing. Restore or unlock that worktree first.";
 pub const STACK_REFUSED_ALREADY_APPLIED: &str = "This restore point has already been applied.";
 
@@ -422,7 +422,7 @@ pub fn stack_ahead_behind(ahead: u32, behind: u32) -> String {
 
 pub fn stack_empty_import_sources() -> String {
     format!(
-        "Import reads {STACK_TOOL_GRAPHITE}, {STACK_TOOL_GH_STACK} and {STACK_TOOL_GIT_BUTLER} metadata. Chains of local branches are detected automatically."
+        "Import reads {STACK_TOOL_GRAPHITE}, {STACK_TOOL_GH_STACK} and {STACK_TOOL_GIT_BUTLER} metadata; local branch chains are detected."
     )
 }
 
@@ -617,7 +617,7 @@ pub const STACK_CONFLICT_AGENT_RUN_FAILED: &str = "The conflict agent did not fi
 pub const STACK_AGENT_ACCEPT_FAILED: &str = "Could not apply the agent proposal";
 pub const STACK_AGENT_REJECT_FAILED: &str = "Could not discard the agent proposal";
 pub const STACK_REFUSAL_NO_WORKTREE: &str = "The paused branch has no usable worktree";
-pub const STACK_PAUSE_DIVERGED_EXPLAINER: &str = "The original merge deliberately left this content out. Restore the exclusion here before continuing, or continue to accept the rebuilt merge.";
+pub const STACK_PAUSE_DIVERGED_EXPLAINER: &str = "The original merge left this content out on purpose. Restore the exclusion here, or continue to accept the rebuilt merge.";
 pub const STACK_PAUSE_SELECTED_MARK: &str = "› ";
 pub const STACK_PAUSE_WORKTREE: &str = "Worktree";
 pub const STACK_PAUSE_CONFLICTED: &str = "Conflicted paths";
@@ -626,7 +626,7 @@ pub const STACK_PAUSE_BLOCKED: &str = "Blocked descendants";
 pub const STACK_ANCHOR_DECLINE: &str =
     "Paused by a rewritten upstream, not by a plain content conflict";
 pub const STACK_ANCHOR_REPARENT_NEXT: &str = "The parent has fully landed on the trunk, so reparenting this branch onto the merged upstream avoids replaying it against a rewritten base.";
-pub const STACK_ANCHOR_NO_REPARENT: &str = "Reparenting onto the merged upstream is not offered here, because the parent has not fully landed on the trunk. Land the rest of it, then restack.";
+pub const STACK_ANCHOR_NO_REPARENT: &str = "Reparenting is not offered: the parent has not fully landed on the trunk. Land the rest of it, then restack.";
 pub const STACK_STEP_OUTSIDE_SUBTREE: &str = "Outside subtree";
 pub const STACK_OPERATION_FAILED_LINE: &str = "A stack operation failed";
 pub const STACK_TIER_REPLAYED: &str = "Replayed";
@@ -658,13 +658,13 @@ pub fn stack_anchor_decline(
     use shared_types::StackSyntheticAnchorVerdict as Verdict;
     match verdict {
         Verdict::DeclinedUpstreamPartiallyMerged => Some(format!(
-            "Part of the parent branch was squashed or rebased onto the trunk and part of it was not, so the graph merge base ({merge_base}) no longer describes where this branch forked. GitVane declined to replay against a recovered anchor that would have discarded the parent commits still waiting to land, and fell back to a commit-by-commit replay. The conflicts come from that upstream rewrite."
+            "Part of the parent branch was rewritten onto the trunk, so this replays commit by commit from {merge_base}, hence the conflicts."
         )),
         Verdict::DeclinedUpstreamRebaseMerged => Some(format!(
-            "The parent branch landed on the trunk through a rebase, so the graph merge base ({merge_base}) no longer describes where this branch forked. GitVane could not prove a safe content-equivalent anchor and fell back to a commit-by-commit replay. The conflicts come from that upstream rewrite."
+            "The parent landed by rebase with no safe anchor: replayed commit by commit from {merge_base}, hence the conflicts."
         )),
         Verdict::DeclinedForkPatchUnpaired => Some(format!(
-            "The parent branch landed on the trunk, but this branch's fork commit has no content-equivalent commit there, so the graph merge base ({merge_base}) cannot be replaced safely. GitVane declined the recovered anchor and fell back to a commit-by-commit replay. The conflicts come from that upstream rewrite."
+            "This branch's fork commit is not on the trunk: replayed commit by commit from {merge_base}, hence the conflicts."
         )),
         Verdict::Recovered | Verdict::Unrecorded => None,
     }
@@ -703,10 +703,10 @@ pub fn stack_collapse_explainer(
     }
     match (verdict, recovered_anchor) {
         (shared_types::StackSyntheticAnchorVerdict::Recovered, Some(anchor)) => format!(
-            "The parent branch was squashed or rebased, so the graph merge base ({merge_base}) no longer matches what this branch actually forked from. GitVane replayed against the recovered content-equivalent commit ({anchor}) instead."
+            "The parent was rewritten: replayed against the equivalent commit {anchor} instead of the merge base {merge_base}."
         ),
         _ => format!(
-            "The parent branch was rewritten and the graph merge base ({merge_base}) no longer matches what this branch forked from, but GitVane could not recover a reliable replacement. Review this restack carefully."
+            "The parent was rewritten and nothing reliable replaces merge base {merge_base}. Review this restack carefully."
         ),
     }
 }
@@ -806,9 +806,7 @@ pub const STACK_READ_LAYER_FAILED: &str = "Could not read the queued pull reques
 pub const STACK_ACTION_CONTINUE_LAND: &str = "Continue landing";
 pub const STACK_ACTION_CONFIRM_LAND: &str = "Land";
 pub const STACK_LAND_TITLE: &str = "Land this stack?";
-pub const STACK_LAND_QUEUE_NOTE: &str = "The trunk requires a merge queue. One layer is queued \
-    from the bottom: it leaves the native stack, its base moves to the trunk and the queue \
-    merges it. Continue landing after it merged.";
+pub const STACK_LAND_QUEUE_NOTE: &str = "The trunk needs a merge queue: the bottom layer leaves the stack and the queue merges it. Continue landing after it merged.";
 pub const STACK_LAND_CONTAINED_NOTE: &str = "The trunk already holds these branches. Their open \
     pull requests are closed out from the bottom up.";
 pub const JOB_PREVIEWING_LAND: &str = "Previewing stack landing";

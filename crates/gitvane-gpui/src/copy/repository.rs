@@ -342,9 +342,7 @@ pub const GRAPH_INSIGHTS_NONE: &str = "No commits in this date range";
 pub const GRAPH_INSIGHTS_RANGE_INVALID: &str = "The selected date range is not valid";
 
 pub const TRUST_FOLDER_TITLE: &str = "Trust this folder?";
-pub const TRUST_FOLDER_WARNING: &str = "Git settings and hooks in a folder can run programs as you. \
-     Trust it only if you know who put it there. This adds the folder to safe.directory in your \
-     Git settings.";
+pub const TRUST_FOLDER_WARNING: &str = "Git settings and hooks in a folder can run programs as you. Trust it only if you know who put it there. Adds it to safe.directory.";
 pub const TRUST_FOLDER_CONFIRM: &str = "Trust this folder";
 pub const TRUST_FOLDER_FAILED: &str = "The folder could not be trusted";
 

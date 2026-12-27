@@ -151,18 +151,13 @@ pub fn tooling_scope(scope: ToolApprovalScope) -> &'static str {
 pub fn tooling_approval_lasts(scope: ToolApprovalScope) -> &'static str {
     match scope {
         ToolApprovalScope::PerRun => {
-            "These tools are allowed for this run only. You can take them back at any time in \
-             the Tooling tab under Saved permissions, or with gv agent tool approvals."
+            "Allowed for this run only. Take them back in Tooling under Saved permissions, or with gv agent tool approvals."
         }
         ToolApprovalScope::PerRepository => {
-            "These tools are allowed for every run in this repository, until you take them back \
-             or the agent configuration changes. Take them back in the Tooling tab under Saved \
-             permissions, or with gv agent tool approvals."
+            "Allowed for every run here until revoked or the agent configuration changes. Revoke in Tooling or with gv agent tool approvals."
         }
         ToolApprovalScope::Global => {
-            "These tools are allowed for every run in every repository with the same agent \
-             configuration, until you take them back or that configuration changes. Take them \
-             back in the Tooling tab under Saved permissions, or with gv agent tool approvals."
+            "Allowed in every repository with this agent configuration until revoked. Revoke in Tooling or with gv agent tool approvals."
         }
     }
 }

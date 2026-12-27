@@ -6,14 +6,15 @@ use shared_types::RepositoryAgentChoice;
 use shared_types::automatic_review::ReviewStrictness;
 
 use crate::atoms::{
-    ActionHandler, action_click, action_press, action_press_if, muted_text, press_if, pressable,
-    stepper, tab_pill, text_action, text_input, toggle,
+    ActionHandler, action_click, action_press, action_press_if, info_hint, muted_text, press_if,
+    pressable, stepper, tab_pill, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    AUTOMATIC_REVIEW_ACCOUNT_ID, AUTOMATIC_REVIEW_DEFAULT_ID, AUTOMATIC_REVIEW_FORGET_ID,
-    AUTOMATIC_REVIEW_LIMIT_ID, AUTOMATIC_REVIEW_MODEL_ID, AUTOMATIC_REVIEW_OWN_ID,
-    AUTOMATIC_REVIEW_REQUESTED_ID, AUTOMATIC_REVIEW_STRICTNESS_ID, choice_id,
+    AUTOMATIC_REVIEW_ABOUT_ID, AUTOMATIC_REVIEW_ACCOUNT_ID, AUTOMATIC_REVIEW_DEFAULT_ID,
+    AUTOMATIC_REVIEW_FORGET_ID, AUTOMATIC_REVIEW_LIMIT_ID, AUTOMATIC_REVIEW_MODEL_ID,
+    AUTOMATIC_REVIEW_OWN_ID, AUTOMATIC_REVIEW_REQUESTED_ID, AUTOMATIC_REVIEW_STRICTNESS_ID,
+    choice_id,
 };
 use crate::model::{
     ReviewSettingsAction, ReviewSettingsForm, ReviewSettingsLoad, ReviewSettingsScope,
@@ -21,7 +22,7 @@ use crate::model::{
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
-    DropdownAlign, SelectState, SettingRowMeta, select_control, setting_row_frame, settings_group,
+    DropdownAlign, SelectState, SettingRowMeta, explained_group, select_control, setting_row_frame,
 };
 use crate::theme::{self, ThemeStyle};
 
@@ -255,9 +256,15 @@ pub fn automatic_review_settings_group(
             limit_control(load, on_action),
         ),
     ];
-    Some(settings_group(
+    let about = info_hint(
+        AUTOMATIC_REVIEW_ABOUT_ID,
         copy::REVIEW_SETTINGS_GROUP,
-        Some(SharedString::from(copy::REVIEW_SETTINGS_NOTE)),
+        copy::REVIEW_SETTINGS_ABOUT,
+    );
+    Some(explained_group(
+        copy::REVIEW_SETTINGS_GROUP,
+        Some(about.into_any_element()),
+        Some(SharedString::from(copy::REVIEW_SETTINGS_SHARED)),
         None,
         note.into_iter().chain(use_default).chain(rows).chain(forget),
     ))

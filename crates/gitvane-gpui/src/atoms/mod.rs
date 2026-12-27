@@ -8,6 +8,7 @@ mod diff_line;
 mod flow_list;
 mod icon;
 mod icon_button;
+mod info_hint;
 mod input_field;
 mod label;
 mod lane_canvas;
@@ -62,6 +63,7 @@ pub use flow_list::{
 };
 pub use icon::{IconAssets, IconName, IconSize, icon, icon_sized, provider_icon};
 pub use icon_button::{IconButtonKind, hinted_icon_button, icon_button};
+pub use info_hint::info_hint;
 pub use input_field::{
     CodeEditor, SearchInput, SearchKey, adorned_input_field, counted_input_field, input_field,
     name_input_field, search_counter, search_key, search_state,

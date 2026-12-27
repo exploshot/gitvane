@@ -8,8 +8,7 @@ pub const MANAGE_BRANCH_HEALTH: &str = "Branch health";
 pub const MANAGE_BRANCHES: &str = "Branch";
 pub const MANAGE_REMOTES: &str = "Remotes";
 pub const MANAGE_TEAM_DOCUMENTS: &str = "Team documents";
-pub const TEAM_DOCUMENTS_HINT: &str = "Create a graph document for this repository, sync one through a remote, or move the documents \
-     of a checkout that was moved or cloned again here";
+pub const TEAM_DOCUMENTS_HINT: &str = "Create a graph document here, sync one through a remote, or move over those of a moved or re-cloned checkout.";
 pub const TEAM_DOCUMENT_CREATE: &str = "Create document";
 pub const TEAM_DOCUMENT_TAKE_OWNERSHIP: &str =
     "Move from another repository (shares both repositories' reviews)";

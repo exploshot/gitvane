@@ -46,6 +46,10 @@ pub const DASHBOARD_ACTIVITY_SCROLL_ID: &str = "dashboard-activity-scroll";
 pub const DASHBOARD_ROWS_SELECTOR: &str = "dashboard-rows";
 pub const DEPENDENCY_POLICY_DAYS_STEPPER_ID: &str = "dependency-policy-days";
 pub const QUEUE_SELECTOR: &str = "dashboard-queue";
+pub const AUTOMATIC_REVIEW_ABOUT_ID: &str = "automatic-review-about";
+pub const AGENT_TOOLS_ABOUT_ID: &str = "agent-tools-about";
+pub const SPACE_LINKED_ABOUT_ID: &str = "space-linked-about";
+pub const TRIAGE_KEYS_ID: &str = "triage-keys";
 pub const QUEUE_FOOTER_ID: &str = "queue-footer";
 pub const QUEUE_CONNECT_ID: &str = "queue-connect";
 pub const QUEUE_TAKE_OFFLINE_ID: &str = "queue-take-offline";
@@ -3036,4 +3040,12 @@ formatted_id!(split_action_id(key: u64, slug: &str) -> SharedString, "split-{key
 
 pub fn review_commit_id(index: usize) -> SharedString {
     SharedString::from(format!("review-commit-{index}"))
+}
+
+pub fn info_card_id(hint: &str) -> SharedString {
+    SharedString::from(format!("{hint}-card"))
+}
+
+pub fn info_hint_id(key: &str) -> SharedString {
+    SharedString::from(format!("{key}-about"))
 }

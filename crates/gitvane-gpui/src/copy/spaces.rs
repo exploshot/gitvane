@@ -56,13 +56,12 @@ pub const SPACE_SHARE_PROGRAMMES: &str = "Share programmes";
 pub const SPACE_WITHDRAW_PROGRAMMES: &str = "Stop sharing programmes";
 pub const SPACE_NOTES_ELSEWHERE: &str = "Notes on code are not shared from this repository: \
     another clone with the same history owns them.";
-pub const SPACE_LINKED_LINE: &str = "All branch reviews, local pull request reviews and programmes \
-    (title, goal, groups, steps, pull request state) are shared with every member. Notes on code \
-    are shared with every member too, once the repository is linked again if it was linked before \
-    notes on code existed.";
-pub const SPACE_LINKED_REVIEWS_LINE: &str = "All branch reviews and local pull request reviews are \
-    shared with every member. Programmes are not shared. Notes on code are shared with every \
-    member too, once the repository is linked again if it was linked before notes on code existed.";
+pub const SPACE_LINKED_ABOUT: &[&str] = &[
+    "A programme is shared with its title, goal, groups, steps and pull request state.",
+    "Reviews means all branch reviews and local pull request reviews.",
+];
+pub const SPACE_LINKED_LINE: &str = "Reviews, programmes and notes on code are shared with every member. If linked before notes existed, link again to share notes.";
+pub const SPACE_LINKED_REVIEWS_LINE: &str = "Reviews and notes on code are shared, programmes are not. If linked before notes existed, link again to share notes.";
 pub const SPACE_PROGRAMMES_HELD: &str = "programmes are not shared yet";
 pub const SPACE_PROGRAMMES_QUESTION: &str = "Members can also see the programmes of the \
     repositories you linked: title, goal, groups, pull request titles and links, steps, \
@@ -70,10 +69,7 @@ pub const SPACE_PROGRAMMES_QUESTION: &str = "Members can also see the programmes
     this message from the message list means no; closing the notification does not. You can share \
     them later in the settings of a linked repository.";
 pub const SPACE_FULL: &str = "the space is full, and only its owner can make room";
-pub const SPACE_FULL_STEP: &str = "Changes from this device are not sent for now; changes of others \
-    still arrive. A device of the account that owns the space makes room as soon as a change of \
-    its own no longer fits. Ask the owner to open GitVane there and to add a comment or change a \
-    programme.";
+pub const SPACE_FULL_STEP: &str = "Changes from this device are held back. The owner can make room: open GitVane on their device and add a comment or change a programme.";
 
 pub const SPACE_YOUR_FINGERPRINT: &str =
     "Your fingerprint: tell it to the other side over another channel (a call, in person)";
@@ -112,9 +108,7 @@ const DONE: &str = "Done";
 const LABEL_FIELD: (&str, &str) = ("Name of this device", "Work laptop");
 const CODE_PLACEHOLDER: &str = "Paste the code";
 const COMPARED: &str = "I compared the fingerprint over another channel and it is the same";
-const REPLACES_STORED: &str = "This device already has this space. Joining again replaces the \
-    device list it trusts now. Continue only if a member told you over another channel that the \
-    space needs it. ";
+const REPLACES_STORED: &str = "This device already has this space; joining replaces its trusted device list. Continue only if a member told you so over another channel. ";
 const CODE_WAS_USED: &str =
     "This device joined the space. The code you used must be replaced now. ";
 const DEVICE_FORGETS: &str = "This device forgets its copy and its repository links. Reviews stay \
@@ -124,9 +118,7 @@ const REMOVES_MEMBER: &str = "Every device of this member is removed and their a
     access at the relay.";
 const REMOVES_OWN_DEVICE: &str = "This device of yours is removed and cannot read anything new. \
     If it is still signed in, disconnect it from your GitVane account too.";
-const REMOVES_FOREIGN_DEVICE: &str = "Only this device is removed. While its owner stays a \
-    member, it keeps its relay access and can still fetch encrypted data, but not read anything \
-    new.";
+const REMOVES_FOREIGN_DEVICE: &str = "Only this device is removed. While its owner is a member, it can still fetch encrypted data but read nothing new.";
 const DELETES_EVERYWHERE: &str =
     "Your account owns the space: it is deleted at the relay for every member.";
 const LEAVES: &str = "Your account does not own the space: it leaves, and none of your devices \
@@ -423,8 +415,8 @@ pub fn space_unread_line(error: &str) -> String {
 
 pub fn space_oversized_line(title: &str) -> String {
     format!(
-        "The programme \"{title}\" is close to the size limit of a shared programme. Above the \
-        limit its changes are no longer sent. Remove plans from it or split it"
+        "The programme \"{title}\" is near the sharing size limit; above it changes are no longer \
+         sent. Remove plans or split it"
     )
 }
 

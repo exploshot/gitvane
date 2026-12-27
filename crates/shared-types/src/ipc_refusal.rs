@@ -261,6 +261,7 @@ ipc_refusal!(IpcAgentRunRefusal, AgentRunError, codes {
     EnvironmentLayerUnavailable => "agent_environment_layer_unavailable",
     EnvironmentRestoreUnavailable => "agent_environment_restore_unavailable",
     EnvironmentOverlayUnavailable => "agent_environment_overlay_unavailable",
+    GuestRuntimeSetupFailed { .. } => "agent_guest_runtime_setup_failed",
     InvalidRequest { .. } => "agent_run_invalid_request",
     InvalidRequestField { .. } => "agent_run_invalid_request_field",
     ModelRequired => "agent_run_model_required",

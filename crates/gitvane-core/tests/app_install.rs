@@ -537,7 +537,7 @@ fn the_release_is_made_as_installed_apps_expect_it() {
     assert!(!INFO_PLIST.contains("LSFileQuarantineEnabled"));
     for step in [
         "GITVANE_RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}",
-        "cp dist/gpui-bundle-linux/*.deb dist/gpui-bundle-macos/*.dmg dist/release/",
+        "cp dist/gpui-bundle-linux/*.deb dist/gpui-bundle-linux/*.tar.gz dist/gpui-bundle-macos/*.dmg dist/release/",
         "(cd dist/release && sha256sum -- * > SHA256SUMS)",
     ] {
         assert!(RELEASE_WORKFLOW.contains(step), "{step}");

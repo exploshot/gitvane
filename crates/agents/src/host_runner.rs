@@ -600,6 +600,7 @@ impl AgentRunner for HostRunner {
                             reason: AgentToolingRejection::HostProfileRequired,
                         })?;
                         let host_key = prepared.host_key.take();
+                        let server_environment = std::mem::take(&mut prepared.server_environment);
                         relay.redactor = run_value_redactor(host_key.as_ref());
                         let mut command = match (prepared.launch, &host_key) {
                             (crate::LaneLaunch::Subscription(command), None)
@@ -613,12 +614,13 @@ impl AgentRunner for HostRunner {
                         let locations =
                             crate::host_launch::host_cli_locations_for(command.program)?;
                         conflict_bundle = place_host_conflict_bundle(&mut command)?;
-                        let environment = crate::host_launch::host_cli_environment(
+                        let mut environment = crate::host_launch::host_cli_environment(
                             &mut command,
                             &directory,
                             host_key.as_ref(),
                         )
                         .await?;
+                        environment.extend(server_environment);
                         let executable_path =
                             crate::host_launch::host_executable(command.program, &locations)?;
                         (

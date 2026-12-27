@@ -46,6 +46,7 @@ pub mod rules;
 
 const RULES_ABOUT: &str = "Rules that every agent run of this repository is told";
 const SKILLS_ABOUT: &str = "Skill files of this repository that agent runs are given";
+const SERVERS_ABOUT: &str = "MCP servers that runs on this computer are given";
 const OPEN_COMMAND: &str = "repo.open";
 const IDENTITY_COMMAND: &str = "repo.identity";
 const STORE_COMMAND: &str = "repo.store";
@@ -258,6 +259,11 @@ pub enum RepoCommand {
     Skills {
         #[command(subcommand)]
         command: rules::SkillsCommand,
+    },
+    #[command(about = SERVERS_ABOUT)]
+    Servers {
+        #[command(subcommand)]
+        command: rules::ServersCommand,
     },
     #[command(about = CONFIRM_FORK_ABOUT)]
     ConfirmFork {
@@ -1363,6 +1369,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
         }
         RepoCommand::Rules { command } => rules::run_rules(command, target),
         RepoCommand::Skills { command } => rules::run_skills(command, target),
+        RepoCommand::Servers { command } => rules::run_servers(command, target),
         RepoCommand::Identity => {
             let (repository, repository_path) = match target {
                 Target::Local(local) => (

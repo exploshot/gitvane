@@ -18,6 +18,7 @@ use shared_types::{AgentRunInput, BoundedText};
 use store::SqlStore;
 
 use crate::repository_scope::repository_identity_from_directory;
+use crate::repository_servers::{self, RepositoryServer, ServerLaunch};
 
 pub const SKILL_DIRECTORIES: [[&str; 2]; 2] = [[".gitvane", "skills"], [".claude", "skills"]];
 pub const SKILL_FILE_NAME: &str = "SKILL.md";
@@ -79,9 +80,10 @@ pub struct RepositorySkill {
 pub struct RepositoryInstructions {
     pub rules: Vec<RepositoryRule>,
     pub skills: Vec<RepositorySkill>,
+    pub servers: Vec<RepositoryServer>,
 }
 
-fn rejected(reason: Rejection) -> Error {
+pub(crate) fn rejected(reason: Rejection) -> Error {
     Error::RepositoryConfiguration { reason }
 }
 
@@ -89,7 +91,7 @@ fn refused_file() -> Error {
     rejected(Rejection::InvalidIdentifier { field: FIELD_SKILL })
 }
 
-fn stored(store: &SqlStore, common: &Path) -> Result<Option<RepositoryConfiguration>> {
+pub(crate) fn stored(store: &SqlStore, common: &Path) -> Result<Option<RepositoryConfiguration>> {
     let identity = repository_identity_from_directory(common)?;
     store::repository_configuration(store, identity.as_str())
 }
@@ -134,7 +136,7 @@ fn folder(worktree: &Path, directories: &[&str]) -> Result<Option<OwnedFd>> {
     Ok(Some(current))
 }
 
-fn repository_file(
+pub(crate) fn repository_file(
     worktree: &Path,
     directories: &[&str],
     name: &str,
@@ -270,6 +272,11 @@ fn confirmed_content(worktree: &Path, reference: &SkillReference) -> Result<Opti
 pub fn read(store: &SqlStore, common: &Path, worktree: &Path) -> Result<RepositoryInstructions> {
     let held = stored(store, common)?;
     let mut skills = found_skills(worktree)?;
+    let held_rules: &[ConfigurationRule] = match &held {
+        Some(held) => held.rules(),
+        None => &[],
+    };
+    let servers = repository_servers::found(held_rules, worktree)?;
     let mut rules = Vec::new();
     if let Some(held) = &held {
         rules = held
@@ -300,7 +307,7 @@ pub fn read(store: &SqlStore, common: &Path, worktree: &Path) -> Result<Reposito
             }
         }
     }
-    Ok(RepositoryInstructions { rules, skills: skills.into_values().collect() })
+    Ok(RepositoryInstructions { rules, skills: skills.into_values().collect(), servers })
 }
 
 fn change(
@@ -348,6 +355,10 @@ pub enum InstructionsChange {
     SetRule { id: String, value: Option<String>, enabled: Option<bool> },
     RemoveRule { id: String },
     SwitchSkill { id: String, shown_digest: Option<String> },
+    AddServer { name: String, launch: ServerLaunch },
+    SetServer { name: String, launch: ServerLaunch },
+    RemoveServer { name: String },
+    SwitchServer { name: String, shown_digest: Option<String> },
 }
 
 impl InstructionsChange {
@@ -356,7 +367,11 @@ impl InstructionsChange {
             Self::AddRule { .. } => true,
             Self::SetRule { enabled, .. } => !matches!(enabled, Some(false)),
             Self::SwitchSkill { shown_digest, .. } => shown_digest.is_some(),
-            Self::RemoveRule { .. } => false,
+            Self::RemoveRule { .. }
+            | Self::AddServer { .. }
+            | Self::SetServer { .. }
+            | Self::RemoveServer { .. }
+            | Self::SwitchServer { .. } => false,
         }
     }
 }
@@ -413,6 +428,18 @@ pub fn apply(
                         revision: Some(digest.clone()),
                     });
                 }
+            }
+            InstructionsChange::AddServer { name, launch } => {
+                repository_servers::add(rules, name, launch)?;
+            }
+            InstructionsChange::SetServer { name, launch } => {
+                repository_servers::set(rules, name, launch)?;
+            }
+            InstructionsChange::RemoveServer { name } => {
+                repository_servers::remove(rules, name)?;
+            }
+            InstructionsChange::SwitchServer { name, shown_digest } => {
+                repository_servers::switch(rules, name, shown_digest.as_ref())?;
             }
         }
         if wanted.adds_text() {

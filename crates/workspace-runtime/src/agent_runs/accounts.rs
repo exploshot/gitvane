@@ -232,7 +232,8 @@ impl RunServices {
                 Some(self.open_host_key_credential(account_id, record.run.run_id).await?)
             }
         };
-        Ok(agents::PreparedLaneLaunch { launch, relay, host_key })
+        let server_environment = Vec::new();
+        Ok(agents::PreparedLaneLaunch { launch, relay, host_key, server_environment })
     }
 
     async fn finish_injected_prepared_launch(
@@ -255,7 +256,8 @@ impl RunServices {
                 reason: AgentToolingRejection::HostKeyConfigurationRejected,
             });
         }
-        Ok(agents::PreparedLaneLaunch { launch, relay, host_key: None })
+        let server_environment = Vec::new();
+        Ok(agents::PreparedLaneLaunch { launch, relay, host_key: None, server_environment })
     }
 
     async fn open_host_key_credential(

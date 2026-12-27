@@ -1176,7 +1176,7 @@ fn relay_server_entry(relay: &RelayTarget, timeout: u64) -> Result<Value> {
     }
 }
 
-fn toml_string_literal(value: &str) -> String {
+pub(crate) fn toml_string_literal(value: &str) -> String {
     let mut literal = String::with_capacity(value.len() + 2);
     literal.push('"');
     for byte in value.chars() {

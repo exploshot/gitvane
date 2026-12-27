@@ -39,12 +39,6 @@ pub const SKILL_CHANGED: &str = "The file changed since you switched it on, so i
 pub const SKILL_MISSING: &str = "The file is gone. Switch it off to remove it from this list.";
 pub const SKILL_REFUSED: &str =
     "Not usable: a link, too many, hidden characters, not plain text or over 12 KiB.";
-pub const MCP_GROUP: &str = "MCP servers";
-pub const MCP_UNAVAILABLE: &str = "GitVane cannot start other MCP servers in agent runs yet.";
-pub const MCP_ABOUT: &[&str] = &[
-    "Agent runs get GitVane's own tools. What they may do with them is set on the Agents page.",
-    "There is nothing to add here until a run can use another server.",
-];
 pub const RULES_LOAD_FAILED: &str = "Could not load rules and skills";
 pub const RULES_SAVE_FAILED: &str = "Could not save the change";
 pub const JOB_SAVING_RULES: &str = "Saving rules and skills";

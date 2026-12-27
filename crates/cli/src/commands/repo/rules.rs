@@ -2,13 +2,14 @@ use crate::commands::history::require_terminal;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{REPOSITORY_PATH_NOT_UTF8, Target};
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use shared_errors::Error;
 use std::io::{self, BufRead, Read, Write};
 use std::path::PathBuf;
 use workspace_runtime::repository_instructions::{
     self, InstructionsChange, RepositoryInstructions, SwitchState,
 };
+use workspace_runtime::repository_servers::{RepositoryServer, ServerLaunch};
 
 const RULES_LIST: &str = "repo.rules.list";
 const RULES_ADD: &str = "repo.rules.add";
@@ -18,6 +19,13 @@ const SKILLS_LIST: &str = "repo.skills.list";
 const SKILLS_SHOW: &str = "repo.skills.show";
 const SKILLS_ON: &str = "repo.skills.on";
 const SKILLS_OFF: &str = "repo.skills.off";
+const SERVERS_LIST: &str = "repo.servers.list";
+const SERVERS_ADD: &str = "repo.servers.add";
+const SERVERS_SET: &str = "repo.servers.set";
+const SERVERS_ON: &str = "repo.servers.on";
+const SERVERS_OFF: &str = "repo.servers.off";
+const SERVERS_REMOVE: &str = "repo.servers.remove";
+const UNKNOWN_SERVER: &str = "no server with that name can be switched on";
 const CONFIRM_PROMPT: &str = "Type 'yes' to switch it on: ";
 const CONFIRM_WORD: &str = "yes";
 const CONFIRM_MAX_BYTES: u64 = 1024;
@@ -72,6 +80,57 @@ pub enum SkillsCommand {
     Off {
         #[arg(value_parser = crate::parse_text, help = "Name of the skill")]
         id: String,
+    },
+}
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct LaunchArguments {
+    #[arg(value_parser = crate::parse_text, help = "Program name, program path or https address")]
+    target: String,
+    #[arg(long = "arg", allow_hyphen_values = true, value_parser = crate::parse_text, help = "Argument of the program; repeat for several")]
+    arguments: Vec<String>,
+    #[arg(long = "env", value_parser = crate::parse_text, help = "Name of an environment variable to pass on; repeat for several")]
+    variables: Vec<String>,
+}
+
+impl From<LaunchArguments> for ServerLaunch {
+    fn from(given: LaunchArguments) -> Self {
+        Self { target: given.target, arguments: given.arguments, variables: given.variables }
+    }
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum ServersCommand {
+    #[command(about = "List MCP servers and whether they are on")]
+    List,
+    #[command(about = "Add a server; it stays off until switched on")]
+    Add {
+        #[arg(value_parser = crate::parse_text, help = "Name of the server")]
+        name: String,
+        #[command(flatten)]
+        launch: LaunchArguments,
+    },
+    #[command(about = "Change a server; it goes off until switched on again")]
+    Set {
+        #[arg(value_parser = crate::parse_text, help = "Name of the server")]
+        name: String,
+        #[command(flatten)]
+        launch: LaunchArguments,
+    },
+    #[command(about = "Show the exact command and switch the server on")]
+    On {
+        #[arg(value_parser = crate::parse_text, help = "Name of the server")]
+        name: String,
+    },
+    #[command(about = "Switch a server off")]
+    Off {
+        #[arg(value_parser = crate::parse_text, help = "Name of the server")]
+        name: String,
+    },
+    #[command(about = "Remove a server")]
+    Remove {
+        #[arg(value_parser = crate::parse_text, help = "Name of the server")]
+        name: String,
     },
 }
 
@@ -222,4 +281,68 @@ pub fn run_skills(command: SkillsCommand, target: &Target) -> Result<Output, Fai
         repository.change(&change)?;
     }
     skills_output(name, &repository.read()?)
+}
+
+fn server_row(server: &RepositoryServer) -> serde_json::Value {
+    serde_json::json!({
+        "name": server.name,
+        "fromRepositoryFile": server.from_file,
+        "command": server.launch.as_ref().map(ServerLaunch::shown),
+        "variables": server.launch.as_ref().map(|launch| &launch.variables),
+        "state": server.state.key(),
+    })
+}
+
+fn servers_output(
+    command: &'static str,
+    instructions: &RepositoryInstructions,
+) -> Result<Output, Failure> {
+    let rows: Vec<serde_json::Value> = instructions.servers.iter().map(server_row).collect();
+    let text = instructions
+        .servers
+        .iter()
+        .map(|server| {
+            let launch = server.launch.iter().map(ServerLaunch::shown).collect::<String>();
+            format!("{} {} {launch}\n", server.name, server.state.key())
+        })
+        .collect();
+    Output::new(command, &rows, text)
+}
+
+pub fn run_servers(command: ServersCommand, target: &Target) -> Result<Output, Failure> {
+    let repository = Repository::open(target)?;
+    let (name, change) = match command {
+        ServersCommand::List => (SERVERS_LIST, None),
+        ServersCommand::Add { name, launch } => {
+            (SERVERS_ADD, Some(InstructionsChange::AddServer { name, launch: launch.into() }))
+        }
+        ServersCommand::Set { name, launch } => {
+            (SERVERS_SET, Some(InstructionsChange::SetServer { name, launch: launch.into() }))
+        }
+        ServersCommand::On { name } => {
+            let unknown = || Error::Validation { reason: UNKNOWN_SERVER.to_owned() };
+            let server = repository
+                .read()?
+                .servers
+                .into_iter()
+                .find(|server| server.name == name)
+                .ok_or_else(unknown)?;
+            let launch = server.launch.ok_or_else(unknown)?;
+            let shown_digest = Some(server.digest.ok_or_else(unknown)?);
+            let variables = launch.variables.join(" ");
+            confirmed(&format!("{}\n{variables}", launch.shown()))?;
+            (SERVERS_ON, Some(InstructionsChange::SwitchServer { name, shown_digest }))
+        }
+        ServersCommand::Off { name } => {
+            let change = InstructionsChange::SwitchServer { name, shown_digest: None };
+            (SERVERS_OFF, Some(change))
+        }
+        ServersCommand::Remove { name } => {
+            (SERVERS_REMOVE, Some(InstructionsChange::RemoveServer { name }))
+        }
+    };
+    if let Some(change) = change {
+        repository.change(&change)?;
+    }
+    servers_output(name, &repository.read()?)
 }

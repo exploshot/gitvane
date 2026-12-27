@@ -62,7 +62,23 @@ pub const SKILL_DIALOG_SELECTOR: &str = "repository-skill-dialog";
 pub const SKILL_SWITCH_ID: &str = "repository-skill-switch";
 pub const SKILL_CLOSE_ID: &str = "repository-skill-close";
 pub const MCP_ABOUT_ID: &str = "repository-mcp-about";
-pub const MCP_SELECTOR: &str = "repository-mcp-unavailable";
+pub const MCP_EMPTY_SELECTOR: &str = "repository-mcp-empty";
+pub const SERVER_ADD_ID: &str = "repository-server-add";
+pub const SERVER_DIALOG_SELECTOR: &str = "repository-server-dialog";
+pub const SERVER_CONFIRM_SELECTOR: &str = "repository-server-confirm";
+pub const SERVER_SWITCH_ID: &str = "repository-server-switch";
+pub const SERVER_CLOSE_ID: &str = "repository-server-close";
+pub const SERVER_SAVE_ID: &str = "repository-server-save";
+pub const SERVER_CANCEL_ID: &str = "repository-server-cancel";
+pub const SERVER_NAME_ID: &str = "repository-server-name";
+pub const SERVER_TARGET_ID: &str = "repository-server-target";
+pub const SERVER_ARGUMENTS_ID: &str = "repository-server-arguments";
+pub const SERVER_VARIABLES_ID: &str = "repository-server-variables";
+pub const INSTRUCTION_REMOVE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "repository-entry-remove-confirm",
+    cancel_id: "repository-entry-remove-cancel",
+    selector: "repository-entry-remove-confirmation",
+};
 pub const SPACE_LINKED_ABOUT_ID: &str = "space-linked-about";
 pub const TRIAGE_KEYS_ID: &str = "triage-keys";
 pub const QUEUE_FOOTER_ID: &str = "queue-footer";
@@ -1316,6 +1332,8 @@ const REPO_SETTINGS_ROW_PREFIX: &str = "repo-settings-row-";
 formatted_id!(agent_tool_group_id(group: &str) -> String, "agent-tools-{group}");
 formatted_id!(rule_entry_id(rule: &str, part: &str) -> String, "repository-rule-{rule}-{part}");
 formatted_id!(skill_entry_id(skill: &str, part: &str) -> String, "repository-skill-{skill}-{part}");
+formatted_id!(server_entry_id(server: &str, part: &str) -> String, "repository-server-{server}-{part}");
+formatted_id!(server_field_about_id(field: &str) -> String, "{field}-about");
 formatted_id!(agent_tool_permission_id(group: &str, permission: &str) -> SharedString, "agent-tools-{group}-{permission}");
 prefixed_id!(repo_settings_tab_id, REPO_SETTINGS_TAB_PREFIX = "repo-settings-tab-", &str);
 formatted_id!(repo_settings_row_id(index: usize) -> String, "{REPO_SETTINGS_ROW_PREFIX}{index}");

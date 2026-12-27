@@ -332,6 +332,7 @@ async fn host_key_run_hides_its_value_and_keeps_the_address_until_the_group_ende
         host_key: Some(
             HostKeyRunCredential::new(Box::new(lease), config.clone()).expect("key credential"),
         ),
+        server_environment: Vec::new(),
     });
     let runner = HostRunner::new(
         Arc::new(|| Ok(TEST_OUTPUT_BYTES)),

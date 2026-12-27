@@ -101,6 +101,7 @@ mod repository_pull_requests;
 mod repository_recovery;
 mod repository_row;
 mod repository_rules;
+mod repository_servers;
 mod repository_settings;
 mod repository_sidebar;
 mod review_commits;

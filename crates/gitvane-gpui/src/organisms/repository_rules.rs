@@ -4,26 +4,28 @@ use workspace_runtime::repository_instructions::{
     RepositoryInstructions, RepositoryRule, RepositorySkill, SwitchState,
 };
 
-use super::modal_overlay::{FormDialog, form_dialog};
+use super::discard_confirmation::discard_confirmation;
+use super::modal_overlay::{FormDialog, form_dialog, scrim_modal};
+use super::repository_servers::{server_confirm, server_dialog, server_group};
 use crate::atoms::{
     ActionHandler, action_click, action_press, edit_action, info_hint, mono_text, muted_text,
     press, secondary_button, section_title, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    MCP_ABOUT_ID, MCP_SELECTOR, RULE_ADD_ID, RULE_CANCEL_ID, RULE_DIALOG_SELECTOR,
+    INSTRUCTION_REMOVE_CONFIRMATION, RULE_ADD_ID, RULE_CANCEL_ID, RULE_DIALOG_SELECTOR,
     RULE_FIELD_ABOUT_ID, RULE_INPUT_ID, RULE_SAVE_ID, RULES_ABOUT_ID, RULES_EMPTY_SELECTOR,
     SKILL_CLOSE_ID, SKILL_DIALOG_SELECTOR, SKILL_SWITCH_ID, SKILLS_ABOUT_ID, SKILLS_EMPTY_SELECTOR,
     rule_entry_id, skill_entry_id,
 };
-use crate::model::{RepositoryRulesModel, RuleEditor, RulesAction};
+use crate::model::{Removal, RepositoryRulesModel, RuleEditor, RulesAction};
 use crate::molecules::content_layout as layout;
 use crate::molecules::{empty_state, explained_group, settings_groups};
 use crate::theme;
 
 pub type RulesHandler = ActionHandler<RulesAction>;
 
-fn entry_row(
+pub(super) fn entry_row(
     name: &str,
     hint_title: &'static str,
     detail: SharedString,
@@ -63,7 +65,7 @@ fn rule_row(rule: &RepositoryRule, on_action: &RulesHandler) -> AnyElement {
             text_action(
                 id("remove"),
                 copy::RULE_REMOVE,
-                action_press(on_action, RulesAction::RemoveRule(rule.id.clone())),
+                action_press(on_action, RulesAction::Remove(Removal::Rule(rule.id.clone()))),
             )
             .into_any_element(),
         ],
@@ -112,7 +114,7 @@ fn skill_row(skill: &RepositorySkill, on_action: &RulesHandler) -> AnyElement {
     )
 }
 
-fn about(
+pub(super) fn about(
     id: &'static str,
     title: &'static str,
     text: &'static [&'static str],
@@ -120,7 +122,11 @@ fn about(
     Some(info_hint(id, title, text).into_any_element())
 }
 
-fn listed(rows: Vec<AnyElement>, empty: &'static str, selector: &'static str) -> Vec<AnyElement> {
+pub(super) fn listed(
+    rows: Vec<AnyElement>,
+    empty: &'static str,
+    selector: &'static str,
+) -> Vec<AnyElement> {
     if rows.is_empty() { vec![empty_state(empty, None, selector).into_any_element()] } else { rows }
 }
 
@@ -144,13 +150,7 @@ fn groups(instructions: &RepositoryInstructions, on_action: &RulesHandler) -> [D
             None,
             listed(skills, copy::SKILLS_EMPTY, SKILLS_EMPTY_SELECTOR),
         ),
-        explained_group(
-            copy::MCP_GROUP,
-            about(MCP_ABOUT_ID, copy::MCP_GROUP, copy::MCP_ABOUT),
-            None,
-            None,
-            listed(Vec::new(), copy::MCP_UNAVAILABLE, MCP_SELECTOR),
-        ),
+        server_group(&instructions.servers, on_action),
     ]
 }
 
@@ -222,6 +222,31 @@ fn skill_dialog(
     )
 }
 
+fn removal_dialog(
+    model: &RepositoryRulesModel,
+    removal: &Removal,
+    on_action: &RulesHandler,
+) -> Option<AnyElement> {
+    let (title, subject) = match removal {
+        Removal::Rule(id) => {
+            let rules = &model.instructions()?.rules;
+            let rule = rules.iter().find(|rule| &rule.id == id)?;
+            (copy::RULE_REMOVE_TITLE, rule.value.clone())
+        }
+        Removal::Server(name) => (copy::SERVER_REMOVE_TITLE, name.clone()),
+    };
+    let card = discard_confirmation(
+        INSTRUCTION_REMOVE_CONFIRMATION,
+        title,
+        &subject,
+        copy::REMOVE_WARNING,
+        copy::REMOVE_CONFIRM,
+        Box::new(action_click(on_action, RulesAction::ConfirmRemove)),
+        Box::new(action_click(on_action, RulesAction::Dismiss)),
+    );
+    Some(scrim_modal(div().child(card)))
+}
+
 pub fn repository_rules_groups(
     model: &RepositoryRulesModel,
     focus: &FocusHandle,
@@ -229,9 +254,12 @@ pub fn repository_rules_groups(
 ) -> Option<Div> {
     let instructions = model.instructions()?;
     let dialog = model
-        .editor()
-        .map(|editor| rule_dialog(editor, focus, on_action))
-        .or_else(|| model.viewed().map(|skill| skill_dialog(skill, focus, on_action)));
+        .removing()
+        .and_then(|removal| removal_dialog(model, removal, on_action))
+        .or_else(|| model.editor().map(|editor| rule_dialog(editor, focus, on_action)))
+        .or_else(|| model.server_editor().map(|editor| server_dialog(editor, focus, on_action)))
+        .or_else(|| model.viewed_skill().map(|skill| skill_dialog(skill, focus, on_action)))
+        .or_else(|| model.viewed_server().map(|server| server_confirm(server, focus, on_action)));
     let groups = groups(instructions, on_action).into_iter().map(IntoElement::into_any_element);
     Some(settings_groups(groups).children(dialog))
 }

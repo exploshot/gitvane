@@ -5,8 +5,10 @@ use store::SqlStore;
 use workspace_runtime::repository_instructions::{
     InstructionsChange, SwitchState, applied, apply, read,
 };
+use workspace_runtime::repository_servers::{ServerLaunch, switched_on};
 
 const SKILL: &str = "review";
+const SERVER: &str = "docs";
 const TEXT: &str = "Read the diff twice.\n";
 const OWN: &str = "Run task";
 
@@ -31,6 +33,12 @@ impl Fixture {
 
     fn skill_folder(&self) -> PathBuf {
         self.checkout.join(".claude/skills").join(SKILL)
+    }
+
+    fn write_server_file(&self, argument: &str) {
+        let entry = serde_json::json!({"command": "npx", "args": [argument]});
+        let file = serde_json::json!({"mcpServers": {SERVER: entry}});
+        std::fs::write(self.checkout.join(".mcp.json"), file.to_string()).expect("file");
     }
 
     fn write_skill(&self, text: &str) {
@@ -67,6 +75,23 @@ impl Fixture {
 
     fn change(&self, change: InstructionsChange) -> shared_errors::Result<()> {
         apply(&self.store, &self.common, &self.checkout, &change)
+    }
+
+    fn server(&self) -> (SwitchState, Option<String>) {
+        let read = read(&self.store, &self.common, &self.checkout).expect("read");
+        let server = read.servers.into_iter().find(|server| server.name == SERVER).expect("server");
+        (server.state, server.digest)
+    }
+
+    fn switch_server_on(&self) {
+        let shown_digest = self.server().1;
+        assert!(shown_digest.is_some());
+        let change = InstructionsChange::SwitchServer { name: SERVER.to_owned(), shown_digest };
+        self.change(change).expect("switch");
+    }
+
+    fn passed(&self) -> usize {
+        switched_on(&self.store, &self.common, &self.checkout).expect("servers").len()
     }
 }
 
@@ -121,4 +146,33 @@ fn a_skill_with_hidden_characters_is_refused() {
     let fixture = Fixture::new();
     fixture.write_skill("Read\u{e0041} this.\n");
     assert_eq!(fixture.state(), (SwitchState::Refused, None));
+}
+
+#[test]
+fn a_server_of_a_repository_file_is_not_passed_before_the_yes() {
+    let fixture = Fixture::new();
+    fixture.write_server_file("first");
+    assert_eq!(fixture.server().0, SwitchState::Off);
+    assert_eq!(fixture.passed(), 0);
+    fixture.switch_server_on();
+    assert_eq!(fixture.passed(), 1);
+}
+
+#[test]
+fn a_changed_server_command_is_off_until_switched_on_again() {
+    let fixture = Fixture::new();
+    fixture.write_server_file("first");
+    fixture.switch_server_on();
+    fixture.write_server_file("second");
+    assert_eq!(fixture.server().0, SwitchState::Changed);
+    assert_eq!(fixture.passed(), 0);
+}
+
+#[test]
+fn the_name_of_the_own_server_is_refused() {
+    let fixture = Fixture::new();
+    let launch =
+        ServerLaunch { target: "npx".to_owned(), arguments: Vec::new(), variables: Vec::new() };
+    let change = InstructionsChange::AddServer { name: "GitVane".to_owned(), launch };
+    assert!(fixture.change(change).is_err());
 }

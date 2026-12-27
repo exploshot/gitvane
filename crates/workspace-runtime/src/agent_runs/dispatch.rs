@@ -1,6 +1,7 @@
 use crate::automatic_review::{automatic_review_tools, is_automatic_review};
 
 use super::*;
+use crate::repository_servers;
 
 impl RunServices {
     pub(super) async fn dispatch(
@@ -1338,7 +1339,20 @@ impl RunServices {
                 lane_launch.ok_or(Error::AgentTooling { reason: AgentToolingRejection::Denied })?;
             Some(launch.restricted_to_reading(prepared.run.required_isolation)?)
         } else {
-            lane_launch
+            match lane_launch {
+                Some(launch)
+                    if prepared.run.required_isolation == IsolationClass::Host
+                        && launch.relay.is_some() =>
+                {
+                    Some(repository_servers::added(
+                        &self.store,
+                        admission.common(),
+                        Path::new(worktree_path),
+                        launch,
+                    )?)
+                }
+                other => other,
+            }
         };
         let plan = match head.as_deref().filter(|_| !automatic) {
             Some(head) => runtime_environment_plan(

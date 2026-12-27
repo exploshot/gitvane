@@ -36,10 +36,12 @@ mod cli_session_files;
 mod run_value_redaction;
 pub use cli_session_files::place_cli_session;
 mod host_launch;
+mod host_mcp;
 pub use host_launch::{
     HostCliLocations, HostKeyLease, HostKeyLeaseOpener, HostKeyRunCredential, PreparedLaneLaunch,
     host_cli_environment, host_cli_locations_for, host_executable, locate_host_cli,
 };
+pub use host_mcp::{HostMcpEndpoint, HostMcpServer, add_host_mcp_servers, host_server_environment};
 mod host_bundle_reader;
 mod host_relay;
 pub use host_relay::{HostRelayListener, run_host_relay_helper};

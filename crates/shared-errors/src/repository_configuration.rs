@@ -20,6 +20,8 @@ pub enum RepositoryConfigurationRejection {
     McpWildcardRejected,
     #[error("repository configuration field '{field}' may not hold a secret")]
     SecretValue { field: &'static str },
+    #[error("environment variable '{name}' is not set, so the MCP server cannot start")]
+    UnsetVariable { name: String },
     #[error("rules and skills that are on may take {max_kib} KiB together; switch one off first")]
     AddedTextTooLarge { max_kib: usize },
 }

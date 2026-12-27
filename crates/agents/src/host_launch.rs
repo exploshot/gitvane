@@ -249,11 +249,12 @@ pub struct PreparedLaneLaunch {
     pub launch: LaneLaunch,
     pub relay: Option<HostRelayListener>,
     pub host_key: Option<HostKeyRunCredential>,
+    pub server_environment: Vec<(OsString, OsString)>,
 }
 
 impl PreparedLaneLaunch {
     pub fn guest(launch: LaneLaunch) -> Self {
-        Self { launch, relay: None, host_key: None }
+        Self { launch, relay: None, host_key: None, server_environment: Vec::new() }
     }
 
     pub fn command(&self) -> &GuestCommandSpec {

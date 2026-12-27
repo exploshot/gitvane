@@ -4,12 +4,13 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::repository_instructions;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{AgentRunError, AutomaticReviewRejection, Error, InvalidRequestSite, Result};
 use shared_types::DiffFile;
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunRequest, IsolationClass, MAX_COMPOSED_RUN_TEXT_BYTES, RunKind, RunState,
+    AgentRunId, AgentRunRequest, IsolationClass, MAX_AGENT_RUN_TEXT_BYTES, RunKind, RunState,
 };
 use shared_types::agent_tooling::{
     GitVaneTool, TOOL_TEXT_REDACTION, ToolPath, ToolText, redact_tool_text_credentials,
@@ -583,11 +584,17 @@ fn safe_text(text: &str, limit: usize) -> String {
         .collect()
 }
 
+fn prompt_room(store: &SqlStore, common: &Path, path: &str) -> Result<usize> {
+    let added = repository_instructions::added_bytes(store, common, Path::new(path))?;
+    Ok(MAX_AGENT_RUN_TEXT_BYTES.saturating_sub(added))
+}
+
 fn find_prompt(
     subject: &ReviewSubject,
     files: &[&str],
     strictness: ReviewStrictness,
     muted: &[FindingPattern],
+    room: usize,
 ) -> Option<String> {
     let paths: Vec<String> =
         files.iter().map(|path| safe_text(path, MAX_FILE_LIST_BYTES)).collect();
@@ -613,10 +620,10 @@ fn find_prompt(
         "changedFiles": paths,
     });
     prompt.push_str(&data.to_string());
-    (prompt.len() <= MAX_COMPOSED_RUN_TEXT_BYTES).then_some(prompt)
+    (prompt.len() <= room).then_some(prompt)
 }
 
-fn disprove_prompt(candidates: &mut Vec<ReviewFinding>) -> String {
+fn disprove_prompt(candidates: &mut Vec<ReviewFinding>, room: usize) -> String {
     loop {
         let notes: Vec<_> = candidates
             .iter()
@@ -633,7 +640,7 @@ fn disprove_prompt(candidates: &mut Vec<ReviewFinding>) -> String {
             })
             .collect();
         let prompt = format!("{DISPROVE_INSTRUCTIONS}\n{}", serde_json::json!({ "notes": notes }));
-        if prompt.len() <= MAX_COMPOSED_RUN_TEXT_BYTES || candidates.pop().is_none() {
+        if prompt.len() <= room || candidates.pop().is_none() {
             return prompt;
         }
     }
@@ -820,7 +827,7 @@ fn next_step(
     if candidates.is_empty() {
         return Ok(NextStep::Ready(carried.kept));
     }
-    let prompt = disprove_prompt(&mut candidates);
+    let prompt = disprove_prompt(&mut candidates, prompt_room(store, common, path)?);
     Ok(NextStep::Disprove { base_oid: scope.base_oid, candidates, prompt })
 }
 
@@ -927,7 +934,8 @@ fn planned_review(
         planned.candidate.findings = carried.kept;
         return Ok(planned);
     }
-    let Some(prompt) = find_prompt(subject, &files, settings.strictness, &row.muted) else {
+    let room = prompt_room(store, common, path)?;
+    let Some(prompt) = find_prompt(subject, &files, settings.strictness, &row.muted, room) else {
         planned.candidate.state = AutomaticReviewState::Skipped(ReviewSkip::ChangeTooLarge);
         return Ok(planned);
     };

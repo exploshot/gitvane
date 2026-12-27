@@ -24,4 +24,6 @@ pub enum RepositoryConfigurationRejection {
     UnsetVariable { name: String },
     #[error("rules and skills that are on may take {max_kib} KiB together; switch one off first")]
     AddedTextTooLarge { max_kib: usize },
+    #[error("the task does not fit in {max_kib} KiB with the rules and skills; switch one off")]
+    NoRoomForAddedText { max_kib: usize },
 }

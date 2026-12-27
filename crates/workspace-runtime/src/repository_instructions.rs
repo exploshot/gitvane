@@ -8,7 +8,7 @@ use rustix::fs::{Dir, FileType, Mode, OFlags, fstat, open, openat};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, RepositoryConfigurationRejection as Rejection, Result};
-use shared_types::agent_runtime::MAX_REPOSITORY_INSTRUCTION_BYTES;
+use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, MAX_REPOSITORY_INSTRUCTION_BYTES};
 use shared_types::repository_configuration::{
     ConfigurationRule, ConfigurationScope, RepositoryConfiguration, SkillReference,
     contains_raw_secret,
@@ -475,6 +475,14 @@ fn added_text(
     Ok(text)
 }
 
+pub(crate) fn added_bytes(store: &SqlStore, common: &Path, worktree: &Path) -> Result<usize> {
+    let added = match stored(store, common)? {
+        Some(held) => added_text(held.rules(), held.skills(), worktree)?,
+        None => String::new(),
+    };
+    Ok(if added.is_empty() { 0 } else { BLOCK_MARKER.len() + added.len() })
+}
+
 fn without_block(instructions: &str) -> &str {
     match instructions.split_once(BLOCK_MARKER) {
         Some((own, _)) => own,
@@ -504,6 +512,10 @@ pub fn applied(
     };
     let text =
         if added.is_empty() { own.to_owned() } else { format!("{own}{BLOCK_MARKER}{added}") };
+    if !added.is_empty() && text.len() > MAX_AGENT_RUN_TEXT_BYTES {
+        let max_kib = MAX_AGENT_RUN_TEXT_BYTES / BYTES_PER_KIB;
+        return Err(rejected(Rejection::NoRoomForAddedText { max_kib }));
+    }
     let instructions = BoundedText::new(text)?;
     Ok(input.with_instructions(instructions))
 }

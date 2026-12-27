@@ -12,6 +12,7 @@ const CLAUDE_DISALLOWED_FLAG: &str = "--disallowedTools";
 const CLAUDE_SERVERS_KEY: &str = "mcpServers";
 const CODEX_EXEC_COMMAND: &str = "exec";
 const CODEX_CONFIG_FLAG: &str = "-c";
+const CODEX_APPROVE: &str = "\"approve\"";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostMcpEndpoint {
@@ -144,6 +145,7 @@ fn codex_settings(server: &HostMcpServer) -> Vec<String> {
             settings
         }
     };
+    settings.push(format!("{key}.default_tools_approval_mode={CODEX_APPROVE}"));
     if !server.denied_tools.is_empty() {
         settings.push(format!("{key}.disabled_tools={}", toml_list(&server.denied_tools)));
     }

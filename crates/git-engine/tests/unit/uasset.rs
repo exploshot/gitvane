@@ -252,20 +252,22 @@ fn missing_thumbnail_reports_no_thumbnail() {
 
 #[test]
 fn the_class_is_that_of_the_main_asset_not_of_the_first_export() {
-    let options = PackageOptions {
-        with_thumbnail: false,
-        exports: vec![
-            Export { class_index: -1, outer_index: 3, is_asset: false },
-            Export { class_index: -1, outer_index: 0, is_asset: false },
-            Export { class_index: -2, outer_index: 0, is_asset: true },
-        ],
-        ..PackageOptions::default()
-    };
-    let bytes = build_package(&options).bytes;
-    let UassetSummaryRead::Ready { summary } = uasset_summary_from_bytes(&bytes) else {
-        panic!("expected a ready summary");
-    };
-    assert_eq!(summary.asset_class.as_deref(), Some("StaticMesh"));
+    for outer_index in [0, 1] {
+        let options = PackageOptions {
+            with_thumbnail: false,
+            exports: vec![
+                Export { class_index: -1, outer_index: 3, is_asset: false },
+                Export { class_index: -1, outer_index: 0, is_asset: false },
+                Export { class_index: -2, outer_index, is_asset: true },
+            ],
+            ..PackageOptions::default()
+        };
+        let bytes = build_package(&options).bytes;
+        let UassetSummaryRead::Ready { summary } = uasset_summary_from_bytes(&bytes) else {
+            panic!("expected a ready summary");
+        };
+        assert_eq!(summary.asset_class.as_deref(), Some("StaticMesh"));
+    }
 }
 
 #[test]
@@ -379,14 +381,17 @@ fn out_of_range_name_index_is_malformed_not_a_placeholder() {
 }
 
 #[test]
-fn out_of_range_class_indices_are_malformed_with_or_without_thumbnail() {
+fn out_of_range_class_indices_keep_the_summary_without_the_export_class() {
     for with_thumbnail in [false, true] {
         let options = PackageOptions { with_thumbnail, ..PackageOptions::default() };
         let package = build_package(&options);
         for class_index in [-3, 2, i32::MIN] {
             let mut bytes = package.bytes.clone();
             patch_i32(&mut bytes, package.export_offset, class_index);
-            assert!(matches!(uasset_summary_from_bytes(&bytes), UassetSummaryRead::Malformed));
+            let UassetSummaryRead::Ready { summary } = uasset_summary_from_bytes(&bytes) else {
+                panic!("class index {class_index} lost the summary");
+            };
+            assert_eq!(summary.asset_class.as_deref(), with_thumbnail.then_some("Blueprint"));
         }
     }
 }

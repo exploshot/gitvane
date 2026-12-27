@@ -343,19 +343,16 @@ fn parse_summary(bytes: &[u8]) -> Option<UassetSummaryRead> {
     }
     let imported_packages = imported_packages.into_iter().collect::<Vec<_>>();
     let (thumbnail_class, thumbnail) = read_thumbnail(bytes, thumbnail_table_offset)?;
-    let export_class = if export_count > 0 {
-        resolve_export_class(
-            bytes,
-            usize::try_from(export_offset).ok()?,
-            export_count,
-            versions,
-            &imports,
-            &name_table,
-            &mut budget,
-        )?
-    } else {
-        None
-    };
+    let export_class = resolve_export_class(
+        bytes,
+        usize::try_from(export_offset).ok()?,
+        export_count,
+        versions,
+        &imports,
+        &name_table,
+        &mut budget,
+    )
+    .flatten();
     let asset_class = thumbnail_class.or(export_class);
 
     Some(UassetSummaryRead::Ready {
@@ -460,14 +457,13 @@ fn resolve_export_class(
     let mut main_class = None;
     for _ in 0..export_count {
         let export = read_export_entry(&mut cursor, versions)?;
-        if !export.is_top_level {
-            continue;
-        }
         if export.is_asset {
             main_class = Some(export.class_index);
             break;
         }
-        main_class.get_or_insert(export.class_index);
+        if export.is_top_level {
+            main_class.get_or_insert(export.class_index);
+        }
     }
     let Some(class_index) = main_class else {
         return Some(None);

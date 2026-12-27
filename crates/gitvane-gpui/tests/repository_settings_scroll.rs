@@ -77,7 +77,8 @@ fn only_the_settings_page_scrolls_under_a_fixed_header_and_tab_list() {
 fn only_the_application_settings_page_scrolls() {
     let root = tempfile::tempdir().expect("directory");
     let base = root.path().canonicalize().expect("canonical root");
-    init_repository(&base);
+    let repository = init_repository(&base);
+    commit_files(&repository, &[("alpha.txt".to_owned(), "one\n".to_owned())], "tracked");
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
     let (shell, _, window) = mount(&mut cx, &tokio, &base);

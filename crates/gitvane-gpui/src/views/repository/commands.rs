@@ -93,7 +93,7 @@ impl RepositoryView {
         };
         let fetching = self.runtime.automatic_fetch(self.path.clone(), request);
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
-        let target = self.fetch_remote_target(&key.0, &key.1);
+        let target = self.fetch_remote_target(&key.0, &key.1, cx);
         let id = jobs.update(cx, |jobs, cx| jobs.start_routine(copy::JOB_AUTOMATIC_FETCHING, cx));
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let (result, warning) = match fetching.await {

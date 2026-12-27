@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use gpui::{App, AsyncApp, Context, Entity};
+use gpui::{App, AsyncApp, Context, Entity, WeakEntity};
 use shared_errors::{AutomaticFetchQuestion, AutomaticFetchRefusal, Error};
 use shared_types::automatic_fetch::AutomaticFetchChoice;
 
@@ -8,7 +8,8 @@ use super::RepositoryView;
 use crate::copy;
 use crate::jobs::is_superseded;
 use crate::messages::{
-    MessageCentre, MessageSeverity, ToastAction, automatic_fetch_key, deliver_from_task,
+    MessageCentre, MessageSeverity, ToastAction, automatic_fetch_key, automatic_fetch_pause,
+    deliver_from_task,
 };
 use crate::model::FetchHistory;
 use crate::runtime::RepositoryRuntime;
@@ -20,6 +21,7 @@ pub(super) struct FetchRemote {
     pub(super) path: PathBuf,
     pub(super) common: PathBuf,
     pub(super) remote: String,
+    pub(super) view: WeakEntity<RepositoryView>,
 }
 
 impl FetchRemote {
@@ -33,11 +35,26 @@ impl FetchRemote {
                 let detail = Some(error.to_string());
                 messages.push_severity(MessageSeverity::Info, summary, detail, None, cx)
             }),
-            _ => self.messages.update(cx, |messages, cx| {
-                let summary = copy::automatic_fetch_paused(&repository, &self.remote);
-                messages.push(summary, Some(error.to_string()), cx)
-            }),
+            _ => {
+                let (reason, hand_fetch_helps) = automatic_fetch_pause(error);
+                let summary = copy::automatic_fetch_paused(&repository, &self.remote, reason);
+                let retry = hand_fetch_helps.then(|| self.fetch_now());
+                let detail = Some(error.to_string());
+                self.messages.update(cx, |messages, cx| {
+                    let severity = MessageSeverity::Error;
+                    messages.push_severity(severity, summary, detail, retry, cx)
+                })
+            }
         }
+    }
+
+    fn fetch_now(&self) -> ToastAction {
+        let (view, remote) = (self.view.clone(), self.remote.clone());
+        ToastAction::new(copy::FETCH_NOW, move |_, cx| {
+            if let Some(view) = view.upgrade() {
+                view.update(cx, |view, cx| view.fetch_remotes(vec![remote.clone()], cx));
+            }
+        })
     }
 
     fn ask(self, question: &AutomaticFetchQuestion, cx: &mut App) {
@@ -81,8 +98,14 @@ impl FetchRemote {
 }
 
 impl RepositoryView {
-    pub(super) fn fetch_remote_target(&self, common: &Path, remote: &str) -> FetchRemote {
+    pub(super) fn fetch_remote_target(
+        &self,
+        common: &Path,
+        remote: &str,
+        cx: &Context<Self>,
+    ) -> FetchRemote {
         FetchRemote {
+            view: cx.weak_entity(),
             runtime: self.runtime.clone(),
             messages: self.messages.clone(),
             path: self.path.clone(),
@@ -102,7 +125,7 @@ impl RepositoryView {
             None => self.fetch_choices.remove(remote),
         };
         self.show_fetch_choices();
-        self.fetch_remote_target(&common, remote).choose(choice, cx);
+        self.fetch_remote_target(&common, remote, cx).choose(choice, cx);
         cx.notify();
     }
 

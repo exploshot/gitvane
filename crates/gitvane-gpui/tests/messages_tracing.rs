@@ -114,3 +114,49 @@ fn a_toast_button_may_change_the_messages_it_belongs_to() {
     click(window, toast_action_selector(id));
     assert!(messages.read_with(window, |messages, _| messages.entries().is_empty()));
 }
+
+#[test]
+fn a_paused_automatic_fetch_offers_the_fetch_itself() {
+    use crate::{git_fixture::git, repository_mount};
+    use gitvane_gpui::copy;
+    use gitvane_gpui::model::FetchHistory;
+    use std::io::{Read, Write};
+
+    let server = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+    let address = format!("http://{}/absent.git", server.local_addr().expect("address"));
+    std::thread::spawn(move || {
+        for mut stream in server.incoming().flatten() {
+            let mut request = [0_u8; 4096];
+            if stream.read(&mut request).is_ok() {
+                stream
+                    .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                    .expect("response");
+            }
+        }
+    });
+    let directory = tempfile::tempdir().expect("directory");
+    let root = directory.path().canonicalize().expect("canonical root");
+    let repository = repository_mount::init_repository(&root);
+    repository_mount::commit_files(&repository, &[("a.txt".into(), "a\n".into())], "first");
+    git(&repository, &["remote", "add", "origin", &address]);
+    let tokio = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (shell, _, window, messages) =
+        repository_mount::mount_with_messages(&mut cx, &tokio, &root);
+    let view = shell
+        .read_with(&*window, |shell, _| shell.repository_view().cloned())
+        .expect("repository view");
+    let common = repository.join(".git");
+    let key = (common, "origin".to_owned());
+    view.update(window, |view, cx| {
+        cx.default_global::<FetchHistory>().0.entry(key.clone()).or_default().consented = true;
+        view.start_automatic_fetch(key.clone(), false, cx);
+    });
+    repository_mount::wait_until(window, "no way to fetch by hand was offered", |window| {
+        messages.read_with(&*window, |messages, _| {
+            messages.entries().iter().any(|entry| {
+                entry.action.as_ref().is_some_and(|action| action.label() == copy::FETCH_NOW)
+            })
+        })
+    });
+}

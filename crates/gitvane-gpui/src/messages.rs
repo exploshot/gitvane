@@ -260,6 +260,16 @@ fn next_step_reason(error: &Error) -> Option<&'static str> {
     }
 }
 
+pub(crate) fn automatic_fetch_pause(error: &Error) -> (Option<&'static str>, bool) {
+    match root_cause(error) {
+        Error::RemoteTransport { reason } => (Some(*reason), true),
+        cause @ Error::Git { operation, .. } if *operation == SSH_HOST_KEY_OPERATION => {
+            (next_step_reason(cause), false)
+        }
+        cause => (next_step_reason(cause), true),
+    }
+}
+
 pub struct CommandFailure {
     pub summary: String,
     pub note: String,

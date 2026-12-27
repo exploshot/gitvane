@@ -21,6 +21,7 @@ const RELEASE_HOST: &str = "github.com";
 const RELEASE_PATH_PREFIX: &str = "/exploshot/gitvane/";
 const HTTPS_SCHEME: &str = "https";
 const NIX_STORE: &str = "/nix/store";
+const PACKAGE_PROGRAMS: &str = "/usr/bin";
 const DISK_IMAGE_SUFFIX: &str = ".dmg";
 const DEBIAN_SUFFIX: &str = ".deb";
 const MAX_NOTE_CHARS: usize = 32 * 1024;
@@ -156,7 +157,12 @@ fn update_way(release: &AppRelease, installation: &Installation) -> Option<Updat
     }
     let download = match installation.platform {
         Platform::MacOs => asset_address(release, DISK_IMAGE_SUFFIX).map(UpdateWay::DiskImage),
-        Platform::Linux => asset_address(release, DEBIAN_SUFFIX).map(UpdateWay::DebianPackage),
+        Platform::Linux
+            if installation.executable.parent() == Some(Path::new(PACKAGE_PROGRAMS)) =>
+        {
+            asset_address(release, DEBIAN_SUFFIX).map(UpdateWay::DebianPackage)
+        }
+        Platform::Linux => None,
     };
     download.or_else(|| release_address(&release.html_url).map(UpdateWay::ReleasePage))
 }

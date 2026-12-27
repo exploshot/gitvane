@@ -8,7 +8,7 @@ Desktop exports need a clean working tree so they can record the source commit.
 
 | Command | Target | Output |
 | --- | --- | --- |
-| `make gpui-bundle GPUI_BUNDLE_TARGET=linux` | x86_64 Linux | `dist/gpui-bundle-linux/gitvane_<version>_amd64.deb` |
+| `make gpui-bundle GPUI_BUNDLE_TARGET=linux` | x86_64 Linux | `dist/gpui-bundle-linux/`: `gitvane_<version>_amd64.deb`, `gitvane-linux-x86_64.tar.gz`, `gitvane-cli-linux-x86_64.tar.gz` |
 | `make gpui-bundle GPUI_BUNDLE_TARGET=macos` | Apple silicon, macOS 13.0 or later | `dist/gpui-bundle-macos/GitVane.dmg` |
 
 Each output directory includes `SHA256SUMS` and `source-revision.txt`. Verify
@@ -23,26 +23,53 @@ filters and credential helpers may.
 
 ### Linux
 
-The package is built and its installation checked in Ubuntu 24.04. Install the
-local `.deb` with your package manager, for example from its output directory:
+| Distribution | File | Install |
+| --- | --- | --- |
+| Debian, Ubuntu | `gitvane_<version>_amd64.deb` | `sudo apt install ./gitvane_*_amd64.deb` |
+| Arch, Fedora, openSUSE | `gitvane-linux-x86_64.tar.gz` | packages below, then `tar -xzf gitvane-linux-x86_64.tar.gz -C ~/.local` |
+| NixOS | none | `nix profile install github:exploshot/gitvane#gitvane-gpui` |
+| any, `gv` only | `gitvane-cli-linux-x86_64.tar.gz` | `tar -xzf gitvane-cli-linux-x86_64.tar.gz -C ~/.local` |
+
+Check the download first, in the folder where you saved it and `SHA256SUMS`:
 
 ```sh
-sudo apt install ./gitvane_*_amd64.deb
+sha256sum -c --ignore-missing SHA256SUMS
 ```
 
-All test versions of `0.1.0` carry the package version `0.1.0`. If `apt` says that
-the newest version is already installed, add `--reinstall`.
+Packages for the archive with the app:
+
+```sh
+# Arch
+sudo pacman -Syu --needed ca-certificates openssh xdg-utils fontconfig freetype2 libxkbcommon libxkbcommon-x11 wayland vulkan-icd-loader libx11 libxcb libglvnd
+# Fedora
+sudo dnf install ca-certificates openssh-clients xdg-utils fontconfig freetype libxkbcommon libxkbcommon-x11 libwayland-client vulkan-loader libX11-xcb libxcb libglvnd-egl libglvnd-glx
+# openSUSE, names not tested
+sudo zypper install ca-certificates openssh-clients xdg-utils fontconfig libfreetype6 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libvulkan1 libX11-xcb1 libxcb1 libglvnd
+```
+
+The app is built on Debian 12, so it needs glibc 2.36 or newer;
+`share/doc/gitvane/system-requirements.txt` in the archive states the exact
+version and the linked libraries of that build. `gv` is statically linked.
+
+The `.deb` is built and its installation checked in Ubuntu 24.04, the app
+archive in Fedora and the `gv` archive in Alpine. All test versions of `0.1.0`
+carry the package version `0.1.0`. If `apt` says that the newest version is
+already installed, add `--reinstall`. The package conflicts with the Debian
+package `gv`, a PostScript viewer; `apt` removes it when you install.
 
 A graphical X11 or Wayland session is needed. Provider tokens use the `keyring`
 crate's Secret Service backend. Configure a Secret Service on the session D-Bus,
 such as `gnome-keyring`, and unlock its keyring before signing in. Session setup
 has to be checked on the target machine.
 
-The package installs the app, desktop entry, icons and AppArmor profile from
-`packaging/linux/`. Its post-install script attempts to load the profile when
-AppArmor is enabled and `apparmor_parser` is available. A profile load failure
-does not abort installation. The package does not include `gv` or daemon bundles;
-build those separately if needed.
+The package installs the app, `gv`, `gitvane-structural-helper`, desktop entry,
+icons and the AppArmor profile from `packaging/linux/`. Its post-install script
+attempts to load the profile when AppArmor is enabled and `apparmor_parser` is
+available. A profile load failure does not abort installation. The profile is
+attached to no program, so it confines neither the app nor `gv`.
+
+The `.deb` and the archives do not bring the virtual machine programs yet, so
+agents in a virtual machine do not run from them.
 
 ### macOS
 

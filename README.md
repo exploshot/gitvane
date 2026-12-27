@@ -12,7 +12,7 @@ GitVane is pre-release: the packages are `0.1.0` beta versions. Test builds are 
 
 - Windows: no build.
 - macOS: Apple silicon only, and the app is not signed by Apple (see below).
-- Linux: the package is an x86_64 Debian `.deb` without `gv`; there is no AppImage.
+- Linux: x86_64 only, as a Debian `.deb` or a `.tar.gz`; there is no AppImage and no distribution repository.
 - Updates: only macOS installs them from the app. Releases are not signed yet.
 - Git LFS with a custom transfer program, SSH-only transfer or a Negotiate or NTLM sign-in works only through your own `pre-push` hook that calls `git lfs`.
 - Hosted sign-in and remote repositories over SSH are not yet checked against every host in a release test.
@@ -47,23 +47,72 @@ The app carries the `gv` command line tool. **Settings**, **About and storage**,
 
 ### Linux
 
-Requires x86_64, a graphical session and a Secret Service on the session D-Bus (for example `gnome-keyring`) for stored sign-in tokens. Tested on Ubuntu 24.04.
+The app requires x86_64, glibc 2.36 or newer, a graphical session and a Secret Service on the session D-Bus (for example `gnome-keyring`) for stored sign-in tokens. `gv` alone runs on every x86_64 Linux.
+
+Download the file for your distribution and `SHA256SUMS` from the newest entry on the [releases page](https://github.com/exploshot/gitvane/releases) into one folder, then run the commands there.
+
+The `.deb` and the archives do not bring the virtual machine programs yet, so agents in a virtual machine do not run from them.
+
+#### Debian and Ubuntu
 
 ```sh
+sha256sum -c --ignore-missing SHA256SUMS
 sudo apt install ./gitvane_*_amd64.deb
 ```
 
-Add `--reinstall` if `apt` says that the same version is already installed.
+The package installs the app and `gv`. Add `--reinstall` if `apt` says that the same version is already installed. It conflicts with the package `gv`, a PostScript viewer, which `apt` removes; use the archive below to keep the viewer. Tested on Ubuntu 24.04.
+
+#### Arch
+
+```sh
+sudo pacman -Syu --needed ca-certificates openssh xdg-utils fontconfig freetype2 libxkbcommon libxkbcommon-x11 wayland vulkan-icd-loader libx11 libxcb libglvnd
+sha256sum -c --ignore-missing SHA256SUMS
+mkdir -p ~/.local && tar -xzf gitvane-linux-x86_64.tar.gz -C ~/.local
+```
+
+#### Fedora and openSUSE
+
+Fedora:
+
+```sh
+sudo dnf install ca-certificates openssh-clients xdg-utils fontconfig freetype libxkbcommon libxkbcommon-x11 libwayland-client vulkan-loader libX11-xcb libxcb libglvnd-egl libglvnd-glx
+```
+
+openSUSE (these package names are not tested):
+
+```sh
+sudo zypper install ca-certificates openssh-clients xdg-utils fontconfig libfreetype6 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libvulkan1 libX11-xcb1 libxcb1 libglvnd
+```
+
+Then:
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS
+mkdir -p ~/.local && tar -xzf gitvane-linux-x86_64.tar.gz -C ~/.local
+```
+
+The archive holds `bin/` and `share/`. For all users, unpack it with `sudo tar -xzf gitvane-linux-x86_64.tar.gz -C /usr/local`. `~/.local/bin` has to be on your `PATH`. A Vulkan driver for your graphics card is needed.
+
+#### Only `gv`
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS
+mkdir -p ~/.local && tar -xzf gitvane-cli-linux-x86_64.tar.gz -C ~/.local
+gv --version
+```
+
+`gv` is statically linked and needs no packages.
 
 ### NixOS and Nix
 
-The flake in this repository builds the desktop app on Linux. It needs Nix 2.27 or later with flakes enabled:
+The flake in this repository builds the desktop app and `gv` on Linux. It needs Nix 2.27 or later with flakes enabled:
 
 ```sh
 nix run github:exploshot/gitvane#gitvane-gpui
+nix profile install github:exploshot/gitvane#gitvane-gpui
 ```
 
-The first build takes a long time and a lot of disk space.
+The first command starts the app, the second installs it together with `gv`. The first build takes a long time and a lot of disk space. The `gv` archive above also works on NixOS.
 
 ### Updates
 
@@ -72,7 +121,7 @@ A release build asks GitHub for the public release list shortly after start and 
 Choose stable or beta in the settings, or with `gv version --channel stable` or `--channel beta`. Beta also offers pre-releases. A lower version is never offered.
 
 - **macOS:** **Install and restart** downloads the new version over HTTPS, checks it against `SHA256SUMS`, replaces the app and starts it again. It keeps the previous app and copies your GitVane settings and records first. The release is not signed yet, so macOS does not check the update itself and asks for keychain access again. The app has to be in a folder you may change, such as `Applications`.
-- **Linux, NixOS and Nix:** GitVane only tells you. Install the new package over the old one, or run the Nix command it shows.
+- **Linux, NixOS and Nix:** GitVane only tells you. Install the new `.deb` over the old one, unpack the new archive over the old one from the release page, or run the Nix command it shows.
 
 A newer version may upgrade GitVane's data folder. An older one cannot open it afterwards.
 

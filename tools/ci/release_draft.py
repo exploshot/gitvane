@@ -8,7 +8,8 @@ TAG = re.compile(r'v(\d+\.\d+\.\d+)(-(?:beta|rc)\.[1-9]\d*)?')
 NOTARIZED = 'notarized'
 SIGNING_STATES = ('adhoc', 'signed', NOTARIZED)
 CHECKSUM_TEXT = '''Compare the download with `SHA256SUMS` before you open it:
-`shasum -a 256 GitVane.dmg` on macOS, `sha256sum *.deb` on Linux.
+`shasum -a 256 -c --ignore-missing SHA256SUMS` on macOS,
+`sha256sum -c --ignore-missing SHA256SUMS` on Linux.
 '''
 INSTALL_TEXT = 'On macOS: open `GitVane.dmg`, drag `GitVane.app` to Applications and start it.\n'
 TEST_VERSION_TEXT = 'This is a test version. It can contain errors; please report them.\n'

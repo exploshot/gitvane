@@ -26,6 +26,7 @@ fn host(cx: &mut TestAppContext) -> &mut VisualTestContext {
 
 fn card_width(window: &mut VisualTestContext) -> Option<f32> {
     support::redraw(window);
+    support::redraw(window);
     support::bounds(window, info_card_id(HINT_ID).to_string())
         .map(|card| f32::from(card.size.width))
 }

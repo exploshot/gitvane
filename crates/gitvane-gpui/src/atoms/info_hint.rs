@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{
-    App, Div, ElementId, FocusHandle, FontWeight, KeyDownEvent, Role, SharedString, Subscription,
-    Window, anchored, deferred, div, px, rgb,
+    App, Div, ElementId, FocusHandle, FontWeight, HoverListenerMode, KeyDownEvent, Role,
+    SharedString, Subscription, Window, anchored, deferred, div, px, rgb,
 };
 
 use crate::atoms::{
@@ -16,43 +16,35 @@ struct Holds {
     over_icon: bool,
     over_card: bool,
     pinned: bool,
-    dismissed: bool,
+    open: bool,
 }
 
 impl Holds {
-    fn open(self, focused: bool) -> bool {
-        let held = self.pinned || self.over_icon || self.over_card || focused;
-        held && !self.dismissed
-    }
-
-    fn hover(&mut self, on_card: bool, hovered: bool) {
+    fn hover(&mut self, on_card: bool, hovered: bool, focused: bool) {
         match on_card {
             true => self.over_card = hovered,
             false => self.over_icon = hovered,
         }
-        self.dismissed &= !hovered;
+        let held = self.pinned || self.over_icon || self.over_card || focused;
+        self.open = hovered || self.open && held;
     }
 
     fn press(&mut self) {
-        if self.pinned && !self.dismissed {
-            self.dismiss();
-        } else {
-            self.pinned = true;
-            self.dismissed = false;
-        }
+        self.pinned = !self.pinned;
+        self.open = self.pinned;
     }
 
     fn dismiss(&mut self) {
-        self.pinned = false;
         self.over_card = false;
-        self.dismissed = true;
+        self.pinned = false;
+        self.open = false;
     }
 }
 
 struct HintState {
     holds: Holds,
     focus: FocusHandle,
-    _left: Subscription,
+    _focus_changes: [Subscription; 2],
 }
 
 #[derive(IntoElement)]
@@ -75,14 +67,17 @@ impl RenderOnce for InfoHint {
         let id = self.id;
         let state = window.use_keyed_state(ElementId::from(id.clone()), cx, |window, cx| {
             let focus = cx.focus_handle().tab_stop(true);
+            let entered = cx.on_focus(&focus, window, |state: &mut HintState, _, cx| {
+                state.holds.open = true;
+                cx.notify();
+            });
             let left = cx.on_blur(&focus, window, |state: &mut HintState, _, cx| {
                 state.holds = Holds::default();
                 cx.notify();
             });
-            HintState { holds: Holds::default(), focus, _left: left }
+            HintState { holds: Holds::default(), focus, _focus_changes: [entered, left] }
         });
-        let (holds, focus) = (state.read(cx).holds, state.read(cx).focus.clone());
-        let open = holds.open(focus.is_focused(window));
+        let (open, focus) = (state.read(cx).holds.open, state.read(cx).focus.clone());
         let change = move |cx: &mut App, apply: &dyn Fn(&mut Holds)| {
             state.update(cx, |state, cx| {
                 apply(&mut state.holds);
@@ -90,6 +85,7 @@ impl RenderOnce for InfoHint {
             })
         };
         let (on_press, on_hover, on_escape) = (change.clone(), change.clone(), change.clone());
+        let (icon_focus, card_focus) = (focus.clone(), focus.clone());
         let body = div()
             .flex_none()
             .p(px(theme::SPACE_HAIRLINE_PX))
@@ -100,7 +96,11 @@ impl RenderOnce for InfoHint {
         let trigger = tab_reachable(pressable(body, id, press))
             .track_focus(&focus)
             .debug_selector(move || selector.to_string())
-            .on_hover(move |hovered, _, cx| on_hover(cx, &|holds| holds.hover(false, *hovered)))
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+            .on_hover(move |hovered, window, cx| {
+                let focused = icon_focus.is_focused(window);
+                on_hover(cx, &|holds| holds.hover(false, *hovered, focused))
+            })
             .on_key_down(move |event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == KEY_ESCAPE && open {
                     on_escape(cx, &Holds::dismiss);
@@ -117,7 +117,11 @@ impl RenderOnce for InfoHint {
                 .debug_selector(move || selector)
                 .occlude()
                 .pt(px(theme::SPACE_4_PX))
-                .on_hover(move |hovered, _, cx| on_hover(cx, &|holds| holds.hover(true, *hovered)))
+                .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+                .on_hover(move |hovered, window, cx| {
+                    let focused = card_focus.is_focused(window);
+                    on_hover(cx, &|holds| holds.hover(true, *hovered, focused))
+                })
                 .on_mouse_down_out(move |_, _, cx| {
                     on_out(cx, &|holds| {
                         if !holds.over_icon {

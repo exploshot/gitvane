@@ -117,6 +117,7 @@ super::enum_metadata! {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepositorySettingsRow {
+    pub about: &'static copy::About,
     pub label: String,
     pub detail: String,
     pub actions: Vec<(RepositorySettingsAction, &'static str)>,

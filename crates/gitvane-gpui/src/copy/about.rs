@@ -5,7 +5,7 @@ use workspace_runtime::tool_permissions::ToolGroup;
 
 use crate::model::{AccountField, AiHelpFormField, LayerField, ManagedPage, ModelField};
 
-pub type About = [&str; 3];
+pub type About = [&'static str; 3];
 
 const OFF: &str = "Off by default.";
 const ON: &str = "On by default.";

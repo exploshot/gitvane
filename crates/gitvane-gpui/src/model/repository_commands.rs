@@ -37,12 +37,13 @@ pub enum ToolbarSpace {
 }
 
 impl ToolbarSpace {
-    pub fn of_width(width_px: f32) -> Self {
+    pub fn of_width(width_px: f32, stopped: bool) -> Self {
+        let reserve = if stopped { theme::TOOLBAR_STATE_RESERVE_PX } else { 0.0 };
         if width_px < theme::TOOLBAR_NARROW_BELOW_PX {
             Self::Narrow
         } else if width_px < theme::TOOLBAR_SHORT_BELOW_PX {
             Self::Short
-        } else if width_px < theme::TOOLBAR_COMPACT_BELOW_PX {
+        } else if width_px < theme::TOOLBAR_COMPACT_BELOW_PX + reserve {
             Self::Compact
         } else {
             Self::Full
@@ -50,10 +51,18 @@ impl ToolbarSpace {
     }
 
     pub fn state_label_width_px(self) -> f32 {
-        if self == Self::Full {
-            theme::STATE_LABEL_MAX_WIDTH_PX
-        } else {
-            theme::STATE_LABEL_SHORT_WIDTH_PX
+        match self {
+            Self::Full => theme::STATE_LABEL_MAX_WIDTH_PX,
+            Self::Compact | Self::Short => theme::STATE_LABEL_SHORT_WIDTH_PX,
+            Self::Narrow => theme::STATE_LABEL_NARROW_WIDTH_PX,
+        }
+    }
+
+    pub fn switcher_label_width_px(self) -> f32 {
+        match self {
+            Self::Full | Self::Compact => theme::SWITCHER_LABEL_MAX_WIDTH_PX,
+            Self::Short => theme::SWITCHER_LABEL_SHORT_WIDTH_PX,
+            Self::Narrow => theme::SWITCHER_LABEL_NARROW_WIDTH_PX,
         }
     }
 }

@@ -35,8 +35,10 @@ impl Render for RepositoryView {
                 self.sync_history_job(cx);
             }
         }
-        let space = ToolbarSpace::of_width(f32::from(window.viewport_size().width));
-        self.open_row_menu = self.open_row_menu.filter(|id| compact || *id != VIEW_MENU_ID);
+        let width = f32::from(window.viewport_size().width);
+        let space = ToolbarSpace::of_width(width, self.operation_stopped());
+        self.open_row_menu =
+            self.open_row_menu.filter(|id| space > ToolbarSpace::Full || *id != VIEW_MENU_ID);
         let body = match &self.state {
             RepositoryState::Ready(_) => self.ready(window, cx),
             RepositoryState::Loading => repository_loading_body(self.open_preview_summary()),

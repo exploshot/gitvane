@@ -151,7 +151,7 @@ fn command_run_button(
     state.control(
         command_run_id(kind.slug()),
         glyph,
-        Some(SharedString::from(label)),
+        (state.space < ToolbarSpace::Narrow).then(|| SharedString::from(label)),
         match state.push_hint.as_deref().filter(|_| kind == CommandKind::Push) {
             Some(hint) => tooltip(&copy::with_hint(label, hint), Some(kind.shortcut_id()), state),
             None => tooltip(label, Some(kind.shortcut_id()), state),

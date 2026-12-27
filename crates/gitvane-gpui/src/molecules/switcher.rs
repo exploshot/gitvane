@@ -27,6 +27,7 @@ pub struct Switcher {
     pub id: SharedString,
     pub glyph: Option<IconName>,
     pub label: Option<SharedString>,
+    pub label_max_px: f32,
     pub tooltip: SharedString,
     pub accent: bool,
     pub badge: Option<usize>,
@@ -118,7 +119,7 @@ pub fn switcher_button(
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let palette = theme::palette();
-    let Switcher { id, glyph, label, tooltip, accent, badge } = switcher;
+    let Switcher { id, glyph, label, label_max_px, tooltip, accent, badge } = switcher;
     let enabled = on_click.is_some();
     let selector = id.clone();
     let name = match &label {
@@ -133,16 +134,13 @@ pub fn switcher_button(
                     .h(px(theme::sized(theme::CENTRE_TAB_HEIGHT_PX)))
                     .px(px(theme::SPACE_8_PX))
                     .rounded(px(theme::RADIUS_SM_PX))
+                    .overflow_hidden()
                     .text_size(px(theme::sized(theme::TYPE_ROW_PRIMARY_PX)))
                     .text_color(rgb(color))
                     .when(!accent, |item| item.font_weight(FontWeight::SEMIBOLD))
                     .children(glyph.map(|glyph| icon_sized(glyph, IconSize::Branch, color)))
                     .children(label.map(|label| {
-                        div()
-                            .min_w_0()
-                            .max_w(px(theme::SWITCHER_LABEL_MAX_WIDTH_PX))
-                            .truncate()
-                            .child(label)
+                        div().min_w_0().max_w(px(label_max_px)).truncate().child(label)
                     }))
                     .children(badge.map(|count| count_badge(count.to_string())))
                     .child(icon_sized(IconName::ChevronDown, IconSize::Chip, palette.text_muted)),

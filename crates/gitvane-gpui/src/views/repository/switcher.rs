@@ -51,7 +51,6 @@ impl RepositoryView {
             width_px,
             cx.listener(|this, _, _, cx| this.dismiss_switcher(cx)),
         )
-        .min_w_0()
     }
 
     fn switcher_click(
@@ -326,6 +325,7 @@ impl RepositoryView {
                 id,
                 glyph: Some(IconName::Server),
                 label: label.map(SharedString::from),
+                label_max_px: theme::SWITCHER_LABEL_MAX_WIDTH_PX,
                 tooltip: copy::REMOTES_SWITCHER_TOOLTIP.into(),
                 accent: false,
                 badge: None,

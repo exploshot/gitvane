@@ -3,15 +3,20 @@ use std::path::Path;
 use std::rc::Rc;
 
 use gitvane_gpui::element_ids::{
-    CONFLICT_LINE_PICKER_SECTION_SELECTOR, CONFLICT_OURS_ID, CONFLICT_PANE_OURS_SLUG,
-    CONFLICT_PANE_THEIRS_SLUG, CONFLICTS_LEAVE_MODAL_SELECTOR, CONFLICTS_PANEL_SELECTOR,
-    CONFLICTS_SUBMIT_ID, DISCARD_CANCEL_ID, DISCARD_CONFIRM_ID, OPERATION_CONFLICTS_SLUG,
-    OPERATION_CONTINUE_SLUG, REPOSITORY_TOOLBAR_SELECTOR, STATE_MENU_ID,
-    TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_FOOTER_TOGGLE_ID, conflict_hunk_line_id,
-    conflict_pick_lines_selector, operation_button_id,
+    BRANCH_SWITCHER_ID, CI_OPEN_ID, CONFLICT_LINE_PICKER_SECTION_SELECTOR, CONFLICT_OURS_ID,
+    CONFLICT_PANE_OURS_SLUG, CONFLICT_PANE_THEIRS_SLUG, CONFLICTS_LEAVE_MODAL_SELECTOR,
+    CONFLICTS_PANEL_SELECTOR, CONFLICTS_SUBMIT_ID, DEPENDENCIES_OPEN_ID, DISCARD_CANCEL_ID,
+    DISCARD_CONFIRM_ID, INSIGHTS_OPEN_ID, ISSUES_BUTTON_ID, OPERATION_CONFLICTS_SLUG,
+    OPERATION_CONTINUE_SLUG, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPOSITORY_REDO_ID,
+    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNDO_ID, SLUG_BRANCH_MENU,
+    SLUG_BRANCHES, SLUG_COMMIT, SLUG_NETWORK_MENU, SLUG_REFRESH, SLUG_SETTINGS, STACK_TOGGLE_ID,
+    STATE_MENU_ID, TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_FOOTER_TOGGLE_ID, VIEW_HISTORY_ID,
+    VIEW_MENU_ID, command_options_id, command_run_id, conflict_hunk_line_id,
+    conflict_pick_lines_selector, operation_button_id, toolbar_action_id,
 };
 use gitvane_gpui::model::{
-    ConflictScope, ConflictSide, ConflictsModel, HunkChoice, OperationRefusal, PaneText,
+    CommandKind, ConflictScope, ConflictSide, ConflictsModel, HunkChoice, OperationRefusal,
+    PaneText,
 };
 use gitvane_gpui::quit::QuitApplication;
 use gitvane_gpui::shortcuts::CloseTab;
@@ -189,17 +194,20 @@ fn mount_with_a_conflicting_line<'a>(
 }
 
 fn stop_a_merge_on_a_conflict(root: &Path, branch: &str, ours_line: &str, theirs_line: &str) {
-    let repository = repository_mount::init_repository(root);
+    stop_a_merge_in(&repository_mount::init_repository(root), branch, ours_line, theirs_line);
+}
+
+fn stop_a_merge_in(repository: &Path, branch: &str, ours_line: &str, theirs_line: &str) {
     let write = |body: &str| {
         let files = [(CONFLICTED_FILE.to_owned(), format!("{body}\n{}", "same\n".repeat(200)))];
-        repository_mount::commit_files(&repository, &files, "line");
+        repository_mount::commit_files(repository, &files, "line");
     };
     write("base");
-    git_fixture::git(&repository, &["checkout", "--quiet", "-b", branch]);
+    git_fixture::git(repository, &["checkout", "--quiet", "-b", branch]);
     write(theirs_line);
-    git_fixture::git(&repository, &["checkout", "--quiet", "-"]);
+    git_fixture::git(repository, &["checkout", "--quiet", "-"]);
     write(ours_line);
-    let merge = test_support::isolated_git_command(&repository)
+    let merge = test_support::isolated_git_command(repository)
         .args(["merge", branch])
         .output()
         .expect("merge");
@@ -394,34 +402,105 @@ fn a_pick_refuses_a_border_crossing_edit_and_keeps_other_block_edits() {
 }
 
 #[test]
-fn a_stopped_operation_keeps_one_toolbar_row_with_continue_inside_the_window() {
-    const WIDE_WIDTH_PX: f32 = 1280.0;
+fn every_toolbar_control_stays_inside_the_window_beside_long_names() {
     const HEIGHT_PX: f32 = 900.0;
-    const LONG_BRANCH_NAME: &str = "a-very-long-topic-branch-name-that-does-not-fit-the-column";
+    const MIDDLE_WIDTH_PX: f32 = 1280.0;
+    const WIDE_WIDTH_PX: f32 = 1920.0;
+    const LONG_DIRECTORY: &str = "a-repository-name-that-is-forty-long-abc";
+    const LONG_BRANCH: &str = "a-current-branch-name-forty-characters-x";
 
-    let root = tempfile::tempdir().expect("root");
-    let tokio = Runtime::new().expect("tokio runtime");
-    let mut cx = TestAppContext::single();
-    cx.executor().allow_parking();
-    stop_a_merge_on_a_conflict(root.path(), LONG_BRANCH_NAME, "ours", "theirs");
-    let (_shell, _, window) = repository_mount::mount(&mut cx, &tokio, root.path());
-    let forward = operation_button_id(OPERATION_CONTINUE_SLUG).to_string();
-    repository_mount::wait_until(window, "Continue never rendered", |window| {
-        support::bounds(window, forward.clone()).is_some()
-    });
+    let widths = [WINDOW_MIN_WIDTH_PX, MIDDLE_WIDTH_PX, WIDE_WIDTH_PX];
+    let mut checked = 0;
+    for stopped in [false, true] {
+        let root = tempfile::tempdir().expect("root");
+        let tokio = Runtime::new().expect("tokio runtime");
+        let mut cx = TestAppContext::single();
+        cx.executor().allow_parking();
+        let repository = repository_mount::init_repository_named(root.path(), LONG_DIRECTORY);
+        git_fixture::git(&repository, &["checkout", "--quiet", "-b", LONG_BRANCH]);
+        if stopped {
+            stop_a_merge_in(&repository, "theirs", "ours", "theirs");
+        } else {
+            let files = [(CONFLICTED_FILE.to_owned(), "line".to_owned())];
+            repository_mount::commit_files(&repository, &files, "line");
+        }
+        let (_shell, window) =
+            repository_mount::mount_directory(&mut cx, &tokio, root.path(), LONG_DIRECTORY);
+        let ready = if stopped {
+            operation_button_id(OPERATION_CONTINUE_SLUG).to_string()
+        } else {
+            REMOTES_SWITCHER_ID.to_owned()
+        };
+        repository_mount::wait_until(window, "the toolbar never settled", |window| {
+            support::bounds(window, ready.clone()).is_some()
+        });
 
-    for width in [WIDE_WIDTH_PX, WINDOW_MIN_WIDTH_PX] {
-        window.simulate_resize(size(px(width), px(HEIGHT_PX)));
-        support::redraw(window);
-        let row = support::bounds(window, REPOSITORY_TOOLBAR_SELECTOR.to_owned()).expect("row");
-        let button = support::bounds(window, forward.clone()).expect("Continue");
-
-        assert_eq!(row.size.height, px(CONTROL_H_LG_PX), "height at {width}");
-        assert!(
-            button.left() >= row.left() && button.right() <= row.right().min(px(width)),
-            "Continue {button:?} leaves the row {row:?} at {width}"
-        );
+        for width in widths {
+            window.simulate_resize(size(px(width), px(HEIGHT_PX)));
+            support::redraw(window);
+            let row = support::bounds(window, REPOSITORY_TOOLBAR_SELECTOR.to_owned()).expect("row");
+            assert_eq!(row.size.height, px(CONTROL_H_LG_PX), "height at {width}");
+            let full = width == WIDE_WIDTH_PX && !stopped;
+            let narrow = width == WINDOW_MIN_WIDTH_PX;
+            let shown: Vec<_> = toolbar_controls(full, stopped, narrow)
+                .into_iter()
+                .map(|id| {
+                    let found = support::bounds(window, id.clone());
+                    (found.unwrap_or_else(|| panic!("{id} missing at {width}")), id)
+                })
+                .collect();
+            for (index, (bounds, id)) in shown.iter().enumerate() {
+                assert!(
+                    bounds.left() >= row.left() && bounds.right() <= row.right().min(px(width)),
+                    "{id} {bounds:?} leaves the row {row:?} at {width}"
+                );
+                for (other, other_id) in &shown[index + 1..] {
+                    assert!(
+                        bounds.right() <= other.left() || other.right() <= bounds.left(),
+                        "{id} {bounds:?} overlaps {other_id} {other:?} at {width}"
+                    );
+                }
+            }
+            checked += shown.len();
+        }
     }
+    assert_eq!(checked, 14 + 14 + 23 + 14 + 16 + 16);
+}
+
+fn toolbar_controls(full: bool, stopped: bool, narrow: bool) -> Vec<String> {
+    let mut ids: Vec<String> = [REPOSITORY_SWITCHER_ID, BRANCH_SWITCHER_ID, REMOTES_SWITCHER_ID]
+        .map(str::to_owned)
+        .to_vec();
+    let actions = [SLUG_REFRESH, SLUG_COMMIT, SLUG_BRANCHES, SLUG_BRANCH_MENU, SLUG_SETTINGS];
+    ids.extend(actions.map(|slug| toolbar_action_id(slug).to_string()));
+    if full {
+        let views = [
+            VIEW_HISTORY_ID,
+            REPO_PR_OPEN_ID,
+            STACK_TOGGLE_ID,
+            CI_OPEN_ID,
+            ISSUES_BUTTON_ID,
+            INSIGHTS_OPEN_ID,
+            DEPENDENCIES_OPEN_ID,
+        ];
+        ids.extend(views.map(str::to_owned));
+        for kind in CommandKind::ALL {
+            ids.push(command_run_id(kind.slug()).to_string());
+            ids.push(command_options_id(kind.slug()).to_string());
+        }
+    } else {
+        ids.extend([VIEW_HISTORY_ID, VIEW_MENU_ID].map(str::to_owned));
+        ids.push(command_run_id(CommandKind::Fetch.slug()).to_string());
+        ids.push(toolbar_action_id(SLUG_NETWORK_MENU).to_string());
+    }
+    if !(stopped && narrow) {
+        ids.extend([REPOSITORY_UNDO_ID, REPOSITORY_REDO_ID].map(str::to_owned));
+    }
+    if stopped {
+        ids.push(STATE_MENU_ID.to_owned());
+        ids.push(operation_button_id(OPERATION_CONTINUE_SLUG).to_string());
+    }
+    ids
 }
 
 #[test]

@@ -575,9 +575,12 @@ impl RepositoryView {
             .collect();
         let menu = self.row_menu(VIEW_MENU_ID, copy::VIEW_MENU, items, cx);
         layout::inline(px(theme::SPACE_8_PX))
-            .min_w_0()
             .children((!active.is_empty()).then(|| segmented_control(active)))
             .children(menu)
+    }
+
+    pub(super) fn operation_stopped(&self) -> bool {
+        matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_some())
     }
 
     pub fn parent_identity(&self) -> (PathBuf, SharedString) {
@@ -618,6 +621,7 @@ impl RepositoryView {
                 id: REPOSITORY_SWITCHER_ID.into(),
                 glyph: None,
                 label: Some(self.repository_label.clone()),
+                label_max_px: space.switcher_label_width_px(),
                 tooltip: match (self.remote_host.as_deref(), self.shows_path()) {
                     (Some(location), _) => {
                         copy::repository_switcher_tooltip(&self.repository_label, location)
@@ -657,6 +661,7 @@ impl RepositoryView {
                 id: BRANCH_SWITCHER_ID.into(),
                 glyph: Some(IconName::GitBranch),
                 label: Some(branch_label),
+                label_max_px: space.switcher_label_width_px(),
                 tooltip: branch_tooltip.into(),
                 accent: true,
                 badge: None,
@@ -666,9 +671,7 @@ impl RepositoryView {
             theme::GRAPH_MENU_WIDTH_PX,
             cx,
         );
-        let stopped =
-            matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_some());
-        let undo = (space < ToolbarSpace::Narrow || !stopped).then(|| {
+        let undo = (space < ToolbarSpace::Narrow || !self.operation_stopped()).then(|| {
             crate::organisms::undo_controls(
                 &self.undo,
                 self.undo_unavailable_reason(),
@@ -681,12 +684,11 @@ impl RepositoryView {
             .items_center()
             .gap(px(theme::SPACE_8_PX))
             .min_w_0()
-            .overflow_hidden()
             .children(self.parent_link(cx))
-            .child(repository)
-            .child(branch)
+            .child(shrinking(repository))
+            .child(shrinking(branch))
             .child(toolbar_divider())
-            .child(self.view_tabs(space > ToolbarSpace::Full, cx))
+            .child(self.view_tabs(space > ToolbarSpace::Full, cx).flex_shrink_0())
             .children(undo);
         let start = div()
             .flex()
@@ -1193,4 +1195,8 @@ impl RepositoryView {
         };
         v_flex().flex_1().min_h_0().gap(px(theme::ISLAND_GAP_PX)).child(content)
     }
+}
+
+fn shrinking(switcher: Div) -> Div {
+    switcher.flex_shrink_1().min_w(px(theme::SWITCHER_MIN_WIDTH_PX))
 }

@@ -26,8 +26,12 @@ pub const REPOSITORY_DIRECTORY: &str = "repository";
 pub const STATE_DIRECTORY: &str = "state";
 
 pub fn init_repository(root: &Path) -> PathBuf {
-    git(root, &["init", "--quiet", "--initial-branch=main", REPOSITORY_DIRECTORY]);
-    root.join(REPOSITORY_DIRECTORY)
+    init_repository_named(root, REPOSITORY_DIRECTORY)
+}
+
+pub fn init_repository_named(root: &Path, directory: &str) -> PathBuf {
+    git(root, &["init", "--quiet", "--initial-branch=main", directory]);
+    root.join(directory)
 }
 
 pub fn commit_files(repository: &Path, files: &[(String, String)], message: &str) {
@@ -61,12 +65,19 @@ pub fn open_store_session(
     tokio: &Runtime,
     root: &Path,
 ) -> (Arc<SqlStore>, Arc<DashboardSession>, PathBuf) {
+    open_store_session_in(tokio, root, REPOSITORY_DIRECTORY)
+}
+
+fn open_store_session_in(
+    tokio: &Runtime,
+    root: &Path,
+    directory: &str,
+) -> (Arc<SqlStore>, Arc<DashboardSession>, PathBuf) {
     let data = root.join(STATE_DIRECTORY);
     let database = Arc::new(store::open_app_sql_store(&data).expect("store"));
     let session = crate::support::open_session(tokio, Arc::clone(&database));
-    let canonical = tokio
-        .block_on(session.open_repository(root.join(REPOSITORY_DIRECTORY)))
-        .expect("canonical");
+    let canonical =
+        tokio.block_on(session.open_repository(root.join(directory))).expect("canonical");
     (database, session, canonical)
 }
 
@@ -84,7 +95,8 @@ pub fn mount_with_store<'a>(
     tokio: &Runtime,
     root: &Path,
 ) -> (Entity<AppShell>, Entity<DashboardView>, &'a mut VisualTestContext, Arc<SqlStore>) {
-    let (shell, dashboard, window, _, database) = mount_inner(cx, tokio, root, None);
+    let (shell, dashboard, window, _, database) =
+        mount_inner(cx, tokio, root, (REPOSITORY_DIRECTORY, None));
     (shell, dashboard, window, database)
 }
 
@@ -93,8 +105,19 @@ pub fn mount_with_messages<'a>(
     tokio: &Runtime,
     root: &Path,
 ) -> (Entity<AppShell>, Entity<DashboardView>, &'a mut VisualTestContext, Entity<MessageCentre>) {
-    let (shell, dashboard, window, messages, _) = mount_inner(cx, tokio, root, None);
+    let (shell, dashboard, window, messages, _) =
+        mount_inner(cx, tokio, root, (REPOSITORY_DIRECTORY, None));
     (shell, dashboard, window, messages)
+}
+
+pub fn mount_directory<'a>(
+    cx: &'a mut TestAppContext,
+    tokio: &Runtime,
+    root: &Path,
+    directory: &str,
+) -> (Entity<AppShell>, &'a mut VisualTestContext) {
+    let (shell, _, window, ..) = mount_inner(cx, tokio, root, (directory, None));
+    (shell, window)
 }
 
 pub fn with_providers(
@@ -116,7 +139,8 @@ pub fn mount_with_terminal_sessions<'a>(
     root: &Path,
     tracker: Rc<RefCell<Vec<gitvane_terminal::Session>>>,
 ) -> (Entity<AppShell>, Entity<DashboardView>, &'a mut VisualTestContext) {
-    let (shell, dashboard, window, ..) = mount_inner(cx, tokio, root, Some(tracker));
+    let (shell, dashboard, window, ..) =
+        mount_inner(cx, tokio, root, (REPOSITORY_DIRECTORY, Some(tracker)));
     (shell, dashboard, window)
 }
 
@@ -124,7 +148,7 @@ fn mount_inner<'a>(
     cx: &'a mut TestAppContext,
     tokio: &Runtime,
     root: &Path,
-    terminal_sessions: Option<Rc<RefCell<Vec<gitvane_terminal::Session>>>>,
+    (directory, terminal_sessions): (&str, Option<Rc<RefCell<Vec<gitvane_terminal::Session>>>>),
 ) -> (
     Entity<AppShell>,
     Entity<DashboardView>,
@@ -133,7 +157,7 @@ fn mount_inner<'a>(
     Arc<SqlStore>,
 ) {
     let data = root.join(STATE_DIRECTORY);
-    let (database, session, canonical) = open_store_session(tokio, root);
+    let (database, session, canonical) = open_store_session_in(tokio, root, directory);
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session))
         .with_dependency_insights(Arc::clone(&database), data.clone());
     let runtime = match terminal_sessions {

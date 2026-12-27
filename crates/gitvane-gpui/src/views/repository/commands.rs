@@ -660,7 +660,8 @@ impl TransportStep<'_> {
         let scheduler_job = match self.scheduler_job.filter(|_| plan.cancellable()) {
             Some(job) => Ok(job.clone()),
             None => {
-                named_job_for_request(plan.operation.command_name(), self.path, &plan.operation)
+                let asked = (plan.remote(), plan.branch());
+                named_job_for_request(plan.operation.command_name(), self.path, &asked)
             }
         };
         let scheduler_job = match scheduler_job {

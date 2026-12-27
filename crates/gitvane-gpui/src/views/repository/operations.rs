@@ -1531,7 +1531,7 @@ impl RepositoryView {
         let continues: SharedString = operation_button_id(OPERATION_CONTINUE_SLUG).into();
         let mut shown = 0;
         let (primary, rest): (Vec<_>, Vec<_>) = actions.into_iter().partition(|action| {
-            let room = space < ToolbarSpace::Narrow || shown < theme::STATE_NARROW_BUTTONS;
+            let room = !space.narrow() || shown < theme::STATE_NARROW_BUTTONS;
             let keep = action.primary && (room || action.id == continues);
             shown += usize::from(keep);
             keep
@@ -1553,7 +1553,6 @@ impl RepositoryView {
             })
             .collect();
         let menu = self.row_menu(STATE_MENU_ID, copy::STATE_MENU, items, cx);
-        let line = (line, space.state_label_width_px());
         Some(stopped_item(selector, line, primary, menu).children(confirmation))
     }
 

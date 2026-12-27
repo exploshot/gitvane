@@ -1611,7 +1611,7 @@ impl RepositoryView {
         let menu: MenuHandler = Self::bind(&entity, Self::menu_action);
         let command: CommandHandler = Self::bind(&entity, Self::command_action);
         let remote = self.remote_handler(cx);
-        let remotes = self.remotes_switcher(space > ToolbarSpace::Full, cx);
+        let remotes = self.remotes_switcher(space.compact() || !space.command_text(), cx);
         let app: &App = cx;
         repository_toolbar_actions(
             &ToolbarState {

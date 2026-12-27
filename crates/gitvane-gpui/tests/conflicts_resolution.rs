@@ -404,12 +404,12 @@ fn a_pick_refuses_a_border_crossing_edit_and_keeps_other_block_edits() {
 #[test]
 fn every_toolbar_control_stays_inside_the_window_beside_long_names() {
     const HEIGHT_PX: f32 = 900.0;
-    const MIDDLE_WIDTH_PX: f32 = 1280.0;
-    const WIDE_WIDTH_PX: f32 = 1920.0;
+    const TABS_FROM_WIDTH_PX: f32 = 1400.0;
+    const WIDE_WIDTH_PX: f32 = 1890.0;
     const LONG_DIRECTORY: &str = "a-repository-name-that-is-forty-long-abc";
     const LONG_BRANCH: &str = "a-current-branch-name-forty-characters-x";
 
-    let widths = [WINDOW_MIN_WIDTH_PX, MIDDLE_WIDTH_PX, WIDE_WIDTH_PX];
+    let widths = [WINDOW_MIN_WIDTH_PX, TABS_FROM_WIDTH_PX, WIDE_WIDTH_PX];
     let mut checked = 0;
     for stopped in [false, true] {
         let root = tempfile::tempdir().expect("root");
@@ -440,7 +440,7 @@ fn every_toolbar_control_stays_inside_the_window_beside_long_names() {
             support::redraw(window);
             let row = support::bounds(window, REPOSITORY_TOOLBAR_SELECTOR.to_owned()).expect("row");
             assert_eq!(row.size.height, px(CONTROL_H_LG_PX), "height at {width}");
-            let full = width == WIDE_WIDTH_PX && !stopped;
+            let full = width >= TABS_FROM_WIDTH_PX;
             let narrow = width == WINDOW_MIN_WIDTH_PX;
             let shown: Vec<_> = toolbar_controls(full, stopped, narrow)
                 .into_iter()
@@ -464,7 +464,7 @@ fn every_toolbar_control_stays_inside_the_window_beside_long_names() {
             checked += shown.len();
         }
     }
-    assert_eq!(checked, 14 + 14 + 23 + 14 + 16 + 16);
+    assert_eq!(checked, 14 + 23 + 23 + 14 + 25 + 25);
 }
 
 fn toolbar_controls(full: bool, stopped: bool, narrow: bool) -> Vec<String> {

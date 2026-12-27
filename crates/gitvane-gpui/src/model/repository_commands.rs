@@ -28,41 +28,44 @@ const SHA256_HEX_LENGTH: usize = 64;
 const SIDEBAR_FETCH_PRUNE: bool = true;
 const SIDEBAR_FETCH_TAGS: bool = true;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ToolbarSpace {
-    Full,
-    Compact,
-    Short,
-    Narrow,
+#[derive(Debug, Clone, Copy)]
+pub struct ToolbarSpace {
+    width_px: f32,
+    stopped: bool,
 }
 
 impl ToolbarSpace {
-    pub fn of_width(width_px: f32, stopped: bool) -> Self {
-        let reserve = if stopped { theme::TOOLBAR_STATE_RESERVE_PX } else { 0.0 };
-        if width_px < theme::TOOLBAR_NARROW_BELOW_PX {
-            Self::Narrow
-        } else if width_px < theme::TOOLBAR_SHORT_BELOW_PX {
-            Self::Short
-        } else if width_px < theme::TOOLBAR_COMPACT_BELOW_PX + reserve {
-            Self::Compact
+    pub fn new(width_px: f32, stopped: bool) -> Self {
+        Self { width_px, stopped }
+    }
+
+    pub fn compact(self) -> bool {
+        self.width_px < theme::TOOLBAR_COMPACT_BELOW_PX
+    }
+
+    pub fn narrow(self) -> bool {
+        self.width_px < theme::TOOLBAR_NARROW_BELOW_PX
+    }
+
+    pub fn action_text(self) -> bool {
+        self.fits(theme::TOOLBAR_SHORT_BELOW_PX, theme::TOOLBAR_ACTION_TEXT_FROM_PX)
+    }
+
+    pub fn command_text(self) -> bool {
+        self.fits(theme::TOOLBAR_NARROW_BELOW_PX, theme::TOOLBAR_COMMAND_TEXT_FROM_PX)
+    }
+
+    fn fits(self, compact_from_px: f32, full_from_px: f32) -> bool {
+        let reserve = if self.stopped { theme::TOOLBAR_STATE_RESERVE_PX } else { 0.0 };
+        let from_px = if self.compact() { compact_from_px } else { full_from_px + reserve };
+        self.width_px >= from_px
+    }
+
+    pub fn switcher_min_px(self) -> f32 {
+        if self.narrow() {
+            theme::SWITCHER_NARROW_MIN_WIDTH_PX
         } else {
-            Self::Full
-        }
-    }
-
-    pub fn state_label_width_px(self) -> f32 {
-        match self {
-            Self::Full => theme::STATE_LABEL_MAX_WIDTH_PX,
-            Self::Compact | Self::Short => theme::STATE_LABEL_SHORT_WIDTH_PX,
-            Self::Narrow => theme::STATE_LABEL_NARROW_WIDTH_PX,
-        }
-    }
-
-    pub fn switcher_label_width_px(self) -> f32 {
-        match self {
-            Self::Full | Self::Compact => theme::SWITCHER_LABEL_MAX_WIDTH_PX,
-            Self::Short => theme::SWITCHER_LABEL_SHORT_WIDTH_PX,
-            Self::Narrow => theme::SWITCHER_LABEL_NARROW_WIDTH_PX,
+            theme::SWITCHER_MIN_WIDTH_PX
         }
     }
 }
@@ -142,8 +145,8 @@ impl ToolbarAction {
 
     pub fn labelled(self, space: ToolbarSpace) -> bool {
         match self {
-            Self::Refresh => space == ToolbarSpace::Full,
-            Self::Commit | Self::Branch => space <= ToolbarSpace::Compact,
+            Self::Refresh => !space.compact() && space.action_text(),
+            Self::Commit | Self::Branch => space.action_text(),
             Self::Settings => false,
         }
     }

@@ -621,7 +621,6 @@ impl RepositoryView {
                 id: REPOSITORY_SWITCHER_ID.into(),
                 glyph: None,
                 label: Some(self.repository_label.clone()),
-                label_max_px: space.switcher_label_width_px(),
                 tooltip: match (self.remote_host.as_deref(), self.shows_path()) {
                     (Some(location), _) => {
                         copy::repository_switcher_tooltip(&self.repository_label, location)
@@ -652,6 +651,7 @@ impl RepositoryView {
             _ => SharedString::from(copy::BRANCHES_LABEL),
         };
         let branch_tooltip = copy::branch_switcher_tooltip(&branch_label);
+        let branch_name = branch_label.clone();
         let branch_panel = self
             .switcher_open(SwitcherMenu::Branch)
             .then(|| self.switcher_panel(SwitcherMenu::Branch, cx));
@@ -661,7 +661,6 @@ impl RepositoryView {
                 id: BRANCH_SWITCHER_ID.into(),
                 glyph: Some(IconName::GitBranch),
                 label: Some(branch_label),
-                label_max_px: space.switcher_label_width_px(),
                 tooltip: branch_tooltip.into(),
                 accent: true,
                 badge: None,
@@ -671,33 +670,26 @@ impl RepositoryView {
             theme::GRAPH_MENU_WIDTH_PX,
             cx,
         );
-        let undo = (space < ToolbarSpace::Narrow || !self.operation_stopped()).then(|| {
+        let undo = (!space.narrow() || !self.operation_stopped()).then(|| {
             crate::organisms::undo_controls(
                 &self.undo,
                 self.undo_unavailable_reason(),
                 &self.operation_handler(cx),
             )
         });
-        let context = div()
-            .flex()
-            .flex_shrink_1()
-            .items_center()
-            .gap(px(theme::SPACE_8_PX))
-            .min_w_0()
-            .children(self.parent_link(cx))
-            .child(shrinking(repository))
-            .child(shrinking(branch))
-            .child(toolbar_divider())
-            .child(self.view_tabs(space > ToolbarSpace::Full, cx).flex_shrink_0())
-            .children(undo);
         let start = div()
             .flex()
             .flex_shrink_1()
             .items_center()
             .gap(px(theme::SPACE_8_PX))
             .min_w_0()
-            .child(context)
-            .children(self.state_item(space, cx).map(|item| item.flex_shrink_0()));
+            .children(self.parent_link(cx))
+            .child(shrinking(repository, &self.repository_label, space))
+            .child(shrinking(branch, &branch_name, space))
+            .child(toolbar_divider())
+            .child(self.view_tabs(space.compact(), cx).flex_shrink_0())
+            .children(undo)
+            .children(self.state_item(space, cx));
         surface(SurfaceVariant::Island)
             .debug_selector(|| REPOSITORY_TOOLBAR_SELECTOR.to_owned())
             .flex_row()
@@ -1197,6 +1189,10 @@ impl RepositoryView {
     }
 }
 
-fn shrinking(switcher: Div) -> Div {
-    switcher.flex_shrink_1().min_w(px(theme::SWITCHER_MIN_WIDTH_PX))
+fn shrinking(switcher: Div, name: &str, space: ToolbarSpace) -> Div {
+    if name.chars().count() > theme::SWITCHER_SHRINK_FROM_CHARS {
+        switcher.flex_shrink(theme::SWITCHER_SHRINK_FIRST).min_w(px(space.switcher_min_px()))
+    } else {
+        switcher.flex_shrink_0()
+    }
 }

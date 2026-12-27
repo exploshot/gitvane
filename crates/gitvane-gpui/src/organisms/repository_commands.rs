@@ -151,7 +151,7 @@ fn command_run_button(
     state.control(
         command_run_id(kind.slug()),
         glyph,
-        (state.space < ToolbarSpace::Narrow).then(|| SharedString::from(label)),
+        state.space.command_text().then(|| SharedString::from(label)),
         match state.push_hint.as_deref().filter(|_| kind == CommandKind::Push) {
             Some(hint) => tooltip(&copy::with_hint(label, hint), Some(kind.shortcut_id()), state),
             None => tooltip(label, Some(kind.shortcut_id()), state),
@@ -249,7 +249,7 @@ pub fn repository_toolbar_actions(
     handlers: &ToolbarHandlers,
     remotes: AnyElement,
 ) -> Div {
-    let network = if state.space > ToolbarSpace::Full {
+    let network = if state.space.compact() {
         vec![
             command_host(
                 TOOLBAR_COMPACT_COMMANDS_ID,

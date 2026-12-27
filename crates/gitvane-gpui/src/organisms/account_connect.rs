@@ -25,8 +25,8 @@ use crate::model::{
     deployment_text, scope_text, sign_in_descriptor, sign_in_line, token_kind_text,
 };
 use crate::molecules::{
-    DeviceCodeActions, DeviceCodeIds, SelectState, device_code_panel, empty_state, explained_input,
-    explained_select_row, filter_tabs, settings_group,
+    DeviceCodeActions, DeviceCodeIds, RowHeading, SelectState, device_code_panel, empty_state,
+    explained_input, explained_select_row, filter_tabs, settings_group,
 };
 use crate::theme;
 
@@ -135,8 +135,7 @@ fn sign_in_panel(
         return panel
             .child(explained_select_row(
                 ACCOUNT_SCOPE_ID,
-                copy::ACCOUNT_SCOPE,
-                &copy::ABOUT_ACCOUNT_SCOPE,
+                RowHeading::new(copy::ACCOUNT_SCOPE, &copy::ABOUT_ACCOUNT_SCOPE),
                 form.scope_label(),
                 SelectState { open: form.menu() == Some(AccountMenu::Scope), enabled: true },
                 |open| menu_action(open, AccountMenu::Scope),
@@ -183,8 +182,10 @@ fn connection_form(
     let kind = (!editing).then(|| {
         explained_select_row(
             ACCOUNT_KIND_ID,
-            if tracker { copy::ACCOUNT_SOURCE } else { copy::ACCOUNT_PROVIDER },
-            &copy::ABOUT_ACCOUNT_KIND,
+            RowHeading::new(
+                if tracker { copy::ACCOUNT_SOURCE } else { copy::ACCOUNT_PROVIDER },
+                &copy::ABOUT_ACCOUNT_KIND,
+            ),
             form.kind_label(),
             SelectState { open: form.menu() == Some(AccountMenu::Kind), enabled: true },
             |open| menu_action(open, AccountMenu::Kind),
@@ -199,8 +200,7 @@ fn connection_form(
     let hosting = provider.then(|| {
         explained_select_row(
             ACCOUNT_DEPLOYMENT_ID,
-            copy::ACCOUNT_HOSTING,
-            &copy::ABOUT_ACCOUNT_HOSTING,
+            RowHeading::new(copy::ACCOUNT_HOSTING, &copy::ABOUT_ACCOUNT_HOSTING),
             form.deployment_label(),
             SelectState { open: form.menu() == Some(AccountMenu::Deployment), enabled: true },
             |open| menu_action(open, AccountMenu::Deployment),
@@ -216,8 +216,7 @@ fn connection_form(
     let token_kind = provider.then(|| {
         explained_select_row(
             ACCOUNT_TOKEN_KIND_ID,
-            copy::ACCOUNT_TOKEN_KIND,
-            &copy::ABOUT_ACCOUNT_TOKEN_KIND,
+            RowHeading::new(copy::ACCOUNT_TOKEN_KIND, &copy::ABOUT_ACCOUNT_TOKEN_KIND),
             form.token_kind_label(),
             SelectState { open: form.menu() == Some(AccountMenu::TokenKind), enabled: true },
             |open| menu_action(open, AccountMenu::TokenKind),

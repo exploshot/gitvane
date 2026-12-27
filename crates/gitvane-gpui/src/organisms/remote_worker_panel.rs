@@ -13,7 +13,9 @@ use crate::element_ids::{
     WORKER_LOGS_ID, WORKER_LOGS_SELECTOR, WORKER_PANEL_SELECTOR, WORKER_PROFILE_SELECTOR,
 };
 use crate::model::{WorkerRun, outcome_label};
-use crate::molecules::{LogLine, SelectState, empty_state, log_box, muted_row, select_row};
+use crate::molecules::{
+    LogLine, RowHeading, SelectState, empty_state, explained_select_row, log_box, muted_row,
+};
 use crate::theme;
 
 use gpui_component::scroll::Scrollable;
@@ -84,9 +86,9 @@ pub fn remote_worker_panel(panel: &WorkerPanel, on_action: &WorkerHandler) -> Di
     let form = (!panel.profiles.is_empty()).then(|| {
         layout::column(layout::NORMAL)
             .children(selected_label.map(|label| {
-                select_row(
+                explained_select_row(
                     WORKER_PROFILE_SELECTOR,
-                    copy::WORKER_PROFILE,
+                    RowHeading::new(copy::WORKER_PROFILE, &copy::ABOUT_ROW_WORKER_PROFILE),
                     label,
                     SelectState { open: panel.menu_open, enabled: editable },
                     WorkerAction::ProfileMenu,

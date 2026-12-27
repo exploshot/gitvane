@@ -296,6 +296,7 @@ const PICTURE_OPERATION: &str = "read_picture";
 static PICTURE_SLOTS: Semaphore = Semaphore::const_new(2);
 const HIGHLIGHT_OPERATION: &str = "diff_highlight_sources";
 const EXPLORER_SECTIONS_PATCH_FIELD: &str = "explorerSections";
+const WORKTREE_SETTINGS_OPERATION: &str = "worktree_settings";
 const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings";
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
 const FLOW_ISOLATION_OPERATION: &str = "flow_isolation_preflight";

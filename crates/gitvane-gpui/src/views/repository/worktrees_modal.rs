@@ -52,7 +52,10 @@ impl RepositoryView {
                     if self.worktrees_modal.model.filter() == filter { None } else { filter };
                 self.worktrees_modal.model.set_filter(next);
             }
-            WorktreeModalAction::OpenCreate => self.worktrees_modal.model.open_create(),
+            WorktreeModalAction::OpenCreate => {
+                self.worktrees_modal.model.open_create();
+                self.load_worktree_defaults(cx);
+            }
             WorktreeModalAction::CloseCreate => self.worktrees_modal.model.close_create(),
             WorktreeModalAction::DismissCreate => self.worktrees_modal.model.dismiss_create(),
             WorktreeModalAction::CreateExisting(existing) => {
@@ -70,6 +73,20 @@ impl RepositoryView {
             WorktreeModalAction::Manage(action) => self.management_action(action, cx),
         }
         cx.notify();
+    }
+
+    fn load_worktree_defaults(&mut self, cx: &mut Context<Self>) {
+        let reading = self.runtime.worktree_settings();
+        self.spawn_tracked(None, reading, cx, |view, outcome, cx| match outcome {
+            Ok(mut defaults) => {
+                if !view.shows_path() {
+                    defaults.default_parent_template.clear();
+                }
+                view.worktrees_modal.model.set_defaults(defaults);
+                cx.notify();
+            }
+            Err(error) => view.report_operation_error(copy::SETTINGS_LOAD_FAILED, &error, cx),
+        });
     }
 
     fn submit_worktree_create(&mut self, cx: &mut Context<Self>) {

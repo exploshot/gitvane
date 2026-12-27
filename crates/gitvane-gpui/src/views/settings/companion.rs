@@ -26,7 +26,7 @@ use crate::model::{
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
-    compact_toggle_row, detail_text, managed_row, settings_group, settings_groups,
+    RowHeading, compact_toggle_row, detail_text, managed_row, settings_group, settings_groups,
     settings_row_frame,
 };
 use crate::organisms::{CompanionModalContent, companion_modal};
@@ -501,12 +501,10 @@ impl SettingsView {
         busy: &ModelBusy,
     ) -> AnyElement {
         let selector = managed_row_selector(&row.id);
-        let details = [
-            section_title(row.title.clone()).into_any_element(),
-            muted_text(detail_text(row)).into_any_element(),
-        ];
+        let heading = RowHeading::new(row.title.clone(), row.about);
+        let details = [muted_text(detail_text(row)).into_any_element()];
         let control = Self::companion_pair_button(row, on_command, busy);
-        settings_row_frame(selector, details, control).into_any_element()
+        settings_row_frame(selector, heading, details, control).into_any_element()
     }
 
     fn companion_content(&self, cx: &mut Context<Self>) -> Option<CompanionModalContent> {

@@ -12,7 +12,7 @@ use crate::element_ids::{
 };
 use crate::model::{LayerAction, LayerField, LayerForm, LayerSource};
 use crate::molecules::{
-    SelectState, explained_input, explained_select_row, settings_group, settings_groups,
+    RowHeading, SelectState, explained_input, explained_select_row, settings_group, settings_groups,
 };
 
 fn field_row(form: &LayerForm, field: LayerField, on_action: &ActionHandler<LayerAction>) -> Div {
@@ -46,8 +46,7 @@ pub fn layer_build(
                 .py_3()
                 .child(explained_select_row(
                     LAYER_SOURCE_ID,
-                    copy::LAYER_SOURCE,
-                    &copy::ABOUT_LAYER_SOURCE,
+                    RowHeading::new(copy::LAYER_SOURCE, &copy::ABOUT_LAYER_SOURCE),
                     form.source_label(),
                     SelectState { open: form.source_menu(), enabled: true },
                     LayerAction::SetSourceMenu,

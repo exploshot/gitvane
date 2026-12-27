@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use shared_types::{AgentWorktreeLease, Worktree};
+use shared_types::{AgentWorktreeLease, Worktree, WorktreeSettings};
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
 use super::management::{
@@ -16,6 +16,8 @@ use crate::element_ids;
 use crate::theme;
 
 const WORKTREE_START_DEFAULT: &str = "HEAD";
+const PARENT_REPOSITORY: &str = "{repo}";
+const PARENT_BRANCH: &str = "{branch}";
 const BRANCH_PATH_SEPARATOR: char = '/';
 const BRANCH_PATH_REPLACEMENT: &str = "-";
 
@@ -191,9 +193,21 @@ pub struct WorktreeModalModel {
     refusal: Option<String>,
     adding: bool,
     selected: Option<String>,
+    defaults: WorktreeSettings,
 }
 
 impl WorktreeModalModel {
+    pub fn set_defaults(&mut self, defaults: WorktreeSettings) {
+        self.defaults = defaults;
+    }
+
+    fn target_branch(&self, draft: &WorktreeCreateDraft) -> String {
+        match draft.existing {
+            true => draft.branch.trim().to_owned(),
+            false => format!("{}{}", self.defaults.branch_prefix, draft.branch.trim()),
+        }
+    }
+
     pub fn reset(&mut self) {
         let dismissed = self.create.take().or(self.dismissed.take());
         *self = Self { dismissed, ..Self::default() };
@@ -273,12 +287,12 @@ impl WorktreeModalModel {
     }
 
     pub fn branch_holder(&self, worktrees: Option<&[Worktree]>) -> Option<WorktreeCreateNotice> {
-        let branch = self.create.as_ref()?.branch.trim();
+        let branch = self.target_branch(self.create.as_ref()?);
         let (index, worktree) = worktrees
             .into_iter()
             .flatten()
             .enumerate()
-            .find(|(_, worktree)| worktree.branch_name.as_deref() == Some(branch))?;
+            .find(|(_, worktree)| worktree.branch_name.as_deref() == Some(branch.as_str()))?;
         let stale = registration_only(worktree);
         let line = if stale {
             copy::worktree_branch_held_by_missing(&worktree.path)
@@ -329,10 +343,20 @@ impl WorktreeModalModel {
 
     pub fn derived_path(&self, repository: &Path) -> Option<String> {
         let draft = self.create.as_ref()?;
-        let name = draft.branch.trim().replace(BRANCH_PATH_SEPARATOR, BRANCH_PATH_REPLACEMENT);
-        let parent = repository.parent()?;
-        let folder = repository.file_name()?;
-        let path = parent.join(format!("{}-{name}", folder.to_string_lossy()));
+        let name =
+            self.target_branch(draft).replace(BRANCH_PATH_SEPARATOR, BRANCH_PATH_REPLACEMENT);
+        let folder = repository.file_name()?.to_string_lossy();
+        let template = &self.defaults.default_parent_template;
+        let filled = PathBuf::from(
+            template.replace(PARENT_REPOSITORY, &folder).replace(PARENT_BRANCH, &name),
+        );
+        let path = if template.is_empty() {
+            repository.parent()?.join(format!("{folder}-{name}"))
+        } else if template.contains(PARENT_BRANCH) {
+            filled
+        } else {
+            filled.join(format!("{folder}-{name}"))
+        };
         path.to_str().map(str::to_owned)
     }
 
@@ -342,7 +366,8 @@ impl WorktreeModalModel {
         if branch.is_empty() {
             return Err(ManagementRefusal::EmptyName);
         }
-        let branch_name = single_word(branch).ok_or(ManagementRefusal::InvalidName)?.to_owned();
+        let target = self.target_branch(draft);
+        let branch_name = single_word(&target).ok_or(ManagementRefusal::InvalidName)?.to_owned();
         let name = branch_name.replace(BRANCH_PATH_SEPARATOR, BRANCH_PATH_REPLACEMENT);
         valid_name(&name)?;
         let worktree_path = self.derived_path(repository).ok_or(ManagementRefusal::NoParent)?;

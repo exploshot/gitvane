@@ -12,7 +12,8 @@ use crate::copy;
 use crate::element_ids::{managed_action_id, managed_menu_id, managed_row_selector};
 use crate::model::{ManagedAction, ManagedCommand, ManagedDetail, ManagedRow, ModelBusy};
 use crate::molecules::{
-    DropdownAlign, dropdown_host, open_on_arrows, reason_menu_row, settings_row_frame,
+    DropdownAlign, RowHeading, dropdown_host, explained_title, open_on_arrows, reason_menu_row,
+    settings_row_frame,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -32,12 +33,14 @@ pub fn value_row(row: &ManagedRow) -> Div {
         })
         .items_baseline()
         .py_1()
-        .child(
-            div()
-                .w(px(theme::SETTINGS_VALUE_LABEL_WIDTH_PX))
-                .flex_none()
-                .child(muted_text(row.title.clone())),
-        )
+        .child(div().w(px(theme::SETTINGS_VALUE_LABEL_WIDTH_PX)).flex_none().child(
+            explained_title(
+                muted_text(row.title.clone()),
+                &managed_row_selector(&row.id),
+                row.title.clone(),
+                row.about,
+            ),
+        ))
         .child(div().min_w_0().child(section_title(detail_text(row))))
 }
 
@@ -82,8 +85,9 @@ fn menu_item(
 ) -> AnyElement {
     let handler = Rc::clone(on_command);
     let command = action.command.clone();
-    reason_menu_row(
-        managed_action_id(&row.id, &action.label),
+    let id = managed_action_id(&row.id, &action.label);
+    let entry = reason_menu_row(
+        id.clone(),
         action.label.clone(),
         action.unavailable.map(SharedString::from),
         None,
@@ -92,8 +96,9 @@ fn menu_item(
             handler(ManagedCommand::SetModelMenu(None), cx);
             handler(command.clone(), cx)
         },
-    )
-    .into_any_element()
+    );
+    let about = copy::menu_about(&action.command);
+    explained_title(entry.flex_1(), &id, action.label.clone(), about).into_any_element()
 }
 
 pub fn managed_row(
@@ -134,9 +139,15 @@ pub fn managed_row(
         row.actions.iter().filter(|action| main && !action.primary).map(&control).collect();
     let flat =
         row.actions.iter().filter(|action| action.primary || (!row.menu && !main)).map(&control);
-    let title = layout::inline(layout::NORMAL)
-        .child(section_title(row.title.clone()))
-        .children(row.badge.map(|(label, tone)| badge(label, tone)));
+    let heading = RowHeading {
+        badges: row
+            .badge
+            .map(|(label, tone)| badge(label, tone).into_any_element())
+            .into_iter()
+            .collect(),
+        leading: row.provider.map(|provider| provider_icon(provider).into_any_element()),
+        ..RowHeading::new(row.title.clone(), row.about)
+    };
     let detail = match &row.hint {
         Some(hint) => div()
             .id(SharedString::from(selector.clone()))
@@ -147,14 +158,8 @@ pub fn managed_row(
     };
     let links = (!links.is_empty())
         .then(|| layout::inline(layout::LOOSE).children(links).into_any_element());
-    let text = [Some(title.into_any_element()), Some(detail), links].into_iter().flatten();
-    let summary = layout::inline(layout::LOOSE)
-        .min_w_0()
-        .children(row.provider.map(provider_icon))
-        .child(layout::column(layout::COMPACT).min_w_0().children(text))
-        .into_any_element();
-    let details = std::iter::once(summary);
+    let details = [Some(detail), links].into_iter().flatten();
     let menu =
         row.menu.then(|| menu_control(row, on_command, busy, open_menu == Some(row.id.as_str())));
-    settings_row_frame(selector, details, flat.chain(menu))
+    settings_row_frame(selector, heading, details, flat.chain(menu))
 }

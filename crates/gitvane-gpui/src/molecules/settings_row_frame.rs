@@ -7,7 +7,7 @@ use gpui::{
     rgb,
 };
 
-use super::explained_title::{explained_heading, explained_input};
+use super::explained_title::{explained_heading, explained_title};
 use super::menu_row::{menu_highlight, menu_row};
 use super::popover::{DropdownAlign, dropdown_host, open_on_arrows};
 use crate::atoms::{
@@ -23,11 +23,34 @@ use gpui_base::v_flex;
 const LIST_FOCUS_SUFFIX: &str = "list-focus";
 const LIST_CURSOR_SUFFIX: &str = "list-cursor";
 
+pub struct RowHeading {
+    pub label: SharedString,
+    pub about: &'static About,
+    pub name: Option<AnyElement>,
+    pub badges: Vec<AnyElement>,
+    pub leading: Option<AnyElement>,
+}
+
+impl RowHeading {
+    pub fn new(label: impl Into<SharedString>, about: &'static About) -> Self {
+        Self { label: label.into(), about, name: None, badges: Vec::new(), leading: None }
+    }
+}
+
 pub fn settings_row_frame(
     selector: String,
+    heading: RowHeading,
     details: impl IntoIterator<Item = AnyElement>,
     controls: impl IntoIterator<Item = AnyElement>,
 ) -> Div {
+    let name = match heading.name {
+        Some(name) => name,
+        None => section_title(heading.label.clone()).into_any_element(),
+    };
+    let title =
+        explained_title(name, &selector, heading.label, heading.about).children(heading.badges);
+    let column = v_flex().flex_1().gap_1().min_w_0().child(title).children(details);
+    let text = layout::inline(layout::LOOSE).min_w_0().children(heading.leading).child(column);
     div()
         .debug_selector(move || selector.clone())
         .flex()
@@ -41,9 +64,8 @@ pub fn settings_row_frame(
             v_flex()
                 .flex_grow(theme::SETTINGS_ROW_DETAIL_GROW)
                 .flex_basis(px(theme::SETTINGS_ROW_DETAIL_BASIS_PX))
-                .gap_1()
                 .min_w_0()
-                .children(details),
+                .child(text),
         )
         .child(layout::inline(layout::LOOSE).ml_auto().children(controls))
 }
@@ -83,12 +105,12 @@ pub fn setting_row_frame(
     control: AnyElement,
     reset: Option<AnyElement>,
 ) -> Div {
-    let title = explained_heading(&selector, meta.label, meta.about)
-        .children(meta.tag.map(|tag| badge(tag, BadgeTone::Neutral)));
+    let tag = meta.tag.map(|tag| badge(tag, BadgeTone::Neutral).into_any_element());
+    let heading =
+        RowHeading { badges: tag.into_iter().collect(), ..RowHeading::new(meta.label, meta.about) };
     let column = layout::inline(layout::NORMAL).child(control).children(reset);
     let help = (!meta.help.is_empty()).then(|| muted_text(meta.help).into_any_element());
-    let mut details: Vec<AnyElement> =
-        std::iter::once(title.into_any_element()).chain(help).collect();
+    let mut details: Vec<AnyElement> = help.into_iter().collect();
     let mut controls = Vec::new();
     if meta.stacked {
         details.push(column.w_full().min_w_0().justify_start().into_any_element());
@@ -97,7 +119,7 @@ pub fn setting_row_frame(
     }
     let bar: Hsla =
         if meta.modified { rgb(theme::palette().accent).into() } else { gpui::transparent_black() };
-    settings_row_frame(selector, details, controls).border_l_2().border_color(bar).pl_3()
+    settings_row_frame(selector, heading, details, controls).border_l_2().border_color(bar).pl_3()
 }
 
 pub fn label_actions_row(
@@ -281,8 +303,7 @@ pub fn select_control<A: Clone + 'static>(
 
 pub fn explained_select_row<A: Clone + 'static>(
     selector: &'static str,
-    label: &'static str,
-    about: &'static About,
+    heading: RowHeading,
     value: impl Into<SharedString>,
     state: SelectState,
     set_open: impl Fn(bool) -> A,
@@ -292,7 +313,10 @@ pub fn explained_select_row<A: Clone + 'static>(
     let control =
         select_control(selector, value, state, set_open, choices, DropdownAlign::Start, on_action)
             .w(px(theme::SETTINGS_CONTROL_WIDTH_PX));
-    explained_input(selector, label, about, control).debug_selector(move || selector.to_owned())
+    layout::column(layout::COMPACT)
+        .child(explained_heading(selector, heading.label, heading.about))
+        .child(control)
+        .debug_selector(move || selector.to_owned())
 }
 
 pub fn field_row(id: SharedString, label: &'static str, input: TextInput) -> Div {

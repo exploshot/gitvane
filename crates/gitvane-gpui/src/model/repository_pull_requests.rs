@@ -568,6 +568,7 @@ pub struct RepositoryPullRequestsModel {
     sync_refresh_failed: bool,
     sync_wanted: bool,
     sync_backoff: bool,
+    automatic_sync_off: bool,
     search_pages_left: u32,
     page_failed: bool,
     resync: bool,
@@ -1214,15 +1215,19 @@ impl RepositoryPullRequestsModel {
         Some(repository)
     }
 
+    pub fn set_automatic_sync(&mut self, enabled: Option<bool>) {
+        self.automatic_sync_off = enabled == Some(false);
+    }
+
     pub fn begin_periodic_sync(&mut self) -> Option<ProviderRepository> {
-        if self.sync_backoff {
+        if self.sync_backoff || self.automatic_sync_off {
             return None;
         }
         self.begin_sync()
     }
 
     pub fn begin_auto_sync(&mut self) -> Option<ProviderRepository> {
-        if !std::mem::take(&mut self.sync_wanted) {
+        if !std::mem::take(&mut self.sync_wanted) || self.automatic_sync_off {
             return None;
         }
         if self.syncing {

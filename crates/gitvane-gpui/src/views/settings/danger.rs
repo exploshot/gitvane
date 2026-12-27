@@ -8,7 +8,7 @@ use super::SettingsView;
 use crate::atoms::{ButtonKind, button, muted_text, press};
 use crate::copy;
 use crate::element_ids::{DANGER_RESET_CONFIRMATION, DANGER_RESET_ID, DANGER_ZONE_SELECTOR};
-use crate::molecules::{danger_group, explained_heading, settings_row_frame};
+use crate::molecules::{RowHeading, danger_group, settings_row_frame};
 use crate::organisms::discard_confirmation;
 use crate::organisms::scrim_modal;
 
@@ -49,15 +49,8 @@ impl SettingsView {
         });
         let row = settings_row_frame(
             DANGER_ZONE_SELECTOR.to_owned(),
-            [
-                explained_heading(
-                    DANGER_RESET_ID,
-                    copy::SETTINGS_DANGER_ROW_LABEL,
-                    &copy::ABOUT_DANGER_RESET,
-                )
-                .into_any_element(),
-                muted_text(copy::SETTINGS_DANGER_DESCRIPTION).into_any_element(),
-            ],
+            RowHeading::new(copy::SETTINGS_DANGER_ROW_LABEL, &copy::ABOUT_DANGER_RESET),
+            [muted_text(copy::SETTINGS_DANGER_DESCRIPTION).into_any_element()],
             [button(
                 ButtonKind::Danger,
                 DANGER_RESET_ID,

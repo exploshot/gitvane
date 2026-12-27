@@ -14,7 +14,7 @@ use crate::element_ids::{
 use crate::model::{ModelField, ModelForm, ModelFormAction, ModelLane};
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
-    SelectState, explained_heading, explained_input, explained_select_row, settings_row_frame,
+    RowHeading, SelectState, explained_input, explained_select_row, settings_row_frame,
 };
 use crate::organisms::discard_confirmation;
 use crate::organisms::scrim_modal;
@@ -60,12 +60,8 @@ fn remove_confirmation(label: &str, on_action: &ActionHandler<ModelFormAction>) 
 fn concurrency_row(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div {
     settings_row_frame(
         MODEL_CONCURRENCY_KEY.to_owned(),
-        [explained_heading(
-            MODEL_CONCURRENCY_KEY,
-            copy::MODEL_FIELD_CONCURRENCY,
-            &copy::ABOUT_MODEL_CONCURRENCY,
-        )
-        .into_any_element()],
+        RowHeading::new(copy::MODEL_FIELD_CONCURRENCY, &copy::ABOUT_MODEL_CONCURRENCY),
+        [],
         [stepper(
             MODEL_CONCURRENCY_KEY,
             muted_text(form.cap().to_string()),
@@ -91,8 +87,7 @@ pub fn model_provider_dialog(
     let lane = form.adding().then(|| {
         explained_select_row(
             MODEL_LANE_ID,
-            copy::MODEL_FIELD_LANE,
-            &copy::ABOUT_MODEL_LANE,
+            RowHeading::new(copy::MODEL_FIELD_LANE, &copy::ABOUT_MODEL_LANE),
             form.lane().label(),
             SelectState { open: form.lane_menu(), enabled: true },
             ModelFormAction::SetLaneMenu,

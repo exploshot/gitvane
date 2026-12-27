@@ -658,8 +658,6 @@ settings_keys! {
             app.appearance.font_size_px, parse_setting(value)?;
         AppearanceScalePercent => "app.appearance.scalePercent",
             app.appearance.scale_percent, default_number(value, DEFAULT_INTERFACE_SCALE_PERCENT)?;
-        AppearanceContentWidth => "app.appearance.contentWidth",
-            app.appearance.content_width, string_setting(value)?;
         AppearanceGraphHoverLineage => "app.appearance.graphHoverLineage",
             app.appearance.graph_hover_lineage, string_setting(value)?;
         AppearanceMarkAgentCommits => "app.appearance.markAgentCommits",
@@ -686,30 +684,6 @@ settings_keys! {
             app.branch_integration.default_operation, string_setting(value)?;
         BranchIntegrationShowChoiceMenu => "app.branchIntegration.showChoiceMenu",
             app.branch_integration.show_choice_menu, parse_setting(value)?;
-        PerformanceGraphPageSize => "app.performance.graphPageSize",
-            app.performance.graph_page_size,
-            default_number(
-                value,
-                shared_types::PerformanceSettings::default().graph_page_size,
-            )?;
-        PerformanceGraphNodeLimit => "app.performance.graphNodeLimit",
-            app.performance.graph_node_limit,
-            default_number(
-                value,
-                shared_types::PerformanceSettings::default().graph_node_limit,
-            )?;
-        PerformanceRefreshIntervalMs => "app.performance.refreshIntervalMs",
-            app.performance.refresh_interval_ms,
-            default_number(
-                value,
-                shared_types::PerformanceSettings::default().refresh_interval_ms,
-            )?;
-        PerformanceReconciliationIntervalMs => "app.performance.reconciliationIntervalMs",
-            app.performance.reconciliation_interval_ms,
-            default_number(
-                value,
-                shared_types::PerformanceSettings::default().reconciliation_interval_ms,
-            )?;
         PerformanceOfflineQuotaBytes => "app.performance.offlineQuotaBytes",
             app.performance.offline_quota_bytes,
             default_number(
@@ -749,8 +723,6 @@ settings_keys! {
             app.worktrees.default_parent_template, value.to_owned();
         WorktreeBranchPrefix => "app.worktrees.branchPrefix",
             app.worktrees.branch_prefix, value.to_owned();
-        WorktreePruneStaleOnOpen => "app.worktrees.pruneStaleOnOpen",
-            app.worktrees.prune_stale_on_open, parse_setting(value)?;
         FeedbackLastEmail => "app.feedback.lastEmail",
             app.feedback.last_email, reporter_email(value)?;
         ShareWeeklyTotals => "app.presence.shareWeeklyTotals",

@@ -3,7 +3,9 @@ use shared_types::settings_id::SettingId;
 use workspace_runtime::signing_rows::SigningKey;
 use workspace_runtime::tool_permissions::ToolGroup;
 
-use crate::model::{AccountField, AiHelpFormField, LayerField, ManagedPage, ModelField};
+use crate::model::{
+    AccountField, AiHelpFormField, LayerField, ManagedCommand, ManagedPage, ModelField,
+};
 
 pub type About = [&'static str; 3];
 
@@ -15,7 +17,10 @@ const NO_DEFAULT: &str = "There is no default.";
 const EMPTY: &str = "Empty by default.";
 const VM_ONLY: &str = "It only limits runs in a microVM.";
 const SHOWN: &str = "This line only shows a value; nothing changes here.";
-const ASK_TOOL: &str = "Not allowed hides the tool; Ask me asks you for each use.";
+const ASK_TOOL: &str =
+    "Ask me asks first; your answer can count for the run, this repository or everywhere.";
+const TOOL_CHANGE: &str =
+    "A change counts for new runs; running agents lose the tools until they start again.";
 const AFTER_SAVE: &str = "It applies to the next request after saving.";
 const QUIET: &str = "Off stays quiet.";
 const PHONE_CHANGE: &str = "On lets this phone do it; off takes it away.";
@@ -23,6 +28,291 @@ const PHONE_DEFAULT: &str = "Off for a newly paired phone.";
 const PRESELECTED: &str = "The preselected choice is the default.";
 const FOLLOWS: &str = "The fields below follow your choice.";
 
+pub const ABOUT_ROW_ACCOUNT_SAVED: About = [
+    "A Git host account connected to GitVane.",
+    "Disconnect removes the account and its token from this computer; its pull requests and checks stop.",
+    "No account is connected until you connect one.",
+];
+pub const ABOUT_ROW_ACCOUNT_UNAVAILABLE: About = [
+    "A connected account whose stored sign-in cannot be read right now.",
+    "Disconnect removes it, so you can connect it again.",
+    NO_DEFAULT,
+];
+pub const ABOUT_ROW_TRACKER: About = [
+    "An issue tracker GitVane reads tickets from.",
+    "Disconnect removes it and stops ticket links and cards from it.",
+    "No tracker is connected until you connect one.",
+];
+pub const ABOUT_ROW_MODEL_TOOL: About = [
+    "A provider's command line tool that agents can run with your subscription.",
+    "Connecting signs an account in, so agents can use it.",
+    "No account is connected until you connect one.",
+];
+pub const ABOUT_ROW_MODEL_ADD_KEY: About = [
+    "Adds a model service that you pay by its API key.",
+    "The key is stored on this computer and agents can then run with it.",
+    "No key is stored until you add one.",
+];
+pub const ABOUT_ROW_MODEL_CAPACITY: About = [
+    "How many more agent runs your enabled accounts can start right now.",
+    "It changes as runs start and end.",
+    SHOWN,
+];
+pub const ABOUT_ROW_MODEL_ACCOUNT: About = [
+    "An account that agents run with.",
+    "Its menu enables it, signs it in, orders it and limits its parallel runs.",
+    "A new account is enabled.",
+];
+pub const ABOUT_ROW_LAYER: About = [
+    "One of your own additions to the guest image.",
+    "Activate makes its packages available to new runs; Remove deletes it.",
+    "No layer is active until you choose one.",
+];
+pub const ABOUT_ROW_PROGRAM_NAME: About =
+    ["The name of this app.", "It identifies the installed program.", SHOWN];
+pub const ABOUT_ROW_PROGRAM_VERSION: About =
+    ["The version of GitVane that is running.", "Name it when you report a problem.", SHOWN];
+pub const ABOUT_ROW_DATA_DIRECTORY: About = [
+    "The folder where GitVane keeps its data.",
+    "Settings, caches and stored work live below it.",
+    SHOWN,
+];
+pub const ABOUT_ROW_SETTINGS_FILE: About = [
+    "The file your app settings are saved in.",
+    "You can edit it; GitVane checks it when it reads it.",
+    SHOWN,
+];
+pub const ABOUT_ROW_SCHEMA: About = [
+    "The version of the data layout on disk.",
+    "It changes when an update stores data differently.",
+    SHOWN,
+];
+pub const ABOUT_ROW_CACHE_FILE: About =
+    ["The file that holds the caches.", "GitVane can rebuild what is in it.", SHOWN];
+pub const ABOUT_ROW_CACHED_GRAPH: About =
+    ["How many commit graph rows are cached.", "Cached rows make the graph open faster.", SHOWN];
+pub const ABOUT_ROW_CACHED_VIEWS: About =
+    ["How many saved view states there are.", "They restore how you left each worktree.", SHOWN];
+pub const ABOUT_ROW_CACHED_SETTINGS: About = [
+    "How many records of app settings are stored.",
+    "It helps to diagnose storage problems.",
+    SHOWN,
+];
+pub const ABOUT_ROW_CACHED_SESSIONS: About =
+    ["How many saved workspace sessions there are.", "They restore your open repositories.", SHOWN];
+pub const ABOUT_ROW_STORAGE_REFRESH: About =
+    ["The row counts are read once.", "Refresh reads them again; nothing is deleted.", SHOWN];
+pub const ABOUT_ROW_GUEST_LAYER: About = [
+    "A part of the system image that microVM runs start from.",
+    "Fetch downloads it, Update replaces it and Remove frees its disk space.",
+    "It is not downloaded until you fetch it.",
+];
+pub const ABOUT_ROW_GUEST_ALL: About = [
+    "Actions for all parts of the guest image.",
+    "Refresh reads their state, Free unused cache deletes cached data and Remove all deletes every part.",
+    NO_DEFAULT,
+];
+pub const ABOUT_ROW_SNAPSHOT_USAGE: About = [
+    "The disk space that offline pull requests use.",
+    "The offline storage quota limits it.",
+    SHOWN,
+];
+pub const ABOUT_ROW_AGENT_BACKEND: About = [
+    "How agent runs are isolated on this computer.",
+    "It follows from what this computer supports.",
+    SHOWN,
+];
+pub const ABOUT_ROW_AGENT_MCP: About =
+    ["The address agents use to reach GitVane tools.", "It is offered while the app runs.", SHOWN];
+pub const ABOUT_ROW_DELIVERY: About = [
+    "Whether your system lets GitVane show notifications.",
+    "Change it in the settings of your system.",
+    SHOWN,
+];
+pub const ABOUT_ROW_PHONE: About = [
+    "A phone paired with this computer.",
+    "Manage sets what it may do or removes its access.",
+    "A newly paired phone can only read.",
+];
+pub const ABOUT_ROW_PAIR_PHONE: About = [
+    "Pairs a phone with this computer.",
+    "You compare a code on both sides before the phone gets access.",
+    "No phone is paired until you pair one.",
+];
+pub const ABOUT_ROW_PHONE_ADDRESSES: About = [
+    "The network addresses a phone can use to reach this computer.",
+    "Copy puts them on the clipboard.",
+    SHOWN,
+];
+pub const ABOUT_ROW_PHONE_FINGERPRINT: About =
+    ["The fingerprint of this computer.", "Compare it with the one your phone shows.", SHOWN];
+pub const ABOUT_ROW_PHONE_RELAY: About = [
+    "The relay that passes messages when a phone is not on your network.",
+    "Copy puts its address on the clipboard.",
+    SHOWN,
+];
+pub const ABOUT_ROW_PHONE_ENDPOINT: About = [
+    "How phones can reach this computer.",
+    "Details shows the fingerprint, addresses and relay.",
+    SHOWN,
+];
+pub const ABOUT_ROW_PHONE_ACTION: About = [
+    "Something a paired phone asked this computer to do.",
+    "The line says which phone, what for and how it ended.",
+    SHOWN,
+];
+pub const ABOUT_ROW_CONSENT: About = [
+    "A remote computer you allowed GitVane to install its helper on.",
+    "Revoke makes GitVane ask again the next time.",
+    "Nothing is approved until you approve it.",
+];
+pub const ABOUT_ROW_NO_REMOTES: About =
+    ["This repository has no remote.", "Add one to fetch and push.", SHOWN];
+pub const ABOUT_ROW_ENGINE_REMOTE: About = [
+    "A remote of this repository.",
+    "Fetch reads from it; push sends the current branch to it.",
+    SHOWN,
+];
+pub const ABOUT_ROW_KNOWN_HOSTS: About =
+    ["The list of known remote computers could not be read.", "The line says why.", SHOWN];
+pub const ABOUT_ROW_NO_CONSENT: About = [
+    "No remote computer is approved.",
+    "An approval appears here after you allow a remote computer.",
+    "Nothing is approved until you approve it.",
+];
+pub const ABOUT_ROW_REMOTE_UNAVAILABLE: About =
+    ["Remote approvals cannot be read right now.", "The line says what to do.", SHOWN];
+pub const ABOUT_ROW_NO_REPOSITORY: About =
+    ["No repository is open.", "Open one to see its remotes.", SHOWN];
+pub const ABOUT_ROW_FETCHED: About =
+    ["The remote of the last fetch.", "The rows below list what it updated.", SHOWN];
+pub const ABOUT_ROW_REF_UPDATE: About =
+    ["A reference the last fetch changed.", "It shows the old and the new commit.", SHOWN];
+pub const ABOUT_ROW_PUSHED: About =
+    ["The branch and remote of the last push.", "The rows below show the commits involved.", SHOWN];
+pub const ABOUT_ROW_LOCAL_COMMIT: About = [
+    "The commit your branch pointed to when it was pushed.",
+    "Compare it with the remote one.",
+    SHOWN,
+];
+pub const ABOUT_ROW_ADVERTISED_COMMIT: About = [
+    "The commit the remote reported before the push.",
+    "It is what the push was checked against.",
+    SHOWN,
+];
+pub const ABOUT_ROW_REMOTE_COMMIT: About = [
+    "The commit on the remote after the push.",
+    "It matches the local commit when everything arrived.",
+    SHOWN,
+];
+pub const ABOUT_ROW_POOL_ACCOUNT: About =
+    ["An account that agent runs can use.", "Change it on the model providers page.", SHOWN];
+pub const ABOUT_ROW_KEPT_RUN: About = [
+    "A worktree kept from an agent run.",
+    "Open shows it; Discard removes it when it holds no work.",
+    NO_DEFAULT,
+];
+pub const ABOUT_ROW_WORKER_PROFILE: About = [
+    "The remote worker setup used for this repository.",
+    "It decides where and with which limits a remote run works.",
+    PRESELECTED,
+];
+pub const ABOUT_ROW_SPACE_DEVICE: About = [
+    "A device that belongs to this space.",
+    "Removing it ends its access to what the space shares.",
+    NO_DEFAULT,
+];
+pub const ABOUT_ROW_SPACE_CONFLICT: About = [
+    "A review whose local copy differs from the one in the space.",
+    "Taking the version of the space replaces your copy.",
+    NO_DEFAULT,
+];
+pub const ABOUT_ROW_SPACE_TRUSTED: About = [
+    "A removed device that a repository still trusts by hand.",
+    "Dropping the trust ends that.",
+    NO_DEFAULT,
+];
+pub const ABOUT_ROW_SPACE_REMOVED: About =
+    ["A member who was removed from the space.", "It stays listed for the record.", SHOWN];
+pub const ABOUT_ROW_SPACE_ACCOUNT: About = [
+    "The GitVane account this device uses for team spaces.",
+    "Spaces need it to sync between devices.",
+    "No account is connected until you connect one.",
+];
+pub const ABOUT_ROW_SPACE_FINGERPRINT: About = [
+    "The fingerprint of this device.",
+    "Others compare it when they admit this device to a space.",
+    SHOWN,
+];
+pub const ABOUT_ROW_SPACE_ELSEWHERE: About = [
+    "A space this device knows of but has not joined.",
+    "Join it with a code or open it with the recovery code.",
+    NO_DEFAULT,
+];
+pub const ABOUT_ROW_SPACE_LINK: About = [
+    "Connects this repository with a team space.",
+    "A linked repository shares reviews and notes with every member of the space.",
+    "A repository is not linked until you link it.",
+];
+pub const ABOUT_MENU_ENABLE: About = [
+    "Turns this account on or off for agent runs.",
+    "A disabled account is not used for new runs.",
+    "A new account is enabled.",
+];
+pub const ABOUT_MENU_SIGN_IN: About = [
+    "Signs this account in with the provider's own command line tool.",
+    "Agents can use the account once it is signed in.",
+    NO_DEFAULT,
+];
+pub const ABOUT_MENU_SIGN_OUT: About = [
+    "Signs this account out on this computer.",
+    "Agents cannot use it until you sign in again.",
+    NO_DEFAULT,
+];
+pub const ABOUT_MENU_OPEN_LINK: About = [
+    "Opens the provider's page in your browser.",
+    "Changes made there apply at the provider.",
+    NO_DEFAULT,
+];
+pub const ABOUT_MENU_COPY: About = [
+    "Copies the sign-in command.",
+    "Run it in a terminal; nothing changes until you do.",
+    NO_DEFAULT,
+];
+pub const ABOUT_MENU_TEST_KEY: About = [
+    "Asks the service whether the stored key still works.",
+    "The result is shown on the account; the key stays as it is.",
+    NO_DEFAULT,
+];
+pub const ABOUT_MENU_REPLACE_KEY: About =
+    ["Stores a new key for this account.", "The old key is no longer used.", NO_DEFAULT];
+pub const ABOUT_MENU_AUTOMATIC: About = [
+    "Decides whether GitVane may pick this paid account by itself.",
+    "Only when chosen means a run has to name it.",
+    NO_DEFAULT,
+];
+pub const ABOUT_MENU_LIMIT: About = [
+    "Sets how much a single run may spend with this key.",
+    "A run stops when it reaches the limit.",
+    NO_DEFAULT,
+];
+pub const ABOUT_MENU_RENAME: About =
+    ["Changes the name of this account.", "Only the name changes.", NO_DEFAULT];
+pub const ABOUT_MENU_CONCURRENCY: About = [
+    "Changes how many runs this account may work on at once.",
+    "Runs beyond that wait.",
+    NO_DEFAULT,
+];
+pub const ABOUT_MENU_ORDER: About = [
+    "Moves this account up or down.",
+    "The order decides which account is tried first.",
+    NO_DEFAULT,
+];
+pub const ABOUT_MENU_REMOVE: About = [
+    "Removes this account and its stored sign-in from GitVane.",
+    "You are asked to confirm first.",
+    NO_DEFAULT,
+];
 pub const ABOUT_REPOSITORY_PATH: About =
     ["The folder this repository lives in.", SHOWN, NO_DEFAULT];
 pub const ABOUT_REPOSITORY_BRANCH: About =
@@ -321,11 +611,6 @@ pub const fn setting_about(id: SettingId) -> &'static About {
         SettingId::ScalePercent => {
             &["Zooms the whole interface.", AT_ONCE, "The default is 100 percent."]
         }
-        SettingId::ContentWidth => &[
-            "How wide pages are.",
-            "Fluid uses the whole window, readable limits the width.",
-            "The default is fluid.",
-        ],
         SettingId::GraphHoverLineage => &[
             "Which commits stay bright while the pointer is over a commit in the graph.",
             "You can keep its ancestors, its descendants, both, or turn the effect off.",
@@ -386,26 +671,6 @@ pub const fn setting_about(id: SettingId) -> &'static About {
             "Off shows only the default.",
             ON,
         ],
-        SettingId::GraphPageSize => &[
-            "How many commits the graph loads at a time.",
-            "A larger page needs fewer reloads and more memory.",
-            "The default is 5,000.",
-        ],
-        SettingId::GraphNodeLimit => &[
-            "The most commits one graph view keeps.",
-            "A higher limit reaches further back and uses more memory.",
-            "The default is 200,000.",
-        ],
-        SettingId::RefreshIntervalMs => &[
-            "How long GitVane waits between two status refreshes.",
-            "A shorter time shows changes sooner and uses more processor time.",
-            "The default is 15 seconds.",
-        ],
-        SettingId::ReconciliationIntervalMs => &[
-            "How often GitVane reads the whole repository again to catch missed changes.",
-            "A shorter time uses more processor time.",
-            "The default is 60 seconds.",
-        ],
         SettingId::OfflineQuotaBytes => &[
             "How much disk offline pull request copies may use.",
             "A smaller quota keeps fewer pull requests offline.",
@@ -457,7 +722,7 @@ pub const fn setting_about(id: SettingId) -> &'static About {
         ],
         SettingId::MicrovmScratchRoot => &[
             "The folder for the temporary disks of virtual machines.",
-            NEXT_RUN,
+            "A change counts after you restart GitVane.",
             "Empty by default, which uses the folder GitVane manages.",
         ],
         SettingId::CpuCount => {
@@ -475,19 +740,14 @@ pub const fn setting_about(id: SettingId) -> &'static About {
             &["The most output one run may produce.", VM_ONLY, "The default is 64 MiB."]
         }
         SettingId::WorktreeParentTemplate => &[
-            "The folder new worktrees are created in.",
-            "It applies to worktrees you create afterwards.",
+            "The folder new worktrees are created in; {repo} and {branch} are replaced by their names.",
+            "With {branch} the path is the worktree folder itself. Worktrees of remote repositories ignore it.",
             EMPTY,
         ],
         SettingId::WorktreeBranchPrefix => &[
-            "Text put in front of the branch name of a new worktree.",
+            "Text put in front of the name of a branch that a new worktree creates.",
             "It applies to worktrees you create afterwards.",
             EMPTY,
-        ],
-        SettingId::PruneStaleOnOpen => &[
-            "Removes records of worktrees whose folders are gone when a repository opens.",
-            "Off leaves them until you prune yourself.",
-            OFF,
         ],
         SettingId::StructuralMerge => &[
             "Merges code by its structure, which resolves more conflicts than comparing lines.",
@@ -495,19 +755,19 @@ pub const fn setting_about(id: SettingId) -> &'static About {
             ON,
         ],
         SettingId::PullRequestsAutomaticSync => &[
-            "Keeps the pull requests of a repository up to date in the background.",
-            "Off updates them only when you refresh.",
+            "Keeps the pull requests of this repository up to date in the background.",
+            "Off updates them only when you refresh; it applies when the list is loaded next.",
             ON,
         ],
         SettingId::FetchPrune => &[
             "Removes remote-tracking branches that are gone on the remote when you fetch.",
-            "Off keeps them.",
-            OFF,
+            "Set here, every fetch of this repository starts with this choice; off keeps them.",
+            "Until you set it, the choice from your last fetch is kept; at first it is off.",
         ],
         SettingId::FetchTags => &[
             "Fetches the tags of the remote together with its branches.",
-            "Off leaves tags out.",
-            ON,
+            "Set here, every fetch of this repository starts with this choice; off leaves tags out.",
+            "Until you set it, the choice from your last fetch is kept; at first it is on.",
         ],
     }
 }
@@ -528,7 +788,7 @@ pub const fn signing_about(key: SigningKey) -> &'static About {
         }
         SigningKey::TagSign => &["Signs every tag you make.", "Off makes unsigned tags.", OFF],
         SigningKey::GpgProgram => &[
-            "The program that creates OpenPGP and X.509 signatures.",
+            "The program that creates OpenPGP signatures; X.509 uses gpgsm.",
             "Set it when yours is not found by name.",
             "Git uses gpg when nothing is set.",
         ],
@@ -544,21 +804,23 @@ pub const fn tool_about(group: ToolGroup) -> &'static About {
         ToolGroup::Read => &[
             "Lets an agent see status, changes and files of its run's own copy and search it.",
             ASK_TOOL,
-            NEXT_RUN,
+            TOOL_CHANGE,
         ],
         ToolGroup::Worktree => &[
             "Lets an agent suggest how to resolve a conflict in its run's own copy.",
             ASK_TOOL,
-            NEXT_RUN,
+            TOOL_CHANGE,
         ],
         ToolGroup::Reviews => {
-            &["Lets an agent draft a suggestion for a review.", ASK_TOOL, NEXT_RUN]
+            &["Lets an agent draft a suggestion for a review.", ASK_TOOL, TOOL_CHANGE]
         }
-        ToolGroup::Tickets => {
-            &["Lets an agent suggest links between tickets in a team document.", ASK_TOOL, NEXT_RUN]
-        }
+        ToolGroup::Tickets => &[
+            "Lets an agent suggest links between tickets in a team document.",
+            ASK_TOOL,
+            TOOL_CHANGE,
+        ],
         ToolGroup::Delivery => {
-            &["Lets an agent suggest the commit that is handed over to you.", ASK_TOOL, NEXT_RUN]
+            &["Lets an agent suggest the commit that is handed over to you.", ASK_TOOL, TOOL_CHANGE]
         }
     }
 }
@@ -753,6 +1015,25 @@ pub const fn layer_field_about(field: LayerField) -> &'static About {
         ],
     }
 }
+pub const fn menu_about(command: &ManagedCommand) -> &'static About {
+    match command {
+        ManagedCommand::SetModelEnabled { .. } => &ABOUT_MENU_ENABLE,
+        ManagedCommand::SignInModel { .. } => &ABOUT_MENU_SIGN_IN,
+        ManagedCommand::SignOutModel(_) => &ABOUT_MENU_SIGN_OUT,
+        ManagedCommand::OpenLink(_) => &ABOUT_MENU_OPEN_LINK,
+        ManagedCommand::CopyText(_) => &ABOUT_MENU_COPY,
+        ManagedCommand::TestModelKey(_) => &ABOUT_MENU_TEST_KEY,
+        ManagedCommand::BeginReplaceModelKey(_) => &ABOUT_MENU_REPLACE_KEY,
+        ManagedCommand::SetModelAutomatic { .. } => &ABOUT_MENU_AUTOMATIC,
+        ManagedCommand::BeginModelLimit { .. } => &ABOUT_MENU_LIMIT,
+        ManagedCommand::BeginRenameModel { .. } => &ABOUT_MENU_RENAME,
+        ManagedCommand::SetModelConcurrency { .. } => &ABOUT_MENU_CONCURRENCY,
+        ManagedCommand::ReorderModels { .. } => &ABOUT_MENU_ORDER,
+        ManagedCommand::BeginRemoveModel { .. } => &ABOUT_MENU_REMOVE,
+        _ => &ABOUT_ROW_MODEL_ACCOUNT,
+    }
+}
+
 pub const fn page_about(page: ManagedPage) -> &'static About {
     match page {
         ManagedPage::GitAccounts => &[

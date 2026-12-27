@@ -99,8 +99,10 @@ pub fn text_action(
     let id: ElementId = id.into();
     let selector = id.clone();
     let label = label.into();
+    let palette = theme::palette();
+    let color = if on_click.is_some() { palette.accent } else { palette.text_muted };
     control(
-        div().type_primary().text_color(rgb(theme::palette().accent)).child(label.clone()),
+        div().type_primary().text_color(rgb(color)).child(label.clone()),
         id,
         Role::Button,
         label,

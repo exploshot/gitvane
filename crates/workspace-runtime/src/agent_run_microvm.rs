@@ -172,8 +172,19 @@ impl AccountSession {
         let stopped = self.session.stop(BUILDER_STOP_GRACE).await;
         let ended = succeeded && stopped.is_ok();
         let settled = finish_service_run(self.store.as_ref(), &mut self.record, ended).await;
-        stopped?;
-        settled
+        keep_first(stopped, settled).map(drop)
+    }
+}
+
+pub fn keep_first<T>(first: Result<T>, second: Result<()>) -> Result<T> {
+    match (first, second) {
+        (Err(first), Err(second)) => {
+            tracing::warn!(%second, "a later step failed too; the first reason is reported");
+            Err(first)
+        }
+        (Err(first), Ok(())) => Err(first),
+        (Ok(_), Err(second)) => Err(second),
+        (Ok(value), Ok(())) => Ok(value),
     }
 }
 
@@ -232,8 +243,8 @@ impl MicroVmBundle {
         let (session, events) = match started {
             Ok(started) => started,
             Err(error) => {
-                finish_service_run(store.as_ref(), &mut record, false).await?;
-                return Err(error);
+                let settled = finish_service_run(store.as_ref(), &mut record, false).await;
+                return keep_first(Err(error), settled);
             }
         };
         let running = advance_builder_run(
@@ -249,8 +260,8 @@ impl MicroVmBundle {
         match running {
             Ok(()) => Ok(opened),
             Err(error) => {
-                opened.finish(false).await?;
-                Err(error)
+                let closed = opened.finish(false).await;
+                keep_first(Err(error), closed)
             }
         }
     }

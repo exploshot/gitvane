@@ -24,7 +24,7 @@ use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{SettingCategory, SettingScope};
 use shared_types::{AgentSettingsStatus, TrackerConnection};
-use store::{SettingsCondition, SqlStore, get_workspace_session};
+use store::{SettingsCondition, SqlStore};
 use tokio::sync::mpsc::unbounded_channel;
 use workspace_runtime::repository_settings;
 use workspace_runtime::settings_document::{
@@ -51,12 +51,11 @@ use crate::messages::{
     guest_image_refused,
 };
 use crate::model::{
-    ConsequenceView, DeliveryState, EffectCard, EffectInputs, EngineOutcome,
-    GUEST_IMAGE_LICENCES_URL, LayerForm, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
-    ManagementConfirmation, ModelBusy, RepositoryTarget, ReviewSettingsForm, SavedSession,
-    SettingsDestination, SettingsModel, SettingsPage, SettingsState, SyntaxKind, SyntaxLanguage,
-    agent_status_loading_rows, agent_status_rows, appearance_draft, category_group, delivery_rows,
-    live_effect, page_group, snapshot_usage_rows,
+    ConsequenceView, DeliveryState, EngineOutcome, GUEST_IMAGE_LICENCES_URL, LayerForm,
+    ManagedCommand, ManagedPage, ManagedRow, ManagedState, ManagementConfirmation, ModelBusy,
+    RepositoryTarget, ReviewSettingsForm, SettingsDestination, SettingsModel, SettingsPage,
+    SettingsState, SyntaxKind, SyntaxLanguage, agent_status_loading_rows, agent_status_rows,
+    appearance_draft, category_group, delivery_rows, page_group, snapshot_usage_rows,
 };
 use crate::molecules::{
     DialogFocus, FocusTrap, ShortcutCommand, ShortcutHandler, SyntaxEditorHandlers,
@@ -66,8 +65,8 @@ use crate::molecules::{
 use crate::organisms::{
     BeginEditHandler, HoverPreviewHandler, SettingRowHandlers, SettingRowHost, SettingRowState,
     SettingsPageHeader, SettingsTreeHead, TypedEditHandler, confirmation_card, scrim_modal,
-    setting_row, setting_sections, settings_live_effect, settings_page, settings_shell,
-    settings_tree, signing_effective_group, signing_row, skeleton_rows,
+    setting_row, setting_sections, settings_page, settings_shell, settings_tree,
+    signing_effective_group, signing_row, skeleton_rows,
 };
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry, TAB_OWNER_CONTEXT};
@@ -207,7 +206,6 @@ pub struct SettingsView {
     delivery: Option<DeliveryState>,
     snapshot_usage: Option<PullRequestSnapshotUsage>,
     snapshot_usage_loading: bool,
-    saved_tabs: Option<SavedSession>,
     accounts: accounts::AccountsState,
     account_focus: DialogFocus,
     account_scroll: ScrollHandle,
@@ -271,7 +269,6 @@ impl SettingsView {
             snapshot_usage: None,
             snapshot_usage_loading: false,
             delivery: None,
-            saved_tabs: None,
             accounts: accounts::AccountsState::default(),
             account_focus: DialogFocus::new(cx),
             account_scroll: ScrollHandle::new(),
@@ -290,7 +287,6 @@ impl SettingsView {
             review_defaults: ReviewSettingsForm::default(),
         };
         view.refresh_shortcuts(cx);
-        view.refresh_saved_tabs(cx);
         view.start_watch(cx);
         view
     }
@@ -974,7 +970,6 @@ impl SettingsView {
         self.model.replace(state, target);
         self.clear_editing(cx);
         self.refresh_shortcuts(cx);
-        self.refresh_saved_tabs(cx);
         self.start_watch(cx);
         self.load_agent_status(cx);
         cx.notify();
@@ -1190,37 +1185,10 @@ impl SettingsView {
         }
     }
 
-    fn refresh_saved_tabs(&mut self, cx: &mut Context<Self>) {
-        match get_workspace_session(&self.store) {
-            Ok(session) => {
-                self.saved_tabs = Some(match session {
-                    Some(session) => SavedSession::Tabs(session.tabs.len()),
-                    None => SavedSession::Absent,
-                });
-                self.messages.update(cx, |messages, cx| {
-                    messages.dismiss_group(copy::SETTINGS_SESSION_READ_GROUP, cx)
-                });
-            }
-            Err(error) => {
-                self.saved_tabs = None;
-                report_to(
-                    &self.messages,
-                    copy::SETTINGS_SESSION_READ_GROUP,
-                    MessageKind::SettingsFailed,
-                    None,
-                    copy::SETTINGS_SESSION_READ_FAILED,
-                    error.to_string(),
-                    cx,
-                );
-            }
-        }
-    }
-
     fn reload(&mut self, cx: &mut Context<Self>) {
         let state = load_state(&self.store, &self.messages, self.model.common(), cx);
         self.model.reload(state);
         self.refresh_shortcuts(cx);
-        self.refresh_saved_tabs(cx);
         cx.notify();
     }
 
@@ -1815,7 +1783,11 @@ impl SettingsView {
             ManagedState::Loaded(rows) if rows.is_empty() => {
                 vec![muted_row(self.empty_line()).into_any_element()]
             }
-            ManagedState::Loaded(_) if page == ManagedPage::GitAccounts => Vec::new(),
+            ManagedState::Loaded(_)
+                if matches!(page, ManagedPage::GitAccounts | ManagedPage::ModelProviders) =>
+            {
+                Vec::new()
+            }
             ManagedState::Loaded(rows) if page == ManagedPage::Companion => {
                 vec![self.companion_page_body(rows, cx).into_any_element()]
             }
@@ -1845,6 +1817,10 @@ impl SettingsView {
         };
         let body = match (page, copy::page_section_title(page, self.model.scope())) {
             (ManagedPage::UserLayers, _) => self.layers_section(entries, cx),
+            (ManagedPage::ModelProviders, Some(title)) => match state {
+                ManagedState::Loaded(rows) => self.model_provider_groups(rows, cx),
+                _ => settings_group(title, None, None, entries),
+            },
             (_, Some(title)) => settings_group(title, None, None, entries),
             (_, None) => div().children(entries),
         };
@@ -1880,23 +1856,31 @@ impl SettingsView {
     }
 
     fn agent_status_group(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if self.model.page().selected != Some(SettingCategory::Agents) {
-            return None;
-        }
+        let isolation_only = match self.model.page().selected {
+            Some(SettingCategory::Agents) => false,
+            Some(SettingCategory::Sandboxing) => true,
+            _ => return None,
+        };
         let rows = match self.agent_status() {
             Some(status) => Some(agent_status_rows(status)),
             None => self.agent_status_loading.then(agent_status_loading_rows),
         };
-        rows.map(|rows| {
-            let reopen = secondary_button(
-                SETTINGS_AGENT_SETUP_ID,
-                copy::AGENT_SETUP_REOPEN,
-                cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(AgentSetupRequested)),
-            );
+        rows.map(|mut rows| {
+            if isolation_only {
+                rows.retain(|row| row.id == copy::AGENT_BACKEND_ID);
+            }
+            let reopen = (!isolation_only).then(|| {
+                secondary_button(
+                    SETTINGS_AGENT_SETUP_ID,
+                    copy::AGENT_SETUP_REOPEN,
+                    cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(AgentSetupRequested)),
+                )
+                .into_any_element()
+            });
             settings_group(
                 copy::SETTINGS_GROUP_AGENT_STATUS,
                 None,
-                Some(reopen.into_any_element()),
+                reopen,
                 Self::managed_rows(&rows, &[], &ModelBusy::default(), None, cx),
             )
         })
@@ -1920,34 +1904,6 @@ impl SettingsView {
                 ),
             )
         })
-    }
-
-    pub fn live_effect(&self) -> Result<Vec<EffectCard>> {
-        live_effect(&EffectInputs {
-            model: &self.model,
-            selected: self.model.page().selected,
-            managed: self.managed.as_ref().map(|(page, state)| (*page, state)),
-            agent_status: self.agent_status(),
-            repository: self.repository.as_deref(),
-            shortcuts: self.shortcuts.entries().len(),
-            saved_tabs: self.saved_tabs,
-        })
-    }
-
-    fn live_effect_aside(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let cards = match self.live_effect() {
-            Ok(cards) => cards,
-            Err(error) => {
-                let view = cx.entity();
-                cx.defer(move |cx| {
-                    view.update(cx, |this, cx| {
-                        this.report(None, copy::SETTINGS_LIVE_EFFECT_FAILED, error.to_string(), cx)
-                    })
-                });
-                Vec::new()
-            }
-        };
-        (!cards.is_empty()).then(|| settings_live_effect(&cards))
     }
 
     fn section_page(&self, page: &SettingsPage, body: impl IntoElement) -> AnyElement {
@@ -2148,34 +2104,27 @@ impl Render for SettingsView {
             .flatten()
             .and_then(Path::file_name)
             .map(|name| SharedString::from(name.to_string_lossy().into_owned()));
-        settings_shell(
-            copy::SETTINGS_TITLE,
-            subtitle,
-            controls,
-            close,
-            tree,
-            page,
-            self.live_effect_aside(cx),
-        )
-        .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
-        .children(account_modal)
-        .children(gitvane_modal)
-        .children(companion_dialog)
-        .children(question_modal)
-        .children(model_modal)
-        .track_focus(&self.focus)
-        .when(self.recording.is_some() || self.editing.is_some(), |view| {
-            view.key_context(TAB_OWNER_CONTEXT)
-        })
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                this.commit_editing(cx);
-                (!this.focus.contains_focused(window, cx)).then(|| window.focus(&this.focus, cx));
-            }),
-        )
-        .on_key_down(
-            cx.listener(|this, event: &KeyDownEvent, window, cx| this.key_down(event, window, cx)),
-        )
+        settings_shell(copy::SETTINGS_TITLE, subtitle, controls, close, tree, page)
+            .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
+            .children(account_modal)
+            .children(gitvane_modal)
+            .children(companion_dialog)
+            .children(question_modal)
+            .children(model_modal)
+            .track_focus(&self.focus)
+            .when(self.recording.is_some() || self.editing.is_some(), |view| {
+                view.key_context(TAB_OWNER_CONTEXT)
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.commit_editing(cx);
+                    (!this.focus.contains_focused(window, cx))
+                        .then(|| window.focus(&this.focus, cx));
+                }),
+            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.key_down(event, window, cx)
+            }))
     }
 }

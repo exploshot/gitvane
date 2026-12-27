@@ -1,21 +1,19 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, px};
+use gpui::{AnyElement, Div, FocusHandle, div, px};
 
 use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, press, press_if,
-    section_title, stepper, text_action, text_input,
+    section_title, stepper, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
-    MODEL_ADD_SUBMIT_ID, MODEL_ADD_TOGGLE_ID, MODEL_CANCEL_ID, MODEL_CONCURRENCY_KEY,
-    MODEL_FORM_ID, MODEL_LANE_ID, MODEL_REMOVE_CONFIRMATION, model_field_id,
+    MODEL_ADD_SUBMIT_ID, MODEL_CANCEL_ID, MODEL_CONCURRENCY_KEY, MODEL_FORM_ID, MODEL_LANE_ID,
+    MODEL_REMOVE_CONFIRMATION, model_field_id,
 };
 use crate::model::{ModelField, ModelForm, ModelFormAction, ModelLane};
 use crate::molecules::content_layout as layout;
-use crate::molecules::{
-    SelectState, label_actions_row, labeled_input, select_row, settings_row_frame,
-};
+use crate::molecules::{SelectState, labeled_input, select_row, settings_row_frame};
 use crate::organisms::discard_confirmation;
 use crate::organisms::scrim_modal;
 use crate::theme;
@@ -127,13 +125,5 @@ pub fn model_provider_dialog(
 }
 
 pub fn model_provider_form(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div {
-    let open = text_action(
-        MODEL_ADD_TOGGLE_ID,
-        copy::MODEL_ADD_OPEN,
-        press(action_click(on_action, ModelFormAction::OpenAdd)),
-    );
-    layout::column(layout::LOOSE)
-        .pb_4()
-        .child(label_actions_row(copy::MODEL_ADD_TITLE, [open.into_any_element()]))
-        .children(form.removing().map(|label| remove_confirmation(label, on_action)))
+    div().children(form.removing().map(|label| remove_confirmation(label, on_action)))
 }

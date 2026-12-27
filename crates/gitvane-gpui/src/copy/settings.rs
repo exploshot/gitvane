@@ -8,7 +8,7 @@ use workspace_runtime::settings_document::NumberBounds;
 use workspace_runtime::signing_rows::SigningKey;
 
 use super::VALUE_UNSET;
-use crate::model::{ManagedPage, SavedSession, SyntaxKind};
+use crate::model::{ManagedPage, SyntaxKind};
 
 pub const SETTINGS_TITLE: &str = "Settings";
 pub const SETTINGS_SEARCH_PLACEHOLDER: &str = "Search settings";
@@ -200,8 +200,8 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::MemoryBytes => setting("Memory", "Memory per agent run.", "Resource limits", "ram"),
         SettingId::RuntimeSeconds => setting("Runtime limit", "Working time per agent run. Up to 30 minutes of waiting for your approval do not count.", "Resource limits", ""),
         SettingId::OutputBytes => setting("Output limit", "Output kept per agent run.", "Resource limits", ""),
-        SettingId::WorktreeParentTemplate => setting("Parent directory", "Where new worktrees are created.", "Creation", "folder path directory"),
-        SettingId::WorktreeBranchPrefix => setting("Branch prefix", "Prefix of new worktree branches.", "Creation", ""),
+        SettingId::WorktreeParentTemplate => setting("Parent directory", "Where new worktrees are created. Empty: beside the repository folder.", "Creation", "folder path directory"),
+        SettingId::WorktreeBranchPrefix => setting("Branch prefix", "Prefix of new worktree branches. Empty: branches keep the name you give them.", "Creation", ""),
         SettingId::PruneStaleOnOpen => setting("Prune on open", "Prune stale worktrees on open.", "Maintenance", ""),
         SettingId::StructuralMerge => setting("Structural merge", "Resolve merges structurally.", "Merging", ""),
         SettingId::PullRequestsAutomaticSync => setting("Automatic sync", "Sync pull requests in the background.", "Synchronisation", ""),
@@ -339,7 +339,7 @@ pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> Optio
     match (page, scope) {
         (ManagedPage::EngineRemotes, SettingScope::Global) => Some("Approved remote hosts"),
         (ManagedPage::EngineRemotes, SettingScope::Repository) => Some("Repository remotes"),
-        (ManagedPage::ModelProviders, _) => Some("Providers and accounts"),
+        (ManagedPage::ModelProviders, _) => Some(super::MODEL_ACCOUNTS_TITLE),
         (ManagedPage::GuestImage, _) => Some("Image status"),
         (ManagedPage::About, _) => Some("This installation"),
         (
@@ -364,7 +364,7 @@ pub fn page_description(page: ManagedPage) -> &'static str {
         ManagedPage::GuestImage => super::GUEST_IMAGE_EXPLANATION,
         ManagedPage::UserLayers => super::GUEST_LAYER_EXPLANATION,
         ManagedPage::EngineRemotes => {
-            "Inspect remotes, fetch and push, and review deployment approvals."
+            "Inspect remotes, fetch and push the current branch, and review deployment approvals."
         }
         ManagedPage::Companion => {
             "Pair a phone to follow repositories, agent runs and approvals. A freshly paired phone can only read until you allow more."
@@ -416,42 +416,8 @@ pub fn signing_effective(key: SigningKey, effective: &SourcedSigningValue) -> St
     format!("{}: {value} ({source})", signing_label(key))
 }
 
-pub const SETTINGS_LIVE_EFFECT: &str = "Live effect";
-pub const SETTINGS_LIVE_EFFECT_FAILED: &str = "The live effect could not be shown";
 pub const EFFECT_ENABLED: &str = "Enabled";
 pub const EFFECT_DISABLED: &str = "Disabled";
-pub const EFFECT_SIGNING: &str = "Commit signing";
-pub const EFFECT_SHORTCUTS: &str = "Available shortcuts";
-pub const EFFECT_KEYBOARD: &str = "Shortcuts are listed on the Keyboard page.";
-pub const EFFECT_BACKEND: &str = "Isolation in use";
-pub const EFFECT_ENGINE_SCOPE: &str =
-    "Fetch and push apply to this repository and its current branch.";
-pub const EFFECT_ENGINE_NO_REPOSITORY: &str =
-    "No repository is open, so remote operations are unavailable.";
-pub const EFFECT_BRANCH_LOADING: &str = "Loading branches\u{2026}";
-pub const EFFECT_SESSION_NONE: &str = "No tabs will be restored on the next launch.";
-pub const EFFECT_SESSION_OFF: &str =
-    "The next launch will start without reopening the saved workspace.";
-pub const EFFECT_STORE_RECORDS: &str = "Cache records";
-pub const EFFECT_STORE_SNAPSHOT: &str = "Counts reflect the latest read of the cache database.";
-pub const EFFECT_DISK: &str = "Disk usage unavailable";
-pub const EFFECT_DISK_REASON: &str = "The store reports record counts, not disk usage in bytes.";
-pub const EFFECT_APPLICATION: &str = "This installation";
-pub const EFFECT_ACCOUNTS: &str = "Connected accounts";
-pub const EFFECT_WORKTREE_PARENT_DEFAULT: &str = "Beside the repository folder";
-pub const EFFECT_WORKTREE_PREFIX_NONE: &str = "None, new branches keep the name you give them";
-pub const SETTINGS_SESSION_READ_FAILED: &str = "Could not read the saved session for Settings";
-pub const SETTINGS_SESSION_READ_GROUP: &str = "settings-session-read";
-
-pub fn effect_session_tabs(session: SavedSession) -> String {
-    match session {
-        SavedSession::Absent | SavedSession::Tabs(0) => EFFECT_SESSION_NONE.to_owned(),
-        SavedSession::Tabs(count) => {
-            format!("{} will be restored on the next launch.", super::plural(count, "tab", "tabs"))
-        }
-    }
-}
-
 const PLURAL_SUFFIX: char = 's';
 const SINGULAR_COUNT: u64 = 1;
 
@@ -550,22 +516,6 @@ pub fn number_range(bounds: &NumberBounds) -> String {
     )
 }
 
-pub fn effect_accounts(count: usize) -> String {
-    super::plural(count, "account", "accounts")
-}
-
-const EFFECT_CHOICES: [(SettingChoice, &str); 6] = [
-    (SettingChoice::Comfortable, "Rows, lists and panels use the standard spacing."),
-    (SettingChoice::Compact, "Rows, lists and panels are tighter, so more fit on screen."),
-    (SettingChoice::Spacious, "Rows, lists and panels have extra room around them."),
-    (SettingChoice::System, "The interface follows the operating system appearance."),
-    (SettingChoice::Light, "The interface always uses the light theme."),
-    (SettingChoice::Dark, "The interface always uses the dark theme."),
-];
-
-pub fn effect_choice(choice: SettingChoice) -> Option<&'static str> {
-    EFFECT_CHOICES.iter().find(|(candidate, _)| *candidate == choice).map(|(_, text)| *text)
-}
 pub const APPEARANCE_PREVIEW_TITLE: &str = "Preview";
 pub const APPEARANCE_PREVIEW_TEXT: &str =
     "The quick brown fox jumps over the lazy dog. Changes show here before they are saved.";

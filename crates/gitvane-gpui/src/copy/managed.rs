@@ -177,10 +177,6 @@ pub const GUEST_LAYER_LABELS: [(&str, &str); 6] = [
     (guest_layers::ANTIGRAVITY_LAYER_NAME, "Antigravity launcher"),
 ];
 
-pub fn guest_layer_bytes(bytes: u64) -> String {
-    format!("{bytes} B")
-}
-
 const DIGEST_ALGORITHM_PREFIX: &str = "sha256:";
 const SHORT_DIGEST_LEN: usize = 12;
 
@@ -198,8 +194,7 @@ pub fn guest_layer_detail(
     let version = version.filter(|version| bare_digest(version) != digest);
     [
         version.map(|version| format!("version {version}")),
-        shipped.map(|bytes| format!("shipped {}", guest_layer_bytes(bytes))),
-        installed.map(|bytes| format!("installed {}", guest_layer_bytes(bytes))),
+        installed.or(shipped).map(|bytes| scaled_bytes(u128::from(bytes))),
         (!digest.is_empty()).then(|| digest.chars().take(SHORT_DIGEST_LEN).collect()),
     ]
     .into_iter()

@@ -28,7 +28,7 @@ fn a_kept_status_is_only_known_for_the_same_branch_and_commit() {
     let data = tempfile::tempdir().expect("data");
     let work = tempfile::tempdir().expect("work");
     let mut options = git2::RepositoryInitOptions::new();
-    options.initial_head("main");
+    options.initial_head("main").unwrap();
     let repository = git2::Repository::init_opts(work.path(), &options).expect("repository");
     let head_sha = commit(&repository, "first");
     let sql = open_store(data.path());

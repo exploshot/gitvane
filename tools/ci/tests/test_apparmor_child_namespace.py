@@ -42,6 +42,11 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
                 self.assertEqual(transition.strip(), f'-> {paths[name][path]}')
             self.assertEqual({path for path, _, _ in found}, set(paths[name]))
 
+    def test_no_installed_program_is_confined_on_its_own(self):
+        headers = re.findall(r'^profile (.+) \{$', PROFILE.read_text(), re.MULTILINE)
+        self.assertEqual(len(headers), 3)
+        self.assertEqual(headers[0], 'gitvane flags=(attach_disconnected)')
+
     def test_spawned_programs_run_in_a_privilege_free_child(self):
         profile = PROFILE.read_text()
         blocks = dict(re.findall(r'^profile ([^ ]+) [^\n]+ \{(.*?)^\}', profile,
@@ -65,7 +70,7 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
 
     def test_child_namespace_rules_keep_parent_unprivileged(self):
         profile = PROFILE.read_text()
-        blocks = re.findall(r'^profile ([^ ]+) [^\n]+ flags=\(attach_disconnected\) \{(.*?)^\}',
+        blocks = re.findall(r'^profile ([^ ]+)(?: [^\n]+)? flags=\(attach_disconnected\) \{(.*?)^\}',
                             profile, re.MULTILINE | re.DOTALL)
         self.assertEqual(len(blocks), 3)
         rules = dict(blocks)

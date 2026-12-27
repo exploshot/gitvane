@@ -55,7 +55,7 @@ The `.deb` is built and its installation checked in Ubuntu 24.04, the app
 archive in Fedora and the `gv` archive in Alpine. All test versions of `0.1.0`
 carry the package version `0.1.0`. If `apt` says that the newest version is
 already installed, add `--reinstall`. The package conflicts with the Debian
-package `gv`, a PostScript viewer that also owns `/usr/bin/gv`.
+package `gv`, a PostScript viewer; `apt` removes it when you install.
 
 A graphical X11 or Wayland session is needed. Provider tokens use the `keyring`
 crate's Secret Service backend. Configure a Secret Service on the session D-Bus,
@@ -65,11 +65,11 @@ has to be checked on the target machine.
 The package installs the app, `gv`, `gitvane-structural-helper`, desktop entry,
 icons and the AppArmor profile from `packaging/linux/`. Its post-install script
 attempts to load the profile when AppArmor is enabled and `apparmor_parser` is
-available. A profile load failure does not abort installation. The profile only
-covers `/usr/bin`; a copy unpacked from the archive into `~/.local` or
-`/usr/local` is not covered, although the archive holds the profile in
-`share/gitvane/apparmor/`. No Linux download contains the daemon bundles or the
-microVM sidecars.
+available. A profile load failure does not abort installation. The profile is
+attached to no program, so it confines neither the app nor `gv`.
+
+The `.deb` and the archives do not bring the virtual machine programs yet, so
+agents in a virtual machine do not run from them.
 
 ### macOS
 

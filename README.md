@@ -47,28 +47,23 @@ macOS asks for this again after every update you install by hand. Do it only for
 
 The app requires x86_64, glibc 2.36 or newer, a graphical session and a Secret Service on the session D-Bus (for example `gnome-keyring`) for stored sign-in tokens. `gv` alone runs on every x86_64 Linux.
 
-Download from the [releases page](https://github.com/exploshot/gitvane/releases), or with `curl` after setting the tag of the release:
+Download the file for your distribution and `SHA256SUMS` from the newest entry on the [releases page](https://github.com/exploshot/gitvane/releases) into one folder, then run the commands there.
 
-```sh
-tag=v0.1.0-beta.8
-base=https://github.com/exploshot/gitvane/releases/download/$tag
-```
+The `.deb` and the archives do not bring the virtual machine programs yet, so agents in a virtual machine do not run from them.
 
 #### Debian and Ubuntu
 
 ```sh
-curl -fLO "$base/gitvane_0.1.0_amd64.deb" -fLO "$base/SHA256SUMS"
 sha256sum -c --ignore-missing SHA256SUMS
-sudo apt install ./gitvane_0.1.0_amd64.deb
+sudo apt install ./gitvane_*_amd64.deb
 ```
 
-The package installs the app and `gv`. Add `--reinstall` if `apt` says that the same version is already installed. It also installs `/usr/bin/gv`, so `apt` removes the PostScript viewer package `gv` if you have it; use the archive below if you want to keep the viewer. Tested on Ubuntu 24.04.
+The package installs the app and `gv`. Add `--reinstall` if `apt` says that the same version is already installed. It conflicts with the package `gv`, a PostScript viewer, which `apt` removes; use the archive below to keep the viewer. Tested on Ubuntu 24.04.
 
 #### Arch
 
 ```sh
 sudo pacman -Syu --needed ca-certificates openssh xdg-utils fontconfig freetype2 libxkbcommon libxkbcommon-x11 wayland vulkan-icd-loader libx11 libxcb libglvnd
-curl -fLO "$base/gitvane-linux-x86_64.tar.gz" -fLO "$base/SHA256SUMS"
 sha256sum -c --ignore-missing SHA256SUMS
 mkdir -p ~/.local && tar -xzf gitvane-linux-x86_64.tar.gz -C ~/.local
 ```
@@ -90,7 +85,6 @@ sudo zypper install ca-certificates openssh-clients xdg-utils fontconfig libfree
 Then:
 
 ```sh
-curl -fLO "$base/gitvane-linux-x86_64.tar.gz" -fLO "$base/SHA256SUMS"
 sha256sum -c --ignore-missing SHA256SUMS
 mkdir -p ~/.local && tar -xzf gitvane-linux-x86_64.tar.gz -C ~/.local
 ```
@@ -100,7 +94,6 @@ The archive holds `bin/` and `share/`. For all users, unpack it with `sudo tar -
 #### Only `gv`
 
 ```sh
-curl -fLO "$base/gitvane-cli-linux-x86_64.tar.gz" -fLO "$base/SHA256SUMS"
 sha256sum -c --ignore-missing SHA256SUMS
 mkdir -p ~/.local && tar -xzf gitvane-cli-linux-x86_64.tar.gz -C ~/.local
 gv --version

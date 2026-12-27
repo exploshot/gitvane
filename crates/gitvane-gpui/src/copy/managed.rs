@@ -170,7 +170,7 @@ pub const GUEST_LAYER_ALL_DETAIL: &str = "Refresh, free the unused cache or remo
 pub const GUEST_LAYER_LABELS: [(&str, &str); 6] = [
     (guest_layers::BASE_LAYER_NAME, "Base image"),
     (guest_layers::CODEX_LAYER_NAME, "Codex"),
-    (guest_layers::CLAUDE_CODE_LAYER_NAME, "Claude Code"),
+    (guest_layers::CLAUDE_CODE_LAYER_NAME, "Claude Code, downloaded from Anthropic"),
     (guest_layers::RUST_TOOLCHAIN_LAYER_NAME, "Rust toolchain"),
     (guest_layers::NIX_BUILDER_LAYER_NAME, "Nix builder"),
     (guest_layers::ANTIGRAVITY_LAYER_NAME, "Antigravity launcher"),

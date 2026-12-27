@@ -13,10 +13,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.ci import guest_image_media
-from tools.ci.guest_image_registry import dev_registry, open_registry
+from tools.ci.guest_image_registry import OCI_REPOSITORY, dev_registry, open_registry
 
 
-OCI_REPOSITORY = 'ghcr.io/exploshot/gitvane-agent-guest'
 SHA256_HEX_LENGTH = 64
 OCI_REFERENCE = re.compile(rf'{re.escape(OCI_REPOSITORY)}@sha256:[0-9a-f]{{{SHA256_HEX_LENGTH}}}')
 SHA256_DIGEST = re.compile(rf'[0-9a-f]{{{SHA256_HEX_LENGTH}}}')

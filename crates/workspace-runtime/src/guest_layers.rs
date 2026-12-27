@@ -1,21 +1,25 @@
 use crate::guest_pin_records;
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
+use agents::microvm::backend::HOST_PROGRAM_DISK_NAME;
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 use shared_errors::{
-    AgentRunError, Error, GuestFetchFailure, MicroVmRefusal, MicroVmStage, Result,
+    AgentRunError, Error, GuestFetchFailure, HostProgramKind, MicroVmRefusal, MicroVmStage, Result,
 };
 use shared_types::JobId;
 use shared_types::guest_artifact::{GuestArtifactPin, GuestLayerFetch};
 use shared_types::guest_manifest::{
     GuestLayer, GuestManifest, MAX_GUEST_MANIFEST_BYTES, decode_guest_manifest,
 };
+use shared_types::guest_package::GUEST_REPOSITORY;
+use shared_types::host_program::claude_code_pin;
 use shared_types::microvm::GuestArchitecture;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use store::guest_layer_cache::{
     BaseViewInstall, GuestLayerCache, GuestLayerOperation, GuestLayerStaging, InstalledGuestLayer,
 };
+use store::host_program::{host_program, remove_host_program};
 
 #[cfg(debug_assertions)]
 const PINS: &str = include_str!(concat!(env!("OUT_DIR"), "/guest_image_pins.txt"));
@@ -100,9 +104,9 @@ pub fn pinned_artifact(
         return Err(refused(MicroVmRefusal::GuestLayerUnavailable));
     }
     let expected_repository = if cfg!(debug_assertions) {
-        option_env!("GITVANE_DEV_GUEST_REPOSITORY").or(Some(guest_pin_records::RELEASE_REPOSITORY))
+        option_env!("GITVANE_DEV_GUEST_REPOSITORY").or(Some(GUEST_REPOSITORY))
     } else {
-        Some(guest_pin_records::RELEASE_REPOSITORY)
+        Some(GUEST_REPOSITORY)
     };
     let pins = guest_pin_records::parse(PINS, None).map_err(|_| invalid())?;
     if expected_repository != Some(pins.repository) {
@@ -187,6 +191,13 @@ pub fn status_against_pin(
         };
         let corrupt =
             object_corrupt || (name == "base" && base_corrupt) || (found.is_some() && !verified);
+        let layer = base
+            .as_ref()
+            .and_then(|manifest| manifest.layers().iter().find(|layer| layer.name() == name));
+        let ready = match layer {
+            Some(layer) => program_ready(data_dir, architecture, layer)?,
+            None => true,
+        };
         let version = if name == "base" {
             Some(format!("sha256:{digest}", digest = artifact_pin.oci_digest()))
         } else {
@@ -216,7 +227,7 @@ pub fn status_against_pin(
         };
         statuses.push(GuestLayerStatus {
             name: name.to_owned(),
-            installed: verified,
+            installed: verified && ready,
             corrupt,
             fetching: cache.is_fetching(artifact_pin.oci_digest())?,
             sha256: found.map(|entry| entry.sha256.clone()),
@@ -386,6 +397,9 @@ pub async fn fetch_with_progress(
             .await;
             settle_staging(&cache, pin.oci_digest(), result)?;
         }
+        if !program_ready(data_dir, architecture, layer)? {
+            fetcher.fetch_program(data_dir, claude_code_pin(architecture)).await?;
+        }
         base
     };
     let record = if name == "base" {
@@ -466,9 +480,38 @@ pub fn layer_installed(data_dir: &Path, name: &str) -> Result<bool> {
     }
     let manifest = decode_guest_manifest(&bytes).map_err(refused)?;
     match manifest.layers().iter().find(|entry| entry.name() == name) {
-        Some(layer) => cache.layer_on_disk(name, layer.sha256(), layer.shipped_bytes()),
+        Some(layer) => Ok(cache.layer_on_disk(name, layer.sha256(), layer.shipped_bytes())?
+            && program_ready(data_dir, architecture, layer)?),
         None => Ok(false),
     }
+}
+
+fn program_ready(
+    data_dir: &Path,
+    architecture: GuestArchitecture,
+    layer: &GuestLayer,
+) -> Result<bool> {
+    Ok(!layer.needs_host_program()
+        || host_program(data_dir, &claude_code_pin(architecture))?.is_some())
+}
+
+pub(crate) fn with_host_program(
+    data_dir: &Path,
+    layer: &GuestLayer,
+    disk: agents::microvm::backend::GuestLayerDisk,
+) -> Result<Option<agents::microvm::backend::GuestLayerDisk>> {
+    if !layer.needs_host_program() {
+        return Ok(Some(disk));
+    }
+    let program = host_program(data_dir, &claude_code_pin(host_architecture()?))?;
+    Ok(program.map(|program| {
+        disk.with_program(agents::microvm::backend::GuestLayerDisk::new(
+            HOST_PROGRAM_DISK_NAME.to_owned(),
+            program.path,
+            program.sha256,
+            program.bytes,
+        ))
+    }))
 }
 
 pub async fn verified_layer_disk(
@@ -494,13 +537,16 @@ fn verified_layer_disk_blocking(
     let path = cache
         .verified_layer(name, layer.sha256(), layer.shipped_bytes())?
         .ok_or_else(unavailable)?;
-    Ok(agents::microvm::backend::GuestLayerDisk::new(
+    let disk = agents::microvm::backend::GuestLayerDisk::new(
         name.to_owned(),
         path,
         layer.sha256_bytes().map_err(refused)?,
         layer.shipped_bytes(),
     )
-    .with_lease(std::sync::Arc::new(lease)))
+    .with_lease(std::sync::Arc::new(lease));
+    with_host_program(data_dir, layer, disk)?.ok_or_else(|| {
+        refused(MicroVmRefusal::ProgramMissing { program: HostProgramKind::ClaudeCode })
+    })
 }
 
 pub async fn prune(data_dir: &Path) -> Result<usize> {
@@ -514,6 +560,9 @@ pub async fn remove(data_dir: &Path, name: Option<String>) -> Result<usize> {
     let root = data_dir.to_path_buf();
     tokio::task::spawn_blocking(move || {
         let cache = GuestLayerCache::new(&root)?;
+        if name.as_deref().is_none_or(|name| name == CLAUDE_CODE_LAYER_NAME) {
+            remove_host_program(&root, HostProgramKind::ClaudeCode)?;
+        }
         match name {
             Some(name) => cache.remove_and_prune(&name),
             None => cache.remove_all(),

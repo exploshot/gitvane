@@ -18,12 +18,7 @@
         let
           overlays = [ rust-overlay.overlays.default ];
           pkgs = import nixpkgs { inherit system overlays; };
-          claudeCodeAllowUnfreePredicate = pkg:
-            builtins.elem (pkgs.lib.getName pkg) [ "claude-code" ];
-          pkgsUnstable = import nixpkgs-unstable {
-            inherit system;
-            config.allowUnfreePredicate = claudeCodeAllowUnfreePredicate;
-          };
+          pkgsUnstable = import nixpkgs-unstable { inherit system; };
           rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
           daggerVersion = "0.21.12";
           daggerSources = {

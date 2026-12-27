@@ -7,6 +7,8 @@ use shared_errors::{Error, GuestFetchFailure, MicroVmRefusal, MicroVmStage, Resu
 use shared_types::guest_artifact::{
     GuestArtifactPin, GuestLayerFetch, GuestLayerFetchFuture, valid_digest,
 };
+use shared_types::guest_package::{GUEST_REPOSITORY_PATH, GUEST_TOKEN_ENDPOINT};
+use shared_types::host_program::HostProgramPin;
 use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -15,10 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use store::guest_layer_cache::GuestLayerStaging;
 
-const TOKEN_ENDPOINT: &str =
-    "https://ghcr.io/token?scope=repository:exploshot/gitvane-agent-guest:pull&service=ghcr.io";
 const RELEASE_REGISTRY_HOST: &str = "ghcr.io";
-const RELEASE_REPOSITORY_PATH: &str = "/v2/exploshot/gitvane-agent-guest/";
 const MAX_RELEASE_REDIRECTS: usize = 3;
 const ARTIFACT_TYPE: &str = "application/vnd.gitvane.agent-guest.v2";
 const OCI_MANIFEST_TYPE: &str = "application/vnd.oci.image.manifest.v1+json";
@@ -119,7 +118,7 @@ impl GuestLayerFetcher {
                 let release_request = attempt.previous().first().is_some_and(|initial| {
                     initial.scheme() == "https"
                         && initial.host_str() == Some(RELEASE_REGISTRY_HOST)
-                        && initial.path().starts_with(RELEASE_REPOSITORY_PATH)
+                        && initial.path().starts_with(GUEST_REPOSITORY_PATH)
                 });
                 if release_request && attempt.url().scheme() == "https" {
                     reqwest::redirect::Policy::limited(MAX_RELEASE_REDIRECTS).redirect(attempt)
@@ -186,7 +185,7 @@ impl GuestLayerFetcher {
         manifest_url: &str,
         account: Option<(&str, &str)>,
     ) -> Result<Option<(String, reqwest::Response)>> {
-        let mut request = self.client.get(TOKEN_ENDPOINT);
+        let mut request = self.client.get(GUEST_TOKEN_ENDPOINT);
         if let Some((login, secret)) = account {
             request = request.basic_auth(login, Some(secret));
         }
@@ -365,6 +364,14 @@ impl GuestLayerFetch<GuestLayerStaging> for GuestLayerFetcher {
         staging: &'a GuestLayerStaging,
     ) -> GuestLayerFetchFuture<'a> {
         Box::pin(GuestLayerFetcher::fetch(self, pin, name, staging))
+    }
+
+    fn fetch_program<'a>(
+        &'a self,
+        data_dir: &'a Path,
+        pin: HostProgramPin,
+    ) -> GuestLayerFetchFuture<'a> {
+        Box::pin(self.download_program(data_dir, pin))
     }
 }
 

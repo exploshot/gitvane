@@ -602,11 +602,7 @@ fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile
             }
         }
         Some(false) => {
-            let (mut state, actions) = missing_tool(snapshot, tile.tool);
-            if antigravity && snapshot.package_access_lacking {
-                state = [state.as_str(), copy::MODEL_ANTIGRAVITY_NO_PACKAGE_ACCESS]
-                    .join(copy::DOT_SEPARATOR);
-            }
+            let (state, actions) = missing_tool(snapshot, tile.tool);
             let detail = [tile.description, state.as_str()].join(copy::DOT_SEPARATOR);
             return row(tile.id, name, detail, actions);
         }

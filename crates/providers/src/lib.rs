@@ -6,6 +6,7 @@ pub mod antigravity;
 pub mod app_releases;
 pub mod avatar;
 mod ci_runs;
+mod host_program;
 pub use ci_runs::CiWorkflowSources;
 mod commit_pull_requests;
 pub mod companion_iroh;

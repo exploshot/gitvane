@@ -3,12 +3,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools.ci.guest_image_registry import dev_registry
+from tools.ci.guest_image_registry import OCI_REPOSITORY, dev_registry
 
 
 ARCHITECTURES = ('x86_64-linux', 'aarch64-linux')
 ARTIFACTS = ('base', 'codex', 'claude-code', 'rust-toolchain', 'nix-builder', 'antigravity')
-OCI_REPOSITORY = 'ghcr.io/exploshot/gitvane-agent-guest'
 SHA256_HEX_LENGTH = 64
 MAX_MANIFEST_BYTES = 1024 * 1024
 SHA256_HEX = rf'[0-9a-f]{{{SHA256_HEX_LENGTH}}}'

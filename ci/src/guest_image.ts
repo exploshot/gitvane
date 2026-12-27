@@ -2,7 +2,7 @@ import { CacheSharingMode, Directory, type Platform, dag } from '@dagger.io/dagg
 import { GUEST_ARCHITECTURES, NATIVE_GUEST_IMAGE_PACKAGE, selectNativeGuestArchitecture } from './guest_arch.js'
 import { NIX_IMAGE } from './sidecar_bundle.js'
 
-const GUEST_SOURCE = ['flake.nix', 'flake.lock', 'rust-toolchain.toml', 'nix/**']
+const GUEST_SOURCE = ['flake.nix', 'flake.lock', 'rust-toolchain.toml', 'nix/**', 'docs/guest-image-licenses.md']
 const NIX_CACHE_PATH = '/nix-binary-cache'
 const NIX_CACHE_VOLUME = 'ngg-guest-image-nix-binary-cache'
 const NIX_CACHE_STORE = `file://${NIX_CACHE_PATH}?compression=zstd`

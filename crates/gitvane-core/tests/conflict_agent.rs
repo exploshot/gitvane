@@ -175,7 +175,6 @@ fn the_conflict_agent_uses_a_key_account_only_when_automatic_use_is_on() {
             claude_available: Some(true),
             codex_available: Some(false),
             antigravity: AntigravityAvailability::Ready,
-            package_access_lacking: false,
         };
         eligible_conflict_lane(&snapshot, "claude").map(|lane| lane.account_id)
     };

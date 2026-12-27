@@ -229,12 +229,6 @@ impl SettingsView {
         cx.notify();
     }
 
-    pub fn sign_in_to_github(&mut self, cx: &mut Context<Self>) {
-        self.accounts.form.select_kind(IntegrationKind::GitHub);
-        self.accounts.form.pick_tab(AccountTab::default());
-        self.account_action(AccountAction::SignIn(ProviderKind::GitHub), cx);
-    }
-
     pub fn account_action(&mut self, action: AccountAction, cx: &mut Context<Self>) {
         match action {
             AccountAction::SignIn(kind) => self.begin_sign_in(kind, cx),

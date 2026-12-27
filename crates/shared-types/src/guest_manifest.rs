@@ -9,6 +9,7 @@ const SHA256_BYTES: usize = 32;
 const HEX_PAIR: usize = 2;
 const HEX_RADIX: u32 = 16;
 const NIXPKGS_REVISION_BYTES: usize = 40;
+const HOST_PROGRAM_VERSION_SUFFIX: &str = "+host";
 const LAYER_CONTRACT: [(&str, &str); 3] =
     [("codex", "/dev/vdc"), ("claude-code", "/dev/vdd"), ("rust-toolchain", "/dev/vde")];
 const OPTIONAL_LAYERS: [(&str, &str); 2] =
@@ -53,6 +54,9 @@ impl GuestLayer {
     }
     pub fn version(&self) -> &str {
         &self.version
+    }
+    pub fn needs_host_program(&self) -> bool {
+        self.version.ends_with(HOST_PROGRAM_VERSION_SUFFIX)
     }
     pub fn mount_point(&self) -> &str {
         &self.mount_point

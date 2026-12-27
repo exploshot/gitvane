@@ -9,6 +9,7 @@ on:
       - flake.nix
       - flake.lock
       - nix/**
+      - docs/guest-image-licenses.md
       - ci/src/guest_arch.ts
       - ci/src/guest_image.ts
       - ci/src/sidecar_bundle.ts
@@ -24,6 +25,8 @@ on:
       - tools/ci/publish_guest_image_dev.py
       - tools/ci/pull_guest_image_dev.py
       - tools/ci/install_guest_image.py
+      - tools/ci/tests/test_guest_claude_layer.py
+      - crates/shared-types/src/guest_package.rs
       - tools/ci/tests/test_guest_image_pins.py
       - tools/ci/tests/test_install_guest_image.py
       - tools/ci/tests/test_publish_guest_image_dev.py
@@ -146,6 +149,7 @@ jobs:
       COSIGN_VERSION: 2.6.2
       COSIGN_SHA256: d437b8f0d30f5dec169337607fcfa0238de1348503e175f1bb5b94330b1ee409
       SHORT_SHA_LENGTH: 12
+      GUEST_PUBLISH_PACKAGE: gitvane-guest
       SIGNATURE_VERIFY_ATTEMPTS: 6
       SIGNATURE_VERIFY_PAUSE_SECONDS: 10
       OIDC_ISSUER: https://token.actions.githubusercontent.com
@@ -188,13 +192,14 @@ jobs:
       - name: Publish and sign guest images
         env:
           GH_TOKEN: ${{ github.token }}
+          GUEST_IMAGE_PACKAGE: ${{ env.GUEST_PUBLISH_PACKAGE }}
         run: |
           set -euo pipefail
           python3 tools/ci/guest_image_media.py > "$RUNNER_TEMP/guest-image-media.sh"
           source "$RUNNER_TEMP/guest-image-media.sh"
           printf '%s' "$GH_TOKEN" | "$RUNNER_TEMP/oras" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          repository="ghcr.io/$owner/gitvane-agent-guest"
+          repository="ghcr.io/$owner/$GUEST_PUBLISH_PACKAGE"
           short_sha="${GITHUB_SHA:0:SHORT_SHA_LENGTH}"
           pins="$RUNNER_TEMP/guest-image-pins.txt"
           layout="$RUNNER_TEMP/guest-image-layout"
@@ -268,7 +273,7 @@ jobs:
         run: |
           set -euo pipefail
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          repository="ghcr.io/$owner/gitvane-agent-guest"
+          repository="ghcr.io/$owner/$GUEST_PUBLISH_PACKAGE"
           short_sha="${GITHUB_SHA:0:SHORT_SHA_LENGTH}"
           release_digest="$(cat "$RUNNER_TEMP/guest-image-release-digest")"
           "$RUNNER_TEMP/oras" tag "$repository@$release_digest" "$short_sha"

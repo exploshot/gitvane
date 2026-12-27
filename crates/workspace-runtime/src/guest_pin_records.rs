@@ -1,6 +1,9 @@
+use shared_types::guest_package::GUEST_PACKAGE_SUFFIX;
 use std::collections::HashSet;
 use std::error::Error;
 use std::fmt;
+
+pub use shared_types::guest_package::GUEST_REPOSITORY as RELEASE_REPOSITORY;
 
 pub const ARCHITECTURES: [&str; 2] = ["x86_64-linux", "aarch64-linux"];
 pub const BASE_LAYER_NAME: &str = "base";
@@ -17,8 +20,6 @@ pub const ARTIFACTS: [&str; 6] = [
     NIX_BUILDER_LAYER_NAME,
     ANTIGRAVITY_LAYER_NAME,
 ];
-pub const RELEASE_REPOSITORY: &str = "ghcr.io/exploshot/gitvane-agent-guest";
-const REPOSITORY_NAME: &str = "/gitvane-agent-guest";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const SHA256_HEX_BYTES: usize = 64;
 
@@ -83,7 +84,7 @@ pub fn parse<'a>(
         let (current_repository, oci_digest) =
             reference.split_once("@sha256:").ok_or(PinParseError)?;
         let valid_repository = current_repository == RELEASE_REPOSITORY
-            || current_repository.strip_suffix(REPOSITORY_NAME).is_some_and(|host| {
+            || current_repository.strip_suffix(GUEST_PACKAGE_SUFFIX).is_some_and(|host| {
                 !host.is_empty()
                     && !host.contains('/')
                     && host

@@ -230,6 +230,10 @@ impl SessionArtifacts {
             fresh_scratch,
             read_only_share,
         } = request;
+        let program = match &self.antigravity {
+            Some(disks) => Some(&disks.program),
+            None => self.layers.iter().find_map(GuestLayerDisk::program),
+        };
         let mut spec = BackendSpec::new(
             session_id,
             architecture,
@@ -237,13 +241,7 @@ impl SessionArtifacts {
             share,
             resources,
         )?
-        .with_layers(
-            self.layers
-                .iter()
-                .chain(self.antigravity.as_ref().map(|disks| &disks.program))
-                .cloned()
-                .collect(),
-        )?
+        .with_layers(self.layers.iter().chain(program).cloned().collect())?
         .with_account_disk(self.antigravity.as_ref().map(|disks| disks.account.clone()))?;
         if read_only_share {
             spec = spec.read_only_share();

@@ -38,6 +38,9 @@ dbus = { workspace = true, features = ["vendored"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { workspace = true }
 
+[build-dependencies]
+shared-types = { workspace = true }
+
 [dev-dependencies]
 git2 = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time", "test-util"] }

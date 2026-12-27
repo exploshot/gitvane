@@ -617,15 +617,14 @@ impl MicroVmBundle {
                 .ok_or_else(|| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
             if let Some(path) = cache.verified_layer(name, layer.sha256(), layer.shipped_bytes())? {
                 let lease = cache.lease_object(layer.sha256())?;
-                layers.push(
-                    GuestLayerDisk::new(
-                        name.to_owned(),
-                        path,
-                        layer.sha256_bytes().map_err(artifact_error)?,
-                        layer.shipped_bytes(),
-                    )
-                    .with_lease(Arc::new(lease)),
-                );
+                let disk = GuestLayerDisk::new(
+                    name.to_owned(),
+                    path,
+                    layer.sha256_bytes().map_err(artifact_error)?,
+                    layer.shipped_bytes(),
+                )
+                .with_lease(Arc::new(lease));
+                layers.extend(crate::guest_layers::with_host_program(app_data_dir, layer, disk)?);
             }
         }
         let user_layer = if include_user_layer {

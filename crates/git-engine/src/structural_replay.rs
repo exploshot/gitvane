@@ -185,9 +185,10 @@ fn resolve_merge_conflicts_with_checkout(
         guarded_checkout(repository, None, Some(&resolved), &checkout)?.run(|| {
             repository
                 .checkout_index(Some(&mut resolved), Some(&mut checkout))
-                .map_err(|error| git_err(OPERATION, error))
+                .map_err(|error| git_err(OPERATION, error))?;
+            record_written_times(repository, &paths, &mut entries)
         })?;
-        record_written_times(repository, &paths, &mut entries)?;
+        settle_file_timestamps();
     }
     replace_conflicts(index, &paths, &entries)?;
     if writes {
@@ -212,7 +213,6 @@ fn record_written_times(
         })?;
         read_stat(entry, &metadata);
     }
-    settle_file_timestamps();
     Ok(())
 }
 

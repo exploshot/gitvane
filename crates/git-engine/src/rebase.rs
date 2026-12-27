@@ -21,7 +21,8 @@ pub use replay::rebase_availability;
 use replay::{
     amend_edit_commit, apply_index, checkpoint_commit, commit_range, encode_rebase_session,
     finish_commit, head_commit_at, read_rebase_session, replay_plan, require_no_unstaged_edits,
-    validate_rebase_plan, validate_rebase_session, validate_sequencer_path, write_rebase_session,
+    require_nothing_to_lose, validate_rebase_plan, validate_rebase_session,
+    validate_sequencer_path, write_rebase_session,
 };
 use sequencer::canonical_repository_path;
 pub use sequencer::is_retained_rebase_sequencer_path;
@@ -86,6 +87,8 @@ const INHERITED_SETTINGS: &str = "^(filter\\..*|core\\.attributesfile)$";
 const INFO_ATTRIBUTES_FILE: &str = "info/attributes";
 const ORIGIN_REMOTE: &str = "origin";
 const UNSTAGED_EDITS_DETAIL: &str = "stage or undo these edits first";
+const STAGED_EDITS_DETAIL: &str =
+    "changes were staged after the step was interrupted, undo them first";
 const SEQUENCER_MARKER_CONTENT: &str = "ngg-rebase-sequencer-v1";
 const SOURCE_CHANGED_DETAIL: &str = "the source branch or tip changed during rebase";
 const SESSION_VERSION: u32 = 2;
@@ -516,6 +519,7 @@ fn continue_registered(
         }
         SessionPhase::Committing { ref head_oid } => {
             let head = validated_oid(head_oid)?;
+            require_nothing_to_lose(&repository, head)?;
             finish_commit(&repository, &mut session, head)?;
             if matches!(session.phase, SessionPhase::Edit) {
                 return release_session(

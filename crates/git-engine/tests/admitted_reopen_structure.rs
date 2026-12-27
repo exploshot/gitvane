@@ -45,15 +45,17 @@ const UNGATED_WRITERS: [UngatedWriter; 2] = [
         module: "rebase/sequencer.rs",
         function: "populate_sequencer",
         case_checks: 1,
-        reason: "fills a new private clone with stored forms before it has filter \
-                 settings, after the folded names check",
+        reason: "fills a new private clone while no filter session is active, so \
+                 stored forms are written even under global filter settings, \
+                 after the folded names check",
     },
     UngatedWriter {
         module: "rebase/replay.rs",
         function: "restore_stored_form",
         case_checks: 0,
-        reason: "puts stored forms back in the private clone, where HEAD equals \
-                 the index, so no name is added or removed",
+        reason: "puts stored forms back in the private clone after the index was \
+                 committed, or after Continue saw it still equals that commit, \
+                 so no name is added or removed",
     },
 ];
 

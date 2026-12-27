@@ -1481,12 +1481,12 @@ impl MessageCentre {
         if action.busy(cx) {
             return;
         }
+        let run = action.clone();
+        window.defer(cx, move |window, cx| run.run(window, cx));
         let Some((jobs, job)) = action.job.clone() else {
-            action.run(window, cx);
             return self.dismiss_toast(id, cx);
         };
         let before = jobs.read(cx).started_count();
-        action.run(window, cx);
         let settling = cx.observe(&jobs, move |this, jobs, cx| {
             let jobs = jobs.read(cx);
             if jobs.started_count() > before && !jobs.holds_any(&[job]) {

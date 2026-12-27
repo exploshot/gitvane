@@ -90,3 +90,27 @@ fn team_sync_failures_dismiss_resolved_peers_and_bound_changing_details(cx: &mut
         });
     }
 }
+
+#[test]
+fn a_toast_button_may_change_the_messages_it_belongs_to() {
+    use crate::{click_support::click, support};
+    use gitvane_gpui::element_ids::toast_action_selector;
+    use gitvane_gpui::messages::{ToastAction, automatic_fetch_key};
+    use std::path::Path;
+
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_component::init);
+    let (messages, window) = cx.add_window_view(|_, _| MessageCentre::new());
+    let key = automatic_fetch_key(Path::new("/repository/.git"), "origin");
+    let (target, answered) = (messages.clone(), key.clone());
+    let answer = ToastAction::new("Answer", move |_, cx| {
+        target.update(cx, |messages, cx| messages.dismiss_key(&answered, cx));
+    });
+    messages.update(window, |messages, cx| {
+        messages.ask(key, "Question?".to_owned(), "Detail".to_owned(), answer, cx);
+    });
+    support::redraw(window);
+    let id = messages.read_with(window, |messages, _| messages.entries()[0].id);
+    click(window, toast_action_selector(id));
+    assert!(messages.read_with(window, |messages, _| messages.entries().is_empty()));
+}

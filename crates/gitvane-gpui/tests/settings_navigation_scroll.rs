@@ -86,7 +86,9 @@ fn the_shown_last_entry_is_scrolled_into_a_short_settings_navigation() {
         cx.update(gpui_component::init);
         let (_, window) = cx.add_window_view(|_, cx| Navigation(surface, cx.focus_handle()));
         window.simulate_resize(size(px(WIDTH_PX), px(HEIGHT_PX)));
-        redraw(window);
+        window.run_until_parked();
+        let next_frames = window.update(|window, cx| window.simulate_next_frame(cx));
+        assert!(next_frames > 0, "{surface:?}: no frame follows the first one");
         redraw(window);
         let tree = bounds(window, SETTINGS_TREE_SELECTOR.to_owned()).expect("navigation");
         let row = bounds(window, last_row(surface)).expect("last entry");

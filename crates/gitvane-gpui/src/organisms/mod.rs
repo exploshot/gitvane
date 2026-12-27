@@ -329,7 +329,7 @@ pub use setting_row::{
 pub use settings_live_effect::settings_live_effect;
 pub use settings_shell::{SettingsPageHeader, settings_page, settings_shell};
 pub use settings_tree::{
-    SettingsTreeHead, settings_nav_group, settings_tree, settings_tree_frame, settings_tree_row,
+    SettingsTreeHead, settings_nav_list, settings_tree, settings_tree_frame, settings_tree_row,
 };
 pub use shortcuts_modal::shortcuts_modal;
 pub use source_dialog::{clone_folder_note, source_dialog};

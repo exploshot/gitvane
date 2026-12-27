@@ -1097,6 +1097,7 @@ prefixed_id!(rebase_down_id, REBASE_DOWN_PREFIX = "rebase-down-", usize);
 
 pub const SETTINGS_VIEW_SELECTOR: &str = "settings-view";
 pub const SETTINGS_TREE_SELECTOR: &str = "settings-tree";
+pub const SETTINGS_NAV_LIST_ID: &str = "settings-nav-list";
 pub const SETTINGS_PAGE_SELECTOR: &str = "settings-page";
 pub const SETTINGS_LIVE_EFFECT_SELECTOR: &str = "settings-live-effect";
 pub const SETTINGS_LIVE_EFFECT_CARD_SELECTOR: &str = "settings-live-effect-card";
@@ -1183,7 +1184,6 @@ pub const SETTING_CONTROL_SHORTCUT_CLEAR: &str = "shortcut-clear";
 pub const SETTING_CONTROL_SHORTCUT_RESET_ALL: &str = "shortcut-reset-all";
 
 prefixed_id!(settings_category_id, SETTINGS_CATEGORY_PREFIX = "settings-category-", &str);
-formatted_id!(settings_category_selector(slug: &str) -> String, "{SETTINGS_CATEGORY_PREFIX}{slug}");
 
 pub fn settings_scope_id(scope: SettingScope) -> SharedString {
     let slug = match scope {

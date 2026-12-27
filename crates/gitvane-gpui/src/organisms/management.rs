@@ -3,14 +3,13 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, KeyDownEvent, Role, SharedString, Stateful, Window, div, px,
-    rgb,
+    AnyElement, App, Div, FocusHandle, KeyDownEvent, SharedString, Stateful, Window, div, px, rgb,
 };
 use gpui_base::v_flex;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, ScrollRegion, TooltipExt, action_click,
-    action_press, badge, button, control, edit_action, press, secondary_button, section_title,
+    action_press, badge, button, edit_action, press, secondary_button, section_title,
     skeleton_block, text_action, text_input, toggle,
 };
 use crate::copy;
@@ -21,15 +20,17 @@ use crate::element_ids::{
     MANAGEMENT_PAGE_SCROLL_ID, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_REFRESH_ID,
     MANAGEMENT_REMOTE_ADD_ID, MANAGEMENT_SECONDARY_ID, MANAGEMENT_SUBMIT_ID,
     MANAGEMENT_SUBMODULE_ADD_ID, MANAGEMENT_SUBTREE_FORM_ID, MANAGEMENT_SUBTREES_INCOMPLETE_ID,
-    management_action_id, management_field_id, management_health_base_item_id,
-    management_notice_selector, management_row_id, management_tab_id,
+    SETTINGS_NAV_LIST_ID, management_action_id, management_field_id,
+    management_health_base_item_id, management_notice_selector, management_row_id,
+    management_tab_id,
 };
 use crate::model::{
     ConsequenceView, DraftEdit, HealthTableRow, ManagementAction, ManagementBody,
     ManagementConfirmation, ManagementInput, ManagementRow, ManagementTab,
 };
 use crate::molecules::{
-    PickerRow, action_cells, action_row, empty_state, field_row, option_row, picker_dropdown,
+    PickerRow, action_cells, action_row, empty_state, field_row, fill_list, option_row,
+    picker_dropdown,
 };
 use crate::organisms::modal_overlay::{FormDialog, form_dialog};
 use crate::organisms::{
@@ -61,28 +62,26 @@ pub struct ManagementPage {
 
 fn navigation(active: ManagementTab, on_action: &ManagementHandler) -> Div {
     let last = ManagementTab::ALL.len() - 1;
-    settings_tree_frame().children(ManagementTab::ALL.into_iter().enumerate().map(
-        |(index, tab)| {
-            let id = management_tab_id(tab.slug());
-            let selector = id.to_string();
-            control(
-                settings_tree_row(tab.label(), active == tab, None)
-                    .debug_selector(move || selector),
-                id,
-                Role::Tab,
-                tab.label(),
-                action_press(on_action, ManagementAction::Open(tab)),
-            )
-            .on_key_down(move |event, window, cx| {
-                match event.keystroke.key.as_str() {
-                    KEY_UP if index > 0 => window.focus_prev(cx),
-                    KEY_DOWN if index < last => window.focus_next(cx),
-                    _ => return,
-                }
-                cx.stop_propagation();
-            })
-        },
-    ))
+    let rows = ManagementTab::ALL.into_iter().enumerate().map(|(index, tab)| {
+        settings_tree_row(
+            management_tab_id(tab.slug()),
+            tab.label(),
+            active == tab,
+            None,
+            action_press(on_action, ManagementAction::Open(tab)),
+        )
+        .on_key_down(move |event, window, cx| {
+            match event.keystroke.key.as_str() {
+                KEY_UP if index > 0 => window.focus_prev(cx),
+                KEY_DOWN if index < last => window.focus_next(cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+        })
+        .into_any_element()
+    });
+    let shown = ManagementTab::ALL.iter().position(|tab| *tab == active);
+    settings_tree_frame().child(fill_list(SETTINGS_NAV_LIST_ID, rows.collect(), shown))
 }
 
 pub fn manage_modal(

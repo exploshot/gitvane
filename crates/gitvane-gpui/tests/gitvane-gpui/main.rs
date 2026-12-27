@@ -221,6 +221,8 @@ mod scrollable;
 mod selection_check;
 #[path = "../settings_editors.rs"]
 mod settings_editors;
+#[path = "../settings_navigation_scroll.rs"]
+mod settings_navigation_scroll;
 #[path = "../settings_numbers.rs"]
 mod settings_numbers;
 #[path = "../settings_view.rs"]

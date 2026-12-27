@@ -2,8 +2,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, ElementId, FocusHandle, ScrollHandle, SharedString, Window, div, px};
 use gpui_base::v_flex;
 
-use crate::atoms::scrollbar_frame;
+use crate::atoms::{scrollbar_frame, steady_scrollbar_frame};
 use crate::element_ids::SCROLL_FRAME_SUFFIX;
+use crate::molecules::content_layout as layout;
 use crate::theme;
 
 #[derive(Default)]
@@ -18,6 +19,7 @@ struct MenuList {
     id: SharedString,
     rows: Vec<AnyElement>,
     highlighted: Option<usize>,
+    fill: bool,
 }
 
 impl RenderOnce for MenuList {
@@ -44,9 +46,16 @@ impl RenderOnce for MenuList {
                 .zip(self.rows)
                 .map(|(handle, row)| div().flex_none().track_focus(&handle).child(row)),
         );
-        scrollbar_frame((id, SCROLL_FRAME_SUFFIX), &scroll, rows)
-            .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
-            .flex_none()
+        match self.fill {
+            true => steady_scrollbar_frame(
+                (id, SCROLL_FRAME_SUFFIX),
+                &scroll,
+                rows.gap(layout::COMPACT),
+            ),
+            false => scrollbar_frame((id, SCROLL_FRAME_SUFFIX), &scroll, rows)
+                .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
+                .flex_none(),
+        }
     }
 }
 
@@ -55,5 +64,13 @@ pub fn menu_list(
     rows: Vec<AnyElement>,
     highlighted: Option<usize>,
 ) -> AnyElement {
-    MenuList { id: id.into(), rows, highlighted }.into_any_element()
+    MenuList { id: id.into(), rows, highlighted, fill: false }.into_any_element()
+}
+
+pub fn fill_list(
+    id: impl Into<SharedString>,
+    rows: Vec<AnyElement>,
+    highlighted: Option<usize>,
+) -> AnyElement {
+    MenuList { id: id.into(), rows, highlighted, fill: true }.into_any_element()
 }

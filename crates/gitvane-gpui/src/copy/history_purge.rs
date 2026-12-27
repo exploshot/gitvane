@@ -5,10 +5,10 @@ pub const HISTORY_PURGE_CLOSE: &str = "Close";
 pub const HISTORY_PURGE_BACK: &str = "Back";
 pub const HISTORY_PURGE_PREVIEW: &str = "Preview changes";
 pub const HISTORY_PURGE_RUN: &str = "Remove from history";
-pub const HISTORY_PURGE_ROTATION: &str = "Rotate any leaked secret. Removing local history does not revoke it. Other clones, forks, provider caches and pull request refs may retain the old objects.";
+pub const HISTORY_PURGE_ROTATION: &str = "Rotate any leaked secret; this does not revoke it. Other clones, forks, provider caches and pull request refs may keep old objects.";
 pub const HISTORY_PURGE_PATHS: &str = "Paths to remove";
 pub const HISTORY_PURGE_PATHS_PLACEHOLDER: &str = "One path or glob per line";
-pub const HISTORY_PURGE_PATH_HELP: &str = "Enter one repository-relative path per line. A glob without a slash, such as .env or *.pem, matches that name in every directory. Add a leading directory, such as config/*.pem, to anchor it. A trailing slash selects a directory.";
+pub const HISTORY_PURGE_PATH_HELP: &str = "One repository path per line. *.pem matches in every directory, config/*.pem only there; a trailing / selects a directory.";
 pub const HISTORY_PURGE_REFS: &str = "References";
 pub const HISTORY_PURGE_ALL_REFS: &str = "All local branches, tags, stash and notes";
 pub const HISTORY_PURGE_SELECTED_REFS: &str = "Selected references";
@@ -118,8 +118,7 @@ pub fn history_purge_confirm_hint(name: &str) -> String {
 
 pub fn history_purge_size_estimate(bytes: u64) -> String {
     format!(
-        "The listed blobs that are not in the current commit could recover up to {} before \
-         compression and retained references. Listed blobs still at HEAD are not counted.",
+        "Could recover up to {} before compression and retained references; listed blobs still at HEAD are not counted.",
         super::managed::scaled_bytes(u128::from(bytes))
     )
 }

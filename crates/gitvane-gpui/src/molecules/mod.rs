@@ -280,7 +280,9 @@ pub use section_header::{
     SectionAction, SectionArrange, SectionMenu, SectionMove, arrangeable_section, section_header,
 };
 pub use selectable_tab::selectable_tab;
-pub use settings_group::{danger_group, settings_group, settings_groups, settings_rows};
+pub use settings_group::{
+    danger_group, explained_group, settings_group, settings_groups, settings_rows,
+};
 pub use settings_row_frame::{
     SelectState, SettingRowMeta, choice_list, compact_toggle_row, field_row, label_actions_row,
     labeled_input, select_control, select_row, setting_row_frame, settings_row_frame,

@@ -29,7 +29,7 @@ pub fn pr_provider_unreachable(host: &str) -> String {
     format!("Could not reach {host}. Check the network connection and try again")
 }
 
-pub const PR_SYNC_REASON_APP_BLOCKED: &str = "the organisation blocks OAuth apps; ask one of its owners to approve GitVane under third-party access, or connect with a personal access token";
+pub const PR_SYNC_REASON_APP_BLOCKED: &str = "the organisation blocks OAuth apps; ask an owner to approve GitVane as third-party access, or use a personal access token";
 pub const PR_SYNC_REASON_UNAVAILABLE: &str = "the provider is unavailable; try again later";
 pub const PR_SYNC_REASON_INVALID_INPUT: &str = "the provider could not process the request";
 pub const PR_SYNC_REASON_CONFLICT: &str = "the provider state changed; sync and try again";

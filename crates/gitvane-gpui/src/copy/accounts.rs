@@ -69,9 +69,7 @@ pub const ACCOUNT_TOKEN: &str = "API token";
 pub const ACCOUNT_TOKEN_KIND: &str = "Token type";
 pub const ACCOUNT_TOKEN_HELP: &str = "Use a token with repository read access and permission \
     to submit reviews. Tokens are saved in the OS keychain.";
-pub const ACCOUNT_FORGEJO_TOKEN_HELP: &str = "Use an access token with the scopes read:user, \
-    write:repository and write:issue. The API URL is the web URL followed by /api/v1. \
-    Tokens are saved in the OS keychain.";
+pub const ACCOUNT_FORGEJO_TOKEN_HELP: &str = "Use a token with read:user, write:repository and write:issue. API URL: the web URL plus /api/v1. Tokens stay in the OS keychain.";
 pub const ACCOUNT_TRACKER_TOKEN_HELP: &str = "Tokens are saved in the OS keychain.";
 pub const ACCOUNT_TRACKERS_TITLE: &str = "Issue trackers";
 pub const ACCOUNT_CONNECT_TRACKER: &str = "Connect issue tracker";

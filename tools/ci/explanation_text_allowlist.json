@@ -1,0 +1,11 @@
+{
+  "MULTIPLAN_POINTER_DETAIL": "consent: who sees what, shown at the moment of agreeing",
+  "SPACE_PROGRAMMES_QUESTION": "consent: what is sent to the members, shown before sending",
+  "lfs_checkout_consent_body": "consent: which server gets what",
+  "lfs_consent_body": "consent: which server gets what",
+  "lfs_push_consent_body": "consent: which server gets what",
+  "lfs_workspace_changed_body": "consent: the changed address and what goes there",
+  "lfs_workspace_consent_body": "consent: the address and what goes where",
+  "pr_start_refusal": "reason why the action is refused",
+  "space_step": "dialog steps that state a loss or what becomes readable"
+}

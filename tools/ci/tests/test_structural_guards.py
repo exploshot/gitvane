@@ -169,6 +169,20 @@ class ConditionalRowTests(unittest.TestCase):
         self.assertEqual(guards.check_conditional_rows(read, listing, allowlist), [])
 
 
+class ExplanationTextTests(unittest.TestCase):
+    def test_a_long_text_fails_and_a_warning_or_listed_one_passes(self):
+        text = 'x' * 141
+        read, listing = fixture({guards.COPY_SRC + 'a.rs': f'const DISCARD_A: &str = "{text}";'
+                                 f'const LONG: &str = "{text}";'})
+        self.assertEqual(len(guards.check_explanation_texts(read, listing, {})), 1)
+        self.assertEqual(guards.check_explanation_texts(read, listing, {'LONG': 'why'}), [])
+
+    def test_empty_tree_and_stale_entry_fail(self):
+        self.assertTrue(guards.check_explanation_texts(*fixture({}), {}))
+        read, listing = fixture({guards.COPY_SRC + 'a.rs': 'const A: &str = "short";'})
+        self.assertEqual(len(guards.check_explanation_texts(read, listing, {'A': 'why'})), 1)
+
+
 class LfsProgramTests(unittest.TestCase):
     FILTER = 'const LFS_PROGRAM: &str = "git-lfs"; fn f() { program.ends_with(LFS_PROGRAM) }'
 

@@ -2,13 +2,14 @@ use crate::molecules::content_layout as layout;
 mod media;
 mod outbox;
 use super::{RepositoryEvent, RepositoryView};
-use crate::atoms::{IconName, icon, press};
+use crate::atoms::{IconName, icon, info_hint, press};
 use crate::atoms::{
     caps_title, muted_text, reveal_row, scroll_column, scrolled_rows, scrolled_top,
     secondary_button, virtual_list,
 };
 use crate::element_ids::{
     KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_J, KEY_K, KEY_SLASH, KEY_SPACE, KEY_UP, TRIAGE_INPUT_ID,
+    TRIAGE_KEYS_ID,
 };
 use crate::model::{
     ReviewTarget,
@@ -882,7 +883,11 @@ impl RepositoryView {
                 }
                 store::jira_triage::Freshness::NeedsResync => copy::TRIAGE_STALE.to_owned(),
             })))
-            .child(muted_text(copy::TRIAGE_KEYS))
+            .child(
+                layout::inline(layout::COMPACT)
+                    .child(muted_text(copy::TRIAGE_KEYS))
+                    .child(info_hint(TRIAGE_KEYS_ID, copy::TRIAGE_KEYS, copy::TRIAGE_KEY_LIST)),
+            )
     }
 }
 

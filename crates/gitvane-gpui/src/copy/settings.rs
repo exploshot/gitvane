@@ -39,7 +39,7 @@ pub const SETTINGS_RULE_ADD: &str = "Add rule";
 pub const SETTINGS_RULE_KIND: &str = "Kind";
 pub const SETTINGS_RULE_SOURCE: &str = "Source pattern";
 pub const SETTINGS_RULE_DERIVED: &str = "Derived pattern";
-pub const SETTINGS_RULE_EXAMPLE: &str = "A rule pairs files that belong together, for example a source file and its test, so the review shows them one after the other. Use * to match any name.";
+pub const SETTINGS_RULE_EXAMPLE: &str = "A rule pairs related files, such as source and test, so the review shows them one after the other. * matches any name.";
 pub const SETTINGS_RULE_REJECTED: &str = "The rule was not added";
 pub const SETTINGS_RULE_NONE: &str = "No rules yet. A rule tells the review which files belong together so they are read in sequence.";
 pub const SETTINGS_NUMBER_REJECTED: &str = "The value was not applied";
@@ -57,9 +57,7 @@ pub const SETTINGS_INVALID: &str = "A settings file is invalid";
 pub const SETTINGS_SHOW_FILE: &str = "Show file";
 pub const SETTINGS_START_DEFAULTS: &str = "Start with default settings";
 pub const SETTINGS_START_DEFAULTS_TITLE: &str = "Start with default settings?";
-pub const SETTINGS_START_DEFAULTS_WARNING: &str = "Every setting goes back to its default, except \
-     that the agent network, the team relay, automatic fetch and the version check are turned off \
-     and dependency checks stay offline.";
+pub const SETTINGS_START_DEFAULTS_WARNING: &str = "All settings return to default. Agent network, team relay, automatic fetch and version check turn off; dependency checks stay offline.";
 pub const SETTINGS_START_REPOSITORY_DEFAULTS_WARNING: &str = "Every setting of this repository goes \
      back to its default, except that automatic pull request sync is turned off.";
 pub fn settings_kept_as(path: &std::path::Path) -> String {
@@ -113,6 +111,27 @@ const fn setting(
     SettingCopy { label, description, section, keywords }
 }
 
+pub const fn setting_about(id: SettingId) -> &'static [&'static str] {
+    match id {
+        SettingId::ShowPointer => &[
+            "This covers shared programmes. You see the others' pointer, selection and typing too.",
+            "Devices connect directly when they can, so members can see each other's IP address.",
+        ],
+        SettingId::TeamRelay => &[
+            "Choose your GitVane account's relay (none without an account), your own, or none.",
+            "The relay sees your IP address, which devices talk, when and how much.",
+            "Signing out in the app applies at once. Signing out with gv while the app runs, signing in or changing this applies after a restart.",
+        ],
+        SettingId::ShareWeeklyTotals => &[
+            "Per agent and repository: runs, finished, succeeded, reached a pull request, merged, edited afterwards and duration.",
+            "It starts with the last four finished weeks and corrects them when a figure changes.",
+            "Every member of the space sees this device's totals; the relay cannot.",
+            "Turning this off or unlinking removes the totals, but members can still read earlier ones in the document's history.",
+        ],
+        _ => &[],
+    }
+}
+
 #[rustfmt::skip]
 pub const fn setting_copy(id: SettingId) -> SettingCopy {
     match id {
@@ -123,10 +142,10 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::AskBeforeMultilinePaste => setting("Ask before pasting several lines", "Ask before sending a paste of several lines to the shell. Text with hidden or control characters still asks.", "Terminal", "paste confirm lines shell"),
         SettingId::FeedbackEmail => setting("Feedback email", "Address remembered for feedback reports.", "Feedback", "contact report mail"),
         SettingId::FeedbackIdentified => setting("Identify feedback", "Attach your email to feedback reports instead of sending them anonymously.", "Feedback", "anonymous identity report"),
-        SettingId::ShowPointer => setting("Show my pointer to other members", "On shared programmes, members of the space see your pointer, selection and typing, and you see theirs. Devices connect directly when they can, so members can see each other's IP address.", "Shared programmes", "presence cursor live team multiplayer"),
-        SettingId::TeamRelay => setting("Relay", "Connects devices that cannot reach each other directly: your GitVane account's relay (none without an account), your own, or none. The relay cannot read the content, but it sees your IP address, which devices talk, when and how much. Signing out in the app applies at once; signing out with gv while the app runs, signing in or changing this applies after a restart.", "Shared programmes", "relay network phone companion roaming self-hosted"),
+        SettingId::ShowPointer => setting("Show my pointer to other members", "Members of the space see your pointer, selection and typing, and devices may see each other's IP address.", "Shared programmes", "presence cursor live team multiplayer"),
+        SettingId::TeamRelay => setting("Relay", "For devices that cannot connect directly. A relay cannot read content, but sees your IP address and when you talk.", "Shared programmes", "relay network phone companion roaming self-hosted"),
         SettingId::TeamRelayUrl => setting("Own relay address", "Used when Relay is set to Own address: https, without user name or password. Empty means no relay. A change applies after a restart.", "Shared programmes", "relay server url self-hosted"),
-        SettingId::ShareWeeklyTotals => setting("Share weekly agent totals", "Shares weekly figures about this device's agent runs with the spaces its repositories are linked to. Per agent and repository: how many runs there were, how many finished, succeeded, reached a pull request, were merged and were edited afterwards, and how long they took. It starts with the last four finished weeks and corrects them when a figure changes. Every member of the space can see this device's totals; the relay cannot. Titles, paths, user names and prompts are never written. Turning this off or unlinking a repository removes its totals, but members can still read earlier ones in the document's history.", "Shared spaces", "agents statistics insights team privacy"),
+        SettingId::ShareWeeklyTotals => setting("Share weekly agent totals", "Shares weekly figures of agent runs with members of linked spaces; never titles, paths, user names or prompts.", "Shared spaces", "agents statistics insights team privacy"),
         SettingId::NotifyChecks => setting("Checks", "Checks of your pull requests, of those that wait for your review and of branches you push.", "Kinds", "ci build failed passed desktop"),
         SettingId::NotifyAgentWaiting => setting("Agent waits for an answer", "A run started in this window or in an open repository asks for your decision.", "Kinds", "question tool approval desktop"),
         SettingId::NotifyAgentFinished => setting("Agent run finished", "An agent run of any repository on this computer completed.", "Kinds", "done desktop"),
@@ -335,7 +354,7 @@ pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> Optio
 pub fn page_description(page: ManagedPage) -> &'static str {
     match page {
         ManagedPage::GitAccounts => {
-            "Connect or disconnect GitHub, GitLab and Forgejo accounts and the YouTrack and Jira issue trackers used for repository issues and pull requests."
+            "Connect GitHub, GitLab and Forgejo accounts and the YouTrack and Jira trackers used for repository issues and pull requests."
         }
         ManagedPage::TeamSpace => super::SPACE_PAGE_DESCRIPTION,
         ManagedPage::ModelProviders => "Manage model providers and their connections.",

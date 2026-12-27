@@ -45,11 +45,21 @@ pub fn settings_group(
     action: Option<AnyElement>,
     rows: impl IntoIterator<Item = AnyElement>,
 ) -> Div {
+    explained_group(title, None, description, action, rows)
+}
+
+pub fn explained_group(
+    title: impl Into<SharedString>,
+    about: Option<AnyElement>,
+    description: Option<SharedString>,
+    action: Option<AnyElement>,
+    rows: impl IntoIterator<Item = AnyElement>,
+) -> Div {
     let title: SharedString = title.into();
     let header = layout::inline(layout::LOOSE)
         .justify_between()
         .h(px(theme::sized(theme::ROW_H_PX)))
-        .child(caps_title(&title))
+        .child(layout::inline(layout::COMPACT).child(caps_title(&title)).children(about))
         .children(action);
     v_flex().child(header).children(description.map(muted_text)).child(settings_rows(rows))
 }

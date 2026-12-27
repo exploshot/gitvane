@@ -19,7 +19,7 @@ pub const PREVIEW_TOOLCHAIN_PREFIX: &str = "Toolchain: ";
 pub const PREVIEW_PROJECT_ROOT_PREFIX: &str = "Project root: ";
 pub const PREVIEW_PORT_PREFIX: &str = "Readiness port: ";
 pub const PREVIEW_EGRESS_PREFIX: &str = "Network during install: ";
-pub const PREVIEW_UNLISTED_HOSTS_WARNING: &str = "The install step also wants to connect to hosts that are not known package registries. Code from this pull request could send your source code there.";
+pub const PREVIEW_UNLISTED_HOSTS_WARNING: &str = "The install step also wants hosts that are not known package registries. Code from this pull request could send your source there.";
 pub const PREVIEW_UNLISTED_HOST_PREFIX: &str = "Not a known registry: ";
 pub const PREVIEW_HOSTS_REQUIRED: &str =
     "The configuration is approved. Allow the extra hosts to start the preview.";

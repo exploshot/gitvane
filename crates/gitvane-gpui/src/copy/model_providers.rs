@@ -86,9 +86,7 @@ pub const MODEL_FIELD_LIMIT_PLACEHOLDER: &str = "Limit";
 pub const MODEL_FORM_LIMIT_INVALID: &str = "The spending limit is not usable";
 pub const MODEL_LIMIT_USD_HELP: &str = "A run ends when the cost the service reports reaches this \
     limit. The request that crosses it still finishes.";
-pub const MODEL_LIMIT_TOKENS_HELP: &str = "This service does not report a cost, so a run ends \
-    when it has used this many tokens. Tokens read from the cache count one tenth. The request \
-    that crosses the limit still finishes.";
+pub const MODEL_LIMIT_TOKENS_HELP: &str = "No cost is reported, so a run ends at this many tokens; cache reads count a tenth. The request that crosses it still finishes.";
 pub const MODEL_KEY_KEPT: &str = "The API key could not be deleted";
 pub const MODEL_LOGIN_EMAIL_UNREADABLE: &str = "The signed-in account email could not be read";
 pub const MODEL_COOLING_INVALID: &str = "The cooling time is out of range";
@@ -112,7 +110,7 @@ pub const MODEL_RENAME_TITLE: &str = "Rename account";
 pub const MODEL_ADD_SUBMIT: &str = "Add connection";
 pub const MODEL_RENAME_SUBMIT: &str = "Save label";
 pub const MODEL_REMOVE_TITLE: &str = "Remove this connection?";
-pub const MODEL_REMOVE_WARNING: &str = "Removing this account also deletes its API key from the system keychain or its Antigravity sign-in. A Claude Code or Codex sign-in and its files remain.";
+pub const MODEL_REMOVE_WARNING: &str = "Also deletes its API key from the system keychain or its Antigravity sign-in. A Claude Code or Codex sign-in and files remain.";
 pub const MODEL_REMOVE_CONFIRM: &str = "Confirm removal";
 pub const MODEL_FIELD_LABEL: &str = "Account label";
 pub const MODEL_FIELD_LABEL_PLACEHOLDER: &str = "Label";
@@ -128,12 +126,8 @@ pub const MODEL_CLAUDE_KEY_HELP: &str = "Runs Claude Code. Anthropic bills each 
     The key is kept in the system keychain, not in GitVane's settings.";
 pub const MODEL_OPENAI_KEY_HELP: &str = "Runs Codex. OpenAI bills each run to this key. The key \
     is kept in the system keychain, not in GitVane's settings.";
-pub const MODEL_OPENROUTER_HELP: &str = "Runs Codex with this model. OpenRouter bills each run to \
-    this key. Choose a model that supports tools. The key is kept in the system keychain, not in \
-    GitVane's settings.";
-pub const MODEL_ENDPOINT_HELP: &str = "Runs Codex with this model. The address must start with \
-    https:// and be public; a model on this computer cannot be reached from an agent running in a \
-    microVM. The service must offer the OpenAI Responses API; Chat Completions alone does not work.";
+pub const MODEL_OPENROUTER_HELP: &str = "Runs Codex with this model. OpenRouter bills each run to this key. Pick a model with tools. The key stays in the system keychain.";
+pub const MODEL_ENDPOINT_HELP: &str = "A public https:// address with the OpenAI Responses API. A model on this computer cannot be reached from a microVM agent.";
 pub const MODEL_REPLACE_HELP: &str = "The new key replaces the stored one in the system keychain.";
 
 pub fn tool_name(tool: AccountToolKind) -> &'static str {

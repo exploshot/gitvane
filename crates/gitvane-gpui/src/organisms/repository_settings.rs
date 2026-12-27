@@ -12,13 +12,13 @@ use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, action_click, action_press, action_press_if, back_action,
-    badge, button, muted_text, press, pressable, section_title, text_action, toggle,
+    badge, button, info_hint, muted_text, press, pressable, section_title, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
     AGENT_ACCESS_DOCS_ID, AGENT_ACCESS_SETTINGS_ID_IN_MICRO_VM,
     AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED, AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER,
-    AUTHORIZE_GRANT_ID, DISCARD_CONFIRMATION, REPO_SETTINGS_CLOSE_ID,
+    AGENT_TOOLS_ABOUT_ID, AUTHORIZE_GRANT_ID, DISCARD_CONFIRMATION, REPO_SETTINGS_CLOSE_ID,
     REPO_SETTINGS_NOTICE_SELECTOR, REPO_SETTINGS_PANEL_SELECTOR, agent_tool_group_id,
     agent_tool_permission_id, repo_settings_action_id, repo_settings_row_id, repo_settings_tab_id,
 };
@@ -28,8 +28,8 @@ use crate::model::{
     RepositorySettingsRow, RepositorySettingsTab, agent_choice_label, run_started_label,
 };
 use crate::molecules::{
-    Segment, SettingRowMeta, action_row, empty_state, radio_row, segmented_control,
-    setting_row_frame, settings_group, settings_groups, settings_row_frame,
+    Segment, SettingRowMeta, action_row, empty_state, explained_group, radio_row,
+    segmented_control, setting_row_frame, settings_group, settings_groups, settings_row_frame,
 };
 use crate::organisms::{
     SettingsPageHeader, discard_confirmation, scrim_modal, settings_nav_group, settings_page,
@@ -306,8 +306,10 @@ fn agent_tools(
     let RepositorySettingsBody::AgentAccess(body) = body else {
         return None;
     };
-    Some(settings_group(
+    let about = info_hint(AGENT_TOOLS_ABOUT_ID, copy::AGENT_TOOLS_GROUP, copy::AGENT_TOOLS_ABOUT);
+    Some(explained_group(
         copy::AGENT_TOOLS_GROUP,
+        Some(about.into_any_element()),
         Some(copy::AGENT_TOOLS_DESCRIPTION.into()),
         None,
         ToolGroup::ALL

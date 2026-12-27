@@ -23,7 +23,7 @@ pub const CONSENT_SIZE: &str = "Size";
 pub const CONSENT_COPY_DIGEST: &str = "Copy digest";
 pub const CONSENT_CLEANUP: &str = "Staging cleanup";
 pub const CONSENT_RESOURCE_PREFIX: &str = "Resource";
-const CONSENT_CLEANUP_REMOVED_AND_MAY_REMAIN: &str = "Staging files on the host are removed automatically once the daemon launches. If the upload is interrupted, the staging directory can be left behind and may need manual removal.";
+const CONSENT_CLEANUP_REMOVED_AND_MAY_REMAIN: &str = "Staging files on the host are removed once the daemon starts. An interrupted upload can leave them for you to delete.";
 const CONSENT_CLEANUP_REMOVED: &str =
     "Staging files on the host are removed automatically once the daemon launches.";
 const CONSENT_CLEANUP_MAY_REMAIN: &str = "Staging files on the host are not guaranteed to be removed after launch, and an interrupted upload can leave the staging directory behind.";

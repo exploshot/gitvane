@@ -1,5 +1,6 @@
 {
   "crates/gitvane-gpui/src/atoms/flow_list.rs": 2,
+  "crates/gitvane-gpui/src/atoms/info_hint.rs": 1,
   "crates/gitvane-gpui/src/atoms/lane_canvas.rs": 4,
   "crates/gitvane-gpui/src/atoms/row_state.rs": 1,
   "crates/gitvane-gpui/src/atoms/scroll_area.rs": 2,

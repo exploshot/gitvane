@@ -1,6 +1,6 @@
 pub const UPDATE_SECTION: &str = "New versions";
 pub const UPDATE_AUTOMATIC_LABEL: &str = "Check for new versions";
-pub const UPDATE_AUTOMATIC_HELP: &str = "Asks GitHub for the public release list shortly after start and once a day, without an account or any information about you. Nothing is downloaded or installed by itself.";
+pub const UPDATE_AUTOMATIC_HELP: &str = "Asks GitHub for new releases at start and daily, without an account or your data. Nothing installs by itself.";
 pub const UPDATE_CHANNEL_LABEL: &str = "Update channel";
 pub const UPDATE_CHANNEL_STABLE: &str = "Stable";
 pub const UPDATE_CHANNEL_BETA: &str = "Beta";
@@ -46,8 +46,7 @@ pub fn update_last_checked(age: &str, outcome: Option<&str>) -> String {
     }
 }
 pub const UPDATE_INSTALL: &str = "Install and restart";
-pub const UPDATE_HOW_INSTALL: &str = "GitVane downloads the new version, checks it against SHA256SUMS, \
-     replaces the app and starts it again. Your GitVane settings and records are copied first.";
+pub const UPDATE_HOW_INSTALL: &str = "Downloads the new version, checks it against SHA256SUMS, replaces the app and restarts. Settings and records are copied first.";
 pub const UPDATE_UNSIGNED_NOTE: &str = "Releases are not signed by a developer yet: macOS does not \
      check the update itself, and it asks for keychain access again afterwards.";
 pub const UPDATE_BLOCKED_NOT_BUNDLE: &str = "This copy is not an app bundle, so it cannot replace \

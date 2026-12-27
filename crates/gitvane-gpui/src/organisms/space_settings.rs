@@ -8,14 +8,16 @@ use team_docs::DeviceId;
 use workspace_runtime::space_admin::Removal;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, action_click, badge, mono_text, muted_text, press, press_if,
-    section_title, text_action,
+    ActionHandler, BadgeTone, action_click, badge, info_hint, mono_text, muted_text, press,
+    press_if, section_title, text_action,
 };
 use crate::copy;
-use crate::element_ids::space_control_id;
+use crate::element_ids::{SPACE_LINKED_ABOUT_ID, space_control_id};
 use crate::messages::escape_control;
 use crate::model::{ManagedPage, SpaceAction, SpaceRow, SpaceState, SpaceStep, SpacesModel};
-use crate::molecules::{muted_row, settings_group, settings_groups, settings_row_frame};
+use crate::molecules::{
+    explained_group, muted_row, settings_group, settings_groups, settings_row_frame,
+};
 use crate::theme;
 
 type Handler = ActionHandler<SpaceAction>;
@@ -303,5 +305,10 @@ pub fn space_link_group(model: &SpacesModel, path: &str, on_action: &Handler) ->
         ),
     };
     let row = row(copy::SPACE_LINK_GROUP, section_title(title), muted_text(line), controls);
-    Some(settings_group(copy::SPACE_LINK_GROUP, None, None, [row]))
+    let linked = matches!(model.links.get(path), Some(RepositoryLink::Linked { .. }));
+    let about = linked.then(|| {
+        info_hint(SPACE_LINKED_ABOUT_ID, copy::SPACE_LINK_GROUP, copy::SPACE_LINKED_ABOUT)
+            .into_any_element()
+    });
+    Some(explained_group(copy::SPACE_LINK_GROUP, about, None, None, [row]))
 }

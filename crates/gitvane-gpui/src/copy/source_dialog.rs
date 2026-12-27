@@ -114,8 +114,7 @@ pub fn clone_failure(failure: CloneFailure, transport: CloneTransport) -> &'stat
         }
         CloneFailure::HostUnreachable => "The repository could not be reached during the clone.",
         CloneFailure::LocalNetworkUnreachable => {
-            "The repository could not be reached during the clone. macOS may be blocking GitVane, \
-             see System Settings > Privacy & Security > Local Network."
+            "The repository could not be reached during the clone. macOS may be blocking GitVane: System Settings > Privacy & Security > Local Network."
         }
         CloneFailure::GitFailed => "The clone did not finish.",
         CloneFailure::HostKeyUntrusted => "The clone did not finish: the host key is not trusted.",

@@ -23,7 +23,7 @@ pub enum RepositoryConfigurationRejection {
     #[error("repository configuration field '{field}' may not contain ${{; list variables by name")]
     VariableReference { field: &'static str },
     #[error(
-        "an MCP server starts in an empty folder, so '{field}' may not name a relative path \
+        "an MCP server starts outside the repository, so '{field}' may not name a relative path \
          or a path in the repository"
     )]
     PathInRepository { field: &'static str },

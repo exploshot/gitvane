@@ -1341,9 +1341,10 @@ impl RunServices {
         } else {
             match lane_launch {
                 Some(launch)
-                    if prepared.run.required_isolation == IsolationClass::Host
-                        && prepared.run.kind == RunKind::Author
-                        && launch.relay.is_some() =>
+                    if repository_servers::passed_to(
+                        prepared.run.kind,
+                        prepared.run.required_isolation,
+                    ) && launch.relay.is_some() =>
                 {
                     Some(repository_servers::added(
                         &self.store,

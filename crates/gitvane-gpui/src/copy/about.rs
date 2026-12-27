@@ -808,7 +808,7 @@ pub const fn page_about(page: ManagedPage) -> &'static About {
     }
 }
 pub const RULES_ABOUT: About = [
-    "Rules that are on are added to new runs that write, review or resolve conflicts, here or in a microVM. GitVane keeps them for this repository, not in a file.",
+    "Rules that are on are added to new runs that write, review or resolve conflicts, here or in a microVM, not to planning runs. GitVane keeps them for this repository, not in a file.",
     "You see them in the run's instructions; runs that already exist do not change. Do not put passwords or tokens into them.",
     "There are no rules until you add one.",
 ];
@@ -833,12 +833,12 @@ pub const SKILL_SWITCH_ABOUT: About = [
     "Off by default.",
 ];
 pub const MCP_ABOUT: About = [
-    "Writing runs you start on this computer with Claude Code or Codex get the servers that are on. Antigravity runs only in a microVM.",
+    "Writing runs on this computer with Claude Code or Codex get the servers that are on, also those of a flow. Antigravity runs only in a microVM.",
     "Not passed to runs in a microVM or to review or conflict runs. Servers from .mcp.json in the repository are listed here.",
     "Off until you switch it on.",
 ];
 pub const SERVER_SWITCH_ABOUT: About = [
-    "Whether writing runs you start get this server.",
+    "Whether writing runs, also those of a flow, get this server.",
     "Switching on shows the exact command or address and asks. Any change switches it off again.",
     "Off by default.",
 ];
@@ -849,7 +849,7 @@ pub const SERVER_NAME_ABOUT: About = [
 ];
 pub const SERVER_TARGET_ABOUT: About = [
     "A program name such as npx, a full path outside the repository, or an https:// address.",
-    "The server starts in an empty folder.",
+    "The server starts outside the repository.",
     "There is no default.",
 ];
 pub const SERVER_ARGUMENTS_ABOUT: About = [
@@ -858,7 +858,7 @@ pub const SERVER_ARGUMENTS_ABOUT: About = [
     "Empty by default.",
 ];
 pub const SERVER_VARIABLES_ABOUT: About = [
-    "Names only, separated by spaces. The values are read from GitVane's environment when a run starts.",
+    "Names only, separated by spaces. The values are read from GitVane's environment when a run starts. Very short values are not hidden in stored output.",
     "For an address, one name: Codex sends its value as the bearer token, Claude Code runs send none.",
     "Empty by default.",
 ];

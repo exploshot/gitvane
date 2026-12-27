@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, RepositoryConfigurationRejection as Rejection, Result};
+use shared_types::agent_runtime::{IsolationClass, RunKind};
 use shared_types::repository_configuration::{
     ConfigurationRule, MAX_MCP_ARGUMENT_BYTES, McpDecision, McpServerDefinition,
     McpServerTransport, contains_raw_secret,
@@ -207,6 +208,11 @@ fn is_relative_path(word: &str) -> bool {
         || plain_word && !word.starts_with('-') && looks_like_file
 }
 
+fn attached_path(word: &str) -> Option<&str> {
+    let at = word.starts_with('-').then(|| word.find('/'))??;
+    word.get(at..)
+}
+
 fn repository_folders(common: &Path, worktree: &Path) -> Vec<PathBuf> {
     let checkout = common.parent().filter(|_| common.ends_with(GIT_FOLDER_NAME));
     let folders: Vec<&Path> =
@@ -236,7 +242,8 @@ pub(crate) fn checked_places(launch: &ServerLaunch, common: &Path, worktree: &Pa
     let arguments =
         launch.arguments.iter().map(|argument| (FIELD_ARGUMENTS, named_value(argument)));
     for (field, word) in command.chain(arguments) {
-        if is_relative_path(word) || is_inside(word, &folders) {
+        let attached = attached_path(word).is_some_and(|path| is_inside(path, &folders));
+        if is_relative_path(word) || is_inside(word, &folders) || attached {
             return Err(rejected(Rejection::PathInRepository { field }));
         }
     }
@@ -465,6 +472,10 @@ pub(crate) fn switch(
         rules.push(rule(name, enabled, &server)?);
     }
     Ok(())
+}
+
+pub fn passed_to(kind: RunKind, isolation: IsolationClass) -> bool {
+    kind == RunKind::Author && isolation == IsolationClass::Host
 }
 
 pub fn switched_on(store: &SqlStore, common: &Path, worktree: &Path) -> Result<Vec<HostMcpServer>> {

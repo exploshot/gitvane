@@ -242,7 +242,7 @@ trap '[ -e "$CLAUDE_CONFIG_DIR/revoked" ] && : > "$CLAUDE_CONFIG_DIR/revoked-fir
 echo $$ > "$CLAUDE_CONFIG_DIR/pid"
 head -c 200000 /dev/zero | tr '\0' x
 printf 'task:%s:' "$(($(wc -c)))"
-printf 'out:%s' "${ANTHROPIC_API_KEY%key-run-value}"
+printf '%s:out:%s' "$DOCS_TOKEN" "${ANTHROPIC_API_KEY%key-run-value}"
 sleep 0.5
 printf 'key-run-value:end\n'
 sleep 0.5
@@ -356,7 +356,7 @@ async fn host_key_run_hides_its_value_and_keeps_the_address_until_the_group_ende
         }
     }
     let written = "x".repeat(KEY_RUN_BYTES);
-    let expected = format!("{written}task:{KEY_RUN_BYTES}:out:[redacted]:end\n");
+    let expected = format!("{written}task:{KEY_RUN_BYTES}:[redacted]:out:[redacted]:end\n");
     assert!(stdout == expected.as_bytes(), "{} bytes of output", stdout.len());
     assert_eq!(String::from_utf8_lossy(&stderr), "err:[redacted]:[redacted]:end\n");
     let reason = ModelKeyRefusal::SpendingLimit;

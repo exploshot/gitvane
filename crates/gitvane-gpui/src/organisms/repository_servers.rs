@@ -183,6 +183,7 @@ pub(super) fn server_confirm(
             .child(mono_text(launch.shown(), theme::palette().text))
             .children(variables)
             .child(div().child(warning))
+            .child(div().child(copy::SERVER_TOOLS_WARNING))
     });
     form_dialog(
         FormDialog {

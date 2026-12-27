@@ -343,7 +343,10 @@ impl HostSession {
     ) -> Arc<Self> {
         let GuardedHostProcess { guard, io } = spawned;
         let HostProcessIo { child, input, stdout, stderr } = io;
-        let redactor = run_value_redactor(host_key.as_ref(), &[]);
+        let redactor = match &host_relay {
+            Some(relay) => relay.redactor.clone(),
+            None => RunValueRedactor::default(),
+        };
         let mut refusal = host_key.as_ref().map(HostKeyRunCredential::refusal);
         let (events_tx, events_rx) = mpsc::channel(HOST_EVENT_QUEUE_CAPACITY);
         let (status_tx, status) = watch::channel(RunnerLiveness::Alive);

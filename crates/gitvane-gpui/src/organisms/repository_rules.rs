@@ -19,7 +19,6 @@ use crate::element_ids::{
     skill_entry_id,
 };
 use crate::model::{Removal, RepositoryRulesModel, RuleEditor, RulesAction};
-use crate::molecules::content_layout as layout;
 use crate::molecules::{
     empty_state, explained_group, explained_input, explained_title, settings_groups,
     settings_row_frame,

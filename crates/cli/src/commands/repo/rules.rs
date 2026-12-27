@@ -31,7 +31,9 @@ const CONFIRM_WORD: &str = "yes";
 const CONFIRM_MAX_BYTES: u64 = 1024;
 const NOT_CONFIRMED: &str = "not confirmed; nothing was switched on";
 const SERVER_RIGHTS_WARNING: &str =
-    "The program runs on this computer with your rights and starts in an empty folder.";
+    "The program runs on this computer with your rights and starts outside the repository.";
+const SERVER_ADDRESS_WARNING: &str = "Agent runs send data to this address.";
+const SERVER_TOOLS_WARNING: &str = "Agents may use all its tools without asking.";
 const NEEDS_TERMINAL: &str =
     "agents cannot change what they are told; changing rules or skills needs a terminal";
 const NOTHING_TO_SET: &str = "name a new --text or --enabled";
@@ -332,8 +334,10 @@ pub fn run_servers(command: ServersCommand, target: &Target) -> Result<Output, F
             let launch = server.launch.ok_or_else(unknown)?;
             let shown_digest = Some(server.digest.ok_or_else(unknown)?);
             let variables = launch.variables.join(" ");
-            let warning = if launch.is_address() { "" } else { SERVER_RIGHTS_WARNING };
-            confirmed(&format!("{}\n{variables}\n{warning}", launch.shown()))?;
+            let warning =
+                if launch.is_address() { SERVER_ADDRESS_WARNING } else { SERVER_RIGHTS_WARNING };
+            let shown = launch.shown();
+            confirmed(&format!("{shown}\n{variables}\n{warning}\n{SERVER_TOOLS_WARNING}"))?;
             (SERVERS_ON, Some(InstructionsChange::SwitchServer { name, shown_digest }))
         }
         ServersCommand::Off { name } => {

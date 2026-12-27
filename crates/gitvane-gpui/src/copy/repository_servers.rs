@@ -1,5 +1,5 @@
 pub const MCP_GROUP: &str = "MCP servers";
-pub const MCP_LINE: &str = "Only for runs on this computer.";
+pub const MCP_LINE: &str = "Only for writing runs on this computer.";
 pub const MCP_EMPTY: &str = "No servers yet. Add one to give agent runs more tools.";
 pub const SERVER_ADD: &str = "Add server";
 pub const SERVER_EDIT: &str = "Edit";
@@ -13,7 +13,8 @@ pub const SERVER_REFUSED: &str =
     "Not usable: the name, command, arguments, address or variables are not allowed.";
 pub const SERVER_CONFIRM_TITLE: &str = "MCP server";
 pub const SERVER_WARNING: &str =
-    "The program runs on this computer with your rights and starts in an empty folder.";
+    "The program runs on this computer with your rights and starts outside the repository.";
+pub const SERVER_TOOLS_WARNING: &str = "Agents may use all its tools without asking.";
 pub const SERVER_ADDRESS_WARNING: &str = "Agent runs send data to this address.";
 pub const SERVER_VARIABLES: &str = "Passes on: ";
 pub const SERVER_SWITCH_ON: &str = "Switch on";

@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
-use shared_types::agent_runtime::{AgentRunInput, BoundedText};
+use shared_types::agent_runtime::{AgentRunInput, BoundedText, IsolationClass, RunKind};
 use store::SqlStore;
 use workspace_runtime::repository_instructions::{
     InstructionsChange, SwitchState, applied, apply, read,
 };
-use workspace_runtime::repository_servers::{ServerLaunch, switched_on};
+use workspace_runtime::repository_servers::{ServerLaunch, passed_to, switched_on};
 
 const SKILL: &str = "review";
 const SERVER: &str = "docs";
@@ -202,9 +202,21 @@ fn a_server_naming_a_relative_or_repository_path_is_refused() {
     fixture.write_server_file("./tools/mcp.js");
     assert_eq!(fixture.server(), (SwitchState::Refused, None));
     let inside = fixture.checkout.join("tools/mcp.js").to_string_lossy().into_owned();
-    for argument in ["tools/mcp.js", "server.js", "--config=../x", inside.as_str()] {
+    let attached = format!("-r{inside}");
+    for argument in ["tools/mcp.js", "server.js", "--config=../x", &inside, &attached] {
         assert!(fixture.add("node", argument).is_err(), "{argument}");
     }
     assert!(fixture.add(&inside, "").is_err());
     fixture.add("npx", "@scope/server").expect("package name");
+}
+
+#[test]
+fn review_conflict_and_microvm_runs_get_no_servers() {
+    assert!(passed_to(RunKind::Author, IsolationClass::Host));
+    assert!(!passed_to(RunKind::Reviewer, IsolationClass::Host));
+    assert!(!passed_to(RunKind::Conflict, IsolationClass::Host));
+    assert!(!passed_to(RunKind::LocalTask, IsolationClass::Host));
+    for kind in [RunKind::Author, RunKind::Reviewer, RunKind::Conflict] {
+        assert!(!passed_to(kind, IsolationClass::MicroVm));
+    }
 }

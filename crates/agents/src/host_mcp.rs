@@ -17,11 +17,12 @@ const CLAUDE_SERVERS_KEY: &str = "mcpServers";
 const CODEX_EXEC_COMMAND: &str = "exec";
 const CODEX_CONFIG_FLAG: &str = "-c";
 const CODEX_APPROVE: &str = "\"approve\"";
+const CLAUDE_PROJECT_ENV: &str = "CLAUDE_PROJECT_DIR";
 const SHELL_PROGRAM: &str = "/bin/sh";
 const SHELL_SCRIPT_FLAG: &str = "-c";
 const SHELL_NAME: &str = "sh";
 const NEUTRAL_START: &str =
-    "cd /var/empty 2>/dev/null || cd \"$(mktemp -d)\" || exit 1; unset $1; shift; exec \"$@\"";
+    "cd /var/empty 2>/dev/null || cd / || exit 1; unset $1; shift; exec \"$@\"";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostMcpEndpoint {
@@ -92,7 +93,7 @@ fn started_in_empty_folder(
         .iter()
         .flat_map(|other| &other.variables)
         .map(String::as_str)
-        .chain([CLAUDE_ENV_KEY, CODEX_ENV_KEY, GIT_DIR_ENV, GIT_WORK_TREE_ENV])
+        .chain([CLAUDE_ENV_KEY, CODEX_ENV_KEY, CLAUDE_PROJECT_ENV, GIT_DIR_ENV, GIT_WORK_TREE_ENV])
         .filter(|name| !server.variables.iter().any(|own| own == name))
         .collect();
     let hidden = hidden.into_iter().collect::<Vec<_>>().join(" ");

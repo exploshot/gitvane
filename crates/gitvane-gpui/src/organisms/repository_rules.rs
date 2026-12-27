@@ -20,8 +20,7 @@ use crate::element_ids::{
 };
 use crate::model::{Removal, RepositoryRulesModel, RuleEditor, RulesAction};
 use crate::molecules::{
-    empty_state, explained_group, explained_input, explained_title, settings_groups,
-    settings_row_frame,
+    RowHeading, empty_state, explained_group, explained_input, settings_groups, settings_row_frame,
 };
 use crate::theme;
 
@@ -36,11 +35,10 @@ pub(super) fn entry_row(
 ) -> AnyElement {
     let (key, about) = about;
     let title = section_title(SharedString::from(name.to_owned())).min_w_0().truncate();
-    let details = [
-        explained_title(title, &key, hint_title, about).min_w_0().into_any_element(),
-        muted_text(detail).into_any_element(),
-    ];
-    settings_row_frame(key, details, controls).into_any_element()
+    let heading =
+        RowHeading { name: Some(title.into_any_element()), ..RowHeading::new(hint_title, about) };
+    let details = [muted_text(detail).into_any_element()];
+    settings_row_frame(key, heading, details, controls).into_any_element()
 }
 
 fn rule_row(rule: &RepositoryRule, on_action: &RulesHandler) -> AnyElement {

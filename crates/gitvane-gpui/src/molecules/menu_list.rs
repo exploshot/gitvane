@@ -34,7 +34,9 @@ impl RenderOnce for MenuList {
         let focused = handles.iter().position(|row| row.contains_focused(window, cx));
         let target = focused.or(self.highlighted);
         let scroll = state.update(cx, |state, _| {
-            if state.revealed != target {
+            if target.is_some() && state.scroll.children_count() == 0 {
+                window.request_animation_frame();
+            } else if state.revealed != target {
                 state.revealed = target;
                 target.iter().for_each(|index| state.scroll.scroll_to_item(*index));
             }

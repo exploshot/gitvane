@@ -90,6 +90,16 @@ impl Fixture {
         self.change(change).expect("switch");
     }
 
+    fn add(&self, target: &str, argument: &str) -> shared_errors::Result<()> {
+        let arguments = [argument].into_iter().filter(|one| !one.is_empty());
+        let launch = ServerLaunch {
+            target: target.to_owned(),
+            arguments: arguments.map(str::to_owned).collect(),
+            variables: Vec::new(),
+        };
+        self.change(InstructionsChange::AddServer { name: SERVER.to_owned(), launch })
+    }
+
     fn passed(&self) -> usize {
         switched_on(&self.store, &self.common, &self.checkout).expect("servers").len()
     }
@@ -175,4 +185,26 @@ fn the_name_of_the_own_server_is_refused() {
         ServerLaunch { target: "npx".to_owned(), arguments: Vec::new(), variables: Vec::new() };
     let change = InstructionsChange::AddServer { name: "GitVane".to_owned(), launch };
     assert!(fixture.change(change).is_err());
+}
+
+#[test]
+fn a_server_naming_a_variable_reference_is_refused() {
+    let fixture = Fixture::new();
+    fixture.write_server_file("${TOKEN_OF_ANOTHER_SERVER}");
+    assert_eq!(fixture.server(), (SwitchState::Refused, None));
+    assert!(fixture.add("npx", "https://x.example/${TOKEN}").is_err());
+    assert!(fixture.add("https://x.example/${TOKEN}", "").is_err());
+}
+
+#[test]
+fn a_server_naming_a_relative_or_repository_path_is_refused() {
+    let fixture = Fixture::new();
+    fixture.write_server_file("./tools/mcp.js");
+    assert_eq!(fixture.server(), (SwitchState::Refused, None));
+    let inside = fixture.checkout.join("tools/mcp.js").to_string_lossy().into_owned();
+    for argument in ["tools/mcp.js", "server.js", "--config=../x", inside.as_str()] {
+        assert!(fixture.add("node", argument).is_err(), "{argument}");
+    }
+    assert!(fixture.add(&inside, "").is_err());
+    fixture.add("npx", "@scope/server").expect("package name");
 }

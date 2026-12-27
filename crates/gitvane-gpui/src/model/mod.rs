@@ -682,7 +682,9 @@ pub use repository_pull_requests::{
     SyncIndicator, SyncOutcome, local_listing_error, not_linked_line, replay_held, sync_outcome,
     unsent_review,
 };
-pub use repository_rules::{Removal, RepositoryRulesModel, RuleEditor, RulesAction, ServerEditor, ServerField};
+pub use repository_rules::{
+    Removal, RepositoryRulesModel, RuleEditor, RulesAction, ServerEditor, ServerField,
+};
 pub use repository_settings::{
     AgentAccessSettingsBody, DetectedTrackerBindings, OpenFolder, PendingChange,
     RepositoryAccessBody, RepositoryGrantRow, RepositoryHead, RepositorySettingsAction,

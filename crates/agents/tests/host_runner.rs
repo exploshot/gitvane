@@ -234,6 +234,7 @@ async fn host_run_cuts_off_a_setsid_childs_output_without_blocking_stop() {
 }
 
 const RUN_VALUE: &str = "gitvane-host-key-run-value";
+const PASSED_VALUE: &str = "passed-server-value";
 const KEY_RUN_MARKER: &str = "GITVANE_HOST_KEY_RUN_TEST";
 const KEY_RUN_BYTES: usize = 200_000;
 const KEY_RUN_PROGRAM: &str = r#"#!/bin/sh
@@ -245,7 +246,7 @@ printf 'out:%s' "${ANTHROPIC_API_KEY%key-run-value}"
 sleep 0.5
 printf 'key-run-value:end\n'
 sleep 0.5
-printf 'err:%s:end\n' "$ANTHROPIC_API_KEY" >&2
+printf 'err:%s:%s:end\n' "$ANTHROPIC_API_KEY" "$DOCS_TOKEN" >&2
 while :; do sleep 0.05; done
 "#;
 
@@ -332,7 +333,7 @@ async fn host_key_run_hides_its_value_and_keeps_the_address_until_the_group_ende
         host_key: Some(
             HostKeyRunCredential::new(Box::new(lease), config.clone()).expect("key credential"),
         ),
-        server_environment: Vec::new(),
+        server_environment: vec![("DOCS_TOKEN".into(), PASSED_VALUE.into())],
     });
     let runner = HostRunner::new(
         Arc::new(|| Ok(TEST_OUTPUT_BYTES)),
@@ -357,7 +358,7 @@ async fn host_key_run_hides_its_value_and_keeps_the_address_until_the_group_ende
     let written = "x".repeat(KEY_RUN_BYTES);
     let expected = format!("{written}task:{KEY_RUN_BYTES}:out:[redacted]:end\n");
     assert!(stdout == expected.as_bytes(), "{} bytes of output", stdout.len());
-    assert_eq!(String::from_utf8_lossy(&stderr), "err:[redacted]:end\n");
+    assert_eq!(String::from_utf8_lossy(&stderr), "err:[redacted]:[redacted]:end\n");
     let reason = ModelKeyRefusal::SpendingLimit;
     refusal.send_replace(Some(Error::ModelKeyRefused { reason }));
     let ended = tokio::time::timeout(Duration::from_secs(10), async {

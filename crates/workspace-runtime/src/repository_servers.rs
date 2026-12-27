@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use agents::{HostMcpEndpoint, HostMcpServer, PreparedLaneLaunch};
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,7 @@ use shared_types::repository_configuration::{
     ConfigurationRule, MAX_MCP_ARGUMENT_BYTES, McpDecision, McpServerDefinition,
     McpServerTransport, contains_raw_secret,
 };
-use shared_types::text_safety::is_invisible_format;
+use shared_types::text_safety::hides_in_confirmed_text;
 use store::SqlStore;
 
 use crate::repository_instructions::{SwitchState, rejected, repository_file, stored};
@@ -19,6 +19,16 @@ pub const SERVER_FILE_NAME: &str = ".mcp.json";
 const SERVER_RULE_PREFIX: &str = "gitvane-mcp.";
 const RESERVED_NAME_PREFIX: &str = "gitvane";
 const URL_PREFIX: &str = "https://";
+const VARIABLE_REFERENCE: &str = "${";
+const TOOL_NAME_SEPARATOR: &str = "__";
+const TOOL_NAME_SEPARATOR_PART: char = '_';
+const BUILT_IN_SERVER_NAMES: [&str; 2] = ["claude", "codex"];
+const SCRIPT_SUFFIXES: [&str; 14] = [
+    ".cjs", ".jar", ".js", ".json", ".mjs", ".php", ".pl", ".py", ".rb", ".sh", ".toml", ".ts",
+    ".yaml", ".yml",
+];
+const FILE_SCHEME: &str = "file:";
+const GIT_FOLDER_NAME: &str = ".git";
 const MAX_SERVER_NAME_BYTES: usize = 40;
 const MAX_URL_BYTES: usize = 2048;
 const MAX_SERVER_FILE_BYTES: usize = 64 * 1024;
@@ -85,7 +95,12 @@ fn checked_name(name: &str) -> Result<()> {
     let shaped = bytes.first().is_some_and(u8::is_ascii_alphanumeric)
         && bytes.len() <= MAX_SERVER_NAME_BYTES
         && bytes.iter().all(|one| one.is_ascii_alphanumeric() || matches!(one, b'_' | b'-'));
-    if !shaped || name.to_ascii_lowercase().starts_with(RESERVED_NAME_PREFIX) {
+    let lower = name.to_ascii_lowercase();
+    let reserved = lower.starts_with(RESERVED_NAME_PREFIX)
+        || BUILT_IN_SERVER_NAMES.contains(&lower.as_str())
+        || lower.contains(TOOL_NAME_SEPARATOR)
+        || lower.ends_with(TOOL_NAME_SEPARATOR_PART);
+    if !shaped || reserved {
         return Err(invalid(FIELD_NAME));
     }
     Ok(())
@@ -115,7 +130,7 @@ fn checked_address(launch: &ServerLaunch) -> Result<()> {
 }
 
 fn hides_text(word: &str) -> bool {
-    word.chars().any(|one| one.is_control() || is_invisible_format(one))
+    word.chars().any(|one| one.is_control() || hides_in_confirmed_text(one))
 }
 
 fn checked_command(command: &str, from_file: bool) -> Result<()> {
@@ -144,6 +159,12 @@ fn checked_launch(name: &str, launch: &ServerLaunch, from_file: bool) -> Result<
     {
         return Err(rejected(Rejection::SecretValue { field: FIELD_ARGUMENTS }));
     }
+    if std::iter::once(&launch.target)
+        .chain(&launch.arguments)
+        .any(|word| word.contains(VARIABLE_REFERENCE))
+    {
+        return Err(rejected(Rejection::VariableReference { field: FIELD_ARGUMENTS }));
+    }
     if launch.is_address() {
         checked_address(launch)?;
     } else {
@@ -163,6 +184,63 @@ fn checked_launch(name: &str, launch: &ServerLaunch, from_file: bool) -> Result<
         return Err(invalid(FIELD_VARIABLES));
     }
     launch.variables.iter().try_for_each(|variable| checked_variable(variable))
+}
+
+fn named_value(argument: &str) -> &str {
+    match argument.split_once('=') {
+        Some((flag, value)) if flag.starts_with('-') => value,
+        _ => argument,
+    }
+}
+
+fn is_relative_path(word: &str) -> bool {
+    let dotted = word == "." || word == ".." || word.starts_with("./") || word.starts_with('~');
+    let climbs = word.split('/').any(|part| part == "..");
+    let attached_to_flag = word.starts_with('-') && word.contains("./");
+    let plain_word = !word.starts_with('/') && !word.starts_with('@') && !word.contains("://");
+    let looks_like_file =
+        word.contains('/') || SCRIPT_SUFFIXES.iter().any(|suffix| word.ends_with(suffix));
+    dotted
+        || climbs
+        || attached_to_flag
+        || word.starts_with(FILE_SCHEME)
+        || plain_word && !word.starts_with('-') && looks_like_file
+}
+
+fn repository_folders(common: &Path, worktree: &Path) -> Vec<PathBuf> {
+    let checkout = common.parent().filter(|_| common.ends_with(GIT_FOLDER_NAME));
+    let folders: Vec<&Path> =
+        [Some(worktree), Some(common), checkout].into_iter().flatten().collect();
+    folders
+        .iter()
+        .map(|folder| folder.to_path_buf())
+        .chain(folders.iter().filter_map(|folder| folder.canonicalize().ok()))
+        .collect()
+}
+
+fn is_inside(word: &str, folders: &[PathBuf]) -> bool {
+    let path = Path::new(word);
+    path.is_absolute()
+        && folders.iter().any(|folder| {
+            path.starts_with(folder)
+                || path.canonicalize().is_ok_and(|real| real.starts_with(folder))
+        })
+}
+
+pub(crate) fn checked_places(launch: &ServerLaunch, common: &Path, worktree: &Path) -> Result<()> {
+    if launch.is_address() {
+        return Ok(());
+    }
+    let folders = repository_folders(common, worktree);
+    let command = std::iter::once((FIELD_COMMAND, launch.target.as_str()));
+    let arguments =
+        launch.arguments.iter().map(|argument| (FIELD_ARGUMENTS, named_value(argument)));
+    for (field, word) in command.chain(arguments) {
+        if is_relative_path(word) || is_inside(word, &folders) {
+            return Err(rejected(Rejection::PathInRepository { field }));
+        }
+    }
+    Ok(())
 }
 
 fn encoded<T: Serialize>(value: &T) -> Result<String> {
@@ -207,7 +285,7 @@ fn file_launch(entry: &Value) -> Option<ServerLaunch> {
             }
             "env" => {
                 for (name, value) in value.as_object()? {
-                    if value.as_str() != Some("") && variable_of(value) != Some(name) {
+                    if value.as_str() != Some("") && variable_of(value) != Some(name.as_str()) {
                         return None;
                     }
                     variables.push(name.clone());
@@ -244,7 +322,7 @@ struct ServerFile {
     mcp_servers: BTreeMap<String, Value>,
 }
 
-fn file_servers(worktree: &Path) -> Result<Vec<RepositoryServer>> {
+fn file_servers(common: &Path, worktree: &Path) -> Result<Vec<RepositoryServer>> {
     let text = match repository_file(worktree, &[], SERVER_FILE_NAME, MAX_SERVER_FILE_BYTES) {
         Ok(Some(text)) => text,
         Ok(None) => return Ok(Vec::new()),
@@ -258,8 +336,10 @@ fn file_servers(worktree: &Path) -> Result<Vec<RepositoryServer>> {
     file.mcp_servers
         .iter()
         .map(|(name, entry)| {
-            let launch =
-                file_launch(entry).filter(|launch| checked_launch(name, launch, true).is_ok());
+            let launch = file_launch(entry).filter(|launch| {
+                checked_launch(name, launch, true).is_ok()
+                    && checked_places(launch, common, worktree).is_ok()
+            });
             let Some(launch) = launch else { return Ok(refused(name)) };
             Ok(RepositoryServer {
                 name: name.clone(),
@@ -283,13 +363,20 @@ fn switched(server: &mut RepositoryServer, enabled: bool, confirmed: Option<&Str
     };
 }
 
-pub(crate) fn found(rules: &[ConfigurationRule], worktree: &Path) -> Result<Vec<RepositoryServer>> {
-    let mut servers: BTreeMap<String, RepositoryServer> =
-        file_servers(worktree)?.into_iter().map(|server| (server.name.clone(), server)).collect();
+pub(crate) fn found(
+    rules: &[ConfigurationRule],
+    common: &Path,
+    worktree: &Path,
+) -> Result<Vec<RepositoryServer>> {
+    let mut servers: BTreeMap<String, RepositoryServer> = file_servers(common, worktree)?
+        .into_iter()
+        .map(|server| (server.name.clone(), server))
+        .collect();
     for rule in rules {
         let Some((name, server)) = kept(rule) else { continue };
         if let Some(launch) = server.launch {
-            let usable = checked_launch(name, &launch, false).is_ok();
+            let usable = checked_launch(name, &launch, false).is_ok()
+                && checked_places(&launch, common, worktree).is_ok();
             let mut own = RepositoryServer {
                 name: name.to_owned(),
                 from_file: false,
@@ -389,7 +476,7 @@ pub fn switched_on(store: &SqlStore, common: &Path, worktree: &Path) -> Result<V
     if !any {
         return Ok(Vec::new());
     }
-    let servers = found(configuration.rules(), worktree)?
+    let servers = found(configuration.rules(), common, worktree)?
         .into_iter()
         .filter(|server| server.state == SwitchState::On)
         .filter_map(|server| {
@@ -424,7 +511,8 @@ pub(crate) fn added(
     launch: PreparedLaneLaunch,
 ) -> Result<PreparedLaneLaunch> {
     let servers = switched_on(store, common, worktree)?;
-    let server_environment = agents::host_server_environment(&servers)?;
+    let program = launch.command().program;
+    let server_environment = agents::host_server_environment(program, &servers)?;
     let command = agents::add_host_mcp_servers(launch.command().clone(), &servers)?;
     Ok(PreparedLaneLaunch { server_environment, ..launch.with_command(command) })
 }

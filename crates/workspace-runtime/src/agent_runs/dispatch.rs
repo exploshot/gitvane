@@ -1342,6 +1342,7 @@ impl RunServices {
             match lane_launch {
                 Some(launch)
                     if prepared.run.required_isolation == IsolationClass::Host
+                        && prepared.run.kind == RunKind::Author
                         && launch.relay.is_some() =>
                 {
                     Some(repository_servers::added(

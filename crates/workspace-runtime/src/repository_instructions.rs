@@ -13,7 +13,7 @@ use shared_types::repository_configuration::{
     ConfigurationRule, ConfigurationScope, RepositoryConfiguration, SkillReference,
     contains_raw_secret,
 };
-use shared_types::text_safety::is_invisible_format;
+use shared_types::text_safety::hides_in_confirmed_text;
 use shared_types::{AgentRunInput, BoundedText};
 use store::SqlStore;
 
@@ -167,7 +167,7 @@ fn skill_file(worktree: &Path, directory: [&str; 2], id: &str) -> Result<Option<
     let content = repository_file(worktree, &parts, SKILL_FILE_NAME, MAX_SKILL_FILE_BYTES)?;
     match content {
         Some(content)
-            if content.chars().any(is_invisible_format)
+            if content.chars().any(hides_in_confirmed_text)
                 || BoundedText::new(content.clone()).is_err() =>
         {
             Err(refused_file())
@@ -276,7 +276,7 @@ pub fn read(store: &SqlStore, common: &Path, worktree: &Path) -> Result<Reposito
         Some(held) => held.rules(),
         None => &[],
     };
-    let servers = repository_servers::found(held_rules, worktree)?;
+    let servers = repository_servers::found(held_rules, common, worktree)?;
     let mut rules = Vec::new();
     if let Some(held) = &held {
         rules = held
@@ -333,7 +333,7 @@ fn change(
 
 fn checked_value(value: &str) -> Result<String> {
     let value = value.trim();
-    if value.is_empty() || value.chars().any(is_invisible_format) {
+    if value.is_empty() || value.chars().any(hides_in_confirmed_text) {
         return Err(rejected(Rejection::InvalidIdentifier { field: FIELD_RULE_VALUE }));
     }
     if contains_raw_secret(value) {
@@ -430,9 +430,11 @@ pub fn apply(
                 }
             }
             InstructionsChange::AddServer { name, launch } => {
+                repository_servers::checked_places(launch, common, worktree)?;
                 repository_servers::add(rules, name, launch)?;
             }
             InstructionsChange::SetServer { name, launch } => {
+                repository_servers::checked_places(launch, common, worktree)?;
                 repository_servers::set(rules, name, launch)?;
             }
             InstructionsChange::RemoveServer { name } => {

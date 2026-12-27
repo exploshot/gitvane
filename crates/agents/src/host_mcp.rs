@@ -1,10 +1,13 @@
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use shared_errors::{AgentToolingRejection, Error, RepositoryConfigurationRejection, Result};
 
 use crate::GuestCommandSpec;
-use crate::cli_driver::{CLAUDE_PROGRAM, CODEX_PROGRAM, toml_string_literal};
+use crate::cli_driver::{
+    CLAUDE_ENV_KEY, CLAUDE_PROGRAM, CODEX_ENV_KEY, CODEX_PROGRAM, toml_string_literal,
+};
 
 const CLAUDE_CONFIG_FLAG: &str = "--mcp-config";
 const CLAUDE_ALLOWED_FLAG: &str = "--allowedTools";
@@ -13,6 +16,11 @@ const CLAUDE_SERVERS_KEY: &str = "mcpServers";
 const CODEX_EXEC_COMMAND: &str = "exec";
 const CODEX_CONFIG_FLAG: &str = "-c";
 const CODEX_APPROVE: &str = "\"approve\"";
+const SHELL_PROGRAM: &str = "/bin/sh";
+const SHELL_SCRIPT_FLAG: &str = "-c";
+const SHELL_NAME: &str = "sh";
+const NEUTRAL_START: &str =
+    "cd /var/empty 2>/dev/null || cd \"$(mktemp -d)\" || exit 1; unset $1; shift; exec \"$@\"";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostMcpEndpoint {
@@ -32,9 +40,17 @@ fn rejected() -> Error {
     Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected }
 }
 
-pub fn host_server_environment(servers: &[HostMcpServer]) -> Result<Vec<(OsString, OsString)>> {
+fn sends_variables(program: &str, server: &HostMcpServer) -> bool {
+    program != CLAUDE_PROGRAM || matches!(server.endpoint, HostMcpEndpoint::Command { .. })
+}
+
+pub fn host_server_environment(
+    program: &str,
+    servers: &[HostMcpServer],
+) -> Result<Vec<(OsString, OsString)>> {
     servers
         .iter()
+        .filter(|server| sends_variables(program, server))
         .flat_map(|server| &server.variables)
         .map(|name| match std::env::var_os(name) {
             Some(value) => Ok((OsString::from(name), value)),
@@ -65,27 +81,34 @@ fn value_after(arguments: &[String], flag: &str) -> Result<usize> {
     Ok(position + 1)
 }
 
-fn claude_entry(server: &HostMcpServer) -> Value {
+fn started_in_empty_folder(
+    program: &str,
+    arguments: &[String],
+    server: &HostMcpServer,
+    servers: &[HostMcpServer],
+) -> Vec<String> {
+    let hidden: BTreeSet<&str> = servers
+        .iter()
+        .flat_map(|other| &other.variables)
+        .map(String::as_str)
+        .chain([CLAUDE_ENV_KEY, CODEX_ENV_KEY])
+        .filter(|name| !server.variables.iter().any(|own| own == name))
+        .collect();
+    let hidden = hidden.into_iter().collect::<Vec<_>>().join(" ");
+    [SHELL_SCRIPT_FLAG, NEUTRAL_START, SHELL_NAME, &hidden, program]
+        .into_iter()
+        .map(str::to_owned)
+        .chain(arguments.iter().cloned())
+        .collect()
+}
+
+fn claude_entry(server: &HostMcpServer, servers: &[HostMcpServer]) -> Value {
     match &server.endpoint {
         HostMcpEndpoint::Command { program, arguments } => {
-            let environment: Map<String, Value> = server
-                .variables
-                .iter()
-                .map(|name| (name.clone(), Value::String(format!("${{{name}}}"))))
-                .collect();
-            serde_json::json!({"command": program, "args": arguments, "env": environment})
+            let arguments = started_in_empty_folder(program, arguments, server, servers);
+            serde_json::json!({"command": SHELL_PROGRAM, "args": arguments})
         }
-        HostMcpEndpoint::Url(url) => {
-            let headers: Map<String, Value> = server
-                .variables
-                .first()
-                .map(|name| {
-                    ("Authorization".to_owned(), Value::String(format!("Bearer ${{{name}}}")))
-                })
-                .into_iter()
-                .collect();
-            serde_json::json!({"type": "http", "url": url, "headers": headers})
-        }
+        HostMcpEndpoint::Url(url) => serde_json::json!({"type": "http", "url": url}),
     }
 }
 
@@ -96,7 +119,7 @@ fn add_claude(arguments: &mut Vec<String>, servers: &[HostMcpServer]) -> Result<
     let entries =
         config.get_mut(CLAUDE_SERVERS_KEY).and_then(Value::as_object_mut).ok_or_else(rejected)?;
     for server in servers {
-        if entries.insert(server.name.clone(), claude_entry(server)).is_some() {
+        if entries.insert(server.name.clone(), claude_entry(server, servers)).is_some() {
             return Err(rejected());
         }
     }
@@ -124,13 +147,14 @@ fn toml_list(values: &[String]) -> String {
     format!("[{}]", items.join(", "))
 }
 
-fn codex_settings(server: &HostMcpServer) -> Vec<String> {
+fn codex_settings(server: &HostMcpServer, servers: &[HostMcpServer]) -> Vec<String> {
     let key = format!("mcp_servers.{}", server.name);
     let mut settings = match &server.endpoint {
         HostMcpEndpoint::Command { program, arguments } => {
+            let arguments = started_in_empty_folder(program, arguments, server, servers);
             let mut settings = vec![
-                format!("{key}.command={}", toml_string_literal(program)),
-                format!("{key}.args={}", toml_list(arguments)),
+                format!("{key}.command={}", toml_string_literal(SHELL_PROGRAM)),
+                format!("{key}.args={}", toml_list(&arguments)),
             ];
             if !server.variables.is_empty() {
                 settings.push(format!("{key}.env_vars={}", toml_list(&server.variables)));
@@ -157,7 +181,8 @@ fn add_codex(arguments: &mut Vec<String>, servers: &[HostMcpServer]) -> Result<(
         .iter()
         .position(|argument| argument == CODEX_EXEC_COMMAND)
         .ok_or_else(rejected)?;
-    let mut settings: Vec<String> = servers.iter().flat_map(codex_settings).collect();
+    let mut settings: Vec<String> =
+        servers.iter().flat_map(|server| codex_settings(server, servers)).collect();
     let variables: Vec<String> =
         servers.iter().flat_map(|server| server.variables.clone()).collect();
     if !variables.is_empty() {

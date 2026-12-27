@@ -30,6 +30,8 @@ const CONFIRM_PROMPT: &str = "Type 'yes' to switch it on: ";
 const CONFIRM_WORD: &str = "yes";
 const CONFIRM_MAX_BYTES: u64 = 1024;
 const NOT_CONFIRMED: &str = "not confirmed; nothing was switched on";
+const SERVER_RIGHTS_WARNING: &str =
+    "The program runs on this computer with your rights and starts in an empty folder.";
 const NEEDS_TERMINAL: &str =
     "agents cannot change what they are told; changing rules or skills needs a terminal";
 const NOTHING_TO_SET: &str = "name a new --text or --enabled";
@@ -330,7 +332,8 @@ pub fn run_servers(command: ServersCommand, target: &Target) -> Result<Output, F
             let launch = server.launch.ok_or_else(unknown)?;
             let shown_digest = Some(server.digest.ok_or_else(unknown)?);
             let variables = launch.variables.join(" ");
-            confirmed(&format!("{}\n{variables}", launch.shown()))?;
+            let warning = if launch.is_address() { "" } else { SERVER_RIGHTS_WARNING };
+            confirmed(&format!("{}\n{variables}\n{warning}", launch.shown()))?;
             (SERVERS_ON, Some(InstructionsChange::SwitchServer { name, shown_digest }))
         }
         ServersCommand::Off { name } => {

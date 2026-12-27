@@ -37,6 +37,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 use tokio::sync::{Notify, mpsc, watch};
 
+const MIN_REDACTED_SERVER_VALUE_BYTES: usize = 6;
 const HOST_READ_CHUNK_BYTES: usize = 8 * 1024;
 const HOST_EVENT_QUEUE_CAPACITY: usize = 64;
 const HOST_OUTPUT_DRAIN_GRACE: Duration = Duration::from_secs(5);
@@ -310,11 +311,24 @@ struct HostSession {
     clock: Arc<RunClock>,
 }
 
-fn run_value_redactor(host_key: Option<&HostKeyRunCredential>) -> RunValueRedactor {
-    match host_key {
-        Some(credential) => RunValueRedactor::new(credential.run_value()),
-        None => RunValueRedactor::default(),
-    }
+fn run_value_redactor(
+    host_key: Option<&HostKeyRunCredential>,
+    server_environment: &[(OsString, OsString)],
+) -> RunValueRedactor {
+    let key = host_key.map(|credential| credential.run_value().as_bytes().to_vec());
+    let passed = server_environment
+        .iter()
+        .map(|(_, value)| value.as_encoded_bytes())
+        .filter(|value| value.len() >= MIN_REDACTED_SERVER_VALUE_BYTES);
+    let escaped = passed.clone().filter_map(json_escaped);
+    RunValueRedactor::of(key.into_iter().chain(passed.map(<[u8]>::to_vec)).chain(escaped))
+}
+
+fn json_escaped(value: &[u8]) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(value).ok()?;
+    let quoted = serde_json::to_string(text).ok()?;
+    let inner = quoted.strip_prefix('"')?.strip_suffix('"')?;
+    (inner != text).then(|| inner.as_bytes().to_vec())
 }
 
 impl HostSession {
@@ -329,7 +343,7 @@ impl HostSession {
     ) -> Arc<Self> {
         let GuardedHostProcess { guard, io } = spawned;
         let HostProcessIo { child, input, stdout, stderr } = io;
-        let redactor = run_value_redactor(host_key.as_ref());
+        let redactor = run_value_redactor(host_key.as_ref(), &[]);
         let mut refusal = host_key.as_ref().map(HostKeyRunCredential::refusal);
         let (events_tx, events_rx) = mpsc::channel(HOST_EVENT_QUEUE_CAPACITY);
         let (status_tx, status) = watch::channel(RunnerLiveness::Alive);
@@ -601,7 +615,7 @@ impl AgentRunner for HostRunner {
                         })?;
                         let host_key = prepared.host_key.take();
                         let server_environment = std::mem::take(&mut prepared.server_environment);
-                        relay.redactor = run_value_redactor(host_key.as_ref());
+                        relay.redactor = run_value_redactor(host_key.as_ref(), &server_environment);
                         let mut command = match (prepared.launch, &host_key) {
                             (crate::LaneLaunch::Subscription(command), None)
                             | (crate::LaneLaunch::ApiKey { command, .. }, Some(_)) => command,

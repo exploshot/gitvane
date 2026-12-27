@@ -21,6 +21,8 @@ pub fn escape_control(text: &str) -> String {
     escaped
 }
 
+const EMOJI_PRESENTATION: char = '\u{fe0f}';
+
 pub fn is_invisible_format(character: char) -> bool {
     is_bidi_control(character)
         || matches!(
@@ -33,6 +35,11 @@ pub fn is_invisible_format(character: char) -> bool {
                 | '\u{feff}'
                 | '\u{e0000}'..='\u{e007f}'
         )
+}
+
+pub fn hides_in_confirmed_text(character: char) -> bool {
+    character != EMOJI_PRESENTATION
+        && (is_invisible_format(character) || is_default_ignorable(character))
 }
 
 fn is_default_ignorable(character: char) -> bool {

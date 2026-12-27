@@ -27,7 +27,7 @@ use super::backend::{
     BackendHandle, GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS,
     MIN_MEMORY_BYTES, MIN_VCPUS,
 };
-use super::overlay::{ScratchLayer, ScratchQuota, ScratchRoot};
+use super::overlay::{ScratchLayer, ScratchQuota, ScratchRoot, require_space};
 pub use super::preview_forward::PreviewForwarder;
 use super::preview_forward::{Gated, set_guest_read_timeout};
 use super::session::{
@@ -380,6 +380,10 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
         }
         validate_preview_snapshot_mount(&snapshot, snapshot_path)?;
+        let required = walk_snapshot(&snapshot, None, limits.disk_bytes)?
+            .checked_add(resources.scratch_bytes)
+            .ok_or_else(|| refused(MicroVmStage::Preflight, MicroVmRefusal::DiskLimit))?;
+        require_space(&config.scratch_root, required)?;
         let id = MicroVmSessionId::try_from(AgentRunId::generate()?.to_hex())?;
         let share =
             config.scratch_root.path().join(format!("{PREVIEW_SHARE_PREFIX}{}", id.as_str()));
@@ -394,7 +398,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             .mode(COPY_DIRECTORY_MODE)
             .create(&share)
             .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
-        copy_snapshot(&snapshot, &share, limits.disk_bytes)?;
+        walk_snapshot(&snapshot, Some(&share), limits.disk_bytes)?;
         validate_preview_snapshot_mount(&snapshot, snapshot_path)?;
         let copied = File::open(&share)
             .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
@@ -840,10 +844,11 @@ fn task(
     .map(GuestTask::for_preview)
 }
 
-fn copy_snapshot(source: &File, destination: &Path, limit: u64) -> Result<()> {
+fn walk_snapshot(source: &File, destination: Option<&Path>, limit: u64) -> Result<u64> {
     let device = source.metadata().map_err(|_| invalid())?.dev();
     let mut copied = 0_u64;
-    let mut pending = vec![(source.try_clone().map_err(|_| invalid())?, destination.to_path_buf())];
+    let root = source.try_clone().map_err(|_| invalid())?;
+    let mut pending = vec![(root, destination.map(Path::to_path_buf))];
     while let Some((directory, target)) = pending.pop() {
         let entries = Dir::read_from(&directory).map_err(|_| invalid())?;
         for entry in entries {
@@ -866,36 +871,40 @@ fn copy_snapshot(source: &File, destination: &Path, limit: u64) -> Result<()> {
             if metadata.dev() != device {
                 return Err(invalid());
             }
-            let path = target.join(name);
+            let path = target.as_ref().map(|target| target.join(name));
             if metadata.is_dir() {
-                fs::DirBuilder::new()
-                    .mode(COPY_DIRECTORY_MODE)
-                    .create(&path)
-                    .map_err(|_| invalid())?;
+                if let Some(path) = &path {
+                    fs::DirBuilder::new()
+                        .mode(COPY_DIRECTORY_MODE)
+                        .create(path)
+                        .map_err(|_| invalid())?;
+                }
                 pending.push((opened, path));
             } else if metadata.is_file() && metadata.nlink() == SINGLE_LINK {
                 copied = copied.checked_add(metadata.len()).ok_or_else(invalid)?;
                 if copied > limit {
                     return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::DiskLimit));
                 }
-                let mut output = File::create(&path).map_err(|_| invalid())?;
-                let mut input = opened;
-                let actual = std::io::copy(&mut input, &mut output).map_err(|_| invalid())?;
-                if actual != metadata.len() {
-                    return Err(invalid());
+                if let Some(path) = path {
+                    let mut output = File::create(path).map_err(|_| invalid())?;
+                    let mut input = opened;
+                    let actual = std::io::copy(&mut input, &mut output).map_err(|_| invalid())?;
+                    if actual != metadata.len() {
+                        return Err(invalid());
+                    }
+                    output
+                        .set_permissions(fs::Permissions::from_mode(
+                            metadata.mode() & COPY_FILE_MODE_BITS,
+                        ))
+                        .map_err(|_| invalid())?;
+                    output.flush().map_err(|_| invalid())?;
                 }
-                output
-                    .set_permissions(fs::Permissions::from_mode(
-                        metadata.mode() & COPY_FILE_MODE_BITS,
-                    ))
-                    .map_err(|_| invalid())?;
-                output.flush().map_err(|_| invalid())?;
             } else {
                 return Err(invalid());
             }
         }
     }
-    Ok(())
+    Ok(copied)
 }
 
 fn refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {

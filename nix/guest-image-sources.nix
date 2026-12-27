@@ -35,6 +35,15 @@ let
       ids = [ ];
       note = "SQLite is in the public domain: https://sqlite.org/copyright.html";
     };
+    boehm-gc = {
+      ids = [ ];
+      files = [ "README.md" ];
+      note = "The notice is in README.md: https://www.hboehm.info/gc/";
+    };
+    nss-cacert = {
+      ids = [ "MPL-2.0" ];
+      note = "The notice heads certdata.txt: https://www.mozilla.org/projects/security/certs/";
+    };
     publicsuffix-list = {
       ids = [ "MPL-2.0" ];
       note = "The notice heads the list file: https://publicsuffix.org/list/";
@@ -49,6 +58,9 @@ let
       ${lib.concatMapStringsSep "\n" (id: ''
         cp --no-preserve=mode "$(find ${standardTexts} -name ${id}.txt -print -quit)" "licenses/${package.name}/"
       '') entry.ids}
+      ${lib.concatMapStringsSep "\n" (file: ''
+        cp --no-preserve=mode "${package.src}/${file}" "licenses/${package.name}/"
+      '') (entry.files or [ ])}
     '';
   crates = lib.concatMapStringsSep "\n" (package: ''
     python3 ${./guest-crate-licences.py} "licenses/crates-${package.name}" \
@@ -67,7 +79,7 @@ let
   index = lib.concatStringsSep "\n" (map (package: package.name) (copyleft ++ permissive) ++ aliases);
 in
 pkgs.runCommand "gitvane-guest-sources" {
-  nativeBuildInputs = [ pkgs.xz pkgs.bzip2 pkgs.zstd pkgs.unzip pkgs.python3 ];
+  nativeBuildInputs = [ pkgs.xz pkgs.bzip2 pkgs.lzip pkgs.zstd pkgs.unzip pkgs.python3 ];
   inherit index;
   passAsFile = [ "index" ];
 } ''

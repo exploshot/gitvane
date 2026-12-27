@@ -129,6 +129,12 @@ fn the_way_to_get_it_follows_the_installation() -> Result<(), String> {
         Some(UpdateWay::DebianPackage(format!("{download}/gitvane_0.1.0_amd64.deb")))
     );
     assert_eq!(way(Platform::Linux, "/nix/store/abc/bin/gv"), Some(UpdateWay::NixStore));
+    for unpacked in ["/usr/local/bin/gv", "/home/someone/.local/bin/gitvane-gpui"] {
+        assert_eq!(
+            way(Platform::Linux, unpacked),
+            Some(UpdateWay::ReleasePage(format!("{BASE}/tag/v0.1.0-beta.2")))
+        );
+    }
     Ok(())
 }
 

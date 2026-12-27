@@ -993,16 +993,14 @@ fn guest_layer_state(layer: &GuestLayerStatus) -> (&'static str, BadgeTone) {
 }
 
 fn guest_layer_row(label: &str, layer: &GuestLayerStatus) -> ManagedRow {
-    let present = layer.installed || layer.corrupt;
-    let fetch_label = if present { copy::GUEST_LAYER_UPDATE } else { copy::GUEST_LAYER_FETCH };
-    let mut actions =
-        vec![action(fetch_label, ManagedCommand::FetchGuestLayer(layer.name.clone()))];
-    if present {
-        actions.push(action(
-            copy::ACTION_REMOVE,
-            ManagedCommand::RemoveGuestLayer(layer.name.clone()),
-        ));
-    }
+    let fetch = |label| action(label, ManagedCommand::FetchGuestLayer(layer.name.clone()));
+    let remove =
+        || action(copy::ACTION_REMOVE, ManagedCommand::RemoveGuestLayer(layer.name.clone()));
+    let actions = match (layer.corrupt, layer.installed) {
+        (true, _) => vec![fetch(copy::GUEST_LAYER_UPDATE), remove()],
+        (false, true) => vec![remove()],
+        (false, false) => vec![fetch(copy::GUEST_LAYER_FETCH)],
+    };
     let detail = copy::guest_layer_detail(
         layer.version.as_deref(),
         layer.shipped_bytes,

@@ -138,6 +138,8 @@ mod mermaid_state;
 mod mermaid_subgraph;
 #[path = "../messages_tracing.rs"]
 mod messages_tracing;
+#[path = "../model_login_rows.rs"]
+mod model_login_rows;
 #[path = "../multiplan_scene.rs"]
 mod multiplan_scene;
 #[path = "../../../cli/tests/network_startup.rs"]

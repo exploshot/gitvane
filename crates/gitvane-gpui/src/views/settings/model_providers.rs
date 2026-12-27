@@ -261,16 +261,32 @@ impl SettingsView {
             Err(error) => return LoginEnd::failed(copy::MODEL_LOGIN_FAILED, error),
         };
         let mut shown = None;
+        let mut page_reported = false;
         loop {
             let Some(view) = this.upgrade() else {
                 return LoginEnd::quiet(JobOutcome::Cancelled);
             };
             let ended = LoginEnd::of(&status);
-            let seen = Some((status.phase, status.terminal_fallback, status.sign_in_url.is_some()));
+            let seen = Some((
+                status.phase,
+                status.terminal_fallback,
+                status.sign_in_url.is_some(),
+                status.page_url.is_some(),
+            ));
             if ended.is_none() && shown != seen {
                 view.update(cx, |view, cx| view.reload_models(cx));
             }
             shown = seen;
+            if ended.is_none() && status.page_failed && !page_reported {
+                page_reported = true;
+                view.update(cx, |view, cx| {
+                    view.report_model_login(
+                        copy::MODEL_LOGIN_PAGE_NOT_OPENED,
+                        Error::ModelProviderLoginBrowserUnavailable.to_string(),
+                        cx,
+                    )
+                });
+            }
             if let Some(end) = ended {
                 return end;
             }

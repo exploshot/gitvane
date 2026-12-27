@@ -478,6 +478,7 @@ pub struct ModelLogin {
     pub connecting: bool,
     pub terminal_fallback: bool,
     pub sign_in_url: Option<String>,
+    pub page_url: Option<String>,
 }
 
 struct Tile {
@@ -583,6 +584,9 @@ fn login_actions(snapshot: &ModelProviderSnapshot, login: &ModelLogin) -> Vec<Ma
             copy::MODEL_ANTIGRAVITY_ENTER_CODE,
             ManagedCommand::BeginModelCode(login.account_id.clone()),
         ));
+    } else if let Some(url) = &login.page_url {
+        actions
+            .push(action(copy::MODEL_ACTION_OPEN_SIGN_IN, ManagedCommand::OpenLink(url.clone())));
     }
     actions.push(action(
         copy::MODEL_ACTION_CANCEL,

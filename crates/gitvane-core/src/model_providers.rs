@@ -20,6 +20,8 @@ use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::{AgentSettingsStatus, RepositoryAgentChoice};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
+#[cfg(not(target_os = "linux"))]
+use std::os::fd::AsRawFd;
 use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -706,6 +708,10 @@ pub struct ModelProviderLoginStatus {
     pub terminal_fallback: bool,
     pub sign_in_url: Option<String>,
     #[serde(skip)]
+    pub page_url: Option<String>,
+    #[serde(skip)]
+    pub page_failed: bool,
+    #[serde(skip)]
     pub failure: Option<Error>,
 }
 
@@ -1005,7 +1011,7 @@ impl LoginBrowserHandoff {
 
     pub async fn take_url(self) -> Result<String> {
         let (stream, _) = self.listener.accept().await.map_err(|_| login_error())?;
-        if stream.peer_cred().map_err(|_| login_error())?.uid() != unsafe { libc::geteuid() } {
+        if peer_user(&stream) != Some(unsafe { libc::geteuid() }) {
             return Err(login_error());
         }
         let mut raw = String::new();
@@ -1021,6 +1027,26 @@ impl LoginBrowserHandoff {
         }
         Ok(raw)
     }
+}
+
+#[cfg(target_os = "linux")]
+fn peer_user(stream: &UnixStream) -> Option<libc::uid_t> {
+    stream.peer_cred().ok().map(|peer| peer.uid())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn peer_user(stream: &UnixStream) -> Option<libc::uid_t> {
+    let (mut user, mut group) = (0, 0);
+    let known = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut user, &mut group) } == 0;
+    known.then_some(user)
+}
+
+async fn deliver_login_url(socket: &std::ffi::OsStr, raw: &str) -> std::io::Result<()> {
+    let mut stream = UnixStream::connect(socket).await?;
+    stream.write_all(raw.as_bytes()).await?;
+    stream.shutdown().await?;
+    stream.read_to_end(&mut Vec::new()).await?;
+    Ok(())
 }
 
 pub fn model_login_browser_helper() {
@@ -1040,12 +1066,10 @@ pub fn model_login_browser_helper() {
             .build()
             .map_err(|_| login_error())?
             .block_on(async {
-                tokio::time::timeout(LOGIN_BROWSER_MESSAGE_TIMEOUT, async {
-                    UnixStream::connect(socket).await?.write_all(raw.as_bytes()).await
-                })
-                .await
-                .map_err(|_| login_error())?
-                .map_err(|_| login_error())
+                tokio::time::timeout(LOGIN_BROWSER_MESSAGE_TIMEOUT, deliver_login_url(&socket, raw))
+                    .await
+                    .map_err(|_| login_error())?
+                    .map_err(|_| login_error())
             })
     })();
     std::process::exit(i32::from(result.is_err()));
@@ -1123,9 +1147,20 @@ fn loopback_login_server(raw: &str) -> bool {
 }
 
 fn set_terminal_fallback(account_id: &str, value: bool) -> Result<()> {
+    update_login(account_id, |status| {
+        status.terminal_fallback = value;
+        if value {
+            status.page_url = None;
+        }
+    })
+}
+
+fn update_login(
+    account_id: &str,
+    change: impl FnOnce(&mut ModelProviderLoginStatus),
+) -> Result<()> {
     let mut jobs = login_lock()?;
-    let job = jobs.get_mut(account_id).ok_or_else(login_error)?;
-    job.status.terminal_fallback = value;
+    change(&mut jobs.get_mut(account_id).ok_or_else(login_error)?.status);
     Ok(())
 }
 
@@ -1323,6 +1358,8 @@ pub async fn begin_login(
             terminal_command: None,
             terminal_fallback: false,
             sign_in_url: None,
+            page_url: None,
+            page_failed: false,
             failure: None,
         });
     }
@@ -1399,6 +1436,8 @@ pub async fn begin_login(
         terminal_command: command,
         terminal_fallback: false,
         sign_in_url: None,
+        page_url: None,
+        page_failed: false,
         failure: None,
     };
     let (cancel, receiver) = watch::channel(false);
@@ -1456,6 +1495,7 @@ pub async fn begin_login(
                     job.status.terminal_fallback = false;
                     job.status.phase = phase;
                     job.status.sign_in_url = None;
+                    job.status.page_url = None;
                     job.status.code = failure.as_ref().map(|error| error.code().to_owned());
                     job.status.failure = failure;
                 }
@@ -1583,9 +1623,7 @@ async fn run_antigravity_login(
     let sign_in = SignIn::prepare(Arc::clone(store), data_dir, directory, account.clone()).await?;
     let signed_in = sign_in
         .run(controls, |url| {
-            let mut jobs = login_lock()?;
-            jobs.get_mut(account.as_str()).ok_or_else(login_error)?.status.sign_in_url = Some(url);
-            Ok(())
+            update_login(account.as_str(), |status| status.sign_in_url = Some(url))
         })
         .await?;
     Ok(if signed_in { LoginExit::SignedIn } else { LoginExit::Cancelled })
@@ -1625,15 +1663,20 @@ impl TerminalLogin {
     }
 }
 
-async fn hand_off_login(url: String, terminal_available: bool) -> Result<bool> {
-    let failed = tokio::task::spawn_blocking(move || crate::browser::open(&url))
+async fn hand_off_login(account_id: &str, url: String, terminal_available: bool) -> Result<bool> {
+    update_login(account_id, |status| status.page_url = Some(url.clone()))?;
+    let opened = tokio::task::spawn_blocking(move || crate::browser::open(&url))
         .await
         .map_err(|_| login_error())?
-        .is_err();
-    if failed && !terminal_available {
-        return Err(Error::ModelProviderLoginBrowserUnavailable);
+        .is_ok();
+    if opened { Ok(false) } else { lost_hand_off(account_id, terminal_available) }
+}
+
+fn lost_hand_off(account_id: &str, terminal_available: bool) -> Result<bool> {
+    if !terminal_available {
+        update_login(account_id, |status| status.page_failed = true)?;
     }
-    Ok(failed)
+    Ok(terminal_available)
 }
 
 fn terminal_fallback_active(account_id: &str) -> Result<bool> {
@@ -1697,9 +1740,11 @@ async fn run_login(
                 match url {
                     Ok(url) if automatic_login_url(tool, &url) => {
                         browser_attempted = true;
-                        fallback = hand_off_login(url, terminal.is_some()).await?;
+                        fallback = hand_off_login(account_id, url, terminal.is_some()).await?;
                     }
-                    Ok(_) | Err(_) => fallback = terminal.is_some(),
+                    Ok(_) | Err(_) => {
+                        fallback = lost_hand_off(account_id, terminal.is_some())?;
+                    }
                 }
             }
             changed = cancel.changed() => {
@@ -1720,7 +1765,8 @@ async fn run_login(
                             match classify_login_output(tool, &captured) {
                                 LoginOutput::Open(url) => {
                                     browser_attempted = true;
-                                    fallback = hand_off_login(url, terminal.is_some()).await?;
+                                    fallback =
+                                        hand_off_login(account_id, url, terminal.is_some()).await?;
                                 }
                                 LoginOutput::Untrusted if !fallback => {
                                     fallback = terminal.is_some();

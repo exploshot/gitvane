@@ -308,6 +308,7 @@ impl LoginBook {
             (Some(position), _, ModelProviderLoginPhase::Running) => {
                 logins[position].terminal_fallback = status.terminal_fallback;
                 logins[position].sign_in_url.clone_from(&status.sign_in_url);
+                logins[position].page_url.clone_from(&status.page_url);
             }
             (None, Some(tool), ModelProviderLoginPhase::Running) => logins.push(ModelLogin {
                 account_id: id.clone(),
@@ -315,6 +316,7 @@ impl LoginBook {
                 connecting: true,
                 terminal_fallback: status.terminal_fallback,
                 sign_in_url: status.sign_in_url.clone(),
+                page_url: status.page_url.clone(),
             }),
             (Some(position), _, _) => {
                 logins.remove(position);

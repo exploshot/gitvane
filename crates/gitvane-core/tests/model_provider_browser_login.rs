@@ -1,9 +1,24 @@
 use gitvane_core::model_providers::{
-    ModelProviderLoginPhase as Phase, begin_login, cancel_login, poll_login,
+    LoginBrowserHandoff, ModelProviderLoginPhase as Phase, begin_login, cancel_login, poll_login,
 };
 use shared_types::account_registry::AccountToolKind;
 use std::{io::Write, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
 use tokio::time::{Duration, sleep, timeout};
+
+const AUTHORIZE_URL: &str =
+    "https://claude.com/cai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A32123%2Fcallback";
+const LINUX_OPENERS: [&str; 5] = ["xdg-open", "gio", "gnome-open", "kde-open", "wslview"];
+
+#[tokio::test]
+async fn a_peer_gone_before_accept_is_still_accepted() {
+    let root = tempfile::tempdir().expect("fixture");
+    let browser = LoginBrowserHandoff::new(root.path()).await.expect("hand-off");
+    let mut stream =
+        std::os::unix::net::UnixStream::connect(browser.socket_path()).expect("connect");
+    stream.write_all(AUTHORIZE_URL.as_bytes()).expect("URL");
+    drop(stream);
+    assert_eq!(browser.take_url().await.expect("accepted"), AUTHORIZE_URL);
+}
 
 #[test]
 fn browser_helper() {
@@ -34,8 +49,10 @@ fn login_case() {
 
 #[test]
 fn browser_login() {
-    for case in ["manual", "refused", "invalid", "stalled", "output", "output-invalid"] {
-        if case.starts_with("output") && !cfg!(target_os = "linux") {
+    for case in ["manual", "refused", "invalid", "stalled", "output", "output-invalid", "blocked"] {
+        let blocked = case == "blocked";
+        let claude = blocked || case.starts_with("output");
+        if claude && !cfg!(target_os = "linux") {
             continue;
         }
         let root = tempfile::tempdir().expect("fixture");
@@ -52,7 +69,12 @@ fn browser_login() {
                 test_support::sibling_test("browser_helper")
             ),
         );
-        let url = format!("https://claude.com/login?{case}");
+        let url = if blocked {
+            std::fs::write(root.join("blocked"), "").expect("marker");
+            AUTHORIZE_URL.to_owned()
+        } else {
+            format!("https://claude.com/login?{case}")
+        };
         let script = if case.starts_with("output") {
             format!(
                 "#!/bin/sh\n\"$BROWSER\" '{url}'\nwhile [ -S \"$GITVANE_BROWSER_SOCKET\" ]; do sleep 0.01; done\necho 'https://claude.com/cai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A32123%2Fcallback'\nwhile [ ! -f '{}' ]; do sleep 0.1; done\n",
@@ -63,11 +85,15 @@ fn browser_login() {
         };
         let script =
             script.replacen("#!/bin/sh\n", "#!/bin/sh\n[ -n \"$BROWSER\" ] || exit 0\n", 1);
-        executable(&bin.join(if case.starts_with("output") { "claude" } else { "codex" }), &script);
-        executable(
-            &bin.join("xdg-open"),
-            &format!("#!/bin/sh\nprintf opened > '{}'\n", root.join("opened").display()),
-        );
+        executable(&bin.join(if claude { "claude" } else { "codex" }), &script);
+        let opener = if blocked {
+            "#!/bin/sh\nexit 1\n".to_owned()
+        } else {
+            format!("#!/bin/sh\nprintf opened > '{}'\n", root.join("opened").display())
+        };
+        for name in LINUX_OPENERS {
+            executable(&bin.join(name), &opener);
+        }
         let path = std::env::join_paths(
             std::iter::once(bin)
                 .chain(std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))),
@@ -92,8 +118,10 @@ fn executable(path: &Path, script: &str) {
 }
 
 async fn exercise_run_login(root: &Path) {
-    let output_case = root.join("bin/claude").exists();
-    let tool = if output_case { AccountToolKind::ClaudeCode } else { AccountToolKind::Codex };
+    let blocked = root.join("blocked").exists();
+    let claude = root.join("bin/claude").exists();
+    let output_case = claude && !blocked;
+    let tool = if claude { AccountToolKind::ClaudeCode } else { AccountToolKind::Codex };
     let store = Arc::new(store::open_app_sql_store(root).expect("store"));
     let profiles = root.join("profiles");
     let id = begin_login(store, &profiles, tool, None, &root.join("bin/browser-helper"))
@@ -112,7 +140,15 @@ async fn exercise_run_login(root: &Path) {
                 break;
             }
             assert_eq!(status.phase, Phase::Running, "{:?}", status.code);
-            if !output_case && status.terminal_fallback {
+            if blocked && status.page_failed {
+                assert_eq!(status.page_url.as_deref(), Some(AUTHORIZE_URL));
+                cancel_login(&id).expect("cancel");
+                while poll_login(&id).expect("cancelled").phase == Phase::Running {
+                    sleep(Duration::from_millis(20)).await;
+                }
+                break;
+            }
+            if !claude && status.terminal_fallback {
                 std::fs::write(
                     profiles.join(format!("account-{id}/auth.json")),
                     br#"{"tokens":{"access_token":"fixture"}}"#,

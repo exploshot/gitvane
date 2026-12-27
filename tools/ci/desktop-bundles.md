@@ -17,9 +17,14 @@ one call.
 A tag build passes `GITVANE_RELEASE_TAG` (`--release-tag`) into the binaries;
 only such a build asks for newer releases.
 
-- linux: `Ci.gpuiLinuxDeb` packs `gitvane-gpui`, desktop entry, icons and the
-  AppArmor profile into a `.deb`, installs it in a clean `ubuntu:24.04`, checks
-  files and `ldd`, and requires a headless launch to survive 15 s (timeout exit 124) without a panic.
+- linux: `Ci.gpuiLinuxDeb` builds the app and, beside it, a static musl `gv`
+  with `gitvane-structural-helper`, then writes three files: the `.deb` (app,
+  `gv`, helper, desktop entry, icons, AppArmor profile),
+  `gitvane-linux-x86_64.tar.gz` (`bin/` and `share/`) and
+  `gitvane-cli-linux-x86_64.tar.gz` (`gv`, helper, licences). The `.deb` is
+  installed in a clean `ubuntu:24.04`, the app archive in Fedora, the `gv`
+  archive in Alpine; the app has to survive a 15 s headless launch (timeout exit
+  124) without a panic and `gv` has to read a new repository.
 - macos: `Ci.gpuiMacosBundle` signs `GitVane.app` with pinned `rcodesign`.
   `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` give a Developer ID
   signature; `APPLE_APP_STORE_CONNECT_API_KEY` also notarizes and staples.
@@ -35,8 +40,8 @@ only such a build asks for newer releases.
   macOS daemon are signed with `tools/macos-entitlements.plist`; without it no microVM starts.
   `gv` and `gitvane-structural-helper` lie next to the app executable in
   `Contents/MacOS`; link `gv` from a directory on `PATH` to use it.
-- The `.deb` carries neither `gv` nor the daemon bundles: Debian already has a
-  package that owns `/usr/bin/gv`, and `gv` needs `gitvane-daemon` to host runs.
+- The `.deb` conflicts with the Debian package `gv` (a PostScript viewer), which
+  owns `/usr/bin/gv`. No Linux download carries the daemon bundles.
 - The macOS artifact is `GitVane.dmg` (volume `GitVane`: the app and a link to
   `/Applications`, no background picture or icon positions, those need a
   `.DS_Store`). `gpui_macos_dmg.py` writes an HFS+ hybrid with `xorrisofs`

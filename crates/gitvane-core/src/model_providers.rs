@@ -1542,6 +1542,17 @@ fn keep_login_output(captured: &mut String, chunk: &[u8]) {
     captured.push_str(&String::from_utf8_lossy(&chunk[..chunk.len().min(remaining)]));
 }
 
+pub(crate) fn shown_words(said: &str) -> String {
+    said.split_whitespace()
+        .filter(|word| !word.contains(LINK_MARKER) && word.len() <= LOGIN_REFUSAL_WORD_LIMIT)
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(LOGIN_REFUSAL_LIMIT)
+        .collect()
+}
+
 fn login_refusal(captured: &str, exit: std::process::ExitStatus) -> Error {
     let said = captured.lines().rev().find_map(|line| {
         LOGIN_REFUSAL_PREFIXES
@@ -1549,27 +1560,14 @@ fn login_refusal(captured: &str, exit: std::process::ExitStatus) -> Error {
             .find_map(|prefix| line.split_once(prefix).map(|(_, said)| said))
     });
     let detail = match said {
-        Some(said) => said
-            .split_whitespace()
-            .filter(|word| !word.contains(LINK_MARKER) && word.len() <= LOGIN_REFUSAL_WORD_LIMIT)
-            .collect::<Vec<_>>()
-            .join(" ")
-            .chars()
-            .filter(|character| !character.is_control())
-            .take(LOGIN_REFUSAL_LIMIT)
-            .collect(),
+        Some(said) => shown_words(said),
         None => exit.to_string(),
     };
     Error::ModelProviderLoginRejected { detail }
 }
 
 pub fn login_failure(status: &ModelProviderLoginStatus) -> Error {
-    if let Some(
-        error @ (Error::MicroVmRefused { .. }
-        | Error::ModelProviderLoginRejected { .. }
-        | Error::ModelProviderLoginTimedOut),
-    ) = &status.failure
-    {
+    if let Some(error) = &status.failure {
         return error.clone();
     }
     match status.code.as_deref() {

@@ -63,6 +63,32 @@ const GPUI_DEB_DEPENDS = 'ca-certificates, openssh-client, xdg-utils, libfontcon
 const GPUI_DEB_SMOKE_TIMEOUT_SECONDS = 15
 const TIMEOUT_EXPIRED_EXIT_STATUS = 124
 const PANIC_MARKER = 'panicked'
+const GPUI_DEB_CONFLICTS = 'gv'
+const CLI_LINUX_ARCHIVE = 'gitvane-cli-linux-x86_64.tar.gz'
+const APP_LINUX_ARCHIVE = 'gitvane-linux-x86_64.tar.gz'
+const STATIC_CLI_STEP = 'static-cli'
+const APP_SMOKE_IMAGE = 'fedora:44'
+const APP_SMOKE_PACKAGES = ['ca-certificates', 'openssh-clients', 'xdg-utils', 'fontconfig', 'freetype', 'libxkbcommon', 'libxkbcommon-x11', 'libwayland-client', 'vulkan-loader', 'libX11-xcb', 'libxcb', 'libglvnd-egl', 'libglvnd-glx']
+const CLI_SMOKE_FILE = 'probe.txt'
+const CLI_SMOKE = [
+  `HOME=$(mktemp -d); export HOME`,
+  `gv --version`,
+  `gv init "$HOME/repository"`,
+  `: > "$HOME/repository/${CLI_SMOKE_FILE}"`,
+  `cd "$HOME/repository"`,
+  `gv status | grep -F ${CLI_SMOKE_FILE}`,
+].join('\n')
+const APP_SMOKE = [
+  `HOME=$(mktemp -d); export HOME; unset DISPLAY WAYLAND_DISPLAY`,
+  `status=0; timeout ${GPUI_DEB_SMOKE_TIMEOUT_SECONDS} ${GPUI_PACKAGE} > /dev/null 2> $HOME/stderr || status=$?`,
+  `test $status -eq ${TIMEOUT_EXPIRED_EXIT_STATUS}`,
+  `if grep -q '${PANIC_MARKER}' $HOME/stderr; then exit 1; fi`,
+].join('\n')
+const LINUX_REQUIREMENTS = [
+  `glibc=$(objdump -T /app | grep -o 'GLIBC_[0-9][0-9.]*' | cut -d _ -f 2 | sort -V | tail -n 1)`,
+  `test -n "$glibc"`,
+  `{ echo "Oldest glibc: $glibc"; echo 'Linked libraries:'; objdump -p /app | awk '$1 == "NEEDED" { print $2 }' | sort; } > /system-requirements.txt`,
+].join('\n')
 const MACOS_CODESIGN_BUILDS: Record<string, { triple: string, sha256: string }> = {
   'linux/arm64': { triple: 'aarch64-unknown-linux-musl', sha256: '4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f' },
   'linux/amd64': { triple: 'x86_64-unknown-linux-musl', sha256: 'dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002' },
@@ -1771,23 +1797,25 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return this.cliBuildLinuxBody(source, target, buildCommit, devGuestPins, accountRelayUrl)
   }
 
-  private async cliBuildLinuxBody(source: Directory, target: string, buildCommit: string, devGuestPins: File | undefined, accountRelayUrl: string): Promise<Directory> {
+  private async cliBuildLinuxBody(source: Directory, target: string, buildCommit: string, devGuestPins: File | undefined, accountRelayUrl: string, release?: { releaseTag: string, cargoJobs: number }): Promise<Directory> {
     const architecture = CLI_LINUX_ARCHITECTURES[target]
     if (architecture === undefined) throw new Error(CLI_LINUX_TARGET_UNSUPPORTED)
     if (target === MUSL_TARGET_X86_64 || target === MUSL_TARGET_AARCH64) {
       const nativeTarget = await this.nativeMuslTarget()
       const cross = target !== nativeTarget
-      const container = this.muslContainer(source, nativeTarget, `${CARGO_CLI_BUILD_VOLUME_PREFIX}-${nativeTarget}-${target}`, await this.probedCargoJobs(source), cross ? target : undefined)
+      const profile = release === undefined ? 'debug' : GPUI_PROFILE
+      const cacheVolume = `${CARGO_CLI_BUILD_VOLUME_PREFIX}-${nativeTarget}-${target}${release === undefined ? '' : `-${profile}`}`
+      const container = this.muslContainer(source, nativeTarget, cacheVolume, release?.cargoJobs ?? await this.probedCargoJobs(source), cross ? target : undefined)
       const builder = container
         .with(withBuildCommit(buildCommit))
         .with(withAccountRelayUrl(accountRelayUrl))
-        .with(withProfileOverrides(devGuestPins === undefined ? CLI_PROFILE_OVERRIDES : DEV_STRIPPED_OVERRIDES))
+        .with(release === undefined ? withProfileOverrides(devGuestPins === undefined ? CLI_PROFILE_OVERRIDES : DEV_STRIPPED_OVERRIDES) : withReleaseTag(release.releaseTag))
         .with(withDevGuestPins(devGuestPins))
-        .withExec([...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '-p', CLI_PACKAGE, '-p', 'git-engine', '--bins', '--target', target, ...(cross ? ['--features', CLI_MUSL_CROSS_FEATURE] : [])])
-        .withExec(['sh', '-ec', `file target/${target}/debug/${CLI_BINARY} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}.*${CLI_MUSL_STATIC_LINK}'`])
-        .withExec(['sh', '-ec', `file target/${target}/debug/${STRUCTURAL_HELPER} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}.*${CLI_MUSL_STATIC_LINK}'`])
-        .withExec(['install', '-D', `target/${target}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
-        .withExec(['install', '-D', `target/${target}/debug/${STRUCTURAL_HELPER}`, `/cli-output/${STRUCTURAL_HELPER}`])
+        .withExec([...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '-p', CLI_PACKAGE, '-p', 'git-engine', '--bins', '--target', target, ...(release === undefined ? [] : [`--${profile}`]), ...(cross ? ['--features', CLI_MUSL_CROSS_FEATURE] : [])])
+        .withExec(['sh', '-ec', `file target/${target}/${profile}/${CLI_BINARY} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}.*${CLI_MUSL_STATIC_LINK}'`])
+        .withExec(['sh', '-ec', `file target/${target}/${profile}/${STRUCTURAL_HELPER} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}.*${CLI_MUSL_STATIC_LINK}'`])
+        .withExec(['install', '-D', `target/${target}/${profile}/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
+        .withExec(['install', '-D', `target/${target}/${profile}/${STRUCTURAL_HELPER}`, `/cli-output/${STRUCTURAL_HELPER}`])
       const runtime = dag.container({ platform: this.muslPlatform(target) })
         .from(MUSL_RUNTIME_IMAGE)
         .withFile(`/bundle/${CLI_BINARY}`, builder.file(`/cli-output/${CLI_BINARY}`))
@@ -2007,21 +2035,42 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     accountRelayUrl: string = '',
     releaseTag: string = '',
   ): Promise<Directory> {
-    const release = await this.gpuiLinuxReleaseBinary(source, sourceRevision, accountRelayUrl, releaseTag)
+    await this.fetchCargoRegistry(source)
+    const cargoJobs = Math.max(1, Math.floor(await this.probedCargoJobs(source) / 2))
+    const staticCli = async () => {
+      const built = await this.cliBuildLinuxBody(source, MUSL_TARGET_X86_64, sourceRevision, undefined, accountRelayUrl, { releaseTag, cargoJobs })
+      await timedStep(STATIC_CLI_STEP, () => built.sync())
+      return built
+    }
+    const [release, cli] = await Promise.all([this.gpuiLinuxReleaseBinary(source, sourceRevision, accountRelayUrl, releaseTag), staticCli()])
     const version = new RegExp('^version = "([^"]+)"', 'm').exec(await source.file('Cargo.toml').contents())?.[1]
     if (version === undefined) throw new Error('Cargo.toml has no package version')
-    const control = ['Package: gitvane', `Version: ${version}`, `Architecture: ${GPUI_DEB_ARCHITECTURE}`, 'Maintainer: GitVane', `Depends: ${GPUI_DEB_DEPENDS}`, 'Description: GitVane desktop Git client', ''].join('\n')
+    const control = ['Package: gitvane', `Version: ${version}`, `Architecture: ${GPUI_DEB_ARCHITECTURE}`, 'Maintainer: GitVane', `Depends: ${GPUI_DEB_DEPENDS}`, `Conflicts: ${GPUI_DEB_CONFLICTS}`, 'Description: GitVane desktop Git client and gv command line', ''].join('\n')
+    const requirements = dag.container().from(RUST_IMAGE)
+      .withFile('/app', release.file(GPUI_PACKAGE))
+      .withExec(['sh', '-ec', LINUX_REQUIREMENTS])
+      .file('/system-requirements.txt')
+    const programs = [CLI_BINARY, STRUCTURAL_HELPER]
     const build = [
-      `root=/deb`,
-      `install -D -m 0755 /release/${GPUI_PACKAGE} $root/usr/bin/${GPUI_PACKAGE}`,
-      `mkdir -p $root/usr && cp -r /release/${LINUX_SHARE_DIRECTORY} $root/usr/share`,
-      `install -D -m 0644 /packaging/linux/apparmor/gitvane $root/etc/apparmor.d/gitvane`,
-      `install -D -m 0755 /packaging/linux/apparmor/postinst $root/DEBIAN/postinst`,
-      `mkdir -p /out && dpkg-deb --build --root-owner-group $root /out/gitvane_${version}_${GPUI_DEB_ARCHITECTURE}.deb`,
-      `cd /out && sha256sum -- *.deb > SHA256SUMS`,
+      `install -D -m 0755 /release/${GPUI_PACKAGE} /full/bin/${GPUI_PACKAGE}`,
+      ...programs.flatMap((name) => ['/full', '/cli'].map((root) => `install -D -m 0755 /cli-build/${name} ${root}/bin/${name}`)),
+      `cp -r /release/${LINUX_SHARE_DIRECTORY} /full/share`,
+      `install -D -m 0644 /system-requirements.txt /full/share/doc/gitvane/system-requirements.txt`,
+      `mkdir -p /cli/share/doc /deb/usr`,
+      `cp -r /release/${LINUX_SHARE_DIRECTORY}/doc/gitvane /cli/share/doc/gitvane`,
+      `cp -r /full/bin /full/share /deb/usr/`,
+      `install -D -m 0644 /packaging/linux/apparmor/gitvane /full/share/gitvane/apparmor/gitvane`,
+      `install -D -m 0644 /packaging/linux/apparmor/gitvane /deb/etc/apparmor.d/gitvane`,
+      `install -D -m 0755 /packaging/linux/apparmor/postinst /deb/DEBIAN/postinst`,
+      `mkdir -p /out`,
+      `dpkg-deb --build --root-owner-group /deb /out/gitvane_${version}_${GPUI_DEB_ARCHITECTURE}.deb`,
+      ...[['/full', APP_LINUX_ARCHIVE], ['/cli', CLI_LINUX_ARCHIVE]].map(([root, archive]) => `(cd ${root} && find bin share -type f | LC_ALL=C sort | tar --owner=0 --group=0 --numeric-owner -czf /out/${archive} -T -)`),
+      `cd /out && sha256sum -- *.deb *.tar.gz > SHA256SUMS`,
     ].join('\n')
     const packaged = dag.container().from(DEB_IMAGE)
       .withDirectory('/release', release)
+      .withDirectory('/cli-build', cli)
+      .withFile('/system-requirements.txt', requirements)
       .withDirectory('/packaging', source.directory('packaging'))
       .withNewFile('/deb/DEBIAN/control', control)
       .withExec(['sh', '-ec', build])
@@ -2031,18 +2080,26 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       `apt-get install -y --no-install-recommends apparmor /deb/*.deb`,
       `apparmor_parser -Q -K /etc/apparmor.d/gitvane`,
       `test -x /usr/bin/${GPUI_PACKAGE}`,
+      `test -x /usr/bin/${CLI_BINARY}`,
+      `test -x /usr/bin/${STRUCTURAL_HELPER}`,
       `test -f /usr/share/applications/gitvane.desktop`,
       `for file in ${Object.keys(LINUX_ICON_SIZES).map((size) => `/usr/share/icons/hicolor/${size}/apps/${APP_ID}.png`).join(' ')}; do test -f $file; done`,
       `test -f /etc/apparmor.d/gitvane`,
-      `! ldd /usr/bin/${GPUI_PACKAGE} | grep 'not found'`,
-      `HOME=$(mktemp -d); export HOME; unset DISPLAY WAYLAND_DISPLAY`,
-      `status=0; timeout ${GPUI_DEB_SMOKE_TIMEOUT_SECONDS} ${GPUI_PACKAGE} > /dev/null 2> $HOME/stderr || status=$?`,
-      `test $status -eq ${TIMEOUT_EXPIRED_EXIT_STATUS} && ! grep -q '${PANIC_MARKER}' $HOME/stderr`,
+      `if ldd /usr/bin/${GPUI_PACKAGE} | grep 'not found'; then exit 1; fi`,
+      APP_SMOKE,
+      CLI_SMOKE,
     ].join('\n')
-    await dag.container().from(DEB_IMAGE)
+    const debSmoke = dag.container().from(DEB_IMAGE)
       .withDirectory('/deb', output, { include: ['*.deb'] })
       .withExec(['sh', '-ec', smoke])
-      .sync()
+    const cliSmoke = dag.container().from(MUSL_RUNTIME_IMAGE)
+      .withFile(`/dist/${CLI_LINUX_ARCHIVE}`, output.file(CLI_LINUX_ARCHIVE))
+      .withExec(['sh', '-ec', `tar -xzf /dist/${CLI_LINUX_ARCHIVE} -C /usr/local\n${CLI_SMOKE}`])
+    const appSmoke = dag.container().from(APP_SMOKE_IMAGE)
+      .withExec(['dnf', 'install', '-y', '--setopt=install_weak_deps=False', 'tar', 'gzip', ...APP_SMOKE_PACKAGES])
+      .withFile(`/dist/${APP_LINUX_ARCHIVE}`, output.file(APP_LINUX_ARCHIVE))
+      .withExec(['sh', '-ec', [`tar -xzf /dist/${APP_LINUX_ARCHIVE} -C /usr/local`, `if ldd /usr/local/bin/${GPUI_PACKAGE} | grep 'not found'; then exit 1; fi`, APP_SMOKE, CLI_SMOKE].join('\n')])
+    await Promise.all([debSmoke, cliSmoke, appSmoke].map((check) => check.sync()))
     return dag.directory()
       .withDirectory('/', output)
       .withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)

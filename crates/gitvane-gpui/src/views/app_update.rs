@@ -14,6 +14,9 @@ use gitvane_core::app_update::{
     check_due, check_for_update, fits_channel, release_address, saved_update_preferences,
     set_automatic_check, update_channel,
 };
+use gitvane_core::cli_link::{
+    CLI_LINK_FOLDERS, CliLink, cli_link, remove_cli_link, set_up_cli_link,
+};
 use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, AsyncApp, ClipboardItem, Context, Div, Entity, Global, Render,
@@ -31,7 +34,7 @@ use super::external_browser::open_external;
 use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::jobs::{BackgroundJobs, JobCanceller, JobTracking, is_cancelled, spawn_tracked_with};
-use crate::messages::{MessageCentre, failure_detail};
+use crate::messages::{MessageCentre, MessageSeverity, failure_detail};
 use crate::model::times::{epoch_seconds, relative_long};
 use crate::molecules::DialogFocus;
 use crate::organisms::{UpdateAction, UpdateSettings, update_dialog, update_settings};
@@ -61,6 +64,8 @@ pub struct AppUpdates {
     installing: bool,
     open: bool,
     focus: DialogFocus,
+    cli_link: Option<CliLink>,
+    linking: bool,
 }
 
 impl AppUpdates {
@@ -91,8 +96,11 @@ impl AppUpdates {
             installing: false,
             open: false,
             focus: DialogFocus::new(cx),
+            cli_link: None,
+            linking: false,
         };
         updates.read_saved(cx);
+        updates.read_cli_link(cx);
         Self::schedule(cx);
         updates
     }
@@ -108,6 +116,69 @@ impl AppUpdates {
                 self.automatic = false;
                 self.report_store(error.to_string(), cx);
             }
+        }
+    }
+
+    pub fn read_cli_link(&mut self, cx: &mut Context<Self>) {
+        if cfg!(target_os = "macos") {
+            self.cli_link_work(None, || Ok(()), cx);
+        }
+    }
+
+    fn cli_link_work(
+        &mut self,
+        done: Option<&'static str>,
+        change: impl FnOnce() -> Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let read = run_blocking("cli_link", move || {
+            let changed = change();
+            let executable = current_executable()?;
+            Ok((changed, cli_link(&executable, &cli_link_folders())?))
+        });
+        spawn_tracked_with(
+            self.jobs.clone(),
+            self.messages.clone(),
+            None,
+            JobTracking::routine(),
+            run_on(&self.handle, read),
+            cx,
+            move |updates, read, cx| updates.apply_cli_link(done, read, cx),
+        );
+    }
+
+    fn apply_cli_link(
+        &mut self,
+        done: Option<&'static str>,
+        read: Result<(Result<()>, Option<CliLink>)>,
+        cx: &mut Context<Self>,
+    ) {
+        if done.is_some() {
+            self.linking = false;
+        }
+        let changed = read.and_then(|(changed, link)| {
+            self.cli_link = link;
+            changed
+        });
+        self.messages.update(cx, |messages, cx| match (changed, done) {
+            (Err(error), _) => messages.push_error(copy::CLI_LINK_FAILED, &error, cx),
+            (Ok(()), Some(done)) => {
+                messages.push_severity(MessageSeverity::Info, done, None, None, cx)
+            }
+            (Ok(()), None) => {}
+        });
+    }
+
+    fn change_cli_link(
+        &mut self,
+        done: &'static str,
+        change: impl FnOnce() -> Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.linking {
+            self.linking = true;
+            self.cli_link_work(Some(done), change, cx);
+            cx.notify();
         }
     }
 
@@ -403,7 +474,16 @@ impl AppUpdates {
             }
             UpdateAction::Open(address) => self.open_address(&address, cx),
             UpdateAction::CopyCommand(command) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(command.to_owned()))
+                cx.write_to_clipboard(ClipboardItem::new_string(command))
+            }
+            UpdateAction::SetUpCli => {
+                let set_up =
+                    || set_up_cli_link(&current_executable()?, &cli_link_folders()).map(drop);
+                self.change_cli_link(copy::CLI_LINK_DONE, set_up, cx);
+            }
+            UpdateAction::RemoveCli(at) => {
+                let remove = move || remove_cli_link(&at);
+                self.change_cli_link(copy::CLI_LINK_REMOVED, remove, cx);
             }
             UpdateAction::Skip => self.skip(cx),
             UpdateAction::Close => self.close_dialog(cx),
@@ -417,9 +497,19 @@ impl AppUpdates {
             waits_for_stable: awaits_stable(self.channel(), self.tag) && self.fitting().is_none(),
             checking: self.checking,
             status: self.status_line().into(),
+            cli_link: self.cli_link.clone(),
+            linking: self.linking,
         };
         update_settings(state, &Self::action_handler(cx))
     }
+}
+
+fn current_executable() -> Result<PathBuf> {
+    std::env::current_exe().map_err(|error| Error::Validation { reason: error.to_string() })
+}
+
+fn cli_link_folders() -> Vec<PathBuf> {
+    CLI_LINK_FOLDERS.map(PathBuf::from).to_vec()
 }
 
 impl Render for AppUpdates {

@@ -763,6 +763,7 @@ define_error_codes! {
     Error::TagCountLimitExceeded { .. } => "tag_count_limit_exceeded", Refused,
     Error::GitExit { .. } => "git_exit", Internal,
     Error::GitConfigurationUnreadable { .. } => "git_configuration_unreadable", Unavailable,
+    Error::CliLink { .. } => "cli_link", Unavailable,
     Error::StructuralHelperUnavailable { .. } => "structural_helper_unavailable", Internal,
     Error::StructuralHelperCleanup { .. } => "structural_helper_cleanup", Internal,
     Error::Diff { .. } => "diff", Internal,

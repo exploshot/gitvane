@@ -314,6 +314,29 @@ async fn the_inbox_probe_asks_for_the_check_counts_its_page_is_compared_by() {
 }
 
 #[tokio::test]
+async fn a_stacked_pull_request_loads_in_the_inbox_page_and_its_probe() {
+    const EXPECTED_REQUESTS: usize = 3;
+    let scope = cloud_scope();
+    let mut node = Node::open(7301, 6, 42, "octocat/hello-world").json();
+    node["stackEntry"] = json!({ "__typename": "PullRequestStackEntry", "position": 1 });
+    let transport = ScriptedTransport::new(vec![
+        search_reply(vec![node.clone()], None),
+        raw_reply(StatusCode::OK, b"[]".to_vec(), &[("etag", "\"changed\"")]),
+        search_reply(vec![node], None),
+    ]);
+    let adapter = adapter(&scope, transport.clone());
+
+    let page = fetch_first(&adapter, PrInboxBucket::Authored).await.unwrap();
+    adapter.poll_inbox_signal().await.unwrap();
+    let probed = fetch_first(&adapter, PrInboxBucket::Authored).await.unwrap();
+
+    transport.assert_exhausted(EXPECTED_REQUESTS);
+    for page in [page, probed] {
+        assert_eq!(page.items()[0].item.facts.is_stacked, Some(true));
+    }
+}
+
+#[tokio::test]
 async fn inbox_rows_carry_the_pull_request_description() {
     const DESCRIPTION: &str = "Fixes the flaky sync";
     let scope = cloud_scope();

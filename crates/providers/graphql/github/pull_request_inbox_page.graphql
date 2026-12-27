@@ -26,7 +26,7 @@ query PullRequestInboxPage($search: String!, $cursor: String, $pageSize: Int!,
         mergeable
         statusCheckRollup { state contexts {
           checkRunCountsByState { state count } statusContextCountsByState { state count } } }
-        stackEntry { __typename }
+        stackEntry { position }
         reviewDecision
         updatedAt
         repository { databaseId nameWithOwner isArchived }

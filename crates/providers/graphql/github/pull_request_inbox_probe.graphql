@@ -15,7 +15,7 @@ query PullRequestInboxProbe($search: String!, $cursor: String, $pageSize: Int!) 
         updatedAt
         statusCheckRollup { state contexts {
           checkRunCountsByState { state count } statusContextCountsByState { state count } } }
-        stackEntry { __typename }
+        stackEntry { position }
         repository { databaseId nameWithOwner isArchived }
       }
     }

@@ -1180,6 +1180,7 @@ impl ManagedBackend {
                 | ManagedCommand::CancelModelLogin(_)
                 | ManagedCommand::OpenLink(_)
                 | ManagedCommand::BeginModelCode(_)
+                | ManagedCommand::BeginAddModelKey
                 | ManagedCommand::SetModelMenu(_)
                 | ManagedCommand::CopyText(_) => {
                     Err(Error::Validation { reason: copy::MANAGED_COMMAND_VIEW_ONLY.to_owned() })

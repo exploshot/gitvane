@@ -1812,7 +1812,11 @@ impl SettingsView {
             ManagedState::Loaded(rows) if rows.is_empty() => {
                 vec![muted_row(self.empty_line()).into_any_element()]
             }
-            ManagedState::Loaded(_) if page == ManagedPage::GitAccounts => Vec::new(),
+            ManagedState::Loaded(_)
+                if matches!(page, ManagedPage::GitAccounts | ManagedPage::ModelProviders) =>
+            {
+                Vec::new()
+            }
             ManagedState::Loaded(rows) if page == ManagedPage::Companion => {
                 vec![self.companion_page_body(rows, cx).into_any_element()]
             }
@@ -1842,6 +1846,10 @@ impl SettingsView {
         };
         let body = match (page, copy::page_section_title(page, self.model.scope())) {
             (ManagedPage::UserLayers, _) => self.layers_section(entries, cx),
+            (ManagedPage::ModelProviders, Some(title)) => match state {
+                ManagedState::Loaded(rows) => self.model_provider_groups(rows, cx),
+                _ => settings_group(title, None, None, entries),
+            },
             (_, Some(title)) => settings_group(title, None, None, entries),
             (_, None) => div().children(entries),
         };

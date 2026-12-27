@@ -8,7 +8,7 @@ pub const MODEL_CLAUDE_DESCRIPTION: &str = "Use your Claude Pro or Max subscript
 pub const MODEL_CODEX_DESCRIPTION: &str = "Use your ChatGPT subscription";
 pub const MODEL_ANTIGRAVITY_DESCRIPTION: &str =
     "Use your Google account and its plan; runs only in GitVane's virtual machine";
-pub const MODEL_ANTIGRAVITY_READY: &str = "Downloaded";
+pub const MODEL_ANTIGRAVITY_READY: &str = "Antigravity is downloaded";
 pub const MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED: &str = "Not downloaded yet";
 pub const MODEL_ANTIGRAVITY_STARTING: &str = "Starting the sign-in";
 pub const MODEL_ANTIGRAVITY_WAITING: &str = "Open the Google page, then paste the code it shows";
@@ -33,6 +33,12 @@ pub const MODEL_CLAUDE_INSTALL: &str = "npm install -g @anthropic-ai/claude-code
 pub const MODEL_CODEX_INSTALL: &str = "npm install -g @openai/codex";
 pub const MODEL_INSTALL_GUIDANCE: &str = "Install the CLI, then refresh this page.";
 pub const MODEL_ACTION_CONNECT: &str = "Connect";
+pub const MODEL_ACTION_ADD_ANOTHER: &str = "Add another";
+pub const MODEL_REASON_SIGN_IN_FIRST: &str = "Finish the running sign-in first";
+pub const MODEL_ACCOUNTS_TITLE: &str = "Your accounts";
+pub const MODEL_ADD_SECTION: &str = "Add an account";
+pub const MODEL_NO_ACCOUNT: &str = "No account yet. Add one below.";
+pub const MODEL_ADD_DESCRIPTION: &str = "Claude, OpenRouter or another service, paid by its key";
 pub const MODEL_ACTION_CANCEL: &str = "Cancel sign-in";
 pub const MODEL_ACTION_OPEN_SIGN_IN: &str = "Open sign-in page";
 pub const MODEL_ACTION_COPY_INSTALL: &str = "Copy install command";
@@ -52,14 +58,12 @@ pub const MODEL_WAITING: &str = "Waiting for browser sign-in";
 pub const MODEL_TERMINAL_WAITING: &str = "Finish signing in from a terminal";
 pub const MODEL_SIGNING_IN: &str = "Signing in";
 pub const MODEL_CLI_CHECK_FAILED: &str = "GitVane could not check for this program";
-pub const MODEL_CLI_FOUND: &str = "CLI found";
+pub const MODEL_CLI_FOUND: &str = "Its command line program is installed";
 pub const MODEL_CLI_MISSING: &str = "CLI not found";
 pub const MODEL_RUNNING: &str = "running";
 pub const MODEL_COOLING: &str = "Cooling down until";
 pub const MODEL_COOLING_ESTIMATED: &str = "estimated";
 pub const MODEL_PARALLEL: &str = "parallel";
-pub const MODEL_AVAILABLE_CAPACITY: &str = "Eligible capacity now";
-pub const MODEL_COOLING_CAPACITY: &str = "Capacity cooling down";
 pub const MODEL_TERMINAL_COMMAND: &str = "Copy and run this command in a terminal";
 pub const MODEL_LANE_SUBSCRIPTION: &str = "Subscription";
 pub const MODEL_LANE_API_KEY: &str = "API key";
@@ -159,6 +163,14 @@ pub fn model_cooling(time: &str, estimated: bool) -> String {
         format!("{MODEL_COOLING} {time} ({MODEL_COOLING_ESTIMATED})")
     } else {
         format!("{MODEL_COOLING} {time}")
+    }
+}
+
+pub fn model_capacity(free: usize) -> String {
+    match free {
+        0 => "No agent can run right now".to_owned(),
+        1 => "1 agent can run at the same time now".to_owned(),
+        free => format!("{free} agents can run at the same time now"),
     }
 }
 

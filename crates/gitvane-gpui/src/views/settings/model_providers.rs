@@ -4,7 +4,8 @@ use std::rc::Rc;
 use gitvane_core::model_providers::{
     ModelProviderLoginPhase, ModelProviderLoginStatus, login_failure, openai_keys_enabled,
 };
-use gpui::{AnyElement, AsyncApp, ClipboardItem, Context, Div, WeakEntity, Window};
+use gpui::prelude::*;
+use gpui::{AnyElement, AsyncApp, ClipboardItem, Context, Div, SharedString, WeakEntity, Window};
 use shared_errors::Error;
 use shared_types::AgentRunId;
 use shared_types::account_registry::AccountToolKind;
@@ -13,12 +14,14 @@ use shared_types::settings_schema::SettingScope;
 use super::{SettingsView, report_row_failures, report_to};
 use crate::atoms::ActionHandler;
 use crate::copy;
+use crate::element_ids;
 use crate::jobs::JobOutcome;
 use crate::managed::ManagedBackend;
 use crate::messages::{MessageKind, deliver_from_task, guest_image_refused};
 use crate::model::{
     ManagedCommand, ManagedPage, ManagedRow, ManagedState, ModelBusy, ModelForm, ModelFormAction,
 };
+use crate::molecules::{managed_row, settings_group, settings_groups};
 use crate::organisms::{model_provider_dialog, model_provider_form};
 use crate::runtime::RuntimeFuture;
 use crate::theme;
@@ -81,6 +84,24 @@ impl SettingsView {
 
     pub(super) fn model_providers_section(&self, cx: &mut Context<Self>) -> Div {
         model_provider_form(&self.models.form, &Self::model_form_handler(cx))
+    }
+
+    pub(super) fn model_provider_groups(&self, rows: &[ManagedRow], cx: &mut Context<Self>) -> Div {
+        let (summary, rows): (Vec<_>, Vec<_>) =
+            rows.iter().partition(|row| row.id == element_ids::MODEL_CAPACITY_ID);
+        let (offers, accounts): (Vec<_>, Vec<_>) =
+            rows.into_iter().partition(|row| element_ids::MODEL_OFFER_IDS.contains(&&*row.id));
+        let line = summary.first().map(|row| SharedString::from(row.title.clone()));
+        let on_command = Self::command_handler(cx);
+        let render = |row: &ManagedRow| {
+            managed_row(row, &on_command, &self.models.busy, self.models.menu()).into_any_element()
+        };
+        let accounts: Vec<AnyElement> = accounts.into_iter().map(render).collect();
+        let offers: Vec<AnyElement> = offers.into_iter().map(render).collect();
+        settings_groups([
+            settings_group(copy::MODEL_ACCOUNTS_TITLE, line, None, accounts).into_any_element(),
+            settings_group(copy::MODEL_ADD_SECTION, None, None, offers).into_any_element(),
+        ])
     }
 
     pub(super) fn model_modal(
@@ -160,6 +181,9 @@ impl SettingsView {
                 cx,
             ),
             ManagedCommand::BeginModelCode(account) => self.models.form.open_code(account.clone()),
+            ManagedCommand::BeginAddModelKey => {
+                self.model_form_action(ModelFormAction::OpenAdd, cx)
+            }
             ManagedCommand::ConnectModel(tool) => self.begin_model_login(command, *tool, None, cx),
             ManagedCommand::SignInModel { account, tool } => {
                 self.begin_model_login(command, *tool, Some(account.clone()), cx)

@@ -8,7 +8,6 @@ use workspace_runtime::settings_document::{NumberBounds, SettingDisplay};
 use workspace_runtime::signing_rows::SigningKey;
 
 use crate::copy;
-use crate::element_ids::{MODEL_CAPACITY_ID, MODEL_COOLING_CAPACITY_ID};
 use crate::model::engine::{BRANCH_ROW_ID, REPOSITORY_ROW_ID};
 use crate::model::{
     ManagedDetail, ManagedPage, ManagedRow, ManagedState, SettingsModel, SettingsState,
@@ -263,16 +262,6 @@ fn page_cards(
     state: &ManagedState,
 ) -> Result<Vec<EffectCard>> {
     match (page, state) {
-        (ManagedPage::ModelProviders, ManagedState::Loaded(rows)) => Ok(vec![EffectCard {
-            heading: copy::MODEL_AVAILABLE_CAPACITY,
-            lines: vec![
-                row_text(rows, MODEL_CAPACITY_ID)?,
-                copy::labelled(
-                    copy::MODEL_COOLING_CAPACITY,
-                    row_text(rows, MODEL_COOLING_CAPACITY_ID)?,
-                ),
-            ],
-        }]),
         (ManagedPage::GitAccounts, ManagedState::Loaded(rows)) => Ok(vec![EffectCard {
             heading: copy::EFFECT_ACCOUNTS,
             lines: vec![copy::effect_accounts(rows.len())],

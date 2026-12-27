@@ -1471,10 +1471,11 @@ pub const WORKER_INPUT_SELECTOR: &str = "remote-worker-input-control";
 pub const MODEL_TILE_CLAUDE_ID: &str = "model-tile-claude-code";
 pub const MODEL_TILE_CODEX_ID: &str = "model-tile-codex";
 pub const MODEL_TILE_ANTIGRAVITY_ID: &str = "model-tile-antigravity";
+pub const MODEL_OFFER_IDS: [&str; 4] =
+    [MODEL_TILE_CLAUDE_ID, MODEL_TILE_CODEX_ID, MODEL_TILE_ANTIGRAVITY_ID, MODEL_ADD_KEY_ID];
 pub const MODEL_CAPACITY_ID: &str = "model-capacity";
-pub const MODEL_COOLING_CAPACITY_ID: &str = "model-cooling-capacity";
 pub const MODEL_FORM_ID: &str = "model-provider-form";
-pub const MODEL_ADD_TOGGLE_ID: &str = "model-add-toggle";
+pub const MODEL_ADD_KEY_ID: &str = "model-add-key";
 pub const MODEL_ADD_SUBMIT_ID: &str = "model-add-submit";
 pub const MODEL_CANCEL_ID: &str = "model-form-cancel";
 pub const MODEL_REMOVE_CONFIRM_ID: &str = "model-remove-confirm";

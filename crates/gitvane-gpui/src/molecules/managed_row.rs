@@ -104,7 +104,8 @@ pub fn managed_row(
 ) -> Div {
     let selector = managed_row_selector(&row.id);
     let detail = detail_text(row);
-    let flat = row.actions.iter().filter(|action| action.primary || !row.menu).map(|action| {
+    let main = !row.menu && row.actions.iter().any(|action| action.primary);
+    let control = |action: &ManagedAction| {
         let handler = Rc::clone(on_command);
         let command = action.command.clone();
         let reason = action.unavailable;
@@ -112,21 +113,27 @@ pub fn managed_row(
         let enabled = reason.is_none() && !busy.blocks(&action.command);
         let click =
             move |_: &ClickEvent, _: &mut Window, cx: &mut App| handler(command.clone(), cx);
-        match action.command {
-            ManagedCommand::RemoveAllGuestLayers => div()
+        let kind = match action.command {
+            ManagedCommand::RemoveAllGuestLayers => Some(ButtonKind::Danger),
+            _ => action.primary.then_some(ButtonKind::Secondary),
+        };
+        match kind {
+            Some(kind) => div()
                 .ml_4()
-                .child(button(
-                    ButtonKind::Danger,
-                    id,
-                    action.label.clone(),
-                    press_if(enabled, click),
-                ))
+                .child(
+                    button(kind, id, action.label.clone(), press_if(enabled, click))
+                        .when_some(reason, |button, reason| button.hint(reason)),
+                )
                 .into_any_element(),
-            _ => text_action(id, action.label.clone(), press_if(enabled, click))
+            None => text_action(id, action.label.clone(), press_if(enabled, click))
                 .when_some(reason, |button, reason| button.hint(reason))
                 .into_any_element(),
         }
-    });
+    };
+    let links: Vec<AnyElement> =
+        row.actions.iter().filter(|action| main && !action.primary).map(&control).collect();
+    let flat =
+        row.actions.iter().filter(|action| action.primary || (!row.menu && !main)).map(&control);
     let title = layout::inline(layout::NORMAL)
         .child(section_title(row.title.clone()))
         .children(row.badge.map(|(label, tone)| badge(label, tone)));
@@ -138,7 +145,9 @@ pub fn managed_row(
             .into_any_element(),
         None => muted_text(detail).into_any_element(),
     };
-    let text = [title.into_any_element(), detail];
+    let links = (!links.is_empty())
+        .then(|| layout::inline(layout::LOOSE).children(links).into_any_element());
+    let text = [Some(title.into_any_element()), Some(detail), links].into_iter().flatten();
     let summary = layout::inline(layout::LOOSE)
         .min_w_0()
         .children(row.provider.map(provider_icon))

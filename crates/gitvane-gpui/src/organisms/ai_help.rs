@@ -21,8 +21,8 @@ use crate::model::{
     AiHelpAccountState, AiHelpAction, AiHelpForm, AiHelpFormField, AiHelpLoad, AiHelpServiceChoice,
 };
 use crate::molecules::{
-    DropdownAlign, SelectState, field_row, muted_row, select_control, select_row, settings_group,
-    settings_groups,
+    DropdownAlign, SelectState, explained_input, explained_select_row, muted_row, select_control,
+    settings_group, settings_groups,
 };
 use crate::organisms::skeleton_rows;
 use crate::theme;
@@ -44,9 +44,10 @@ pub struct AiHelpView<'a> {
 fn service_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
     let form = view.form;
     let loading = view.load == AiHelpLoad::Loading;
-    select_row(
+    explained_select_row(
         AI_HELP_SERVICE_MENU_ID,
         copy::AI_HELP_SERVICE_LABEL,
+        &copy::ABOUT_AI_SERVICE,
         if loading { copy::JOB_LOADING_AI_HELP } else { form.choice.label() },
         SelectState { open: form.service_menu(), enabled: !loading },
         AiHelpAction::SetServiceMenu,
@@ -83,9 +84,10 @@ fn local_rows(
             .flex()
             .items_end()
             .gap_2()
-            .child(div().flex_1().child(field_row(
-                AI_HELP_ADDRESS_ID.into(),
+            .child(div().flex_1().child(explained_input(
+                AI_HELP_ADDRESS_ID,
                 address.label(),
+                copy::ai_help_field_about(address),
                 input,
             )))
             .child(find),
@@ -102,9 +104,10 @@ fn account_row(
         AiHelpAccountState::Unavailable => copy::AI_HELP_ACCOUNT_UNAVAILABLE.to_owned(),
         AiHelpAccountState::Available(account) => copy::run_account_name(account, None),
     };
-    let row = select_row(
+    let row = explained_select_row(
         AI_HELP_ACCOUNT_MENU_ID,
         copy::AI_HELP_ACCOUNT_LABEL,
+        &copy::ABOUT_AI_ACCOUNT,
         selected,
         SelectState { open: form.account_menu(), enabled: !view.accounts.is_empty() },
         AiHelpAction::SetAccountMenu,
@@ -127,9 +130,10 @@ fn account_row(
 }
 
 fn assignment_row(form: &AiHelpForm, on_action: &ActionHandler<AiHelpAction>) -> Div {
-    select_row(
+    explained_select_row(
         AI_HELP_ASSIGNMENT_MENU_ID,
         copy::AI_HELP_ASSIGNMENT_LABEL,
+        &copy::ABOUT_AI_ASSIGNMENT,
         if form.per_function {
             copy::AI_HELP_ASSIGNMENT_PER_FUNCTION
         } else {
@@ -161,14 +165,16 @@ fn model_field(
     .selector(id)
     .on_enter_action(on_action, AiHelpAction::Save);
     if form.choice != AiHelpServiceChoice::Local {
-        return field_row(id.into(), field.label(), input);
+        return explained_input(id, field.label(), copy::ai_help_field_about(field), input);
     }
     let menu_id = match field {
         AiHelpFormField::SharedModel => AI_HELP_SHARED_MODEL_MENU_ID,
         AiHelpFormField::MessageModel => AI_HELP_MESSAGE_MODEL_MENU_ID,
         AiHelpFormField::ExplainModel => AI_HELP_EXPLAIN_MODEL_MENU_ID,
         AiHelpFormField::SplitModel => AI_HELP_SPLIT_MODEL_MENU_ID,
-        AiHelpFormField::Address => return field_row(id.into(), field.label(), input),
+        AiHelpFormField::Address => {
+            return explained_input(id, field.label(), copy::ai_help_field_about(field), input);
+        }
     };
     let menu = select_control(
         menu_id,
@@ -189,7 +195,12 @@ fn model_field(
         .flex()
         .items_end()
         .gap_2()
-        .child(div().flex_1().min_w_0().child(field_row(id.into(), field.label(), input)))
+        .child(div().flex_1().min_w_0().child(explained_input(
+            id,
+            field.label(),
+            copy::ai_help_field_about(field),
+            input,
+        )))
         .child(menu)
 }
 

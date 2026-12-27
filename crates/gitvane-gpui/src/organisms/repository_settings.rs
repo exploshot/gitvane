@@ -1,39 +1,37 @@
 use crate::molecules::content_layout as layout;
 use git_engine::AgentWorktreeHoldings;
-use gitvane_core::agent_run_choice_copy::{
-    AGENT_RUN_CHOICE_MICROVM_TEXT, AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT,
-    AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT,
-};
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, div};
+use gpui::{AnyElement, Div, SharedString, div, rgb};
+use gpui_base::v_flex;
 use shared_types::RepositoryAgentChoice;
 use workspace_runtime::agent_runs::KeptRow;
 use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, action_click, action_press, action_press_if, back_action,
-    badge, button, info_hint, muted_text, press, section_title, text_action, toggle,
+    ActionHandler, action_click, action_press, action_press_if, back_action, info_hint, meta_text,
+    muted_text, press, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
     AGENT_ACCESS_DOCS_ID, AGENT_ACCESS_SETTINGS_ID_IN_MICRO_VM,
     AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED, AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER,
-    AGENT_TOOLS_ABOUT_ID, AUTHORIZE_GRANT_ID, DISCARD_CONFIRMATION, REPO_SETTINGS_CLOSE_ID,
-    REPO_SETTINGS_NOTICE_SELECTOR, REPO_SETTINGS_PANEL_SELECTOR, agent_tool_group_id,
-    agent_tool_permission_id, repo_settings_action_id, repo_settings_row_id, repo_settings_tab_id,
+    AGENT_TOOLS_ABOUT_ID, REPO_SETTINGS_CLOSE_ID, REPO_SETTINGS_NOTICE_SELECTOR,
+    REPO_SETTINGS_PANEL_SELECTOR, agent_tool_group_id, agent_tool_permission_id,
+    repo_settings_action_id, repo_settings_row_id, repo_settings_tab_id,
 };
 use crate::model::{
-    AgentAccessSettingsBody, ManagementConfirmation, RepositoryAccessBody, RepositoryGrantRow,
-    RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsModel,
-    RepositorySettingsRow, RepositorySettingsTab, agent_choice_label, run_started_label,
+    AgentAccessSettingsBody, ManagementConfirmation, RepositorySettingsAction,
+    RepositorySettingsBody, RepositorySettingsModel, RepositorySettingsRow, RepositorySettingsTab,
+    run_started_label,
 };
 use crate::molecules::{
-    Segment, SettingRowMeta, action_row, empty_state, explained_group, radio_row,
-    segmented_control, setting_row_frame, settings_group, settings_groups, settings_row_frame,
+    Segment, SettingRowMeta, action_row, empty_state, explained_group, explained_radio_row,
+    segmented_control, setting_row_frame, settings_group, settings_groups,
 };
 use crate::organisms::{
-    SettingsPageHeader, discard_confirmation, scrim_modal, settings_nav_list, settings_page,
-    settings_shell, settings_tree_frame, settings_tree_row, tracker_empty_line,
+    AccessListing, SettingsPageHeader, access_confirmation, repository_access_group,
+    settings_nav_list, settings_page, settings_shell, settings_tree_frame, settings_tree_row,
+    tracker_empty_line,
 };
 use crate::theme;
 
@@ -76,6 +74,7 @@ fn row(index: usize, entry: &RepositorySettingsRow, on_action: &RepositorySettin
         SettingRowMeta {
             label: entry.label.clone().into(),
             help: help.into(),
+            about: entry.about,
             tag: None,
             modified: false,
             stacked: false,
@@ -108,110 +107,69 @@ pub fn lfs_address_group(
     settings_group(copy::REPO_SETTINGS_GROUP_LFS, None, None, rows)
 }
 
-fn grant_row(
-    index: usize,
-    grant: &RepositoryGrantRow,
-    on_action: &RepositorySettingsHandler,
-) -> Div {
-    let (status, tone) = if grant.active {
-        (copy::REPO_SETTINGS_GRANT_ACTIVE, BadgeTone::Success)
-    } else {
-        (copy::REPO_SETTINGS_GRANT_NEEDS_AUTHORIZATION, BadgeTone::Warning)
-    };
-    settings_row_frame(
-        repo_settings_row_id(index),
-        [
-            section_title(copy::home_relative(&grant.path))
-                .font_family(theme::MONO_FONT_FAMILY)
-                .into_any_element(),
-            layout::inline(layout::NORMAL)
-                .child(badge(status, tone))
-                .child(muted_text(grant.granted.clone()))
-                .into_any_element(),
-        ],
-        [text_action(
-            repo_settings_action_id(index, copy::ACTION_REVOKE),
-            copy::ACTION_REVOKE,
-            action_press(on_action, RepositorySettingsAction::RevokeGrant(grant.identity.clone())),
-        )
-        .into_any_element()],
-    )
-}
-
-fn access(body: &RepositoryAccessBody, on_action: &RepositorySettingsHandler) -> Div {
-    let label = if body.authorizing {
-        copy::REPO_SETTINGS_AUTHORIZING
-    } else {
-        copy::REPO_SETTINGS_AUTHORIZE
-    };
-    let authorize = button(
-        ButtonKind::Primary,
-        AUTHORIZE_GRANT_ID,
-        label,
-        action_press_if(!body.authorizing, on_action, RepositorySettingsAction::Authorize),
-    );
-    let help = div().py_3().child(muted_text(copy::REPO_SETTINGS_ACCESS_HELP)).into_any_element();
-    let grants: Vec<AnyElement> = match &body.grants {
-        Some(grants) if grants.is_empty() => vec![
-            empty_state(copy::REPO_SETTINGS_GRANTS_EMPTY, None, REPO_SETTINGS_NOTICE_SELECTOR)
-                .into_any_element(),
-        ],
-        Some(grants) => grants
-            .iter()
-            .enumerate()
-            .map(|(index, grant)| grant_row(index, grant, on_action).into_any_element())
-            .collect(),
-        None => Vec::new(),
-    };
-    settings_group(
-        RepositorySettingsTab::Access.group_title(),
-        Some(copy::REPO_SETTINGS_ACCESS_DESCRIPTION.into()),
-        Some(authorize.into_any_element()),
-        std::iter::once(help).chain(grants),
-    )
-}
-
-const AGENT_ACCESS_OPTIONS: [(&str, &str, &str, RepositoryAgentChoice); 3] = [
-    (
-        AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER,
-        copy::AGENT_ACCESS_ON_THIS_COMPUTER_LABEL,
-        AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT,
-        RepositoryAgentChoice::OnThisComputer,
-    ),
-    (
-        AGENT_ACCESS_SETTINGS_ID_IN_MICRO_VM,
-        copy::AGENT_ACCESS_IN_MICRO_VM_LABEL,
-        AGENT_RUN_CHOICE_MICROVM_TEXT,
-        RepositoryAgentChoice::InMicroVm,
-    ),
-    (
-        AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED,
-        copy::AGENT_ACCESS_NOT_ALLOWED_LABEL,
-        AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT,
-        RepositoryAgentChoice::NotAllowed,
-    ),
+const AGENT_ACCESS_OPTIONS: [AgentChoiceRow; 3] = [
+    AgentChoiceRow {
+        id: AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER,
+        label: copy::AGENT_ACCESS_ON_THIS_COMPUTER_LABEL,
+        line: None,
+        warning: Some(copy::AGENT_ACCESS_ON_THIS_COMPUTER_WARNING),
+        about: &copy::ABOUT_AGENT_ON_THIS_COMPUTER,
+        choice: RepositoryAgentChoice::OnThisComputer,
+    },
+    AgentChoiceRow {
+        id: AGENT_ACCESS_SETTINGS_ID_IN_MICRO_VM,
+        label: copy::AGENT_ACCESS_IN_MICRO_VM_LABEL,
+        line: Some(copy::AGENT_ACCESS_IN_MICRO_VM_LINE),
+        warning: None,
+        about: &copy::ABOUT_AGENT_IN_MICRO_VM,
+        choice: RepositoryAgentChoice::InMicroVm,
+    },
+    AgentChoiceRow {
+        id: AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED,
+        label: copy::AGENT_ACCESS_NOT_ALLOWED_LABEL,
+        line: None,
+        warning: None,
+        about: &copy::ABOUT_AGENT_NOT_ALLOWED,
+        choice: RepositoryAgentChoice::NotAllowed,
+    },
 ];
 
+struct AgentChoiceRow {
+    id: &'static str,
+    label: &'static str,
+    line: Option<&'static str>,
+    warning: Option<&'static str>,
+    about: &'static copy::About,
+    choice: RepositoryAgentChoice,
+}
+
 fn agent_access(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHandler) -> Div {
-    let current_line = match (body.loaded, body.current) {
-        (false, _) => copy::AGENT_ACCESS_SETTINGS_LOADING.to_owned(),
-        (true, Some(choice)) => agent_choice_label(choice).to_owned(),
-        (true, None) => copy::AGENT_ACCESS_SETTINGS_NOT_SET.to_owned(),
+    let pending = match (body.loaded, body.current) {
+        (false, _) => Some(copy::AGENT_ACCESS_SETTINGS_LOADING),
+        (true, None) => Some(copy::AGENT_ACCESS_SETTINGS_NOT_SET),
+        (true, Some(_)) => None,
     };
-    let help = div().py_3().child(muted_text(current_line)).into_any_element();
+    let help = pending.map(|line| div().py_3().child(muted_text(line)).into_any_element());
     let active_runs = div()
         .py_3()
         .child(muted_text(copy::agent_access_active_run_count(body.active_runs)))
         .into_any_element();
-    let options = AGENT_ACCESS_OPTIONS.map(|(id, label, detail, choice)| {
-        radio_row(
-            id.into(),
-            label,
-            Some(detail.into()),
-            body.current == Some(choice),
-            Box::new(action_click(on_action, RepositorySettingsAction::SetAgentChoice(choice))),
-        )
-        .into_any_element()
+    let options = AGENT_ACCESS_OPTIONS.iter().map(|option| {
+        let row = explained_radio_row(
+            option.id.into(),
+            option.label,
+            option.line.map(SharedString::from),
+            option.about,
+            body.current == Some(option.choice),
+            Box::new(action_click(
+                on_action,
+                RepositorySettingsAction::SetAgentChoice(option.choice),
+            )),
+        );
+        let warning = option.warning.map(|line| {
+            div().px_3().child(meta_text(line).text_color(rgb(theme::palette().warning)))
+        });
+        v_flex().child(row).children(warning).into_any_element()
     });
     let docs = text_action(
         AGENT_ACCESS_DOCS_ID,
@@ -222,7 +180,7 @@ fn agent_access(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHa
         RepositorySettingsTab::Agents.group_title(),
         None,
         Some(docs.into_any_element()),
-        [help, active_runs].into_iter().chain(options),
+        help.into_iter().chain([active_runs]).chain(options),
     )
 }
 
@@ -258,6 +216,7 @@ fn tool_row(
         SettingRowMeta {
             label: label.into(),
             help: help.into(),
+            about: copy::tool_about(group),
             tag: (body.tools.is_some() && current.is_none()).then_some(copy::AGENT_TOOLS_MIXED),
             modified: false,
             stacked: false,
@@ -288,6 +247,7 @@ fn notes_row(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHandl
         SettingRowMeta {
             label: copy::AGENT_NOTES_LABEL.into(),
             help: copy::AGENT_NOTES_HELP.into(),
+            about: &copy::ABOUT_AGENT_NOTES,
             tag: None,
             modified: false,
             stacked: false,
@@ -304,11 +264,14 @@ fn agent_tools(
     let RepositorySettingsBody::AgentAccess(body) = body else {
         return None;
     };
+    if body.current != Some(RepositoryAgentChoice::InMicroVm) {
+        return None;
+    }
     let about = info_hint(AGENT_TOOLS_ABOUT_ID, copy::AGENT_TOOLS_GROUP, copy::AGENT_TOOLS_ABOUT);
     Some(explained_group(
         copy::AGENT_TOOLS_GROUP,
         Some(about.into_any_element()),
-        Some(copy::AGENT_TOOLS_DESCRIPTION.into()),
+        None,
         None,
         ToolGroup::ALL
             .map(|group| tool_row(group, body, on_action).into_any_element())
@@ -335,7 +298,9 @@ fn section(
             None,
             (0..).zip(rows).map(|(index, entry)| row(index, entry, on_action).into_any_element()),
         ),
-        RepositorySettingsBody::Access(body) => access(body, on_action),
+        RepositorySettingsBody::Access(body) => {
+            repository_access_group(body, AccessListing::ThisRepository, on_action)
+        }
         RepositorySettingsBody::AgentAccess(body) => agent_access(body, on_action),
     }
 }
@@ -385,18 +350,7 @@ pub fn repository_settings_panel(
     sections: Option<Div>,
     on_action: &RepositorySettingsHandler,
 ) -> Div {
-    let confirmation = confirmation.map(|text| {
-        let card = discard_confirmation(
-            DISCARD_CONFIRMATION,
-            text.title,
-            &text.subject,
-            text.warning,
-            text.confirm,
-            Box::new(action_click(on_action, RepositorySettingsAction::ConfirmRevoke)),
-            Box::new(action_click(on_action, RepositorySettingsAction::CancelRevoke)),
-        );
-        scrim_modal(div().child(card))
-    });
+    let confirmation = confirmation.map(|text| access_confirmation(text, on_action));
     let groups = settings_groups(
         body.map(|body| section(tab, body, on_action).into_any_element())
             .into_iter()
@@ -407,6 +361,7 @@ pub fn repository_settings_panel(
             .chain(sections.map(IntoElement::into_any_element)),
     );
     let header = SettingsPageHeader {
+        about: None,
         breadcrumb: copy::breadcrumb(
             copy::REPO_SETTINGS_TITLE,
             copy::REPO_SETTINGS_NAV_CAPTION,

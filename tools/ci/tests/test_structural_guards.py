@@ -187,6 +187,20 @@ class ExplanationTextTests(unittest.TestCase):
         self.assertEqual(len(self.check(copy, core, {'A': 'why'})), 1)
 
 
+class SettingInfoTests(unittest.TestCase):
+    def check(self, row, texts):
+        files = {path: row for path in guards.SETTING_SOURCES}
+        return guards.check_setting_info(*fixture({**files, guards.SETTING_TEXTS: texts}))
+
+    def test_a_bare_row_and_an_empty_text_fail(self):
+        self.assertEqual(self.check('explained_select_row(a)', '["a"]'), [])
+        self.assertEqual(len(self.check('select_row(a)', '["a"]')), len(guards.SETTING_SOURCES))
+        self.assertEqual(len(self.check('explained_input(a)', '[""]')), 1)
+
+    def test_an_empty_tree_fails(self):
+        self.assertTrue(guards.check_setting_info(*fixture({})))
+
+
 class LfsProgramTests(unittest.TestCase):
     FILTER = 'const LFS_PROGRAM: &str = "git-lfs"; fn f() { program.ends_with(LFS_PROGRAM) }'
 

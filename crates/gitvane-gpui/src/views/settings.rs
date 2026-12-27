@@ -7,6 +7,7 @@ mod danger;
 mod engine;
 mod layers;
 mod model_providers;
+mod repository_access;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -53,9 +54,10 @@ use crate::messages::{
 use crate::model::{
     ConsequenceView, DeliveryState, EngineOutcome, GUEST_IMAGE_LICENCES_URL, LayerForm,
     ManagedCommand, ManagedPage, ManagedRow, ManagedState, ManagementConfirmation, ModelBusy,
-    RepositoryTarget, ReviewSettingsForm, SettingsDestination, SettingsModel, SettingsPage,
-    SettingsState, SyntaxKind, SyntaxLanguage, agent_status_loading_rows, agent_status_rows,
-    appearance_draft, category_group, delivery_rows, page_group, snapshot_usage_rows,
+    RepositorySettingsModel, RepositoryTarget, ReviewSettingsForm, SettingsDestination,
+    SettingsModel, SettingsPage, SettingsState, SyntaxKind, SyntaxLanguage,
+    agent_status_loading_rows, agent_status_rows, appearance_draft, category_group, delivery_rows,
+    page_group, snapshot_usage_rows,
 };
 use crate::molecules::{
     DialogFocus, FocusTrap, ShortcutCommand, ShortcutHandler, SyntaxEditorHandlers,
@@ -198,7 +200,9 @@ pub struct SettingsView {
     backend: Option<ManagedBackend>,
     updates: Option<Entity<AppUpdates>>,
     managed: Option<(ManagedPage, ManagedState)>,
+    access: RepositorySettingsModel,
     repository: Option<PathBuf>,
+    open_repositories: Vec<PathBuf>,
     signing_generation: u64,
     outcome: Vec<ManagedRow>,
     agent_status: Option<AgentStatuses>,
@@ -261,7 +265,9 @@ impl SettingsView {
             backend: None,
             updates: None,
             managed: None,
+            access: Default::default(),
             repository: None,
+            open_repositories: Vec::new(),
             signing_generation: 0,
             outcome: Vec::new(),
             agent_status: None,
@@ -376,6 +382,10 @@ impl SettingsView {
         cx.notify();
     }
 
+    pub fn set_open_repositories(&mut self, repositories: Vec<PathBuf>) {
+        self.open_repositories = repositories;
+    }
+
     pub fn open_at(&mut self, destination: SettingsDestination, cx: &mut Context<Self>) {
         self.load_signing(cx);
         match destination {
@@ -401,6 +411,7 @@ impl SettingsView {
         self.repair = None;
         self.accounts.clear_tracker_removal();
         self.engine.clear_revoke();
+        self.access.cancel_revoke();
     }
 
     fn cancel_question(&mut self, cx: &mut Context<Self>) {
@@ -416,6 +427,7 @@ impl SettingsView {
         let question = match (&self.repair, self.managed_page()) {
             (Some(repair), _) => Some(self.repair_question(repair, cx)),
             (None, Some(ManagedPage::GitAccounts)) => self.tracker_removal_question(cx),
+            (None, Some(ManagedPage::RepositoryAccess)) => self.repository_access_question(cx),
             (
                 None,
                 Some(ManagedPage::EngineRemotes | ManagedPage::Companion | ManagedPage::AiHelp),
@@ -600,6 +612,9 @@ impl SettingsView {
         }
         if page == ManagedPage::AiHelp {
             self.refresh_ai_help(cx);
+        }
+        if page == ManagedPage::RepositoryAccess {
+            self.load_repository_access(cx);
         }
         if page == ManagedPage::TeamSpace
             && let Some(spaces) = &self.spaces
@@ -1775,7 +1790,13 @@ impl SettingsView {
 
     fn managed_body(&self, page: ManagedPage, state: &ManagedState, cx: &mut Context<Self>) -> Div {
         let entries = match state {
-            _ if matches!(page, ManagedPage::TeamSpace | ManagedPage::AiHelp) => Vec::new(),
+            _ if matches!(
+                page,
+                ManagedPage::TeamSpace | ManagedPage::AiHelp | ManagedPage::RepositoryAccess
+            ) =>
+            {
+                Vec::new()
+            }
             ManagedState::Loading => {
                 vec![skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()]
             }
@@ -1813,6 +1834,7 @@ impl SettingsView {
             }),
             ManagedPage::ModelProviders => Some(self.model_providers_section(cx)),
             ManagedPage::AiHelp => Some(self.ai_help_body(cx)),
+            ManagedPage::RepositoryAccess => Some(self.repository_access_section(cx)),
             _ => None,
         };
         let body = match (page, copy::page_section_title(page, self.model.scope())) {
@@ -1926,6 +1948,7 @@ impl SettingsView {
                     .into(),
                 title,
                 description,
+                about: self.managed_page().map(copy::page_about),
             }),
             body,
         )

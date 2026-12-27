@@ -5,10 +5,10 @@ use workspace_runtime::settings_document::{SettingChange, SettingEdit};
 use workspace_runtime::signing_rows::SigningKey;
 
 use super::SettingsView;
-use crate::atoms::{ButtonKind, button, muted_text, press, section_title};
+use crate::atoms::{ButtonKind, button, muted_text, press};
 use crate::copy;
 use crate::element_ids::{DANGER_RESET_CONFIRMATION, DANGER_RESET_ID, DANGER_ZONE_SELECTOR};
-use crate::molecules::{danger_group, settings_row_frame};
+use crate::molecules::{danger_group, explained_heading, settings_row_frame};
 use crate::organisms::discard_confirmation;
 use crate::organisms::scrim_modal;
 
@@ -50,7 +50,12 @@ impl SettingsView {
         let row = settings_row_frame(
             DANGER_ZONE_SELECTOR.to_owned(),
             [
-                section_title(copy::SETTINGS_DANGER_ROW_LABEL).into_any_element(),
+                explained_heading(
+                    DANGER_RESET_ID,
+                    copy::SETTINGS_DANGER_ROW_LABEL,
+                    &copy::ABOUT_DANGER_RESET,
+                )
+                .into_any_element(),
                 muted_text(copy::SETTINGS_DANGER_DESCRIPTION).into_any_element(),
             ],
             [button(

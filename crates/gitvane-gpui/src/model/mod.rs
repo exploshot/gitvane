@@ -684,10 +684,10 @@ pub use repository_pull_requests::{
 };
 pub use repository_rules::{Removal, RepositoryRulesModel, RuleEditor, RulesAction, ServerEditor, ServerField};
 pub use repository_settings::{
-    AgentAccessSettingsBody, DetectedTrackerBindings, PendingChange, RepositoryAccessBody,
-    RepositoryGrantRow, RepositoryHead, RepositorySettingsAction, RepositorySettingsBody,
-    RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsRow,
-    RepositorySettingsTab, RevokeRefusal, agent_choice_label,
+    AgentAccessSettingsBody, DetectedTrackerBindings, OpenFolder, PendingChange,
+    RepositoryAccessBody, RepositoryGrantRow, RepositoryHead, RepositorySettingsAction,
+    RepositorySettingsBody, RepositorySettingsContext, RepositorySettingsModel,
+    RepositorySettingsRow, RepositorySettingsTab, RevokeRefusal,
 };
 pub(crate) use review_actions::refused;
 pub use review_actions::{ReviewForm, ReviewVerdict, body_block, verdict_block};

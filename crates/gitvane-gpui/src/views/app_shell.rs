@@ -1305,7 +1305,16 @@ impl AppShell {
             Ok(RepositoryTarget::Resolved(_)) => open.clone(),
             _ => None,
         };
+        let open_repositories = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter_map(|tab| tab.path())
+            .filter(|path| !is_remote_path(path))
+            .map(Path::to_path_buf)
+            .collect();
         settings.update(cx, |settings, cx| {
+            settings.set_open_repositories(open_repositories);
             match resolved {
                 Ok(target) => settings.set_target(target, cx),
                 Err(error) => settings.target_unresolved(open.as_deref(), &error, cx),

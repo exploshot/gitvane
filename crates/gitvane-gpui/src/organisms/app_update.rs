@@ -21,7 +21,9 @@ use crate::element_ids::{
     UPDATE_CHECK_ID, UPDATE_CHECK_ROW_SELECTOR, UPDATE_CLOSE_ID, UPDATE_COPY_PROFILE_ID,
     UPDATE_DIALOG_SELECTOR, UPDATE_NOTES_ID, UPDATE_PRIMARY_ID, UPDATE_SKIP_ID, update_channel_id,
 };
-use crate::molecules::{choice_segments, compact_toggle_row, settings_group, settings_row_frame};
+use crate::molecules::{
+    choice_segments, compact_toggle_row, explained_heading, settings_group, settings_row_frame,
+};
 use crate::theme;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,7 +66,8 @@ pub fn update_settings(state: UpdateSettings, on_action: &ActionHandler<UpdateAc
     let automatic = compact_toggle_row(
         UPDATE_AUTOMATIC_ID.to_owned(),
         copy::UPDATE_AUTOMATIC_LABEL.into(),
-        copy::UPDATE_AUTOMATIC_HELP.into(),
+        SharedString::default(),
+        &copy::ABOUT_UPDATE_AUTOMATIC,
         switch.into_any_element(),
     );
     let channels = choice_segments(
@@ -83,6 +86,7 @@ pub fn update_settings(state: UpdateSettings, on_action: &ActionHandler<UpdateAc
         UPDATE_CHANNEL_ROW_SELECTOR.to_owned(),
         copy::UPDATE_CHANNEL_LABEL.into(),
         channel_help.into(),
+        &copy::ABOUT_UPDATE_CHANNEL,
         div().flex_none().child(channels).into_any_element(),
     );
     let check = button(
@@ -94,7 +98,8 @@ pub fn update_settings(state: UpdateSettings, on_action: &ActionHandler<UpdateAc
     let check_row = settings_row_frame(
         UPDATE_CHECK_ROW_SELECTOR.to_owned(),
         [
-            section_title(copy::UPDATE_CHECK_LABEL).into_any_element(),
+            explained_heading(UPDATE_CHECK_ID, copy::UPDATE_CHECK_LABEL, &copy::ABOUT_UPDATE_CHECK)
+                .into_any_element(),
             muted_text(state.status).into_any_element(),
         ],
         [check.into_any_element()],
@@ -138,7 +143,10 @@ fn cli_link_row(link: CliLink, busy: bool, on_action: &ActionHandler<UpdateActio
         button(ButtonKind::Secondary, CLI_LINK_ACTION_ID, label, press).into_any_element()
     });
     let details = [
-        Some(section_title(copy::CLI_LINK_LABEL).into_any_element()),
+        Some(
+            explained_heading(CLI_LINK_ACTION_ID, copy::CLI_LINK_LABEL, &copy::ABOUT_CLI_LINK)
+                .into_any_element(),
+        ),
         Some(muted_text(status).into_any_element()),
         command.map(|command| mono_text(command, theme::palette().text).into_any_element()),
     ];

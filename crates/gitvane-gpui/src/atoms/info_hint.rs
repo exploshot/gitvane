@@ -50,16 +50,16 @@ struct HintState {
 #[derive(IntoElement)]
 pub struct InfoHint {
     id: SharedString,
-    title: &'static str,
+    title: SharedString,
     paragraphs: &'static [&'static str],
 }
 
 pub fn info_hint(
     id: impl Into<SharedString>,
-    title: &'static str,
+    title: impl Into<SharedString>,
     paragraphs: &'static [&'static str],
 ) -> InfoHint {
-    InfoHint { id: id.into(), title, paragraphs }
+    InfoHint { id: id.into(), title: title.into(), paragraphs }
 }
 
 impl RenderOnce for InfoHint {
@@ -107,7 +107,7 @@ impl RenderOnce for InfoHint {
                     cx.stop_propagation();
                 }
             });
-        let trigger = named(trigger, Role::Button, self.title)
+        let trigger = named(trigger, Role::Button, self.title.clone())
             .aria_description(SharedString::from(self.paragraphs.join(" ")));
         div().relative().flex_none().child(trigger).children(open.then(|| {
             let (on_hover, on_out) = (change.clone(), change);
@@ -129,7 +129,7 @@ impl RenderOnce for InfoHint {
                         }
                     })
                 })
-                .child(card_body(self.title, self.paragraphs));
+                .child(card_body(self.title.clone(), self.paragraphs));
             div()
                 .absolute()
                 .left_0()
@@ -139,7 +139,7 @@ impl RenderOnce for InfoHint {
     }
 }
 
-fn card_body(title: &'static str, paragraphs: &'static [&'static str]) -> Div {
+fn card_body(title: SharedString, paragraphs: &'static [&'static str]) -> Div {
     let palette = theme::palette();
     opaque_surface(SurfaceVariant::Island)
         .w(px(theme::INFO_CARD_WIDTH_PX))

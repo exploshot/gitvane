@@ -195,6 +195,8 @@ mod repository_offline_ready;
 mod repository_pull_requests;
 #[path = "../repository_settings.rs"]
 mod repository_settings;
+#[path = "../repository_settings_scroll.rs"]
+mod repository_settings_scroll;
 #[path = "../review_blame.rs"]
 mod review_blame;
 #[path = "../review_drafts_model.rs"]

@@ -244,6 +244,9 @@ pub const AGENT_ACCESS_DOCS_OPEN_FAILED: &str = "Could not open the page about a
 pub const AGENT_ACCESS_NOT_ALLOWED_LABEL: &str = "Not allowed";
 pub const AGENT_ACCESS_ON_THIS_COMPUTER_LABEL: &str = "On this computer";
 pub const AGENT_ACCESS_IN_MICRO_VM_LABEL: &str = "In a microVM";
+pub const AGENT_ACCESS_ON_THIS_COMPUTER_WARNING: &str = "The agent can do everything you can do.";
+pub const AGENT_ACCESS_IN_MICRO_VM_LINE: &str =
+    "In a small virtual machine, on a copy of the files.";
 pub const AGENT_ACCESS_HOST_TERMINAL_NOTE: &str =
     "An agent running on this computer can reach the built-in terminal.";
 
@@ -292,8 +295,6 @@ pub const AGENT_ACCESS_WAITING_FOR_CHOICE: &str =
     "Waiting for you to choose where agents may run in this repository";
 
 pub const AGENT_TOOLS_GROUP: &str = "GitVane tools for agents";
-pub const AGENT_TOOLS_DESCRIPTION: &str =
-    "Without a microVM these settings do not limit the agent.";
 pub const AGENT_TOOLS_MIXED: &str = "Mixed";
 pub const AGENT_TOOLS_SAVE_FAILED: &str = "Could not save what agents may do";
 pub const AGENT_TOOLS_LOAD_FAILED: &str = "Could not load what agents may do";
@@ -302,12 +303,11 @@ pub const AGENT_NOTES_LABEL: &str = "Add notes on code";
 pub const AGENT_TOOLS_ABOUT: &[&str] = &[
     "Sets what agents in this repository may do through GitVane, once agents are allowed here.",
     "A change counts for new runs. Running agents lose these tools until they start again.",
-    "Without a microVM the agent also has your own access to files; these settings do not limit it.",
     "Notes: an agent may add them once you have added one. It changes and removes only those of its own run.",
     "Notes carry the agent's name, members of a linked space see them, and only this computer can remove them.",
-    "An agent on this computer without a microVM can act as you, so it can edit notes even when this is off.",
 ];
-pub const AGENT_NOTES_HELP: &str = "Lets an agent add notes here; members of a linked space see them. Without a microVM it can write them even when off.";
+pub const AGENT_NOTES_HELP: &str =
+    "Lets an agent add notes here; members of a linked space see them.";
 
 pub fn agent_notes_choice(allowed: bool) -> &'static str {
     match allowed {

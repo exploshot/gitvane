@@ -42,6 +42,7 @@ fn page_icon(page: ManagedPage) -> IconName {
         ManagedPage::GuestImage => IconName::Server,
         ManagedPage::UserLayers => IconName::FolderDown,
         ManagedPage::EngineRemotes => IconName::GitBranch,
+        ManagedPage::RepositoryAccess => IconName::KeyRound,
         ManagedPage::Companion => IconName::Eye,
         ManagedPage::About => IconName::Database,
     }

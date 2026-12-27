@@ -272,6 +272,7 @@ impl SettingsView {
                     id.clone(),
                     permission.title.into(),
                     permission.line.into(),
+                    copy::capability_about(capability),
                     toggle(
                         SharedString::from(id),
                         allowed,

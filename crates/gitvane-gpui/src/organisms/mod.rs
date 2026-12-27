@@ -95,6 +95,7 @@ mod pull_request_states;
 mod release;
 mod release_start_modal;
 mod remote_worker_panel;
+mod repository_access;
 mod repository_commands;
 pub(crate) mod repository_pull_request_header;
 mod repository_pull_requests;
@@ -290,6 +291,7 @@ pub use pull_request_states::{
 pub use release::{ReleaseHandler, release_panel};
 pub use release_start_modal::release_start_modal;
 pub use remote_worker_panel::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
+pub use repository_access::{AccessListing, access_confirmation, repository_access_group};
 pub use repository_commands::{
     CommandHandler, CommandPanelState, MenuHandler, RemoteHandler, ToolbarHandler, ToolbarHandlers,
     ToolbarState, repository_toolbar_actions,

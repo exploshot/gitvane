@@ -360,6 +360,10 @@ impl ManagedBackend {
         AgentRunBackend::new(self.handle.clone(), Arc::clone(&self.store), self.engine.clone())
     }
 
+    pub fn engine(&self) -> Option<&RepositoryRuntime> {
+        self.engine.as_ref()
+    }
+
     pub fn with_engine(mut self, engine: RepositoryRuntime) -> Self {
         self.engine = Some(engine);
         self
@@ -1022,7 +1026,7 @@ impl ManagedBackend {
                     Ok(rows)
                 }
                 ManagedPage::TeamSpace => Ok(Vec::new()),
-                ManagedPage::AiHelp => Ok(Vec::new()),
+                ManagedPage::AiHelp | ManagedPage::RepositoryAccess => Ok(Vec::new()),
                 ManagedPage::ModelProviders => {
                     let root = model_providers::model_provider_profile_root(&data_dir);
                     let snapshot = model_providers::snapshot_with_probe(store, &root).await?;

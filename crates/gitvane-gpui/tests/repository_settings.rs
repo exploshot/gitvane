@@ -1,8 +1,8 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    CardTarget, PendingChange, RepositoryGrantRow, RepositoryHead, RepositorySettingsAction,
-    RepositorySettingsBody, RepositorySettingsContext, RepositorySettingsModel,
-    RepositorySettingsTab, RevokeRefusal,
+    CardTarget, OpenFolder, PendingChange, RepositoryGrantRow, RepositoryHead,
+    RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,
+    RepositorySettingsModel, RepositorySettingsTab, RevokeRefusal,
 };
 use shared_types::provider::{ProviderKind, ProviderRepository};
 use shared_types::repository_settings::{RepositorySettings, RepositorySettingsOperation};
@@ -34,7 +34,7 @@ fn context<'a>(
     remotes: &'a [RemoteEntry],
     head: RepositoryHead<'a>,
 ) -> RepositorySettingsContext<'a> {
-    RepositorySettingsContext { path: PATH, head, remotes }
+    RepositorySettingsContext { path: PATH, remote: false, head, remotes }
 }
 
 #[test]
@@ -57,19 +57,23 @@ fn access_grants(model: &RepositorySettingsModel) -> Option<Vec<RepositoryGrantR
     }
 }
 
+fn folder(path: &str) -> [OpenFolder; 1] {
+    [OpenFolder { path: path.to_owned(), common: None }]
+}
+
 #[test]
 fn revoke_asks_for_confirmation_and_refuses_open_or_stale_grants() {
     let mut model = RepositorySettingsModel::default();
     model.set_grants(grants()).expect("valid grants");
     assert_eq!(model.confirmation(), None);
-    assert_eq!(model.request_revoke("a", "/work/a"), Err(RevokeRefusal::OpenRepository));
-    assert_eq!(model.request_revoke("missing", PATH), Err(RevokeRefusal::Stale));
+    assert_eq!(model.request_revoke("a", &folder("/work/a")), Err(RevokeRefusal::OpenRepository));
+    assert_eq!(model.request_revoke("missing", &folder(PATH)), Err(RevokeRefusal::Stale));
     assert_eq!(model.confirmation(), None);
-    assert_eq!(model.request_revoke("b", PATH), Ok(()));
+    assert_eq!(model.request_revoke("b", &folder(PATH)), Ok(()));
     assert_eq!(model.confirmation().map(|text| text.subject), Some("/work/b".to_owned()));
     model.cancel_revoke();
     assert!(matches!(model.confirm_revoke(), Ok(None)));
-    assert_eq!(model.request_revoke("b", PATH), Ok(()));
+    assert_eq!(model.request_revoke("b", &folder(PATH)), Ok(()));
     assert_eq!(
         model.confirm_revoke().expect("pending"),
         Some(PendingChange::Revoke("b".to_owned()))

@@ -476,7 +476,7 @@ pub fn tracker_rows(trackers: &[TrackerConnection]) -> Vec<ManagedRow> {
 pub struct ModelLogin {
     pub account_id: String,
     pub tool: AccountToolKind,
-    pub connecting: bool,
+    pub new_account: bool,
     pub terminal_fallback: bool,
     pub sign_in_url: Option<String>,
     pub page_url: Option<String>,
@@ -614,7 +614,6 @@ fn login_actions(snapshot: &ModelProviderSnapshot, login: &ModelLogin) -> Vec<Ma
 
 fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile) -> ManagedRow {
     let name = copy::tool_name(tile.tool);
-    let connecting = logins.iter().find(|login| login.connecting);
     let antigravity = tile.tool == AccountToolKind::Antigravity;
     let available = cli_available(snapshot, tile.tool);
     let found = match available {
@@ -633,7 +632,7 @@ fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile
         None => copy::MODEL_CLI_CHECK_FAILED,
     }
     .to_owned();
-    let (state, actions) = match connecting {
+    let (state, actions) = match logins.first() {
         Some(login) if login.tool == tile.tool => {
             (login_line(snapshot, login), login_actions(snapshot, login))
         }
@@ -674,7 +673,7 @@ fn add_label(
 }
 
 fn joining(logins: &[ModelLogin], account: &ModelProviderAccount) -> bool {
-    logins.iter().any(|login| login.connecting && login.account_id == account.id)
+    logins.iter().any(|login| login.new_account && login.account_id == account.id)
 }
 
 fn key_row(snapshot: &ModelProviderSnapshot) -> ManagedRow {

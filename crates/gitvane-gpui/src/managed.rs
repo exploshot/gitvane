@@ -296,7 +296,7 @@ impl LoginBook {
 
     pub fn settle(
         &self,
-        tool: Option<AccountToolKind>,
+        started: Option<(AccountToolKind, bool)>,
         status: &ModelProviderLoginStatus,
     ) -> Result<()> {
         let Some(id) = status.account_id.as_ref() else {
@@ -304,20 +304,22 @@ impl LoginBook {
         };
         let mut logins = self.lock()?;
         let position = logins.iter().position(|login| &login.account_id == id);
-        match (position, tool, status.phase) {
+        match (position, started, status.phase) {
             (Some(position), _, ModelProviderLoginPhase::Running) => {
                 logins[position].terminal_fallback = status.terminal_fallback;
                 logins[position].sign_in_url.clone_from(&status.sign_in_url);
                 logins[position].page_url.clone_from(&status.page_url);
             }
-            (None, Some(tool), ModelProviderLoginPhase::Running) => logins.push(ModelLogin {
-                account_id: id.clone(),
-                tool,
-                connecting: true,
-                terminal_fallback: status.terminal_fallback,
-                sign_in_url: status.sign_in_url.clone(),
-                page_url: status.page_url.clone(),
-            }),
+            (None, Some((tool, new_account)), ModelProviderLoginPhase::Running) => {
+                logins.push(ModelLogin {
+                    account_id: id.clone(),
+                    tool,
+                    new_account,
+                    terminal_fallback: status.terminal_fallback,
+                    sign_in_url: status.sign_in_url.clone(),
+                    page_url: status.page_url.clone(),
+                })
+            }
             (Some(position), _, _) => {
                 logins.remove(position);
             }
@@ -712,9 +714,10 @@ impl ManagedBackend {
         let logins = Arc::clone(&self.logins);
         run_on(&self.handle, async move {
             let helper = std::env::current_exe().map_err(|_| Error::ModelProviderLoginFailed)?;
+            let new_account = existing.is_none();
             let status =
                 model_providers::begin_login(store, &root, tool, existing, &helper).await?;
-            logins.settle(Some(tool), &status)?;
+            logins.settle(Some((tool, new_account)), &status)?;
             Ok(status)
         })
     }

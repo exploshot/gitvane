@@ -1,9 +1,9 @@
 use crate::common;
 
 use common::scratch_repo_path;
-use git_engine::{get_diff, get_diff_file_stats};
+use git_engine::{get_diff, get_diff_file_stats, read_uasset_summary};
 use sha2::{Digest, Sha256};
-use shared_types::{DiffFileStats, DiffFileStatus, DiffTarget, LfsBlobStatus};
+use shared_types::{DiffFileStats, DiffFileStatus, DiffTarget, LfsBlobStatus, UassetSummaryRead};
 
 const TRACKED: &str = "asset.bin";
 
@@ -164,4 +164,30 @@ fn a_folder_diff_leaves_out_an_only_smudged_lfs_file() {
 
     let paths: Vec<_> = files.iter().filter_map(|file| file.new_path.as_deref()).collect();
     assert_eq!(paths, ["folder/edited.txt"]);
+}
+
+fn uasset_contents_are_read(fixture: &Fixture, path: &str, target: DiffTarget) {
+    let files = get_diff(fixture.path(), &target).unwrap();
+    let file = files.iter().find(|file| file.new_path.as_deref() == Some(path)).unwrap();
+    let read = read_uasset_summary(fixture.path(), file.new_blob.as_ref().unwrap());
+    assert!(matches!(read, Ok(UassetSummaryRead::NotAPackage)), "{path} {target:?}: {read:?}");
+}
+
+#[test]
+fn an_lfs_tracked_uasset_is_read_untracked_modified_and_staged() {
+    let fixture = Fixture::new("diff-lfs-uasset", b"the first content of the asset");
+    let repo = git2::Repository::open(&fixture.directory).unwrap();
+    std::fs::write(
+        fixture.directory.join(".gitattributes"),
+        "*.uasset filter=lfs diff=lfs merge=lfs -text\n",
+    )
+    .unwrap();
+    test_support::commit_file_at(&repo, "tracked.uasset", &pointer_text(b"committed content"));
+    std::fs::write(fixture.directory.join("tracked.uasset"), b"edited content").unwrap();
+    std::fs::write(fixture.directory.join("new.uasset"), b"untracked content").unwrap();
+    uasset_contents_are_read(&fixture, "new.uasset", DiffTarget::WorkdirToIndex);
+    uasset_contents_are_read(&fixture, "tracked.uasset", DiffTarget::WorkdirToIndex);
+
+    git_engine::stage_file(fixture.path(), "tracked.uasset").unwrap();
+    uasset_contents_are_read(&fixture, "tracked.uasset", DiffTarget::IndexToHead);
 }

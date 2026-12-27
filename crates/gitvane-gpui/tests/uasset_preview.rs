@@ -45,7 +45,7 @@ fn patch_i32(buf: &mut [u8], at: usize, value: i32) {
     buf[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
 
-fn build_package(thumbnail_height: i32) -> Vec<u8> {
+pub(crate) fn build_package(thumbnail_height: i32) -> Vec<u8> {
     let mut header = Vec::new();
     write_u32(&mut header, 0x9E2A_83C1);
     write_i32(&mut header, -8);

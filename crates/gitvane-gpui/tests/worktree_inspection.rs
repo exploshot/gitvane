@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, WORKING_TITLE_SELECTOR, uncommitted_row_selector,
-    working_row_selector,
+    DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, UASSET_TABLE_SELECTOR, WORKING_TITLE_SELECTOR,
+    uncommitted_row_selector, working_row_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
@@ -21,6 +21,7 @@ use tokio::runtime::Runtime;
 use crate::click_support;
 use crate::git_fixture::git;
 use crate::support;
+use crate::uasset_preview::build_package;
 
 const POLLS: usize = 400;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
@@ -457,4 +458,34 @@ fn a_merge_that_waits_for_the_person_is_no_running_job_and_names_its_repository(
     assert!(current.starts_with(copy::OPERATION_MERGE), "{current}");
     assert!(current.ends_with("repository"), "{current}");
     assert!(!running, "the waiting merge spins as a running job");
+}
+
+const UNTRACKED_ASSET: &str = "asset.uasset";
+
+fn an_untracked_asset_of_the_linked_worktree_previews(main_content: Option<&[u8]>) {
+    let fixture = fixture();
+    for file in TRACKED_FILES {
+        fs::write(fixture.linked.join(file), "one\n").expect("restored file");
+    }
+    fs::write(fixture.linked.join(UNTRACKED_ASSET), build_package(4)).expect("asset");
+    if let Some(content) = main_content {
+        fs::write(fixture.main.join(UNTRACKED_ASSET), content).expect("main asset");
+    }
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &fixture);
+    mounted.wait_for(&linked_row(&fixture));
+    mounted.click(&linked_row(&fixture));
+    mounted.wait_for(&working_row_selector(0));
+    mounted.click(&working_row_selector(0));
+    mounted.wait_for(UASSET_TABLE_SELECTOR);
+}
+
+#[test]
+fn an_asset_that_only_the_linked_worktree_has_previews() {
+    an_untracked_asset_of_the_linked_worktree_previews(None);
+}
+
+#[test]
+fn an_asset_is_read_from_the_linked_worktree_not_the_main_checkout() {
+    an_untracked_asset_of_the_linked_worktree_previews(Some(b"another file of the same name"));
 }

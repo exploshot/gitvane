@@ -1,5 +1,19 @@
 use super::*;
 
+pub(super) struct DiffReading {
+    pub(super) checkout: PathBuf,
+    pub(super) files: RuntimeFuture<Vec<DiffFile>>,
+}
+
+impl DiffReading {
+    pub(super) fn new(
+        checkout: PathBuf,
+        read: impl FnOnce(PathBuf) -> RuntimeFuture<Vec<DiffFile>>,
+    ) -> Self {
+        Self { files: read(checkout.clone()), checkout }
+    }
+}
+
 impl RepositoryView {
     pub(super) fn load_detail(&mut self, sha: &str, cx: &mut Context<Self>) {
         let Some((node, _)) = self.graph.detail(sha) else {
@@ -180,9 +194,9 @@ impl RepositoryView {
         if self.diff.mode() == DiffMode::File && self.revision_file().is_some() {
             self.load_file_view(path.clone(), sha.clone(), cx);
         }
-        let loading =
+        let reading =
             self.scoped_diff(self.path.clone(), commit_diff_target(&sha, &parents), Some(path));
-        self.load_diff_with(&short, loading, DiffSlot::History, cx);
+        self.load_diff_with(&short, reading, DiffSlot::History, cx);
     }
 
     pub(super) fn revision_file(&self) -> Option<(String, String)> {
@@ -280,16 +294,17 @@ impl RepositoryView {
     pub(super) fn load_diff_with(
         &mut self,
         subject: &str,
-        loading: RuntimeFuture<Vec<DiffFile>>,
+        reading: DiffReading,
         slot: DiffSlot,
         cx: &mut Context<Self>,
     ) {
         let generation = self.slot_diff_mut(slot).begin(subject);
+        self.slot_diff_mut(slot).bind_checkout(reading.checkout);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         self.spawn_single_flight(
             LoadKind::Diff { review: slot == DiffSlot::Review },
             copy::JOB_LOADING_DIFF,
-            loading,
+            reading.files,
             cx,
             move |view, outcome, cx| view.apply_diff(generation, outcome, slot, cx),
         );
@@ -345,9 +360,11 @@ impl RepositoryView {
         if !self.detail_sources_dependencies(slot) {
             self.load_dependencies(slot, cx);
         }
-        let generation = self.slot_diff(slot).generation();
-        self.load_images(self.path.clone(), generation, slot, cx);
-        self.load_uassets(self.path.clone(), generation, slot, cx);
+        if let Some(checkout) = self.media_path(slot) {
+            let generation = self.slot_diff(slot).generation();
+            self.load_images(checkout.clone(), generation, slot, cx);
+            self.load_uassets(checkout, generation, slot, cx);
+        }
         self.load_sources(slot, cx);
         if slot != DiffSlot::History {
             self.refresh_review_coupling(cx);
@@ -384,7 +401,12 @@ impl RepositoryView {
     }
 
     fn load_context(&mut self, load: ContextLoad, cx: &mut Context<Self>) {
-        let loading = self.runtime.diff_context(self.shown_path(), load.request.clone());
+        let Some(checkout) = self.media_path(self.shown_slot()) else {
+            let error = Error::Validation { reason: copy::DIFF_CONTEXT_FAILED.to_owned() };
+            self.apply_context(&load, Err(error), cx);
+            return;
+        };
+        let loading = self.runtime.diff_context(checkout, load.request.clone());
         self.spawn_tracked(copy::JOB_LOADING_CONTEXT, loading, cx, move |view, outcome, cx| {
             view.apply_context(&load, outcome, cx)
         });
@@ -403,11 +425,14 @@ impl RepositoryView {
     }
 
     fn load_sources(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
+        let Some(checkout) = self.media_path(slot) else {
+            return;
+        };
         let requests = self.slot_diff_mut(slot).source_requests();
         if requests.is_empty() {
             return;
         }
-        let loading = self.runtime.diff_sources(self.shown_path(), requests);
+        let loading = self.runtime.diff_sources(checkout, requests);
         self.spawn_single_flight(
             LoadKind::Highlight { review: slot == DiffSlot::Review },
             copy::JOB_LOADING_HIGHLIGHTING,
@@ -619,28 +644,30 @@ impl RepositoryView {
     }
 
     fn reload_working_diff(&mut self, side: WorkingGroup, cx: &mut Context<Self>) {
-        let loading = self.scoped_working_diff(side);
-        self.refresh_diff(copy::JOB_LOADING_WORKING_DIFF, loading, DiffSlot::History, cx);
+        let reading = self.scoped_working_diff(side);
+        self.refresh_diff(copy::JOB_LOADING_WORKING_DIFF, reading, DiffSlot::History, cx);
     }
 
     fn refresh_diff(
         &mut self,
         label: &'static str,
-        loading: RuntimeFuture<Vec<DiffFile>>,
+        reading: DiffReading,
         slot: DiffSlot,
         cx: &mut Context<Self>,
     ) {
+        let DiffReading { checkout, files } = reading;
         let generation = self.slot_diff(slot).generation();
         self.spawn_single_flight(
             LoadKind::Diff { review: slot == DiffSlot::Review },
             label,
-            loading,
+            files,
             cx,
             move |view, outcome, cx| {
                 let width = flow_width_px(&view.diff_scroll);
                 let before = view.slot_diff(slot).row_heights(width);
                 match view.slot_diff_mut(slot).refresh(generation, outcome) {
                     DiffEffect::Applied => {
+                        view.slot_diff_mut(slot).bind_checkout(checkout);
                         if slot == view.shown_slot() {
                             let after = view.slot_diff(slot).row_heights(width);
                             keep_top(&view.diff_scroll, &before, &after);
@@ -650,7 +677,10 @@ impl RepositoryView {
                     DiffEffect::Failed(detail) => {
                         push_note(&view.messages, copy::DIFF_LOAD_FAILED, Some(detail), cx)
                     }
-                    DiffEffect::Stale | DiffEffect::Unchanged | DiffEffect::TooLarge => {}
+                    DiffEffect::Unchanged | DiffEffect::TooLarge => {
+                        view.slot_diff_mut(slot).bind_checkout(checkout)
+                    }
+                    DiffEffect::Stale => {}
                 }
                 cx.notify();
             },
@@ -659,12 +689,14 @@ impl RepositoryView {
 
     pub(super) fn reload_shown_diff(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
         let range = self.range_files().zip(self.compare_file);
-        let loading = if slot == DiffSlot::Review {
+        let reading = if slot == DiffSlot::Review {
             let Some(record) = self.local_review.record().cloned() else { return };
-            self.runtime.local_review_diff(self.path.clone(), record)
+            DiffReading::new(self.path.clone(), |path| self.runtime.local_review_diff(path, record))
         } else if let Some((target, file)) = range.and_then(|(range, at)| range.request(at)) {
             let ignore_whitespace = self.diff.ignore_whitespace();
-            self.runtime.file_diff(self.path.clone(), target, file, ignore_whitespace)
+            DiffReading::new(self.path.clone(), |path| {
+                self.runtime.file_diff(path, target, file, ignore_whitespace)
+            })
         } else if self.comparing() {
             let Some(compare) =
                 self.shown_compare.as_ref().and_then(|shown| shown.workdir.as_ref())
@@ -673,7 +705,9 @@ impl RepositoryView {
             };
             self.workdir_compare_diff(compare)
         } else if let Some(preview) = &self.shown_stash {
-            self.runtime.working_diff(self.path.clone(), preview.target())
+            DiffReading::new(self.path.clone(), |path| {
+                self.runtime.working_diff(path, preview.target())
+            })
         } else if let Some(side) = self.working_side.filter(|_| self.diff.reloads_in_place()) {
             self.scoped_working_diff(side)
         } else {
@@ -682,7 +716,7 @@ impl RepositoryView {
             let target = commit_diff_target(&sha, &node.parents);
             self.scoped_diff(self.path.clone(), target, Some(path))
         };
-        self.refresh_diff(copy::JOB_LOADING_DIFF, loading, slot, cx);
+        self.refresh_diff(copy::JOB_LOADING_DIFF, reading, slot, cx);
     }
 }
 
@@ -697,8 +731,8 @@ impl DiffMediaHost for RepositoryView {
         self.slot_diff_mut(slot)
     }
 
-    fn media_path(&self) -> Option<PathBuf> {
-        Some(self.path.clone())
+    fn media_path(&self, slot: DiffSlot) -> Option<PathBuf> {
+        self.slot_diff(slot).checkout().map(Path::to_path_buf)
     }
 
     fn media_services(

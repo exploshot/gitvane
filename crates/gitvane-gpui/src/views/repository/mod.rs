@@ -194,6 +194,7 @@ mod commit_suggestion;
 mod comparison;
 mod context_menu;
 mod diff_loading;
+use diff_loading::DiffReading;
 mod graph_navigation;
 mod loading;
 mod pane_layout;

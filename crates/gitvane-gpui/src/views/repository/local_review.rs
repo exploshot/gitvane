@@ -9,7 +9,7 @@ use shared_types::LocalPullRequestId;
 use workspace_runtime::agent_author::PullRequestRef;
 use workspace_runtime::agent_bus::ReviewBridgeOutcome;
 
-use super::{DiffSlot, RepositoryEvent, RepositoryState, RepositoryView};
+use super::{DiffReading, DiffSlot, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::split_gutter;
 use crate::copy;
 use crate::element_ids::{
@@ -110,8 +110,10 @@ impl RepositoryView {
         self.dependencies_mut(DiffSlot::Review)
             .set_commit(record.head_oid.as_str(), &[record.base_oid.as_str().to_owned()]);
         let subject = record.title.clone();
-        let loading = self.runtime.local_review_diff(self.path.clone(), record);
-        self.load_diff_with(&subject, loading, DiffSlot::Review, cx);
+        let reading = DiffReading::new(self.path.clone(), |path| {
+            self.runtime.local_review_diff(path, record)
+        });
+        self.load_diff_with(&subject, reading, DiffSlot::Review, cx);
     }
 
     fn select_local_review_file(&mut self, index: usize, cx: &mut Context<Self>) {

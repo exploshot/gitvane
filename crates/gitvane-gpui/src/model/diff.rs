@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
@@ -12,7 +13,7 @@ use shared_types::provider::ProviderThreadAnchor;
 use shared_types::{
     DiffBlob, DiffContextRequest, DiffEncoding, DiffFile, DiffFileStatus, DiffHunk, DiffLine,
     DiffLineOrigin, DiffSide, DiffTarget, HunkLineSelection, HunkSelection, ImageBlobRead,
-    LfsBlobStatus, LfsPreviewUse, UassetSummaryRead,
+    LfsBlobStatus, LfsPreviewUse, UassetAbsence, UassetSummaryRead,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -498,18 +499,37 @@ pub fn image_preview(read: ImageBlobRead, drawing: bool, renderer: SvgRenderer) 
     }
 }
 
-pub fn uasset_notice_line(notice: &UassetSummaryRead) -> &'static str {
-    match notice {
+pub fn uasset_notice_line(notice: &UassetSummaryRead) -> SharedString {
+    let line = match notice {
+        UassetSummaryRead::UnsupportedVersion {
+            legacy_file_version,
+            object_version,
+            object_version_ue5,
+        } => {
+            return copy::uasset_unsupported_version(
+                *legacy_file_version,
+                *object_version,
+                *object_version_ue5,
+            )
+            .into();
+        }
+        UassetSummaryRead::Unavailable { reason } => match reason {
+            UassetAbsence::Missing => copy::UASSET_FILE_MISSING,
+            UassetAbsence::NotRegularFile => copy::UASSET_NOT_A_FILE,
+            UassetAbsence::ObjectMissing => copy::UASSET_OBJECT_MISSING,
+            UassetAbsence::Unreadable => copy::UASSET_UNREADABLE,
+            UassetAbsence::ReadFailed => copy::UASSET_ABSENT,
+        },
         UassetSummaryRead::NotAPackage => copy::UASSET_NOT_A_PACKAGE,
-        UassetSummaryRead::UnsupportedVersion => copy::UASSET_UNSUPPORTED_VERSION,
         UassetSummaryRead::Unversioned => copy::UASSET_UNVERSIONED,
         UassetSummaryRead::Cooked => copy::UASSET_COOKED,
         UassetSummaryRead::Malformed => copy::UASSET_MALFORMED,
         UassetSummaryRead::TooLarge { .. } => copy::UASSET_TOO_LARGE,
         UassetSummaryRead::LfsNotDownloaded { .. } => copy::IMAGE_LFS_NOT_DOWNLOADED,
         UassetSummaryRead::LfsDamaged { .. } => copy::IMAGE_LFS_DAMAGED,
-        UassetSummaryRead::Ready { .. } | UassetSummaryRead::Unavailable => copy::UASSET_ABSENT,
-    }
+        UassetSummaryRead::Ready { .. } => copy::UASSET_ABSENT,
+    };
+    line.into()
 }
 
 #[derive(Clone)]
@@ -770,11 +790,11 @@ fn uasset_key(blob: &DiffBlob) -> Option<&String> {
 fn apply_blob_preview<T, P, K>(
     gate: (&LoadGate, u64),
     store: &mut HashMap<K, P>,
-    (key, name): (&K, &str),
+    key: &K,
     outcome: Result<T>,
     convert: impl FnOnce(T) -> (P, Option<Error>),
     unavailable: P,
-    is_unavailable: impl FnOnce(&P) -> bool,
+    absence: impl FnOnce(&P) -> Option<String>,
 ) -> DiffEffect
 where
     K: Clone + Eq + std::hash::Hash,
@@ -785,12 +805,11 @@ where
     match outcome {
         Ok(read) => {
             let (preview, unreadable) = convert(read);
-            let failed = is_unavailable(&preview);
+            let failed = absence(&preview);
             store.insert(key.clone(), preview);
             match unreadable {
                 Some(error) => DiffEffect::Failed(error.to_string()),
-                None if failed => DiffEffect::Failed(name.to_owned()),
-                None => DiffEffect::Applied,
+                None => failed.map_or(DiffEffect::Applied, DiffEffect::Failed),
             }
         }
         Err(error) => {
@@ -1127,6 +1146,7 @@ pub struct DiffModel {
     downloading_lfs: HashSet<String>,
     wanted: Arc<()>,
     subject: Option<String>,
+    checkout: Option<PathBuf>,
     chosen: HashMap<(usize, usize), BTreeSet<u32>>,
     folded: BTreeSet<(usize, usize)>,
     whole_lines: BTreeSet<(usize, bool, Option<u32>)>,
@@ -1168,6 +1188,7 @@ impl Default for DiffModel {
             downloading_lfs: HashSet::new(),
             wanted: Arc::default(),
             subject: None,
+            checkout: None,
             chosen: HashMap::new(),
             folded: BTreeSet::new(),
             whole_lines: BTreeSet::new(),
@@ -1394,6 +1415,14 @@ impl DiffModel {
         generation
     }
 
+    pub fn bind_checkout(&mut self, checkout: PathBuf) {
+        self.checkout = Some(checkout);
+    }
+
+    pub fn checkout(&self) -> Option<&Path> {
+        self.checkout.as_deref()
+    }
+
     pub fn reset(&mut self) {
         self.tokens.clear();
         self.clear(DiffStatus::Idle);
@@ -1410,6 +1439,7 @@ impl DiffModel {
     fn clear(&mut self, status: DiffStatus) -> u64 {
         self.status = status;
         self.subject = None;
+        self.checkout = None;
         self.focus = None;
         self.loaded.clear();
         self.files.clear();
@@ -1589,11 +1619,14 @@ impl DiffModel {
         apply_blob_preview(
             (&self.gate, generation),
             &mut self.images,
-            (picture, &picture.oid),
+            picture,
             outcome,
             |read| read,
             ImagePreview::Notice(ImageNotice::Unavailable),
-            |preview| matches!(preview, ImagePreview::Notice(ImageNotice::Unavailable)),
+            |preview| {
+                matches!(preview, ImagePreview::Notice(ImageNotice::Unavailable))
+                    .then(|| picture.oid.clone())
+            },
         )
     }
 
@@ -1611,11 +1644,18 @@ impl DiffModel {
         apply_blob_preview(
             (&self.gate, generation),
             &mut self.uassets,
-            (&oid.to_owned(), oid),
+            &oid.to_owned(),
             outcome,
             |read| uasset_preview(read, renderer),
-            UassetPreview::Notice(UassetSummaryRead::Unavailable),
-            |preview| matches!(preview, UassetPreview::Notice(UassetSummaryRead::Unavailable)),
+            UassetPreview::Notice(UassetSummaryRead::Unavailable {
+                reason: UassetAbsence::ReadFailed,
+            }),
+            |preview| match preview {
+                UassetPreview::Notice(notice @ UassetSummaryRead::Unavailable { .. }) => {
+                    Some(format!("{oid}: {}", uasset_notice_line(notice)))
+                }
+                _ => None,
+            },
         )
     }
 

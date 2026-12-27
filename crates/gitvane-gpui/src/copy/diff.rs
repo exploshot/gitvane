@@ -76,9 +76,13 @@ pub fn lfs_download_too_large_label(bytes: u64) -> String {
 }
 pub const JOB_LOADING_UASSET: &str = "Loading Unreal asset";
 pub const UASSET_LOAD_FAILED: &str = "Could not load the Unreal asset";
-pub const UASSET_ABSENT: &str = "No preview";
+pub const UASSET_ABSENT: &str = "There is no preview for this file";
+pub const UASSET_FILE_MISSING: &str = "This file is no longer in the working tree";
+pub const UASSET_NOT_A_FILE: &str = "This path is not a regular file";
+pub const UASSET_OBJECT_MISSING: &str =
+    "The stored contents of this file are not in the repository";
+pub const UASSET_UNREADABLE: &str = "This file cannot be read on this computer";
 pub const UASSET_NOT_A_PACKAGE: &str = "Not an Unreal package";
-pub const UASSET_UNSUPPORTED_VERSION: &str = "Unsupported package version";
 pub const UASSET_UNVERSIONED: &str = "Unversioned package, not previewed";
 pub const UASSET_COOKED: &str = "Cooked package, not previewed";
 pub const UASSET_MALFORMED: &str = "Could not read this Unreal package";
@@ -248,4 +252,11 @@ pub fn lfs_consent_body(host: &str, storage: bool) -> String {
             "The repository names {host} for large files. GitVane will send that server the ID and size of this file. No sign-in is sent, including any sign-in stored for that host."
         )
     }
+}
+
+pub fn uasset_unsupported_version(legacy: i32, object: i32, object_ue5: i32) -> String {
+    format!(
+        "This Unreal version is not supported yet (file version {legacy}, UE4 {object}, UE5 \
+         {object_ue5})"
+    )
 }

@@ -96,7 +96,7 @@ impl RenderOnce for UassetCompare {
         let body = match (before_ready, after_ready) {
             (None, None) => {
                 let notice = after_notice.or(before_notice);
-                let line = notice.map_or(copy::UASSET_ABSENT, uasset_notice_line);
+                let line = notice.map_or_else(|| copy::UASSET_ABSENT.into(), uasset_notice_line);
                 let before_lfs = self.before_lfs.map(|state| {
                     lfs_download_row(lfs_download_id(&format!("{}-before", self.key)), state)
                 });

@@ -1,9 +1,11 @@
 use std::collections::BTreeSet;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use git2::{ErrorCode, ObjectType, Oid};
+use git2::{ErrorCode, ObjectType};
 use shared_errors::Error;
 use shared_types::{
-    DiffBlob, UassetPackageSummary, UassetSummaryRead, UassetThumbnail, WorkingBlob,
+    DiffBlob, UassetAbsence, UassetPackageSummary, UassetSummaryRead, UassetThumbnail, WorkingBlob,
+    WorkingFileUnavailable,
 };
 
 use crate::repository::{git_err, open_repository};
@@ -12,7 +14,9 @@ use crate::validation::validated_oid;
 pub const MAX_UASSET_BLOB_BYTES: usize = 16 * 1024 * 1024;
 
 const UASSET_MAGIC: u32 = 0x9E2A_83C1;
-const MIN_SUPPORTED_LEGACY_FILE_VERSION: i32 = -8;
+const NEWEST_KNOWN_LEGACY_FILE_VERSION: i32 = -9;
+const NEWEST_KNOWN_OBJECT_VERSION: i32 = 522;
+const NEWEST_KNOWN_OBJECT_VERSION_UE5: i32 = 1018;
 const MAX_SUPPORTED_LEGACY_FILE_VERSION: i32 = -6;
 const PKG_COOKED: u32 = 0x0000_0200;
 const PKG_FILTER_EDITOR_ONLY: u32 = 0x8000_0000;
@@ -151,10 +155,48 @@ struct ImportEntry {
     is_top_level: bool,
 }
 
+#[derive(Clone, Copy)]
+struct Versions {
+    legacy_file: i32,
+    object: i32,
+    object_ue5: i32,
+}
+
+impl Versions {
+    fn read(cursor: &mut Cursor<'_>) -> Option<Self> {
+        let legacy_file = cursor.read_i32()?;
+        cursor.read_i32()?;
+        let object = cursor.read_i32()?;
+        let object_ue5 =
+            if legacy_file <= -8 && object > 0 { cursor.read_i32()?.max(0) } else { 0 };
+        Some(Self { legacy_file, object, object_ue5 })
+    }
+
+    fn newer_than_known(self) -> bool {
+        self.legacy_file < NEWEST_KNOWN_LEGACY_FILE_VERSION
+            || self.object > NEWEST_KNOWN_OBJECT_VERSION
+            || self.object_ue5 > NEWEST_KNOWN_OBJECT_VERSION_UE5
+    }
+
+    fn unsupported(self) -> UassetSummaryRead {
+        UassetSummaryRead::UnsupportedVersion {
+            legacy_file_version: self.legacy_file,
+            object_version: self.object,
+            object_version_ue5: self.object_ue5,
+        }
+    }
+}
+
 pub(crate) fn uasset_summary_from_bytes(bytes: &[u8]) -> UassetSummaryRead {
     match parse_summary(bytes) {
         Some(outcome) => outcome,
-        None => UassetSummaryRead::Malformed,
+        None => {
+            let mut cursor = Cursor::new(bytes);
+            match cursor.read_u32().and_then(|_| Versions::read(&mut cursor)) {
+                Some(versions) if versions.newer_than_known() => versions.unsupported(),
+                _ => UassetSummaryRead::Malformed,
+            }
+        }
     }
 }
 
@@ -163,26 +205,18 @@ fn parse_summary(bytes: &[u8]) -> Option<UassetSummaryRead> {
     if cursor.read_u32()? != UASSET_MAGIC {
         return Some(UassetSummaryRead::NotAPackage);
     }
-    let legacy_file_version = cursor.read_i32()?;
-    if !(MIN_SUPPORTED_LEGACY_FILE_VERSION..=MAX_SUPPORTED_LEGACY_FILE_VERSION)
-        .contains(&legacy_file_version)
-    {
-        return Some(UassetSummaryRead::UnsupportedVersion);
+    let versions = Versions::read(&mut cursor)?;
+    if versions.legacy_file > MAX_SUPPORTED_LEGACY_FILE_VERSION {
+        return Some(versions.unsupported());
     }
-    cursor.read_i32()?;
-    let object_version = cursor.read_i32()?;
+    let object_version = versions.object;
     if object_version <= 0 {
         return Some(UassetSummaryRead::Unversioned);
     }
     if object_version < MIN_SUPPORTED_OBJECT_VERSION {
-        return Some(UassetSummaryRead::UnsupportedVersion);
+        return Some(versions.unsupported());
     }
-    let object_version_ue5 = if legacy_file_version <= -8 {
-        let value = cursor.read_i32()?;
-        if value > 0 { value } else { 0 }
-    } else {
-        0
-    };
+    let object_version_ue5 = versions.object_ue5;
     cursor.read_i32()?;
     if object_version_ue5 >= OBJECT_VERSION_UE5_PACKAGE_SAVED_HASH {
         cursor.take(SAVED_HASH_BYTES)?;
@@ -421,20 +455,33 @@ pub(crate) fn is_uasset_path(path: &[u8]) -> bool {
     crate::image_blob::path_has_extension(path, &[b"uasset"])
 }
 
+fn absence(reason: WorkingFileUnavailable) -> UassetAbsence {
+    match reason {
+        WorkingFileUnavailable::Missing => UassetAbsence::Missing,
+        WorkingFileUnavailable::NotRegularFile => UassetAbsence::NotRegularFile,
+        WorkingFileUnavailable::Binary
+        | WorkingFileUnavailable::NotUtf8
+        | WorkingFileUnavailable::TooLarge
+        | WorkingFileUnavailable::UnsupportedPlatform => UassetAbsence::Unreadable,
+    }
+}
+
+fn since_epoch(moment: SystemTime) -> Option<(i64, i64)> {
+    let elapsed = moment.duration_since(UNIX_EPOCH).ok()?;
+    Some((i64::try_from(elapsed.as_secs()).ok()?, i64::from(elapsed.subsec_nanos())))
+}
+
 pub fn read_uasset_summary(repo_path: &str, source: &DiffBlob) -> Result<UassetSummaryRead, Error> {
     let repo = open_repository(repo_path)?;
-    if let Some(WorkingBlob { path, .. }) = &source.working {
+    if let Some(WorkingBlob { path, modified }) = &source.working {
         return match crate::working_file::inspect_working_blob_at(
             &crate::working_file::working_root(&repo)?,
             path,
             MAX_UASSET_BLOB_BYTES,
         )? {
             crate::working_file::WorkingImageInspection::Ready(inspection) => {
-                let current =
-                    Oid::hash_object_ext(ObjectType::Blob, &inspection.bytes, repo.object_format())
-                        .map_err(|error| git_err(UASSET_READ_OPERATION, error))?;
                 if inspection.bytes.len() as u64 != source.bytes
-                    || source.oid.as_ref().is_some_and(|oid| *oid != current.to_string())
+                    || since_epoch(inspection.modified) != Some(*modified)
                 {
                     return Err(Error::WorkingFileStale { path: path.clone() });
                 }
@@ -443,20 +490,21 @@ pub fn read_uasset_summary(repo_path: &str, source: &DiffBlob) -> Result<UassetS
             crate::working_file::WorkingImageInspection::TooLarge { size } => {
                 Ok(UassetSummaryRead::TooLarge { size })
             }
-            crate::working_file::WorkingImageInspection::Unavailable(_) => {
-                Ok(UassetSummaryRead::Unavailable)
+            crate::working_file::WorkingImageInspection::Unavailable(reason) => {
+                Ok(UassetSummaryRead::Unavailable { reason: absence(reason) })
             }
         };
     }
+    let missing = UassetSummaryRead::Unavailable { reason: UassetAbsence::ObjectMissing };
     let Some(oid) = &source.oid else {
-        return Ok(UassetSummaryRead::Unavailable);
+        return Ok(missing);
     };
     let oid = validated_oid(oid)?;
     let odb = repo.odb().map_err(|error| git_err(UASSET_READ_OPERATION, error))?;
     let (size, kind) = match odb.read_header(oid) {
         Ok(header) => header,
         Err(error) if error.code() == ErrorCode::NotFound => {
-            return Ok(UassetSummaryRead::Unavailable);
+            return Ok(missing);
         }
         Err(error) => return Err(git_err(UASSET_HEADER_OPERATION, error)),
     };

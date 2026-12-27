@@ -215,7 +215,7 @@ impl RepositoryView {
         }
     }
 
-    pub(super) fn scoped_working_diff(&self, side: WorkingGroup) -> RuntimeFuture<Vec<DiffFile>> {
+    pub(super) fn scoped_working_diff(&self, side: WorkingGroup) -> DiffReading {
         let selected = self.shown().selected_path().or_else(|| self.diff.focused_path());
         self.scoped_diff(self.shown_path(), side.diff_target(), selected.map(str::to_owned))
     }
@@ -225,11 +225,13 @@ impl RepositoryView {
         path: PathBuf,
         target: DiffTarget,
         file: Option<String>,
-    ) -> RuntimeFuture<Vec<DiffFile>> {
+    ) -> DiffReading {
         let live = matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead);
         let ignore_whitespace = self.diff.ignore_whitespace() && !live;
         let read = diff_read(self.diff.scope(), file);
-        self.runtime.scoped_diff(path, target, read, ignore_whitespace)
+        DiffReading::new(path, |path| {
+            self.runtime.scoped_diff(path, target, read, ignore_whitespace)
+        })
     }
 
     pub fn set_diff_scope(&mut self, scope: DiffScope, cx: &mut Context<Self>) {
@@ -261,11 +263,12 @@ impl RepositoryView {
         self.enter_working_side(side);
         let generation = self.diff.begin(copy::WORKING_DIFF_SUBJECT);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
-        let loading = self.scoped_working_diff(side);
+        let reading = self.scoped_working_diff(side);
+        self.diff.bind_checkout(reading.checkout);
         self.spawn_single_flight(
             LoadKind::Diff { review: false },
             copy::JOB_LOADING_WORKING_DIFF,
-            loading,
+            reading.files,
             cx,
             move |view, outcome, cx| view.apply_diff(generation, outcome, DiffSlot::History, cx),
         );

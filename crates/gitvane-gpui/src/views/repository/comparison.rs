@@ -380,13 +380,11 @@ impl RepositoryView {
                 return;
             };
             self.compare_file = Some(index);
-            let loading = self.runtime.file_diff(
-                self.path.clone(),
-                target,
-                file,
-                self.diff.ignore_whitespace(),
-            );
-            self.load_diff_with(&subject, loading, DiffSlot::History, cx);
+            let ignore_whitespace = self.diff.ignore_whitespace();
+            let reading = DiffReading::new(self.path.clone(), |path| {
+                self.runtime.file_diff(path, target, file, ignore_whitespace)
+            });
+            self.load_diff_with(&subject, reading, DiffSlot::History, cx);
             self.select_dependency_file();
             cx.notify();
             return;

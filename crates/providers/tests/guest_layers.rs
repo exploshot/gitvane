@@ -450,9 +450,13 @@ async fn private_registry_fetch_uses_the_first_account_that_may_read() {
             .tls_danger_accept_invalid_certs(true)
             .timeout(SERVER_WAIT)
     };
-    let anonymous = builder().build().expect("anonymous client")
+    let anonymous = builder()
+        .build()
+        .expect("anonymous client")
         .get("https://ghcr.io/token?scope=repository:exploshot/gitvane-guest:pull&service=ghcr.io")
-        .send().await.expect("anonymous request");
+        .send()
+        .await
+        .expect("anonymous request");
     assert_eq!(anonymous.status(), reqwest::StatusCode::UNAUTHORIZED);
     let root = tempfile::tempdir().expect("root");
     let cache = store::guest_layer_cache::GuestLayerCache::new(root.path()).expect("cache");

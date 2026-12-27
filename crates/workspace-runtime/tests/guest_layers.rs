@@ -387,10 +387,7 @@ async fn debug_override_embeds_and_fetches_dev_pins() {
     let expected = include_str!("fixtures/dev_guest_image_pins.txt");
     assert_eq!(expected.lines().count(), COMMITTED_PIN_COUNT);
     assert_eq!(include_str!(concat!(env!("OUT_DIR"), "/guest_image_pins.txt")), expected);
-    assert_eq!(
-        option_env!("GITVANE_DEV_GUEST_REPOSITORY"),
-        Some("dev.invalid/gitvane-guest")
-    );
+    assert_eq!(option_env!("GITVANE_DEV_GUEST_REPOSITORY"), Some("dev.invalid/gitvane-guest"));
     let architectures = [GuestArchitecture::X86_64, GuestArchitecture::Aarch64];
     assert_eq!(architectures.len() * STATUS_ARTIFACTS.len(), expected.lines().count());
     for architecture in architectures {

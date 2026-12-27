@@ -49,7 +49,7 @@ impl FetchRemote {
             copy::automatic_fetch_question(&copy::home_relative(&self.path), &self.remote);
         let detail = copy::automatic_fetch_question_detail(question);
         let key = automatic_fetch_key(&self.common, &self.remote);
-        self.messages.update(cx, |messages, cx| messages.ask(key, summary, &detail, answers, cx));
+        self.messages.update(cx, |messages, cx| messages.ask(key, summary, detail, answers, cx));
     }
 
     fn answer(&self, label: &'static str, choice: AutomaticFetchChoice) -> ToastAction {

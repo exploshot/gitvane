@@ -8,6 +8,7 @@ use crate::GuestCommandSpec;
 use crate::cli_driver::{
     CLAUDE_ENV_KEY, CLAUDE_PROGRAM, CODEX_ENV_KEY, CODEX_PROGRAM, toml_string_literal,
 };
+use crate::host_launch::{GIT_DIR_ENV, GIT_WORK_TREE_ENV};
 
 const CLAUDE_CONFIG_FLAG: &str = "--mcp-config";
 const CLAUDE_ALLOWED_FLAG: &str = "--allowedTools";
@@ -91,7 +92,7 @@ fn started_in_empty_folder(
         .iter()
         .flat_map(|other| &other.variables)
         .map(String::as_str)
-        .chain([CLAUDE_ENV_KEY, CODEX_ENV_KEY])
+        .chain([CLAUDE_ENV_KEY, CODEX_ENV_KEY, GIT_DIR_ENV, GIT_WORK_TREE_ENV])
         .filter(|name| !server.variables.iter().any(|own| own == name))
         .collect();
     let hidden = hidden.into_iter().collect::<Vec<_>>().join(" ");

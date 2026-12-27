@@ -19,8 +19,8 @@ use tokio::sync::watch;
 
 const CLAUDE_RESUME_ARGUMENT: &str = "--resume";
 const CODEX_RESUME_COMMAND: &str = "resume";
-const GIT_DIR_ENV: &str = "GIT_DIR";
-const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
+pub(crate) const GIT_DIR_ENV: &str = "GIT_DIR";
+pub(crate) const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
 const KEY_CONFIG_DIRECTORY_MODE: u32 = 0o700;
 const PERMISSION_MODE_MASK: u32 = 0o7777;
 

@@ -807,3 +807,58 @@ pub const fn page_about(page: ManagedPage) -> &'static About {
         ],
     }
 }
+pub const RULES_ABOUT: About = [
+    "Rules that are on are added to new runs that write, review or resolve conflicts, here or in a microVM. GitVane keeps them for this repository, not in a file.",
+    "You see them in the run's instructions; runs that already exist do not change. Do not put passwords or tokens into them.",
+    "There are no rules until you add one.",
+];
+pub const RULE_SWITCH_ABOUT: About = [
+    "Whether new runs get this sentence.",
+    "Off keeps the sentence here but leaves it out.",
+    "A new rule is on.",
+];
+pub const RULE_FIELD_ABOUT: About = [
+    "One sentence in your own words, for example: Run the tests before you finish.",
+    "Do not enter secrets. Name the variable that holds them instead.",
+    "Empty for a new rule.",
+];
+pub const SKILLS_ABOUT: About = [
+    "A skill is a SKILL.md file in .gitvane/skills/<name>/ or .claude/skills/<name>/. Add, change or delete it in the repository.",
+    "A skill that is on is added to new runs. It goes off when its text changes, because anyone who can change the repository can change it.",
+    "Off until you switch it on.",
+];
+pub const SKILL_SWITCH_ABOUT: About = [
+    "Whether new runs get this skill.",
+    "On adds the text shown under View, for as long as the file stays unchanged.",
+    "Off by default.",
+];
+pub const MCP_ABOUT: About = [
+    "Writing runs you start on this computer with Claude Code or Codex get the servers that are on. Antigravity runs only in a microVM.",
+    "Not passed to runs in a microVM or to review or conflict runs. Servers from .mcp.json in the repository are listed here.",
+    "Off until you switch it on.",
+];
+pub const SERVER_SWITCH_ABOUT: About = [
+    "Whether writing runs you start get this server.",
+    "Switching on shows the exact command or address and asks. Any change switches it off again.",
+    "Off by default.",
+];
+pub const SERVER_NAME_ABOUT: About = [
+    "The name agent programs show for this server's tools.",
+    "Letters, digits, - and _, up to 40. Not claude, codex, gitvane..., __ or a trailing _.",
+    "There is no default.",
+];
+pub const SERVER_TARGET_ABOUT: About = [
+    "A program name such as npx, a full path outside the repository, or an https:// address.",
+    "The server starts in an empty folder.",
+    "There is no default.",
+];
+pub const SERVER_ARGUMENTS_ABOUT: About = [
+    "One argument per line. Leave empty for an address. Never enter passwords or tokens here.",
+    "No relative paths, no paths inside the repository and no ${.",
+    "Empty by default.",
+];
+pub const SERVER_VARIABLES_ABOUT: About = [
+    "Names only, separated by spaces. The values are read from GitVane's environment when a run starts.",
+    "For an address, one name: Codex sends its value as the bearer token, Claude Code runs send none.",
+    "Empty by default.",
+];

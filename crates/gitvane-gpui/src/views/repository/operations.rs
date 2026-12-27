@@ -16,12 +16,12 @@ use shared_types::{
 };
 
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
-use crate::atoms::action_press;
 use crate::atoms::{ActionHandler, ScrollRegion, TextInput, text_input};
+use crate::atoms::{action_press, action_press_if};
 use crate::copy;
 use crate::element_ids::{
-    BISECT_BAR_SELECTOR, OPERATION_CONTINUE_SLUG, OPERATIONS_BAR_SELECTOR, STATE_MENU_ID,
-    operation_button_id,
+    BISECT_BAR_SELECTOR, OPERATION_CONTINUE_SLUG, OPERATIONS_BAR_SELECTOR, REPOSITORY_REDO_ID,
+    REPOSITORY_UNDO_ID, STATE_MENU_ID, operation_button_id,
 };
 use crate::element_ids::{CONFLICT_RESULT_EDITOR_ID, KEY_DOWN, KEY_RIGHT, KEY_UP, KEY_Z};
 use crate::jobs::{JobAction, JobOutcome, is_endpoint_unsupported, track};
@@ -1531,14 +1531,30 @@ impl RepositoryView {
         let continues: SharedString = operation_button_id(OPERATION_CONTINUE_SLUG).into();
         let mut shown = 0;
         let (primary, rest): (Vec<_>, Vec<_>) = actions.into_iter().partition(|action| {
-            let room = !space.narrow() || shown < theme::STATE_NARROW_BUTTONS;
+            let room = space.action_text() || shown < theme::STATE_TIGHT_BUTTONS;
             let keep = action.primary && (room || action.id == continues);
             shown += usize::from(keep);
             keep
         });
+        let history = [
+            (false, REPOSITORY_UNDO_ID, copy::UNDO_LABEL, OperationAction::Undo),
+            (true, REPOSITORY_REDO_ID, copy::REDO_LABEL, OperationAction::Redo),
+        ];
+        let folded = space.narrow() && self.undo_unavailable_reason().is_none();
+        let rest = rest.into_iter().chain(history.into_iter().filter(|_| folded).map(
+            |(redo, id, label, action)| StateAction {
+                id: id.into(),
+                label: label.into(),
+                on_click: action_press_if(
+                    self.undo.confirmation.is_none() && self.undo.step(redo).is_ok(),
+                    &handler,
+                    action,
+                ),
+                primary: false,
+            },
+        ));
         let view = cx.entity();
         let items = rest
-            .into_iter()
             .filter_map(|StateAction { id, label, on_click, .. }| {
                 let (run, view) = (on_click?, view.clone());
                 Some(OverflowItem {

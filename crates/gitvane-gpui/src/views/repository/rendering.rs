@@ -36,8 +36,8 @@ impl Render for RepositoryView {
             }
         }
         let width = f32::from(window.viewport_size().width);
-        let space = ToolbarSpace::new(width, self.operation_stopped());
-        self.open_row_menu = self.open_row_menu.filter(|id| space.compact() || *id != VIEW_MENU_ID);
+        let compact = ToolbarSpace::new(width, false).compact();
+        self.open_row_menu = self.open_row_menu.filter(|id| compact || *id != VIEW_MENU_ID);
         let body = match &self.state {
             RepositoryState::Ready(_) => self.ready(window, cx),
             RepositoryState::Loading => repository_loading_body(self.open_preview_summary()),
@@ -198,7 +198,7 @@ impl Render for RepositoryView {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
-            .child(self.toolbar(space, cx))
+            .child(self.toolbar(width, cx))
             .child(body)
             .children(self.panel_modal(cx))
             .children(self.compare_modal(cx))

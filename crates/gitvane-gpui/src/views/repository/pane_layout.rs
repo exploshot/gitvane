@@ -579,10 +579,6 @@ impl RepositoryView {
             .children(menu)
     }
 
-    pub(super) fn operation_stopped(&self) -> bool {
-        matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_some())
-    }
-
     pub fn parent_identity(&self) -> (PathBuf, SharedString) {
         (self.path.clone(), self.repository_label.clone())
     }
@@ -610,7 +606,9 @@ impl RepositoryView {
         )
     }
 
-    pub(super) fn toolbar(&self, space: ToolbarSpace, cx: &mut Context<Self>) -> Div {
+    pub(super) fn toolbar(&self, width_px: f32, cx: &mut Context<Self>) -> Div {
+        let state = self.state_item(ToolbarSpace::new(width_px, true), cx);
+        let space = ToolbarSpace::new(width_px, state.is_some());
         let enabled = matches!(self.state, RepositoryState::Ready(_));
         let repository_panel = self
             .switcher_open(SwitcherMenu::Repository)
@@ -670,7 +668,7 @@ impl RepositoryView {
             theme::GRAPH_MENU_WIDTH_PX,
             cx,
         );
-        let undo = (!space.narrow() || !self.operation_stopped()).then(|| {
+        let undo = (!space.narrow() || state.is_none()).then(|| {
             crate::organisms::undo_controls(
                 &self.undo,
                 self.undo_unavailable_reason(),
@@ -689,7 +687,7 @@ impl RepositoryView {
             .child(toolbar_divider())
             .child(self.view_tabs(space.compact(), cx).flex_shrink_0())
             .children(undo)
-            .children(self.state_item(space, cx));
+            .children(state);
         surface(SurfaceVariant::Island)
             .debug_selector(|| REPOSITORY_TOOLBAR_SELECTOR.to_owned())
             .flex_row()

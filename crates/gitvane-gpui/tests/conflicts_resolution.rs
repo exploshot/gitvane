@@ -3,16 +3,17 @@ use std::path::Path;
 use std::rc::Rc;
 
 use gitvane_gpui::element_ids::{
-    BRANCH_SWITCHER_ID, CI_OPEN_ID, CONFLICT_LINE_PICKER_SECTION_SELECTOR, CONFLICT_OURS_ID,
-    CONFLICT_PANE_OURS_SLUG, CONFLICT_PANE_THEIRS_SLUG, CONFLICTS_LEAVE_MODAL_SELECTOR,
-    CONFLICTS_PANEL_SELECTOR, CONFLICTS_SUBMIT_ID, DEPENDENCIES_OPEN_ID, DISCARD_CANCEL_ID,
-    DISCARD_CONFIRM_ID, INSIGHTS_OPEN_ID, ISSUES_BUTTON_ID, OPERATION_CONFLICTS_SLUG,
-    OPERATION_CONTINUE_SLUG, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPOSITORY_REDO_ID,
-    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNDO_ID, SLUG_BRANCH_MENU,
-    SLUG_BRANCHES, SLUG_COMMIT, SLUG_NETWORK_MENU, SLUG_REFRESH, SLUG_SETTINGS, STACK_TOGGLE_ID,
-    STATE_MENU_ID, TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_FOOTER_TOGGLE_ID, VIEW_HISTORY_ID,
-    VIEW_MENU_ID, command_options_id, command_run_id, conflict_hunk_line_id,
-    conflict_pick_lines_selector, operation_button_id, toolbar_action_id,
+    BISECT_BAD_BUTTON_ID, BISECT_BAR_SELECTOR, BISECT_GOOD_BUTTON_ID, BRANCH_SWITCHER_ID,
+    CI_OPEN_ID, CONFLICT_LINE_PICKER_SECTION_SELECTOR, CONFLICT_OURS_ID, CONFLICT_PANE_OURS_SLUG,
+    CONFLICT_PANE_THEIRS_SLUG, CONFLICTS_LEAVE_MODAL_SELECTOR, CONFLICTS_PANEL_SELECTOR,
+    CONFLICTS_SUBMIT_ID, DEPENDENCIES_OPEN_ID, DISCARD_CANCEL_ID, DISCARD_CONFIRM_ID,
+    INSIGHTS_OPEN_ID, ISSUES_BUTTON_ID, OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG,
+    REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPOSITORY_REDO_ID, REPOSITORY_SWITCHER_ID,
+    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNDO_ID, SLUG_BRANCH_MENU, SLUG_BRANCHES, SLUG_COMMIT,
+    SLUG_NETWORK_MENU, SLUG_REFRESH, SLUG_SETTINGS, STACK_TOGGLE_ID, STATE_MENU_ID,
+    TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_FOOTER_TOGGLE_ID, VIEW_HISTORY_ID, VIEW_MENU_ID,
+    command_options_id, command_run_id, conflict_hunk_line_id, conflict_pick_lines_selector,
+    operation_button_id, toolbar_action_id,
 };
 use gitvane_gpui::model::{
     CommandKind, ConflictScope, ConflictSide, ConflictsModel, HunkChoice, OperationRefusal,
@@ -401,6 +402,13 @@ fn a_pick_refuses_a_border_crossing_edit_and_keeps_other_block_edits() {
     );
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Halted {
+    Nothing,
+    Merge,
+    Bisect,
+}
+
 #[test]
 fn every_toolbar_control_stays_inside_the_window_beside_long_names() {
     const HEIGHT_PX: f32 = 900.0;
@@ -411,38 +419,45 @@ fn every_toolbar_control_stays_inside_the_window_beside_long_names() {
 
     let widths = [WINDOW_MIN_WIDTH_PX, TABS_FROM_WIDTH_PX, WIDE_WIDTH_PX];
     let mut checked = 0;
-    for stopped in [false, true] {
+    for halted in [Halted::Nothing, Halted::Merge, Halted::Bisect] {
         let root = tempfile::tempdir().expect("root");
         let tokio = Runtime::new().expect("tokio runtime");
         let mut cx = TestAppContext::single();
         cx.executor().allow_parking();
         let repository = repository_mount::init_repository_named(root.path(), LONG_DIRECTORY);
         git_fixture::git(&repository, &["checkout", "--quiet", "-b", LONG_BRANCH]);
-        if stopped {
-            stop_a_merge_in(&repository, "theirs", "ours", "theirs");
-        } else {
-            let files = [(CONFLICTED_FILE.to_owned(), "line".to_owned())];
-            repository_mount::commit_files(&repository, &files, "line");
+        match halted {
+            Halted::Merge => stop_a_merge_in(&repository, "theirs", "ours", "theirs"),
+            Halted::Nothing | Halted::Bisect => {
+                for line in ["first", "second", "third"] {
+                    let files = [(CONFLICTED_FILE.to_owned(), line.to_owned())];
+                    repository_mount::commit_files(&repository, &files, line);
+                }
+            }
+        }
+        if halted == Halted::Bisect {
+            git_fixture::git(&repository, &["bisect", "start", "HEAD", "HEAD~2"]);
         }
         let (_shell, window) =
             repository_mount::mount_directory(&mut cx, &tokio, root.path(), LONG_DIRECTORY);
-        let ready = if stopped {
-            operation_button_id(OPERATION_CONTINUE_SLUG).to_string()
-        } else {
-            REMOTES_SWITCHER_ID.to_owned()
+        let ready = match halted {
+            Halted::Nothing => REMOTES_SWITCHER_ID.to_owned(),
+            Halted::Merge => operation_button_id(OPERATION_CONTINUE_SLUG).to_string(),
+            Halted::Bisect => BISECT_BAR_SELECTOR.to_owned(),
         };
+        let measured = if halted == Halted::Bisect { &widths[..2] } else { &widths[..] };
         repository_mount::wait_until(window, "the toolbar never settled", |window| {
             support::bounds(window, ready.clone()).is_some()
         });
 
-        for width in widths {
+        for &width in measured {
             window.simulate_resize(size(px(width), px(HEIGHT_PX)));
             support::redraw(window);
             let row = support::bounds(window, REPOSITORY_TOOLBAR_SELECTOR.to_owned()).expect("row");
             assert_eq!(row.size.height, px(CONTROL_H_LG_PX), "height at {width}");
             let full = width >= TABS_FROM_WIDTH_PX;
             let narrow = width == WINDOW_MIN_WIDTH_PX;
-            let shown: Vec<_> = toolbar_controls(full, stopped, narrow)
+            let shown: Vec<_> = toolbar_controls(full, halted, narrow)
                 .into_iter()
                 .map(|id| {
                     let found = support::bounds(window, id.clone());
@@ -464,10 +479,10 @@ fn every_toolbar_control_stays_inside_the_window_beside_long_names() {
             checked += shown.len();
         }
     }
-    assert_eq!(checked, 14 + 23 + 23 + 14 + 25 + 25);
+    assert_eq!(checked, 14 + 23 + 23 + 14 + 25 + 25 + 15 + 26);
 }
 
-fn toolbar_controls(full: bool, stopped: bool, narrow: bool) -> Vec<String> {
+fn toolbar_controls(full: bool, halted: Halted, narrow: bool) -> Vec<String> {
     let mut ids: Vec<String> = [REPOSITORY_SWITCHER_ID, BRANCH_SWITCHER_ID, REMOTES_SWITCHER_ID]
         .map(str::to_owned)
         .to_vec();
@@ -493,12 +508,18 @@ fn toolbar_controls(full: bool, stopped: bool, narrow: bool) -> Vec<String> {
         ids.push(command_run_id(CommandKind::Fetch.slug()).to_string());
         ids.push(toolbar_action_id(SLUG_NETWORK_MENU).to_string());
     }
-    if !(stopped && narrow) {
+    if halted == Halted::Nothing || !narrow {
         ids.extend([REPOSITORY_UNDO_ID, REPOSITORY_REDO_ID].map(str::to_owned));
     }
-    if stopped {
-        ids.push(STATE_MENU_ID.to_owned());
-        ids.push(operation_button_id(OPERATION_CONTINUE_SLUG).to_string());
+    match halted {
+        Halted::Nothing => {}
+        Halted::Merge => ids.extend([
+            STATE_MENU_ID.to_owned(),
+            operation_button_id(OPERATION_CONTINUE_SLUG).to_string(),
+        ]),
+        Halted::Bisect => ids.extend(
+            [STATE_MENU_ID, BISECT_GOOD_BUTTON_ID, BISECT_BAD_BUTTON_ID].map(str::to_owned),
+        ),
     }
     ids
 }

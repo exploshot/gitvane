@@ -94,7 +94,11 @@ pub fn settings_nav_list(
     let mut listed = Vec::new();
     let mut shown = None;
     for (caption, rows) in groups {
-        listed.push(group_heading(caption, None).into_any_element());
+        let heading = group_heading(caption, None);
+        listed.push(match listed.is_empty() {
+            true => heading.into_any_element(),
+            false => div().pt(layout::COMPACT).child(heading).into_any_element(),
+        });
         for (active, row) in rows {
             shown = shown.or(active.then_some(listed.len()));
             listed.push(row);
@@ -150,12 +154,16 @@ pub fn settings_tree(
         };
         (!rows.is_empty()).then(|| (copy::group_label(group), rows))
     };
+    let unmatched = entries.is_empty() && pages.is_empty();
     settings_tree_frame()
         .children(head.scope)
         .child(div().debug_selector(|| SETTINGS_SEARCH_ID.to_owned()).child(head.search))
-        .child(settings_nav_list(SettingGroup::ALL.into_iter().filter_map(group)))
         .children(
-            (entries.is_empty() && pages.is_empty())
+            (!unmatched)
+                .then(|| settings_nav_list(SettingGroup::ALL.into_iter().filter_map(group))),
+        )
+        .children(
+            unmatched
                 .then(|| empty_state(copy::SETTINGS_NO_MATCHES, None, SETTINGS_EMPTY_SELECTOR)),
         )
 }

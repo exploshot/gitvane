@@ -997,7 +997,13 @@ impl RepositoryView {
                 self.open_working_file(path, WorkdirFileAction::Reveal, cx)
             }
             ContextEffect::PurgeFromHistory(path) => self.open_history_purge(Some(&path), cx),
-            ContextEffect::FileNotes(path) => self.open_code_notes(path, None, cx),
+            ContextEffect::FileNotes { checkout, path } => {
+                let checkout = match checkout {
+                    Some(checkout) => checkout,
+                    None => self.notes_checkout(),
+                };
+                self.open_code_notes(checkout, path, None, cx)
+            }
             ContextEffect::AddNote(line) => self.add_note_on_line(line, cx),
             ContextEffect::Issue(target, action) => self.act_on_issue(&target, action, cx),
             ContextEffect::Surface(surface) => self.open_surface(surface, cx),

@@ -244,7 +244,9 @@ impl RepositoryView {
         let on_notes: ChoiceAction<String> = {
             let entity = entity.clone();
             Rc::new(move |path: String, cx: &mut App| {
-                entity.update(cx, |view, cx| view.open_code_notes(path, None, cx))
+                entity.update(cx, |view, cx| {
+                    view.open_code_notes(view.notes_checkout(), path, None, cx)
+                })
             })
         };
         let on_line_menu: LineMenuAction = {

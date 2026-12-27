@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, Context, FocusHandle};
@@ -35,8 +36,19 @@ impl RepositoryView {
         self.code_notes.model.dialog().is_some()
     }
 
+    pub(super) fn notes_checkout(&self) -> PathBuf {
+        match self.diff.checkout() {
+            _ if self.code_notes_open() => self.code_notes.model.checkout().to_path_buf(),
+            Some(checkout) => checkout.to_path_buf(),
+            None => self.shown_path(),
+        }
+    }
+
     pub(super) fn load_code_notes(&mut self, cx: &mut Context<Self>) {
-        let checkout = self.shown_path();
+        self.load_code_notes_of(self.notes_checkout(), cx);
+    }
+
+    fn load_code_notes_of(&mut self, checkout: PathBuf, cx: &mut Context<Self>) {
         if local_path(&checkout).is_err() {
             return;
         }
@@ -60,15 +72,16 @@ impl RepositoryView {
 
     pub(super) fn open_code_notes(
         &mut self,
+        checkout: PathBuf,
         file: String,
         target: Option<NoteTarget>,
         cx: &mut Context<Self>,
     ) {
-        if let Err(error) = local_path(&self.shown_path()) {
+        if let Err(error) = local_path(&checkout) {
             self.report_operation_error(copy::CODE_NOTES_LOAD_FAILED, &error, cx);
             return;
         }
-        self.load_code_notes(cx);
+        self.load_code_notes_of(checkout, cx);
         self.code_notes.model.open(file, target);
         self.code_notes.modal.open();
         self.check_code_note_store(cx);
@@ -76,7 +89,8 @@ impl RepositoryView {
     }
 
     fn check_code_note_store(&mut self, cx: &mut Context<Self>) {
-        let checking = self.runtime.code_note_store_refusal(self.shown_path());
+        let checkout = self.code_notes.model.checkout().to_path_buf();
+        let checking = self.runtime.code_note_store_refusal(checkout);
         self.spawn_tracked(
             copy::JOB_CHECKING_CODE_NOTE_STORE,
             checking,
@@ -93,20 +107,20 @@ impl RepositoryView {
 
     pub(super) fn add_note_on_line(&mut self, line: NoteLine, cx: &mut Context<Self>) {
         let NoteLine { path, line, blob } = line;
-        let checkout = self.shown_path();
+        let checkout = self.notes_checkout();
         let checking = self.runtime.code_note_line_blob(checkout.clone(), path.clone(), blob);
         self.spawn_tracked(
             copy::JOB_CHECKING_CODE_NOTE_LINE,
             checking,
             cx,
             move |view, outcome, cx| {
-                if view.shown_path() != checkout {
+                if view.notes_checkout() != checkout {
                     return;
                 }
                 match outcome {
                     Ok(Some(checked)) => {
                         let target = NoteTarget::Line { line, checked };
-                        view.open_code_notes(path, Some(target), cx);
+                        view.open_code_notes(checkout, path, Some(target), cx);
                     }
                     Ok(None) => view.warn(copy::CODE_NOTES_OTHER_VERSION, None, cx),
                     Err(error) => {

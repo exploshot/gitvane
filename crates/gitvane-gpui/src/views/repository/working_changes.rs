@@ -525,8 +525,12 @@ impl RepositoryView {
         cx.notify();
     }
 
+    pub(super) fn shown_working_side(&self) -> Option<WorkingGroup> {
+        self.working_side.filter(|_| self.diff.reloads_in_place())
+    }
+
     pub(super) fn line_action(&self, cx: &mut Context<Self>) -> Option<LineAction> {
-        self.working_side.filter(|side| side.selects_lines())?;
+        self.shown_working_side().filter(|side| side.selects_lines())?;
         Some(Self::bind(&cx.entity(), Self::toggle_line))
     }
 
@@ -685,7 +689,7 @@ impl RepositoryView {
     }
 
     pub(super) fn hunk_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {
-        let Some(side) = self.working_side else {
+        let Some(side) = self.shown_working_side() else {
             return self.revert_action(cx);
         };
         let entity = cx.entity();

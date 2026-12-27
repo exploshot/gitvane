@@ -7,15 +7,20 @@ use std::time::Duration;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
+    CODE_NOTES_MODAL_SELECTOR, CONTEXT_SLUG_ADD_NOTE, CONTEXT_SLUG_COMPARE_WORKTREE,
     DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, UASSET_TABLE_SELECTOR, WORKING_TITLE_SELECTOR,
-    uncommitted_row_selector, working_row_selector,
+    context_item_id, ref_row_selector, uncommitted_row_selector, working_row_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::shortcuts::StageSelected;
+use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
-use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+use gpui::{
+    AppContext, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
+    point, px,
+};
 use tokio::runtime::Runtime;
 
 use crate::click_support;
@@ -488,4 +493,40 @@ fn an_asset_that_only_the_linked_worktree_has_previews() {
 #[test]
 fn an_asset_is_read_from_the_linked_worktree_not_the_main_checkout() {
     an_untracked_asset_of_the_linked_worktree_previews(Some(b"another file of the same name"));
+}
+
+const HUNK_ROWS_TO_ADDED_LINE: f32 = 2.5;
+
+impl Mounted<'_> {
+    fn right_click_at(&mut self, at: Point<Pixels>) {
+        self.cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        self.redraw();
+    }
+}
+
+#[test]
+fn a_note_on_a_compared_line_is_filed_in_the_compared_worktree() {
+    let fixture = fixture();
+    for file in TRACKED_FILES {
+        fs::remove_file(fixture.main.join(file)).expect("file only the linked worktree keeps");
+    }
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &fixture);
+    let row = ref_row_selector(&format!("worktree:{}", fixture.linked.to_string_lossy()));
+    mounted.wait_for(&row);
+    let row = support::bounds(mounted.cx, row).expect("worktree row");
+    mounted.right_click_at(row.center());
+    let compare = context_item_id(CONTEXT_SLUG_COMPARE_WORKTREE);
+    mounted.wait_for(compare.as_ref());
+    mounted.click(compare.as_ref());
+    mounted.cx.simulate_input("HEAD");
+    mounted.cx.simulate_keystrokes("enter");
+    mounted.wait_for(DIFF_HUNK_SELECTOR);
+    let hunk = support::bounds(mounted.cx, DIFF_HUNK_SELECTOR.to_owned()).expect("hunk");
+    let below = px(HUNK_ROWS_TO_ADDED_LINE * theme::sized(theme::ROW_H_DENSE_PX));
+    mounted.right_click_at(point(hunk.center().x, hunk.top() + below));
+    let add = context_item_id(CONTEXT_SLUG_ADD_NOTE);
+    mounted.wait_for(add.as_ref());
+    mounted.click(add.as_ref());
+    mounted.wait_for(CODE_NOTES_MODAL_SELECTOR);
 }

@@ -34,8 +34,8 @@ use agents::microvm::backend::{
 use agents::microvm::linux::SESSION_DIRECTORY_ID_BYTES;
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::microvm::protocol::{
-    GuestChannel, GuestFrame, GuestHandshake, HOST_NONCE_BYTES, MountIdentity, MountReport,
-    PROTOCOL_VERSION, SHARE_FILESYSTEM, SHARE_MOUNT_POINT, SHARE_TAG, StdioChannel,
+    FrameLimits, GuestChannel, GuestFrame, GuestHandshake, HOST_NONCE_BYTES, MountIdentity,
+    MountReport, PROTOCOL_VERSION, SHARE_FILESYSTEM, SHARE_MOUNT_POINT, SHARE_TAG, StdioChannel,
 };
 use agents::microvm::session::{
     GatewayEgressBody, GatewayEgressDecision, GatewayEgressOutcome, GatewayEgressRequest,
@@ -310,7 +310,7 @@ fn egress_bootstrap_carries_the_time_of_the_host() {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock").as_secs()
     };
     let before = seconds();
-    NativeGuestTransport::new()
+    agents::microvm::session::NativeGuestTransport::new()
         .start_egress(&backend, &session_id(), [7; 32], &[9; 32])
         .expect("egress start");
     let bootstrap =

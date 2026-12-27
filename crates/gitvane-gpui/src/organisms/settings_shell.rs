@@ -63,6 +63,7 @@ pub fn settings_shell(
         .child(layout::inline(layout::NORMAL).children(controls.into_iter().flatten()));
     v_flex()
         .size_full()
+        .min_h_0()
         .child(header)
         .child(div().flex().flex_1().min_h_0().child(tree).child(page))
 }

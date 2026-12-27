@@ -62,14 +62,14 @@ fn revoke_asks_for_confirmation_and_refuses_open_or_stale_grants() {
     let mut model = RepositorySettingsModel::default();
     model.set_grants(grants()).expect("valid grants");
     assert_eq!(model.confirmation(), None);
-    assert_eq!(model.request_revoke("a", "/work/a"), Err(RevokeRefusal::OpenRepository));
-    assert_eq!(model.request_revoke("missing", PATH), Err(RevokeRefusal::Stale));
+    assert_eq!(model.request_revoke("a", Some("/work/a")), Err(RevokeRefusal::OpenRepository));
+    assert_eq!(model.request_revoke("missing", Some(PATH)), Err(RevokeRefusal::Stale));
     assert_eq!(model.confirmation(), None);
-    assert_eq!(model.request_revoke("b", PATH), Ok(()));
+    assert_eq!(model.request_revoke("b", Some(PATH)), Ok(()));
     assert_eq!(model.confirmation().map(|text| text.subject), Some("/work/b".to_owned()));
     model.cancel_revoke();
     assert!(matches!(model.confirm_revoke(), Ok(None)));
-    assert_eq!(model.request_revoke("b", PATH), Ok(()));
+    assert_eq!(model.request_revoke("b", Some(PATH)), Ok(()));
     assert_eq!(
         model.confirm_revoke().expect("pending"),
         Some(PendingChange::Revoke("b".to_owned()))

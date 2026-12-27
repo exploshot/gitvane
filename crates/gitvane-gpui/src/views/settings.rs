@@ -7,6 +7,7 @@ mod danger;
 mod engine;
 mod layers;
 mod model_providers;
+mod repository_access;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -53,9 +54,10 @@ use crate::messages::{
 use crate::model::{
     ConsequenceView, DeliveryState, EngineOutcome, GUEST_IMAGE_LICENCES_URL, LayerForm,
     ManagedCommand, ManagedPage, ManagedRow, ManagedState, ManagementConfirmation, ModelBusy,
-    RepositoryTarget, ReviewSettingsForm, SettingsDestination, SettingsModel, SettingsPage,
-    SettingsState, SyntaxKind, SyntaxLanguage, agent_status_loading_rows, agent_status_rows,
-    appearance_draft, category_group, delivery_rows, page_group, snapshot_usage_rows,
+    RepositorySettingsModel, RepositoryTarget, ReviewSettingsForm, SettingsDestination,
+    SettingsModel, SettingsPage, SettingsState, SyntaxKind, SyntaxLanguage,
+    agent_status_loading_rows, agent_status_rows, appearance_draft, category_group, delivery_rows,
+    page_group, snapshot_usage_rows,
 };
 use crate::molecules::{
     DialogFocus, FocusTrap, ShortcutCommand, ShortcutHandler, SyntaxEditorHandlers,
@@ -198,6 +200,7 @@ pub struct SettingsView {
     backend: Option<ManagedBackend>,
     updates: Option<Entity<AppUpdates>>,
     managed: Option<(ManagedPage, ManagedState)>,
+    access: RepositorySettingsModel,
     repository: Option<PathBuf>,
     signing_generation: u64,
     outcome: Vec<ManagedRow>,
@@ -261,6 +264,7 @@ impl SettingsView {
             backend: None,
             updates: None,
             managed: None,
+            access: Default::default(),
             repository: None,
             signing_generation: 0,
             outcome: Vec::new(),
@@ -600,6 +604,9 @@ impl SettingsView {
         }
         if page == ManagedPage::AiHelp {
             self.refresh_ai_help(cx);
+        }
+        if page == ManagedPage::RepositoryAccess {
+            self.load_repository_access(cx);
         }
         if page == ManagedPage::TeamSpace
             && let Some(spaces) = &self.spaces
@@ -1775,7 +1782,13 @@ impl SettingsView {
 
     fn managed_body(&self, page: ManagedPage, state: &ManagedState, cx: &mut Context<Self>) -> Div {
         let entries = match state {
-            _ if matches!(page, ManagedPage::TeamSpace | ManagedPage::AiHelp) => Vec::new(),
+            _ if matches!(
+                page,
+                ManagedPage::TeamSpace | ManagedPage::AiHelp | ManagedPage::RepositoryAccess
+            ) =>
+            {
+                Vec::new()
+            }
             ManagedState::Loading => {
                 vec![skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()]
             }
@@ -1813,6 +1826,7 @@ impl SettingsView {
             }),
             ManagedPage::ModelProviders => Some(self.model_providers_section(cx)),
             ManagedPage::AiHelp => Some(self.ai_help_body(cx)),
+            ManagedPage::RepositoryAccess => Some(self.repository_access_section(cx)),
             _ => None,
         };
         let body = match (page, copy::page_section_title(page, self.model.scope())) {
@@ -2082,6 +2096,7 @@ impl Render for SettingsView {
         );
         let page = self.render_page(&page, window, cx);
         let account_modal = self.account_modal(window, cx);
+        let access_modal = self.repository_access_modal(cx);
         let gitvane_modal = self.gitvane_modal(window, cx);
         let question_modal = self.question_modal(window, cx);
         let model_modal = self.model_modal(window, cx);
@@ -2107,6 +2122,7 @@ impl Render for SettingsView {
         settings_shell(copy::SETTINGS_TITLE, subtitle, controls, close, tree, page)
             .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
             .children(account_modal)
+            .children(access_modal)
             .children(gitvane_modal)
             .children(companion_dialog)
             .children(question_modal)

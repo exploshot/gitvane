@@ -1,3 +1,4 @@
+mod about;
 mod accounts;
 mod agent_channels;
 mod agent_cleanup;
@@ -81,6 +82,7 @@ mod worktrees_modal;
 
 use shared_types::remote_connect::{RemoteLossCause, RemoteLossLimit, RemoteLossSide};
 
+pub use about::*;
 pub use accounts::*;
 pub use agent_channels::*;
 pub use agent_cleanup::*;

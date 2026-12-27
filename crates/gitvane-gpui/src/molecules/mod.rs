@@ -37,6 +37,7 @@ mod draft_editor;
 mod ecosystem_editor;
 mod empty_state;
 mod engine_metrics_badge;
+mod explained_title;
 mod facet_dropdown;
 mod file_selector;
 mod filter_chip;
@@ -179,6 +180,7 @@ pub use empty_state::{
     searched_empty_state,
 };
 pub use engine_metrics_badge::engine_metrics_badge;
+pub use explained_title::explained_title;
 pub use facet_dropdown::{FacetOptionItem, facet_option_row};
 pub use file_selector::{RowContext, file_selector, windowed_file_selector};
 pub use filter_chip::{filter_chip, toggle_chip};
@@ -259,7 +261,7 @@ pub use pull_request_row::{
     PullRequestRowOptions, StackDisclosure, author_chip, ci_status, pull_request_row,
 };
 pub use pull_request_summary::{pr_person_row, pr_state_badges, pull_request_summary};
-pub use radio_row::{disabled_radio_row, radio_row};
+pub use radio_row::{disabled_radio_row, explained_radio_row, radio_row};
 pub use rebase_step_row::{
     DragPreview, DropHandler, RebaseStepHandlers, rebase_preview_row, rebase_step_row,
 };

@@ -52,12 +52,13 @@ pub enum ManagedPage {
     GuestImage,
     UserLayers,
     EngineRemotes,
+    RepositoryAccess,
     Companion,
     About,
 }
 
 impl ManagedPage {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::GitAccounts,
         Self::TeamSpace,
         Self::ModelProviders,
@@ -65,6 +66,7 @@ impl ManagedPage {
         Self::GuestImage,
         Self::UserLayers,
         Self::EngineRemotes,
+        Self::RepositoryAccess,
         Self::Companion,
         Self::About,
     ];

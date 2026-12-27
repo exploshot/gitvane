@@ -7,10 +7,10 @@ pub const REPO_SETTINGS_DESCRIPTION_INTEGRATIONS: &str =
     "Issue trackers and provider accounts used by this repository.";
 pub const REPO_SETTINGS_DESCRIPTION_RULES: &str =
     "Rules, skills and MCP configuration for this repository.";
-pub const REPO_SETTINGS_DESCRIPTION_ACCESS: &str = "Repositories this application may open.";
+pub const REPO_SETTINGS_DESCRIPTION_ACCESS: &str = "Whether GitVane may open this repository.";
 pub const REPO_SETTINGS_GROUP_OVERVIEW: &str = "Overview";
 pub const REPO_SETTINGS_GROUP_REMOTES: &str = "Remotes";
-pub const REPO_SETTINGS_GROUP_GRANTS: &str = "Granted repositories";
+pub const REPO_SETTINGS_GROUP_GRANTS: &str = "Access to this repository";
 pub const REPO_SETTINGS_TAB_GENERAL: &str = "General";
 pub const REPO_SETTINGS_TAB_INTEGRATIONS: &str = "Integrations";
 pub const REPO_SETTINGS_TAB_RULES: &str = "Rules, skills & MCP";
@@ -56,8 +56,8 @@ pub const JOB_LOADING_GRANTS: &str = "Loading repository access";
 pub const JOB_SAVING_REPOSITORY_SETTING: &str = "Saving repository setting";
 pub const REPO_SETTINGS_AUTHORIZE: &str = "Choose folder to authorize";
 pub const REPO_SETTINGS_AUTHORIZING: &str = "Choosing folder\u{2026}";
-pub const REPO_SETTINGS_ACCESS_DESCRIPTION: &str = "Every repository on disk this app may access. Nothing expires by itself; revoke one to take access back.";
-pub const REPO_SETTINGS_ACCESS_HELP: &str = "Choose the repository again in the system folder picker to grant access, then return to its saved tab and retry loading it.";
+pub const REPO_SETTINGS_GROUP_ACCESS_ALL: &str = "Repositories with access";
+pub const REPO_SETTINGS_GRANT_MISSING: &str = "GitVane has no access to this repository";
 pub const REPO_SETTINGS_AUTHORIZE_PROMPT: &str = "Authorize";
 pub const JOB_AUTHORIZING_GRANT: &str = "Authorizing repository access";
 pub const GRANT_AUTHORIZE_FAILED: &str = "Could not authorize repository";

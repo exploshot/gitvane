@@ -347,6 +347,7 @@ pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> Optio
             | ManagedPage::TeamSpace
             | ManagedPage::AiHelp
             | ManagedPage::UserLayers
+            | ManagedPage::RepositoryAccess
             | ManagedPage::Companion,
             _,
         ) => None,
@@ -363,6 +364,7 @@ pub fn page_description(page: ManagedPage) -> &'static str {
         ManagedPage::AiHelp => super::AI_HELP_PAGE_DESCRIPTION,
         ManagedPage::GuestImage => super::GUEST_IMAGE_EXPLANATION,
         ManagedPage::UserLayers => super::GUEST_LAYER_EXPLANATION,
+        ManagedPage::RepositoryAccess => "Folders GitVane may open on this computer.",
         ManagedPage::EngineRemotes => {
             "Inspect remotes, fetch and push the current branch, and review deployment approvals."
         }

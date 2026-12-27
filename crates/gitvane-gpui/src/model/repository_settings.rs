@@ -252,14 +252,6 @@ pub enum PendingChange {
     StopActiveAgentRuns,
 }
 
-pub fn agent_choice_label(choice: RepositoryAgentChoice) -> &'static str {
-    match choice {
-        RepositoryAgentChoice::NotAllowed => copy::AGENT_ACCESS_NOT_ALLOWED_LABEL,
-        RepositoryAgentChoice::OnThisComputer => copy::AGENT_ACCESS_ON_THIS_COMPUTER_LABEL,
-        RepositoryAgentChoice::InMicroVm => copy::AGENT_ACCESS_IN_MICRO_VM_LABEL,
-    }
-}
-
 fn integration_line(status: &RemoteIntegrationStatus) -> String {
     match status {
         RemoteIntegrationStatus::Unknown => copy::REPO_SETTINGS_PROVIDER_UNKNOWN.to_owned(),
@@ -557,10 +549,10 @@ impl RepositorySettingsModel {
     pub fn request_revoke(
         &mut self,
         identity: &str,
-        open_path: &str,
+        open_path: Option<&str>,
     ) -> std::result::Result<(), RevokeRefusal> {
         let entry = self.grant(identity).ok_or(RevokeRefusal::Stale)?;
-        if entry.path == open_path {
+        if open_path == Some(entry.path.as_str()) {
             return Err(RevokeRefusal::OpenRepository);
         }
         self.pending_change = Some(PendingChange::Revoke(identity.to_owned()));
@@ -653,7 +645,13 @@ impl RepositorySettingsModel {
             RepositorySettingsTab::Rules => {
                 Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_RULES_UNAVAILABLE))
             }
-            RepositorySettingsTab::Access => Some(RepositorySettingsBody::Access(self.access())),
+            RepositorySettingsTab::Access => {
+                let mut access = self.access();
+                access.grants = access.grants.map(|grants| {
+                    grants.iter().filter(|grant| grant.path == context.path).cloned().collect()
+                });
+                Some(RepositorySettingsBody::Access(access))
+            }
             RepositorySettingsTab::Agents => Some(self.agent_access_body()),
         })
     }
@@ -756,7 +754,7 @@ impl RepositorySettingsModel {
             .then_some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_ENDPOINT_UNAVAILABLE))
     }
 
-    fn access(&self) -> RepositoryAccessBody {
+    pub fn access(&self) -> RepositoryAccessBody {
         RepositoryAccessBody { authorizing: self.authorizing, grants: self.grants.clone() }
     }
 }

@@ -1214,11 +1214,14 @@ impl RepositoryView {
         if let Some(purge) = self.history_purge_panel(cx) {
             return Some(page_modal(fill_overlay(purge).into_any_element(), &self.page_focus.trap));
         }
+        if let Some(settings) = self.settings_panel(cx) {
+            let settings = fill_overlay(settings).min_h_0().into_any_element();
+            return Some(page_modal(settings, &self.page_focus.trap));
+        }
         let panels: Vec<AnyElement> = self
-            .settings_panel(cx)
+            .release_panel(cx)
             .map(|panel| fill_overlay(panel).into_any_element())
             .into_iter()
-            .chain(self.release_panel(cx).map(|panel| fill_overlay(panel).into_any_element()))
             .chain(self.branch_review_panel(cx).map(|panel| fill_overlay(panel).into_any_element()))
             .collect();
         (!panels.is_empty()).then(|| {

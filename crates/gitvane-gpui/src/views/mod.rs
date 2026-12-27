@@ -10,6 +10,7 @@ mod diff_images;
 mod external_browser;
 mod feedback;
 mod forge_clone;
+mod grants;
 mod hover_card;
 mod pane_persistence;
 mod pull_request_commands;

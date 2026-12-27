@@ -9,10 +9,7 @@ use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use CredentialStoreUnavailableReason::{Slow, Unopenable, Unrecognised};
-pub use sealed::{
-    DEVICE_KEY_SERVICE, LEGACY_DEVICE_KEY_SERVICE, SIGN_IN_KEY_ACCOUNT, SIGN_IN_KEY_SERVICE,
-    SealedKeychain,
-};
+pub use sealed::{DEVICE_KEY_SERVICE, SIGN_IN_KEY_ACCOUNT, SIGN_IN_KEY_SERVICE, SealedKeychain};
 use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
 use tokio::sync::watch;
 

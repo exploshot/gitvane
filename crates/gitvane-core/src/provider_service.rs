@@ -30,7 +30,7 @@ use crate::provider_accounts::persist_pat_profile_with_credential;
 use crate::provider_adapter::{
     Adapter, AdapterCredential, NewPullRequest, ProviderCommentWrite, ProviderTransportFactory,
     RestoredAdapter, ReviewPresence, ReviewSubmission, SessionDependencies,
-    SystemProviderTransportFactory, account_registration, open_pull_request,
+    SystemProviderTransportFactory, adopted_account_registration, open_pull_request,
     post_provider_issue_comment, pull_request_action, reconcile_review,
     restore_adapter_with_transport, review_permitted, scope_identity, server_clock_seconds,
     submit_review, write_review_comment,
@@ -321,7 +321,8 @@ async fn register_account(
     scope: &identity::AccountScope,
     account: &ProviderAccount,
 ) -> Result<String, Error> {
-    let record = sql.register_provider_account(account_registration(scope, account)?).await?;
+    let registration = adopted_account_registration(sql, scope, account).await?;
+    let record = sql.register_provider_account(registration).await?;
     Ok(record.id.as_str().to_string())
 }
 

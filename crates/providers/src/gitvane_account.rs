@@ -24,7 +24,7 @@ use crate::relay_session::{MessagePacer, RelaySession, SPACE_MESSAGE_PACE};
 use crate::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 
 pub const ACCOUNT_RELAY_URL_ENV: &str = "GITVANE_ACCOUNT_RELAY_URL";
-const KEYCHAIN_SERVICE: &str = "com.gitvane.account.device-token.v1";
+pub(crate) const KEYCHAIN_SERVICE: &str = "dev.gitvane.account.device-token.v1";
 const CREDENTIAL_SEPARATOR: char = '\n';
 const CREDENTIAL_SEPARATOR_BYTE: u8 = b'\n';
 const ERASED_BYTE: u8 = 0;

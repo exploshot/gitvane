@@ -14,7 +14,7 @@ use crate::egress::{
     EgressMethod, EgressPolicy, EgressRequest, EgressService, HttpTransport, Resolver,
 };
 
-const MODEL_KEYCHAIN_SERVICE: &str = "com.gitvane.model.credentials.v1";
+pub(crate) const MODEL_KEYCHAIN_SERVICE: &str = "dev.gitvane.model.credentials.v1";
 pub const MAX_MODEL_SECRET_BYTES: usize = 4_096;
 const MAX_KEY_CHECK_BYTES: usize = 8 * 1024 * 1024;
 const MODELS_RESOURCE: &str = "models";

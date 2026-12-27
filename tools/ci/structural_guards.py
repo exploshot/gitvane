@@ -71,6 +71,8 @@ RUST_BINDING = re.compile(r'\blet\s+(?:mut\s+)?(\w+)\s*(?::\s*&(?:\'static\s+)?s
 JOINED_ARGUMENT = re.compile(r'\.(?:join|push)\(\s*(?:' + RUST_STRING + '|' + RUST_NAME + r')\s*\)')
 SHELL_FLAGS = ('-c', '-lc')
 SHELL_ARGUMENT = r'\s*\)?\s*(?:,|\.arg\()\s*&?\s*(?:' + RUST_STRING + '|' + RUST_NAME + ')'
+FORMER_NAMES_PATH = 'crates/providers/src/former_names.rs'
+FORMER_NAME_PREFIX = 'com.gitvane'
 GIT_START_EXEMPT = 'crates/test-support/'
 GIT_START_ALLOWED = {
     ('crates/daemon/src/worker_catalog.rs', '/bin/git'):
@@ -462,6 +464,14 @@ def git_starts_in_rust(source, constants):
     return found
 
 
+def check_former_names(read, listing):
+    paths = [path for path in listing if path.endswith(('.rs', '.sh'))]
+    problems = [] if paths else ['no sources to check for former names']
+    return problems + [f'{path}: {FORMER_NAME_PREFIX} belongs in {FORMER_NAMES_PATH} only'
+                       for path in paths
+                       if path != FORMER_NAMES_PATH and FORMER_NAME_PREFIX in read(path)]
+
+
 def check_git_starts(read, listing):
     paths = [path for path in listing if '/src/' in path and path.endswith(('.rs', '.sh'))
              and not path.startswith(GIT_START_EXEMPT)]
@@ -496,6 +506,7 @@ def rev_reader(root, rev):
 
 def run_all(read, listing):
     return (check_key_bindings(read, listing)
+            + check_former_names(read, listing)
             + check_capped_lookups(read, listing, load_allowlist(CAPPED_ALLOWLIST_PATH))
             + check_scroll_atoms(read, listing)
             + check_page_surfaces(read, listing, load_allowlist(PAGE_SURFACE_ALLOWLIST_PATH))

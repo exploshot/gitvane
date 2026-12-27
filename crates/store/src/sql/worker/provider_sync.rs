@@ -86,6 +86,17 @@ impl SqlStore {
         .await
     }
 
+    pub async fn adopt_credential_reference(
+        &self,
+        registration: ProviderAccountRegistration,
+        former: CredentialReference,
+    ) -> Result<()> {
+        self.write_durable(payload_bytes_of(&registration)?, move |durable| {
+            pull_request_cache::adopt_credential_reference(durable, &registration, &former)
+        })
+        .await
+    }
+
     pub async fn register_pull_request_cache(
         &self,
         registration: PullRequestCacheRegistration,

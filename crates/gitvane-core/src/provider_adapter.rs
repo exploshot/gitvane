@@ -2415,6 +2415,19 @@ pub fn account_registration(
     })
 }
 
+pub async fn adopted_account_registration(
+    store: &store::SqlStore,
+    scope: &identity::AccountScope,
+    account: &ProviderAccount,
+) -> Result<store::ProviderAccountRegistration, Error> {
+    let registration = account_registration(scope, account)?;
+    if let Some(former) = CredentialOwner::for_api(scope).former_reference()? {
+        let former = store::CredentialReference::parse(&former)?;
+        store.adopt_credential_reference(registration.clone(), former).await?;
+    }
+    Ok(registration)
+}
+
 struct ConflictBackoff {
     retry_after: i64,
     attempts: u32,
@@ -2877,7 +2890,7 @@ pub async fn resolve_sync_scope(
     account: &ProviderAccount,
     repository: &ProviderRepository,
 ) -> Result<store::PullRequestSyncScope, Error> {
-    let registration = account_registration(adapter.scope(), account)?;
+    let registration = adopted_account_registration(store, adapter.scope(), account).await?;
     let registered = store
         .register_pull_request_cache(store::PullRequestCacheRegistration {
             provider_kind: registration.provider_kind,

@@ -14,11 +14,11 @@ use store::{MAX_SIGN_IN_FILE_BYTES, SignInFile};
 use zeroize::Zeroizing;
 
 use super::{Keychain, cooldown, platform_reason};
+use crate::former_names::{FORMER_DEVICE_KEY_SERVICE, former_service};
 
 pub const SIGN_IN_KEY_SERVICE: &str = "dev.gitvane.app";
 pub const SIGN_IN_KEY_ACCOUNT: &str = "sign-in-key";
 pub const DEVICE_KEY_SERVICE: &str = "dev.gitvane.spaces";
-pub const LEGACY_DEVICE_KEY_SERVICE: &str = "com.gitvane.team-docs.device-key.v1";
 
 const MAGIC: &[u8; 4] = b"GVSI";
 const FORMAT_VERSION: u8 = 1;
@@ -270,26 +270,19 @@ impl SealedKeychain {
         }
     }
 
-    fn put(
+    fn rewrite<T>(
         &self,
         file: &SignInFile,
         key: &Key,
-        name: &[u8],
-        value: Option<&[u8]>,
-        only_if_missing: bool,
-    ) -> Result<Value, keyring::Error> {
-        if value.is_some_and(|bytes| bytes.len() > MAX_VALUE_BYTES) {
-            return Err(failure(Unrecognised));
-        }
+        apply: impl FnOnce(&mut Vec<Record>) -> Result<(T, bool), keyring::Error>,
+    ) -> Result<T, keyring::Error> {
         let lock = file.lock().map_err(storage)?;
         let bytes = lock.read().map_err(storage)?.ok_or_else(|| failure(Unrecognised))?;
         let mut records = open(key, &bytes).map_err(|_| failure(Unopenable))?;
-        if only_if_missing && let Some(kept) = find(key, name, &records)? {
-            return Ok(kept);
+        let (found, changed) = apply(&mut records)?;
+        if !changed {
+            return Ok(found);
         }
-        let record = seal_record(key, name, value)?;
-        records.retain(|kept| kept.id != record.id);
-        records.push(record);
         if records.len() > MAX_RECORDS {
             return Err(failure(Unrecognised));
         }
@@ -298,7 +291,60 @@ impl SealedKeychain {
         if lock.read().map_err(storage)?.as_ref() != Some(&sealed) {
             return Err(failure(Unrecognised));
         }
-        Ok(value.map(<[u8]>::to_vec))
+        Ok(found)
+    }
+
+    fn replace_record(
+        &self,
+        file: &SignInFile,
+        key: &Key,
+        service: &str,
+        account: &str,
+        value: Option<&[u8]>,
+    ) -> Result<(), keyring::Error> {
+        self.rewrite(file, key, |records| {
+            if let Some(former) = former_service(service) {
+                forget(key, &record_name(&former, account), records);
+            }
+            set(key, &record_name(service, account), value, records)?;
+            Ok(((), true))
+        })
+    }
+
+    fn adopt(
+        &self,
+        file: &SignInFile,
+        key: &Key,
+        name: &[u8],
+        value: Option<&[u8]>,
+    ) -> Result<Value, keyring::Error> {
+        self.rewrite(file, key, |records| match find(key, name, records)? {
+            Some(kept) => Ok((kept, false)),
+            None => {
+                set(key, name, value, records)?;
+                Ok((value.map(<[u8]>::to_vec), true))
+            }
+        })
+    }
+
+    fn rename(
+        &self,
+        file: &SignInFile,
+        key: &Key,
+        former: &[u8],
+        name: &[u8],
+    ) -> Result<Option<Value>, keyring::Error> {
+        self.rewrite(file, key, |records| {
+            if let Some(kept) = find(key, name, records)? {
+                return Ok((Some(kept), false));
+            }
+            let Some(moved) = find(key, former, records)? else {
+                return Ok((None, false));
+            };
+            set(key, name, moved.as_deref(), records)?;
+            forget(key, former, records);
+            Ok((Some(moved), true))
+        })
     }
 
     fn move_in(
@@ -308,13 +354,23 @@ impl SealedKeychain {
         service: &str,
         account: &str,
     ) -> Result<Value, keyring::Error> {
-        let old = self.read_entry(service, account)?;
         let name = record_name(service, account);
-        match self.put(file, key, &name, old.as_deref(), true) {
+        let mut entry = service.to_owned();
+        let mut old = self.read_entry(service, account)?;
+        if old.is_none()
+            && let Some(former) = former_service(service)
+        {
+            if let Some(moved) = self.rename(file, key, &record_name(&former, account), &name)? {
+                return Ok(moved);
+            }
+            old = self.read_entry(&former, account)?;
+            entry = former;
+        }
+        match self.adopt(file, key, &name, old.as_deref()) {
             Ok(kept) => {
                 if kept.is_some()
                     && kept == old
-                    && let Err(error) = self.inner.delete(service, account)
+                    && let Err(error) = self.inner.delete(&entry, account)
                 {
                     tracing::warn!(%error, "a moved sign-in kept its old keychain entry");
                 }
@@ -330,7 +386,7 @@ impl SealedKeychain {
     fn create_device_key(&self, account: &str, bytes: &[u8]) -> Result<(), keyring::Error> {
         let file = self.file()?;
         let _lock = file.lock().map_err(storage)?;
-        if self.read_entry(LEGACY_DEVICE_KEY_SERVICE, account)?.is_some()
+        if self.read_entry(FORMER_DEVICE_KEY_SERVICE, account)?.is_some()
             || self.read_entry(DEVICE_KEY_SERVICE, account)?.is_some()
         {
             return Ok(());
@@ -346,7 +402,7 @@ impl SealedKeychain {
         if let Some(current) = self.read_entry(DEVICE_KEY_SERVICE, account)? {
             return Ok(Some(current));
         }
-        let Some(old) = self.read_entry(LEGACY_DEVICE_KEY_SERVICE, account)? else {
+        let Some(old) = self.read_entry(FORMER_DEVICE_KEY_SERVICE, account)? else {
             return self.read_entry(DEVICE_KEY_SERVICE, account);
         };
         if let Some(current) = self.read_entry(DEVICE_KEY_SERVICE, account)? {
@@ -358,7 +414,7 @@ impl SealedKeychain {
         }
         match self.read_entry(DEVICE_KEY_SERVICE, account) {
             Ok(Some(current)) if current == old => {
-                if let Err(error) = self.inner.delete(LEGACY_DEVICE_KEY_SERVICE, account) {
+                if let Err(error) = self.inner.delete(FORMER_DEVICE_KEY_SERVICE, account) {
                     tracing::warn!(%error, "the moved device key kept its old keychain entry");
                 }
                 Ok(Some(old))
@@ -388,7 +444,10 @@ impl Keychain for SealedKeychain {
             }
             Established::Unstorable(error) => {
                 tracing::warn!(%error, "sign-ins cannot be sealed yet");
-                self.read_entry(service, account)
+                match (self.read_entry(service, account)?, former_service(service)) {
+                    (None, Some(former)) => self.read_entry(&former, account),
+                    (found, _) => Ok(found),
+                }
             }
         }
     }
@@ -400,7 +459,7 @@ impl Keychain for SealedKeychain {
         let file = self.file()?;
         match self.establish(&file, Purpose::Read)? {
             Established::Open(key, _) => {
-                self.put(&file, &key, &record_name(service, account), Some(bytes), false).map(drop)
+                self.replace_record(&file, &key, service, account, Some(bytes))
             }
             Established::Unstorable(error) => Err(error),
         }
@@ -409,12 +468,12 @@ impl Keychain for SealedKeychain {
     fn delete(&self, service: &str, account: &str) -> Result<(), keyring::Error> {
         if service == DEVICE_KEY_SERVICE {
             self.inner.delete(service, account)?;
-            return self.inner.delete(LEGACY_DEVICE_KEY_SERVICE, account);
+            return self.inner.delete(FORMER_DEVICE_KEY_SERVICE, account);
         }
         let file = self.file()?;
         match self.establish(&file, Purpose::Read) {
             Ok(Established::Open(key, _)) => {
-                self.put(&file, &key, &record_name(service, account), None, false)?;
+                self.replace_record(&file, &key, service, account, None)?;
             }
             Ok(Established::Unstorable(error)) => {
                 tracing::warn!(%error, "no sealed sign-in to remove");
@@ -424,7 +483,11 @@ impl Keychain for SealedKeychain {
             }
             Err(error) => return Err(error),
         }
-        self.inner.delete(service, account)
+        self.inner.delete(service, account)?;
+        match former_service(service) {
+            Some(former) => self.inner.delete(&former, account),
+            None => Ok(()),
+        }
     }
 }
 
@@ -513,6 +576,26 @@ fn find(key: &Key, name: &[u8], records: &[Record]) -> Result<Option<Value>, key
         Some((&ABSENT, [])) => Ok(Some(None)),
         _ => Err(failure(Unopenable)),
     }
+}
+
+fn set(
+    key: &Key,
+    name: &[u8],
+    value: Option<&[u8]>,
+    records: &mut Vec<Record>,
+) -> Result<(), keyring::Error> {
+    if value.is_some_and(|bytes| bytes.len() > MAX_VALUE_BYTES) {
+        return Err(failure(Unrecognised));
+    }
+    let record = seal_record(key, name, value)?;
+    records.retain(|kept| kept.id != record.id);
+    records.push(record);
+    Ok(())
+}
+
+fn forget(key: &Key, name: &[u8], records: &mut Vec<Record>) {
+    let id = record_id(key, name);
+    records.retain(|kept| kept.id != id);
 }
 
 fn seal(key: &Key, records: &[Record]) -> Result<Vec<u8>, keyring::Error> {

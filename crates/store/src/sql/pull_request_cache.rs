@@ -278,6 +278,31 @@ pub(crate) fn register_provider_account(
     engine.update(|snapshot, writes| stage_register_account(snapshot, writes, registration))
 }
 
+pub(crate) fn adopt_credential_reference(
+    engine: &DurableEngine,
+    registration: &ProviderAccountRegistration,
+    former: &CredentialReference,
+) -> Result<()> {
+    registration.validated()?;
+    engine.update(|snapshot, writes| {
+        let existing = provider_account::find_by_natural_key(
+            snapshot,
+            registration.provider_kind,
+            &registration.host,
+            &registration.origin,
+            &registration.remote_account_id,
+        )?;
+        if let Some(existing) = existing.filter(|record| record.credential_reference == *former) {
+            let renamed = ProviderAccountRecord {
+                credential_reference: registration.credential_reference.clone(),
+                ..existing
+            };
+            provider_account::stage_upsert(snapshot, writes, &renamed)?;
+        }
+        Ok(())
+    })
+}
+
 fn stage_register_account(
     snapshot: &Snapshot,
     writes: &mut WriteSet,

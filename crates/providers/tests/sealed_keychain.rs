@@ -1,17 +1,17 @@
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
 use providers::credential_store::{
-    CREDENTIAL_STORE_DEADLINE, DEVICE_KEY_SERVICE, Keychain, LEGACY_DEVICE_KEY_SERVICE,
-    SIGN_IN_KEY_ACCOUNT, SIGN_IN_KEY_SERVICE, SealedKeychain, answer_count, ask_again,
-    read_fresh_with, still_waiting,
+    CREDENTIAL_STORE_DEADLINE, DEVICE_KEY_SERVICE, Keychain, SIGN_IN_KEY_ACCOUNT,
+    SIGN_IN_KEY_SERVICE, SealedKeychain, answer_count, ask_again, read_fresh_with, still_waiting,
 };
+use providers::former_names::{FORMER_DEVICE_KEY_SERVICE, RENAMED_SERVICES};
 use shared_errors::{CredentialStoreUnavailableReason, Error};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-const SERVICE: &str = "com.gitvane.sealed-test";
+const SERVICE: &str = "dev.gitvane.sealed-test";
 const ACCOUNTS: usize = 12;
 const FILE_NAME: &str = "sign-ins.sealed";
 const HEADER_BYTES: usize = 45;
@@ -22,6 +22,7 @@ const NONCE_BYTES: usize = 24;
 const LENGTH_BYTES: usize = 4;
 const MOVE_OPERATIONS: usize = 6;
 const DEVICE_MOVE_OPERATIONS: usize = 6;
+const RENAMED_MOVE_OPERATIONS: usize = 8;
 const POLL: Duration = Duration::from_millis(10);
 
 type Outcome<T> = std::result::Result<T, keyring::Error>;
@@ -374,7 +375,7 @@ fn a_record_under_another_name_is_refused() {
 fn the_device_key_survives_every_interruption() {
     for allowed in 0..=DEVICE_MOVE_OPERATIONS {
         let fixture = Fixture::new();
-        fixture.keychain.put(LEGACY_DEVICE_KEY_SERVICE, "device", b"device-key");
+        fixture.keychain.put(FORMER_DEVICE_KEY_SERVICE, "device", b"device-key");
         fixture.keychain.set(|entries| entries.remaining = Some(allowed));
         let interrupted = fixture.program().read(DEVICE_KEY_SERVICE, "device");
         if let Ok(found) = interrupted {
@@ -391,14 +392,14 @@ fn the_device_key_survives_every_interruption() {
 fn a_move_reads_and_deletes_each_old_entry_once() {
     let fixture = Fixture::new();
     fixture.keychain.put(SERVICE, "counted", b"token");
-    fixture.keychain.put(LEGACY_DEVICE_KEY_SERVICE, "device", b"device-key");
+    fixture.keychain.put(FORMER_DEVICE_KEY_SERVICE, "device", b"device-key");
     let program = fixture.program();
     assert!(value(&program, "counted").is_some());
     assert!(value(&program, "counted").is_some());
     for _ in 0..2 {
         assert!(program.read(DEVICE_KEY_SERVICE, "device").expect("device key").is_some());
     }
-    for service in [SERVICE, LEGACY_DEVICE_KEY_SERVICE] {
+    for service in [SERVICE, FORMER_DEVICE_KEY_SERVICE] {
         assert_eq!(fixture.keychain.calls(Call::Read, service), 1, "{service}");
         assert_eq!(fixture.keychain.calls(Call::Delete, service), 1, "{service}");
     }
@@ -444,4 +445,96 @@ fn two_programs_creating_the_device_key_end_with_one() {
     assert_eq!(held.len(), programs.len());
     assert!(held[0].is_some());
     assert_eq!(held[0], held[1]);
+}
+
+const SCOPE: &str = ":github|https://api.github.com:443";
+
+fn renamed() -> Vec<(String, String)> {
+    let pairs: Vec<_> = RENAMED_SERVICES
+        .iter()
+        .flat_map(|(former, current)| {
+            ["", SCOPE].map(|scope| (format!("{former}{scope}"), format!("{current}{scope}")))
+        })
+        .collect();
+    assert!(pairs.len() >= 12);
+    pairs
+}
+
+fn old_program_saves(fixture: &Fixture, former: &str, bytes: &[u8]) {
+    fixture.program().write(former, "user", bytes).expect("saved under the former name");
+}
+
+fn found(fixture: &Fixture, service: &str) -> Option<Vec<u8>> {
+    fixture.program().read(service, "user").expect("sign-in")
+}
+
+#[test]
+fn a_sealed_sign_in_moves_to_the_new_name() {
+    for (former, current) in renamed() {
+        let fixture = Fixture::new();
+        old_program_saves(&fixture, &former, b"token");
+        assert_eq!(found(&fixture, &current), Some(b"token".to_vec()), "{current}");
+        assert_eq!(found(&fixture, &former), None, "{former}");
+    }
+}
+
+#[test]
+fn the_new_name_wins_over_the_former_one() {
+    for (former, current) in renamed() {
+        let fixture = Fixture::new();
+        fixture.program().write(&current, "user", b"new").expect("saved");
+        old_program_saves(&fixture, &former, b"old");
+        assert_eq!(found(&fixture, &current), Some(b"new".to_vec()), "{current}");
+    }
+}
+
+#[test]
+fn a_sign_out_after_a_move_does_not_bring_the_old_one_back() {
+    for (former, current) in renamed() {
+        let fixture = Fixture::new();
+        old_program_saves(&fixture, &former, b"token");
+        fixture.keychain.put(&former, "user", b"older");
+        assert!(found(&fixture, &current).is_some());
+        fixture.program().delete(&current, "user").expect("signed out");
+        assert_eq!(found(&fixture, &current), None, "{current}");
+        assert_eq!(fixture.keychain.get(&former, "user"), None, "{former}");
+        assert_eq!(found(&fixture, &former), None, "{former}");
+    }
+}
+
+#[test]
+fn a_sign_out_before_any_read_removes_the_former_one() {
+    for (former, current) in renamed() {
+        let fixture = Fixture::new();
+        old_program_saves(&fixture, &former, b"token");
+        fixture.program().delete(&current, "user").expect("signed out");
+        assert_eq!(found(&fixture, &current), None, "{current}");
+        assert_eq!(found(&fixture, &former), None, "{former}");
+    }
+}
+
+#[test]
+fn an_absence_under_the_former_name_is_absent() {
+    let (former, current) = renamed().remove(0);
+    let fixture = Fixture::new();
+    old_program_saves(&fixture, &former, b"token");
+    fixture.program().delete(&former, "user").expect("signed out before the rename");
+    fixture.keychain.put(&former, "user", b"stale");
+    assert_eq!(found(&fixture, &current), None);
+}
+
+#[test]
+fn an_old_keychain_entry_moves_and_survives_every_interruption() {
+    let (former, current) = renamed().remove(0);
+    for allowed in 0..=RENAMED_MOVE_OPERATIONS {
+        let fixture = Fixture::new();
+        fixture.keychain.put(&former, "user", b"token");
+        fixture.keychain.set(|entries| entries.remaining = Some(allowed));
+        let interrupted = fixture.program().read(&current, "user");
+        if let Ok(found) = interrupted {
+            assert_eq!(found.as_deref(), Some(b"token".as_slice()), "after {allowed}");
+        }
+        fixture.keychain.set(|entries| entries.remaining = None);
+        assert_eq!(found(&fixture, &current), Some(b"token".to_vec()), "after {allowed}");
+    }
 }

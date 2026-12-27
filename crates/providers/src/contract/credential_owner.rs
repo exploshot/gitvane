@@ -2,11 +2,12 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 
 use crate::contract::identity::AccountScope;
+use crate::former_names::{FORMER_OWNER_DOMAIN_TAG, former_service};
 
-pub const API_KEYCHAIN_SERVICE: &str = "com.gitvane.provider.api-token.v1";
-pub const OAUTH_KEYCHAIN_SERVICE: &str = "com.gitvane.provider.oauth-credential.v1";
+pub const API_KEYCHAIN_SERVICE: &str = "dev.gitvane.provider.api-token.v1";
+pub const OAUTH_KEYCHAIN_SERVICE: &str = "dev.gitvane.provider.oauth-credential.v1";
 pub const CREDENTIAL_OWNER_REFERENCE_PREFIX: &str = "keychain:owner-v1-";
-pub const CREDENTIAL_OWNER_DOMAIN_TAG: &[u8] = b"com.gitvane.provider.credential-owner.v1";
+pub const CREDENTIAL_OWNER_DOMAIN_TAG: &[u8] = b"dev.gitvane.provider.credential-owner.v1";
 pub const CREDENTIAL_OWNER_REFERENCE_LEN: usize = 82;
 pub const CREDENTIAL_OWNER_HASH_HEX_LEN: usize = 64;
 
@@ -70,7 +71,11 @@ impl CredentialOwner {
 
     // Deterministic fingerprint of owner service/account tuple.
     pub fn fingerprint(&self) -> Result<String> {
-        let service_bytes = self.service.as_bytes();
+        self.digest(CREDENTIAL_OWNER_DOMAIN_TAG, &self.service)
+    }
+
+    fn digest(&self, domain_tag: &[u8], service: &str) -> Result<String> {
+        let service_bytes = service.as_bytes();
         let service_len = u64::try_from(service_bytes.len())
             .map_err(|_| Error::Validation { reason: INVALID_OWNER_LENGTH.to_owned() })?;
         let account_bytes = self.account.as_bytes();
@@ -78,7 +83,7 @@ impl CredentialOwner {
             .map_err(|_| Error::Validation { reason: INVALID_OWNER_LENGTH.to_owned() })?;
 
         let mut hasher = Sha256::new();
-        hasher.update(CREDENTIAL_OWNER_DOMAIN_TAG);
+        hasher.update(domain_tag);
         hasher.update(service_len.to_be_bytes());
         hasher.update(service_bytes);
         hasher.update(account_len.to_be_bytes());
@@ -94,7 +99,16 @@ impl CredentialOwner {
 
     // Public pure owner reference with keychain handle prefix.
     pub fn reference(&self) -> Result<String> {
-        let hex = self.fingerprint()?;
+        Self::reference_of(&self.fingerprint()?)
+    }
+
+    pub fn former_reference(&self) -> Result<Option<String>> {
+        former_service(&self.service)
+            .map(|service| Self::reference_of(&self.digest(FORMER_OWNER_DOMAIN_TAG, &service)?))
+            .transpose()
+    }
+
+    fn reference_of(hex: &str) -> Result<String> {
         let reference = format!("{CREDENTIAL_OWNER_REFERENCE_PREFIX}{hex}");
         if reference.len() != CREDENTIAL_OWNER_REFERENCE_LEN || !reference.is_ascii() {
             return Err(Error::Validation { reason: INVALID_REFERENCE_INVARIANT.to_owned() });

@@ -3,7 +3,7 @@ use crate::contract::auth::ApiToken;
 use crate::credential_store;
 use shared_errors::Result;
 
-const KEYCHAIN_SERVICE: &str = "com.gitvane.issue-tracker.youtrack.v1";
+pub(crate) const KEYCHAIN_SERVICE: &str = "dev.gitvane.issue-tracker.youtrack.v1";
 
 pub(super) fn mutation_revision(connection: &ValidatedTrackerConnection) -> Result<Option<u64>> {
     credential_store::mutation_revision(KEYCHAIN_SERVICE, &connection.credential_account())

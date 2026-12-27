@@ -7,6 +7,7 @@ use providers::contract::{
     },
     identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
 };
+use providers::former_names::{FORMER_OWNER_DOMAIN_TAG, RENAMED_SERVICES};
 use providers::transport::origin::InstanceOrigin;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -30,7 +31,7 @@ fn fixed_literal_service_and_independent_fingerprint_vector() {
     let owner = CredentialOwner::for_api(&scope);
 
     // Verify exact known existing service tuple.
-    let expected_service = "com.gitvane.provider.api-token.v1:github|https://api.github.com:443";
+    let expected_service = "dev.gitvane.provider.api-token.v1:github|https://api.github.com:443";
     let expected_account = "octocat";
     assert_eq!(owner.service(), expected_service);
     assert_eq!(owner.account(), expected_account);
@@ -38,16 +39,16 @@ fn fixed_literal_service_and_independent_fingerprint_vector() {
     assert_eq!(owner.kind(), CredentialOwnerKind::ApiToken);
 
     // Verify protocol domain constants and length budgets.
-    assert_eq!(API_KEYCHAIN_SERVICE, "com.gitvane.provider.api-token.v1");
-    assert_eq!(OAUTH_KEYCHAIN_SERVICE, "com.gitvane.provider.oauth-credential.v1");
-    assert_eq!(CREDENTIAL_OWNER_DOMAIN_TAG, b"com.gitvane.provider.credential-owner.v1");
+    assert_eq!(API_KEYCHAIN_SERVICE, "dev.gitvane.provider.api-token.v1");
+    assert_eq!(OAUTH_KEYCHAIN_SERVICE, "dev.gitvane.provider.oauth-credential.v1");
+    assert_eq!(CREDENTIAL_OWNER_DOMAIN_TAG, b"dev.gitvane.provider.credential-owner.v1");
     assert_eq!(CREDENTIAL_OWNER_REFERENCE_PREFIX, "keychain:owner-v1-");
     assert_eq!(CREDENTIAL_OWNER_HASH_HEX_LEN, 64);
     assert_eq!(CREDENTIAL_OWNER_REFERENCE_LEN, 82);
 
     // Independent manual SHA256 computation of tuple vector.
     let mut manual = Sha256::new();
-    manual.update(b"com.gitvane.provider.credential-owner.v1");
+    manual.update(b"dev.gitvane.provider.credential-owner.v1");
     manual.update((expected_service.len() as u64).to_be_bytes());
     manual.update(expected_service.as_bytes());
     manual.update((expected_account.len() as u64).to_be_bytes());
@@ -60,7 +61,7 @@ fn fixed_literal_service_and_independent_fingerprint_vector() {
 
     assert_eq!(
         actual_fingerprint,
-        "905f8fcb653e0861d422cd3052f3a9cf22da0bd68bd094958b019041e89032be"
+        "f649deaca638d222e3e67ad91d4d62cb4076cf4bfcc8a2d8e4a325ebe08feebe"
     );
     assert_eq!(actual_fingerprint, expected_fingerprint);
     assert_eq!(actual_reference, expected_reference);
@@ -116,4 +117,20 @@ fn reference_distinguishes_api_oauth_host_and_account() {
     }
 
     assert_eq!(distinct_references.len(), population);
+}
+
+#[test]
+fn the_former_reference_is_the_one_earlier_versions_stored() {
+    let scope = make_test_scope("https://api.github.com", "https://github.com", "octocat");
+    let owner = CredentialOwner::for_api(&scope);
+    let service = format!("{}:{}", RENAMED_SERVICES[0].0, scope.instance().id());
+    let mut manual = Sha256::new();
+    manual.update(FORMER_OWNER_DOMAIN_TAG);
+    for field in [service.as_bytes(), owner.account().as_bytes()] {
+        manual.update(u64::try_from(field.len()).expect("length").to_be_bytes());
+        manual.update(field);
+    }
+    let expected = format!("{CREDENTIAL_OWNER_REFERENCE_PREFIX}{:x}", manual.finalize());
+    assert_eq!(owner.former_reference().expect("former"), Some(expected.clone()));
+    assert_ne!(owner.reference().expect("current"), expected);
 }

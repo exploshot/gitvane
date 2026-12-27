@@ -67,10 +67,12 @@ impl SignInSink for AccountSink {
             )
             .await?;
             let account = prepared.account;
-            let registration = gitvane_core::provider_adapter::account_registration(
+            let registration = gitvane_core::provider_adapter::adopted_account_registration(
+                &self.database,
                 prepared.adapter.scope(),
                 &account,
-            )?;
+            )
+            .await?;
             let record = self.database.register_provider_account(registration).await?;
             let view = ProviderAccountView::new(account, record.id.as_str().to_owned())
                 .with_compatibility(prepared.compatibility);

@@ -20,6 +20,7 @@ pub mod forgejo;
 mod forgejo_inbox;
 mod forgejo_reviews;
 mod forgejo_sync;
+pub mod former_names;
 pub mod git_config_credentials;
 pub mod github;
 pub mod github_account_emails;

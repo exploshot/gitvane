@@ -12,8 +12,8 @@ use shared_types::{
 };
 use store::{
     CommitOid, CredentialReference, OutboxState, PULL_REQUEST_LIST_LIMIT,
-    PullRequestCacheRegistration, PullRequestRecord, PullRequestState, PullRequestSyncScope,
-    RecordId, SqlStore, StoredDeployment, StoredProviderKind,
+    ProviderAccountRegistration, PullRequestCacheRegistration, PullRequestRecord, PullRequestState,
+    PullRequestSyncScope, RecordId, SqlStore, StoredDeployment, StoredProviderKind,
 };
 
 use crate::sql_support::{
@@ -421,4 +421,32 @@ fn assert_domain_refusal(outcome: Result<impl std::fmt::Debug, Error>, needle: &
         }
         Err(other) => panic!("the refusal produced the wrong variant: {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn an_account_stored_with_the_former_reference_registers_again() {
+    let directory = scratch();
+    let store = open_store(directory.path());
+    let stored = provider_account();
+    store.upsert_provider_account(stored.clone()).await.expect("account written");
+    let registration = ProviderAccountRegistration {
+        provider_kind: stored.provider_kind,
+        deployment: stored.deployment,
+        host: stored.host.clone(),
+        origin: stored.origin.clone(),
+        remote_account_id: stored.remote_account_id.clone(),
+        credential_reference: CredentialReference::parse("keychain:renamed").expect("reference"),
+        login: stored.login.clone(),
+    };
+    store.register_provider_account(registration.clone()).await.expect_err("still the former one");
+    let unrelated = CredentialReference::parse("keychain:unrelated").expect("reference");
+    store.adopt_credential_reference(registration.clone(), unrelated).await.expect("no match");
+    store.register_provider_account(registration.clone()).await.expect_err("left as it was");
+    store
+        .adopt_credential_reference(registration.clone(), stored.credential_reference.clone())
+        .await
+        .expect("adopted");
+    let account = store.register_provider_account(registration.clone()).await.expect("registered");
+    assert_eq!(account.id, stored.id);
+    assert_eq!(account.credential_reference, registration.credential_reference);
 }

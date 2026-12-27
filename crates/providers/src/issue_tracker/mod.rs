@@ -1,7 +1,7 @@
 mod assets;
 mod cache;
 mod config;
-mod credentials;
+pub(crate) mod credentials;
 mod parser;
 mod writes;
 

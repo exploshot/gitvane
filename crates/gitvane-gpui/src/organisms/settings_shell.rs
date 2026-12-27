@@ -4,7 +4,7 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{ScrollRegion, heading, muted_text};
 use crate::copy::About;
-use crate::element_ids::{SETTINGS_PAGE_ID, SETTINGS_PAGE_SELECTOR};
+use crate::element_ids::{SETTINGS_PAGE_HEADER_SELECTOR, SETTINGS_PAGE_ID, SETTINGS_PAGE_SELECTOR};
 use crate::molecules::explained_title;
 use crate::theme;
 use gpui_base::v_flex;
@@ -16,7 +16,11 @@ pub struct SettingsPageHeader {
     pub about: Option<&'static About>,
 }
 
-pub fn settings_page(header: Option<SettingsPageHeader>, body: impl IntoElement) -> AnyElement {
+pub fn settings_page(
+    header: Option<SettingsPageHeader>,
+    body: impl IntoElement,
+    actions: Option<AnyElement>,
+) -> AnyElement {
     let heading_block = header.map(|header| {
         v_flex()
             .child(
@@ -33,21 +37,41 @@ pub fn settings_page(header: Option<SettingsPageHeader>, body: impl IntoElement)
             })
             .child(muted_text(header.description))
     });
-    gpui_base::v_flex()
-        .debug_selector(|| SETTINGS_PAGE_SELECTOR.to_owned())
+    v_flex()
         .flex_1()
         .min_w_0()
         .min_h_0()
-        .p_4()
-        .scroll_y(SETTINGS_PAGE_ID)
+        .children(heading_block.map(|block| {
+            div()
+                .debug_selector(|| SETTINGS_PAGE_HEADER_SELECTOR.to_owned())
+                .flex_shrink_0()
+                .px_4()
+                .pt_4()
+                .child(page_width().child(block))
+        }))
         .child(
-            layout::column(layout::WIDE)
-                .w_full()
-                .max_w(px(theme::PAGE_MAX_FORM_PX))
-                .children(heading_block)
-                .child(body),
+            v_flex()
+                .debug_selector(|| SETTINGS_PAGE_SELECTOR.to_owned())
+                .flex_1()
+                .min_h_0()
+                .p_4()
+                .scroll_y(SETTINGS_PAGE_ID)
+                .child(page_width().child(body)),
         )
+        .children(actions.map(|actions| {
+            div()
+                .flex_shrink_0()
+                .px_4()
+                .py_3()
+                .border_t_1()
+                .border_color(rgb(theme::palette().border))
+                .child(page_width().child(actions))
+        }))
         .into_any_element()
+}
+
+fn page_width() -> Div {
+    layout::column(layout::WIDE).w_full().max_w(px(theme::PAGE_MAX_FORM_PX))
 }
 
 pub fn settings_shell(

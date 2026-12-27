@@ -1,6 +1,7 @@
 use gitvane_gpui::element_ids::{
-    AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED, REPO_SETTINGS_PANEL_SELECTOR, SETTINGS_PAGE_SELECTOR,
-    SETTINGS_TREE_SELECTOR, SETTINGS_VIEW_SELECTOR, repo_settings_tab_id,
+    AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED, REPO_SETTINGS_PANEL_SELECTOR,
+    SETTINGS_PAGE_HEADER_SELECTOR, SETTINGS_PAGE_SELECTOR, SETTINGS_TREE_SELECTOR,
+    SETTINGS_VIEW_SELECTOR, repo_settings_tab_id,
 };
 use gitvane_gpui::model::{RepositorySettingsTab, RepositorySurface, SettingsDestination};
 use gpui::{
@@ -53,9 +54,11 @@ fn only_the_settings_page_scrolls_under_a_fixed_header_and_tab_list() {
     let before = bounds(window, choice.clone()).expect("agent choice");
     let tab = bounds(window, agents.clone()).expect("agents tab");
     let page = bounds(window, SETTINGS_PAGE_SELECTOR.to_owned()).expect("page");
+    let title = bounds(window, SETTINGS_PAGE_HEADER_SELECTOR.to_owned()).expect("title");
     let panel = bounds(window, REPO_SETTINGS_PANEL_SELECTOR.to_owned()).expect("panel");
     assert!(panel.bottom() <= px(HEIGHT_PX), "the modal grew past the window: {panel:?}");
-    assert!(page.top() > panel.top(), "no header above the page: {page:?}");
+    assert!(title.top() > panel.top(), "no shell header above the title: {title:?}");
+    assert!(page.top() >= title.bottom(), "the title is inside the content: {page:?}");
     scroll_to_end(window, page);
     let after = bounds(window, choice).expect("agent choice");
     assert!(after.top() < before.top(), "the content did not overflow and scroll: {after:?}");
@@ -66,6 +69,7 @@ fn only_the_settings_page_scrolls_under_a_fixed_header_and_tab_list() {
         Some(tab),
         "the header and tab list scrolled with the content"
     );
+    assert_eq!(bounds(window, SETTINGS_PAGE_HEADER_SELECTOR.to_owned()), Some(title));
     assert_eq!(bounds(window, REPO_SETTINGS_PANEL_SELECTOR.to_owned()), Some(panel));
 }
 
@@ -85,10 +89,12 @@ fn only_the_application_settings_page_scrolls() {
     let view = bounds(window, SETTINGS_VIEW_SELECTOR.to_owned()).expect("view");
     let tree = bounds(window, SETTINGS_TREE_SELECTOR.to_owned()).expect("tree");
     let page = bounds(window, SETTINGS_PAGE_SELECTOR.to_owned()).expect("page");
+    let title = bounds(window, SETTINGS_PAGE_HEADER_SELECTOR.to_owned()).expect("title");
     scroll_to_end(window, page);
     let content = bounds(window, SETTINGS_PAGE_SELECTOR.to_owned()).expect("page");
     assert!(content.top() < page.top(), "the content did not overflow and scroll: {content:?}");
     assert!(content.bottom() <= view.bottom(), "something around the page scrolls: {content:?}");
     assert_eq!(bounds(window, SETTINGS_TREE_SELECTOR.to_owned()), Some(tree), "the tree moved");
+    assert_eq!(bounds(window, SETTINGS_PAGE_HEADER_SELECTOR.to_owned()), Some(title));
     assert_eq!(bounds(window, SETTINGS_VIEW_SELECTOR.to_owned()), Some(view));
 }

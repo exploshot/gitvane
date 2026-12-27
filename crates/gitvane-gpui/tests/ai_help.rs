@@ -13,7 +13,9 @@ use gitvane_gpui::element_ids::{
     select_trigger_selector,
 };
 use gitvane_gpui::model::{AiHelpAction, AiHelpForm, AiHelpLoad, AiHelpServiceChoice};
-use gitvane_gpui::organisms::{AiHelpView, ai_help_consent_revoke, ai_help_section};
+use gitvane_gpui::organisms::{
+    AiHelpView, ai_help_consent_revoke, ai_help_save_row, ai_help_section,
+};
 use gpui::prelude::*;
 use gpui::{Context, Element, TestAppContext, Window, accesskit, div, px};
 use shared_types::account_registry::AccountProfile;
@@ -82,7 +84,10 @@ impl Render for AiHelpHost {
             consents: Some(&self.consents),
             dirty: self.dirty,
         };
-        div().w(px(AI_HELP_HOST_WIDTH_PX)).child(ai_help_section(&view, &on_action))
+        div()
+            .w(px(AI_HELP_HOST_WIDTH_PX))
+            .child(ai_help_section(&view, &on_action))
+            .children(ai_help_save_row(&view, &on_action))
     }
 }
 

@@ -581,33 +581,78 @@ fn a_typed_commit_message_is_stored_and_restored_only_into_an_untouched_composer
     assert_eq!(written.stored_draft(), None);
 }
 
+type Layout = Vec<(WorkingGroup, usize, bool, bool, Vec<(usize, String)>)>;
+
+fn layout(model: &WorkingTreeModel) -> (Layout, [usize; 4], Option<String>) {
+    let sections = model
+        .listed_sections()
+        .map(|section| {
+            let files =
+                section.files.iter().map(|(index, row)| (*index, row.path.clone())).collect();
+            (section.group, section.count, section.filtered, section.collapsed, files)
+        })
+        .collect();
+    let counts = [
+        model.matched_count(),
+        model.tracked_count(),
+        model.staged_count(),
+        model.bulk_count(WorkingGroup::Unstaged),
+    ];
+    (sections, counts, model.head_sha().map(str::to_owned))
+}
+
 #[test]
-fn a_stored_status_is_listed_and_nothing_acts_on_it() {
+fn a_stored_status_is_laid_out_like_the_equal_real_read() {
+    let kept = status(vec![
+        entry("a.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
+        entry("b.rs", WorkingTreeStatus::Added, WorkingTreeStatus::Unmodified),
+        entry("c.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Untracked),
+    ]);
+    let only_staged =
+        status(vec![entry("b.rs", WorkingTreeStatus::Added, WorkingTreeStatus::Unmodified)]);
+    for (read, filter, folded) in [
+        (&kept, "", None),
+        (&kept, "a", None),
+        (&kept, "", Some(WorkingGroup::Unstaged)),
+        (&only_staged, "", None),
+    ] {
+        let mut model = WorkingTreeModel::default();
+        let generation = model.begin();
+        assert!(model.show_stored(read, 1));
+        model.set_filter(filter.to_owned());
+        if let Some(group) = folded {
+            model.toggle_group(group);
+        }
+        let stored = layout(&model);
+        assert!(!stored.0.is_empty());
+        assert!(matches!(model.apply(generation, Ok(read.clone())), WorkingEffect::Applied));
+        assert_eq!(layout(&model), stored);
+    }
+}
+
+#[test]
+fn nothing_acts_on_a_stored_status() {
     let mut model = WorkingTreeModel::default();
-    let generation = model.begin();
+    model.begin();
     let kept = status(vec![
         entry("a.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
         entry("b.rs", WorkingTreeStatus::Added, WorkingTreeStatus::Unmodified),
     ]);
     assert!(model.show_stored(&kept, 1));
     assert_eq!(model.stored_at(), Some(1));
-    assert_eq!(model.listed_sections().map(|section| section.files.len()).sum::<usize>(), 2);
-    assert_eq!(model.staged_count(), 0);
-    assert!(!model.has_changes());
     assert!(model.change_count().is_none());
-    assert!(model.head_sha().is_none());
     assert!(model.row(0).is_none());
+    assert!(model.select(0).is_none());
+    model.mark(0);
+    model.mark_all();
+    assert!(!model.is_highlighted(0));
+    assert!(model.selection().is_empty());
     assert!(model.toggle(0).is_none());
     assert!(model.ignore(0).is_none());
     assert!(model.bulk(WorkingGroup::Unstaged).is_none());
     assert!(model.bulk(WorkingGroup::Staged).is_none());
-
-    model.set_filter("a".to_owned());
-    assert_eq!(model.listed_sections().map(|section| section.files.len()).sum::<usize>(), 2);
-
-    assert!(matches!(model.apply(generation, Ok(kept.clone())), WorkingEffect::Applied));
-    assert_eq!(model.status(), WorkingStatus::Ready);
-    assert_eq!(model.matched_count(), 1);
-    assert_eq!(model.staged_count(), 1);
+    assert_eq!(model.row_paths().count(), 0);
+    assert!(model.touched_paths().is_empty());
+    assert!(model.staged_paths().is_empty());
     assert!(!model.show_stored(&kept, 2));
 }

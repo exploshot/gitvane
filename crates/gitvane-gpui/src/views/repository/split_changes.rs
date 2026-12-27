@@ -57,6 +57,9 @@ impl RepositoryView {
     }
 
     pub fn open_split(&mut self, cx: &mut Context<Self>) {
+        if self.shown().stored_at().is_some() {
+            return;
+        }
         if self.composer.amend() {
             return push_note(&self.messages, copy::SPLIT_NOT_WHILE_AMENDING, None, cx);
         }

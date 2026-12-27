@@ -109,7 +109,7 @@ impl RepositoryView {
         kind: CommitSuggestionHintKind,
         cx: &mut Context<Self>,
     ) {
-        if self.commit_suggestion.running() {
+        if self.commit_suggestion.running() || self.shown().stored_at().is_some() {
             return;
         }
         let refuse = |reason, cx: &mut Context<Self>| {

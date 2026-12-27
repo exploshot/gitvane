@@ -363,6 +363,13 @@ fn sections_of(
     })
 }
 
+fn live(status: WorkingStatus, rows: &[Rc<WorkingRow>]) -> &[Rc<WorkingRow>] {
+    match status {
+        WorkingStatus::Stored(_) => &[],
+        _ => rows,
+    }
+}
+
 impl WorkingTreeModel {
     pub fn generation(&self) -> u64 {
         self.gate.current()
@@ -393,8 +400,10 @@ impl WorkingTreeModel {
         if self.status != WorkingStatus::Loading {
             return false;
         }
-        let rows: Vec<Rc<WorkingRow>> = rows_of(status).into_iter().map(Rc::new).collect();
-        self.sections = sections_of(&rows, false, &self.collapsed);
+        self.source = rows_of(status).into_iter().map(Rc::new).collect();
+        self.head_sha = status.head_sha.clone();
+        self.head = status.head.clone();
+        self.rebuild();
         self.status = WorkingStatus::Stored(read_at_millis);
         true
     }
@@ -436,8 +445,8 @@ impl WorkingTreeModel {
                 self.source = rows.into_iter().map(Rc::new).collect();
                 self.head_sha = status.head_sha;
                 self.head = status.head;
-                self.status = WorkingStatus::Ready;
                 self.rebuild();
+                self.status = WorkingStatus::Ready;
                 WorkingEffect::Applied
             }
             Err(error) if is_superseded(&error) => WorkingEffect::Stale,
@@ -533,9 +542,6 @@ impl WorkingTreeModel {
     }
 
     fn rebuild(&mut self) {
-        if self.stored_at().is_some() {
-            return;
-        }
         let filtered = !self.filter.trim().is_empty();
         self.rows = self
             .source
@@ -670,7 +676,7 @@ impl WorkingTreeModel {
     }
 
     fn chosen(&self, index: usize) -> Vec<&Rc<WorkingRow>> {
-        let Some(target) = self.rows.get(index) else {
+        let Some(target) = live(self.status, &self.rows).get(index) else {
             return Vec::new();
         };
         if self.marked.contains(&target.key()) {
@@ -732,6 +738,9 @@ impl WorkingTreeModel {
     }
 
     pub fn bulk(&self, group: WorkingGroup) -> Option<WorkingMutation> {
+        if self.stored_at().is_some() {
+            return None;
+        }
         let paths: Vec<String> = self.bulk_rows(group).map(|row| row.path.clone()).collect();
         let follow = self.followed(group == WorkingGroup::Staged, &paths);
         let stage_all =
@@ -751,7 +760,7 @@ impl WorkingTreeModel {
     }
 
     pub fn ignore(&self, index: usize) -> Option<WorkingMutation> {
-        self.rows.get(index).filter(|row| row.group.can_ignore())?;
+        live(self.status, &self.rows).get(index).filter(|row| row.group.can_ignore())?;
         let paths = paths_of(self.chosen(index).into_iter().filter(|row| row.group.can_ignore()));
         let operation = match <[String; 1]>::try_from(paths) {
             Ok([file]) => MutationOperation::IgnoreFile { file },
@@ -783,22 +792,22 @@ impl WorkingTreeModel {
     }
 
     pub fn row(&self, index: usize) -> Option<&WorkingRow> {
-        self.rows.get(index).map(Rc::as_ref)
+        live(self.status, &self.rows).get(index).map(Rc::as_ref)
     }
 
     pub fn row_paths(&self) -> impl Iterator<Item = &str> {
-        self.source.iter().map(|row| row.path.as_str())
+        live(self.status, &self.source).iter().map(|row| row.path.as_str())
     }
 
     pub fn touched_paths(&self) -> BTreeSet<String> {
-        self.source
+        live(self.status, &self.source)
             .iter()
             .flat_map(|row| std::iter::once(row.path.clone()).chain(row.orig_path.clone()))
             .collect()
     }
 
     pub fn staged_paths(&self) -> Vec<String> {
-        self.source
+        live(self.status, &self.source)
             .iter()
             .filter(|row| row.group == WorkingGroup::Staged)
             .map(|row| row.path.clone())
@@ -814,7 +823,7 @@ impl WorkingTreeModel {
     }
 
     pub fn select(&mut self, index: usize) -> Option<&WorkingRow> {
-        let row = self.rows.get(index)?;
+        let row = live(self.status, &self.rows).get(index)?;
         self.selected = Some(row.key());
         self.anchor = self.selected.clone();
         self.marked.clear();
@@ -822,7 +831,7 @@ impl WorkingTreeModel {
     }
 
     pub fn mark(&mut self, index: usize) {
-        let Some(key) = self.rows.get(index).map(|row| row.key()) else {
+        let Some(key) = live(self.status, &self.rows).get(index).map(|row| row.key()) else {
             return;
         };
         if self.marked.is_empty() {
@@ -859,6 +868,9 @@ impl WorkingTreeModel {
     }
 
     pub fn mark_all(&mut self) {
+        if self.stored_at().is_some() {
+            return;
+        }
         let all: HashSet<WorkingSelection> =
             self.visible_files().map(|(_, row)| row.key()).collect();
         self.marked = all;

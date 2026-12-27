@@ -123,7 +123,7 @@ fn a_paused_automatic_fetch_offers_the_fetch_itself() {
     use std::io::{Read, Write};
 
     let server = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
-    let address = format!("http://{}/absent.git", server.local_addr().expect("address"));
+    let address = format!("https://{}/absent.git", server.local_addr().expect("address"));
     std::thread::spawn(move || {
         for mut stream in server.incoming().flatten() {
             let mut request = [0_u8; 4096];

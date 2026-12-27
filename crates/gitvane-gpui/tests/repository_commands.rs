@@ -310,6 +310,36 @@ fn rejected_push_without_configured_pull_policy_merges_and_pushes() {
 }
 
 #[test]
+fn the_fetch_button_brings_the_new_commit_from_the_remote() {
+    use crate::{click_support::click, git_fixture::git, repository_mount, support};
+
+    let (root, tokio, repository, _) = rejected_push_fixture();
+    let mut cx = gpui::TestAppContext::single();
+    let (_, dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    let jobs = dashboard.read_with(&*window, |view, _| view.jobs().clone());
+    let fetch = gitvane_gpui::element_ids::command_run_id("fetch").to_string();
+    repository_mount::wait_until(window, "no fetch button", |window| {
+        jobs.read_with(&*window, |jobs, _| jobs.active_count() == 0)
+            && support::bounds(window, fetch.clone()).is_some()
+    });
+    let seed = root.path().join("seed");
+    repository_mount::commit_files(&seed, &[("later.txt".into(), "later\n".into())], "later");
+    git(&seed, &["push", "--quiet", "../remote.git", "HEAD:refs/heads/main"]);
+    let arrived = git(&seed, &["rev-parse", "HEAD"]);
+    let is_fetch = |label: &str| label == gitvane_gpui::copy::JOB_FETCHING;
+    repository_mount::wait_until(window, "the new commit never arrived", |window| {
+        let settled = jobs.read_with(&*window, |jobs, _| {
+            jobs.finished().iter().find(|job| is_fetch(&job.label)).map(|job| job.outcome)
+        });
+        if settled.is_none() && jobs.read_with(&*window, |jobs, _| jobs.active_count() == 0) {
+            click(window, fetch.clone());
+        }
+        settled == Some(gitvane_gpui::jobs::JobOutcome::Finished)
+    });
+    assert_eq!(git(&repository, &["rev-parse", "refs/remotes/origin/main"]), arrived);
+}
+
+#[test]
 fn rejected_push_pull_failure_keeps_dialog_and_does_not_push() {
     use crate::{click_support::click, git_fixture::git, repository_mount, support};
 

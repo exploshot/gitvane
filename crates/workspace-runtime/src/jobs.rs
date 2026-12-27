@@ -2153,7 +2153,7 @@ pub fn named_job_for_request<T: Serialize>(
     request: &T,
 ) -> Result<JobId, Error> {
     let encoded = serde_json::to_vec(request)
-        .map_err(|error| invalid(&format!("job request identity is invalid: {error}")))?;
+        .map_err(|error| ipc(&format!("job request identity is invalid: {error}")))?;
     let digest = Sha256::digest(encoded);
     named_job_for_scope(&format!("{name}:{digest:x}"), scope)
 }

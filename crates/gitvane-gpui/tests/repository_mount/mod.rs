@@ -49,16 +49,21 @@ pub fn wait_until(
     what: &str,
     done: impl Fn(&mut VisualTestContext) -> bool,
 ) {
-    let mut reached = false;
+    assert!(polled(window, done), "{what}");
+}
+
+pub fn polled(
+    window: &mut VisualTestContext,
+    done: impl Fn(&mut VisualTestContext) -> bool,
+) -> bool {
     for _ in 0..POLLS {
         support::redraw(window);
-        reached = done(window);
-        if reached {
-            break;
+        if done(window) {
+            return true;
         }
         sleep(POLL_INTERVAL);
     }
-    assert!(reached, "{what}");
+    false
 }
 
 pub fn open_store_session(

@@ -1,6 +1,6 @@
 macro_rules! package {
     () => {
-        "gitvane-agent-guest"
+        "gitvane-guest"
     };
 }
 

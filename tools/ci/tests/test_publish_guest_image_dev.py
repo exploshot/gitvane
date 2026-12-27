@@ -17,7 +17,7 @@ ARCHITECTURE = 'x86_64-linux'
 DISK = b'hsqsimage'
 KERNEL = b'kernel'
 REVISION = 'a' * 40
-REPOSITORY_PATH = '/v2/gitvane-agent-guest/'
+REPOSITORY_PATH = '/v2/gitvane-guest/'
 
 
 def digest(content):

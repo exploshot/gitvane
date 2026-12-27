@@ -343,7 +343,7 @@ async fn private_registry_fetch_uses_the_first_account_that_may_read() {
     }))
     .expect("manifest");
     let pin = shared_types::guest_artifact::GuestArtifactPin::new(
-        &format!("ghcr.io/exploshot/gitvane-agent-guest@sha256:{:x}", Sha256::digest(&manifest)),
+        &format!("ghcr.io/exploshot/gitvane-guest@sha256:{:x}", Sha256::digest(&manifest)),
         &digest,
         TEST_BYTES.len() as u64,
     )
@@ -417,14 +417,14 @@ async fn private_registry_fetch_uses_the_first_account_that_may_read() {
             } else {
                 assert!(request.contains(&format!("authorization: Bearer {PULL_TOKEN}\r\n")));
                 let manifest_path = format!(
-                    "GET /v2/exploshot/gitvane-agent-guest/manifests/sha256:{:x} ",
+                    "GET /v2/exploshot/gitvane-guest/manifests/sha256:{:x} ",
                     Sha256::digest(&manifest)
                 );
                 if request.starts_with(&manifest_path) {
                     ("200 OK", manifest.clone())
                 } else {
                     assert!(request.starts_with(&format!(
-                        "GET /v2/exploshot/gitvane-agent-guest/blobs/sha256:{:x} ",
+                        "GET /v2/exploshot/gitvane-guest/blobs/sha256:{:x} ",
                         Sha256::digest(TEST_BYTES)
                     )));
                     location = format!("Location: https://{BLOB_HOST}/cdn\r\n");
@@ -451,7 +451,7 @@ async fn private_registry_fetch_uses_the_first_account_that_may_read() {
             .timeout(SERVER_WAIT)
     };
     let anonymous = builder().build().expect("anonymous client")
-        .get("https://ghcr.io/token?scope=repository:exploshot/gitvane-agent-guest:pull&service=ghcr.io")
+        .get("https://ghcr.io/token?scope=repository:exploshot/gitvane-guest:pull&service=ghcr.io")
         .send().await.expect("anonymous request");
     assert_eq!(anonymous.status(), reqwest::StatusCode::UNAUTHORIZED);
     let root = tempfile::tempdir().expect("root");
@@ -512,7 +512,7 @@ async fn local_guest_layer_source_rejects_missing_mismatched_and_symlinked_blobs
     .expect("manifest");
     let manifest_digest = format!("{:x}", Sha256::digest(&manifest));
     let pin = GuestArtifactPin::new(
-        &format!("ghcr.io/exploshot/gitvane-agent-guest@sha256:{manifest_digest}"),
+        &format!("ghcr.io/exploshot/gitvane-guest@sha256:{manifest_digest}"),
         &digest,
         TEST_BYTES.len() as u64,
     )

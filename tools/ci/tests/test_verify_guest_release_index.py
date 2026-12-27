@@ -22,7 +22,7 @@ class GuestReleaseIndexTests(unittest.TestCase):
              for artifact in release.ARTIFACTS), start=1
         ):
             digest = f'sha256:{index:064x}'
-            pins.append(f'{arch} {artifact} ghcr.io/exploshot/gitvane-agent-guest@{digest} '
+            pins.append(f'{arch} {artifact} ghcr.io/exploshot/gitvane-guest@{digest} '
                         f'{index:064x} 42')
             manifests.append({
                 'mediaType': release.OCI_MANIFEST_MEDIA_TYPE,

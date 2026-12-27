@@ -369,7 +369,7 @@ impl GuestLayerFetch<GuestLayerStaging> for DevPinFetcher {
         assert_eq!(name, "base");
         assert!(pin.is_dev());
         assert_eq!(pin.registry_origin(), "https://dev.invalid");
-        assert_eq!(pin.repository_path(), "gitvane-agent-guest");
+        assert_eq!(pin.repository_path(), "gitvane-guest");
         self.seen.store(true, Ordering::SeqCst);
         Box::pin(async {
             Err(Error::MicroVmRefused {
@@ -389,7 +389,7 @@ async fn debug_override_embeds_and_fetches_dev_pins() {
     assert_eq!(include_str!(concat!(env!("OUT_DIR"), "/guest_image_pins.txt")), expected);
     assert_eq!(
         option_env!("GITVANE_DEV_GUEST_REPOSITORY"),
-        Some("dev.invalid/gitvane-agent-guest")
+        Some("dev.invalid/gitvane-guest")
     );
     let architectures = [GuestArchitecture::X86_64, GuestArchitecture::Aarch64];
     assert_eq!(architectures.len() * STATUS_ARTIFACTS.len(), expected.lines().count());
@@ -433,7 +433,7 @@ fn fixture_manifest(architecture: GuestArchitecture) -> Vec<u8> {
 
 fn fixture_pin(manifest: &[u8]) -> GuestArtifactPin {
     GuestArtifactPin::new(
-        &format!("ghcr.io/exploshot/gitvane-agent-guest@sha256:{}", digest(b"oci fixture")),
+        &format!("ghcr.io/exploshot/gitvane-guest@sha256:{}", digest(b"oci fixture")),
         &digest(manifest),
         manifest.len() as u64,
     )

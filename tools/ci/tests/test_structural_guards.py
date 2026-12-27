@@ -188,13 +188,16 @@ class ExplanationTextTests(unittest.TestCase):
 
 
 class SettingInfoTests(unittest.TestCase):
+    ORGANISM = guards.GPUI_SRC + '/organisms/new_page.rs'
+    VIEW_PAGE = guards.GPUI_SRC + '/views/settings/new_page.rs'
+
     def check(self, row, texts):
-        files = {path: row for path in guards.SETTING_SOURCES}
+        files = {self.ORGANISM: 'settings_group(a); ' + row, self.VIEW_PAGE: row}
         return guards.check_setting_info(*fixture({**files, guards.SETTING_TEXTS: texts}))
 
     def test_a_bare_row_and_an_empty_text_fail(self):
         self.assertEqual(self.check('explained_select_row(a)', '["a"]'), [])
-        self.assertEqual(len(self.check('select_row(a)', '["a"]')), len(guards.SETTING_SOURCES))
+        self.assertEqual(len(self.check('select_row(a)', '["a"]')), 2)
         self.assertEqual(len(self.check('explained_input(a)', '[""]')), 1)
 
     def test_an_empty_tree_fails(self):

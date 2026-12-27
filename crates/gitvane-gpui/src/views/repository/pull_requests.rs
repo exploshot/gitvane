@@ -438,14 +438,22 @@ impl RepositoryView {
             runtime.repository_pull_requests(path.clone(), state.query_state())
         });
         let accounts = self.runtime.provider_accounts();
+        let settings =
+            self.shows_path().then(|| self.runtime.repository_settings(self.path.clone()));
         let teams = self.runtime.viewer_teams();
         let work = async move {
             let loaded = loading.await?;
-            Ok((loaded, accounts.await, now_seconds()?, teams.await))
+            let settings = match settings {
+                Some(reading) => Some(reading.await?),
+                None => None,
+            };
+            Ok((loaded, accounts.await, now_seconds()?, teams.await, settings))
         };
         self.spawn_loading(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
-            let applied = outcome.and_then(|(loaded, accounts, now, teams)| {
+            let applied = outcome.and_then(|(loaded, accounts, now, teams, settings)| {
                 if view.repository_pull_requests.admits(generation) {
+                    let automatic = settings.and_then(|saved| saved.pull_requests.automatic_sync);
+                    view.repository_pull_requests.set_automatic_sync(automatic);
                     match teams {
                         Ok(stored) => view.repository_pull_requests.set_viewer_teams(stored),
                         Err(error) => {

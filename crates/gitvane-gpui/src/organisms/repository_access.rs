@@ -15,7 +15,7 @@ use crate::model::{
     ManagementConfirmation, OpenFolder, RepositoryAccessBody, RepositoryGrantRow,
     RepositorySettingsAction, RepositorySettingsTab, RevokeRefusal,
 };
-use crate::molecules::{empty_state, explained_group, settings_row_frame};
+use crate::molecules::{RowHeading, empty_state, explained_group, settings_row_frame};
 use crate::organisms::{RepositorySettingsHandler, discard_confirmation};
 use crate::theme;
 
@@ -31,17 +31,19 @@ fn grant_row(index: usize, grant: &RepositoryGrantRow, revoke: Option<AnyElement
     } else {
         (copy::REPO_SETTINGS_GRANT_NEEDS_AUTHORIZATION, BadgeTone::Warning)
     };
+    let folder = copy::home_relative(&grant.path);
+    let name = section_title(folder.clone()).font_family(theme::MONO_FONT_FAMILY);
+    let heading = RowHeading {
+        name: Some(name.into_any_element()),
+        ..RowHeading::new(folder, &copy::ABOUT_REPOSITORY_ACCESS_FOLDER)
+    };
     settings_row_frame(
         repo_settings_row_id(index),
-        [
-            section_title(copy::home_relative(&grant.path))
-                .font_family(theme::MONO_FONT_FAMILY)
-                .into_any_element(),
-            layout::inline(layout::NORMAL)
-                .child(badge(status, tone))
-                .child(muted_text(grant.granted.clone()))
-                .into_any_element(),
-        ],
+        heading,
+        [layout::inline(layout::NORMAL)
+            .child(badge(status, tone))
+            .child(muted_text(grant.granted.clone()))
+            .into_any_element()],
         revoke,
     )
 }

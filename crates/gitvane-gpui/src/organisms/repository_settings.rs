@@ -25,8 +25,9 @@ use crate::model::{
     run_started_label,
 };
 use crate::molecules::{
-    Segment, SettingRowMeta, action_row, empty_state, explained_group, explained_radio_row,
-    segmented_control, setting_row_frame, settings_group, settings_groups,
+    Segment, SettingRowMeta, action_row_with_label, empty_state, explained_group,
+    explained_radio_row, explained_title, segmented_control, setting_row_frame, settings_group,
+    settings_groups,
 };
 use crate::organisms::{
     AccessListing, SettingsPageHeader, access_confirmation, repository_access_group,
@@ -320,9 +321,12 @@ fn kept_row(loaded_at: i64, row: &KeptRow, on_action: &RepositorySettingsHandler
     }
     let id = format!("kept-worktree-{}", row.run_id);
     let key = id.clone();
-    action_row(
+    let path = row.path.display().to_string();
+    let label = SharedString::from(path.clone()).into_any_element();
+    let label = explained_title(label, &id, path, &copy::ABOUT_ROW_KEPT_RUN).into_any_element();
+    action_row_with_label(
         id,
-        &row.path.display().to_string(),
+        label,
         &detail.join(copy::DOT_SEPARATOR),
         &actions,
         move |label| SharedString::from(format!("{key}-{label}")),
@@ -350,7 +354,8 @@ pub fn repository_settings_panel(
     sections: Option<Div>,
     on_action: &RepositorySettingsHandler,
 ) -> Div {
-    let confirmation = confirmation.map(|text| access_confirmation(text, on_action));
+    let confirmation =
+        confirmation.map(|text| scrim_modal(div().child(access_confirmation(text, on_action))));
     let groups = settings_groups(
         body.map(|body| section(tab, body, on_action).into_any_element())
             .into_iter()

@@ -52,6 +52,7 @@ fn consent_row(grant: &RemoteDeploymentConsentGrant) -> ManagedRow {
                 copy::ACTION_REVOKE,
                 ManagedCommand::BeginRevokeConsent { key, destination },
             )],
+            &copy::ABOUT_ROW_CONSENT,
         )
     }
 }
@@ -61,9 +62,27 @@ fn repository_rows(path: &Path, data: &RepositoryData) -> Vec<ManagedRow> {
     let branch = data.current_branch();
     let branch_label = branch.map(str::to_owned);
     let mut rows = vec![
-        row(REPOSITORY_ROW_ID, copy::ENGINE_REPOSITORY, &name, Vec::new()),
-        row(PATH_ROW_ID, copy::ENGINE_PATH, copy::home_relative(path), Vec::new()),
-        row(BRANCH_ROW_ID, copy::ENGINE_BRANCH, &branch_label, Vec::new()),
+        row(
+            REPOSITORY_ROW_ID,
+            copy::ENGINE_REPOSITORY,
+            &name,
+            Vec::new(),
+            &copy::ABOUT_REPOSITORY_REMOTES,
+        ),
+        row(
+            PATH_ROW_ID,
+            copy::ENGINE_PATH,
+            copy::home_relative(path),
+            Vec::new(),
+            &copy::ABOUT_REPOSITORY_PATH,
+        ),
+        row(
+            BRANCH_ROW_ID,
+            copy::ENGINE_BRANCH,
+            &branch_label,
+            Vec::new(),
+            &copy::ABOUT_REPOSITORY_BRANCH,
+        ),
     ];
     if data.remotes.is_empty() {
         rows.push(row(
@@ -71,6 +90,7 @@ fn repository_rows(path: &Path, data: &RepositoryData) -> Vec<ManagedRow> {
             copy::REPO_SETTINGS_NO_REMOTES,
             copy::ENGINE_NO_REMOTES_HINT,
             Vec::new(),
+            &copy::ABOUT_ROW_NO_REMOTES,
         ));
     }
     rows.extend(data.remotes.iter().map(|remote| {
@@ -88,6 +108,7 @@ fn repository_rows(path: &Path, data: &RepositoryData) -> Vec<ManagedRow> {
             &remote.name,
             &remote.sanitized_url,
             vec![fetch, push],
+            &copy::ABOUT_ROW_ENGINE_REMOTE,
         )
     }));
     rows
@@ -103,6 +124,7 @@ pub fn consent_rows(
             copy::REMOTE_KNOWN_HOSTS_UNAVAILABLE,
             failure,
             Vec::new(),
+            &copy::ABOUT_ROW_KNOWN_HOSTS,
         )
     });
     let listed = match grants {
@@ -111,6 +133,7 @@ pub fn consent_rows(
             copy::ENGINE_CONSENT_EMPTY,
             copy::ENGINE_CONSENT_EMPTY_HINT,
             Vec::new(),
+            &copy::ABOUT_ROW_NO_CONSENT,
         )],
         Some(grants) => grants.grants.iter().map(consent_row).collect(),
         None => vec![row(
@@ -118,6 +141,7 @@ pub fn consent_rows(
             copy::ENGINE_REMOTE_UNAVAILABLE,
             copy::ENGINE_REMOTE_UNAVAILABLE_HINT,
             Vec::new(),
+            &copy::ABOUT_ROW_REMOTE_UNAVAILABLE,
         )],
     };
     refused.into_iter().chain(listed).collect()
@@ -131,6 +155,7 @@ pub fn repository_engine_rows(repository: Option<(&Path, &RepositoryData)>) -> V
             copy::ENGINE_NO_REPOSITORY,
             copy::ENGINE_NO_REPOSITORY_HINT,
             Vec::new(),
+            &copy::ABOUT_ROW_NO_REPOSITORY,
         )],
     }
 }
@@ -141,6 +166,7 @@ pub fn fetch_outcome_rows(outcome: &FetchOutcome) -> Vec<ManagedRow> {
         copy::ENGINE_FETCHED,
         &outcome.remote_name,
         Vec::new(),
+        &copy::ABOUT_ROW_FETCHED,
     )];
     rows.extend(outcome.updates.iter().map(|update| {
         row(
@@ -148,6 +174,7 @@ pub fn fetch_outcome_rows(outcome: &FetchOutcome) -> Vec<ManagedRow> {
             &update.ref_name,
             copy::arrow(&update.old_oid, &update.new_oid),
             Vec::new(),
+            &copy::ABOUT_ROW_REF_UPDATE,
         )
     }));
     rows
@@ -160,24 +187,28 @@ pub fn push_outcome_rows(outcome: &PushOutcome) -> Vec<ManagedRow> {
             copy::ENGINE_PUSHED,
             copy::arrow(&outcome.branch_name, &outcome.remote_name),
             Vec::new(),
+            &copy::ABOUT_ROW_PUSHED,
         ),
         row(
             format!("{UPDATE_ROW_PREFIX}local"),
             copy::ENGINE_LOCAL_OID,
             &outcome.local_oid,
             Vec::new(),
+            &copy::ABOUT_ROW_LOCAL_COMMIT,
         ),
         row(
             format!("{UPDATE_ROW_PREFIX}advertised"),
             copy::ENGINE_ADVERTISED_OID,
             &outcome.advertised_remote_oid,
             Vec::new(),
+            &copy::ABOUT_ROW_ADVERTISED_COMMIT,
         ),
         row(
             format!("{UPDATE_ROW_PREFIX}remote-oid"),
             copy::ENGINE_REMOTE_OID,
             &outcome.remote_oid,
             Vec::new(),
+            &copy::ABOUT_ROW_REMOTE_COMMIT,
         ),
     ]
 }

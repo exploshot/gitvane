@@ -214,7 +214,6 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         }
         "app.appearance.fontSizePx" => ("14", json!(14)),
         "app.appearance.scalePercent" => ("110", json!(110)),
-        "app.appearance.contentWidth" => ("readable", json!("readable")),
         "app.appearance.graphHoverLineage" => ("both", json!("both")),
         "app.appearance.markAgentCommits" => ("true", json!(true)),
         "app.versionCheck.automatic" => ("false", json!(false)),
@@ -229,10 +228,6 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.dependencyInsights.corpusBudgetBytes" => ("1073741824", json!(1073741824u64)),
         "app.branchIntegration.defaultOperation" => ("rebase", json!("rebase")),
         "app.branchIntegration.showChoiceMenu" => ("false", json!(false)),
-        "app.performance.graphPageSize" => ("1000", json!(1000)),
-        "app.performance.graphNodeLimit" => ("20000", json!(20000)),
-        "app.performance.refreshIntervalMs" => ("20000", json!(20000)),
-        "app.performance.reconciliationIntervalMs" => ("90000", json!(90000)),
         "app.performance.offlineQuotaBytes" => ("8589934592", json!(8589934592u64)),
         "app.performance.showEngineMetrics" => ("true", json!(true)),
         "keyboard.repo-fetch" => ("Mod+Alt+KeyK", json!("Mod+Alt+KeyK")),
@@ -255,7 +250,6 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
             ("/tmp/{repo}/{branch}", json!("/tmp/{repo}/{branch}"))
         }
         "app.worktrees.branchPrefix" => ("task/", json!("task/")),
-        "app.worktrees.pruneStaleOnOpen" => ("true", json!(true)),
         "app.diffScope" => ("scrolling", json!("scrolling")),
         "app.feedback.lastEmail" => ("dev@example.test", json!("dev@example.test")),
         "app.presence.shareWeeklyTotals" => ("true", json!(true)),

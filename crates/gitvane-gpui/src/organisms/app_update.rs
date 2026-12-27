@@ -22,7 +22,7 @@ use crate::element_ids::{
     UPDATE_DIALOG_SELECTOR, UPDATE_NOTES_ID, UPDATE_PRIMARY_ID, UPDATE_SKIP_ID, update_channel_id,
 };
 use crate::molecules::{
-    choice_segments, compact_toggle_row, explained_heading, settings_group, settings_row_frame,
+    RowHeading, choice_segments, compact_toggle_row, settings_group, settings_row_frame,
 };
 use crate::theme;
 
@@ -97,11 +97,8 @@ pub fn update_settings(state: UpdateSettings, on_action: &ActionHandler<UpdateAc
     );
     let check_row = settings_row_frame(
         UPDATE_CHECK_ROW_SELECTOR.to_owned(),
-        [
-            explained_heading(UPDATE_CHECK_ID, copy::UPDATE_CHECK_LABEL, &copy::ABOUT_UPDATE_CHECK)
-                .into_any_element(),
-            muted_text(state.status).into_any_element(),
-        ],
+        RowHeading::new(copy::UPDATE_CHECK_LABEL, &copy::ABOUT_UPDATE_CHECK),
+        [muted_text(state.status).into_any_element()],
         [check.into_any_element()],
     );
     let cli = state.cli_link.map(|link| cli_link_row(link, state.linking, on_action));
@@ -143,14 +140,12 @@ fn cli_link_row(link: CliLink, busy: bool, on_action: &ActionHandler<UpdateActio
         button(ButtonKind::Secondary, CLI_LINK_ACTION_ID, label, press).into_any_element()
     });
     let details = [
-        Some(
-            explained_heading(CLI_LINK_ACTION_ID, copy::CLI_LINK_LABEL, &copy::ABOUT_CLI_LINK)
-                .into_any_element(),
-        ),
         Some(muted_text(status).into_any_element()),
         command.map(|command| mono_text(command, theme::palette().text).into_any_element()),
     ];
-    settings_row_frame(CLI_LINK_ROW_SELECTOR.to_owned(), details.into_iter().flatten(), control)
+    let heading = RowHeading::new(copy::CLI_LINK_LABEL, &copy::ABOUT_CLI_LINK);
+    let selector = CLI_LINK_ROW_SELECTOR.to_owned();
+    settings_row_frame(selector, heading, details.into_iter().flatten(), control)
 }
 
 fn primary_action(way: &UpdateWay, on_action: &ActionHandler<UpdateAction>) -> Stateful<Div> {

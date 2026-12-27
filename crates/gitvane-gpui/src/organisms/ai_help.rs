@@ -21,8 +21,8 @@ use crate::model::{
     AiHelpAccountState, AiHelpAction, AiHelpForm, AiHelpFormField, AiHelpLoad, AiHelpServiceChoice,
 };
 use crate::molecules::{
-    DropdownAlign, SelectState, explained_input, explained_select_row, muted_row, select_control,
-    settings_group, settings_groups,
+    DropdownAlign, RowHeading, SelectState, explained_input, explained_select_row, muted_row,
+    select_control, settings_group, settings_groups,
 };
 use crate::organisms::skeleton_rows;
 use crate::theme;
@@ -46,8 +46,7 @@ fn service_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Di
     let loading = view.load == AiHelpLoad::Loading;
     explained_select_row(
         AI_HELP_SERVICE_MENU_ID,
-        copy::AI_HELP_SERVICE_LABEL,
-        &copy::ABOUT_AI_SERVICE,
+        RowHeading::new(copy::AI_HELP_SERVICE_LABEL, &copy::ABOUT_AI_SERVICE),
         if loading { copy::JOB_LOADING_AI_HELP } else { form.choice.label() },
         SelectState { open: form.service_menu(), enabled: !loading },
         AiHelpAction::SetServiceMenu,
@@ -106,8 +105,7 @@ fn account_row(
     };
     let row = explained_select_row(
         AI_HELP_ACCOUNT_MENU_ID,
-        copy::AI_HELP_ACCOUNT_LABEL,
-        &copy::ABOUT_AI_ACCOUNT,
+        RowHeading::new(copy::AI_HELP_ACCOUNT_LABEL, &copy::ABOUT_AI_ACCOUNT),
         selected,
         SelectState { open: form.account_menu(), enabled: !view.accounts.is_empty() },
         AiHelpAction::SetAccountMenu,
@@ -132,8 +130,7 @@ fn account_row(
 fn assignment_row(form: &AiHelpForm, on_action: &ActionHandler<AiHelpAction>) -> Div {
     explained_select_row(
         AI_HELP_ASSIGNMENT_MENU_ID,
-        copy::AI_HELP_ASSIGNMENT_LABEL,
-        &copy::ABOUT_AI_ASSIGNMENT,
+        RowHeading::new(copy::AI_HELP_ASSIGNMENT_LABEL, &copy::ABOUT_AI_ASSIGNMENT),
         if form.per_function {
             copy::AI_HELP_ASSIGNMENT_PER_FUNCTION
         } else {

@@ -1,6 +1,6 @@
 use gitvane_gpui::element_ids::{
-    AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED, REPO_SETTINGS_CLOSE_ID, REPO_SETTINGS_PANEL_SELECTOR,
-    SETTINGS_PAGE_SELECTOR, repo_settings_tab_id,
+    AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED, REPO_SETTINGS_PANEL_SELECTOR, SETTINGS_PAGE_SELECTOR,
+    repo_settings_tab_id,
 };
 use gitvane_gpui::model::{RepositorySettingsTab, RepositorySurface};
 use gpui::{ScrollDelta, ScrollWheelEvent, TestAppContext, point, px, size};
@@ -39,11 +39,11 @@ fn only_the_settings_page_scrolls_under_a_fixed_header_and_tab_list() {
         bounds(window, choice.clone()).is_some()
     });
     let before = bounds(window, choice.clone()).expect("agent choice");
-    let back = bounds(window, REPO_SETTINGS_CLOSE_ID.to_owned()).expect("back link");
     let tab = bounds(window, agents.clone()).expect("agents tab");
     let page = bounds(window, SETTINGS_PAGE_SELECTOR.to_owned()).expect("page");
     let panel = bounds(window, REPO_SETTINGS_PANEL_SELECTOR.to_owned()).expect("panel");
     assert!(panel.bottom() <= px(HEIGHT_PX), "the modal grew past the window: {panel:?}");
+    assert!(page.top() > panel.top(), "no header above the page: {page:?}");
     window.simulate_event(ScrollWheelEvent {
         position: page.center(),
         delta: ScrollDelta::Pixels(point(px(0.0), px(WHEEL_PX))),
@@ -52,7 +52,7 @@ fn only_the_settings_page_scrolls_under_a_fixed_header_and_tab_list() {
     redraw(window);
     let after = bounds(window, choice).expect("agent choice");
     assert!(after.top() < before.top(), "the content did not overflow and scroll: {after:?}");
-    assert_eq!(bounds(window, REPO_SETTINGS_CLOSE_ID.to_owned()), Some(back));
+    assert_eq!(bounds(window, SETTINGS_PAGE_SELECTOR.to_owned()), Some(page), "the header moved");
     assert_eq!(bounds(window, agents), Some(tab), "the tab list scrolled with the content");
     assert_eq!(bounds(window, REPO_SETTINGS_PANEL_SELECTOR.to_owned()), Some(panel));
 }

@@ -30,7 +30,7 @@ use workspace_runtime::guest_layers::{self, GuestLayerStatus};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
 use crate::atoms::BadgeTone;
-use crate::copy;
+use crate::copy::{self, About};
 use crate::element_ids;
 use crate::model::times::message_label;
 use crate::model::{CommandKind, CommandReport, KeyText};
@@ -319,6 +319,7 @@ pub struct ManagedRow {
     pub failure: Option<(&'static str, String)>,
     pub badge: Option<(&'static str, BadgeTone)>,
     pub hint: Option<String>,
+    pub about: &'static About,
 }
 
 pub(super) fn action(label: impl Into<String>, command: ManagedCommand) -> ManagedAction {
@@ -338,8 +339,10 @@ pub(super) fn row(
     title: impl Into<String>,
     detail: impl Into<ManagedDetail>,
     actions: Vec<ManagedAction>,
+    about: &'static About,
 ) -> ManagedRow {
     ManagedRow {
+        about,
         id: id.into(),
         title: title.into(),
         detail: detail.into(),
@@ -407,6 +410,7 @@ pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
                     copy::ACTION_DISCONNECT,
                     ManagedCommand::Disconnect(account.connection_id.clone()),
                 )],
+                &copy::ABOUT_ROW_ACCOUNT_SAVED,
             )
         }
     });
@@ -419,6 +423,7 @@ pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
                 copy::ACTION_DISCONNECT,
                 ManagedCommand::Disconnect(entry.connection_id.clone()),
             )],
+            &copy::ABOUT_ROW_ACCOUNT_UNAVAILABLE,
         )
     });
     saved.chain(unavailable).collect()
@@ -469,6 +474,7 @@ pub fn tracker_rows(trackers: &[TrackerConnection]) -> Vec<ManagedRow> {
                         ManagedCommand::BeginRemoveTracker(tracker.clone()),
                     ),
                 ],
+                &copy::ABOUT_ROW_TRACKER,
             )
         })
         .collect()
@@ -629,7 +635,7 @@ fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile
         Some(false) => {
             let (state, actions) = missing_tool(snapshot, tile.tool);
             let detail = [tile.description, state.as_str()].join(copy::DOT_SEPARATOR);
-            return row(tile.id, name, detail, main_first(actions));
+            return row(tile.id, name, detail, main_first(actions), &copy::ABOUT_ROW_MODEL_TOOL);
         }
         None => copy::MODEL_CLI_CHECK_FAILED,
     }
@@ -651,7 +657,7 @@ fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile
         }
     };
     let detail = [tile.description, state.as_str()].join(copy::DOT_SEPARATOR);
-    row(tile.id, name, detail, main_first(actions))
+    row(tile.id, name, detail, main_first(actions), &copy::ABOUT_ROW_MODEL_TOOL)
 }
 
 fn main_first(mut actions: Vec<ManagedAction>) -> Vec<ManagedAction> {
@@ -689,6 +695,7 @@ fn key_row(snapshot: &ModelProviderSnapshot) -> ManagedRow {
         copy::MODEL_ADD_TITLE,
         copy::MODEL_ADD_DESCRIPTION.to_owned(),
         main_first(vec![action(label, ManagedCommand::BeginAddModelKey)]),
+        &copy::ABOUT_ROW_MODEL_ADD_KEY,
     )
 }
 
@@ -697,7 +704,13 @@ fn capacity_row(snapshot: &ModelProviderSnapshot, listed: usize) -> ManagedRow {
         0 => copy::MODEL_NO_ACCOUNT.to_owned(),
         _ => copy::model_capacity(snapshot.available_capacity),
     };
-    row(element_ids::MODEL_CAPACITY_ID, line, String::new(), Vec::new())
+    row(
+        element_ids::MODEL_CAPACITY_ID,
+        line,
+        String::new(),
+        Vec::new(),
+        &copy::ABOUT_ROW_MODEL_CAPACITY,
+    )
 }
 
 fn model_status(
@@ -945,6 +958,7 @@ fn account_row(
             &account.label,
             fields.join(copy::DOT_SEPARATOR),
             account_actions(snapshot, account, index, login),
+            &copy::ABOUT_ROW_MODEL_ACCOUNT,
         )
     })
 }
@@ -1006,7 +1020,7 @@ pub fn layer_rows(layers: &[UserLayerStatus]) -> Vec<ManagedRow> {
                 layer.bytes,
                 layer.nixpkgs_revision.as_deref(),
             );
-            row(&layer.name, &layer.name, detail, actions)
+            row(&layer.name, &layer.name, detail, actions, &copy::ABOUT_ROW_LAYER)
         })
         .collect()
 }
@@ -1019,25 +1033,50 @@ pub fn about_rows(
     identity: &StoreIdentity,
 ) -> Vec<ManagedRow> {
     let mut rows: Vec<ManagedRow> = [
-        (copy::ABOUT_NAME, name.to_owned()),
-        (copy::ABOUT_VERSION, version.to_owned()),
-        (copy::ABOUT_DATA_DIRECTORY, copy::home_relative(data_dir)),
-        (copy::ABOUT_SETTINGS_FILE, copy::home_relative(settings_file)),
-        (copy::ABOUT_SCHEMA, identity.schema_version.to_string()),
-        (copy::STORAGE_FILE, identity.file_name.clone()),
-        (copy::STORAGE_GRAPH_ROWS, identity.commit_graph_cache_rows.to_string()),
-        (copy::STORAGE_VIEW_ROWS, identity.worktree_view_state_rows.to_string()),
-        (copy::STORAGE_SETTINGS_ROWS, identity.app_settings_rows.to_string()),
-        (copy::STORAGE_SESSION_ROWS, identity.workspace_session_rows.to_string()),
+        (copy::ABOUT_NAME, name.to_owned(), &copy::ABOUT_ROW_PROGRAM_NAME),
+        (copy::ABOUT_VERSION, version.to_owned(), &copy::ABOUT_ROW_PROGRAM_VERSION),
+        (
+            copy::ABOUT_DATA_DIRECTORY,
+            copy::home_relative(data_dir),
+            &copy::ABOUT_ROW_DATA_DIRECTORY,
+        ),
+        (
+            copy::ABOUT_SETTINGS_FILE,
+            copy::home_relative(settings_file),
+            &copy::ABOUT_ROW_SETTINGS_FILE,
+        ),
+        (copy::ABOUT_SCHEMA, identity.schema_version.to_string(), &copy::ABOUT_ROW_SCHEMA),
+        (copy::STORAGE_FILE, identity.file_name.clone(), &copy::ABOUT_ROW_CACHE_FILE),
+        (
+            copy::STORAGE_GRAPH_ROWS,
+            identity.commit_graph_cache_rows.to_string(),
+            &copy::ABOUT_ROW_CACHED_GRAPH,
+        ),
+        (
+            copy::STORAGE_VIEW_ROWS,
+            identity.worktree_view_state_rows.to_string(),
+            &copy::ABOUT_ROW_CACHED_VIEWS,
+        ),
+        (
+            copy::STORAGE_SETTINGS_ROWS,
+            identity.app_settings_rows.to_string(),
+            &copy::ABOUT_ROW_CACHED_SETTINGS,
+        ),
+        (
+            copy::STORAGE_SESSION_ROWS,
+            identity.workspace_session_rows.to_string(),
+            &copy::ABOUT_ROW_CACHED_SESSIONS,
+        ),
     ]
     .into_iter()
-    .map(|(title, detail)| row(title, title, detail, Vec::new()))
+    .map(|(title, detail, about)| row(title, title, detail, Vec::new(), about))
     .collect();
     rows.push(row(
         copy::STORAGE_REFRESH_ID,
         copy::STORAGE_REFRESH_TITLE,
         copy::STORAGE_REFRESH_DETAIL,
         vec![action(copy::STORAGE_REFRESH, ManagedCommand::RefreshStorage)],
+        &copy::ABOUT_ROW_STORAGE_REFRESH,
     ));
     rows
 }
@@ -1069,7 +1108,7 @@ fn guest_layer_row(label: &str, layer: &GuestLayerStatus) -> ManagedRow {
     ManagedRow {
         badge: Some(guest_layer_state(layer)),
         hint: (!layer.pinned_digest.is_empty()).then(|| layer.pinned_digest.clone()),
-        ..row(&layer.name, label, detail, actions)
+        ..row(&layer.name, label, detail, actions, &copy::ABOUT_ROW_GUEST_LAYER)
     }
 }
 
@@ -1092,6 +1131,7 @@ pub fn guest_layer_rows(layers: &[GuestLayerStatus]) -> Result<Vec<ManagedRow>> 
             action(copy::GUEST_LAYER_PRUNE, ManagedCommand::PruneGuestLayers),
             action(copy::GUEST_LAYER_REMOVE_ALL, ManagedCommand::RemoveAllGuestLayers),
         ],
+        &copy::ABOUT_ROW_GUEST_ALL,
     ));
     Ok(rows)
 }
@@ -1133,15 +1173,18 @@ pub fn snapshot_usage_rows(usage: &PullRequestSnapshotUsage) -> Vec<ManagedRow> 
         copy::SNAPSHOT_USAGE_TITLE,
         copy::snapshot_usage_detail(usage),
         Vec::new(),
+        &copy::ABOUT_ROW_SNAPSHOT_USAGE,
     )]
 }
 
 pub fn agent_status_loading_rows() -> Vec<ManagedRow> {
     [
-        (copy::AGENT_BACKEND_ID, copy::AGENT_BACKEND_TITLE),
-        (copy::AGENT_MCP_ID, copy::AGENT_MCP_TITLE),
+        (copy::AGENT_BACKEND_ID, copy::AGENT_BACKEND_TITLE, &copy::ABOUT_ROW_AGENT_BACKEND),
+        (copy::AGENT_MCP_ID, copy::AGENT_MCP_TITLE, &copy::ABOUT_ROW_AGENT_MCP),
     ]
-    .map(|(id, title)| row(id, title, copy::JOB_LOADING_AGENT_STATUS.to_owned(), Vec::new()))
+    .map(|(id, title, about)| {
+        row(id, title, copy::JOB_LOADING_AGENT_STATUS.to_owned(), Vec::new(), about)
+    })
     .into()
 }
 
@@ -1157,8 +1200,15 @@ pub fn agent_status_rows(status: &AgentSettingsStatus) -> Vec<ManagedRow> {
             copy::AGENT_BACKEND_TITLE,
             copy::agent_backend_detail(status.effective_backend, status.fallback_reason.as_ref()),
             Vec::new(),
+            &copy::ABOUT_ROW_AGENT_BACKEND,
         ),
-        row(copy::AGENT_MCP_ID, copy::AGENT_MCP_TITLE, endpoint, Vec::new()),
+        row(
+            copy::AGENT_MCP_ID,
+            copy::AGENT_MCP_TITLE,
+            endpoint,
+            Vec::new(),
+            &copy::ABOUT_ROW_AGENT_MCP,
+        ),
     ]
 }
 
@@ -1181,5 +1231,6 @@ pub fn delivery_rows(state: DeliveryState) -> Vec<ManagedRow> {
         copy::NOTIFICATION_DELIVERY_TITLE,
         detail.to_owned(),
         Vec::new(),
+        &copy::ABOUT_ROW_DELIVERY,
     )]
 }

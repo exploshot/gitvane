@@ -1,24 +1,11 @@
 use shared_errors::SettingsEditRejection;
-use shared_types::settings_schema::{
-    CountUnit, DurationUnit, NumberUnit, SETTING_DESCRIPTORS, SettingKind,
-};
+use shared_types::settings_schema::{CountUnit, DurationUnit, NumberUnit};
 
-const REFRESH_KEY: &str = "performance.refreshIntervalMs";
 const MILLISECONDS_PER_SECOND: u64 = 1_000;
-
-fn duration_unit(key: &str) -> NumberUnit {
-    SETTING_DESCRIPTORS
-        .iter()
-        .find_map(|descriptor| match descriptor.kind {
-            SettingKind::Number { unit, .. } if descriptor.id.key() == key => Some(unit),
-            _ => None,
-        })
-        .expect("numeric descriptor")
-}
 
 #[test]
 fn duration_text_converts_to_the_native_unit_or_is_rejected() {
-    let unit = duration_unit(REFRESH_KEY);
+    let unit = NumberUnit::Duration(DurationUnit::Milliseconds);
     assert_eq!(unit.parse("15 s"), Ok(15 * MILLISECONDS_PER_SECOND));
     assert_eq!(unit.parse("2min"), Ok(120 * MILLISECONDS_PER_SECOND));
     assert_eq!(unit.parse("15000"), Ok(15_000));

@@ -9,14 +9,14 @@ use workspace_runtime::space_admin::Removal;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, action_click, badge, info_hint, mono_text, muted_text, press,
-    press_if, section_title, text_action,
+    press_if, text_action,
 };
 use crate::copy;
 use crate::element_ids::{SPACE_LINKED_ABOUT_ID, space_control_id};
 use crate::messages::escape_control;
 use crate::model::{ManagedPage, SpaceAction, SpaceRow, SpaceState, SpaceStep, SpacesModel};
 use crate::molecules::{
-    explained_group, muted_row, settings_group, settings_groups, settings_row_frame,
+    RowHeading, explained_group, muted_row, settings_group, settings_groups, settings_row_frame,
 };
 use crate::theme;
 
@@ -35,12 +35,12 @@ fn control(
 
 fn row(
     selector: &str,
-    title: Div,
-    line: Div,
+    heading: RowHeading,
+    line: impl IntoElement,
     controls: impl IntoIterator<Item = AnyElement>,
 ) -> AnyElement {
-    let details = [title, line].map(IntoElement::into_any_element);
-    settings_row_frame(selector.to_owned(), details, controls).into_any_element()
+    settings_row_frame(selector.to_owned(), heading, [line.into_any_element()], controls)
+        .into_any_element()
 }
 
 fn device_row(
@@ -77,17 +77,19 @@ fn device_row(
         (false, true) => Some(copy::SPACE_BADGE_YOURS),
         (false, false) => None,
     };
-    let title = layout::inline(layout::NORMAL)
-        .child(section_title(entry.label.clone()))
-        .child(badge(copy::space_role_label(entry.role), BadgeTone::Neutral))
-        .children(ownership.map(|line| badge(line, BadgeTone::Accent)));
+    let role = badge(copy::space_role_label(entry.role), BadgeTone::Neutral);
+    let owner = ownership.map(|line| badge(line, BadgeTone::Accent));
+    let heading = RowHeading {
+        badges: std::iter::once(role).chain(owner).map(IntoElement::into_any_element).collect(),
+        ..RowHeading::new(entry.label.clone(), &copy::ABOUT_ROW_SPACE_DEVICE)
+    };
     let account = space
         .accounts
         .get(&entry.device_id)
         .map(|account| escape_control(&copy::space_account_name(account)));
     let line = copy::space_device_line(*device, account);
     let line = mono_text(line, theme::palette().text_muted);
-    row(&entry.device_id, title, line, controls)
+    row(&entry.device_id, heading, line, controls)
 }
 
 fn open_items(space: &SpaceRow, ready: bool, on_action: &Handler) -> Vec<AnyElement> {
@@ -100,8 +102,8 @@ fn open_items(space: &SpaceRow, ready: bool, on_action: &Handler) -> Vec<AnyElem
         };
         let label = copy::SPACE_TAKE_VERSION;
         let take = control(label, &conflict.name, ready, on_action, SpaceAction::Open(step));
-        let title = section_title(scope);
-        row(&conflict.name, title, muted_text(copy::SPACE_CONFLICT_LINE), [take])
+        let heading = RowHeading::new(scope, &copy::ABOUT_ROW_SPACE_CONFLICT);
+        row(&conflict.name, heading, muted_text(copy::SPACE_CONFLICT_LINE), [take])
     });
     let trusted = space.removed_trusted.iter().map(|(device, entry)| {
         let step = SpaceStep::DropTrust {
@@ -111,8 +113,8 @@ fn open_items(space: &SpaceRow, ready: bool, on_action: &Handler) -> Vec<AnyElem
         };
         let label = copy::SPACE_DROP_TRUST;
         let forget = control(label, &entry.device_id, ready, on_action, SpaceAction::Open(step));
-        let title = section_title(entry.label.clone());
-        row(&entry.device_id, title, muted_text(copy::SPACE_TRUSTED_LINE), [forget])
+        let heading = RowHeading::new(entry.label.clone(), &copy::ABOUT_ROW_SPACE_TRUSTED);
+        row(&entry.device_id, heading, muted_text(copy::SPACE_TRUSTED_LINE), [forget])
     });
     conflicts.chain(trusted).collect()
 }
@@ -123,7 +125,11 @@ fn removed_rows(space: &SpaceRow) -> impl Iterator<Item = AnyElement> {
         let removed = Some(copy::SPACE_REMOVED_MEMBER.to_owned());
         let line = copy::space_device_line(*device, removed);
         let line = mono_text(line, theme::palette().text_muted);
-        row(&entry.device_id, muted_text(entry.label.clone()), line, [])
+        let heading = RowHeading {
+            name: Some(muted_text(entry.label.clone()).into_any_element()),
+            ..RowHeading::new(entry.label.clone(), &copy::ABOUT_ROW_SPACE_REMOVED)
+        };
+        row(&entry.device_id, heading, line, [])
     })
 }
 
@@ -205,14 +211,14 @@ fn device_group(
     };
     let account_row = row(
         copy::SPACE_ACCOUNT_TITLE,
-        section_title(copy::SPACE_ACCOUNT_TITLE),
+        RowHeading::new(copy::SPACE_ACCOUNT_TITLE, &copy::ABOUT_ROW_SPACE_ACCOUNT),
         muted_text(copy::gitvane_state_line(account)),
         control,
     );
     let fingerprint = own.map(|own| {
         row(
             copy::SPACE_FINGERPRINT_TITLE,
-            section_title(copy::SPACE_FINGERPRINT_TITLE),
+            RowHeading::new(copy::SPACE_FINGERPRINT_TITLE, &copy::ABOUT_ROW_SPACE_FINGERPRINT),
             mono_text(copy::space_fingerprint(own), theme::palette().text),
             [],
         )
@@ -248,7 +254,7 @@ pub fn space_page(model: &SpacesModel, on_action: &Handler) -> Div {
             let (id, step) = (space.to_hex(), SpaceStep::RecoverCode { space: *space });
             row(
                 &id,
-                section_title(copy::space_name(*space)),
+                RowHeading::new(copy::space_name(*space), &copy::ABOUT_ROW_SPACE_ELSEWHERE),
                 muted_text(copy::SPACE_ELSEWHERE_LINE),
                 [open(copy::SPACE_USE_RECOVERY, &id, step)],
             )
@@ -304,7 +310,8 @@ pub fn space_link_group(model: &SpacesModel, path: &str, on_action: &Handler) ->
             vec![link],
         ),
     };
-    let row = row(copy::SPACE_LINK_GROUP, section_title(title), muted_text(line), controls);
+    let heading = RowHeading::new(title, &copy::ABOUT_ROW_SPACE_LINK);
+    let row = row(copy::SPACE_LINK_GROUP, heading, muted_text(line), controls);
     let linked = matches!(model.links.get(path), Some(RepositoryLink::Linked { .. }));
     let about = linked.then(|| {
         info_hint(SPACE_LINKED_ABOUT_ID, copy::SPACE_LINK_GROUP, copy::SPACE_LINKED_ABOUT)

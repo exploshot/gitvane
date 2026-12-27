@@ -108,6 +108,17 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn worktree_settings(&self) -> RuntimeFuture<shared_types::WorktreeSettings> {
+        self.on_session(move |session| async move {
+            let store = session.store();
+            let settings = run_blocking(WORKTREE_SETTINGS_OPERATION, move || {
+                workspace_runtime::operational_settings::app_settings(&store)
+            })
+            .await?;
+            Ok(settings.worktrees)
+        })
+    }
+
     pub fn graph_view(&self, path: PathBuf) -> RuntimeFuture<SavedGraphView> {
         self.on_session(move |session| async move {
             let store = session.store();

@@ -260,16 +260,11 @@ const fn number(min: u64, max: u64, step: u64, unit: NumberUnit) -> SettingKind 
     SettingKind::Number { min, max, step, unit }
 }
 
-const GRAPH_PAGE_SIZE_STEP: u64 = 100;
-const GRAPH_NODE_LIMIT_STEP: u64 = 1_000;
-const REFRESH_INTERVAL_STEP_MS: u64 = 1_000;
-const RECONCILIATION_INTERVAL_STEP_MS: u64 = 5_000;
 const CORPUS_BUDGET_STEP_BYTES: u64 = 64 * 1024 * 1024;
 const OFFLINE_QUOTA_STEP_BYTES: u64 = 512 * 1024 * 1024;
 const AGENT_MEMORY_STEP_BYTES: u64 = 256 * 1024 * 1024;
 const AGENT_RUNTIME_STEP_SECONDS: u64 = 60;
 const AGENT_OUTPUT_STEP_BYTES: u64 = 1024 * 1024;
-const MILLISECONDS: NumberUnit = NumberUnit::Duration(DurationUnit::Milliseconds);
 const SECONDS: NumberUnit = NumberUnit::Duration(DurationUnit::Seconds);
 const HOURS: NumberUnit = NumberUnit::Duration(DurationUnit::Hours);
 
@@ -322,7 +317,6 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::Accent, Appearance, choice(&[Violet, Blue, Teal, Rose, Amber])),
     SettingDescriptor::global(SettingId::FontSizePx, Appearance, number(MIN_UI_FONT_SIZE_PX as u64, MAX_UI_FONT_SIZE_PX as u64, 1, count(CountUnit::Pixels))),
     SettingDescriptor::global(SettingId::ScalePercent, Appearance, number(MIN_INTERFACE_SCALE_PERCENT as u64, MAX_INTERFACE_SCALE_PERCENT as u64, INTERFACE_SCALE_STEP_PERCENT as u64, count(CountUnit::Percent))),
-    SettingDescriptor::global(SettingId::ContentWidth, Appearance, choice(&[Fluid, Readable])),
     SettingDescriptor::global(SettingId::GraphHoverLineage, Appearance, choice(&[Ancestors, Descendants, Both, Off])),
     SettingDescriptor::global(SettingId::MarkAgentCommits, Appearance, Toggle),
     SettingDescriptor::global(SettingId::SyntaxScheme, Appearance, choice(&[Classic, Vivid, Muted])),
@@ -341,10 +335,6 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::CorpusBudgetBytes, Dependencies, number(MIN_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_CORPUS_BYTES, CORPUS_BUDGET_STEP_BYTES, NumberUnit::Bytes)),
     SettingDescriptor::global(SettingId::DefaultIntegration, Git, choice(&[FastForwardOrMerge, Merge, Rebase])),
     SettingDescriptor::global(SettingId::ShowIntegrationChoiceMenu, Git, Toggle),
-    SettingDescriptor::global(SettingId::GraphPageSize, Performance, number(MIN_GRAPH_PAGE_SIZE as u64, MAX_GRAPH_PAGE_SIZE as u64, GRAPH_PAGE_SIZE_STEP, count(CountUnit::Commits))),
-    SettingDescriptor::global(SettingId::GraphNodeLimit, Performance, number(MIN_GRAPH_NODE_LIMIT as u64, MAX_GRAPH_NODE_LIMIT as u64, GRAPH_NODE_LIMIT_STEP, count(CountUnit::Commits))),
-    SettingDescriptor::global(SettingId::RefreshIntervalMs, Performance, number(MIN_REFRESH_INTERVAL_MS as u64, MAX_REFRESH_INTERVAL_MS as u64, REFRESH_INTERVAL_STEP_MS, MILLISECONDS)),
-    SettingDescriptor::global(SettingId::ReconciliationIntervalMs, Performance, number(MIN_RECONCILIATION_INTERVAL_MS as u64, MAX_RECONCILIATION_INTERVAL_MS as u64, RECONCILIATION_INTERVAL_STEP_MS, MILLISECONDS)),
     SettingDescriptor::global(SettingId::OfflineQuotaBytes, Performance, number(MIN_OFFLINE_QUOTA_BYTES, MAX_OFFLINE_QUOTA_BYTES, OFFLINE_QUOTA_STEP_BYTES, NumberUnit::Bytes)),
     SettingDescriptor::global(SettingId::ShowEngineMetrics, Performance, Toggle),
     SettingDescriptor::global(SettingId::KeyboardBindings, Keyboard, Bindings),
@@ -363,7 +353,6 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::OutputBytes, Sandboxing, number(MIN_AGENT_OUTPUT_BYTES, MAX_AGENT_OUTPUT_BYTES, AGENT_OUTPUT_STEP_BYTES, NumberUnit::Bytes)),
     SettingDescriptor::global(SettingId::WorktreeParentTemplate, Worktrees, Text),
     SettingDescriptor::global(SettingId::WorktreeBranchPrefix, Worktrees, Text),
-    SettingDescriptor::global(SettingId::PruneStaleOnOpen, Worktrees, Toggle),
     SettingDescriptor::global(SettingId::StructuralMerge, Git, Toggle).repository_toggle(STRUCTURAL_MERGE_DEFAULT),
     SettingDescriptor::global(SettingId::PullRequestsAutomaticSync, PullRequests, Toggle).repository_toggle(PULL_REQUESTS_AUTOMATIC_SYNC_DEFAULT),
     SettingDescriptor::global(SettingId::FetchPrune, Git, Toggle).repository_toggle(FETCH_PRUNE_DEFAULT),

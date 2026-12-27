@@ -415,10 +415,9 @@ def named_texts(read, paths):
 
 
 SETTING_TEXTS = COPY_SRC + 'about.rs'
-UNEXPLAINED_ROW = re.compile(r'\b(labeled_input|select_row|radio_row)\(')
-SETTING_SOURCES = tuple(f'{GPUI_SRC}/organisms/{name}.rs' for name in (
-    'account_connect', 'ai_help', 'app_update', 'automatic_review_settings', 'layer_build',
-    'model_provider_form', 'repository_access', 'repository_settings', 'setting_row'))
+UNEXPLAINED_ROW = re.compile(r'\b(labeled_input|select_row|radio_row|action_row)\(')
+SETTING_BUILDER = re.compile(r'\b(setting_row_frame|settings_row_frame|settings_group|settings_page)\(')
+SETTING_LAYERS = tuple(f'{GPUI_SRC}/{layer}/' for layer in ('organisms', 'views'))
 
 
 def check_explanation_texts(read, listing, allowlist):
@@ -440,11 +439,13 @@ def check_explanation_texts(read, listing, allowlist):
 
 
 def check_setting_info(read, listing):
-    present = [path for path in SETTING_SOURCES if path in listing]
-    if len(present) != len(SETTING_SOURCES):
-        return ['setting info: a settings source is missing; update SETTING_SOURCES']
+    sources = {path: read(path) for path in rust_files(listing, SETTING_LAYERS)}
+    present = {path: text for path, text in sources.items()
+               if SETTING_BUILDER.search(text) or f'{GPUI_SRC}/views/settings' in path}
+    if not present:
+        return ['setting info: no settings source found']
     problems = [f'{path}: {match} builds a setting without an info text; use the explained row'
-                for path in present for match in UNEXPLAINED_ROW.findall(read(path))]
+                for path, text in present.items() for match in UNEXPLAINED_ROW.findall(text)]
     texts = read(SETTING_TEXTS)
     return problems + ([f'{SETTING_TEXTS}: an empty info text'] if '""' in texts else [])
 

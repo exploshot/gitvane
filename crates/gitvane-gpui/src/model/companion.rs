@@ -76,6 +76,7 @@ fn device_row(device: &CompanionDevice) -> ManagedRow {
             copy::COMPANION_MANAGE,
             ManagedCommand::ManageCompanion(Box::new(device.clone())),
         )],
+        &copy::ABOUT_ROW_PHONE,
     )
 }
 
@@ -106,7 +107,7 @@ fn pairing_row(
         }
         _ => (copy::companion_pair_hint(companion_reach_hint(endpoint)), copy::COMPANION_PAIR),
     };
-    row(PAIR_ROW_ID, title, hint, vec![action(label, command)])
+    row(PAIR_ROW_ID, title, hint, vec![action(label, command)], &copy::ABOUT_ROW_PAIR_PHONE)
 }
 
 fn reach_line(endpoint: &EndpointStatus) -> &'static str {
@@ -123,7 +124,13 @@ fn reach_line(endpoint: &EndpointStatus) -> &'static str {
 
 fn detail_row(label: &str, value: String) -> ManagedRow {
     let copied = action(copy::COMPANION_COPY, ManagedCommand::CopyText(value.clone()));
-    row(format!("{ENDPOINT_ROW_ID}-{label}"), label, value, vec![copied])
+    row(
+        format!("{ENDPOINT_ROW_ID}-{label}"),
+        label,
+        value,
+        vec![copied],
+        &copy::ABOUT_ROW_PHONE_ADDRESSES,
+    )
 }
 
 fn fingerprint_detail_row(fingerprint: &str) -> ManagedRow {
@@ -133,13 +140,20 @@ fn fingerprint_detail_row(fingerprint: &str) -> ManagedRow {
         copy::COMPANION_FINGERPRINT,
         copy::companion_fingerprint_label(fingerprint),
         vec![copied],
+        &copy::ABOUT_ROW_PHONE_FINGERPRINT,
     )
 }
 
 fn relay_detail_row(relays: &[(String, bool)]) -> ManagedRow {
     let id = format!("{ENDPOINT_ROW_ID}-{}", copy::COMPANION_RELAY);
     if relays.is_empty() {
-        return row(id, copy::COMPANION_RELAY, copy::COMPANION_NO_RELAY, Vec::new());
+        return row(
+            id,
+            copy::COMPANION_RELAY,
+            copy::COMPANION_NO_RELAY,
+            Vec::new(),
+            &copy::ABOUT_ROW_PHONE_RELAY,
+        );
     }
     let shown = relays.iter().map(|(url, connected)| copy::companion_relay(url, *connected));
     let raw = relays.iter().map(|(url, _)| url.as_str()).collect::<Vec<_>>();
@@ -149,6 +163,7 @@ fn relay_detail_row(relays: &[(String, bool)]) -> ManagedRow {
         copy::COMPANION_RELAY,
         shown.collect::<Vec<_>>().join(copy::COMPANION_LIST_SEPARATOR),
         vec![action(copy::COMPANION_COPY, copied)],
+        &copy::ABOUT_ROW_PHONE_RELAY,
     )
 }
 
@@ -168,6 +183,7 @@ fn endpoint_row(endpoint: Option<&EndpointStatus>, failure: Option<&Error>) -> M
             copy::COMPANION_ENDPOINT_TITLE,
             copy::COMPANION_ENDPOINT_OFF,
             Vec::new(),
+            &copy::ABOUT_ROW_PHONE_ENDPOINT,
         );
     };
     let details = action(
@@ -176,7 +192,13 @@ fn endpoint_row(endpoint: Option<&EndpointStatus>, failure: Option<&Error>) -> M
     );
     ManagedRow {
         failure: failure.map(|error| (copy::COMPANION_NOT_REGISTERED, failure_detail(error))),
-        ..row(ENDPOINT_ROW_ID, copy::COMPANION_ENDPOINT_TITLE, reach_line(endpoint), vec![details])
+        ..row(
+            ENDPOINT_ROW_ID,
+            copy::COMPANION_ENDPOINT_TITLE,
+            reach_line(endpoint),
+            vec![details],
+            &copy::ABOUT_ROW_PHONE_ENDPOINT,
+        )
     }
 }
 
@@ -202,6 +224,7 @@ fn action_row(action: &CompanionActionRecord) -> ManagedRow {
         copy::companion_action_title(action.capability, action.approve),
         companion_action_line(action),
         Vec::new(),
+        &copy::ABOUT_ROW_PHONE_ACTION,
     )
 }
 

@@ -58,6 +58,7 @@ impl AgentEnvironmentModel {
                         profile.enabled,
                     ),
                     Vec::new(),
+                    &copy::ABOUT_ROW_POOL_ACCOUNT,
                 )
             })
             .collect();

@@ -43,29 +43,25 @@ impl ToolbarSpace {
         self.width_px < theme::TOOLBAR_COMPACT_BELOW_PX
     }
 
-    pub fn narrow(self) -> bool {
-        self.width_px < theme::TOOLBAR_NARROW_BELOW_PX
-    }
-
     pub fn action_text(self) -> bool {
-        self.fits(theme::TOOLBAR_SHORT_BELOW_PX, theme::TOOLBAR_ACTION_TEXT_FROM_PX)
+        self.fits(theme::TOOLBAR_COMPACT_ACTION_TEXT_FROM_PX, theme::TOOLBAR_ACTION_TEXT_FROM_PX)
     }
 
     pub fn command_text(self) -> bool {
-        self.fits(theme::TOOLBAR_NARROW_BELOW_PX, theme::TOOLBAR_COMMAND_TEXT_FROM_PX)
+        self.fits(theme::TOOLBAR_COMPACT_COMMAND_TEXT_FROM_PX, theme::TOOLBAR_COMMAND_TEXT_FROM_PX)
     }
 
     fn fits(self, compact_from_px: f32, full_from_px: f32) -> bool {
         let reserve = if self.stopped { theme::TOOLBAR_STATE_RESERVE_PX } else { 0.0 };
-        let from_px = if self.compact() { compact_from_px } else { full_from_px + reserve };
-        self.width_px >= from_px
+        let from_px = if self.compact() { compact_from_px } else { full_from_px };
+        self.width_px >= from_px + reserve
     }
 
-    pub fn switcher_min_px(self) -> f32 {
-        if self.narrow() {
-            theme::SWITCHER_NARROW_MIN_WIDTH_PX
+    pub fn switcher_floor(self) -> (f32, usize) {
+        if self.command_text() {
+            (theme::SWITCHER_MIN_WIDTH_PX, theme::SWITCHER_SHRINK_FROM_CHARS)
         } else {
-            theme::SWITCHER_MIN_WIDTH_PX
+            (theme::SWITCHER_TIGHT_MIN_WIDTH_PX, theme::SWITCHER_TIGHT_SHRINK_FROM_CHARS)
         }
     }
 }

@@ -668,7 +668,7 @@ impl RepositoryView {
             theme::GRAPH_MENU_WIDTH_PX,
             cx,
         );
-        let undo = (!space.narrow() || state.is_none()).then(|| {
+        let undo = (state.is_none() || space.command_text()).then(|| {
             crate::organisms::undo_controls(
                 &self.undo,
                 self.undo_unavailable_reason(),
@@ -1188,8 +1188,9 @@ impl RepositoryView {
 }
 
 fn shrinking(switcher: Div, name: &str, space: ToolbarSpace) -> Div {
-    if name.chars().count() > theme::SWITCHER_SHRINK_FROM_CHARS {
-        switcher.flex_shrink(theme::SWITCHER_SHRINK_FIRST).min_w(px(space.switcher_min_px()))
+    let (floor_px, from_chars) = space.switcher_floor();
+    if name.chars().count() > from_chars {
+        switcher.flex_shrink(theme::SWITCHER_SHRINK_FIRST).min_w(px(floor_px))
     } else {
         switcher.flex_shrink_0()
     }

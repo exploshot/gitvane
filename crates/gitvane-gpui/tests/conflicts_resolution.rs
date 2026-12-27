@@ -216,11 +216,14 @@ fn stop_a_merge_in(repository: &Path, branch: &str, ours_line: &str, theirs_line
 }
 
 fn choose_ours(window: &mut VisualTestContext) {
+    let open_conflicts = operation_button_id(OPERATION_CONFLICTS_SLUG).to_string();
     repository_mount::wait_until(window, "the stopped merge never rendered", |window| {
         support::bounds(window, STATE_MENU_ID.to_owned()).is_some()
+            || support::bounds(window, open_conflicts.clone()).is_some()
     });
-    click_support::click(window, STATE_MENU_ID.to_owned());
-    let open_conflicts = operation_button_id(OPERATION_CONFLICTS_SLUG).to_string();
+    if support::bounds(window, open_conflicts.clone()).is_none() {
+        click_support::click(window, STATE_MENU_ID.to_owned());
+    }
     repository_mount::wait_until(window, "the conflicts button never rendered", |window| {
         support::bounds(window, open_conflicts.clone()).is_some()
     });
@@ -413,11 +416,21 @@ enum Halted {
 fn every_toolbar_control_stays_inside_the_window_beside_long_names() {
     const HEIGHT_PX: f32 = 900.0;
     const TABS_FROM_WIDTH_PX: f32 = 1400.0;
+    const SMALL_WIDTH_PX: f32 = 1000.0;
+    const MIDDLE_WIDTH_PX: f32 = 1280.0;
     const WIDE_WIDTH_PX: f32 = 1890.0;
+    const FULL_HD_WIDTH_PX: f32 = 1920.0;
     const LONG_DIRECTORY: &str = "a-repository-name-that-is-forty-long-abc";
     const LONG_BRANCH: &str = "a-current-branch-name-forty-characters-x";
 
-    let widths = [WINDOW_MIN_WIDTH_PX, TABS_FROM_WIDTH_PX, WIDE_WIDTH_PX];
+    let widths = [
+        WINDOW_MIN_WIDTH_PX,
+        SMALL_WIDTH_PX,
+        MIDDLE_WIDTH_PX,
+        TABS_FROM_WIDTH_PX,
+        WIDE_WIDTH_PX,
+        FULL_HD_WIDTH_PX,
+    ];
     let mut checked = 0;
     for halted in [Halted::Nothing, Halted::Merge, Halted::Bisect] {
         let root = tempfile::tempdir().expect("root");
@@ -445,19 +458,19 @@ fn every_toolbar_control_stays_inside_the_window_beside_long_names() {
             Halted::Merge => operation_button_id(OPERATION_CONTINUE_SLUG).to_string(),
             Halted::Bisect => BISECT_BAR_SELECTOR.to_owned(),
         };
-        let measured = if halted == Halted::Bisect { &widths[..2] } else { &widths[..] };
         repository_mount::wait_until(window, "the toolbar never settled", |window| {
             support::bounds(window, ready.clone()).is_some()
         });
 
-        for &width in measured {
+        for width in widths {
             window.simulate_resize(size(px(width), px(HEIGHT_PX)));
             support::redraw(window);
             let row = support::bounds(window, REPOSITORY_TOOLBAR_SELECTOR.to_owned()).expect("row");
             assert_eq!(row.size.height, px(CONTROL_H_LG_PX), "height at {width}");
             let full = width >= TABS_FROM_WIDTH_PX;
-            let narrow = width == WINDOW_MIN_WIDTH_PX;
-            let shown: Vec<_> = toolbar_controls(full, halted, narrow)
+            let history_folded = halted != Halted::Nothing
+                && [WINDOW_MIN_WIDTH_PX, SMALL_WIDTH_PX, TABS_FROM_WIDTH_PX].contains(&width);
+            let shown: Vec<_> = toolbar_controls(full, halted, history_folded)
                 .into_iter()
                 .map(|id| {
                     let found = support::bounds(window, id.clone());
@@ -479,10 +492,13 @@ fn every_toolbar_control_stays_inside_the_window_beside_long_names() {
             checked += shown.len();
         }
     }
-    assert_eq!(checked, 14 + 23 + 23 + 14 + 25 + 25 + 15 + 26);
+    let without_state = 14 + 14 + 14 + 23 + 23 + 23;
+    let beside_merge = 14 + 14 + 16 + 23 + 25 + 25;
+    let beside_bisect = 15 + 15 + 17 + 24 + 26 + 26;
+    assert_eq!(checked, without_state + beside_merge + beside_bisect);
 }
 
-fn toolbar_controls(full: bool, halted: Halted, narrow: bool) -> Vec<String> {
+fn toolbar_controls(full: bool, halted: Halted, history_folded: bool) -> Vec<String> {
     let mut ids: Vec<String> = [REPOSITORY_SWITCHER_ID, BRANCH_SWITCHER_ID, REMOTES_SWITCHER_ID]
         .map(str::to_owned)
         .to_vec();
@@ -508,7 +524,7 @@ fn toolbar_controls(full: bool, halted: Halted, narrow: bool) -> Vec<String> {
         ids.push(command_run_id(CommandKind::Fetch.slug()).to_string());
         ids.push(toolbar_action_id(SLUG_NETWORK_MENU).to_string());
     }
-    if halted == Halted::Nothing || !narrow {
+    if !history_folded {
         ids.extend([REPOSITORY_UNDO_ID, REPOSITORY_REDO_ID].map(str::to_owned));
     }
     match halted {

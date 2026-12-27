@@ -1540,7 +1540,7 @@ impl RepositoryView {
             (false, REPOSITORY_UNDO_ID, copy::UNDO_LABEL, OperationAction::Undo),
             (true, REPOSITORY_REDO_ID, copy::REDO_LABEL, OperationAction::Redo),
         ];
-        let folded = space.narrow() && self.undo_unavailable_reason().is_none();
+        let folded = !space.command_text() && self.undo_unavailable_reason().is_none();
         let rest = rest.into_iter().chain(history.into_iter().filter(|_| folded).map(
             |(redo, id, label, action)| StateAction {
                 id: id.into(),

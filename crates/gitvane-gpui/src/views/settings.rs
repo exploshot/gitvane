@@ -1928,7 +1928,12 @@ impl SettingsView {
         })
     }
 
-    fn section_page(&self, page: &SettingsPage, body: impl IntoElement) -> AnyElement {
+    fn section_page(
+        &self,
+        page: &SettingsPage,
+        body: impl IntoElement,
+        actions: Option<AnyElement>,
+    ) -> AnyElement {
         let header = match (self.managed_page(), page.selected) {
             (Some(managed), _) => Some((
                 page_group(managed),
@@ -1951,6 +1956,7 @@ impl SettingsView {
                 about: self.managed_page().map(copy::page_about),
             }),
             body,
+            actions,
         )
     }
 
@@ -1961,7 +1967,9 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if let Some((managed, state)) = self.managed.as_ref() {
-            return self.section_page(page, self.managed_body(*managed, state, cx));
+            let actions = (*managed == ManagedPage::AiHelp).then(|| self.ai_help_actions(cx));
+            let body = self.managed_body(*managed, state, cx);
+            return self.section_page(page, body, actions.flatten());
         }
         let scope = self.model.scope();
         let body = match (scope, self.model.target(), self.model.state()) {
@@ -2052,7 +2060,7 @@ impl SettingsView {
                 )
             }
         };
-        self.section_page(page, body)
+        self.section_page(page, body, None)
     }
 }
 

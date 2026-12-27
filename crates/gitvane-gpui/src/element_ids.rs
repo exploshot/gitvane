@@ -1136,6 +1136,7 @@ pub const SETTINGS_VIEW_SELECTOR: &str = "settings-view";
 pub const SETTINGS_TREE_SELECTOR: &str = "settings-tree";
 pub const SETTINGS_NAV_LIST_ID: &str = "settings-nav-list";
 pub const SETTINGS_PAGE_SELECTOR: &str = "settings-page";
+pub const SETTINGS_PAGE_HEADER_SELECTOR: &str = "settings-page-header";
 pub const SETTINGS_SEARCH_ID: &str = "settings-search";
 pub const SETTINGS_PAGE_ID: &str = "settings-page-scroll";
 pub const SETTINGS_OPEN_FILE_ID: &str = "settings-open-file";

@@ -264,8 +264,8 @@ fn destination_line(view: &AiHelpView) -> String {
     }
 }
 
-fn save_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
-    div()
+pub fn ai_help_save_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Option<Div> {
+    let row = div()
         .flex()
         .items_center()
         .gap_3()
@@ -279,7 +279,8 @@ fn save_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
                 AiHelpAction::Save,
             ),
         ))
-        .when(view.dirty, |row| row.child(muted_text(copy::AI_HELP_UNSAVED)))
+        .when(view.dirty, |row| row.child(muted_text(copy::AI_HELP_UNSAVED)));
+    (view.load != AiHelpLoad::Loading).then_some(row)
 }
 
 fn test_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
@@ -445,7 +446,6 @@ pub fn ai_help_section(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction
                 .flex_shrink_0()
                 .truncate(),
         )
-        .child(save_row(view, on_action))
         .child(test_row(view, on_action));
     settings_groups([
         settings_group(copy::AI_HELP_SERVICE_LABEL, None, None, [service.into_any_element()])

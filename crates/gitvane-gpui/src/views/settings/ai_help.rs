@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{App, AsyncApp, Context, Div, Entity, Task, WeakEntity};
+use gpui::{AnyElement, App, AsyncApp, Context, Div, Entity, IntoElement, Task, WeakEntity};
 use shared_types::account_registry::AccountProfile;
 use shared_types::ai_help::{AiHelpProblem, AiHelpSettings};
 use std::time::Duration;
@@ -14,7 +14,7 @@ use crate::model::{
     AiHelpAction, AiHelpDiscovery, AiHelpForm, AiHelpLoad, ManagedCommand, ManagedPage,
     ManagementConfirmation,
 };
-use crate::organisms::{AiHelpView, ai_help_section};
+use crate::organisms::{AiHelpView, ai_help_save_row, ai_help_section};
 use gitvane_core::ai_help::AiHelpConsents;
 
 const AI_HELP_CHANGE_WAIT: Duration = Duration::from_secs(30);
@@ -175,8 +175,17 @@ impl SettingsView {
     }
 
     pub(super) fn ai_help_body(&self, cx: &mut Context<Self>) -> Div {
+        ai_help_section(&self.ai_help_view(), &Self::ai_help_handler(cx))
+    }
+
+    pub(super) fn ai_help_actions(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        ai_help_save_row(&self.ai_help_view(), &Self::ai_help_handler(cx))
+            .map(IntoElement::into_any_element)
+    }
+
+    fn ai_help_view(&self) -> AiHelpView<'_> {
         let state = &self.ai_help;
-        let view = AiHelpView {
+        AiHelpView {
             form: &state.form,
             accounts: &state.accounts,
             load: state.load,
@@ -188,8 +197,7 @@ impl SettingsView {
             test_failed: state.form.test_failed,
             consents: state.consents.as_ref(),
             dirty: state.load == AiHelpLoad::Failed || !state.form.matches_settings(&state.saved),
-        };
-        ai_help_section(&view, &Self::ai_help_handler(cx))
+        }
     }
 
     fn ai_help_handler(cx: &mut Context<Self>) -> crate::atoms::ActionHandler<AiHelpAction> {

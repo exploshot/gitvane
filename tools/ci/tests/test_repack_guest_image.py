@@ -35,9 +35,11 @@ class Registry:
         types = media.BASE_TYPES if artifact == 'base' else media.LAYER_TYPES
         files = {name: f'{architecture} {artifact} {name}'.encode() for name in types}
         if artifact == 'base':
-            layers = [{'name': name} for name in ('claude-code', 'codex', 'antigravity')]
+            layers = [{'name': name} for name in ('claude-code', 'codex', 'antigravity', 'nix-builder')]
             files['manifest.json'] = json.dumps(
                 {'arch': architecture, 'layers': layers, 'nixpkgsRevision': REVISION}).encode()
+        types = {**types, media.LICENCE_FILE: media.LICENCE_TYPE}
+        files[media.LICENCE_FILE] = f'{architecture} {artifact} licences'.encode()
         for content in files.values():
             self.contents[sha(content)] = content
         document = json.dumps({'layers': [
@@ -72,8 +74,8 @@ def launcher(architecture, directory, notices):
     return {'name': 'claude-code', 'sha256': architecture, 'packages': ['script']}
 
 
-def rebuilt_antigravity(directory):
-    return {'name': 'antigravity', 'sha256': 'rebuilt'}
+def rebuilt_layer(directory, artifact):
+    return {'name': artifact, 'sha256': 'rebuilt'}
 
 
 class RepackGuestImageTest(unittest.TestCase):
@@ -88,7 +90,7 @@ class RepackGuestImageTest(unittest.TestCase):
             (sources / repack.SOURCES_FILE).write_bytes(b'sources')
             with patch.object(repack, 'store_names', return_value=set(names)), \
                     patch.object(repack, 'store_files', return_value=list(loose)), \
-                    patch.object(repack, 'rebuild_antigravity', rebuilt_antigravity), \
+                    patch.object(repack, 'rebuild_layer', rebuilt_layer), \
                     patch.object(repack, 'build_launcher', launcher):
                 repack.repack(registry, ''.join(registry.pins), sources, root / 'out', NEW, root, revision)
             return (root / 'out' / 'guest_image_pins.txt').read_text()
@@ -109,34 +111,58 @@ class RepackGuestImageTest(unittest.TestCase):
         self.assertEqual({files[media.LICENCE_FILE] for files in artifacts.values()}, {b'texts'})
         base = json.loads(artifacts['x86_64-linux-base']['manifest.json'])
         self.assertEqual(base['layers'][0], {'name': 'claude-code', 'sha256': 'x86_64-linux'})
-        self.assertEqual(base['layers'][2], {'name': 'antigravity', 'sha256': 'rebuilt'})
+        self.assertEqual(base['layers'][2:], [{'name': name, 'sha256': 'rebuilt'}
+                                              for name in ('antigravity', 'nix-builder')])
 
     def test_a_store_file_in_another_layer_stops_the_repack(self):
         with self.assertRaisesRegex(ValueError, 'cannot bind store files: aaa-hook.sh'):
             self.run_repack(Registry(), loose=['aaa-hook.sh'])
 
-    def test_the_settings_entry_becomes_a_directory_the_launcher_reads(self):
+    def test_a_store_file_becomes_a_directory_its_reader_reads(self):
+        self.assertGreaterEqual(len(repack.WRAPPED_FILES), 2)
+        for stored, name, reader in repack.WRAPPED_FILES.values():
+            with tempfile.TemporaryDirectory() as temporary:
+                root = pathlib.Path(temporary)
+                store = root / 'nix' / 'store'
+                script = store / 'bbb-package' / reader
+                script.parent.mkdir(parents=True)
+                entry = store / f'aaa-{stored}'
+                entry.write_text('{}')
+                script.write_text(f'read /nix/store/aaa-{stored} > out\n')
+                script.chmod(0o555)
+                added = repack.move_file_into_directory(root, stored, name, reader)
+                self.assertEqual((entry / name).read_text(), '{}')
+                self.assertEqual(script.read_text(), f'read /nix/store/aaa-{stored}/{name} > out\n')
+                self.assertEqual(added, len(name) + 1)
+                self.assertEqual(script.stat().st_mode & 0o777, 0o555)
+                self.assertEqual(repack.move_file_into_directory(root, stored, name, reader), 0)
+                entry.rename(store / 'other')
+                with self.assertRaisesRegex(ValueError, 'once, not 0 times'):
+                    repack.move_file_into_directory(root, stored, name, reader)
+                (store / 'other').rename(entry)
+                entry.chmod(0o755)
+
+    def test_the_published_launcher_gets_the_clock_step_of_the_image_definition(self):
+        definition = (ROOT / 'nix' / 'agent-guest-image.nix').read_text()
+        lines = [line.strip() for line in definition.replace("''${", '${').splitlines()]
+        step = [line.strip() for line in repack.CLOCK_STEP.decode().splitlines()]
+        start = lines.index(step[0])
+        self.assertEqual(lines[start - 1:start + len(step)],
+                         [repack.CLOCK_ANCHOR.decode().strip(), *step])
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
-            store = root / 'nix' / 'store'
-            (store / 'bbb-agy' / 'bin').mkdir(parents=True)
-            settings = store / 'aaa-antigravity-settings.json'
-            settings.write_text('{}')
-            launcher_script = store / 'bbb-agy' / 'bin' / 'agy'
-            launcher_script.write_text('cat /nix/store/aaa-antigravity-settings.json > out\n')
-            launcher_script.chmod(0o555)
-            added = repack.move_settings_into_directory(root)
-            self.assertEqual((settings / 'settings.json').read_text(), '{}')
-            self.assertEqual(launcher_script.read_text(),
-                             'cat /nix/store/aaa-antigravity-settings.json/settings.json > out\n')
-            self.assertEqual(added, len('/settings.json'))
-            self.assertEqual(launcher_script.stat().st_mode & 0o777, 0o555)
-            self.assertEqual(repack.move_settings_into_directory(root), 0)
-            settings.rename(store / 'other')
-            with self.assertRaisesRegex(ValueError, 'one settings entry, not 0'):
-                repack.move_settings_into_directory(root)
-            (store / 'other').rename(settings)
-            settings.chmod(0o755)
+            script = root / 'nix' / 'store' / 'bbb-agy' / 'bin' / 'agy'
+            script.parent.mkdir(parents=True)
+            script.write_bytes(b'set -e' + repack.CLOCK_ANCHOR + b'exec agy\n')
+            script.chmod(0o555)
+            self.assertEqual(repack.set_the_clock_before_the_program(root), len(repack.CLOCK_STEP))
+            self.assertEqual(script.read_bytes(),
+                             b'set -e' + repack.CLOCK_ANCHOR + repack.CLOCK_STEP + b'exec agy\n')
+            self.assertEqual(repack.set_the_clock_before_the_program(root), 0)
+            script.chmod(0o755)
+            script.write_bytes(b'exec agy\n')
+            with self.assertRaisesRegex(ValueError, 'no place for the clock step'):
+                repack.set_the_clock_before_the_program(root)
 
     def test_content_that_differs_from_the_pin_stops_the_repack(self):
         registry = Registry()

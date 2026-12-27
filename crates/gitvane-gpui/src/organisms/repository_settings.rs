@@ -386,7 +386,7 @@ pub fn repository_settings_panel(
             action_press(on_action, RepositorySettingsAction::Close),
         ),
         tree(tab, on_action),
-        settings_page(Some(header), groups),
+        settings_page(Some(header), groups, None),
     )
     .debug_selector(|| REPO_SETTINGS_PANEL_SELECTOR.to_owned())
     .children(confirmation)

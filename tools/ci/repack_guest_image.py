@@ -24,11 +24,21 @@ WRAPPED_FILES = {
     'antigravity': ('antigravity-settings.json', 'settings.json', 'bin/agy'),
     'nix-builder': ('guest-layer-build.py', 'guest-layer-build.py', 'bin/gitvane-layer-build'),
 }
-CLOCK_ANCHOR = b'\nunset GITVANE_ANTIGRAVITY_MCP\n'
-CLOCK_STEP = (b'if [ -n "${GITVANE_HOST_TIME:-}" ]; then\n'
-              b'  date -u -s "@$GITVANE_HOST_TIME" > /dev/null\n'
-              b'  unset GITVANE_HOST_TIME\n'
-              b'fi\n')
+IMAGE_DEFINITION = ROOT / 'nix' / 'agent-guest-image.nix'
+GUEST_EGRESS = ROOT / 'nix' / 'guest-egress.py'
+CERTIFICATE_LIFETIMES = (b'-days 365 -subj /CN=gitvane-egress',
+                         b'-days 36500 -subj /CN=gitvane-egress')
+STEP_FUNCTION = re.compile(r"\nstep\(\) \{[^\n]*\}\n")
+BIND_HELPER = re.compile(r'\n(    bind_store_path\(\) \{\n.*?\n    \}\n)', re.DOTALL)
+INLINE_BINDING = re.compile(
+    r'\n([ \t]*)target=/nix/store/\$\{storePath##\*/\}\n'
+    r'\1if \[ ! -e "\$target" \]; then\n'
+    r'[ \t]*(\S+)/mkdir -p "\$target"\n'
+    r'[ \t]*\2/mount --bind "\$storePath" "\$target"\n'
+    r'[ \t]*\2/mount -o remount,bind,(\S+) "\$target"\n'
+    r'\1fi(?=\n)')
+USER_DIRECTORIES = '[ -d "$storePath" ] || continue'
+USER_ENTRIES = '[ -d "$storePath" ] || [ -f "$storePath" ] || continue'
 STORE_FILE = re.compile(r'^[-l]\S+\s.*\sroot/nix/store/([a-z0-9]{32}-[^/ ]+)(?: -> .*)?$')
 COPIED = tuple(name for name in guest_image_pins.ARTIFACTS if name != REBUILT_LAYER)
 TOKEN_VARIABLE = 'GUEST_SOURCE_TOKEN'
@@ -176,30 +186,11 @@ def move_file_into_directory(root, stored, name, reader):
     return len(name) + 1
 
 
-def set_the_clock_before_the_program(root):
-    launchers = list((root / 'nix' / 'store').glob('*/bin/agy'))
-    if len(launchers) != 1:
-        raise ValueError(f'the layer must hold one Antigravity launcher, not {len(launchers)}')
-    launcher = launchers[0]
-    script = launcher.read_bytes()
-    if CLOCK_STEP in script:
-        return 0
-    if script.count(CLOCK_ANCHOR) != 1:
-        raise ValueError('the Antigravity launcher has no place for the clock step')
-    mode = launcher.stat().st_mode
-    launcher.chmod(mode | 0o200)
-    launcher.write_bytes(script.replace(CLOCK_ANCHOR, CLOCK_ANCHOR + CLOCK_STEP))
-    launcher.chmod(mode)
-    return len(CLOCK_STEP)
-
-
 def rebuild_layer(directory, artifact):
     root = directory / 'root'
     image = directory / 'layer.squashfs'
     subprocess.run(['unsquashfs', '-n', '-d', str(root), str(image)], check=True, capture_output=True)
     added = move_file_into_directory(root, *WRAPPED_FILES[artifact])
-    if artifact == 'antigravity':
-        added += set_the_clock_before_the_program(root)
     manifest = json.loads((directory / 'manifest.json').read_text())
     if added:
         squash(root, image)
@@ -216,10 +207,75 @@ def rebuild_layer(directory, artifact):
                    if path.is_symlink() or not path.is_dir())
     if files:
         raise ValueError(f'{artifact}: the layer still holds store files: {", ".join(files)}')
+    discard(root)
+    return manifest
+
+
+def discard(root):
     for folder in (path for path in root.rglob('*') if path.is_dir() and not path.is_symlink()):
         folder.chmod(0o755)
     shutil.rmtree(root)
-    return manifest
+
+
+def lasting_certificates(script):
+    short, long = CERTIFICATE_LIFETIMES
+    found = script.count(short), script.count(long)
+    if found not in ((2, 0), (0, 2)):
+        raise ValueError(f'the init script must make its two certificates, not {found}')
+    return script.replace(short, long)
+
+
+def bind_store_files(script):
+    text = script.decode()
+    definition = BIND_HELPER.search(IMAGE_DEFINITION.read_text(encoding='utf-8'))
+    tools = INLINE_BINDING.search(text) or re.search(r'(\S+)/mkdir -p ', text)
+    if definition is None or tools is None:
+        raise ValueError('the runtime mount or its definition has no store binding')
+    busybox = tools.group(2 if tools.re is INLINE_BINDING else 1)
+    helper = ''.join(line[4:] for line in definition.group(1).splitlines(keepends=True))
+    helper = helper.replace("''${", '${').replace('${busybox}/bin', busybox)
+    if helper in text:
+        return script
+    step = STEP_FUNCTION.search(text)
+    if step is None or text.count(USER_DIRECTORIES) != 1 or 'bind_store_path' in text:
+        raise ValueError('the runtime mount is not the one this repacker can change')
+    text = text[:step.end()] + helper + text[step.end():]
+    text, bindings = INLINE_BINDING.subn(r'\n\1bind_store_path "$storePath" \3', text)
+    if bindings < 2:
+        raise ValueError(f'the runtime mount must bind its layers, not {bindings} times')
+    return text.replace(USER_DIRECTORIES, USER_ENTRIES).encode()
+
+
+def rewrite_file(path, change):
+    content = path.read_bytes()
+    changed = change(content)
+    mode = path.stat().st_mode
+    path.chmod(mode | 0o200)
+    path.write_bytes(changed)
+    path.chmod(mode)
+    return len(changed) - len(content)
+
+
+def patch_base(directory):
+    root = directory / 'root'
+    image = directory / 'rootfs.squashfs'
+    subprocess.run(['unsquashfs', '-n', '-d', str(root), str(image)], check=True, capture_output=True)
+    scripts = root / 'etc' / 'gitvane'
+    added = sum((rewrite_file(scripts / 'egress.py', lambda _: GUEST_EGRESS.read_bytes()),
+                 rewrite_file(scripts / 'runtime-mount', bind_store_files),
+                 rewrite_file(root / 'init', lasting_certificates)))
+    squash(root, image)
+    discard(root)
+    path = directory / 'manifest.json'
+    manifest = json.loads(path.read_text())
+    manifest.update(rootfsSha256=file_digest(image), rootfsShippedBytes=image.stat().st_size,
+                    rootfsUncompressedBytes=manifest['rootfsUncompressedBytes'] + added)
+    path.write_text(json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n')
+    report_path = directory / 'size-report.json'
+    report = json.loads(report_path.read_text())
+    report.update(rootfsBytes=manifest['rootfsUncompressedBytes'],
+                  shippedBytes=manifest['rootfsShippedBytes'])
+    report_path.write_text(json.dumps(report, sort_keys=True, indent=2) + '\n')
 
 
 def store_files(image):
@@ -263,6 +319,7 @@ def repack(oras, pins_text, sources, output, destination, notices, revision):
                 if loose:
                     raise ValueError(f'{artifact}: the runtime mount cannot bind store files: '
                                      f'{", ".join(loose)}')
+        patch_base(work / 'base')
         for artifact in WRAPPED_FILES:
             rewrite_base(work / 'base' / 'manifest.json',
                          rebuild_layer(work / artifact, artifact), revision)

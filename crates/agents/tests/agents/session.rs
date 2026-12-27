@@ -280,6 +280,44 @@ impl BackendDriver for DelayedTaskListener {
     }
 }
 
+struct HeldEgressSocket {
+    stream: std::os::unix::net::UnixStream,
+}
+
+impl BackendDriver for HeldEgressSocket {
+    fn stop(&self, _grace: Duration) -> Result<GuestExit> {
+        Ok(GuestExit::Lost)
+    }
+
+    fn wait(&self) -> GuestExitFuture<'_> {
+        Box::pin(async { Ok(GuestExit::Lost) })
+    }
+
+    fn probe_liveness(&self) -> Result<bool> {
+        Ok(true)
+    }
+
+    fn connect_vsock(&self, _port: u32) -> Result<Box<dyn VmStream>> {
+        Ok(Box::new(self.stream.try_clone().expect("egress stream")))
+    }
+}
+
+#[test]
+fn egress_bootstrap_carries_the_time_of_the_host() {
+    let (host, mut guest) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+    let backend = BackendHandle::from_driver(Box::new(HeldEgressSocket { stream: host }));
+    let seconds = || {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock").as_secs()
+    };
+    let before = seconds();
+    NativeGuestTransport::new()
+        .start_egress(&backend, &session_id(), [7; 32], &[9; 32])
+        .expect("egress start");
+    let bootstrap =
+        GuestFrame::read_from(&mut guest, FrameLimits::default()).expect("egress bootstrap");
+    assert!((before..=seconds()).contains(&bootstrap.sequence()));
+}
+
 #[test]
 fn native_handshake_reader_rejects_silent_guest_within_deadline() {
     let (mut host, _guest) = std::os::unix::net::UnixStream::pair().expect("socket pair");

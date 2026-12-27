@@ -78,6 +78,14 @@ def rebuilt_layer(directory, artifact):
     return {'name': artifact, 'sha256': 'rebuilt'}
 
 
+INLINE = ('  target=/nix/store/${{storePath##*/}}\n'
+          '  if [ ! -e "$target" ]; then\n'
+          '    /store/bin/mkdir -p "$target"\n'
+          '    /store/bin/mount --bind "$storePath" "$target"\n'
+          '    /store/bin/mount -o remount,bind,{options} "$target"\n'
+          '  fi\n')
+
+
 class RepackGuestImageTest(unittest.TestCase):
     def run_repack(self, registry, names=frozenset({'glibc-2.42'}), components='glibc-2.42\nmusl-1.2\n',
                    revision=REVISION, loose=()):
@@ -90,6 +98,7 @@ class RepackGuestImageTest(unittest.TestCase):
             (sources / repack.SOURCES_FILE).write_bytes(b'sources')
             with patch.object(repack, 'store_names', return_value=set(names)), \
                     patch.object(repack, 'store_files', return_value=list(loose)), \
+                    patch.object(repack, 'patch_base', lambda directory: None), \
                     patch.object(repack, 'rebuild_layer', rebuilt_layer), \
                     patch.object(repack, 'build_launcher', launcher):
                 repack.repack(registry, ''.join(registry.pins), sources, root / 'out', NEW, root, revision)
@@ -142,27 +151,39 @@ class RepackGuestImageTest(unittest.TestCase):
                 (store / 'other').rename(entry)
                 entry.chmod(0o755)
 
-    def test_the_published_launcher_gets_the_clock_step_of_the_image_definition(self):
-        definition = (ROOT / 'nix' / 'agent-guest-image.nix').read_text()
-        lines = [line.strip() for line in definition.replace("''${", '${').splitlines()]
-        step = [line.strip() for line in repack.CLOCK_STEP.decode().splitlines()]
-        start = lines.index(step[0])
-        self.assertEqual(lines[start - 1:start + len(step)],
-                         [repack.CLOCK_ANCHOR.decode().strip(), *step])
-        with tempfile.TemporaryDirectory() as temporary:
-            root = pathlib.Path(temporary)
-            script = root / 'nix' / 'store' / 'bbb-agy' / 'bin' / 'agy'
-            script.parent.mkdir(parents=True)
-            script.write_bytes(b'set -e' + repack.CLOCK_ANCHOR + b'exec agy\n')
-            script.chmod(0o555)
-            self.assertEqual(repack.set_the_clock_before_the_program(root), len(repack.CLOCK_STEP))
-            self.assertEqual(script.read_bytes(),
-                             b'set -e' + repack.CLOCK_ANCHOR + repack.CLOCK_STEP + b'exec agy\n')
-            self.assertEqual(repack.set_the_clock_before_the_program(root), 0)
-            script.chmod(0o755)
-            script.write_bytes(b'exec agy\n')
-            with self.assertRaisesRegex(ValueError, 'no place for the clock step'):
-                repack.set_the_clock_before_the_program(root)
+    def test_the_published_runtime_mount_gets_the_store_binding_of_the_image_definition(self):
+        definition = (ROOT / 'nix' / 'agent-guest-image.nix').read_text().replace("''${", '${')
+        published = ('#!/store/bin/sh\n'
+                     'step() { stage="$1"; }\n'
+                     'for storePath in "$layer"/nix/store/*; do\n'
+                     + INLINE.format(options='ro') + 'done\n'
+                     'for storePath in "$user"/nix/store/*; do\n'
+                     '  [ -d "$storePath" ] || continue\n'
+                     + INLINE.format(options='ro,nosuid,nodev') + 'done\n').encode()
+        patched = repack.bind_store_files(published).decode()
+        helper = patched[patched.index('bind_store_path() {'):patched.index('for storePath')]
+        source = definition[definition.index('bind_store_path() {'):definition.index('scratchMagic=')]
+        self.assertEqual([line.strip() for line in helper.splitlines()],
+                         [line.strip().replace('${busybox}/bin', '/store/bin')
+                          for line in source.splitlines() if line.strip()])
+        self.assertIn('  bind_store_path "$storePath" ro\ndone', patched)
+        self.assertIn('[ -f "$storePath" ] || continue\n  bind_store_path "$storePath" '
+                      'ro,nosuid,nodev\n', patched)
+        self.assertNotIn('target=/nix/store', patched.split('for storePath', 1)[1])
+        self.assertEqual(repack.bind_store_files(patched.encode()), patched.encode())
+        with self.assertRaisesRegex(ValueError, 'no store binding'):
+            repack.bind_store_files(b'exit 0\n')
+
+    def test_the_certificates_of_the_published_init_outlast_a_late_clock(self):
+        short, long = repack.CERTIFICATE_LIFETIMES
+        definition = (ROOT / 'nix' / 'agent-guest-image.nix').read_bytes()
+        self.assertEqual((definition.count(short), definition.count(long)), (0, 2))
+        published = short + b'-ca\n' + short + b'\n'
+        patched = repack.lasting_certificates(published)
+        self.assertEqual(patched, long + b'-ca\n' + long + b'\n')
+        self.assertEqual(repack.lasting_certificates(patched), patched)
+        with self.assertRaisesRegex(ValueError, 'two certificates'):
+            repack.lasting_certificates(short)
 
     def test_content_that_differs_from_the_pin_stops_the_repack(self):
         registry = Registry()

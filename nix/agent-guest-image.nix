@@ -101,10 +101,6 @@ let
     chmod 0400 "$HOME/.gemini/config/mcp_config.json" "$HOME/.gemini/config/hooks.json"
     cat ${antigravityPermissions}/settings.json > "$state/settings.json"
     unset GITVANE_ANTIGRAVITY_MCP
-    if [ -n "''${GITVANE_HOST_TIME:-}" ]; then
-      date -u -s "@$GITVANE_HOST_TIME" > /dev/null
-      unset GITVANE_HOST_TIME
-    fi
     cd /run/gitvane/antigravity
     exec /run/gitvane/antigravity/antigravity "$@"
   '';
@@ -269,9 +265,6 @@ let
       CONFIG_ARM_GIC_V3=y
       CONFIG_ARM_GIC_V3_ITS=y
       CONFIG_ARM_PSCI_FW=y
-      CONFIG_RTC_CLASS=y
-      CONFIG_RTC_HCTOSYS=y
-      CONFIG_RTC_DRV_PL031=y
       CONFIG_PCI_MSI=y
       CONFIG_SMP=y
       CONFIG_PCI_HOST_GENERIC=y
@@ -519,12 +512,12 @@ let
     ${pkgs.openssl}/bin/openssl req -x509 -newkey rsa:2048 -sha256 -nodes -batch \
       -config ${egressCertificateConfig} -extensions egress_ca \
       -keyout /run/gitvane/egress-ca-key.pem -out /run/gitvane/egress-ca.pem \
-      -days 365 -subj /CN=gitvane-egress-ca >/dev/null
+      -days 36500 -subj /CN=gitvane-egress-ca >/dev/null
     ${pkgs.openssl}/bin/openssl req -x509 -newkey rsa:2048 -sha256 -nodes -batch \
       -config ${egressCertificateConfig} -extensions egress_leaf \
       -CA /run/gitvane/egress-ca.pem -CAkey /run/gitvane/egress-ca-key.pem \
       -keyout /run/gitvane/egress-key.pem -out /run/gitvane/egress-cert.pem \
-      -days 365 -subj /CN=gitvane-egress >/dev/null
+      -days 36500 -subj /CN=gitvane-egress >/dev/null
     ${busybox}/bin/chmod 0400 /run/gitvane/egress-ca-key.pem /run/gitvane/egress-key.pem
     ${busybox}/bin/chmod 0444 /run/gitvane/egress-cert.pem /run/gitvane/egress-ca.pem
     step worktree-virtiofs

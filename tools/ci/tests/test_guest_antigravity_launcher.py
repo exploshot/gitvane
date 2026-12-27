@@ -15,7 +15,7 @@ WRITTEN = {'.gemini/antigravity-cli/settings.json', '.gemini/config/mcp_config.j
 
 
 class AntigravityLauncherTests(unittest.TestCase):
-    def launch(self, root, extra=()):
+    def launch(self, root):
         body = IMAGE.read_text(encoding='utf-8').split('writeScriptBin "agy" \'\'\n', 1)[1]
         script = body.split("\n  '';", 1)[0].replace("''${", '${')
         (root / 'settings.json').write_text(SETTINGS)
@@ -29,8 +29,7 @@ class AntigravityLauncherTests(unittest.TestCase):
         launcher = root / 'agy'
         launcher.write_text(script.lstrip())
         subprocess.run(['/bin/sh', str(launcher)], check=True, env={
-            'PATH': f'{root}/tools:/bin:/usr/bin', 'GITVANE_ANTIGRAVITY_MCP': '{"mcpServers":{}}',
-            **dict(extra)})
+            'PATH': '/bin:/usr/bin', 'GITVANE_ANTIGRAVITY_MCP': '{"mcpServers":{}}'})
         home = root / 'antigravity-home'
         return {str(path.relative_to(home)) for path in home.rglob('*') if not path.is_dir()}
 
@@ -57,18 +56,6 @@ class AntigravityLauncherTests(unittest.TestCase):
             self.assertEqual(json.loads((home / HOOKS).read_text()), {})
             self.assertEqual(settings.read_text(), SETTINGS)
             self.assertEqual(outside.read_text(), 'untouched')
-
-    def test_the_clock_is_set_to_the_time_of_the_host_when_it_is_given(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            (root / 'tools').mkdir()
-            clock = root / 'tools' / 'date'
-            clock.write_text(f'#!/bin/sh\necho "$@" >> {root}/clock\n')
-            clock.chmod(0o700)
-            self.launch(root)
-            self.assertFalse((root / 'clock').exists())
-            self.launch(root, {'GITVANE_HOST_TIME': '1798000000'}.items())
-            self.assertEqual((root / 'clock').read_text(), '-u -s @1798000000\n')
 
     def test_a_link_in_place_of_the_token_or_its_directory_is_removed(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -35,6 +35,17 @@ GOV_ORIGIN = 'https://gov.chatgpt.com'
 
 
 class GuestEgressTests(unittest.TestCase):
+    def test_the_clock_is_set_only_to_a_plausible_time_of_the_host(self):
+        def bootstrap(host_time):
+            return bytes((1, 0)) + IDENTITY + struct.pack(">Q", host_time)
+
+        with mock.patch.object(module.time, 'clock_settime', create=True) as clock:
+            for refused in (0, 1, module.HOST_TIME_FLOOR - 1, module.HOST_TIME_CEILING, 2**64 - 1):
+                module.set_guest_clock(bootstrap(refused))
+            clock.assert_not_called()
+            module.set_guest_clock(bootstrap(module.HOST_TIME_FLOOR))
+            clock.assert_called_once_with(module.time.CLOCK_REALTIME, module.HOST_TIME_FLOOR)
+
     def test_service_binds_https_loopback_with_guest_certificate(self):
         addresses = []
         server_type = module.ThreadingHTTPServer

@@ -13,7 +13,12 @@ impl RunServices {
         change: &InstructionsChange,
     ) -> Result<RepositoryInstructions> {
         let admission = self.scope.admit(Path::new(path))?;
-        repository_instructions::apply(&self.store, admission.common(), change)?;
+        repository_instructions::apply(
+            &self.store,
+            admission.common(),
+            admission.canonical(),
+            change,
+        )?;
         self.repository_instructions(path)
     }
 }

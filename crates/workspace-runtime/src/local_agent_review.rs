@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, JobCancellationCause, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass,
-    MAX_AGENT_RUN_TEXT_BYTES, RunFailure, RunKind, RunState, RunTerminal,
+    MAX_COMPOSED_RUN_TEXT_BYTES, RunFailure, RunKind, RunState, RunTerminal,
 };
 use shared_types::local_agent_review::{
     LocalAgentReviewAvailability, LocalAgentReviewListOutcome, LocalAgentReviewOutcome,
@@ -452,7 +452,7 @@ pub fn prepare_local_agent_review(
             shared_errors::InvalidRequestSite::ReviewDiffSerialization,
         )
     })?;
-    if REVIEW_INSTRUCTIONS.len() + diff.len() > MAX_AGENT_RUN_TEXT_BYTES {
+    if REVIEW_INSTRUCTIONS.len() + diff.len() > MAX_COMPOSED_RUN_TEXT_BYTES {
         return Ok(Err(LocalAgentReviewAvailability::DiffUnavailable));
     }
     let run_id = AgentRunId::generate()?;

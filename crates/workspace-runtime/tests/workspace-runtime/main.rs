@@ -218,8 +218,6 @@ mod read_lane_isolation;
 mod reads;
 #[path = "../recent_repositories_remote.rs"]
 mod recent_repositories_remote;
-#[path = "../repository_instructions.rs"]
-mod repository_instructions;
 #[path = "../../../store/tests/support/record_seed.rs"]
 mod record_seed;
 #[path = "../remote_codec.rs"]
@@ -236,6 +234,8 @@ mod remote_watch;
 mod repository_admission_worktrees;
 #[path = "../repository_insights.rs"]
 mod repository_insights;
+#[path = "../repository_instructions.rs"]
+mod repository_instructions;
 #[path = "../repository_lease_admin.rs"]
 mod repository_lease_admin;
 #[path = "../repository_leases.rs"]

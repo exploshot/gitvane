@@ -37,7 +37,8 @@ pub const SKILL_SWITCH_ON: &str = "Switch on";
 pub const SKILL_SWITCH_OFF: &str = "Switch off";
 pub const SKILL_CHANGED: &str = "The file changed since you switched it on, so it is off.";
 pub const SKILL_MISSING: &str = "The file is gone. Switch it off to remove it from this list.";
-pub const SKILL_REFUSED: &str = "Not usable: a link, not plain text, or larger than 16 KiB.";
+pub const SKILL_REFUSED: &str =
+    "Not usable: a link, too many, hidden characters, not plain text or over 12 KiB.";
 pub const MCP_GROUP: &str = "MCP servers";
 pub const MCP_UNAVAILABLE: &str = "GitVane cannot start other MCP servers in agent runs yet.";
 pub const MCP_ABOUT: &[&str] = &[

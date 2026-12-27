@@ -1,16 +1,19 @@
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{ErrorKind, Read};
+use std::io::Read;
+use std::os::fd::OwnedFd;
 use std::path::Path;
 
-use rustix::fs::{FileType, Mode, OFlags, fstat, open, openat};
+use rustix::fs::{Dir, FileType, Mode, OFlags, fstat, open, openat};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, RepositoryConfigurationRejection as Rejection, Result};
+use shared_types::agent_runtime::MAX_REPOSITORY_INSTRUCTION_BYTES;
 use shared_types::repository_configuration::{
     ConfigurationRule, ConfigurationScope, RepositoryConfiguration, SkillReference,
     contains_raw_secret,
 };
+use shared_types::text_safety::is_invisible_format;
 use shared_types::{AgentRunInput, BoundedText};
 use store::SqlStore;
 
@@ -18,7 +21,10 @@ use crate::repository_scope::repository_identity_from_directory;
 
 pub const SKILL_DIRECTORIES: [[&str; 2]; 2] = [[".gitvane", "skills"], [".claude", "skills"]];
 pub const SKILL_FILE_NAME: &str = "SKILL.md";
-pub const MAX_SKILL_FILE_BYTES: usize = 16 * 1024;
+pub const MAX_SKILL_FILE_BYTES: usize = 12 * 1024;
+const MAX_SKILL_FOLDERS: usize = 128;
+const MAX_SKILL_FOLDER_ENTRIES: usize = 1024;
+const BYTES_PER_KIB: usize = 1024;
 const RESERVED_RULE_PREFIX: &str = "gitvane-";
 const RULE_NUMBER_PREFIX: &str = "rule-";
 const BLOCK_MARKER: &str = "\n\n--- Added by GitVane from this repository's settings ---";
@@ -39,7 +45,7 @@ pub struct RepositoryRule {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SkillState {
+pub enum SwitchState {
     Off,
     On,
     Changed,
@@ -47,7 +53,7 @@ pub enum SkillState {
     Refused,
 }
 
-impl SkillState {
+impl SwitchState {
     pub const fn key(self) -> &'static str {
         match self {
             Self::Off => "off",
@@ -66,7 +72,7 @@ pub struct RepositorySkill {
     pub summary: String,
     pub content: String,
     pub digest: Option<String>,
-    pub state: SkillState,
+    pub state: SwitchState,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -108,9 +114,7 @@ fn summary(content: &str) -> String {
     }
 }
 
-fn step(
-    found: std::result::Result<std::os::fd::OwnedFd, Errno>,
-) -> Result<Option<std::os::fd::OwnedFd>> {
+fn step(found: std::result::Result<OwnedFd, Errno>) -> Result<Option<OwnedFd>> {
     match found {
         Ok(opened) => Ok(Some(opened)),
         Err(Errno::NOENT) => Ok(None),
@@ -118,17 +122,27 @@ fn step(
     }
 }
 
-fn skill_file(worktree: &Path, directory: [&str; 2], id: &str) -> Result<Option<String>> {
-    let folder = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let Some(mut current) = step(open(worktree, folder, Mode::empty()))? else { return Ok(None) };
-    for part in directory.into_iter().chain([id]) {
-        let Some(next) = step(openat(&current, part, folder, Mode::empty()))? else {
+fn folder(worktree: &Path, directories: &[&str]) -> Result<Option<OwnedFd>> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let Some(mut current) = step(open(worktree, flags, Mode::empty()))? else { return Ok(None) };
+    for part in directories {
+        let Some(next) = step(openat(&current, *part, flags, Mode::empty()))? else {
             return Ok(None);
         };
         current = next;
     }
+    Ok(Some(current))
+}
+
+fn repository_file(
+    worktree: &Path,
+    directories: &[&str],
+    name: &str,
+    max_bytes: usize,
+) -> Result<Option<String>> {
+    let Some(current) = folder(worktree, directories)? else { return Ok(None) };
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let Some(file) = step(openat(&current, SKILL_FILE_NAME, flags, Mode::empty()))? else {
+    let Some(file) = step(openat(&current, name, flags, Mode::empty()))? else {
         return Ok(None);
     };
     let stat = fstat(&file).map_err(|_| refused_file())?;
@@ -137,40 +151,76 @@ fn skill_file(worktree: &Path, directory: [&str; 2], id: &str) -> Result<Option<
     }
     let mut content = String::new();
     File::from(file)
-        .take(MAX_SKILL_FILE_BYTES as u64 + 1)
+        .take(max_bytes as u64 + 1)
         .read_to_string(&mut content)
         .map_err(|_| refused_file())?;
-    if content.len() > MAX_SKILL_FILE_BYTES || BoundedText::new(content.clone()).is_err() {
+    if content.len() > max_bytes {
         return Err(refused_file());
     }
     Ok(Some(content))
 }
 
-fn skill_names(worktree: &Path, directory: [&str; 2]) -> Result<Vec<String>> {
-    let folder = directory.into_iter().fold(worktree.to_path_buf(), |path, part| path.join(part));
-    let entries = match std::fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            return Ok(Vec::new());
+fn skill_file(worktree: &Path, directory: [&str; 2], id: &str) -> Result<Option<String>> {
+    let parts = [directory[0], directory[1], id];
+    let content = repository_file(worktree, &parts, SKILL_FILE_NAME, MAX_SKILL_FILE_BYTES)?;
+    match content {
+        Some(content)
+            if content.chars().any(is_invisible_format)
+                || BoundedText::new(content.clone()).is_err() =>
+        {
+            Err(refused_file())
         }
-        Err(_) => return Err(refused_file()),
-    };
+        content => Ok(content),
+    }
+}
+
+fn skill_names(worktree: &Path, directory: [&str; 2]) -> Result<(Vec<String>, bool)> {
     let mut names = Vec::new();
-    for entry in entries {
-        let name = entry.map_err(|_| refused_file())?.file_name();
-        let Some(id) = name.to_str() else { continue };
+    let Some(handle) = folder(worktree, &directory)? else { return Ok((names, false)) };
+    let entries = Dir::read_from(&handle).map_err(|_| refused_file())?;
+    for (seen, entry) in entries.enumerate() {
+        if seen >= MAX_SKILL_FOLDER_ENTRIES || names.len() >= MAX_SKILL_FOLDERS {
+            return Ok((names, true));
+        }
+        let entry = entry.map_err(|_| refused_file())?;
+        let Ok(id) = entry.file_name().to_str() else { continue };
         let reference = SkillReference { id: id.to_owned(), enabled: false, revision: None };
         if reference.validate().is_ok() {
             names.push(reference.id);
         }
     }
-    Ok(names)
+    Ok((names, false))
+}
+
+fn content_digest(content: &str) -> String {
+    format!("{:x}", Sha256::digest(content.as_bytes()))
+}
+
+fn unusable_folder(directory: [&str; 2]) -> RepositorySkill {
+    let id = directory.join("/");
+    RepositorySkill {
+        path: Some(id.clone()),
+        id,
+        summary: String::new(),
+        content: String::new(),
+        digest: None,
+        state: SwitchState::Refused,
+    }
 }
 
 fn found_skills(worktree: &Path) -> Result<BTreeMap<String, RepositorySkill>> {
     let mut found = BTreeMap::new();
     for directory in SKILL_DIRECTORIES {
-        for id in skill_names(worktree, directory)? {
+        let (names, incomplete) = match skill_names(worktree, directory) {
+            Ok(listed) => listed,
+            Err(Error::RepositoryConfiguration { .. }) => (Vec::new(), true),
+            Err(error) => return Err(error),
+        };
+        if incomplete {
+            let entry = unusable_folder(directory);
+            found.insert(entry.id.clone(), entry);
+        }
+        for id in names {
             if found.contains_key(&id) {
                 continue;
             }
@@ -178,11 +228,11 @@ fn found_skills(worktree: &Path) -> Result<BTreeMap<String, RepositorySkill>> {
             let (content, digest, state) = match skill_file(worktree, directory, &id) {
                 Ok(None) => continue,
                 Ok(Some(content)) => {
-                    let digest = format!("{:x}", Sha256::digest(content.as_bytes()));
-                    (content, Some(digest), SkillState::Off)
+                    let digest = content_digest(&content);
+                    (content, Some(digest), SwitchState::Off)
                 }
                 Err(Error::RepositoryConfiguration { .. }) => {
-                    (String::new(), None, SkillState::Refused)
+                    (String::new(), None, SwitchState::Refused)
                 }
                 Err(error) => return Err(error),
             };
@@ -202,11 +252,26 @@ fn found_skills(worktree: &Path) -> Result<BTreeMap<String, RepositorySkill>> {
     Ok(found)
 }
 
+fn confirmed_content(worktree: &Path, reference: &SkillReference) -> Result<Option<String>> {
+    for directory in SKILL_DIRECTORIES {
+        match skill_file(worktree, directory, &reference.id) {
+            Ok(Some(content)) => {
+                let confirmed = reference.revision.as_ref() == Some(&content_digest(&content));
+                return Ok(confirmed.then_some(content));
+            }
+            Ok(None) => {}
+            Err(Error::RepositoryConfiguration { .. }) => return Ok(None),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(None)
+}
+
 pub fn read(store: &SqlStore, common: &Path, worktree: &Path) -> Result<RepositoryInstructions> {
     let held = stored(store, common)?;
     let mut skills = found_skills(worktree)?;
     let mut rules = Vec::new();
-    if let Some(held) = held {
+    if let Some(held) = &held {
         rules = held
             .rules()
             .iter()
@@ -224,13 +289,13 @@ pub fn read(store: &SqlStore, common: &Path, worktree: &Path) -> Result<Reposito
                 summary: String::new(),
                 content: String::new(),
                 digest: None,
-                state: SkillState::Missing,
+                state: SwitchState::Missing,
             });
             if let Some(digest) = &skill.digest {
                 skill.state = if reference.revision.as_ref() == Some(digest) {
-                    SkillState::On
+                    SwitchState::On
                 } else {
-                    SkillState::Changed
+                    SwitchState::Changed
                 };
             }
         }
@@ -261,7 +326,7 @@ fn change(
 
 fn checked_value(value: &str) -> Result<String> {
     let value = value.trim();
-    if value.is_empty() {
+    if value.is_empty() || value.chars().any(is_invisible_format) {
         return Err(rejected(Rejection::InvalidIdentifier { field: FIELD_RULE_VALUE }));
     }
     if contains_raw_secret(value) {
@@ -285,6 +350,17 @@ pub enum InstructionsChange {
     SwitchSkill { id: String, shown_digest: Option<String> },
 }
 
+impl InstructionsChange {
+    const fn adds_text(&self) -> bool {
+        match self {
+            Self::AddRule { .. } => true,
+            Self::SetRule { enabled, .. } => !matches!(enabled, Some(false)),
+            Self::SwitchSkill { shown_digest, .. } => shown_digest.is_some(),
+            Self::RemoveRule { .. } => false,
+        }
+    }
+}
+
 fn free_id(rules: &[ConfigurationRule]) -> String {
     let mut number = rules.len();
     loop {
@@ -296,7 +372,12 @@ fn free_id(rules: &[ConfigurationRule]) -> String {
     }
 }
 
-pub fn apply(store: &SqlStore, common: &Path, wanted: &InstructionsChange) -> Result<()> {
+pub fn apply(
+    store: &SqlStore,
+    common: &Path,
+    worktree: &Path,
+    wanted: &InstructionsChange,
+) -> Result<()> {
     change(store, common, |rules, skills| {
         match wanted {
             InstructionsChange::AddRule { id, value } => {
@@ -334,13 +415,24 @@ pub fn apply(store: &SqlStore, common: &Path, wanted: &InstructionsChange) -> Re
                 }
             }
         }
+        if wanted.adds_text() {
+            let added = added_text(rules, skills, worktree)?;
+            if BLOCK_MARKER.len() + added.len() > MAX_REPOSITORY_INSTRUCTION_BYTES {
+                let max_kib = MAX_REPOSITORY_INSTRUCTION_BYTES / BYTES_PER_KIB;
+                return Err(rejected(Rejection::AddedTextTooLarge { max_kib }));
+            }
+        }
         Ok(())
     })
 }
 
-fn block(instructions: &RepositoryInstructions) -> String {
+fn added_text(
+    rules: &[ConfigurationRule],
+    skills: &[SkillReference],
+    worktree: &Path,
+) -> Result<String> {
     let mut text = String::new();
-    let rules: Vec<_> = instructions.rules.iter().filter(|rule| rule.enabled).collect();
+    let rules: Vec<_> = rules.iter().filter(|rule| own_rule(rule) && rule.enabled).collect();
     if !rules.is_empty() {
         text.push_str(RULES_HEADING);
         for rule in rules {
@@ -348,10 +440,12 @@ fn block(instructions: &RepositoryInstructions) -> String {
             text.push_str(&rule.value);
         }
     }
-    for skill in instructions.skills.iter().filter(|skill| skill.state == SkillState::On) {
-        text.push_str(&format!("{SKILL_HEADING} {}:\n{}", skill.id, skill.content));
+    for reference in skills.iter().filter(|reference| reference.enabled) {
+        if let Some(content) = confirmed_content(worktree, reference)? {
+            text.push_str(&format!("{SKILL_HEADING} {}:\n{content}", reference.id));
+        }
     }
-    text
+    Ok(text)
 }
 
 fn without_block(instructions: &str) -> &str {
@@ -377,10 +471,12 @@ pub fn applied(
             input
         });
     }
-    let block = block(&read(store, common, worktree)?);
-    if block.is_empty() {
-        return Ok(input);
-    }
-    let instructions = BoundedText::new(format!("{own}{BLOCK_MARKER}{block}"))?;
+    let added = match stored(store, common)? {
+        Some(held) => added_text(held.rules(), held.skills(), worktree)?,
+        None => String::new(),
+    };
+    let text =
+        if added.is_empty() { own.to_owned() } else { format!("{own}{BLOCK_MARKER}{added}") };
+    let instructions = BoundedText::new(text)?;
     Ok(input.with_instructions(instructions))
 }

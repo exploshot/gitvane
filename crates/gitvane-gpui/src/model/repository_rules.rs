@@ -1,5 +1,5 @@
 use workspace_runtime::repository_instructions::{
-    InstructionsChange, RepositoryInstructions, RepositorySkill, SkillState,
+    InstructionsChange, RepositoryInstructions, RepositorySkill, SwitchState,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,7 +100,7 @@ impl RepositoryRulesModel {
                 let skills = &self.instructions.as_ref()?.skills;
                 let skill = skills.iter().find(|skill| skill.id == id)?;
                 let shown_digest = match (on, skill.state) {
-                    (true, SkillState::Missing | SkillState::Refused) => return None,
+                    (true, SwitchState::Missing | SwitchState::Refused) => return None,
                     (true, _) => Some(skill.digest.clone()?),
                     (false, _) => None,
                 };

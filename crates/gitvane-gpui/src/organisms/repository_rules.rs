@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, SharedString, div};
 use workspace_runtime::repository_instructions::{
-    RepositoryInstructions, RepositoryRule, RepositorySkill, SkillState,
+    RepositoryInstructions, RepositoryRule, RepositorySkill, SwitchState,
 };
 
 use super::modal_overlay::{FormDialog, form_dialog};
@@ -72,10 +72,10 @@ fn rule_row(rule: &RepositoryRule, on_action: &RulesHandler) -> AnyElement {
 
 fn skill_detail(skill: &RepositorySkill) -> SharedString {
     let note = match skill.state {
-        SkillState::Changed => Some(copy::SKILL_CHANGED),
-        SkillState::Missing => Some(copy::SKILL_MISSING),
-        SkillState::Refused => Some(copy::SKILL_REFUSED),
-        SkillState::On | SkillState::Off => None,
+        SwitchState::Changed => Some(copy::SKILL_CHANGED),
+        SwitchState::Missing => Some(copy::SKILL_MISSING),
+        SwitchState::Refused => Some(copy::SKILL_REFUSED),
+        SwitchState::On | SwitchState::Off => None,
     };
     let lines = [note.map(str::to_owned), skill.path.clone(), Some(skill.summary.clone())];
     let shown: Vec<String> = lines.into_iter().flatten().filter(|line| !line.is_empty()).collect();
@@ -84,10 +84,14 @@ fn skill_detail(skill: &RepositorySkill) -> SharedString {
 
 fn skill_row(skill: &RepositorySkill, on_action: &RulesHandler) -> AnyElement {
     let id = |part: &str| SharedString::from(skill_entry_id(&skill.id, part));
-    let on = skill.state == SkillState::On;
-    let switchable = skill.state != SkillState::Refused;
-    let kept = skill.state == SkillState::Missing;
-    let switch = RulesAction::SwitchSkill(skill.id.clone(), !on && !kept);
+    let on = skill.state == SwitchState::On;
+    let switchable = skill.state != SwitchState::Refused;
+    let kept = skill.state == SwitchState::Missing;
+    let switch = if on || kept {
+        RulesAction::SwitchSkill(skill.id.clone(), false)
+    } else {
+        RulesAction::View(skill.id.clone())
+    };
     let view = skill.digest.is_some().then(|| {
         text_action(
             id("view"),
@@ -189,7 +193,7 @@ fn skill_dialog(
     focus: &FocusHandle,
     on_action: &RulesHandler,
 ) -> AnyElement {
-    let on = skill.state == SkillState::On;
+    let on = skill.state == SwitchState::On;
     let label = if on { copy::SKILL_SWITCH_OFF } else { copy::SKILL_SWITCH_ON };
     let lines = skill.content.lines().map(|line| mono_text(line.to_owned(), theme::palette().text));
     form_dialog(

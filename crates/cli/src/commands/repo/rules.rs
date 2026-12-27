@@ -4,9 +4,10 @@ use crate::reply::{Failure, Output};
 use crate::target::{REPOSITORY_PATH_NOT_UTF8, Target};
 use clap::Subcommand;
 use shared_errors::Error;
+use std::io::{self, BufRead, Read, Write};
 use std::path::PathBuf;
 use workspace_runtime::repository_instructions::{
-    self, InstructionsChange, RepositoryInstructions, SkillState,
+    self, InstructionsChange, RepositoryInstructions, SwitchState,
 };
 
 const RULES_LIST: &str = "repo.rules.list";
@@ -17,6 +18,10 @@ const SKILLS_LIST: &str = "repo.skills.list";
 const SKILLS_SHOW: &str = "repo.skills.show";
 const SKILLS_ON: &str = "repo.skills.on";
 const SKILLS_OFF: &str = "repo.skills.off";
+const CONFIRM_PROMPT: &str = "Type 'yes' to switch it on: ";
+const CONFIRM_WORD: &str = "yes";
+const CONFIRM_MAX_BYTES: u64 = 1024;
+const NOT_CONFIRMED: &str = "not confirmed; nothing was switched on";
 const NEEDS_TERMINAL: &str =
     "agents cannot change what they are told; changing rules or skills needs a terminal";
 const NOTHING_TO_SET: &str = "name a new --text or --enabled";
@@ -70,6 +75,21 @@ pub enum SkillsCommand {
     },
 }
 
+fn confirmed(shown: &str) -> Result<(), Failure> {
+    require_terminal(NEEDS_TERMINAL)?;
+    let failed = |error: io::Error| Error::Validation { reason: error.to_string() };
+    let mut stderr = io::stderr().lock();
+    writeln!(stderr, "{shown}").map_err(failed)?;
+    write!(stderr, "{CONFIRM_PROMPT}").map_err(failed)?;
+    stderr.flush().map_err(failed)?;
+    let mut answer = String::new();
+    io::stdin().lock().take(CONFIRM_MAX_BYTES).read_line(&mut answer).map_err(failed)?;
+    if answer.trim() != CONFIRM_WORD {
+        return Err(Error::Validation { reason: NOT_CONFIRMED.to_owned() }.into());
+    }
+    Ok(())
+}
+
 struct Repository {
     store: store::SqlStore,
     metadata: git_engine::RepositoryMetadata,
@@ -93,7 +113,7 @@ impl Repository {
 
     fn change(&self, change: &InstructionsChange) -> Result<(), Failure> {
         require_terminal(NEEDS_TERMINAL)?;
-        Ok(repository_instructions::apply(&self.store, self.metadata.common(), change)?)
+        Ok(repository_instructions::apply(&self.store, self.metadata.common(), &self.root, change)?)
     }
 }
 
@@ -112,7 +132,7 @@ fn rules_output(
         .rules
         .iter()
         .map(|rule| {
-            let state = if rule.enabled { SkillState::On } else { SkillState::Off };
+            let state = if rule.enabled { SwitchState::On } else { SwitchState::Off };
             format!("{} {} {}\n", rule.id, state.key(), rule.value)
         })
         .collect();
@@ -181,15 +201,17 @@ pub fn run_skills(command: SkillsCommand, target: &Target) -> Result<Output, Fai
             return Output::new(SKILLS_SHOW, &skill.content, skill.content.clone());
         }
         SkillsCommand::On { id } => {
-            let shown = repository
-                .read(target)?
+            let unknown = || Error::Validation { reason: UNKNOWN_SKILL.to_owned() };
+            let skill = repository
+                .read()?
                 .skills
                 .into_iter()
                 .find(|skill| skill.id == id)
-                .and_then(|skill| skill.digest)
-                .ok_or_else(|| Error::Validation { reason: UNKNOWN_SKILL.to_owned() })?;
-            let change = InstructionsChange::SwitchSkill { id, shown_digest: Some(shown) };
-            (SKILLS_ON, Some(change))
+                .ok_or_else(unknown)?;
+            let shown_digest = Some(skill.digest.ok_or_else(unknown)?);
+            let path = skill.path.iter().map(String::as_str).collect::<String>();
+            confirmed(&format!("{path}\n\n{}", skill.content))?;
+            (SKILLS_ON, Some(InstructionsChange::SwitchSkill { id, shown_digest }))
         }
         SkillsCommand::Off { id } => {
             let change = InstructionsChange::SwitchSkill { id, shown_digest: None };

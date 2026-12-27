@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use shared_errors::{AgentRunError, AutomaticReviewRejection, Error, InvalidRequestSite, Result};
 use shared_types::DiffFile;
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunRequest, IsolationClass, MAX_AGENT_RUN_TEXT_BYTES, RunKind, RunState,
+    AgentRunId, AgentRunRequest, IsolationClass, MAX_COMPOSED_RUN_TEXT_BYTES, RunKind, RunState,
 };
 use shared_types::agent_tooling::{
     GitVaneTool, TOOL_TEXT_REDACTION, ToolPath, ToolText, redact_tool_text_credentials,
@@ -613,7 +613,7 @@ fn find_prompt(
         "changedFiles": paths,
     });
     prompt.push_str(&data.to_string());
-    (prompt.len() <= MAX_AGENT_RUN_TEXT_BYTES).then_some(prompt)
+    (prompt.len() <= MAX_COMPOSED_RUN_TEXT_BYTES).then_some(prompt)
 }
 
 fn disprove_prompt(candidates: &mut Vec<ReviewFinding>) -> String {
@@ -633,7 +633,7 @@ fn disprove_prompt(candidates: &mut Vec<ReviewFinding>) -> String {
             })
             .collect();
         let prompt = format!("{DISPROVE_INSTRUCTIONS}\n{}", serde_json::json!({ "notes": notes }));
-        if prompt.len() <= MAX_AGENT_RUN_TEXT_BYTES || candidates.pop().is_none() {
+        if prompt.len() <= MAX_COMPOSED_RUN_TEXT_BYTES || candidates.pop().is_none() {
             return prompt;
         }
     }

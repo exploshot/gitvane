@@ -52,7 +52,6 @@ pub const RULES_ABOUT_ID: &str = "repository-rules-about";
 pub const RULES_EMPTY_SELECTOR: &str = "repository-rules-empty";
 pub const RULE_ADD_ID: &str = "repository-rule-add";
 pub const RULE_DIALOG_SELECTOR: &str = "repository-rule-dialog";
-pub const RULE_FIELD_ABOUT_ID: &str = "repository-rule-field-about";
 pub const RULE_INPUT_ID: &str = "repository-rule-input";
 pub const RULE_SAVE_ID: &str = "repository-rule-save";
 pub const RULE_CANCEL_ID: &str = "repository-rule-cancel";
@@ -1333,7 +1332,6 @@ formatted_id!(agent_tool_group_id(group: &str) -> String, "agent-tools-{group}")
 formatted_id!(rule_entry_id(rule: &str, part: &str) -> String, "repository-rule-{rule}-{part}");
 formatted_id!(skill_entry_id(skill: &str, part: &str) -> String, "repository-skill-{skill}-{part}");
 formatted_id!(server_entry_id(server: &str, part: &str) -> String, "repository-server-{server}-{part}");
-formatted_id!(server_field_about_id(field: &str) -> String, "{field}-about");
 formatted_id!(agent_tool_permission_id(group: &str, permission: &str) -> SharedString, "agent-tools-{group}-{permission}");
 prefixed_id!(repo_settings_tab_id, REPO_SETTINGS_TAB_PREFIX = "repo-settings-tab-", &str);
 formatted_id!(repo_settings_row_id(index: usize) -> String, "{REPO_SETTINGS_ROW_PREFIX}{index}");

@@ -6,19 +6,18 @@ use workspace_runtime::repository_servers::RepositoryServer;
 use super::modal_overlay::{FormDialog, form_dialog};
 use super::repository_rules::{RulesHandler, about, entry_row, listed};
 use crate::atoms::{
-    action_click, action_press, edit_action, info_hint, mono_text, muted_text, press,
-    secondary_button, section_title, text_action, text_input, toggle,
+    action_click, action_press, edit_action, mono_text, muted_text, press, secondary_button,
+    section_title, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
     MCP_ABOUT_ID, MCP_EMPTY_SELECTOR, SERVER_ADD_ID, SERVER_ARGUMENTS_ID, SERVER_CANCEL_ID,
     SERVER_CLOSE_ID, SERVER_CONFIRM_SELECTOR, SERVER_DIALOG_SELECTOR, SERVER_NAME_ID,
     SERVER_SAVE_ID, SERVER_SWITCH_ID, SERVER_TARGET_ID, SERVER_VARIABLES_ID, server_entry_id,
-    server_field_about_id,
 };
 use crate::model::{Removal, RulesAction, ServerEditor, ServerField};
 use crate::molecules::content_layout as layout;
-use crate::molecules::explained_group;
+use crate::molecules::{explained_group, explained_input};
 use crate::theme;
 
 fn server_detail(server: &RepositoryServer) -> SharedString {
@@ -78,7 +77,7 @@ fn server_row(server: &RepositoryServer, on_action: &RulesHandler) -> AnyElement
         &server.name,
         copy::MCP_GROUP,
         server_detail(server),
-        (server_entry_id(&server.name, "about"), copy::SERVER_SWITCH_ABOUT),
+        (server_entry_id(&server.name, "row"), &copy::SERVER_SWITCH_ABOUT),
         controls,
     )
 }
@@ -92,25 +91,11 @@ pub(super) fn server_group(servers: &[RepositoryServer], on_action: &RulesHandle
     let rows = servers.iter().map(|server| server_row(server, on_action)).collect();
     explained_group(
         copy::MCP_GROUP,
-        about(MCP_ABOUT_ID, copy::MCP_GROUP, copy::MCP_ABOUT),
+        about(MCP_ABOUT_ID, copy::MCP_GROUP, &copy::MCP_ABOUT),
         Some(copy::MCP_LINE.into()),
         Some(add.into_any_element()),
         listed(rows, copy::MCP_EMPTY, MCP_EMPTY_SELECTOR),
     )
-}
-
-fn field(
-    id: &'static str,
-    label: &'static str,
-    paragraphs: &'static [&'static str],
-    input: impl IntoElement,
-) -> Div {
-    let heading = layout::inline(layout::COMPACT).child(section_title(label)).child(info_hint(
-        server_field_about_id(id),
-        label,
-        paragraphs,
-    ));
-    layout::column(layout::COMPACT).child(heading).child(input)
 }
 
 fn input(
@@ -129,10 +114,10 @@ pub(super) fn server_dialog(
     on_action: &RulesHandler,
 ) -> AnyElement {
     let name = (!editor.existing).then(|| {
-        field(
+        explained_input(
             SERVER_NAME_ID,
             copy::SERVER_NAME,
-            copy::SERVER_NAME_ABOUT,
+            &copy::SERVER_NAME_ABOUT,
             input(SERVER_NAME_ID, &editor.name, ServerField::Name, on_action).autofocus(true),
         )
     });
@@ -141,22 +126,22 @@ pub(super) fn server_dialog(
             .multiline(theme::COMPOSER_DESCRIPTION_MIN_HEIGHT_PX);
     let body = layout::column(layout::NORMAL)
         .children(name)
-        .child(field(
+        .child(explained_input(
             SERVER_TARGET_ID,
             copy::SERVER_TARGET,
-            copy::SERVER_TARGET_ABOUT,
+            &copy::SERVER_TARGET_ABOUT,
             input(SERVER_TARGET_ID, &editor.target, ServerField::Target, on_action),
         ))
-        .child(field(
+        .child(explained_input(
             SERVER_ARGUMENTS_ID,
             copy::SERVER_ARGUMENTS,
-            copy::SERVER_ARGUMENTS_ABOUT,
+            &copy::SERVER_ARGUMENTS_ABOUT,
             arguments,
         ))
-        .child(field(
+        .child(explained_input(
             SERVER_VARIABLES_ID,
             copy::SERVER_VARIABLES_FIELD,
-            copy::SERVER_VARIABLES_ABOUT,
+            &copy::SERVER_VARIABLES_ABOUT,
             input(SERVER_VARIABLES_ID, &editor.variables, ServerField::Variables, on_action),
         ));
     form_dialog(

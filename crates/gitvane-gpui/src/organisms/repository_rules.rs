@@ -11,16 +11,19 @@ use crate::atoms::{
     ActionHandler, action_click, action_press, edit_action, info_hint, mono_text, muted_text,
     press, secondary_button, section_title, text_action, text_input, toggle,
 };
-use crate::copy;
+use crate::copy::{self, About};
 use crate::element_ids::{
     INSTRUCTION_REMOVE_CONFIRMATION, RULE_ADD_ID, RULE_CANCEL_ID, RULE_DIALOG_SELECTOR,
-    RULE_FIELD_ABOUT_ID, RULE_INPUT_ID, RULE_SAVE_ID, RULES_ABOUT_ID, RULES_EMPTY_SELECTOR,
-    SKILL_CLOSE_ID, SKILL_DIALOG_SELECTOR, SKILL_SWITCH_ID, SKILLS_ABOUT_ID, SKILLS_EMPTY_SELECTOR,
-    rule_entry_id, skill_entry_id,
+    RULE_INPUT_ID, RULE_SAVE_ID, RULES_ABOUT_ID, RULES_EMPTY_SELECTOR, SKILL_CLOSE_ID,
+    SKILL_DIALOG_SELECTOR, SKILL_SWITCH_ID, SKILLS_ABOUT_ID, SKILLS_EMPTY_SELECTOR, rule_entry_id,
+    skill_entry_id,
 };
 use crate::model::{Removal, RepositoryRulesModel, RuleEditor, RulesAction};
 use crate::molecules::content_layout as layout;
-use crate::molecules::{empty_state, explained_group, settings_groups};
+use crate::molecules::{
+    empty_state, explained_group, explained_input, explained_title, settings_groups,
+    settings_row_frame,
+};
 use crate::theme;
 
 pub type RulesHandler = ActionHandler<RulesAction>;
@@ -29,20 +32,16 @@ pub(super) fn entry_row(
     name: &str,
     hint_title: &'static str,
     detail: SharedString,
-    about: (String, &'static [&'static str]),
+    about: (String, &'static About),
     controls: impl IntoIterator<Item = AnyElement>,
 ) -> AnyElement {
-    let title = SharedString::from(name.to_owned());
-    let (hint_id, paragraphs) = about;
-    let heading = layout::inline(layout::COMPACT)
-        .child(section_title(title).min_w_0().truncate())
-        .child(info_hint(hint_id, hint_title, paragraphs));
-    layout::inline(layout::LOOSE)
-        .justify_between()
-        .py_2()
-        .child(layout::column(layout::COMPACT).min_w_0().child(heading).child(muted_text(detail)))
-        .child(layout::inline(layout::NORMAL).flex_shrink_0().children(controls))
-        .into_any_element()
+    let (key, about) = about;
+    let title = section_title(SharedString::from(name.to_owned())).min_w_0().truncate();
+    let details = [
+        explained_title(title, &key, hint_title, about).min_w_0().into_any_element(),
+        muted_text(detail).into_any_element(),
+    ];
+    settings_row_frame(key, details, controls).into_any_element()
 }
 
 fn rule_row(rule: &RepositoryRule, on_action: &RulesHandler) -> AnyElement {
@@ -52,7 +51,7 @@ fn rule_row(rule: &RepositoryRule, on_action: &RulesHandler) -> AnyElement {
         &rule.value,
         copy::RULE_FIELD,
         copy::RULE_SOURCE.into(),
-        (rule_entry_id(&rule.id, "about"), copy::RULE_SWITCH_ABOUT),
+        (rule_entry_id(&rule.id, "row"), &copy::RULE_SWITCH_ABOUT),
         [
             toggle(id("switch"), rule.enabled, press(action_click(on_action, switch)))
                 .into_any_element(),
@@ -109,7 +108,7 @@ fn skill_row(skill: &RepositorySkill, on_action: &RulesHandler) -> AnyElement {
         &skill.id,
         copy::SKILLS_GROUP,
         skill_detail(skill),
-        (skill_entry_id(&skill.id, "about"), copy::SKILL_SWITCH_ABOUT),
+        (skill_entry_id(&skill.id, "row"), &copy::SKILL_SWITCH_ABOUT),
         control.into_iter().chain(view),
     )
 }
@@ -138,14 +137,14 @@ fn groups(instructions: &RepositoryInstructions, on_action: &RulesHandler) -> [D
     [
         explained_group(
             copy::RULES_GROUP,
-            about(RULES_ABOUT_ID, copy::RULES_GROUP, copy::RULES_ABOUT),
+            about(RULES_ABOUT_ID, copy::RULES_GROUP, &copy::RULES_ABOUT),
             Some(copy::RULES_LINE.into()),
             Some(add.into_any_element()),
             listed(rules, copy::RULES_EMPTY, RULES_EMPTY_SELECTOR),
         ),
         explained_group(
             copy::SKILLS_GROUP,
-            about(SKILLS_ABOUT_ID, copy::SKILLS_GROUP, copy::SKILLS_ABOUT),
+            about(SKILLS_ABOUT_ID, copy::SKILLS_GROUP, &copy::SKILLS_ABOUT),
             Some(copy::SKILLS_LINE.into()),
             None,
             listed(skills, copy::SKILLS_EMPTY, SKILLS_EMPTY_SELECTOR),
@@ -163,14 +162,11 @@ fn rule_dialog(editor: &RuleEditor, focus: &FocusHandle, on_action: &RulesHandle
     )
     .on_enter_action(on_action, RulesAction::Save)
     .autofocus(true);
-    let label = layout::inline(layout::COMPACT)
-        .child(section_title(copy::RULE_FIELD))
-        .child(info_hint(RULE_FIELD_ABOUT_ID, copy::RULE_FIELD, copy::RULE_FIELD_ABOUT));
     form_dialog(
         FormDialog {
             selector: RULE_DIALOG_SELECTOR,
             title: if editor.id.is_some() { copy::RULE_EDIT_TITLE } else { copy::RULE_NEW_TITLE },
-            body: layout::column(layout::COMPACT).child(label).child(input),
+            body: explained_input(RULE_INPUT_ID, copy::RULE_FIELD, &copy::RULE_FIELD_ABOUT, input),
             submit: secondary_button(
                 RULE_SAVE_ID,
                 copy::RULE_SAVE,

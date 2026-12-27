@@ -18,13 +18,14 @@ let
   };
   nix = pkgs.nix;
   squashfsTools = pkgs.squashfsTools;
+  guestLayerBuildScript = pkgs.writeTextDir "guest-layer-build.py" (builtins.readFile ./guest-layer-build.py);
   guestLayerBuild = pkgs.writeShellScriptBin "gitvane-layer-build" ''
     export GITVANE_NIXPKGS_SOURCE=${pkgs.path}
     export GITVANE_NIXPKGS_REVISION=${nixpkgsRevision}
     export NIX_CONFIG="experimental-features = nix-command flakes
     sandbox = false
     substituters = http://127.0.0.1:43175/package/cache.nixos.org"
-    exec ${python3}/bin/python3 ${./guest-layer-build.py} "$@"
+    exec ${python3}/bin/python3 ${guestLayerBuildScript}/guest-layer-build.py "$@"
   '';
   previewUid = 1000;
   previewGid = 1000;
@@ -100,6 +101,10 @@ let
     chmod 0400 "$HOME/.gemini/config/mcp_config.json" "$HOME/.gemini/config/hooks.json"
     cat ${antigravityPermissions}/settings.json > "$state/settings.json"
     unset GITVANE_ANTIGRAVITY_MCP
+    if [ -n "''${GITVANE_HOST_TIME:-}" ]; then
+      date -u -s "@$GITVANE_HOST_TIME" > /dev/null
+      unset GITVANE_HOST_TIME
+    fi
     cd /run/gitvane/antigravity
     exec /run/gitvane/antigravity/antigravity "$@"
   '';
@@ -264,6 +269,9 @@ let
       CONFIG_ARM_GIC_V3=y
       CONFIG_ARM_GIC_V3_ITS=y
       CONFIG_ARM_PSCI_FW=y
+      CONFIG_RTC_CLASS=y
+      CONFIG_RTC_HCTOSYS=y
+      CONFIG_RTC_DRV_PL031=y
       CONFIG_PCI_MSI=y
       CONFIG_SMP=y
       CONFIG_PCI_HOST_GENERIC=y

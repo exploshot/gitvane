@@ -20,10 +20,16 @@ from verify_guest_release_index import verify
 
 
 REBUILT_LAYER = 'claude-code'
-SETTINGS_LAYER = 'antigravity'
-SETTINGS_SUFFIX = '-antigravity-settings.json'
-SETTINGS_NAME = 'settings.json'
-STORE_FILE = re.compile(r'^-\S+\s.*\sroot/nix/store/([a-z0-9]{32}-[^/]+)$')
+WRAPPED_FILES = {
+    'antigravity': ('antigravity-settings.json', 'settings.json', 'bin/agy'),
+    'nix-builder': ('guest-layer-build.py', 'guest-layer-build.py', 'bin/gitvane-layer-build'),
+}
+CLOCK_ANCHOR = b'\nunset GITVANE_ANTIGRAVITY_MCP\n'
+CLOCK_STEP = (b'if [ -n "${GITVANE_HOST_TIME:-}" ]; then\n'
+              b'  date -u -s "@$GITVANE_HOST_TIME" > /dev/null\n'
+              b'  unset GITVANE_HOST_TIME\n'
+              b'fi\n')
+STORE_FILE = re.compile(r'^[-l]\S+\s.*\sroot/nix/store/([a-z0-9]{32}-[^/ ]+)(?: -> .*)?$')
 COPIED = tuple(name for name in guest_image_pins.ARTIFACTS if name != REBUILT_LAYER)
 TOKEN_VARIABLE = 'GUEST_SOURCE_TOKEN'
 TOKEN_USER = 'x-access-token'
@@ -90,13 +96,14 @@ class Oras:
 
 def copy_artifact(oras, repository, artifact, pin, directory):
     oci_digest, manifest_digest, manifest_bytes = pin
-    types = media.BASE_TYPES if artifact == 'base' else media.LAYER_TYPES
     directory.mkdir(parents=True)
     document_path = directory.with_name(f'{artifact}.oci.json')
     oras.manifest(f'{repository}@sha256:{oci_digest}', document_path)
     if file_digest(document_path) != oci_digest:
         raise ValueError(f'{artifact}: manifest differs from the pin')
-    layers = json.loads(document_path.read_text())['layers']
+    document = json.loads(document_path.read_text())
+    types = media.expected_types(artifact, document)
+    layers = document['layers']
     titles = [layer['annotations']['org.opencontainers.image.title'] for layer in layers]
     if sorted(titles) != sorted(types):
         raise ValueError(f'{artifact}: unexpected files {titles}')
@@ -143,40 +150,56 @@ def squash(root, image):
                     '-quiet'], check=True, env=environment)
 
 
-def move_settings_into_directory(root):
-    found = list((root / 'nix' / 'store').glob(f'*{SETTINGS_SUFFIX}'))
+def move_file_into_directory(root, stored, name, reader):
+    store = root / 'nix' / 'store'
+    found = list(store.glob(f'*-{stored}'))
     if len(found) != 1:
-        raise ValueError(f'the Antigravity layer must hold one settings entry, not {len(found)}')
-    settings = found[0]
-    if settings.is_dir():
+        raise ValueError(f'the layer must hold {stored} once, not {len(found)} times')
+    entry = found[0]
+    if entry.is_dir():
         return 0
-    content = settings.read_bytes()
-    settings.unlink()
-    settings.mkdir()
-    (settings / SETTINGS_NAME).write_bytes(content)
-    (settings / SETTINGS_NAME).chmod(0o444)
-    settings.chmod(0o555)
-    reference = f'/nix/store/{settings.name}'.encode()
-    launchers = [path for path in (root / 'nix' / 'store').glob('*/bin/agy')
-                 if reference in path.read_bytes()]
+    content = entry.read_bytes()
+    entry.unlink()
+    entry.mkdir()
+    (entry / name).write_bytes(content)
+    (entry / name).chmod(0o444)
+    entry.chmod(0o555)
+    reference = f'/nix/store/{entry.name}'.encode()
+    readers = [path for path in store.glob(f'*/{reader}') if reference in path.read_bytes()]
+    if len(readers) != 1 or readers[0].read_bytes().count(reference) != 1:
+        raise ValueError(f'{reader} must read {stored} once')
+    script = readers[0]
+    mode = script.stat().st_mode
+    script.chmod(mode | 0o200)
+    script.write_bytes(script.read_bytes().replace(reference, reference + f'/{name}'.encode()))
+    script.chmod(mode)
+    return len(name) + 1
+
+
+def set_the_clock_before_the_program(root):
+    launchers = list((root / 'nix' / 'store').glob('*/bin/agy'))
     if len(launchers) != 1:
-        raise ValueError('the Antigravity launcher must read the settings entry once')
+        raise ValueError(f'the layer must hold one Antigravity launcher, not {len(launchers)}')
     launcher = launchers[0]
     script = launcher.read_bytes()
-    if script.count(reference) != 1:
-        raise ValueError('the Antigravity launcher must read the settings entry once')
+    if CLOCK_STEP in script:
+        return 0
+    if script.count(CLOCK_ANCHOR) != 1:
+        raise ValueError('the Antigravity launcher has no place for the clock step')
     mode = launcher.stat().st_mode
     launcher.chmod(mode | 0o200)
-    launcher.write_bytes(script.replace(reference, reference + f'/{SETTINGS_NAME}'.encode()))
+    launcher.write_bytes(script.replace(CLOCK_ANCHOR, CLOCK_ANCHOR + CLOCK_STEP))
     launcher.chmod(mode)
-    return len(SETTINGS_NAME) + 1
+    return len(CLOCK_STEP)
 
 
-def rebuild_antigravity(directory):
+def rebuild_layer(directory, artifact):
     root = directory / 'root'
     image = directory / 'layer.squashfs'
     subprocess.run(['unsquashfs', '-n', '-d', str(root), str(image)], check=True, capture_output=True)
-    added = move_settings_into_directory(root)
+    added = move_file_into_directory(root, *WRAPPED_FILES[artifact])
+    if artifact == 'antigravity':
+        added += set_the_clock_before_the_program(root)
     manifest = json.loads((directory / 'manifest.json').read_text())
     if added:
         squash(root, image)
@@ -184,9 +207,17 @@ def rebuild_antigravity(directory):
                         uncompressedBytes=manifest['uncompressedBytes'] + added)
         (directory / 'manifest.json').write_text(
             json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n')
-    files = sorted(path.name for path in (root / 'nix' / 'store').iterdir() if not path.is_dir())
+        report_path = directory / 'size-report.json'
+        report = json.loads(report_path.read_text())
+        report.update(uncompressedBytes=manifest['uncompressedBytes'],
+                      shippedBytes=manifest['shippedBytes'])
+        report_path.write_text(json.dumps(report, sort_keys=True, indent=2) + '\n')
+    files = sorted(path.name for path in (root / 'nix' / 'store').iterdir()
+                   if path.is_symlink() or not path.is_dir())
     if files:
-        raise ValueError(f'the layer still holds store files: {", ".join(files)}')
+        raise ValueError(f'{artifact}: the layer still holds store files: {", ".join(files)}')
+    for folder in (path for path in root.rglob('*') if path.is_dir() and not path.is_symlink()):
+        folder.chmod(0o755)
     shutil.rmtree(root)
     return manifest
 
@@ -227,13 +258,14 @@ def repack(oras, pins_text, sources, output, destination, notices, revision):
             copy_artifact(oras, repository, artifact, pins[architecture, artifact], work / artifact)
             disk = 'rootfs.squashfs' if artifact == 'base' else 'layer.squashfs'
             missing.update(uncovered(store_names(work / artifact / disk), components))
-            if artifact not in ('base', SETTINGS_LAYER):
+            if artifact != 'base' and artifact not in WRAPPED_FILES:
                 loose = store_files(work / artifact / disk)
                 if loose:
                     raise ValueError(f'{artifact}: the runtime mount cannot bind store files: '
                                      f'{", ".join(loose)}')
-        rewrite_base(work / 'base' / 'manifest.json', rebuild_antigravity(work / SETTINGS_LAYER),
-                     revision)
+        for artifact in WRAPPED_FILES:
+            rewrite_base(work / 'base' / 'manifest.json',
+                         rebuild_layer(work / artifact, artifact), revision)
         rewrite_base(work / 'base' / 'manifest.json',
                      build_launcher(architecture, work / REBUILT_LAYER, notices), revision)
         for artifact in guest_image_pins.ARTIFACTS:

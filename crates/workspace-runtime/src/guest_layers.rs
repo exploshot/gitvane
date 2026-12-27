@@ -19,7 +19,7 @@ use std::sync::Arc;
 use store::guest_layer_cache::{
     BaseViewInstall, GuestLayerCache, GuestLayerOperation, GuestLayerStaging, InstalledGuestLayer,
 };
-use store::host_program::{host_program, remove_host_program};
+use store::host_program::{host_program, remove_host_program, verified_host_program};
 
 #[cfg(debug_assertions)]
 const PINS: &str = include_str!(concat!(env!("OUT_DIR"), "/guest_image_pins.txt"));
@@ -397,8 +397,15 @@ pub async fn fetch_with_progress(
             .await;
             settle_staging(&cache, pin.oci_digest(), result)?;
         }
-        if !program_ready(data_dir, architecture, layer)? {
-            fetcher.fetch_program(data_dir, claude_code_pin(architecture)).await?;
+        if layer.needs_host_program() {
+            let root = data_dir.to_path_buf();
+            let pin = claude_code_pin(architecture);
+            let present = tokio::task::spawn_blocking(move || verified_host_program(&root, &pin))
+                .await
+                .map_err(|_| worker_failed())??;
+            if present.is_none() {
+                fetcher.fetch_program(data_dir, claude_code_pin(architecture)).await?;
+            }
         }
         base
     };
@@ -503,7 +510,7 @@ pub(crate) fn with_host_program(
     if !layer.needs_host_program() {
         return Ok(Some(disk));
     }
-    let program = host_program(data_dir, &claude_code_pin(host_architecture()?))?;
+    let program = verified_host_program(data_dir, &claude_code_pin(host_architecture()?))?;
     Ok(program.map(|program| {
         disk.with_program(agents::microvm::backend::GuestLayerDisk::new(
             HOST_PROGRAM_DISK_NAME.to_owned(),

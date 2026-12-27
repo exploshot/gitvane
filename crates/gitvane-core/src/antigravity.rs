@@ -17,7 +17,7 @@ use shared_types::host_program::antigravity_pin;
 use shared_types::microvm::{GuestExit, SessionEvent};
 use store::SqlStore;
 use store::antigravity::{AntigravityAccountDisk, antigravity_signed_in};
-use store::host_program::host_program;
+use store::host_program::{host_program, verified_host_program};
 use tokio::sync::{mpsc, watch};
 use workspace_runtime::agent_run_microvm::{AccountSession, MicroVmBundle};
 use workspace_runtime::guest_layers::{
@@ -103,7 +103,7 @@ fn account_disks(
     data_dir: &Path,
     account: &Arc<AntigravityAccountDisk>,
 ) -> Result<AntigravityDisks> {
-    let program = host_program(data_dir, &antigravity_pin(host_architecture()?))?
+    let program = verified_host_program(data_dir, &antigravity_pin(host_architecture()?))?
         .ok_or_else(|| refused(program_missing()))?;
     Ok(AntigravityDisks {
         program: GuestLayerDisk::new(

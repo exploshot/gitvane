@@ -27,7 +27,8 @@ use agents::guest_mcp::{
     GuestMcpRun, GuestMcpVm, effective_configuration_digest, prepare_guest_servers,
 };
 use agents::microvm::backend::{
-    BackendDriver, BackendHandle, GuestExitFuture, GuestLayerDisk, ShareBinding, VmStream,
+    BackendDriver, BackendHandle, GuestExitFuture, GuestLayerDisk, HOST_PROGRAM_DISK_NAME,
+    ShareBinding, VmStream,
 };
 #[cfg(target_os = "linux")]
 use agents::microvm::linux::SESSION_DIRECTORY_ID_BYTES;
@@ -4371,6 +4372,7 @@ const LIVE_STDOUT_MODE: &str = "--stdout";
 const LIVE_MANIFEST_MODE: &str = "--manifest";
 const LIVE_TRUE_PROGRAM: &str = "/bin/true";
 const LIVE_PROFILE_SCAN_BYTES: usize = 64 * 1024;
+const LIVE_CLAUDE: &str = "claude-code";
 const LIVE_CODEX: &str = "codex";
 const LIVE_CODEX_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
 const LIVE_CODEX_RUNTIME: Duration = Duration::from_secs(300);
@@ -4588,6 +4590,28 @@ fn live_codex_layer() -> GuestLayerDisk {
         layer.sha256_bytes().expect("codex layer digest"),
         layer.shipped_bytes(),
     )
+}
+
+fn live_claude_layer() -> GuestLayerDisk {
+    let path = PathBuf::from(live_required("NGG_MICROVM_BENCH_MANIFEST"));
+    let (_, manifest) = pinned_guest_manifest(&path);
+    let layer =
+        manifest.layers().iter().find(|layer| layer.name() == LIVE_CLAUDE).expect("claude layer");
+    assert!(layer.needs_host_program(), "the claude-code layer is not the launcher");
+    let program = PathBuf::from(live_required("NGG_MICROVM_BENCH_CLAUDE_PROGRAM"));
+    let program_bytes = fs::metadata(&program).expect("claude program").len();
+    GuestLayerDisk::new(
+        LIVE_CLAUDE.to_owned(),
+        PathBuf::from(live_required("NGG_MICROVM_BENCH_CLAUDE_LAYER")),
+        layer.sha256_bytes().expect("claude layer digest"),
+        layer.shipped_bytes(),
+    )
+    .with_program(GuestLayerDisk::new(
+        HOST_PROGRAM_DISK_NAME.to_owned(),
+        program,
+        live_digest("NGG_MICROVM_BENCH_CLAUDE_PROGRAM_SHA256"),
+        program_bytes,
+    ))
 }
 
 type LiveSession = (
@@ -5365,6 +5389,38 @@ async fn live_guest_codex_layer_runs_with_tmpfs_profile_and_refused_egress() {
         SessionEvent::EgressDenied { host, reason: EgressDenyReason::HostNotAllowed, .. }
             if host.as_str() == LIVE_UNLISTED_HOST
     )));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "live acceptance requires a real VM and the downloaded Claude Code program"]
+async fn live_guest_claude_layer_runs_the_downloaded_program() {
+    let fixture = Fixture::new_on_live_scratch();
+    let run_id = AgentRunId::generate().expect("run id");
+    let sql = live_store(fixture._root.path(), run_id, LIVE_ACCEPTANCE_RUN_GROUP)
+        .await
+        .expect("live store");
+    let (_root, session, _events, _armed, _delayed, console, _worktree, _sql) = start_live_session(
+        fixture,
+        run_id,
+        sql,
+        (MEMORY_BYTES, RUNTIME),
+        vec![live_claude_layer()],
+        |spec| spec,
+    )
+    .await;
+    let task = live_acceptance_task("/bin/claude", &["--version"]).for_agent_git();
+    let result = session.run_guest_task(&task).await;
+    let _stop = session.stop(STOP_GRACE).await;
+    let console = console.lock().expect("console capture").clone().expect("console tail");
+    let result = result.unwrap_or_else(|error| {
+        panic!("claude task: {error}; console: {}", String::from_utf8_lossy(&console))
+    });
+    assert_eq!(result.exit_code, 0, "{}", String::from_utf8_lossy(&result.stderr));
+    assert!(
+        String::from_utf8_lossy(&result.stdout).starts_with(agents::CLAUDE_CODE_CLI_VERSION),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

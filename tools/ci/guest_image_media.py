@@ -12,6 +12,10 @@ LAYER_TYPES = {
     'manifest.json': BASE_TYPES['manifest.json'],
     'size-report.json': BASE_TYPES['size-report.json'],
 }
+LICENCE_FILE = 'licenses.tar.gz'
+LICENCE_TYPE = 'application/vnd.gitvane.agent-guest.licenses.v1.tar+gzip'
+SOURCES_ARTIFACT_TYPE = 'application/vnd.gitvane.agent-guest.sources.v1'
+SOURCES_TYPE = 'application/vnd.gitvane.agent-guest.sources.v1.tar'
 SHELL_TYPES = {
     'GUEST_ARTIFACT_TYPE': ARTIFACT_TYPE,
     'GUEST_KERNEL_MEDIA_TYPE': BASE_TYPES['kernel'],
@@ -20,6 +24,15 @@ SHELL_TYPES = {
     'GUEST_MANIFEST_MEDIA_TYPE': BASE_TYPES['manifest.json'],
     'GUEST_REPORT_MEDIA_TYPE': BASE_TYPES['size-report.json'],
 }
+
+
+def expected_types(artifact, document):
+    types = BASE_TYPES if artifact == 'base' else LAYER_TYPES
+    layers = document.get('layers')
+    if isinstance(layers, list) and any(
+            isinstance(layer, dict) and layer.get('mediaType') == LICENCE_TYPE for layer in layers):
+        return {**types, LICENCE_FILE: LICENCE_TYPE}
+    return types
 
 
 if __name__ == '__main__':

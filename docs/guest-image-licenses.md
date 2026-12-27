@@ -31,9 +31,10 @@ in `nix/` of https://github.com/exploshot/gitvane.
 | coreutils | 9.11 | GPL-3.0-or-later | https://ftpmirror.gnu.org/coreutils/coreutils-9.11.tar.xz |
 | e2fsprogs | 1.47.4 | GPL-2.0, LGPL-2.0, BSD-3-Clause, MIT | https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz |
 | Git | 2.54.0 | GPL-2.0 | https://www.kernel.org/pub/software/scm/git/git-2.54.0.tar.xz |
-| glibc | 2.42 | LGPL-2.0-or-later | https://ftpmirror.gnu.org/glibc/glibc-2.42.tar.xz |
+| glibc | 2.42 | LGPL-2.1-or-later | https://ftpmirror.gnu.org/glibc/glibc-2.42.tar.xz |
 | OpenSSL | 3.6.4 | Apache-2.0 | https://github.com/openssl/openssl/releases/download/openssl-3.6.4/openssl-3.6.4.tar.gz |
-| Node.js, npm | 22.23.3 | MIT | https://nodejs.org/dist/v22.23.3/node-v22.23.3.tar.xz |
+| Node.js | 22.23.3 | MIT | https://nodejs.org/dist/v22.23.3/node-v22.23.3.tar.xz |
+| npm | with Node.js 22.23.3 | Artistic-2.0 | the Node.js source |
 | Python | 3.13.15 | Python-2.0 | https://www.python.org/ftp/python/3.13.15/Python-3.13.15.tar.xz |
 | pip | 25.3 | MIT | https://github.com/pypa/pip/archive/refs/tags/25.3.tar.gz |
 | GitVane guest programs | 1 | GitVane's licence | `nix/` |
@@ -79,4 +80,26 @@ A layer holds only what the base image does not have.
 | nix-builder | nixpkgs itself | revision above | MIT |
 | antigravity | GitVane launcher and settings only | 1.6.2 | GitVane's licence |
 
-The full licence text of a component is in its source archive.
+## Licence texts and source archives
+
+Every part of the image in the public package carries `licenses.tar.gz`: the
+licence and notice files of the components listed here, taken from their
+sources. `components.txt` inside it names them.
+
+The same package holds the artifact `sources`, file
+`gitvane-guest-sources.tar` (about 0.8 GB): the exact source archives and
+patches of the GPL and LGPL components, as the pinned nixpkgs revisions fetch
+them by hash, both nixpkgs trees, GitVane's `nix/` recipe and the same licence
+texts. It is what `nix/guest-image-sources.nix` builds.
+
+```
+oras pull ghcr.io/exploshot/gitvane-guest:sources
+```
+
+## Claude Code inside a guest
+
+The launcher copies the program from a read-only disk to the guest's scratch
+disk before it starts it. The copy belongs to the same guest user that runs the
+agent, because the agent's task has no mount capability and only the base image
+could give it a read-only mount. The copy is made afresh at every start and the
+effect of changing it stays inside that guest.

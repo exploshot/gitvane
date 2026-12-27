@@ -20,7 +20,8 @@ LATER_STEP = 'later step ran'
 WORKER = 'import subprocess, sys; subprocess.run([sys.argv[1]]); print(sys.argv[2])'
 PR_CHECKS_WORKFLOW = 'pr-checks.yml'
 OUTSIDE_MINUTES = 90
-LANDING_WORKFLOWS = {'desktop-bundles.yml', 'guest-image.yml', 'verify.yml'}
+MANUAL_WORKFLOWS = {'guest-image.yml', 'guest-repack.yml'}
+LANDING_WORKFLOWS = {'desktop-bundles.yml', 'verify.yml'} | MANUAL_WORKFLOWS
 
 
 class WorkflowRunnerTests(unittest.TestCase):
@@ -34,11 +35,14 @@ class WorkflowRunnerTests(unittest.TestCase):
             workflow = yaml.safe_load(path.read_text())
             triggers = workflow[TRIGGERS]
             self.assertLessEqual(set(triggers), {'push', 'workflow_dispatch'}, path.name)
-            self.assertIn((triggers['push'].get('branches'), triggers['push'].get('tags')),
-                          [(['main'], None), (None, ['v*'])], path.name)
+            if path.name in MANUAL_WORKFLOWS:
+                self.assertEqual(set(triggers), {'workflow_dispatch'}, path.name)
+            else:
+                self.assertIn((triggers['push'].get('branches'), triggers['push'].get('tags')),
+                              [(['main'], None), (None, ['v*'])], path.name)
             self.assertNotIn('secrets.', str(workflow.get('env')), path.name)
             jobs += [(path.name, name, job) for name, job in workflow['jobs'].items()]
-        self.assertEqual(len(jobs), 8)
+        self.assertEqual(len(jobs), 9)
         self.assertEqual([name for _, name, job in jobs if job['runs-on'] != ['arc-gitvane']], [])
         self.assertEqual([name for _, name, job in jobs if 'secrets.' in str(job) and 'environment' not in job], [])
 

@@ -3,11 +3,12 @@ use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 
-use crate::guest_package::{GUEST_PACKAGE_SUFFIX, GUEST_REFERENCE_PREFIX, GUEST_REPOSITORY_PATH};
+#[cfg(debug_assertions)]
+use crate::guest_package::GUEST_PACKAGE_SUFFIX;
+use crate::guest_package::{GUEST_REFERENCE_PREFIX, GUEST_REPOSITORY_PATH};
 use crate::host_program::HostProgramPin;
 
 const RELEASE_REGISTRY_ORIGIN: &str = "https://ghcr.io";
-#[cfg(debug_assertions)]
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const SHA256_HEX_BYTES: usize = 64;
 

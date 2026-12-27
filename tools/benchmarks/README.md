@@ -27,7 +27,7 @@ Apple Silicon, `make microvm-measurement-macos-testbin` exports
 `dist/microvm/agents_integration-macos-arm64`; sign it with
 `tools/macos-dev-codesign-runner.sh --sign-only dist/microvm/agents_integration-macos-arm64` before running it. Set
 `MICROVM_TEST_BIN` to the appropriate binary and run it manually on that host.
-Stage the manifest, kernel, base rootfs and Codex layer together in a fresh directory. Set each
+Stage the manifest, kernel, base rootfs, both layers and Claude Code's program together in a fresh directory. Set each
 file to mode `0444` and the staging directory to a non-writable mode such as `0555`.
 The original `dist/` files have mode `0644` and cannot be used directly: the
 scratch overlay rejects a base image with any write bit. Do not change `dist/`.
@@ -41,10 +41,17 @@ for file in manifest.json kernel rootfs.squashfs; do
 done
 cp "$SOURCE/../layers/codex/layer.squashfs" "$STAGE/codex.squashfs"
 chmod 0444 "$STAGE/codex.squashfs"
+cp "$SOURCE/../layers/claude-code/layer.squashfs" "$STAGE/claude.squashfs"
+curl -fsSL "$CLAUDE_PROGRAM_URL" -o "$STAGE/claude"
+echo "$CLAUDE_PROGRAM_SHA256  $STAGE/claude" | sha256sum -c -
+truncate -s %512 "$STAGE/claude"
+chmod 0444 "$STAGE/claude.squashfs" "$STAGE/claude"
 chmod 0555 "$STAGE"
 ```
 
-The runner checks paths, file and directory modes, and all four SHA-256 values
+`CLAUDE_PROGRAM_URL` and `CLAUDE_PROGRAM_SHA256` are the pin of this architecture in
+`crates/shared-types/src/host_program.rs`. The runner checks paths, file and
+directory modes, and all six SHA-256 values
 before launching the test binary. The lifecycle sample runs `/bin/sh` from the base
 image to produce its first byte; it does not require a CLI profile or optional
 agent layer. Session tests mount the Codex layer. One needs no
@@ -64,6 +71,10 @@ export NGG_MICROVM_BENCH_ROOTFS="$STAGE/rootfs.squashfs"
 export NGG_MICROVM_BENCH_ROOTFS_SHA256="$(sha "$STAGE/rootfs.squashfs")"
 export NGG_MICROVM_BENCH_CODEX_LAYER="$STAGE/codex.squashfs"
 export NGG_MICROVM_BENCH_CODEX_LAYER_SHA256="$(sha "$STAGE/codex.squashfs")"
+export NGG_MICROVM_BENCH_CLAUDE_LAYER="$STAGE/claude.squashfs"
+export NGG_MICROVM_BENCH_CLAUDE_LAYER_SHA256="$(sha "$STAGE/claude.squashfs")"
+export NGG_MICROVM_BENCH_CLAUDE_PROGRAM="$STAGE/claude"
+export NGG_MICROVM_BENCH_CLAUDE_PROGRAM_SHA256="$(sha "$STAGE/claude")"
 export MICROVM_TEST_BIN=/absolute/path/to/agents_integration
 export GITVANE_MICROVM_SCRATCH_ROOT=/absolute/path/to/private-scratch
 export NGG_MICROVM_REAL_REPOSITORY=/absolute/path/to/disposable-repository
@@ -85,11 +96,41 @@ python3 tools/benchmarks/microvm/run_live_tests.py
 | `NGG_MICROVM_BENCH_ROOTFS_SHA256` | Lowercase SHA-256 of the staged rootfs. |
 | `NGG_MICROVM_BENCH_CODEX_LAYER` | Absolute path to the staged `0444` Codex layer SquashFS. |
 | `NGG_MICROVM_BENCH_CODEX_LAYER_SHA256` | Lowercase SHA-256 of the staged Codex layer. |
+| `NGG_MICROVM_BENCH_CLAUDE_LAYER`, `..._SHA256` | Staged `0444` launcher layer and its digest. |
+| `NGG_MICROVM_BENCH_CLAUDE_PROGRAM`, `..._SHA256` | Staged `0444` program padded to 512 bytes, and its digest. |
 | `NGG_MICROVM_CODEX_AUTH_FILE` | Absolute path to the `auth.json` of a dedicated Codex login. |
 | `NGG_MICROVM_CODEX_MODEL` | Model identifier for the `codex exec` run. |
 | `NGG_MICROVM_BENCH_SIDECAR_DIR` | Linux only: absolute, root-owned sidecar bundle directory. |
 | `NGG_MICROVM_BENCH_SIDECAR_SHA256` | Linux only: lowercase sidecar manifest digest. |
 | `NGG_MICROVM_BENCH_KEEP_DIR` | Optional absolute directory for cycle fixtures and guest console tails, including on failure. |
+
+### Only the Claude Code launcher, on x86_64 Linux with KVM
+
+Takes the repacked image of `make guest-image-repack` (or a `make guest-image` build)
+and needs no account. It checks the launcher, the published program against the
+image's glibc, the read of `/dev/vdi` and the start from the scratch disk.
+
+```sh
+make microvm-measurement-testbin TESTBIN_ARCH=x86_64
+make sidecars SIDECAR_ARCH=x86_64-linux
+STAGE=$(mktemp -d) && LAYOUT=dist/guest-repack/layout
+oras pull --oci-layout "$LAYOUT:x86_64-linux-base" -o "$STAGE"
+oras pull --oci-layout "$LAYOUT:x86_64-linux-claude-code" -o "$STAGE/launcher"
+mv "$STAGE/launcher/layer.squashfs" "$STAGE/claude.squashfs" && rm -r "$STAGE/launcher"
+curl -fsSL https://downloads.claude.ai/claude-code-releases/2.1.286/linux-x64/claude -o "$STAGE/claude"
+truncate -s %512 "$STAGE/claude"
+chmod 0444 "$STAGE/manifest.json" "$STAGE/kernel" "$STAGE/rootfs.squashfs" "$STAGE/claude.squashfs" "$STAGE/claude"
+chmod 0555 "$STAGE"
+sha() { sha256sum "$1" | cut -d' ' -f1; }
+for pair in MANIFEST:manifest.json KERNEL:kernel ROOTFS:rootfs.squashfs CLAUDE_LAYER:claude.squashfs CLAUDE_PROGRAM:claude; do
+  export "NGG_MICROVM_BENCH_${pair%%:*}=$STAGE/${pair#*:}" "NGG_MICROVM_BENCH_${pair%%:*}_SHA256=$(sha "$STAGE/${pair#*:}")"
+done
+export GITVANE_MICROVM_SCRATCH_ROOT=$(mktemp -d)
+sudo cp -r dist/sidecars/x86_64-linux /opt/gitvane-sidecars
+export NGG_MICROVM_BENCH_SIDECAR_DIR=/opt/gitvane-sidecars
+export NGG_MICROVM_BENCH_SIDECAR_SHA256=$(sha "$NGG_MICROVM_BENCH_SIDECAR_DIR/manifest.json")
+dist/microvm/agents_integration session::live_guest_claude_layer_runs_the_downloaded_program --exact --ignored --nocapture
+```
 
 `NGG_MICROVM_BENCH_PROFILE` is no longer read by the lifecycle test. Remove it
 from older run scripts; the test no longer installs a credential payload.

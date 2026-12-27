@@ -20,9 +20,9 @@ use crate::jobs::{JobOutcome, tracked_view};
 use crate::messages::MessageKind;
 use crate::messages::failure_detail;
 use crate::model::{
-    AccountAction, AccountForm, AccountTab, ConsequenceView, IntegrationKind, ManagedCommand,
-    ManagedPage, ManagedRow, ManagedState, ManagementConfirmation, SIGN_IN_KINDS,
-    SignInAvailability, has_trackers, sign_in_failure_detail, sign_in_finished,
+    AccountAction, AccountForm, ConsequenceView, ManagedCommand, ManagedPage, ManagedRow,
+    ManagedState, ManagementConfirmation, SIGN_IN_KINDS, SignInAvailability, has_trackers,
+    sign_in_failure_detail, sign_in_finished,
 };
 use crate::molecules::settings_groups;
 use crate::organisms::{

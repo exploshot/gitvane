@@ -52,6 +52,21 @@ pub fn host_program(data_dir: &Path, pin: &HostProgramPin) -> Result<Option<Host
         .map_err(|failure| download_failed(pin.kind, failure))
 }
 
+pub fn verified_host_program(data_dir: &Path, pin: &HostProgramPin) -> Result<Option<HostProgram>> {
+    let Some(program) = host_program(data_dir, pin)? else {
+        return Ok(None);
+    };
+    let actual = File::open(&program.path)
+        .map_err(storage)
+        .and_then(|mut file| hex_digest::<Sha256>(&mut file))
+        .map_err(|failure| download_failed(pin.kind, failure))?;
+    if actual == hex(&program.sha256) {
+        return Ok(Some(program));
+    }
+    remove_host_program(data_dir, pin.kind)?;
+    Ok(None)
+}
+
 fn installed(directory: &Path, version: &str) -> Step<Option<HostProgram>> {
     let mut bytes = Vec::new();
     match File::open(directory.join(RECORD_FILE)) {
@@ -168,16 +183,21 @@ fn remove_abandoned_downloads(directory: &Path) -> Step<()> {
 }
 
 fn matches_checksum(file: &mut File, checksum: ProgramChecksum) -> Step<bool> {
-    fn hex<D: Digest + std::io::Write>(file: &mut File) -> Step<Vec<u8>> {
-        let mut digest = D::new();
-        std::io::copy(file, &mut digest).map_err(storage)?;
-        Ok(digest.finalize().to_vec())
-    }
     let (actual, expected) = match checksum {
-        ProgramChecksum::Sha256(expected) => (hex::<Sha256>(file)?, expected),
-        ProgramChecksum::Sha512(expected) => (hex::<Sha512>(file)?, expected),
+        ProgramChecksum::Sha256(expected) => (hex_digest::<Sha256>(file)?, expected),
+        ProgramChecksum::Sha512(expected) => (hex_digest::<Sha512>(file)?, expected),
     };
-    Ok(actual.iter().map(|byte| format!("{byte:02x}")).collect::<String>() == expected)
+    Ok(actual == expected)
+}
+
+fn hex_digest<D: Digest + std::io::Write>(file: &mut File) -> Step<String> {
+    let mut digest = D::new();
+    std::io::copy(file, &mut digest).map_err(storage)?;
+    Ok(hex(&digest.finalize()))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn unpack_program(archive: &mut File, program: &mut File, name: &str) -> Step<([u8; 32], u64)> {

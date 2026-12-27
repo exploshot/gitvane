@@ -90,6 +90,13 @@
               nixpkgsRevision = nixpkgs.rev;
             };
             guest-image-report-python = pkgs.python3;
+            guest-image-sources = import ./nix/guest-image-sources.nix {
+              inherit pkgs pkgsUnstable rustToolchain;
+            };
+            guest-repack-tools = pkgs.buildEnv {
+              name = "gitvane-guest-repack-tools";
+              paths = [ pkgs.python3 pkgs.oras pkgs.squashfsTools ];
+            };
             cloud-hypervisor-sidecar = import ./nix/agent-sidecars.nix {
               inherit pkgs;
               name = "cloud-hypervisor";

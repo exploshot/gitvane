@@ -1,0 +1,132 @@
+name: Guest image repack
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Push and sign (off builds the folder only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  repack:
+    runs-on: [arc-gitvane]
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    environment: ci
+    env:
+      DAGGER_BROKER_URL: ${{ secrets.DAGGER_BROKER_URL }}
+      DAGGER_PLATFORM: linux/amd64
+      DAGGER_VERSION: 0.21.12
+      DAGGER_SHA256_LINUX_AMD64: 1c8a2949b461c488506e5e668d6e3a0ff3b90ad588fb151f9a8fe77845bc9d7f
+      DAGGER_DOWNLOAD_RETRIES: 3
+      DAGGER_DOWNLOAD_RETRY_DELAY_SECONDS: 2
+      DAGGER_DOWNLOAD_TIMEOUT_SECONDS: 120
+      ORAS_VERSION: 1.3.4
+      ORAS_SHA256: f27adb935022d94df8dc77719c322dda592c78a0d57a6f7dcdd8d900b248c454
+      COSIGN_VERSION: 2.6.2
+      COSIGN_SHA256: d437b8f0d30f5dec169337607fcfa0238de1348503e175f1bb5b94330b1ee409
+      SHORT_SHA_LENGTH: 12
+      PUBLIC_PACKAGE: gitvane-guest
+      CERTIFICATE_IDENTITY: https://github.com/exploshot/gitvane/.github/workflows/guest-repack.yml@refs/heads/main
+      SIGNATURE_VERIFY_ATTEMPTS: 6
+      SIGNATURE_VERIFY_PAUSE_SECONDS: 10
+      OIDC_ISSUER: https://token.actions.githubusercontent.com
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: true
+
+      - name: Join tailnet
+        env:
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-repack-${{ github.run_id }}-${{ github.run_attempt }}"
+
+      - name: Install Dagger
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/dagger-tools"
+          mkdir -p "$tools"
+          archive="$RUNNER_TEMP/dagger.tar.gz"
+          curl --retry "$DAGGER_DOWNLOAD_RETRIES" --retry-delay "$DAGGER_DOWNLOAD_RETRY_DELAY_SECONDS" --retry-all-errors --max-time "$DAGGER_DOWNLOAD_TIMEOUT_SECONDS" -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          echo "$DAGGER_SHA256_LINUX_AMD64  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$tools" dagger
+          echo "$tools" >> "$GITHUB_PATH"
+          "$tools/dagger" version
+
+      - name: Prepare dagger-lease
+        env:
+          BROKER_TOKEN: ${{ secrets.DAGGER_BROKER_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$GITHUB_WORKSPACE/ci/dagger-lease" >> "$GITHUB_PATH"
+          umask 077
+          printf '%s' "$BROKER_TOKEN" > "$RUNNER_TEMP/dagger-broker-token"
+          echo "DAGGER_BROKER_TOKEN_FILE=$RUNNER_TEMP/dagger-broker-token" >> "$GITHUB_ENV"
+
+      - name: Repack the guest image
+        env:
+          DAGGER_LEASE_WAIT: "600"
+          GUEST_SOURCE_TOKEN: ${{ secrets.GUEST_SOURCE_TOKEN || github.token }}
+        run: |
+          printf '%s\n' 'override DAGGER_RUN := python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --cache-slot=b --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/guest-repack.override.mk"' > "$RUNNER_TEMP/guest-repack.override.mk"
+          # exec: a cancelled step signals only this process, which then releases
+          # the engine lease.
+          exec dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}" --require -- make -f Makefile -f "$RUNNER_TEMP/guest-repack.override.mk" guest-image-repack DAGGER_RUN='python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --cache-slot=b --progress plain'
+
+      - name: Show the new pins
+        run: cat dist/guest-repack/guest_image_pins.txt | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Install publishing tools
+        if: inputs.publish
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}/oras_${ORAS_VERSION}_linux_amd64.tar.gz" -o "$RUNNER_TEMP/oras.tar.gz"
+          test "$(sha256sum "$RUNNER_TEMP/oras.tar.gz" | cut -d ' ' -f1)" = "$ORAS_SHA256"
+          tar -xzf "$RUNNER_TEMP/oras.tar.gz" -C "$RUNNER_TEMP" oras
+          curl -fsSL "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64" -o "$RUNNER_TEMP/cosign"
+          test "$(sha256sum "$RUNNER_TEMP/cosign" | cut -d ' ' -f1)" = "$COSIGN_SHA256"
+          chmod 700 "$RUNNER_TEMP/oras" "$RUNNER_TEMP/cosign"
+
+      - name: Push and sign
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          oras="$RUNNER_TEMP/oras"
+          printf '%s' "$GH_TOKEN" | "$oras" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          repository="ghcr.io/$owner/$PUBLIC_PACKAGE"
+          layout=dist/guest-repack/layout
+          release_digest="$("$oras" resolve --oci-layout "$layout:release")"
+          sources_digest="$("$oras" resolve --oci-layout "$layout:sources")"
+          "$oras" cp --from-oci-layout "$layout:release" "$repository"
+          "$oras" cp --from-oci-layout "$layout:sources" "$repository:sources"
+          mapfile -t references < <(cut -d ' ' -f3 dist/guest-repack/pins.txt)
+          test "${#references[@]}" -eq 12
+          references+=("$repository@$release_digest" "$repository@$sources_digest")
+          for reference in "${references[@]}"; do
+            "$oras" manifest fetch "$reference" > /dev/null
+            "$RUNNER_TEMP/cosign" sign --yes "$reference"
+            attempt=1
+            until "$RUNNER_TEMP/cosign" verify --certificate-identity "$CERTIFICATE_IDENTITY" \
+              --certificate-oidc-issuer "$OIDC_ISSUER" "$reference" > /dev/null; do
+              if [ "$attempt" -ge "$SIGNATURE_VERIFY_ATTEMPTS" ]; then
+                exit 1
+              fi
+              attempt=$((attempt + 1))
+              sleep "$SIGNATURE_VERIFY_PAUSE_SECONDS"
+            done
+          done
+          "$oras" tag "$repository@$release_digest" "${GITHUB_SHA:0:12}"
+
+      - name: Leave tailnet
+        if: always()
+        run: python3 tools/ci/tailnet_ci.py stop

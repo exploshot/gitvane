@@ -386,6 +386,11 @@ async fn wait_for_login(account_id: String) -> Result<Output, Failure> {
             asked = true;
             code = Some(ask_for_code(url));
         }
+        if status.page_failed && !cancelled {
+            gitvane_core::model_providers::cancel_login(&account_id)?;
+            cancelled = true;
+            refused = Some(Error::ModelProviderLoginBrowserUnavailable);
+        }
         match status.phase {
             ModelProviderLoginPhase::Running => {}
             ModelProviderLoginPhase::SignedIn => {

@@ -150,12 +150,12 @@ struct BuilderSessionRun<'a> {
     publish: crate::user_layers::UserLayerProgressPublisher,
 }
 
-struct ServiceRun {
+pub struct ServiceRun {
+    lease: RepositoryLocalLeasePermit,
     root: Arc<tempfile::TempDir>,
     checkout: PathBuf,
     worktree: git_engine::AgentWorktreeIdentity,
     record: AgentRunRecord,
-    lease: RepositoryLocalLeasePermit,
 }
 
 pub struct AccountSession {
@@ -227,7 +227,13 @@ impl MicroVmBundle {
     ) -> Result<AccountSession> {
         let task_ref = format!("{ACCOUNT_TASK_REF_PREFIX}{}", account.as_str());
         let ServiceRun { root, checkout, worktree, mut record, lease: run_lease } =
-            self.prepare_service_run(store.as_ref(), RunKind::AccountSignIn, task_ref).await?;
+            prepare_service_run(
+                &self.app_data_dir,
+                store.as_ref(),
+                RunKind::AccountSignIn,
+                task_ref,
+            )
+            .await?;
         let lease = Arc::clone(&root);
         let started = async {
             let (spec, services) = self.service_session(
@@ -264,46 +270,6 @@ impl MicroVmBundle {
                 keep_first(Err(error), closed)
             }
         }
-    }
-
-    async fn prepare_service_run(
-        &self,
-        store: &SqlStore,
-        kind: RunKind,
-        task_ref: String,
-    ) -> Result<ServiceRun> {
-        let root = Arc::new(
-            tempfile::tempdir_in(&self.app_data_dir)
-                .map_err(|_| artifact_error(MicroVmRefusal::GuestLayerUnavailable))?,
-        );
-        let run_id = AgentRunId::generate()?;
-        let worktree_id = WorktreeId::generate()?;
-        let (checkout, worktree) =
-            git_engine::create_private_builder_worktree(root.path(), run_id, worktree_id)?;
-        let lease = hold_service_run_lease(&checkout, &worktree.canonical_path)?;
-        let mut record = builder_run_record(run_id, &checkout, &worktree, kind, task_ref)?;
-        store.insert_agent_run(record.clone()).await?;
-        advance_builder_run(store, &mut record, RunState::Preparing, RunStepKind::Admission, None)
-            .await?;
-        record.run.worktree_id = Some(worktree.worktree_id);
-        record.run.worktree_path = Some(
-            worktree
-                .canonical_path
-                .to_str()
-                .ok_or_else(|| artifact_error(MicroVmRefusal::UnsafeWorktree))?
-                .to_owned(),
-        );
-        record.worktree_admin_identity = Some(worktree.admin_identity.clone());
-        record.run.disposition = WorktreeDisposition::Active;
-        advance_builder_run(
-            store,
-            &mut record,
-            RunState::Preparing,
-            RunStepKind::WorktreeCreate,
-            None,
-        )
-        .await?;
-        Ok(ServiceRun { root, checkout, worktree, record, lease })
     }
 
     fn service_session(
@@ -355,7 +321,13 @@ impl MicroVmBundle {
         request.validate()?;
         let task_ref = format!("{BUILDER_TASK_REF_PREFIX}{}", request.name);
         let ServiceRun { root, checkout, worktree, mut record, lease: run_lease } =
-            self.prepare_service_run(store.as_ref(), RunKind::UserLayerBuild, task_ref).await?;
+            prepare_service_run(
+                &self.app_data_dir,
+                store.as_ref(),
+                RunKind::UserLayerBuild,
+                task_ref,
+            )
+            .await?;
         let layer = worktree.canonical_path.join(BUILDER_LAYER_FILE);
         let manifest = worktree.canonical_path.join(BUILDER_MANIFEST_FILE);
         let max_runtime = self.limits.runtime();
@@ -718,7 +690,47 @@ fn builder_arguments(request: &UserLayerBuildRequest, revision: &str) -> Result<
     Ok(arguments)
 }
 
-fn hold_service_run_lease(checkout: &Path, worktree: &Path) -> Result<RepositoryLocalLeasePermit> {
+pub async fn prepare_service_run(
+    app_data_dir: &Path,
+    store: &SqlStore,
+    kind: RunKind,
+    task_ref: String,
+) -> Result<ServiceRun> {
+    let root = Arc::new(
+        tempfile::tempdir_in(app_data_dir)
+            .map_err(|_| artifact_error(MicroVmRefusal::GuestLayerUnavailable))?,
+    );
+    let run_id = AgentRunId::generate()?;
+    let worktree_id = WorktreeId::generate()?;
+    let (checkout, worktree) =
+        git_engine::create_private_builder_worktree(root.path(), run_id, worktree_id)?;
+    let checkout_path =
+        checkout.to_str().ok_or_else(|| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    let run_folder = git_engine::agent_worktree_path(checkout_path, run_id)?;
+    let lease = hold_service_run_lease(&checkout, &run_folder)?;
+    let mut record = builder_run_record(run_id, &checkout, &worktree, kind, task_ref)?;
+    store.insert_agent_run(record.clone()).await?;
+    advance_builder_run(store, &mut record, RunState::Preparing, RunStepKind::Admission, None)
+        .await?;
+    record.run.worktree_id = Some(worktree.worktree_id);
+    record.run.worktree_path = Some(
+        worktree
+            .canonical_path
+            .to_str()
+            .ok_or_else(|| artifact_error(MicroVmRefusal::UnsafeWorktree))?
+            .to_owned(),
+    );
+    record.worktree_admin_identity = Some(worktree.admin_identity.clone());
+    record.run.disposition = WorktreeDisposition::Active;
+    advance_builder_run(store, &mut record, RunState::Preparing, RunStepKind::WorktreeCreate, None)
+        .await?;
+    Ok(ServiceRun { root, checkout, worktree, record, lease })
+}
+
+fn hold_service_run_lease(
+    checkout: &Path,
+    run_folder: &Path,
+) -> Result<RepositoryLocalLeasePermit> {
     let scope = Arc::new(RepositoryScope::default());
     let identity = repository_identity_from_directory(checkout)?;
     scope.grant_repository_identity(identity, checkout, GrantSource::HostConfiguration)?;
@@ -729,7 +741,7 @@ fn hold_service_run_lease(checkout: &Path, worktree: &Path) -> Result<Repository
         admission,
         SERVICE_LEASE_OWNER,
         SERVICE_LEASE_TASK,
-        worktree,
+        run_folder,
     )
 }
 

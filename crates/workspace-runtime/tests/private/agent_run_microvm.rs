@@ -1,10 +1,15 @@
 #![cfg(unix)]
 
+use agents::RepositoryLeaseFence;
+use agents::microvm::share::WorktreeShare;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
+use shared_types::agent_runtime::{RunKind, RunState, WorktreeDisposition};
 use shared_types::guest_manifest::decode_guest_manifest;
 use std::{fs, path::Path};
-use workspace_runtime::agent_run_microvm::{MicroVmBundle, configured_resource_limits};
+use workspace_runtime::agent_run_microvm::{
+    MicroVmBundle, configured_resource_limits, prepare_service_run,
+};
 use workspace_runtime::guest_layers::{host_architecture, pinned_artifact};
 
 const KERNEL_BYTES: &[u8] = b"substituted-kernel";
@@ -200,4 +205,42 @@ fn bundle_refuses_an_unsafe_scratch_root() {
     for setting in cases {
         scratch_refusal_case(Some(&setting), Some(MicroVmRefusal::ScratchRootInvalid));
     }
+}
+
+#[tokio::test]
+async fn account_sign_in_run_is_prepared_up_to_the_guest_start() {
+    let data = tempfile::tempdir().expect("app data");
+    let app_data = data.path().canonicalize().expect("canonical app data");
+    let store = store::open_app_sql_store(&app_data).expect("store");
+
+    let prepared = prepare_service_run(
+        &app_data,
+        &store,
+        RunKind::AccountSignIn,
+        "account:sign-in-test".to_owned(),
+    )
+    .await
+    .expect("service run prepared");
+
+    let mut runs = store.list_agent_runs_for_reconcile(None, 2).await.expect("runs").rows;
+    assert_eq!(runs.len(), 1);
+    let record = runs.remove(0);
+    assert_eq!(record.run.kind, RunKind::AccountSignIn);
+    assert_eq!(record.run.state, RunState::Preparing);
+    assert_eq!(record.run.disposition, WorktreeDisposition::Active);
+    let checkout = record.source_worktree_path.expect("source checkout");
+    let identity = git_engine::identify_agent_worktree(&checkout, record.run.run_id)
+        .expect("run worktree identity");
+    assert_eq!(record.run.worktree_path.as_deref(), identity.canonical_path.to_str());
+    let share = WorktreeShare::prepare(
+        &identity,
+        Path::new(&checkout),
+        RepositoryLeaseFence::new(1).expect("fence"),
+    )
+    .expect("worktree share");
+    drop(share);
+
+    drop(prepared);
+    assert!(!identity.canonical_path.exists());
+    assert!(!Path::new(&checkout).exists());
 }

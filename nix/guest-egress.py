@@ -74,6 +74,9 @@ FORWARDED_HEADERS = frozenset((
 ))
 MAX_PAYLOAD = 4 * 1024 * 1024
 HEADER_BYTES = 74
+HOST_TIME_OFFSET = 66
+HOST_TIME_FLOOR = 1767225600
+HOST_TIME_CEILING = 4102444800
 EGRESS_CHANNEL = 6
 CONTROL_CHANNEL = 4
 PROTOCOL_VERSION = 1
@@ -1162,6 +1165,12 @@ def serve_local_clients(local, bridge):
             slots.release()
 
 
+def set_guest_clock(bootstrap):
+    host_time = struct.unpack(">Q", bootstrap[HOST_TIME_OFFSET:HEADER_BYTES])[0]
+    if HOST_TIME_FLOOR <= host_time < HOST_TIME_CEILING:
+        time.clock_settime(time.CLOCK_REALTIME, host_time)
+
+
 def serve_vsock():
     with socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM) as listener:
         listener.bind((socket.VMADDR_CID_ANY, PORT))
@@ -1180,6 +1189,7 @@ def serve_vsock():
                     raise ValueError("invalid egress bootstrap")
                 if bootstrap[0] != PROTOCOL_VERSION or bootstrap[1] != CONTROL_CHANNEL:
                     raise ValueError("invalid egress bootstrap")
+                set_guest_clock(bootstrap)
                 identity = bootstrap[2:66]
                 capability = list(bootstrap[HEADER_BYTES:])
                 serve_local_clients(local, EgressBridge(host, identity, capability))

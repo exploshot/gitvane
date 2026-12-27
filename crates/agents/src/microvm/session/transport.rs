@@ -1,4 +1,5 @@
 use super::*;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub struct NativeGuestTransport {
     pub(super) control: Mutex<Option<Box<dyn VmStream>>>,
@@ -371,11 +372,14 @@ impl GuestTransport for NativeGuestTransport {
                 Err(error) => return Err(error),
             }
         };
+        let host_time = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| failed(MicroVmStage::Egress, session))?;
         let bootstrap = GuestFrame::new(
             GuestChannel::Control,
             session.clone(),
             nonce,
-            OUTPUT_SEQUENCE_STEP,
+            host_time.as_secs(),
             capability.to_vec(),
             FrameLimits::default(),
         )?;

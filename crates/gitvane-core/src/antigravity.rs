@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use agents::microvm::backend::{
     ANTIGRAVITY_ACCOUNT_DISK_BYTES, AntigravityDisks, GuestLayerDisk, HOST_PROGRAM_DISK_NAME,
@@ -30,7 +30,6 @@ use crate::agent_run_setup::discover_packaged_resource_directory;
 use crate::model_providers::shown_words;
 
 const PROGRAM: &str = "/bin/agy";
-const HOST_TIME_VARIABLE: &str = "GITVANE_HOST_TIME";
 const LOGIN_ARGUMENTS: [&str; 2] = ["login", "--no-browser"];
 const STATUS_ARGUMENTS: [&str; 2] = ["login", "--status"];
 const SUCCESS_CODE: i32 = 0;
@@ -380,11 +379,10 @@ async fn check_status(session: &AccountSession) -> Result<GuestTaskResult> {
 
 fn task(arguments: [&str; 2], max_runtime: Duration) -> Result<GuestTask> {
     let invalid = || refused(MicroVmRefusal::InvalidGuestProtocol);
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| invalid())?;
     let profile = WorkerProcessProfile::new(
         PathBuf::from(PROGRAM),
         arguments.map(OsString::from).to_vec(),
-        vec![(OsString::from(HOST_TIME_VARIABLE), OsString::from(now.as_secs().to_string()))],
+        Vec::new(),
     )
     .map_err(|_| invalid())?;
     GuestTask::new(WorkerProcessLaunch {

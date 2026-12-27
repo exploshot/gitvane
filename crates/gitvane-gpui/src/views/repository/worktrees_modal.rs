@@ -29,6 +29,10 @@ impl WorktreesModalState {
         self.model.finish_add(refusal);
     }
 
+    pub(super) fn creating(&self) -> bool {
+        self.model.create().is_some()
+    }
+
     pub(super) fn open(&mut self) {
         self.model.reset();
         self.modal.rewind();

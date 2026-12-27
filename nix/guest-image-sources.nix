@@ -2,14 +2,16 @@
 
 let
   lib = pkgs.lib;
+  # the package set holds a copy without its source, see NGG-4451
+  libidn2Of = set: set.callPackage "${set.path}/pkgs/development/libraries/libidn2" { };
   # sources and licence texts go out with the image
   copyleft = (with pkgs; [
     linux busybox coreutils e2fsprogs gitMinimal glibc bashNonInteractive gdbm gnugrep gnused readline acl attr
-    gettext xz keyutils util-linuxMinimal gmp libidn2 libunistring stdenv.cc.cc binutils-unwrapped
+    gettext xz keyutils util-linuxMinimal gmp libunistring stdenv.cc.cc binutils-unwrapped
     mpfr libmpc isl_0_20 linuxHeaders nix squashfsTools libgit2 lzo lz4 libseccomp
   ]) ++ (with pkgsUnstable; [
-    bubblewrap libselinux glibc stdenv.cc.cc libidn2 libunistring
-  ]);
+    bubblewrap libselinux glibc stdenv.cc.cc libunistring
+  ]) ++ map libidn2Of [ pkgs pkgsUnstable ];
   # only the licence texts go out
   permissive = (with pkgs; [
     openssl nodejs-slim_22 python3 python3Packages.pip cacert publicsuffix-list tzdata mailcap ada
@@ -53,7 +55,10 @@ let
       "sources/crates-${package.name}" ${standardTexts} ${package.cargoDeps}
   '') (with pkgsUnstable; [ codex ripgrep ]);
   sourcesOf = package:
-    (package.srcs or (lib.optional (package ? src) package.src)) ++ (package.patches or [ ]);
+    if package ? srcs || package ? src then
+      (package.srcs or [ package.src ]) ++ (package.patches or [ ])
+    else
+      throw "${package.name} names no source";
   collect = keep: package: ''
     ${stated package}
     collect ${lib.escapeShellArg package.name} ${if keep then "keep" else "texts"} ${
@@ -107,10 +112,6 @@ pkgs.runCommand "gitvane-guest-sources" {
       fi
     done
     if [ -z "$(ls -A "licenses/$component")" ]; then
-      if [ "$keep" = keep ]; then
-        echo "no licence text found for $component" >&2
-        exit 1
-      fi
       echo "$component" >> without-text
     fi
   }

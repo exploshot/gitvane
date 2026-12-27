@@ -32,7 +32,7 @@ const EXEC_FUNCTIONS: [&str; 11] = [
     "posix_spawnp",
 ];
 const WRAPPERS: [&str; 7] = ["!", "command", "do", "env", "exec", "then", "time"];
-const PROCESS_STARTS: [(&str, usize); 28] = [
+const PROCESS_STARTS: [(&str, usize); 27] = [
     ("agents/src/claude_account.rs", 1),
     ("agents/src/host_process.rs", 1),
     ("agents/src/microvm/linux.rs", 1),
@@ -59,7 +59,6 @@ const PROCESS_STARTS: [(&str, usize); 28] = [
     ("providers/src/git_config_credentials.rs", 1),
     ("providers/src/password_manager.rs", 1),
     ("shared-types/src/child_environment.rs", 1),
-    ("workspace-runtime/src/agent_run_microvm.rs", 1),
     ("workspace-runtime/src/workdir_files.rs", 3),
 ];
 

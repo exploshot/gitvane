@@ -221,7 +221,9 @@ fn a_failed_sign_in_keeps_its_reason() {
     assert!(matches!(login_failure(&status), Error::RepositoryLeaseStateUnavailable));
     let refused = program_refusal(
         "agy login ended with exit code 2",
-        "\u{1b}[31mcannot open /dev/tty\u{1b}[0m at https://accounts.google.com/o?code=1\n",
+        "\u{1b}[31mcannot open /dev/tty\u{1b}[0m at https://accounts.google.com/o?code=1 \
+         accounts.google.com/device 4/shortCode someone@example.com\n",
+        &["4/shortCode".to_owned()],
     );
     assert!(matches!(
         refused,

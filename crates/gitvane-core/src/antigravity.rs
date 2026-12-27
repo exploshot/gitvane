@@ -6,9 +6,8 @@ use std::time::Duration;
 use agents::microvm::backend::{
     ANTIGRAVITY_ACCOUNT_DISK_BYTES, AntigravityDisks, GuestLayerDisk, HOST_PROGRAM_DISK_NAME,
 };
-use agents::{
-    GuestTask, GuestTaskResult, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
-};
+use agents::microvm::session::GuestTaskResult;
+use agents::{GuestTask, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile};
 pub use providers::antigravity::{ANTIGRAVITY_ACCESS_URL, ANTIGRAVITY_TERMS_URL};
 use serde::Serialize;
 use shared_errors::{
@@ -21,7 +20,7 @@ use store::SqlStore;
 use store::antigravity::{AntigravityAccountDisk, antigravity_signed_in};
 use store::host_program::{host_program, verified_host_program};
 use tokio::sync::{mpsc, watch};
-use workspace_runtime::agent_run_microvm::{AccountSession, MicroVmBundle};
+use workspace_runtime::agent_run_microvm::{AccountSession, MicroVmBundle, keep_first};
 use workspace_runtime::guest_layers::{
     ANTIGRAVITY_LAYER_NAME, fetch, host_architecture, layer_installed, verified_layer_disk,
 };
@@ -45,6 +44,7 @@ const SIGN_IN_HOST: &str = "accounts.google.com";
 const SHOWN_LINES: usize = 3;
 const ESCAPE: char = '\u{1b}';
 const ESCAPE_SEQUENCE_OPENING: char = '[';
+const ADDRESS_MARKER: char = '@';
 const SIGN_IN_STEP: &str = "agy login";
 const STATUS_STEP: &str = "agy login --status";
 const SESSION_CLOSED: &str = "the virtual machine closed before agy login finished";
@@ -182,7 +182,9 @@ fn without_escapes(text: &str) -> String {
     let mut kept = String::with_capacity(text.len());
     while let Some(character) = characters.next() {
         if character != ESCAPE {
-            kept.push(character);
+            if !character.is_control() || character.is_whitespace() {
+                kept.push(character);
+            }
         } else if characters.next_if_eq(&ESCAPE_SEQUENCE_OPENING).is_some() {
             characters.by_ref().find(char::is_ascii_alphabetic);
         }
@@ -190,11 +192,22 @@ fn without_escapes(text: &str) -> String {
     kept
 }
 
-pub fn program_refusal(ended: &str, output: &str) -> Error {
+fn without_private_words(line: &str, pasted: &[String]) -> String {
+    line.split_whitespace()
+        .filter(|word| {
+            !word.contains(SIGN_IN_HOST)
+                && !word.contains(ADDRESS_MARKER)
+                && !pasted.iter().any(|code| word.contains(code.as_str()))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub fn program_refusal(ended: &str, output: &str, pasted: &[String]) -> Error {
     let mut lines: Vec<String> = without_escapes(output)
         .lines()
         .rev()
-        .map(shown_words)
+        .map(|line| shown_words(&without_private_words(line, pasted)))
         .filter(|line| !line.is_empty())
         .take(SHOWN_LINES)
         .collect();
@@ -204,12 +217,28 @@ pub fn program_refusal(ended: &str, output: &str) -> Error {
     Error::ModelProviderLoginRejected { detail }
 }
 
-fn exit_refusal(step: &str, outcome: &GuestExit, output: &str) -> Error {
+fn exit_refusal(step: &str, outcome: &GuestExit, output: &str, pasted: &[String]) -> Error {
     let ended = match outcome {
-        GuestExit::Code { code } => format!("{step} ended with exit code {code}"),
-        other => format!("{step} did not finish ({other:?})"),
+        GuestExit::Code { code } => format!("ended with exit code {code}"),
+        GuestExit::Signal { signal } => format!("was stopped by signal {signal}"),
+        GuestExit::Refused { .. } => "was refused by the virtual machine".to_owned(),
+        GuestExit::SubscriptionRefreshFailed => "lost its subscription sign-in".to_owned(),
+        GuestExit::ModelKeyRefused { .. } => "had its model key refused".to_owned(),
+        GuestExit::Failed { .. } => "failed with the virtual machine".to_owned(),
+        GuestExit::HostRejected { .. } => "was stopped by this computer".to_owned(),
+        GuestExit::Lost => "lost the connection to the virtual machine".to_owned(),
     };
-    program_refusal(&ended, output)
+    program_refusal(&format!("{step} {ended}"), output, pasted)
+}
+
+fn status_refusal(status: GuestTaskResult, pasted: &[String]) -> Error {
+    let said = [status.stdout, status.stderr].concat();
+    exit_refusal(
+        STATUS_STEP,
+        &GuestExit::Code { code: status.exit_code },
+        &String::from_utf8_lossy(&said),
+        pasted,
+    )
 }
 
 pub(crate) struct SignInControls {
@@ -251,27 +280,25 @@ impl SignIn {
         announce: impl Fn(String) -> Result<()>,
     ) -> Result<bool> {
         let mut session = self.open().await?;
-        let login = log_in(&mut session, controls, announce).await;
-        session.finish(matches!(login, Ok(true))).await?;
-        if !login? {
+        let mut pasted = Vec::new();
+        let login = log_in(&mut session, controls, announce, &mut pasted).await;
+        let stopped = session.finish(matches!(login, Ok(true))).await;
+        if !keep_first(login, stopped)? {
             return Ok(false);
         }
         let session = self.open().await?;
         let status = check_status(&session).await;
-        session.finish(status.is_ok()).await?;
-        let status = status?;
-        if status.exit_code == SUCCESS_CODE {
-            self.disk.record_sign_in()?;
-            Ok(true)
-        } else {
-            self.disk.clear_sign_in()?;
-            let said = [status.stdout, status.stderr].concat();
-            Err(exit_refusal(
-                STATUS_STEP,
-                &GuestExit::Code { code: status.exit_code },
-                &String::from_utf8_lossy(&said),
-            ))
-        }
+        let stopped = session.finish(status.is_ok()).await;
+        let checked = match status {
+            Ok(status) if status.exit_code == SUCCESS_CODE => Ok(()),
+            Ok(status) => {
+                keep_first(Err(status_refusal(status, &pasted)), self.disk.clear_sign_in())
+            }
+            Err(error) => Err(error),
+        };
+        keep_first(checked, stopped)?;
+        self.disk.record_sign_in()?;
+        Ok(true)
     }
 
     async fn open(&self) -> Result<AccountSession> {
@@ -303,6 +330,7 @@ async fn log_in(
     session: &mut AccountSession,
     mut controls: SignInControls,
     announce: impl Fn(String) -> Result<()>,
+    pasted: &mut Vec<String>,
 ) -> Result<bool> {
     session.session.launch_guest_task(&task(LOGIN_ARGUMENTS, LOGIN_TIMEOUT)?).await?;
     let mut output = String::new();
@@ -322,15 +350,16 @@ async fn log_in(
                 Some(SessionEvent::Exited { outcome, .. }) => {
                     return match outcome {
                         GuestExit::Code { code: SUCCESS_CODE } => Ok(true),
-                        other => Err(exit_refusal(SIGN_IN_STEP, &other, &output)),
+                        other => Err(exit_refusal(SIGN_IN_STEP, &other, &output, pasted)),
                     };
                 }
                 Some(_) => {}
                 None => {
-                    return Err(program_refusal(SESSION_CLOSED, &output));
+                    return Err(program_refusal(SESSION_CLOSED, &output, pasted));
                 }
             },
             Some(code) = controls.codes.recv() => {
+                pasted.push(code.trim().to_owned());
                 session.session.write_stdin(code.as_bytes()).await?;
             }
             changed = controls.cancel.changed() => {

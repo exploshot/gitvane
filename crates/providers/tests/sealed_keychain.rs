@@ -479,13 +479,70 @@ fn a_sealed_sign_in_moves_to_the_new_name() {
 }
 
 #[test]
-fn the_new_name_wins_over_the_former_one() {
+fn a_former_record_beside_a_new_one_is_the_newer_one() {
     for (former, current) in renamed() {
         let fixture = Fixture::new();
-        fixture.program().write(&current, "user", b"new").expect("saved");
-        old_program_saves(&fixture, &former, b"old");
-        assert_eq!(found(&fixture, &current), Some(b"new".to_vec()), "{current}");
+        fixture.program().write(&current, "user", b"first").expect("saved");
+        old_program_saves(&fixture, &former, b"refreshed");
+        assert_eq!(found(&fixture, &current), Some(b"refreshed".to_vec()), "{current}");
+        assert_eq!(found(&fixture, &former), None, "{former}");
     }
+}
+
+#[test]
+fn a_sign_out_under_the_new_name_outlasts_a_former_record() {
+    for (former, current) in renamed() {
+        let fixture = Fixture::new();
+        fixture.program().delete(&current, "user").expect("signed out");
+        old_program_saves(&fixture, &former, b"older");
+        assert_eq!(found(&fixture, &current), None, "{current}");
+    }
+}
+
+#[test]
+fn a_stale_keychain_entry_cannot_become_a_former_record_again() {
+    let (former, current) = renamed().remove(0);
+    let fixture = Fixture::new();
+    old_program_saves(&fixture, &former, b"token");
+    assert!(found(&fixture, &current).is_some());
+    fixture.keychain.put(&former, "user", b"stale");
+    assert_eq!(found(&fixture, &former), None);
+    assert_eq!(found(&fixture, &current), Some(b"token".to_vec()));
+}
+
+#[test]
+fn a_failed_write_still_answers_with_the_readable_sign_in() {
+    let (former, current) = renamed().remove(0);
+    for first in [None, Some(b"first".as_slice())] {
+        let fixture = Fixture::new();
+        if let Some(first) = first {
+            fixture.program().write(&current, "user", first).expect("saved");
+        }
+        old_program_saves(&fixture, &former, b"token");
+        let sealed = fixture.file();
+        let lock = std::fs::read_dir(fixture.directory.path())
+            .expect("directory")
+            .map(|entry| entry.expect("entry").path())
+            .find(|path| path.to_string_lossy().contains(".lock-"))
+            .expect("lock file");
+        let blocker = fixture.directory.path().join("blocker");
+        std::fs::hard_link(&lock, &blocker).expect("blocked");
+        assert_eq!(found(&fixture, &current), Some(b"token".to_vec()), "{first:?}");
+        assert_eq!(fixture.file(), sealed);
+        std::fs::remove_file(blocker).expect("unblocked");
+        assert_eq!(found(&fixture, &current), Some(b"token".to_vec()), "{first:?}");
+    }
+}
+
+#[test]
+fn a_locked_keychain_does_not_block_a_sealed_former_record() {
+    let (former, current) = renamed().remove(0);
+    let fixture = Fixture::new();
+    let program = fixture.program();
+    program.write(SERVICE, "other", b"other").expect("key held");
+    old_program_saves(&fixture, &former, b"token");
+    fixture.keychain.set(|entries| entries.remaining = Some(0));
+    assert_eq!(program.read(&current, "user").expect("sign-in"), Some(b"token".to_vec()));
 }
 
 #[test]

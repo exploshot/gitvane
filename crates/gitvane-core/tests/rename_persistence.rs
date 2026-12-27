@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use gitvane_core::provider_adapter::{Adapter, resolve_sync_scope};
+use gitvane_core::provider_adapter::{Adapter, account_registration, resolve_sync_scope};
 use gitvane_core::provider_commands::{
     LinkedRepositoryRequest, ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
     map_linked_provider_repository_impl, resolve_current_provider_repository,
@@ -8,6 +8,7 @@ use gitvane_core::provider_commands::{
 };
 use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
 use providers::contract::capability::CapabilityOutcome;
+use providers::contract::credential_owner::CredentialOwner;
 use providers::contract::dto::{
     ChangeRequest, RepositoryPermissions, RepositorySummary, ReviewVerdict,
 };
@@ -31,8 +32,8 @@ use shared_types::provider::{
     ProviderReviewReceipt, ProviderReviewSubmit,
 };
 use store::{
-    LocalDirectoryPath, RecordId, RepositoryProviderLinkOutcome, RepositoryRecord, SqlStore,
-    open_app_sql_store,
+    CredentialReference, LocalDirectoryPath, RecordId, RepositoryProviderLinkOutcome,
+    RepositoryRecord, SqlStore, open_app_sql_store,
 };
 use tempfile::TempDir;
 
@@ -599,4 +600,19 @@ async fn review_reads_refuse_a_path_that_names_another_project_than_the_stored_i
     let refused = resolve_current_provider_repository(&source, &other).await;
 
     assert!(matches!(refused, Err(Error::Validation { .. })), "{:?}", refused.err());
+}
+
+#[tokio::test]
+async fn an_account_stored_under_the_former_owner_hash_keeps_its_record() {
+    let root = TempDir::new().unwrap();
+    let sql = open_app_sql_store(root.path()).unwrap();
+    let scope = gitlab_scope();
+    let transport = Arc::new(RoutedTransport { requests: Mutex::new(Vec::new()) });
+    let (_, account) = adapter_with(transport);
+    let former = CredentialOwner::for_api(&scope).former_reference().unwrap().unwrap();
+    let mut registration = account_registration(&scope, &account).unwrap();
+    registration.credential_reference = CredentialReference::parse(&former).unwrap();
+    let stored = sql.register_provider_account(registration).await.unwrap();
+    let registered = inbox_registers(&sql, "connection", OLD_PATH).await;
+    assert_eq!(registered.provider_account_id, stored.id);
 }

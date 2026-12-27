@@ -62,6 +62,12 @@ fn storage(error: shared_errors::Error) -> keyring::Error {
 type Key = Zeroizing<[u8; KEY_BYTES]>;
 type Value = Option<Vec<u8>>;
 
+enum Held {
+    Current(Value),
+    Former(Value),
+    Nothing,
+}
+
 struct Record {
     id: [u8; KEY_BYTES],
     nonce: [u8; NONCE_BYTES],
@@ -303,47 +309,27 @@ impl SealedKeychain {
         value: Option<&[u8]>,
     ) -> Result<(), keyring::Error> {
         self.rewrite(file, key, |records| {
-            if let Some(former) = former_service(service) {
-                forget(key, &record_name(&former, account), records);
-            }
-            set(key, &record_name(service, account), value, records)?;
+            put_current(key, service, account, value, records)?;
             Ok(((), true))
         })
     }
 
-    fn adopt(
+    fn settle(
         &self,
         file: &SignInFile,
         key: &Key,
-        name: &[u8],
-        value: Option<&[u8]>,
+        service: &str,
+        account: &str,
+        otherwise: Option<&[u8]>,
     ) -> Result<Value, keyring::Error> {
-        self.rewrite(file, key, |records| match find(key, name, records)? {
-            Some(kept) => Ok((kept, false)),
-            None => {
-                set(key, name, value, records)?;
-                Ok((value.map(<[u8]>::to_vec), true))
-            }
-        })
-    }
-
-    fn rename(
-        &self,
-        file: &SignInFile,
-        key: &Key,
-        former: &[u8],
-        name: &[u8],
-    ) -> Result<Option<Value>, keyring::Error> {
         self.rewrite(file, key, |records| {
-            if let Some(kept) = find(key, name, records)? {
-                return Ok((Some(kept), false));
-            }
-            let Some(moved) = find(key, former, records)? else {
-                return Ok((None, false));
+            let value = match held(key, service, account, records)? {
+                Held::Current(kept) => return Ok((kept, false)),
+                Held::Former(newer) => newer,
+                Held::Nothing => otherwise.map(<[u8]>::to_vec),
             };
-            set(key, name, moved.as_deref(), records)?;
-            forget(key, former, records);
-            Ok((Some(moved), true))
+            put_current(key, service, account, value.as_deref(), records)?;
+            Ok((value, true))
         })
     }
 
@@ -354,19 +340,15 @@ impl SealedKeychain {
         service: &str,
         account: &str,
     ) -> Result<Value, keyring::Error> {
-        let name = record_name(service, account);
         let mut entry = service.to_owned();
         let mut old = self.read_entry(service, account)?;
         if old.is_none()
             && let Some(former) = former_service(service)
         {
-            if let Some(moved) = self.rename(file, key, &record_name(&former, account), &name)? {
-                return Ok(moved);
-            }
             old = self.read_entry(&former, account)?;
             entry = former;
         }
-        match self.adopt(file, key, &name, old.as_deref()) {
+        match self.settle(file, key, service, account, old.as_deref()) {
             Ok(kept) => {
                 if kept.is_some()
                     && kept == old
@@ -436,12 +418,19 @@ impl Keychain for SealedKeychain {
         }
         let file = self.file()?;
         match self.establish(&file, Purpose::Read)? {
-            Established::Open(key, records) => {
-                match find(&key, &record_name(service, account), &records)? {
-                    Some(value) => Ok(value),
-                    None => self.move_in(&file, &key, service, account),
+            Established::Open(key, records) => match held(&key, service, account, &records)? {
+                Held::Current(value) => Ok(value),
+                Held::Former(value) => {
+                    match self.settle(&file, &key, service, account, value.as_deref()) {
+                        Ok(settled) => Ok(settled),
+                        Err(error) => {
+                            tracing::warn!(%error, "a sign-in stays under its former name");
+                            Ok(value)
+                        }
+                    }
                 }
-            }
+                Held::Nothing => self.move_in(&file, &key, service, account),
+            },
             Established::Unstorable(error) => {
                 tracing::warn!(%error, "sign-ins cannot be sealed yet");
                 match (self.read_entry(service, account)?, former_service(service)) {
@@ -593,9 +582,38 @@ fn set(
     Ok(())
 }
 
-fn forget(key: &Key, name: &[u8], records: &mut Vec<Record>) {
-    let id = record_id(key, name);
-    records.retain(|kept| kept.id != id);
+fn put_current(
+    key: &Key,
+    service: &str,
+    account: &str,
+    value: Option<&[u8]>,
+    records: &mut Vec<Record>,
+) -> Result<(), keyring::Error> {
+    set(key, &record_name(service, account), value, records)?;
+    match former_service(service) {
+        Some(former) => set(key, &record_name(&former, account), None, records),
+        None => Ok(()),
+    }
+}
+
+fn held(
+    key: &Key,
+    service: &str,
+    account: &str,
+    records: &[Record],
+) -> Result<Held, keyring::Error> {
+    let current = find(key, &record_name(service, account), records)?;
+    let former = match former_service(service) {
+        Some(former) => find(key, &record_name(&former, account), records)?,
+        None => None,
+    };
+    Ok(match (current, former) {
+        (Some(None), _) => Held::Current(None),
+        (_, Some(Some(newer))) => Held::Former(Some(newer)),
+        (Some(kept), _) => Held::Current(kept),
+        (None, Some(None)) => Held::Former(None),
+        (None, None) => Held::Nothing,
+    })
 }
 
 fn seal(key: &Key, records: &[Record]) -> Result<Vec<u8>, keyring::Error> {

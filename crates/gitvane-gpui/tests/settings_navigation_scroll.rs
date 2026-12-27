@@ -29,11 +29,12 @@ fn ignored<A: 'static>() -> ActionHandler<A> {
     Rc::new(|_, _| {})
 }
 
-struct Navigation(Surface, FocusHandle);
+struct Navigation(Option<Surface>, FocusHandle);
 
 impl Render for Navigation {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let content: AnyElement = match self.0 {
+        let Some(surface) = self.0 else { return div() };
+        let content: AnyElement = match surface {
             Surface::Settings => settings_tree(
                 SettingsTreeHead { scope: None, search: div().into_any_element() },
                 &[],
@@ -84,8 +85,12 @@ fn the_shown_last_entry_is_scrolled_into_a_short_settings_navigation() {
     for surface in SURFACES {
         let mut cx = TestAppContext::single();
         cx.update(gpui_component::init);
-        let (_, window) = cx.add_window_view(|_, cx| Navigation(surface, cx.focus_handle()));
+        let (view, window) = cx.add_window_view(|_, cx| Navigation(None, cx.focus_handle()));
         window.simulate_resize(size(px(WIDTH_PX), px(HEIGHT_PX)));
+        view.update(window, |view, cx| {
+            view.0 = Some(surface);
+            cx.notify();
+        });
         window.run_until_parked();
         let next_frames = window.update(|window, cx| window.simulate_next_frame(cx));
         assert!(next_frames > 0, "{surface:?}: no frame follows the first one");

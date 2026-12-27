@@ -7,13 +7,14 @@ use gpui::{Context, TestAppContext, VisualTestContext, Window, div, px};
 use crate::support;
 
 const HINT_ID: &str = "test-about";
+const AWAY_FROM_POINTER_PX: f32 = 40.0;
 const PARAGRAPHS: &[&str] = &["First paragraph.", "Second paragraph."];
 
 struct HintHost;
 
 impl Render for HintHost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().child(info_hint(HINT_ID, "About", PARAGRAPHS))
+        div().p(px(AWAY_FROM_POINTER_PX)).child(info_hint(HINT_ID, "About", PARAGRAPHS))
     }
 }
 

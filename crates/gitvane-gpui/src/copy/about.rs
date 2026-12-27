@@ -344,6 +344,11 @@ pub const ABOUT_REPOSITORY_ACCESS: About = [
     "Revoke takes access back. Choose the folder again, then retry from its tab.",
     "Access never expires by itself.",
 ];
+pub const ABOUT_REPOSITORY_ACCESS_FOLDER: About = [
+    "A folder you chose in the system folder picker. GitVane may read and change it.",
+    "Revoke takes the access back; the files on disk stay as they are.",
+    NO_DEFAULT,
+];
 pub const ABOUT_AGENT_ON_THIS_COMPUTER: About = [
     "It can read and change your files, use your keys and your network, change GitVane's settings and approve its own requests.",
     "A separate worktree only avoids mix-ups; a program it leaves in the background can keep running after Stop.",

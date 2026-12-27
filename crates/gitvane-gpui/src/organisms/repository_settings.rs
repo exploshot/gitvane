@@ -30,7 +30,7 @@ use crate::molecules::{
     settings_groups,
 };
 use crate::organisms::{
-    AccessListing, SettingsPageHeader, access_confirmation, repository_access_group,
+    AccessListing, SettingsPageHeader, access_confirmation, repository_access_group, scrim_modal,
     settings_nav_list, settings_page, settings_shell, settings_tree_frame, settings_tree_row,
     tracker_empty_line,
 };

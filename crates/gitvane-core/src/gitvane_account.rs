@@ -25,8 +25,7 @@ use workspace_runtime::gitvane_account::{
     RelayFuture, WatchHint, account_status,
 };
 
-pub const INVITE_ONLY: &str = "GitVane is invite-only at the moment. If the browser says that your \
-    account needs an invitation, stop waiting and ask for one, or sign in with another account.";
+pub const INVITE_ONLY: &str = "GitVane is invite-only for now. If the browser says you need an invitation, stop waiting and ask for one, or use another account.";
 const RELAY_URL_NOT_UNICODE: &str = "GitVane account relay url variable is not valid UTF-8";
 const INSECURE_ACCOUNT_RELAY: &str = "GitVane account relay needs https";
 const OPERATION: &str = "gitvane_account";

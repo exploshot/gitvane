@@ -266,7 +266,7 @@ pub const ACCOUNT_PREFERENCE_KEY_FIRST_LABEL: &str = "API key first";
 pub const ACCOUNT_PREFERENCE_ALLOW_LABEL: &str = "Agents may use it";
 pub const ACCOUNT_PREFERENCE_DENY_LABEL: &str = "Only when I choose it for a run";
 
-pub const ACCOUNT_PREFERENCE_NO_TOTAL_LIMIT: &str = "Outside flows there is no total limit over several runs. Change the limit per run in Settings, Model providers.";
+pub const ACCOUNT_PREFERENCE_NO_TOTAL_LIMIT: &str = "Outside flows there is no total limit over several runs; flow runs have their own. Change the limit per run in Model providers.";
 
 pub fn account_run_limits<'a>(accounts: impl Iterator<Item = &'a RunAccount>) -> String {
     let lines: Vec<String> = accounts
@@ -307,8 +307,7 @@ pub const AGENT_TOOLS_ABOUT: &[&str] = &[
     "Notes carry the agent's name, members of a linked space see them, and only this computer can remove them.",
     "An agent on this computer without a microVM can act as you, so it can edit notes even when this is off.",
 ];
-pub const AGENT_NOTES_HELP: &str =
-    "Lets an agent add notes to files here. Without a microVM it can write them even when off.";
+pub const AGENT_NOTES_HELP: &str = "Lets an agent add notes here; members of a linked space see them. Without a microVM it can write them even when off.";
 
 pub fn agent_notes_choice(allowed: bool) -> &'static str {
     match allowed {

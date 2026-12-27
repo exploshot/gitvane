@@ -34,12 +34,17 @@ impl Holds {
     }
 
     fn press(&mut self) {
-        self.pinned = !self.pinned || self.dismissed;
-        self.dismissed = false;
+        if self.pinned && !self.dismissed {
+            self.dismiss();
+        } else {
+            self.pinned = true;
+            self.dismissed = false;
+        }
     }
 
     fn dismiss(&mut self) {
         self.pinned = false;
+        self.over_card = false;
         self.dismissed = true;
     }
 }

@@ -2,11 +2,10 @@ use shared_types::automatic_review::{ReviewPass, ReviewSkip, ReviewStrictness};
 use shared_types::text_safety::sanitize;
 
 pub const REVIEW_SETTINGS_GROUP: &str = "Automatic reviews";
-pub const REVIEW_SETTINGS_SHARED: &str =
-    "What the agent reads goes to the service of the chosen account.";
+pub const REVIEW_SETTINGS_SHARED: &str = "The agent can read every file of the repository. What the agent reads goes to the service of the chosen account.";
 pub const REVIEW_SETTINGS_ABOUT: &[&str] = &[
     "Notes are prepared with your own model account, with up to two agent runs per review.",
-    "Without asking, the agent may read the pull request's changes, its files, and search their text and code.",
+    "Without asking, the agent may read the changes and list, read and search every file of the repository.",
     "It can change nothing and post nothing.",
     "Each switch covers only its own kind of review. These settings apply to this computer only.",
 ];

@@ -123,6 +123,8 @@ pub const fn setting_about(id: SettingId) -> &'static [&'static str] {
             "Signing out in the app applies at once. Signing out with gv while the app runs, signing in or changing this applies after a restart.",
         ],
         SettingId::ShareWeeklyTotals => &[
+            "Weekly figures about this device's agent runs go to the spaces its repositories are linked to.",
+            "Titles, paths, user names and prompts are never written.",
             "Per agent and repository: runs, finished, succeeded, reached a pull request, merged, edited afterwards and duration.",
             "It starts with the last four finished weeks and corrects them when a figure changes.",
             "Every member of the space sees this device's totals; the relay cannot.",
@@ -145,7 +147,7 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::ShowPointer => setting("Show my pointer to other members", "Members of the space see your pointer, selection and typing, and devices may see each other's IP address.", "Shared programmes", "presence cursor live team multiplayer"),
         SettingId::TeamRelay => setting("Relay", "For devices that cannot connect directly. A relay cannot read content, but sees your IP address and when you talk.", "Shared programmes", "relay network phone companion roaming self-hosted"),
         SettingId::TeamRelayUrl => setting("Own relay address", "Used when Relay is set to Own address: https, without user name or password. Empty means no relay. A change applies after a restart.", "Shared programmes", "relay server url self-hosted"),
-        SettingId::ShareWeeklyTotals => setting("Share weekly agent totals", "Shares weekly figures of agent runs with members of linked spaces; never titles, paths, user names or prompts.", "Shared spaces", "agents statistics insights team privacy"),
+        SettingId::ShareWeeklyTotals => setting("Share weekly agent totals", "Sends the last four finished weeks to the members. They can still read them after you turn it off.", "Shared spaces", "agents statistics insights team privacy"),
         SettingId::NotifyChecks => setting("Checks", "Checks of your pull requests, of those that wait for your review and of branches you push.", "Kinds", "ci build failed passed desktop"),
         SettingId::NotifyAgentWaiting => setting("Agent waits for an answer", "A run started in this window or in an open repository asks for your decision.", "Kinds", "question tool approval desktop"),
         SettingId::NotifyAgentFinished => setting("Agent run finished", "An agent run of any repository on this computer completed.", "Kinds", "done desktop"),

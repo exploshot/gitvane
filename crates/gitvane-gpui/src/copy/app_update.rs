@@ -1,6 +1,6 @@
 pub const UPDATE_SECTION: &str = "New versions";
 pub const UPDATE_AUTOMATIC_LABEL: &str = "Check for new versions";
-pub const UPDATE_AUTOMATIC_HELP: &str = "Asks GitHub for new releases at start and daily, without an account or your data. Nothing installs by itself.";
+pub const UPDATE_AUTOMATIC_HELP: &str = "Asks GitHub for new releases at start and daily, without an account or your data. Nothing downloads or installs by itself.";
 pub const UPDATE_CHANNEL_LABEL: &str = "Update channel";
 pub const UPDATE_CHANNEL_STABLE: &str = "Stable";
 pub const UPDATE_CHANNEL_BETA: &str = "Beta";

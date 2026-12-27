@@ -58,10 +58,10 @@ pub const SPACE_NOTES_ELSEWHERE: &str = "Notes on code are not shared from this 
     another clone with the same history owns them.";
 pub const SPACE_LINKED_ABOUT: &[&str] = &[
     "A programme is shared with its title, goal, groups, steps and pull request state.",
-    "Notes on code are shared once the repository is linked again, if it was linked before notes on code existed.",
+    "Reviews means all branch reviews and local pull request reviews.",
 ];
-pub const SPACE_LINKED_LINE: &str = "Branch reviews, local pull request reviews, programmes and notes on code are shared with every member.";
-pub const SPACE_LINKED_REVIEWS_LINE: &str = "Branch reviews, local pull request reviews and notes on code are shared with every member; programmes are not.";
+pub const SPACE_LINKED_LINE: &str = "Reviews, programmes and notes on code are shared with every member. If linked before notes existed, link again to share notes.";
+pub const SPACE_LINKED_REVIEWS_LINE: &str = "Reviews and notes on code are shared, programmes are not. If linked before notes existed, link again to share notes.";
 pub const SPACE_PROGRAMMES_HELD: &str = "programmes are not shared yet";
 pub const SPACE_PROGRAMMES_QUESTION: &str = "Members can also see the programmes of the \
     repositories you linked: title, goal, groups, pull request titles and links, steps, \
@@ -108,7 +108,7 @@ const DONE: &str = "Done";
 const LABEL_FIELD: (&str, &str) = ("Name of this device", "Work laptop");
 const CODE_PLACEHOLDER: &str = "Paste the code";
 const COMPARED: &str = "I compared the fingerprint over another channel and it is the same";
-const REPLACES_STORED: &str = "This device already has this space; joining replaces its trusted device list. Continue only if a member told you so over another channel.";
+const REPLACES_STORED: &str = "This device already has this space; joining replaces its trusted device list. Continue only if a member told you so over another channel. ";
 const CODE_WAS_USED: &str =
     "This device joined the space. The code you used must be replaced now. ";
 const DEVICE_FORGETS: &str = "This device forgets its copy and its repository links. Reviews stay \

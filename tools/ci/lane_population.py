@@ -65,6 +65,7 @@ EXPECTED_IGNORED_TESTS = {
         'commit_timezone::author_time_child',
         'signing::global_signing_configuration_child',
         'caller_config::overlay_child',
+        'caller_config::trust_folder_child',
         'status_matches_git::status_of_a_large_checkout_is_as_fast_as_git',
     ),
     'gitvane-terminal/gitvane_terminal_integration': (

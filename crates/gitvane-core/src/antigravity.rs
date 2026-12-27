@@ -6,7 +6,9 @@ use std::time::Duration;
 use agents::microvm::backend::{
     ANTIGRAVITY_ACCOUNT_DISK_BYTES, AntigravityDisks, GuestLayerDisk, HOST_PROGRAM_DISK_NAME,
 };
-use agents::{GuestTask, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile};
+use agents::{
+    GuestTask, GuestTaskResult, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
+};
 pub use providers::antigravity::{ANTIGRAVITY_ACCESS_URL, ANTIGRAVITY_TERMS_URL};
 use serde::Serialize;
 use shared_errors::{
@@ -26,6 +28,7 @@ use workspace_runtime::guest_layers::{
 
 use crate::agent_run_egress::ProviderSessionGateway;
 use crate::agent_run_setup::discover_packaged_resource_directory;
+use crate::model_providers::shown_words;
 
 const PROGRAM: &str = "/bin/agy";
 const LOGIN_ARGUMENTS: [&str; 2] = ["login", "--no-browser"];
@@ -39,6 +42,12 @@ const OUTPUT_LIMIT: usize = 65_536;
 const CODE_LIMIT: usize = 4_096;
 const SIGN_IN_ORIGIN: &str = "https://accounts.google.com/";
 const SIGN_IN_HOST: &str = "accounts.google.com";
+const SHOWN_LINES: usize = 3;
+const ESCAPE: char = '\u{1b}';
+const ESCAPE_SEQUENCE_OPENING: char = '[';
+const SIGN_IN_STEP: &str = "agy login";
+const STATUS_STEP: &str = "agy login --status";
+const SESSION_CLOSED: &str = "the virtual machine closed before agy login finished";
 const SIGN_IN_CODE_INVALID: &str = "paste the code that Google shows after you sign in";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -168,6 +177,41 @@ pub fn sign_in_url(output: &str) -> Option<String> {
         .then(|| url.into())
 }
 
+fn without_escapes(text: &str) -> String {
+    let mut characters = text.chars().peekable();
+    let mut kept = String::with_capacity(text.len());
+    while let Some(character) = characters.next() {
+        if character != ESCAPE {
+            kept.push(character);
+        } else if characters.next_if_eq(&ESCAPE_SEQUENCE_OPENING).is_some() {
+            characters.by_ref().find(char::is_ascii_alphabetic);
+        }
+    }
+    kept
+}
+
+pub fn program_refusal(ended: &str, output: &str) -> Error {
+    let mut lines: Vec<String> = without_escapes(output)
+        .lines()
+        .rev()
+        .map(shown_words)
+        .filter(|line| !line.is_empty())
+        .take(SHOWN_LINES)
+        .collect();
+    lines.reverse();
+    let detail =
+        if lines.is_empty() { ended.to_owned() } else { format!("{ended}: {}", lines.join(" | ")) };
+    Error::ModelProviderLoginRejected { detail }
+}
+
+fn exit_refusal(step: &str, outcome: &GuestExit, output: &str) -> Error {
+    let ended = match outcome {
+        GuestExit::Code { code } => format!("{step} ended with exit code {code}"),
+        other => format!("{step} did not finish ({other:?})"),
+    };
+    program_refusal(&ended, output)
+}
+
 pub(crate) struct SignInControls {
     pub codes: mpsc::Receiver<String>,
     pub cancel: watch::Receiver<bool>,
@@ -215,12 +259,18 @@ impl SignIn {
         let session = self.open().await?;
         let status = check_status(&session).await;
         session.finish(status.is_ok()).await?;
-        if status? {
+        let status = status?;
+        if status.exit_code == SUCCESS_CODE {
             self.disk.record_sign_in()?;
             Ok(true)
         } else {
             self.disk.clear_sign_in()?;
-            Err(Error::ModelProviderLoginFailed)
+            let said = [status.stdout, status.stderr].concat();
+            Err(exit_refusal(
+                STATUS_STEP,
+                &GuestExit::Code { code: status.exit_code },
+                &String::from_utf8_lossy(&said),
+            ))
         }
     }
 
@@ -272,11 +322,13 @@ async fn log_in(
                 Some(SessionEvent::Exited { outcome, .. }) => {
                     return match outcome {
                         GuestExit::Code { code: SUCCESS_CODE } => Ok(true),
-                        _ => Err(Error::ModelProviderLoginFailed),
+                        other => Err(exit_refusal(SIGN_IN_STEP, &other, &output)),
                     };
                 }
                 Some(_) => {}
-                None => return Err(Error::ModelProviderLoginFailed),
+                None => {
+                    return Err(program_refusal(SESSION_CLOSED, &output));
+                }
             },
             Some(code) = controls.codes.recv() => {
                 session.session.write_stdin(code.as_bytes()).await?;
@@ -291,9 +343,8 @@ async fn log_in(
     }
 }
 
-async fn check_status(session: &AccountSession) -> Result<bool> {
-    let result = session.session.run_guest_task(&task(STATUS_ARGUMENTS, STATUS_TIMEOUT)?).await?;
-    Ok(result.exit_code == SUCCESS_CODE)
+async fn check_status(session: &AccountSession) -> Result<GuestTaskResult> {
+    session.session.run_guest_task(&task(STATUS_ARGUMENTS, STATUS_TIMEOUT)?).await
 }
 
 fn task(arguments: [&str; 2], max_runtime: Duration) -> Result<GuestTask> {

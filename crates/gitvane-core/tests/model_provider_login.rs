@@ -1,5 +1,7 @@
+use gitvane_core::antigravity::program_refusal;
 use gitvane_core::model_providers::{
-    allowed_login_url, automatic_login_url, cli_search_paths, login_environment,
+    ModelProviderLoginPhase, ModelProviderLoginStatus, allowed_login_url, automatic_login_url,
+    cli_search_paths, login_environment, login_failure,
 };
 use shared_errors::Error;
 use shared_types::account_registry::AccountToolKind;
@@ -201,4 +203,29 @@ async fn browser_socket_is_private_bounded_validated_and_removed() {
         assert!(!socket.exists());
         assert!(!directory.exists());
     }
+}
+
+#[test]
+fn a_failed_sign_in_keeps_its_reason() {
+    let status = ModelProviderLoginStatus {
+        account_id: None,
+        phase: ModelProviderLoginPhase::Failed,
+        code: Some(Error::RepositoryLeaseStateUnavailable.code().to_owned()),
+        terminal_command: None,
+        terminal_fallback: false,
+        sign_in_url: None,
+        page_url: None,
+        page_failed: false,
+        failure: Some(Error::RepositoryLeaseStateUnavailable),
+    };
+    assert!(matches!(login_failure(&status), Error::RepositoryLeaseStateUnavailable));
+    let refused = program_refusal(
+        "agy login ended with exit code 2",
+        "\u{1b}[31mcannot open /dev/tty\u{1b}[0m at https://accounts.google.com/o?code=1\n",
+    );
+    assert!(matches!(
+        refused,
+        Error::ModelProviderLoginRejected { detail }
+            if detail == "agy login ended with exit code 2: cannot open /dev/tty at"
+    ));
 }

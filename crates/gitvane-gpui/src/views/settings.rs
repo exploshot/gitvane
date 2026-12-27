@@ -40,8 +40,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    KEY_ENTER, KEY_ESCAPE, KEY_TAB, MANAGED_PAGE_SELECTOR, SETTINGS_AGENT_SETUP_ID,
-    SETTINGS_CLOSE_ID, SETTINGS_MANAGED_RETRY_ID, SETTINGS_OPEN_FILE_ID,
+    GUEST_IMAGE_LICENCES_ID, KEY_ENTER, KEY_ESCAPE, KEY_TAB, MANAGED_PAGE_SELECTOR,
+    SETTINGS_AGENT_SETUP_ID, SETTINGS_CLOSE_ID, SETTINGS_MANAGED_RETRY_ID, SETTINGS_OPEN_FILE_ID,
     SETTINGS_UNAVAILABLE_SELECTOR, SETTINGS_VIEW_SELECTOR, settings_scope_id,
 };
 use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
@@ -51,12 +51,12 @@ use crate::messages::{
     guest_image_refused,
 };
 use crate::model::{
-    ConsequenceView, DeliveryState, EffectCard, EffectInputs, EngineOutcome, LayerForm,
-    ManagedCommand, ManagedPage, ManagedRow, ManagedState, ManagementConfirmation, ModelBusy,
-    RepositoryTarget, ReviewSettingsForm, SavedSession, SettingsDestination, SettingsModel,
-    SettingsPage, SettingsState, SyntaxKind, SyntaxLanguage, agent_status_loading_rows,
-    agent_status_rows, appearance_draft, category_group, delivery_rows, live_effect, page_group,
-    snapshot_usage_rows,
+    ConsequenceView, DeliveryState, EffectCard, EffectInputs, EngineOutcome,
+    GUEST_IMAGE_LICENCES_URL, LayerForm, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
+    ManagementConfirmation, ModelBusy, RepositoryTarget, ReviewSettingsForm, SavedSession,
+    SettingsDestination, SettingsModel, SettingsPage, SettingsState, SyntaxKind, SyntaxLanguage,
+    agent_status_loading_rows, agent_status_rows, appearance_draft, category_group, delivery_rows,
+    live_effect, page_group, snapshot_usage_rows,
 };
 use crate::molecules::{
     DialogFocus, FocusTrap, ShortcutCommand, ShortcutHandler, SyntaxEditorHandlers,
@@ -1857,6 +1857,16 @@ impl SettingsView {
             .children(section)
             .child(body)
             .children(updates)
+            .children((page == ManagedPage::GuestImage).then(|| {
+                secondary_button(
+                    GUEST_IMAGE_LICENCES_ID,
+                    copy::GUEST_IMAGE_LICENCES,
+                    cx.listener(|view, _: &ClickEvent, _, cx| {
+                        let url = GUEST_IMAGE_LICENCES_URL.to_owned();
+                        view.run_managed(ManagedCommand::OpenLink(url), cx)
+                    }),
+                )
+            }))
     }
 
     fn empty_line(&self) -> &'static str {

@@ -42,7 +42,7 @@ class WorkflowRunnerTests(unittest.TestCase):
                               [(['main'], None), (None, ['v*'])], path.name)
             self.assertNotIn('secrets.', str(workflow.get('env')), path.name)
             jobs += [(path.name, name, job) for name, job in workflow['jobs'].items()]
-        self.assertEqual(len(jobs), 9)
+        self.assertEqual(len(jobs), 11)
         self.assertEqual([name for _, name, job in jobs if job['runs-on'] != ['arc-gitvane']], [])
         self.assertEqual([name for _, name, job in jobs if 'secrets.' in str(job) and 'environment' not in job], [])
 

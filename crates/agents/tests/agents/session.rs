@@ -4904,7 +4904,7 @@ async fn live_guest_reads_embedded_manifest_from_base_image() {
         }
     };
     assert_eq!(result.exit_code, 0);
-    let actual: serde_json::Value =
+    let mut actual: serde_json::Value =
         serde_json::from_slice(&result.stdout).expect("in-guest manifest json");
     let mut expected: serde_json::Value = serde_json::from_slice(
         &fs::read(live_required("NGG_MICROVM_BENCH_MANIFEST")).expect("host manifest bytes"),
@@ -4913,6 +4913,14 @@ async fn live_guest_reads_embedded_manifest_from_base_image() {
     let fields = expected.as_object_mut().expect("host manifest object");
     for field in ["rootfsSha256", "rootfsUncompressedBytes", "rootfsShippedBytes"] {
         assert!(fields.remove(field).is_some());
+    }
+    // a repacked base keeps the old launcher entry inside, see NGG-4451
+    for manifest in [&mut actual, &mut expected] {
+        let layers = manifest["layers"].as_array_mut().expect("guest layer population");
+        let before = layers.len();
+        layers.retain(|layer| layer["name"] != LIVE_CLAUDE);
+        assert_eq!(layers.len() + 1, before);
+        assert!(!layers.is_empty());
     }
     assert_eq!(actual, expected);
     let packages = actual["packages"].as_array().expect("base package population");

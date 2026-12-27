@@ -14,7 +14,7 @@ let
   permissive = (with pkgs; [
     openssl nodejs-slim_22 python3 python3Packages.pip cacert publicsuffix-list tzdata mailcap ada
     brotli bzip2 c-ares curl expat icu76 icu78 krb5 libarchive libev libffi libpsl libssh2 libuv
-    libxml2 llhttp mpdecimal ncurses nghttp2 nghttp3 ngtcp2 pcre2 simdjson simdutf sqlite uvwasi
+    libxml2 llhttp mpdecimal musl ncurses nghttp2 nghttp3 ngtcp2 pcre2 simdjson simdutf sqlite uvwasi
     zlib zlib-ng zstd libcap editline boehmgc hwloc boost libsodium libblake3 libcpuid lowdown onetbb
     s2n-tls aws-c-auth aws-c-cal aws-c-common aws-c-compression aws-c-event-stream aws-c-http
     aws-c-io aws-c-mqtt aws-c-s3 aws-c-sdkutils aws-checksums aws-crt-cpp
@@ -27,16 +27,42 @@ let
     "xgcc-${pkgs.stdenv.cc.cc.version}" "xgcc-${pkgsUnstable.stdenv.cc.cc.version}"
   ] ++ map (part: "nix-${part}-${pkgs.nix.version}")
     [ "cmd" "expr" "fetchers" "flake" "main" "nswrapper" "store" "util" ];
+  # reviewed: their sources hold no licence file
+  reviewed = {
+    sqlite = {
+      ids = [ ];
+      note = "SQLite is in the public domain: https://sqlite.org/copyright.html";
+    };
+    publicsuffix-list = {
+      ids = [ "MPL-2.0" ];
+      note = "The notice heads the list file: https://publicsuffix.org/list/";
+    };
+  };
+  standardTexts = pkgs.spdx-license-list-data.text;
+  stated = package:
+    let entry = reviewed.${lib.getName package} or null;
+    in lib.optionalString (entry != null) ''
+      mkdir -p "licenses/${package.name}"
+      echo ${lib.escapeShellArg entry.note} > "licenses/${package.name}/NOTICE"
+      ${lib.concatMapStringsSep "\n" (id: ''
+        cp --no-preserve=mode "$(find ${standardTexts} -name ${id}.txt -print -quit)" "licenses/${package.name}/"
+      '') entry.ids}
+    '';
+  crates = lib.concatMapStringsSep "\n" (package: ''
+    python3 ${./guest-crate-licences.py} "licenses/crates-${package.name}" \
+      "sources/crates-${package.name}" ${standardTexts} ${package.cargoDeps}
+  '') (with pkgsUnstable; [ codex ripgrep ]);
   sourcesOf = package:
     (package.srcs or (lib.optional (package ? src) package.src)) ++ (package.patches or [ ]);
   collect = keep: package: ''
+    ${stated package}
     collect ${lib.escapeShellArg package.name} ${if keep then "keep" else "texts"} ${
       lib.concatMapStringsSep " " (source: "${source}") (sourcesOf package)}
   '';
   index = lib.concatStringsSep "\n" (map (package: package.name) (copyleft ++ permissive) ++ aliases);
 in
 pkgs.runCommand "gitvane-guest-sources" {
-  nativeBuildInputs = [ pkgs.xz pkgs.bzip2 pkgs.zstd pkgs.unzip ];
+  nativeBuildInputs = [ pkgs.xz pkgs.bzip2 pkgs.zstd pkgs.unzip pkgs.python3 ];
   inherit index;
   passAsFile = [ "index" ];
 } ''
@@ -85,12 +111,17 @@ pkgs.runCommand "gitvane-guest-sources" {
         echo "no licence text found for $component" >&2
         exit 1
       fi
-      echo "$component" >> licenses/WITHOUT-TEXT
+      echo "$component" >> without-text
     fi
   }
   mkdir sources licenses
   ${lib.concatMapStrings (collect true) copyleft}
   ${lib.concatMapStrings (collect false) permissive}
+  if [ -s without-text ]; then
+    echo "no licence text found for: $(sort -u without-text | tr '\n' ' ')" >&2
+    exit 1
+  fi
+  ${crates}
   mkdir -p "licenses/rust-${rustToolchain.version or "toolchain"}"
   texts ${rustToolchain}/share/doc/. | while IFS= read -r -d "" text; do
     cp --no-preserve=mode "$text" "licenses/rust-${rustToolchain.version or "toolchain"}/$(echo "''${text#*share/doc/./}" | tr / _)"

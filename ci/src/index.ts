@@ -1,6 +1,6 @@
 import { CacheSharingMode, Container, Directory, File, Secret, type Platform, argument, dag, func, object } from '@dagger.io/dagger'
 import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe.js'
-import { guestImage, guestImageRepack } from './guest_image.js'
+import { guestImage, guestImageRepack, guestImageSources } from './guest_image.js'
 import { nixPackage, nixTests } from './nix_package.js'
 import { sidecarBundle } from './sidecar_bundle.js'
 import { AUTO_SIZING, sizeGate, sizePackageTestJobs, sizeReleaseBuild, sizeRustTestThreads, sizeRustcTokens, sizeTestWorkers, type EngineCapacity, type ReleaseSizing } from './resource-sizing.js'
@@ -431,6 +431,11 @@ export class Ci {
   @func()
   async guestImage(@argument({ ignore: SOURCE_IGNORE }) source: Directory, arch: string = ''): Promise<Directory> {
     return guestImage(source, arch)
+  }
+
+  @func()
+  guestImageSources(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Directory {
+    return guestImageSources(source)
   }
 
   @func()

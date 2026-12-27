@@ -2,7 +2,7 @@ import { CacheSharingMode, Directory, type Platform, type Secret, dag } from '@d
 import { GUEST_ARCHITECTURES, NATIVE_GUEST_IMAGE_PACKAGE, selectNativeGuestArchitecture } from './guest_arch.js'
 import { NIX_IMAGE } from './sidecar_bundle.js'
 
-const GUEST_SOURCE = ['flake.nix', 'flake.lock', 'rust-toolchain.toml', 'nix/**', 'docs/guest-image-licenses.md']
+const GUEST_SOURCE = ['flake.nix', 'flake.lock', 'rust-toolchain.toml', 'nix/**', 'docs/guest-image-licenses.md', 'tools/ci/guest_licence_coverage.py']
 const NIX_CACHE_PATH = '/nix-binary-cache'
 const NIX_CACHE_VOLUME = 'ngg-guest-image-nix-binary-cache'
 const NIX_CACHE_STORE = `file://${NIX_CACHE_PATH}?compression=zstd`
@@ -26,20 +26,32 @@ const REPACK_SOURCE = [
   'crates/workspace-runtime/src/guest_image_pins.txt',
 ]
 
-export function guestImageRepack(source: Directory, registryToken: Secret): Directory {
+function nixContainer(source: Directory, include: string[]) {
   return dag.container({ platform: REPACK_PLATFORM })
     .from(NIX_IMAGE)
-    .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: REPACK_SOURCE }))
+    .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include }))
     .withMountedCache(NIX_CACHE_PATH, dag.cacheVolume(NIX_CACHE_VOLUME), { sharing: CacheSharingMode.Locked })
     .withWorkdir('/src')
     .withEnvVariable('NIX_CONFIG', NIX_CONFIG)
+}
+
+export function guestImageSources(source: Directory): Directory {
+  return nixContainer(source, GUEST_SOURCE)
+    .withExec(['sh', '-ec', `sources=$(nix build -L --no-link --print-out-paths ${REPACK_FLAKE}.guest-image-sources)
+      mkdir /guest-sources
+      cp "$sources"/* /guest-sources/`])
+    .directory('/guest-sources')
+}
+
+export function guestImageRepack(source: Directory, registryToken: Secret): Directory {
+  return nixContainer(source, REPACK_SOURCE)
+    .withMountedDirectory('/sources', guestImageSources(source))
     .withEnvVariable('GUEST_IMAGE_PACKAGE', 'gitvane-guest')
     .withSecretVariable('GUEST_SOURCE_TOKEN', registryToken)
-    .withExec(['sh', '-ec', `sources=$(nix build -L --no-link --print-out-paths ${REPACK_FLAKE}.guest-image-sources)
-      tools=$(nix build -L --no-link --print-out-paths ${REPACK_FLAKE}.guest-repack-tools)
+    .withExec(['sh', '-ec', `tools=$(nix build -L --no-link --print-out-paths ${REPACK_FLAKE}.guest-repack-tools)
       PATH="$tools/bin:$PATH" python3 tools/ci/repack_guest_image.py \
         --pins crates/workspace-runtime/src/guest_image_pins.txt \
-        --sources "$sources" --output /guest-repack`])
+        --sources /sources --output /guest-repack`])
     .directory('/guest-repack')
 }
 
@@ -55,6 +67,7 @@ export async function guestImage(source: Directory, requestedArch: string): Prom
     .withEnvVariable('NIX_CONFIG', NIX_CONFIG)
     .withExec(['sh', '-ec', `image=$(nix build -L --no-link --print-out-paths .#packages.${arch}.${imagePackage})
       python=$(nix build -L --no-link --print-out-paths .#packages.${arch}.guest-image-report-python)
+      nix eval --raw .#packages.${arch}.guest-image-sources.index > /tmp/guest-components
       nix-store -qR --include-outputs $(nix path-info --derivation .#packages.${arch}.${imagePackage} .#packages.${arch}.guest-image-report-python) > /tmp/guest-build-closure
       xargs nix-store --check-validity --print-invalid < /tmp/guest-build-closure > /tmp/guest-build-invalid
       grep -vxF -f /tmp/guest-build-invalid /tmp/guest-build-closure > /tmp/guest-build-valid
@@ -74,6 +87,10 @@ limit = int(sys.argv[2])
 expected_base = int(sys.argv[3])
 expected_layers = int(sys.argv[4])
 base = image / 'base'
+sys.path.insert(0, '/src')
+from tools.ci.guest_licence_coverage import uncovered
+components = pathlib.Path('/tmp/guest-components').read_text().split()
+store_names = set()
 manifest = json.loads((base / 'manifest.json').read_text())
 layers = sorted((image / 'layers').iterdir())
 if len(manifest['packages']) != expected_base or len(layers) != expected_layers:
@@ -93,11 +110,15 @@ for directory in [base, *layers]:
                for path, details in json.loads(result.stdout).items()]
     if not members:
         raise SystemExit('empty guest closure')
+    store_names.update(member['storePath'].split('-', 1)[1] for member in members)
     report = json.loads((directory / 'size-report.json').read_text()) if directory == base else {
         'uncompressedBytes': entry['uncompressedBytes'], 'shippedBytes': entry['shippedBytes']}
     report['arch'] = manifest['arch']
     report['topContributors'] = sorted(members, key=lambda member: member['narBytes'], reverse=True)[:limit]
     (directory / 'size-report.json').write_text(json.dumps(report, sort_keys=True, indent=2) + '\\n')
+missing = uncovered(store_names, components)
+if missing:
+    raise SystemExit('no licence text collected for: ' + ', '.join(missing))
 PY`])
     .directory('/guest-image')
 }

@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / 'tools' / 'ci'))
 from tools.ci import guest_image_media as media
 from tools.ci import guest_image_pins
 from tools.ci.guest_image_registry import OCI_REPOSITORY
+from tools.ci.guest_licence_coverage import uncovered
 from verify_guest_release_index import verify
 
 
@@ -28,9 +29,6 @@ SOURCES_TAG = 'sources'
 SOURCES_FILE = 'gitvane-guest-sources.tar'
 COMPONENTS_FILE = 'components.txt'
 STORE_ENTRY = re.compile(r'^root/nix/store/[a-z0-9]{32}-([^/]+)$')
-VERSIONED = re.compile(r'-[0-9]')
-RECIPE_PREFIXES = ('gcc-wrapper-', 'binutils-wrapper-', 'expand-response-params', 'gitvane-')
-RUST_PREFIXES = ('rustc-', 'cargo-', 'rust-', 'clippy-', 'rustfmt-')
 HASH_CHUNK_BYTES = 1024 * 1024
 
 
@@ -117,17 +115,6 @@ def store_names(image):
     return {match.group(1) for match in map(STORE_ENTRY.match, listing.splitlines()) if match}
 
 
-def uncovered(names, components):
-    def covered(name):
-        return (name.startswith(RECIPE_PREFIXES) or name.startswith(RUST_PREFIXES)
-                or not VERSIONED.search(name)
-                or any(name == part or name.startswith(f'{part}-') for part in components))
-
-    if not names or not components:
-        raise ValueError('nothing to check for licence texts')
-    return sorted(name for name in names if not covered(name))
-
-
 def build_launcher(architecture, directory, notices):
     directory.mkdir(parents=True)
     subprocess.run([sys.executable, str(ROOT / 'nix' / 'guest-claude-layer.py'), architecture,
@@ -135,6 +122,8 @@ def build_launcher(architecture, directory, notices):
     shutil.rmtree(directory / 'root')
     manifest = json.loads((directory / 'manifest.json').read_text())
     size = manifest['uncompressedBytes']
+    if manifest['shippedBytes'] > size:
+        raise ValueError('the launcher layer is larger packed than unpacked, GitVane refuses that')
     report = {'arch': architecture, 'uncompressedBytes': size,
               'shippedBytes': manifest['shippedBytes'],
               'topContributors': [{'storePath': 'bin/claude', 'narBytes': size,
@@ -143,8 +132,15 @@ def build_launcher(architecture, directory, notices):
     return manifest
 
 
-def rewrite_base(path, launcher):
+def locked_revision(lock_text):
+    nodes = json.loads(lock_text)['nodes']
+    return nodes[nodes['root']['inputs']['nixpkgs']]['locked']['rev']
+
+
+def rewrite_base(path, launcher, revision):
     manifest = json.loads(path.read_text())
+    if manifest['nixpkgsRevision'] != revision:
+        raise ValueError('the sources are of another nixpkgs revision than the base image')
     entry = {key: value for key, value in launcher.items() if key != 'packages'}
     names = [layer['name'] for layer in manifest['layers']]
     if names.count(REBUILT_LAYER) != 1:
@@ -153,7 +149,7 @@ def rewrite_base(path, launcher):
     path.write_text(json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n')
 
 
-def repack(oras, pins_text, sources, output, destination, notices):
+def repack(oras, pins_text, sources, output, destination, notices, revision):
     repository, pins = read_present_pins(pins_text)
     if destination == repository:
         raise ValueError('the new package must differ from the present one')
@@ -169,7 +165,7 @@ def repack(oras, pins_text, sources, output, destination, notices):
             disk = 'rootfs.squashfs' if artifact == 'base' else 'layer.squashfs'
             missing.update(uncovered(store_names(work / artifact / disk), components))
         rewrite_base(work / 'base' / 'manifest.json',
-                     build_launcher(architecture, work / REBUILT_LAYER, notices))
+                     build_launcher(architecture, work / REBUILT_LAYER, notices), revision)
         for artifact in guest_image_pins.ARTIFACTS:
             directory = work / artifact
             types = media.BASE_TYPES if artifact == 'base' else media.LAYER_TYPES
@@ -207,7 +203,8 @@ def main():
         records, index = repack(
             Oras(os.environ.get(TOKEN_VARIABLE, '')), arguments.pins.read_text(),
             arguments.sources, arguments.output, OCI_REPOSITORY,
-            ROOT / 'docs' / 'guest-image-licenses.md')
+            ROOT / 'docs' / 'guest-image-licenses.md',
+            locked_revision((ROOT / 'flake.lock').read_text()))
         verify(records, index)
     except (OSError, KeyError, ValueError, subprocess.CalledProcessError) as error:
         raise SystemExit(f'guest image repack failed: {error}') from error

@@ -84,13 +84,16 @@ A layer holds only what the base image does not have.
 
 Every part of the image in the public package carries `licenses.tar.gz`: the
 licence and notice files of the components listed here, taken from their
-sources. `components.txt` inside it names them.
+sources, with the texts of the Rust crates built into Codex and ripgrep and of
+musl, which GitVane's guest programs link statically. `COMPONENTS` inside it
+names the components. A missing text stops the publishing run.
 
 The same package holds the artifact `sources`, file
 `gitvane-guest-sources.tar` (about 0.8 GB): the exact source archives and
 patches of the GPL and LGPL components, as the pinned nixpkgs revisions fetch
 them by hash, both nixpkgs trees, GitVane's `nix/` recipe and the same licence
-texts. It is what `nix/guest-image-sources.nix` builds.
+texts, and the sources of crates whose licence asks for them. It is what
+`nix/guest-image-sources.nix` builds.
 
 ```
 oras pull ghcr.io/exploshot/gitvane-guest:sources

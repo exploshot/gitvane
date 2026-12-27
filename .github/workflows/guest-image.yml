@@ -96,8 +96,77 @@ jobs:
         if: always()
         run: python3 tools/ci/tailnet_ci.py stop
 
+  sources:
+    runs-on: [arc-gitvane]
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    environment: ci
+    env:
+      DAGGER_BROKER_URL: ${{ secrets.DAGGER_BROKER_URL }}
+      DAGGER_PLATFORM: linux/amd64
+      DAGGER_VERSION: 0.21.12
+      DAGGER_SHA256_LINUX_AMD64: 1c8a2949b461c488506e5e668d6e3a0ff3b90ad588fb151f9a8fe77845bc9d7f
+      DAGGER_DOWNLOAD_RETRIES: 3
+      DAGGER_DOWNLOAD_RETRY_DELAY_SECONDS: 2
+      DAGGER_DOWNLOAD_TIMEOUT_SECONDS: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: true
+
+      - name: Join tailnet
+        env:
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-guest-sources-${{ github.run_id }}-${{ github.run_attempt }}"
+
+      - name: Install Dagger
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/dagger-tools"
+          mkdir -p "$tools"
+          archive="$RUNNER_TEMP/dagger.tar.gz"
+          curl --retry "$DAGGER_DOWNLOAD_RETRIES" --retry-delay "$DAGGER_DOWNLOAD_RETRY_DELAY_SECONDS" --retry-all-errors --max-time "$DAGGER_DOWNLOAD_TIMEOUT_SECONDS" -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          echo "$DAGGER_SHA256_LINUX_AMD64  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$tools" dagger
+          echo "$tools" >> "$GITHUB_PATH"
+          "$tools/dagger" version
+
+      - name: Prepare dagger-lease
+        env:
+          BROKER_TOKEN: ${{ secrets.DAGGER_BROKER_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$GITHUB_WORKSPACE/ci/dagger-lease" >> "$GITHUB_PATH"
+          umask 077
+          printf '%s' "$BROKER_TOKEN" > "$RUNNER_TEMP/dagger-broker-token"
+          echo "DAGGER_BROKER_TOKEN_FILE=$RUNNER_TEMP/dagger-broker-token" >> "$GITHUB_ENV"
+
+      - name: Collect licence texts and sources
+        env:
+          DAGGER_LEASE_WAIT: "600"
+        run: |
+          printf '%s\n' 'override DAGGER_RUN := python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --cache-slot=b --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/guest-sources.override.mk"' > "$RUNNER_TEMP/guest-sources.override.mk"
+          # exec: a cancelled step signals only this process, which then releases
+          # the engine lease.
+          exec dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}" --require -- make -f Makefile -f "$RUNNER_TEMP/guest-sources.override.mk" guest-image-sources DAGGER_RUN='python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --cache-slot=b --progress plain'
+
+      - name: Keep them for the publish job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: guest-sources
+          path: dist/guest-sources
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Leave tailnet
+        if: always()
+        run: python3 tools/ci/tailnet_ci.py stop
+
   publish:
-    needs: guest-image
+    needs: [guest-image, sources]
+    if: github.ref == 'refs/heads/main'
     runs-on: [arc-gitvane]
     timeout-minutes: 30
     outputs:
@@ -156,6 +225,12 @@ jobs:
           test "$(sha256sum "$RUNNER_TEMP/cosign" | cut -d ' ' -f1)" = "$COSIGN_SHA256"
           chmod 700 "$RUNNER_TEMP/oras" "$RUNNER_TEMP/cosign"
 
+      - name: Fetch licence texts and sources
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: guest-sources
+          path: dist/guest-sources
+
       - name: Publish and sign guest images
         env:
           GH_TOKEN: ${{ github.token }}
@@ -185,18 +260,21 @@ jobs:
               fi
               tag="$short_sha-$arch-$artifact"
               tags+=("$tag")
+              cp dist/guest-sources/licenses.tar.gz "$image/licenses.tar.gz"
               (
                 cd "$image"
                 if [ "$artifact" = base ]; then
                   "$RUNNER_TEMP/oras" push --oci-layout --image-spec v1.1 --artifact-type "$GUEST_ARTIFACT_TYPE" \
                     "$layout:$tag" "kernel:$GUEST_KERNEL_MEDIA_TYPE" \
                     "$disk:$media" "manifest.json:$GUEST_MANIFEST_MEDIA_TYPE" \
-                    "size-report.json:$GUEST_REPORT_MEDIA_TYPE"
+                    "size-report.json:$GUEST_REPORT_MEDIA_TYPE" \
+                    "licenses.tar.gz:$GUEST_LICENCE_MEDIA_TYPE"
                 else
                   "$RUNNER_TEMP/oras" push --oci-layout --image-spec v1.1 --artifact-type "$GUEST_ARTIFACT_TYPE" \
                     "$layout:$tag" "$disk:$media" \
                     "manifest.json:$GUEST_MANIFEST_MEDIA_TYPE" \
-                    "size-report.json:$GUEST_REPORT_MEDIA_TYPE"
+                    "size-report.json:$GUEST_REPORT_MEDIA_TYPE" \
+                    "licenses.tar.gz:$GUEST_LICENCE_MEDIA_TYPE"
                 fi
               )
               digest="$("$RUNNER_TEMP/oras" resolve --oci-layout "$layout:$tag")"
@@ -218,7 +296,14 @@ jobs:
             *) exit 1 ;;
           esac
           "$RUNNER_TEMP/oras" cp --from-oci-layout "$layout:$short_sha" "$repository"
-          references+=("$repository@$release_digest")
+          (
+            cd dist/guest-sources
+            "$RUNNER_TEMP/oras" push --oci-layout --image-spec v1.1 --artifact-type "$GUEST_SOURCES_ARTIFACT_TYPE" \
+              "$layout:sources" "gitvane-guest-sources.tar:$GUEST_SOURCES_MEDIA_TYPE"
+          )
+          sources_digest="$("$RUNNER_TEMP/oras" resolve --oci-layout "$layout:sources")"
+          "$RUNNER_TEMP/oras" cp --from-oci-layout "$layout:sources" "$repository:sources"
+          references+=("$repository@$release_digest" "$repository@$sources_digest")
           for reference in "${references[@]}"; do
             "$RUNNER_TEMP/oras" manifest fetch "$reference" > /dev/null
             "$RUNNER_TEMP/cosign" sign --yes "$reference"

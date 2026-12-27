@@ -14,6 +14,7 @@ from tools.ci import repack_guest_image as repack
 
 OLD = 'ghcr.io/owner/old'
 NEW = 'ghcr.io/owner/new'
+REVISION = 'locked'
 
 
 def sha(content):
@@ -35,7 +36,8 @@ class Registry:
         files = {name: f'{architecture} {artifact} {name}'.encode() for name in types}
         if artifact == 'base':
             layers = [{'name': name} for name in ('claude-code', 'codex')]
-            files['manifest.json'] = json.dumps({'arch': architecture, 'layers': layers}).encode()
+            files['manifest.json'] = json.dumps(
+                {'arch': architecture, 'layers': layers, 'nixpkgsRevision': REVISION}).encode()
         for content in files.values():
             self.contents[sha(content)] = content
         document = json.dumps({'layers': [
@@ -71,7 +73,8 @@ def launcher(architecture, directory, notices):
 
 
 class RepackGuestImageTest(unittest.TestCase):
-    def run_repack(self, registry, names=frozenset({'glibc-2.42'}), components='glibc-2.42\n'):
+    def run_repack(self, registry, names=frozenset({'glibc-2.42'}), components='glibc-2.42\nmusl-1.2\n',
+                   revision=REVISION):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
             sources = root / 'sources'
@@ -81,7 +84,7 @@ class RepackGuestImageTest(unittest.TestCase):
             (sources / repack.SOURCES_FILE).write_bytes(b'sources')
             with patch.object(repack, 'store_names', return_value=set(names)), \
                     patch.object(repack, 'build_launcher', launcher):
-                repack.repack(registry, ''.join(registry.pins), sources, root / 'out', NEW, root)
+                repack.repack(registry, ''.join(registry.pins), sources, root / 'out', NEW, root, revision)
             return (root / 'out' / 'guest_image_pins.txt').read_text()
 
     def test_only_the_named_artifacts_leave_the_old_package(self):
@@ -112,6 +115,14 @@ class RepackGuestImageTest(unittest.TestCase):
     def test_a_package_without_a_licence_text_stops_the_repack(self):
         with self.assertRaisesRegex(ValueError, 'zlib-1.3'):
             self.run_repack(Registry(), names={'glibc-2.42-bin', 'zlib-1.3', 'guest-egress.py'})
+
+    def test_the_static_library_of_the_guest_programs_needs_its_text(self):
+        with self.assertRaisesRegex(ValueError, 'musl'):
+            self.run_repack(Registry(), components='glibc-2.42\n')
+
+    def test_sources_of_another_nixpkgs_revision_stop_the_repack(self):
+        with self.assertRaisesRegex(ValueError, 'another nixpkgs revision'):
+            self.run_repack(Registry(), revision='moved')
 
 
 if __name__ == '__main__':

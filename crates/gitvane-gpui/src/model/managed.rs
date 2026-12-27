@@ -37,6 +37,9 @@ use crate::model::{CommandKind, CommandReport, KeyText};
 use crate::system_notifications::Availability;
 use crate::theme;
 
+pub const GUEST_IMAGE_LICENCES_URL: &str =
+    "https://github.com/exploshot/gitvane/blob/main/docs/guest-image-licenses.md";
+
 const TOKEN_EXPIRY_WARNING_DAYS: i64 = 7;
 const TRACKER_ROW_PREFIX: &str = "tracker:";
 

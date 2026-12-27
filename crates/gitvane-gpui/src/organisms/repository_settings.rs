@@ -12,7 +12,7 @@ use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, action_click, action_press, action_press_if, back_action,
-    badge, button, muted_text, press, pressable, section_title, text_action, toggle,
+    badge, button, muted_text, press, section_title, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -32,7 +32,7 @@ use crate::molecules::{
     setting_row_frame, settings_group, settings_groups, settings_row_frame,
 };
 use crate::organisms::{
-    SettingsPageHeader, discard_confirmation, scrim_modal, settings_nav_group, settings_page,
+    SettingsPageHeader, discard_confirmation, scrim_modal, settings_nav_list, settings_page,
     settings_shell, settings_tree_frame, settings_tree_row, tracker_empty_line,
 };
 use crate::theme;
@@ -40,20 +40,18 @@ use crate::theme;
 pub type RepositorySettingsHandler = ActionHandler<RepositorySettingsAction>;
 
 fn tree(active: RepositorySettingsTab, on_action: &RepositorySettingsHandler) -> Div {
-    settings_tree_frame().child(settings_nav_group(
-        copy::REPO_SETTINGS_NAV_CAPTION,
-        RepositorySettingsTab::ALL.map(|tab| {
-            let id = repo_settings_tab_id(tab.slug());
-            let selector = id.to_string();
-            pressable(
-                settings_tree_row(tab.label(), active == tab, None)
-                    .debug_selector(move || selector),
-                id,
-                action_press(on_action, RepositorySettingsAction::Select(tab)),
-            )
-            .into_any_element()
-        }),
-    ))
+    let rows = RepositorySettingsTab::ALL.map(|tab| {
+        let row = settings_tree_row(
+            repo_settings_tab_id(tab.slug()),
+            tab.label(),
+            active == tab,
+            None,
+            action_press(on_action, RepositorySettingsAction::Select(tab)),
+        );
+        (active == tab, row.into_any_element())
+    });
+    settings_tree_frame()
+        .child(settings_nav_list([(copy::REPO_SETTINGS_NAV_CAPTION, rows.into_iter().collect())]))
 }
 
 fn row(index: usize, entry: &RepositorySettingsRow, on_action: &RepositorySettingsHandler) -> Div {

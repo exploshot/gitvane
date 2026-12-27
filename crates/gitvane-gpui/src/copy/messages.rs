@@ -6,6 +6,7 @@ pub const TOAST_DISMISS: &str = "Dismiss notification";
 pub const TOAST_DETAILS: &str = "Technical details";
 pub const REASON_IN_DETAILS: &str = "GitVane could not do this. The technical details say why.";
 pub const OPEN_SIGN_ON_PAGE: &str = "Open sign-on page";
+pub const OPEN_WORK_FOLDER_SETTING: &str = "Open setting";
 pub const GUEST_IMAGE_REFUSED: &str =
     "GitHub's package store refused to hand out GitVane's guest image; try again later.";
 pub const GUEST_IMAGE_UNREACHABLE: &str =

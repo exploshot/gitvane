@@ -1,5 +1,3 @@
-#[cfg(target_os = "macos")]
-use std::ffi::CStr;
 use std::fs::{File, Metadata};
 use std::io::{Read, Seek, SeekFrom, Write};
 #[cfg(target_os = "macos")]
@@ -20,6 +18,11 @@ use shared_errors::{
 use store::guest_layer_cache::{GUEST_DISK_FILE_MODE, guest_disk_is_read_only};
 use store::{AgentEnvironmentCache, SelectedAgentEnvironmentSnapshot};
 
+#[cfg(target_os = "macos")]
+const BACKUP_EXCLUSION_ATTRIBUTE: &str = "com.apple.metadata:com_apple_backup_excludeItem";
+#[cfg(target_os = "macos")]
+const BACKUP_EXCLUSION_VALUE: &[u8] = b"bplist00_\x10\x11com.apple.backupd\x08\0\0\0\0\0\0\x01\x01\
+\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x1c";
 const DIRECTORY_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 const READ_FLAGS: OFlags =
@@ -63,23 +66,6 @@ pub struct ScratchRoot {
 impl ScratchRoot {
     pub(crate) fn path(&self) -> &Path {
         &self.path
-    }
-
-    pub fn device(&self) -> Result<u64> {
-        Ok(self.directory.metadata().map_err(|_| failed(MicroVmStage::Preflight))?.dev())
-    }
-
-    #[cfg(target_os = "macos")]
-    pub fn mounted_device(&self) -> Result<String> {
-        let mut stats = std::mem::MaybeUninit::<libc::statfs>::uninit();
-        if unsafe { libc::fstatfs(self.directory.as_raw_fd(), stats.as_mut_ptr()) } != 0 {
-            return Err(failed(MicroVmStage::Preflight));
-        }
-        let stats = unsafe { stats.assume_init() };
-        let bytes = stats.f_mntfromname.map(|byte| byte as u8);
-        let device =
-            CStr::from_bytes_until_nul(&bytes).map_err(|_| failed(MicroVmStage::Preflight))?;
-        device.to_str().map(str::to_owned).map_err(|_| failed(MicroVmStage::Preflight))
     }
 
     pub fn new(path: PathBuf) -> Result<Self> {
@@ -313,7 +299,11 @@ impl ScratchLayer {
             .checked_mul(space.f_frsize)
             .ok_or_else(|| refused(MicroVmStage::Preflight, MicroVmRefusal::DiskLimit))?;
         if quota.0 > available {
-            return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::DiskLimit));
+            let short = MicroVmRefusal::ScratchSpaceShort {
+                required_bytes: quota.0,
+                available_bytes: available,
+            };
+            return Err(refused(MicroVmStage::Preflight, short));
         }
         mkdirat(
             root.directory.as_ref(),
@@ -556,6 +546,14 @@ fn initialize(
     );
     fchmod(&directory, Mode::from_raw_mode(DIRECTORY_MODE as _))
         .map_err(|_| failed(MicroVmStage::Preflight))?;
+    #[cfg(target_os = "macos")]
+    rustix::fs::fsetxattr(
+        &directory,
+        BACKUP_EXCLUSION_ATTRIBUTE,
+        BACKUP_EXCLUSION_VALUE,
+        rustix::fs::XattrFlags::empty(),
+    )
+    .map_err(|_| failed(MicroVmStage::Preflight))?;
     let identity = directory.metadata().map_err(|_| failed(MicroVmStage::Preflight))?;
     let mut marker = File::from(
         openat(&directory, MARKER_NAME, CREATE_FLAGS, Mode::from_raw_mode(FILE_MODE as _))

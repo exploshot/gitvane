@@ -176,14 +176,12 @@ pub enum MicroVmRefusal {
     HypervisorUnavailable,
     SysctlFailed { errno: Option<i32> },
     InvalidSysctlSize { expected: usize, actual: usize },
-    InvalidPropertyList,
-    MissingPropertyListKey,
     MissingSidecar,
     SidecarDigestMismatch,
     UserNamespaceDenied,
     UnsafeWorktree,
-    ScratchRootMissing,
     ScratchRootInvalid,
+    ScratchSpaceShort { required_bytes: u64, available_bytes: u64 },
     ShareMountMismatch,
     InsufficientIsolation,
     SocketPathTooLong,
@@ -374,6 +372,8 @@ impl fmt::Display for GuestImageProbeFailure {
     }
 }
 
+const BYTES_PER_MEGABYTE: u64 = 1_000_000;
+
 impl fmt::Display for MicroVmRefusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -418,14 +418,21 @@ impl fmt::Display for MicroVmRefusal {
             Self::InvalidSysctlSize { expected, actual } => {
                 write!(formatter, "sysctl value size: expected {expected}, received {actual}")
             }
-            Self::InvalidPropertyList => formatter.write_str("invalid disk property list"),
-            Self::MissingPropertyListKey => formatter.write_str("disk property list key missing"),
             Self::MissingSidecar => formatter.write_str("sidecar unavailable"),
             Self::SidecarDigestMismatch => formatter.write_str("sidecar digest mismatch"),
             Self::UserNamespaceDenied => formatter.write_str("user namespace denied"),
             Self::UnsafeWorktree => formatter.write_str("unsafe worktree"),
-            Self::ScratchRootMissing => formatter.write_str("micro VM scratch root not configured"),
-            Self::ScratchRootInvalid => formatter.write_str("micro VM scratch root invalid"),
+            Self::ScratchRootInvalid => formatter.write_str(
+                "the working folder for virtual machines cannot be used, choose a folder of \
+                 your own that only you can open, on a connected disk",
+            ),
+            Self::ScratchSpaceShort { required_bytes, available_bytes } => write!(
+                formatter,
+                "not enough free space in the working folder for virtual machines: \
+                 {} MB needed, {} MB free",
+                required_bytes.div_ceil(BYTES_PER_MEGABYTE),
+                available_bytes / BYTES_PER_MEGABYTE
+            ),
             Self::ShareMountMismatch => {
                 formatter.write_str("share mount does not match held worktree")
             }

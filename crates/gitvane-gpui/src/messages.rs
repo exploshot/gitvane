@@ -34,6 +34,8 @@ use crate::model::{
 use crate::molecules::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 use crate::theme;
 
+gpui::actions!(gitvane, [OpenSandboxingSettings]);
+
 const CLIPBOARD_GROUP: &str = "clipboard";
 const TOAST_GROUP: &str = "toast";
 const AUTOMATIC_FETCH_GROUP: &str = "automatic-fetch";
@@ -223,12 +225,18 @@ fn plain_line(text: &str) -> String {
     middle_ellipsis(&redact_tool_text_credentials(&line), theme::MESSAGE_NOTE_CHARS)
 }
 
-fn sign_on_action(error: &Error) -> Option<ToastAction> {
+fn remedy_action(error: &Error) -> Option<ToastAction> {
     match root_cause(error) {
         Error::ProviderSignOnRequired { url: Some(url), .. } => {
             let url = url.clone();
             Some(ToastAction::new(copy::OPEN_SIGN_ON_PAGE, move |_, cx| cx.open_url(&url)))
         }
+        Error::MicroVmRefused {
+            reason: MicroVmRefusal::ScratchRootInvalid | MicroVmRefusal::ScratchSpaceShort { .. },
+            ..
+        } => Some(ToastAction::new(copy::OPEN_WORK_FOLDER_SETTING, |window, cx| {
+            window.dispatch_action(Box::new(OpenSandboxingSettings), cx)
+        })),
         _ => None,
     }
 }
@@ -818,9 +826,9 @@ impl MessageCentre {
             self.push_keychain(*reason, cx);
         } else if !is_superseded(error) {
             let detail = failure_detail(error);
-            let action = match (sign_on_action(error), action) {
-                (Some(sign_on), Some(action)) => Some(sign_on.beside(action)),
-                (sign_on, action) => sign_on.or(action),
+            let action = match (remedy_action(error), action) {
+                (Some(remedy), Some(action)) => Some(remedy.beside(action)),
+                (remedy, action) => remedy.or(action),
             };
             self.push_noted(summary, &failure_note(error), &detail, action, cx);
         }

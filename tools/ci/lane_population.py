@@ -245,7 +245,7 @@ MACOS_NAME_DIGESTS = {
     'agents': 'e69844e434285e6fbdb70a62f99381952e1a688053d829303687317d7c03454d',
     'shared-types': '3f73ee227b271d1869f443908d837067a17a16f1330af3f2db706040f1616b23',
     'gitvane-cli': '5ac372fe11a64ed606ec80e9afaf83714fcff00b7ff0b691f3529c66ac7c2a69',
-    'workspace-runtime': '92a34162475621f60c37703bb4726aeecc0efac7661b8087b0bdccf6fc23ff13',
+    'workspace-runtime': '93ea49929e9d69c0284a0076b713838e125f02ee0641dfa1be3a12697030d163',
 }
 FILTERED_TESTS = {
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 475),

@@ -305,6 +305,9 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 this.run_action(PaletteAction::Settings, cx)
             }))
+            .on_action(cx.listener(|this, _: &crate::messages::OpenSandboxingSettings, _, cx| {
+                this.open_settings(SettingsDestination::Category(SettingCategory::Sandboxing), cx)
+            }))
             .on_action(cx.listener(|this, _: &ShowRepository, _, cx| {
                 this.run_action(PaletteAction::Repository, cx)
             }))

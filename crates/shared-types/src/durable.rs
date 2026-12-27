@@ -691,7 +691,7 @@ pub fn scratch_root_shape_valid(raw: &str) -> bool {
         })
 }
 
-const INVALID_SCRATCH_ROOT: &str = "micro VM scratch root must be a bounded absolute path";
+const INVALID_SCRATCH_ROOT: &str = "the working folder for virtual machines must be a full path";
 const INVALID_AGENT_LIMITS: &str = "agent settings exceed runtime limits";
 const ANTIGRAVITY_NEEDS_CHOICE: &str = "Antigravity runs only where you choose it for a run";
 const INVALID_WORKTREE_SETTINGS: &str = "invalid worktree settings";

@@ -128,7 +128,7 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
 }
 
 #[cfg(target_os = "macos")]
-fn scratch_refusal_case(setting: Option<&std::ffi::OsStr>, expected: MicroVmRefusal) {
+fn scratch_refusal_case(setting: Option<&std::ffi::OsStr>, expected: Option<MicroVmRefusal>) {
     const CHILD: &str = "GITVANE_RESTORED_SCRATCH_CHILD";
     const SETTING: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
     let mut command = git_fixtures::test_process(&git_fixtures::this_test());
@@ -148,17 +148,20 @@ fn scratch_refusal_case(setting: Option<&std::ffi::OsStr>, expected: MicroVmRefu
 
 #[cfg(target_os = "macos")]
 #[test]
-fn mac_bundle_refuses_system_volume_scratch_without_external_setting() {
+fn mac_bundle_uses_its_own_private_folder_without_a_setting() {
+    use std::os::unix::fs::PermissionsExt;
     const CHILD: &str = "GITVANE_RESTORED_SCRATCH_CHILD";
     if let Some(expected) = std::env::var_os(CHILD) {
         let root = tempfile::tempdir().expect("app data");
-        let actual = workspace_runtime::agent_run_microvm::scratch_root_refusal(root.path())
-            .expect("scratch preflight")
-            .expect("scratch refusal");
+        let app_data = root.path().canonicalize().expect("canonical app data");
+        let actual = workspace_runtime::agent_run_microvm::scratch_root_refusal(&app_data)
+            .expect("scratch preflight");
         assert_eq!(std::ffi::OsString::from(format!("{actual:?}")), expected);
+        let own = fs::metadata(app_data.join("microvm-scratch")).expect("own folder");
+        assert_eq!(own.permissions().mode() & 0o777, 0o700);
         return;
     }
-    scratch_refusal_case(None, MicroVmRefusal::ScratchRootMissing);
+    scratch_refusal_case(None, None);
 }
 
 #[cfg(target_os = "macos")]
@@ -172,13 +175,16 @@ fn bundle_refuses_an_unsafe_scratch_root() {
     fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).expect("private mode");
     let linked = root.path().join("linked");
     std::os::unix::fs::symlink(&private, &linked).expect("linked scratch");
+    let open = private.with_file_name("open");
+    fs::create_dir(&open).expect("open root");
+    fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).expect("open mode");
     let cases = [
-        private.into_os_string(),
+        open.into_os_string(),
         linked.into_os_string(),
         std::ffi::OsString::from("relative"),
         std::ffi::OsString::from(format!("/{}", "a".repeat(MAX_PATH_BYTES))),
     ];
     for setting in cases {
-        scratch_refusal_case(Some(&setting), MicroVmRefusal::ScratchRootInvalid);
+        scratch_refusal_case(Some(&setting), Some(MicroVmRefusal::ScratchRootInvalid));
     }
 }

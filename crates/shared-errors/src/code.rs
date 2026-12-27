@@ -302,7 +302,6 @@ define_error_codes! {
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::GuestBaseViewInUse, .. } => "microvm_guest_base_view_in_use", Busy,
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::EgressSocketStalled, .. } => "microvm_egress_socket_stalled", Refused,
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::EgressDnsTimedOut, .. } => "microvm_egress_dns_timed_out", Unavailable,
-    Error::MicroVmRefused { reason: crate::MicroVmRefusal::ScratchRootMissing, .. } => "microvm_scratch_root_missing", Unavailable,
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::ScratchRootInvalid, .. } => "microvm_scratch_root_invalid", InvalidInput,
     Error::MicroVmRefused { .. } => "microvm_refused", Refused,
     Error::MicroVmHostRejected { .. } => "microvm_host_rejected", Refused,

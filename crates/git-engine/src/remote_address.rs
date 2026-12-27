@@ -1,4 +1,13 @@
+use shared_errors::Error;
+
 use crate::remote_guard::{is_scp_like_remote_url, url_without_userinfo};
+
+const QUERY_SEPARATOR: char = '?';
+const FRAGMENT_SEPARATOR: char = '#';
+const UNSAFE_REMOTE_ADDRESS: &str =
+    "a remote address cannot begin with '-' or hold control characters";
+const REMOTE_ADDRESS_HOLDS_PASSWORD: &str =
+    "the remote address holds a password; use a connected account, a user name alone is fine";
 
 const SCHEME_SEPARATOR: &str = "://";
 const SCP_SEPARATOR: char = ':';
@@ -66,4 +75,32 @@ pub(crate) fn displayed_url(url: &str) -> String {
     } else {
         url_without_userinfo(url)
     }
+}
+
+pub(crate) fn validated_remote_url(url: &str) -> Result<(), Error> {
+    let refusal = if url.starts_with(OPTION_PREFIX) || url.chars().any(char::is_control) {
+        UNSAFE_REMOTE_ADDRESS
+    } else if holds_password(url) {
+        REMOTE_ADDRESS_HOLDS_PASSWORD
+    } else {
+        return Ok(());
+    };
+    Err(Error::Validation { reason: refusal.to_owned() })
+}
+
+fn holds_password(url: &str) -> bool {
+    let userinfo = match url.split_once(SCHEME_SEPARATOR) {
+        Some((_, rest)) => rest
+            .split([PATH_SEPARATOR, QUERY_SEPARATOR, FRAGMENT_SEPARATOR])
+            .next()
+            .and_then(|authority| authority.rsplit_once(LOGIN_SEPARATOR))
+            .map(|(userinfo, _)| userinfo),
+        None => url
+            .split(PATH_SEPARATOR)
+            .next()
+            .and_then(|head| head.split_once(LOGIN_SEPARATOR))
+            .filter(|(_, host)| host.contains(SCP_SEPARATOR))
+            .map(|(userinfo, _)| userinfo),
+    };
+    userinfo.is_some_and(|userinfo| userinfo.contains(SCP_SEPARATOR))
 }

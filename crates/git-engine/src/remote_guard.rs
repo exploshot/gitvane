@@ -19,14 +19,6 @@ const REFSPEC_SEPARATOR: char = ':';
 const SCP_SEPARATOR: char = ':';
 const PATH_SEPARATOR: char = '/';
 const WINDOWS_PATH_SEPARATOR: char = '\\';
-const OPTION_PREFIX: char = '-';
-const QUERY_SEPARATOR: char = '?';
-const FRAGMENT_SEPARATOR: char = '#';
-const USERINFO_END: char = '@';
-const UNSAFE_REMOTE_ADDRESS: &str =
-    "a remote address cannot begin with '-' or hold control characters";
-const REMOTE_ADDRESS_HOLDS_PASSWORD: &str =
-    "the remote address holds a password; use a connected account, a user name alone is fine";
 const REFSPEC_GLOB_SUFFIX: &str = "/*";
 const REFSPEC_GLOB_PROBE_LEAF: &str = "probe";
 const CONTROL_REPLACEMENT: char = ' ';
@@ -318,34 +310,6 @@ pub fn url_without_userinfo(url: &str) -> String {
             _ => url.to_string(),
         },
     }
-}
-
-pub(crate) fn validated_remote_url(url: &str) -> Result<(), Error> {
-    let refusal = if url.starts_with(OPTION_PREFIX) || url.chars().any(char::is_control) {
-        UNSAFE_REMOTE_ADDRESS
-    } else if holds_password(url) {
-        REMOTE_ADDRESS_HOLDS_PASSWORD
-    } else {
-        return Ok(());
-    };
-    Err(Error::Validation { reason: refusal.to_owned() })
-}
-
-fn holds_password(url: &str) -> bool {
-    let userinfo = match url.split_once(SCHEME_SEPARATOR) {
-        Some((_, rest)) => rest
-            .split([PATH_SEPARATOR, QUERY_SEPARATOR, FRAGMENT_SEPARATOR])
-            .next()
-            .and_then(|authority| authority.rsplit_once(USERINFO_END))
-            .map(|(userinfo, _)| userinfo),
-        None => url
-            .split(PATH_SEPARATOR)
-            .next()
-            .and_then(|head| head.split_once(USERINFO_END))
-            .filter(|(_, host)| host.contains(SCP_SEPARATOR))
-            .map(|(userinfo, _)| userinfo),
-    };
-    userinfo.is_some_and(|userinfo| userinfo.contains(SCP_SEPARATOR))
 }
 
 pub fn is_scp_like_remote_url(url: &str) -> bool {

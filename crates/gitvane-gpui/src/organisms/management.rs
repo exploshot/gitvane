@@ -31,10 +31,10 @@ use crate::model::{
 use crate::molecules::{
     PickerRow, action_cells, action_row, empty_state, field_row, option_row, picker_dropdown,
 };
+use crate::organisms::modal_overlay::{FormDialog, form_dialog};
 use crate::organisms::{
-    FormDialog, ModalSections, ModalShell, form_dialog, labelled_confirmation, modal_bar,
-    modal_footer, modal_shell, modal_title_bar, scrim_modal, settings_tree_frame,
-    settings_tree_row,
+    ModalSections, ModalShell, labelled_confirmation, modal_bar, modal_footer, modal_shell,
+    modal_title_bar, scrim_modal, settings_tree_frame, settings_tree_row,
 };
 use crate::theme::{self, ThemeStyle};
 

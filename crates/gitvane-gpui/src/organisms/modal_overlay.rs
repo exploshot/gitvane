@@ -32,7 +32,10 @@ impl RenderOnce for TrappedCard {
         let focus = window.use_keyed_state(SCRIM_MODAL_FOCUS_ID, cx, |window, cx| {
             let mut focus = DialogFocus::new(cx);
             focus.follow(true, window, cx);
-            cx.on_release_in(window, |focus, window, cx| focus.follow(false, window, cx)).detach();
+            cx.on_release_in(window, |focus: &mut DialogFocus, window, cx| {
+                focus.follow(false, window, cx);
+            })
+            .detach();
             focus
         });
         modal_frame(self.0).trap_focus(&focus.read(cx).trap)

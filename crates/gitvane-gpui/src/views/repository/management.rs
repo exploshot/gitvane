@@ -806,7 +806,7 @@ impl RepositoryView {
         });
         let dialog = self.management_dialog(&handler, cx);
         page.body = page.body.children(confirmation).children(dialog);
-        let creating = self.worktrees_modal.model.create().is_some();
+        let creating = self.worktrees_modal.creating();
         let confirming = self.management.confirmation(&data.stashes).is_some();
         let worktrees = Self::bind(&cx.entity(), Self::worktree_modal_action);
         let escape = if confirming {

@@ -64,12 +64,19 @@ pub const REPEAT_SUFFIX: &str = "×";
 pub const TOAST_UNAVAILABLE: &str = "The notification is no longer available.";
 pub const COPY_UNAVAILABLE: &str = "The message is no longer available to copy.";
 
-pub fn automatic_fetch_paused(repository: &str, remote: &str, reason: Option<&str>) -> String {
+pub fn automatic_fetch_paused(
+    repository: &str,
+    remote: &str,
+    reason: Option<&str>,
+    hand_fetch_helps: bool,
+) -> String {
     let reason = reason.map(|reason| format!(": {reason}")).into_iter().collect::<String>();
-    format!(
-        "Automatic fetch paused for {repository} / {remote}{reason}. Fetch this remote by hand to \
-         continue."
-    )
+    let next_step = if hand_fetch_helps {
+        "Fetch this remote by hand to continue."
+    } else {
+        "Open the technical details and check the host key as described there."
+    };
+    format!("Automatic fetch paused for {repository} / {remote}{reason}. {next_step}")
 }
 
 pub const FETCH_NOW: &str = "Fetch now";

@@ -5,6 +5,7 @@ use shared_errors::{AutomaticFetchQuestion, AutomaticFetchRefusal, Error};
 use shared_types::automatic_fetch::AutomaticFetchChoice;
 
 use super::RepositoryView;
+use super::operations::push_note;
 use crate::copy;
 use crate::jobs::is_superseded;
 use crate::messages::{
@@ -37,7 +38,12 @@ impl FetchRemote {
             }),
             _ => {
                 let (reason, hand_fetch_helps) = automatic_fetch_pause(error);
-                let summary = copy::automatic_fetch_paused(&repository, &self.remote, reason);
+                let summary = copy::automatic_fetch_paused(
+                    &repository,
+                    &self.remote,
+                    reason,
+                    hand_fetch_helps,
+                );
                 let retry = hand_fetch_helps.then(|| self.fetch_now());
                 let detail = Some(error.to_string());
                 self.messages.update(cx, |messages, cx| {
@@ -50,9 +56,12 @@ impl FetchRemote {
 
     fn fetch_now(&self) -> ToastAction {
         let (view, remote) = (self.view.clone(), self.remote.clone());
+        let messages = self.messages.clone();
         ToastAction::new(copy::FETCH_NOW, move |_, cx| {
-            if let Some(view) = view.upgrade() {
-                view.update(cx, |view, cx| view.fetch_remotes(vec![remote.clone()], cx));
+            let names = vec![remote.clone()];
+            if view.update(cx, |view, cx| view.fetch_remotes(names, cx)).is_err() {
+                let messages = messages.clone();
+                cx.defer(move |cx| push_note(&messages, copy::RETRY_UNAVAILABLE, None, cx));
             }
         })
     }

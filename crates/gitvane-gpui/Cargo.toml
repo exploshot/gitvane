@@ -64,6 +64,9 @@ objc2 = { workspace = true }
 objc2-foundation = { workspace = true, features = ["NSBundle", "NSError", "NSString"] }
 objc2-user-notifications = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { workspace = true }
+
 [dev-dependencies]
 test-support = { workspace = true }
 providers-remote = { workspace = true }

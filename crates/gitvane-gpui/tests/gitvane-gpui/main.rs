@@ -289,6 +289,9 @@ mod worktree_inspection;
 mod worktree_overlap;
 #[path = "../written_markdown.rs"]
 mod written_markdown;
+#[cfg(target_os = "linux")]
+#[path = "../zbus_header.rs"]
+mod zbus_header;
 
 #[path = "../status_bar.rs"]
 mod status_bar;

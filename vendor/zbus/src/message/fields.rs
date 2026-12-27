@@ -5,9 +5,21 @@ use serde::{
 };
 use std::{borrow::Cow, num::NonZeroU32};
 use zbus_names::{BusName, ErrorName, InterfaceName, MemberName, UniqueName};
-use zvariant::{ObjectPath, Signature, Type, Value};
+use zvariant::{Endian, ObjectPath, Signature, Type, Value, serialized::Format};
 
-use crate::message::{FieldCode, Header, Message};
+use crate::message::{FieldCode, Header, Message, header::PRIMARY_HEADER_SIZE};
+
+const INVALID: u8 = FieldCode::Invalid as u8;
+const PATH: u8 = FieldCode::Path as u8;
+const INTERFACE: u8 = FieldCode::Interface as u8;
+const MEMBER: u8 = FieldCode::Member as u8;
+const ERROR_NAME: u8 = FieldCode::ErrorName as u8;
+const REPLY_SERIAL: u8 = FieldCode::ReplySerial as u8;
+const DESTINATION: u8 = FieldCode::Destination as u8;
+const SENDER: u8 = FieldCode::Sender as u8;
+const SIGNATURE: u8 = FieldCode::Signature as u8;
+const UNIX_FDS: u8 = FieldCode::UnixFDs as u8;
+const MAX_DEPTH: u8 = 64;
 
 /// A collection of [`Field`] instances.
 ///
@@ -26,10 +38,183 @@ pub(crate) struct Fields<'f> {
     pub unix_fds: Option<u32>,
 }
 
-impl Fields<'_> {
+impl<'f> Fields<'f> {
     /// Create an empty collection of fields.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Read the fields of the header in `message`, skipping those with unknown codes.
+    pub(crate) fn parse(message: &'f [u8], endian: Endian) -> crate::Result<Self> {
+        let mut cursor = Cursor {
+            bytes: message,
+            at: PRIMARY_HEADER_SIZE,
+            endian,
+        };
+        let len = cursor.u32()? as usize;
+        let end = cursor
+            .at
+            .checked_add(len)
+            .ok_or(crate::Error::InvalidField)?;
+        cursor.bytes = message.get(..end).ok_or(crate::Error::InvalidField)?;
+
+        let mut fields = Self::new();
+        while cursor.at < end {
+            cursor.padding(8)?;
+            match cursor.byte()? {
+                INVALID => return Err(crate::Error::InvalidField),
+                code @ PATH..=UNIX_FDS => fields.read_known(code, &mut cursor)?,
+                // The variant is in the array of the fields, and in the structure of its field.
+                _ => cursor.skip_variant(2)?,
+            }
+        }
+
+        Ok(fields)
+    }
+
+    fn read_known(&mut self, code: u8, cursor: &mut Cursor<'f>) -> crate::Result<()> {
+        match (code, cursor.signature()?) {
+            (PATH, b"o") => self.path = Some(ObjectPath::try_from(cursor.string()?)?),
+            (INTERFACE, b"s") => self.interface = Some(cursor.string()?.try_into()?),
+            (MEMBER, b"s") => self.member = Some(cursor.string()?.try_into()?),
+            (ERROR_NAME, b"s") => self.error_name = Some(cursor.string()?.try_into()?),
+            (REPLY_SERIAL, b"u") => {
+                let serial = NonZeroU32::new(cursor.u32()?).ok_or(crate::Error::InvalidField)?;
+                self.reply_serial = Some(serial);
+            }
+            (DESTINATION, b"s") => self.destination = Some(cursor.string()?.try_into()?),
+            (SENDER, b"s") => self.sender = Some(cursor.string()?.try_into()?),
+            (SIGNATURE, b"g") => {
+                let signature = Signature::from_bytes(cursor.signature()?)
+                    .map_err(|_| crate::Error::InvalidField)?;
+                self.signature = Cow::Owned(signature);
+            }
+            (UNIX_FDS, b"u") => self.unix_fds = Some(cursor.u32()?),
+            _ => return Err(crate::Error::InvalidField),
+        }
+
+        Ok(())
+    }
+}
+
+struct Cursor<'m> {
+    bytes: &'m [u8],
+    at: usize,
+    endian: Endian,
+}
+
+impl<'m> Cursor<'m> {
+    fn take(&mut self, len: usize) -> crate::Result<&'m [u8]> {
+        let end = self.at.checked_add(len).ok_or(crate::Error::InvalidField)?;
+        let taken = self
+            .bytes
+            .get(self.at..end)
+            .ok_or(crate::Error::InvalidField)?;
+        self.at = end;
+
+        Ok(taken)
+    }
+
+    fn byte(&mut self) -> crate::Result<u8> {
+        let byte = self.bytes.get(self.at).ok_or(crate::Error::InvalidField)?;
+        self.at += 1;
+
+        Ok(*byte)
+    }
+
+    fn u32(&mut self) -> crate::Result<u32> {
+        let bytes: [u8; 4] = self
+            .take(4)?
+            .try_into()
+            .map_err(|_| crate::Error::InvalidField)?;
+
+        Ok(match self.endian {
+            Endian::Little => u32::from_le_bytes(bytes),
+            Endian::Big => u32::from_be_bytes(bytes),
+        })
+    }
+
+    fn padding(&mut self, alignment: usize) -> crate::Result<()> {
+        let len = self.at.wrapping_neg() % alignment;
+        if self.take(len)?.iter().any(|byte| *byte != 0) {
+            return Err(crate::Error::InvalidField);
+        }
+
+        Ok(())
+    }
+
+    fn nul_terminated(&mut self, len: usize) -> crate::Result<&'m [u8]> {
+        let bytes = self.take(len)?;
+        if self.byte()? != 0 {
+            return Err(crate::Error::InvalidField);
+        }
+
+        Ok(bytes)
+    }
+
+    fn signature(&mut self) -> crate::Result<&'m [u8]> {
+        let len = self.byte()?;
+
+        self.nul_terminated(len.into())
+    }
+
+    fn string(&mut self) -> crate::Result<&'m str> {
+        let len = self.u32()? as usize;
+
+        std::str::from_utf8(self.nul_terminated(len)?).map_err(|_| crate::Error::InvalidField)
+    }
+
+    /// Skip a variant in `depth` containers: the signature of its value, then the value.
+    fn skip_variant(&mut self, depth: u8) -> crate::Result<()> {
+        let bytes = self.signature()?;
+        let signature = Signature::from_bytes(bytes).map_err(|_| crate::Error::InvalidField)?;
+        if bytes.is_empty() || signature.contains_maybe() {
+            return Err(crate::Error::InvalidField);
+        }
+
+        self.skip_value(&signature, depth + 1)
+    }
+
+    /// Skip a value of the type of `signature`, in `depth` containers, reading no more of it than
+    /// its padding and what tells where it ends.
+    fn skip_value(&mut self, signature: &Signature, depth: u8) -> crate::Result<()> {
+        if depth > MAX_DEPTH {
+            return Err(crate::Error::InvalidField);
+        }
+        let alignment = signature.alignment(Format::DBus);
+        self.padding(alignment)?;
+
+        match signature {
+            Signature::Str | Signature::ObjectPath => {
+                let len = self.u32()? as usize;
+                self.nul_terminated(len)?;
+            }
+            Signature::Signature => {
+                self.signature()?;
+            }
+            Signature::Variant => self.skip_variant(depth)?,
+            // The length of an array doesn't count the padding before its first element.
+            Signature::Array(element) => {
+                let len = self.u32()? as usize;
+                self.padding(element.alignment(Format::DBus))?;
+                self.take(len)?;
+            }
+            Signature::Dict { .. } => {
+                let len = self.u32()? as usize;
+                self.padding(8)?;
+                self.take(len)?;
+            }
+            Signature::Structure(fields) => {
+                for field in fields.iter() {
+                    self.skip_value(field, depth + 1)?;
+                }
+            }
+            _ => {
+                self.take(alignment)?;
+            }
+        }
+
+        Ok(())
     }
 }
 

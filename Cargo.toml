@@ -36,6 +36,7 @@ alacritty_terminal = { version = "=0.26.0", default-features = false }
 polling = "=3.11.0"
 gitvane-terminal = { path = "crates/gitvane-terminal" }
 uuid = "1"
+zbus = { version = "5.19", default-features = false }
 parking_lot = "0.12"
 open = "=5.4.4"
 rmcp = { version = "=3.12.1", default-features = false, features = ["server"] }

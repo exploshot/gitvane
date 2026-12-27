@@ -3445,6 +3445,7 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width 0.2.2",
  "workspace-runtime",
+ "zbus 5.19.0",
 ]
 
 [[package]]

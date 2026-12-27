@@ -51,8 +51,12 @@ class AdvisoryTests(unittest.TestCase):
                     self.assertEqual(bool(found), hit)
             pinned = [{'name': 'a', 'version': '1.0.0'}]
             self.assertEqual(ADVISORIES.vendored_findings(pinned, databases, {'RUSTSEC-2000-0001': None}), [])
-            backported = [{**pinned[0], 'backported_advisories': ['RUSTSEC-2000-0001']}]
-            self.assertEqual(ADVISORIES.vendored_findings(backported, databases, {}), [])
+            backported = {**pinned[0], 'patched_files': {'src/lib.rs': 'x'},
+                          'backported_advisories': {'RUSTSEC-2000-0001': '1.0.0'}}
+            self.assertEqual(ADVISORIES.vendored_findings([backported], databases, {}), [])
+            for unfit in [{**backported, 'version': '1.0.1'}, {**backported, 'patched_files': {}}]:
+                with self.assertRaises(ValueError):
+                    ADVISORIES.vendored_findings([unfit], databases, {})
 
 
 if __name__ == '__main__':

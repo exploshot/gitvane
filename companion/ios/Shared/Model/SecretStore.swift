@@ -27,7 +27,7 @@ extension SecretStore {
 }
 
 struct Keychain: SecretStore {
-    private static let service = "de.gitvane.companion"
+    private static let service = "dev.gitvane.companion"
 
     private func query(_ item: SecretItem) -> [CFString: Any] {
         [

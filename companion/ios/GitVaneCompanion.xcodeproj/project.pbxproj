@@ -331,7 +331,7 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = de.gitvane.companion;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gitvane.companion;
 			};
 			name = Debug;
 		};
@@ -349,7 +349,7 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = de.gitvane.companion;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gitvane.companion;
 			};
 			name = Release;
 		};
@@ -366,7 +366,7 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = de.gitvane.companion.previewhost;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gitvane.companion.previewhost;
 			};
 			name = Debug;
 		};
@@ -383,7 +383,7 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = de.gitvane.companion.previewhost;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gitvane.companion.previewhost;
 			};
 			name = Release;
 		};
@@ -391,7 +391,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
-				PRODUCT_BUNDLE_IDENTIFIER = de.gitvane.companion.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gitvane.companion.tests;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/CompanionPreviewHost.app/CompanionPreviewHost";
 			};
 			name = Debug;
@@ -400,7 +400,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
-				PRODUCT_BUNDLE_IDENTIFIER = de.gitvane.companion.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gitvane.companion.tests;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/CompanionPreviewHost.app/CompanionPreviewHost";
 			};
 			name = Release;

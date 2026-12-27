@@ -5,7 +5,7 @@ Protocol: `crates/shared-types/src/companion.rs`, host: `crates/gitvane-core/src
 
 | Target | Content |
 |---|---|
-| `GitVaneCompanion` | The app (`App/`, `Shared/`). Bundle id: `de.gitvane.companion`. |
+| `GitVaneCompanion` | The app (`App/`, `Shared/`). Bundle id: `dev.gitvane.companion`. |
 | `CompanionPreviewHost` | Debug only. The same views on made-up data (`PreviewHost/`). Never shipped. |
 | `CompanionTests` | Unit tests, hosted by the preview host. |
 
@@ -14,7 +14,7 @@ Run from `companion/ios/`, with an installed simulator matching the destination:
 ```sh
 xcodebuild -project GitVaneCompanion.xcodeproj -scheme CompanionPreviewHost \
   -destination 'platform=iOS Simulator,name=iPhone 17' -derivedDataPath .build -jobs 4 test
-xcrun simctl launch <udid> de.gitvane.companion.previewhost -screen run -link silent
+xcrun simctl launch <udid> dev.gitvane.companion.previewhost -screen run -link silent
 ```
 
 `-screen`: `overview toolcall approval stale run repositories repository reviews review diff computers computer scan

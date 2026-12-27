@@ -12,9 +12,9 @@ use crate::copy;
 const CONSENT_ROW_PREFIX: &str = "engine-consent-";
 const REMOTE_ROW_PREFIX: &str = "engine-remote-";
 const UPDATE_ROW_PREFIX: &str = "engine-update-";
-pub(super) const REPOSITORY_ROW_ID: &str = "engine-repository";
+const REPOSITORY_ROW_ID: &str = "engine-repository";
 const PATH_ROW_ID: &str = "engine-path";
-pub(super) const BRANCH_ROW_ID: &str = "engine-branch";
+const BRANCH_ROW_ID: &str = "engine-branch";
 
 fn consent_row(grant: &RemoteDeploymentConsentGrant) -> ManagedRow {
     let key = grant.consent_key();

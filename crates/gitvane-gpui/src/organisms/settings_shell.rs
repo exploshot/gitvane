@@ -49,7 +49,6 @@ pub fn settings_shell(
     close: impl IntoElement,
     tree: impl IntoElement,
     page: impl IntoElement,
-    aside: Option<impl IntoElement>,
 ) -> Div {
     let header = gpui_base::h_flex()
         .justify_between()
@@ -62,10 +61,8 @@ pub fn settings_shell(
                 .child(v_flex().child(heading(title)).children(subtitle.map(muted_text))),
         )
         .child(layout::inline(layout::NORMAL).children(controls.into_iter().flatten()));
-    v_flex().size_full().child(header).child(
-        div().flex().flex_1().min_h_0().child(tree).child(page).child(match aside {
-            Some(aside) => aside.into_any_element(),
-            None => div().flex_none().w(px(theme::PANE_NAV_DEFAULT_PX)).into_any_element(),
-        }),
-    )
+    v_flex()
+        .size_full()
+        .child(header)
+        .child(div().flex().flex_1().min_h_0().child(tree).child(page))
 }

@@ -427,7 +427,6 @@ pub fn repository_settings_panel(
         ),
         tree(tab, on_action),
         settings_page(Some(header), groups),
-        None::<Div>,
     )
     .debug_selector(|| REPO_SETTINGS_PANEL_SELECTOR.to_owned())
     .children(confirmation)

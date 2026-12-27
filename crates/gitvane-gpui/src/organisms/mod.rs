@@ -112,7 +112,6 @@ mod revision_browser;
 mod saved_pull_requests;
 mod secret_save_dialog;
 mod setting_row;
-mod settings_live_effect;
 mod settings_shell;
 mod settings_tree;
 mod shortcuts_modal;
@@ -326,7 +325,6 @@ pub use setting_row::{
     BeginEditHandler, HoverPreviewHandler, SettingRowHandlers, SettingRowHost, SettingRowState,
     TypedEditHandler, setting_row, setting_sections, signing_effective_group, signing_row,
 };
-pub use settings_live_effect::settings_live_effect;
 pub use settings_shell::{SettingsPageHeader, settings_page, settings_shell};
 pub use settings_tree::{
     SettingsTreeHead, settings_nav_list, settings_tree, settings_tree_frame, settings_tree_row,

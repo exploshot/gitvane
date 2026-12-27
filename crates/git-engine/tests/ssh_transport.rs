@@ -1718,7 +1718,7 @@ fn unattended_ssh_preserves_effective_algorithms_and_queries_the_fetch_command()
     let command = script(
         &temp.path().join("configured ssh"),
         &format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\ncase \" $* \" in *' -G '*) cat \"$1\"; exit 0 ;; esac\nexit 1\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\ncase \" $* \" in *' -G '*) for option; do case \"$option\" in BatchMode=*|pubkeyaccepted*=*) printf '%s %s\\n' \"$(printf %s \"${{option%%=*}}\" | tr '[:upper:]' '[:lower:]')\" \"${{option#*=}}\" ;; esac; done; cat \"$1\"; exit 0 ;; esac\nexit 1\n",
             log.display()
         ),
     );
@@ -1727,7 +1727,7 @@ fn unattended_ssh_preserves_effective_algorithms_and_queries_the_fetch_command()
     for key in ["pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes"] {
         for provider in ["", "securitykeyprovider internal\n"] {
             for agent in ["none", "${OP_SOCK}", "%x", "/agent/1password.sock"] {
-                std::fs::write(&config_file, format!("hostname example.test\nuser git\nport 22\nbatchmode yes\nidentityagent {agent}\n{key} ssh-ed25519,sk-ssh-ed25519@openssh.com,ssh-rsa,sk-ecdsa-sha2-nistp256@openssh.com\n{provider}")).unwrap();
+                std::fs::write(&config_file, format!("hostname example.test\nuser git\nport 22\nbatchmode no\nidentityagent {agent}\n{key} ssh-ed25519,sk-ssh-ed25519@openssh.com,ssh-rsa,sk-ecdsa-sha2-nistp256@openssh.com\n{provider}")).unwrap();
                 std::fs::write(
                     &global,
                     format!(

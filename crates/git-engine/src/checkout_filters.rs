@@ -9,11 +9,13 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    thread,
+    time::Duration,
 };
 
 use git2::{
-    AttrCheckFlags, CheckoutNotificationType, Index, Object, ObjectType, Oid, Repository, Tree,
-    build::CheckoutBuilder,
+    AttrCheckFlags, CheckoutNotificationType, Index, IndexEntry, Object, ObjectType, Oid,
+    Repository, Tree, build::CheckoutBuilder,
 };
 use shared_errors::{CheckoutFilterRefusal, Error};
 
@@ -42,6 +44,7 @@ const KEPT_PREFIX: &str = "gitvane-kept-";
 const CHANGED_WHILE_COPIED: &str = "the file changed while it was copied";
 const LEFT_AS_IT_IS: &str = "changed while the files were written, left as it is";
 const EXECUTE_BITS: u32 = 0o111;
+const FILE_TIMESTAMP_TICK: Duration = Duration::from_millis(10);
 const IGNORE_CASE_KEY: &str = "core.ignorecase";
 const WORKTREE_REQUIRED: &str = "filtered checkout requires a working directory";
 const UNSUPPORTED_RECOVERY: &str = "filtered checkout path contains a symlink";
@@ -86,7 +89,7 @@ pub fn require_unfiltered_checkout<'repo>(
         true
     });
     let mut attributes = match index {
-        Some(index) => attribute_index(repo, index)?,
+        Some(index) => detached_index(repo, index)?,
         None => Index::new_ext(repo.object_format()).map_err(|error| git_err(OPERATION, error))?,
     };
     if index.is_none() {
@@ -207,7 +210,7 @@ pub(crate) fn refresh_stamps<'a>(repo: &Repository, paths: impl Iterator<Item = 
     }
 }
 
-fn attribute_index(repo: &Repository, index: &Index) -> Result<Index, Error> {
+pub(crate) fn detached_index(repo: &Repository, index: &Index) -> Result<Index, Error> {
     let mut copy =
         Index::new_ext(repo.object_format()).map_err(|error| git_err(OPERATION, error))?;
     for entry in index.iter() {
@@ -236,7 +239,7 @@ fn planned_changes(
     let probed = match (object, index) {
         (Some(object), _) => repo.checkout_tree(object, Some(&mut probe)),
         (None, Some(index)) => {
-            repo.checkout_index(Some(&mut attribute_index(repo, index)?), Some(&mut probe))
+            repo.checkout_index(Some(&mut detached_index(repo, index)?), Some(&mut probe))
         }
         (None, None) => repo.checkout_head(Some(&mut probe)),
     };
@@ -940,21 +943,38 @@ pub(crate) fn refresh_index(
                 Err(error) if ABSENT_PATH_KINDS.contains(&error.kind()) => continue,
                 Err(error) => return Err(io_error(error)),
             };
-            let content = fs::read(&target).map_err(io_error)?;
-            let stored = repo
-                .filter_to_odb(&relative, &content)
-                .and_then(|stored| {
-                    Oid::hash_object_ext(ObjectType::Blob, &stored, repo.object_format())
-                })
-                .map_err(|error| git_err(OPERATION, error))?;
-            if stored == entry.id {
-                read_stat(&mut entry, &metadata);
-                index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
+            if !stamp_matches(&entry, &metadata) {
+                let content = fs::read(&target).map_err(io_error)?;
+                let stored = repo
+                    .filter_to_odb(&relative, &content)
+                    .and_then(|stored| {
+                        Oid::hash_object_ext(ObjectType::Blob, &stored, repo.object_format())
+                    })
+                    .map_err(|error| git_err(OPERATION, error))?;
+                if stored != entry.id {
+                    continue;
+                }
             }
+            read_stat(&mut entry, &metadata);
+            index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
         }
         Ok(())
     })?;
+    settle_file_timestamps();
     commit_index(repo, environment, lock)
+}
+
+// A clean program may answer differently each time, so an index written in
+// the same tick as its files must not send them through it again. NGG-4444.
+pub(crate) fn settle_file_timestamps() {
+    thread::sleep(FILE_TIMESTAMP_TICK);
+}
+
+fn stamp_matches(entry: &IndexEntry, metadata: &fs::Metadata) -> bool {
+    entry.file_size == metadata.len() as u32
+        && entry.ino == metadata.ino() as u32
+        && entry.mtime.seconds() == metadata.mtime() as i32
+        && entry.mtime.nanoseconds() == metadata.mtime_nsec() as u32
 }
 
 pub(crate) fn has_filter_commands(repo: &Repository) -> Result<bool, Error> {

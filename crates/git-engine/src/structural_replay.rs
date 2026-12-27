@@ -1,4 +1,4 @@
-use crate::checkout_filters::guarded_checkout;
+use crate::checkout_filters::{detached_index, guarded_checkout, settle_file_timestamps};
 use git2::{
     DiffOptions, ErrorCode, Index, IndexEntry, Oid, Repository, Tree, build::CheckoutBuilder,
 };
@@ -13,6 +13,7 @@ use crate::repository::git_err;
 use crate::structural_helper::{StructuralBlobs, StructuralResolution, resolve_structurally};
 use crate::structural_identity::{EntityKey, RegionIndex, index_triplet};
 use crate::structural_parse::{StructuralParseOutcome, parse_structural_triplet_with_cancel};
+use crate::worktree_update::read_stat;
 
 const OPENING_MARKER: &[u8] = b"<";
 const OPERATION: &str = "stack_restack_structural";
@@ -163,6 +164,7 @@ fn resolve_merge_conflicts_with_checkout(
         resolutions.push((path.to_owned(), ours, bytes));
     }
     let mut paths = Vec::with_capacity(resolutions.len());
+    let mut entries = Vec::with_capacity(resolutions.len());
     let mut checkout = CheckoutBuilder::new();
     checkout.force().disable_pathspec_match(true);
     for (path, mut entry, bytes) in resolutions {
@@ -170,23 +172,58 @@ fn resolve_merge_conflicts_with_checkout(
         entry.file_size = u32::try_from(bytes.len())
             .map_err(|_| Error::Validation { reason: STRUCTURAL_FILE_TOO_LARGE.to_string() })?;
         entry.flags &= !INDEX_STAGE_MASK;
-        index
-            .conflict_remove(std::path::Path::new(&path))
-            .map_err(|error| git_err(OPERATION, error))?;
-        index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
         checkout.path(path.as_str()).map_err(|error| git_err(OPERATION, error))?;
+        entries.push(entry);
         paths.push(path);
     }
-    if checkout_resolutions && !paths.is_empty() {
-        let _change = crate::open_change::OpenChange::begin(OPERATION)?;
-        guarded_checkout(repository, None, Some(index), &checkout)?.run(|| {
+    let writes = checkout_resolutions && !paths.is_empty();
+    let _change = writes.then(|| crate::open_change::OpenChange::begin(OPERATION)).transpose()?;
+    if writes {
+        let mut resolved = detached_index(repository, index)?;
+        replace_conflicts(&mut resolved, &paths, &entries)?;
+        checkout.update_index(false);
+        guarded_checkout(repository, None, Some(&resolved), &checkout)?.run(|| {
             repository
-                .checkout_index(Some(index), Some(&mut checkout))
+                .checkout_index(Some(&mut resolved), Some(&mut checkout))
                 .map_err(|error| git_err(OPERATION, error))
         })?;
+        record_written_times(repository, &paths, &mut entries)?;
+    }
+    replace_conflicts(index, &paths, &entries)?;
+    if writes {
         index.write().map_err(|error| git_err(OPERATION, error))?;
     }
     Ok(paths)
+}
+
+fn record_written_times(
+    repository: &Repository,
+    paths: &[String],
+    entries: &mut [IndexEntry],
+) -> Result<()> {
+    let workdir =
+        repository.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKTREE.to_owned() })?;
+    for (path, entry) in paths.iter().zip(entries) {
+        let file = workdir.join(path);
+        let metadata = std::fs::symlink_metadata(&file).map_err(|error| Error::Repo {
+            operation: OPERATION,
+            path: Some(file.clone()),
+            detail: error.to_string(),
+        })?;
+        read_stat(entry, &metadata);
+    }
+    settle_file_timestamps();
+    Ok(())
+}
+
+fn replace_conflicts(index: &mut Index, paths: &[String], entries: &[IndexEntry]) -> Result<()> {
+    for path in paths {
+        index.conflict_remove(Path::new(path)).map_err(|error| git_err(OPERATION, error))?;
+    }
+    for entry in entries {
+        index.add(entry).map_err(|error| git_err(OPERATION, error))?;
+    }
+    Ok(())
 }
 
 // A recorded text without conflict markers is a resolution rerere replayed.

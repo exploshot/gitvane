@@ -30,6 +30,7 @@ use shared_types::{
 
 use crate::{
     GitEnvironmentPolicy,
+    checkout_filters::settle_file_timestamps,
     conflict_leftovers::marker_lines,
     external_filter::{
         FilterUse, commit_index, require_editable_form, stored_form_filter, with_filters,
@@ -337,6 +338,7 @@ fn resolve_merge_conflicts_bound(
     }
 
     guard.verify()?;
+    settle_file_timestamps();
     commit_index(&repo, GitEnvironmentPolicy::ScrubInherited, lock)?;
     guard.verify()
 }

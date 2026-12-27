@@ -1121,7 +1121,6 @@ fn a_filter_with_new_output_on_every_run_finishes_a_conflicted_rebase() {
         }],
     )
     .expect("theirs");
-    date_index_after_its_files(&Repository::open(&worktree_path).expect("clone"));
 
     git_engine::continue_branch_integration_rebase(
         fixture.path(),

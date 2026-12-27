@@ -1791,7 +1791,7 @@ fn an_undo_runs_the_filter_program_and_a_failing_one_keeps_everything() {
 
         let undone = git_engine::apply_undo(path, &undo_request(), environment);
 
-        let tip = scratch.repo.refname_to_id(MAIN).unwrap();
+        let tip = scratch.repo.refname_to_id(&format!("refs/heads/{MAIN}")).unwrap();
         let content = std::fs::read_to_string(scratch.path.join("a.txt")).unwrap();
         if fails {
             let failed = undone.unwrap_err();

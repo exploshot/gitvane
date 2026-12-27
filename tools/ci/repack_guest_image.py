@@ -20,6 +20,10 @@ from verify_guest_release_index import verify
 
 
 REBUILT_LAYER = 'claude-code'
+SETTINGS_LAYER = 'antigravity'
+SETTINGS_SUFFIX = '-antigravity-settings.json'
+SETTINGS_NAME = 'settings.json'
+STORE_FILE = re.compile(r'^-\S+\s.*\sroot/nix/store/([a-z0-9]{32}-[^/]+)$')
 COPIED = tuple(name for name in guest_image_pins.ARTIFACTS if name != REBUILT_LAYER)
 TOKEN_VARIABLE = 'GUEST_SOURCE_TOKEN'
 TOKEN_USER = 'x-access-token'
@@ -132,6 +136,67 @@ def build_launcher(architecture, directory, notices):
     return manifest
 
 
+def squash(root, image):
+    environment = {key: value for key, value in os.environ.items() if key != 'SOURCE_DATE_EPOCH'}
+    subprocess.run(['mksquashfs', str(root), str(image), '-noappend', '-comp', 'xz', '-all-root',
+                    '-no-xattrs', '-all-time', str(SOURCE_EPOCH), '-mkfs-time', str(SOURCE_EPOCH),
+                    '-quiet'], check=True, env=environment)
+
+
+def move_settings_into_directory(root):
+    found = list((root / 'nix' / 'store').glob(f'*{SETTINGS_SUFFIX}'))
+    if len(found) != 1:
+        raise ValueError(f'the Antigravity layer must hold one settings entry, not {len(found)}')
+    settings = found[0]
+    if settings.is_dir():
+        return 0
+    content = settings.read_bytes()
+    settings.unlink()
+    settings.mkdir()
+    (settings / SETTINGS_NAME).write_bytes(content)
+    (settings / SETTINGS_NAME).chmod(0o444)
+    settings.chmod(0o555)
+    reference = f'/nix/store/{settings.name}'.encode()
+    launchers = [path for path in (root / 'nix' / 'store').glob('*/bin/agy')
+                 if reference in path.read_bytes()]
+    if len(launchers) != 1:
+        raise ValueError('the Antigravity launcher must read the settings entry once')
+    launcher = launchers[0]
+    script = launcher.read_bytes()
+    if script.count(reference) != 1:
+        raise ValueError('the Antigravity launcher must read the settings entry once')
+    mode = launcher.stat().st_mode
+    launcher.chmod(mode | 0o200)
+    launcher.write_bytes(script.replace(reference, reference + f'/{SETTINGS_NAME}'.encode()))
+    launcher.chmod(mode)
+    return len(SETTINGS_NAME) + 1
+
+
+def rebuild_antigravity(directory):
+    root = directory / 'root'
+    image = directory / 'layer.squashfs'
+    subprocess.run(['unsquashfs', '-n', '-d', str(root), str(image)], check=True, capture_output=True)
+    added = move_settings_into_directory(root)
+    manifest = json.loads((directory / 'manifest.json').read_text())
+    if added:
+        squash(root, image)
+        manifest.update(sha256=file_digest(image), shippedBytes=image.stat().st_size,
+                        uncompressedBytes=manifest['uncompressedBytes'] + added)
+        (directory / 'manifest.json').write_text(
+            json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n')
+    files = sorted(path.name for path in (root / 'nix' / 'store').iterdir() if not path.is_dir())
+    if files:
+        raise ValueError(f'the layer still holds store files: {", ".join(files)}')
+    shutil.rmtree(root)
+    return manifest
+
+
+def store_files(image):
+    listing = subprocess.run(['unsquashfs', '-ll', '-d', 'root', str(image)], check=True,
+                             capture_output=True, text=True).stdout
+    return sorted(match.group(1) for match in map(STORE_FILE.match, listing.splitlines()) if match)
+
+
 def locked_revision(lock_text):
     nodes = json.loads(lock_text)['nodes']
     return nodes[nodes['root']['inputs']['nixpkgs']]['locked']['rev']
@@ -143,16 +208,14 @@ def rewrite_base(path, launcher, revision):
         raise ValueError('the sources are of another nixpkgs revision than the base image')
     entry = {key: value for key, value in launcher.items() if key != 'packages'}
     names = [layer['name'] for layer in manifest['layers']]
-    if names.count(REBUILT_LAYER) != 1:
-        raise ValueError(f'base manifest must name {REBUILT_LAYER} once: {names}')
-    manifest['layers'][names.index(REBUILT_LAYER)] = entry
+    if names.count(entry['name']) != 1:
+        raise ValueError(f'base manifest must name {entry["name"]} once: {names}')
+    manifest['layers'][names.index(entry['name'])] = entry
     path.write_text(json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n')
 
 
 def repack(oras, pins_text, sources, output, destination, notices, revision):
     repository, pins = read_present_pins(pins_text)
-    if destination == repository:
-        raise ValueError('the new package must differ from the present one')
     components = (sources / COMPONENTS_FILE).read_text().split()
     layout = output / 'layout'
     records = []
@@ -164,6 +227,13 @@ def repack(oras, pins_text, sources, output, destination, notices, revision):
             copy_artifact(oras, repository, artifact, pins[architecture, artifact], work / artifact)
             disk = 'rootfs.squashfs' if artifact == 'base' else 'layer.squashfs'
             missing.update(uncovered(store_names(work / artifact / disk), components))
+            if artifact not in ('base', SETTINGS_LAYER):
+                loose = store_files(work / artifact / disk)
+                if loose:
+                    raise ValueError(f'{artifact}: the runtime mount cannot bind store files: '
+                                     f'{", ".join(loose)}')
+        rewrite_base(work / 'base' / 'manifest.json', rebuild_antigravity(work / SETTINGS_LAYER),
+                     revision)
         rewrite_base(work / 'base' / 'manifest.json',
                      build_launcher(architecture, work / REBUILT_LAYER, notices), revision)
         for artifact in guest_image_pins.ARTIFACTS:

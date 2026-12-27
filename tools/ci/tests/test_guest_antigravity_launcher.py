@@ -19,7 +19,7 @@ class AntigravityLauncherTests(unittest.TestCase):
         body = IMAGE.read_text(encoding='utf-8').split('writeScriptBin "agy" \'\'\n', 1)[1]
         script = body.split("\n  '';", 1)[0].replace("''${", '${')
         (root / 'settings.json').write_text(SETTINGS)
-        script = script.replace('${antigravityPermissions}', str(root / 'settings.json'))
+        script = script.replace('${antigravityPermissions}', str(root))
         script = script.replace('/run/gitvane', str(root))
         script = re.sub(r'\$\{(busybox|pkgs\.cacert)\}', '', script)
         program = root / 'antigravity' / 'antigravity'

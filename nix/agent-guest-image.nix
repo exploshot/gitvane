@@ -38,7 +38,7 @@ let
   worktreeMountAttempts = 1200;
   worktreeMountRetryDelay = "0.1";
   codex = pkgsUnstable.codex;
-  antigravityPermissions = pkgs.writeText "antigravity-settings.json" (builtins.toJSON {
+  antigravityPermissions = pkgs.writeTextDir "settings.json" (builtins.toJSON {
     agentMode = "default";
     toolPermission = "request-review";
     permissions = {
@@ -98,7 +98,7 @@ let
     printf '%s' "$GITVANE_ANTIGRAVITY_MCP" > "$HOME/.gemini/config/mcp_config.json"
     printf '{}' > "$HOME/.gemini/config/hooks.json"
     chmod 0400 "$HOME/.gemini/config/mcp_config.json" "$HOME/.gemini/config/hooks.json"
-    cat ${antigravityPermissions} > "$state/settings.json"
+    cat ${antigravityPermissions}/settings.json > "$state/settings.json"
     unset GITVANE_ANTIGRAVITY_MCP
     cd /run/gitvane/antigravity
     exec /run/gitvane/antigravity/antigravity "$@"
@@ -388,6 +388,13 @@ let
     stage=scratch-detect
     trap 'status=$?; if [ "$status" -ne 0 ]; then printf "gitvane-runtime: failed at %s (exit %s)\n" "$stage" "$status" >&2; fi' EXIT
     step() { stage="$1"; printf 'gitvane-runtime: %s\n' "$stage"; }
+    bind_store_path() {
+      target=/nix/store/''${1##*/}
+      [ ! -e "$target" ] || return 0
+      if [ -d "$1" ]; then ${busybox}/bin/mkdir -p "$target"; else ${busybox}/bin/touch "$target"; fi
+      ${busybox}/bin/mount --bind "$1" "$target"
+      ${busybox}/bin/mount -o "remount,bind,$2" "$target"
+    }
     scratchMagic=$(${busybox}/bin/dd if=/dev/vdb bs=1 skip=${toString scratchMagicOffset} count=2 2>/dev/null | ${busybox}/bin/od -An -tx1 | ${busybox}/bin/tr -d '[:space:]')
     if [ "$scratchMagic" = "${scratchMagicHex}" ]; then
       step scratch-restore
@@ -420,12 +427,7 @@ let
         ${busybox}/bin/mount -t squashfs -o ro ${runtime.device} "$mountPoint"
         for storePath in "$mountPoint"/nix/store/*; do
           [ -e "$storePath" ] || continue
-          target=/nix/store/''${storePath##*/}
-          if [ ! -e "$target" ]; then
-            ${busybox}/bin/mkdir -p "$target"
-            ${busybox}/bin/mount --bind "$storePath" "$target"
-            ${busybox}/bin/mount -o remount,bind,ro "$target"
-          fi
+          bind_store_path "$storePath" ro
         done
       fi
     '') layerRuntimes}
@@ -435,14 +437,9 @@ let
       ${busybox}/bin/mkdir -p "$userMount"
       ${busybox}/bin/mount -t squashfs -o ro,nosuid,nodev /dev/vdg "$userMount"
       for storePath in "$userMount"/nix/store/*; do
-        [ -d "$storePath" ] || continue
+        [ -d "$storePath" ] || [ -f "$storePath" ] || continue
         [ ! -L "$storePath" ] || continue
-        target=/nix/store/''${storePath##*/}
-        if [ ! -e "$target" ]; then
-          ${busybox}/bin/mkdir -p "$target"
-          ${busybox}/bin/mount --bind "$storePath" "$target"
-          ${busybox}/bin/mount -o remount,bind,ro,nosuid,nodev "$target"
-        fi
+        bind_store_path "$storePath" ro,nosuid,nodev
       done
     fi
     step antigravity

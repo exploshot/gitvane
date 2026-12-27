@@ -351,7 +351,7 @@ fn the_fetch_button_brings_the_new_commit_from_the_remote() {
     let answered = repository_mount::polled(window, |window| {
         messages.read_with(&*window, |messages, _| {
             messages.entries().iter().any(|entry| {
-                entry.severity == MessageSeverity::Error
+                entry.summary == gitvane_gpui::copy::FETCH_FAILED
                     || entry.summary.starts_with("Fetched origin: ")
             })
         })

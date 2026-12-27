@@ -51,6 +51,8 @@ class AdvisoryTests(unittest.TestCase):
                     self.assertEqual(bool(found), hit)
             pinned = [{'name': 'a', 'version': '1.0.0'}]
             self.assertEqual(ADVISORIES.vendored_findings(pinned, databases, {'RUSTSEC-2000-0001': None}), [])
+            backported = [{**pinned[0], 'backported_advisories': ['RUSTSEC-2000-0001']}]
+            self.assertEqual(ADVISORIES.vendored_findings(backported, databases, {}), [])
 
 
 if __name__ == '__main__':

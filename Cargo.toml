@@ -190,6 +190,7 @@ codegen-units = 16
 [patch.crates-io]
 git2 = { path = "vendor/git2" }
 libgit2-sys = { path = "vendor/libgit2-sys" }
+zbus = { path = "vendor/zbus" }
 gpui-base = { path = "vendor/gpui-base" }
 gpui-component = { path = "vendor/gpui-component" }
 gpui-component-macros = { path = "vendor/gpui-component-macros" }

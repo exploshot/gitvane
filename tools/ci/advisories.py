@@ -71,7 +71,8 @@ def vendored_findings(crates, databases, ignored):
             identifier = data['advisory']['id']
             versions = data.get('versions', {})
             safe = versions.get('patched', []) + versions.get('unaffected', [])
-            if 'withdrawn' in data['advisory'] or identifier in ignored:
+            backported = crate.get('backported_advisories', [])
+            if 'withdrawn' in data['advisory'] or identifier in ignored or identifier in backported:
                 continue
             if not any(satisfies(crate['version'], requirement) for requirement in safe):
                 findings.append(f"{crate['name']} {crate['version']}: {identifier}")

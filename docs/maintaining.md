@@ -23,7 +23,7 @@ This run is only for the landing. Start it when the whole change has been read a
 
 The workflow file always comes from `main`, so a commit cannot start itself or skip the approval. It can change what the checks do, through its own `ci/` and `tools/ci/`: a green run is worth only as much as your reading of them. Its code also reaches the engine and the caches later runs and release builds use. A change to `verify.yml` takes effect only after it is on `main`. For a commit of our own, leave the `pull_request` input of the run out.
 
-A green "Dagger verification" on a pull request proves nothing: anyone can add a job with that name. What counts is the deployment to the environment `verified`. A fork cannot record one. Anyone with write access can, through the GitHub API, so the record protects against outsiders and mistakes, not against a person with write access.
+A green "Dagger verification" on a pull request proves nothing: anyone can add a job with that name. What counts is the deployment to the environment `verified`. A fork cannot record one. Anyone with write access can: a workflow of theirs with `deployments: write`, or the GitHub API. The record guards the owner against landing the wrong commit. What keeps everybody else off `main` is the second rule set, `owner-updates-main.json`: only the repository admin, on a personal repository the owner, can update `main`. Check a record someone else may have made against the run that `verify.yml` shows for that commit.
 
 ## The first check of a contribution
 
@@ -62,7 +62,7 @@ It is informational only, never the proof for landing: the pull request's own br
 | Environment `release` | Deployment tags: `v*`, a required reviewer. Holds the secrets of the publish job |
 | Environment `verified` | Deployment branches: `main`. No secrets |
 | Secrets, Actions | No repository secrets. They would reach every branch |
-| Rules, branches | Apply `.github/rulesets/verified-protected-branches.json` |
+| Rules, branches | Apply both files in `.github/rulesets/`. Keep them apart: who may bypass a rule set bypasses every rule in it, and the proof rule has no bypass |
 | Rules, tags | Restrict creating, updating and deleting tags `v*` to the owner. A `v*` tag starts a job on our runner with the secrets of `ci`, and anyone with write access could push one |
 
 ## The guard on our runners

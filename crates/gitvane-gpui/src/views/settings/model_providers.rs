@@ -15,7 +15,7 @@ use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::jobs::JobOutcome;
 use crate::managed::ManagedBackend;
-use crate::messages::{MessageKind, deliver_from_task};
+use crate::messages::{MessageKind, deliver_from_task, guest_image_refused};
 use crate::model::{
     ManagedCommand, ManagedPage, ManagedRow, ManagedState, ModelBusy, ModelForm, ModelFormAction,
 };
@@ -26,7 +26,7 @@ use crate::views::open_external;
 
 struct LoginEnd {
     outcome: JobOutcome,
-    report: Option<(&'static str, String)>,
+    report: Option<(&'static str, Error)>,
 }
 
 impl LoginEnd {
@@ -35,7 +35,7 @@ impl LoginEnd {
     }
 
     fn failed(summary: &'static str, error: Error) -> Self {
-        Self { outcome: JobOutcome::Failed, report: Some((summary, error.to_string())) }
+        Self { outcome: JobOutcome::Failed, report: Some((summary, error)) }
     }
 
     fn of(status: &ModelProviderLoginStatus) -> Option<Self> {
@@ -173,7 +173,12 @@ impl SettingsView {
         true
     }
 
-    fn report_model_login(&self, summary: &'static str, detail: String, cx: &mut Context<Self>) {
+    pub(super) fn report_model_login(
+        &self,
+        summary: &'static str,
+        detail: String,
+        cx: &mut Context<Self>,
+    ) {
         report_to(
             &self.messages,
             copy::MODEL_LOGIN_GROUP,
@@ -297,7 +302,10 @@ impl SettingsView {
         }
         self.finish_model_job(job, end.outcome, cx);
         match end.report {
-            Some((summary, detail)) => self.report_model_login(summary, detail, cx),
+            Some((summary, error)) if guest_image_refused(&error) => {
+                self.messages.update(cx, |messages, cx| messages.push_error(summary, &error, cx))
+            }
+            Some((summary, error)) => self.report_model_login(summary, error.to_string(), cx),
             None if end.outcome == JobOutcome::Finished => self
                 .messages
                 .update(cx, |messages, cx| messages.dismiss_group(copy::MODEL_LOGIN_GROUP, cx)),

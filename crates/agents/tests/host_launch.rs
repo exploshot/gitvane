@@ -32,7 +32,8 @@ const INHERITED_NAMES: &[&str] = &[
     "NIX_SSL_CERT_FILE",
     "SSL_CERT_DIR",
 ];
-const ALLOWED_NAMES: &[&str] = &["PATH", "GIT_DIR", "GIT_WORK_TREE", CLAUDE_CONFIG_DIR_KEY];
+const ALLOWED_NAMES: &[&str] =
+    &["PATH", "GIT_DIR", "GIT_WORK_TREE", CLAUDE_CONFIG_DIR_KEY, "ANTHROPIC_CONFIG_DIR"];
 
 fn spec_with_environment(environment: Vec<(String, String)>) -> GuestCommandSpec {
     GuestCommandSpec {
@@ -155,7 +156,7 @@ async fn claude_key_run_keeps_value_in_environment_and_uses_private_config() {
         .expect("Claude key environment");
     assert_key_environment(&environment, &credential, "ANTHROPIC_API_KEY", CLAUDE_CONFIG_DIR_KEY);
     assert!(environment.contains(&("ANTHROPIC_BASE_URL".into(), BASE_URL.into())));
-    assert_eq!(spec.arguments, Vec::<String>::new());
+    assert_eq!(spec.arguments.first().map(String::as_str), Some("--settings"));
 }
 
 #[tokio::test]

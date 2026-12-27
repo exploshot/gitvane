@@ -22,10 +22,11 @@ fn terminal_login_commands_use_the_selected_profile() {
     let profile = Path::new("/tmp/model provider's profile");
     assert_eq!(
         terminal_login_command(AccountToolKind::ClaudeCode, profile).expect("terminal command"),
-        "/usr/bin/env -i PATH=\"$PATH\" HOME='/tmp/model provider'\\''s profile' XDG_CONFIG_HOME='/tmp/model provider'\\''s profile' CLAUDE_CONFIG_DIR='/tmp/model provider'\\''s profile' claude auth login"
+        "/usr/bin/env -i PATH=\"$PATH\" HOME=\"$HOME\" USER=\"$USER\" LOGNAME=\"$LOGNAME\" CLAUDE_CONFIG_DIR='/tmp/model provider'\\''s profile' ANTHROPIC_CONFIG_DIR='/tmp/model provider'\\''s profile/anthropic' claude auth login"
     );
     assert_eq!(
         terminal_login_command(AccountToolKind::Codex, profile).expect("terminal command"),
         "/usr/bin/env -i PATH=\"$PATH\" HOME='/tmp/model provider'\\''s profile' XDG_CONFIG_HOME='/tmp/model provider'\\''s profile' CODEX_HOME='/tmp/model provider'\\''s profile' codex login"
     );
+    assert!(terminal_login_command(AccountToolKind::ClaudeCode, Path::new("")).is_err());
 }

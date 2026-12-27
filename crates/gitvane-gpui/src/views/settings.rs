@@ -48,6 +48,7 @@ use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
 use crate::managed::{AgentStatuses, ManagedBackend};
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction, failure_detail,
+    guest_image_refused,
 };
 use crate::model::{
     ConsequenceView, DeliveryState, EffectCard, EffectInputs, EngineOutcome, LayerForm,
@@ -580,6 +581,9 @@ impl SettingsView {
         self.clear_dialogs();
         self.managed = Some((page, ManagedState::Loading));
         self.clear_editing(cx);
+        if page == ManagedPage::ModelProviders {
+            gitvane_core::model_providers::forget_sign_ins();
+        }
         self.load_managed(page, cx);
         self.restart_model_refresh(cx);
         cx.notify();
@@ -810,8 +814,9 @@ impl SettingsView {
                     if command == ManagedCommand::PairCompanion {
                         view.close_unopened_pairing();
                     }
-                    if matches!(error, Error::ModelKeyRemovalFailed) {
-                        view.offer_removal_again(command, &error, cx);
+                    if matches!(error, Error::ModelKeyRemovalFailed) || guest_image_refused(&error)
+                    {
+                        view.offer_again(command, &error, cx);
                         return;
                     }
                     report_to(
@@ -852,12 +857,7 @@ impl SettingsView {
         }
     }
 
-    fn offer_removal_again(
-        &mut self,
-        command: ManagedCommand,
-        error: &Error,
-        cx: &mut Context<Self>,
-    ) {
+    fn offer_again(&mut self, command: ManagedCommand, error: &Error, cx: &mut Context<Self>) {
         let summary = command.failure(error);
         let view = cx.weak_entity();
         let again = ToastAction::new(copy::MANAGED_RETRY, move |_, cx| {

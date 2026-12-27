@@ -85,8 +85,28 @@ impl RunServices {
                 record.input.as_ref().and_then(|input| input.account_pin()).cloned(),
                 true,
             )?
-            .enable_fallback_on_limit(),
+            .enable_fallback_on_limit()
+            .without_host_only(self.accounts_for_this_computer_only(run.required_isolation)?),
         ))
+    }
+
+    fn accounts_for_this_computer_only(
+        &self,
+        isolation: IsolationClass,
+    ) -> Result<Vec<shared_types::account_registry::AccountId>> {
+        let Some(root) = &self.lane_profile_root else {
+            return Ok(Vec::new());
+        };
+        if isolation == IsolationClass::Host || !cfg!(target_os = "macos") {
+            return Ok(Vec::new());
+        }
+        let registry = self.store.load_configured_account_registry()?;
+        Ok(registry
+            .accounts()
+            .iter()
+            .filter(|profile| agents::needs_sign_in_on_this_computer(profile, root))
+            .map(|profile| profile.id.clone())
+            .collect())
     }
 
     pub(super) async fn acquire_account(

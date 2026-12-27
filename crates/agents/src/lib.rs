@@ -21,6 +21,7 @@ pub use worker::{
     start_owned_worker,
 };
 mod child_io;
+mod claude_account;
 mod host_process;
 pub use child_io::{
     CapturedOutput, ChildCapture, ChildCaptureError, ChildCaptureOptions, ChildIoWait,
@@ -59,7 +60,13 @@ pub use process::{
     start_owned_contained_worker_with_start_check,
 };
 mod vendor_auth_probe;
-pub use model_lanes::{checked_profile_directory, ensure_key_profile_directory};
+
+pub use claude_account::{
+    claude_account_environment, claude_config_environment, claude_sign_in, claude_sign_out,
+};
+pub use model_lanes::{
+    checked_profile_directory, ensure_key_profile_directory, needs_sign_in_on_this_computer,
+};
 pub use vendor_auth_probe::{
     CodexCredentialLock, CodexLoginStamp, CredentialPublication, VendorSignIn, codex_login_stamp,
     lock_codex_credential, read_selected_cli_credential, vendor_sign_in,

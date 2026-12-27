@@ -124,6 +124,10 @@ impl HostKeyRunCredential {
     }
 }
 
+const HOME_ENV: &str = "HOME";
+const CLAUDE_SETTINGS_ARGUMENT: &str = "--settings";
+const CLAUDE_MEMORY_EXCLUDES_KEY: &str = "claudeMdExcludes";
+const PERSONAL_MEMORY_PATTERNS: [&str; 3] = ["CLAUDE.md", "CLAUDE.local.md", ".claude/**"];
 const HOST_ENVIRONMENT_PASSTHROUGH: &[&str] =
     &[CLAUDE_CONFIG_DIR_KEY, CODEX_HOME_KEY, STAGED_CONFLICT_BUNDLE_PATH_ENV];
 
@@ -180,6 +184,9 @@ pub async fn host_cli_environment(
     {
         environment.push((OsString::from(key.as_str()), OsString::from(value.as_str())));
     }
+    if spec.program == CLAUDE_PROGRAM {
+        separate_from_personal_setup(&mut environment, &mut spec.arguments)?;
+    }
     environment.push((
         OsString::from(GIT_DIR_ENV),
         worktree.join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY).into_os_string(),
@@ -193,6 +200,29 @@ pub async fn host_cli_environment(
     spec.arguments.splice(0..0, key_arguments);
     add_resume_arguments(spec)?;
     Ok(environment)
+}
+
+fn separate_from_personal_setup(
+    environment: &mut Vec<(OsString, OsString)>,
+    arguments: &mut Vec<String>,
+) -> Result<()> {
+    let value = |wanted: &str| {
+        environment.iter().find(|(key, _)| key == wanted).map(|(_, value)| PathBuf::from(value))
+    };
+    let refused = || rejected(AgentToolingRejection::HostProfileRequired);
+    let config = value(CLAUDE_CONFIG_DIR_KEY).ok_or_else(refused)?;
+    let home = value(HOME_ENV).ok_or_else(refused)?;
+    let [_, anthropic] = crate::claude_config_environment(&config)?;
+    environment.push(anthropic);
+    let excluded = PERSONAL_MEMORY_PATTERNS
+        .iter()
+        .map(|pattern| home.join(pattern).into_os_string().into_string().map_err(|_| refused()))
+        .collect::<Result<Vec<_>>>()?;
+    arguments.extend([
+        CLAUDE_SETTINGS_ARGUMENT.to_owned(),
+        serde_json::json!({ CLAUDE_MEMORY_EXCLUDES_KEY: excluded }).to_string(),
+    ]);
+    Ok(())
 }
 
 fn add_resume_arguments(spec: &mut GuestCommandSpec) -> Result<()> {

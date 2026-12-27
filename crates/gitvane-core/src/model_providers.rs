@@ -23,6 +23,7 @@ use std::ffi::OsString;
 use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use store::antigravity::AntigravityAccountDisk;
@@ -56,6 +57,12 @@ const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 const CODEX_HOME: &str = "CODEX_HOME";
 const LOGIN_OUTPUT_LIMIT: usize = 65_536;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
+const SIGN_IN_ANSWER_AGE: Duration = Duration::from_secs(300);
+const LOGIN_OUTPUT_DRAIN: Duration = Duration::from_secs(2);
+const LOGIN_REFUSAL_PREFIXES: [&str; 2] = ["Login failed: ", "Error logging in: "];
+const LOGIN_REFUSAL_LIMIT: usize = 200;
+const LOGIN_REFUSAL_WORD_LIMIT: usize = 40;
+const LINK_MARKER: &str = "://";
 const LOGIN_CODE_QUEUE: usize = 1;
 const LOGIN_CREDENTIAL_POLL: Duration = Duration::from_secs(1);
 const LOGIN_BROWSER_MESSAGE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -158,6 +165,7 @@ pub struct ModelProviderSnapshot {
     pub claude_available: Option<bool>,
     pub codex_available: Option<bool>,
     pub antigravity: AntigravityAvailability,
+    pub package_access_lacking: bool,
 }
 
 struct PreparedSnapshot {
@@ -202,6 +210,7 @@ fn snapshot_from_registry(
     cli_availability: (Option<bool>, Option<bool>),
 ) -> Result<PreparedSnapshot> {
     let (claude_available, codex_available) = cli_availability;
+    let package_access_lacking = crate::guest_layers::package_access_lacking(&store)?;
     if registry.accounts().is_empty() {
         return Ok(PreparedSnapshot {
             snapshot: ModelProviderSnapshot {
@@ -212,6 +221,7 @@ fn snapshot_from_registry(
                 claude_available,
                 codex_available,
                 antigravity: antigravity::availability(data_directory(profile_root)?)?,
+                package_access_lacking,
             },
             probes: Vec::new(),
         });
@@ -254,6 +264,7 @@ fn snapshot_from_registry(
             claude_available,
             codex_available,
             antigravity: antigravity::availability(data_directory(profile_root)?)?,
+            package_access_lacking,
         },
         probes,
     })
@@ -402,6 +413,7 @@ fn mutate_prepared(
     let signed_in_disk = match &mutation {
         AccountRegistryMutation::Remove(account) => {
             remove_stored_key(&store, expected_revision.clone(), account)?;
+            sign_out_claude_account(&store, profile_root, account)?;
             antigravity_account_disk(&store, profile_root, account)?
         }
         _ => None,
@@ -438,6 +450,28 @@ fn antigravity_account_disk(
     };
     let disk = antigravity::account_disk(&profile_root.join(profile.directory_name()))?;
     Ok(disk.map(|disk| (disk, profile.clone())))
+}
+
+fn sign_out_claude_account(
+    store: &SqlStore,
+    profile_root: &Path,
+    account: &AccountId,
+) -> Result<()> {
+    let registry = store.load_configured_account_registry()?;
+    let Some(profile) = registry.accounts().iter().find(|profile| {
+        &profile.id == account
+            && profile.tool == AccountToolKind::ClaudeCode
+            && matches!(&profile.credential, AccountCredentialReference::SubscriptionProfile)
+    }) else {
+        return Ok(());
+    };
+    let Some(program) = tool_executable(profile.tool)? else {
+        return Ok(());
+    };
+    let directory = profile_root.join(profile.directory_name());
+    agents::claude_sign_out(&program, profile_root, &directory)?;
+    sign_in_answers()?.remove(&directory);
+    Ok(())
 }
 
 fn remove_stored_key(store: &SqlStore, revision: String, account: &AccountId) -> Result<()> {
@@ -520,6 +554,7 @@ fn account_view(
                 profile.tool,
                 profile_root,
                 &profile_root.join(profile.directory_name()),
+                false,
             ) {
                 Ok(sign_in) if sign_in.signed_in => {
                     login_email = sign_in.email;
@@ -591,11 +626,61 @@ fn account_view(
     })
 }
 
+struct SignInAnswer {
+    asked: std::time::Instant,
+    round: u64,
+    answer: Result<agents::VendorSignIn>,
+}
+
+static SIGN_IN_ROUND: AtomicU64 = AtomicU64::new(0);
+static SIGN_IN_ANSWERS: OnceLock<Mutex<HashMap<PathBuf, SignInAnswer>>> = OnceLock::new();
+
+fn sign_in_answers() -> Result<std::sync::MutexGuard<'static, HashMap<PathBuf, SignInAnswer>>> {
+    SIGN_IN_ANSWERS.get_or_init(|| Mutex::new(HashMap::new())).lock().map_err(|_| login_error())
+}
+
+pub fn forget_sign_ins() {
+    SIGN_IN_ROUND.fetch_add(1, Ordering::Relaxed);
+}
+
+fn claude_sign_in_state(
+    program: &Path,
+    profile_root: &Path,
+    directory: &Path,
+    fresh: bool,
+) -> Result<agents::VendorSignIn> {
+    let mut answers = sign_in_answers()?;
+    let round = SIGN_IN_ROUND.load(Ordering::Relaxed);
+    let signing_in = !fresh
+        && login_lock()?.values().any(|job| job.status.phase == ModelProviderLoginPhase::Running);
+    match answers.get(directory) {
+        Some(known)
+            if !fresh
+                && (signing_in
+                    || (known.round == round && known.asked.elapsed() < SIGN_IN_ANSWER_AGE)) =>
+        {
+            return known.answer.clone();
+        }
+        None if signing_in => return Err(Error::ModelProviderLoginBusy),
+        Some(_) | None => {}
+    }
+    let answer = agents::claude_sign_in(program, profile_root, directory);
+    let asked = std::time::Instant::now();
+    answers.insert(directory.to_path_buf(), SignInAnswer { asked, round, answer: answer.clone() });
+    answer
+}
+
 fn sign_in_state(
     tool: AccountToolKind,
     profile_root: &Path,
     directory: &Path,
+    fresh: bool,
 ) -> Result<agents::VendorSignIn> {
+    if tool == AccountToolKind::ClaudeCode
+        && let Some(program) = tool_executable(tool)?
+    {
+        return claude_sign_in_state(&program, profile_root, directory, fresh);
+    }
     if tool != AccountToolKind::Antigravity {
         return agents::vendor_sign_in(tool, profile_root, directory);
     }
@@ -873,13 +958,17 @@ pub fn login_environment(
     let path =
         std::env::join_paths(std::iter::once(directory.to_path_buf()).chain(cli_launch_paths()?))
             .map_err(|_| Error::ModelProviderLoginUnavailable)?;
-    let profile = profile.as_os_str().to_os_string();
-    let mut environment = vec![
-        (OsString::from("PATH"), path),
-        (OsString::from("HOME"), profile.clone()),
-        (OsString::from("XDG_CONFIG_HOME"), profile.clone()),
-        (OsString::from(config_key), profile),
-    ];
+    let mut environment = vec![(OsString::from("PATH"), path)];
+    if tool == AccountToolKind::ClaudeCode {
+        environment.extend(agents::claude_account_environment(profile)?);
+    } else {
+        let profile = profile.as_os_str().to_os_string();
+        environment.extend([
+            (OsString::from("HOME"), profile.clone()),
+            (OsString::from("XDG_CONFIG_HOME"), profile.clone()),
+            (OsString::from(config_key), profile),
+        ]);
+    }
     if executable_file(helper)
         && helper.to_str().is_some_and(|path| {
             !path
@@ -1359,6 +1448,12 @@ pub async fn begin_login(
             (login, cleanup) => login.or(cleanup.err()),
         };
         let phase = if failure.is_some() { ModelProviderLoginPhase::Failed } else { phase };
+        match sign_in_answers() {
+            Ok(mut answers) => {
+                answers.remove(&directory);
+            }
+            Err(error) => eprintln!("model provider sign-in answer stayed: {error}"),
+        }
         match login_lock() {
             Ok(mut jobs) => {
                 if let Some(job) = jobs.get_mut(&account_id) {
@@ -1381,7 +1476,7 @@ fn remove_incomplete_profile(
     profile_root: &Path,
     directory: &Path,
 ) -> Result<()> {
-    if sign_in_state(profile.tool, profile_root, directory)?.signed_in {
+    if sign_in_state(profile.tool, profile_root, directory, true)?.signed_in {
         return Ok(());
     }
     for _ in 0..MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS {
@@ -1406,8 +1501,39 @@ fn remove_incomplete_profile(
     Err(login_error())
 }
 
+fn keep_login_output(captured: &mut String, chunk: &[u8]) {
+    let remaining = LOGIN_OUTPUT_LIMIT.saturating_sub(captured.len());
+    captured.push_str(&String::from_utf8_lossy(&chunk[..chunk.len().min(remaining)]));
+}
+
+fn login_refusal(captured: &str, exit: std::process::ExitStatus) -> Error {
+    let said = captured.lines().rev().find_map(|line| {
+        LOGIN_REFUSAL_PREFIXES
+            .iter()
+            .find_map(|prefix| line.split_once(prefix).map(|(_, said)| said))
+    });
+    let detail = match said {
+        Some(said) => said
+            .split_whitespace()
+            .filter(|word| !word.contains(LINK_MARKER) && word.len() <= LOGIN_REFUSAL_WORD_LIMIT)
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .filter(|character| !character.is_control())
+            .take(LOGIN_REFUSAL_LIMIT)
+            .collect(),
+        None => exit.to_string(),
+    };
+    Error::ModelProviderLoginRejected { detail }
+}
+
 pub fn login_failure(status: &ModelProviderLoginStatus) -> Error {
-    if let Some(error @ Error::MicroVmRefused { .. }) = &status.failure {
+    if let Some(
+        error @ (Error::MicroVmRefused { .. }
+        | Error::ModelProviderLoginRejected { .. }
+        | Error::ModelProviderLoginTimedOut),
+    ) = &status.failure
+    {
         return error.clone();
     }
     match status.code.as_deref() {
@@ -1587,14 +1713,13 @@ async fn run_login(
                 }
             }
             _ = &mut deadline => {
-                return Err(login_error());
+                return Err(Error::ModelProviderLoginTimedOut);
             }
             chunk = output.recv(), if output_open && child_running => {
                 if let Some(chunk) = chunk {
                     let chunk = chunk?;
                     if captured.len() < LOGIN_OUTPUT_LIMIT {
-                        let remaining = LOGIN_OUTPUT_LIMIT - captured.len();
-                        captured.push_str(&String::from_utf8_lossy(&chunk[..chunk.len().min(remaining)]));
+                        keep_login_output(&mut captured, &chunk);
                         if !browser_attempted {
                             match classify_login_output(tool, &captured) {
                                 LoginOutput::Open(url) => {
@@ -1613,8 +1738,17 @@ async fn run_login(
                 }
             }
             exit = child.wait(), if child_running => {
-                if !exit.map_err(|_| login_error())?.success() {
-                    return Err(login_error());
+                let exit = exit.map_err(|_| login_error())?;
+                if !exit.success() {
+                    let drained = tokio::time::timeout(LOGIN_OUTPUT_DRAIN, async {
+                        while let Some(Ok(chunk)) = output.recv().await {
+                            keep_login_output(&mut captured, &chunk);
+                        }
+                    });
+                    if drained.await.is_err() {
+                        eprintln!("model provider login output stayed open after it ended");
+                    }
+                    return Err(login_refusal(&captured, exit));
                 }
                 return Ok(LoginExit::SignedIn);
             }

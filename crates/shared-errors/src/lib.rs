@@ -636,6 +636,12 @@ pub enum Error {
     ModelProviderLoginUnavailable,
     #[error("model provider login failed")]
     ModelProviderLoginFailed,
+    #[error("model provider login failed: {detail}")]
+    ModelProviderLoginRejected { detail: String },
+    #[error("model provider login failed: the sign-in was not finished in time")]
+    ModelProviderLoginTimedOut,
+    #[error("This sign-in works for agents on this computer. In a microVM use an API key.")]
+    ModelSignInHostOnly,
     #[error("model provider login is already running")]
     ModelProviderLoginBusy,
     #[error("model provider login was cancelled")]

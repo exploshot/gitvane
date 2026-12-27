@@ -305,6 +305,7 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 this.run_action(PaletteAction::Settings, cx)
             }))
+            .on_action(cx.listener(|this, _: &SignInToGitHub, _, cx| this.sign_in_to_github(cx)))
             .on_action(cx.listener(|this, _: &ShowRepository, _, cx| {
                 this.run_action(PaletteAction::Repository, cx)
             }))

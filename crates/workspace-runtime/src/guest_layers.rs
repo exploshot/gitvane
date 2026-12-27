@@ -230,6 +230,11 @@ pub fn status_against_pin(
     Ok(statuses)
 }
 
+fn matches_pin(manifest: &[u8], pin: &GuestArtifactPin) -> bool {
+    manifest.len() as u64 == pin.manifest_bytes()
+        && format!("{:x}", sha2::Sha256::digest(manifest)) == pin.manifest_sha256()
+}
+
 pub fn current_base_view(
     cache: &GuestLayerCache,
     architecture: GuestArchitecture,
@@ -244,9 +249,7 @@ pub fn current_base_view(
         }) => return Ok((None, true)),
         Err(error) => return Err(error),
     };
-    if bytes.len() as u64 != pin.manifest_bytes()
-        || format!("{:x}", sha2::Sha256::digest(&bytes)) != pin.manifest_sha256()
-    {
+    if !matches_pin(&bytes, pin) {
         return Ok((None, false));
     }
     let manifest = match decode_guest_manifest(&bytes) {
@@ -449,6 +452,23 @@ pub async fn fetch_all(
         result.push(fetch(data_dir, name, fetcher).await?);
     }
     Ok(result)
+}
+
+pub fn layer_installed(data_dir: &Path, name: &str) -> Result<bool> {
+    let architecture = host_architecture()?;
+    let pin = pinned_artifact(architecture, "base")?;
+    let cache = GuestLayerCache::new(data_dir)?;
+    let Some(bytes) = cache.base_view_manifest(MAX_GUEST_MANIFEST_BYTES)? else {
+        return Ok(false);
+    };
+    if !matches_pin(&bytes, &pin) {
+        return Ok(false);
+    }
+    let manifest = decode_guest_manifest(&bytes).map_err(refused)?;
+    match manifest.layers().iter().find(|entry| entry.name() == name) {
+        Some(layer) => cache.layer_on_disk(name, layer.sha256(), layer.shipped_bytes()),
+        None => Ok(false),
+    }
 }
 
 pub async fn verified_layer_disk(

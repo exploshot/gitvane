@@ -11,9 +11,10 @@ use shared_types::agent_tooling::{ModelField, ModelLane};
 
 use crate::cli_driver::{
     CLAUDE_CONFIG_DIR_KEY, CLAUDE_ENV_KEY, CODEX_ENV_KEY, CODEX_HOME_KEY, GUEST_EGRESS_ACCOUNT_KEY,
-    GUEST_KEY_PLACEHOLDER, cli_driver_for,
+    GUEST_KEY_PLACEHOLDER, RelayTarget, cli_driver_for,
 };
 use crate::microvm::session::{CLAUDE_GUEST_PROFILE, CODEX_GUEST_PROFILE};
+use crate::vendor_auth_probe::CLAUDE_CREDENTIAL_FILE;
 use crate::{
     AccountLeaseGuard, AccountPool, AgentLaunchRequest, GuestCommandSpec, PoolAdmission,
     PoolPackage,
@@ -126,10 +127,22 @@ impl ModelLaneAdapter for SubscriptionLane {
             return injected_subscription_launch(profile.tool, model, request, &profile.id);
         }
         let directory = checked_profile_directory(profile_root, profile)?;
+        if needs_sign_in_on_this_computer(profile, profile_root)
+            && !matches!(request.relay(), RelayTarget::Host { .. })
+            && cfg!(target_os = "macos")
+        {
+            return Err(Error::ModelSignInHostOnly);
+        }
         let directory =
             directory.to_str().ok_or_else(|| rejected(AgentToolingRejection::PathRejected))?;
         subscription_launch(profile.tool, model, request, directory, &profile.id)
     }
+}
+
+pub fn needs_sign_in_on_this_computer(profile: &AccountProfile, profile_root: &Path) -> bool {
+    profile.tool == AccountToolKind::ClaudeCode
+        && matches!(profile.credential, AccountCredentialReference::SubscriptionProfile)
+        && !profile_root.join(profile.directory_name()).join(CLAUDE_CREDENTIAL_FILE).is_file()
 }
 
 pub fn injected_subscription_launch(

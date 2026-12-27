@@ -296,6 +296,9 @@ impl fmt::Display for GuestFetchFailure {
             Self::TokenRefused { status } => {
                 write!(formatter, "registry refused the access token request with HTTP {status}")
             }
+            Self::ManifestRefused { status: 404 } => {
+                formatter.write_str("the guest image is not in the registry (HTTP 404)")
+            }
             Self::ManifestRefused { status } => {
                 write!(formatter, "registry refused the image manifest with HTTP {status}")
             }

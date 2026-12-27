@@ -38,6 +38,9 @@ fn unavailable(antigravity: AntigravityAvailability) -> Option<&'static str> {
         AntigravityAvailability::DownloadRequired => {
             Some(copy::MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED)
         }
+        AntigravityAvailability::LauncherRequired => {
+            Some(copy::MODEL_ANTIGRAVITY_LAUNCHER_REQUIRED)
+        }
     }
 }
 

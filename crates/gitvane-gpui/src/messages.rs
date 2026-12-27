@@ -9,13 +9,14 @@ use crate::runtime::keychain_still_waiting;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Global,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, div,
+    StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, actions, div,
     prelude::FluentBuilder as _, px,
 };
 use providers::feedback::FEEDBACK_PROVIDER;
 use shared_errors::{
-    AgentRunError, AiHelpRefusal, CredentialStoreUnavailableReason, Error, InvalidRequestSite,
-    PUSH_REJECTED_CODE, PreviewSourceUnavailableReason, SSH_HOST_KEY_OPERATION, StderrTail,
+    AgentRunError, AiHelpRefusal, CredentialStoreUnavailableReason, Error, GuestFetchFailure,
+    InvalidRequestSite, MicroVmRefusal, PUSH_REJECTED_CODE, PreviewSourceUnavailableReason,
+    SSH_HOST_KEY_OPERATION, StderrTail,
 };
 use shared_types::agent_tooling::redact_tool_text_credentials;
 use shared_types::companion::{CompanionActionRecord, CompanionOutcome};
@@ -150,8 +151,35 @@ pub fn failure_detail(error: &Error) -> String {
     }
 }
 
+actions!(gitvane, [SignInToGitHub]);
+
+pub fn guest_image_refused(error: &Error) -> bool {
+    matches!(
+        root_cause(error),
+        Error::GuestImageAccessDenied { .. }
+            | Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerFetchFailed(_), .. }
+    )
+}
+
 pub fn failure_note(error: &Error) -> String {
     match root_cause(error) {
+        Error::GuestImageAccessDenied { accounts } => copy::guest_image_no_access(accounts),
+        Error::MicroVmRefused {
+            reason:
+                MicroVmRefusal::GuestLayerFetchFailed(GuestFetchFailure::GitHubPackageAccessRequired),
+            ..
+        } => copy::GUEST_IMAGE_SIGN_IN_NEEDED.to_owned(),
+        Error::MicroVmRefused {
+            reason: MicroVmRefusal::GuestLayerFetchFailed(GuestFetchFailure::Unreachable),
+            ..
+        } => copy::GUEST_IMAGE_UNREACHABLE.to_owned(),
+        Error::MicroVmRefused {
+            reason:
+                MicroVmRefusal::GuestLayerFetchFailed(GuestFetchFailure::ManifestRefused {
+                    status: 404,
+                }),
+            ..
+        } => copy::GUEST_IMAGE_NOT_THERE.to_owned(),
         Error::Commit { detail, .. } => output_note(copy::COMMIT_STOPPED, detail),
         Error::Signing { detail } => output_note(copy::SIGNING_STOPPED, detail),
         Error::PushHookRejected { stderr, .. }
@@ -203,6 +231,14 @@ fn sign_on_action(error: &Error) -> Option<ToastAction> {
             let url = url.clone();
             Some(ToastAction::new(copy::OPEN_SIGN_ON_PAGE, move |_, cx| cx.open_url(&url)))
         }
+        Error::GuestImageAccessDenied { .. }
+        | Error::MicroVmRefused {
+            reason:
+                MicroVmRefusal::GuestLayerFetchFailed(GuestFetchFailure::GitHubPackageAccessRequired),
+            ..
+        } => Some(ToastAction::new(copy::SIGN_IN_TO_GITHUB, |window, cx| {
+            window.dispatch_action(Box::new(SignInToGitHub), cx)
+        })),
         _ => None,
     }
 }

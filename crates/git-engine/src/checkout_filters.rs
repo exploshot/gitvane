@@ -58,6 +58,10 @@ const SHELL_COMMAND: &str = "-c";
 const NO_PROMPTS: [(&str, &str); 3] =
     [("GIT_TERMINAL_PROMPT", "0"), ("GIT_ASKPASS", ""), ("SSH_ASKPASS", "")];
 
+fn version(file: git2::DiffFile<'_>) -> Version {
+    (file.id(), u32::from(file.mode()))
+}
+
 pub fn require_unfiltered_checkout<'repo>(
     repo: &'repo Repository,
     object: Option<&Object<'_>>,
@@ -222,7 +226,6 @@ fn planned_changes(
     let Some(mut probe) = checkout.checkout_probe() else {
         return Ok(changes);
     };
-    let version = |file: git2::DiffFile<'_>| (file.id(), u32::from(file.mode()));
     probe.notify_on(CheckoutNotificationType::UPDATED).notify(|_, path, baseline, target, _| {
         if let Some(path) = path {
             let change = Change { old: baseline.map(version), new: target.map(version) };

@@ -225,3 +225,13 @@ fn a_reason_is_its_own_text_and_foreign_text_stays_in_the_details() {
     let foreign = Error::RemoteConnection { message: "server said no".to_owned() };
     assert_eq!(failure_note(&foreign), copy::REASON_IN_DETAILS);
 }
+
+#[test]
+fn a_refused_guest_image_says_why_in_the_message_itself() {
+    let denied = Error::GuestImageAccessDenied { accounts: "octocat".to_owned() };
+    assert_eq!(
+        failure_note(&denied),
+        "Your GitHub sign-in (octocat) has no package access to GitVane's guest image, \
+         or the image is not there."
+    );
+}

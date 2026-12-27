@@ -18,12 +18,7 @@
         let
           overlays = [ rust-overlay.overlays.default ];
           pkgs = import nixpkgs { inherit system overlays; };
-          claudeCodeAllowUnfreePredicate = pkg:
-            builtins.elem (pkgs.lib.getName pkg) [ "claude-code" ];
-          pkgsUnstable = import nixpkgs-unstable {
-            inherit system;
-            config.allowUnfreePredicate = claudeCodeAllowUnfreePredicate;
-          };
+          pkgsUnstable = import nixpkgs-unstable { inherit system; };
           rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
           daggerVersion = "0.21.12";
           daggerSources = {
@@ -95,6 +90,13 @@
               nixpkgsRevision = nixpkgs.rev;
             };
             guest-image-report-python = pkgs.python3;
+            guest-image-sources = import ./nix/guest-image-sources.nix {
+              inherit pkgs pkgsUnstable rustToolchain;
+            };
+            guest-repack-tools = pkgs.buildEnv {
+              name = "gitvane-guest-repack-tools";
+              paths = [ pkgs.python3 pkgs.oras pkgs.squashfsTools ];
+            };
             cloud-hypervisor-sidecar = import ./nix/agent-sidecars.nix {
               inherit pkgs;
               name = "cloud-hypervisor";

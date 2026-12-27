@@ -80,6 +80,7 @@ pub const FORGE_BODY_ID: &str = "forge-body";
 pub const FORGE_MORE_ID: &str = "forge-more";
 pub const FORGE_CLONE_SELECTED_ID: &str = "forge-clone-selected";
 pub const SETTINGS_WIZARD_ID: &str = "settings-wizard";
+pub const GUEST_IMAGE_LICENCES_ID: &str = "guest-image-licences";
 pub const SORT_ACTIVITY_ID: &str = "sort-activity";
 pub const SORT_NAME_ID: &str = "sort-name";
 pub const REFRESH_ACTION_ID: &str = "refresh-repositories";

@@ -37,7 +37,6 @@ let
   scratchMagicHex = "53ef";
   worktreeMountAttempts = 1200;
   worktreeMountRetryDelay = "0.1";
-  claudeCode = pkgsUnstable.claude-code.overrideAttrs (_: { doInstallCheck = false; });
   codex = pkgsUnstable.codex;
   antigravityPermissions = pkgs.writeText "antigravity-settings.json" (builtins.toJSON {
     agentMode = "default";
@@ -111,7 +110,6 @@ let
     antigravity = antigravity;
     busybox = busybox;
     cc = cc;
-    claude-code = claudeCode;
     codex = codex;
     gitvane-egress = egressClient;
     git = git;
@@ -345,11 +343,13 @@ let
   ];
   layerRuntimes = [
     { name = "codex"; package = codex; device = "/dev/vdc"; }
-    { name = "claude-code"; package = claudeCode; device = "/dev/vdd"; }
+    { name = "claude-code"; device = "/dev/vdd"; }
     { name = "rust-toolchain"; package = rustToolchain; extraPackages = [ cc ]; device = "/dev/vde"; }
     { name = "nix-builder"; package = nix; extraPackages = [ squashfsTools guestLayerBuild pkgs.path ]; device = "/dev/vdf"; }
     { name = "antigravity"; package = antigravity; version = "1.6.2"; device = "/dev/vdh"; }
   ];
+  # Anthropic's program may not be passed on, the host supplies it
+  packagedLayers = builtins.filter (runtime: runtime ? package) layerRuntimes;
   baseManifest = pkgs.writeText "guest-base-manifest.json" (builtins.toJSON {
     arch = system;
     format = "squashfs";
@@ -381,7 +381,7 @@ let
     closure = pkgs.buildPackages.closureInfo {
       rootPaths = [ runtime.package ] ++ (runtime.extraPackages or [ ]);
     };
-  }) layerRuntimes;
+  }) packagedLayers;
   runtimeMount = pkgs.writeScript "gitvane-runtime-mount" ''
     #!${busybox}/bin/sh
     set -eu
@@ -574,7 +574,6 @@ pkgs.stdenvNoCC.mkDerivation {
     done
     test ! -e root${codex}
     test ! -e root${antigravity}
-    test ! -e root${claudeCode}
     test ! -e root${rustToolchain}
     test ! -e root${cc}
     test ! -e root${nix}
@@ -661,7 +660,8 @@ if name == 'nix-builder':
     manifest['nixpkgsRevision'] = revision
 print(json.dumps(manifest, sort_keys=True, separators=(',', ':')))
 PY
-      '') layerRuntimes}
+      '') packagedLayers}
+    python3 ${./guest-claude-layer.py} ${system} layers/claude-code ${sourceDateEpoch} ${../docs/guest-image-licenses.md}
     python3 - ${baseManifest} ${kernelImage} layers <<'PY' > guest-manifest.json
 import hashlib
 import json

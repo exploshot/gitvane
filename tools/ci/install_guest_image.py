@@ -13,10 +13,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.ci import guest_image_media
-from tools.ci.guest_image_registry import dev_registry, open_registry
+from tools.ci.guest_image_registry import OCI_REPOSITORY, dev_registry, open_registry
 
 
-OCI_REPOSITORY = 'ghcr.io/exploshot/gitvane-agent-guest'
 SHA256_HEX_LENGTH = 64
 OCI_REFERENCE = re.compile(rf'{re.escape(OCI_REPOSITORY)}@sha256:[0-9a-f]{{{SHA256_HEX_LENGTH}}}')
 SHA256_DIGEST = re.compile(rf'[0-9a-f]{{{SHA256_HEX_LENGTH}}}')
@@ -32,7 +31,7 @@ LAYER_SETS = tuple(set(names) - {'base'} for names in
                    (CORE_ARTIFACTS, (*CORE_ARTIFACTS, BUILDER_ARTIFACT), ARTIFACTS))
 ARCHITECTURES = ('x86_64-linux', 'aarch64-linux')
 CERTIFICATE_IDENTITY = (r'^https://github\.com/exploshot/(?:next-git-gui|gitvane)/'
-                        r'\.github/workflows/guest-image\.yml@refs/heads/main$')
+                        r'\.github/workflows/guest-(?:image|repack)\.yml@refs/heads/main$')
 OIDC_ISSUER = 'https://token.actions.githubusercontent.com'
 APP_IDENTIFIER = 'dev.gitvane.app'
 GUEST_DIRECTORY = 'guest-image'
@@ -173,7 +172,7 @@ def validate_oci(document, directory, expected_types):
 
 def validate_single(artifact, directory, oci_manifest, manifest_digest, manifest_bytes,
                     architecture, base_manifest=None):
-    expected_types = BASE_TYPES if artifact == 'base' else LAYER_TYPES
+    expected_types = guest_image_media.expected_types(artifact, oci_manifest)
     if {entry.name for entry in directory.iterdir()} != set(expected_types):
         raise ValueError(f'{artifact} files mismatch')
     for name in expected_types:
@@ -256,7 +255,7 @@ def dev_fetch(origin, repository, reference, artifact, staged, oci_path):
         raise ValueError(f'{artifact} OCI manifest digest mismatch')
     oci_path.write_bytes(encoded)
     document = json.loads(encoded)
-    expected = BASE_TYPES if artifact == 'base' else LAYER_TYPES
+    expected = guest_image_media.expected_types(artifact, document)
     layers = document.get('layers')
     if (document.get('schemaVersion') != 2
             or document.get('mediaType') != guest_image_media.OCI_MANIFEST_TYPE

@@ -4,17 +4,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agents::microvm::backend::{
-    ANTIGRAVITY_ACCOUNT_DISK_BYTES, ANTIGRAVITY_PROGRAM_DISK_NAME, AntigravityDisks, GuestLayerDisk,
+    ANTIGRAVITY_ACCOUNT_DISK_BYTES, AntigravityDisks, GuestLayerDisk, HOST_PROGRAM_DISK_NAME,
 };
 use agents::{GuestTask, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile};
-use providers::antigravity::antigravity_pin;
 pub use providers::antigravity::{ANTIGRAVITY_ACCESS_URL, ANTIGRAVITY_TERMS_URL};
 use serde::Serialize;
-use shared_errors::{AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{
+    AgentToolingRejection, Error, HostProgramKind, MicroVmRefusal, MicroVmStage, Result,
+};
 use shared_types::account_registry::{AccountId, AccountToolKind};
+use shared_types::host_program::antigravity_pin;
 use shared_types::microvm::{GuestExit, SessionEvent};
 use store::SqlStore;
-use store::antigravity::{AntigravityAccountDisk, antigravity_program, antigravity_signed_in};
+use store::antigravity::{AntigravityAccountDisk, antigravity_signed_in};
+use store::host_program::{host_program, verified_host_program};
 use tokio::sync::{mpsc, watch};
 use workspace_runtime::agent_run_microvm::{AccountSession, MicroVmBundle};
 use workspace_runtime::guest_layers::{
@@ -47,8 +50,11 @@ pub enum AntigravityAvailability {
 }
 
 fn program_installed(data_dir: &Path) -> Result<bool> {
-    let version = antigravity_pin(host_architecture()?).version;
-    Ok(antigravity_program(data_dir, version)?.is_some())
+    Ok(host_program(data_dir, &antigravity_pin(host_architecture()?))?.is_some())
+}
+
+fn program_missing() -> MicroVmRefusal {
+    MicroVmRefusal::ProgramMissing { program: HostProgramKind::Antigravity }
 }
 
 pub fn availability(data_dir: &Path) -> Result<AntigravityAvailability> {
@@ -65,13 +71,16 @@ pub(crate) fn require_ready(data_dir: &Path) -> Result<()> {
     if program_installed(data_dir)? {
         return Ok(());
     }
-    Err(refused(MicroVmRefusal::AntigravityProgramMissing))
+    Err(refused(program_missing()))
 }
 
 pub async fn download(store: Arc<SqlStore>, data_dir: &Path) -> Result<()> {
     let fetcher = crate::guest_layers::fetcher(store)?;
     if !program_installed(data_dir)? {
-        fetcher.download_antigravity(data_dir, antigravity_pin(host_architecture()?)).await?;
+        fetcher
+            .download_program(data_dir, antigravity_pin(host_architecture()?))
+            .await
+            .map(drop)?;
     }
     fetch(data_dir, ANTIGRAVITY_LAYER_NAME, &fetcher).await.map(drop)
 }
@@ -94,12 +103,11 @@ fn account_disks(
     data_dir: &Path,
     account: &Arc<AntigravityAccountDisk>,
 ) -> Result<AntigravityDisks> {
-    let version = antigravity_pin(host_architecture()?).version;
-    let program = antigravity_program(data_dir, version)?
-        .ok_or_else(|| refused(MicroVmRefusal::AntigravityProgramMissing))?;
+    let program = verified_host_program(data_dir, &antigravity_pin(host_architecture()?))?
+        .ok_or_else(|| refused(program_missing()))?;
     Ok(AntigravityDisks {
         program: GuestLayerDisk::new(
-            ANTIGRAVITY_PROGRAM_DISK_NAME.to_owned(),
+            HOST_PROGRAM_DISK_NAME.to_owned(),
             program.path,
             program.sha256,
             program.bytes,

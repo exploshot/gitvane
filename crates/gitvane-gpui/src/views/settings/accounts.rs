@@ -20,9 +20,9 @@ use crate::jobs::{JobOutcome, tracked_view};
 use crate::messages::MessageKind;
 use crate::messages::failure_detail;
 use crate::model::{
-    AccountAction, AccountForm, AccountTab, ConsequenceView, IntegrationKind, ManagedCommand,
-    ManagedPage, ManagedRow, ManagedState, ManagementConfirmation, SIGN_IN_KINDS,
-    SignInAvailability, has_trackers, sign_in_failure_detail, sign_in_finished,
+    AccountAction, AccountForm, ConsequenceView, ManagedCommand, ManagedPage, ManagedRow,
+    ManagedState, ManagementConfirmation, SIGN_IN_KINDS, SignInAvailability, has_trackers,
+    sign_in_failure_detail, sign_in_finished,
 };
 use crate::molecules::settings_groups;
 use crate::organisms::{
@@ -227,12 +227,6 @@ impl SettingsView {
             self.run_managed(ManagedCommand::RemoveTracker(tracker), cx);
         }
         cx.notify();
-    }
-
-    pub fn sign_in_to_github(&mut self, cx: &mut Context<Self>) {
-        self.accounts.form.select_kind(IntegrationKind::GitHub);
-        self.accounts.form.pick_tab(AccountTab::default());
-        self.account_action(AccountAction::SignIn(ProviderKind::GitHub), cx);
     }
 
     pub fn account_action(&mut self, action: AccountAction, cx: &mut Context<Self>) {

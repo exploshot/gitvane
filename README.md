@@ -135,4 +135,4 @@ More: [`gv`](crates/cli/README.md), [`gitvane-daemon`](crates/daemon/README.md),
 
 ## License
 
-Apache-2.0, see [`LICENSE`](LICENSE). Licenses of the dependencies are in [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt).
+Apache-2.0, see [`LICENSE`](LICENSE). Licenses of the dependencies are in [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt). Licenses and sources of the microVM guest image are in [`docs/guest-image-licenses.md`](docs/guest-image-licenses.md).

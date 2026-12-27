@@ -8,8 +8,6 @@ pub const MODEL_CLAUDE_DESCRIPTION: &str = "Use your Claude Pro or Max subscript
 pub const MODEL_CODEX_DESCRIPTION: &str = "Use your ChatGPT subscription";
 pub const MODEL_ANTIGRAVITY_DESCRIPTION: &str =
     "Use your Google account and its plan; runs only in GitVane's virtual machine";
-pub const MODEL_ANTIGRAVITY_NO_PACKAGE_ACCESS: &str =
-    "Your GitHub sign-in has no package access for GitVane's guest image; sign in again";
 pub const MODEL_ANTIGRAVITY_READY: &str = "Downloaded";
 pub const MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED: &str = "Not downloaded yet";
 pub const MODEL_ANTIGRAVITY_STARTING: &str = "Starting the sign-in";

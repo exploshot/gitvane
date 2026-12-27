@@ -115,7 +115,7 @@ ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
 $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
 
-override GATED_TARGETS := install-cli build-cli fmt lint lint-macos test generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership test-owned-worker test-cargo-snapshot license-audit test-ci test-ci-tools guest-image sidecars nix-package test-nix test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle gpui-macos-dmg companion-ios-lib
+override GATED_TARGETS := install-cli build-cli fmt lint lint-macos test generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership test-owned-worker test-cargo-snapshot license-audit test-ci test-ci-tools guest-image guest-image-sources guest-image-repack sidecars nix-package test-nix test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle gpui-macos-dmg companion-ios-lib
 override LEASE_WRAP :=
 override GATE_WRAP :=
 override GATE_HELD :=
@@ -353,6 +353,18 @@ guest-image:
 	$(GATE_PRECOMMAND) mkdir -p dist/guest-images; \
 	$(DAGGER_RUN) guest-image --source=. --arch="$(GUEST_IMAGE_ARCH)" export --path="dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)"; \
 	$(GATE_PRECOMMAND) python3 nix/verify-guest-kernel.py "dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)/base/kernel" "dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)/base/kernel.config" "dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)/base/kernel.required.config" "dist/guest-images/$(if $(GUEST_IMAGE_ARCH),$(GUEST_IMAGE_ARCH),native)/base/manifest.json"
+
+.PHONY: guest-image-sources
+guest-image-sources:
+	@set -eu; \
+	$(GATE_PRECOMMAND) mkdir -p dist/guest-sources; \
+	$(DAGGER_RUN) guest-image-sources --source=. export --path=dist/guest-sources
+
+.PHONY: guest-image-repack
+guest-image-repack:
+	@set -eu; \
+	$(GATE_PRECOMMAND) mkdir -p dist/guest-repack; \
+	$(DAGGER_RUN) guest-image-repack --source=. --registry-token=env:GUEST_SOURCE_TOKEN export --path=dist/guest-repack
 
 GUEST_IMAGE_PINS_FILE ?=
 export GUEST_IMAGE_PINS_FILE

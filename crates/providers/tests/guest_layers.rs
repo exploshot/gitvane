@@ -318,7 +318,8 @@ async fn private_registry_fetch_uses_the_first_account_that_may_read() {
         "authorization: Basic YmxpbmQtdXNlcjpibGluZC1naXRodWItdG9rZW4=";
     const AUTHORIZATION: &str = "authorization: Basic Zml4dHVyZS11c2VyOmZpeHR1cmUtZ2l0aHViLXRva2Vu";
     const MAX_REQUEST_BYTES: usize = 16 * 1024;
-    const REQUEST_COUNT: usize = 13;
+    const REQUEST_COUNT: usize = 16;
+    const BLOB_HOST: &str = "pkg-containers.githubusercontent.com";
     let digest = format!("{:x}", Sha256::digest(TEST_BYTES));
     let files = [
         ("layer.squashfs", "application/vnd.gitvane.agent-guest.layer-squashfs.v1"),
@@ -374,6 +375,7 @@ async fn private_registry_fetch_uses_the_first_account_that_may_read() {
     let address = listener.local_addr().expect("address");
     let server = std::thread::spawn(move || {
         let mut requests = 0;
+        let mut redirected = 0;
         for _ in 0..REQUEST_COUNT {
             let deadline = std::time::Instant::now() + SERVER_WAIT;
             let stream = loop {
@@ -397,7 +399,12 @@ async fn private_registry_fetch_uses_the_first_account_that_may_read() {
                 assert!(request.len() < MAX_REQUEST_BYTES);
             }
             let request = String::from_utf8(request).expect("headers");
-            let (status, body) = if request.starts_with("GET /token?") {
+            let mut location = String::new();
+            let (status, body) = if request.starts_with("GET /cdn ") {
+                assert!(!request.contains("authorization:"));
+                redirected += 1;
+                ("200 OK", TEST_BYTES.to_vec())
+            } else if request.starts_with("GET /token?") {
                 if request.contains(AUTHORIZATION) {
                     ("200 OK", format!(r#"{{"token":"{PULL_TOKEN}"}}"#).into_bytes())
                 } else if request.contains(BLIND_AUTHORIZATION) {
@@ -420,24 +427,26 @@ async fn private_registry_fetch_uses_the_first_account_that_may_read() {
                         "GET /v2/exploshot/gitvane-agent-guest/blobs/sha256:{:x} ",
                         Sha256::digest(TEST_BYTES)
                     )));
-                    ("200 OK", TEST_BYTES.to_vec())
+                    location = format!("Location: https://{BLOB_HOST}/cdn\r\n");
+                    ("307 Temporary Redirect", Vec::new())
                 }
             };
             write!(
                 stream,
-                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 {status}\r\n{location}Content-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
             )
             .expect("headers");
             stream.write_all(&body).expect("body");
             requests += 1;
         }
-        requests
+        (requests, redirected)
     });
     let builder = || {
         Client::builder()
             .no_proxy()
             .resolve("ghcr.io", address)
+            .resolve(BLOB_HOST, address)
             .tls_danger_accept_invalid_certs(true)
             .timeout(SERVER_WAIT)
     };
@@ -472,7 +481,7 @@ async fn private_registry_fetch_uses_the_first_account_that_may_read() {
         denied,
         Err(Error::GuestImageAccessDenied { accounts }) if accounts == BLIND_ACCOUNT.0
     ));
-    assert_eq!(server.join().expect("registry"), REQUEST_COUNT);
+    assert_eq!(server.join().expect("registry"), (REQUEST_COUNT, files.len()));
 }
 
 #[tokio::test]

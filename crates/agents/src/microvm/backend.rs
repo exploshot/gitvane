@@ -289,12 +289,22 @@ pub struct GuestLayerDisk {
     pub path: PathBuf,
     pub sha256: [u8; SHA256_BYTES],
     pub bytes: u64,
+    program: Option<Box<GuestLayerDisk>>,
     _lease: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
 impl GuestLayerDisk {
     pub fn new(name: String, path: PathBuf, sha256: [u8; SHA256_BYTES], bytes: u64) -> Self {
-        Self { name, path, sha256, bytes, _lease: None }
+        Self { name, path, sha256, bytes, program: None, _lease: None }
+    }
+
+    pub fn with_program(mut self, program: GuestLayerDisk) -> Self {
+        self.program = Some(Box::new(program));
+        self
+    }
+
+    pub fn program(&self) -> Option<&GuestLayerDisk> {
+        self.program.as_deref()
     }
 
     pub fn with_lease(mut self, lease: Arc<dyn std::any::Any + Send + Sync>) -> Self {
@@ -328,7 +338,7 @@ pub struct BackendSpec {
     account_disk: Option<PathBuf>,
 }
 
-pub const ANTIGRAVITY_PROGRAM_DISK_NAME: &str = "antigravity-program";
+pub const HOST_PROGRAM_DISK_NAME: &str = "host-program";
 const LAYER_SLOTS: [&str; 7] = [
     "codex",
     "claude-code",
@@ -336,7 +346,7 @@ const LAYER_SLOTS: [&str; 7] = [
     "nix-builder",
     "user",
     "antigravity",
-    ANTIGRAVITY_PROGRAM_DISK_NAME,
+    HOST_PROGRAM_DISK_NAME,
 ];
 pub const ANTIGRAVITY_ACCOUNT_DISK_BYTES: u64 = 256 * 1024 * 1024;
 #[cfg(target_os = "macos")]

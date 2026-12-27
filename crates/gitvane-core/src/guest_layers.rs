@@ -6,7 +6,6 @@ use providers::contract::auth::{ApiCredentialStore, OsApiCredentialStore};
 use providers::guest_layers::{
     GuestLayerFetcher, GuestRegistryCredentialStream, GuestRegistryCredentials,
 };
-use providers::oauth::config::GITHUB_PACKAGE_SCOPE;
 use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::transport::{SpendCaller, origin::InstanceOrigin};
 use shared_errors::{Error, Result};
@@ -31,16 +30,6 @@ fn github_profiles(store: &store::SqlStore) -> Result<Vec<ProviderProfile>> {
         }
     }
     Ok(profiles)
-}
-
-pub fn package_access_lacking(store: &store::SqlStore) -> Result<bool> {
-    let profiles = github_profiles(store)?;
-    Ok(!profiles.is_empty()
-        && profiles.iter().all(|profile| {
-            profile.oauth.as_ref().is_some_and(|grant| {
-                !grant.scopes.iter().any(|scope| scope == GITHUB_PACKAGE_SCOPE)
-            })
-        }))
 }
 
 impl GuestRegistryCredentials for ConnectedGitHubCredential {

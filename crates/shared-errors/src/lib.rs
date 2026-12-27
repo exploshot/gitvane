@@ -87,10 +87,10 @@ pub use agent_tooling::{
 pub mod microvm;
 pub mod sidecar_manifest;
 pub use microvm::{
-    AntigravityDownloadFailure, GuestBootEvent, GuestBootStage, GuestFetchFailure,
-    GuestImageProbeFailure, HostFailureCause, HostFailureSource, HostFileType, HostMetadata,
-    HostOperation, HostPredicate, MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId,
-    MicroVmStage, TeardownResidue, VzErrorDomain, VzOperation,
+    GuestBootEvent, GuestBootStage, GuestFetchFailure, GuestImageProbeFailure, HostFailureCause,
+    HostFailureSource, HostFileType, HostMetadata, HostOperation, HostPredicate, HostProgramKind,
+    MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId, MicroVmStage, ProgramDownloadFailure,
+    TeardownResidue, VzErrorDomain, VzOperation,
 };
 pub use sidecar_manifest::SidecarManifestError;
 pub mod branch_hygiene;
@@ -1464,9 +1464,8 @@ pub enum Error {
     ProviderAccountInUse { connection_id: String },
 
     #[error(
-        "guest layer fetch failed: the guest image is missing or no connected GitHub account may \
-         read it (tried {accounts}); connect or reconnect an account with package access \
-         (read:packages) or ask the package owner for access, then retry"
+        "guest layer fetch failed: the registry refused to hand out the guest image, also to the \
+         accounts tried ({accounts}); try again later"
     )]
     GuestImageAccessDenied { accounts: String },
 

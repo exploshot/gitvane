@@ -75,6 +75,8 @@ mod graph_insights;
 mod guest_layer_cache;
 #[path = "../guest_layer_copy.rs"]
 mod guest_layer_copy;
+#[path = "../host_program.rs"]
+mod host_program;
 #[path = "../issue_cache.rs"]
 mod issue_cache;
 #[path = "../issue_cache_migration.rs"]

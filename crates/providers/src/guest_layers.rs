@@ -7,6 +7,8 @@ use shared_errors::{Error, GuestFetchFailure, MicroVmRefusal, MicroVmStage, Resu
 use shared_types::guest_artifact::{
     GuestArtifactPin, GuestLayerFetch, GuestLayerFetchFuture, valid_digest,
 };
+use shared_types::guest_package::{GUEST_BLOB_PATH_PREFIX, GUEST_TOKEN_ENDPOINT};
+use shared_types::host_program::HostProgramPin;
 use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -15,10 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use store::guest_layer_cache::GuestLayerStaging;
 
-const TOKEN_ENDPOINT: &str =
-    "https://ghcr.io/token?scope=repository:exploshot/gitvane-agent-guest:pull&service=ghcr.io";
 const RELEASE_REGISTRY_HOST: &str = "ghcr.io";
-const RELEASE_REPOSITORY_PATH: &str = "/v2/exploshot/gitvane-agent-guest/";
 const MAX_RELEASE_REDIRECTS: usize = 3;
 const ARTIFACT_TYPE: &str = "application/vnd.gitvane.agent-guest.v2";
 const OCI_MANIFEST_TYPE: &str = "application/vnd.oci.image.manifest.v1+json";
@@ -30,6 +29,7 @@ const MANIFEST_TYPE: &str = "application/vnd.gitvane.agent-guest.manifest.v1+jso
 const REPORT_TYPE: &str = "application/vnd.gitvane.agent-guest.size-report.v1+json";
 const BASE_FILES: [&str; 4] = ["kernel", "rootfs.squashfs", "manifest.json", "size-report.json"];
 const LAYER_FILES: [&str; 3] = ["layer.squashfs", "manifest.json", "size-report.json"];
+const LICENCE_TYPE: &str = "application/vnd.gitvane.agent-guest.licenses.v1.tar+gzip";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_BASE_BYTES: u64 = 1024 * 1024 * 1024;
 pub const MAX_LAYER_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -119,7 +119,7 @@ impl GuestLayerFetcher {
                 let release_request = attempt.previous().first().is_some_and(|initial| {
                     initial.scheme() == "https"
                         && initial.host_str() == Some(RELEASE_REGISTRY_HOST)
-                        && initial.path().starts_with(RELEASE_REPOSITORY_PATH)
+                        && initial.path().starts_with(GUEST_BLOB_PATH_PREFIX)
                 });
                 if release_request && attempt.url().scheme() == "https" {
                     reqwest::redirect::Policy::limited(MAX_RELEASE_REDIRECTS).redirect(attempt)
@@ -186,7 +186,7 @@ impl GuestLayerFetcher {
         manifest_url: &str,
         account: Option<(&str, &str)>,
     ) -> Result<Option<(String, reqwest::Response)>> {
-        let mut request = self.client.get(TOKEN_ENDPOINT);
+        let mut request = self.client.get(GUEST_TOKEN_ENDPOINT);
         if let Some((login, secret)) = account {
             request = request.basic_auth(login, Some(secret));
         }
@@ -366,6 +366,14 @@ impl GuestLayerFetch<GuestLayerStaging> for GuestLayerFetcher {
     ) -> GuestLayerFetchFuture<'a> {
         Box::pin(GuestLayerFetcher::fetch(self, pin, name, staging))
     }
+
+    fn fetch_program<'a>(
+        &'a self,
+        data_dir: &'a Path,
+        pin: HostProgramPin,
+    ) -> GuestLayerFetchFuture<'a> {
+        Box::pin(self.download_program(data_dir, pin))
+    }
 }
 
 struct PlannedBlob {
@@ -388,7 +396,8 @@ fn expected_files(name: &str) -> Result<&'static [&'static str]> {
 }
 
 pub fn import_blob_count(name: &str) -> Result<usize> {
-    expected_files(name).map(|files| files.len() + 1)
+    // the manifest and the licence texts come on top
+    expected_files(name).map(|files| files.len() + 2)
 }
 
 fn plan_blobs(
@@ -397,13 +406,15 @@ fn plan_blobs(
     expected_files: &[&str],
 ) -> Result<(Vec<PlannedBlob>, u64)> {
     let manifest: OciManifest = serde_json::from_slice(bytes).map_err(|_| invalid())?;
-    if manifest.artifact_type != ARTIFACT_TYPE || manifest.layers.len() != expected_files.len() {
+    let layers: Vec<_> =
+        manifest.layers.into_iter().filter(|layer| layer.media_type != LICENCE_TYPE).collect();
+    if manifest.artifact_type != ARTIFACT_TYPE || layers.len() != expected_files.len() {
         return Err(invalid());
     }
     let mut seen = HashSet::new();
     let mut pinned_manifest_bytes = None;
-    let mut blobs = Vec::with_capacity(manifest.layers.len());
-    for layer in manifest.layers {
+    let mut blobs = Vec::with_capacity(layers.len());
+    for layer in layers {
         let title = layer.annotations.get(TITLE_ANNOTATION).ok_or_else(invalid)?;
         let digest = layer.digest.strip_prefix("sha256:").ok_or_else(invalid)?;
         let (limit, media_type) = match title.as_str() {
@@ -474,6 +485,14 @@ impl LocalGuestLayerSource {
 }
 
 impl GuestLayerFetch<GuestLayerStaging> for LocalGuestLayerSource {
+    fn fetch_program<'a>(
+        &'a self,
+        data_dir: &'a Path,
+        pin: HostProgramPin,
+    ) -> GuestLayerFetchFuture<'a> {
+        Box::pin(async move { GuestLayerFetcher::new()?.download_program(data_dir, pin).await })
+    }
+
     fn fetch<'a>(
         &'a self,
         pin: &'a GuestArtifactPin,

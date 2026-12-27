@@ -44,6 +44,8 @@ pub mod flow;
 pub mod gitvane_account;
 pub mod guest_artifact;
 pub mod guest_manifest;
+pub mod guest_package;
+pub mod host_program;
 pub mod microvm;
 pub mod model_pool_history;
 pub mod multiplan;

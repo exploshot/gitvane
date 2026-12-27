@@ -210,14 +210,30 @@ pub enum MicroVmRefusal {
     AccountDiskUnavailable,
     AccountDiskInUse,
     AccountChoiceRequired,
-    AntigravityProgramMissing,
-    AntigravityDownloadFailed(AntigravityDownloadFailure),
+    ProgramMissing { program: HostProgramKind },
+    ProgramDownloadFailed { program: HostProgramKind, failure: ProgramDownloadFailure },
     PreviewInstallFailed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum AntigravityDownloadFailure {
+pub enum HostProgramKind {
+    Antigravity,
+    ClaudeCode,
+}
+
+impl fmt::Display for HostProgramKind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Antigravity => "Antigravity",
+            Self::ClaudeCode => "Claude Code",
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProgramDownloadFailure {
     Unreachable,
     Refused { status: u16 },
     Interrupted,
@@ -226,13 +242,14 @@ pub enum AntigravityDownloadFailure {
     Storage,
 }
 
-impl fmt::Display for AntigravityDownloadFailure {
+impl fmt::Display for ProgramDownloadFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unreachable => {
-                formatter.write_str("storage.googleapis.com cannot be reached, check the network")
+            Self::Unreachable => formatter
+                .write_str("the publisher's download server cannot be reached, check the network"),
+            Self::Refused { status } => {
+                write!(formatter, "the download server answered with HTTP {status}")
             }
-            Self::Refused { status } => write!(formatter, "Google answered with HTTP {status}"),
             Self::Interrupted => formatter.write_str("the download ended early"),
             Self::ChecksumMismatch => {
                 formatter.write_str("the file does not match the expected checksum")
@@ -291,7 +308,7 @@ impl fmt::Display for GuestFetchFailure {
                 "registry unreachable, check network, proxy and firewall access to ghcr.io",
             ),
             Self::GitHubPackageAccessRequired => formatter.write_str(
-                "connect a GitHub account with package access (read:packages) and retry",
+                "registry refused the download of GitVane's guest image, try again later",
             ),
             Self::TokenRefused { status } => {
                 write!(formatter, "registry refused the access token request with HTTP {status}")
@@ -460,11 +477,11 @@ impl fmt::Display for MicroVmRefusal {
             Self::AccountChoiceRequired => formatter.write_str(
                 "several Antigravity accounts are enabled, choose the one this run should use",
             ),
-            Self::AntigravityProgramMissing => {
-                formatter.write_str("Antigravity is not downloaded yet")
+            Self::ProgramMissing { program } => {
+                write!(formatter, "{program} is not downloaded yet")
             }
-            Self::AntigravityDownloadFailed(failure) => {
-                write!(formatter, "Antigravity download failed: {failure}")
+            Self::ProgramDownloadFailed { program, failure } => {
+                write!(formatter, "{program} download failed: {failure}")
             }
         }
     }

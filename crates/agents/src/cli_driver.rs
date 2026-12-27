@@ -24,7 +24,7 @@ use shared_types::repository_insights::{
 };
 use std::path::{Path, PathBuf};
 
-pub const CLAUDE_CODE_CLI_VERSION: &str = "2.1.286";
+pub const CLAUDE_CODE_CLI_VERSION: &str = shared_types::host_program::CLAUDE_CODE_PROGRAM_VERSION;
 pub const CODEX_CLI_VERSION: &str = "0.157.0";
 pub const ANTIGRAVITY_CLI_VERSION: &str = "1.6.2";
 pub const MAX_CLI_STREAM_EVENT_BYTES: usize = 1_048_576;

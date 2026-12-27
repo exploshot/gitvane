@@ -9,7 +9,7 @@ use crate::runtime::keychain_still_waiting;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Global,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, actions, div,
+    StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use providers::feedback::FEEDBACK_PROVIDER;
@@ -151,8 +151,6 @@ pub fn failure_detail(error: &Error) -> String {
     }
 }
 
-actions!(gitvane, [SignInToGitHub]);
-
 pub fn guest_image_refused(error: &Error) -> bool {
     matches!(
         root_cause(error),
@@ -163,12 +161,12 @@ pub fn guest_image_refused(error: &Error) -> bool {
 
 pub fn failure_note(error: &Error) -> String {
     match root_cause(error) {
-        Error::GuestImageAccessDenied { accounts } => copy::guest_image_no_access(accounts),
-        Error::MicroVmRefused {
+        Error::GuestImageAccessDenied { .. }
+        | Error::MicroVmRefused {
             reason:
                 MicroVmRefusal::GuestLayerFetchFailed(GuestFetchFailure::GitHubPackageAccessRequired),
             ..
-        } => copy::GUEST_IMAGE_SIGN_IN_NEEDED.to_owned(),
+        } => copy::GUEST_IMAGE_REFUSED.to_owned(),
         Error::MicroVmRefused {
             reason: MicroVmRefusal::GuestLayerFetchFailed(GuestFetchFailure::Unreachable),
             ..
@@ -231,14 +229,6 @@ fn sign_on_action(error: &Error) -> Option<ToastAction> {
             let url = url.clone();
             Some(ToastAction::new(copy::OPEN_SIGN_ON_PAGE, move |_, cx| cx.open_url(&url)))
         }
-        Error::GuestImageAccessDenied { .. }
-        | Error::MicroVmRefused {
-            reason:
-                MicroVmRefusal::GuestLayerFetchFailed(GuestFetchFailure::GitHubPackageAccessRequired),
-            ..
-        } => Some(ToastAction::new(copy::SIGN_IN_TO_GITHUB, |window, cx| {
-            window.dispatch_action(Box::new(SignInToGitHub), cx)
-        })),
         _ => None,
     }
 }

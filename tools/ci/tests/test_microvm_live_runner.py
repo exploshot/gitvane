@@ -172,7 +172,7 @@ class MicroVmLiveRunner(unittest.TestCase):
                 stage.chmod(EXECUTABLE_MODE)
 
     def test_preflight_rejects_hard_linked_artifacts(self):
-        self.assertEqual(len(runner.ARTIFACTS), 4)
+        self.assertEqual(len(runner.ARTIFACTS), 6)
         for path_name, _ in runner.ARTIFACTS:
             with self.subTest(path_name=path_name):
                 with tempfile.TemporaryDirectory() as directory:

@@ -42,8 +42,8 @@ use crate::element_ids::{
 use crate::jobs::{JobTracking, spawn_tracked_with, track};
 use crate::managed::ManagedBackend;
 use crate::messages::{
-    KEYCHAIN_GROUP, MessageCentre, MessageKey, MessageKind, MessageSeverity, SignInToGitHub,
-    ToastAction, deliver_from_task,
+    KEYCHAIN_GROUP, MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction,
+    deliver_from_task,
 };
 use crate::model::{
     AgentFolders, ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, FirstRun,
@@ -1323,13 +1323,6 @@ impl AppShell {
         self.refresh_settings_target(cx);
         settings.update(cx, |settings, cx| settings.open_at(destination, cx));
         self.select_page(ShellPage::Settings, cx);
-    }
-
-    fn sign_in_to_github(&mut self, cx: &mut Context<Self>) {
-        self.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx);
-        if let Some(settings) = &self.settings {
-            settings.update(cx, |settings, cx| settings.sign_in_to_github(cx));
-        }
     }
 
     fn open_checks(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {

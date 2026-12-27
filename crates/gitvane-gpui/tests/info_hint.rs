@@ -20,6 +20,7 @@ impl Render for HintHost {
 fn host(cx: &mut TestAppContext) -> &mut VisualTestContext {
     cx.update(gpui_component::init);
     let (_, window) = cx.add_window_view(|_, _| HintHost);
+    window.update(|window, _| window.activate_window());
     support::redraw(window);
     window
 }

@@ -442,7 +442,7 @@ fn valid_proxy_url(value: &str) -> Result<()> {
     valid_relative_path(route, FIELD_MCP_EXECUTABLE)
 }
 
-fn contains_raw_secret(value: &str) -> bool {
+pub fn contains_raw_secret(value: &str) -> bool {
     crate::agent_tooling::contains_credential_assignment(value)
         || value.contains('@') && value.contains("://")
 }

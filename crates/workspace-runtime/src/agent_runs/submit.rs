@@ -1,5 +1,6 @@
 use crate::agent_author::planned_run_commit;
 use crate::automatic_review::{admit_review_run, is_automatic_review};
+use crate::repository_instructions;
 
 use super::*;
 
@@ -166,6 +167,7 @@ impl RunServices {
             Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => None,
             Err(error) => return Err(error),
         };
+        let earlier = stored_input.clone();
         if let Some(input) = stored_input {
             if request.input.provider_model().is_none()
                 && let Some(model) = input.provider_model()
@@ -217,6 +219,16 @@ impl RunServices {
         {
             let cli = self.cli_for_run(request.kind, Some(&request.input))?;
             request.input = request.input.with_provider_model(self.model_for(cli)?);
+        }
+        if matches!(request.kind, RunKind::Author | RunKind::Reviewer | RunKind::Conflict) {
+            let admission = self.scope.admit(Path::new(&request.repository_path))?;
+            request.input = repository_instructions::applied(
+                &self.store,
+                admission.common(),
+                admission.canonical(),
+                request.input,
+                earlier.as_ref(),
+            )?;
         }
         self.select_runner(request.required_isolation)?;
         let cli = self.cli_for_run(request.kind, Some(&request.input))?;

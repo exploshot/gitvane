@@ -27,7 +27,8 @@ use super::issues::lookup_failure_detail;
 use super::managed::tracker_detail;
 use super::times::grant_time_label;
 use super::{
-    CardTarget, ManagementConfirmation, ReviewSettingsAction, ReviewSettingsForm, is_browsable,
+    CardTarget, ManagementConfirmation, RepositoryRulesModel, ReviewSettingsAction,
+    ReviewSettingsForm, RulesAction, is_browsable,
 };
 
 const ISSUE_PATH: &str = "issues";
@@ -86,6 +87,7 @@ impl RepositorySettingsTab {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepositorySettingsAction {
     Select(RepositorySettingsTab),
+    Rules(RulesAction),
     Close,
     Authorize,
     ToggleStructuralMerge,
@@ -236,6 +238,7 @@ pub struct RepositorySettingsModel {
     agent_choice_loaded: bool,
     active_agent_runs: usize,
     pub reviews: ReviewSettingsForm,
+    pub rules: RepositoryRulesModel,
     pub kept: Option<(i64, Vec<KeptRow>)>,
     tool_permissions: Option<AgentToolSettings>,
     tool_permissions_saving: bool,
@@ -650,9 +653,7 @@ impl RepositorySettingsModel {
         Ok(match tab {
             RepositorySettingsTab::General => self.general(context),
             RepositorySettingsTab::Integrations => Some(self.integrations_body(context.remotes)?),
-            RepositorySettingsTab::Rules => {
-                Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_RULES_UNAVAILABLE))
-            }
+            RepositorySettingsTab::Rules => None,
             RepositorySettingsTab::Access => Some(RepositorySettingsBody::Access(self.access())),
             RepositorySettingsTab::Agents => Some(self.agent_access_body()),
         })

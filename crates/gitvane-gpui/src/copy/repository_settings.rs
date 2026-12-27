@@ -6,7 +6,7 @@ pub const REPO_SETTINGS_DESCRIPTION_GENERAL: &str =
 pub const REPO_SETTINGS_DESCRIPTION_INTEGRATIONS: &str =
     "Issue trackers and provider accounts used by this repository.";
 pub const REPO_SETTINGS_DESCRIPTION_RULES: &str =
-    "Rules, skills and MCP configuration for this repository.";
+    "What every agent run of this repository is told, and which tools it gets.";
 pub const REPO_SETTINGS_DESCRIPTION_ACCESS: &str = "Repositories this application may open.";
 pub const REPO_SETTINGS_GROUP_OVERVIEW: &str = "Overview";
 pub const REPO_SETTINGS_GROUP_REMOTES: &str = "Remotes";
@@ -32,7 +32,6 @@ pub const REPO_SETTINGS_LFS_FORGET: &str = "Forget";
 pub const JOB_FORGETTING_LFS_ADDRESS: &str = "Forgetting the address for large files";
 pub const LFS_ADDRESS_LOAD_FAILED: &str = "Could not load the address for large files";
 pub const LFS_ADDRESS_FORGET_FAILED: &str = "Could not forget the address for large files";
-pub const REPO_SETTINGS_RULES_UNAVAILABLE: &str = "This view does not yet provide controls to display or edit repository rules, skills and MCP configuration.";
 pub const REPO_SETTINGS_PROVIDER_UNKNOWN: &str = "Provider not available";
 pub const REPO_SETTINGS_PROVIDER_GITHUB: &str = "GitHub";
 pub const REPO_SETTINGS_PROVIDER_GITLAB: &str = "GitLab";

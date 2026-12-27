@@ -123,6 +123,7 @@ pub mod remote_codec;
 pub mod remote_watch;
 pub mod repository_command_options;
 pub mod repository_init;
+pub mod repository_instructions;
 pub mod repository_lease_admin;
 pub mod repository_leases;
 pub mod repository_registry;

@@ -17,14 +17,14 @@ use crate::messages::{
     MessageKey, MessageKind, MessageSeverity, failure_detail, toast_dropped_pin,
 };
 use crate::model::{
-    PendingChange, RepositoryHead, RepositorySettingsAction, RepositorySettingsContext,
-    RepositorySettingsModel, RepositorySettingsTab, ReviewSettingsAction, announce_review_change,
-    repository_name,
+    PendingChange, RepositoryHead, RepositoryRulesModel, RepositorySettingsAction,
+    RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsTab,
+    ReviewSettingsAction, RulesAction, announce_review_change, repository_name,
 };
 use crate::molecules::settings_groups;
 use crate::organisms::{
-    RepositorySettingsHandler, agent_kept_group, automatic_review_settings_group,
-    lfs_address_group, repository_settings_panel,
+    RepositorySettingsHandler, RulesHandler, agent_kept_group, automatic_review_settings_group,
+    lfs_address_group, repository_rules_groups, repository_settings_panel,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::pull_requests::now_seconds;
@@ -49,6 +49,7 @@ impl RepositoryView {
     ) {
         match action {
             RepositorySettingsAction::Select(tab) => self.select_settings_tab(tab, cx),
+            RepositorySettingsAction::Rules(action) => self.rules_action(action, cx),
             RepositorySettingsAction::Close => {
                 self.settings.close();
                 self.management.close();
@@ -142,9 +143,39 @@ impl RepositoryView {
             }
             RepositorySettingsTab::Access => self.load_grants(cx),
             RepositorySettingsTab::Agents => self.load_agent_access(cx),
-            RepositorySettingsTab::Rules => {}
+            RepositorySettingsTab::Rules => self.load_rules(cx),
         }
         self.management.close();
+    }
+
+    fn load_rules(&mut self, cx: &mut Context<Self>) {
+        self.settings.rules = RepositoryRulesModel::default();
+        let reading = self.runtime.repository_instructions(self.path.clone());
+        self.spawn_settings_read(
+            copy::JOB_LOADING_SETTINGS,
+            copy::RULES_LOAD_FAILED,
+            reading,
+            stored(|model, instructions| model.rules.load(instructions)),
+            cx,
+        );
+    }
+
+    fn rules_action(&mut self, action: RulesAction, cx: &mut Context<Self>) {
+        let Some(change) = self.settings.rules.act(action) else {
+            cx.notify();
+            return;
+        };
+        let saving = self.runtime.change_repository_instructions(self.path.clone(), change);
+        self.spawn_tracked(copy::JOB_SAVING_RULES, saving, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(instructions) => view.settings.rules.finish(Some(instructions)),
+                Err(error) => {
+                    view.settings.rules.finish(None);
+                    view.report_operation_error(copy::RULES_SAVE_FAILED, &error, cx);
+                }
+            }
+            cx.notify();
+        });
     }
 
     fn load_lfs_address(&mut self, cx: &mut Context<Self>) {
@@ -497,6 +528,11 @@ impl RepositoryView {
             let kept = agent_kept_group(&self.settings, &self.settings_handler(cx));
             let groups = reviews.into_iter().chain(kept).map(IntoElement::into_any_element);
             Some(settings_groups(groups))
+        } else if tab == RepositorySettingsTab::Rules {
+            let handler = self.settings_handler(cx);
+            let on_rules: RulesHandler =
+                Rc::new(move |action, cx| handler(RepositorySettingsAction::Rules(action), cx));
+            repository_rules_groups(&self.settings.rules, &self.rules_focus, &on_rules)
         } else if tab == RepositorySettingsTab::General {
             let on_action = self.settings_handler(cx);
             body.as_ref()

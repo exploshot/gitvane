@@ -242,6 +242,7 @@ use workspace_runtime::reads::{HistoryHits, ReadOperation, ReadResult};
 use workspace_runtime::release_execution::ReleaseFlowRunner;
 use workspace_runtime::release_local::LocalReleaseHost;
 use workspace_runtime::release_service::ReleaseStart;
+use workspace_runtime::repository_instructions::{InstructionsChange, RepositoryInstructions};
 use workspace_runtime::repository_watch_hub::{HubSubscription, RepositoryWatchHub};
 use workspace_runtime::review_inventory::LocalReviewFile;
 use workspace_runtime::review_precompute::in_background_lane;
@@ -1680,6 +1681,28 @@ impl RepositoryRuntime {
             let services = resolve_run_services(&cell, &session)?;
             services.set_tool_permission(&path, group, permission)?;
             services.tool_settings(&path).await
+        })
+    }
+
+    pub fn repository_instructions(&self, path: PathBuf) -> RuntimeFuture<RepositoryInstructions> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            let path = repository_path_str(&path)?;
+            resolve_run_services(&cell, &session)?.repository_instructions(&path)
+        })
+    }
+
+    pub fn change_repository_instructions(
+        &self,
+        path: PathBuf,
+        change: InstructionsChange,
+    ) -> RuntimeFuture<RepositoryInstructions> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            let path = repository_path_str(&path)?;
+            resolve_run_services(&cell, &session)?.change_repository_instructions(&path, &change)
         })
     }
 

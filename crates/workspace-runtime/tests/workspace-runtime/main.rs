@@ -218,6 +218,8 @@ mod read_lane_isolation;
 mod reads;
 #[path = "../recent_repositories_remote.rs"]
 mod recent_repositories_remote;
+#[path = "../repository_instructions.rs"]
+mod repository_instructions;
 #[path = "../../../store/tests/support/record_seed.rs"]
 mod record_seed;
 #[path = "../remote_codec.rs"]

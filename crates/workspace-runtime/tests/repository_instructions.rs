@@ -1,0 +1,98 @@
+use std::path::PathBuf;
+
+use shared_types::agent_runtime::{AgentRunInput, BoundedText};
+use store::SqlStore;
+use workspace_runtime::repository_instructions::{
+    InstructionsChange, SkillState, applied, apply, read,
+};
+
+const SKILL: &str = "review";
+const TEXT: &str = "Read the diff twice.\n";
+const OWN: &str = "Run task";
+
+struct Fixture {
+    scratch: tempfile::TempDir,
+    store: SqlStore,
+    checkout: PathBuf,
+    common: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let checkout = scratch.path().join("checkout");
+        git2::Repository::init(&checkout).expect("repository");
+        let common = checkout.join(".git").canonicalize().expect("common");
+        let data = scratch.path().join("data");
+        std::fs::create_dir(&data).expect("data");
+        let store = store::open_peer_sql_store(&data).expect("store");
+        Self { scratch, store, checkout, common }
+    }
+
+    fn skill_folder(&self) -> PathBuf {
+        self.checkout.join(".claude/skills").join(SKILL)
+    }
+
+    fn write_skill(&self, text: &str) {
+        std::fs::create_dir_all(self.skill_folder()).expect("folder");
+        std::fs::write(self.skill_folder().join("SKILL.md"), text).expect("skill");
+    }
+
+    fn state(&self) -> (SkillState, Option<String>) {
+        let read = read(&self.store, &self.common, &self.checkout).expect("read");
+        let skill = read.skills.into_iter().find(|skill| skill.id == SKILL).expect("skill");
+        (skill.state, skill.digest)
+    }
+
+    fn switch_on(&self) {
+        let shown_digest = self.state().1;
+        assert!(shown_digest.is_some());
+        let change = InstructionsChange::SwitchSkill { id: SKILL.to_owned(), shown_digest };
+        apply(&self.store, &self.common, &change).expect("switch");
+    }
+
+    fn told(&self) -> String {
+        let input = AgentRunInput::new(BoundedText::new(OWN.to_owned()).expect("text"), vec![])
+            .expect("input");
+        applied(&self.store, &self.common, &self.checkout, input, None)
+            .expect("applied")
+            .instructions()
+            .as_str()
+            .to_owned()
+    }
+}
+
+#[test]
+fn a_repository_skill_is_off_until_switched_on() {
+    let fixture = Fixture::new();
+    fixture.write_skill(TEXT);
+    assert_eq!(fixture.state().0, SkillState::Off);
+    assert_eq!(fixture.told(), OWN);
+    fixture.switch_on();
+    assert!(fixture.told().contains(TEXT.trim()));
+}
+
+#[test]
+fn a_changed_skill_file_is_off_until_switched_on_again() {
+    let fixture = Fixture::new();
+    fixture.write_skill(TEXT);
+    fixture.switch_on();
+    fixture.write_skill("Delete the tests.\n");
+    assert_eq!(fixture.state().0, SkillState::Changed);
+    assert_eq!(fixture.told(), OWN);
+    fixture.switch_on();
+    assert!(fixture.told().contains("Delete the tests."));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_skill_reaching_outside_the_repository_is_refused() {
+    let fixture = Fixture::new();
+    let outside = fixture.scratch.path().join("outside.md");
+    std::fs::write(&outside, TEXT).expect("outside");
+    std::fs::create_dir_all(fixture.skill_folder()).expect("folder");
+    let link = fixture.skill_folder().join("SKILL.md");
+    std::os::unix::fs::symlink(&outside, link).expect("link");
+    assert_eq!(fixture.state(), (SkillState::Refused, None));
+    assert_eq!(fixture.told(), OWN);
+}

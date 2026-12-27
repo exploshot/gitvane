@@ -18,4 +18,6 @@ pub enum RepositoryConfigurationRejection {
     McpDefaultMustDeny,
     #[error("repository configuration mcp policy may not name a wildcard server or tool")]
     McpWildcardRejected,
+    #[error("repository configuration field '{field}' may not hold a secret")]
+    SecretValue { field: &'static str },
 }

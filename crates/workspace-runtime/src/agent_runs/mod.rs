@@ -101,6 +101,7 @@ mod choice;
 mod construction;
 mod control;
 mod dispatch;
+mod instructions;
 mod egress;
 mod inbox;
 mod isolation;

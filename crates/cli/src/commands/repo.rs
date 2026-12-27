@@ -42,6 +42,10 @@ use workspace_runtime::tool_permissions::{
     ToolGroup, ToolPermission, ToolPermissions, set_tool_permission, show_tool_permissions,
 };
 
+pub mod rules;
+
+const RULES_ABOUT: &str = "Rules that every agent run of this repository is told";
+const SKILLS_ABOUT: &str = "Skill files of this repository that agent runs are given";
 const OPEN_COMMAND: &str = "repo.open";
 const IDENTITY_COMMAND: &str = "repo.identity";
 const STORE_COMMAND: &str = "repo.store";
@@ -244,6 +248,16 @@ pub enum RepoCommand {
     Settings {
         #[command(subcommand)]
         command: SettingsCommand,
+    },
+    #[command(about = RULES_ABOUT)]
+    Rules {
+        #[command(subcommand)]
+        command: rules::RulesCommand,
+    },
+    #[command(about = SKILLS_ABOUT)]
+    Skills {
+        #[command(subcommand)]
+        command: rules::SkillsCommand,
     },
     #[command(about = CONFIRM_FORK_ABOUT)]
     ConfirmFork {
@@ -1347,6 +1361,8 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
             );
             Output::new(CONFIRM_FORK_COMMAND, &commit, text)
         }
+        RepoCommand::Rules { command } => rules::run_rules(command, target),
+        RepoCommand::Skills { command } => rules::run_skills(command, target),
         RepoCommand::Identity => {
             let (repository, repository_path) = match target {
                 Target::Local(local) => (

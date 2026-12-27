@@ -706,6 +706,11 @@ impl AgentRunInput {
         &self.instructions
     }
 
+    pub fn with_instructions(mut self, instructions: BoundedText) -> Self {
+        self.instructions = instructions;
+        self
+    }
+
     pub fn context_refs(&self) -> &[AgentContextRef] {
         &self.context_refs
     }

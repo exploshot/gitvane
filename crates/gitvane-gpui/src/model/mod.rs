@@ -177,6 +177,7 @@ mod remote_workers;
 mod repository;
 mod repository_commands;
 mod repository_pull_requests;
+mod repository_rules;
 mod repository_settings;
 mod review_actions;
 mod review_drafts;
@@ -681,6 +682,7 @@ pub use repository_pull_requests::{
     SyncIndicator, SyncOutcome, local_listing_error, not_linked_line, replay_held, sync_outcome,
     unsent_review,
 };
+pub use repository_rules::{RepositoryRulesModel, RuleEditor, RulesAction};
 pub use repository_settings::{
     AgentAccessSettingsBody, DetectedTrackerBindings, PendingChange, RepositoryAccessBody,
     RepositoryGrantRow, RepositoryHead, RepositorySettingsAction, RepositorySettingsBody,

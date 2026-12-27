@@ -100,6 +100,7 @@ pub(crate) mod repository_pull_request_header;
 mod repository_pull_requests;
 mod repository_recovery;
 mod repository_row;
+mod repository_rules;
 mod repository_settings;
 mod repository_sidebar;
 mod review_commits;
@@ -301,6 +302,7 @@ pub use repository_pull_requests::{
 };
 pub use repository_recovery::{RecoveryHandlers, RecoveryNotice, repository_recovery};
 pub use repository_row::{RepositoryRowHandlers, repository_row};
+pub use repository_rules::{RulesHandler, repository_rules_groups};
 pub use repository_settings::{
     RepositorySettingsHandler, agent_kept_group, lfs_address_group, repository_settings_panel,
     tracker_group,

@@ -1356,7 +1356,7 @@ class GateSupervisorTests(unittest.TestCase):
     def test_cleanup_targets_use_advisory_lock(self):
         make = (SOURCE.parents[2] / 'Makefile').read_text()
         guarded = make.split('override GATED_TARGETS := ', 1)[1].split('\n', 1)[0].split()
-        self.assertEqual(len(guarded), 50)
+        self.assertEqual(len(guarded), 52)
         targets = ('build-daemon', 'remote-live-testbin', 'gpui-macos-binary')
         self.assertTrue(set(targets) <= set(guarded))
         self.assertIn('locked-shell --lock "$(GATE_LOCK)"', make)

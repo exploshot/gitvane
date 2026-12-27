@@ -56,6 +56,9 @@ const PREFIX_BYTES: usize = 4;
 const MAX_REQUEST_BYTES: usize = 512 * 1024;
 const MAX_REPLY_BYTES: usize = 16 * 1024 + 1;
 const MAX_VALUE_BYTES: usize = 4096;
+const MAX_CONSOLE_REPORT_BYTES: usize = 320;
+const GUEST_MOUNT_PREFIX: &str = "mount: ";
+const GUEST_RUNTIME_FAILURE_PREFIX: &str = "gitvane-runtime: failed at ";
 pub const MAX_INPUT_BYTES: usize = 256 * 1024;
 const EVENT_KIND_BYTES: usize = 1;
 const EXIT_CODE_BYTES: usize = 4;
@@ -460,6 +463,46 @@ pub fn encode_cli_request(
         Some(command.resume_session.as_ref()),
         bundle.as_ref(),
     )
+}
+
+pub fn explain_runtime_setup_failure(error: Error, console: Option<&[u8]>) -> Error {
+    if !matches!(error, Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable }) {
+        return error;
+    }
+    match console.and_then(runtime_setup_report) {
+        Some(report) => {
+            Error::AgentRun { reason: AgentRunError::GuestRuntimeSetupFailed { report } }
+        }
+        None => error,
+    }
+}
+
+fn runtime_setup_report(console: &[u8]) -> Option<String> {
+    let mut mount = None;
+    let mut report = None;
+    for line in console.split(|byte| *byte == b'\n') {
+        let line = line.trim_ascii_end();
+        if line.len() > MAX_CONSOLE_REPORT_BYTES
+            || !line.iter().all(|byte| byte.is_ascii_graphic() || *byte == b' ')
+        {
+            continue;
+        }
+        let Ok(line) = std::str::from_utf8(line) else { continue };
+        if line.starts_with(GUEST_MOUNT_PREFIX) {
+            mount = Some(line);
+        } else if let Some((step, status)) = line
+            .strip_prefix(GUEST_RUNTIME_FAILURE_PREFIX)
+            .and_then(|rest| rest.strip_suffix(')'))
+            .and_then(|rest| rest.split_once(" (exit "))
+            && step.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-')
+            && let Ok(status) = status.parse::<u8>()
+        {
+            let cause =
+                mount.take().map(|line| format!(", {line}")).into_iter().collect::<String>();
+            report = Some(format!("step {step} ended with status {status}{cause}"));
+        }
+    }
+    report
 }
 
 pub fn checked_guest_task_input(input: &[u8]) -> Result<()> {

@@ -6,14 +6,14 @@ use std::time::{Duration, Instant};
 
 use agents::microvm::task_protocol::{
     GuestTaskProtocol, MAX_OUTPUT_BYTES, MIN_GUEST_OUTPUT_UPDATES, encode_inbox_doorbell,
-    encode_request, supported_executable, supported_preview_command,
+    encode_request, explain_runtime_setup_failure, supported_executable, supported_preview_command,
 };
 use agents::{
     GuestTask, MAX_WORKER_OUTPUT_UPDATES, MIN_WORKER_OUTPUT_UPDATES, WorkerProcessLaunch,
     WorkerProcessLimits, WorkerProcessProfile,
 };
 use shared_errors::microvm::GuestTaskProtocolViolation;
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
+use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage};
 use shared_types::microvm::SessionEvent;
 use shared_types::preview::PreviewCommand;
 use shared_types::remote_workers::MAX_WORKER_OUTPUT_CHUNK_BYTES;
@@ -391,4 +391,21 @@ fn output_over_the_byte_cap_is_truncated_and_refused() {
             }),
         })
     ));
+}
+
+#[test]
+fn a_failed_guest_setup_names_the_step_and_the_mount() {
+    let refused = || Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable };
+    let console = b"gitvane-runtime: optional-layers\r\nmount: mounting /a on /b failed: Not a directory\r\ngitvane-runtime: failed at optional-layers (exit 255)\r\ngitvane-service: task runtime mount failed\r\n";
+
+    assert_eq!(
+        explain_runtime_setup_failure(refused(), Some(console)).to_string(),
+        "the agent machine could not set up its runtime: step optional-layers ended with status 255, mount: mounting /a on /b failed: Not a directory"
+    );
+    for unrelated in [None, Some(&b"gitvane-runtime: ready\n"[..])] {
+        assert!(matches!(
+            explain_runtime_setup_failure(refused(), unrelated),
+            Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable }
+        ));
+    }
 }

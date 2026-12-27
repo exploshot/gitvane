@@ -28,6 +28,8 @@ pub enum AgentRunError {
     EnvironmentRestoreUnavailable,
     #[error("agent environment overlay mount is unavailable")]
     EnvironmentOverlayUnavailable,
+    #[error("the agent machine could not set up its runtime: {report}")]
+    GuestRuntimeSetupFailed { report: String },
     #[error("agent run request is invalid at {site}")]
     InvalidRequest { site: InvalidRequestSite },
     #[error("agent run request field {field} is invalid")]

@@ -806,9 +806,11 @@ fn launch_error_transition(error: &Error) -> RunTransition {
         Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable } => {
             RunTransition::Failed(RunFailure::EnvironmentRestoreUnavailable)
         }
-        Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable } => {
-            RunTransition::Failed(RunFailure::EnvironmentOverlayUnavailable)
-        }
+        Error::AgentRun {
+            reason:
+                AgentRunError::EnvironmentOverlayUnavailable
+                | AgentRunError::GuestRuntimeSetupFailed { .. },
+        } => RunTransition::Failed(RunFailure::EnvironmentOverlayUnavailable),
         Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } } => {
             RunTransition::Failed(RunFailure::WorktreeChanged)
         }

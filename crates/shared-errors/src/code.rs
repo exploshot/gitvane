@@ -318,6 +318,7 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::EnvironmentLayerUnavailable } => "agent_environment_layer_unavailable", Unavailable,
     Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable } => "agent_environment_restore_unavailable", Unavailable,
     Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable } => "agent_environment_overlay_unavailable", Unavailable,
+    Error::AgentRun { reason: AgentRunError::GuestRuntimeSetupFailed { .. } } => "agent_guest_runtime_setup_failed", Unavailable,
     Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } } => "agent_run_invalid_request", InvalidInput,
     Error::AgentRun { reason: AgentRunError::InvalidRequestField { .. } } => "agent_run_invalid_request_field", InvalidInput,
     Error::AgentRun { reason: AgentRunError::ModelRequired } => "agent_run_model_required", InvalidInput,

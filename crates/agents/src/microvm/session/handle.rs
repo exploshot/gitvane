@@ -552,11 +552,14 @@ impl MicroVmSession {
             let mut cancel_stream =
                 stream.try_clone_stream().map_err(|_| failed(MicroVmStage::Stream, &id))?;
             let task_id = id.clone();
+            let task_backend = Arc::clone(&flight_inner.backend);
             let mut worker = tokio::task::spawn_blocking(move || {
                 stream.write_all(&request).map_err(|_| failed(MicroVmStage::Stream, &id))?;
                 let mut protocol = GuestTaskProtocol::new();
                 let end = Instant::now() + deadline;
-                protocol.acknowledge_until(&mut stream, end)?;
+                protocol
+                    .acknowledge_until(&mut stream, end)
+                    .map_err(|error| explained_by_console(&task_backend, error))?;
                 let mut stdout = Vec::new();
                 let mut stderr = Vec::new();
                 loop {
@@ -1012,7 +1015,9 @@ impl MicroVmSession {
                 let mut protocol =
                     GuestTaskProtocol::with_output_updates(crate::MAX_WORKER_OUTPUT_UPDATES)?
                         .with_bundle_descriptor(bundle_descriptor);
-                protocol.acknowledge_until(&mut stream, deadline)?;
+                protocol
+                    .acknowledge_until(&mut stream, deadline)
+                    .map_err(|error| explained_by_console(&backend, error))?;
                 Ok::<_, Error>((stream, protocol))
             }),
         )
@@ -1159,5 +1164,12 @@ impl Drop for MicroVmSession {
         self.inner.runtime.spawn(async move {
             let _ = stop_inner(&inner, DEFAULT_STOP_GRACE).await;
         });
+    }
+}
+
+fn explained_by_console(backend: &BackendHandle, error: Error) -> Error {
+    match backend.console_tail() {
+        Ok(console) => task_protocol::explain_runtime_setup_failure(error, console.as_deref()),
+        Err(_) => error,
     }
 }

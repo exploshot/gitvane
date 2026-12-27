@@ -155,6 +155,7 @@ pub enum WorkingStatus {
     #[default]
     Loading,
     Ready,
+    Stored(i64),
     Unavailable(RepositoryUnavailableReason),
     Failed,
 }
@@ -388,6 +389,23 @@ impl WorkingTreeModel {
             .then(|| ChangeCounts::of_rows(self.source.iter().map(Rc::as_ref)))
     }
 
+    pub fn show_stored(&mut self, status: &RepositoryStatus, read_at_millis: i64) -> bool {
+        if self.status != WorkingStatus::Loading {
+            return false;
+        }
+        let rows: Vec<Rc<WorkingRow>> = rows_of(status).into_iter().map(Rc::new).collect();
+        self.sections = sections_of(&rows, false, &self.collapsed);
+        self.status = WorkingStatus::Stored(read_at_millis);
+        true
+    }
+
+    pub fn stored_at(&self) -> Option<i64> {
+        match self.status {
+            WorkingStatus::Stored(read_at_millis) => Some(read_at_millis),
+            _ => None,
+        }
+    }
+
     pub fn apply(
         &mut self,
         generation: u64,
@@ -418,8 +436,8 @@ impl WorkingTreeModel {
                 self.source = rows.into_iter().map(Rc::new).collect();
                 self.head_sha = status.head_sha;
                 self.head = status.head;
-                self.rebuild();
                 self.status = WorkingStatus::Ready;
+                self.rebuild();
                 WorkingEffect::Applied
             }
             Err(error) if is_superseded(&error) => WorkingEffect::Stale,
@@ -515,6 +533,9 @@ impl WorkingTreeModel {
     }
 
     fn rebuild(&mut self) {
+        if self.stored_at().is_some() {
+            return;
+        }
         let filtered = !self.filter.trim().is_empty();
         self.rows = self
             .source
@@ -565,7 +586,7 @@ impl WorkingTreeModel {
     }
 
     pub fn start(&mut self, plan: WorkingMutation, commit: bool) -> Option<WorkingMutation> {
-        if std::mem::replace(&mut self.mutating, true) {
+        if self.stored_at().is_some() || std::mem::replace(&mut self.mutating, true) {
             return None;
         }
         self.committing = commit;

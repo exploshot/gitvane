@@ -580,3 +580,34 @@ fn a_typed_commit_message_is_stored_and_restored_only_into_an_untouched_composer
     written.reset_commit();
     assert_eq!(written.stored_draft(), None);
 }
+
+#[test]
+fn a_stored_status_is_listed_and_nothing_acts_on_it() {
+    let mut model = WorkingTreeModel::default();
+    let generation = model.begin();
+    let kept = status(vec![
+        entry("a.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
+        entry("b.rs", WorkingTreeStatus::Added, WorkingTreeStatus::Unmodified),
+    ]);
+    assert!(model.show_stored(&kept, 1));
+    assert_eq!(model.stored_at(), Some(1));
+    assert_eq!(model.listed_sections().map(|section| section.files.len()).sum::<usize>(), 2);
+    assert_eq!(model.staged_count(), 0);
+    assert!(!model.has_changes());
+    assert!(model.change_count().is_none());
+    assert!(model.head_sha().is_none());
+    assert!(model.row(0).is_none());
+    assert!(model.toggle(0).is_none());
+    assert!(model.ignore(0).is_none());
+    assert!(model.bulk(WorkingGroup::Unstaged).is_none());
+    assert!(model.bulk(WorkingGroup::Staged).is_none());
+
+    model.set_filter("a".to_owned());
+    assert_eq!(model.listed_sections().map(|section| section.files.len()).sum::<usize>(), 2);
+
+    assert!(matches!(model.apply(generation, Ok(kept.clone())), WorkingEffect::Applied));
+    assert_eq!(model.status(), WorkingStatus::Ready);
+    assert_eq!(model.matched_count(), 1);
+    assert_eq!(model.staged_count(), 1);
+    assert!(!model.show_stored(&kept, 2));
+}

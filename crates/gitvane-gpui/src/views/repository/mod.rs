@@ -415,6 +415,7 @@ pub struct RepositoryView {
     open_preview: Option<shared_types::RepositoryOpenSummary>,
     open_summary_sent: Option<shared_types::RepositoryOpenSummary>,
     open_summary_save: Rc<RefCell<WriteQueue<shared_types::RepositoryOpenSummary>>>,
+    status_save: Rc<RefCell<WriteQueue<shared_types::RepositoryStatus>>>,
     head_follow: Option<String>,
     history_worktrees: Listing<Vec<Worktree>>,
     reload_everything: bool,
@@ -756,6 +757,7 @@ impl RepositoryView {
             open_preview: None,
             open_summary_sent: None,
             open_summary_save: Rc::default(),
+            status_save: Rc::default(),
             head_follow: None,
             history_worktrees: Listing::Pending,
             reload_everything: false,
@@ -1023,6 +1025,9 @@ impl RepositoryView {
         view.dismiss_notices_on_release(cx);
         view.finish_operation_job_on_release(cx);
         view.stop_code_index_on_release(cx);
+        if !remote {
+            view.show_last_status(cx);
+        }
         view.load_undo_steps(cx);
         view.load_workers(cx);
         view.load_host(cx);

@@ -619,6 +619,9 @@ impl RepositoryView {
     }
 
     pub(super) fn submit_commit(&mut self, cx: &mut Context<Self>) {
+        if self.shown().stored_at().is_some() {
+            return;
+        }
         if let Some(kind) = self.unfinished_operation() {
             if self.shown().mutating() {
                 return push_note(&self.messages, copy::COMPOSER_BUSY, None, cx);
@@ -949,7 +952,9 @@ impl RepositoryView {
                 kind == OperationKind::Merge || step.is_some(),
             ))
         });
-        let commit_blocked = self.shown().mutating() || (unfinished.is_none() && refusal.is_some());
+        let commit_blocked = self.shown().mutating()
+            || self.shown().stored_at().is_some()
+            || (unfinished.is_none() && refusal.is_some());
         let remote_warning =
             self.noticed.remote_rewrite.as_ref().and_then(crate::model::RemoteRewriteNote::of);
         let splittable =

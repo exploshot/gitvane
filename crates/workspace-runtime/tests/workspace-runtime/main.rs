@@ -126,6 +126,8 @@ mod interactive_reads;
 mod job_deadlines;
 #[path = "../jobs.rs"]
 mod jobs;
+#[path = "../last_status.rs"]
+mod last_status;
 #[path = "../lease_gate.rs"]
 mod lease_gate;
 #[path = "../lease_repair.rs"]

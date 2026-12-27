@@ -1,5 +1,6 @@
 use crate::molecules::content_layout as layout;
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use gpui::prelude::*;
 use gpui::{
@@ -16,6 +17,7 @@ use crate::element_ids::{
     WORKING_LIST_ID, WORKING_TITLE_SELECTOR, working_action_id, working_bulk_id, working_group_id,
     working_group_selector, working_row_id, working_row_selector,
 };
+use crate::model::times::{epoch_seconds, stored_age};
 use crate::model::{
     OwnershipGapsModel, WorkingGroup, WorkingRow, WorkingSection, WorkingStatus, WorkingTreeModel,
 };
@@ -195,7 +197,7 @@ enum ListRow<'a> {
 
 fn list_row(row: &ListRow, props: &WorkingTree, actions: &WorkingActions) -> AnyElement {
     let model = props.model;
-    let idle = !model.mutating();
+    let idle = !model.mutating() && model.stored_at().is_none();
     match *row {
         ListRow::Heading(section) => {
             let WorkingSection { group, count, filtered, collapsed, .. } = *section;
@@ -229,19 +231,28 @@ fn file_list(props: &WorkingTree, actions: &WorkingActions) -> Stateful<Div> {
     )
 }
 
+fn stored_note(read_at_millis: i64) -> Div {
+    let age = stored_age(read_at_millis, epoch_seconds(SystemTime::now()));
+    div().flex_none().child(muted_text(SharedString::from(age)))
+}
+
 pub fn working_tree(props: &WorkingTree, filter: Div, actions: &WorkingActions) -> Div {
     let body = match props.model.status() {
         WorkingStatus::Loading => {
             skeleton_block(&theme::PR_SKELETON_ROW_WIDTHS).p_3().into_any_element()
         }
         WorkingStatus::Failed | WorkingStatus::Unavailable(_) => div().into_any_element(),
-        WorkingStatus::Ready => file_list(props, actions).into_any_element(),
+        WorkingStatus::Ready | WorkingStatus::Stored(_) => {
+            file_list(props, actions).into_any_element()
+        }
     };
     surface(SurfaceVariant::Standard)
         .flex_1()
         .min_h(px(theme::WORKING_TREE_MIN_HEIGHT_PX))
         .child(
-            panel_header(props.title.clone()).debug_selector(|| WORKING_TITLE_SELECTOR.to_owned()),
+            panel_header(props.title.clone())
+                .debug_selector(|| WORKING_TITLE_SELECTOR.to_owned())
+                .children(props.model.stored_at().map(stored_note)),
         )
         .children(
             props.path.clone().map(|path| {

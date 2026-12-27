@@ -538,6 +538,40 @@ impl RepositoryView {
         }
     }
 
+    pub(super) fn show_last_status(&mut self, cx: &mut Context<Self>) {
+        let loading = self.runtime.last_status(self.path.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = loading.await;
+            let Some(view) = this.upgrade() else { return };
+            view.update(cx, |view, cx| match outcome {
+                Ok(Some(last)) => {
+                    if view.working.show_stored(&last.status, last.read_at_millis) {
+                        cx.notify();
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    let detail = Some(error.to_string());
+                    push_note(&view.messages, copy::STORED_COPY_READ_FAILED, detail, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn keep_status(&mut self, status: RepositoryStatus, cx: &mut Context<Self>) {
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        WriteQueue::spawn(
+            &self.status_save,
+            status,
+            copy::STORED_COPY_WRITE_FAILED,
+            self.messages.clone(),
+            move |status| runtime.remember_status(path.clone(), status),
+            cx,
+        );
+    }
+
     fn apply_working(
         &mut self,
         generation: u64,
@@ -556,6 +590,10 @@ impl RepositoryView {
         let summary_for_preview = (target == WorkingTarget::Current)
             .then(|| outcome.as_ref().ok().map(open_summary_from_status))
             .flatten();
+        let status_to_keep = (target == WorkingTarget::Current
+            && workers::remote_endpoint(&path).is_none())
+        .then(|| outcome.as_ref().ok().cloned())
+        .flatten();
         match self.working_model_mut(target).apply(generation, outcome) {
             WorkingEffect::Failed(error) => {
                 let failure = WorktreeFailure::classify(&error);
@@ -589,6 +627,9 @@ impl RepositoryView {
                     self.load_ownership_gaps(cx);
                     if let Some(summary) = summary_for_preview {
                         self.save_open_summary(summary, cx);
+                    }
+                    if let Some(status) = status_to_keep {
+                        self.keep_status(status, cx);
                     }
                 }
                 self.refresh_amend_notices(cx);

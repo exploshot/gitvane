@@ -321,6 +321,7 @@ const GRAPH_POSITION_UNRESOLVED: &str =
     "the selected date range has no commit at its first position";
 const EXPORT_OPERATION: &str = "export_text";
 const READ_PATCH_OPERATION: &str = "read_patch_file";
+const LAST_STATUS_OPERATION: &str = "last_status";
 const STACK_PLAN_TRUNK_OPERATION: &str = "read_stack_plan_trunk";
 const PATCH_FILE_NOT_REGULAR: &str = "the patch source is not a regular file";
 const PATCH_FILE_TOO_LARGE: &str = "the patch file exceeds the size limit";

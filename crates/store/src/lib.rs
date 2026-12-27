@@ -92,6 +92,7 @@ mod history_size_cache;
 pub mod issue_cache;
 pub mod jira_triage;
 mod job_sequence_ledger;
+mod last_status;
 pub mod lease_ledger;
 mod legacy_state_notice;
 mod local_task_launch_profile;
@@ -320,6 +321,7 @@ pub use explain_cache::{
 };
 pub use gitlab_review_lock::{GitlabReviewLockGuard, acquire_gitlab_review_lock};
 pub use history_size_cache::{get_history_size_report, put_history_size_report};
+pub use last_status::LastStatus;
 pub use local_task_launch_profile::{
     LocalTaskLaunchOverride, clear_local_task_launch_override, load_local_task_launch_override,
     put_local_task_launch_override,

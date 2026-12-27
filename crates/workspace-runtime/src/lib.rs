@@ -69,6 +69,7 @@ pub mod guest_layer_import;
 pub mod guest_layers;
 mod guest_pin_records;
 pub mod jobs;
+pub mod last_status;
 pub mod lease_gate;
 pub mod lfs_files;
 pub mod live_spaces;

@@ -1021,6 +1021,8 @@ impl DashboardSession {
     }
 
     pub async fn remove_recent(&self, path: &str) -> Result<RemovedRecent> {
+        let (store, worktree) = (Arc::clone(&self.store), PathBuf::from(path));
+        run_blocking(SESSION_OPERATION, move || store.forget_status(&worktree)).await?;
         let entry = self.remove_recent_entry(path).await?;
         let answers_kept = self.forget_explain_answers(path).await.err();
         let places_kept =

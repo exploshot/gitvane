@@ -462,6 +462,20 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn last_status(&self, path: PathBuf) -> RuntimeFuture<Option<store::LastStatus>> {
+        let store = self.session.store();
+        self.blocking(LAST_STATUS_OPERATION, move || {
+            workspace_runtime::last_status::known(&store, &path)
+        })
+    }
+
+    pub fn remember_status(&self, path: PathBuf, status: RepositoryStatus) -> RuntimeFuture<()> {
+        let store = self.session.store();
+        self.blocking(LAST_STATUS_OPERATION, move || {
+            workspace_runtime::last_status::remember(&store, &path, status)
+        })
+    }
+
     pub fn status(
         &self,
         path: PathBuf,

@@ -40,12 +40,33 @@ fn patch_i32(buf: &mut [u8], at: usize, value: i32) {
     buf[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
 
+#[derive(Clone, Copy)]
+struct Export {
+    class_index: i32,
+    outer_index: i32,
+    is_asset: bool,
+}
+
+fn write_export(buf: &mut Vec<u8>, export: Export) {
+    write_i32(buf, export.class_index);
+    write_i32(buf, 0);
+    write_i32(buf, 0);
+    write_i32(buf, export.outer_index);
+    write_fname(buf, 0);
+    write_u32(buf, 0);
+    buf.extend_from_slice(&[0u8; 16 + 12 + 4]);
+    write_u32(buf, 0);
+    write_i32(buf, 0);
+    write_i32(buf, i32::from(export.is_asset));
+    buf.extend_from_slice(&[0u8; 4 + 20 + 16]);
+}
+
 struct PackageOptions {
     legacy_file_version: i32,
     package_flags: u32,
     with_thumbnail: bool,
     thumbnail_height: i32,
-    export_count: i32,
+    exports: Vec<Export>,
     names: Option<Vec<String>>,
     import_refs: Option<Vec<(i32, i32)>>,
 }
@@ -57,7 +78,7 @@ impl Default for PackageOptions {
             package_flags: 0,
             with_thumbnail: true,
             thumbnail_height: 4,
-            export_count: 1,
+            exports: vec![Export { class_index: -2, outer_index: 0, is_asset: true }],
             names: None,
             import_refs: None,
         }
@@ -104,7 +125,7 @@ fn build_package(options: &PackageOptions) -> BuiltPackage {
     write_fstring(&mut header, "");
     write_i32(&mut header, 0);
     write_i32(&mut header, 0);
-    write_i32(&mut header, options.export_count);
+    write_i32(&mut header, options.exports.len() as i32);
     let export_offset_at = header.len();
     write_i32(&mut header, 0);
     let import_count = options.import_refs.as_ref().map_or(2, Vec::len);
@@ -168,7 +189,9 @@ fn build_package(options: &PackageOptions) -> BuiltPackage {
     }
 
     let export_offset = header.len() as i32;
-    write_i32(&mut header, -2);
+    for export in &options.exports {
+        write_export(&mut header, *export);
+    }
 
     let thumbnail_offset = if options.with_thumbnail { header.len() as i32 } else { 0 };
     if options.with_thumbnail {
@@ -224,6 +247,24 @@ fn missing_thumbnail_reports_no_thumbnail() {
         panic!("expected a ready summary");
     };
     assert!(summary.thumbnail.is_none());
+    assert_eq!(summary.asset_class.as_deref(), Some("StaticMesh"));
+}
+
+#[test]
+fn the_class_is_that_of_the_main_asset_not_of_the_first_export() {
+    let options = PackageOptions {
+        with_thumbnail: false,
+        exports: vec![
+            Export { class_index: -1, outer_index: 3, is_asset: false },
+            Export { class_index: -1, outer_index: 0, is_asset: false },
+            Export { class_index: -2, outer_index: 0, is_asset: true },
+        ],
+        ..PackageOptions::default()
+    };
+    let bytes = build_package(&options).bytes;
+    let UassetSummaryRead::Ready { summary } = uasset_summary_from_bytes(&bytes) else {
+        panic!("expected a ready summary");
+    };
     assert_eq!(summary.asset_class.as_deref(), Some("StaticMesh"));
 }
 
@@ -315,7 +356,7 @@ fn shared_name_references_are_bounded_by_total_string_budget() {
     let big_name = "X".repeat(1023);
     let options = PackageOptions {
         with_thumbnail: false,
-        export_count: 0,
+        exports: Vec::new(),
         names: Some(vec![big_name]),
         import_refs: Some((1..=2000).map(|number| (0, number)).collect()),
         ..PackageOptions::default()
@@ -329,7 +370,7 @@ fn shared_name_references_are_bounded_by_total_string_budget() {
 fn out_of_range_name_index_is_malformed_not_a_placeholder() {
     let options = PackageOptions {
         with_thumbnail: false,
-        export_count: 0,
+        exports: Vec::new(),
         import_refs: Some(vec![(0, 0), (99, 0)]),
         ..PackageOptions::default()
     };

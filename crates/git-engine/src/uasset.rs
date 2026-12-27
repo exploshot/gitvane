@@ -23,12 +23,18 @@ const PKG_FILTER_EDITOR_ONLY: u32 = 0x8000_0000;
 
 const OBJECT_VERSION_NAME_HASHES_SERIALIZED: i32 = 504;
 const MIN_SUPPORTED_OBJECT_VERSION: i32 = OBJECT_VERSION_NAME_HASHES_SERIALIZED;
+const OBJECT_VERSION_PRELOAD_DEPENDENCIES: i32 = 507;
+const OBJECT_VERSION_EXPORT_TEMPLATE_INDEX: i32 = 508;
 const OBJECT_VERSION_ADDED_SEARCHABLE_NAMES: i32 = 510;
+const OBJECT_VERSION_64BIT_EXPORT_SIZES: i32 = 511;
 const OBJECT_VERSION_ADDED_PACKAGE_SUMMARY_LOCALIZATION_ID: i32 = 516;
 const OBJECT_VERSION_ADDED_PACKAGE_OWNER: i32 = 518;
 const OBJECT_VERSION_NON_OUTER_PACKAGE_IMPORT: i32 = 520;
 
+const OBJECT_VERSION_UE5_REMOVE_EXPORT_PACKAGE_GUID: i32 = 1005;
+const OBJECT_VERSION_UE5_TRACK_INHERITED_EXPORTS: i32 = 1006;
 const OBJECT_VERSION_UE5_ADD_SOFTOBJECTPATH_LIST: i32 = 1008;
+const OBJECT_VERSION_UE5_SCRIPT_SERIALIZATION_OFFSETS: i32 = 1010;
 const OBJECT_VERSION_UE5_OPTIONAL_RESOURCES: i32 = 1003;
 const OBJECT_VERSION_UE5_METADATA_SERIALIZATION_OFFSET: i32 = 1014;
 const OBJECT_VERSION_UE5_VERSE_CELLS: i32 = 1015;
@@ -46,6 +52,11 @@ const MAX_SUMMARY_STRING_BYTES: usize = 1024 * 1024;
 const CUSTOM_VERSION_ENTRY_BYTES: usize = 20;
 const SAVED_HASH_BYTES: usize = 20;
 const GUID_BYTES: usize = 16;
+const EXPORT_SIZES_32BIT_BYTES: usize = 8;
+const EXPORT_SIZES_64BIT_BYTES: usize = 16;
+const EXPORT_LOAD_FLAG_BYTES: usize = 12;
+const EXPORT_PRELOAD_BYTES: usize = 20;
+const EXPORT_SCRIPT_OFFSET_BYTES: usize = 16;
 
 const UASSET_READ_OPERATION: &str = "uasset_summary_read";
 const UASSET_HEADER_OPERATION: &str = "uasset_summary_header";
@@ -337,6 +348,7 @@ fn parse_summary(bytes: &[u8]) -> Option<UassetSummaryRead> {
             bytes,
             usize::try_from(export_offset).ok()?,
             export_count,
+            versions,
             &imports,
             &name_table,
             &mut budget,
@@ -392,17 +404,74 @@ fn read_import_table(
     Some(imports)
 }
 
+struct ExportEntry {
+    class_index: i32,
+    is_top_level: bool,
+    is_asset: bool,
+}
+
+fn read_export_entry(cursor: &mut Cursor<'_>, versions: Versions) -> Option<ExportEntry> {
+    let class_index = cursor.read_i32()?;
+    cursor.read_i32()?;
+    if versions.object >= OBJECT_VERSION_EXPORT_TEMPLATE_INDEX {
+        cursor.read_i32()?;
+    }
+    let is_top_level = cursor.read_i32()? == 0;
+    cursor.skip_fname()?;
+    cursor.read_u32()?;
+    cursor.take(if versions.object >= OBJECT_VERSION_64BIT_EXPORT_SIZES {
+        EXPORT_SIZES_64BIT_BYTES
+    } else {
+        EXPORT_SIZES_32BIT_BYTES
+    })?;
+    cursor.take(EXPORT_LOAD_FLAG_BYTES)?;
+    if versions.object_ue5 < OBJECT_VERSION_UE5_REMOVE_EXPORT_PACKAGE_GUID {
+        cursor.take(GUID_BYTES)?;
+    }
+    if versions.object_ue5 >= OBJECT_VERSION_UE5_TRACK_INHERITED_EXPORTS {
+        cursor.read_i32()?;
+    }
+    cursor.read_u32()?;
+    cursor.read_i32()?;
+    let is_asset = cursor.read_i32()? != 0;
+    if versions.object_ue5 >= OBJECT_VERSION_UE5_OPTIONAL_RESOURCES {
+        cursor.read_i32()?;
+    }
+    if versions.object >= OBJECT_VERSION_PRELOAD_DEPENDENCIES {
+        cursor.take(EXPORT_PRELOAD_BYTES)?;
+    }
+    if versions.object_ue5 >= OBJECT_VERSION_UE5_SCRIPT_SERIALIZATION_OFFSETS {
+        cursor.take(EXPORT_SCRIPT_OFFSET_BYTES)?;
+    }
+    Some(ExportEntry { class_index, is_top_level, is_asset })
+}
+
 fn resolve_export_class(
     bytes: &[u8],
     export_offset: usize,
     export_count: i32,
+    versions: Versions,
     imports: &[ImportEntry],
     names: &[String],
     budget: &mut usize,
 ) -> Option<Option<String>> {
     let mut cursor = Cursor::new(bytes);
     cursor.seek(export_offset)?;
-    let class_index = cursor.read_i32()?;
+    let mut main_class = None;
+    for _ in 0..export_count {
+        let export = read_export_entry(&mut cursor, versions)?;
+        if !export.is_top_level {
+            continue;
+        }
+        if export.is_asset {
+            main_class = Some(export.class_index);
+            break;
+        }
+        main_class.get_or_insert(export.class_index);
+    }
+    let Some(class_index) = main_class else {
+        return Some(None);
+    };
     if class_index >= 0 {
         return (class_index <= export_count).then_some(None);
     }

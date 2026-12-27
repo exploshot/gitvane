@@ -11,6 +11,7 @@ use crate::{click_support, git_fixture, repository_mount, support};
 const ASSET_PATH: &str = "Content/MyMesh.uasset";
 const OBJECT_VERSION: i32 = 522;
 const OBJECT_VERSION_UE5: i32 = 1018;
+const EXPORT_BYTES_AFTER_CLASS: usize = 108;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 fn write_i32(buf: &mut Vec<u8>, value: i32) {
@@ -116,6 +117,7 @@ pub(crate) fn build_package(thumbnail_height: i32) -> Vec<u8> {
 
     let export_offset = header.len() as i32;
     write_i32(&mut header, -2);
+    header.extend_from_slice(&[0u8; EXPORT_BYTES_AFTER_CLASS]);
 
     let thumbnail_offset = header.len() as i32;
     write_i32(&mut header, 1);

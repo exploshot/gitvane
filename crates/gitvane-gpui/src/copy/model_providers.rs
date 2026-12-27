@@ -101,6 +101,8 @@ pub const JOB_TESTING_MODEL_KEY: &str = "Testing an API key";
 pub const MODEL_KEY_TEST_FAILED: &str = "The API key is stored, but the test failed";
 pub const MODEL_LOGIN_GROUP: &str = "settings-model-login";
 pub const MODEL_LOGIN_FAILED: &str = "Could not sign in. Try again or sign in from a terminal.";
+pub const MODEL_ANTIGRAVITY_LOGIN_FAILED: &str =
+    "Could not sign in to Antigravity. Read the reason, then connect again.";
 pub const MODEL_LOGIN_PAGE_NOT_OPENED: &str = "The sign-in page did not open";
 pub const MODEL_LOGIN_POLL_FAILED: &str = "Could not read the sign-in status";
 pub const MODEL_LOGIN_CANCEL_FAILED: &str = "Could not cancel the sign-in";

@@ -27,6 +27,13 @@ use crate::runtime::RuntimeFuture;
 use crate::theme;
 use crate::views::open_external;
 
+fn login_failed_summary(tool: AccountToolKind) -> &'static str {
+    match tool {
+        AccountToolKind::Antigravity => copy::MODEL_ANTIGRAVITY_LOGIN_FAILED,
+        AccountToolKind::ClaudeCode | AccountToolKind::Codex => copy::MODEL_LOGIN_FAILED,
+    }
+}
+
 struct LoginEnd {
     outcome: JobOutcome,
     report: Option<(&'static str, Error)>,
@@ -41,13 +48,13 @@ impl LoginEnd {
         Self { outcome: JobOutcome::Failed, report: Some((summary, error)) }
     }
 
-    fn of(status: &ModelProviderLoginStatus) -> Option<Self> {
+    fn of(tool: AccountToolKind, status: &ModelProviderLoginStatus) -> Option<Self> {
         match status.phase {
             ModelProviderLoginPhase::Running => None,
             ModelProviderLoginPhase::SignedIn => Some(Self::quiet(JobOutcome::Finished)),
             ModelProviderLoginPhase::Cancelled => Some(Self::quiet(JobOutcome::Cancelled)),
             ModelProviderLoginPhase::Failed => {
-                Some(Self::failed(copy::MODEL_LOGIN_FAILED, login_failure(status)))
+                Some(Self::failed(login_failed_summary(tool), login_failure(status)))
             }
             ModelProviderLoginPhase::Unavailable => Some(Self::failed(
                 copy::MODEL_LOGIN_UNAVAILABLE,
@@ -243,7 +250,8 @@ impl SettingsView {
         let beginning = backend.model_login_begin(tool, existing);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let mut watched = None;
-            let ended = Self::drive_model_login(&this, &backend, beginning, &mut watched, cx).await;
+            let ended =
+                Self::drive_model_login(&this, &backend, tool, beginning, &mut watched, cx).await;
             let forgotten = match watched {
                 Some(account) => backend.model_login_forget(&account),
                 None => Ok(()),
@@ -276,13 +284,14 @@ impl SettingsView {
     async fn drive_model_login(
         this: &WeakEntity<Self>,
         backend: &ManagedBackend,
+        tool: AccountToolKind,
         beginning: RuntimeFuture<ModelProviderLoginStatus>,
         watched: &mut Option<String>,
         cx: &mut AsyncApp,
     ) -> LoginEnd {
         let mut status = match beginning.await {
             Ok(status) => status,
-            Err(error) => return LoginEnd::failed(copy::MODEL_LOGIN_FAILED, error),
+            Err(error) => return LoginEnd::failed(login_failed_summary(tool), error),
         };
         let mut shown = None;
         let mut page_reported = false;
@@ -290,7 +299,7 @@ impl SettingsView {
             let Some(view) = this.upgrade() else {
                 return LoginEnd::quiet(JobOutcome::Cancelled);
             };
-            let ended = LoginEnd::of(&status);
+            let ended = LoginEnd::of(tool, &status);
             let seen = Some((
                 status.phase,
                 status.terminal_fallback,

@@ -38,8 +38,6 @@ impl RepositorySettings {
         let stored = match id {
             SettingId::StructuralMerge => self.structural_merge_enabled,
             SettingId::PullRequestsAutomaticSync => self.pull_requests.automatic_sync,
-            SettingId::FetchPrune => self.git.fetch.prune,
-            SettingId::FetchTags => self.git.fetch.tags,
             _ => return None,
         };
         stored.or_else(|| SettingDescriptor::repository_toggle_default(id))
@@ -54,12 +52,6 @@ impl RepositorySettings {
             RepositorySettingsOperation::SetPullRequestsAutomaticSync(enabled) => {
                 self.pull_requests.automatic_sync = Some(enabled);
             }
-            RepositorySettingsOperation::SetFetchPrune(enabled) => {
-                self.git.fetch.prune = Some(enabled);
-            }
-            RepositorySettingsOperation::SetFetchTags(enabled) => {
-                self.git.fetch.tags = Some(enabled);
-            }
         }
     }
 }
@@ -70,8 +62,6 @@ pub enum RepositorySettingsOperation {
     Show,
     SetStructuralMergeEnabled(bool),
     SetPullRequestsAutomaticSync(bool),
-    SetFetchPrune(bool),
-    SetFetchTags(bool),
 }
 
 impl RepositorySettingsOperation {
@@ -81,8 +71,6 @@ impl RepositorySettingsOperation {
             SettingId::PullRequestsAutomaticSync => {
                 Some(Self::SetPullRequestsAutomaticSync(enabled))
             }
-            SettingId::FetchPrune => Some(Self::SetFetchPrune(enabled)),
-            SettingId::FetchTags => Some(Self::SetFetchTags(enabled)),
             _ => None,
         }
     }

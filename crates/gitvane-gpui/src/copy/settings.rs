@@ -176,8 +176,6 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::WorktreeBranchPrefix => setting("Branch prefix", "Prefix of new worktree branches. Empty: branches keep the name you give them.", "Creation", ""),
         SettingId::StructuralMerge => setting("Structural merge", "Resolve merges structurally.", "Merging", ""),
         SettingId::PullRequestsAutomaticSync => setting("Automatic sync", "Sync pull requests in the background.", "Synchronisation", ""),
-        SettingId::FetchPrune => setting("Prune on fetch", "Prune deleted remote branches.", "Fetch", "delete remote branches"),
-        SettingId::FetchTags => setting("Fetch tags", "Fetch tags with every fetch.", "Fetch", ""),
     }
 }
 

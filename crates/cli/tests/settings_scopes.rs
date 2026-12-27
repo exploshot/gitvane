@@ -5,12 +5,10 @@ const GLOBAL_ONLY_KEY: &str = "app.diffLayout";
 const GLOBAL_ONLY_VALUE: &str = "split";
 const UNKNOWN_KEY_MESSAGE: &str = "unknown settings key";
 
-const SCOPED_ROUNDS: [(&str, &str, &[&str]); 5] = [
+const SCOPED_ROUNDS: [(&str, &str, &[&str]); 3] = [
     ("app.diffLayout", "split", &[]),
     ("repository.structuralMergeEnabled", "false", &["--repo"]),
     ("repository.pullRequests.automaticSync", "false", &["--repo"]),
-    ("repository.git.fetch.prune", "true", &["--repo"]),
-    ("repository.git.fetch.tags", "false", &["--repo"]),
 ];
 
 fn run(data: &Path, repository: &Path, scoped: bool, args: &[&str]) -> std::process::Output {

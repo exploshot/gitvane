@@ -274,8 +274,6 @@ const fn count(unit: CountUnit) -> NumberUnit {
 
 pub const STRUCTURAL_MERGE_DEFAULT: bool = true;
 pub const PULL_REQUESTS_AUTOMATIC_SYNC_DEFAULT: bool = true;
-pub const FETCH_PRUNE_DEFAULT: bool = false;
-pub const FETCH_TAGS_DEFAULT: bool = true;
 pub const MICRO_VM_ONLY_KEYS: [SettingId; 5] = [
     SettingId::NetworkPolicy,
     SettingId::CpuCount,
@@ -355,6 +353,4 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::WorktreeBranchPrefix, Worktrees, Text),
     SettingDescriptor::global(SettingId::StructuralMerge, Git, Toggle).repository_toggle(STRUCTURAL_MERGE_DEFAULT),
     SettingDescriptor::global(SettingId::PullRequestsAutomaticSync, PullRequests, Toggle).repository_toggle(PULL_REQUESTS_AUTOMATIC_SYNC_DEFAULT),
-    SettingDescriptor::global(SettingId::FetchPrune, Git, Toggle).repository_toggle(FETCH_PRUNE_DEFAULT),
-    SettingDescriptor::global(SettingId::FetchTags, Git, Toggle).repository_toggle(FETCH_TAGS_DEFAULT),
 ];

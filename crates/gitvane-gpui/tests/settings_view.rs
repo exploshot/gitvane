@@ -21,7 +21,7 @@ use workspace_runtime::settings_document::{
 use workspace_runtime::settings_watch::{EffectiveSettings, SettingsEvent, Sourced};
 
 const STRUCTURAL_MERGE_KEY: &str = "structuralMergeEnabled";
-const FETCH_PRUNE_KEY: &str = "git.fetch.prune";
+const AUTOMATIC_SYNC_KEY: &str = "pullRequests.automaticSync";
 const DENSITY_KEY: &str = "appearance.density";
 const DESCRIPTOR_FLOOR: usize = 30;
 const INVALID_LINE: u32 = 3;
@@ -89,7 +89,7 @@ fn scope_switch_shows_inherited_then_overridden() {
     let overridden = model.row(STRUCTURAL_MERGE_KEY).expect("override row");
     assert_eq!(overridden.origin, Origin::Overridden);
     assert_eq!(overridden.display, SettingDisplay::Toggle(false));
-    let unset = model.row(FETCH_PRUNE_KEY).expect("unset row");
+    let unset = model.row(AUTOMATIC_SYNC_KEY).expect("unset row");
     assert_eq!(unset.origin, Origin::Inherited);
     assert_eq!(unset.display, SettingDisplay::UnsetToggle);
     assert!(model.row(DENSITY_KEY).is_none());

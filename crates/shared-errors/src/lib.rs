@@ -996,6 +996,9 @@ pub enum Error {
     #[error("git configuration unreadable: {}; {CONFIGURATION_ACCESS_STEP}", path.display())]
     GitConfigurationUnreadable { path: PathBuf },
 
+    #[error("linking the command line tool at {path:?} failed: {reason}")]
+    CliLink { path: PathBuf, reason: String },
+
     #[error("structural merge helper at {path:?} is unavailable: {reason}")]
     StructuralHelperUnavailable { path: PathBuf, reason: &'static str },
 

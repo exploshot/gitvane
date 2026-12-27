@@ -97,3 +97,27 @@ pub fn update_busy(holders: &str) -> String {
 pub const ALREADY_RUNNING_TITLE: &str = "GitVane is already running";
 pub const ALREADY_RUNNING_TEXT: &str = "The running GitVane does not answer.";
 pub const SECOND_START_UNHEARD: &str = "Starting GitVane again will not reach this window";
+
+pub const CLI_LINK_LABEL: &str = "Command line tool (gv)";
+pub const CLI_LINK_SET_UP: &str = "Set up gv";
+pub const CLI_LINK_AGAIN: &str = "Set up again";
+pub const CLI_LINK_REMOVE: &str = "Remove";
+pub const CLI_LINK_COPY: &str = "Copy command";
+pub const CLI_LINK_NOT_SET_UP: &str = "Not available in the terminal yet";
+pub const CLI_LINK_NEEDS_COMMAND: &str = "No folder you may write to. Run this in the terminal:";
+pub const CLI_LINK_MOVE_APP: &str = "Move GitVane to Applications first, then set up gv";
+pub const CLI_LINK_DONE: &str = "The command line tool is set up";
+pub const CLI_LINK_REMOVED: &str = "The command line tool was removed from the terminal";
+pub const CLI_LINK_FAILED: &str = "The command line tool could not be changed";
+
+pub fn cli_link_at(path: &str) -> String {
+    format!("Set up at {path}")
+}
+
+pub fn cli_link_broken(path: &str) -> String {
+    format!("{path} points to a moved or other GitVane")
+}
+
+pub fn cli_link_foreign(path: &str) -> String {
+    format!("{path} is not from GitVane and stays as it is")
+}

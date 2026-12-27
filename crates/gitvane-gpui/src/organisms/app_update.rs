@@ -1,9 +1,11 @@
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gitvane_core::app_install::InstallBlock;
 use gitvane_core::app_update::{
     AvailableUpdate, NIX_FLAKE_INPUT_UPDATE, NIX_RUNNABLE_UPDATES, UpdateWay,
 };
+use gitvane_core::cli_link::CliLink;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, FocusHandle, SharedString, Stateful, div};
 use shared_types::app_update::UpdateChannel;
@@ -15,9 +17,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    UPDATE_AUTOMATIC_ID, UPDATE_CHANNEL_ROW_SELECTOR, UPDATE_CHECK_ID, UPDATE_CHECK_ROW_SELECTOR,
-    UPDATE_CLOSE_ID, UPDATE_COPY_PROFILE_ID, UPDATE_DIALOG_SELECTOR, UPDATE_NOTES_ID,
-    UPDATE_PRIMARY_ID, UPDATE_SKIP_ID, update_channel_id,
+    CLI_LINK_ACTION_ID, CLI_LINK_ROW_SELECTOR, UPDATE_AUTOMATIC_ID, UPDATE_CHANNEL_ROW_SELECTOR,
+    UPDATE_CHECK_ID, UPDATE_CHECK_ROW_SELECTOR, UPDATE_CLOSE_ID, UPDATE_COPY_PROFILE_ID,
+    UPDATE_DIALOG_SELECTOR, UPDATE_NOTES_ID, UPDATE_PRIMARY_ID, UPDATE_SKIP_ID, update_channel_id,
 };
 use crate::molecules::{choice_segments, compact_toggle_row, settings_group, settings_row_frame};
 use crate::theme;
@@ -29,7 +31,9 @@ pub enum UpdateAction {
     CheckNow,
     Install,
     Open(String),
-    CopyCommand(&'static str),
+    CopyCommand(String),
+    SetUpCli,
+    RemoveCli(PathBuf),
     Skip,
     Close,
 }
@@ -40,6 +44,8 @@ pub struct UpdateSettings {
     pub waits_for_stable: bool,
     pub checking: bool,
     pub status: SharedString,
+    pub cli_link: Option<CliLink>,
+    pub linking: bool,
 }
 
 fn channel_label(channel: UpdateChannel) -> &'static str {
@@ -93,12 +99,50 @@ pub fn update_settings(state: UpdateSettings, on_action: &ActionHandler<UpdateAc
         ],
         [check.into_any_element()],
     );
+    let cli = state.cli_link.map(|link| cli_link_row(link, state.linking, on_action));
     settings_group(
         copy::UPDATE_SECTION,
         None,
         None,
-        [automatic.into_any_element(), channel.into_any_element(), check_row.into_any_element()],
+        [automatic, channel, check_row].into_iter().chain(cli).map(|row| row.into_any_element()),
     )
+}
+
+fn cli_link_row(link: CliLink, busy: bool, on_action: &ActionHandler<UpdateAction>) -> Div {
+    let (status, command, action) = match link {
+        CliLink::NotSetUp { .. } => (
+            copy::CLI_LINK_NOT_SET_UP.to_owned(),
+            None,
+            Some((copy::CLI_LINK_SET_UP, UpdateAction::SetUpCli)),
+        ),
+        CliLink::SetUp { at } => (
+            copy::cli_link_at(&at.display().to_string()),
+            None,
+            Some((copy::CLI_LINK_REMOVE, UpdateAction::RemoveCli(at))),
+        ),
+        CliLink::Broken { at } => (
+            copy::cli_link_broken(&at.display().to_string()),
+            None,
+            Some((copy::CLI_LINK_AGAIN, UpdateAction::SetUpCli)),
+        ),
+        CliLink::Foreign { at } => (copy::cli_link_foreign(&at.display().to_string()), None, None),
+        CliLink::NeedsCommand { command } => (
+            copy::CLI_LINK_NEEDS_COMMAND.to_owned(),
+            Some(command.clone()),
+            Some((copy::CLI_LINK_COPY, UpdateAction::CopyCommand(command))),
+        ),
+        CliLink::MoveToApplications => (copy::CLI_LINK_MOVE_APP.to_owned(), None, None),
+    };
+    let control = action.map(|(label, action)| {
+        let press = action_press_if(!busy, on_action, action);
+        button(ButtonKind::Secondary, CLI_LINK_ACTION_ID, label, press).into_any_element()
+    });
+    let details = [
+        Some(section_title(copy::CLI_LINK_LABEL).into_any_element()),
+        Some(muted_text(status).into_any_element()),
+        command.map(|command| mono_text(command, theme::palette().text).into_any_element()),
+    ];
+    settings_row_frame(CLI_LINK_ROW_SELECTOR.to_owned(), details.into_iter().flatten(), control)
 }
 
 fn primary_action(way: &UpdateWay, on_action: &ActionHandler<UpdateAction>) -> Stateful<Div> {
@@ -114,7 +158,7 @@ fn primary_action(way: &UpdateWay, on_action: &ActionHandler<UpdateAction>) -> S
         }
         UpdateWay::NixStore => {
             let [(_, run), _] = NIX_RUNNABLE_UPDATES;
-            (copy::UPDATE_COPY_RUN, UpdateAction::CopyCommand(run))
+            (copy::UPDATE_COPY_RUN, UpdateAction::CopyCommand(run.to_owned()))
         }
     };
     button(ButtonKind::Primary, UPDATE_PRIMARY_ID, label, action_press(on_action, action))
@@ -132,7 +176,7 @@ fn nix_commands(on_action: &ActionHandler<UpdateAction>) -> Div {
         .child(text_action(
             UPDATE_COPY_PROFILE_ID,
             copy::UPDATE_COPY_PROFILE,
-            action_press(on_action, UpdateAction::CopyCommand(profile)),
+            action_press(on_action, UpdateAction::CopyCommand(profile.to_owned())),
         ))
 }
 

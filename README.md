@@ -43,6 +43,8 @@ The app has an ad hoc signature only, not one from Apple, so macOS 15 and later 
 
 macOS asks for this again after every update you install by hand. Do it only for a download you have checked with `SHA256SUMS`.
 
+The app carries the `gv` command line tool. **Settings**, **About and storage**, **Set up gv** links it into your terminal's path.
+
 ### Linux
 
 Requires x86_64, a graphical session and a Secret Service on the session D-Bus (for example `gnome-keyring`) for stored sign-in tokens. Tested on Ubuntu 24.04.

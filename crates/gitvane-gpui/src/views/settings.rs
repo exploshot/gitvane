@@ -1616,6 +1616,9 @@ impl SettingsView {
         self.clear_dialogs();
         self.managed = None;
         self.restart_model_refresh(cx);
+        if let Some(updates) = &self.updates {
+            updates.update(cx, |updates, cx| updates.read_cli_link(cx));
+        }
         if category == SettingCategory::Agents {
             self.load_review_defaults(cx);
         }

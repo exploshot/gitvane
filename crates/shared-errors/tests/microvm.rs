@@ -20,7 +20,7 @@ fn missing_virtualization_entitlement_is_a_typed_redacted_refusal() {
     assert_eq!(refusal.class(), ErrorClass::Refused);
     assert_eq!(
         refusal.to_string(),
-        "microVM refused at preflight: virtualization entitlement unavailable"
+        "the virtual machine could not be used: virtualization entitlement unavailable"
     );
     assert!(!refusal.to_string().contains("/private/"));
 }

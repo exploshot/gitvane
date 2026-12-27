@@ -752,7 +752,7 @@ pub enum Error {
 
     #[error("history index service stopped")]
     HistoryIndexServiceStopped,
-    #[error("microVM refused at {stage}: {reason}")]
+    #[error("the virtual machine could not be used: {reason}")]
     MicroVmRefused { stage: MicroVmStage, reason: MicroVmRefusal },
     #[error("microVM failed at {stage} for session {session_id}: {cause:?}")]
     MicroVmFailed {

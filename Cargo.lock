@@ -12616,7 +12616,6 @@ dependencies = [
  "jiff 0.2.37",
  "libc",
  "notify 7.0.0",
- "plist",
  "rustix",
  "serde",
  "serde-saphyr",

@@ -65,7 +65,8 @@ pub const PREVIEW_PREFLIGHT_USERNS: &str =
     "User namespaces are blocked; allow unprivileged user namespaces for GitVane.";
 pub const PREVIEW_PREFLIGHT_APPARMOR: &str = "AppArmor isolation is unavailable; load the GitVane profiles in enforce mode and launch GitVane under its profile.";
 pub const PREVIEW_PREFLIGHT_ENTITLEMENT: &str = "The virtualization signature or entitlement could not be verified; use a signed GitVane build with the virtualization entitlement.";
-pub const PREVIEW_PREFLIGHT_SCRATCH: &str = "The preview scratch disk is unavailable; configure its path, mount the disk, and grant this user access.";
+pub const PREVIEW_PREFLIGHT_SCRATCH: &str =
+    "The working folder for virtual machines cannot be used; change it in Settings, Sandboxing.";
 pub const PREVIEW_PREFLIGHT_IMAGE: &str =
     "The preview guest image is not installed; install it to continue.";
 pub const PREVIEW_PREFLIGHT_IMAGE_INVALID: &str =

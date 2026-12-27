@@ -195,7 +195,7 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::AntigravityModel => setting("Antigravity model", "Model used by the Antigravity CLI.", "Models", "google gemini"),
         SettingId::MaxConcurrentAgents => setting("Concurrent agents", "Agent runs executing at once.", "Limits", "parallel workers"),
         SettingId::NetworkPolicy => setting("Network policy", "Network access of agent runs in a microVM.", "Isolation", ""),
-        SettingId::MicrovmScratchRoot => setting("Scratch root", "Directory on an external disk for micro VM scratch space.", "Isolation", "disk path folder directory external"),
+        SettingId::MicrovmScratchRoot => setting("Working folder for virtual machines", "Temporary disks of virtual machines. Empty uses the folder GitVane manages.", "Isolation", "disk path folder directory scratch root"),
         SettingId::CpuCount => setting("vCPUs", "Virtual CPUs per agent run.", "Resource limits", "cores processors"),
         SettingId::MemoryBytes => setting("Memory", "Memory per agent run.", "Resource limits", "ram"),
         SettingId::RuntimeSeconds => setting("Runtime limit", "Working time per agent run. Up to 30 minutes of waiting for your approval do not count.", "Resource limits", ""),

@@ -250,6 +250,21 @@ fn restore_stored_form(repository: &Repository) -> Result<(), Error> {
         .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))
 }
 
+pub(super) fn require_nothing_to_lose(repository: &Repository, head: Oid) -> Result<(), Error> {
+    require_no_unstaged_edits(repository)?;
+    if !crate::checkout_filters::has_filter_settings(repository)? {
+        return Ok(());
+    }
+    let failed = |err| rebase_git_error(REBASE_EXECUTE_STEP, err);
+    let committed =
+        repository.find_commit(head).and_then(|commit| commit.tree()).map_err(failed)?;
+    let staged = repository.diff_tree_to_index(Some(&committed), None, None).map_err(failed)?;
+    if staged.deltas().len() == 0 {
+        return Ok(());
+    }
+    Err(rebase_error(REBASE_EXECUTE_STEP, STAGED_EDITS_DETAIL))
+}
+
 // The forced reset after a commit must not take edits with it. A file
 // counts when neither as stored nor cleaned it matches the index.
 pub(super) fn require_no_unstaged_edits(repository: &Repository) -> Result<(), Error> {

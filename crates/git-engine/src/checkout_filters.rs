@@ -973,6 +973,8 @@ pub(crate) fn settle_file_timestamps() {
 fn stamp_matches(entry: &IndexEntry, metadata: &fs::Metadata) -> bool {
     entry.file_size == metadata.len() as u32
         && entry.ino == metadata.ino() as u32
+        && entry.ctime.seconds() == metadata.ctime() as i32
+        && entry.ctime.nanoseconds() == metadata.ctime_nsec() as u32
         && entry.mtime.seconds() == metadata.mtime() as i32
         && entry.mtime.nanoseconds() == metadata.mtime_nsec() as u32
 }

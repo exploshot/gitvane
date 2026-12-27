@@ -985,7 +985,7 @@ pub fn about_rows(
 
 fn guest_layer_state(layer: &GuestLayerStatus) -> (&'static str, BadgeTone) {
     match (layer.corrupt, layer.fetching, layer.installed) {
-        (true, _, _) => (copy::GUEST_LAYER_DIGEST_MISMATCH, BadgeTone::Danger),
+        (true, _, _) => (copy::GUEST_LAYER_UPDATE_NEEDED, BadgeTone::Warning),
         (_, true, _) => (copy::GUEST_LAYER_FETCHING, BadgeTone::Info),
         (_, _, true) => (copy::GUEST_LAYER_INSTALLED, BadgeTone::Success),
         _ => (copy::GUEST_LAYER_ABSENT, BadgeTone::Neutral),

@@ -629,7 +629,7 @@ pub enum ContextEffect {
     RevealWorkingFile(String),
     WorkingPlan { checkout: PathBuf, plan: OperationPlan },
     PurgeFromHistory(String),
-    FileNotes(String),
+    FileNotes { checkout: Option<PathBuf>, path: String },
     AddNote(NoteLine),
     InspectWorktree(String),
     OpenWorktreeTab(usize),
@@ -1187,10 +1187,12 @@ fn effect_on_mainline(
             ContextEffect::PushTag { tag: name.clone(), request: push_tag_request(name, remote) }
         }
         (ContextTarget::File { index, .. }, C::OpenDiff) => ContextEffect::OpenFile(*index),
-        (
-            ContextTarget::File { path, .. } | ContextTarget::WorkingFile { path, .. },
-            C::FileNotes,
-        ) => ContextEffect::FileNotes(path.clone()),
+        (ContextTarget::File { path, .. }, C::FileNotes) => {
+            ContextEffect::FileNotes { checkout: None, path: path.clone() }
+        }
+        (ContextTarget::WorkingFile { checkout, path, .. }, C::FileNotes) => {
+            ContextEffect::FileNotes { checkout: Some(checkout.clone()), path: path.clone() }
+        }
         (ContextTarget::DiffLine(line), C::AddNote) => ContextEffect::AddNote(line.clone()),
         (ContextTarget::Issue(target), C::OpenIssue) => {
             ContextEffect::Issue(target.clone(), IssuesAction::OpenIssue)

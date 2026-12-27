@@ -1856,7 +1856,7 @@ impl RepositoryView {
     }
 
     fn edit_action(&self, in_revision: bool, cx: &mut Context<Self>) -> Option<FocusAction> {
-        let working_source = self.working_side.is_some_and(WorkingGroup::edits_source)
+        let working_source = self.shown_working_side().is_some_and(WorkingGroup::edits_source)
             && self.pending_file.is_some();
         let editable = (in_revision || working_source) && self.diff.status() == DiffStatus::Ready;
         editable.then(|| Self::view_action(&cx.entity(), Self::open_source))

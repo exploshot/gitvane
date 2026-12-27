@@ -1771,8 +1771,9 @@ fn an_undo_runs_the_filter_program_and_a_failing_one_keeps_everything() {
         let (scratch, root) = init_checked_out_repo("undo-filtered", MAIN, &[("a.txt", "one\n")]);
         let path = scratch.path();
         let environment = GitEnvironmentPolicy::ScrubInherited;
-        let pending =
-            begin_undo(path, head_scope(UndoKind::Commit, "Commit"), environment).unwrap().unwrap();
+        let pending = begin_undo(path, head_scope(UndoKind::ResetHard, "Hard"), environment)
+            .unwrap()
+            .unwrap();
         let next = test_support::commit_child_tree(
             &scratch.repo,
             None,
@@ -1798,7 +1799,7 @@ fn an_undo_runs_the_filter_program_and_a_failing_one_keeps_everything() {
             assert!(failed.to_string().contains("filter 'upper'"), "{failed}");
             assert_eq!((tip, content.as_str()), (next, "two\n"));
         } else {
-            undone.unwrap();
+            assert!(undone.unwrap().step.moves_files);
             assert_eq!((tip, content.as_str()), (root, "ONE\n"));
         }
     }

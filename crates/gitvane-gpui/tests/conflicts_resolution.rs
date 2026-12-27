@@ -6,15 +6,16 @@ use gitvane_gpui::element_ids::{
     CONFLICT_LINE_PICKER_SECTION_SELECTOR, CONFLICT_OURS_ID, CONFLICT_PANE_OURS_SLUG,
     CONFLICT_PANE_THEIRS_SLUG, CONFLICTS_LEAVE_MODAL_SELECTOR, CONFLICTS_PANEL_SELECTOR,
     CONFLICTS_SUBMIT_ID, DISCARD_CANCEL_ID, DISCARD_CONFIRM_ID, OPERATION_CONFLICTS_SLUG,
-    STATE_MENU_ID, TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_FOOTER_TOGGLE_ID,
-    conflict_hunk_line_id, conflict_pick_lines_selector, operation_button_id,
+    OPERATION_CONTINUE_SLUG, REPOSITORY_TOOLBAR_SELECTOR, STATE_MENU_ID,
+    TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_FOOTER_TOGGLE_ID, conflict_hunk_line_id,
+    conflict_pick_lines_selector, operation_button_id,
 };
 use gitvane_gpui::model::{
     ConflictScope, ConflictSide, ConflictsModel, HunkChoice, OperationRefusal, PaneText,
 };
 use gitvane_gpui::quit::QuitApplication;
 use gitvane_gpui::shortcuts::CloseTab;
-use gitvane_gpui::theme::CONFLICT_CHOICES_DEBOUNCE;
+use gitvane_gpui::theme::{CONFLICT_CHOICES_DEBOUNCE, CONTROL_H_LG_PX, WINDOW_MIN_WIDTH_PX};
 use gitvane_gpui::views::AppShell;
 use gitvane_terminal::Session;
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
@@ -390,6 +391,37 @@ fn a_pick_refuses_a_border_crossing_edit_and_keeps_other_block_edits() {
         reread.selected().unwrap().editor.as_ref().unwrap().text(),
         "BORDER_AND_FIRST\nbetween\nTHEIRS_SECOND\nafter\n"
     );
+}
+
+#[test]
+fn a_stopped_operation_keeps_one_toolbar_row_with_continue_inside_the_window() {
+    const WIDE_WIDTH_PX: f32 = 1280.0;
+    const HEIGHT_PX: f32 = 900.0;
+    const LONG_BRANCH_NAME: &str = "a-very-long-topic-branch-name-that-does-not-fit-the-column";
+
+    let root = tempfile::tempdir().expect("root");
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
+    stop_a_merge_on_a_conflict(root.path(), LONG_BRANCH_NAME, "ours", "theirs");
+    let (_shell, _, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    let forward = operation_button_id(OPERATION_CONTINUE_SLUG).to_string();
+    repository_mount::wait_until(window, "Continue never rendered", |window| {
+        support::bounds(window, forward.clone()).is_some()
+    });
+
+    for width in [WIDE_WIDTH_PX, WINDOW_MIN_WIDTH_PX] {
+        window.simulate_resize(size(px(width), px(HEIGHT_PX)));
+        support::redraw(window);
+        let row = support::bounds(window, REPOSITORY_TOOLBAR_SELECTOR.to_owned()).expect("row");
+        let button = support::bounds(window, forward.clone()).expect("Continue");
+
+        assert_eq!(row.size.height, px(CONTROL_H_LG_PX), "height at {width}");
+        assert!(
+            button.left() >= row.left() && button.right() <= row.right().min(px(width)),
+            "Continue {button:?} leaves the row {row:?} at {width}"
+        );
+    }
 }
 
 #[test]

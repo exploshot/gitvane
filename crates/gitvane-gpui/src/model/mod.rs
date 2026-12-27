@@ -673,7 +673,7 @@ pub use repository::{TAG_REF_PREFIX, TrackerIndex, tracker_index};
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
     MenuAction, MenuChoice, MenuItem, PULL_POLICIES, PushName, PushQuestion, RepositoryShortcut,
-    SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, command_unavailable,
+    SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, ToolbarSpace, command_unavailable,
     default_remote_name, lost_unlisted, policy_hint, policy_label, push_warning_lines,
 };
 pub use repository_pull_requests::{

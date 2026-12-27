@@ -20,7 +20,8 @@ use crate::atoms::action_press;
 use crate::atoms::{ActionHandler, ScrollRegion, TextInput, text_input};
 use crate::copy;
 use crate::element_ids::{
-    BISECT_BAR_SELECTOR, OPERATIONS_BAR_SELECTOR, STATE_MENU_ID, operation_button_id,
+    BISECT_BAR_SELECTOR, OPERATION_CONTINUE_SLUG, OPERATIONS_BAR_SELECTOR, STATE_MENU_ID,
+    operation_button_id,
 };
 use crate::element_ids::{CONFLICT_RESULT_EDITOR_ID, KEY_DOWN, KEY_RIGHT, KEY_UP, KEY_Z};
 use crate::jobs::{JobAction, JobOutcome, is_endpoint_unsupported, track};
@@ -34,7 +35,7 @@ use crate::model::{
     mutation_unavailable_reason, recovery_plan, recovery_rows, reorder_block, save_required_plan,
     session_abort_plan, session_from_outcome, session_rows, submit_plan, syntax_language,
 };
-use crate::model::{OfferedOperations, STOPPED_ACTIONS};
+use crate::model::{OfferedOperations, STOPPED_ACTIONS, ToolbarSpace};
 use crate::molecules::OverflowItem;
 use crate::organisms::{
     StateAction, conflicts_leave_modal, conflicts_panel, integration_dialog, paused_rebases,
@@ -1492,7 +1493,7 @@ impl RepositoryView {
         }
     }
 
-    pub(super) fn state_item(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn state_item(&self, space: ToolbarSpace, cx: &mut Context<Self>) -> Option<Div> {
         let RepositoryState::Ready(data) = &self.state else {
             return None;
         };
@@ -1527,7 +1528,14 @@ impl RepositoryView {
             .operation()
             .filter(|_| self.operations.confirming_abort && data.abort_discards())
             .map(|kind| sequence_abort(kind, &handler));
-        let (primary, rest): (Vec<_>, Vec<_>) = actions.into_iter().partition(|a| a.primary);
+        let continues: SharedString = operation_button_id(OPERATION_CONTINUE_SLUG).into();
+        let mut shown = 0;
+        let (primary, rest): (Vec<_>, Vec<_>) = actions.into_iter().partition(|action| {
+            let room = space < ToolbarSpace::Narrow || shown < theme::STATE_NARROW_BUTTONS;
+            let keep = action.primary && (room || action.id == continues);
+            shown += usize::from(keep);
+            keep
+        });
         let view = cx.entity();
         let items = rest
             .into_iter()
@@ -1545,6 +1553,7 @@ impl RepositoryView {
             })
             .collect();
         let menu = self.row_menu(STATE_MENU_ID, copy::STATE_MENU, items, cx);
+        let line = (line, space.state_label_width_px());
         Some(stopped_item(selector, line, primary, menu).children(confirmation))
     }
 

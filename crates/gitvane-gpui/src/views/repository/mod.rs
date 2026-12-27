@@ -107,13 +107,14 @@ use crate::model::{
     RunDraft, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SourceEditModel,
     SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, StackPlanModel,
     StashCommand, StashDropPrompt, StashDropStep, StashPart, StashPreview, SwitchDialogState,
-    SwitcherMenu, TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
-    WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
-    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
-    current_worktree, log_filter, message_notices, next_hit, reorder_block, row_scroll_offset_px,
-    saved_view_id, short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect,
-    with_saved_views, with_worktree_overlaps, with_worktree_readouts, worktree_overlap_hints,
-    worktree_rows, worktree_status_targets, worktree_unavailable_line,
+    SwitcherMenu, TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, ToolbarSpace,
+    WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
+    WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout, WorktreeRowView,
+    commit_prefix, contains_revision, current_worktree, log_filter, message_notices, next_hit,
+    reorder_block, row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, stash_label,
+    unavailable_line, watch_start_effect, with_saved_views, with_worktree_overlaps,
+    with_worktree_readouts, worktree_overlap_hints, worktree_rows, worktree_status_targets,
+    worktree_unavailable_line,
 };
 use crate::model::{
     BisectBarAction, BisectBarView, BisectCommitRef, BisectMarks, BisectModel, BisectPreviewAction,
@@ -1604,13 +1605,13 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn toolbar_actions(&self, compact: bool, cx: &mut Context<Self>) -> Div {
+    fn toolbar_actions(&self, space: ToolbarSpace, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
         let toolbar: ToolbarHandler = Self::bind(&entity, Self::toolbar_action);
         let menu: MenuHandler = Self::bind(&entity, Self::menu_action);
         let command: CommandHandler = Self::bind(&entity, Self::command_action);
         let remote = self.remote_handler(cx);
-        let remotes = self.remotes_switcher(compact, cx);
+        let remotes = self.remotes_switcher(space > ToolbarSpace::Full, cx);
         let app: &App = cx;
         repository_toolbar_actions(
             &ToolbarState {
@@ -1624,7 +1625,7 @@ impl RepositoryView {
                     RepositoryState::Ready(data) => data.current_branch(),
                     _ => None,
                 }),
-                compact,
+                space,
                 remote_host: self.remote_host.clone(),
                 open_menu: self.toolbar_menu,
                 command_panel: self.commands.open().and_then(|kind| match &self.state {

@@ -138,7 +138,11 @@ pub fn switcher_button(
                     .when(!accent, |item| item.font_weight(FontWeight::SEMIBOLD))
                     .children(glyph.map(|glyph| icon_sized(glyph, IconSize::Branch, color)))
                     .children(label.map(|label| {
-                        div().max_w(px(theme::SWITCHER_LABEL_MAX_WIDTH_PX)).truncate().child(label)
+                        div()
+                            .min_w_0()
+                            .max_w(px(theme::SWITCHER_LABEL_MAX_WIDTH_PX))
+                            .truncate()
+                            .child(label)
                     }))
                     .children(badge.map(|count| count_badge(count.to_string())))
                     .child(icon_sized(IconName::ChevronDown, IconSize::Chip, palette.text_muted)),

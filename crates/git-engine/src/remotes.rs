@@ -39,7 +39,7 @@ use crate::{
         CredentialAttempts, FirstSeen, bounded_push_rejections, certificate_pin,
         classify_remote_error, credential_request, into_cred, is_scp_like_remote_url,
         sanitized_rejected_ref_name, scrub_userinfo, scrubbed_detail, url_without_userinfo,
-        validated_fetch_refspec, validated_push_refspec,
+        validated_fetch_refspec, validated_push_refspec, validated_remote_url,
     },
     repository::{git_err, open_repository, open_repository_path},
     review_branches::PRIVATE_REF_PREFIX,
@@ -221,6 +221,7 @@ pub struct RemoteMutationOutcome {
 
 pub fn add_remote(repo_path: &str, name: &str, url: &str) -> Result<RemoteMutationOutcome, Error> {
     validated_remote_name(name)?;
+    validated_remote_url(url)?;
     let repo = open_repository(repo_path)?;
     let fault = |error| git_err(REMOTE_MUTATION_OPERATION, error);
     let config = repo.config().map_err(fault)?;
@@ -270,6 +271,7 @@ pub fn set_remote_url(
     url: &str,
 ) -> Result<RemoteMutationOutcome, Error> {
     validated_remote_name(name)?;
+    validated_remote_url(url)?;
     let repo = open_repository(repo_path)?;
     let config = repo.config().map_err(remote_mutation_fault)?;
     if !remote_config_entries(&config)?.iter().any(|(key, _)| is_remote_key(key, name)) {

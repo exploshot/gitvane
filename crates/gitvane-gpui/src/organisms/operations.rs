@@ -77,7 +77,7 @@ pub struct StateAction {
 
 pub fn stopped_item(
     selector: &'static str,
-    line: SharedString,
+    (line, line_width_px): (SharedString, f32),
     buttons: Vec<StateAction>,
     menu: Option<Div>,
 ) -> Div {
@@ -88,7 +88,7 @@ pub fn stopped_item(
             div()
                 .id(STATE_LABEL_ID)
                 .min_w_0()
-                .max_w(px(theme::STATE_LABEL_MAX_WIDTH_PX))
+                .max_w(px(line_width_px))
                 .child(muted_text(line.clone()).truncate())
                 .hint(line),
         )

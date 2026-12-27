@@ -35,7 +35,7 @@ impl Render for RepositoryView {
                 self.sync_history_job(cx);
             }
         }
-        let compact = f32::from(window.viewport_size().width) < theme::TOOLBAR_COMPACT_BELOW_PX;
+        let space = ToolbarSpace::of_width(f32::from(window.viewport_size().width));
         self.open_row_menu = self.open_row_menu.filter(|id| compact || *id != VIEW_MENU_ID);
         let body = match &self.state {
             RepositoryState::Ready(_) => self.ready(window, cx),
@@ -197,7 +197,7 @@ impl Render for RepositoryView {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
-            .child(self.toolbar(compact, cx))
+            .child(self.toolbar(space, cx))
             .child(body)
             .children(self.panel_modal(cx))
             .children(self.compare_modal(cx))

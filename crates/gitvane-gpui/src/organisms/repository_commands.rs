@@ -23,7 +23,8 @@ use crate::element_ids::{
 };
 use crate::model::{
     CommandAction, CommandKind, MenuAction, PULL_POLICIES, PushName, PushQuestion, RefRowKind,
-    ToolbarAction, ToolbarMenu, ToolbarReadiness, default_remote_name, policy_hint, policy_label,
+    ToolbarAction, ToolbarMenu, ToolbarReadiness, ToolbarSpace, default_remote_name, policy_hint,
+    policy_label,
 };
 use crate::molecules::{
     DropdownAlign, dropdown_host, ghost_split, open_on_arrows, option_row, radio_row,
@@ -55,7 +56,7 @@ pub struct ToolbarState<'a> {
     pub readiness: ToolbarReadiness,
     pub command_options_ready: bool,
     pub push_hint: Option<String>,
-    pub compact: bool,
+    pub space: ToolbarSpace,
     pub remote_host: Option<String>,
     pub open_menu: Option<ToolbarMenu>,
     pub command_panel: Option<CommandPanelState<'a>>,
@@ -129,7 +130,7 @@ fn toolbar_button(
     state.control(
         toolbar_action_id(action.slug()),
         toolbar_glyph(action),
-        action.labelled(state.compact).then(|| SharedString::from(label)),
+        action.labelled(state.space).then(|| SharedString::from(label)),
         tooltip(label, action.shortcut_id(), state),
         action.enabled(state.readiness),
         action_click(on_action, action),
@@ -248,7 +249,7 @@ pub fn repository_toolbar_actions(
     handlers: &ToolbarHandlers,
     remotes: AnyElement,
 ) -> Div {
-    let network = if state.compact {
+    let network = if state.space > ToolbarSpace::Full {
         vec![
             command_host(
                 TOOLBAR_COMPACT_COMMANDS_ID,

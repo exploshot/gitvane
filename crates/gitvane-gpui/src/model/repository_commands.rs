@@ -19,6 +19,7 @@ use crate::element_ids;
 use crate::messages::MessageSeverity;
 use crate::model::unavailable_reason;
 use crate::shortcuts;
+use crate::theme;
 
 type Planned<T> = std::result::Result<T, CommandRefusal>;
 
@@ -26,6 +27,36 @@ const SHA1_HEX_LENGTH: usize = 40;
 const SHA256_HEX_LENGTH: usize = 64;
 const SIDEBAR_FETCH_PRUNE: bool = true;
 const SIDEBAR_FETCH_TAGS: bool = true;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ToolbarSpace {
+    Full,
+    Compact,
+    Short,
+    Narrow,
+}
+
+impl ToolbarSpace {
+    pub fn of_width(width_px: f32) -> Self {
+        if width_px < theme::TOOLBAR_NARROW_BELOW_PX {
+            Self::Narrow
+        } else if width_px < theme::TOOLBAR_SHORT_BELOW_PX {
+            Self::Short
+        } else if width_px < theme::TOOLBAR_COMPACT_BELOW_PX {
+            Self::Compact
+        } else {
+            Self::Full
+        }
+    }
+
+    pub fn state_label_width_px(self) -> f32 {
+        if self == Self::Full {
+            theme::STATE_LABEL_MAX_WIDTH_PX
+        } else {
+            theme::STATE_LABEL_SHORT_WIDTH_PX
+        }
+    }
+}
 
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,10 +131,10 @@ impl ToolbarAction {
         }
     }
 
-    pub fn labelled(self, compact: bool) -> bool {
+    pub fn labelled(self, space: ToolbarSpace) -> bool {
         match self {
-            Self::Refresh => !compact,
-            Self::Commit | Self::Branch => true,
+            Self::Refresh => space == ToolbarSpace::Full,
+            Self::Commit | Self::Branch => space <= ToolbarSpace::Compact,
             Self::Settings => false,
         }
     }

@@ -607,7 +607,7 @@ impl RepositoryView {
         )
     }
 
-    pub(super) fn toolbar(&self, compact: bool, cx: &mut Context<Self>) -> Div {
+    pub(super) fn toolbar(&self, space: ToolbarSpace, cx: &mut Context<Self>) -> Div {
         let enabled = matches!(self.state, RepositoryState::Ready(_));
         let repository_panel = self
             .switcher_open(SwitcherMenu::Repository)
@@ -666,34 +666,47 @@ impl RepositoryView {
             theme::GRAPH_MENU_WIDTH_PX,
             cx,
         );
+        let stopped =
+            matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_some());
+        let undo = (space < ToolbarSpace::Narrow || !stopped).then(|| {
+            crate::organisms::undo_controls(
+                &self.undo,
+                self.undo_unavailable_reason(),
+                &self.operation_handler(cx),
+            )
+        });
+        let context = div()
+            .flex()
+            .flex_shrink_1()
+            .items_center()
+            .gap(px(theme::SPACE_8_PX))
+            .min_w_0()
+            .overflow_hidden()
+            .children(self.parent_link(cx))
+            .child(repository)
+            .child(branch)
+            .child(toolbar_divider())
+            .child(self.view_tabs(space > ToolbarSpace::Full, cx))
+            .children(undo);
         let start = div()
             .flex()
             .flex_shrink_1()
             .items_center()
             .gap(px(theme::SPACE_8_PX))
             .min_w_0()
-            .children(self.parent_link(cx))
-            .child(repository)
-            .child(branch)
-            .child(toolbar_divider())
-            .child(self.view_tabs(compact, cx))
-            .child(crate::organisms::undo_controls(
-                &self.undo,
-                self.undo_unavailable_reason(),
-                &self.operation_handler(cx),
-            ))
-            .children(self.state_item(cx));
+            .child(context)
+            .children(self.state_item(space, cx).map(|item| item.flex_shrink_0()));
         surface(SurfaceVariant::Island)
             .debug_selector(|| REPOSITORY_TOOLBAR_SELECTOR.to_owned())
             .flex_row()
-            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(theme::SPACE_8_PX))
             .px(px(theme::SPACE_8_PX))
-            .min_h(px(theme::sized(theme::CONTROL_H_LG_PX)))
+            .h(px(theme::sized(theme::CONTROL_H_LG_PX)))
+            .flex_shrink_0()
             .child(start)
-            .child(self.toolbar_actions(compact, cx))
+            .child(self.toolbar_actions(space, cx))
     }
 
     fn history_columns(&self, cx: &mut Context<Self>) -> Div {

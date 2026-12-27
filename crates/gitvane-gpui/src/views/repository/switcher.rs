@@ -51,6 +51,7 @@ impl RepositoryView {
             width_px,
             cx.listener(|this, _, _, cx| this.dismiss_switcher(cx)),
         )
+        .min_w_0()
     }
 
     fn switcher_click(

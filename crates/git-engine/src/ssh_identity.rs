@@ -217,7 +217,8 @@ impl SshConfig {
 
     pub(super) fn may_ask(&self) -> Result<bool, Error> {
         let (_, algorithms) = self.accepted_algorithms()?;
-        Ok(self.value(SSH_BATCH_MODE_KEY)? != SSH_BATCH_MODE_ENABLED
+        let batch_mode = self.0.lines().find_map(|line| line.strip_prefix(SSH_BATCH_MODE_KEY));
+        Ok(batch_mode != Some(SSH_BATCH_MODE_ENABLED)
             || algorithms
                 .split(',')
                 .any(|algorithm| algorithm.starts_with(SSH_SECURITY_KEY_PREFIX)))

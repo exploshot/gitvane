@@ -64,8 +64,10 @@ impl RepositoryView {
         let subject = stash_label(preview.stash());
         self.compare_files_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         self.compare_file = None;
-        let loading = self.runtime.working_diff(self.path.clone(), preview.target());
-        self.load_diff_with(&subject, loading, DiffSlot::History, cx);
+        let reading = DiffReading::new(self.path.clone(), |path| {
+            self.runtime.working_diff(path, preview.target())
+        });
+        self.load_diff_with(&subject, reading, DiffSlot::History, cx);
     }
 
     pub(super) fn show_untracked_when_tracked_empty(&mut self, cx: &mut Context<Self>) {

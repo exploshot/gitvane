@@ -67,7 +67,7 @@ pub(super) trait DiffMediaHost: Sized + 'static {
 
     fn media_diff(&self, slot: Self::Slot) -> &DiffModel;
     fn media_diff_mut(&mut self, slot: Self::Slot) -> &mut DiffModel;
-    fn media_path(&self) -> Option<PathBuf>;
+    fn media_path(&self, slot: Self::Slot) -> Option<PathBuf>;
     fn media_services(
         &self,
     ) -> (&RepositoryRuntime, &Entity<BackgroundJobs>, &Entity<MessageCentre>);
@@ -231,7 +231,7 @@ pub(super) trait DiffMediaHost: Sized + 'static {
         request: LfsDownloadRequest,
         cx: &mut Context<Self>,
     ) {
-        let Some(path) = self.media_path() else {
+        let Some(path) = self.media_path(slot) else {
             return;
         };
         if self.media_diff(slot).is_downloading_lfs(&target.oid) {
@@ -282,7 +282,7 @@ pub(super) trait DiffMediaHost: Sized + 'static {
                                     entity.update(cx, |view, cx| {
                                         *view.lfs_consent_slot() = None;
                                         if let Some(request) = request
-                                            && view.media_path().as_ref() == Some(&retry_path)
+                                            && view.media_path(slot).as_ref() == Some(&retry_path)
                                         {
                                             view.start_lfs_download_request(
                                                 slot,

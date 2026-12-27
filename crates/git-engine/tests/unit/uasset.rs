@@ -248,7 +248,43 @@ fn name_count_overflow_is_reported_as_malformed() {
 fn legacy_file_version_outside_supported_window_is_unsupported_version() {
     let options = PackageOptions { legacy_file_version: -4, ..PackageOptions::default() };
     let bytes = build_package(&options).bytes;
-    assert!(matches!(uasset_summary_from_bytes(&bytes), UassetSummaryRead::UnsupportedVersion));
+    assert!(matches!(
+        uasset_summary_from_bytes(&bytes),
+        UassetSummaryRead::UnsupportedVersion { legacy_file_version: -4, .. }
+    ));
+}
+
+#[test]
+fn legacy_file_version_nine_and_later_ones_are_read_with_and_without_a_thumbnail() {
+    for legacy_file_version in [-9, -10] {
+        for with_thumbnail in [false, true] {
+            let options =
+                PackageOptions { legacy_file_version, with_thumbnail, ..PackageOptions::default() };
+            let bytes = build_package(&options).bytes;
+            let UassetSummaryRead::Ready { summary } = uasset_summary_from_bytes(&bytes) else {
+                panic!("version {legacy_file_version} was not read");
+            };
+            assert_eq!(summary.thumbnail.is_some(), with_thumbnail);
+            assert!(summary.asset_class.is_some());
+            assert!(!summary.imported_packages.is_empty());
+        }
+    }
+}
+
+#[test]
+fn an_unknown_newer_version_that_cannot_be_read_names_its_version_numbers() {
+    let options = PackageOptions { legacy_file_version: -10, ..PackageOptions::default() };
+    let package = build_package(&options);
+    let mut bytes = package.bytes;
+    patch_i32(&mut bytes, package.name_count_at, -1);
+    assert!(matches!(
+        uasset_summary_from_bytes(&bytes),
+        UassetSummaryRead::UnsupportedVersion {
+            legacy_file_version: -10,
+            object_version: OBJECT_VERSION,
+            object_version_ue5: OBJECT_VERSION_UE5,
+        }
+    ));
 }
 
 #[test]
@@ -317,13 +353,17 @@ fn out_of_range_class_indices_are_malformed_with_or_without_thumbnail() {
 #[test]
 #[cfg(unix)]
 fn working_asset_preview_checks_diff_identity_and_refuses_symlinks() {
+    use std::os::unix::fs::MetadataExt;
+
     let (directory, repo) = test_support::repository();
     let path = directory.path().to_str().unwrap();
     let bytes = build_package(&PackageOptions::default()).bytes;
     let asset = directory.path().join("asset.uasset");
     std::fs::write(&asset, &bytes).unwrap();
+    let written = std::fs::metadata(&asset).unwrap();
+    let modified = (written.mtime(), written.mtime_nsec());
     let source = shared_types::DiffBlob {
-        working: Some(shared_types::WorkingBlob { path: "asset.uasset".into(), modified: (0, 0) }),
+        working: Some(shared_types::WorkingBlob { path: "asset.uasset".into(), modified }),
         oid: Some(git2::Oid::hash_object(git2::ObjectType::Blob, &bytes).unwrap().to_string()),
         bytes: bytes.len() as u64,
         lfs: None,
@@ -335,6 +375,8 @@ fn working_asset_preview_checks_diff_identity_and_refuses_symlinks() {
     let mut changed = bytes.clone();
     changed[0] ^= 1;
     std::fs::write(&asset, &changed).unwrap();
+    let later = written.modified().unwrap() + std::time::Duration::from_secs(1);
+    std::fs::File::options().write(true).open(&asset).unwrap().set_modified(later).unwrap();
     assert!(matches!(
         super::read_uasset_summary(path, &source),
         Err(shared_errors::Error::WorkingFileStale { .. })
@@ -345,7 +387,7 @@ fn working_asset_preview_checks_diff_identity_and_refuses_symlinks() {
     std::os::unix::fs::symlink(&outside, &asset).unwrap();
     assert!(matches!(
         super::read_uasset_summary(path, &source).unwrap(),
-        UassetSummaryRead::Unavailable
+        UassetSummaryRead::Unavailable { reason: shared_types::UassetAbsence::NotRegularFile }
     ));
     drop(repo);
 }

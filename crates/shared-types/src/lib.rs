@@ -842,13 +842,23 @@ pub enum UassetSummaryRead {
     Ready { summary: UassetPackageSummary },
     TooLarge { size: u64 },
     NotAPackage,
-    UnsupportedVersion,
+    UnsupportedVersion { legacy_file_version: i32, object_version: i32, object_version_ue5: i32 },
     Unversioned,
     Cooked,
     Malformed,
-    Unavailable,
+    Unavailable { reason: UassetAbsence },
     LfsNotDownloaded { size: u64 },
     LfsDamaged { size: u64 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UassetAbsence {
+    Missing,
+    NotRegularFile,
+    ObjectMissing,
+    Unreadable,
+    ReadFailed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

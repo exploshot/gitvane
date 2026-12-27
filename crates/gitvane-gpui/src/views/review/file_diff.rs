@@ -78,7 +78,7 @@ impl DiffMediaHost for ReviewView {
         self.slot_diff_mut(slot)
     }
 
-    fn media_path(&self) -> Option<PathBuf> {
+    fn media_path(&self, _slot: DiffSlot) -> Option<PathBuf> {
         self.linked.as_ref().map(|linked| linked.path.clone())
     }
 

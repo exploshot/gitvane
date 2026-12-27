@@ -12,7 +12,7 @@ use workspace_runtime::workdir_files::WorkdirFileAction;
 
 use shared_errors::Error;
 use shared_types::{
-    BranchDeleteRequest, DeleteRemoteBranchRequest, DestructiveOperation, DiffFile, DiffTarget,
+    BranchDeleteRequest, DeleteRemoteBranchRequest, DestructiveOperation, DiffTarget,
     PushRefspecRequest, StashEntry,
 };
 use workspace_runtime::mutations::MutationOperation;
@@ -21,7 +21,8 @@ use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use super::operations::push_failure;
 use super::{
-    DiffSlot, RepositoryEvent, RepositoryState, RepositoryView, ShownCompare, WorkdirCompare,
+    DiffReading, DiffSlot, RepositoryEvent, RepositoryState, RepositoryView, ShownCompare,
+    WorkdirCompare,
 };
 use crate::atoms::{muted_text, name_input_field, text_input};
 use crate::copy;
@@ -313,25 +314,24 @@ impl RepositoryView {
         self.dependencies_mut(DiffSlot::History).clear();
         self.compare_file = None;
         self.compare_files.cancel();
-        let loading = self.workdir_compare_diff(&workdir);
-        self.load_diff_with(&subject, loading, DiffSlot::History, cx);
+        let reading = self.workdir_compare_diff(&workdir);
+        self.load_diff_with(&subject, reading, DiffSlot::History, cx);
         self.shown_compare = Some(ShownCompare { subject, workdir: Some(workdir) });
         self.open_diff(cx);
     }
 
-    pub(super) fn workdir_compare_diff(
-        &self,
-        compare: &WorkdirCompare,
-    ) -> RuntimeFuture<Vec<DiffFile>> {
+    pub(super) fn workdir_compare_diff(&self, compare: &WorkdirCompare) -> DiffReading {
         match compare {
-            WorkdirCompare::Commit(sha) => self
-                .runtime
-                .working_diff(self.path.clone(), DiffTarget::TreeToWorkdir { sha: sha.clone() }),
-            WorkdirCompare::Worktree { path, target } => self.runtime.read_operation(
-                path.clone(),
-                ReadOperation::WorktreeWipDiff { target_ref: target.clone() },
-                ReadResult::into_diff,
-            ),
+            WorkdirCompare::Commit(sha) => DiffReading::new(self.path.clone(), |path| {
+                self.runtime.working_diff(path, DiffTarget::TreeToWorkdir { sha: sha.clone() })
+            }),
+            WorkdirCompare::Worktree { path, target } => DiffReading::new(path.clone(), |path| {
+                self.runtime.read_operation(
+                    path,
+                    ReadOperation::WorktreeWipDiff { target_ref: target.clone() },
+                    ReadResult::into_diff,
+                )
+            }),
         }
     }
 

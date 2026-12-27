@@ -759,16 +759,6 @@ pub const fn setting_about(id: SettingId) -> &'static About {
             "Off updates them only when you refresh; it applies when the list is loaded next.",
             ON,
         ],
-        SettingId::FetchPrune => &[
-            "Removes remote-tracking branches that are gone on the remote when you fetch.",
-            "Set here, every fetch of this repository starts with this choice; off keeps them.",
-            "Until you set it, the choice from your last fetch is kept; at first it is off.",
-        ],
-        SettingId::FetchTags => &[
-            "Fetches the tags of the remote together with its branches.",
-            "Set here, every fetch of this repository starts with this choice; off leaves tags out.",
-            "Until you set it, the choice from your last fetch is kept; at first it is on.",
-        ],
     }
 }
 pub const fn signing_about(key: SigningKey) -> &'static About {
@@ -1030,7 +1020,47 @@ pub const fn menu_about(command: &ManagedCommand) -> &'static About {
         ManagedCommand::SetModelConcurrency { .. } => &ABOUT_MENU_CONCURRENCY,
         ManagedCommand::ReorderModels { .. } => &ABOUT_MENU_ORDER,
         ManagedCommand::BeginRemoveModel { .. } => &ABOUT_MENU_REMOVE,
-        _ => &ABOUT_ROW_MODEL_ACCOUNT,
+        ManagedCommand::Disconnect(_)
+        | ManagedCommand::RemoveTracker(_)
+        | ManagedCommand::RemoveLeftoverCredentials(_)
+        | ManagedCommand::BeginRemoveTracker(_)
+        | ManagedCommand::BeginEditTracker(_)
+        | ManagedCommand::RemoveModel { .. }
+        | ManagedCommand::RenameModel { .. }
+        | ManagedCommand::AddModel { .. }
+        | ManagedCommand::ReplaceModelKey { .. }
+        | ManagedCommand::SetModelLimit { .. }
+        | ManagedCommand::ConnectModel(_)
+        | ManagedCommand::CancelModelLogin(_)
+        | ManagedCommand::BeginModelCode(_)
+        | ManagedCommand::BeginAddModelKey
+        | ManagedCommand::SubmitModelCode { .. }
+        | ManagedCommand::DownloadAntigravity
+        | ManagedCommand::SetModelMenu(_)
+        | ManagedCommand::ActivateLayer(_)
+        | ManagedCommand::RemoveLayer(_)
+        | ManagedCommand::BuildLayer { .. }
+        | ManagedCommand::RefreshLayers
+        | ManagedCommand::FetchGuestLayer(_)
+        | ManagedCommand::RemoveGuestLayer(_)
+        | ManagedCommand::RemoveAllGuestLayers
+        | ManagedCommand::PruneGuestLayers
+        | ManagedCommand::RefreshGuestLayers
+        | ManagedCommand::RefreshStorage
+        | ManagedCommand::BeginRevokeConsent { .. }
+        | ManagedCommand::RevokeConsent(_)
+        | ManagedCommand::PairCompanion
+        | ManagedCommand::SettleCompanion { .. }
+        | ManagedCommand::AllowCompanion { .. }
+        | ManagedCommand::BeginRevokeCompanion { .. }
+        | ManagedCommand::RevokeCompanion(_)
+        | ManagedCommand::ManageCompanion(_)
+        | ManagedCommand::ShowCompanionPairing(_)
+        | ManagedCommand::ShowCompanionDetails(_)
+        | ManagedCommand::Fetch(_)
+        | ManagedCommand::Push(_)
+        | ManagedCommand::SetAiHelpSettings(_)
+        | ManagedCommand::RevokeAiHelpConsent { .. } => &ABOUT_ROW_MODEL_ACCOUNT,
     }
 }
 

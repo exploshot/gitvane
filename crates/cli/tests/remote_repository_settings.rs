@@ -220,8 +220,6 @@ async fn daemon_and_remote_settings_round_trip_every_repository_key() {
                 "repository.pullRequests.automaticSync" => {
                     assert_eq!(stored.pull_requests.automatic_sync, Some(false))
                 }
-                "repository.git.fetch.prune" => assert_eq!(stored.git.fetch.prune, Some(false)),
-                "repository.git.fetch.tags" => assert_eq!(stored.git.fetch.tags, Some(false)),
                 _ => panic!("repository key has no storage assertion: {key}"),
             }
             let set = call(&fixture, daemon, &["repo", "settings", "set", key, "true"]).await;

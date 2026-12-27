@@ -1505,7 +1505,7 @@ impl RepositoryView {
             .zip(self.offered_operations())
             .filter(|(_, offered)| *offered)
             .map(|((slug, label, action), _)| StateAction {
-                id: operation_button_id(slug).into(),
+                id: operation_button_id(slug),
                 label: label.into(),
                 on_click: action_press(&handler, action),
                 primary: action == OperationAction::Continue || loose,
@@ -1528,7 +1528,7 @@ impl RepositoryView {
             .operation()
             .filter(|_| self.operations.confirming_abort && data.abort_discards())
             .map(|kind| sequence_abort(kind, &handler));
-        let continues: SharedString = operation_button_id(OPERATION_CONTINUE_SLUG).into();
+        let continues = operation_button_id(OPERATION_CONTINUE_SLUG);
         let mut shown = 0;
         let (primary, rest): (Vec<_>, Vec<_>) = actions.into_iter().partition(|action| {
             let room = space.action_text() || shown < theme::STATE_TIGHT_BUTTONS;

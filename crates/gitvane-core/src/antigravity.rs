@@ -218,6 +218,7 @@ pub fn program_refusal(ended: &str, output: &str, pasted: &[String]) -> Error {
 }
 
 fn exit_refusal(step: &str, outcome: &GuestExit, output: &str, pasted: &[String]) -> Error {
+    tracing::warn!(step, ?outcome, "the Antigravity sign-in ended");
     let ended = match outcome {
         GuestExit::Code { code } => format!("ended with exit code {code}"),
         GuestExit::Signal { signal } => format!("was stopped by signal {signal}"),

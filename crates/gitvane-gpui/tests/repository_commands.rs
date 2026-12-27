@@ -315,28 +315,53 @@ fn the_fetch_button_brings_the_new_commit_from_the_remote() {
 
     let (root, tokio, repository, _) = rejected_push_fixture();
     let mut cx = gpui::TestAppContext::single();
-    let (_, dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    let (_, dashboard, window, messages) =
+        repository_mount::mount_with_messages(&mut cx, &tokio, root.path());
     let jobs = dashboard.read_with(&*window, |view, _| view.jobs().clone());
     let fetch = gitvane_gpui::element_ids::command_run_id("fetch").to_string();
-    repository_mount::wait_until(window, "no fetch button", |window| {
+    let state = |window: &gpui::VisualTestContext| {
+        let jobs = jobs.read_with(window, |jobs, _| {
+            let finished: Vec<_> =
+                jobs.finished().iter().map(|job| (job.label.clone(), job.outcome)).collect();
+            let shown: Vec<_> =
+                jobs.running().chain(jobs.queued()).map(|job| job.label.clone()).collect();
+            format!("finished {finished:?}, {} active {shown:?}", jobs.active_count())
+        });
+        let messages = messages.read_with(window, |messages, _| {
+            let entries = messages.entries().iter();
+            entries.map(|entry| (entry.summary.clone(), entry.detail.clone())).collect::<Vec<_>>()
+        });
+        format!("{jobs}, messages {messages:?}")
+    };
+    let idle = repository_mount::polled(window, |window| {
         jobs.read_with(&*window, |jobs, _| jobs.active_count() == 0)
             && support::bounds(window, fetch.clone()).is_some()
     });
+    assert!(idle, "no idle Fetch button: {}", state(window));
     let seed = root.path().join("seed");
     repository_mount::commit_files(&seed, &[("later.txt".into(), "later\n".into())], "later");
     git(&seed, &["push", "--quiet", "../remote.git", "HEAD:refs/heads/main"]);
     let arrived = git(&seed, &["rev-parse", "HEAD"]);
-    let is_fetch = |label: &str| label == gitvane_gpui::copy::JOB_FETCHING;
-    repository_mount::wait_until(window, "the new commit never arrived", |window| {
-        let settled = jobs.read_with(&*window, |jobs, _| {
-            jobs.finished().iter().find(|job| is_fetch(&job.label)).map(|job| job.outcome)
-        });
-        if settled.is_none() && jobs.read_with(&*window, |jobs, _| jobs.active_count() == 0) {
-            click(window, fetch.clone());
-        }
-        settled == Some(gitvane_gpui::jobs::JobOutcome::Finished)
+    let before = jobs.read_with(&*window, |jobs, _| jobs.started_count());
+    click(window, fetch);
+    let started = repository_mount::polled(window, |window| {
+        jobs.read_with(&*window, |jobs, _| jobs.started_count() > before)
     });
-    assert_eq!(git(&repository, &["rev-parse", "refs/remotes/origin/main"]), arrived);
+    assert!(started, "the click on Fetch started no job: {}", state(window));
+    let answered = repository_mount::polled(window, |window| {
+        messages.read_with(&*window, |messages, _| {
+            messages.entries().iter().any(|entry| {
+                entry.severity == MessageSeverity::Error
+                    || entry.summary.starts_with("Fetched origin: ")
+            })
+        })
+    });
+    let succeeded = messages.read_with(&*window, |messages, _| {
+        messages.entries().iter().any(|entry| entry.summary.starts_with("Fetched origin: "))
+    });
+    assert!(answered && succeeded, "Fetch did not succeed: {}", state(window));
+    let fetched = git(&repository, &["rev-parse", "refs/remotes/origin/main"]);
+    assert_eq!(fetched, arrived, "{}", state(window));
 }
 
 #[test]

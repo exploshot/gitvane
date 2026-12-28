@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use git2::{IndexEntry, IndexTime, Oid, Repository};
-use shared_errors::{Error, SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
+use shared_errors::{Error, SubmoduleRemovalRefusal, SubmoduleUrlRefusal, TransportCause};
 use shared_types::{
     SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleIndexPin, SubmoduleInspection,
     SubmoduleIssue, SubmoduleIssueReason, SubmoduleListing, SubmoduleMetadata, SubmodulePin,
@@ -573,7 +573,10 @@ fn update_submodule_attempts_anonymous_https_before_requesting_credentials() {
         &credentials,
         |_| Ok(()),
     );
-    assert!(matches!(result, Err(Error::Transport { .. })), "got {result:?}");
+    assert!(
+        matches!(result, Err(Error::Transport { cause: TransportCause::ConnectionRefused, .. })),
+        "got {result:?}"
+    );
     assert_eq!(credentials.0.load(Ordering::SeqCst), 0);
 }
 

@@ -540,7 +540,11 @@ where
                     return check_out_recorded(&submodule, isolated);
                 }
                 Err(error) if error.code() == ErrorCode::NotFound => {
-                    require_empty_folder(&workdir.join(&exact))?;
+                    let folder = workdir.join(&exact);
+                    require_real_parent(&folder)?;
+                    require_empty_folder(&folder)?;
+                    std::fs::create_dir_all(&folder)
+                        .map_err(|error| repository_directory_error(&folder, error))?;
                 }
                 Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
             }

@@ -45,10 +45,16 @@ const SECRET_IS_NOT_UTF8: &str = "credential secret is not valid UTF-8";
 const CREDENTIAL_CONSTRUCTION_FAILED: &str = "credential could not be constructed";
 const DNS_FAILURE: [&str; 3] =
     ["could not resolve host", "name or service not known", "failed to resolve address"];
-const UNREACHABLE: [&str; 3] =
-    ["no route to host", "network is unreachable", "host is unreachable"];
+const UNREACHABLE: [&str; 5] = [
+    "no route to host",
+    "network is unreachable",
+    "host is unreachable",
+    "host is down",
+    "network is down",
+];
 const CONNECTION_REFUSED: &str = "connection refused";
-const CONNECTION_TIMED_OUT: &str = "connection timed out";
+const CONNECTION_TIMED_OUT: [&str; 2] = ["connection timed out", "operation timed out"];
+const CONNECT_FAILURE: &str = "failed to connect to";
 const HOST_KEY_FAILURE: [&str; 2] =
     ["host key verification failed", "remote host identification has changed"];
 const REPOSITORY_MISSING: [&str; 4] =
@@ -60,8 +66,13 @@ const HTTP_FORBIDDEN: [&str; 3] =
 const PROTOCOL_FAILURE: [&str; 3] = ["protocol error", "unsupported protocol", "broken pipe"];
 const SOCKET_STALL: [&str; 2] =
     ["could not read from socket: timed out", "could not write to socket: timed out"];
-const CONNECTION_CLOSED: [&str; 4] =
-    ["broken pipe", "connection reset", "unexpected eof", "early eof"];
+const CONNECTION_CLOSED: [&str; 5] = [
+    "broken pipe",
+    "connection reset",
+    "unexpected eof",
+    "early eof",
+    "error receiving data from socket",
+];
 const HOST_PLACEHOLDER: &str = "<host>";
 
 pub struct FirstSeen<T>(Cell<Option<T>>);
@@ -234,7 +245,7 @@ pub fn classify_remote_error(
                 TransportCause::Unreachable
             } else if lower.contains(CONNECTION_REFUSED) {
                 TransportCause::ConnectionRefused
-            } else if lower.contains(CONNECTION_TIMED_OUT) {
+            } else if CONNECTION_TIMED_OUT.iter().any(|marker| lower.contains(marker)) {
                 TransportCause::TimedOut
             } else if err.code() == ErrorCode::Timeout
                 || SOCKET_STALL.iter().any(|marker| lower.contains(marker))
@@ -255,6 +266,8 @@ pub fn classify_remote_error(
                 || matches!(err.class(), ErrorClass::Http | ErrorClass::Ssl | ErrorClass::Ssh)
             {
                 TransportCause::Protocol
+            } else if lower.contains(CONNECT_FAILURE) {
+                TransportCause::Unreachable
             } else {
                 return Error::Git { operation, detail };
             };

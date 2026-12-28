@@ -153,6 +153,7 @@ const PREVIEW_TEST_CHUNKED_BODY: &[u8] = b"4\r\nWiki\r\n0\r\nX-Preview: yes\r\n\
 const PREVIEW_TEST_DELAYED_BODY: Duration = Duration::from_millis(300);
 const PREVIEW_TEST_GUEST_PORT: u16 = 3000;
 const PREVIEW_TEST_OK_STATUS: u16 = 200;
+const PREVIEW_TEST_LARGE_BYTES: usize = 4 * 1024 * 1024;
 
 fn arch() -> GuestArchitecture {
     #[cfg(target_arch = "aarch64")]
@@ -858,6 +859,8 @@ fn preview_forwarding_rejects_invalid_port_and_guest_readiness_claim() {
     preview_forwarding_finishes_chunked_request_without_client_eof();
     preview_forwarding_relays_delayed_body_after_client_write_half_close();
     preview_forwarding_rejects_unsupported_request_framing();
+    preview_forwarding_relays_body_of_a_guest_that_already_closed();
+    preview_forwarding_keeps_every_byte_for_a_late_client();
 }
 
 #[test]
@@ -1010,7 +1013,7 @@ fn preview_forwarding_relays_delayed_body_after_client_write_half_close() {
     let (address, cookie) = preview_authorize(&forwarder);
     let mut client = TcpStream::connect(address).expect("half-closed client");
     client.set_read_timeout(Some(PREVIEW_TEST_STOP_TIMEOUT)).expect("response timeout");
-    write!(client, "GET /delayed HTTP/1.1\r\nHost: 127.0.0.1\r\n{cookie}\r\n")
+    write!(client, "GET /delayed HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n{cookie}\r\n")
         .expect("write request");
     client.shutdown(Shutdown::Write).expect("half-close request");
     let mut response = Vec::new();
@@ -1018,6 +1021,46 @@ fn preview_forwarding_relays_delayed_body_after_client_write_half_close() {
     assert!(response.starts_with(b"HTTP/1.1 200"));
     assert!(response.len() > PREVIEW_TEST_EXCESS_BYTES);
     assert_eq!(response.iter().filter(|byte| **byte == b'x').count(), PREVIEW_TEST_EXCESS_BYTES);
+}
+
+fn preview_forwarding_relays_body_of_a_guest_that_already_closed() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let backend = preview_backend(
+        seen,
+        PREVIEW_TEST_OK_STATUS,
+        PREVIEW_TEST_EXCESS_BYTES,
+        Duration::ZERO,
+        false,
+    );
+    let forwarder = PreviewForwarder::start(backend, PREVIEW_TEST_GUEST_PORT).expect("forwarder");
+    let (address, cookie) = preview_authorize(&forwarder);
+    let headers = format!("Connection: close\r\n{cookie}");
+    let response = preview_request(address, "/closed", &headers);
+    assert!(response.starts_with(b"HTTP/1.1 200"));
+    assert_eq!(response.iter().filter(|byte| **byte == b'x').count(), PREVIEW_TEST_EXCESS_BYTES);
+}
+
+fn preview_forwarding_keeps_every_byte_for_a_late_client() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let backend = preview_backend(
+        seen,
+        PREVIEW_TEST_OK_STATUS,
+        PREVIEW_TEST_LARGE_BYTES,
+        Duration::ZERO,
+        false,
+    );
+    let forwarder = PreviewForwarder::start(backend, PREVIEW_TEST_GUEST_PORT).expect("forwarder");
+    let (address, cookie) = preview_authorize(&forwarder);
+    let mut client = TcpStream::connect(address).expect("late client");
+    client.set_read_timeout(Some(PREVIEW_TEST_STOP_TIMEOUT)).expect("response timeout");
+    std::thread::sleep(PREVIEW_TEST_DELAYED_BODY);
+    write!(client, "GET /large HTTP/1.1\r\nHost: 127.0.0.1\r\n{cookie}\r\n")
+        .expect("write request");
+    std::thread::sleep(PREVIEW_TEST_DELAYED_BODY);
+    let mut response = Vec::new();
+    client.read_to_end(&mut response).expect("large response");
+    assert!(response.starts_with(b"HTTP/1.1 200"));
+    assert_eq!(response.iter().filter(|byte| **byte == b'x').count(), PREVIEW_TEST_LARGE_BYTES);
 }
 
 fn preview_forwarding_rejects_unsupported_request_framing() {

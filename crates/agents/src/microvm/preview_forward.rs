@@ -138,6 +138,9 @@ impl PreviewForwarder {
                             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
                             Err(_) => return Err(failure()),
                         };
+                        if client.set_nonblocking(false).is_err() {
+                            continue;
+                        }
                         let id = next_id.fetch_add(1, Ordering::AcqRel);
                         let close_handle = match client.try_clone() {
                             Ok(handle) => handle,
@@ -415,7 +418,9 @@ pub(super) fn set_guest_read_timeout(stream: &dyn VmStream, timeout: Duration) -
             std::mem::size_of::<libc::timeval>() as libc::socklen_t,
         )
     };
-    if result == 0 { Ok(()) } else { Err(failure()) }
+    let shut_down_by_peer =
+        result != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINVAL);
+    if result == 0 || shut_down_by_peer { Ok(()) } else { Err(failure()) }
 }
 
 fn guest_descriptor(stream: &dyn VmStream) -> Result<std::os::fd::RawFd> {

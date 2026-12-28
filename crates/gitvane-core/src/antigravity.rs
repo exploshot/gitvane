@@ -17,6 +17,7 @@ use shared_errors::{
 use shared_types::account_registry::{AccountId, AccountToolKind};
 use shared_types::host_program::antigravity_pin;
 use shared_types::microvm::{GuestExit, SessionEvent};
+use shared_types::text_safety::needs_escape;
 use store::SqlStore;
 use store::antigravity::{AntigravityAccountDisk, antigravity_signed_in};
 use store::host_program::{host_program, verified_host_program};
@@ -273,7 +274,9 @@ fn plan_name(listed: &str, number: usize) -> String {
         .rev()
         .find_map(|line| line.trim().strip_prefix(&marker))
         .into_iter()
-        .flat_map(|name| name.trim().chars().take(PLAN_NAME_LIMIT))
+        .flat_map(|name| name.trim().chars())
+        .filter(|character| !needs_escape(*character))
+        .take(PLAN_NAME_LIMIT)
         .collect()
 }
 

@@ -57,7 +57,7 @@ pub const ABOUT_ROW_MODEL_CODEX: About = [
 ];
 pub const ABOUT_ROW_MODEL_ANTIGRAVITY: About = [
     "Agents run Antigravity with your Google account and its plan, only in a microVM.",
-    "Connecting signs an account in, so agents can use it.",
+    "Connecting signs an account in. Its runs can reach all of Google's services, not only the model.",
     "No account is connected until you connect one.",
 ];
 pub const ABOUT_ROW_MODEL_ADD_KEY: About = [
@@ -786,7 +786,7 @@ pub const fn setting_about(id: SettingId) -> &'static About {
         ],
         SettingId::NetworkPolicy => &[
             "Which network access agent runs in a microVM have.",
-            "Off gives none, the allow list only the listed destinations.",
+            "Off gives none. The allow list gives the listed ones, and Antigravity runs all of Google's services.",
             "The default is the allow list.",
         ],
         SettingId::MicrovmScratchRoot => &[

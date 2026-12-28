@@ -157,3 +157,11 @@ fn a_plan_name_is_cut_and_a_missing_one_stays_empty() {
     assert_eq!(plans, Some(vec!["n".repeat(160), String::new()]));
     assert_eq!(offered_plans("Enter plan number (1-9999, or q to cancel): "), None);
 }
+
+#[test]
+fn a_plan_name_loses_returns_and_marks_that_hide_or_reorder_text() {
+    let hidden = "\r\u{200b}\u{200e}\u{200f}\u{202a}\u{202e}\u{2066}\u{2069}\u{feff}";
+    let asked = format!("  1. free{hidden}-tier\r\n  2. pro\r\nEnter plan number (1-2, or q): ");
+
+    assert_eq!(offered_plans(&asked), Some(vec!["free-tier".to_owned(), "pro".to_owned()]));
+}

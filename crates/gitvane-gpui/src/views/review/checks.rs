@@ -1,3 +1,5 @@
+use shared_types::ci_runs::CiStep;
+
 use super::*;
 
 impl ReviewView {

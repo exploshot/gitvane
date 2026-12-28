@@ -27,6 +27,10 @@ fn inventory_key(repository_id: &str, documents: &str, ecosystems: &[Ecosystem])
         .text(&names.join(ECOSYSTEM_SEPARATOR))
 }
 
+fn decode(record: &CachedDependencyInventory) -> Result<DependencyInventoryRead> {
+    serde_json::from_slice(&record.0).map_err(store_err("decode", INVENTORY_SUBJECT))
+}
+
 pub fn get_dependency_inventory(
     engine: &Engine,
     repository_id: &str,
@@ -38,10 +42,32 @@ pub fn get_dependency_inventory(
     let snapshot = engine.snapshot()?;
     let cached = snapshot.get(&DEPENDENCY_INVENTORY, &key)?;
     let Some(record) = cached else { return Ok(None) };
-    let mut read: DependencyInventoryRead =
-        serde_json::from_slice(&record.value.0).map_err(store_err("decode", INVENTORY_SUBJECT))?;
+    let mut read = decode(&record.value)?;
     read.inventory.revision_oid = commit_oid.to_owned();
     Ok(Some(read))
+}
+
+pub fn latest_dependency_inventory(
+    engine: &Engine,
+    repository_id: &str,
+    commit_oid: &str,
+    ecosystems: &[Ecosystem],
+) -> Result<Option<DependencyInventoryRead>> {
+    let wanted = inventory_key(repository_id, "", ecosystems);
+    let repository = RecordKey::new().text(repository_id);
+    let prefix = repository.clone().text(DOCUMENTS_IDENTITY_PREFIX);
+    let shape = &wanted.as_bytes()[prefix.as_bytes().len()..];
+    let reads = engine
+        .snapshot()?
+        .scan_prefix(&DEPENDENCY_INVENTORY, &repository)?
+        .into_iter()
+        .filter(|(key, _)| key.as_bytes().ends_with(shape))
+        .map(|(_, record)| {
+            let read = decode(&record.value)?;
+            Ok(((read.inventory.revision_oid == commit_oid, record.version), read))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(reads.into_iter().max_by_key(|(rank, _)| *rank).map(|(_, read)| read))
 }
 
 pub fn put_dependency_inventory(

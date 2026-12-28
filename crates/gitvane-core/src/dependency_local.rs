@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -28,6 +28,7 @@ use shared_types::{
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::{
     fetch_dependency_inventory, fetch_dependency_tree, origin_documents,
+    stored_inventory as read_stored_inventory,
 };
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -604,6 +605,28 @@ where
 {
     let settings = settings_blocking(state).await?;
     list_revision(read, &settings, revision, true).await
+}
+
+pub async fn stored_inventory(
+    state: &Arc<store::SqlStore>,
+    directory: &Path,
+    cache: Arc<store::engine::Engine>,
+    path: PathBuf,
+    revision: String,
+) -> Result<Option<MatchedInventory>> {
+    let settings = settings_blocking(state).await?;
+    let ecosystems = settings.enabled_ecosystems.clone();
+    let stored = run_blocking(INVENTORY_OPERATION, move || {
+        read_stored_inventory(&path.to_string_lossy(), &revision, &ecosystems, &cache)
+    })
+    .await?;
+    let Some(read) = stored else { return Ok(None) };
+    let listed = MatchedInventory {
+        transitive: transitive_rows(&read.inventory.nodes)?,
+        outcome: DependencyInventoryOutcome::Ready(read),
+        online: online_scan_available(&settings),
+    };
+    match_listed(directory, &settings, listed).await.map(Some)
 }
 
 pub async fn matched_inventory(

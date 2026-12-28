@@ -98,40 +98,41 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
         DependencyInventoryBody::SameRef => {
             empty(copy::DEPENDENCY_COMPARE_SAME_REF, copy::DEPENDENCY_COMPARE_SAME_REF_DETAIL)
         }
-        DependencyInventoryBody::Delta { rows, total, first } => table_body(
+        DependencyInventoryBody::Delta { lines, total, first, .. } => table_body(
             dependency_delta_header(),
             props,
             *total,
-            *first..*first + rows.len(),
-            rows.iter().map(|row| dependency_delta_row(row, on_action).into_any_element()),
+            *first..*first + lines.len(),
+            lines.iter().map(|line| line_element(line, on_action)),
         ),
         DependencyInventoryBody::Rows { lines, total, first, .. } => table_body(
             dependency_table_header(props.view.sort, props.view.tree_mode, on_action),
             props,
             *total,
             *first..*first + lines.len(),
-            lines.iter().map(|line| match line {
-                DependencyLineView::Tree { position, row, tree } => {
-                    inventory_row(row, Some((*position, tree)), on_action).into_any_element()
-                }
-                DependencyLineView::Message(text) => h_flex()
-                    .h(px(theme::sized(theme::ROW_H_PX)))
-                    .px(px(theme::SPACE_12_PX))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(meta_text(SharedString::from(text.clone()))),
-                    )
-                    .into_any_element(),
-                DependencyLineView::Group(group) => {
-                    dependency_group_row(group, on_action).into_any_element()
-                }
-                DependencyLineView::Row(row) => {
-                    inventory_row(row, None, on_action).into_any_element()
-                }
-            }),
+            lines.iter().map(|line| line_element(line, on_action)),
         ),
+    }
+}
+
+fn line_element(
+    line: &DependencyLineView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> AnyElement {
+    match line {
+        DependencyLineView::Tree { position, row, tree } => {
+            inventory_row(row, Some((*position, tree)), on_action).into_any_element()
+        }
+        DependencyLineView::Message(text) => h_flex()
+            .h(px(theme::sized(theme::ROW_H_PX)))
+            .px(px(theme::SPACE_12_PX))
+            .child(div().min_w_0().truncate().child(meta_text(SharedString::from(text.clone()))))
+            .into_any_element(),
+        DependencyLineView::Group(group) => {
+            dependency_group_row(group, on_action).into_any_element()
+        }
+        DependencyLineView::Row(row) => inventory_row(row, None, on_action).into_any_element(),
+        DependencyLineView::Delta(row) => dependency_delta_row(row, on_action).into_any_element(),
     }
 }
 
@@ -154,8 +155,8 @@ fn table_body(
 
 fn footer(view: &DependencyInventoryView) -> Div {
     let shown = match &view.body {
-        DependencyInventoryBody::Rows { shown, .. } => *shown,
-        DependencyInventoryBody::Delta { total, .. } => *total,
+        DependencyInventoryBody::Rows { shown, .. }
+        | DependencyInventoryBody::Delta { shown, .. } => *shown,
         _ => 0,
     };
     let palette = theme::palette();

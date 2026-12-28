@@ -171,8 +171,29 @@ pub const DEPENDENCY_CHANGELOG_UNAVAILABLE: &str = "No changelog is available fo
 pub const DEPENDENCY_WHY_TITLE: &str = "Why it is here";
 pub const DEPENDENCY_POLICY_CARDS_TITLE: &str = "Update policy";
 pub const DEPENDENCY_POLICY_CARDS_NONE: &str = "No update policy applies to this package";
-pub const DEPENDENCY_POLICY_SET_UNAVAILABLE: &str =
-    "A policy needs a known latest version for this package";
+pub fn dependency_requirement(requirement: &str) -> String {
+    format!("requirement {requirement}")
+}
+
+pub fn dependency_policy_action(
+    kind: shared_types::PolicyKind,
+    current: &str,
+    latest: &str,
+) -> String {
+    match kind {
+        shared_types::PolicyKind::Defer => format!("{DEPENDENCY_POLICY_KIND_DEFER} {latest} for…"),
+        shared_types::PolicyKind::Skip => format!("{DEPENDENCY_POLICY_KIND_SKIP} {latest}"),
+        shared_types::PolicyKind::Stay => {
+            let series = match current.split('.').collect::<Vec<_>>().as_slice() {
+                ["0", minor, ..] => format!("0.{minor}.x"),
+                [major, ..] => format!("{major}.x"),
+                [] => current.to_owned(),
+            };
+            format!("Stay on {series}")
+        }
+        shared_types::PolicyKind::Waiver => DEPENDENCY_POLICY_KIND_WAIVER.to_owned(),
+    }
+}
 pub fn dependency_policy_kind_label(kind: shared_types::PolicyKind) -> &'static str {
     match kind {
         shared_types::PolicyKind::Defer => DEPENDENCY_POLICY_KIND_DEFER,

@@ -46,8 +46,8 @@ use super::dependency_facets::{
     PackageId, RelationFacet, StatusFacet, policy_applies, policy_views,
 };
 use super::dependency_policy_form::{
-    AdvisoryCardView, AdvisoryLink, ChangelogLineView, PackageFactsView, PolicyDraft, PolicyField,
-    PolicyTarget, TimelineEntryView, VersionRowView, policy_card,
+    AdvisoryCardView, AdvisoryLink, ChangelogLineView, POLICY_KINDS, PackageFactsView, PolicyDraft,
+    PolicyField, PolicyTarget, TimelineEntryView, VersionRowView, policy_card,
 };
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
 use super::{CommandPalette, HighlightStep, LoadGate, Notice, invalid};
@@ -204,20 +204,55 @@ impl DependencyColumn {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DependencySort {
-    pub column: DependencyColumn,
+    pub column: Option<DependencyColumn>,
     pub ascending: bool,
 }
 
 impl Default for DependencySort {
     fn default() -> Self {
-        Self { column: DependencyColumn::Package, ascending: true }
+        Self { column: None, ascending: true }
     }
 }
 
 #[derive(Debug, Clone, Copy)]
-enum Line {
+pub(super) enum Line {
     Group { group: RiskGroup, count: usize, collapsed: bool },
     Row(usize),
+}
+
+fn risk_lines(
+    rows: impl Iterator<Item = (usize, RiskGroup)>,
+    toggles: &BTreeSet<RiskGroup>,
+) -> Vec<Line> {
+    let mut groups: Vec<(RiskGroup, Vec<usize>)> = Vec::new();
+    for (key, risk) in rows {
+        match groups.last_mut() {
+            Some((group, keys)) if *group == risk => keys.push(key),
+            _ => groups.push((risk, vec![key])),
+        }
+    }
+    let several = groups.len() > 1;
+    let mut lines = Vec::new();
+    for (group, keys) in groups {
+        let quiet = several && matches!(group, RiskGroup::UpToDate | RiskGroup::Unassessed);
+        let collapsed = quiet != toggles.contains(&group);
+        lines.push(Line::Group { group, count: keys.len(), collapsed });
+        if !collapsed {
+            lines.extend(keys.into_iter().map(Line::Row));
+        }
+    }
+    lines
+}
+
+fn row_positions(lines: &[Line]) -> Vec<(usize, usize)> {
+    lines
+        .iter()
+        .enumerate()
+        .filter_map(|(line, entry)| match entry {
+            Line::Row(key) => Some((line, *key)),
+            Line::Group { .. } => None,
+        })
+        .collect()
 }
 
 #[derive(Debug, PartialEq)]
@@ -1457,6 +1492,7 @@ struct InventoryState {
     forest: ForestState,
     loads: LoadGate,
     matching: bool,
+    stored: bool,
     reevaluating: bool,
     releases_pending: bool,
     listed: Option<MatchedInventory>,
@@ -1518,6 +1554,22 @@ impl InventoryState {
         !self.facets.is_empty() || !self.query.trim().is_empty()
     }
 
+    fn checking(&self) -> bool {
+        self.matching && !self.stored
+    }
+
+    fn group_view(&self, group: RiskGroup, count: usize, collapsed: bool) -> DependencyGroupView {
+        let offline =
+            self.data().is_some_and(|data| data.advisories_offline && data.releases_offline);
+        let syncing = self.syncing || self.reevaluating || self.releases_pending;
+        let label = if self.checking() {
+            copy::DEPENDENCY_FACET_SYNCING
+        } else {
+            risk_label(group, offline, syncing)
+        };
+        DependencyGroupView { group, label, count, collapsed }
+    }
+
     fn drop_selection(&mut self) {
         self.details.begin();
         self.origins.begin();
@@ -1569,6 +1621,7 @@ pub struct DependencyInventoryRowView {
     pub advisories: usize,
     pub severity: Option<SeverityBand>,
     pub stay_allowed: bool,
+    pub policy_actions: Vec<(PolicyKind, String)>,
     pub status: DependencyStatus,
     pub advisories_unchecked: bool,
     pub status_unreported: bool,
@@ -1596,6 +1649,7 @@ pub enum DependencyLineView {
     Message(String),
     Group(DependencyGroupView),
     Row(Box<DependencyInventoryRowView>),
+    Delta(Box<DependencyDeltaRowView>),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1613,9 +1667,10 @@ pub enum DependencyInventoryBody {
         shown: usize,
     },
     Delta {
-        rows: Vec<DependencyDeltaRowView>,
+        lines: Vec<DependencyLineView>,
         total: usize,
         first: usize,
+        shown: usize,
     },
     Identical,
     PickBase,
@@ -1720,6 +1775,17 @@ fn advisory_link(finding: &AdvisoryFinding) -> Option<AdvisoryLink> {
     Some(AdvisoryLink { address: url.into(), host })
 }
 
+fn policy_actions(current: &str, facts: &NodeFacts) -> Vec<(PolicyKind, String)> {
+    if let (Some(_), Some(latest)) = (facts.update(), facts.latest()) {
+        let named = |kind| (kind, copy::dependency_policy_action(kind, current, latest));
+        return POLICY_KINDS.map(named).to_vec();
+    }
+    if facts.findings.is_empty() {
+        return Vec::new();
+    }
+    vec![(PolicyKind::Defer, copy::DEPENDENCY_POLICY_KIND_WAIVER.to_owned())]
+}
+
 fn inventory_row_view(
     key: usize,
     node: &DependencyNode,
@@ -1735,7 +1801,7 @@ fn inventory_row_view(
         (update_name(update), tone, update == UpdateKind::Major)
     });
     let awaited = state.reevaluating || state.releases_pending && facts.unreported;
-    let pending = state.matching || (awaited && facts.risk == RiskGroup::Unassessed);
+    let pending = state.checking() || (awaited && facts.risk == RiskGroup::Unassessed);
     DependencyInventoryRowView {
         key: PackageId::of(&node.identity),
         name: bounded_line(&node.identity.name, shared_types::MAX_DEPENDENCY_NAME_BYTES),
@@ -1751,12 +1817,13 @@ fn inventory_row_view(
         advisories: facts.findings.len(),
         severity: facts.severity,
         stay_allowed: matches!(facts.update(), Some(UpdateKind::Major)),
+        policy_actions: policy_actions(&node.resolved_version, facts),
         status: if pending {
             status_badge(copy::DEPENDENCY_FACET_SYNCING, BadgeTone::Neutral, IconName::Clock)
         } else {
             facts.status
         },
-        advisories_unchecked: state.matching || facts.unchecked,
+        advisories_unchecked: state.checking() || facts.unchecked,
         status_unreported: pending || facts.status_unreported(),
         status_note: if pending { StatusNote::None } else { facts.note.clone() },
         selected: state.selected.as_ref().is_some_and(|selected| selected.key == key),
@@ -1930,7 +1997,7 @@ impl DependencyInsightsModel {
         result.deltas.get(self.inventory.compare_selected?).map(delta_detail)
     }
 
-    fn compare_keys(&self) -> Option<Vec<usize>> {
+    fn compare_lines(&self) -> Option<Vec<Line>> {
         let result = self.inventory.result()?;
         let (query, manifests) = (self.inventory.normalised_query(), result.manifests());
         let profile = |identity: &DependencyIdentity| head_profile(&self.inventory.load, identity);
@@ -1940,22 +2007,29 @@ impl DependencyInsightsModel {
             query: &query,
             manifests: &manifests,
         };
-        Some(filter.keys(result))
+        Some(self.delta_lines(result, &filter))
+    }
+
+    fn delta_lines(&self, result: &CompareResult, filter: &DeltaFilter) -> Vec<Line> {
+        if self.inventory.flat {
+            return filter.keys(result).into_iter().map(Line::Row).collect();
+        }
+        risk_lines(filter.risks(result), &self.inventory.group_toggles)
     }
 
     pub fn step_delta(&mut self, step: DependencyStep) -> Option<usize> {
-        let keys = self.compare_keys()?;
+        let rows = row_positions(&self.compare_lines()?);
         let current = self
             .inventory
             .compare_selected
-            .and_then(|selected| keys.iter().position(|&key| key == selected));
-        let next = stepped_index(current, step, keys.len());
-        let key = *keys.get(next)?;
+            .and_then(|selected| rows.iter().position(|&(_, key)| key == selected));
+        let next = stepped_index(current, step, rows.len());
+        let (line, key) = *rows.get(next)?;
         if current == Some(next) && step != DependencyStep::Open {
             return None;
         }
         self.inventory.compare_selected = Some(key);
-        Some(next)
+        Some(line)
     }
 
     fn visible_package_key(&self, restored: Option<usize>) -> Option<usize> {
@@ -2041,9 +2115,7 @@ impl DependencyInsightsModel {
     }
 
     pub fn toggle_group_by_risk(&mut self) {
-        let state = &mut self.inventory;
-        state.flat = !state.flat;
-        self.reorder_compare();
+        self.inventory.flat = !self.inventory.flat;
     }
 
     fn reorder_compare(&mut self) {
@@ -2056,15 +2128,15 @@ impl DependencyInsightsModel {
             .and_then(|key| result.deltas.get(key))
             .map(|entry| entry.delta.clone());
         let load = &state.load;
-        result.order(!state.flat, &|identity| head_profile(load, identity));
+        result.order(&|identity| head_profile(load, identity));
         state.compare_selected =
             selected.and_then(|delta| result.deltas.iter().position(|entry| entry.delta == delta));
     }
 
     pub fn sort_by(&mut self, column: DependencyColumn) {
         let sort = self.inventory.sort;
-        let ascending = sort.column != column || !sort.ascending;
-        self.inventory.sort = DependencySort { column, ascending };
+        let ascending = sort.column != Some(column) || !sort.ascending;
+        self.inventory.sort = DependencySort { column: Some(column), ascending };
     }
 
     pub fn toggle_group(&mut self, group: RiskGroup) {
@@ -2128,17 +2200,7 @@ impl DependencyInsightsModel {
 
     fn row_lines(&self) -> Option<Vec<(usize, usize)>> {
         let shape = self.shape(self.inventory.data()?);
-        Some(
-            shape
-                .lines
-                .iter()
-                .enumerate()
-                .filter_map(|(line, entry)| match entry {
-                    Line::Row(key) => Some((line, *key)),
-                    Line::Group { .. } => None,
-                })
-                .collect(),
-        )
+        Some(row_positions(&shape.lines))
     }
 
     fn shape(&self, data: &InventoryData) -> Arc<InventoryShape> {
@@ -2176,34 +2238,22 @@ impl DependencyInsightsModel {
         rows.sort_by(|a, b| {
             let group = if grouped {
                 a.2.risk.cmp(&b.2.risk).then_with(|| b.2.severity.cmp(&a.2.severity))
+            } else if state.sort.column.is_none() {
+                a.2.risk.cmp(&b.2.risk)
             } else {
                 Compare::Equal
             };
-            let column = state.sort.column.compare((a.1, a.2), (b.1, b.2));
+            let column = state
+                .sort
+                .column
+                .map_or(Compare::Equal, |column| column.compare((a.1, a.2), (b.1, b.2)));
             let ordered = if state.sort.ascending { column } else { column.reverse() };
             group.then(ordered).then_with(|| a.1.identity.name.cmp(&b.1.identity.name))
         });
         if !grouped {
             return rows.into_iter().map(|(key, ..)| Line::Row(key)).collect();
         }
-        let mut groups: Vec<(RiskGroup, Vec<usize>)> = Vec::new();
-        for (key, _, facts) in rows {
-            match groups.last_mut() {
-                Some((group, keys)) if *group == facts.risk => keys.push(key),
-                _ => groups.push((facts.risk, vec![key])),
-            }
-        }
-        let several = groups.len() > 1;
-        let mut lines = Vec::new();
-        for (group, keys) in groups {
-            let quiet = several && matches!(group, RiskGroup::UpToDate | RiskGroup::Unassessed);
-            let collapsed = quiet != state.group_toggles.contains(&group);
-            lines.push(Line::Group { group, count: keys.len(), collapsed });
-            if !collapsed {
-                lines.extend(keys.into_iter().map(Line::Row));
-            }
-        }
-        lines
+        risk_lines(rows.into_iter().map(|(key, _, facts)| (key, facts.risk)), &state.group_toggles)
     }
 
     pub fn toggle_compare(&mut self) -> Option<DependencySelection> {
@@ -2305,6 +2355,7 @@ impl DependencyInsightsModel {
         state.menu = None;
         state.loaded_head = head.clone();
         state.matching = true;
+        state.stored = false;
         state.reevaluating = false;
         state.releases_pending = false;
         state.listed = None;
@@ -2347,6 +2398,31 @@ impl DependencyInsightsModel {
 
     pub fn inventory_latest(&self) -> Arc<AtomicU64> {
         self.inventory.loads.latest_handle()
+    }
+
+    pub fn show_stored(
+        &mut self,
+        generation: u64,
+        stored: MatchedInventory,
+    ) -> Option<Vec<DependencyInsight>> {
+        let waiting = matches!(self.inventory.load, InventoryLoad::Loading);
+        if !waiting || !self.inventory.loads.admits(generation) {
+            return None;
+        }
+        let rows = self.show_inventory(stored, true);
+        self.inventory.stored = rows.is_some();
+        rows
+    }
+
+    pub fn apply_stored_releases(
+        &mut self,
+        generation: u64,
+        fetch: ReleaseFetch,
+    ) -> Option<Vec<String>> {
+        if !self.inventory.stored {
+            return None;
+        }
+        self.apply_releases(generation, fetch)
     }
 
     pub fn list_inventory(&mut self, listed: MatchedInventory) {
@@ -2393,6 +2469,7 @@ impl DependencyInsightsModel {
         advisories_matched: bool,
     ) -> Option<Vec<DependencyInsight>> {
         let MatchedInventory { outcome, transitive, online } = inventory;
+        self.inventory.stored = false;
         let (load, direct) = match outcome {
             DependencyInventoryOutcome::Ready(mut read) => {
                 let mut insights: HashMap<&str, Vec<&DependencyInsight>> = HashMap::new();
@@ -2539,19 +2616,19 @@ impl DependencyInsightsModel {
     }
 
     pub fn apply_compare(&mut self, generation: u64, outcome: DependencyCompareOutcome) {
-        let grouped = !self.inventory.flat;
         let load = match outcome {
             DependencyCompareOutcome::Ready(diff) => {
                 let load = &self.inventory.load;
                 let profile = |identity: &DependencyIdentity| head_profile(load, identity);
-                CompareLoad::Ready(Box::new(CompareResult::new(*diff, grouped, &profile)))
+                CompareLoad::Ready(Box::new(CompareResult::new(*diff, &profile)))
             }
             DependencyCompareOutcome::Unavailable(reason) => CompareLoad::Unavailable(reason),
         };
         let state = &mut self.inventory;
         if settle(&state.compares, generation, &mut state.compare_load, load) {
-            self.inventory.compare_selected =
-                self.compare_keys().and_then(|keys| keys.first().copied());
+            self.inventory.compare_selected = self
+                .compare_lines()
+                .and_then(|lines| row_positions(&lines).first().map(|&(_, key)| key));
         }
     }
 
@@ -2691,11 +2768,15 @@ impl DependencyInsightsModel {
 
     fn policy_target(&self) -> Option<PolicyTarget<'_>> {
         let (node, facts) = self.selected_node()?;
+        let latest = match facts.update() {
+            Some(_) => facts.latest()?,
+            None => &node.resolved_version,
+        };
         Some(PolicyTarget {
             identity: &node.identity,
             manifest: &node.manifest,
             current: &node.resolved_version,
-            latest: facts.latest()?,
+            latest,
             advisories: &facts.findings,
         })
     }
@@ -2703,17 +2784,26 @@ impl DependencyInsightsModel {
     fn package_facts(&self) -> Option<PackageFactsView> {
         let (node, facts) = self.selected_node()?;
         let state = &self.inventory;
+        let requirement = state
+            .data()?
+            .loaded
+            .direct
+            .iter()
+            .find(|row| row.identity == node.identity)
+            .map(|row| row.declared.raw.as_str())
+            .filter(|raw| raw.trim_start_matches('=').trim() != node.resolved_version);
         let versions = [
-            (copy::DEPENDENCY_VERSION_CURRENT, Some(node.resolved_version.as_str())),
-            (copy::DEPENDENCY_VERSION_WANTED, facts.wanted()),
-            (copy::DEPENDENCY_VERSION_LATEST, facts.latest()),
+            (copy::DEPENDENCY_VERSION_CURRENT, Some(node.resolved_version.as_str()), None),
+            (copy::DEPENDENCY_VERSION_WANTED, facts.wanted(), requirement),
+            (copy::DEPENDENCY_VERSION_LATEST, facts.latest(), None),
         ]
         .into_iter()
-        .filter_map(|(tag, version)| {
+        .filter_map(|(tag, version, requirement)| {
             version.map(|version| VersionRowView {
                 tag,
                 version: version.to_owned(),
                 age_days: facts.release_age(version),
+                requirement: requirement.map(copy::dependency_requirement),
             })
         })
         .collect();
@@ -2771,6 +2861,13 @@ impl DependencyInsightsModel {
         if !state.manifests_open {
             manifests.truncate(MANIFEST_PREVIEW_COUNT);
         }
+        let actions = policy_actions(&node.resolved_version, facts);
+        let form_kinds = match facts.update() {
+            Some(_) => POLICY_KINDS
+                .map(|kind| (kind, copy::dependency_policy_kind_label(kind).to_owned()))
+                .to_vec(),
+            None => actions.clone(),
+        };
         Some(PackageFactsView {
             hidden_manifests: total - manifests.len(),
             manifests,
@@ -2780,12 +2877,12 @@ impl DependencyInsightsModel {
             cards,
             timeline,
             changelog,
-            can_set: facts.latest().is_some(),
+            actions,
             stay_enabled,
             form: state
                 .form
                 .as_ref()
-                .map(|form| form.view(&facts.findings, stay_enabled, state.today)),
+                .map(|form| form.view(&facts.findings, form_kinds, stay_enabled, state.today)),
             explore: explore_view(state, node, facts),
         })
     }
@@ -2955,7 +3052,7 @@ impl DependencyInsightsModel {
                 }
                 if self.tree_mode() {
                     view.body = self.forest_body(window);
-                    if state.matching {
+                    if state.checking() {
                         view.facets.retain(|group| group.group != FacetGroup::Status);
                     }
                     return view;
@@ -2980,22 +3077,9 @@ impl DependencyInsightsModel {
                         .take(range.len())
                         .filter_map(|line| match *line {
                             Line::Group { group, count, collapsed } => {
-                                Some(DependencyLineView::Group(DependencyGroupView {
-                                    group,
-                                    label: if state.matching {
-                                        copy::DEPENDENCY_FACET_SYNCING
-                                    } else {
-                                        risk_label(
-                                            group,
-                                            data.advisories_offline && data.releases_offline,
-                                            state.syncing
-                                                || state.reevaluating
-                                                || state.releases_pending,
-                                        )
-                                    },
-                                    count,
-                                    collapsed,
-                                }))
+                                Some(DependencyLineView::Group(
+                                    state.group_view(group, count, collapsed),
+                                ))
                             }
                             Line::Row(key) => {
                                 Some(DependencyLineView::Row(Box::new(inventory_row_view(
@@ -3011,7 +3095,7 @@ impl DependencyInsightsModel {
                 };
             }
         }
-        if state.matching {
+        if state.checking() {
             view.facets.retain(|group| group.group != FacetGroup::Status);
             view.summary = None;
         }
@@ -3050,7 +3134,10 @@ impl DependencyInsightsModel {
                 };
                 view.facets = filter.groups(&result.deltas);
                 view.packages = result.deltas.len();
-                let (body, summary) = delta_body(result, &filter, state.compare_selected, window);
+                let lines = self.delta_lines(result, &filter);
+                let header = |group, count, collapsed| state.group_view(group, count, collapsed);
+                let (body, summary) =
+                    delta_body(result, &filter, &lines, state.compare_selected, header, window);
                 view.summary = summary;
                 body
             }

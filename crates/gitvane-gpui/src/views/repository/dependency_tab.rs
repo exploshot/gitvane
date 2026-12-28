@@ -41,6 +41,7 @@ impl RepositoryView {
         self.start_dependency_refresh(cx);
         let load = self.history_deps_mut().begin_inventory();
         let generation = load.generation;
+        self.show_stored_dependency_inventory(generation, load.head.clone(), cx);
         let reading = self.runtime.dependency_inventory(self.path.clone(), load.head);
         self.spawn_loading(
             copy::JOB_LOADING_DEPENDENCY_INVENTORY,
@@ -80,6 +81,47 @@ impl RepositoryView {
         );
         self.load_dependency_compare(cx);
         self.load_dependency_policies(cx);
+    }
+
+    fn show_stored_dependency_inventory(
+        &mut self,
+        generation: u64,
+        head: String,
+        cx: &mut Context<Self>,
+    ) {
+        let reading = self.runtime.stored_dependency_inventory(self.path.clone(), head);
+        self.spawn_tracked(None, reading, cx, move |view, outcome, cx| match outcome {
+            Ok(Some(stored)) => {
+                if let Some(rows) = view.history_deps_mut().show_stored(generation, stored) {
+                    view.apply_stored_dependency_releases(generation, rows, cx);
+                    cx.notify();
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                view.report_operation_error(copy::DEPENDENCY_INVENTORY_FAILED, &error, cx)
+            }
+        });
+    }
+
+    fn apply_stored_dependency_releases(
+        &mut self,
+        generation: u64,
+        rows: Vec<DependencyInsight>,
+        cx: &mut Context<Self>,
+    ) {
+        let latest = self.history_deps_mut().inventory_latest();
+        let source = ReleaseSource::Cache;
+        let reading =
+            self.runtime.dependency_releases(&self.path, rows, latest, generation, source);
+        self.spawn_tracked(None, reading, cx, move |view, outcome, cx| match outcome {
+            Ok(fetch) => {
+                let reasons = view.history_deps_mut().apply_stored_releases(generation, fetch);
+                view.report_dependency_failure(reasons, cx);
+                cx.notify();
+            }
+            Err(error) => view.report_operation_error(copy::DEPENDENCY_RELEASES_FAILED, &error, cx),
+        });
     }
 
     fn load_dependency_forest(&mut self, cx: &mut Context<Self>) {

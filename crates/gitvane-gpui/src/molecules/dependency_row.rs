@@ -20,7 +20,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     DependencyAction, DependencyColumn, DependencyDeltaRowView, DependencyGroupView,
-    DependencyInventoryRowView, DependencySort, POLICY_KINDS, StatusNote, TreeRowView,
+    DependencyInventoryRowView, DependencySort, StatusNote, TreeRowView,
 };
 use crate::molecules::{
     DropdownAlign, dependency_status_pills, dropdown_host, fixed_column, graph_row_states,
@@ -220,10 +220,11 @@ fn row_menu(
             false,
             action_press(on_action, DependencyAction::CopyPackageUrl(key)),
         ))
-        .children(POLICY_KINDS.into_iter().map(|kind| {
+        .children(row.policy_actions.iter().map(|(kind, label)| {
+            let kind = *kind;
             menu_row(
                 dependencies_part_id(DEPENDENCIES_PART_MENU_POLICY, format!("{key}-{kind:?}")),
-                copy::dependency_policy_kind_label(kind),
+                label.clone(),
                 false,
                 action_press_if(
                     kind != PolicyKind::Stay || row.stay_allowed,
@@ -353,7 +354,7 @@ pub fn dependency_table_header(
         .border_b_1()
         .border_color(rgb(palette.border))
         .children(INVENTORY_COLUMNS.map(inventory_spec).map(|spec| {
-            let marker = (!tree_mode && sort.column == spec.column).then(|| {
+            let marker = (!tree_mode && sort.column == Some(spec.column)).then(|| {
                 let name = if sort.ascending { IconName::ChevronUp } else { IconName::ChevronDown };
                 icon_sized(name, IconSize::Chip, palette.text_faint)
             });

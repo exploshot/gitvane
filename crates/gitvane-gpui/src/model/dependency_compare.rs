@@ -13,7 +13,8 @@ use super::dependency_facets::{
     RelationFacet, StatusFacet,
 };
 use super::dependency_insights::{
-    DependencyInventoryBody, DependencyStatus, ecosystem_tag, ecosystem_tone,
+    DependencyGroupView, DependencyInventoryBody, DependencyLineView, DependencyStatus, Line,
+    ecosystem_tag, ecosystem_tone,
 };
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -101,7 +102,6 @@ pub struct CompareResult {
 impl CompareResult {
     pub fn new(
         diff: DependencyInventoryDiff,
-        grouped: bool,
         profile: &impl Fn(&DependencyIdentity) -> Option<DeltaProfile>,
     ) -> Self {
         let mut result = Self {
@@ -121,7 +121,7 @@ impl CompareResult {
                 })
                 .collect(),
         };
-        result.order(grouped, profile);
+        result.order(profile);
         result
     }
 
@@ -133,17 +133,16 @@ impl CompareResult {
         manifests
     }
 
-    pub fn order(
-        &mut self,
-        grouped: bool,
-        profile: &impl Fn(&DependencyIdentity) -> Option<DeltaProfile>,
-    ) {
+    pub fn order(&mut self, profile: &impl Fn(&DependencyIdentity) -> Option<DeltaProfile>) {
         self.deltas.sort_by_cached_key(|entry| {
             let identity = &entry.delta.identity;
-            let risk = profile(identity).map(|profile| profile.risk);
-            (grouped.then_some((risk.is_none(), risk)), identity.name.clone())
+            (risk_of(profile(identity)), identity.name.clone())
         });
     }
+}
+
+fn risk_of(profile: Option<DeltaProfile>) -> RiskGroup {
+    profile.map_or(RiskGroup::Unassessed, |profile| profile.risk)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -233,6 +232,14 @@ impl DeltaFilter<'_> {
         self.visible(result).map(|(key, _)| key).collect()
     }
 
+    pub fn risks<'a>(
+        &'a self,
+        result: &'a CompareResult,
+    ) -> impl Iterator<Item = (usize, RiskGroup)> + 'a {
+        self.visible(result)
+            .map(|(key, entry)| (key, risk_of((self.profile)(&entry.delta.identity))))
+    }
+
     pub fn groups(&self, deltas: &[ClassifiedDelta]) -> Vec<FacetGroupView> {
         let subjects: Vec<FacetSubject> = deltas.iter().map(|entry| self.subject(entry)).collect();
         self.selection().views(&subjects)
@@ -285,7 +292,9 @@ fn declared_in(delta: &DependencyDelta) -> String {
 pub fn delta_body(
     result: &CompareResult,
     filter: &DeltaFilter,
+    lines: &[Line],
     selected: Option<usize>,
+    header: impl Fn(RiskGroup, usize, bool) -> DependencyGroupView,
     window: impl FnOnce(usize) -> Range<usize>,
 ) -> (DependencyInventoryBody, Option<DependencyCompareSummary>) {
     if result.deltas.is_empty() {
@@ -301,31 +310,40 @@ pub fn delta_body(
         fixed: result.deltas.iter().map(|entry| entry.delta.fixed.len()).sum(),
         incomparable: result.incomparable,
     };
-    let visible: Vec<(usize, &ClassifiedDelta)> = filter.visible(result).collect();
-    if visible.is_empty() {
+    if lines.is_empty() {
         return (DependencyInventoryBody::NoMatches, Some(summary));
     }
-    let total = visible.len();
+    let total = lines.len();
     let range = window(total);
     let first = range.start;
-    let rows = visible
+    let row = |key: usize, entry: &ClassifiedDelta| DependencyDeltaRowView {
+        key: PackageId::of_delta(&entry.delta),
+        name: entry.delta.identity.name.clone(),
+        ecosystem: ecosystem_tag(entry.delta.identity.ecosystem),
+        ecosystem_tone: ecosystem_tone(entry.delta.identity.ecosystem),
+        manifest: declared_in(&entry.delta),
+        kind: entry.kind,
+        from: entry.delta.from.clone(),
+        to: entry.delta.to.clone(),
+        status: (filter.profile)(&entry.delta.identity).map(|profile| profile.cell),
+        introduced: advisory_lines(&entry.delta.introduced),
+        fixed: advisory_lines(&entry.delta.fixed),
+        selected: selected == Some(key),
+    };
+    let shown = filter.keys(result).len();
+    let lines = lines
         .iter()
         .skip(range.start)
         .take(range.len())
-        .map(|&(key, entry)| DependencyDeltaRowView {
-            key: PackageId::of_delta(&entry.delta),
-            name: entry.delta.identity.name.clone(),
-            ecosystem: ecosystem_tag(entry.delta.identity.ecosystem),
-            ecosystem_tone: ecosystem_tone(entry.delta.identity.ecosystem),
-            manifest: declared_in(&entry.delta),
-            kind: entry.kind,
-            from: entry.delta.from.clone(),
-            to: entry.delta.to.clone(),
-            status: (filter.profile)(&entry.delta.identity).map(|profile| profile.cell),
-            introduced: advisory_lines(&entry.delta.introduced),
-            fixed: advisory_lines(&entry.delta.fixed),
-            selected: selected == Some(key),
+        .filter_map(|line| match *line {
+            Line::Group { group, count, collapsed } => {
+                Some(DependencyLineView::Group(header(group, count, collapsed)))
+            }
+            Line::Row(key) => {
+                let entry = result.deltas.get(key)?;
+                Some(DependencyLineView::Delta(Box::new(row(key, entry))))
+            }
         })
         .collect();
-    (DependencyInventoryBody::Delta { rows, total, first }, Some(summary))
+    (DependencyInventoryBody::Delta { lines, total, first, shown }, Some(summary))
 }

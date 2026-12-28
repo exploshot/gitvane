@@ -305,7 +305,9 @@ pub use commit_graph::{
 };
 pub use commit_nodes::{get_repository_cached_commit_nodes, put_cached_commit_nodes};
 pub use db::{StoreHandle, open_in_memory, open_or_create};
-pub use dependency_inventory_cache::{get_dependency_inventory, put_dependency_inventory};
+pub use dependency_inventory_cache::{
+    get_dependency_inventory, latest_dependency_inventory, put_dependency_inventory,
+};
 pub use durable::{
     DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, get_app_settings,
     get_app_update_preferences, get_password_vault, get_pull_request_panes, get_review_panes,

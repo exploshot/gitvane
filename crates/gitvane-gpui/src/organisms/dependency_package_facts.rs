@@ -81,6 +81,7 @@ fn version_row(row: &VersionRowView) -> AnyElement {
         .children(row.age_days.map(|days| {
             div().text_color(rgb(palette.text_faint)).child(copy::dependency_age_ago(days))
         }))
+        .children(row.requirement.clone().map(meta_text))
         .into_any_element()
 }
 
@@ -183,15 +184,15 @@ fn policy_editor(
     facts: &PackageFactsView,
     host: PolicyHost<'_>,
     on_action: &ActionHandler<DependencyAction>,
-) -> AnyElement {
-    match (&facts.form, facts.can_set) {
-        (Some(form), _) => dependency_policy_form(form, host, on_action).into_any_element(),
-        (None, true) => {
-            segmented_control(kind_segments(None, facts.stay_enabled, host.focus, on_action))
-                .into_any_element()
-        }
-        (None, false) => muted_text(copy::DEPENDENCY_POLICY_SET_UNAVAILABLE).into_any_element(),
+) -> Option<AnyElement> {
+    if let Some(form) = &facts.form {
+        return Some(dependency_policy_form(form, host, on_action).into_any_element());
     }
+    (!facts.actions.is_empty()).then(|| {
+        let segments =
+            kind_segments(None, facts.stay_enabled, &facts.actions, host.focus, on_action);
+        segmented_control(segments).into_any_element()
+    })
 }
 
 pub fn dependency_package_facts(
@@ -239,6 +240,6 @@ pub fn dependency_package_facts(
                     .collect(),
                 Some(copy::DEPENDENCY_POLICY_CARDS_NONE),
             )
-            .child(policy_editor(facts, host, on_action)),
+            .children(policy_editor(facts, host, on_action)),
         )
 }

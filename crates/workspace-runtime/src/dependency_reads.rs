@@ -230,6 +230,22 @@ fn notice_manifest(notice: &DependencyNotice) -> Option<&str> {
     }
 }
 
+pub fn stored_inventory(
+    path: &str,
+    revision: &str,
+    ecosystems: &[Ecosystem],
+    cache: &Engine,
+) -> Result<Option<DependencyInventoryRead>> {
+    let read = (|| {
+        let repository = git_engine::repository_identity(path)?.to_string_lossy().into_owned();
+        let oid = git_engine::resolve_revision(path, revision)?;
+        let stored =
+            store::latest_dependency_inventory(cache, &repository, &oid, &DEPENDENCY_ECOSYSTEMS)?;
+        Ok(stored.map(|read| scoped(&read, ecosystems)))
+    })();
+    settle(read, |_| None)
+}
+
 pub fn read_inventory(
     path: &str,
     revision: &DependencyRevision,

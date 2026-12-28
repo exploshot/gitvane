@@ -68,6 +68,20 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn stored_dependency_inventory(
+        &self,
+        path: PathBuf,
+        head: String,
+    ) -> RuntimeFuture<Option<MatchedInventory>> {
+        let source = self.dependency_source();
+        let cache = self.cache_engine().filter(|_| !is_remote_path(&path));
+        run_on(&self.handle, async move {
+            let source = source?;
+            let Some(cache) = cache else { return Ok(None) };
+            stored_inventory(&source.store, &source.directory, cache, path, head).await
+        })
+    }
+
     pub fn dependency_matching(&self, listed: MatchedInventory) -> RuntimeFuture<MatchedInventory> {
         let source = self.dependency_source();
         run_on(&self.handle, async move {

@@ -38,8 +38,8 @@ impl SignInWindow {
         }
     }
 
-    pub fn finish(&mut self, failed: bool, cx: &mut Context<Self>) {
-        self.prompt.finish(failed);
+    pub fn finish(&mut self, account: &str, failed: bool, cx: &mut Context<Self>) {
+        self.prompt.finish(account, failed);
         cx.notify();
     }
 

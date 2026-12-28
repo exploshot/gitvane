@@ -167,7 +167,7 @@ pub async fn sign_out(
     .map_err(|_| Error::ModelProviderLoginFailed)?
 }
 
-pub(crate) fn checked_code(code: &str) -> Result<String> {
+pub fn checked_code(code: &str) -> Result<String> {
     let code = code.trim();
     if code.is_empty()
         || code.len() > CODE_LIMIT
@@ -326,7 +326,7 @@ impl SignIn {
         let fetcher = crate::guest_layers::fetcher(Arc::clone(&store))?;
         fetch(data_dir, ANTIGRAVITY_LAYER_NAME, &fetcher).await?;
         let launcher = verified_layer_disk(data_dir, ANTIGRAVITY_LAYER_NAME).await?;
-        let disk = AntigravityAccountDisk::lease(profile, ANTIGRAVITY_ACCOUNT_DISK_BYTES)?;
+        let disk = AntigravityAccountDisk::lease_sign_in(profile, ANTIGRAVITY_ACCOUNT_DISK_BYTES)?;
         Ok(Self {
             store,
             data_dir: data_dir.to_path_buf(),
@@ -337,6 +337,18 @@ impl SignIn {
     }
 
     pub(crate) async fn run(
+        &self,
+        controls: SignInControls,
+        announce: impl Fn(SignInNotice) -> Result<()>,
+    ) -> Result<bool> {
+        let signed_in = self.attempt(controls, announce).await;
+        if matches!(signed_in, Ok(true)) {
+            return signed_in;
+        }
+        keep_first(signed_in, self.disk.discard_attempt())
+    }
+
+    async fn attempt(
         &self,
         mut controls: SignInControls,
         announce: impl Fn(SignInNotice) -> Result<()>,
@@ -350,10 +362,10 @@ impl SignIn {
         let login = log_in(&mut session, &mut controls, announce, &mut pasted).await;
         let stopped = session.finish(matches!(login, Ok(true))).await;
         if !keep_first(login, stopped)? {
-            return self.abandon(&pasted);
+            return Ok(false);
         }
         let Some(session) = self.open(&mut controls.cancel).await? else {
-            return self.abandon(&pasted);
+            return Ok(false);
         };
         let status = tokio::select! {
             biased;
@@ -364,23 +376,14 @@ impl SignIn {
         let checked = match status {
             Ok(None) => Ok(false),
             Ok(Some(status)) if status.exit_code == SUCCESS_CODE => Ok(true),
-            Ok(Some(status)) => {
-                keep_first(Err(status_refusal(status, &pasted)), self.disk.clear_sign_in())
-            }
+            Ok(Some(status)) => Err(status_refusal(status, &pasted)),
             Err(error) => Err(error),
         };
         if !keep_first(checked, stopped)? || *controls.cancel.borrow() {
-            return self.abandon(&pasted);
+            return Ok(false);
         }
         self.disk.record_sign_in()?;
         Ok(true)
-    }
-
-    fn abandon(&self, pasted: &[String]) -> Result<bool> {
-        if !pasted.is_empty() {
-            self.disk.discard_sign_in()?;
-        }
-        Ok(false)
     }
 
     async fn open(&self, cancel: &mut watch::Receiver<bool>) -> Result<Option<AccountSession>> {

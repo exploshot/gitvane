@@ -1,15 +1,16 @@
+use std::collections::HashMap;
 use std::time::Instant;
 
-use gitvane_core::antigravity::SIGN_IN_CODE_WAIT;
+use gitvane_core::antigravity::{SIGN_IN_CODE_WAIT, checked_code};
 use gitvane_core::model_providers::ModelProviderLoginStatus;
 
-use crate::model::ManagedCommand;
+use crate::model::{KeyText, ManagedCommand};
 
 const SECONDS_PER_MINUTE: u64 = 60;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignInAction {
-    Edit(String),
+    Edit(KeyText),
     Send,
     Reopen,
     Restart,
@@ -28,7 +29,7 @@ struct Asked {
     account: String,
     restart: ManagedCommand,
     url: String,
-    code: String,
+    code: KeyText,
     phase: SignInPhase,
     deadline: Instant,
 }
@@ -43,6 +44,7 @@ pub struct SignInView<'a> {
 #[derive(Debug, Default)]
 pub struct SignInPrompt {
     asked: Option<Asked>,
+    dismissed: HashMap<String, String>,
 }
 
 impl SignInPrompt {
@@ -55,29 +57,38 @@ impl SignInPrompt {
         let (Some(account), Some(url)) = (&status.account_id, &status.sign_in_url) else {
             return;
         };
-        if self.asked.as_ref().is_some_and(|asked| asked.url == *url) {
+        let waits =
+            self.asked.as_ref().is_some_and(|asked| asked.account != *account || asked.url == *url);
+        if waits || self.dismissed.get(account) == Some(url) {
             return;
         }
         self.asked = Some(Asked {
             account: account.clone(),
             restart: restart.clone(),
             url: url.clone(),
-            code: String::new(),
+            code: KeyText::default(),
             phase: SignInPhase::Waiting,
             deadline: now + SIGN_IN_CODE_WAIT,
         });
     }
 
-    pub fn finish(&mut self, failed: bool) {
+    pub fn finish(&mut self, account: &str, failed: bool) {
+        self.dismissed.remove(account);
+        if self.asked.as_ref().is_none_or(|asked| asked.account != account) {
+            return;
+        }
         match &mut self.asked {
-            Some(asked) if failed => asked.phase = SignInPhase::Ended,
+            Some(asked) if failed => {
+                asked.phase = SignInPhase::Ended;
+                asked.code = KeyText::default();
+            }
             _ => self.asked = None,
         }
     }
 
     pub fn view(&self, now: Instant) -> Option<SignInView<'_>> {
         self.asked.as_ref().map(|asked| SignInView {
-            code: &asked.code,
+            code: asked.code.as_str(),
             phase: asked.phase,
             minutes_left: asked
                 .deadline
@@ -95,21 +106,25 @@ impl SignInPrompt {
                 None
             }
             SignInAction::Send => {
-                if asked.phase == SignInPhase::Ended || asked.code.trim().is_empty() {
+                if asked.phase == SignInPhase::Ended || asked.code.as_str().trim().is_empty() {
                     return None;
                 }
-                asked.phase = SignInPhase::Checking;
-                Some(ManagedCommand::SubmitModelCode {
-                    account: asked.account.clone(),
-                    code: std::mem::take(&mut asked.code).trim().to_owned(),
-                })
+                let code = KeyText::from(asked.code.as_str().trim().to_owned());
+                if checked_code(code.as_str()).is_ok() {
+                    asked.phase = SignInPhase::Checking;
+                    asked.code = KeyText::default();
+                }
+                Some(ManagedCommand::SubmitModelCode { account: asked.account.clone(), code })
             }
             SignInAction::Reopen => Some(ManagedCommand::OpenLink(asked.url.clone())),
             SignInAction::Restart => self.asked.take().map(|asked| asked.restart),
             SignInAction::Close => {
                 let asked = self.asked.take()?;
-                (asked.phase != SignInPhase::Ended)
-                    .then(|| ManagedCommand::CancelModelLogin(asked.account))
+                if asked.phase == SignInPhase::Ended {
+                    return None;
+                }
+                self.dismissed.insert(asked.account.clone(), asked.url);
+                Some(ManagedCommand::CancelModelLogin(asked.account))
             }
         }
     }

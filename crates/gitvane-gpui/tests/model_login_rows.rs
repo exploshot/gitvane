@@ -121,18 +121,18 @@ fn the_window_opens_with_the_address_and_sends_each_code() {
     prompt.follow(&connect(), &login_status(Some(ADDRESS)), now);
     assert_eq!(prompt.view(now).map(|view| view.minutes_left), Some(5));
     for code in ["first", "second"] {
-        prompt.act(SignInAction::Edit(format!(" {code} ")));
+        prompt.act(SignInAction::Edit(format!(" {code} ").into()));
         assert_eq!(
             prompt.act(SignInAction::Send),
             Some(ManagedCommand::SubmitModelCode {
                 account: ACCOUNT.to_owned(),
-                code: code.to_owned()
+                code: code.to_owned().into()
             })
         );
         prompt.follow(&connect(), &login_status(Some(ADDRESS)), now);
         assert_eq!(prompt.view(now).map(|view| view.phase), Some(SignInPhase::Checking));
     }
-    prompt.finish(false);
+    prompt.finish(ACCOUNT, false);
     assert!(prompt.view(now).is_none());
 }
 
@@ -146,8 +146,52 @@ fn closing_cancels_and_an_ended_sign_in_restarts() {
     );
 
     let mut ended = asked(now);
-    ended.finish(true);
+    ended.finish(ACCOUNT, true);
     assert_eq!(ended.view(now).map(|view| view.phase), Some(SignInPhase::Ended));
     assert_eq!(ended.act(SignInAction::Restart), Some(connect()));
     assert!(ended.view(now).is_none());
+}
+
+#[test]
+fn another_sign_in_neither_ends_nor_replaces_the_window() {
+    let now = Instant::now();
+    let mut prompt = asked(now);
+    prompt.act(SignInAction::Edit("typed".to_owned().into()));
+    let other = ModelProviderLoginStatus {
+        account_id: Some("other".to_owned()),
+        ..login_status(Some("https://accounts.google.com/o/oauth2/auth?state=2"))
+    };
+
+    prompt.follow(&connect(), &other, now);
+    prompt.finish("other", true);
+    prompt.finish("other", false);
+
+    let view = prompt.view(now).expect("window");
+    assert_eq!((view.code, view.phase), ("typed", SignInPhase::Waiting));
+}
+
+#[test]
+fn a_cancelled_window_stays_closed_while_the_sign_in_stops() {
+    let now = Instant::now();
+    let mut prompt = asked(now);
+    assert!(prompt.act(SignInAction::Close).is_some());
+
+    prompt.follow(&connect(), &login_status(Some(ADDRESS)), now);
+
+    assert!(prompt.view(now).is_none());
+}
+
+#[test]
+fn a_refused_code_stays_in_the_field_and_is_not_printed() {
+    let now = Instant::now();
+    let mut prompt = asked(now);
+    prompt.act(SignInAction::Edit("two words".to_owned().into()));
+
+    let command = prompt.act(SignInAction::Send).expect("the core reports it");
+
+    assert!(!format!("{command:?} {prompt:?}").contains("two words"));
+    assert_eq!(
+        prompt.view(now).map(|view| (view.code, view.phase)),
+        Some(("two words", SignInPhase::Waiting))
+    );
 }

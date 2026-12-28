@@ -31,7 +31,7 @@ pub fn sign_in_dialog(
                     element_ids::SIGN_IN_CODE_ID,
                     view.code,
                     copy::MODEL_ANTIGRAVITY_CODE,
-                    edit_action(on_action, SignInAction::Edit),
+                    edit_action(on_action, |code| SignInAction::Edit(code.into())),
                 )
                 .autofocus(true)
                 .on_enter_action(on_action, SignInAction::Send),

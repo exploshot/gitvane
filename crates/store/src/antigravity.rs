@@ -11,6 +11,7 @@ use crate::secure_fs::create_private_file;
 use crate::sidecar_lock::open_private_file;
 
 const ACCOUNT_DISK_FILE: &str = "antigravity-account.ext4";
+const STAGED_DISK_FILE: &str = "antigravity-account.new.ext4";
 const ACCOUNT_LOCK_FILE: &str = "antigravity-account.lock";
 const ACCOUNT_SIGNED_IN_FILE: &str = "antigravity-signed-in";
 const OPEN_OPERATION: &str = "open_antigravity_account";
@@ -23,26 +24,19 @@ pub struct AntigravityAccountDisk {
 
 impl AntigravityAccountDisk {
     pub fn lease(profile: &Path, bytes: u64) -> Result<Self> {
-        let lock = open_private_file(
-            &profile.join(ACCOUNT_LOCK_FILE),
-            OFlags::NONBLOCK,
-            OPEN_OPERATION,
-            ACCOUNT_LOCK_FILE,
-        )?;
-        match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => {}
-            Err(rustix::io::Errno::WOULDBLOCK) => {
-                return Err(account_refused(MicroVmRefusal::AccountDiskInUse));
-            }
-            Err(_) => return Err(account_refused(MicroVmRefusal::AccountDiskUnavailable)),
-        }
-        let path = profile.join(ACCOUNT_DISK_FILE);
-        let disk = File::from(open_private_file(
-            &path,
-            OFlags::NONBLOCK,
-            OPEN_OPERATION,
-            ACCOUNT_DISK_FILE,
-        )?);
+        let lock = lock_account(profile)?;
+        Self::open(profile, ACCOUNT_DISK_FILE, bytes, lock)
+    }
+
+    pub fn lease_sign_in(profile: &Path, bytes: u64) -> Result<Self> {
+        let lock = lock_account(profile)?;
+        remove_file(&profile.join(STAGED_DISK_FILE))?;
+        Self::open(profile, STAGED_DISK_FILE, bytes, lock)
+    }
+
+    fn open(profile: &Path, name: &'static str, bytes: u64, lock: OwnedFd) -> Result<Self> {
+        let path = profile.join(name);
+        let disk = File::from(open_private_file(&path, OFlags::NONBLOCK, OPEN_OPERATION, name)?);
         let length = disk.metadata().map_err(account_unavailable)?.size();
         if length == 0 {
             disk.set_len(bytes).map_err(account_unavailable)?;
@@ -57,20 +51,37 @@ impl AntigravityAccountDisk {
     }
 
     pub fn record_sign_in(&self) -> Result<()> {
+        let account = self.profile.join(ACCOUNT_DISK_FILE);
+        if self.path != account {
+            fs::rename(&self.path, &account).map_err(account_unavailable)?;
+        }
         create_private_file(&self.profile.join(ACCOUNT_SIGNED_IN_FILE))
     }
 
-    pub fn clear_sign_in(&self) -> Result<()> {
-        remove_file(&self.profile.join(ACCOUNT_SIGNED_IN_FILE))
-    }
-
-    pub fn discard_sign_in(&self) -> Result<()> {
-        self.clear_sign_in()?;
-        remove_file(&self.path)
+    pub fn discard_attempt(&self) -> Result<()> {
+        remove_file(&self.profile.join(STAGED_DISK_FILE))
     }
 
     pub fn delete(self) -> Result<()> {
-        self.discard_sign_in()
+        remove_file(&self.profile.join(ACCOUNT_SIGNED_IN_FILE))?;
+        self.discard_attempt()?;
+        remove_file(&self.profile.join(ACCOUNT_DISK_FILE))
+    }
+}
+
+fn lock_account(profile: &Path) -> Result<OwnedFd> {
+    let lock = open_private_file(
+        &profile.join(ACCOUNT_LOCK_FILE),
+        OFlags::NONBLOCK,
+        OPEN_OPERATION,
+        ACCOUNT_LOCK_FILE,
+    )?;
+    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(lock),
+        Err(rustix::io::Errno::WOULDBLOCK) => {
+            Err(account_refused(MicroVmRefusal::AccountDiskInUse))
+        }
+        Err(_) => Err(account_refused(MicroVmRefusal::AccountDiskUnavailable)),
     }
 }
 

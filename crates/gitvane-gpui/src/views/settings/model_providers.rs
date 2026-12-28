@@ -258,6 +258,7 @@ impl SettingsView {
                 cx,
             )
             .await;
+            let account = watched.clone();
             let forgotten = match watched {
                 Some(account) => backend.model_login_forget(&account),
                 None => Ok(()),
@@ -267,9 +268,9 @@ impl SettingsView {
                 Err(error) => LoginEnd::failed(copy::MODEL_LOGIN_POLL_FAILED, error),
             };
             match this.upgrade() {
-                Some(view) => {
-                    view.update(cx, |view, cx| view.finish_model_login(&claim, job, end, cx))
-                }
+                Some(view) => view.update(cx, |view, cx| {
+                    view.finish_model_login(&claim, account.as_deref(), job, end, cx)
+                }),
                 None => {
                     if let Err(error) =
                         jobs.update(cx, |jobs, cx| jobs.finish(job, end.outcome, cx))
@@ -374,13 +375,16 @@ impl SettingsView {
     fn finish_model_login(
         &mut self,
         claim: &ManagedCommand,
+        account: Option<&str>,
         job: u64,
         end: LoginEnd,
         cx: &mut Context<Self>,
     ) {
         self.models.busy.end(claim);
         let failed = end.outcome == JobOutcome::Failed;
-        self.sign_in.update(cx, |sign_in, cx| sign_in.finish(failed, cx));
+        if let Some(account) = account {
+            self.sign_in.update(cx, |sign_in, cx| sign_in.finish(account, failed, cx));
+        }
         if end.outcome == JobOutcome::Finished
             && matches!(
                 claim,

@@ -14,7 +14,17 @@ const URL_SEPARATOR: char = '/';
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct KeyText(Zeroizing<String>);
 
+impl From<String> for KeyText {
+    fn from(text: String) -> Self {
+        Self(Zeroizing::new(text))
+    }
+}
+
 impl KeyText {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
     pub fn secret(&self) -> shared_errors::Result<ModelSecret> {
         ModelSecret::new(self.0.trim().as_bytes().to_vec())
     }

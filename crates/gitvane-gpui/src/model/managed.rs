@@ -105,7 +105,7 @@ pub enum ManagedCommand {
     CancelModelLogin(String),
     OpenLink(String),
     BeginAddModelKey,
-    SubmitModelCode { account: String, code: String },
+    SubmitModelCode { account: String, code: KeyText },
     SignOutModel(String),
     DownloadAntigravity,
     SetModelMenu(Option<String>),

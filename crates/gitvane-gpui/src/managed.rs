@@ -1194,7 +1194,7 @@ impl ManagedBackend {
                     Err(Error::Validation { reason: copy::MANAGED_COMMAND_VIEW_ONLY.to_owned() })
                 }
                 ManagedCommand::SubmitModelCode { account, code } => {
-                    model_providers::submit_login_code(&account, &code).map(|()| None)
+                    model_providers::submit_login_code(&account, code.as_str()).map(|()| None)
                 }
                 ManagedCommand::SignOutModel(id) => {
                     antigravity::sign_out(store, &root, &account(id)?).await.map(|()| None)

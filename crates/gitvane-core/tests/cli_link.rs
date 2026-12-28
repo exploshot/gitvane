@@ -106,3 +106,12 @@ fn a_disk_image_is_refused() {
     }
     assert!(fs::symlink_metadata(install.at()).is_err());
 }
+
+#[test]
+fn a_copy_without_gv_is_a_state_and_not_an_error() {
+    let install = Install::new();
+    fs::remove_file(&install.bundled).unwrap();
+    assert_eq!(install.state(), Some(CliLink::NotBundled));
+    assert!(set_up_cli_link(&install.executable, &install.folders()).is_err());
+    assert!(fs::symlink_metadata(install.at()).is_err());
+}

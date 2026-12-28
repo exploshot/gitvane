@@ -963,7 +963,8 @@ impl AppShell {
     }
 
     pub fn watch_updates(&mut self, cx: &mut Context<Self>) {
-        let (Some(tag), Some(store)) = (RELEASE_TAG, self.store.clone()) else {
+        let wanted = RELEASE_TAG.is_some() || cfg!(target_os = "macos");
+        let (true, Some(store)) = (wanted, self.store.clone()) else {
             return;
         };
         let (jobs, handle) = {
@@ -971,7 +972,7 @@ impl AppShell {
             (dashboard.jobs().clone(), dashboard.runtime_handle())
         };
         let messages = self.messages.clone();
-        let updates = cx.new(|cx| AppUpdates::new(tag, store, handle, jobs, messages, cx));
+        let updates = cx.new(|cx| AppUpdates::new(RELEASE_TAG, store, handle, jobs, messages, cx));
         self.footer.update(cx, |footer, cx| footer.attach_updates(updates.clone(), cx));
         if let Some(settings) = &self.settings {
             settings.update(cx, |settings, cx| settings.attach_updates(updates.clone(), cx));

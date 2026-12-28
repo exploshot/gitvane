@@ -1,4 +1,5 @@
 pub const UPDATE_SECTION: &str = "New versions";
+pub const CLI_LINK_SECTION: &str = "Terminal";
 pub const UPDATE_AUTOMATIC_LABEL: &str = "Check for new versions";
 pub const UPDATE_CHANNEL_LABEL: &str = "Update channel";
 pub const UPDATE_CHANNEL_STABLE: &str = "Stable";
@@ -102,6 +103,7 @@ pub const CLI_LINK_COPY: &str = "Copy command";
 pub const CLI_LINK_NOT_SET_UP: &str = "Not set up";
 pub const CLI_LINK_NEEDS_COMMAND: &str = "Run this command";
 pub const CLI_LINK_MOVE_APP: &str = "Move app first";
+pub const CLI_LINK_NOT_BUNDLED: &str = "Without gv";
 pub const CLI_LINK_DONE: &str = "The command line tool is set up";
 pub const CLI_LINK_REMOVED: &str = "The command line tool was removed from the terminal";
 pub const CLI_LINK_FAILED: &str = "The command line tool could not be changed";

@@ -26,6 +26,7 @@ pub enum CliLink {
     Foreign { at: PathBuf },
     NeedsCommand { command: String },
     MoveToApplications,
+    NotBundled,
 }
 
 enum Entry {
@@ -97,7 +98,7 @@ pub fn cli_link(executable: &Path, folders: &[PathBuf]) -> Result<Option<CliLink
         return Ok(Some(CliLink::MoveToApplications));
     }
     let Some(bundled) = bundled_tool(executable) else {
-        return Ok(None);
+        return Ok(Some(CliLink::NotBundled));
     };
     for folder in folders {
         let at = folder.join(TOOL_NAME);
@@ -135,6 +136,7 @@ pub fn set_up_cli_link(executable: &Path, folders: &[PathBuf]) -> Result<PathBuf
         Some(CliLink::SetUp { at }) => return Ok(at),
         Some(CliLink::Foreign { at }) => return Err(failed(&at, NOT_OURS)),
         Some(CliLink::MoveToApplications) => return Err(failed(executable, MOVE_FIRST)),
+        Some(CliLink::NotBundled) => return Err(failed(executable, NOT_BUNDLED)),
         Some(CliLink::NeedsCommand { .. }) | None => return Err(failed(executable, NO_FOLDER)),
     };
     if broken {

@@ -9,6 +9,7 @@ use gitvane_core::ai_help::{
     LocalAiHelpSearch, MaterialCandidate, RepositoryClone,
 };
 use gitvane_core::antigravity;
+use gitvane_core::app_update::RELEASE_TAG;
 use gitvane_core::commit_suggestion::{self, CommitSuggestionMaterial};
 use gitvane_core::companion::{PairingStage, allow_companion};
 use gitvane_core::explain::{self, ExplainMaterial, PreparedExplainRequest};
@@ -1075,7 +1076,10 @@ impl ManagedBackend {
                         let identity = store::store_identity(&cache, &store)?;
                         Ok(about_rows(
                             copy::APPLICATION_NAME,
-                            &gitvane_core::build_identity::version_label(BUILD_COMMIT),
+                            &gitvane_core::build_identity::product_version(
+                                RELEASE_TAG,
+                                BUILD_COMMIT,
+                            ),
                             &data_dir,
                             &settings_file,
                             &identity,

@@ -37,7 +37,9 @@ use crate::jobs::{BackgroundJobs, JobCanceller, JobTracking, is_cancelled, spawn
 use crate::messages::{MessageCentre, MessageSeverity, failure_detail};
 use crate::model::times::{epoch_seconds, relative_long};
 use crate::molecules::DialogFocus;
-use crate::organisms::{UpdateAction, UpdateSettings, update_dialog, update_settings};
+use crate::organisms::{
+    ReleaseSettings, UpdateAction, UpdateSettings, update_dialog, update_settings,
+};
 use crate::quit::QuitApplication;
 use crate::runtime::{RuntimeFuture, run_on};
 use crate::theme;
@@ -49,7 +51,7 @@ enum CheckTrigger {
 }
 
 pub struct AppUpdates {
-    tag: &'static str,
+    tag: Option<&'static str>,
     store: Arc<SqlStore>,
     handle: Handle,
     jobs: Entity<BackgroundJobs>,
@@ -70,7 +72,7 @@ pub struct AppUpdates {
 
 impl AppUpdates {
     pub fn new(
-        tag: &'static str,
+        tag: Option<&'static str>,
         store: Arc<SqlStore>,
         handle: Handle,
         jobs: Entity<BackgroundJobs>,
@@ -101,7 +103,9 @@ impl AppUpdates {
         };
         updates.read_saved(cx);
         updates.read_cli_link(cx);
-        Self::schedule(cx);
+        if tag.is_some() {
+            Self::schedule(cx);
+        }
         updates
     }
 
@@ -196,17 +200,17 @@ impl AppUpdates {
         }
     }
 
-    fn channel(&self) -> UpdateChannel {
-        update_channel(self.preferences.channel, self.tag)
+    fn channel(&self) -> Option<UpdateChannel> {
+        self.tag.map(|tag| update_channel(self.preferences.channel, tag))
     }
 
     fn choose_channel(&mut self, channel: UpdateChannel, cx: &mut Context<Self>) {
-        if self.channel() == channel {
+        if self.channel() == Some(channel) {
             return;
         }
         self.save(|preferences| preferences.channel = Some(channel), cx);
         self.outcome = None;
-        if self.automatic && self.channel() == channel {
+        if self.automatic && self.channel() == Some(channel) {
             self.check(CheckTrigger::Manual, cx);
         }
     }
@@ -234,13 +238,11 @@ impl AppUpdates {
     }
 
     fn check(&mut self, trigger: CheckTrigger, cx: &mut Context<Self>) {
-        if self.checking {
+        let (Some(tag), Some(channel), false) = (self.tag, self.channel(), self.checking) else {
             return;
-        }
+        };
         self.checking = true;
         self.last_attempt = Some(SystemTime::now());
-        let tag = self.tag;
-        let channel = self.channel();
         let request = run_on(&self.handle, async move { check_for_update(tag, channel).await });
         let work = async move {
             match (request.await, trigger) {
@@ -275,7 +277,7 @@ impl AppUpdates {
         cx: &mut Context<Self>,
     ) {
         self.checking = false;
-        if asked != self.channel() {
+        if Some(asked) != self.channel() {
             if self.automatic {
                 self.check(CheckTrigger::Manual, cx);
             }
@@ -309,7 +311,9 @@ impl AppUpdates {
     fn install(&mut self, cx: &mut Context<Self>) {
         let version = self.fitting().map(|update| update.version.clone());
         let busy = self.installing || cx.has_global::<PendingInstall>();
-        let (Ok(app), Some(version), false) = (self.place.clone(), version, busy) else {
+        let (Ok(app), Some(version), Some(tag), false) =
+            (self.place.clone(), version, self.tag, busy)
+        else {
             return;
         };
         let data = match app_data_dir() {
@@ -317,7 +321,7 @@ impl AppUpdates {
             Err(error) => return self.report_install(&error, cx),
         };
         let work = data.join(UPDATES_DIRECTORY);
-        let request = UpdateRequest { work, app, version, installed_tag: self.tag.to_owned() };
+        let request = UpdateRequest { work, app, version, installed_tag: tag.to_owned() };
         self.installing = true;
         self.open = false;
         let window = cx.active_window();
@@ -404,7 +408,7 @@ impl AppUpdates {
     }
 
     fn fitting(&self) -> Option<&AvailableUpdate> {
-        let channel = self.channel();
+        let channel = self.channel()?;
         self.found.as_ref().filter(|update| fits_channel(update, channel))
     }
 
@@ -491,15 +495,15 @@ impl AppUpdates {
     }
 
     pub fn settings_section(&mut self, cx: &mut Context<Self>) -> Div {
-        let state = UpdateSettings {
+        let release = self.tag.zip(self.channel()).map(|(tag, channel)| ReleaseSettings {
             automatic: self.automatic,
-            channel: self.channel(),
-            waits_for_stable: awaits_stable(self.channel(), self.tag) && self.fitting().is_none(),
+            channel,
+            waits_for_stable: awaits_stable(channel, tag) && self.fitting().is_none(),
             checking: self.checking,
             status: self.status_line().into(),
-            cli_link: self.cli_link.clone(),
-            linking: self.linking,
-        };
+        });
+        let state =
+            UpdateSettings { release, cli_link: self.cli_link.clone(), linking: self.linking };
         update_settings(state, &Self::action_handler(cx))
     }
 }

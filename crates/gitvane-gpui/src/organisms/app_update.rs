@@ -39,13 +39,17 @@ pub enum UpdateAction {
 }
 
 pub struct UpdateSettings {
+    pub release: Option<ReleaseSettings>,
+    pub cli_link: Option<CliLink>,
+    pub linking: bool,
+}
+
+pub struct ReleaseSettings {
     pub automatic: bool,
     pub channel: UpdateChannel,
     pub waits_for_stable: bool,
     pub checking: bool,
     pub status: SharedString,
-    pub cli_link: Option<CliLink>,
-    pub linking: bool,
 }
 
 fn channel_label(channel: UpdateChannel) -> &'static str {
@@ -56,6 +60,17 @@ fn channel_label(channel: UpdateChannel) -> &'static str {
 }
 
 pub fn update_settings(state: UpdateSettings, on_action: &ActionHandler<UpdateAction>) -> Div {
+    let title = match state.release {
+        Some(_) => copy::UPDATE_SECTION,
+        None => copy::CLI_LINK_SECTION,
+    };
+    let release = state.release.map(|release| release_rows(release, on_action));
+    let cli = state.cli_link.map(|link| cli_link_row(link, state.linking, on_action));
+    let rows = release.into_iter().flatten().chain(cli).map(|row| row.into_any_element());
+    settings_group(title, None, rows)
+}
+
+fn release_rows(state: ReleaseSettings, on_action: &ActionHandler<UpdateAction>) -> [Div; 3] {
     let switch = toggle(
         UPDATE_AUTOMATIC_ID,
         state.automatic,
@@ -95,12 +110,7 @@ pub fn update_settings(state: UpdateSettings, on_action: &ActionHandler<UpdateAc
         [muted_text(state.status).into_any_element()],
         [check.into_any_element()],
     );
-    let cli = state.cli_link.map(|link| cli_link_row(link, state.linking, on_action));
-    settings_group(
-        copy::UPDATE_SECTION,
-        None,
-        [automatic, channel, check_row].into_iter().chain(cli).map(|row| row.into_any_element()),
-    )
+    [automatic, channel, check_row]
 }
 
 fn cli_link_row(link: CliLink, busy: bool, on_action: &ActionHandler<UpdateAction>) -> Div {
@@ -127,6 +137,7 @@ fn cli_link_row(link: CliLink, busy: bool, on_action: &ActionHandler<UpdateActio
             Some((copy::CLI_LINK_COPY, UpdateAction::CopyCommand(command))),
         ),
         CliLink::MoveToApplications => (copy::CLI_LINK_MOVE_APP.to_owned(), None, None),
+        CliLink::NotBundled => (copy::CLI_LINK_NOT_BUNDLED.to_owned(), None, None),
     };
     let control = action.map(|(label, action)| {
         let press = action_press_if(!busy, on_action, action);

@@ -4,7 +4,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use chrono::NaiveDate;
 use gitvane_core::antigravity::{
-    ANTIGRAVITY_ACCESS_URL, ANTIGRAVITY_TERMS_URL, AntigravityAvailability,
+    ANTIGRAVITY_ACCESS_URL, ANTIGRAVITY_TERMS_URL, AntigravityAvailability, SignInStep,
 };
 use gitvane_core::companion::PairingStage;
 use gitvane_core::model_providers::{
@@ -487,6 +487,7 @@ pub struct ModelLogin {
     pub new_account: bool,
     pub terminal_fallback: bool,
     pub sign_in_url: Option<String>,
+    pub sign_in_step: Option<SignInStep>,
     pub page_url: Option<String>,
 }
 
@@ -562,7 +563,7 @@ fn missing_tool(
 
 fn login_state(login: &ModelLogin) -> &'static str {
     match (login.tool, &login.sign_in_url) {
-        (AccountToolKind::Antigravity, None) => copy::MODEL_ANTIGRAVITY_STARTING,
+        (AccountToolKind::Antigravity, None) => copy::antigravity_step(login.sign_in_step),
         (AccountToolKind::Antigravity, Some(_)) => copy::MODEL_ANTIGRAVITY_WAITING,
         _ if login.terminal_fallback => copy::MODEL_TERMINAL_WAITING,
         _ => copy::MODEL_WAITING,

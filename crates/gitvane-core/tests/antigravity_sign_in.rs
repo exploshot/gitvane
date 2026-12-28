@@ -1,0 +1,82 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use gitvane_core::antigravity::{SIGN_IN_STEP_LIMIT, SignInNotice, SignInStep, started_in_time};
+use gitvane_core::model_providers::{
+    ModelProviderLoginPhase, ModelProviderLoginStatus, noticed_sign_in,
+};
+use shared_errors::{Error, Result};
+use tokio::sync::{oneshot, watch};
+
+fn running() -> ModelProviderLoginStatus {
+    ModelProviderLoginStatus {
+        account_id: None,
+        phase: ModelProviderLoginPhase::Running,
+        code: None,
+        terminal_command: None,
+        terminal_fallback: false,
+        sign_in_url: None,
+        sign_in_step: None,
+        page_url: None,
+        page_failed: false,
+        failure: None,
+    }
+}
+
+#[test]
+fn the_address_of_google_is_handed_to_the_browser() {
+    let mut status = running();
+    let address = "https://accounts.google.com/o/oauth2/auth?state=1".to_owned();
+    let step = SignInNotice::Step(SignInStep::Address);
+
+    assert_eq!(noticed_sign_in(&mut status, step), None);
+    assert_eq!(status.sign_in_step, Some(SignInStep::Address));
+    assert_eq!(
+        noticed_sign_in(&mut status, SignInNotice::Address(address.clone())),
+        Some(address.clone())
+    );
+    assert_eq!(status.sign_in_url, Some(address));
+    assert_eq!(status.sign_in_step, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_machine_that_never_starts_is_refused_with_the_step() {
+    let (_cancel, mut asked) = watch::channel(false);
+    let started = tokio::time::Instant::now();
+
+    let outcome =
+        started_in_time(&mut asked, std::future::pending::<Result<()>>(), |()| async {}).await;
+
+    assert_eq!(started.elapsed(), SIGN_IN_STEP_LIMIT);
+    assert!(matches!(
+        outcome,
+        Err(Error::ModelProviderLoginRejected { detail })
+            if detail.starts_with("the virtual machine did not start")
+    ));
+}
+
+#[tokio::test]
+async fn cancel_ends_the_start_and_a_late_machine_is_discarded() -> Result<()> {
+    let (cancel, mut asked) = watch::channel(false);
+    let (release, released) = oneshot::channel::<()>();
+    let (discard, discarded) = oneshot::channel::<()>();
+    let late = Arc::new(AtomicBool::new(false));
+    let seen = Arc::clone(&late);
+    cancel.send(true).map_err(|_| Error::ModelProviderLoginFailed)?;
+
+    let outcome = started_in_time(
+        &mut asked,
+        async move { released.await.map_err(|_| Error::ModelProviderLoginFailed) },
+        move |()| async move {
+            seen.store(true, Ordering::SeqCst);
+            assert!(discard.send(()).is_ok());
+        },
+    )
+    .await?;
+
+    assert!(outcome.is_none());
+    release.send(()).map_err(|()| Error::ModelProviderLoginFailed)?;
+    discarded.await.map_err(|_| Error::ModelProviderLoginFailed)?;
+    assert!(late.load(Ordering::SeqCst));
+    Ok(())
+}

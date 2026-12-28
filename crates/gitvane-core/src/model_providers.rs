@@ -44,7 +44,9 @@ use workspace_runtime::guest_layers::{
     CLAUDE_CODE_LAYER_NAME, CODEX_LAYER_NAME, GuestLayerStatus, status as guest_layer_status,
 };
 
-use crate::antigravity::{self, AntigravityAvailability, SignIn, SignInControls};
+use crate::antigravity::{
+    self, AntigravityAvailability, SignIn, SignInControls, SignInNotice, SignInStep,
+};
 
 const MODEL_PROVIDER_PROFILE_DIRECTORY: &str = "model-provider-profiles";
 const MODEL_PROVIDER_PROBE_CONCURRENCY: usize = 8;
@@ -707,6 +709,7 @@ pub struct ModelProviderLoginStatus {
     pub terminal_command: Option<String>,
     pub terminal_fallback: bool,
     pub sign_in_url: Option<String>,
+    pub sign_in_step: Option<SignInStep>,
     #[serde(skip)]
     pub page_url: Option<String>,
     #[serde(skip)]
@@ -1358,6 +1361,7 @@ pub async fn begin_login(
             terminal_command: None,
             terminal_fallback: false,
             sign_in_url: None,
+            sign_in_step: None,
             page_url: None,
             page_failed: false,
             failure: None,
@@ -1436,6 +1440,7 @@ pub async fn begin_login(
         terminal_command: command,
         terminal_fallback: false,
         sign_in_url: None,
+        sign_in_step: None,
         page_url: None,
         page_failed: false,
         failure: None,
@@ -1495,6 +1500,7 @@ pub async fn begin_login(
                     job.status.terminal_fallback = false;
                     job.status.phase = phase;
                     job.status.sign_in_url = None;
+                    job.status.sign_in_step = None;
                     job.status.page_url = None;
                     job.status.code = failure.as_ref().map(|error| error.code().to_owned());
                     job.status.failure = failure;
@@ -1615,16 +1621,52 @@ async fn run_antigravity_login(
     profile_root: &Path,
     directory: &Path,
     account: &AccountId,
-    controls: SignInControls,
+    mut controls: SignInControls,
 ) -> Result<LoginExit> {
     let data_dir = data_directory(profile_root)?;
-    let sign_in = SignIn::prepare(Arc::clone(store), data_dir, directory, account.clone()).await?;
-    let signed_in = sign_in
-        .run(controls, |url| {
-            update_login(account.as_str(), |status| status.sign_in_url = Some(url))
-        })
-        .await?;
+    let account_id = account.as_str().to_owned();
+    let notice = move |notice| take_sign_in_notice(&account_id, notice);
+    notice(SignInNotice::Step(SignInStep::GuestImage))?;
+    let prepare = SignIn::prepare(Arc::clone(store), data_dir, directory, account.clone());
+    let sign_in = tokio::select! {
+        prepared = prepare => prepared?,
+        asked = antigravity::cancelled(&mut controls.cancel) => {
+            return asked.map(|()| LoginExit::Cancelled);
+        }
+    };
+    let signed_in = sign_in.run(controls, notice).await?;
     Ok(if signed_in { LoginExit::SignedIn } else { LoginExit::Cancelled })
+}
+
+pub fn noticed_sign_in(
+    status: &mut ModelProviderLoginStatus,
+    notice: SignInNotice,
+) -> Option<String> {
+    match notice {
+        SignInNotice::Step(step) => {
+            status.sign_in_step = Some(step);
+            None
+        }
+        SignInNotice::Address(url) => {
+            status.sign_in_step = None;
+            status.sign_in_url = Some(url.clone());
+            Some(url)
+        }
+    }
+}
+
+fn take_sign_in_notice(account_id: &str, notice: SignInNotice) -> Result<()> {
+    let mut page = None;
+    update_login(account_id, |status| page = noticed_sign_in(status, notice))?;
+    if let Some(url) = page {
+        let account_id = account_id.to_owned();
+        tokio::spawn(async move {
+            if let Err(error) = open_sign_in_page(&account_id, url, false).await {
+                tracing::warn!(%error, "the Google page was not handed to the browser");
+            }
+        });
+    }
+    Ok(())
 }
 
 enum LoginExit {
@@ -1663,6 +1705,14 @@ impl TerminalLogin {
 
 async fn hand_off_login(account_id: &str, url: String, terminal_available: bool) -> Result<bool> {
     update_login(account_id, |status| status.page_url = Some(url.clone()))?;
+    open_sign_in_page(account_id, url, terminal_available).await
+}
+
+async fn open_sign_in_page(
+    account_id: &str,
+    url: String,
+    terminal_available: bool,
+) -> Result<bool> {
     let opened = tokio::task::spawn_blocking(move || crate::browser::open(&url))
         .await
         .map_err(|_| login_error())?

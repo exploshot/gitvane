@@ -53,6 +53,7 @@ fn waiting() -> ModelLogin {
         new_account: true,
         terminal_fallback: false,
         sign_in_url: None,
+        sign_in_step: None,
         page_url: Some(PAGE.to_owned()),
     }
 }

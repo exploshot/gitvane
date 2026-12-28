@@ -308,6 +308,7 @@ impl LoginBook {
             (Some(position), _, ModelProviderLoginPhase::Running) => {
                 logins[position].terminal_fallback = status.terminal_fallback;
                 logins[position].sign_in_url.clone_from(&status.sign_in_url);
+                logins[position].sign_in_step = status.sign_in_step;
                 logins[position].page_url.clone_from(&status.page_url);
             }
             (None, Some((tool, new_account)), ModelProviderLoginPhase::Running) => {
@@ -317,6 +318,7 @@ impl LoginBook {
                     new_account,
                     terminal_fallback: status.terminal_fallback,
                     sign_in_url: status.sign_in_url.clone(),
+                    sign_in_step: status.sign_in_step,
                     page_url: status.page_url.clone(),
                 })
             }

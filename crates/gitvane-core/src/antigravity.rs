@@ -1,4 +1,5 @@
 use std::ffi::OsString;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,7 +20,7 @@ use shared_types::microvm::{GuestExit, SessionEvent};
 use store::SqlStore;
 use store::antigravity::{AntigravityAccountDisk, antigravity_signed_in};
 use store::host_program::{host_program, verified_host_program};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use workspace_runtime::agent_run_microvm::{AccountSession, MicroVmBundle, keep_first};
 use workspace_runtime::guest_layers::{
     ANTIGRAVITY_LAYER_NAME, fetch, host_architecture, layer_installed, verified_layer_disk,
@@ -34,6 +35,9 @@ const LOGIN_ARGUMENTS: [&str; 2] = ["login", "--no-browser"];
 const STATUS_ARGUMENTS: [&str; 2] = ["login", "--status"];
 const SUCCESS_CODE: i32 = 0;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
+pub const SIGN_IN_STEP_LIMIT: Duration = Duration::from_secs(60);
+const MACHINE_OVERDUE: &str = "the virtual machine did not start within 60 seconds";
+const ADDRESS_OVERDUE: &str = "agy login gave no address of Google within 60 seconds";
 const STATUS_TIMEOUT: Duration = Duration::from_secs(60);
 const TASK_GRACE: Duration = Duration::from_secs(5);
 const TASK_OUTPUT_UPDATES: usize = 256;
@@ -242,6 +246,49 @@ fn status_refusal(status: GuestTaskResult, pasted: &[String]) -> Error {
     )
 }
 
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SignInStep {
+    GuestImage,
+    VirtualMachine,
+    Address,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SignInNotice {
+    Step(SignInStep),
+    Address(String),
+}
+
+pub async fn cancelled(cancel: &mut watch::Receiver<bool>) -> Result<()> {
+    cancel.wait_for(|asked| *asked).await.map(drop).map_err(|_| Error::ModelProviderLoginFailed)
+}
+
+pub async fn started_in_time<T, Discarded>(
+    cancel: &mut watch::Receiver<bool>,
+    start: impl Future<Output = Result<T>> + Send + 'static,
+    discard: impl FnOnce(T) -> Discarded + Send + 'static,
+) -> Result<Option<T>>
+where
+    T: Send + 'static,
+    Discarded: Future<Output = ()> + Send + 'static,
+{
+    let (answer, answered) = oneshot::channel();
+    tokio::spawn(async move {
+        if let Err(Ok(late)) = answer.send(start.await) {
+            discard(late).await;
+        }
+    });
+    tokio::select! {
+        biased;
+        result = answered => result.map_err(|_| Error::ModelProviderLoginFailed)?.map(Some),
+        asked = cancelled(cancel) => asked.map(|()| None),
+        () = tokio::time::sleep(SIGN_IN_STEP_LIMIT) => {
+            Err(program_refusal(MACHINE_OVERDUE, "", &[]))
+        }
+    }
+}
+
 pub(crate) struct SignInControls {
     pub codes: mpsc::Receiver<String>,
     pub cancel: watch::Receiver<bool>,
@@ -277,17 +324,23 @@ impl SignIn {
 
     pub(crate) async fn run(
         &self,
-        controls: SignInControls,
-        announce: impl Fn(String) -> Result<()>,
+        mut controls: SignInControls,
+        announce: impl Fn(SignInNotice) -> Result<()>,
     ) -> Result<bool> {
-        let mut session = self.open().await?;
+        announce(SignInNotice::Step(SignInStep::VirtualMachine))?;
+        let Some(mut session) = self.open(&mut controls.cancel).await? else {
+            return Ok(false);
+        };
+        announce(SignInNotice::Step(SignInStep::Address))?;
         let mut pasted = Vec::new();
-        let login = log_in(&mut session, controls, announce, &mut pasted).await;
+        let login = log_in(&mut session, &mut controls, announce, &mut pasted).await;
         let stopped = session.finish(matches!(login, Ok(true))).await;
         if !keep_first(login, stopped)? {
             return Ok(false);
         }
-        let session = self.open().await?;
+        let Some(session) = self.open(&mut controls.cancel).await? else {
+            return Ok(false);
+        };
         let status = check_status(&session).await;
         let stopped = session.finish(status.is_ok()).await;
         let checked = match status {
@@ -302,38 +355,57 @@ impl SignIn {
         Ok(true)
     }
 
-    async fn open(&self) -> Result<AccountSession> {
-        let resources = discover_packaged_resource_directory()?
-            .ok_or_else(|| refused(MicroVmRefusal::MissingGuestImage))?;
-        let disks = account_disks(&self.data_dir, &self.disk)?;
-        let data_dir = self.data_dir.clone();
-        let bundle = tokio::task::spawn_blocking(move || {
-            MicroVmBundle::locate_for_user_layer_build(&resources, &data_dir)
+    async fn open(&self, cancel: &mut watch::Receiver<bool>) -> Result<Option<AccountSession>> {
+        let start = open_session(
+            Arc::clone(&self.store),
+            self.data_dir.clone(),
+            self.account.clone(),
+            self.launcher.clone(),
+            Arc::clone(&self.disk),
+        );
+        started_in_time(cancel, start, |late: AccountSession| async move {
+            if let Err(error) = late.finish(false).await {
+                tracing::warn!(%error, "the abandoned sign-in machine did not stop");
+            }
         })
         .await
-        .map_err(|_| Error::ModelProviderLoginFailed)??;
-        bundle
-            .open_account_session(
-                Arc::clone(&self.store),
-                Arc::new(
-                    ProviderSessionGateway::configured(Arc::clone(&self.store))
-                        .for_antigravity_sign_in(),
-                ),
-                self.account.clone(),
-                self.launcher.clone(),
-                disks,
-            )
-            .await
     }
+}
+
+async fn open_session(
+    store: Arc<SqlStore>,
+    data_dir: PathBuf,
+    account: AccountId,
+    launcher: GuestLayerDisk,
+    disk: Arc<AntigravityAccountDisk>,
+) -> Result<AccountSession> {
+    let resources = discover_packaged_resource_directory()?
+        .ok_or_else(|| refused(MicroVmRefusal::MissingGuestImage))?;
+    let disks = account_disks(&data_dir, &disk)?;
+    let bundle = tokio::task::spawn_blocking(move || {
+        MicroVmBundle::locate_for_user_layer_build(&resources, &data_dir)
+    })
+    .await
+    .map_err(|_| Error::ModelProviderLoginFailed)??;
+    let gateway =
+        Arc::new(ProviderSessionGateway::configured(Arc::clone(&store)).for_antigravity_sign_in());
+    bundle.open_account_session(store, gateway, account, launcher, disks).await
 }
 
 async fn log_in(
     session: &mut AccountSession,
-    mut controls: SignInControls,
-    announce: impl Fn(String) -> Result<()>,
+    controls: &mut SignInControls,
+    announce: impl Fn(SignInNotice) -> Result<()>,
     pasted: &mut Vec<String>,
 ) -> Result<bool> {
-    session.session.launch_guest_task(&task(LOGIN_ARGUMENTS, LOGIN_TIMEOUT)?).await?;
+    let overdue = tokio::time::sleep(SIGN_IN_STEP_LIMIT);
+    tokio::pin!(overdue);
+    let login = task(LOGIN_ARGUMENTS, LOGIN_TIMEOUT)?;
+    tokio::select! {
+        launched = session.session.launch_guest_task(&login) => launched?,
+        asked = cancelled(&mut controls.cancel) => return asked.map(|()| false),
+        () = &mut overdue => return Err(program_refusal(ADDRESS_OVERDUE, "", pasted)),
+    }
     let mut output = String::new();
     let mut announced = false;
     loop {
@@ -344,7 +416,7 @@ async fn log_in(
                     let kept = bytes.len().min(OUTPUT_LIMIT.saturating_sub(output.len()));
                     output.push_str(&String::from_utf8_lossy(&bytes[..kept]));
                     if !announced && let Some(url) = sign_in_url(&output) {
-                        announce(url)?;
+                        announce(SignInNotice::Address(url))?;
                         announced = true;
                     }
                 }
@@ -363,11 +435,9 @@ async fn log_in(
                 pasted.push(code.trim().to_owned());
                 session.session.write_stdin(code.as_bytes()).await?;
             }
-            changed = controls.cancel.changed() => {
-                changed.map_err(|_| Error::ModelProviderLoginFailed)?;
-                if *controls.cancel.borrow() {
-                    return Ok(false);
-                }
+            asked = cancelled(&mut controls.cancel) => return asked.map(|()| false),
+            () = &mut overdue, if !announced => {
+                return Err(program_refusal(ADDRESS_OVERDUE, &output, pasted));
             }
         }
     }

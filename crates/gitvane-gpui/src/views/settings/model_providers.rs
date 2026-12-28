@@ -251,7 +251,8 @@ impl SettingsView {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let mut watched = None;
             let ended =
-                Self::drive_model_login(&this, &backend, tool, beginning, &mut watched, cx).await;
+                Self::drive_model_login(&this, &backend, (tool, job), beginning, &mut watched, cx)
+                    .await;
             let forgotten = match watched {
                 Some(account) => backend.model_login_forget(&account),
                 None => Ok(()),
@@ -284,7 +285,7 @@ impl SettingsView {
     async fn drive_model_login(
         this: &WeakEntity<Self>,
         backend: &ManagedBackend,
-        tool: AccountToolKind,
+        (tool, job): (AccountToolKind, u64),
         beginning: RuntimeFuture<ModelProviderLoginStatus>,
         watched: &mut Option<String>,
         cx: &mut AsyncApp,
@@ -305,9 +306,13 @@ impl SettingsView {
                 status.terminal_fallback,
                 status.sign_in_url.is_some(),
                 status.page_url.is_some(),
+                status.sign_in_step,
             ));
             if ended.is_none() && shown != seen {
-                view.update(cx, |view, cx| view.reload_models(cx));
+                view.update(cx, |view, cx| {
+                    view.name_model_login_job(tool, job, &status, cx);
+                    view.reload_models(cx);
+                });
             }
             shown = seen;
             if ended.is_none() && status.page_failed && !page_reported {
@@ -335,6 +340,26 @@ impl SettingsView {
                 Ok(status) => status,
                 Err(error) => return LoginEnd::failed(copy::MODEL_LOGIN_POLL_FAILED, error),
             };
+        }
+    }
+
+    fn name_model_login_job(
+        &self,
+        tool: AccountToolKind,
+        job: u64,
+        status: &ModelProviderLoginStatus,
+        cx: &mut Context<Self>,
+    ) {
+        if tool != AccountToolKind::Antigravity {
+            return;
+        }
+        let label = match status.sign_in_url {
+            Some(_) => copy::MODEL_ANTIGRAVITY_WAITING,
+            None => copy::antigravity_step(status.sign_in_step),
+        };
+        if let Err(error) = self.jobs.update(cx, |jobs, cx| jobs.revise(job, label, Vec::new(), cx))
+        {
+            self.report_model_login(copy::JOB_UNTRACKED, error.to_string(), cx);
         }
     }
 

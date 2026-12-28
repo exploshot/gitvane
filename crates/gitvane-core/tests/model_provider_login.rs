@@ -214,6 +214,7 @@ fn a_failed_sign_in_keeps_its_reason() {
         terminal_command: None,
         terminal_fallback: false,
         sign_in_url: None,
+        sign_in_step: None,
         page_url: None,
         page_failed: false,
         failure: Some(Error::RepositoryLeaseStateUnavailable),

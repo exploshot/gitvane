@@ -1,4 +1,5 @@
 use super::DOT_SEPARATOR;
+use gitvane_core::antigravity::SignInStep;
 use shared_types::account_registry::{AccountProfile, AccountToolKind, RunSpendingLimit};
 
 pub const MODEL_CLAUDE_NAME: &str = "Claude Code";
@@ -11,6 +12,18 @@ pub const MODEL_ANTIGRAVITY_DESCRIPTION: &str =
 pub const MODEL_ANTIGRAVITY_READY: &str = "Antigravity is downloaded";
 pub const MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED: &str = "Not downloaded yet";
 pub const MODEL_ANTIGRAVITY_STARTING: &str = "Starting the sign-in";
+pub const MODEL_ANTIGRAVITY_PREPARING: &str = "Preparing the guest image for Antigravity";
+pub const MODEL_ANTIGRAVITY_MACHINE: &str = "Starting the virtual machine";
+pub const MODEL_ANTIGRAVITY_ADDRESS: &str = "Waiting for Google's address";
+
+pub fn antigravity_step(step: Option<SignInStep>) -> &'static str {
+    match step {
+        None => MODEL_ANTIGRAVITY_STARTING,
+        Some(SignInStep::GuestImage) => MODEL_ANTIGRAVITY_PREPARING,
+        Some(SignInStep::VirtualMachine) => MODEL_ANTIGRAVITY_MACHINE,
+        Some(SignInStep::Address) => MODEL_ANTIGRAVITY_ADDRESS,
+    }
+}
 pub const MODEL_ANTIGRAVITY_WAITING: &str = "Open the Google page, then paste the code it shows";
 pub const MODEL_ANTIGRAVITY_DOWNLOAD: &str = "Download Antigravity from Google (about 130 MB)";
 pub const MODEL_ANTIGRAVITY_LAUNCHER_REQUIRED: &str =

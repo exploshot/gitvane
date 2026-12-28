@@ -496,3 +496,8 @@ pub const fn syntax_kind_label(kind: SyntaxKind) -> &'static str {
         SyntaxKind::Label => "Label",
     }
 }
+
+pub const SHARE_TOTALS_ASK_TITLE: &str = "Share weekly totals?";
+pub const SHARE_TOTALS_ASK_WARNING: &str =
+    "The last four weeks go out at once. Every member of the space sees them.";
+pub const SHARE_TOTALS_ASK_CONFIRM: &str = "Share";

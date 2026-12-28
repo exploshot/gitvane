@@ -15,8 +15,7 @@ pub const ACCOUNT_SIGN_IN_WAITING: &str = "Waiting for your approval…";
 pub const ACCOUNT_SIGN_IN_EXCHANGING: &str = "Finishing sign-in…";
 pub const ACCOUNT_SIGN_IN_CODE: &str = "Enter this code in your browser";
 pub const ACCOUNT_SIGN_IN_COPY_CODE: &str = "Copy code";
-pub const ACCOUNT_SIGN_IN_CODE_HELP: &str =
-    "Your provider asks for this one-time code. GitVane never shows your access token.";
+pub const ACCOUNT_SIGN_IN_CODE_HELP: &str = "Your provider asks for this code.";
 pub const ACCOUNT_SIGN_IN_OPEN_VERIFICATION: &str = "Open verification page";
 pub const ACCOUNT_SIGN_IN_EXPIRES: &str = "Expires in";
 pub const ACCOUNT_SIGN_IN_POLL_FAILED: &str = "Sign-in status could not be read";

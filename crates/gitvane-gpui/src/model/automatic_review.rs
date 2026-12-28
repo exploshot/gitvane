@@ -1,3 +1,4 @@
+use crate::model::ManagementConfirmation;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -266,6 +267,12 @@ impl ReviewSettingsForm {
 
     pub fn account_menu(&self) -> bool {
         self.account_menu
+    }
+
+    pub fn own_check_question(&self) -> Option<ManagementConfirmation> {
+        let load = self.load.as_ref()?;
+        let cost = review_cost_line(load.effective(), &load.accounts);
+        Some(ManagementConfirmation::check_own_reviews(cost))
     }
 
     pub fn model_text(&self) -> &str {

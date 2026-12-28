@@ -17,8 +17,7 @@ use crate::element_ids::{
     choice_id,
 };
 use crate::model::{
-    ReviewSettingsAction, ReviewSettingsForm, ReviewSettingsLoad, ReviewSettingsScope,
-    account_name, review_cost_line,
+    ReviewSettingsAction, ReviewSettingsForm, ReviewSettingsLoad, ReviewSettingsScope, account_name,
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
@@ -209,19 +208,13 @@ pub fn automatic_review_settings_group(
             copy::REVIEW_CHECK_OWN,
             &copy::ABOUT_REVIEW_OWN,
             false,
-            layout::inline(layout::LOOSE)
-                .children(
-                    settings
-                        .check_own
-                        .then(|| muted_text(review_cost_line(settings, &load.accounts))),
-                )
-                .child(switch(
-                    AUTOMATIC_REVIEW_OWN_ID,
-                    settings.check_own,
-                    editable,
-                    ReviewSettingsAction::CheckOwn(!settings.check_own),
-                    on_action,
-                )),
+            switch(
+                AUTOMATIC_REVIEW_OWN_ID,
+                settings.check_own,
+                editable,
+                ReviewSettingsAction::CheckOwn(!settings.check_own),
+                on_action,
+            ),
         ),
         row(
             AUTOMATIC_REVIEW_STRICTNESS_ID,

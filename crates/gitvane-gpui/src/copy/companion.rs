@@ -5,7 +5,7 @@ use shared_types::companion::CompanionCapability;
 pub const COMPANION_UNAVAILABLE: &str = "The phone companion is unavailable";
 pub const COMPANION_PAIR_TITLE: &str = "Pair a phone";
 pub const COMPANION_PAIR: &str = "Show pairing code";
-pub const COMPANION_SCAN_HINT: &str = "Scan it with the GitVane phone app. It works once.";
+pub const COMPANION_SCAN_HINT: &str = "Scan with the GitVane phone app.";
 pub const COMPANION_CONFIRM_TITLE: &str = "Confirm the new phone";
 pub const COMPANION_CONFIRM_HINT: &str =
     "Confirm only if the phone shows the same fingerprint. Until then it cannot read anything.";

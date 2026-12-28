@@ -370,6 +370,33 @@ impl ManagementConfirmation {
         }
     }
 
+    pub fn agents_on_this_computer() -> Self {
+        Self {
+            title: copy::AGENT_ACCESS_ASK_TITLE,
+            warning: copy::AGENT_ACCESS_ON_THIS_COMPUTER_WARNING,
+            confirm: copy::AGENT_ACCESS_ASK_CONFIRM,
+            subject: copy::AGENT_ACCESS_ON_THIS_COMPUTER_LABEL.to_owned(),
+        }
+    }
+
+    pub fn check_own_reviews(cost: String) -> Self {
+        Self {
+            title: copy::REVIEW_OWN_ASK_TITLE,
+            warning: copy::REVIEW_OWN_ASK_WARNING,
+            confirm: copy::REVIEW_ASK_CONFIRM,
+            subject: cost,
+        }
+    }
+
+    pub fn share_weekly_totals(label: &str) -> Self {
+        Self {
+            title: copy::SHARE_TOTALS_ASK_TITLE,
+            warning: copy::SHARE_TOTALS_ASK_WARNING,
+            confirm: copy::SHARE_TOTALS_ASK_CONFIRM,
+            subject: label.to_owned(),
+        }
+    }
+
     pub fn stop_active_agent_runs(count: usize) -> Self {
         Self {
             title: copy::AGENT_ACCESS_STOP_ACTIVE_RUNS_TITLE,

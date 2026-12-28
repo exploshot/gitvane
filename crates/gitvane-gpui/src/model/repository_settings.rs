@@ -291,6 +291,8 @@ pub enum PendingChange {
     Disconnect(String),
     RemoveTracker(String),
     StopActiveAgentRuns,
+    AllowOnThisComputer,
+    CheckOwnReviews,
 }
 
 fn integration_line(status: &RemoteIntegrationStatus) -> String {
@@ -635,6 +637,22 @@ impl RepositorySettingsModel {
         }
     }
 
+    pub fn ask_before_switching_on(&mut self, action: &RepositorySettingsAction) -> bool {
+        let change = match action {
+            RepositorySettingsAction::SetAgentChoice(RepositoryAgentChoice::OnThisComputer)
+                if self.agent_choice != Some(RepositoryAgentChoice::OnThisComputer) =>
+            {
+                PendingChange::AllowOnThisComputer
+            }
+            RepositorySettingsAction::Reviews(ReviewSettingsAction::CheckOwn(true)) => {
+                PendingChange::CheckOwnReviews
+            }
+            _ => return false,
+        };
+        self.pending_change = Some(change);
+        true
+    }
+
     pub fn cancel_revoke(&mut self) {
         self.pending_change = None;
     }
@@ -649,6 +667,8 @@ impl RepositorySettingsModel {
             PendingChange::DiscardKept(run_id) => self.kept_row(*run_id).is_some(),
             PendingChange::RemoveTracker(id) => self.tracker(id).is_some(),
             PendingChange::StopActiveAgentRuns => self.active_agent_runs > 0,
+            PendingChange::AllowOnThisComputer => true,
+            PendingChange::CheckOwnReviews => self.reviews.load().is_some(),
         };
         if present {
             Ok(Some(change))
@@ -683,6 +703,10 @@ impl RepositorySettingsModel {
             PendingChange::StopActiveAgentRuns => {
                 Some(ManagementConfirmation::stop_active_agent_runs(self.active_agent_runs))
             }
+            PendingChange::AllowOnThisComputer => {
+                Some(ManagementConfirmation::agents_on_this_computer())
+            }
+            PendingChange::CheckOwnReviews => self.reviews.own_check_question(),
         }
     }
 

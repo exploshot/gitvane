@@ -19,13 +19,15 @@ pub fn review_cost_line(runs: u32, limits: &str) -> String {
 pub const REVIEW_STRICTNESS: &str = "How strict";
 pub const REVIEW_ACCOUNT: &str = "Account";
 pub const REVIEW_MODEL: &str = "Model";
-pub const REVIEW_MODEL_PLACEHOLDER: &str = "Model of the account";
+pub const REVIEW_MODEL_PLACEHOLDER: &str = "Model of the account; Return saves";
 pub const REVIEW_DAILY_LIMIT: &str = "Reviews per day";
 pub const REVIEW_FORGET: &str = "Hidden kinds";
 pub const REVIEW_FORGET_ACTION: &str = "Forget hidden kinds";
-pub const REVIEW_CHOICE_MISSING: &str =
-    "Nothing is prepared until you choose above where agents may run for this repository.";
-pub const REVIEW_CHOICE_NOT_ALLOWED: &str = "Agents are not allowed for this repository, so nothing is prepared. You can change that above.";
+pub const REVIEW_CHOICE_MISSING: &str = "Choose above where agents may run.";
+pub const REVIEW_CHOICE_NOT_ALLOWED: &str = "Agents are not allowed for this repository.";
+pub const REVIEW_OWN_ASK_TITLE: &str = "Check your own pull requests?";
+pub const REVIEW_OWN_ASK_WARNING: &str = "The agent reads every file and sends it to the account's service. Reviews per day and the account's limits cap the runs.";
+pub const REVIEW_ASK_CONFIRM: &str = "Turn on";
 
 pub const REVIEW_SETTINGS_LOAD_FAILED: &str = "Automatic review settings could not be loaded";
 pub const REVIEW_SETTINGS_SAVE_FAILED: &str = "Automatic review settings could not be saved";

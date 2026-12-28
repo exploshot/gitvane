@@ -245,6 +245,8 @@ pub const AGENT_ACCESS_NOT_ALLOWED_LABEL: &str = "Not allowed";
 pub const AGENT_ACCESS_ON_THIS_COMPUTER_LABEL: &str = "On this computer";
 pub const AGENT_ACCESS_IN_MICRO_VM_LABEL: &str = "In a microVM";
 pub const AGENT_ACCESS_ON_THIS_COMPUTER_WARNING: &str = "The agent can do everything you can do.";
+pub const AGENT_ACCESS_ASK_TITLE: &str = "Let agents run on this computer?";
+pub const AGENT_ACCESS_ASK_CONFIRM: &str = "Allow";
 pub const AGENT_ACCESS_HOST_TERMINAL_NOTE: &str =
     "An agent running on this computer can reach the built-in terminal.";
 

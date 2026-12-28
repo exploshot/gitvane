@@ -59,6 +59,10 @@ impl RepositoryView {
         action: RepositorySettingsAction,
         cx: &mut Context<Self>,
     ) {
+        if self.settings.ask_before_switching_on(&action) {
+            cx.notify();
+            return;
+        }
         match action {
             RepositorySettingsAction::Select(tab) => self.select_settings_tab(tab, cx),
             RepositorySettingsAction::Rules(action) => self.rules_action(action, cx),
@@ -92,6 +96,12 @@ impl RepositoryView {
                     self.spawn_stop_active_agent_runs(cx)
                 }
                 Ok(Some(PendingChange::DiscardKept(run_id))) => self.discard_kept(run_id, cx),
+                Ok(Some(PendingChange::AllowOnThisComputer)) => {
+                    self.set_agent_choice(RepositoryAgentChoice::OnThisComputer, cx)
+                }
+                Ok(Some(PendingChange::CheckOwnReviews)) => {
+                    self.review_settings_action(ReviewSettingsAction::CheckOwn(true), cx)
+                }
                 Ok(None) => {}
                 Err(error) => {
                     self.report_operation_error(copy::REPO_SETTINGS_CHANGE_FAILED, &error, cx)

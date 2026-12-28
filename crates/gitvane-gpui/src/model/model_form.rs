@@ -57,13 +57,13 @@ super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     pub enum ModelLane {
         #[default]
-        Claude => (copy::MODEL_LANE_CLAUDE, copy::MODEL_CLAUDE_KEY_HELP),
-        OpenRouter => (copy::MODEL_LANE_OPENROUTER, copy::MODEL_OPENROUTER_HELP),
-        Compatible => (copy::MODEL_LANE_COMPATIBLE, copy::MODEL_ENDPOINT_HELP),
-        OpenAi => (copy::MODEL_LANE_OPENAI, copy::MODEL_OPENAI_KEY_HELP),
+        Claude => (copy::MODEL_LANE_CLAUDE, &copy::ABOUT_MODEL_LANE_CLAUDE),
+        OpenRouter => (copy::MODEL_LANE_OPENROUTER, &copy::ABOUT_MODEL_LANE_OPENROUTER),
+        Compatible => (copy::MODEL_LANE_COMPATIBLE, &copy::ABOUT_MODEL_LANE_COMPATIBLE),
+        OpenAi => (copy::MODEL_LANE_OPENAI, &copy::ABOUT_MODEL_LANE_OPENAI),
     }
     label: &'static str = 0;
-    help: &'static str = 1;
+    about: &'static copy::About = 1;
 }
 
 impl ModelLane {
@@ -247,15 +247,6 @@ impl ModelForm {
 
     pub fn openai_keys(&self) -> bool {
         self.openai_keys
-    }
-
-    pub fn help(&self) -> Option<&'static str> {
-        match self.mode {
-            Mode::Add => Some(self.lane.help()),
-            Mode::ReplaceKey { .. } => Some(copy::MODEL_REPLACE_HELP),
-            Mode::Limit { limit, .. } => Some(limit_help(limit)),
-            _ => None,
-        }
     }
 
     pub fn cap(&self) -> usize {

@@ -5,7 +5,7 @@ use gpui::prelude::*;
 use gpui::{Context, Div};
 use shared_types::settings_schema::{SettingCategory, SettingScope};
 
-use super::SettingsView;
+use super::{SettingsView, SwitchOn};
 use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::model::{ReviewSettingsAction, ReviewSettingsScope, announce_review_change};
@@ -30,7 +30,20 @@ impl SettingsView {
         });
     }
 
-    fn review_default_action(&mut self, action: ReviewSettingsAction, cx: &mut Context<Self>) {
+    fn request_review_default(&mut self, action: ReviewSettingsAction, cx: &mut Context<Self>) {
+        if action == ReviewSettingsAction::CheckOwn(true) {
+            self.asked = Some(SwitchOn::OwnReviews);
+            cx.notify();
+        } else {
+            self.review_default_action(action, cx);
+        }
+    }
+
+    pub(super) fn review_default_action(
+        &mut self,
+        action: ReviewSettingsAction,
+        cx: &mut Context<Self>,
+    ) {
         cx.notify();
         let save = match self.review_defaults.apply(action) {
             Ok(Some(save)) => save,
@@ -62,7 +75,7 @@ impl SettingsView {
         }
         let view = cx.entity();
         let on_action: ActionHandler<ReviewSettingsAction> = Rc::new(move |action, cx| {
-            view.update(cx, |view, cx| view.review_default_action(action, cx))
+            view.update(cx, |view, cx| view.request_review_default(action, cx))
         });
         automatic_review_settings_group(&self.review_defaults, &on_action)
     }

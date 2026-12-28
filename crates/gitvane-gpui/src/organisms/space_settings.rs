@@ -8,15 +8,15 @@ use team_docs::DeviceId;
 use workspace_runtime::space_admin::Removal;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, action_click, badge, info_hint, mono_text, muted_text, press,
-    press_if, text_action,
+    ActionHandler, BadgeTone, action_click, badge, mono_text, muted_text, press, press_if,
+    text_action,
 };
 use crate::copy;
-use crate::element_ids::{SPACE_LINKED_ABOUT_ID, space_control_id};
+use crate::element_ids::space_control_id;
 use crate::messages::escape_control;
 use crate::model::{ManagedPage, SpaceAction, SpaceRow, SpaceState, SpaceStep, SpacesModel};
 use crate::molecules::{
-    RowHeading, explained_group, muted_row, settings_group, settings_groups, settings_row_frame,
+    RowHeading, muted_row, settings_group, settings_groups, settings_row_frame,
 };
 use crate::theme;
 
@@ -289,12 +289,12 @@ pub fn space_link_group(model: &SpacesModel, path: &str, on_action: &Handler) ->
     };
     let unlink = |allow_git| SpaceStep::Unlink { path: path.to_owned(), allow_git };
     let link = step(copy::SPACE_LINK, linkable, SpaceStep::link(path, spaces));
-    let (title, line, controls) = match model.links.get(path)? {
+    let (title, about, controls) = match model.links.get(path)? {
         RepositoryLink::Linked { space, programmes } => {
             let unlink = step(copy::SPACE_UNLINK, true, unlink(false));
-            let (line, label) = match programmes {
-                true => (copy::SPACE_LINKED_LINE, copy::SPACE_WITHDRAW_PROGRAMMES),
-                false => (copy::SPACE_LINKED_REVIEWS_LINE, copy::SPACE_SHARE_PROGRAMMES),
+            let (about, label) = match programmes {
+                true => (&copy::ABOUT_SPACE_LINKED, copy::SPACE_WITHDRAW_PROGRAMMES),
+                false => (&copy::ABOUT_SPACE_LINKED_REVIEWS, copy::SPACE_SHARE_PROGRAMMES),
             };
             let share = SpaceAction::ShareProgrammes {
                 space: *space,
@@ -302,25 +302,20 @@ pub fn space_link_group(model: &SpacesModel, path: &str, on_action: &Handler) ->
                 shared: !programmes,
             };
             let share = control(label, path, true, on_action, share);
-            (copy::space_name(*space), line, vec![share, unlink])
+            (copy::space_name(*space), about, vec![share, unlink])
         }
         RepositoryLink::Unlinked => (
             copy::SPACE_LINK_GROUP.to_owned(),
-            copy::SPACE_UNLINKED,
+            &copy::ABOUT_SPACE_UNLINKED,
             vec![link, step(copy::SPACE_ALLOW_GIT, true, unlink(true))],
         ),
         RepositoryLink::NotLinked => (
             copy::SPACE_LINK_GROUP.to_owned(),
-            if linkable { copy::SPACE_NOT_LINKED } else { copy::SPACE_LINK_NEEDS_SPACE },
+            if linkable { &copy::ABOUT_SPACE_NOT_LINKED } else { &copy::ABOUT_SPACE_NEEDS_SPACE },
             vec![link],
         ),
     };
-    let heading = RowHeading::new(title, &copy::ABOUT_ROW_SPACE_LINK);
-    let row = row(copy::SPACE_LINK_GROUP, heading, muted_text(line), controls);
-    let linked = matches!(model.links.get(path), Some(RepositoryLink::Linked { .. }));
-    let about = linked.then(|| {
-        info_hint(SPACE_LINKED_ABOUT_ID, copy::SPACE_LINK_GROUP, copy::SPACE_LINKED_ABOUT)
-            .into_any_element()
-    });
-    Some(explained_group(copy::SPACE_LINK_GROUP, about, None, [row]))
+    let heading = RowHeading::new(title, about);
+    let row = row(copy::SPACE_LINK_GROUP, heading, None, controls);
+    Some(settings_group(copy::SPACE_LINK_GROUP, None, [row]))
 }

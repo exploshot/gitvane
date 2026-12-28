@@ -11,7 +11,8 @@ use shared_types::agent_runtime::AgentRunId;
 
 use crate::egress::{
     ANTHROPIC_KEY_HEADER, AllowedHost, BEARER_PREFIX, CredentialAttachment, EgressBody,
-    EgressMethod, EgressPolicy, EgressRequest, EgressService, HttpTransport, Resolver,
+    EgressMethod, EgressPolicy, EgressRefusal, EgressRequest, EgressService, HttpTransport,
+    Resolver,
 };
 
 pub(crate) const MODEL_KEYCHAIN_SERVICE: &str = "dev.gitvane.model.credentials.v1";
@@ -233,6 +234,16 @@ struct CheckedKey {
 }
 
 impl CredentialAttachment for CheckedKey {
+    fn admit(
+        &self,
+        _host: &str,
+        _account_id: &str,
+        _url: &Url,
+        _headers: &[(String, String)],
+    ) -> std::result::Result<(), EgressRefusal> {
+        Ok(())
+    }
+
     fn authorization(
         &self,
         host: &str,

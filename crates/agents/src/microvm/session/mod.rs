@@ -25,8 +25,9 @@ use shared_errors::{
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
 use shared_types::microvm::{
-    EgressDenyReason, EgressHost, EventBytes, GuestExit, MicroVmState, ScratchUsage,
-    SessionDescription, SessionEvent, TeardownReport, TeardownResidue, read_bounded_sha256,
+    EgressDenyReason, EgressHost, EventBytes, GuestExit, MAX_EGRESS_BODY_BYTES, MicroVmState,
+    ScratchUsage, SessionDescription, SessionEvent, TeardownReport, TeardownResidue,
+    read_bounded_sha256,
 };
 use shared_types::user_guest_layer::UserLayerAttachment;
 use store::{
@@ -104,20 +105,21 @@ const WORKTREE_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_PENDING_EGRESS_REQUESTS: usize = 8;
 const MAX_PENDING_EGRESS_REFUSALS: usize = 2;
 const FLOW_LIMIT_EVENT_RESERVATION: usize = MAX_PENDING_EGRESS_REFUSALS + 1;
-const EGRESS_WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+const EGRESS_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 const EGRESS_EVENT_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_QUEUED_EGRESS_REPLY_FRAMES: usize = 64;
 const EGRESS_REQUEST: u8 = 0;
 const EGRESS_CREDIT: u8 = 1;
 const EGRESS_CANCEL: u8 = 2;
 const EGRESS_DUPLEX_DATA: u8 = 3;
+const EGRESS_BODY: u8 = 4;
+const MAX_EGRESS_PENDING_BODY_BYTES: usize = 2 * MAX_EGRESS_BODY_BYTES;
 const EGRESS_UPLOAD_CREDIT: u8 = 3;
 const MAX_RETIRED_EGRESS_UPGRADES: usize = 64;
 const EGRESS_UPLOAD_ACK_OVERLAP: usize = 2;
 const MAX_PENDING_EGRESS_UPLOADS: usize = MAX_PENDING_EGRESS_REQUESTS * EGRESS_UPLOAD_ACK_OVERLAP;
 const MAX_EGRESS_DUPLEX_CHUNK_BYTES: usize = 64 * 1024;
 const EGRESS_WEBSOCKET_STATUS: u16 = 101;
-const EGRESS_TUNNEL_STATUS: u16 = 200;
 const EGRESS_WEBSOCKET_ACCEPT_BYTES: usize = 28;
 const INVALID_EGRESS_HOST: &str = "<invalid>";
 const EGRESS_OPCODE_BYTES: usize = std::mem::size_of::<u8>();

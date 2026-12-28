@@ -163,12 +163,21 @@ impl CodexRefreshFixture {
     ) -> tokio::task::JoinHandle<
         shared_errors::Result<agents::microvm::session::GatewayEgressOutcome>,
     > {
+        self.start_request_at(TEST_CODEX_REFRESH_URL)
+    }
+
+    fn start_request_at(
+        &self,
+        url: &str,
+    ) -> tokio::task::JoinHandle<
+        shared_errors::Result<agents::microvm::session::GatewayEgressOutcome>,
+    > {
         let gateway = Arc::clone(&self.gateway);
         let session = self.session.clone();
         let nonce = self.nonce;
         let request = GatewayEgressRequest {
             capability: self.capability.clone(),
-            url: TEST_CODEX_REFRESH_URL.to_owned(),
+            url: url.to_owned(),
             method: GatewayEgressMethod::Post,
             account_id: ACCOUNT_ID.to_owned(),
             body: self.request_body.clone(),
@@ -260,6 +269,24 @@ fn rotated_refresh_response() -> Vec<u8> {
         "refresh_token": "new-refresh",
     }))
     .expect("response")
+}
+
+#[tokio::test]
+async fn a_renewal_address_written_differently_still_renews_on_the_host() {
+    let transport = Arc::new(RefreshTransport {
+        response: rotated_refresh_response(),
+        requests: Mutex::new(Vec::new()),
+    });
+    let fixture = codex_refresh_fixture(transport.clone()).await;
+    let outcome = fixture
+        .start_request_at("https://auth.openai.com/x/../oauth/token")
+        .await
+        .expect("gateway task")
+        .expect("renewal exchange");
+    assert_eq!(outcome.response.expect("renewal response").status, TEST_EGRESS_OK_STATUS);
+    let requests = transport.requests.lock().expect("requests");
+    let outbound: serde_json::Value = serde_json::from_slice(&requests[0]).expect("outbound JSON");
+    assert_eq!(outbound["refresh_token"], "old-refresh");
 }
 
 #[tokio::test]

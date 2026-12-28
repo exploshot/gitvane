@@ -837,10 +837,12 @@ pub(super) async fn validate_runner_output_until_stop(
                 if let Some(store) = &egress {
                     record_egress_denial(Arc::clone(store), run_id, &host, reason).await?;
                 }
-                observe_control_cause(
-                    &mut invalid,
-                    AgentRunOutputInvalidCause::EgressDenied { host: host.as_str().to_owned() },
-                );
+                if reason.decides_the_run() {
+                    observe_control_cause(
+                        &mut invalid,
+                        AgentRunOutputInvalidCause::EgressDenied { host: host.as_str().to_owned() },
+                    );
+                }
             }
             RunnerOutputFrame::Control(RunnerControlFrame::EgressAllowed {
                 host,

@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
 use shared_types::account_registry::AccountToolKind;
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -407,6 +407,36 @@ pub async fn settle_guest_codex_refresh_stream(
         }
     }
     settle_guest_codex_refresh(pending, status, &body)
+}
+
+pub enum SubscriptionSource {
+    Profile { tool: AccountToolKind, profile_root: PathBuf, directory: PathBuf },
+    Payload { tool: AccountToolKind, bytes: Vec<u8> },
+}
+
+impl SubscriptionSource {
+    pub(crate) fn access_token(&self) -> Result<String> {
+        let (tool, bytes) = match self {
+            Self::Profile { tool, profile_root, directory } => (
+                *tool,
+                read_selected_cli_credential(*tool, profile_root, directory)
+                    .map_err(|_| unavailable())?,
+            ),
+            Self::Payload { tool, bytes } => (*tool, bytes.clone()),
+        };
+        let pointer = match tool {
+            AccountToolKind::ClaudeCode => "/claudeAiOauth/accessToken",
+            AccountToolKind::Codex => "/tokens/access_token",
+            AccountToolKind::Antigravity => return Err(unavailable()),
+        };
+        let credential: Value = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
+        credential
+            .pointer(pointer)
+            .and_then(Value::as_str)
+            .filter(|token| !token.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(unavailable)
+    }
 }
 
 pub async fn prepare_guest_subscription_credential(

@@ -35,7 +35,56 @@ pub(super) trait EgressPeer: Send + Sync + 'static {
     ) -> Pin<Box<dyn Future<Output = Result<bool>> + Send + 'a>>;
 }
 
+#[derive(Default)]
+pub(super) struct StagedBody {
+    bytes: Vec<u8>,
+    too_large: bool,
+}
+
+impl StagedBody {
+    pub(super) fn append(&mut self, chunk: &[u8]) {
+        if chunk.is_empty() || chunk.len() > MAX_EGRESS_BODY_BYTES.saturating_sub(self.bytes.len())
+        {
+            self.refuse();
+        }
+        if !self.too_large {
+            self.bytes.extend_from_slice(chunk);
+        }
+    }
+
+    pub(super) fn beside(mut self, pending: usize) -> Self {
+        if self.bytes.len() > MAX_EGRESS_PENDING_BODY_BYTES.saturating_sub(pending) {
+            self.refuse();
+        }
+        self
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    fn refuse(&mut self) {
+        self.too_large = true;
+        self.bytes = Vec::new();
+    }
+
+    fn attach(self, request: &mut GatewayEgressRequest) -> Option<EgressDenyReason> {
+        if self.too_large {
+            return Some(EgressDenyReason::RequestTooLarge);
+        }
+        if self.bytes.is_empty() {
+            return None;
+        }
+        if !request.body.is_empty() {
+            return Some(EgressDenyReason::InvalidRequest);
+        }
+        request.body = self.bytes;
+        None
+    }
+}
+
 pub(super) struct EgressFlow {
+    pub(super) body_bytes: usize,
     pub(super) credits: Semaphore,
     pub(super) cancelled: watch::Sender<bool>,
     pub(super) decision_slot: Mutex<Option<mpsc::OwnedPermit<SessionEvent>>>,
@@ -51,6 +100,7 @@ impl EgressFlow {
     ) -> Self {
         let (cancelled, _) = watch::channel(false);
         Self {
+            body_bytes: 0,
             credits: Semaphore::new(credits),
             cancelled,
             decision_slot: Mutex::new(decision_slot),
@@ -195,6 +245,7 @@ pub(super) fn accept_egress_control<P: EgressPeer>(
 pub(super) async fn accept_egress<P: EgressPeer>(
     inner: &Arc<P>,
     frame: GuestFrame,
+    staged: StagedBody,
     flow: &EgressFlow,
 ) -> Result<()> {
     let request_id = frame.sequence();
@@ -204,29 +255,40 @@ pub(super) async fn accept_egress<P: EgressPeer>(
         .filter(|_| egress_initial_credit(frame.payload()).is_ok())
         .and_then(|payload| serde_json::from_slice::<GatewayEgressRequest>(payload).ok())
     {
-        Some(request) => {
+        Some(mut request) => {
             let host = egress_event_host(&request.url)?;
             let response_host = host.clone();
-            let outcome = tokio::select! {
-            biased;
-            () = flow.cancelled() => return Ok(()),
-            result = inner.gateway().request(
-                inner.session_id().clone(),
-                *inner.nonce(),
-                inner.egress_revision(),
-                request,
-            ) => match result {
-                Ok(outcome) => outcome,
-                Err(error) => GatewayEgressOutcome {
+            if let Some(reason) = staged.attach(&mut request) {
+                let outcome = GatewayEgressOutcome {
                     decisions: vec![GatewayEgressDecision {
                         host,
-                        verdict: GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed),
+                        verdict: GatewayEgressVerdict::Denied(reason),
                     }],
-                    response: Err(error),
+                    response: Err(refused(MicroVmStage::Egress, MicroVmRefusal::EgressDenied)),
+                };
+                (outcome, response_host)
+            } else {
+                let outcome = tokio::select! {
+                biased;
+                () = flow.cancelled() => return Ok(()),
+                result = inner.gateway().request(
+                    inner.session_id().clone(),
+                    *inner.nonce(),
+                    inner.egress_revision(),
+                    request,
+                ) => match result {
+                    Ok(outcome) => outcome,
+                    Err(error) => GatewayEgressOutcome {
+                        decisions: vec![GatewayEgressDecision {
+                            host,
+                            verdict: GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed),
+                        }],
+                        response: Err(error),
+                    },
                 },
-            },
-            };
-            (outcome, response_host)
+                };
+                (outcome, response_host)
+            }
         }
         None => {
             let host = EgressHost::try_from(INVALID_EGRESS_HOST.to_owned())?;
@@ -300,13 +362,11 @@ pub(super) async fn send_egress_response<P: EgressPeer>(
     };
     let (body, stream_length, upgrade_accept) = match body {
         GatewayEgressBody::WebSocket { accept, sender, receiver } => {
-            let tunnel = status == EGRESS_TUNNEL_STATUS && accept.is_empty();
-            if !tunnel
-                && (status != EGRESS_WEBSOCKET_STATUS
-                    || accept.len() != EGRESS_WEBSOCKET_ACCEPT_BYTES
-                    || !accept
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte)))
+            if status != EGRESS_WEBSOCKET_STATUS
+                || accept.len() != EGRESS_WEBSOCKET_ACCEPT_BYTES
+                || !accept
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte))
             {
                 return Err(invalid_egress_protocol());
             }
@@ -466,22 +526,18 @@ pub(super) async fn send_egress_frame<P: EgressPeer>(
     addressed.extend_from_slice(&request_id.to_be_bytes());
     addressed.extend_from_slice(&payload);
     let failed_id = id.clone();
-    tokio::time::timeout(
-        EGRESS_WRITE_TIMEOUT,
-        tokio::task::spawn_blocking(move || {
-            let _guard = lock(request_inner.egress_send_lock(), &id)?;
-            transport.send(GuestFrame::new(
-                GuestChannel::Egress,
-                id,
-                *request_inner.nonce(),
-                request_inner.next_sequence()?,
-                addressed,
-                FrameLimits::default(),
-            )?)
-        }),
-    )
+    tokio::task::spawn_blocking(move || {
+        let _guard = lock(request_inner.egress_send_lock(), &id)?;
+        transport.send(GuestFrame::new(
+            GuestChannel::Egress,
+            id,
+            *request_inner.nonce(),
+            request_inner.next_sequence()?,
+            addressed,
+            FrameLimits::default(),
+        )?)
+    })
     .await
-    .map_err(|_| refused(MicroVmStage::Egress, MicroVmRefusal::EgressSocketStalled))?
     .map_err(|_| failed(MicroVmStage::Egress, &failed_id))?
     .map_err(|_| refused(MicroVmStage::Egress, MicroVmRefusal::EgressSocketStalled))
 }

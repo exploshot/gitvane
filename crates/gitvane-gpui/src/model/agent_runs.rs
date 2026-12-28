@@ -492,9 +492,13 @@ fn egress_reason_label(reason: EgressDenyReason) -> &'static str {
         EgressDenyReason::ResolutionTimedOut => copy::AGENT_RUN_EGRESS_RESOLUTION_TIMED_OUT,
         EgressDenyReason::AddressForbidden => copy::AGENT_RUN_EGRESS_ADDRESS_FORBIDDEN,
         EgressDenyReason::InvalidRequest => copy::AGENT_RUN_EGRESS_INVALID_REQUEST,
+        EgressDenyReason::RequestTooLarge => copy::AGENT_RUN_EGRESS_REQUEST_TOO_LARGE,
+        EgressDenyReason::IdentityUnverified => copy::AGENT_RUN_EGRESS_IDENTITY_UNVERIFIED,
         EgressDenyReason::RedirectNotAllowed => copy::AGENT_RUN_EGRESS_REDIRECT_NOT_ALLOWED,
         EgressDenyReason::ResolutionChanged => copy::AGENT_RUN_EGRESS_RESOLUTION_CHANGED,
         EgressDenyReason::CredentialUnavailable => copy::AGENT_RUN_EGRESS_CREDENTIAL_UNAVAILABLE,
+        EgressDenyReason::PathNotAllowed => copy::AGENT_RUN_EGRESS_PATH_NOT_ALLOWED,
+        EgressDenyReason::ForeignCredential => copy::AGENT_RUN_EGRESS_FOREIGN_CREDENTIAL,
         EgressDenyReason::TransportFailed => copy::AGENT_RUN_EGRESS_TRANSPORT_FAILED,
     }
 }

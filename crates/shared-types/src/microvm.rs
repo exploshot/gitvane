@@ -12,6 +12,7 @@ const GUEST_DIGEST_HEX_BYTES: usize = 64;
 const SHA256_BYTES: usize = 32;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
 const OVERSIZE_PROBE_BYTES: u64 = 1;
+pub const MAX_EGRESS_BODY_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_SESSION_EVENT_BYTES: usize = 64 * 1024;
 pub const MAX_EGRESS_HOST_BYTES: usize = 253;
 const MAX_DNS_LABEL_BYTES: usize = 63;
@@ -221,7 +222,17 @@ pub enum EgressDenyReason {
     RedirectNotAllowed,
     ResolutionChanged,
     CredentialUnavailable,
+    PathNotAllowed,
+    ForeignCredential,
+    RequestTooLarge,
+    IdentityUnverified,
     TransportFailed,
+}
+
+impl EgressDenyReason {
+    pub fn decides_the_run(self) -> bool {
+        !matches!(self, Self::PathNotAllowed | Self::IdentityUnverified)
+    }
 }
 
 pub const EGRESS_HTTPS_PORT: u16 = 443;

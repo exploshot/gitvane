@@ -6,7 +6,9 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
-use store::antigravity::{AntigravityAccountDisk, antigravity_signed_in};
+use store::antigravity::{
+    AntigravityAccountDisk, antigravity_sign_in_subject, antigravity_signed_in,
+};
 use store::guest_layer_cache::{
     BaseViewInstall, GUEST_DISK_FILE_MODE, GuestLayerCache, InstalledGuestLayer,
 };
@@ -23,7 +25,7 @@ fn an_account_disk_belongs_to_one_account_and_one_session() {
     fs::create_dir(&first).expect("first profile");
     fs::create_dir(&second).expect("second profile");
     let disk = AntigravityAccountDisk::lease(&first, ACCOUNT_DISK_BYTES).expect("first disk");
-    disk.record_sign_in().expect("signed in");
+    disk.record_sign_in("101").expect("signed in");
     assert!(matches!(
         AntigravityAccountDisk::lease(&first, ACCOUNT_DISK_BYTES),
         Err(Error::MicroVmRefused { reason: MicroVmRefusal::AccountDiskInUse, .. })
@@ -31,6 +33,11 @@ fn an_account_disk_belongs_to_one_account_and_one_session() {
     let other = AntigravityAccountDisk::lease(&second, ACCOUNT_DISK_BYTES).expect("second disk");
     assert_ne!(disk.path(), other.path());
     assert!(antigravity_signed_in(&first).expect("first state"));
+    let subject = antigravity_sign_in_subject(&first).expect("subject");
+    assert_eq!(subject.as_deref(), Some("101"));
+    fs::write(first.join("antigravity-signed-in"), []).expect("older marker");
+    assert!(!antigravity_signed_in(&first).expect("sign in again"));
+    fs::write(first.join("antigravity-signed-in"), "101").expect("marker with account");
     assert!(!antigravity_signed_in(&second).expect("second state"));
     let removed = disk.path().to_path_buf();
     disk.delete().expect("sign out");
@@ -44,7 +51,7 @@ fn a_reconnect_replaces_the_present_sign_in_only_once_it_is_recorded() {
     let disk = AntigravityAccountDisk::lease(root.path(), ACCOUNT_DISK_BYTES).expect("disk");
     let account = disk.path().to_path_buf();
     fs::write(&account, vec![b'a'; ACCOUNT_DISK_BYTES as usize]).expect("old sign-in");
-    disk.record_sign_in().expect("signed in");
+    disk.record_sign_in("101").expect("signed in");
     drop(disk);
     let kept = |expected: u8| fs::read(&account).expect("account disk").first() == Some(&expected);
 
@@ -55,7 +62,7 @@ fn a_reconnect_replaces_the_present_sign_in_only_once_it_is_recorded() {
         assert_ne!(staged, account);
         fs::write(&staged, vec![written; ACCOUNT_DISK_BYTES as usize]).expect("new sign-in");
         if record {
-            attempt.record_sign_in().expect("replaced");
+            attempt.record_sign_in("101").expect("replaced");
         }
         attempt.discard_attempt().expect("attempt ended");
         assert!(!staged.exists() && kept(expected));

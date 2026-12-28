@@ -84,7 +84,10 @@ STATUS_BYTES = 2
 LENGTH_BYTES = 4
 REQUEST_ID_BYTES = 8
 BITS_PER_BYTE = 8
-MAX_BODY = 512 * 1024
+MAX_INLINE_BODY = 512 * 1024
+MAX_BODY = 32 * 1024 * 1024
+BODY_CHUNK_BYTES = 1024 * 1024
+OVERSIZED_BODY = (b"",)
 MAX_RESPONSE_BODY = 64 * 1024 * 1024
 MIN_JSON_INTEGER = -(1 << 63)
 MAX_JSON_INTEGER = (1 << 64) - 1
@@ -107,6 +110,7 @@ EGRESS_REQUEST = 0
 EGRESS_CREDIT = 1
 EGRESS_CANCEL = 2
 EGRESS_DUPLEX_DATA = 3
+EGRESS_BODY = 4
 DUPLEX_CHUNK_BYTES = 64 * 1024
 INVALID_EGRESS_REQUEST = b"{}"
 EGRESS_OPCODE_BYTES = 1
@@ -118,6 +122,11 @@ HTTP_OK = 200
 HTTP_BAD_REQUEST = 400
 HTTP_FORBIDDEN = 403
 HTTP_REQUEST_TOO_LARGE = 413
+REQUEST_TOO_LARGE_BODY = json.dumps({"type": "error", "error": {
+    "type": "request_too_large",
+    "message": "GitVane lets requests of up to %d MiB through to a model. This one is larger."
+    % (MAX_BODY // (1024 * 1024)),
+}}).encode()
 HTTP_SWITCHING_PROTOCOLS = 101
 HTTP_SERVICE_UNAVAILABLE = 503
 HTTP_NO_CONTENT = 204
@@ -135,6 +144,10 @@ ANTIGRAVITY_PROGRAM_PATH = "/run/gitvane/antigravity/antigravity"
 ANTIGRAVITY_HOSTS = frozenset((
     "accounts.google.com", "oauth2.googleapis.com", "daily-cloudcode-pa.googleapis.com",
     "cloudcode-pa.googleapis.com", "aicode.googleapis.com", "www.googleapis.com",
+    "businessaicode.googleapis.com",
+))
+GOOGLE_HEADERS = frozenset((
+    "authorization", "accept", "content-type", "user-agent", "x-aicode-account-track",
 ))
 DUPLEX_CLOSED_ERRNOS = frozenset((errno.ENOTCONN, errno.EBADF))
 HTTP_PROTOCOL = "HTTP/1.1"
@@ -156,7 +169,6 @@ REFUSAL_ROUTE_INVALID = "invalid"
 REFUSAL_ROUTE_BRIDGE = "bridge"
 REFUSAL_ROUTE_PACKAGE = "package"
 REFUSAL_ROUTE_REGISTRY = "registry"
-REFUSAL_ROUTE_TUNNEL = "tunnel"
 REFUSAL_ROUTE_CHATGPT_ROUTING = "chatgpt-routing"
 REFUSAL_ROUTE_CHATGPT_BUNDLE = "chatgpt-bundle"
 REFUSAL_ROUTE_CHATGPT_MODEL = "chatgpt-model"
@@ -516,7 +528,14 @@ class EgressBridge:
             self.host.shutdown(socket.SHUT_RDWR)
             raise
 
-    def submit(self, encoded):
+    def write_egress(self, content):
+        sequence = self.sequence + 1
+        frame = bytes((PROTOCOL_VERSION, EGRESS_CHANNEL)) + self.identity
+        self.write_host_message(frame + struct.pack(">Q", sequence) + content)
+        self.sequence = sequence
+        return sequence
+
+    def submit(self, encoded, chunks=()):
         if len(encoded) > MAX_REQUEST_PAYLOAD:
             raise ValueError("egress request too large")
         mailbox = ReplyMailbox()
@@ -524,14 +543,12 @@ class EgressBridge:
             with self.lock:
                 if self.failed:
                     raise ValueError("egress host unavailable")
+                for chunk in chunks:
+                    self.write_egress(bytes((EGRESS_BODY,)) + chunk)
                 sequence = self.sequence + 1
-                frame = bytes((PROTOCOL_VERSION, EGRESS_CHANNEL)) + self.identity
-                frame += struct.pack(">Q", sequence)
-                frame += bytes((EGRESS_REQUEST,))
-                frame += struct.pack(">I", MAX_QUEUED_REPLY_FRAMES) + encoded
                 self.mailboxes[sequence] = mailbox
-                self.write_host_message(frame)
-                self.sequence = sequence
+                self.write_egress(bytes((EGRESS_REQUEST,))
+                                  + struct.pack(">I", MAX_QUEUED_REPLY_FRAMES) + encoded)
         except (OSError, ValueError, struct.error):
             self.fail()
             raise
@@ -542,13 +559,8 @@ class EgressBridge:
             with self.lock:
                 if self.failed:
                     raise ValueError("egress host unavailable")
-                sequence = self.sequence + 1
-                frame = bytes((PROTOCOL_VERSION, EGRESS_CHANNEL)) + self.identity
-                frame += struct.pack(">Q", sequence)
-                frame += bytes((EGRESS_REQUEST,))
-                frame += struct.pack(">I", CREDIT_PER_FRAME) + INVALID_EGRESS_REQUEST
-                self.write_host_message(frame)
-                self.sequence = sequence
+                self.write_egress(bytes((EGRESS_REQUEST,))
+                                  + struct.pack(">I", CREDIT_PER_FRAME) + INVALID_EGRESS_REQUEST)
         except (OSError, ValueError, struct.error):
             self.fail()
             raise
@@ -628,11 +640,21 @@ def serve_client(client, bridge):
     client.settimeout(CLIENT_TIMEOUT_SECONDS)
     try:
         request = json.loads(read_message(client, time.monotonic() + CLIENT_TIMEOUT_SECONDS))
+        chunks = ()
+        staged = request.pop("staged", None) if isinstance(request, dict) else None
         if not isinstance(request, dict) or set(request) not in (
             {"account_id", "url", "method", "body"},
             {"account_id", "url", "method", "body", "headers"},
         ):
             raise ValueError("invalid egress request")
+        if staged is not None:
+            if type(staged) is not int or staged <= 0 or request["body"] != []:
+                raise ValueError("invalid egress request")
+            chunks = OVERSIZED_BODY
+            if staged <= MAX_BODY:
+                body = memoryview(exact(client, staged, time.monotonic() + CLIENT_TIMEOUT_SECONDS))
+                chunks = tuple(bytes(body[start:start + BODY_CHUNK_BYTES])
+                               for start in range(0, staged, BODY_CHUNK_BYTES))
         request["capability"] = bridge.capability
         encoded = json.dumps(request, separators=(",", ":")).encode()
         if len(encoded) > MAX_REQUEST_PAYLOAD:
@@ -640,7 +662,7 @@ def serve_client(client, bridge):
     except (OSError, ValueError, json.JSONDecodeError):
         bridge.report_refusal()
         return
-    sequence, mailbox = bridge.submit(encoded)
+    sequence, mailbox = bridge.submit(encoded, chunks)
     client.settimeout(FIRST_REPLY_TIMEOUT_SECONDS)
     remaining = None
     streaming = False
@@ -704,7 +726,6 @@ def shutdown_duplex(stream):
 def serve_duplex_client(client, bridge, sequence, mailbox, handshake):
     expected_bytes = {
         HTTP_SWITCHING_PROTOCOLS: STATUS_BYTES + LENGTH_BYTES + WEBSOCKET_ACCEPT_BYTES,
-        HTTP_OK: STATUS_BYTES + LENGTH_BYTES,
     }.get(struct.unpack(">H", handshake[:STATUS_BYTES])[0])
     if len(handshake) != expected_bytes:
         raise ValueError("invalid duplex handshake")
@@ -780,6 +801,7 @@ def websocket_accept(headers):
 class ModelHttpHandler(BaseHTTPRequestHandler):
     protocol_version = HTTP_PROTOCOL
     registry = None
+    google = False
 
     def do_GET(self):
         self.handle_model("GET")
@@ -795,9 +817,8 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 or REGISTRY_HOST_PATTERN.fullmatch(host) is None:
             self.send_error(HTTP_FORBIDDEN)
             return
-        if host in ANTIGRAVITY_HOSTS and os.path.exists(ANTIGRAVITY_PROGRAM_PATH):
-            self.pass_through(host)
-            return
+        opened = GoogleHttpHandler if host in ANTIGRAVITY_HOSTS \
+            and os.path.exists(ANTIGRAVITY_PROGRAM_PATH) else RegistryHttpHandler
         try:
             context = REGISTRY_CERTIFICATES.context(host)
         except (OSError, subprocess.SubprocessError) as error:
@@ -810,32 +831,9 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             self.wfile.flush()
             self.connection.settimeout(GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
             with context.wrap_socket(self.connection, server_side=True) as tunnel:
-                RegistryHttpHandler(host, tunnel, self.client_address, self.server)
+                opened(host, tunnel, self.client_address, self.server)
         except OSError as error:
             log_refusal(REFUSAL_ROUTE_REGISTRY, error)
-
-    def pass_through(self, host):
-        self.response_started = False
-        payload = json.dumps({
-            "account_id": "", "url": f"https://{host}/", "method": "CONNECT",
-            "body": [], "headers": [],
-        }, separators=(",", ":")).encode()
-        try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
-                channel.settimeout(FIRST_REPLY_TIMEOUT_SECONDS)
-                channel.connect(SOCKET_PATH)
-                write_message(channel, payload)
-                reply = read_message_while_connected(channel, self.connection)
-                if reply != struct.pack(">HI", HTTP_OK, WEBSOCKET_LENGTH):
-                    raise ValueError("tunnel refused")
-                channel.settimeout(GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
-                self.send_response_only(HTTP_OK)
-                self.end_headers()
-                self.forward_duplex(channel)
-        except (OSError, ValueError) as error:
-            log_refusal(REFUSAL_ROUTE_TUNNEL, error)
-            if not self.response_started:
-                self.send_error(HTTP_FORBIDDEN)
 
     def handle_model(self, method):
         self.response_started = False
@@ -873,9 +871,16 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                                or any(value != FEDRAMP_TRUE for value in fedramp_values)):
             self.send_error(HTTP_BAD_REQUEST)
             return
-        package_request = self.registry is not None \
+        package_request = (self.registry is not None and not self.google) \
             or (len(parts) == 4 and parts[1:3] == ["package", PACKAGE_HOST])
-        if self.registry is not None:
+        if self.google:
+            if websocket or not self.path.startswith("/") or self.headers.get_all("host") not in (
+                    [self.registry], [f"{self.registry}:{HTTPS_DEFAULT_PORT}"]):
+                self.send_error(HTTP_FORBIDDEN)
+                return
+            upstream = f"https://{self.registry}{self.path}"
+            account_id = ""
+        elif self.registry is not None:
             if method != "GET" or websocket or not self.path.startswith("/"):
                 self.send_error(HTTP_BAD_REQUEST)
                 return
@@ -921,25 +926,36 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             self.send_error(HTTP_BAD_REQUEST)
             return
         size = int(length) if length is not None else 0
-        if size > MAX_BODY or self.headers.get("transfer-encoding") is not None \
-                or (websocket and size != 0):
+        if self.headers.get("transfer-encoding") is not None or (websocket and size != 0):
             self.send_error(HTTP_REQUEST_TOO_LARGE)
             return
-        body = self.rfile.read(size)
-        if len(body) != size:
-            self.send_error(HTTP_BAD_REQUEST)
-            return
+        oversized = size > MAX_BODY
+        if oversized:
+            unread = size
+            while unread and (discarded := self.rfile.read(min(unread, BODY_CHUNK_BYTES))):
+                unread -= len(discarded)
+            body = b""
+        else:
+            body = self.rfile.read(size)
+            if len(body) != size:
+                self.send_error(HTTP_BAD_REQUEST)
+                return
+        staged = size if size > MAX_INLINE_BODY else 0
         headers = [(name.lower(), value) for name, value in self.headers.items()
-                   if self.registry is None and (
+                   if (self.google and name.lower() in GOOGLE_HEADERS)
+                   or (self.registry is None and (
                        name.lower() in FORWARDED_HEADERS
-                       or (websocket and name.lower() in WEBSOCKET_HEADERS))]
-        payload = json.dumps({
+                       or (websocket and name.lower() in WEBSOCKET_HEADERS)))]
+        request = {
             "account_id": account_id,
             "url": upstream,
             "method": method,
-            "body": list(body),
+            "body": [] if staged else list(body),
             "headers": headers,
-        }, separators=(",", ":")).encode()
+        }
+        if staged:
+            request["staged"] = staged
+        payload = json.dumps(request, separators=(",", ":")).encode()
         if len(payload) > MAX_PAYLOAD:
             self.send_error(HTTP_REQUEST_TOO_LARGE)
             return
@@ -947,7 +963,17 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             channel.settimeout(FIRST_REPLY_TIMEOUT_SECONDS)
             channel.connect(SOCKET_PATH)
             write_message(channel, payload)
+            if staged and not oversized:
+                channel.sendall(body)
             reply = read_message_while_connected(channel, self.connection)
+            if oversized:
+                self.send_response(HTTP_REQUEST_TOO_LARGE)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(REQUEST_TOO_LARGE_BODY)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(REQUEST_TOO_LARGE_BODY)
+                return
             channel.settimeout(GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
             if len(reply) < STATUS_BYTES + LENGTH_BYTES:
                 raise ValueError("invalid egress response")
@@ -966,7 +992,8 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             if (not streaming and (remaining > MAX_RESPONSE_BODY or len(content) > remaining)) \
                     or (streaming and content):
                 raise ValueError("invalid egress response length")
-            routing_response = (not package_request and parts[1] == CHATGPT_ROUTE
+            routing_response = (self.registry is None and not package_request
+                                and parts[1] == CHATGPT_ROUTE
                                 and parts[3] == CHATGPT_ROUTING_PATH and status == 200)
             if routing_response:
                 payload = bytearray(content)
@@ -1005,7 +1032,8 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                     self.send_header("Content-Length", str(remaining))
             content_type = "application/octet-stream" if package_request else (
                 "text/event-stream" if event_stream or is_stream_request(body) else "application/json")
-            if self.registry is not None and REGISTRY_INDEX_SEGMENT in target.path:
+            if package_request and self.registry is not None \
+                    and REGISTRY_INDEX_SEGMENT in target.path:
                 content_type = "text/html"
             self.send_header("Content-Type", content_type)
             self.send_header("Connection", "close")
@@ -1111,6 +1139,10 @@ class RegistryHttpHandler(ModelHttpHandler):
             REGISTRY_SLOTS.release()
 
 
+class GoogleHttpHandler(RegistryHttpHandler):
+    google = True
+
+
 def serve():
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.set_alpn_protocols([HTTP_PROTOCOL.lower()])
@@ -1198,8 +1230,8 @@ def serve_vsock():
 def request():
     if len(sys.argv) != 5 or sys.argv[3] not in ("GET", "POST"):
         return 2
-    body = b"" if sys.argv[3] == "GET" else sys.stdin.buffer.read(MAX_BODY + 1)
-    if len(body) > MAX_BODY:
+    body = b"" if sys.argv[3] == "GET" else sys.stdin.buffer.read(MAX_INLINE_BODY + 1)
+    if len(body) > MAX_INLINE_BODY:
         return 2
     payload = json.dumps({
         "account_id": sys.argv[2],

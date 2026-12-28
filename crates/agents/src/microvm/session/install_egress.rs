@@ -187,7 +187,7 @@ async fn relay_install_requests(peer: &Arc<InstallPeer>) -> Result<()> {
                 flows.insert(request_id, Arc::clone(&flow));
                 let request_peer = Arc::clone(peer);
                 requests.spawn(async move {
-                    (request_id, accept_egress(&request_peer, frame, &flow).await)
+                    (request_id, accept_egress(&request_peer, frame, StagedBody::default(), &flow).await)
                 });
             }
         }

@@ -77,7 +77,7 @@ let
     }
     export AGY_CLI_DISABLE_AUTO_UPDATE=true
     export HOME=/run/gitvane/antigravity-home
-    export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+    export SSL_CERT_FILE=/run/gitvane/egress-ca.pem
     export HTTPS_PROXY=http://127.0.0.1:43175
     umask 077
     state="$HOME/.gemini/antigravity-cli"

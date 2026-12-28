@@ -75,7 +75,10 @@ impl SessionInner {
         decision: GatewayEgressDecision,
         flow: &EgressFlow,
     ) -> Result<bool> {
-        let denied = matches!(decision.verdict, GatewayEgressVerdict::Denied(_));
+        let denied = matches!(
+            decision.verdict,
+            GatewayEgressVerdict::Denied(reason) if reason.decides_the_run()
+        );
         let reserved = tokio::time::timeout(EGRESS_EVENT_TIMEOUT, self.event_tx.reserve()).await;
         let _guard = lock(&self.event_lock, &self.description.session_id)?;
         if self.stopping.load(Ordering::Acquire) {
@@ -206,6 +209,7 @@ pub(super) async fn monitor(
     let mut requests = tokio::task::JoinSet::new();
     let mut refusals = tokio::task::JoinSet::new();
     let mut uploads = tokio::task::JoinSet::new();
+    let mut staged_body = StagedBody::default();
     let mut retired_upgrades = VecDeque::new();
     let mut egress_flows: BTreeMap<u64, Arc<EgressFlow>> = BTreeMap::new();
     let mut worktree_scans = tokio::task::JoinSet::new();
@@ -310,25 +314,32 @@ pub(super) async fn monitor(
                                 requests.len(),
                                 &mut egress_decision_slots,
                             ));
-                        if validation.is_ok() && matches!(frame.payload().first(), Some(&EGRESS_CREDIT) | Some(&EGRESS_CANCEL) | Some(&EGRESS_DUPLEX_DATA)) {
+                        if validation.is_ok() && frame.payload().first() == Some(&EGRESS_BODY) {
+                            staged_body.append(&frame.payload()[EGRESS_OPCODE_BYTES..]);
+                            validation
+                        } else if validation.is_ok() && matches!(frame.payload().first(), Some(&EGRESS_CREDIT) | Some(&EGRESS_CANCEL) | Some(&EGRESS_DUPLEX_DATA)) {
                             accept_egress_control(&inner, &mut egress_flows, &retired_upgrades, &mut uploads, frame.payload())
                         } else if validation.is_ok()
                             && egress_flows.len() < MAX_PENDING_EGRESS_REQUESTS
                             && let Some(decision_slot) = egress_decision_slots.pop()
                         {
                             let request_id = frame.sequence();
-                            let flow = match egress_initial_credit(frame.payload()) {
+                            let pending = egress_flows.values().map(|flow| flow.body_bytes).sum();
+                            let staged = std::mem::take(&mut staged_body).beside(pending);
+                            let mut flow = match egress_initial_credit(frame.payload()) {
                                 Ok(credits) => EgressFlow::new(credits, Some(decision_slot)),
                                 Err(_) => EgressFlow::new(EGRESS_ERROR_REPLY_CREDITS, Some(decision_slot)),
                             };
+                            flow.body_bytes = staged.len();
                             let flow = Arc::new(flow);
                             egress_flows.insert(request_id, Arc::clone(&flow));
                             let request_inner = Arc::clone(&inner);
                             requests.spawn(async move {
-                                (request_id, accept_egress(&request_inner, frame, &flow).await)
+                                (request_id, accept_egress(&request_inner, frame, staged, &flow).await)
                             });
                             validation
                         } else if validation.is_ok() {
+                            staged_body = StagedBody::default();
                             if let Err(error) = inner.emit_flow_limit() {
                                 if let Err(event_error) = inner.emit_socket_stalled() {
                                     break Err(error.with_cleanup(event_error));

@@ -58,7 +58,7 @@ pub const ABOUT_ROW_MODEL_CODEX: About = [
 ];
 pub const ABOUT_ROW_MODEL_ANTIGRAVITY: About = [
     "Agents run Antigravity with your Google account and its plan, only in a microVM.",
-    "Connecting downloads about 130 MB from Google and signs an account in. Its runs can reach all of Google's services, not only the model.",
+    "Connecting downloads about 130 MB from Google and signs an account in. Its runs reach only the Google addresses the program needs.",
     "No account is connected until you connect one.",
 ];
 pub const ABOUT_ROW_MODEL_ADD_KEY: About = [

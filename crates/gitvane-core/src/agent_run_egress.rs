@@ -6,14 +6,14 @@ use agents::microvm::session::{
 use providers::egress::{
     AllowedHost, CredentialAttachment, EGRESS_FIRST_REPLY_TIMEOUT, EgressBody, EgressDecision,
     EgressExchange, EgressExchangeContext, EgressMethod, EgressPolicy, EgressRefusal,
-    EgressRequest, EgressResponse, EgressService, Gateway, GatewayCapability,
+    EgressRequest, EgressResponse, EgressService, Gateway, GatewayCapability, GoogleAccountSlot,
     HostScopedCredentials, HttpTransport, NoCredentials, PinnedHttpsTransport, ProfileCredentials,
-    Resolver, SystemResolver, model_host_methods,
+    Resolver, SystemResolver,
 };
 use providers::model_keys::{OsModelKeychain, model_price};
 use providers::model_spend::RunSpendMeter;
 use providers::subscription_auth::{
-    GuestCodexRefresh, begin_guest_codex_refresh, settle_guest_codex_refresh,
+    GuestCodexRefresh, SubscriptionSource, begin_guest_codex_refresh, settle_guest_codex_refresh,
     settle_guest_codex_refresh_stream,
 };
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
@@ -27,6 +27,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use store::antigravity::antigravity_sign_in_subject;
 use tokio::sync::OnceCell;
 use workspace_runtime::agent_run_credential::InjectedCredentials;
 use workspace_runtime::flow_spending::flow_limit_for_run;
@@ -67,7 +68,7 @@ struct ConfiguredEgress {
 
 enum EgressAccount<'a> {
     Registered(Option<&'a AccountId>),
-    Injected(AccountToolKind, &'a AccountId),
+    Injected(AccountToolKind, &'a AccountId, Vec<u8>),
 }
 
 struct SessionEgress {
@@ -83,7 +84,7 @@ pub struct ProviderSessionGateway {
     profile_store: Option<Arc<store::SqlStore>>,
     profile_root: Option<PathBuf>,
     injected_credentials: InjectedCredentials,
-    antigravity_sign_in: bool,
+    antigravity_sign_in: Option<GoogleAccountSlot>,
     direct_account: Option<AccountId>,
     resolver: Arc<dyn Resolver + Send + Sync>,
     transport: Arc<dyn HttpTransport>,
@@ -139,7 +140,7 @@ impl ProviderSessionGateway {
             profile_store: None,
             profile_root: None,
             injected_credentials: InjectedCredentials::default(),
-            antigravity_sign_in: false,
+            antigravity_sign_in: None,
             direct_account: None,
             resolver,
             transport,
@@ -168,8 +169,8 @@ impl ProviderSessionGateway {
         Ok((account, policy, credentials))
     }
 
-    pub fn for_antigravity_sign_in(mut self) -> Self {
-        self.antigravity_sign_in = true;
+    pub fn for_antigravity_sign_in(mut self, subject: GoogleAccountSlot) -> Self {
+        self.antigravity_sign_in = Some(subject);
         self
     }
 
@@ -292,7 +293,10 @@ impl SessionGateway for ProviderSessionGateway {
     fn bind_run(&self, session: &MicroVmSessionId, run_id: AgentRunId) -> Result<()> {
         let injected = match (&self.profile_store, self.injected_credentials.egress(run_id)?) {
             (Some(store), Some((tool, account))) => {
-                Some(self.configured_egress(store, EgressAccount::Injected(tool, &account))?)
+                let profile = self.injected_credentials.get(run_id)?.ok_or_else(denied)?;
+                let payload = profile.subscription_payload().to_vec();
+                let injected = EgressAccount::Injected(tool, &account, payload);
+                Some(self.configured_egress(store, injected)?)
             }
             (None, Some(_)) => return Err(denied()),
             (_, None) => None,
@@ -377,8 +381,10 @@ impl SessionGateway for ProviderSessionGateway {
         };
         let mut policy_hosts = if approved { allowed } else { Vec::new() };
         for host in &model_hosts {
-            policy_hosts
-                .push(AllowedHost::new(host, model_host_methods(host)).map_err(|_| unavailable())?);
+            policy_hosts.push(
+                AllowedHost::new(host, vec![EgressMethod::Get, EgressMethod::Post])
+                    .map_err(|_| unavailable())?,
+            );
         }
         record.egress = Arc::new(SessionEgress {
             service: EgressService::new(EgressPolicy::new(policy_hosts)),
@@ -417,7 +423,7 @@ impl SessionGateway for ProviderSessionGateway {
     ) -> GatewayFuture<'_> {
         Box::pin(async move {
             let host = event_host(&request.url)?;
-            let refresh = request.url == CODEX_REFRESH_URL;
+            let refresh = is_codex_refresh(&request.url);
             let deadline = tokio::time::Instant::now() + EGRESS_FIRST_REPLY_TIMEOUT;
             let result = tokio::time::timeout(
                 EGRESS_FIRST_REPLY_TIMEOUT + EGRESS_GATEWAY_REPLY_GRACE,
@@ -553,20 +559,40 @@ impl ProviderSessionGateway {
                     &registry,
                     account_id,
                 )?;
-                if let Some(account) = account_id.filter(|_| self.antigravity_sign_in) {
+                if let Some(account) = selected
+                    && let AccountCredentialReference::SubscriptionProfile = &account.credential
+                    && let Some(root) = &self.profile_root
+                {
+                    let directory = root.join(account.directory_name());
+                    if account.tool == AccountToolKind::Antigravity {
+                        credentials.hold_google_account(antigravity_sign_in_subject(&directory)?);
+                    } else {
+                        credentials.hold_subscription(
+                            &account.id,
+                            SubscriptionSource::Profile {
+                                tool: account.tool,
+                                profile_root: root.clone(),
+                                directory,
+                            },
+                        );
+                    }
+                }
+                if let Some((account, slot)) = account_id.zip(self.antigravity_sign_in.as_ref()) {
                     credentials.allow_antigravity_sign_in(&mut policy, account)?;
+                    credentials.learn_google_account(Arc::clone(slot));
                 }
                 (refresh_profile, key_run, (policy, credentials))
             }
-            EgressAccount::Injected(tool, account_id) => (
-                None,
-                None,
-                ProfileCredentials::from_injected_subscription(
+            EgressAccount::Injected(tool, account_id, bytes) => {
+                let (policy, mut credentials) = ProfileCredentials::from_injected_subscription(
                     &profiles.profiles,
                     tool,
                     account_id,
-                )?,
-            ),
+                )?;
+                credentials
+                    .hold_subscription(account_id, SubscriptionSource::Payload { tool, bytes });
+                (None, None, (policy, credentials))
+            }
         };
         let policy = match network {
             AgentNetworkPolicy::Off => EgressPolicy::new(Vec::new()),
@@ -625,7 +651,6 @@ impl ProviderSessionGateway {
         let method = match request.method {
             GatewayEgressMethod::Get => EgressMethod::Get,
             GatewayEgressMethod::Post => EgressMethod::Post,
-            GatewayEgressMethod::Connect => EgressMethod::Connect,
         };
         let (mut egress, refresh_profile, run_id, key_run) = {
             let sessions = self.sessions.lock().map_err(|_| denied())?;
@@ -669,7 +694,7 @@ impl ProviderSessionGateway {
                 response: Err(denied()),
             });
         }
-        let pending_refresh = if request.url == CODEX_REFRESH_URL {
+        let pending_refresh = if is_codex_refresh(&request.url) {
             if let Some(run_id) = run_id
                 && self.run_injected(run_id).await?
             {
@@ -862,6 +887,10 @@ fn host_pattern_matches(pattern: &str, host: &str) -> bool {
     }
 }
 
+fn is_codex_refresh(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|url| url.as_str() == CODEX_REFRESH_URL)
+}
+
 fn event_host(raw: &str) -> Result<EgressHost> {
     let host = match url::Url::parse(raw) {
         Ok(url) => match url.host_str() {
@@ -881,11 +910,15 @@ fn deny_reason(reason: EgressRefusal) -> EgressDenyReason {
         EgressRefusal::ResolutionChanged => EgressDenyReason::ResolutionChanged,
         EgressRefusal::ResolutionTimedOut => EgressDenyReason::ResolutionTimedOut,
         EgressRefusal::CredentialUnavailable => EgressDenyReason::CredentialUnavailable,
+        EgressRefusal::PathNotAllowed => EgressDenyReason::PathNotAllowed,
+        EgressRefusal::ForeignCredential => EgressDenyReason::ForeignCredential,
         EgressRefusal::WrongSession
         | EgressRefusal::WrongNonce
         | EgressRefusal::InvalidRequest
         | EgressRefusal::Revoked
         | EgressRefusal::WrongCapability => EgressDenyReason::InvalidRequest,
+        EgressRefusal::RequestTooLarge => EgressDenyReason::RequestTooLarge,
+        EgressRefusal::IdentityUnverified => EgressDenyReason::IdentityUnverified,
     }
 }
 

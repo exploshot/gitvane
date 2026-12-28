@@ -359,6 +359,10 @@ pub struct SelectedCliProfile {
 }
 
 impl SelectedCliProfile {
+    pub fn subscription_payload(&self) -> &[u8] {
+        &self.payload
+    }
+
     pub fn with_account_disk(disks: AntigravityDisks) -> Self {
         Self { cli: ANTIGRAVITY_CLI.to_owned(), payload: Vec::new(), antigravity: Some(disks) }
     }

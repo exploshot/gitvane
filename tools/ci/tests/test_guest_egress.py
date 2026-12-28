@@ -26,8 +26,10 @@ SOCKET_TIMEOUT_SECONDS = 0.05
 ROUTING_DEADLINE_SECONDS = 1
 HTTP_FIXTURE_DEADLINE_SECONDS = 5
 HTTP_OK = 200
-ANTIGRAVITY_HOST_COUNT = 6
+ANTIGRAVITY_HOST_COUNT = 7
 LARGE_REPLY_BYTES = 128 * 1024
+LARGE_REQUEST_BYTES = 3 * 1024 * 1024 + 7
+EGRESS_CONTENT_OFFSET = module.HEADER_BYTES
 HOST_SEND_BUFFER_BYTES = 4096
 SELECTED_CHATGPT_ACCOUNT = 'acct-subscription'
 UNRELATED_CHATGPT_ACCOUNT = 'acct-unrelated'
@@ -166,6 +168,95 @@ class GuestEgressTests(unittest.TestCase):
             self.assertEqual(listener.accept.call_count, 3)
             first_peer.close()
 
+    def post_to_model(self, body, status, reply):
+        received = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        request = json.loads(module.read_message(connection))
+                        staged = request.get('staged', 0)
+                        raw = module.exact(connection, staged) if staged <= module.MAX_BODY else b''
+                        received.append((request, raw))
+                        module.write_message(connection, struct.pack('>HI', status, len(reply)) + reply)
+
+                host = threading.Thread(target=answer)
+                http_worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                http_worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path):
+                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                            timeout=HTTP_FIXTURE_DEADLINE_SECONDS)
+                        client.request('POST', '/anthropic/00000000-0000-4000-8000-000000000001/v1/messages', body=body)
+                        response = client.getresponse()
+                        result = response.status, response.read()
+                        client.close()
+                finally:
+                    server.shutdown()
+                    http_worker.join(1)
+                    host.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+        return result, received[0]
+
+    def test_a_long_session_passes_the_model_path_beside_its_header(self):
+        body = b'a' * LARGE_REQUEST_BYTES
+        result, (request, raw) = self.post_to_model(body, HTTP_OK, b'{}')
+        self.assertEqual(result, (HTTP_OK, b'{}'))
+        self.assertEqual((request['body'], request['staged']), ([], len(body)))
+        self.assertEqual(raw, body)
+
+    def test_a_request_above_the_bound_is_refused_with_a_reason(self):
+        size = module.MAX_BODY + 1
+        (status, reply), (request, raw) = self.post_to_model(b'a' * size, 403, b'')
+        self.assertEqual(status, module.HTTP_REQUEST_TOO_LARGE)
+        self.assertIn('32 MiB', json.loads(reply)['error']['message'])
+        self.assertEqual((request['staged'], raw), (size, b''))
+
+    def staged_frames(self, staged, body):
+        frames = []
+        client, service = socket.socketpair()
+        host, remote = socket.socketpair()
+        with client, host, remote:
+            remote.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
+            bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+            slots = threading.BoundedSemaphore(1)
+            slots.acquire()
+            worker = threading.Thread(target=module.serve_local_client,
+                                      args=(service, bridge, slots))
+            worker.start()
+            module.write_message(client, json.dumps({
+                'account_id': 'account', 'url': 'https://api.anthropic.com/v1/messages',
+                'method': 'POST', 'body': [], 'headers': [], 'staged': staged}).encode())
+            client.sendall(body)
+            while not frames or frames[-1][1] != module.EGRESS_REQUEST:
+                frame = module.read_message(remote)
+                sequence = struct.unpack('>Q', frame[66:EGRESS_CONTENT_OFFSET])[0]
+                frames.append((sequence, frame[EGRESS_CONTENT_OFFSET],
+                               frame[EGRESS_CONTENT_OFFSET + 1:]))
+            client.close()
+            worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+        return frames
+
+    def test_a_large_body_reaches_the_host_in_bounded_frames_before_its_request(self):
+        body = bytes(range(256)) * (LARGE_REQUEST_BYTES // 256)
+        frames = self.staged_frames(len(body), body)
+        chunks = frames[:-1]
+        self.assertEqual([frame[0] for frame in frames], list(range(1, len(frames) + 1)))
+        self.assertEqual({opcode for _, opcode, _ in chunks}, {module.EGRESS_BODY})
+        self.assertEqual(max(len(content) for _, _, content in chunks), module.BODY_CHUNK_BYTES)
+        self.assertEqual(b''.join(content for _, _, content in chunks), body)
+
+    def test_an_oversized_body_is_reported_to_the_host_without_its_bytes(self):
+        frames = self.staged_frames(module.MAX_BODY + 1, b'')
+        self.assertEqual([(opcode, len(content)) for _, opcode, content in frames[:-1]],
+                         [(module.EGRESS_BODY, 0)])
+
     def test_oversized_request_is_refused_without_failing_bridge(self):
         host, remote = socket.socketpair()
         with host, remote:
@@ -285,17 +376,19 @@ class GuestEgressTests(unittest.TestCase):
         self.assertEqual(forwarded[0]['headers'], [])
         self.assertEqual(forwarded[0]['account_id'], '')
 
-    def test_antigravity_tunnel_passes_only_pinned_hosts_of_its_own_guest(self):
+    def test_opened_google_hosts_forward_only_their_own_host_header(self):
+        body = b'{}'
         forwarded = []
-        inspected = []
 
-        def certificate(host):
-            inspected.append(host)
-            raise OSError(host)
+        def certificate(_host):
+            context = mock.Mock()
+            context.wrap_socket.side_effect = lambda connection, server_side: connection.dup()
+            return context
 
         with tempfile.TemporaryDirectory() as directory:
             path = str(Path(directory) / 'egress.sock')
             program = Path(directory) / 'antigravity'
+            program.touch()
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
                     module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
                 listener.bind(path)
@@ -305,15 +398,22 @@ class GuestEgressTests(unittest.TestCase):
                 def answer():
                     with listener.accept()[0] as connection:
                         forwarded.append(json.loads(module.read_message(connection)))
-                        module.write_message(connection, struct.pack('>HI', HTTP_OK,
-                                                                     module.WEBSOCKET_LENGTH))
+                        module.write_message(connection, struct.pack('>HI', HTTP_OK, len(body)) + body)
 
-                def connect(authority):
+                def post(host_header):
                     with socket.create_connection(server.server_address,
                                                   HTTP_FIXTURE_DEADLINE_SECONDS) as client, \
                             client.makefile('rb') as reader:
-                        client.sendall(f'CONNECT {authority} HTTP/1.1\r\n\r\n'.encode())
-                        return int(reader.readline().split()[1])
+                        client.sendall(b'CONNECT oauth2.googleapis.com:443 HTTP/1.1\r\n\r\n')
+                        self.assertEqual(int(reader.readline().split()[1]), HTTP_OK)
+                        self.assertEqual(reader.readline(), b'\r\n')
+                        client.sendall(f'POST /token HTTP/1.1\r\nHost: {host_header}\r\n'
+                                       'Content-Type: application/x-www-form-urlencoded\r\n'
+                                       'X-Goog-Api-Key: foreign\r\n'
+                                       'Content-Length: 3\r\n\r\na=b'.encode())
+                        response = http.client.HTTPResponse(client, method='POST')
+                        response.begin()
+                        return response.status
 
                 host = threading.Thread(target=answer)
                 worker = threading.Thread(target=server.serve_forever)
@@ -324,21 +424,18 @@ class GuestEgressTests(unittest.TestCase):
                             mock.patch.object(module, 'ANTIGRAVITY_PROGRAM_PATH', str(program)), \
                             mock.patch.object(module.REGISTRY_CERTIFICATES, 'context',
                                               side_effect=certificate):
-                        self.assertNotEqual(connect('oauth2.googleapis.com:443'), HTTP_OK)
-                        program.touch()
-                        self.assertEqual(connect('oauth2.googleapis.com:443'), HTTP_OK)
-                        self.assertNotEqual(connect('storage.googleapis.com:443'), HTTP_OK)
-                        for authority in ('oauth2.googleapis.com:80', '142.250.1.1:443'):
-                            with self.subTest(authority=authority):
-                                self.assertEqual(connect(authority), module.HTTP_FORBIDDEN)
+                        for wrong in ('storage.googleapis.com', 'oauth2.googleapis.com.example.test'):
+                            with self.subTest(host=wrong):
+                                self.assertEqual(post(wrong), module.HTTP_FORBIDDEN)
+                        self.assertEqual(post('oauth2.googleapis.com'), HTTP_OK)
                 finally:
                     server.shutdown()
                     worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
                     host.join(HTTP_FIXTURE_DEADLINE_SECONDS)
-        self.assertEqual(inspected, ['oauth2.googleapis.com', 'storage.googleapis.com'])
         self.assertEqual(forwarded, [{
-            'account_id': '', 'url': 'https://oauth2.googleapis.com/', 'method': 'CONNECT',
-            'body': [], 'headers': [],
+            'account_id': '', 'url': 'https://oauth2.googleapis.com/token', 'method': 'POST',
+            'body': list(b'a=b'),
+            'headers': [['content-type', 'application/x-www-form-urlencoded']],
         }])
 
     def test_antigravity_hosts_match_the_hosts_the_app_allows(self):

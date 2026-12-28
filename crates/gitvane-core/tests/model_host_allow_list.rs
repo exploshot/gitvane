@@ -1,5 +1,6 @@
 use agents::microvm::session::{
-    GatewayEgressMethod, GatewayEgressRequest, GatewayEgressVerdict, SessionGateway,
+    GatewayEgressMethod, GatewayEgressRequest, GatewayEgressVerdict, SelectedCliProfile,
+    SessionGateway,
 };
 use gitvane_core::agent_run_egress::ProviderSessionGateway;
 use providers::egress::{
@@ -9,10 +10,12 @@ use shared_errors::MicroVmSessionId;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
 };
+use shared_types::agent_runtime::AgentRunId;
 use shared_types::microvm::EgressDenyReason;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use store::AccountRegistryMutation;
+use workspace_runtime::agent_run_credential::InjectedCredentials;
 
 const SESSION: &str = "20852085208520852085208520852085";
 const REPOSITORY_ID: &str = "proj-2085-regression";
@@ -28,6 +31,7 @@ const AUTHORIZATION_HEADER: &str = "authorization";
 const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
 const GUEST_BEARER: &str = "Bearer guest-subscription-token";
 const GUEST_CHATGPT_ACCOUNT: &str = "acct-subscription";
+const GUEST_PROFILE: &str = r#"{"tokens":{"access_token":"guest-subscription-token"}}"#;
 const UPSTREAM_OK: u16 = 200;
 
 #[derive(Clone)]
@@ -103,15 +107,24 @@ async fn model_host_survives_a_non_empty_repository_agent_host_list() {
         )
         .expect("registered account");
     let transport = Arc::new(RecordingTransport::default());
+    let selected = AccountId::try_from(ACCOUNT_ID.to_owned()).expect("selected account");
+    let injected = InjectedCredentials::default();
+    let run_id = AgentRunId::generate().expect("run id");
+    let profile = SelectedCliProfile::new("codex".to_owned(), GUEST_PROFILE.as_bytes().to_vec())
+        .expect("profile");
+    injected
+        .insert_if_absent(run_id, profile, AccountToolKind::Codex, selected.clone())
+        .expect("injected run");
     let gateway = ProviderSessionGateway::configured_with_components(
         Arc::clone(&store),
         Arc::new(PublicResolver),
         transport.clone(),
-    );
+    )
+    .with_injected_credentials(injected);
     let session = MicroVmSessionId::try_from(SESSION.to_owned()).expect("session");
-    let selected = AccountId::try_from(ACCOUNT_ID.to_owned()).expect("selected account");
     let capability =
         gateway.issue(&session, &NONCE, EGRESS_REVISION, Some(&selected)).expect("capability");
+    gateway.bind_run(&session, run_id).expect("bound run");
     let agent_hosts = vec![AGENT_HOST.to_owned()];
     let before_switch = gateway
         .request(

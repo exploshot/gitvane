@@ -1045,6 +1045,7 @@ struct SessionSignals {
     records: Arc<Mutex<Vec<MicroVmRecord>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
     egress_replies: EgressReplies,
+    egress_send_delay: Arc<Mutex<Duration>>,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
     doorbell_reply: Arc<Mutex<Vec<u8>>>,
     blocked_guest_read: Arc<AtomicBool>,
@@ -1523,8 +1524,9 @@ impl SessionGateway for FakeGateway {
         request: GatewayEgressRequest,
     ) -> GatewayFuture<'_> {
         Box::pin(async move {
-            let allowed =
-                request.url == "https://allowed.example.test/" || request.url == LARGE_EGRESS_URL;
+            let allowed = request.url == "https://allowed.example.test/"
+                || request.url == LARGE_EGRESS_URL
+                || (request.url == UPLOAD_EGRESS_URL && request.body == vec![b'a'; UPLOAD_BYTES]);
             let host = if allowed { "allowed.example.test" } else { "denied.example.test" };
             let verdict = if allowed {
                 GatewayEgressVerdict::Allowed {
@@ -1693,6 +1695,7 @@ impl GuestTransport for FakeTransport {
 
     fn send(&self, frame: GuestFrame) -> Result<()> {
         if frame.channel() == GuestChannel::Egress {
+            std::thread::sleep(*self.egress_send_delay.lock().expect("egress send delay"));
             self.egress_replies
                 .lock()
                 .expect("egress replies")
@@ -3853,6 +3856,98 @@ async fn fake_vsock_egress_allow_and_deny_reach_run_stream() {
     } if host.as_str() == "denied.example.test"));
     session.stop(STOP_GRACE).await.expect("stop");
 }
+
+#[tokio::test]
+async fn a_staged_body_reaches_the_gateway_and_an_oversized_one_is_refused_without_ending_the_run()
+{
+    let request = || {
+        egress_request_with_credit(
+            UPLOAD_EGRESS_URL,
+            b"fake capability",
+            TEST_EGRESS_MAILBOX_CREDITS,
+        )
+    };
+    let mut payloads: Vec<Vec<u8>> = vec![b'a'; UPLOAD_BYTES]
+        .chunks(UPLOAD_CHUNK_BYTES)
+        .map(|chunk| [&[EGRESS_BODY_OPCODE][..], chunk].concat())
+        .collect();
+    payloads.push(request());
+    payloads.push(vec![EGRESS_BODY_OPCODE]);
+    payloads.push(request());
+    payloads.push(egress_request_with_credit(
+        "https://allowed.example.test/",
+        b"fake capability",
+        TEST_EGRESS_MAILBOX_CREDITS,
+    ));
+    let fixture = Fixture::new_with_egress_payloads(payloads);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let mut decisions = Vec::new();
+    for _ in 0..3 {
+        decisions.push(
+            tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("deadline")
+                .expect("event"),
+        );
+    }
+    let too_large = decisions
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                SessionEvent::EgressDenied { reason: EgressDenyReason::RequestTooLarge, .. }
+            )
+        })
+        .count();
+    let allowed = decisions
+        .iter()
+        .filter(|event| matches!(event, SessionEvent::EgressAllowed { .. }))
+        .count();
+    assert_eq!((too_large, allowed), (1, 2), "{decisions:?}");
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn a_busy_guest_keeps_its_package_downloads() {
+    const DOWNLOADS: usize = 8;
+    const WRITE_PAUSE: Duration = Duration::from_millis(250);
+    const EVERY_WRITE_DEADLINE: Duration = Duration::from_secs(10);
+    let payloads = (0..DOWNLOADS)
+        .map(|_| {
+            egress_request_with_credit(
+                "https://allowed.example.test/",
+                b"fake capability",
+                TEST_EGRESS_MAILBOX_CREDITS,
+            )
+        })
+        .collect();
+    let fixture = Fixture::new_with_egress_payloads(payloads);
+    *fixture.signals.egress_send_delay.lock().expect("egress send delay") = WRITE_PAUSE;
+    let replies = Arc::clone(&fixture.signals.egress_replies);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    for _ in 0..DOWNLOADS {
+        let event = tokio::time::timeout(EVERY_WRITE_DEADLINE, events.recv())
+            .await
+            .expect("deadline")
+            .expect("event");
+        assert!(matches!(event, SessionEvent::EgressAllowed { .. }), "{event:?}");
+    }
+    tokio::time::timeout(EVERY_WRITE_DEADLINE, async {
+        while replies.lock().expect("egress replies").len() < DOWNLOADS {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("every download answered");
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+const UPLOAD_EGRESS_URL: &str = "https://upload.example.test/";
+const UPLOAD_BYTES: usize = 1024 * 1024;
+const UPLOAD_CHUNK_BYTES: usize = 32 * 1024;
+const EGRESS_BODY_OPCODE: u8 = 4;
 
 fn egress_json_with_credit(json: Vec<u8>, credit: u32) -> Vec<u8> {
     let mut payload = vec![0];

@@ -10,6 +10,7 @@ use agents::microvm::backend::{
 use agents::microvm::session::GuestTaskResult;
 use agents::{GuestTask, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile};
 pub use providers::antigravity::{ANTIGRAVITY_ACCESS_URL, ANTIGRAVITY_TERMS_URL};
+use providers::egress::GoogleAccountSlot;
 use serde::Serialize;
 use shared_errors::{
     AgentToolingRejection, Error, HostProgramKind, MicroVmRefusal, MicroVmStage, Result,
@@ -387,7 +388,8 @@ impl SignIn {
         announce: impl Fn(SignInNotice) -> Result<()>,
     ) -> Result<bool> {
         announce(SignInNotice::Step(SignInStep::VirtualMachine))?;
-        let Some(mut session) = self.open(&mut controls.cancel).await? else {
+        let subject = GoogleAccountSlot::default();
+        let Some(mut session) = self.open(&mut controls.cancel, &subject).await? else {
             return Ok(false);
         };
         announce(SignInNotice::Step(SignInStep::Address))?;
@@ -397,7 +399,7 @@ impl SignIn {
         if !keep_first(login, stopped)? {
             return Ok(false);
         }
-        let Some(session) = self.open(&mut controls.cancel).await? else {
+        let Some(session) = self.open(&mut controls.cancel, &subject).await? else {
             return Ok(false);
         };
         let status = tokio::select! {
@@ -419,17 +421,23 @@ impl SignIn {
         if !keep_first(checked, stopped)? || *controls.cancel.borrow() {
             return Ok(false);
         }
-        self.disk.record_sign_in()?;
+        let subject = subject.lock().map_err(|_| Error::ModelProviderLoginFailed)?.clone();
+        self.disk.record_sign_in(&subject.ok_or(Error::ModelProviderLoginFailed)?)?;
         Ok(true)
     }
 
-    async fn open(&self, cancel: &mut watch::Receiver<bool>) -> Result<Option<AccountSession>> {
+    async fn open(
+        &self,
+        cancel: &mut watch::Receiver<bool>,
+        subject: &GoogleAccountSlot,
+    ) -> Result<Option<AccountSession>> {
         let start = open_session(
             Arc::clone(&self.store),
             self.data_dir.clone(),
             self.account.clone(),
             self.launcher.clone(),
             Arc::clone(&self.disk),
+            Arc::clone(subject),
         );
         started_in_time(cancel, start, |late: AccountSession| async move {
             if let Err(error) = late.finish(false).await {
@@ -446,6 +454,7 @@ async fn open_session(
     account: AccountId,
     launcher: GuestLayerDisk,
     disk: Arc<AntigravityAccountDisk>,
+    subject: GoogleAccountSlot,
 ) -> Result<AccountSession> {
     let resources = discover_packaged_resource_directory()?
         .ok_or_else(|| refused(MicroVmRefusal::MissingGuestImage))?;
@@ -455,8 +464,9 @@ async fn open_session(
     })
     .await
     .map_err(|_| Error::ModelProviderLoginFailed)??;
-    let gateway =
-        Arc::new(ProviderSessionGateway::configured(Arc::clone(&store)).for_antigravity_sign_in());
+    let gateway = Arc::new(
+        ProviderSessionGateway::configured(Arc::clone(&store)).for_antigravity_sign_in(subject),
+    );
     bundle.open_account_session(store, gateway, account, launcher, disks).await
 }
 

@@ -503,9 +503,15 @@ pub const AGENT_RUN_EGRESS_SOCKET_STALLED: &str = "Socket stalled";
 pub const AGENT_RUN_EGRESS_RESOLUTION_TIMED_OUT: &str = "Resolution timed out";
 pub const AGENT_RUN_EGRESS_ADDRESS_FORBIDDEN: &str = "Address forbidden";
 pub const AGENT_RUN_EGRESS_INVALID_REQUEST: &str = "Invalid request";
+pub const AGENT_RUN_EGRESS_REQUEST_TOO_LARGE: &str = "Request over 32 MiB";
+pub const AGENT_RUN_EGRESS_IDENTITY_UNVERIFIED: &str = "Google account of a token not checked";
 pub const AGENT_RUN_EGRESS_REDIRECT_NOT_ALLOWED: &str = "Redirect not allowed";
 pub const AGENT_RUN_EGRESS_RESOLUTION_CHANGED: &str = "Resolution changed";
 pub const AGENT_RUN_EGRESS_CREDENTIAL_UNAVAILABLE: &str = "Credential unavailable";
+pub const AGENT_RUN_EGRESS_PATH_NOT_ALLOWED: &str =
+    "Address path not allowed. A newer agent program may need a newer GitVane";
+pub const AGENT_RUN_EGRESS_FOREIGN_CREDENTIAL: &str =
+    "A key or token of another account was refused";
 pub const AGENT_RUN_EGRESS_TRANSPORT_FAILED: &str = "Transport failed";
 
 pub const AGENT_RUN_ATTENTION_GROUP: &str = "agent-run-attention";

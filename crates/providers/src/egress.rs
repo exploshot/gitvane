@@ -4,7 +4,7 @@ use std::net::ToSocketAddrs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::{
-    Arc, OnceLock,
+    Arc, Mutex, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -19,7 +19,6 @@ use reqwest::{
     header::{AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION},
     redirect::Policy,
 };
-use rustls::server::Acceptor;
 use serde::Deserialize;
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::account_registry::{
@@ -35,42 +34,47 @@ use crate::contract::auth::{
     OsApiCredentialStore,
 };
 use crate::contract::identity::{AccountId, AccountScope, ProviderInstance};
+use crate::egress_routes::path_refused;
 use crate::model_keys::{ModelKeychain, ModelSecret, OsModelKeychain};
 use crate::model_spend::{RunSpendMeter, SpendReservation};
 use crate::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
+use crate::subscription_auth::SubscriptionSource;
 use crate::transport::origin::InstanceOrigin;
 
 const NONCE_BYTES: usize = 32;
 pub const MAX_EGRESS_EVENTS: usize = 256;
 const HTTPS_PORT: u16 = shared_types::microvm::EGRESS_HTTPS_PORT;
 const MAX_REDIRECTS: usize = 5;
-pub const MAX_EGRESS_BODY_BYTES: usize = 512 * 1024;
+pub use shared_types::microvm::MAX_EGRESS_BODY_BYTES;
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
-const MAX_REQUEST_BODY_BYTES: usize = MAX_EGRESS_BODY_BYTES;
 const MODEL_OPENAI_HOST: &str = "api.openai.com";
 const MODEL_ANTHROPIC_HOST: &str = "api.anthropic.com";
 const MODEL_CHATGPT_HOST: &str = "chatgpt.com";
 const MODEL_CHATGPT_GOV_HOST: &str = "gov.chatgpt.com";
-const ANTIGRAVITY_RUN_HOSTS: [&str; 5] = [
+const ANTIGRAVITY_RUN_HOSTS: [&str; 6] = [
     "oauth2.googleapis.com",
     "daily-cloudcode-pa.googleapis.com",
     "cloudcode-pa.googleapis.com",
     "aicode.googleapis.com",
     "www.googleapis.com",
+    "businessaicode.googleapis.com",
 ];
 const ANTIGRAVITY_SIGN_IN_HOSTS: [&str; 1] = ["accounts.google.com"];
-const TUNNEL_STATUS: u16 = 200;
-const TUNNEL_PATH: &str = "/";
 const MODEL_CHATGPT_WORKSPACE_HOSTS: [&str; 2] = [MODEL_CHATGPT_HOST, MODEL_CHATGPT_GOV_HOST];
 const MODEL_CHATGPT_PATH: &str = "/backend-api/codex/";
 const CODEX_AUTH_HOST: &str = "auth.openai.com";
-const CODEX_AUTH_PATH: &str = "/oauth/token";
-const MODEL_CHATGPT_ROUTING_PATH: &str = "/backend-api/wham/accounts/check";
-const MODEL_CHATGPT_BUNDLE_PATH: &str = "/backend-api/wham/config/bundle";
 pub(crate) const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
 const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
 const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
 const ACCEPT_HEADER: &str = "accept";
+const CONTENT_TYPE_HEADER: &str = "content-type";
+const GOOGLE_CLIENT_HEADERS: [&str; 3] =
+    [CONTENT_TYPE_HEADER, "user-agent", "x-aicode-account-track"];
+const AUTHORIZATION_HEADER: &str = "authorization";
+const GOOGLE_IDENTITY_URL: &str = "https://www.googleapis.com/oauth2/v2/userinfo";
+const MAX_GOOGLE_IDENTITY_BYTES: usize = 64 * 1024;
+const MAX_REFUSED_TOKENS: usize = 16;
+const BEARER_SCHEME: &str = "Bearer ";
 pub(crate) const MESSAGES_RESOURCE: &str = "messages";
 const PAID_RESOURCES: [&str; 2] = ["responses", MESSAGES_RESOURCE];
 const FREE_RESOURCES: [&str; 2] = ["messages/count_tokens", "models"];
@@ -170,15 +174,6 @@ pub fn egress_timeout_contract() -> Result<EgressTimeoutContract> {
 pub enum EgressMethod {
     Get,
     Post,
-    Connect,
-}
-
-pub fn model_host_methods(host: &str) -> Vec<EgressMethod> {
-    if ANTIGRAVITY_RUN_HOSTS.contains(&host) || ANTIGRAVITY_SIGN_IN_HOSTS.contains(&host) {
-        vec![EgressMethod::Connect]
-    } else {
-        vec![EgressMethod::Get, EgressMethod::Post]
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -194,6 +189,10 @@ pub enum EgressRefusal {
     Revoked,
     WrongCapability,
     CredentialUnavailable,
+    PathNotAllowed,
+    ForeignCredential,
+    RequestTooLarge,
+    IdentityUnverified,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -323,9 +322,6 @@ impl HttpTransport for PinnedHttpsTransport {
         authorization: Option<(HeaderName, HeaderValue)>,
     ) -> HttpFuture<'a> {
         Box::pin(async move {
-            if request.method == EgressMethod::Connect {
-                return open_tunnel(destination).await;
-            }
             let timeouts = egress_timeout_contract()?;
             let websocket_key = websocket_request_key(request)?;
             let client = reqwest::Client::builder()
@@ -340,9 +336,10 @@ impl HttpTransport for PinnedHttpsTransport {
             let mut builder = match request.method {
                 EgressMethod::Get => client.get(&request.url),
                 EgressMethod::Post => client.post(&request.url).body(body.to_vec()),
-                EgressMethod::Connect => return Err(refused()),
             };
-            if request.method == EgressMethod::Post {
+            if request.method == EgressMethod::Post
+                && !request.headers.iter().any(|(name, _)| name == CONTENT_TYPE_HEADER)
+            {
                 builder = builder.header(CONTENT_TYPE, JSON_CONTENT_TYPE);
             }
             let has_authorization = authorization.is_some();
@@ -461,7 +458,7 @@ pub async fn receive_upstream_websocket(
         .await
         .map_err(|_| refused())?
         .map_err(|_| refused())?;
-    let (sender, receiver) = relay_duplex(upgraded, None)?;
+    let (sender, receiver) = relay_duplex(upgraded)?;
     Ok(HttpResponse {
         status: WEBSOCKET_STATUS,
         location: None,
@@ -469,68 +466,9 @@ pub async fn receive_upstream_websocket(
     })
 }
 
-async fn open_tunnel(destination: &PinnedDestination) -> Result<HttpResponse> {
-    let connection = tokio::time::timeout(
-        EGRESS_FIRST_REPLY_TIMEOUT,
-        tokio::net::TcpStream::connect(destination.address()),
-    )
-    .await
-    .map_err(|_| refused())?
-    .map_err(|_| refused())?;
-    let (sender, receiver) = relay_tunnel(connection, destination.tls_host())?;
-    Ok(HttpResponse {
-        status: TUNNEL_STATUS,
-        location: None,
-        body: EgressBody::WebSocket { accept: String::new(), sender, receiver },
-    })
-}
-
 type DuplexChannels = (mpsc::Sender<Vec<u8>>, mpsc::Receiver<Result<Option<Vec<u8>>>>);
 
-struct ServerNameGate {
-    host: String,
-    held: Vec<u8>,
-    acceptor: Acceptor,
-}
-
-impl ServerNameGate {
-    fn admit(&mut self, chunk: &[u8]) -> Result<bool> {
-        self.held.extend_from_slice(chunk);
-        let mut unread = chunk;
-        while !unread.is_empty() {
-            if self.acceptor.read_tls(&mut unread).map_err(|_| refused())? == 0 {
-                return Err(refused());
-            }
-            let Some(accepted) = self.acceptor.accept().map_err(|_| refused())? else {
-                continue;
-            };
-            let hello = accepted.client_hello();
-            return if hello.server_name().is_some_and(|name| name.eq_ignore_ascii_case(&self.host))
-            {
-                Ok(true)
-            } else {
-                Err(refused())
-            };
-        }
-        Ok(false)
-    }
-}
-
-pub fn relay_tunnel<S>(connection: S, host: &str) -> Result<DuplexChannels>
-where
-    S: AsyncRead + AsyncWrite + Send + 'static,
-{
-    relay_duplex(
-        connection,
-        Some(ServerNameGate {
-            host: host.to_owned(),
-            held: Vec::new(),
-            acceptor: Acceptor::default(),
-        }),
-    )
-}
-
-fn relay_duplex<S>(connection: S, mut gate: Option<ServerNameGate>) -> Result<DuplexChannels>
+fn relay_duplex<S>(connection: S) -> Result<DuplexChannels>
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
@@ -565,16 +503,7 @@ where
                 {
                     return Err(refused());
                 }
-                let admitted = if let Some(opening) = gate.as_mut() {
-                    if !opening.admit(&chunk)? {
-                        continue;
-                    }
-                    std::mem::take(&mut opening.held)
-                } else {
-                    chunk
-                };
-                gate = None;
-                tokio::time::timeout(timeout, write.write_all(&admitted))
+                tokio::time::timeout(timeout, write.write_all(&chunk))
                     .await
                     .map_err(|_| refused())?
                     .map_err(|_| refused())?;
@@ -688,6 +617,95 @@ pub trait CredentialAttachment: Send + Sync {
     fn paid(&self, _account_id: &str, _url: &Url) -> bool {
         false
     }
+
+    fn admit(
+        &self,
+        host: &str,
+        account_id: &str,
+        url: &Url,
+        headers: &[(String, String)],
+    ) -> std::result::Result<(), EgressRefusal>;
+
+    fn unidentified_token(
+        &self,
+        _host: &str,
+        _account_id: &str,
+        _headers: &[(String, String)],
+    ) -> Option<String> {
+        None
+    }
+
+    fn identified(
+        &self,
+        _token: String,
+        _subject: Option<String>,
+    ) -> std::result::Result<(), EgressRefusal> {
+        Ok(())
+    }
+}
+
+fn presented_credentials(headers: &[(String, String)]) -> impl Iterator<Item = &(String, String)> {
+    headers.iter().filter(|(name, _)| name == AUTHORIZATION_HEADER || name == ANTHROPIC_KEY_HEADER)
+}
+
+fn bearer_token((name, value): &(String, String)) -> Option<&str> {
+    value.strip_prefix(BEARER_SCHEME).filter(|_| name == AUTHORIZATION_HEADER)
+}
+
+#[derive(Deserialize)]
+struct GoogleAccount {
+    id: String,
+}
+
+struct IdentityLookup;
+
+impl CredentialAttachment for IdentityLookup {
+    fn authorization(
+        &self,
+        _host: &str,
+        _account_id: &str,
+        _url: &Url,
+    ) -> Result<Option<(HeaderName, HeaderValue)>> {
+        Ok(None)
+    }
+
+    fn admit(
+        &self,
+        _host: &str,
+        _account_id: &str,
+        _url: &Url,
+        _headers: &[(String, String)],
+    ) -> std::result::Result<(), EgressRefusal> {
+        Ok(())
+    }
+}
+
+async fn google_subject(body: EgressBody) -> Option<String> {
+    let bytes = match body {
+        EgressBody::Complete(bytes) => bytes,
+        EgressBody::Streaming(mut chunks) | EgressBody::Chunked(mut chunks) => {
+            let mut bytes = Vec::new();
+            while let Some(chunk) = chunks.recv().await?.ok()? {
+                bytes.extend_from_slice(&chunk);
+                if bytes.len() > MAX_GOOGLE_IDENTITY_BYTES {
+                    return None;
+                }
+            }
+            bytes
+        }
+        EgressBody::WebSocket { .. } => return None,
+    };
+    if bytes.len() > MAX_GOOGLE_IDENTITY_BYTES {
+        return None;
+    }
+    serde_json::from_slice::<GoogleAccount>(&bytes).ok().map(|account| account.id)
+}
+
+fn refuse_any_credential(headers: &[(String, String)]) -> std::result::Result<(), EgressRefusal> {
+    match presented_credentials(headers).next() {
+        Some(_) => Err(EgressRefusal::ForeignCredential),
+        None => Ok(()),
+    }
 }
 
 pub struct NoCredentials;
@@ -700,6 +718,16 @@ impl CredentialAttachment for NoCredentials {
         _url: &Url,
     ) -> Result<Option<(HeaderName, HeaderValue)>> {
         Ok(None)
+    }
+
+    fn admit(
+        &self,
+        _host: &str,
+        _account_id: &str,
+        _url: &Url,
+        headers: &[(String, String)],
+    ) -> std::result::Result<(), EgressRefusal> {
+        refuse_any_credential(headers)
     }
 }
 
@@ -735,6 +763,148 @@ impl CredentialAttachment for HostScopedCredentials {
     fn paid(&self, account_id: &str, url: &Url) -> bool {
         self.credentials.paid(account_id, url)
     }
+
+    fn admit(
+        &self,
+        host: &str,
+        account_id: &str,
+        url: &Url,
+        headers: &[(String, String)],
+    ) -> std::result::Result<(), EgressRefusal> {
+        if self.credential_hosts.iter().any(|allowed| allowed == host) {
+            self.credentials.admit(host, account_id, url, headers)
+        } else {
+            refuse_any_credential(headers)
+        }
+    }
+
+    fn unidentified_token(
+        &self,
+        host: &str,
+        account_id: &str,
+        headers: &[(String, String)],
+    ) -> Option<String> {
+        self.credential_hosts
+            .iter()
+            .any(|allowed| allowed == host)
+            .then(|| self.credentials.unidentified_token(host, account_id, headers))
+            .flatten()
+    }
+
+    fn identified(
+        &self,
+        token: String,
+        subject: Option<String>,
+    ) -> std::result::Result<(), EgressRefusal> {
+        self.credentials.identified(token, subject)
+    }
+}
+
+pub type GoogleAccountSlot = Arc<Mutex<Option<String>>>;
+
+#[derive(Default)]
+struct KnownTokens {
+    accepted: Vec<String>,
+    foreign: Vec<String>,
+}
+
+impl KnownTokens {
+    fn accepts(&self, token: &str) -> bool {
+        self.accepted.iter().any(|known| known == token)
+    }
+
+    fn refuses(&self, token: &str) -> bool {
+        self.foreign.iter().any(|known| known == token)
+    }
+
+    fn exhausted(&self) -> bool {
+        self.foreign.len() >= MAX_REFUSED_TOKENS
+    }
+
+    fn settle(&mut self, token: String, own: bool) {
+        if own {
+            self.accepted.push(token);
+        } else if !self.exhausted() {
+            self.foreign.push(token);
+        }
+    }
+}
+
+struct GoogleIdentity {
+    subject: GoogleAccountSlot,
+    learning: bool,
+    tokens: Mutex<KnownTokens>,
+}
+
+impl GoogleIdentity {
+    fn admit(&self, token: &str) -> std::result::Result<(), EgressRefusal> {
+        let asked_and_refused = {
+            let tokens = self.tokens.lock().map_err(|_| EgressRefusal::CredentialUnavailable)?;
+            if tokens.accepts(token) {
+                return Ok(());
+            }
+            tokens.refuses(token) || tokens.exhausted()
+        };
+        let unknown_account = !self.learning
+            && self.subject.lock().map_err(|_| EgressRefusal::CredentialUnavailable)?.is_none();
+        Err(if unknown_account {
+            EgressRefusal::CredentialUnavailable
+        } else if asked_and_refused {
+            EgressRefusal::ForeignCredential
+        } else {
+            EgressRefusal::IdentityUnverified
+        })
+    }
+
+    fn wants(&self, token: &str) -> bool {
+        let known_account =
+            self.learning || self.subject.lock().is_ok_and(|subject| subject.is_some());
+        known_account
+            && self.tokens.lock().is_ok_and(|tokens| {
+                !tokens.accepts(token) && !tokens.refuses(token) && !tokens.exhausted()
+            })
+    }
+
+    fn settle(
+        &self,
+        token: String,
+        subject: Option<String>,
+    ) -> std::result::Result<(), EgressRefusal> {
+        let Some(subject) = subject else {
+            return Ok(());
+        };
+        let mut own = self.subject.lock().map_err(|_| EgressRefusal::CredentialUnavailable)?;
+        let mut tokens = self.tokens.lock().map_err(|_| EgressRefusal::CredentialUnavailable)?;
+        if self.learning && own.is_none() {
+            *own = Some(subject.clone());
+        }
+        let matches = own.as_ref() == Some(&subject);
+        tokens.settle(token, matches);
+        Ok(())
+    }
+}
+
+struct OwnSubscription {
+    account_id: String,
+    source: SubscriptionSource,
+    tokens: Mutex<KnownTokens>,
+}
+
+impl OwnSubscription {
+    fn holds(&self, token: &str) -> std::result::Result<bool, EgressRefusal> {
+        let mut tokens = self.tokens.lock().map_err(|_| EgressRefusal::CredentialUnavailable)?;
+        if tokens.accepts(token) {
+            return Ok(true);
+        }
+        if tokens.refuses(token) || tokens.exhausted() {
+            return Ok(false);
+        }
+        let current =
+            self.source.access_token().map_err(|_| EgressRefusal::CredentialUnavailable)?;
+        let matches = current == token;
+        tokens.settle(token.to_owned(), matches);
+        Ok(matches)
+    }
 }
 
 struct ProfileCredential {
@@ -766,9 +936,32 @@ pub struct ProfileCredentials {
     entries: Vec<ProfileCredential>,
     model_entries: Vec<ModelCredential>,
     model_keychain: Arc<dyn ModelKeychain>,
+    own_subscription: Option<OwnSubscription>,
+    google: Option<GoogleIdentity>,
 }
 
 impl ProfileCredentials {
+    pub fn hold_google_account(&mut self, subject: Option<String>) {
+        self.google = Some(GoogleIdentity {
+            subject: Arc::new(Mutex::new(subject)),
+            learning: false,
+            tokens: Mutex::default(),
+        });
+    }
+
+    pub fn learn_google_account(&mut self, slot: GoogleAccountSlot) {
+        self.google =
+            Some(GoogleIdentity { subject: slot, learning: true, tokens: Mutex::default() });
+    }
+
+    pub fn hold_subscription(&mut self, account: &ModelAccountId, source: SubscriptionSource) {
+        self.own_subscription = Some(OwnSubscription {
+            account_id: account.as_str().to_owned(),
+            source,
+            tokens: Mutex::default(),
+        });
+    }
+
     pub fn for_key_account(account: &AccountProfile) -> Result<(EgressPolicy, Self)> {
         if !account.enabled || !account.paid_by_key() {
             return Err(refused());
@@ -847,7 +1040,13 @@ impl ProfileCredentials {
         }
         Ok((
             EgressPolicy::new(hosts),
-            Self { entries, model_entries: Vec::new(), model_keychain: Arc::new(OsModelKeychain) },
+            Self {
+                entries,
+                model_entries: Vec::new(),
+                model_keychain: Arc::new(OsModelKeychain),
+                own_subscription: None,
+                google: None,
+            },
         ))
     }
 
@@ -928,6 +1127,13 @@ impl ProfileCredentials {
         self.allow_model_hosts(policy, hosts, account, None)
     }
 
+    fn model_entry(&self, host: &str, account_id: &str) -> Option<&ModelCredential> {
+        let opened_by_the_guest = account_id.is_empty() && google_host(host);
+        self.model_entries.iter().find(|entry| {
+            entry.host == host && (entry.account_id == account_id || opened_by_the_guest)
+        })
+    }
+
     fn allow_model_hosts(
         &mut self,
         policy: &mut EgressPolicy,
@@ -937,7 +1143,9 @@ impl ProfileCredentials {
     ) -> Result<()> {
         for host in hosts {
             if !policy.hosts.iter().any(|allowed| allowed.host() == host) {
-                policy.hosts.push(AllowedHost::new(&host, model_host_methods(&host))?);
+                policy
+                    .hosts
+                    .push(AllowedHost::new(&host, vec![EgressMethod::Get, EgressMethod::Post])?);
             }
             self.model_entries.push(ModelCredential {
                 host,
@@ -1000,6 +1208,58 @@ impl ProfileCredentials {
 }
 
 impl CredentialAttachment for ProfileCredentials {
+    fn admit(
+        &self,
+        host: &str,
+        account_id: &str,
+        url: &Url,
+        headers: &[(String, String)],
+    ) -> std::result::Result<(), EgressRefusal> {
+        let Some(entry) = self.model_entry(host, account_id) else {
+            return refuse_any_credential(headers);
+        };
+        if let Some(key) = &entry.key {
+            return model_resource(&key.base, url).map(|_| ()).ok_or(EgressRefusal::PathNotAllowed);
+        }
+        for header in presented_credentials(headers) {
+            let token = bearer_token(header).ok_or(EgressRefusal::ForeignCredential)?;
+            if google_host(host) {
+                self.google.as_ref().ok_or(EgressRefusal::ForeignCredential)?.admit(token)?;
+                continue;
+            }
+            let own = self
+                .own_subscription
+                .as_ref()
+                .filter(|own| own.account_id == account_id)
+                .ok_or(EgressRefusal::ForeignCredential)?;
+            if !own.holds(token)? {
+                return Err(EgressRefusal::ForeignCredential);
+            }
+        }
+        Ok(())
+    }
+
+    fn unidentified_token(
+        &self,
+        host: &str,
+        account_id: &str,
+        headers: &[(String, String)],
+    ) -> Option<String> {
+        if !google_host(host) || self.model_entry(host, account_id).is_none() {
+            return None;
+        }
+        let token = presented_credentials(headers).find_map(bearer_token)?;
+        self.google.as_ref()?.wants(token).then(|| token.to_owned())
+    }
+
+    fn identified(
+        &self,
+        token: String,
+        subject: Option<String>,
+    ) -> std::result::Result<(), EgressRefusal> {
+        self.google.as_ref().ok_or(EgressRefusal::ForeignCredential)?.settle(token, subject)
+    }
+
     fn authorization(
         &self,
         host: &str,
@@ -1009,11 +1269,7 @@ impl CredentialAttachment for ProfileCredentials {
         if PACKAGE_HOSTS.contains(&host) {
             return Ok(None);
         }
-        if let Some(entry) = self
-            .model_entries
-            .iter()
-            .find(|entry| entry.host == host && entry.account_id == account_id)
-        {
+        if let Some(entry) = self.model_entry(host, account_id) {
             return match &entry.key {
                 Some(key) if model_resource(&key.base, url).is_some() => {
                     let secret = self.model_keychain.read(&key.handle).map_err(|_| refused())?;
@@ -1314,17 +1570,22 @@ impl EgressService {
         let EgressExchangeContext { session, first_reply_deadline, spend } = context;
         let (mut proxy, nonce) = EgressProxy::new(session.clone(), self.policy.clone())?;
         proxy.current_host = event_host(&request.url);
-        let result = tokio::time::timeout_at(
-            first_reply_deadline,
-            Self::execute_checked(
-                &mut proxy,
-                &nonce,
-                (request, body, spend),
-                resolver,
-                transport,
-                credentials,
-            ),
-        )
+        let result = tokio::time::timeout_at(first_reply_deadline, async {
+            match self.identify(&session, &request, resolver, transport, credentials).await {
+                Ok(()) => {
+                    Self::execute_checked(
+                        &mut proxy,
+                        &nonce,
+                        (request, body, spend),
+                        resolver,
+                        transport,
+                        credentials,
+                    )
+                    .await
+                }
+                Err(error) => Err(error),
+            }
+        })
         .await;
         let response = match result {
             Ok(response) => response,
@@ -1340,6 +1601,46 @@ impl EgressService {
         Ok(EgressExchange { decisions: proxy.events().iter().cloned().collect(), response })
     }
 
+    async fn identify(
+        &self,
+        session: &MicroVmSessionId,
+        request: &EgressRequest,
+        resolver: &(impl Resolver + ?Sized),
+        transport: &(impl HttpTransport + ?Sized),
+        credentials: &(impl CredentialAttachment + ?Sized),
+    ) -> Result<()> {
+        let host = event_host(&request.url);
+        let Some(token) =
+            credentials.unidentified_token(&host, &request.account_id, &request.headers)
+        else {
+            return Ok(());
+        };
+        let lookup = EgressRequest {
+            url: GOOGLE_IDENTITY_URL.to_owned(),
+            method: EgressMethod::Get,
+            account_id: request.account_id.clone(),
+            headers: vec![(AUTHORIZATION_HEADER.to_owned(), format!("{BEARER_SCHEME}{token}"))],
+        };
+        let (mut proxy, nonce) = EgressProxy::new(session.clone(), self.policy.clone())?;
+        proxy.current_host = event_host(&lookup.url);
+        let reply = Self::execute_checked(
+            &mut proxy,
+            &nonce,
+            (lookup, &[], None),
+            resolver,
+            transport,
+            &IdentityLookup,
+        )
+        .await;
+        let subject = match reply {
+            Ok(reply) if SUCCESS_STATUSES.contains(&reply.status) => {
+                google_subject(reply.body).await
+            }
+            Ok(_) | Err(_) => None,
+        };
+        credentials.identified(token, subject).map_err(|_| refused())
+    }
+
     async fn execute_checked(
         proxy: &mut EgressProxy,
         nonce: &EgressNonce,
@@ -1352,6 +1653,7 @@ impl EgressService {
         let header_host =
             Url::parse(&request.url).ok().and_then(|url| url.host_str().map(str::to_owned));
         let chatgpt_host = header_host.as_deref().is_some_and(chatgpt_workspace_host);
+        let google = header_host.as_deref().is_some_and(google_host);
         if websocket_request_key(&request).is_err()
             || request.headers.len() > MAX_GUEST_HEADERS
             || request.headers.iter().any(|(name, value)| {
@@ -1371,7 +1673,8 @@ impl EgressService {
                         | WEBSOCKET_KEY_HEADER
                         | WEBSOCKET_VERSION_HEADER
                         | OPENAI_BETA_HEADER
-                ) || (name == OPENAI_BETA_HEADER && !chatgpt_host)
+                ) && !(google && GOOGLE_CLIENT_HEADERS.contains(&name.as_str()))
+                    || (name == OPENAI_BETA_HEADER && !chatgpt_host)
                     || (name == CHATGPT_ACCOUNT_HEADER && !chatgpt_host)
                     || (name == FEDRAMP_HEADER && (!chatgpt_host || value != FEDRAMP_TRUE))
                     || (name == ACCOUNT_ROUTING_HEADER
@@ -1393,6 +1696,7 @@ impl EgressService {
                 && request.headers.iter().any(|(name, _)| name != ACCEPT_HEADER))
             || (!request.headers.is_empty()
                 && !chatgpt_host
+                && !google
                 && !matches!(
                     header_host.as_deref(),
                     Some(
@@ -1409,13 +1713,15 @@ impl EgressService {
             );
             return Err(refused());
         }
-        if body.len() > MAX_REQUEST_BODY_BYTES
-            || (request.method != EgressMethod::Post && !body.is_empty())
-        {
-            proxy.record(
-                &event_host(&request.url),
-                EgressDecision::Refused(EgressRefusal::InvalidRequest),
-            );
+        let body_refusal = if body.len() > MAX_EGRESS_BODY_BYTES {
+            Some(EgressRefusal::RequestTooLarge)
+        } else if request.method != EgressMethod::Post && !body.is_empty() {
+            Some(EgressRefusal::InvalidRequest)
+        } else {
+            None
+        };
+        if let Some(refusal) = body_refusal {
+            proxy.record(&event_host(&request.url), EgressDecision::Refused(refusal));
             return Err(refused());
         }
         let guest_url = Url::parse(&request.url).map_err(|_| {
@@ -1456,9 +1762,13 @@ impl EgressService {
                 proxy.authorize_redirect(session, nonce, &request, &resolved)?
             };
             let url = Url::parse(&request.url).map_err(|_| refused())?;
-            let authorization = if request.method == EgressMethod::Connect {
-                None
-            } else {
+            if let Err(reason) =
+                credentials.admit(pinned.tls_host(), &request.account_id, &url, &request.headers)
+            {
+                proxy.record(pinned.tls_host(), EgressDecision::Refused(reason));
+                return Err(refused());
+            }
+            let authorization =
                 match credentials.authorization(pinned.tls_host(), &request.account_id, &url) {
                     Ok(value) => value,
                     Err(_) => {
@@ -1468,8 +1778,7 @@ impl EgressService {
                         );
                         return Err(refused());
                     }
-                }
-            };
+                };
             let mut scrubber =
                 authorization.as_ref().map(|(_, value)| SecretScrubber::new(value)).transpose()?;
             let answers = match resolve_with_deadline(
@@ -1554,6 +1863,10 @@ impl EgressService {
         }
         Err(refused())
     }
+}
+
+fn google_host(host: &str) -> bool {
+    ANTIGRAVITY_RUN_HOSTS.contains(&host) || ANTIGRAVITY_SIGN_IN_HOSTS.contains(&host)
 }
 
 fn resolution_error(reason: EgressRefusal) -> Error {
@@ -1692,10 +2005,6 @@ impl EgressProxy {
             || url.password().is_some()
             || url.port().is_some()
             || url.fragment().is_some()
-            || (request.method == EgressMethod::Connect
-                && (url.path() != TUNNEL_PATH
-                    || url.query().is_some()
-                    || !request.headers.is_empty()))
         {
             return Err(EgressRefusal::InvalidRequest);
         }
@@ -1707,23 +2016,6 @@ impl EgressProxy {
             }
             _ => return Err(EgressRefusal::InvalidRequest),
         };
-        if chatgpt_workspace_host(host)
-            && !url.path().starts_with(MODEL_CHATGPT_PATH)
-            && !(host == MODEL_CHATGPT_HOST
-                && [MODEL_CHATGPT_ROUTING_PATH, MODEL_CHATGPT_BUNDLE_PATH].contains(&url.path())
-                && request.method == EgressMethod::Get
-                && request.url.strip_prefix("https://").and_then(|value| value.strip_prefix(host))
-                    == Some(url.path()))
-        {
-            return Err(EgressRefusal::HostNotAllowed);
-        }
-        if host == CODEX_AUTH_HOST
-            && (url.path() != CODEX_AUTH_PATH
-                || url.query().is_some()
-                || request.method != EgressMethod::Post)
-        {
-            return Err(EgressRefusal::HostNotAllowed);
-        }
         let authority = request
             .url
             .strip_prefix("https://")
@@ -1742,6 +2034,9 @@ impl EgressProxy {
             } else {
                 EgressRefusal::HostNotAllowed
             });
+        }
+        if path_refused(host, &request.method, &url) {
+            return Err(EgressRefusal::PathNotAllowed);
         }
         let answers = resolver.resolve(host).map_err(|_| EgressRefusal::AddressForbidden)?;
         if answers.is_empty() || answers.iter().any(|address| forbidden(*address)) {

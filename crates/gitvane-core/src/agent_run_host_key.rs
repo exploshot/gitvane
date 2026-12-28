@@ -47,6 +47,8 @@ const MAX_HTTP_HEADERS: usize = 99;
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_PENDING_HEADERS: usize = 64;
 const MAX_AUTHENTICATED_REQUESTS: usize = 32;
+const MAX_PENDING_BODY_MIB: usize = 128;
+const BYTES_PER_MIB: usize = 1024 * 1024;
 const ACCEPT_RETRY_PAUSE: Duration = Duration::from_millis(100);
 const AUTHENTICATION_ERROR: &str = "authentication_error";
 const PERMISSION_ERROR: &str = "permission_error";
@@ -74,6 +76,7 @@ struct AddressState {
     authority: String,
     revoked: watch::Sender<bool>,
     refusal: watch::Sender<Option<Error>>,
+    bodies: Semaphore,
 }
 
 pub struct HostKeyAddress {
@@ -108,6 +111,7 @@ impl HostKeyAddress {
             authority,
             revoked: watch::channel(false).0,
             refusal: watch::channel(None).0,
+            bodies: Semaphore::new(MAX_PENDING_BODY_MIB),
         });
         let (shutdown, stopping) = watch::channel(false);
         let task = tokio::spawn(listen(listener, Arc::clone(&state), stopping));
@@ -375,20 +379,20 @@ async fn respond(
         .get("content-length")
         .map(|value| value.to_str().map_err(|_| denied())?.parse::<usize>().map_err(|_| denied()))
         .transpose()?;
-    if length.is_some_and(|length| length > MAX_EGRESS_BODY_BYTES)
-        || (matches!(method, GatewayEgressMethod::Post) && length.is_none())
-    {
-        return Err(denied());
-    }
-    let body = tokio::time::timeout(
-        CLIENT_TIMEOUT,
-        Limited::new(request.into_body(), MAX_EGRESS_BODY_BYTES).collect(),
-    )
-    .await
-    .map_err(|_| denied())?
-    .map_err(|_| denied())?
-    .to_bytes()
-    .to_vec();
+    let declared = match (&method, length) {
+        (GatewayEgressMethod::Post, Some(length)) if length <= MAX_EGRESS_BODY_BYTES => length,
+        (GatewayEgressMethod::Get, None | Some(0)) => 0,
+        _ => return Err(denied()),
+    };
+    let size = u32::try_from(declared.div_ceil(BYTES_PER_MIB)).map_err(|_| denied())?;
+    let _held = state.bodies.acquire_many(size).await.map_err(|_| denied())?;
+    let body =
+        tokio::time::timeout(CLIENT_TIMEOUT, Limited::new(request.into_body(), declared).collect())
+            .await
+            .map_err(|_| denied())?
+            .map_err(|_| denied())?
+            .to_bytes()
+            .to_vec();
     state.require_active()?;
     let outcome = state
         .gateway

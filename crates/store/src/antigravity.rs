@@ -50,13 +50,15 @@ impl AntigravityAccountDisk {
         &self.path
     }
 
-    pub fn record_sign_in(&self) -> Result<()> {
+    pub fn record_sign_in(&self, subject: &str) -> Result<()> {
         let account = self.profile.join(ACCOUNT_DISK_FILE);
         if self.path != account {
             File::open(&self.path).and_then(|disk| disk.sync_all()).map_err(account_unavailable)?;
             fs::rename(&self.path, &account).map_err(account_unavailable)?;
         }
-        create_private_file(&self.profile.join(ACCOUNT_SIGNED_IN_FILE))
+        let marker = self.profile.join(ACCOUNT_SIGNED_IN_FILE);
+        create_private_file(&marker)?;
+        fs::write(&marker, subject).map_err(account_unavailable)
     }
 
     pub fn discard_attempt(&self) -> Result<()> {
@@ -88,8 +90,16 @@ fn lock_account(profile: &Path) -> Result<OwnedFd> {
 
 pub fn antigravity_signed_in(profile: &Path) -> Result<bool> {
     match fs::symlink_metadata(profile.join(ACCOUNT_SIGNED_IN_FILE)) {
-        Ok(metadata) => Ok(metadata.is_file()),
+        Ok(metadata) => Ok(metadata.is_file() && antigravity_sign_in_subject(profile)?.is_some()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(account_unavailable(error)),
+    }
+}
+
+pub fn antigravity_sign_in_subject(profile: &Path) -> Result<Option<String>> {
+    match fs::read_to_string(profile.join(ACCOUNT_SIGNED_IN_FILE)) {
+        Ok(subject) => Ok(Some(subject).filter(|subject| !subject.is_empty())),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(account_unavailable(error)),
     }
 }

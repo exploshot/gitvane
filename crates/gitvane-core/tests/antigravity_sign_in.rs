@@ -154,6 +154,6 @@ fn a_plan_name_is_cut_and_a_missing_one_stays_empty() {
 
     let plans = offered_plans(&asked);
 
-    assert_eq!(plans, Some(vec!["n".repeat(80), String::new()]));
+    assert_eq!(plans, Some(vec!["n".repeat(160), String::new()]));
     assert_eq!(offered_plans("Enter plan number (1-9999, or q to cancel): "), None);
 }

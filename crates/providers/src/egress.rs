@@ -51,13 +51,14 @@ const MODEL_OPENAI_HOST: &str = "api.openai.com";
 const MODEL_ANTHROPIC_HOST: &str = "api.anthropic.com";
 const MODEL_CHATGPT_HOST: &str = "chatgpt.com";
 const MODEL_CHATGPT_GOV_HOST: &str = "gov.chatgpt.com";
-const ANTIGRAVITY_RUN_HOSTS: [&str; 4] = [
+const ANTIGRAVITY_RUN_HOSTS: [&str; 5] = [
     "oauth2.googleapis.com",
     "daily-cloudcode-pa.googleapis.com",
     "cloudcode-pa.googleapis.com",
     "aicode.googleapis.com",
+    "www.googleapis.com",
 ];
-const ANTIGRAVITY_SIGN_IN_HOSTS: [&str; 2] = ["accounts.google.com", "www.googleapis.com"];
+const ANTIGRAVITY_SIGN_IN_HOSTS: [&str; 1] = ["accounts.google.com"];
 const TUNNEL_STATUS: u16 = 200;
 const TUNNEL_PATH: &str = "/";
 const MODEL_CHATGPT_WORKSPACE_HOSTS: [&str; 2] = [MODEL_CHATGPT_HOST, MODEL_CHATGPT_GOV_HOST];

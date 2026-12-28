@@ -276,10 +276,23 @@ pub fn dependency_timeline_fixes(id: &str) -> String {
     format!("fixes {id}")
 }
 
-pub fn dependency_changelog_security(version: &str, id: &str, severity: Option<&str>) -> String {
+pub const DEPENDENCY_CHANGELOG_SEPARATOR: &str = " \u{b7} ";
+
+pub fn dependency_changelog_security(id: &str, severity: Option<&str>) -> String {
     match severity {
-        Some(severity) => format!("{version} \u{b7} Security: fixes {id} ({severity})"),
-        None => format!("{version} \u{b7} Security: fixes {id}"),
+        Some(severity) => format!("Security: fixes {id} ({severity})"),
+        None => format!("Security: fixes {id}"),
+    }
+}
+
+pub fn dependency_changelog_downgrade(from: &str, to: &str, kind: &str) -> String {
+    format!("{from} \u{2192} {to} \u{b7} {kind} downgrade")
+}
+
+pub fn dependency_changelog_hidden(count: usize) -> String {
+    match count {
+        1 => "1 earlier release not shown".to_owned(),
+        count => format!("{count} earlier releases not shown"),
     }
 }
 

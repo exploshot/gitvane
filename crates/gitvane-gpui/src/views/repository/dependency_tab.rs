@@ -712,11 +712,14 @@ impl RepositoryView {
             DependencyAction::RowPolicy(key, kind) => {
                 let model = self.history_deps_mut();
                 model.close_menu();
-                let Some(selection) = model.select_row(key) else {
+                let selection = model.select_row(key);
+                if selection.is_none() && !model.comparing_deltas() {
                     return;
-                };
+                }
                 let opened = model.open_policy_form(kind);
-                self.load_dependency_selection(selection, false, cx);
+                if let Some(selection) = selection {
+                    self.load_dependency_selection(selection, false, cx);
+                }
                 if let Err(error) = opened {
                     self.report_operation_error(copy::DEPENDENCY_POLICY_OPEN_FAILED, &error, cx);
                 }
@@ -1006,7 +1009,9 @@ impl RepositoryView {
         let comparing = model.comparing_refs();
         let search = self.search_field(DEPENDENCIES_SEARCH_ID);
         let detail = match model.delta_detail_view() {
-            Some(delta) => Some(dependency_delta_pane(&delta, &handler)),
+            Some(delta) => {
+                Some(dependency_delta_pane(&delta, self.dependency_policy_host(cx), &handler))
+            }
             None => model.selection_view().map(|selection| {
                 dependency_detail_pane(&selection, Some(self.dependency_policy_host(cx)), &handler)
             }),

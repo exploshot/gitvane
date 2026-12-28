@@ -3,7 +3,10 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, rgb};
 use gpui_component::scroll::Scrollable;
 
-use super::dependency_package_facts::{comparison_section, dependency_package_facts, lines};
+use super::dependency_package_facts::{
+    changelog_section, comparison_section, dependency_package_facts, lines, policy_section,
+    timeline_section,
+};
 use super::dependency_policy_form::PolicyHost;
 use crate::atoms::{
     ActionHandler, ChipSize, IconButtonKind, IconName, ScrollRegion, action_press, badge,
@@ -108,15 +111,23 @@ fn pane_frame(scope: &str, name: &str, version: Option<&str>) -> Scrollable<Div>
 
 pub fn dependency_delta_pane(
     view: &DependencyDeltaDetailView,
+    host: PolicyHost<'_>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Scrollable<Div> {
     let heading = layout::inline(layout::NORMAL)
         .child(title(&view.name, view.version.as_deref()))
         .child(badge(view.kind.label(), view.kind.tone()))
         .child(div().ml_auto().child(close_button(on_action)));
-    pane_frame(DEPENDENCY_DELTA_SCOPE, &view.name, view.version.as_deref())
+    let frame = pane_frame(DEPENDENCY_DELTA_SCOPE, &view.name, view.version.as_deref())
         .child(heading)
-        .children(view.blocks.iter().filter_map(|(title, entries)| lines(title, entries)))
+        .children(view.blocks.iter().filter_map(|(title, entries)| lines(title, entries)));
+    let Some(facts) = &view.facts else {
+        return frame;
+    };
+    frame
+        .children(timeline_section(&facts.timeline))
+        .children(changelog_section(copy::DEPENDENCY_DELTA_CHANGELOG_TITLE, &facts.changelog))
+        .child(policy_section(facts, host, on_action))
 }
 
 pub fn dependency_detail_pane(

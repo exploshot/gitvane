@@ -206,6 +206,31 @@ fn policy_editor(
     })
 }
 
+pub(super) fn timeline_section(entries: &[TimelineEntryView]) -> Option<Div> {
+    listed_section(copy::DEPENDENCY_TIMELINE_TITLE, entries.iter().map(timeline_entry).collect())
+}
+
+pub(super) fn changelog_section(title: &str, lines: &[ChangelogLineView]) -> Option<Div> {
+    listed_section(title, lines.iter().map(changelog_line).collect())
+}
+
+pub(super) fn policy_section(
+    facts: &PackageFactsView,
+    host: PolicyHost<'_>,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Div {
+    section(
+        copy::DEPENDENCY_POLICY_CARDS_TITLE,
+        facts
+            .cards
+            .iter()
+            .map(|card| dependency_policy_card(card, on_action).into_any_element())
+            .collect(),
+        Some(copy::DEPENDENCY_POLICY_CARDS_NONE),
+    )
+    .children(policy_editor(facts, host, on_action))
+}
+
 pub fn dependency_package_facts(
     facts: &PackageFactsView,
     origin: Option<AnyElement>,
@@ -218,10 +243,7 @@ pub fn dependency_package_facts(
             copy::DEPENDENCY_VERSIONS_TITLE,
             facts.versions.iter().map(version_row).collect(),
         ))
-        .children(listed_section(
-            copy::DEPENDENCY_TIMELINE_TITLE,
-            facts.timeline.iter().map(timeline_entry).collect(),
-        ))
+        .children(timeline_section(&facts.timeline))
         .children(listed_section(
             &copy::dependency_advisories_heading(facts.advisories.len()),
             facts
@@ -232,10 +254,7 @@ pub fn dependency_package_facts(
                 .collect(),
         ))
         .children(dependency_fix_section(&facts.explore.fix, on_action))
-        .children(listed_section(
-            copy::DEPENDENCY_CHANGELOG_TITLE,
-            facts.changelog.iter().map(changelog_line).collect(),
-        ))
+        .children(changelog_section(copy::DEPENDENCY_CHANGELOG_TITLE, &facts.changelog))
         .children(listed_section(
             copy::DEPENDENCY_WHY_TITLE,
             chain_row(&facts.chain)
@@ -245,16 +264,5 @@ pub fn dependency_package_facts(
                 .collect(),
         ))
         .children(dependency_explore_sections(&facts.explore, on_action))
-        .child(
-            section(
-                copy::DEPENDENCY_POLICY_CARDS_TITLE,
-                facts
-                    .cards
-                    .iter()
-                    .map(|card| dependency_policy_card(card, on_action).into_any_element())
-                    .collect(),
-                Some(copy::DEPENDENCY_POLICY_CARDS_NONE),
-            )
-            .children(policy_editor(facts, host, on_action)),
-        )
+        .child(policy_section(facts, host, on_action))
 }

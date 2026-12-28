@@ -510,6 +510,8 @@ pub fn dependency_delta_row(
         dependencies_row_id(key),
         action_press(on_action, DependencyAction::SelectRow(key)),
     );
-    let menu = row.menu_open.then(|| row_menu(key, None, false, on_action));
+    let menu = row
+        .menu_open
+        .then(|| row_menu(key, row.policy_actions.as_ref(), row.stay_allowed, on_action));
     hosted_row(pressed, dependencies_row_id(key), row.name.clone(), row.selected, menu, on_action)
 }

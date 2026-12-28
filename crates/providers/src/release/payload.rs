@@ -163,9 +163,7 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
     let latest = versions.iter().max_by(|left, right| left.0.cmp(&right.0));
     let mut release_days = BTreeMap::new();
     for (version, stamp) in &versions {
-        if let Some(stamp) = stamp
-            && (version >= installed || latest.is_some_and(|(top, _)| top == version))
-        {
+        if let Some(stamp) = stamp {
             release_days.insert(version.to_string(), release_day(ecosystem, stamp)?);
         }
     }

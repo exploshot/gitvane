@@ -1246,6 +1246,11 @@ fn the_package_detail_draws_the_why_and_update_policy_sections() {
 
 fn compared(changed: Vec<DependencyDelta>) -> DependencyInsightsModel {
     let mut model = DependencyInsightsModel::default();
+    compare(&mut model, changed);
+    model
+}
+
+fn compare(model: &mut DependencyInsightsModel, changed: Vec<DependencyDelta>) {
     let _ = model.toggle_compare();
     model.set_ref_menu(Some((RefSide::Base, vec!["main".to_owned()])));
     model.pick_ref(0).expect("base ref");
@@ -1267,7 +1272,57 @@ fn compared(changed: Vec<DependencyDelta>) -> DependencyInsightsModel {
             changed,
         })),
     );
+}
+
+fn compared_over_releases(from: &str) -> DependencyInsightsModel {
+    let mut model = DependencyInsightsModel::default();
+    let load = model.begin_inventory();
+    let _ = model.apply_inventory(load.generation, clear_inventory());
+    let ReleaseFetch::Fetched(mut releases) =
+        evaluated(UpdateStatus::Outdated { lapsed: None }, RiskGroup::MinorBehind)
+    else {
+        panic!("fetched releases");
+    };
+    releases.rows[0].update = Some(UpdateKind::Minor);
+    releases.rows[0].release_days =
+        ["1.0.0", "1.5.0", "2.0.0", "2.1.0"].map(|version| (version.to_owned(), 0)).into();
+    let _ = model.apply_releases(load.generation, ReleaseFetch::Fetched(releases));
+    compare(
+        &mut model,
+        vec![DependencyDelta {
+            identity: root_identity(),
+            section: None,
+            from: Some(from.to_owned()),
+            to: Some("2.0.0".to_owned()),
+            introduced: Vec::new(),
+            fixed: Vec::new(),
+        }],
+    );
     model
+}
+
+#[test]
+fn the_compare_changelog_lists_each_release_between_the_two_versions() {
+    for (from, expected) in [
+        ("1.0.0-rc.1", &["1.0.0-rc.1", "1.0.0", "1.5.0", "2.0.0"][..]),
+        ("1.0.0", &["1.0.0", "1.5.0", "2.0.0"][..]),
+        ("2.1.0", &["2.1.0", "2.1.0"][..]),
+    ] {
+        let detail = compared_over_releases(from).delta_detail_view().expect("detail");
+        let changelog = detail.facts.expect("head facts").changelog;
+        let starts: Vec<_> =
+            changelog.iter().filter_map(|line| line.text.split_whitespace().next()).collect();
+        assert_eq!(starts, expected);
+    }
+}
+
+#[test]
+fn a_policy_from_the_compare_detail_targets_the_head_package_and_version() {
+    let mut model = compared_over_releases("1.0.0");
+    model.open_policy_form(PolicyKind::Skip).expect("policy form");
+    model.write_policy_field(PolicyField::Reason, "waiting".to_owned());
+    let draft = model.policy_draft("reviewer", 0).expect("draft");
+    assert_eq!((draft.package.as_str(), draft.version.as_str()), ("root-pkg", "2.1.0"));
 }
 
 #[test]

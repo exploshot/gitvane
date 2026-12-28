@@ -19,7 +19,8 @@ use gitvane_core::dependency_local::{
 };
 pub use gitvane_core::dependency_policy::{RiskGroup, SeverityBand};
 use gitvane_core::dependency_policy::{
-    UpdateKind, UpdateStatus, admits_bump_target, compare_versions, is_wanted_update, severity_band,
+    UpdateKind, UpdateStatus, admits_bump_target, change_update_kind, compare_versions,
+    is_wanted_update, severity_band,
 };
 use shared_errors::{Error, Result};
 use shared_types::endpoint::secure_web_url;
@@ -28,11 +29,12 @@ use shared_types::{
     AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
     AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
     AdvisoryVersionRange, COOLDOWN_MAX_DAYS, DependencyComparison, DependencyCooldown,
-    DependencyIdentity, DependencyInsight, DependencyInsightFailureReason, DependencyInsightStatus,
-    DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode, DependencyNotice,
-    DependencyOrigin, DependencyOriginOutcome, DependencyPolicy, DependencyPolicyDraft,
-    DependencyPolicyState, DependencyReadLimit, DependencyRelation, DependencyUnavailable,
-    Ecosystem, PolicyGroup, PolicyKind, PolicyScope, ReleaseAvailability, ReleaseState, waiver_cap,
+    DependencyDelta, DependencyIdentity, DependencyInsight, DependencyInsightFailureReason,
+    DependencyInsightStatus, DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode,
+    DependencyNotice, DependencyOrigin, DependencyOriginOutcome, DependencyPolicy,
+    DependencyPolicyDraft, DependencyPolicyState, DependencyReadLimit, DependencyRelation,
+    DependencyUnavailable, Ecosystem, PolicyGroup, PolicyKind, PolicyScope, ReleaseAvailability,
+    ReleaseState, waiver_cap,
 };
 
 use super::dependency_compare::{
@@ -58,6 +60,7 @@ use crate::model::times::{epoch_seconds, fetched_label, relative_short};
 
 const MILLIS_PER_SECOND: i64 = 1000;
 const MANIFEST_PREVIEW_COUNT: usize = 5;
+const CHANGELOG_PREVIEW_COUNT: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DependencyStatus {
@@ -1134,29 +1137,70 @@ fn update_name(kind: UpdateKind) -> &'static str {
     }
 }
 
-fn release_changelog(current: &str, facts: &NodeFacts) -> Vec<ChangelogLineView> {
-    let update = facts.latest().zip(facts.update().map(update_name)).map(|(latest, kind)| {
-        ChangelogLineView {
-            text: copy::dependency_changelog_update(current, latest, kind),
-            security: false,
-        }
-    });
-    let fixes = facts.findings.iter().filter_map(|card| {
-        let fixed = card
-            .fixed_in
-            .iter()
-            .filter(|version| compare_versions(version, current) == Compare::Greater)
-            .filter(|version| {
-                facts.latest().is_none_or(|latest| compare_versions(version, latest).is_le())
-            })
-            .min_by(|left, right| compare_versions(left, right))?;
-        let severity = severity_style(card.band).map(|(label, _)| label);
-        Some(ChangelogLineView {
-            text: copy::dependency_changelog_security(fixed, &card.id, severity),
-            security: true,
+fn release_changelog(from: &str, to: Option<&str>, facts: &NodeFacts) -> Vec<ChangelogLineView> {
+    let reverted = to.is_some_and(|to| compare_versions(to, from).is_lt());
+    let (low, high) = match to {
+        Some(to) if reverted => (to, Some(from)),
+        _ => (from, to),
+    };
+    let within = |version: &str| {
+        compare_versions(version, low).is_gt()
+            && high.is_none_or(|high| compare_versions(version, high).is_le())
+    };
+    let fixes: Vec<(&str, String)> = facts
+        .findings
+        .iter()
+        .filter_map(|card| {
+            let fixed = card
+                .fixed_in
+                .iter()
+                .filter(|version| within(version))
+                .min_by(|left, right| compare_versions(left, right))?;
+            let severity = severity_style(card.band).map(|(label, _)| label);
+            Some((fixed.as_str(), copy::dependency_changelog_security(&card.id, severity)))
         })
+        .collect();
+    let mut versions: Vec<&str> = facts
+        .release
+        .iter()
+        .flat_map(|release| release.release_days.keys().map(String::as_str))
+        .chain(fixes.iter().map(|(version, _)| *version))
+        .chain(high)
+        .filter(|version| within(version))
+        .collect();
+    versions.sort_by(|left, right| compare_versions(left, right));
+    versions.dedup();
+    let line = |text, security| ChangelogLineView { text, security };
+    let header = to.and_then(|to| {
+        let kind = update_name(change_update_kind(from, to)?);
+        let text = if reverted {
+            copy::dependency_changelog_downgrade(from, to, kind)
+        } else {
+            copy::dependency_changelog_update(from, to, kind)
+        };
+        Some(line(text, false))
     });
-    update.into_iter().chain(fixes).collect()
+    let hidden = versions.len().saturating_sub(CHANGELOG_PREVIEW_COUNT);
+    let more = (hidden > 0).then(|| line(copy::dependency_changelog_hidden(hidden), false));
+    let older = std::iter::once(low).chain(versions.iter().copied());
+    let releases = versions.iter().copied().zip(older).skip(hidden).map(|(version, older)| {
+        let kind = change_update_kind(older, version);
+        let marks: Vec<&str> = fixes
+            .iter()
+            .filter(|(fixed, _)| *fixed == version)
+            .map(|(_, mark)| mark.as_str())
+            .collect();
+        let shown = bounded_line(version, shared_types::MAX_DEPENDENCY_VERSION_BYTES);
+        let day = facts.release_day(version).and_then(day_label);
+        let text = [Some(shown.as_str()), day.as_deref(), kind.map(update_name)]
+            .into_iter()
+            .flatten()
+            .chain(marks.iter().copied())
+            .collect::<Vec<_>>()
+            .join(copy::DEPENDENCY_CHANGELOG_SEPARATOR);
+        line(text, !marks.is_empty())
+    });
+    header.into_iter().chain(more).chain(releases).collect()
 }
 
 const NOT_CHECKED_STATUS: DependencyStatus = short_status(
@@ -2003,7 +2047,54 @@ impl DependencyInsightsModel {
 
     pub fn delta_detail_view(&self) -> Option<DependencyDeltaDetailView> {
         let result = self.inventory.result()?;
-        result.deltas.get(self.inventory.compare_selected?).map(delta_detail)
+        let mut view = result.deltas.get(self.inventory.compare_selected?).map(delta_detail)?;
+        view.facts = self.package_facts();
+        if view.facts.as_ref().is_some_and(|facts| !facts.changelog.is_empty()) {
+            view.blocks.retain(|(title, _)| *title != copy::DEPENDENCY_DELTA_CHANGELOG_TITLE);
+        }
+        Some(view)
+    }
+
+    fn compared_delta(&self) -> Option<&DependencyDelta> {
+        let result = self.inventory.result().filter(|_| self.comparing_deltas())?;
+        result.deltas.get(self.inventory.compare_selected?).map(|entry| &entry.delta)
+    }
+
+    fn head_node(&self, delta: &DependencyDelta) -> Option<(&DependencyNode, &NodeFacts)> {
+        let data = self.inventory.data()?;
+        data.nodes.iter().zip(data.facts.iter()).find(|(node, _)| {
+            node.identity == delta.identity
+                && delta.to.as_deref() == Some(node.resolved_version.as_str())
+        })
+    }
+
+    fn policy_node(&self) -> Option<(&DependencyNode, &NodeFacts)> {
+        if self.comparing_deltas() {
+            return self.head_node(self.compared_delta()?);
+        }
+        self.selected_node()
+    }
+
+    fn offer_delta_policies(&self, result: &CompareResult, lines: &mut [DependencyLineView]) {
+        let entry = self.inventory.menu.and_then(|key| result.deltas.get(key));
+        let Some((node, facts)) = entry.and_then(|entry| self.head_node(&entry.delta)) else {
+            return;
+        };
+        for line in lines {
+            if let DependencyLineView::Delta(row) = line
+                && row.menu_open
+            {
+                row.policy_actions = policy_actions(&self.inventory, &node.resolved_version, facts);
+                row.stay_allowed = matches!(facts.update(), Some(UpdateKind::Major));
+            }
+        }
+    }
+
+    fn select_delta(&mut self, key: Option<usize>) {
+        if self.inventory.compare_selected != key {
+            self.inventory.form = None;
+        }
+        self.inventory.compare_selected = key;
     }
 
     fn compare_lines(&self) -> Option<Vec<Line>> {
@@ -2046,7 +2137,7 @@ impl DependencyInsightsModel {
         if current == Some(next) && step != DependencyStep::Open {
             return None;
         }
-        self.inventory.compare_selected = Some(key);
+        self.select_delta(Some(key));
         Some(line)
     }
 
@@ -2269,6 +2360,7 @@ impl DependencyInsightsModel {
         state.compares.begin();
         state.compare_load = CompareLoad::Idle;
         state.compare_selected = None;
+        state.form = None;
         state.ref_menu = None;
         state.menu = None;
         state.facets.clear();
@@ -2610,6 +2702,7 @@ impl DependencyInsightsModel {
         let generation = self.inventory.compares.begin();
         self.inventory.compare_load = CompareLoad::Idle;
         self.inventory.compare_selected = None;
+        self.inventory.form = None;
         self.inventory.facets.retain(|value| !matches!(value, FacetValue::Manifest(_)));
         let base = self.compare_base()?.to_owned();
         let head = self.head_ref().to_owned();
@@ -2646,7 +2739,7 @@ impl DependencyInsightsModel {
 
     pub fn select_row(&mut self, id: PackageId) -> Option<DependencySelection> {
         if self.comparing_deltas() {
-            self.inventory.compare_selected = self.delta_index(id);
+            self.select_delta(self.delta_index(id));
             return None;
         }
         let key = self.node_index(id)?;
@@ -2770,7 +2863,7 @@ impl DependencyInsightsModel {
     }
 
     fn policy_target(&self) -> Option<PolicyTarget<'_>> {
-        let (node, facts) = self.selected_node()?;
+        let (node, facts) = self.policy_node()?;
         Some(PolicyTarget {
             identity: &node.identity,
             manifest: &node.manifest,
@@ -2781,7 +2874,7 @@ impl DependencyInsightsModel {
     }
 
     fn package_facts(&self) -> Option<PackageFactsView> {
-        let (node, facts) = self.selected_node()?;
+        let (node, facts) = self.policy_node()?;
         let state = &self.inventory;
         let requirement = state
             .data()?
@@ -2841,7 +2934,20 @@ impl DependencyInsightsModel {
             })
             .collect();
         let timeline = release_timeline(&node.resolved_version, facts);
-        let changelog = release_changelog(&node.resolved_version, facts);
+        let current = node.resolved_version.as_str();
+        let changelog = match self.compared_delta() {
+            Some(delta) => delta
+                .from
+                .iter()
+                .flat_map(|from| release_changelog(from, Some(current), facts))
+                .collect(),
+            None => {
+                let latest = facts.latest().map(|latest| {
+                    if compare_versions(latest, current).is_lt() { current } else { latest }
+                });
+                release_changelog(current, latest, facts)
+            }
+        };
         let stay_enabled = matches!(facts.update(), Some(UpdateKind::Major));
         let mut manifests: Vec<String> = self
             .inventory
@@ -2886,7 +2992,7 @@ impl DependencyInsightsModel {
 
     pub fn open_policy_form(&mut self, kind: PolicyKind) -> Result<()> {
         let (_, facts) =
-            self.selected_node().ok_or_else(|| invalid(copy::DEPENDENCY_POLICY_NO_TARGET))?;
+            self.policy_node().ok_or_else(|| invalid(copy::DEPENDENCY_POLICY_NO_TARGET))?;
         if kind == PolicyKind::Stay && !matches!(facts.update(), Some(UpdateKind::Major)) {
             return Err(invalid(copy::DEPENDENCY_POLICY_STAY_UNAVAILABLE));
         }
@@ -3130,8 +3236,11 @@ impl DependencyInsightsModel {
                 let lines = self.delta_lines(result, &filter);
                 let header = |group, count, collapsed| state.group_view(group, count, collapsed);
                 let (selected, menu) = (state.compare_selected, state.menu);
-                let (body, summary) =
+                let (mut body, summary) =
                     delta_body(result, &filter, &lines, selected, menu, header, window);
+                if let DependencyInventoryBody::Delta { lines, .. } = &mut body {
+                    self.offer_delta_policies(result, lines);
+                }
                 view.summary = summary;
                 body
             }

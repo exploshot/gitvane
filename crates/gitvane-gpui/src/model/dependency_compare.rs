@@ -16,6 +16,7 @@ use super::dependency_insights::{
     DependencyColumn, DependencyGroupView, DependencyInventoryBody, DependencyLineView,
     DependencyStatus, Line, compare_optional_versions, ecosystem_tag, ecosystem_tone,
 };
+use super::dependency_policy_form::PackageFactsView;
 use crate::atoms::BadgeTone;
 use crate::copy;
 
@@ -176,6 +177,8 @@ pub struct DependencyDeltaRowView {
     pub fixed: Vec<String>,
     pub selected: bool,
     pub menu_open: bool,
+    pub policy_actions: Option<[String; 3]>,
+    pub stay_allowed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -192,6 +195,7 @@ pub struct DependencyDeltaDetailView {
     pub version: Option<String>,
     pub kind: DeltaKind,
     pub blocks: Vec<(&'static str, Vec<String>)>,
+    pub facts: Option<PackageFactsView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -295,6 +299,7 @@ pub fn delta_detail(entry: &ClassifiedDelta) -> DependencyDeltaDetailView {
         version,
         kind: entry.kind,
         blocks,
+        facts: None,
     }
 }
 
@@ -348,6 +353,8 @@ pub fn delta_body(
         fixed: advisory_lines(&entry.delta.fixed),
         selected: selected == Some(key),
         menu_open: menu == Some(key),
+        policy_actions: None,
+        stay_allowed: false,
     };
     let shown = filter.keys(result).len();
     let lines = lines

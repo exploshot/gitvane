@@ -50,15 +50,6 @@ pub fn unavailable_account(connection_id: &str) -> String {
     format!("{connection_id} ({})", super::UNAVAILABLE_ACCOUNT)
 }
 
-pub fn model_cli_missing(name: &str) -> String {
-    format!(
-        "{name} {}{}{}",
-        super::MODEL_CLI_MISSING,
-        super::DOT_SEPARATOR,
-        super::MODEL_INSTALL_GUIDANCE
-    )
-}
-
 pub fn model_disabled_running(running: usize) -> String {
     format!(
         "{}{}{}",

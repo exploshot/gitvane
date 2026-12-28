@@ -89,13 +89,9 @@ pub fn derivation_editor(
             ))
             .children((0..rules.len()).map(|index| rule_row(key, rules, index, edit)))
     };
-    layout::column(layout::NORMAL)
-        .min_w_0()
-        .child(list)
-        .child(
-            layout::inline(layout::NORMAL)
-                .child(layout::flexible().child(add_field))
-                .child(div().flex_shrink_0().child(add_button)),
-        )
-        .child(muted_text(copy::SETTINGS_RULE_EXAMPLE))
+    layout::column(layout::NORMAL).min_w_0().child(list).child(
+        layout::inline(layout::NORMAL)
+            .child(layout::flexible().child(add_field))
+            .child(div().flex_shrink_0().child(add_button)),
+    )
 }

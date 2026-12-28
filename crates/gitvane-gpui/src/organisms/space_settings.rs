@@ -8,15 +8,17 @@ use team_docs::DeviceId;
 use workspace_runtime::space_admin::Removal;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, action_click, badge, mono_text, muted_text, press, press_if,
-    text_action,
+    ActionHandler, BadgeTone, action_click, badge, info_hint, mono_text, muted_text, press,
+    press_if, text_action,
 };
 use crate::copy;
+use crate::element_ids::info_hint_id;
 use crate::element_ids::space_control_id;
 use crate::messages::escape_control;
 use crate::model::{ManagedPage, SpaceAction, SpaceRow, SpaceState, SpaceStep, SpacesModel};
 use crate::molecules::{
-    RowHeading, muted_row, settings_group, settings_groups, settings_row_frame,
+    RowHeading, described_group, explained_group, muted_row, settings_group, settings_groups,
+    settings_row_frame,
 };
 use crate::theme;
 
@@ -169,13 +171,21 @@ fn space_group(model: &SpacesModel, space: &SpaceRow, on_action: &Handler) -> An
         ),
     ]);
     let codes = space.devices.iter().filter(|(_, entry)| entry.role == SpaceRole::Recovery).count();
-    let summary =
-        copy::space_summary(space.devices.len() - codes, space.linked_repositories, codes > 0);
-    settings_group(
-        copy::space_name(space.space),
+    let devices = space.devices.len() - codes;
+    let summary = copy::space_summary(devices, space.linked_repositories, codes > 0);
+    let state_line = match codes {
+        0 => copy::SPACE_NO_RECOVERY.to_owned(),
+        _ => copy::space_devices(devices),
+    };
+    let name = copy::space_name(space.space);
+    let hint = info_hint(info_hint_id(&name), name.clone(), &copy::ABOUT_GROUP_SPACE)
+        .noted(Some(summary.into()));
+    explained_group(
+        name,
+        Some(hint.into_any_element()),
         Some(
             layout::inline(layout::LOOSE)
-                .child(muted_text(summary))
+                .child(muted_text(state_line))
                 .child(badge(copy::space_state_label(state), tone))
                 .into_any_element(),
         ),
@@ -253,7 +263,8 @@ pub fn space_page(model: &SpacesModel, on_action: &Handler) -> Div {
         .child(open(copy::SPACE_JOIN, page, SpaceStep::JoinName))
         .child(space_link_offer(model, on_action));
     let empty = overview.spaces.is_empty().then(|| muted_row(copy::SPACE_NONE).into_any_element());
-    let heading = settings_group(page, Some(controls.into_any_element()), empty);
+    let heading =
+        described_group(page, &copy::ABOUT_GROUP_SPACES, Some(controls.into_any_element()), empty);
     let elsewhere = overview.elsewhere.as_ref().filter(|spaces| !spaces.is_empty()).map(|spaces| {
         let rows = spaces.iter().map(|space| {
             let (id, step) = (space.to_hex(), SpaceStep::RecoverCode { space: *space });

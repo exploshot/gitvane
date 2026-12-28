@@ -20,13 +20,14 @@ use crate::copy;
 use crate::element_ids::{
     SETTING_CONTROL_ENABLE, SETTING_CONTROL_OVERRIDE, SETTING_CONTROL_RULE_ADD,
     SETTING_CONTROL_SLIDER, SETTING_CONTROL_TEXT, setting_control_id, setting_reset_id,
-    setting_row_selector,
+    setting_row_selector, signing_effective_row_id,
 };
 use crate::model::{cli_gate, setting_enabled};
 use crate::molecules::{
-    DropdownAlign, SelectState, SettingRowMeta, ShortcutHandler, SyntaxEditorHandlers,
-    SyntaxEditorState, derivation_editor, ecosystem_editor, select_control, setting_row_frame,
-    settings_group, shortcut_editor, syntax_colors_editor,
+    DropdownAlign, RowHeading, SelectState, SettingRowMeta, ShortcutHandler, SyntaxEditorHandlers,
+    SyntaxEditorState, derivation_editor, described_group, ecosystem_editor, muted_row,
+    select_control, setting_row_frame, settings_group, settings_row_frame, shortcut_editor,
+    syntax_colors_editor,
 };
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme::{self, ThemeStyle};
@@ -489,20 +490,22 @@ pub fn signing_row(
     )
 }
 
-pub fn signing_effective_group(rows: &[&SigningRow], has_repository: bool) -> Div {
-    let lines: Vec<String> = if has_repository {
-        rows.iter()
-            .map(|row| match &row.effective {
-                Some(effective) => copy::signing_effective(row.key, effective),
-                None => copy::signing_label(row.key).to_owned(),
-            })
-            .collect()
-    } else {
-        vec![copy::SIGNING_NO_REPOSITORY.to_owned()]
-    };
-    settings_group(
-        copy::SIGNING_EFFECTIVE_GROUP,
+fn signing_effective_row(row: &SigningRow) -> AnyElement {
+    let value = row.effective.as_ref().map(copy::signing_effective);
+    settings_row_frame(
+        signing_effective_row_id(row.key.config_key()).to_string(),
+        RowHeading::new(copy::signing_label(row.key), copy::signing_about(row.key)),
         None,
-        lines.into_iter().map(|line| div().py_3().child(muted_text(line)).into_any_element()),
+        value.map(|value| muted_text(value).into_any_element()),
     )
+    .into_any_element()
+}
+
+pub fn signing_effective_group(rows: &[&SigningRow], has_repository: bool) -> Div {
+    let lines: Vec<AnyElement> = if has_repository {
+        rows.iter().map(|row| signing_effective_row(row)).collect()
+    } else {
+        vec![muted_row(copy::SIGNING_NO_REPOSITORY).into_any_element()]
+    };
+    described_group(copy::SIGNING_EFFECTIVE_GROUP, &copy::ABOUT_GROUP_SIGNING, None, lines)
 }

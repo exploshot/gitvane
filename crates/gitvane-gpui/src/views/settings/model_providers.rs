@@ -22,7 +22,7 @@ use crate::messages::{MessageKind, MessageSeverity, deliver_from_task, guest_ima
 use crate::model::{
     ManagedCommand, ManagedPage, ManagedRow, ManagedState, ModelBusy, ModelForm, ModelFormAction,
 };
-use crate::molecules::{managed_row, settings_group, settings_groups};
+use crate::molecules::{described_group, managed_row, settings_group, settings_groups};
 use crate::organisms::{model_provider_dialog, model_provider_form};
 use crate::runtime::RuntimeFuture;
 use crate::theme;
@@ -109,7 +109,13 @@ impl SettingsView {
         let accounts: Vec<AnyElement> = accounts.into_iter().map(render).collect();
         let offers: Vec<AnyElement> = offers.into_iter().map(render).collect();
         settings_groups([
-            settings_group(copy::MODEL_ACCOUNTS_TITLE, line, accounts).into_any_element(),
+            described_group(
+                copy::MODEL_ACCOUNTS_TITLE,
+                &copy::ABOUT_ROW_MODEL_CAPACITY,
+                line,
+                accounts,
+            )
+            .into_any_element(),
             settings_group(copy::MODEL_ADD_SECTION, None, offers).into_any_element(),
         ])
     }

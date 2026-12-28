@@ -53,7 +53,7 @@ pub fn gitvane_account_row(
     let mut details = vec![muted_text(copy::gitvane_state_line(status.state)).into_any_element()];
     if let Some(GitVaneEndpointStatus::Unbound { code }) = &status.endpoint {
         details.push(
-            muted_text(format!("{} ({code})", copy::ACCOUNT_GITVANE_ENDPOINT_PENDING))
+            muted_text(format!("{} ({code})", copy::ACCOUNT_GITVANE_REGISTRATION))
                 .into_any_element(),
         );
     }

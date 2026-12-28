@@ -219,11 +219,8 @@ fn an_unnamed_model_and_an_unusable_address_are_said_as_they_are() {
         paid: false,
         local: false,
     };
-    assert_eq!(copy::ai_help_test_result(&report(Some("served"))), "served answered in 7 ms.");
-    assert_eq!(
-        copy::ai_help_test_result(&report(None)),
-        "Asked for asked: an answer came in 7 ms, but the service did not name its model."
-    );
+    assert_eq!(copy::ai_help_test_result(&report(Some("served"))), "served, 7 ms");
+    assert_eq!(copy::ai_help_test_result(&report(None)), "asked, 7 ms, unnamed");
     let problem = LocalAiHelpProblem { address: "one".to_owned(), reason: "refused".to_owned() };
     assert_eq!(
         copy::ai_help_search_lines(&["two".to_owned()], &[problem]),

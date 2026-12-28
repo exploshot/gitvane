@@ -1,15 +1,14 @@
 pub const MCP_GROUP: &str = "MCP servers";
-pub const MCP_EMPTY: &str = "No servers yet. Add one to give agent runs more tools.";
+pub const MCP_EMPTY: &str = "No servers yet";
 pub const SERVER_ADD: &str = "Add server";
 pub const SERVER_EDIT: &str = "Edit";
 pub const SERVER_REMOVE: &str = "Remove";
 pub const SERVER_VIEW: &str = "View";
 pub const SERVER_SOURCE_SETTINGS: &str = "This repository's settings";
 pub const SERVER_SOURCE_FILE: &str = ".mcp.json in the repository";
-pub const SERVER_CHANGED: &str = "Changed since you switched it on, so it is off.";
-pub const SERVER_MISSING: &str = "No longer in .mcp.json.";
-pub const SERVER_REFUSED: &str =
-    "Not usable: the name, command, arguments, address or variables are not allowed.";
+pub const SERVER_CHANGED: &str = "Off: changed";
+pub const SERVER_MISSING: &str = "Not in .mcp.json";
+pub const SERVER_REFUSED: &str = "Not usable";
 pub const SERVER_CONFIRM_TITLE: &str = "MCP server";
 pub const SERVER_WARNING: &str =
     "The program runs on this computer with your rights and starts outside the repository.";

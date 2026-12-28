@@ -3,15 +3,14 @@ pub const UPDATE_AUTOMATIC_LABEL: &str = "Check for new versions";
 pub const UPDATE_CHANNEL_LABEL: &str = "Update channel";
 pub const UPDATE_CHANNEL_STABLE: &str = "Stable";
 pub const UPDATE_CHANNEL_BETA: &str = "Beta";
-pub const UPDATE_CHANNEL_WAITS: &str = "You run a beta. The next stable version is offered when it is \
-     newer than this one.";
+pub const UPDATE_CHANNEL_WAITS: &str = "Waiting for stable";
 pub const UPDATE_CHECK_LABEL: &str = "Release list";
 pub const UPDATE_CHECK_NOW: &str = "Check now";
 pub const UPDATE_NEVER_CHECKED: &str = "Not checked yet";
 pub const UPDATE_CHECKING: &str = "Checking";
-pub const UPDATE_UP_TO_DATE: &str = "This is the newest version";
-pub const UPDATE_NOT_PUBLISHED: &str = "No releases are published";
-pub const UPDATE_CHECK_FAILED_LINE: &str = "The check failed; see Messages";
+pub const UPDATE_UP_TO_DATE: &str = "Up to date";
+pub const UPDATE_NOT_PUBLISHED: &str = "No releases";
+pub const UPDATE_CHECK_FAILED_LINE: &str = "Check failed";
 pub const JOB_CHECKING_UPDATE: &str = "Checking for new versions";
 pub const UPDATE_CHECK_FAILED: &str = "Could not check for a new version";
 pub const UPDATE_STORE_FAILED: &str = "The version check settings could not be saved or read";
@@ -100,9 +99,9 @@ pub const CLI_LINK_SET_UP: &str = "Set up gv";
 pub const CLI_LINK_AGAIN: &str = "Set up again";
 pub const CLI_LINK_REMOVE: &str = "Remove";
 pub const CLI_LINK_COPY: &str = "Copy command";
-pub const CLI_LINK_NOT_SET_UP: &str = "Not available in the terminal yet";
-pub const CLI_LINK_NEEDS_COMMAND: &str = "No folder you may write to. Run this in the terminal:";
-pub const CLI_LINK_MOVE_APP: &str = "Move GitVane to Applications first, then set up gv";
+pub const CLI_LINK_NOT_SET_UP: &str = "Not set up";
+pub const CLI_LINK_NEEDS_COMMAND: &str = "Run this command";
+pub const CLI_LINK_MOVE_APP: &str = "Move app first";
 pub const CLI_LINK_DONE: &str = "The command line tool is set up";
 pub const CLI_LINK_REMOVED: &str = "The command line tool was removed from the terminal";
 pub const CLI_LINK_FAILED: &str = "The command line tool could not be changed";
@@ -112,9 +111,9 @@ pub fn cli_link_at(path: &str) -> String {
 }
 
 pub fn cli_link_broken(path: &str) -> String {
-    format!("{path} points to a moved or other GitVane")
+    format!("Broken: {path}")
 }
 
 pub fn cli_link_foreign(path: &str) -> String {
-    format!("{path} is not from GitVane and stays as it is")
+    format!("Foreign: {path}")
 }

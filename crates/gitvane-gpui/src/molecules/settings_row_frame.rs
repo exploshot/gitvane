@@ -7,7 +7,7 @@ use gpui::{
     rems, rgb,
 };
 
-use super::explained_title::{explained_heading, explained_title};
+use super::explained_title::{explained_heading, noted_title};
 use super::menu_row::{menu_highlight, menu_row};
 use super::popover::{DropdownAlign, dropdown_host, open_on_arrows};
 use crate::atoms::{
@@ -29,11 +29,19 @@ pub struct RowHeading {
     pub name: Option<AnyElement>,
     pub badges: Vec<AnyElement>,
     pub leading: Option<AnyElement>,
+    pub note: Option<SharedString>,
 }
 
 impl RowHeading {
     pub fn new(label: impl Into<SharedString>, about: &'static About) -> Self {
-        Self { label: label.into(), about, name: None, badges: Vec::new(), leading: None }
+        Self {
+            label: label.into(),
+            about,
+            name: None,
+            badges: Vec::new(),
+            leading: None,
+            note: None,
+        }
     }
 }
 
@@ -47,8 +55,8 @@ pub fn settings_row_frame(
         Some(name) => name,
         None => section_title(heading.label.clone()).into_any_element(),
     };
-    let title =
-        explained_title(name, &selector, heading.label, heading.about).children(heading.badges);
+    let title = noted_title(name, &selector, heading.label, heading.about, heading.note)
+        .children(heading.badges);
     let column = v_flex().flex_1().gap_1().min_w_0().child(title).children(details);
     let text = layout::inline(layout::LOOSE).min_w_0().children(heading.leading).child(column);
     div()
@@ -69,24 +77,6 @@ pub fn settings_row_frame(
                 .child(text),
         )
         .child(layout::inline(layout::LOOSE).ml_auto().children(controls))
-}
-
-pub fn compact_toggle_row(
-    selector: String,
-    label: SharedString,
-    about: &'static About,
-    control: AnyElement,
-) -> Div {
-    let title = explained_heading(&selector, label, about);
-    div()
-        .debug_selector(move || selector.clone())
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_x_4()
-        .py_2()
-        .child(title.min_w_0())
-        .child(control)
 }
 
 pub struct SettingRowMeta {
@@ -120,13 +110,13 @@ pub fn setting_row_frame(
 }
 
 pub fn label_actions_row(
+    selector: SharedString,
     label: impl Into<SharedString>,
+    about: &'static About,
     actions: impl IntoIterator<Item = AnyElement>,
 ) -> Div {
-    layout::inline(layout::LOOSE)
-        .justify_between()
-        .child(section_title(label))
-        .child(layout::inline(layout::LOOSE).children(actions))
+    let heading = RowHeading::new(label, about);
+    settings_row_frame(selector.to_string(), heading, None, actions)
 }
 
 #[derive(Clone, Copy)]

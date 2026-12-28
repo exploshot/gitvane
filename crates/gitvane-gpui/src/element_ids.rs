@@ -1544,6 +1544,11 @@ pub const AI_HELP_TEST_ID: &str = "ai-help-test";
 pub const AI_HELP_SAVE_ID: &str = "ai-help-save";
 pub const AI_HELP_ACCOUNTS_LINK_ID: &str = "ai-help-accounts-link";
 formatted_id!(ai_help_consent_revoke_id(id: &str) -> SharedString, "ai-help-consent-{id}");
+formatted_id!(ai_help_consent_row_id(id: &str) -> SharedString, "ai-help-choice-{id}");
+formatted_id!(signing_effective_row_id(key: &str) -> SharedString, "signing-effective-{key}");
+pub const AI_HELP_TEST_ROW_SELECTOR: &str = "ai-help-test-row";
+formatted_id!(kept_worktree_row_id(run: &str) -> SharedString, "kept-worktree-{run}");
+formatted_id!(setting_entry_row_id(id: &str) -> SharedString, "setting-entry-{id}");
 
 prefixed_id!(model_field_id, MODEL_FIELD_PREFIX = "model-field-", &str);
 

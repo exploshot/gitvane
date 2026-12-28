@@ -52,6 +52,14 @@ pub struct InfoHint {
     id: SharedString,
     title: SharedString,
     paragraphs: &'static [&'static str],
+    note: Option<SharedString>,
+}
+
+impl InfoHint {
+    pub fn noted(mut self, note: Option<SharedString>) -> Self {
+        self.note = note;
+        self
+    }
 }
 
 pub fn info_hint(
@@ -59,7 +67,7 @@ pub fn info_hint(
     title: impl Into<SharedString>,
     paragraphs: &'static [&'static str],
 ) -> InfoHint {
-    InfoHint { id: id.into(), title: title.into(), paragraphs }
+    InfoHint { id: id.into(), title: title.into(), paragraphs, note: None }
 }
 
 impl RenderOnce for InfoHint {
@@ -107,8 +115,15 @@ impl RenderOnce for InfoHint {
                     cx.stop_propagation();
                 }
             });
-        let trigger = named(trigger, Role::Button, self.title.clone())
-            .aria_description(SharedString::from(self.paragraphs.join(" ")));
+        let trigger =
+            named(trigger, Role::Button, self.title.clone()).aria_description(SharedString::from(
+                self.paragraphs
+                    .iter()
+                    .copied()
+                    .chain(self.note.as_deref())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ));
         div().relative().flex_none().child(trigger).children(open.then(|| {
             let (on_hover, on_out) = (change.clone(), change);
             let selector = card_id.to_string();
@@ -129,7 +144,7 @@ impl RenderOnce for InfoHint {
                         }
                     })
                 })
-                .child(card_body(self.title.clone(), self.paragraphs));
+                .child(card_body(self.title.clone(), self.paragraphs, self.note.clone()));
             div()
                 .absolute()
                 .left_0()
@@ -139,7 +154,11 @@ impl RenderOnce for InfoHint {
     }
 }
 
-fn card_body(title: SharedString, paragraphs: &'static [&'static str]) -> Div {
+fn card_body(
+    title: SharedString,
+    paragraphs: &'static [&'static str],
+    note: Option<SharedString>,
+) -> Div {
     let palette = theme::palette();
     opaque_surface(SurfaceVariant::Island)
         .w(px(theme::INFO_CARD_WIDTH_PX))
@@ -149,4 +168,5 @@ fn card_body(title: SharedString, paragraphs: &'static [&'static str]) -> Div {
         .text_color(rgb(palette.text))
         .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
         .children(paragraphs.iter().map(|paragraph| div().child(*paragraph)))
+        .children(note.map(|note| div().child(note)))
 }

@@ -2,7 +2,6 @@ use crate::molecules::content_layout as layout;
 use git_engine::AgentWorktreeHoldings;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, rgb};
-use gpui_base::v_flex;
 use shared_types::RepositoryAgentChoice;
 use workspace_runtime::agent_runs::KeptRow;
 use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission};
@@ -17,7 +16,7 @@ use crate::element_ids::{
     AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED, AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER,
     AGENT_TOOLS_ABOUT_ID, REPO_SETTINGS_CLOSE_ID, REPO_SETTINGS_NOTICE_SELECTOR,
     REPO_SETTINGS_PANEL_SELECTOR, agent_tool_group_id, agent_tool_permission_id,
-    repo_settings_action_id, repo_settings_row_id, repo_settings_tab_id,
+    kept_worktree_row_id, repo_settings_action_id, repo_settings_row_id, repo_settings_tab_id,
 };
 use crate::model::{
     AgentAccessSettingsBody, ManagementConfirmation, RepositorySettingsAction,
@@ -25,9 +24,9 @@ use crate::model::{
     run_started_label,
 };
 use crate::molecules::{
-    Segment, SettingRowMeta, action_row_with_label, empty_state, explained_group,
-    explained_radio_row, explained_title, segmented_control, setting_row_frame, settings_group,
-    settings_groups,
+    RowHeading, Segment, SettingRowMeta, action_cells, described_group, empty_state,
+    explained_group, explained_radio_row, segmented_control, setting_row_frame, settings_group,
+    settings_groups, settings_row_frame,
 };
 use crate::organisms::{
     AccessListing, SettingsPageHeader, access_confirmation, repository_access_group, scrim_modal,
@@ -146,21 +145,22 @@ fn agent_access(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHa
         .child(muted_text(copy::agent_access_active_run_count(body.active_runs)))
         .into_any_element();
     let options = AGENT_ACCESS_OPTIONS.iter().map(|option| {
-        let row = explained_radio_row(
+        let active = body.current == Some(option.choice);
+        let warning = option.warning.filter(|_| active).map(|line| {
+            meta_text(line).text_color(rgb(theme::palette().warning)).into_any_element()
+        });
+        explained_radio_row(
             option.id.into(),
             option.label,
             option.about,
-            body.current == Some(option.choice),
+            warning,
+            active,
             Box::new(action_click(
                 on_action,
                 RepositorySettingsAction::SetAgentChoice(option.choice),
             )),
-        );
-        let active = body.current == Some(option.choice);
-        let warning = option.warning.filter(|_| active).map(|line| {
-            div().px_3().child(meta_text(line).text_color(rgb(theme::palette().warning)))
-        });
-        v_flex().child(row).children(warning).into_any_element()
+        )
+        .into_any_element()
     });
     let docs = text_action(
         AGENT_ACCESS_DOCS_ID,
@@ -273,8 +273,9 @@ fn section(
     on_action: &RepositorySettingsHandler,
 ) -> Div {
     match body {
-        RepositorySettingsBody::Notice(line) => settings_group(
+        RepositorySettingsBody::Notice(line, about) => described_group(
             tab.group_title(),
+            about,
             None,
             [empty_state(*line, None, REPO_SETTINGS_NOTICE_SELECTOR).into_any_element()],
         ),
@@ -291,31 +292,35 @@ fn section(
 }
 
 fn kept_row(loaded_at: i64, row: &KeptRow, on_action: &RepositorySettingsHandler) -> AnyElement {
-    let holds = match &row.holds {
-        Ok(holds) => copy::kept_holds(*holds),
-        Err(reason) => copy::kept_unchecked(reason),
+    let (state, found) = match &row.holds {
+        Ok(holds) if holds.is_empty() => (copy::KEPT_NOTHING, None),
+        Ok(holds) => (copy::KEPT_HAS_WORK, Some(copy::kept_holds(*holds))),
+        Err(reason) => (copy::KEPT_UNCHECKED, Some(reason.to_string())),
     };
+    let state = if row.in_use { copy::KEPT_IN_USE } else { state };
     let age = run_started_label(row.updated_at_ms, loaded_at);
-    let held = if row.in_use { Some(copy::KEPT_IN_USE) } else { None };
-    let detail: Vec<&str> = [age.as_str(), &holds].into_iter().chain(held).collect();
+    let note: Vec<String> = [Some(age), found].into_iter().flatten().collect();
     let open = RepositorySettingsAction::OpenKept(row.path.clone());
     let mut actions = vec![(open, copy::KEPT_OPEN)];
     if !row.in_use && row.holds.as_ref().is_ok_and(AgentWorktreeHoldings::is_empty) {
         actions.push((RepositorySettingsAction::DiscardKept(row.run_id), copy::KEPT_DISCARD));
     }
-    let id = format!("kept-worktree-{}", row.run_id);
+    let id = kept_worktree_row_id(&row.run_id.to_string());
     let key = id.clone();
     let path = row.path.display().to_string();
-    let label = SharedString::from(path.clone()).into_any_element();
-    let label = explained_title(label, &id, path, &copy::ABOUT_ROW_KEPT_RUN).into_any_element();
-    action_row_with_label(
-        id,
-        label,
-        &detail.join(copy::DOT_SEPARATOR),
-        &actions,
-        move |label| SharedString::from(format!("{key}-{label}")),
-        on_action,
-        true,
+    let name = div().min_w_0().truncate().child(path.clone()).into_any_element();
+    let heading = RowHeading {
+        name: Some(name),
+        note: Some(note.join(copy::DOT_SEPARATOR).into()),
+        ..RowHeading::new(path, &copy::ABOUT_ROW_KEPT_RUN)
+    };
+    let action_id = move |label| SharedString::from(format!("{key}-{label}"));
+    let controls = action_cells(&actions, action_id, on_action);
+    settings_row_frame(
+        id.to_string(),
+        heading,
+        [muted_text(state).into_any_element()],
+        controls.into_iter().map(IntoElement::into_any_element),
     )
     .into_any_element()
 }
@@ -327,7 +332,7 @@ pub fn agent_kept_group(
     let (loaded_at, rows) = model.kept.as_ref()?;
     let empty = rows.is_empty().then(|| muted_text(copy::KEPT_EMPTY).into_any_element());
     let listed = rows.iter().map(|row| kept_row(*loaded_at, row, on_action));
-    Some(settings_group(copy::KEPT_GROUP, None, listed.chain(empty)))
+    Some(described_group(copy::KEPT_GROUP, &copy::ABOUT_GROUP_KEPT, None, listed.chain(empty)))
 }
 
 pub fn repository_settings_panel(

@@ -62,7 +62,7 @@ use crate::model::{
 use crate::molecules::{
     DialogFocus, FocusTrap, ShortcutCommand, ShortcutHandler, SyntaxEditorHandlers,
     SyntaxEditorState, appearance_preview, empty_state, managed_row, muted_row, settings_group,
-    settings_groups, value_row,
+    settings_groups,
 };
 use crate::organisms::{
     BeginEditHandler, HoverPreviewHandler, SettingRowHandlers, SettingRowHost, SettingRowState,
@@ -1868,16 +1868,6 @@ impl SettingsView {
             ManagedState::Loaded(rows) if page == ManagedPage::Companion => {
                 vec![self.companion_page_body(rows, cx).into_any_element()]
             }
-            ManagedState::Loaded(rows) if page == ManagedPage::About => {
-                let on_command = Self::command_handler(cx);
-                rows.iter()
-                    .map(|row| match row.actions.is_empty() {
-                        true => value_row(row).into_any_element(),
-                        false => managed_row(row, &on_command, &self.models.busy, None)
-                            .into_any_element(),
-                    })
-                    .collect()
-            }
             ManagedState::Loaded(rows) => {
                 Self::managed_rows(rows, &self.outcome, &self.models.busy, self.models.menu(), cx)
             }
@@ -2027,11 +2017,9 @@ impl SettingsView {
             (SettingScope::Repository, RepositoryTarget::None, _) => {
                 empty_state(copy::SETTINGS_NO_REPOSITORY, None, SETTINGS_UNAVAILABLE_SELECTOR)
             }
-            (SettingScope::Repository, RepositoryTarget::Remote, _) => empty_state(
-                copy::REMOTE_REPOSITORY_UNSUPPORTED,
-                None,
-                SETTINGS_UNAVAILABLE_SELECTOR,
-            ),
+            (SettingScope::Repository, RepositoryTarget::Remote, _) => {
+                empty_state(copy::SETTINGS_REMOTE_STATE, None, SETTINGS_UNAVAILABLE_SELECTOR)
+            }
             _ => {
                 let handlers = Self::handlers(cx);
                 let state = |key: &str| SettingRowState {

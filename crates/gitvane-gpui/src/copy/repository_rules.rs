@@ -1,5 +1,5 @@
 pub const RULES_GROUP: &str = "Rules";
-pub const RULES_EMPTY: &str = "No rules yet. Add a sentence that every agent run should follow.";
+pub const RULES_EMPTY: &str = "No rules yet";
 pub const RULE_ADD: &str = "Add rule";
 pub const RULE_EDIT: &str = "Edit";
 pub const RULE_REMOVE: &str = "Remove";
@@ -10,15 +10,14 @@ pub const RULE_FIELD: &str = "Rule";
 pub const RULE_PLACEHOLDER: &str = "Run the tests before you finish.";
 pub const RULE_SAVE: &str = "Save rule";
 pub const SKILLS_GROUP: &str = "Skills";
-pub const SKILLS_EMPTY: &str = "This repository has no skill files.";
+pub const SKILLS_EMPTY: &str = "No skill files";
 pub const SKILL_VIEW: &str = "View";
 pub const SKILL_CLOSE: &str = "Close";
 pub const SKILL_SWITCH_ON: &str = "Switch on";
 pub const SKILL_SWITCH_OFF: &str = "Switch off";
-pub const SKILL_CHANGED: &str = "The file changed since you switched it on, so it is off.";
-pub const SKILL_MISSING: &str = "The file is gone. Switch it off to remove it from this list.";
-pub const SKILL_REFUSED: &str =
-    "Not usable: a link, too many, hidden characters, not plain text or over 12 KiB.";
+pub const SKILL_CHANGED: &str = "Off: file changed";
+pub const SKILL_MISSING: &str = "File gone";
+pub const SKILL_REFUSED: &str = "Not usable";
 pub const RULES_LOAD_FAILED: &str = "Could not load rules and skills";
 pub const RULES_SAVE_FAILED: &str = "Could not save the change";
 pub const JOB_SAVING_RULES: &str = "Saving rules and skills";

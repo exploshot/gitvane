@@ -189,7 +189,6 @@ pub struct RepositoryAccessBody {
     pub authorizing: bool,
     pub grants: Option<Rc<[RepositoryGrantRow]>>,
     pub open: Rc<[OpenFolder]>,
-    pub elsewhere: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,7 +202,7 @@ pub struct AgentAccessSettingsBody {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepositorySettingsBody {
-    Notice(&'static str),
+    Notice(&'static str, &'static copy::About),
     Rows(Vec<RepositorySettingsRow>),
     Access(RepositoryAccessBody),
     AgentAccess(AgentAccessSettingsBody),
@@ -213,7 +212,7 @@ impl RepositorySettingsBody {
     pub fn row_count(&self) -> usize {
         match self {
             Self::Rows(rows) => rows.len(),
-            Self::Notice(_) | Self::Access(_) | Self::AgentAccess(_) => 0,
+            Self::Notice(..) | Self::Access(_) | Self::AgentAccess(_) => 0,
         }
     }
 }
@@ -726,7 +725,10 @@ impl RepositorySettingsModel {
             RepositorySettingsTab::Integrations => Some(self.integrations_body(context.remotes)?),
             RepositorySettingsTab::Rules => None,
             RepositorySettingsTab::Access if context.remote => {
-                Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_ACCESS_REMOTE))
+                Some(RepositorySettingsBody::Notice(
+                    copy::REPO_SETTINGS_REMOTE_STATE,
+                    &copy::ABOUT_GROUP_REMOTE_NOTICE,
+                ))
             }
             RepositorySettingsTab::Access => {
                 Some(RepositorySettingsBody::Access(self.access_of(context.path)))
@@ -737,7 +739,10 @@ impl RepositorySettingsModel {
 
     fn agent_access_body(&self) -> RepositorySettingsBody {
         if self.agent_choice_remote {
-            return RepositorySettingsBody::Notice(copy::AGENT_ACCESS_REMOTE_NOTICE);
+            return RepositorySettingsBody::Notice(
+                copy::REPO_SETTINGS_REMOTE_STATE,
+                &copy::ABOUT_GROUP_REMOTE_AGENTS,
+            );
         }
         RepositorySettingsBody::AgentAccess(AgentAccessSettingsBody {
             current: self.agent_choice,
@@ -838,14 +843,19 @@ impl RepositorySettingsModel {
         });
         let rows: Vec<RepositorySettingsRow> = remote_rows.collect();
         if rows.is_empty() {
-            return Ok(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_NO_REMOTES));
+            return Ok(RepositorySettingsBody::Notice(
+                copy::REPO_SETTINGS_NO_REMOTES,
+                &copy::ABOUT_GROUP_REMOTES,
+            ));
         }
         Ok(RepositorySettingsBody::Rows(rows))
     }
 
     fn unavailable_notice(&self) -> Option<RepositorySettingsBody> {
-        self.unavailable
-            .then_some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_ENDPOINT_UNAVAILABLE))
+        self.unavailable.then_some(RepositorySettingsBody::Notice(
+            copy::REPO_SETTINGS_ENDPOINT_STATE,
+            &copy::ABOUT_GROUP_ENDPOINT,
+        ))
     }
 
     pub fn access(&self) -> RepositoryAccessBody {
@@ -853,7 +863,6 @@ impl RepositorySettingsModel {
             authorizing: self.authorizing,
             grants: self.grants.clone(),
             open: self.open.clone(),
-            elsewhere: false,
         }
     }
 
@@ -862,8 +871,7 @@ impl RepositorySettingsModel {
         let common = found.and_then(|folder| folder.common.clone());
         let folder = OpenFolder { path: path.to_owned(), common };
         let grants = self.grants.as_ref().map(|grants| covering(grants, &folder));
-        let elsewhere = grants.iter().flat_map(|rows| rows.iter()).any(|row| row.path != path);
-        RepositoryAccessBody { grants, elsewhere, ..self.access() }
+        RepositoryAccessBody { grants, ..self.access() }
     }
 }
 

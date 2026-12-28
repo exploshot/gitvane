@@ -158,8 +158,7 @@ pub fn automatic_review_settings_group(
     let settings = load.effective();
     let editable = load.editable();
     let repository = matches!(load.scope, ReviewSettingsScope::Repository { .. });
-    let note =
-        choice_note(load.scope).map(|line| div().py_3().child(muted_text(line)).into_any_element());
+    let note = choice_note(load.scope).map(|line| muted_text(line).into_any_element());
     let use_default = repository.then(|| {
         let inherited = load.own.is_none();
         row(
@@ -253,7 +252,7 @@ pub fn automatic_review_settings_group(
     Some(explained_group(
         copy::REVIEW_SETTINGS_GROUP,
         Some(about.into_any_element()),
-        None,
-        note.into_iter().chain(use_default).chain(rows).chain(forget),
+        note,
+        use_default.into_iter().chain(rows).chain(forget),
     ))
 }

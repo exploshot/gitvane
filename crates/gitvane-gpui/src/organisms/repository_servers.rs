@@ -29,13 +29,11 @@ fn server_detail(server: &RepositoryServer) -> SharedString {
     };
     let source =
         if server.from_file { copy::SERVER_SOURCE_FILE } else { copy::SERVER_SOURCE_SETTINGS };
-    let lines = [
-        note.map(str::to_owned),
-        Some(source.to_owned()),
-        server.launch.as_ref().map(|launch| launch.shown()),
-    ];
-    let shown: Vec<String> = lines.into_iter().flatten().collect();
-    shown.join(copy::DOT_SEPARATOR).into()
+    let shown = match note {
+        Some(note) => note,
+        None => source,
+    };
+    shown.into()
 }
 
 fn server_row(server: &RepositoryServer, on_action: &RulesHandler) -> AnyElement {

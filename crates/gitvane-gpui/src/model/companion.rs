@@ -68,22 +68,18 @@ fn device_row(device: &CompanionDevice) -> ManagedRow {
     };
     let count =
         copy::companion_permission_count(device.capabilities.len(), CompanionCapability::ALL.len());
-    row(
-        format!("{DEVICE_ROW_PREFIX}{}", device.id),
-        &device.name,
-        [active, count].join(copy::DOT_SEPARATOR),
-        vec![action(
-            copy::COMPANION_MANAGE,
-            ManagedCommand::ManageCompanion(Box::new(device.clone())),
-        )],
-        &copy::ABOUT_ROW_PHONE,
-    )
-}
-
-fn companion_reach_hint(endpoint: Option<&EndpointStatus>) -> &'static str {
-    match endpoint {
-        Some(endpoint) => reach_line(endpoint),
-        None => copy::COMPANION_REACH_NO_RELAY,
+    ManagedRow {
+        hint: Some(active),
+        ..row(
+            format!("{DEVICE_ROW_PREFIX}{}", device.id),
+            &device.name,
+            count,
+            vec![action(
+                copy::COMPANION_MANAGE,
+                ManagedCommand::ManageCompanion(Box::new(device.clone())),
+            )],
+            &copy::ABOUT_ROW_PHONE,
+        )
     }
 }
 
@@ -101,24 +97,31 @@ fn pairing_row(
         _ if paired => copy::COMPANION_PAIR_TITLE,
         _ => copy::COMPANION_NONE_TITLE,
     };
-    let (hint, label) = match pairing {
+    let ((state, about), label) = match pairing {
         Some(PairingStage::Confirm(_)) => {
-            (copy::COMPANION_REVIEW_HINT.to_owned(), copy::COMPANION_REVIEW)
+            ((copy::COMPANION_REVIEW_HINT, &copy::ABOUT_ROW_PAIR_PHONE), copy::COMPANION_REVIEW)
         }
-        _ => (companion_reach_hint(endpoint).to_owned(), copy::COMPANION_PAIR),
+        _ => (reach(endpoint), copy::COMPANION_PAIR),
     };
-    row(PAIR_ROW_ID, title, hint, vec![action(label, command)], &copy::ABOUT_ROW_PAIR_PHONE)
+    row(PAIR_ROW_ID, title, state, vec![action(label, command)], about)
 }
 
-fn reach_line(endpoint: &EndpointStatus) -> &'static str {
+fn reach(endpoint: Option<&EndpointStatus>) -> (&'static str, &'static copy::About) {
+    let Some(endpoint) = endpoint else {
+        return (copy::COMPANION_STATE_NO_RELAY, &copy::ABOUT_REACH_NO_RELAY);
+    };
     match (endpoint.relays.as_slice(), &endpoint.relay_missing) {
-        ([], Some(RelayMissing::NotOffered)) => copy::COMPANION_REACH_NOT_OFFERED,
-        ([], Some(RelayMissing::Unreachable)) => copy::COMPANION_REACH_UNREACHABLE,
-        ([], None) => copy::COMPANION_REACH_NO_RELAY,
-        (relays, _) if relays.iter().any(|(_, connected)| *connected) => {
-            copy::COMPANION_REACH_RELAY
+        ([], Some(RelayMissing::NotOffered)) => {
+            (copy::COMPANION_STATE_NOT_OFFERED, &copy::ABOUT_REACH_NOT_OFFERED)
         }
-        _ => copy::COMPANION_REACH_RELAY_DOWN,
+        ([], Some(RelayMissing::Unreachable)) => {
+            (copy::COMPANION_STATE_UNREACHABLE, &copy::ABOUT_REACH_UNREACHABLE)
+        }
+        ([], None) => (copy::COMPANION_STATE_NO_RELAY, &copy::ABOUT_REACH_NO_RELAY),
+        (relays, _) if relays.iter().any(|(_, connected)| *connected) => {
+            (copy::COMPANION_STATE_RELAY, &copy::ABOUT_REACH_RELAY)
+        }
+        _ => (copy::COMPANION_STATE_RELAY_DOWN, &copy::ABOUT_REACH_RELAY_DOWN),
     }
 }
 
@@ -181,9 +184,9 @@ fn endpoint_row(endpoint: Option<&EndpointStatus>, failure: Option<&Error>) -> M
         return row(
             ENDPOINT_ROW_ID,
             copy::COMPANION_ENDPOINT_TITLE,
-            copy::COMPANION_ENDPOINT_OFF,
+            copy::COMPANION_STATE_OFF,
             Vec::new(),
-            &copy::ABOUT_ROW_PHONE_ENDPOINT,
+            &copy::ABOUT_REACH_OFF,
         );
     };
     let details = action(
@@ -195,9 +198,9 @@ fn endpoint_row(endpoint: Option<&EndpointStatus>, failure: Option<&Error>) -> M
         ..row(
             ENDPOINT_ROW_ID,
             copy::COMPANION_ENDPOINT_TITLE,
-            reach_line(endpoint),
+            reach(Some(endpoint)).0,
             vec![details],
-            &copy::ABOUT_ROW_PHONE_ENDPOINT,
+            reach(Some(endpoint)).1,
         )
     }
 }

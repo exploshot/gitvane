@@ -75,9 +75,8 @@ fn skill_detail(skill: &RepositorySkill) -> SharedString {
         SwitchState::Refused => Some(copy::SKILL_REFUSED),
         SwitchState::On | SwitchState::Off => None,
     };
-    let lines = [note.map(str::to_owned), skill.path.clone(), Some(skill.summary.clone())];
-    let shown: Vec<String> = lines.into_iter().flatten().filter(|line| !line.is_empty()).collect();
-    shown.join(copy::DOT_SEPARATOR).into()
+    let shown = note.map(str::to_owned).or_else(|| skill.path.clone());
+    shown.into_iter().collect::<String>().into()
 }
 
 fn skill_row(skill: &RepositorySkill, on_action: &RulesHandler) -> AnyElement {

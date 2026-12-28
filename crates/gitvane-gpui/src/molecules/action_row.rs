@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, Stateful, div};
+use gpui::{Div, SharedString, Stateful, div};
 
 use crate::atoms::{ActionHandler, action_click, muted_text, press, text_action};
 use crate::molecules::name_column;
@@ -27,26 +27,7 @@ pub fn action_row<A: Clone + 'static>(
     on_action: &ActionHandler<A>,
     stacked: bool,
 ) -> Div {
-    action_row_with_label(
-        selector,
-        SharedString::from(label.to_owned()).into_any_element(),
-        detail,
-        actions,
-        action_id,
-        on_action,
-        stacked,
-    )
-}
-
-pub fn action_row_with_label<A: Clone + 'static>(
-    selector: String,
-    label: AnyElement,
-    detail: &str,
-    actions: &[(A, &'static str)],
-    action_id: impl Fn(&'static str) -> SharedString,
-    on_action: &ActionHandler<A>,
-    stacked: bool,
-) -> Div {
+    let label = SharedString::from(label.to_owned()).into_any_element();
     let cells = action_cells(actions, action_id, on_action);
     let row = div().debug_selector(move || selector).flex().type_primary();
     if stacked {

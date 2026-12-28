@@ -25,8 +25,8 @@ use crate::model::{
     deployment_text, scope_text, sign_in_descriptor, sign_in_line, token_kind_text,
 };
 use crate::molecules::{
-    DeviceCodeActions, DeviceCodeIds, RowHeading, SelectState, device_code_panel, empty_state,
-    explained_input, explained_select_row, filter_tabs, settings_group,
+    DeviceCodeActions, DeviceCodeIds, RowHeading, SelectState, described_group, device_code_panel,
+    empty_state, explained_input, explained_select_row, filter_tabs, settings_group,
 };
 use crate::theme;
 
@@ -333,7 +333,12 @@ pub fn account_connect(
         focus,
         on_action,
     );
-    settings_group(copy::ACCOUNT_CONNECTED_TITLE, Some(add), connected)
+    described_group(
+        copy::ACCOUNT_CONNECTED_TITLE,
+        &copy::ABOUT_GROUP_ACCOUNTS,
+        Some(add),
+        connected,
+    )
 }
 
 pub fn tracker_empty_line() -> Div {

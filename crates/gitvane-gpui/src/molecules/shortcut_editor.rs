@@ -10,6 +10,7 @@ use crate::copy;
 use crate::element_ids::{
     SETTING_CONTROL_SHORTCUT_CLEAR, SETTING_CONTROL_SHORTCUT_RECORD,
     SETTING_CONTROL_SHORTCUT_RESET, SETTING_CONTROL_SHORTCUT_RESET_ALL, setting_control_id,
+    setting_entry_row_id,
 };
 use crate::molecules::label_actions_row;
 use crate::shortcuts::{Platform, Rebinding, ShortcutEntry, ShortcutRegistry};
@@ -72,7 +73,9 @@ fn shortcut_row(
     let changed =
         entry.changed.then(|| muted_text(copy::SETTINGS_SHORTCUT_CHANGED).into_any_element());
     label_actions_row(
+        setting_entry_row_id(entry.id),
         entry.label,
+        &copy::ABOUT_SHORTCUT,
         changed
             .into_iter()
             .chain([binding(entry, recording == Some(entry.id), platform)])

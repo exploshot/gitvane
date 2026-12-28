@@ -17,6 +17,8 @@ pub const REPO_SETTINGS_NO_REMOTES: &str = "No remotes configured";
 pub const REPO_SETTINGS_STRUCTURAL_MERGE: &str = "Structural merge resolution";
 pub const REPO_SETTINGS_ENDPOINT_UNAVAILABLE: &str =
     "Repository settings are not available for a repository opened over a remote endpoint.";
+pub const REPO_SETTINGS_REMOTE_STATE: &str = "Set on remote computer";
+pub const REPO_SETTINGS_ENDPOINT_STATE: &str = "Not for remote endpoints";
 pub const REPO_SETTINGS_GROUP_LFS: &str = "Large files";
 pub const REPO_SETTINGS_LFS_ADDRESS: &str = "Confirmed address";
 pub const REPO_SETTINGS_LFS_FORGET: &str = "Forget";
@@ -49,8 +51,7 @@ pub const REPO_SETTINGS_AUTHORIZING: &str = "Choosing folder\u{2026}";
 pub const REPO_SETTINGS_GROUP_ACCESS_ALL: &str = "Repositories with access";
 pub const REPO_SETTINGS_ACCESS_REMOTE: &str =
     "Access to a remote repository is decided on the remote computer.";
-pub const REPO_SETTINGS_GRANT_ELSEWHERE: &str = "This folder is covered by the access below.";
-pub const REPO_SETTINGS_GRANT_MISSING: &str = "GitVane has no access to this repository";
+pub const REPO_SETTINGS_GRANT_MISSING: &str = "No access";
 pub const REPO_SETTINGS_AUTHORIZE_PROMPT: &str = "Authorize";
 pub const JOB_AUTHORIZING_GRANT: &str = "Authorizing repository access";
 pub const GRANT_AUTHORIZE_FAILED: &str = "Could not authorize repository";

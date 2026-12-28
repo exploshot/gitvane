@@ -98,7 +98,7 @@ fn menu_item(
         },
     );
     let about = copy::menu_about(&action.command);
-    explained_title(entry.flex_1(), &id, action.label.clone(), about).into_any_element()
+    explained_title(entry, &id, action.label.clone(), about).into_any_element()
 }
 
 pub fn managed_row(
@@ -146,16 +146,10 @@ pub fn managed_row(
             .into_iter()
             .collect(),
         leading: row.provider.map(|provider| provider_icon(provider).into_any_element()),
+        note: row.hint.clone().map(SharedString::from),
         ..RowHeading::new(row.title.clone(), row.about)
     };
-    let detail = (!detail.is_empty()).then(|| match &row.hint {
-        Some(hint) => div()
-            .id(SharedString::from(selector.clone()))
-            .child(muted_text(detail))
-            .hint(hint.clone())
-            .into_any_element(),
-        None => muted_text(detail).into_any_element(),
-    });
+    let detail = (!detail.is_empty()).then(|| muted_text(detail).into_any_element());
     let links = (!links.is_empty())
         .then(|| layout::inline(layout::LOOSE).children(links).into_any_element());
     let details = [detail, links].into_iter().flatten();

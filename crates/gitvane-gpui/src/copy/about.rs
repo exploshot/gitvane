@@ -1,3 +1,4 @@
+use shared_errors::{CredentialStoreUnavailableReason, NotificationRejection};
 use shared_types::companion::CompanionCapability;
 use shared_types::settings_id::SettingId;
 use workspace_runtime::signing_rows::SigningKey;
@@ -47,17 +48,17 @@ pub const ABOUT_ROW_TRACKER: About = [
 ];
 pub const ABOUT_ROW_MODEL_CLAUDE: About = [
     "Agents run Claude Code with your Claude Pro or Max subscription.",
-    "Connecting signs an account in, so agents can use it.",
+    "Connecting signs an account in, so agents can use it. If its program is not installed, copy the command, install it and open this page again.",
     "No account is connected until you connect one.",
 ];
 pub const ABOUT_ROW_MODEL_CODEX: About = [
     "Agents run Codex with your ChatGPT subscription.",
-    "Connecting signs an account in, so agents can use it.",
+    "Connecting signs an account in, so agents can use it. If its program is not installed, copy the command, install it and open this page again.",
     "No account is connected until you connect one.",
 ];
 pub const ABOUT_ROW_MODEL_ANTIGRAVITY: About = [
     "Agents run Antigravity with your Google account and its plan, only in a microVM.",
-    "Connecting signs an account in, so agents can use it.",
+    "Connecting signs an account in, so agents can use it. The download from Google is about 130 MB.",
     "No account is connected until you connect one.",
 ];
 pub const ABOUT_ROW_MODEL_ADD_KEY: About = [
@@ -166,11 +167,6 @@ pub const ABOUT_ROW_PHONE_FINGERPRINT: About =
 pub const ABOUT_ROW_PHONE_RELAY: About = [
     "The relay that passes messages when a phone is not on your network.",
     "Copy puts its address on the clipboard.",
-    SHOWN,
-];
-pub const ABOUT_ROW_PHONE_ENDPOINT: About = [
-    "How phones can reach this computer.",
-    "Details shows the fingerprint, addresses and relay. Listening starts when you pair a phone.",
     SHOWN,
 ];
 pub const ABOUT_ROW_PHONE_ACTION: About = [
@@ -478,7 +474,7 @@ pub const ABOUT_DANGER_RESET: About = [
 ];
 pub const ABOUT_ACCOUNT_SCOPE: About = [
     "How much access a sign-in asks the provider for. GitVane opens your browser and keeps the token in the system keychain.",
-    "Less access limits what GitVane can do for you.",
+    "Less access limits what GitVane can do for you. A build without sign-in connects with a token instead.",
     PRESELECTED,
 ];
 pub const ABOUT_ACCOUNT_KIND: About =
@@ -492,7 +488,7 @@ pub const ABOUT_ACCOUNT_TOKEN_KIND: About =
     ["The kind of access token you enter.", "Choose the kind your provider issued.", PRESELECTED];
 pub const ABOUT_AI_SERVICE: About = [
     "What answers AI help requests: nothing, a server on this computer or one of your accounts.",
-    "Off sends nothing anywhere.",
+    "Off sends nothing anywhere. The line below names where requests go; Changed elsewhere means Save overwrites another window's choice.",
     "The default is off.",
 ];
 pub const ABOUT_AI_ACCOUNT: About = [
@@ -707,7 +703,7 @@ pub const fn setting_about(id: SettingId) -> &'static About {
         ],
         SettingId::ReviewOrder => &[
             "Rules that decide in which order a review lists its files.",
-            "A rule moves matching files up or down.",
+            "A rule pairs related files, such as source and test, so a review reads them in sequence. * matches any name.",
             NO_DEFAULT,
         ],
         SettingId::DependencyNetworkMode => &[
@@ -1217,7 +1213,7 @@ pub const SKILLS_ABOUT: About = [
 ];
 pub const SKILL_SWITCH_ABOUT: About = [
     "Whether new runs get this skill.",
-    "On adds the text shown under View, for as long as the file stays unchanged.",
+    "On adds the text shown under View, for as long as the file stays unchanged. A changed or deleted file is off. Links, hidden characters, other than plain text or over 12 KiB are not usable.",
     "Off by default.",
 ];
 pub const MCP_ABOUT: About = [
@@ -1227,7 +1223,7 @@ pub const MCP_ABOUT: About = [
 ];
 pub const SERVER_SWITCH_ABOUT: About = [
     "Whether writing runs, also those of a flow, get this server.",
-    "Switching on shows the exact command or address and asks. Any change switches it off again.",
+    "Switching on shows the exact command or address and asks. Any change switches it off again. A name, command, address or variable that is not allowed makes it unusable.",
     "Off by default.",
 ];
 pub const SERVER_NAME_ABOUT: About = [
@@ -1249,4 +1245,182 @@ pub const SERVER_VARIABLES_ABOUT: About = [
     "Names only, separated by spaces. The values are read from GitVane's environment when a run starts. Very short values are not hidden in stored output.",
     "For an address, one name: Codex sends its value as the bearer token, Claude Code runs send none.",
     "Empty by default.",
+];
+
+pub const ABOUT_REACH_OFF: About =
+    [super::COMPANION_ENDPOINT_OFF, "Pairing a phone makes this computer reachable.", SHOWN];
+pub const ABOUT_REACH_NO_RELAY: About = [
+    super::COMPANION_REACH_NO_RELAY,
+    "Details shows the fingerprint, addresses and relay. Listening starts when you pair a phone.",
+    SHOWN,
+];
+pub const ABOUT_REACH_NOT_OFFERED: About = [
+    super::COMPANION_REACH_NOT_OFFERED,
+    "Details shows the fingerprint, addresses and relay. Listening starts when you pair a phone.",
+    SHOWN,
+];
+pub const ABOUT_REACH_UNREACHABLE: About = [
+    super::COMPANION_REACH_UNREACHABLE,
+    "Details shows the fingerprint, addresses and relay. Listening starts when you pair a phone.",
+    SHOWN,
+];
+pub const ABOUT_REACH_RELAY: About = [
+    super::COMPANION_REACH_RELAY,
+    "Details shows the fingerprint, addresses and relay. Listening starts when you pair a phone.",
+    SHOWN,
+];
+pub const ABOUT_REACH_RELAY_DOWN: About = [
+    super::COMPANION_REACH_RELAY_DOWN,
+    "Details shows the fingerprint, addresses and relay. Listening starts when you pair a phone.",
+    SHOWN,
+];
+
+pub const fn credential_about(reason: CredentialStoreUnavailableReason) -> &'static About {
+    match reason {
+        CredentialStoreUnavailableReason::Slow => &[
+            super::ACCOUNT_CREDENTIAL_WAITING,
+            "Disconnect removes the account, so you can connect it again.",
+            NO_DEFAULT,
+        ],
+        CredentialStoreUnavailableReason::PromptPending => &[
+            super::ACCOUNT_CREDENTIAL_PROMPT_CLOSED,
+            "Disconnect removes the account, so you can connect it again.",
+            NO_DEFAULT,
+        ],
+        CredentialStoreUnavailableReason::Locked => &[
+            super::ACCOUNT_CREDENTIAL_LOCKED,
+            "Disconnect removes the account, so you can connect it again.",
+            NO_DEFAULT,
+        ],
+        CredentialStoreUnavailableReason::Denied => &[
+            super::ACCOUNT_CREDENTIAL_DENIED,
+            "Disconnect removes the account, so you can connect it again.",
+            NO_DEFAULT,
+        ],
+        CredentialStoreUnavailableReason::ServiceMissing => &[
+            super::ACCOUNT_CREDENTIAL_SERVICE_MISSING,
+            "Disconnect removes the account, so you can connect it again.",
+            NO_DEFAULT,
+        ],
+        CredentialStoreUnavailableReason::Unopenable => &[
+            super::ACCOUNT_CREDENTIAL_UNOPENABLE,
+            "Disconnect removes the account, so you can connect it again.",
+            NO_DEFAULT,
+        ],
+        CredentialStoreUnavailableReason::Unrecognised => &[
+            super::ACCOUNT_CREDENTIAL_UNRECOGNISED,
+            "Disconnect removes the account, so you can connect it again.",
+            NO_DEFAULT,
+        ],
+        CredentialStoreUnavailableReason::Unfinished => &[
+            super::ACCOUNT_CREDENTIAL_UNFINISHED,
+            "Disconnect removes the account, so you can connect it again.",
+            NO_DEFAULT,
+        ],
+    }
+}
+
+pub const fn delivery_about(reason: NotificationRejection) -> &'static About {
+    match reason {
+        NotificationRejection::NoService => {
+            &[super::NOTIFICATION_NO_SERVICE, "The next notification asks the system again.", SHOWN]
+        }
+        NotificationRejection::PermissionRefused => {
+            &[super::NOTIFICATION_REFUSED, "The next notification asks the system again.", SHOWN]
+        }
+        NotificationRejection::TargetUnknown => &[
+            super::NOTIFICATION_UNKNOWN_PLACE,
+            "The next notification asks the system again.",
+            SHOWN,
+        ],
+        NotificationRejection::LockUnavailable => &[
+            super::NOTIFICATION_LOCK_UNAVAILABLE,
+            "The next notification asks the system again.",
+            SHOWN,
+        ],
+    }
+}
+
+pub const ABOUT_GROUP_ACCOUNTS: About = [
+    "The GitHub, GitLab and Forgejo accounts connected to GitVane.",
+    "A connected account loads repository issues and pull requests.",
+    "No account is connected until you connect one.",
+];
+
+pub const ABOUT_GROUP_AI_CHOICES: About = [
+    "What you answered when GitVane asked to send a repository to a service.",
+    "Forget consent makes GitVane ask again.",
+    "Nothing is saved until you answer once.",
+];
+
+pub const ABOUT_GROUP_SPACES: About = [
+    "A space shares reviews and notes between the devices of its members.",
+    "Create one, or join with an invitation from a member.",
+    "This device has no space until you create or join one.",
+];
+
+pub const ABOUT_GROUP_KEPT: About = [
+    "Worktrees agent runs left behind because something is only there.",
+    "Open shows the folder. Discard is offered once it holds nothing of its own.",
+    "Clean worktrees are removed by themselves.",
+];
+
+pub const ABOUT_GROUP_SIGNING: About = [
+    "The signing settings Git really uses in this repository, and where each comes from.",
+    "Nothing changes here; the fields above do.",
+    "Without your own setting the Git default counts.",
+];
+
+pub const ABOUT_GROUP_REMOTE_NOTICE: About = [
+    "Access to a remote repository is decided on the remote computer.",
+    "Change it there.",
+    "This page only tells you where.",
+];
+
+pub const ABOUT_GROUP_REMOTE_AGENTS: About = [
+    super::AGENT_ACCESS_REMOTE_NOTICE,
+    "The choice made there counts for runs there.",
+    "Agents are not allowed until you choose.",
+];
+
+pub const ABOUT_GROUP_ENDPOINT: About = [
+    super::REPO_SETTINGS_ENDPOINT_UNAVAILABLE,
+    "Open the repository on the computer that holds it.",
+    "This page only tells you where.",
+];
+
+pub const ABOUT_GROUP_REMOTES: About = [
+    "The addresses this repository fetches from and pushes to.",
+    "Add a remote in the repository view.",
+    "A new repository has none.",
+];
+
+pub const ABOUT_SHORTCUT: About = [
+    "The keys that run this command.",
+    "Record new keys, return to the default or clear them.",
+    "Each command starts with its default keys.",
+];
+
+pub const ABOUT_SYNTAX_COLOR: About = [
+    "The colour of this kind of code in diffs and file views.",
+    "Pick a swatch or type a hex value; reset returns to the theme.",
+    "The theme decides until you choose.",
+];
+
+pub const ABOUT_ECOSYSTEM: About = [
+    "Whether GitVane reads the manifests of this package system.",
+    "Off leaves its dependencies out of checks and advisories.",
+    "On by default.",
+];
+
+pub const ABOUT_GROUP_SPACE: About = [
+    "A team space and the devices that share it.",
+    "A recovery code opens it again when every device is lost.",
+    "A new space asks you to keep one.",
+];
+
+pub const ABOUT_ROW_AI_TEST: About = [
+    "Sends a short request to the saved service and model.",
+    "It may cost money with a paid account; save changes first.",
+    "Nothing is tested until you press Test.",
 ];

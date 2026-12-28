@@ -37,17 +37,17 @@ pub const SETTINGS_RULE_ADD: &str = "Add rule";
 pub const SETTINGS_RULE_KIND: &str = "Kind";
 pub const SETTINGS_RULE_SOURCE: &str = "Source pattern";
 pub const SETTINGS_RULE_DERIVED: &str = "Derived pattern";
-pub const SETTINGS_RULE_EXAMPLE: &str = "A rule pairs related files, such as source and test, so the review shows them one after the other. * matches any name.";
 pub const SETTINGS_RULE_REJECTED: &str = "The rule was not added";
-pub const SETTINGS_RULE_NONE: &str = "No rules yet. A rule tells the review which files belong together so they are read in sequence.";
+pub const SETTINGS_RULE_NONE: &str = "No rules yet";
 pub const SETTINGS_NUMBER_REJECTED: &str = "The value was not applied";
 pub const SETTINGS_NUMBER_OUT_OF_RANGE: &str = "The number is outside the allowed range";
 pub const SETTINGS_NUMBER_NOT_PARSABLE: &str = "The value is not a number";
 pub const SETTINGS_VALUE_KIND_MISMATCH: &str = "The value is not one of the available choices";
 pub const SETTINGS_VALUE_MISSING: &str = "The setting has no stored value";
 pub const SETTINGS_TEXT_PLACEHOLDER: &str = "Empty";
-pub const SETTINGS_NO_MATCHES: &str = "No settings match your search.";
-pub const SETTINGS_NO_REPOSITORY: &str = "Open a repository to edit its settings.";
+pub const SETTINGS_NO_MATCHES: &str = "No matches";
+pub const SETTINGS_NO_REPOSITORY: &str = "No repository open";
+pub const SETTINGS_REMOTE_STATE: &str = "Not for remote repositories";
 pub const SETTINGS_UNAVAILABLE: &str = "Settings are unavailable";
 pub const SETTINGS_NOT_ATTACHED: &str = "The settings view is not attached to the shell";
 pub const SETTINGS_REPOSITORY_UNAVAILABLE: &str = "Repository settings are unavailable";
@@ -289,7 +289,7 @@ pub const SIGNING_LOAD_FAILED: &str = "Commit signing settings could not be load
 pub const SIGNING_LOAD_GROUP: &str = "settings-signing-load";
 pub const JOB_LOADING_SIGNING: &str = "Reading commit signing settings";
 pub const SIGNING_EFFECTIVE_GROUP: &str = "Active repository";
-pub const SIGNING_NO_REPOSITORY: &str = "Open a repository to inspect effective values.";
+pub const SIGNING_NO_REPOSITORY: &str = "No repository open";
 pub const SIGNING_DEFAULT_SOURCE: &str = "default";
 
 pub fn signing_label(key: SigningKey) -> &'static str {
@@ -303,7 +303,7 @@ pub fn signing_label(key: SigningKey) -> &'static str {
     }
 }
 
-pub fn signing_effective(key: SigningKey, effective: &SourcedSigningValue) -> String {
+pub fn signing_effective(effective: &SourcedSigningValue) -> String {
     let value = match &effective.value {
         Some(value) => value.as_str(),
         None => VALUE_UNSET,
@@ -312,7 +312,7 @@ pub fn signing_effective(key: SigningKey, effective: &SourcedSigningValue) -> St
         Some(level) => level.as_str(),
         None => SIGNING_DEFAULT_SOURCE,
     };
-    format!("{}: {value} ({source})", signing_label(key))
+    format!("{value} ({source})")
 }
 
 pub const EFFECT_ENABLED: &str = "Enabled";
@@ -407,12 +407,7 @@ fn number_digits(unit: NumberUnit, text: &str) -> &str {
 }
 
 pub fn number_range(bounds: &NumberBounds) -> String {
-    format!(
-        "{} - {} · default {}",
-        number_value(bounds.unit, bounds.min),
-        number_value(bounds.unit, bounds.max),
-        number_value(bounds.unit, bounds.default)
-    )
+    format!("{} - {}", bounds.unit.format(bounds.min), number_value(bounds.unit, bounds.max))
 }
 
 pub const APPEARANCE_PREVIEW_TITLE: &str = "Preview";

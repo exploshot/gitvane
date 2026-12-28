@@ -47,6 +47,7 @@ mod branch_review;
 mod change_request_links;
 mod check_log;
 mod check_log_parse;
+mod check_log_steps;
 mod ci_insights;
 mod ci_runs;
 mod code_notes;
@@ -298,12 +299,13 @@ pub use branch_review::{
 };
 pub use change_request_links::link_references;
 pub use check_log::{
-    CheckDetail, CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader, LogSubject,
-    wrapping_step,
+    CheckDetail, CheckLog, CheckLogPhase, CheckLogRow, GROUP_CLOSED_MARK, GROUP_OPEN_MARK,
+    GROUP_SUFFIX_SEPARATOR, GroupHeader, LogOutlineEntry, LogSubject, wrapping_step,
 };
 pub use check_log_parse::{
     CheckLogGroup, CheckLogLine, CheckLogLineKind, CheckLogSpan, CheckLogTone, ParsedCheckLog,
 };
+pub use check_log_steps::assign_log_steps;
 pub use ci_insights::{
     CiCard, CiCheckRow, CiInsightsBody, CiRunPoint, CiSlowRow, ci_job_outcome, ci_percent,
     ci_seconds, ci_unavailable_line,

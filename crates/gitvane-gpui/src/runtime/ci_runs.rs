@@ -191,6 +191,16 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { session.job_steps(&job_id).await })
     }
 
+    pub fn check_job_steps(
+        &self,
+        repository: ProviderRepository,
+        job_id: String,
+    ) -> RuntimeFuture<Vec<CiStep>> {
+        self.on_provider(move |provider| async move {
+            open_ci_session(provider.as_ref(), &repository).await?.job_steps(&job_id).await
+        })
+    }
+
     pub fn ci_act(
         &self,
         session: Arc<CiSession>,

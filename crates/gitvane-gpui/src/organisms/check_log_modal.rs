@@ -3,34 +3,39 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Div, Entity, FocusHandle, FontWeight, HighlightStyle, Hsla, KeyDownEvent,
+    AnyElement, Div, Entity, FocusHandle, FontWeight, HighlightStyle, Hsla, KeyDownEvent, Role,
     ScrollHandle, SharedString, Stateful, StyledText, div, px, rgb, transparent_black,
 };
 use gpui_base::v_flex;
 use gpui_component::input::InputState;
+use shared_types::ci_runs::{CiRunState, span_seconds};
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, HScroll, IconButtonKind, IconName, LineFlow, action_click, button,
-    counted_input_field, flow_list, flow_width_px, flow_window, hscrollbar, icon_button, mono_text,
-    press, press_if, pressable, secondary_button, section_title, status_dot, wrapped_styled,
+    BadgeTone, ButtonKind, HScroll, IconButtonKind, IconName, LineFlow, ScrollRegion, TooltipExt,
+    action_click, button, control, counted_input_field, flow_list, flow_top, flow_width_px,
+    flow_window, hscrollbar, icon_button, mono_text, press, press_if, pressable, secondary_button,
+    section_title, status_dot, wrapped_styled,
 };
 use crate::copy;
 use crate::element_ids::{
     REVIEW_CHECK_LOG_BROWSER_ID, REVIEW_CHECK_LOG_CLOSE_ID, REVIEW_CHECK_LOG_COPY_ID,
     REVIEW_CHECK_LOG_EMPTY_SELECTOR, REVIEW_CHECK_LOG_FOLD_ID, REVIEW_CHECK_LOG_LIST_ID,
-    REVIEW_CHECK_LOG_MODAL_SELECTOR, REVIEW_CHECK_LOG_NEXT_ERROR_ID,
+    REVIEW_CHECK_LOG_MODAL_SELECTOR, REVIEW_CHECK_LOG_NEXT_ERROR_ID, REVIEW_CHECK_LOG_OUTLINE_ID,
     REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID, REVIEW_CHECK_LOG_RERUN_ID, REVIEW_CHECK_LOG_TIMESTAMPS_ID,
-    REVIEW_CHECK_LOG_WRAP_ID, REVIEW_CHECK_RERUN_CONFIRMATION, review_check_log_group_id,
+    REVIEW_CHECK_LOG_WRAP_ID, REVIEW_CHECK_RERUN_CONFIRMATION, review_check_log_entry_id,
+    review_check_log_group_id, review_check_log_step_id,
 };
 use crate::model::{
-    CheckLog, CheckLogLine, CheckLogLineKind, CheckLogPhase, CheckLogSpan, CheckLogTone,
-    GROUP_SUFFIX_SEPARATOR, GroupHeader, LogSubject, ReviewCheckState, group_thousands,
+    CheckLog, CheckLogLine, CheckLogLineKind, CheckLogPhase, CheckLogRow, CheckLogSpan,
+    CheckLogTone, GROUP_CLOSED_MARK, GROUP_OPEN_MARK, GROUP_SUFFIX_SEPARATOR, GroupHeader,
+    LogOutlineEntry, LogSubject, ReviewCheckState, group_thousands,
 };
+use crate::organisms::ci_runs::duration_text;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::review_side_pane::{RerunUi, check_badge};
 use crate::organisms::{
-    ModalSections, ModalShell, discard_confirmation, modal_bar, modal_empty, modal_footer,
-    modal_shell, scrim_modal,
+    ModalSections, ModalShell, ci_state_tone, discard_confirmation, modal_bar, modal_empty,
+    modal_footer, modal_shell, scrim_modal,
 };
 use crate::theme;
 
@@ -259,8 +264,97 @@ fn body(props: &CheckLogModal<'_>, log: &CheckLog, on_action: &ReviewHandler) ->
         CheckLogPhase::Failed => v_flex().flex_1().min_h_0(),
         CheckLogPhase::Pending => notice(copy::REVIEW_CHECK_LOG_PENDING),
         CheckLogPhase::Ready if log.line_count() == 0 => notice(copy::REVIEW_CHECK_LOG_EMPTY),
-        CheckLogPhase::Ready => v_flex().flex_1().min_h_0().child(log_view(props, log, on_action)),
+        CheckLogPhase::Ready => div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .child(outline(props, log, on_action))
+            .child(log_view(props, log, on_action)),
     }
+}
+
+fn entry_color(entry: &LogOutlineEntry) -> u32 {
+    let palette = theme::palette();
+    match entry.state {
+        Some(state) => ci_state_tone(state).color(),
+        None if entry.errors > 0 => palette.danger,
+        None => palette.success,
+    }
+}
+
+fn outline(props: &CheckLogModal<'_>, log: &CheckLog, on_action: &ReviewHandler) -> Div {
+    let palette = theme::palette();
+    let heights = log.row_heights(flow_width_px(props.scroll));
+    let top_px = heights.offset_of(flow_top(props.scroll, &heights));
+    let marked = log.entry_at(&heights, top_px, f32::from(props.scroll.bounds().size.height));
+    let rows = log.outline().into_iter().enumerate().map(|(index, entry)| {
+        let failed = entry.errors > 0 || entry.state == Some(CiRunState::Failure);
+        let stat = match entry.state {
+            Some(_) => duration_text(entry.seconds),
+            None => (entry.errors == 0).then(|| group_thousands(entry.lines as u64)),
+        };
+        let row = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_1()
+            .text_xs()
+            .when(marked == Some(index), |row| row.bg(palette.accent_bg.rgba()))
+            .text_color(rgb(if failed { palette.danger } else { palette.text }))
+            .child(div().flex_none().child(status_dot(entry_color(&entry))))
+            .child(div().flex_1().min_w_0().truncate().child(entry.name.clone()))
+            .children((entry.errors > 0).then(|| {
+                div().flex_none().child(copy::review_check_log_entry_errors(entry.errors))
+            }))
+            .children(
+                stat.map(|stat| div().flex_none().text_color(rgb(palette.text_faint)).child(stat)),
+            );
+        let id = review_check_log_entry_id(index);
+        let select = press(action_click(on_action, ReviewAction::SelectCheckLogEntry(index)));
+        control(row, id.clone(), Role::Button, entry.name.clone(), select)
+            .debug_selector(move || id.to_string())
+            .hint(entry.name)
+    });
+    let list = v_flex().children(rows).h_full().scroll_y(REVIEW_CHECK_LOG_OUTLINE_ID);
+    div()
+        .flex_none()
+        .w(px(theme::CHECK_LOG_OUTLINE_WIDTH_PX))
+        .h_full()
+        .border_r_1()
+        .border_color(rgb(palette.border))
+        .debug_selector(|| REVIEW_CHECK_LOG_OUTLINE_ID.to_owned())
+        .child(list)
+}
+
+fn step_row(log: &CheckLog, index: usize, on_action: &ReviewHandler) -> Option<AnyElement> {
+    let palette = theme::palette();
+    let step = log.steps().get(index)?;
+    let mark = if log.step_collapsed(index) { GROUP_CLOSED_MARK } else { GROUP_OPEN_MARK };
+    let failed = step.state == CiRunState::Failure;
+    let name = SharedString::from(step.name.clone());
+    let row =
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .w_full()
+            .h_full()
+            .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(if failed { palette.danger } else { palette.text }))
+            .child(div().flex_none().child(mark))
+            .child(div().flex_none().child(status_dot(ci_state_tone(step.state).color())))
+            .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+            .children(duration_text(span_seconds(step.started_at, step.finished_at)).map(
+                |duration| div().flex_none().text_color(rgb(palette.text_faint)).child(duration),
+            ));
+    let label = format!("{name}, {}", copy::ci_state_label(step.state));
+    let id = review_check_log_step_id(index);
+    let toggle = press(action_click(on_action, ReviewAction::ToggleCheckLogStep(index)));
+    let row = control(row, id.clone(), Role::Button, label, toggle);
+    Some(row.debug_selector(move || id.to_string()).into_any_element())
 }
 
 fn notice(line: &'static str) -> Div {
@@ -392,6 +486,7 @@ fn log_row(
                 palette.ansi_dim,
             ))
         })
+        .when(log.step_of(row).is_some(), |frame| frame.child(group_rail()))
         .when(member, |frame| frame.child(group_rail()))
         .child(text);
     match line.group {
@@ -418,8 +513,12 @@ fn log_view(props: &CheckLogModal<'_>, log: &CheckLog, on_action: &ReviewHandler
     };
     let rows: Vec<AnyElement> = window
         .clone()
-        .filter_map(|position| log.visible_line(position))
-        .map(|(row, line)| log_row(log, row, line, flow, on_action))
+        .filter_map(|position| match log.visible_row(position)? {
+            CheckLogRow::Step(step) => step_row(log, step, on_action),
+            CheckLogRow::Line(row) => {
+                log.line(row).map(|line| log_row(log, row, line, flow, on_action))
+            }
+        })
         .collect();
     let hscroll = (!log.flow().wrap()).then(|| HScroll { offset: log.flow().hscroll(), max_px });
     let scrollbar = hscroll.as_ref().and_then(|hscroll| hscrollbar(props.scroll, hscroll));

@@ -404,6 +404,7 @@ impl RepositoryView {
                     if let Some(selected) = &mut view.ci.model.selected {
                         selected.steps = Some((job_id, steps));
                     }
+                    view.sync_ci_log_steps();
                 }
                 Err(error) => view.report_operation_error(copy::CI_STEPS_FAILED, &error, cx),
             }
@@ -411,7 +412,22 @@ impl RepositoryView {
         });
     }
 
+    fn sync_ci_log_steps(&mut self) {
+        let selected = self.ci.model.selected.as_ref();
+        let Some(log) = self.ci.log.detail.log_mut() else {
+            return;
+        };
+        let job = selected.zip(selected.and_then(|selected| selected.job_by_id(log.job_id())));
+        if let Some((selected, job)) = job {
+            let steps = selected.steps_of(job);
+            if !steps.is_empty() {
+                log.set_steps(steps.to_vec());
+            }
+        }
+    }
+
     fn settle_ci_log(&mut self, cx: &mut Context<Self>) {
+        self.sync_ci_log_steps();
         let job_id = self.ci.log.detail.log().map(CheckLog::job_id);
         let selected = self.ci.model.selected.as_ref();
         let job = selected.zip(job_id).and_then(|(selected, id)| selected.job_by_id(id));
@@ -704,6 +720,7 @@ impl RepositoryView {
         };
         let log = CheckLog::new(job.id.clone(), job.state.active());
         self.show_check_log(subject, Some(log), CheckJump::AtTop, cx);
+        self.sync_ci_log_steps();
     }
 
     fn ci_log_action(&mut self, action: ReviewAction, cx: &mut Context<Self>) {

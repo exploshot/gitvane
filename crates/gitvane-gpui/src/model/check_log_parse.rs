@@ -1,4 +1,4 @@
-use chrono::Local;
+use chrono::{DateTime, Local};
 use gpui::SharedString;
 use providers::contract::dto::{
     JobLogMarker as Marker, split_job_log_marker, split_job_log_timestamp,
@@ -89,6 +89,7 @@ pub enum CheckLogLineKind {
 pub struct CheckLogLine {
     pub number: u64,
     pub timestamp: Option<SharedString>,
+    pub at: Option<i64>,
     pub kind: CheckLogLineKind,
     pub group: Option<usize>,
     pub spans: Vec<CheckLogSpan>,
@@ -293,10 +294,16 @@ fn style(body: &str, tone: Option<CheckLogTone>) -> Styler {
     styler
 }
 
-fn split_timestamp(text: &str) -> (Option<SharedString>, &str) {
-    let (timestamp, rest) = split_job_log_timestamp(text);
-    let shown = timestamp.and_then(|token| log_time_label(token, &Local));
-    (shown.map(SharedString::from), rest)
+struct Stamp {
+    at: Option<i64>,
+    label: Option<SharedString>,
+}
+
+fn split_timestamp(text: &str) -> (Stamp, &str) {
+    let (token, rest) = split_job_log_timestamp(text);
+    let parsed = token.and_then(|token| DateTime::parse_from_rfc3339(token).ok());
+    let label = token.and_then(|token| log_time_label(token, &Local)).map(SharedString::from);
+    (Stamp { at: parsed.map(|parsed| parsed.timestamp()), label }, rest)
 }
 
 fn leads_with_word(plain: &str, word: &str) -> bool {
@@ -333,7 +340,7 @@ impl ParsedCheckLog {
         let mut current: Option<usize> = None;
         for line in source {
             let text = line.text.as_str();
-            let (timestamp, body) =
+            let (stamp, body) =
                 split_timestamp(text.strip_prefix(BYTE_ORDER_MARK).map_or(text, |rest| rest));
             let (marker, body) = split_job_log_marker(body);
             let tone = match marker {
@@ -359,7 +366,8 @@ impl ParsedCheckLog {
                     current = Some(parsed.groups.len() - 1);
                     parsed.lines.push(CheckLogLine {
                         number: line.number,
-                        timestamp,
+                        timestamp: stamp.label,
+                        at: stamp.at,
                         kind: CheckLogLineKind::GroupStart,
                         group: current,
                         spans: vec![CheckLogSpan { text: name, tone: None, bold: true }],
@@ -376,7 +384,8 @@ impl ParsedCheckLog {
                     }
                     parsed.lines.push(CheckLogLine {
                         number: line.number,
-                        timestamp,
+                        timestamp: stamp.label,
+                        at: stamp.at,
                         kind,
                         group: current,
                         spans: styler.spans,

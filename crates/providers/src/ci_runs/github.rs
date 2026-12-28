@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use shared_errors::Result;
+use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::ci_runs::{
     CI_RUN_PAGE_SIZE, CiJob, CiRun, CiRunFilter, CiRunPage, CiRunSnapshot, CiRunState, CiStep,
 };
@@ -16,6 +16,8 @@ use crate::contract::identity::RepositoryIdentity;
 use crate::github::{GithubAdapter, borrow_path};
 use crate::transport::conditional::ConditionalFetch;
 use crate::wire;
+
+const JOB_ID_FIELD: &str = "job_id";
 
 const WORKFLOW_DIRECTORY: [&str; 2] = [".github", "workflows"];
 const STATE_FIELD: &str = "run state filter";
@@ -98,13 +100,14 @@ fn parse_step(value: &Value) -> Result<CiStep> {
     })
 }
 
+fn parse_steps(value: &Value) -> Result<Vec<CiStep>> {
+    match value.get("steps").filter(|steps| !steps.is_null()) {
+        Some(_) => wire::list(value, "steps")?.iter().map(parse_step).collect(),
+        None => Ok(Vec::new()),
+    }
+}
+
 fn parse_run_job(value: &Value) -> Result<CiJob> {
-    let steps = match value.get("steps").filter(|steps| !steps.is_null()) {
-        Some(_) => {
-            wire::list(value, "steps")?.iter().map(parse_step).collect::<Result<Vec<_>>>()?
-        }
-        None => Vec::new(),
-    };
     Ok(CiJob {
         id: wire::count(value, "id")?.to_string(),
         name: wire::ci_name(value, "name")?,
@@ -114,7 +117,7 @@ fn parse_run_job(value: &Value) -> Result<CiJob> {
         finished_at: seconds(value, "completed_at")?,
         web_url: wire::optional_https_url(value, "html_url")?,
         needs: Vec::new(),
-        steps,
+        steps: parse_steps(value)?,
         has_log: true,
     })
 }
@@ -181,6 +184,23 @@ impl GithubAdapter {
         }
         let run = kept(run, known_run(known))?;
         Ok(Some(snapshot(run, kept(jobs, known_jobs(known, true))?)))
+    }
+
+    pub async fn ci_job_steps(
+        &self,
+        repository: &RepositoryIdentity,
+        job_id: &str,
+    ) -> Result<Vec<CiStep>> {
+        let job_id = wire::positive_number_field(job_id, JOB_ID_FIELD)?;
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["actions".into(), "jobs".into(), job_id]);
+        match self.client().get_with_query(&borrow_path(&path), &[]).await {
+            Ok(job) => parse_steps(&job),
+            Err(Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. }) => {
+                Ok(Vec::new())
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn ci_resolve(

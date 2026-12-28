@@ -262,8 +262,9 @@ impl CiSession {
 
     pub async fn job_steps(&self, job_id: &str) -> Result<Vec<CiStep>> {
         match &self.connection.adapter {
+            Adapter::GitHub(adapter) => adapter.ci_job_steps(&self.repository, job_id).await,
             Adapter::Forgejo(adapter) => adapter.ci_job_steps(&self.repository, job_id).await,
-            Adapter::GitHub(_) | Adapter::GitLab(_) => Ok(Vec::new()),
+            Adapter::GitLab(_) => Ok(Vec::new()),
         }
     }
 

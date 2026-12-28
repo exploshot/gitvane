@@ -1970,7 +1970,9 @@ impl ReviewView {
             | ReviewAction::ToggleCheckLogWrap
             | ReviewAction::ToggleCheckLogTimestamps
             | ReviewAction::CollapseCheckLogGroups(_)
-            | ReviewAction::ToggleCheckLogGroup(_)) => {
+            | ReviewAction::ToggleCheckLogGroup(_)
+            | ReviewAction::ToggleCheckLogStep(_)
+            | ReviewAction::SelectCheckLogEntry(_)) => {
                 if action == ReviewAction::CloseCheckLog {
                     self.model.cancel_rerun_confirm();
                 }

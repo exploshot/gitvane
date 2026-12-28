@@ -1,6 +1,7 @@
 use gpui::{AsyncApp, Context, Entity, FocusHandle, ScrollHandle, WeakEntity, Window, point, px};
 use gpui_component::input::InputState;
 use shared_errors::{Error, Result};
+use shared_types::ci_runs::CiStep;
 use shared_types::provider::ProviderJobLog;
 
 use crate::atoms::SearchInput;
@@ -28,6 +29,7 @@ pub(super) struct CheckLogPane<S> {
     generation: u64,
     ticks: u32,
     failing: bool,
+    steps_failing: bool,
     seen: bool,
     find: Option<SearchInput>,
     find_focus_pending: bool,
@@ -44,6 +46,7 @@ impl<S> CheckLogPane<S> {
             generation: 0,
             ticks: 0,
             failing: false,
+            steps_failing: false,
             seen: false,
             find: None,
             find_focus_pending: false,
@@ -89,6 +92,41 @@ pub(super) trait CheckLogHost: Sized + 'static {
         cx: &mut Context<Self>,
     ) -> Option<RuntimeFuture<ProviderJobLog>>;
 
+    fn request_check_steps(
+        &mut self,
+        _job_id: String,
+        _cx: &mut Context<Self>,
+    ) -> Option<RuntimeFuture<Vec<CiStep>>> {
+        None
+    }
+
+    fn load_check_steps(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.log_pane().detail.log().filter(|log| log.steps_unsettled());
+        let Some(job_id) = wanted.map(|log| log.job_id().to_owned()) else {
+            return;
+        };
+        let Some(loading) = self.request_check_steps(job_id.clone(), cx) else {
+            return;
+        };
+        let (jobs, messages) = self.log_tracking();
+        let apply = move |view: &mut Self, outcome: Result<Vec<CiStep>>, cx: &mut Context<Self>| {
+            let pane = view.log_pane();
+            let Some(log) = pane.detail.log_mut().filter(|log| log.job_id() == job_id) else {
+                return;
+            };
+            match outcome {
+                Ok(steps) if !steps.is_empty() => log.set_steps(steps),
+                Ok(_) => {}
+                Err(error) if !std::mem::replace(&mut pane.steps_failing, true) => {
+                    view.report_check_log(copy::CI_STEPS_FAILED, &error, cx)
+                }
+                Err(_) => {}
+            }
+            cx.notify();
+        };
+        spawn_tracked_with(jobs, messages, None, JobTracking::finished(), loading, cx, apply);
+    }
+
     fn report_check_log(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
         let (_, messages) = self.log_tracking();
         messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
@@ -108,6 +146,7 @@ pub(super) trait CheckLogHost: Sized + 'static {
         pane.jump = jump;
         pane.ticks = 0;
         pane.failing = false;
+        pane.steps_failing = false;
         pane.scroll.set_offset(point(px(0.0), px(0.0)));
         pane.focus_pending = true;
         if loads {
@@ -164,6 +203,7 @@ pub(super) trait CheckLogHost: Sized + 'static {
             view.apply_check_log(generation, searched, outcome, cx)
         };
         spawn_tracked_with(jobs, messages, label, JobTracking::finished(), loading, cx, apply);
+        self.load_check_steps(cx);
         cx.notify();
     }
 
@@ -325,6 +365,10 @@ pub(super) trait CheckLogHost: Sized + 'static {
             }
             ReviewAction::ToggleCheckLogGroup(group) => {
                 pane.with_log(|log| log.toggle_group(group))
+            }
+            ReviewAction::ToggleCheckLogStep(step) => pane.with_log(|log| log.toggle_step(step)),
+            ReviewAction::SelectCheckLogEntry(entry) => {
+                pane.with_log(|log| log.select_entry(entry))
             }
             other => return Some(other),
         }

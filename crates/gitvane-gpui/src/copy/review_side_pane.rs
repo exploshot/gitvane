@@ -205,6 +205,9 @@ pub fn review_check_log_errors(rank: Option<usize>, total: usize) -> String {
         (None, _) => format!("Error {NO_CURRENT_ERROR} of {total}"),
     }
 }
+pub fn review_check_log_entry_errors(count: usize) -> String {
+    super::plural(count, "error", "errors")
+}
 pub fn review_check_log_lines(count: &str) -> String {
     super::plural(count, "line", "lines")
 }

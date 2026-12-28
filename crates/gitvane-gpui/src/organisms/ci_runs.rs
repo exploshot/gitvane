@@ -53,7 +53,7 @@ pub fn ci_state_tone(state: CiRunState) -> BadgeTone {
     }
 }
 
-fn duration_text(seconds: Option<u64>) -> Option<String> {
+pub(super) fn duration_text(seconds: Option<u64>) -> Option<String> {
     seconds.map(|seconds| copy::elapsed_label(Duration::from_secs(seconds)))
 }
 

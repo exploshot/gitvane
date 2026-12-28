@@ -22,6 +22,8 @@ mod automatic_review_model;
 mod bisect;
 #[path = "../blame_picture.rs"]
 mod blame_picture;
+#[path = "../check_log_steps.rs"]
+mod check_log_steps;
 #[path = "../ci_runs.rs"]
 mod ci_runs;
 #[path = "../ci_status_icon.rs"]

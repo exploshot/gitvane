@@ -287,4 +287,13 @@ impl CheckLogHost for ReviewView {
         let repository = self.repository(copy::REVIEW_LOAD_FAILED, cx)?;
         Some(self.runtime.provider_job_log(repository, job_id, searched))
     }
+
+    fn request_check_steps(
+        &mut self,
+        job_id: String,
+        cx: &mut Context<Self>,
+    ) -> Option<RuntimeFuture<Vec<CiStep>>> {
+        let repository = self.repository(copy::REVIEW_LOAD_FAILED, cx)?;
+        Some(self.runtime.check_job_steps(repository, job_id))
+    }
 }

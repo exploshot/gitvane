@@ -2093,6 +2093,7 @@ pub const REVIEW_TREE_LIST_ID: &str = "review-tree-list";
 pub const REVIEW_MARK_TOGGLE_ID: &str = "review-mark-toggle";
 pub const REVIEW_SIDE_BODY_ID: &str = "review-side-body";
 pub const REVIEW_CHECK_LOG_LIST_ID: &str = "review-check-log-list";
+pub const REVIEW_CHECK_LOG_OUTLINE_ID: &str = "review-check-log-outline";
 pub const REVIEW_CHECK_LOG_CLOSE_ID: &str = "review-check-log-close";
 pub const REVIEW_CHECK_LOG_PREVIOUS_ERROR_ID: &str = "review-check-log-previous-error";
 pub const REVIEW_CHECK_LOG_NEXT_ERROR_ID: &str = "review-check-log-next-error";
@@ -2241,6 +2242,16 @@ prefixed_id!(review_stack_layer_id, REVIEW_STACK_LAYER_PREFIX = "review-stack-la
 formatted_id!(stack_layer_row_selector(branch: &str) -> String, "stack-layer-row-{branch}");
 prefixed_id!(review_run_id, REVIEW_RUN_PREFIX = "review-run-", usize);
 prefixed_id!(review_check_bar_id, REVIEW_CHECK_BAR_PREFIX = "review-check-bar-", usize);
+prefixed_id!(
+    review_check_log_step_id,
+    REVIEW_CHECK_LOG_STEP_PREFIX = "review-check-log-step-",
+    usize
+);
+prefixed_id!(
+    review_check_log_entry_id,
+    REVIEW_CHECK_LOG_ENTRY_PREFIX = "review-check-log-entry-",
+    usize
+);
 prefixed_id!(
     review_check_log_group_id,
     REVIEW_CHECK_LOG_GROUP_PREFIX = "review-check-log-group-",

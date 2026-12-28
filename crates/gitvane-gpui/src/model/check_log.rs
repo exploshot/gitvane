@@ -4,18 +4,19 @@ use chrono::{DateTime, Utc};
 use gpui::SharedString;
 use providers::contract::dto::{MAX_JOB_LOG_SEARCH_QUERY_BYTES, visible_text};
 use shared_errors::{Error, Result};
+use shared_types::ci_runs::{CiRunState, CiStep, span_seconds};
 use shared_types::provider::ProviderJobLog;
 
 use crate::copy;
 use crate::model::times::local_label;
 use crate::model::{
     CheckLogLine, CheckLogLineKind, FindState, ParsedCheckLog, ReviewCheck, ReviewCheckState,
-    RowHeights, TextFlow, char_count, group_thousands, next_hit,
+    RowHeights, TextFlow, assign_log_steps, char_count, group_thousands, next_hit,
 };
 use crate::theme;
 
-const GROUP_OPEN_MARK: &str = "\u{25be} ";
-const GROUP_CLOSED_MARK: &str = "\u{25b8} ";
+pub const GROUP_OPEN_MARK: &str = "\u{25be} ";
+pub const GROUP_CLOSED_MARK: &str = "\u{25b8} ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckLogPhase {
@@ -34,6 +35,21 @@ pub struct GroupHeader {
     pub failing: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckLogRow {
+    Step(usize),
+    Line(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogOutlineEntry {
+    pub name: SharedString,
+    pub state: Option<CiRunState>,
+    pub seconds: Option<u64>,
+    pub errors: usize,
+    pub lines: usize,
+}
+
 #[derive(Debug)]
 pub struct CheckLog {
     job_id: String,
@@ -42,7 +58,11 @@ pub struct CheckLog {
     parsed: ParsedCheckLog,
     raw: String,
     collapsed: Vec<bool>,
-    visible: Vec<usize>,
+    steps: Vec<CiStep>,
+    step_of: Vec<Option<usize>>,
+    step_collapsed: Vec<bool>,
+    picked: Option<usize>,
+    visible: Vec<CheckLogRow>,
     truncated: bool,
     find: FindState,
     searched: Option<String>,
@@ -54,7 +74,7 @@ pub struct CheckLog {
     timestamps: bool,
     current_error: Option<usize>,
     opened: bool,
-    reveal: Option<usize>,
+    reveal: Option<CheckLogRow>,
     fetched: Option<DateTime<Utc>>,
 }
 
@@ -115,6 +135,10 @@ impl CheckLog {
             parsed: ParsedCheckLog::default(),
             raw: String::new(),
             collapsed: Vec::new(),
+            steps: Vec::new(),
+            step_of: Vec::new(),
+            step_collapsed: Vec::new(),
+            picked: None,
             visible: Vec::new(),
             truncated: false,
             find: FindState::default(),
@@ -148,9 +172,135 @@ impl CheckLog {
         self.parsed.lines().len()
     }
 
-    pub fn visible_line(&self, position: usize) -> Option<(usize, &CheckLogLine)> {
-        let row = *self.visible.get(position)?;
-        self.parsed.lines().get(row).map(|line| (row, line))
+    pub fn visible_row(&self, position: usize) -> Option<CheckLogRow> {
+        self.visible.get(position).copied()
+    }
+
+    pub fn line(&self, row: usize) -> Option<&CheckLogLine> {
+        self.parsed.lines().get(row)
+    }
+
+    pub fn steps(&self) -> &[CiStep] {
+        &self.steps
+    }
+
+    pub fn steps_unsettled(&self) -> bool {
+        self.steps.is_empty() || self.steps.iter().any(|step| step.state.active())
+    }
+
+    pub fn step_of(&self, row: usize) -> Option<usize> {
+        self.step_of.get(row).copied().flatten()
+    }
+
+    pub fn step_collapsed(&self, step: usize) -> bool {
+        self.step_collapsed.get(step).copied().is_some_and(|collapsed| collapsed)
+    }
+
+    pub fn set_steps(&mut self, mut steps: Vec<CiStep>) {
+        for step in &mut steps {
+            step.name = visible_text(&step.name).into();
+        }
+        if self.steps == steps {
+            return;
+        }
+        self.step_collapsed = steps
+            .iter()
+            .enumerate()
+            .map(|(index, step)| match self.steps.get(index) {
+                Some(known) if known.state == step.state => self.step_collapsed(index),
+                Some(_) | None => {
+                    matches!(step.state, CiRunState::Success | CiRunState::Skipped)
+                }
+            })
+            .collect();
+        let first = self.steps.is_empty();
+        self.steps = steps;
+        self.step_of = assign_log_steps(self.parsed.lines(), &self.steps);
+        match self.current_error_row().filter(|_| first) {
+            Some(row) => self.show_row(row),
+            None => self.rebuild_visible(),
+        }
+    }
+
+    pub fn outline(&self) -> Vec<LogOutlineEntry> {
+        if self.steps.is_empty() {
+            return self
+                .parsed
+                .groups()
+                .iter()
+                .map(|group| LogOutlineEntry {
+                    name: group.name.clone(),
+                    state: None,
+                    seconds: None,
+                    errors: group.errors,
+                    lines: group.lines,
+                })
+                .collect();
+        }
+        let mut entries: Vec<LogOutlineEntry> = self
+            .steps
+            .iter()
+            .map(|step| LogOutlineEntry {
+                name: step.name.clone().into(),
+                state: Some(step.state),
+                seconds: span_seconds(step.started_at, step.finished_at),
+                errors: 0,
+                lines: 0,
+            })
+            .collect();
+        for (line, step) in self.parsed.lines().iter().zip(&self.step_of) {
+            if let Some(entry) = step.and_then(|step| entries.get_mut(step)) {
+                entry.lines += 1;
+                entry.errors += usize::from(line.kind == CheckLogLineKind::Error);
+            }
+        }
+        entries
+    }
+
+    pub fn entry_at(&self, heights: &RowHeights, top_px: f32, viewport_px: f32) -> Option<usize> {
+        let top = top_px.min(heights.deepest_offset(viewport_px));
+        let shown = self.picked.filter(|picked| {
+            self.entry_position(*picked).is_some_and(|position| {
+                let offset = heights.offset_of(position);
+                offset >= top && offset < top + viewport_px
+            })
+        });
+        shown.or_else(|| match self.visible_row(heights.index_at(top))? {
+            CheckLogRow::Step(step) => Some(step),
+            CheckLogRow::Line(row) if self.steps.is_empty() => self.line(row)?.group,
+            CheckLogRow::Line(row) => self.step_of(row),
+        })
+    }
+
+    fn entry_row(&self, entry: usize) -> Option<CheckLogRow> {
+        if !self.steps.is_empty() {
+            return (entry < self.steps.len()).then_some(CheckLogRow::Step(entry));
+        }
+        let lines = self.parsed.lines();
+        lines.iter().position(|line| line.group == Some(entry)).map(CheckLogRow::Line)
+    }
+
+    fn entry_position(&self, entry: usize) -> Option<usize> {
+        let row = self.entry_row(entry)?;
+        self.visible.iter().position(|shown| *shown == row)
+    }
+
+    pub fn select_entry(&mut self, entry: usize) {
+        let folds =
+            if self.steps.is_empty() { &mut self.collapsed } else { &mut self.step_collapsed };
+        if let Some(collapsed) = folds.get_mut(entry) {
+            *collapsed = false;
+        }
+        self.rebuild_visible();
+        self.picked = Some(entry);
+        self.reveal = self.entry_row(entry);
+    }
+
+    pub fn toggle_step(&mut self, step: usize) {
+        if let Some(collapsed) = self.step_collapsed.get_mut(step) {
+            *collapsed = !*collapsed;
+            self.rebuild_visible();
+        }
     }
 
     pub fn group_collapsed(&self, group: usize) -> bool {
@@ -178,7 +328,8 @@ impl CheckLog {
     }
 
     pub fn all_collapsed(&self) -> bool {
-        !self.collapsed.is_empty() && self.collapsed.iter().all(|collapsed| *collapsed)
+        let mut folds = self.step_collapsed.iter().chain(&self.collapsed).peekable();
+        folds.peek().is_some() && folds.all(|collapsed| *collapsed)
     }
 
     pub fn fetched_label(&self) -> Option<String> {
@@ -247,7 +398,7 @@ impl CheckLog {
 
     pub fn take_reveal(&mut self) -> Option<usize> {
         let row = self.reveal.take()?;
-        self.visible.binary_search(&row).ok()
+        self.visible.iter().position(|shown| *shown == row)
     }
 
     pub fn toggle_group(&mut self, group: usize) {
@@ -258,7 +409,8 @@ impl CheckLog {
     }
 
     pub fn set_all_collapsed(&mut self, collapsed: bool) {
-        self.collapsed.iter_mut().for_each(|state| *state = collapsed);
+        let folds = self.step_collapsed.iter_mut().chain(&mut self.collapsed);
+        folds.for_each(|state| *state = collapsed);
         self.rebuild_visible();
     }
 
@@ -296,29 +448,50 @@ impl CheckLog {
         if let Some(collapsed) = group.and_then(|group| self.collapsed.get_mut(group)) {
             *collapsed = false;
         }
+        if let Some(collapsed) =
+            self.step_of(row).and_then(|step| self.step_collapsed.get_mut(step))
+        {
+            *collapsed = false;
+        }
         self.rebuild_visible();
-        self.reveal = Some(row);
+        self.picked = None;
+        self.reveal = Some(CheckLogRow::Line(row));
     }
 
     fn rebuild_visible(&mut self) {
-        self.visible = self
-            .parsed
-            .lines()
+        let mut visible = Vec::new();
+        let mut headed = 0;
+        let mut assigned = false;
+        for (row, line) in self.parsed.lines().iter().enumerate() {
+            let step = self.step_of(row);
+            let due = match step {
+                Some(step) => step + 1,
+                None if assigned => self.steps.len(),
+                None => 0,
+            };
+            assigned |= step.is_some();
+            visible.extend((headed..due).map(CheckLogRow::Step));
+            headed = headed.max(due);
+            let folded = step.is_some_and(|step| self.step_collapsed(step))
+                || line.group.is_some_and(|group| {
+                    line.kind != CheckLogLineKind::GroupStart && self.group_collapsed(group)
+                });
+            if !folded {
+                visible.push(CheckLogRow::Line(row));
+            }
+        }
+        visible.extend((headed..self.steps.len()).map(CheckLogRow::Step));
+        let chars = visible
             .iter()
-            .enumerate()
-            .filter(|(_, line)| {
-                line.group.is_none_or(|group| {
-                    line.kind == CheckLogLineKind::GroupStart || !self.group_collapsed(group)
-                })
+            .map(|shown| match shown {
+                CheckLogRow::Step(_) => 0,
+                CheckLogRow::Line(row) => self.line(*row).map_or(0, |line| {
+                    let depth = usize::from(self.step_of(*row).is_some());
+                    self.line_chars(line) + depth * group_indent_chars()
+                }),
             })
-            .map(|(row, _)| row)
             .collect();
-        let chars = self
-            .visible
-            .iter()
-            .filter_map(|row| self.parsed.lines().get(*row))
-            .map(|line| self.line_chars(line))
-            .collect();
+        self.visible = visible;
         self.flow.set_lines(chars);
     }
 
@@ -421,6 +594,7 @@ impl CheckLog {
                 None => group.errors == 0,
             })
             .collect();
+        self.step_of = assign_log_steps(self.parsed.lines(), &self.steps);
         self.hits_truncated = log.search_hits_truncated;
         self.hits = log.search_hits.iter().map(|hit| hit.line.saturating_sub(1)).collect();
         self.hit_rows = self.hits.iter().filter_map(|line| self.parsed.row_of(*line)).collect();

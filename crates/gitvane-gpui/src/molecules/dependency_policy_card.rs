@@ -1,7 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div};
-use shared_types::PolicyKind;
 
 use super::dependency_policy_row::policy_header;
 use super::outlined_card::outlined_card;
@@ -13,7 +12,7 @@ use crate::element_ids::{dependency_policy_extend_id, dependency_policy_remove_i
 use crate::model::{DependencyAction, PolicyCardView};
 
 fn card_actions(card: &PolicyCardView, on_action: &ActionHandler<DependencyAction>) -> Div {
-    if card.kind == PolicyKind::Waiver {
+    if card.attached {
         return div().child(meta_text(copy::DEPENDENCY_POLICY_WAIVER_BOUND));
     }
     layout::inline(layout::NORMAL)

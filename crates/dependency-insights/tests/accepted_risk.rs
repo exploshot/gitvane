@@ -1,3 +1,4 @@
+use dependency_insights::config_export::{ExportContext, Unavailable, export};
 use dependency_insights::policy::{StatusInput, UpdateStatus, evaluate};
 use shared_types::{
     DependencyCooldown, DependencyPolicy, DependencyPolicyState, Ecosystem, PolicyKind, PolicyScope,
@@ -49,6 +50,10 @@ fn an_accepted_risk_ends_on_a_new_advisory_and_on_a_version_change() {
     );
     assert_eq!(status("1.0.0", "1.0.0", &["SAMPLE-1", "SAMPLE-2"]), UpdateStatus::UpToDate);
     assert_eq!(status("1.0.1", "1.0.1", &["SAMPLE-1"]), UpdateStatus::UpToDate);
+    let first = accepted().policies.remove(0);
+    let second = DependencyPolicy { version: "2.0.0".to_owned(), ..first.clone() };
+    assert!(first.in_group(&first.group()));
+    assert!(!first.in_group(&second.group()));
 }
 
 #[test]
@@ -57,4 +62,9 @@ fn an_accepted_risk_never_hides_a_later_update() {
         status("1.0.0", "1.1.0", &["SAMPLE-1"]),
         UpdateStatus::Vulnerable { cooldown_bypassed: false }
     );
+    let context = ExportContext { ecosystems: vec![Ecosystem::CratesIo], ..Default::default() };
+    let sections = export(&accepted(), &context, TODAY);
+    let refused: Vec<_> =
+        sections.iter().filter_map(|section| section.unavailable.as_ref()).collect();
+    assert_eq!(refused, [&Unavailable::AcceptedRisk]);
 }

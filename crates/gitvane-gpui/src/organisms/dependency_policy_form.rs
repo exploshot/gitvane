@@ -180,6 +180,10 @@ pub fn dependency_policy_form(
             )
         })
         .collect();
+    let why = match draft.kind {
+        PolicyKind::Waiver => copy::DEPENDENCY_POLICY_ACCEPT_REASON_PLACEHOLDER,
+        _ => copy::DEPENDENCY_POLICY_REASON_PLACEHOLDER,
+    };
     host.element
         .flex()
         .flex_col()
@@ -200,7 +204,7 @@ pub fn dependency_policy_form(
             policy_input(
                 DEPENDENCY_POLICY_REASON_ID,
                 &draft.reason,
-                copy::DEPENDENCY_POLICY_REASON_PLACEHOLDER,
+                why,
                 PolicyField::Reason,
                 &typed,
             )

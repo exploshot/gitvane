@@ -208,6 +208,7 @@ pub const DEPENDENCY_POLICY_KIND_SKIP: &str = "Skip";
 pub const DEPENDENCY_POLICY_KIND_STAY: &str = "Stay on major";
 pub const DEPENDENCY_POLICY_REASON_LABEL: &str = "Reason";
 pub const DEPENDENCY_POLICY_REASON_PLACEHOLDER: &str = "Why is this update held back?";
+pub const DEPENDENCY_POLICY_ACCEPT_REASON_PLACEHOLDER: &str = "Why is this risk accepted?";
 pub const DEPENDENCY_POLICY_SCOPE_LABEL: &str = "Scope";
 pub const DEPENDENCY_POLICY_SCOPE_REPOSITORY: &str = "Whole repository";
 pub const DEPENDENCY_POLICY_SCOPE_MANIFEST: &str = "This manifest only";

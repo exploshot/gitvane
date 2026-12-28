@@ -66,6 +66,7 @@ pub enum Unavailable {
     Unreadable { cause: String },
     Unmergeable,
     Scoped { package: String },
+    AcceptedRisk,
     Invalid,
 }
 
@@ -75,6 +76,7 @@ pub enum ConfigNote {
     DeferStaysInStore,
     ExpiryHeldByGitVane,
     UnverifiedSyntax,
+    AcceptedRiskLeftOut,
 }
 
 type Section<T> = std::result::Result<T, Unavailable>;
@@ -537,7 +539,11 @@ fn active_waivers(state: &DependencyPolicyState, today: i64) -> Section<Vec<Waiv
     state
         .policies
         .iter()
-        .filter(|policy| policy.kind == PolicyKind::Waiver && is_active(policy, today))
+        .filter(|policy| {
+            policy.kind == PolicyKind::Waiver
+                && policy.head_kind != PolicyKind::Waiver
+                && is_active(policy, today)
+        })
         .map(|policy| {
             let (advisory, until) =
                 policy.advisory.as_deref().zip(policy.until_day).ok_or(Unavailable::Invalid)?;
@@ -553,6 +559,7 @@ fn refuse_scoped(state: &DependencyPolicyState, today: i64) -> Section<()> {
         .find(|policy| {
             policy.manifest.is_some()
                 && policy.kind != PolicyKind::Defer
+                && policy.head_kind != PolicyKind::Waiver
                 && is_active(policy, today)
         })
         .map_or(Ok(()), |policy| Err(Unavailable::Scoped { package: policy.package.clone() }))
@@ -582,6 +589,16 @@ fn waiver_files(
             .filter(|waiver| waiver.policy.ecosystem == Ecosystem::CratesIo)
             .collect();
         files.extend(deny_config(context, &cargo)?);
+    }
+    let accepted = state
+        .policies
+        .iter()
+        .any(|policy| policy.head_kind == PolicyKind::Waiver && is_active(policy, today));
+    if accepted {
+        if files.is_empty() {
+            return Err(Unavailable::AcceptedRisk);
+        }
+        files.iter_mut().for_each(|file| file.notes.push(ConfigNote::AcceptedRiskLeftOut));
     }
     Ok(files)
 }

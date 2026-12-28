@@ -51,6 +51,7 @@ pub struct PolicyGroup {
     pub ecosystem: Ecosystem,
     pub package: String,
     pub manifest: Option<String>,
+    pub version: Option<String>,
 }
 
 pub fn waiver_cap<'a>(members: impl IntoIterator<Item = &'a DependencyPolicy>) -> Option<i64> {
@@ -67,6 +68,7 @@ impl DependencyPolicy {
             && self.ecosystem == group.ecosystem
             && self.package == group.package
             && self.manifest == group.manifest
+            && group.version.as_ref().is_none_or(|version| *version == self.version)
     }
 
     pub fn group(&self) -> PolicyGroup {
@@ -75,6 +77,7 @@ impl DependencyPolicy {
             ecosystem: self.ecosystem,
             package: self.package.clone(),
             manifest: self.manifest.clone(),
+            version: (self.head_kind == PolicyKind::Waiver).then(|| self.version.clone()),
         }
     }
 }
@@ -86,6 +89,7 @@ impl DependencyPolicyDraft {
             ecosystem: self.ecosystem,
             package: self.package.clone(),
             manifest: self.manifest.clone(),
+            version: (self.kind == PolicyKind::Waiver).then(|| self.version.clone()),
         }
     }
 }

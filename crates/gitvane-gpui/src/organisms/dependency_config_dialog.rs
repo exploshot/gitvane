@@ -66,6 +66,7 @@ fn unavailable_copy(reason: &Unavailable) -> String {
         Unavailable::Unreadable { cause } => copy::dependency_config_unreadable(cause),
         Unavailable::Unmergeable => copy::DEPENDENCY_CONFIG_UNMERGEABLE.to_owned(),
         Unavailable::Scoped { package } => copy::dependency_config_scoped(package),
+        Unavailable::AcceptedRisk => copy::DEPENDENCY_CONFIG_ACCEPTED_RISK.to_owned(),
         Unavailable::Invalid => copy::DEPENDENCY_CONFIG_INVALID.to_owned(),
     }
 }

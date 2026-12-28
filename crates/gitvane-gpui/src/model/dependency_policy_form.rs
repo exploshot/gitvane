@@ -204,6 +204,7 @@ pub struct PolicyFormView {
 pub struct PolicyCardView {
     pub index: usize,
     pub kind: PolicyKind,
+    pub attached: bool,
     pub headline: String,
     pub reason: String,
     pub meta: String,
@@ -285,6 +286,7 @@ pub fn policy_card(
     PolicyCardView {
         index,
         kind: policy.kind,
+        attached: policy.kind == PolicyKind::Waiver && policy.head_kind != PolicyKind::Waiver,
         headline,
         reason: policy.reason.clone(),
         meta: copy::dependency_policy_meta(&policy.set_by, &scope),

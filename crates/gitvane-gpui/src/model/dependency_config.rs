@@ -38,6 +38,7 @@ pub fn config_note_copy(note: ConfigNote) -> &'static str {
         ConfigNote::DeferStaysInStore => copy::DEPENDENCY_CONFIG_NOTE_DEFER_STAYS_IN_STORE,
         ConfigNote::ExpiryHeldByGitVane => copy::DEPENDENCY_CONFIG_NOTE_EXPIRY_HELD,
         ConfigNote::UnverifiedSyntax => copy::DEPENDENCY_CONFIG_NOTE_UNVERIFIED_SYNTAX,
+        ConfigNote::AcceptedRiskLeftOut => copy::DEPENDENCY_CONFIG_ACCEPTED_RISK,
     }
 }
 

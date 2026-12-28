@@ -401,13 +401,17 @@ pub fn dependency_table_header(
                 .text_color(rgb(palette.text_faint))
                 .child(label)
                 .children(marker);
+            if tree_mode {
+                return cell.into_any_element();
+            }
             control(
                 cell,
                 dependencies_part_id(DEPENDENCIES_PART_HEADER, spec.column as usize),
                 Role::Button,
                 copy::dependency_column_name(label, sorted),
-                action_press_if(!tree_mode, on_action, DependencyAction::SortBy(spec.column)),
+                action_press(on_action, DependencyAction::SortBy(spec.column)),
             )
+            .into_any_element()
         }))
         .child(div().flex_none().w(px(theme::sized(theme::CONTROL_H_SM_PX))))
 }

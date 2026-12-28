@@ -1083,10 +1083,7 @@ fn explore_view(state: &InventoryState, node: &DependencyNode, facts: &NodeFacts
     view
 }
 
-fn fix_versions<'a>(
-    ecosystem: Ecosystem,
-    card: &'a AdvisoryCardView,
-) -> impl Iterator<Item = &'a String> {
+fn fix_versions(ecosystem: Ecosystem, card: &AdvisoryCardView) -> impl Iterator<Item = &String> {
     card.fixed_in.iter().filter(move |version| {
         clears_advisory(ecosystem, &card.record, version).is_ok_and(|clears| clears)
     })

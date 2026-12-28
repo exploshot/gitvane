@@ -113,6 +113,10 @@ fn summary(run: &AgentRun, model: &AgentRunsModel, now_seconds: i64) -> String {
         account,
         model.duration_label(now_seconds),
         model.tokens_total(run.run_id).map(copy::agent_runs_tokens),
+        model
+            .change_set()
+            .filter(|set| set.total_files > 0)
+            .map(|set| copy::agent_changes_totals(set.total_files, set.added, set.removed)),
     ]
     .into_iter()
     .flatten()
@@ -214,7 +218,7 @@ fn result_card(run: &AgentRun, model: &AgentRunsModel) -> Option<Div> {
                 .child(div().type_primary().child(SharedString::from(reason)))
         }),
         RunState::Completed => {
-            let lines = model.result_tail();
+            let lines = model.output_tail(true);
             (!lines.is_empty()).then(|| {
                 card(BadgeTone::Success).child(section_title(copy::AGENT_PAGE_RESULT)).child(
                     v_flex().children(
@@ -227,9 +231,30 @@ fn result_card(run: &AgentRun, model: &AgentRunsModel) -> Option<Div> {
     }
 }
 
+fn latest_output_card(model: &AgentRunsModel) -> Option<Div> {
+    model.live_output_run()?;
+    let row = px(theme::sized(theme::AGENT_PAGE_EXCERPT_ROW_PX));
+    let lines = model.output_tail(false);
+    let empty = lines.is_empty().then(|| muted_text(copy::AGENT_OUTPUT_NONE_YET));
+    let text = lines
+        .iter()
+        .map(|line| div().h(row).truncate().child(mono_text(line.clone(), theme::palette().text)));
+    Some(
+        card(BadgeTone::Neutral).child(section_title(copy::AGENT_OUTPUT_LATEST)).child(
+            v_flex()
+                .h(row * theme::AGENT_PAGE_EXCERPT_LINES as f32)
+                .overflow_hidden()
+                .children(empty)
+                .children(text),
+        ),
+    )
+}
+
 fn activity_icon(kind: ActivityKind) -> (StatusKind, BadgeTone) {
     match kind {
-        ActivityKind::Prepared | ActivityKind::Message => (StatusKind::Success, BadgeTone::Neutral),
+        ActivityKind::Prepared | ActivityKind::Message | ActivityKind::Commit => {
+            (StatusKind::Success, BadgeTone::Neutral)
+        }
         ActivityKind::ToolCall { refused: false } => (StatusKind::Success, BadgeTone::Neutral),
         ActivityKind::ToolCall { refused: true } | ActivityKind::Refused => {
             (StatusKind::Attention, BadgeTone::Warning)
@@ -316,6 +341,7 @@ pub fn agent_run_page(page: RunPage, on_action: &Handler) -> Div {
     let stream = layout::column(px(theme::SPACE_16_PX))
         .max_w(px(theme::AGENT_PAGE_STREAM_MAX_WIDTH_PX))
         .children(calls)
+        .children(latest_output_card(model))
         .children(result_card(run, model))
         .child(happened(run, &page, on_action));
     let header = head(run, &page, on_action);

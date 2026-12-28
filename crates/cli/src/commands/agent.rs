@@ -1256,8 +1256,11 @@ fn changes_output(changes: &AgentRunChanges) -> Result<Output, Failure> {
                 "start {}: {} files, +{} -{}",
                 changes.start_commit, changes.total_files, changes.added, changes.removed
             );
-            if changes.files_cut || changes.commits_cut {
+            if changes.files_cut {
                 text.push_str(" (cut, totals are partial)");
+            }
+            if changes.commits_cut {
+                text.push_str(" (commit list cut)");
             }
             match changes.uncommitted {
                 Some(true) => text.push_str(", not all committed"),

@@ -305,6 +305,11 @@ impl RepositoryView {
         self.open_context_menu(target, position, cx);
     }
 
+    pub fn compare_worktree(&mut self, path: PathBuf, target: String, cx: &mut Context<Self>) {
+        let subject = copy::worktree_wip_subject(&target);
+        self.compare_with_workdir(subject, WorkdirCompare::Worktree { path, target }, cx)
+    }
+
     fn compare_with_workdir(
         &mut self,
         subject: String,
@@ -979,9 +984,7 @@ impl RepositoryView {
                 self.compare_with_workdir(subject, WorkdirCompare::Commit(sha), cx)
             }
             ContextEffect::CompareWorktree { path, target } => {
-                let subject = copy::worktree_wip_subject(&target);
-                let workdir = WorkdirCompare::Worktree { path: PathBuf::from(path), target };
-                self.compare_with_workdir(subject, workdir, cx)
+                self.compare_worktree(PathBuf::from(path), target, cx)
             }
             ContextEffect::Run(kind) => self.command_action(CommandAction::Run(kind), cx),
             ContextEffect::SelectWorkingFile { path, group } => {

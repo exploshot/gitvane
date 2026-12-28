@@ -38,17 +38,17 @@ use crate::model::times::epoch_seconds;
 use crate::model::{
     AgentChannelsModel, AgentEnvironmentModel, AgentFolder, AgentRunAction, AgentRunsModel,
     AgentSetupModel, AgentStartQuestionModel, AgentTaskDraft, AgentWindow, AgentsMode,
-    CanvasBounds, ControlRequest, DecisionGate, DecisionRequest, DragOutcome, FlowAction,
-    FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, ManagedPage, Rect,
-    ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState,
+    CanvasBounds, ChangesTarget, ControlRequest, DecisionGate, DecisionRequest, DragOutcome,
+    FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, ManagedPage,
+    Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState,
     SplitSide, TaskBase, TaskDrafts, Worktrees, canvas_centre, publish_notice, run_title,
     step_target,
 };
 use crate::molecules::DialogFocus;
 use crate::organisms::{
-    CanvasAction, CanvasHandler, FlowDesigner, RunPage, agent_details_body, agent_log_body,
-    agent_mode_header, agent_refused_body, agent_run_confirmation, agent_run_list, agent_run_page,
-    agent_setup_body, agent_task_dialog, agent_usage_body, agent_window,
+    CanvasAction, CanvasHandler, FlowDesigner, RunPage, agent_changed_files, agent_details_body,
+    agent_log_body, agent_mode_header, agent_refused_body, agent_run_confirmation, agent_run_list,
+    agent_run_page, agent_setup_body, agent_task_dialog, agent_usage_body, agent_window,
     flow_decision_confirmation, flow_rail, flow_run_dialog, flow_side_panel, flow_step_dialog,
     flow_workspace, release_start_modal, sync_console,
 };
@@ -80,6 +80,13 @@ pub use release::ReleaseFollowUp;
 pub struct AgentWorktreeRequested(pub PathBuf);
 
 impl EventEmitter<AgentWorktreeRequested> for AgentsView {}
+
+pub struct AgentChangesRequested {
+    pub repository: PathBuf,
+    pub target: ChangesTarget,
+}
+
+impl EventEmitter<AgentChangesRequested> for AgentsView {}
 
 pub struct AgentTerminalRequested {
     pub repository: PathBuf,
@@ -116,6 +123,9 @@ pub struct AgentsView {
     repository: Option<PathBuf>,
     shown: bool,
     poll_in_flight: bool,
+    changes_read: Option<AgentRunId>,
+    changes_again: bool,
+    output_in_flight: bool,
     store_changed: bool,
     rerun_pending: bool,
     reload: ReloadState,
@@ -174,6 +184,9 @@ impl AgentsView {
             repository: None,
             shown: false,
             poll_in_flight: false,
+            changes_read: None,
+            changes_again: false,
+            output_in_flight: false,
             store_changed: false,
             rerun_pending: false,
             reload: ReloadState::default(),
@@ -337,6 +350,7 @@ impl AgentsView {
         }
         self.refresh_waiting_calls(cx);
         if self.shown && self.runs.active_count() > 0 {
+            self.load_latest_output(cx);
             cx.notify();
         }
     }
@@ -619,6 +633,7 @@ impl AgentsView {
     fn load_detail(&mut self, run_id: AgentRunId, tracked: bool, cx: &mut Context<Self>) {
         self.load_flow_link(run_id, cx);
         self.load_model_pool(run_id, cx);
+        self.load_changes(run_id, cx);
         if self.channels.model.run != Some(run_id) {
             self.channel_tab_opened(cx);
         }
@@ -680,16 +695,65 @@ impl AgentsView {
         let Some(run_id) = self.runs.output_wanted() else {
             return;
         };
-        let work = self.runs_backend.output(run_id);
+        let work = self.runs_backend.current_output(run_id);
         self.runs_job(
             RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUN_OUTPUT)),
             work,
-            move |view, output, _| {
-                view.runs.apply_output(run_id, &output);
+            move |view, read, _| {
+                view.runs.apply_current_output(run_id, &read);
                 view.follow_console();
             },
             cx,
         );
+    }
+
+    fn load_latest_output(&mut self, cx: &mut Context<Self>) {
+        let Some(run_id) = self.runs.live_output_run().filter(|_| !self.output_in_flight) else {
+            return;
+        };
+        self.output_in_flight = true;
+        let work = self.runs_backend.current_output(run_id);
+        self.runs_job_settling(
+            RunsJob::new(None, copy::AGENT_OUTPUT_LOAD_FAILED, copy::AGENT_OUTPUT_LOAD_GROUP),
+            JobTracking::finished(),
+            work,
+            |view| view.output_in_flight = false,
+            move |view, read, _| view.runs.apply_current_output(run_id, &read),
+            cx,
+        );
+    }
+
+    fn load_changes(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
+        if self.changes_read == Some(run_id) {
+            self.changes_again = true;
+            return;
+        }
+        self.changes_read = Some(run_id);
+        self.changes_again = false;
+        let work = self.runs_backend.run_changes(run_id);
+        self.runs_job_settling(
+            RunsJob::new(None, copy::AGENT_CHANGES_LOAD_FAILED, copy::AGENT_CHANGES_LOAD_GROUP),
+            JobTracking::finished(),
+            work,
+            |view| view.changes_read = None,
+            move |view, changes, cx| {
+                view.runs.apply_changes(run_id, changes);
+                if view.changes_again && view.selected_run_id() == Some(run_id) {
+                    view.load_changes(run_id, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn open_changes(&mut self, cx: &mut Context<Self>) {
+        let (Some(repository), Some(target)) =
+            (self.repository.clone(), self.runs.changes_target())
+        else {
+            return;
+        };
+        self.runs.close_window();
+        cx.emit(AgentChangesRequested { repository, target });
     }
 
     fn open_machine_terminal(&mut self, run_id: AgentRunId, name: String, cx: &mut Context<Self>) {
@@ -917,6 +981,7 @@ impl AgentsView {
             }
             AgentRunAction::LoadMoreArtifact => self.load_artifact_chunk(cx),
             AgentRunAction::LoadMoreHistory => self.load_history(cx),
+            AgentRunAction::OpenChanges => self.open_changes(cx),
             AgentRunAction::OpenWorktree => {
                 if let Some(path) = self.runs.openable_worktree() {
                     self.runs.close_window();
@@ -1768,11 +1833,16 @@ impl Render for AgentsView {
                             .into_iter()
                             .flat_map(|snapshot| &snapshot.conversation);
                         let activity = self.runs.activity(calls, messages);
+                        let openable = self.runs.changes_target().is_some();
+                        let changed_files = self.runs.selected_changes().map(|changes| {
+                            agent_changed_files(changes, openable, &on_run_action)
+                                .into_any_element()
+                        });
                         let page = RunPage {
                             model: &self.runs,
                             now_seconds: now,
                             activity: &activity,
-                            changed_files: None,
+                            changed_files,
                         };
                         row()
                             .child(agent_run_list(

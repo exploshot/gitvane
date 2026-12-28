@@ -19,6 +19,7 @@ use shared_errors::{Error, Result, RunHostUnavailableReason};
 use shared_types::account_registry::{AccountId, AccountRegistry, KeyAccountUse};
 use shared_types::agent_bus::{BusDeliveryId, BusPageRequest, BusPrincipalId, MailboxMode};
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
+use shared_types::agent_run_changes::AgentRunChanges;
 use shared_types::agent_run_metrics::AgentRunMetrics;
 use shared_types::agent_runtime::{AgentRunReplay, AgentWorktreeOwnershipSnapshot};
 use shared_types::agent_tooling::{
@@ -28,9 +29,7 @@ use shared_types::agent_tooling::{
 use shared_types::flow::FlowExecution;
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
-use shared_types::{
-    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, BranchRef,
-};
+use shared_types::{AgentRun, AgentRunId, AgentRunPage, AgentWorktreeLease, BranchRef};
 use store::ProfileChangeFeed;
 use tokio::runtime::Handle;
 use workspace_runtime::agent_author::{AuthorPublishOutcome, RunBrief};
@@ -41,7 +40,7 @@ use workspace_runtime::agent_environment::{
     rebuild_environment,
 };
 use workspace_runtime::agent_run_accounts::account_usable;
-use workspace_runtime::agent_runs::{AGENT_ARTIFACT_CHUNK_BYTES, RunServices};
+use workspace_runtime::agent_runs::{AGENT_ARTIFACT_CHUNK_BYTES, RunOutputRead, RunServices};
 use workspace_runtime::agent_stats::repository_agent_run_stats;
 use workspace_runtime::agent_tooling::TakeBack;
 use workspace_runtime::app_data::app_data_dir;
@@ -547,10 +546,14 @@ impl AgentRunBackend {
         })
     }
 
-    pub fn output(&self, run_id: AgentRunId) -> RuntimeFuture<AgentRunOutput> {
-        self.with_services(
-            move |services| async move { services.read_validated_output(run_id).await },
-        )
+    pub fn current_output(&self, run_id: AgentRunId) -> RuntimeFuture<RunOutputRead> {
+        self.with_services(move |services| async move {
+            run_host::current_output(&services, run_id).await
+        })
+    }
+
+    pub fn run_changes(&self, run_id: AgentRunId) -> RuntimeFuture<AgentRunChanges> {
+        self.with_services(move |services| async move { services.run_changes(run_id).await })
     }
 
     pub fn artifact_chunk(

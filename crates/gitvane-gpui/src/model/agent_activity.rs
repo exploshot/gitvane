@@ -1,5 +1,6 @@
 use shared_types::agent_bus::{BusConversationEntry, BusProvenance, PHONE_PRINCIPAL_PREFIX};
 use shared_types::agent_history::AgentRunDetail;
+use shared_types::agent_run_changes::AgentRunChangedCommit;
 use shared_types::agent_runtime::{AgentRunStep, IsolationClass};
 use shared_types::agent_tooling::{ToolCallRecord, ToolDecision};
 use shared_types::{RunState, RunStepKind, RunStepState};
@@ -15,6 +16,7 @@ pub enum ActivityKind {
     Refused,
     ToolCall { refused: bool },
     Message,
+    Commit,
     StepFailed,
     Finished,
     Failed,
@@ -129,6 +131,7 @@ pub fn activity_rows<'a>(
     detail: &AgentRunDetail,
     calls: impl IntoIterator<Item = &'a ToolCallRecord>,
     messages: impl IntoIterator<Item = &'a BusConversationEntry>,
+    commits: &[AgentRunChangedCommit],
 ) -> Vec<ActivityRow> {
     let working = detail
         .steps
@@ -153,6 +156,11 @@ pub fn activity_rows<'a>(
             &escape_control(&entry.message.body),
         ),
     });
+    let committed = commits.iter().map(|commit| ActivityRow {
+        kind: ActivityKind::Commit,
+        at_ms: Some(commit.committed_at_ms),
+        text: copy::agent_activity_commit(&commit.short_id, &commit.subject),
+    });
     let mut rows: Vec<ActivityRow> = Vec::new();
     for row in prepared_row(detail)
         .into_iter()
@@ -160,6 +168,7 @@ pub fn activity_rows<'a>(
         .chain(tool_rows(calls, working))
         .chain(said)
         .chain(failed)
+        .chain(committed)
     {
         if !rows.iter().any(|known| known.kind == row.kind && known.text == row.text) {
             rows.push(row);

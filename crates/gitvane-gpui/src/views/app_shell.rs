@@ -46,17 +46,18 @@ use crate::messages::{
     deliver_from_task,
 };
 use crate::model::{
-    AgentFolders, ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, FirstRun,
-    HighlightStep, HostLookupReports, LocalPullRequestGroup, ManagedPage, MergeShortcutKind,
-    PaletteAction, RemoteHealth, RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice,
-    RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes,
-    ReviewSideTab, ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind,
-    SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField,
-    SourceForm, SourceKind, SourceState, SplitDrag, SplitSide, TabDrag, TabEntry, TabKey, TabModel,
-    TabRect, TabStatus, TaskBase, TerminalEndReason, TerminalFolder, TerminalOpenRequest,
-    TerminalPanelAction, TerminalTab, TerminalTabId, TerminalTabStatus, TerminalTabs, UnsavedWork,
-    WizardStep, default_clone_folder, is_browsable, local_listing_error, repository_display,
-    terminal_palette_colors, unavailable_line, unavailable_reason, without_credentials,
+    AgentFolders, ChangesTarget, ChromeAction, CloneTarget, CommandKind, CommandPalette,
+    CommitDrafts, FirstRun, HighlightStep, HostLookupReports, LocalPullRequestGroup, ManagedPage,
+    MergeShortcutKind, PaletteAction, RemoteHealth, RemoteHealthBoard, RemoteStep,
+    RepositoryAction, RepositoryChoice, RepositoryDisplay, RepositoryShortcut, RepositoryTarget,
+    ReviewKey, ReviewMode, ReviewPanes, ReviewSideTab, ReviewTarget, ReviewVerdict, RunDraft,
+    SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation, ShellPage,
+    SourceDialogAction, SourceField, SourceForm, SourceKind, SourceState, SplitDrag, SplitSide,
+    TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus, TaskBase, TerminalEndReason,
+    TerminalFolder, TerminalOpenRequest, TerminalPanelAction, TerminalTab, TerminalTabId,
+    TerminalTabStatus, TerminalTabs, UnsavedWork, WizardStep, default_clone_folder, is_browsable,
+    local_listing_error, repository_display, terminal_palette_colors, unavailable_line,
+    unavailable_reason, without_credentials,
 };
 use crate::molecules::{
     DialogFocus, FocusTrap, IssueClick, WindowControlHandler, backdrop, dismissable_overlay,
@@ -91,16 +92,17 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::{
-    AccountsRestored, AccountsSettingsRequested, AgentMachineTerminalOpened, AgentSetupRequested,
-    AgentSetupSettingsRequested, AgentTerminalRequested, AgentWorktreeRequested, AgentsView,
-    AiHelpSettingsChanged, AppUpdates, ChecksRequested, DashboardEvent, DashboardView,
-    FeedbackView, ForgeCloneEvent, ForgeCloneView, ForgeWizardRequested, IssueRequested,
-    LocalPullRequestRequested, MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested,
-    ProviderAccountsChanged, PullRequestPanel, PullRequestsSynced, ReleaseFollowUp,
-    RepositoryActionRequested, RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent,
-    ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsRepairAsked,
-    SettingsView, SpaceSettingsRequested, SpacesView, StatusFooter, TerminalFooterSummary,
-    TerminalPasteRequest, TerminalView, TerminalViewEvent, any_window_visible,
+    AccountsRestored, AccountsSettingsRequested, AgentChangesRequested, AgentMachineTerminalOpened,
+    AgentSetupRequested, AgentSetupSettingsRequested, AgentTerminalRequested,
+    AgentWorktreeRequested, AgentsView, AiHelpSettingsChanged, AppUpdates, ChecksRequested,
+    DashboardEvent, DashboardView, FeedbackView, ForgeCloneEvent, ForgeCloneView,
+    ForgeWizardRequested, IssueRequested, LocalPullRequestRequested, MultiplanReviewRequested,
+    OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged, PullRequestPanel,
+    PullRequestsSynced, ReleaseFollowUp, RepositoryActionRequested, RepositoryEvent,
+    RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView, SettingsApplied,
+    SettingsClosed, SettingsRepairAsked, SettingsView, SpaceSettingsRequested, SpacesView,
+    StatusFooter, TerminalFooterSummary, TerminalPasteRequest, TerminalView, TerminalViewEvent,
+    any_window_visible,
 };
 use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
@@ -932,6 +934,10 @@ impl AppShell {
         .detach();
         cx.subscribe(&agents, |this, _, event: &ReleaseFollowUp, cx| {
             this.follow_release(event, cx)
+        })
+        .detach();
+        cx.subscribe(&agents, |this, _, event: &AgentChangesRequested, cx| {
+            this.open_run_changes(event, cx)
         })
         .detach();
         cx.subscribe(&agents, |this, _, event: &AgentWorktreeRequested, cx| {
@@ -2199,6 +2205,20 @@ impl AppShell {
                 });
             }
         }
+    }
+
+    fn open_run_changes(&mut self, event: &AgentChangesRequested, cx: &mut Context<Self>) {
+        let (opened, target) = (event.repository.clone(), event.target.clone());
+        self.open_checked_repository(event.repository.clone(), cx, move |shell, cx| {
+            if let Some(view) = shell.tab_view(&opened) {
+                view.update(cx, |view, cx| match target {
+                    ChangesTarget::Worktree { path, start } => {
+                        view.compare_worktree(path, start, cx)
+                    }
+                    ChangesTarget::Commits { old, new } => view.compare_commits(old, new, cx),
+                });
+            }
+        });
     }
 
     fn tab_view(&self, path: &Path) -> Option<Entity<RepositoryView>> {

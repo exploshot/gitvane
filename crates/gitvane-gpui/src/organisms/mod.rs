@@ -4,6 +4,7 @@ mod account_connect;
 mod agent_bus_panel;
 mod agent_environment_panel;
 mod agent_pool_panel;
+mod agent_run_changes;
 mod agent_run_choice_modal;
 mod agent_run_list;
 mod agent_run_page;
@@ -138,6 +139,7 @@ pub use account_connect::{account_connect, account_dialog, tracker_connect, trac
 pub use agent_bus_panel::agent_bus_panel;
 pub use agent_environment_panel::{agent_environment_confirmation, agent_environment_panel};
 pub use agent_pool_panel::agent_pool_panel;
+pub use agent_run_changes::agent_changed_files;
 pub use agent_run_choice_modal::{
     AgentAccessModal, AgentAccessOption, agent_access_body, agent_access_modal,
     repository_access_options,

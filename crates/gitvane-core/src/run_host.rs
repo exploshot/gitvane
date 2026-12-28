@@ -33,7 +33,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 use workspace_runtime::agent_run_remote::{AgentRunOperation, AgentRunResult};
-use workspace_runtime::agent_runs::RunServices;
+use workspace_runtime::agent_runs::{RunOutputRead, RunServices};
 use workspace_runtime::app_data::{DATA_DIR_ENV_VAR, app_data_dir};
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::daemon_runtime::{
@@ -617,6 +617,24 @@ async fn settled_by_owner(
             }
         }
         _ => outcome,
+    }
+}
+
+pub async fn current_output(services: &RunServices, run_id: AgentRunId) -> Result<RunOutputRead> {
+    let read = services.current_output(run_id).await?;
+    if read != RunOutputRead::Working(None) {
+        return Ok(read);
+    }
+    let common = common_directory(services, run_id).await?;
+    let operation = AgentRunOperation::ReadOutput { run_id };
+    let unowned = AgentRunResult::Log(None);
+    let Some(host) = owner_elsewhere(&common, &operation, Ok(&unowned)).await? else {
+        return Ok(read);
+    };
+    match host.agent_run(operation).await? {
+        AgentRunResult::Log(log) => Ok(RunOutputRead::Working(log)),
+        AgentRunResult::Output(output) => Ok(RunOutputRead::Finished(output)),
+        _ => Err(mismatch()),
     }
 }
 

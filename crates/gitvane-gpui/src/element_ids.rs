@@ -2826,6 +2826,7 @@ pub const AGENT_TOOLING_CONFIRMATION: ConfirmationIds = ConfirmationIds {
 const AGENT_CHANNEL_MODE_PREFIX: &str = "agent-bus-mode-";
 
 formatted_id!(agent_bus_mode_id(principal: &str, mode: &str) -> SharedString, "{AGENT_CHANNEL_MODE_PREFIX}{mode}-{principal}");
+prefixed_id!(agent_changed_file_id, AGENT_CHANGED_FILE_PREFIX = "agent-changed-file-", usize);
 prefixed_id!(agent_bus_release_id, AGENT_CHANNEL_RELEASE_PREFIX = "agent-bus-release-", &str);
 prefixed_id!(agent_tooling_scope_id, AGENT_TOOLING_SCOPE_PREFIX = "agent-tooling-scope-", &str);
 prefixed_id!(agent_tooling_tool_id, AGENT_TOOLING_TOOL_PREFIX = "agent-tooling-tool-", &str);
@@ -3102,6 +3103,7 @@ pub const AGENT_WINDOW_CLOSE_ID: &str = "agent-window-close";
 pub const AGENT_WINDOW_BODY_ID: &str = "agent-window-body";
 pub const AGENT_PAGE_FACTS_ID: &str = "agent-page-facts";
 pub const AGENT_PAGE_DETAILS_ID: &str = "agent-page-details";
+pub const AGENT_CHANGES_OPEN_ID: &str = "agent-changes-open";
 pub const AGENT_LOG_FILES_ID: &str = "agent-log-files";
 pub const AGENT_PAGE_MESSAGES_ID: &str = "agent-page-messages";
 pub const AGENT_PAGE_LOG_ID: &str = "agent-page-log";

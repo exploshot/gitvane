@@ -29,6 +29,7 @@ pub(crate) use enum_metadata;
 mod account_form;
 pub mod account_watch;
 mod agent_activity;
+mod agent_changes;
 mod agent_channels;
 mod agent_environment;
 mod agent_marks;
@@ -244,6 +245,9 @@ pub use account_form::{
     sign_in_failure_detail, sign_in_finished, sign_in_line, token_kind_text,
 };
 pub use agent_activity::{ActivityKind, ActivityRow, activity_rows, bus_sender};
+pub use agent_changes::{
+    ChangesTarget, changed_file_entry, changes_target, changes_unavailable_label,
+};
 pub use agent_channels::{
     APPROVAL_SCOPES, AgentChannelsModel, BusList, ChannelAction, ConversationThread, ExtraBusPages,
     MAILBOX_MODES, RunBusSnapshot, RunToolingSnapshot,

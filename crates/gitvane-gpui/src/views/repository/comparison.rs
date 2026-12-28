@@ -263,7 +263,7 @@ impl RepositoryView {
         Some((old.to_owned(), new.to_owned()))
     }
 
-    pub(super) fn compare_commits(&mut self, old: String, new: String, cx: &mut Context<Self>) {
+    pub fn compare_commits(&mut self, old: String, new: String, cx: &mut Context<Self>) {
         let subject = copy::compare_subject(&short_oid(&old), &short_oid(&new), None);
         self.open_compare(subject, old, new, None, CompareBasis::Direct, cx);
     }

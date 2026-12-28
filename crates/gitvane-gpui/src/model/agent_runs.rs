@@ -11,6 +11,7 @@ use shared_types::account_registry::AccountId;
 use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
 };
+use shared_types::agent_run_changes::{AgentRunChangeSet, AgentRunChanges};
 use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsage};
 use shared_types::agent_runtime::{AgentRunReplay, IsolationClass, WorktreeDisposition};
 use shared_types::agent_tooling::WaitingToolCall;
@@ -26,18 +27,22 @@ use workspace_runtime::agent_author::{
     AuthorArtifactUnavailableReason, AuthorPublishOutcome, AuthorPublishRefusal,
 };
 use workspace_runtime::agent_runs::{
-    AgentRunsUnavailableReason, repository_unavailable_reason, vm_terminal_availability,
+    AgentRunsUnavailableReason, RunOutputRead, repository_unavailable_reason,
+    vm_terminal_availability,
 };
 
 use super::agent_activity::{ActivityRow, activity_rows};
+use super::agent_changes::{ChangesTarget, changes_target};
 use super::agent_start_question::StartAnswer;
 use super::agent_task_draft::{TaskField, TaskKind};
 use super::flow_runs::{MILLIS_PER_SECOND, TimelineRow, elapsed_label, run_started_label};
 use super::insights::group_thousands;
+use super::rebase::short_oid;
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::messages::{MessageSeverity, escape_control};
 use crate::model::AgentFolder;
+use crate::theme;
 use shared_types::agent_bus::BusConversationEntry;
 use shared_types::agent_tooling::ToolCallRecord;
 
@@ -478,6 +483,7 @@ pub enum AgentRunAction {
     LoadMoreArtifact,
     LoadMoreHistory,
     OpenWorktree,
+    OpenChanges,
     OpenTerminal,
     NewTask,
     EditTask(TaskField, String),
@@ -594,7 +600,8 @@ pub struct AgentRunsModel {
     window: Option<AgentWindow>,
     flow: Option<(AgentRunId, FlowExecution)>,
     model_pool: Option<(AgentRunId, ModelPoolObservability)>,
-    result_tail: Option<(AgentRunId, Vec<String>)>,
+    changes: Option<(AgentRunId, AgentRunChanges)>,
+    output_tail: Option<(AgentRunId, bool, Vec<String>)>,
     mode: AgentsMode,
     earlier_runs: HashMap<AgentRunId, AgentRunId>,
     runs: Vec<AgentRun>,
@@ -626,7 +633,8 @@ impl Default for AgentRunsModel {
             window: None,
             flow: None,
             model_pool: None,
-            result_tail: None,
+            changes: None,
+            output_tail: None,
             mode: AgentsMode::default(),
             earlier_runs: HashMap::new(),
             runs: Vec::new(),
@@ -804,7 +812,9 @@ impl AgentRunsModel {
         calls: impl IntoIterator<Item = &'a ToolCallRecord>,
         messages: impl IntoIterator<Item = &'a BusConversationEntry>,
     ) -> Vec<ActivityRow> {
-        let rows = self.selected_detail().map(|detail| activity_rows(detail, calls, messages));
+        let commits = self.change_set().map_or(&[][..], |set| set.commits.as_slice());
+        let rows =
+            self.selected_detail().map(|detail| activity_rows(detail, calls, messages, commits));
         rows.into_iter().flatten().collect()
     }
 
@@ -1301,16 +1311,58 @@ impl AgentRunsModel {
         self.stats = Some(stats);
     }
 
-    pub fn result_tail(&self) -> &[String] {
-        let held = self.result_tail.as_ref().filter(|held| Some(held.0) == self.selected);
-        held.map_or(&[][..], |held| held.1.as_slice())
+    pub fn apply_changes(&mut self, run_id: AgentRunId, changes: AgentRunChanges) {
+        self.changes = Some((run_id, changes));
     }
 
-    fn keep_result_tail(&mut self, run_id: AgentRunId, text: &str) {
+    pub fn selected_changes(&self) -> Option<&AgentRunChanges> {
+        let held = self.changes.as_ref().filter(|held| Some(held.0) == self.selected);
+        held.map(|held| &held.1)
+    }
+
+    pub fn change_set(&self) -> Option<&AgentRunChangeSet> {
+        match self.selected_changes()? {
+            AgentRunChanges::Available { changes } => Some(changes),
+            AgentRunChanges::NoLongerAvailable { .. } | AgentRunChanges::NotReadInTime => None,
+        }
+    }
+
+    pub fn changes_target(&self) -> Option<ChangesTarget> {
+        changes_target(self.change_set()?, self.openable_worktree())
+    }
+
+    pub fn live_output_run(&self) -> Option<AgentRunId> {
+        let run = self.selected_run()?;
+        matches!(
+            run.state,
+            RunState::Preparing | RunState::Running | RunState::Pausing | RunState::Cancelling
+        )
+        .then_some(run.run_id)
+    }
+
+    pub fn output_tail(&self, finished: bool) -> &[String] {
+        let held = self
+            .output_tail
+            .as_ref()
+            .filter(|held| Some(held.0) == self.selected && held.1 == finished);
+        held.map_or(&[][..], |held| held.2.as_slice())
+    }
+
+    fn keep_output_tail(&mut self, run_id: AgentRunId, finished: bool, text: &str) {
         let mut lines: Vec<String> =
             text.lines().rev().take(theme::AGENT_PAGE_EXCERPT_LINES).map(escape_control).collect();
         lines.reverse();
-        self.result_tail = Some((run_id, lines));
+        self.output_tail = Some((run_id, finished, lines));
+    }
+
+    pub fn apply_current_output(&mut self, run_id: AgentRunId, read: &RunOutputRead) {
+        match read {
+            RunOutputRead::Finished(output) => self.apply_output(run_id, output),
+            RunOutputRead::Working(Some(log)) => {
+                self.keep_output_tail(run_id, false, &log.text);
+            }
+            RunOutputRead::Working(None) => {}
+        }
     }
 
     pub fn apply_output(&mut self, run_id: AgentRunId, output: &AgentRunOutput) {
@@ -1320,7 +1372,7 @@ impl AgentRunsModel {
         self.console.output.clear();
         self.console.output.push_text(output.text().as_str());
         self.console.output_loaded_for = Some(run_id);
-        self.keep_result_tail(run_id, output.text().as_str());
+        self.keep_output_tail(run_id, true, output.text().as_str());
     }
 
     pub fn begin_artifact(&mut self, artifact_id: String) {
@@ -1469,6 +1521,8 @@ impl AgentRunsModel {
             run.ticket_ref
                 .as_deref()
                 .map(|ticket| (copy::AGENT_RUN_FACT_TICKET, escape_control(ticket))),
+            self.change_set()
+                .map(|set| (copy::AGENT_CHANGES_STARTED_FROM, short_oid(&set.start_commit))),
         ]
         .into_iter()
         .flatten()

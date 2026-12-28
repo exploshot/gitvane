@@ -1,7 +1,10 @@
-use gitvane_gpui::model::{ActivityKind, RunControl, activity_rows, run_controls};
+use gitvane_gpui::model::{
+    ActivityKind, ChangesTarget, RunControl, activity_rows, changes_target, run_controls,
+};
 use shared_types::agent_history::{
     AgentEgressDenial, AgentHistoryWorktreeAvailability, AgentRunDetail,
 };
+use shared_types::agent_run_changes::{AgentRunChangeSet, AgentRunChangedCommit};
 use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsage};
 use shared_types::agent_runtime::{
     AgentRunStep, IsolationClass, RunAttempt, RunGroupId, WorktreeDisposition,
@@ -104,7 +107,7 @@ fn detail(state: RunState, kinds: &[RunStepKind], hosts: &[&str]) -> AgentRunDet
 }
 
 fn kinds(detail: &AgentRunDetail) -> Vec<ActivityKind> {
-    activity_rows(detail, [], []).into_iter().map(|row| row.kind).collect()
+    activity_rows(detail, [], [], &[]).into_iter().map(|row| row.kind).collect()
 }
 
 #[test]
@@ -119,7 +122,7 @@ fn preparation_steps_and_refused_addresses_fold_into_one_row_each() {
     let detail = detail(RunState::Running, &steps, &["one.example", "two.example"]);
 
     assert_eq!(kinds(&detail), [ActivityKind::Prepared, ActivityKind::Refused]);
-    let rows = activity_rows(&detail, [], []);
+    let rows = activity_rows(&detail, [], [], &[]);
     assert!(rows[1].text.starts_with(&(2 * REFUSALS_PER_HOST).to_string()));
 
     let mut failed = detail;
@@ -138,7 +141,7 @@ fn a_refused_address_is_never_reported_as_a_success() {
     let denied = ToolDecision::Denied { source: ToolDecisionSource::Role };
     let calls = [call(1, ToolDecision::Attempted), call(2, denied)];
     let kinds: Vec<ActivityKind> =
-        activity_rows(&detail, &calls, []).into_iter().map(|row| row.kind).collect();
+        activity_rows(&detail, &calls, [], &[]).into_iter().map(|row| row.kind).collect();
     assert_eq!(kinds, [ActivityKind::Refused, ActivityKind::ToolCall { refused: true }]);
 }
 
@@ -173,4 +176,48 @@ fn every_run_control_is_offered_in_some_state() {
     ] {
         assert!(offered.contains(&control), "{control:?} is not offered");
     }
+}
+
+fn change_set() -> AgentRunChangeSet {
+    AgentRunChangeSet {
+        start_commit: "start".to_owned(),
+        commits: vec![AgentRunChangedCommit {
+            oid: "head".to_owned(),
+            short_id: "head".to_owned(),
+            subject: "Add a file".to_owned(),
+            committed_at_ms: 1,
+        }],
+        commits_cut: false,
+        files: Vec::new(),
+        files_cut: false,
+        total_files: 1,
+        added: 1,
+        removed: 0,
+        uncommitted: Some(false),
+    }
+}
+
+#[test]
+fn a_commit_of_the_run_is_a_row_before_the_end() {
+    let detail = detail(RunState::Cancelled, &[RunStepKind::Execution], &[]);
+    let commits = change_set().commits;
+    let kinds: Vec<ActivityKind> =
+        activity_rows(&detail, [], [], &commits).into_iter().map(|row| row.kind).collect();
+
+    assert_eq!(kinds, [ActivityKind::Commit, ActivityKind::Stopped]);
+}
+
+#[test]
+fn changes_open_in_the_copy_of_the_run_or_between_commits_once_it_is_gone() {
+    let set = change_set();
+    let path = std::path::PathBuf::from("/workspace/copy");
+
+    assert_eq!(
+        changes_target(&set, Some(path.clone())),
+        Some(ChangesTarget::Worktree { path, start: "start".to_owned() })
+    );
+    assert_eq!(
+        changes_target(&set, None),
+        Some(ChangesTarget::Commits { old: "start".to_owned(), new: "head".to_owned() })
+    );
 }

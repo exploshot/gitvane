@@ -11,8 +11,8 @@ CODEX_UNCOMPRESSED_BYTES_CEILING = 1024 * 1024 * 1024
 CODEX_SHIPPED_BYTES_CEILING = 1024 * 1024 * 1024
 CLAUDE_CODE_UNCOMPRESSED_BYTES_CEILING = 64 * 1024
 CLAUDE_CODE_SHIPPED_BYTES_CEILING = 64 * 1024
-ANTIGRAVITY_UNCOMPRESSED_BYTES_CEILING = 64 * 1024 * 1024
-ANTIGRAVITY_SHIPPED_BYTES_CEILING = 64 * 1024 * 1024
+ANTIGRAVITY_UNCOMPRESSED_BYTES_CEILING = 4 * 1024 * 1024
+ANTIGRAVITY_SHIPPED_BYTES_CEILING = 4 * 1024 * 1024
 RUST_TOOLCHAIN_UNCOMPRESSED_BYTES_CEILING = 2 * 1024 * 1024 * 1024
 RUST_TOOLCHAIN_SHIPPED_BYTES_CEILING = 2 * 1024 * 1024 * 1024
 LAYER_CEILINGS = {
@@ -160,6 +160,8 @@ def validate(image, architecture):
             raise ValueError(f'{name} package metadata missing')
         uncompressed = positive_integer(layer, 'uncompressedBytes')
         layer_shipped = positive_integer(layer, 'shippedBytes')
+        if layer_shipped > uncompressed:
+            raise ValueError(f'{name} is larger packed than unpacked, GitVane refuses that')
         validate_image(directory / 'layer.squashfs', layer['sha256'], layer_shipped)
         layer_report = validate_report(directory / 'size-report.json', architecture)
         if layer_report['uncompressedBytes'] != uncompressed or layer_report['shippedBytes'] != layer_shipped:

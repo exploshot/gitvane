@@ -20,7 +20,7 @@ LATER_STEP = 'later step ran'
 WORKER = 'import subprocess, sys; subprocess.run([sys.argv[1]]); print(sys.argv[2])'
 PR_CHECKS_WORKFLOW = 'pr-checks.yml'
 OUTSIDE_MINUTES = 90
-MANUAL_WORKFLOWS = {'guest-image.yml', 'guest-repack.yml'}
+MANUAL_WORKFLOWS = {'guest-image.yml'}
 LANDING_WORKFLOWS = {'desktop-bundles.yml', 'verify.yml'} | MANUAL_WORKFLOWS
 
 
@@ -42,9 +42,24 @@ class WorkflowRunnerTests(unittest.TestCase):
                               [(['main'], None), (None, ['v*'])], path.name)
             self.assertNotIn('secrets.', str(workflow.get('env')), path.name)
             jobs += [(path.name, name, job) for name, job in workflow['jobs'].items()]
-        self.assertEqual(len(jobs), 11)
+        self.assertEqual(len(jobs), 9)
         self.assertEqual([name for _, name, job in jobs if job['runs-on'] != ['arc-gitvane']], [])
         self.assertEqual([name for _, name, job in jobs if 'secrets.' in str(job) and 'environment' not in job], [])
+
+    def test_only_a_wanted_run_on_main_writes_the_public_guest_package(self):
+        workflow = yaml.safe_load((WORKFLOWS / 'guest-image.yml').read_text())
+        self.assertIs(workflow[TRIGGERS]['workflow_dispatch']['inputs']['publish']['default'], False)
+        self.assertEqual(workflow['permissions'], {'contents': 'read'})
+        jobs = workflow['jobs']
+        writers = [name for name, job in jobs.items() if 'write' in job.get('permissions', {}).values()]
+        self.assertEqual(writers, ['publish'])
+        publish = jobs['publish']
+        self.assertEqual(publish['if'], "inputs.publish && github.ref == 'refs/heads/main'")
+        self.assertIs(publish['steps'][0]['with']['persist-credentials'], False)
+        package = re.search(r'"([a-z0-9-]+)"',
+                            (ROOT / 'crates/shared-types/src/guest_package.rs').read_text()).group(1)
+        self.assertEqual(publish['env']['PUBLIC_PACKAGE'], package)
+        self.assertNotIn('dagger', str(publish).lower())
 
     def test_pr_checks_runs_secret_free_on_a_github_hosted_runner(self):
         workflow = yaml.safe_load((WORKFLOWS / PR_CHECKS_WORKFLOW).read_text())

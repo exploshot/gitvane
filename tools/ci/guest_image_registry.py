@@ -7,9 +7,7 @@ from urllib.parse import urlsplit
 
 
 PACKAGE_SOURCE = Path(__file__).resolve().parents[2] / 'crates/shared-types/src/guest_package.rs'
-# the publish step names the new package before the app's pins move to it
-REPOSITORY_NAME = os.environ.get('GUEST_IMAGE_PACKAGE') or re.search(
-    r'"([a-z0-9-]+)"', PACKAGE_SOURCE.read_text()).group(1)
+REPOSITORY_NAME = re.search(r'"([a-z0-9-]+)"', PACKAGE_SOURCE.read_text()).group(1)
 OCI_REPOSITORY = f'ghcr.io/exploshot/{REPOSITORY_NAME}'
 
 

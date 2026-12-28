@@ -93,7 +93,8 @@ The same package holds the artifact `sources`, file
 patches of the GPL and LGPL components, as the pinned nixpkgs revisions fetch
 them by hash, both nixpkgs trees, GitVane's `nix/` recipe and the same licence
 texts, and the sources of crates whose licence asks for them. It is what
-`nix/guest-image-sources.nix` builds.
+`nix/guest-image-sources.nix` builds. `sources` is that of the newest image;
+`sources-<commit>` keeps it for the image built from that commit.
 
 ```
 oras pull ghcr.io/exploshot/gitvane-guest:sources

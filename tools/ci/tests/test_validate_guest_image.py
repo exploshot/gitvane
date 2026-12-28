@@ -93,6 +93,32 @@ class GuestImageValidationTests(unittest.TestCase):
                 self.architecture = architecture
                 self.validate()
 
+    def test_a_launcher_layer_cannot_hold_the_program_it_starts(self):
+        launchers = [layer for layer in self.layers if layer['name'] in ('claude-code', 'antigravity')]
+        self.assertEqual(len(launchers), len({'claude-code', 'antigravity'} & set(validator.LAYER_DEVICES)))
+        self.assertTrue(launchers)
+        for layer in launchers:
+            ceiling = validator.LAYER_CEILINGS[layer['name']][0]
+            with self.subTest(name=layer['name']):
+                self.assertLessEqual(ceiling, 4 * 1024 * 1024)
+                size = layer['uncompressedBytes']
+                layer['uncompressedBytes'] = ceiling + 1
+                self.rewrite_manifest(layer)
+                with self.assertRaisesRegex(ValueError, f'{layer["name"]} size exceeds ceiling'):
+                    self.validate()
+                layer['uncompressedBytes'] = size
+                self.rewrite_manifest(layer)
+
+    def test_rejects_a_layer_larger_packed_than_unpacked(self):
+        self.layers[0]['uncompressedBytes'] = self.layers[0]['shippedBytes'] - 1
+        self.rewrite_manifest(self.layers[0])
+        with self.assertRaisesRegex(ValueError, 'larger packed than unpacked'):
+            self.validate()
+
+    def rewrite_manifest(self, layer):
+        path = self.image / 'layers' / layer['name'] / 'manifest.json'
+        path.write_text(json.dumps({**json.loads(path.read_text()), **layer}))
+
     def test_rejects_missing_layer(self):
         self.layers.pop()
         with self.assertRaisesRegex(ValueError, 'layer set mismatch'):

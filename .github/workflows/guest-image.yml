@@ -2,6 +2,11 @@ name: Agent guest image
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish and sign in the public package (off builds only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -166,14 +171,9 @@ jobs:
 
   publish:
     needs: [guest-image, sources]
-    if: github.ref == 'refs/heads/main'
+    if: inputs.publish && github.ref == 'refs/heads/main'
     runs-on: [arc-gitvane]
     timeout-minutes: 30
-    outputs:
-      pins: ${{ steps.release.outputs.pins }}
-      digest_pins: ${{ steps.release.outputs.digest_pins }}
-      release_index: ${{ steps.release.outputs.release_index }}
-      release_digest: ${{ steps.release.outputs.release_digest }}
     permissions:
       contents: read
       packages: write
@@ -188,12 +188,14 @@ jobs:
       SHORT_SHA_LENGTH: 12
       SIGNATURE_VERIFY_ATTEMPTS: 6
       SIGNATURE_VERIFY_PAUSE_SECONDS: 10
+      PUBLIC_PACKAGE: gitvane-guest
       OIDC_ISSUER: https://token.actions.githubusercontent.com
       CERTIFICATE_IDENTITY: https://github.com/exploshot/gitvane/.github/workflows/guest-image.yml@refs/heads/main
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           submodules: true
+          persist-credentials: false
 
       - name: Join tailnet
         env:
@@ -240,7 +242,7 @@ jobs:
           source "$RUNNER_TEMP/guest-image-media.sh"
           printf '%s' "$GH_TOKEN" | "$RUNNER_TEMP/oras" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          repository="ghcr.io/$owner/gitvane-agent-guest"
+          repository="ghcr.io/$owner/$PUBLIC_PACKAGE"
           short_sha="${GITHUB_SHA:0:SHORT_SHA_LENGTH}"
           pins="$RUNNER_TEMP/guest-image-pins.txt"
           layout="$RUNNER_TEMP/guest-image-layout"
@@ -303,6 +305,7 @@ jobs:
           )
           sources_digest="$("$RUNNER_TEMP/oras" resolve --oci-layout "$layout:sources")"
           "$RUNNER_TEMP/oras" cp --from-oci-layout "$layout:sources" "$repository:sources"
+          "$RUNNER_TEMP/oras" tag "$repository:sources" "sources-$short_sha"
           references+=("$repository@$release_digest" "$repository@$sources_digest")
           for reference in "${references[@]}"; do
             "$RUNNER_TEMP/oras" manifest fetch "$reference" > /dev/null
@@ -324,20 +327,19 @@ jobs:
         run: |
           set -euo pipefail
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          repository="ghcr.io/$owner/gitvane-agent-guest"
+          repository="ghcr.io/$owner/$PUBLIC_PACKAGE"
           short_sha="${GITHUB_SHA:0:SHORT_SHA_LENGTH}"
           release_digest="$(cat "$RUNNER_TEMP/guest-image-release-digest")"
           "$RUNNER_TEMP/oras" tag "$repository@$release_digest" "$short_sha"
           cat "$RUNNER_TEMP/guest-image-pins.txt" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Expose release records
-        id: release
-        run: |
-          set -euo pipefail
-          printf 'pins=%s\n' "$(base64 -w0 "$RUNNER_TEMP/guest-image-pins.txt")" >> "$GITHUB_OUTPUT"
-          printf 'digest_pins=%s\n' "$(base64 -w0 "$RUNNER_TEMP/guest_image_pins.txt")" >> "$GITHUB_OUTPUT"
-          printf 'release_index=%s\n' "$(base64 -w0 "$RUNNER_TEMP/guest-image-release-index.json")" >> "$GITHUB_OUTPUT"
-          printf 'release_digest=%s\n' "$(cat "$RUNNER_TEMP/guest-image-release-digest")" >> "$GITHUB_OUTPUT"
+      - name: Keep the pins for the app
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: guest-image-pins
+          path: ${{ runner.temp }}/guest_image_pins.txt
+          retention-days: 30
+          if-no-files-found: error
 
       - name: Leave tailnet
         if: always()

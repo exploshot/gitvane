@@ -106,18 +106,17 @@ python3 tools/benchmarks/microvm/run_live_tests.py
 
 ### Only the Claude Code launcher, on x86_64 Linux with KVM
 
-Takes the repacked image of `make guest-image-repack` (or a `make guest-image` build)
-and needs no account.
+Takes the image of `make guest-image GUEST_IMAGE_ARCH=x86_64-linux` and needs no
+account.
 Set `CLAUDE_PROGRAM_SHA256` to the x86_64 pin of `crates/shared-types/src/host_program.rs`. It checks the launcher, the published program against the
 image's glibc, the read of `/dev/vdi` and the start from the scratch disk.
 
 ```sh
 make microvm-measurement-testbin TESTBIN_ARCH=x86_64
 make sidecars SIDECAR_ARCH=x86_64-linux
-STAGE=$(mktemp -d) && LAYOUT=dist/guest-repack/layout
-oras pull --oci-layout "$LAYOUT:x86_64-linux-base" -o "$STAGE"
-oras pull --oci-layout "$LAYOUT:x86_64-linux-claude-code" -o "$STAGE/launcher"
-mv "$STAGE/launcher/layer.squashfs" "$STAGE/claude.squashfs" && rm -r "$STAGE/launcher"
+STAGE=$(mktemp -d) && IMAGE=dist/guest-images/x86_64-linux
+cp "$IMAGE"/base/{manifest.json,kernel,rootfs.squashfs} "$STAGE/"
+cp "$IMAGE/layers/claude-code/layer.squashfs" "$STAGE/claude.squashfs"
 curl -fsSL https://downloads.claude.ai/claude-code-releases/2.1.286/linux-x64/claude -o "$STAGE/claude"
 echo "$CLAUDE_PROGRAM_SHA256  $STAGE/claude" | sha256sum -c -
 truncate -s %512 "$STAGE/claude"

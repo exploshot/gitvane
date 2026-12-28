@@ -1,4 +1,4 @@
-import { CacheSharingMode, Directory, type Platform, type Secret, dag } from '@dagger.io/dagger'
+import { CacheSharingMode, Directory, type Platform, dag } from '@dagger.io/dagger'
 import { GUEST_ARCHITECTURES, NATIVE_GUEST_IMAGE_PACKAGE, selectNativeGuestArchitecture } from './guest_arch.js'
 import { NIX_IMAGE } from './sidecar_bundle.js'
 
@@ -17,54 +17,30 @@ const NIX_CONFIG = [
 const CLOSURE_TOP_COUNT = 20
 const EXPECTED_BASE_PACKAGES = 11
 const EXPECTED_LAYERS = 5
-const REPACK_PLATFORM = 'linux/amd64' as Platform
-const REPACK_FLAKE = '.#packages.x86_64-linux'
-const REPACK_SOURCE = [
-  ...GUEST_SOURCE,
-  'tools/ci/**/*.py',
-  'crates/shared-types/src/guest_package.rs',
-  'crates/workspace-runtime/src/guest_image_pins.txt',
-]
+const SOURCES_PLATFORM = 'linux/amd64' as Platform
 
-function nixContainer(source: Directory, include: string[]) {
-  return dag.container({ platform: REPACK_PLATFORM })
+function nixContainer(source: Directory, platform: Platform) {
+  return dag.container({ platform })
     .from(NIX_IMAGE)
-    .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include }))
+    .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: GUEST_SOURCE }))
     .withMountedCache(NIX_CACHE_PATH, dag.cacheVolume(NIX_CACHE_VOLUME), { sharing: CacheSharingMode.Locked })
     .withWorkdir('/src')
     .withEnvVariable('NIX_CONFIG', NIX_CONFIG)
 }
 
 export function guestImageSources(source: Directory): Directory {
-  return nixContainer(source, GUEST_SOURCE)
-    .withExec(['sh', '-ec', `sources=$(nix build -L --no-link --print-out-paths ${REPACK_FLAKE}.guest-image-sources)
+  return nixContainer(source, SOURCES_PLATFORM)
+    .withExec(['sh', '-ec', `sources=$(nix build -L --no-link --print-out-paths .#packages.x86_64-linux.guest-image-sources)
       mkdir /guest-sources
       cp "$sources"/* /guest-sources/`])
     .directory('/guest-sources')
-}
-
-export function guestImageRepack(source: Directory, registryToken: Secret): Directory {
-  return nixContainer(source, REPACK_SOURCE)
-    .withMountedDirectory('/sources', guestImageSources(source))
-    .withEnvVariable('GUEST_IMAGE_PACKAGE', 'gitvane-guest')
-    .withSecretVariable('GUEST_SOURCE_TOKEN', registryToken)
-    .withExec(['sh', '-ec', `tools=$(nix build -L --no-link --print-out-paths ${REPACK_FLAKE}.guest-repack-tools)
-      PATH="$tools/bin:$PATH" python3 tools/ci/repack_guest_image.py \
-        --pins crates/workspace-runtime/src/guest_image_pins.txt \
-        --sources /sources --output /guest-repack`])
-    .directory('/guest-repack')
 }
 
 export async function guestImage(source: Directory, requestedArch: string): Promise<Directory> {
   const enginePlatform = await dag.defaultPlatform()
   const arch = selectNativeGuestArchitecture(requestedArch, enginePlatform)
   const imagePackage = NATIVE_GUEST_IMAGE_PACKAGE
-  return dag.container({ platform: GUEST_ARCHITECTURES[arch] as Platform })
-    .from(NIX_IMAGE)
-    .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: GUEST_SOURCE }))
-    .withMountedCache(NIX_CACHE_PATH, dag.cacheVolume(NIX_CACHE_VOLUME), { sharing: CacheSharingMode.Locked })
-    .withWorkdir('/src')
-    .withEnvVariable('NIX_CONFIG', NIX_CONFIG)
+  return nixContainer(source, GUEST_ARCHITECTURES[arch] as Platform)
     .withExec(['sh', '-ec', `image=$(nix build -L --no-link --print-out-paths .#packages.${arch}.${imagePackage})
       python=$(nix build -L --no-link --print-out-paths .#packages.${arch}.guest-image-report-python)
       nix eval --raw .#packages.${arch}.guest-image-sources.index > /tmp/guest-components

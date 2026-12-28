@@ -25,8 +25,8 @@ use crate::element_ids::{
 use crate::model::{cli_gate, setting_enabled};
 use crate::molecules::{
     DropdownAlign, SelectState, SettingRowMeta, ShortcutHandler, SyntaxEditorHandlers,
-    SyntaxEditorState, derivation_editor, ecosystem_editor, select_control, setting_row_frame,
-    settings_group, shortcut_editor, syntax_colors_editor,
+    SyntaxEditorState, derivation_editor, described_group, ecosystem_editor, select_control,
+    setting_row_frame, settings_group, shortcut_editor, syntax_colors_editor,
 };
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme::{self, ThemeStyle};
@@ -500,8 +500,9 @@ pub fn signing_effective_group(rows: &[&SigningRow], has_repository: bool) -> Di
     } else {
         vec![copy::SIGNING_NO_REPOSITORY.to_owned()]
     };
-    settings_group(
+    described_group(
         copy::SIGNING_EFFECTIVE_GROUP,
+        &copy::ABOUT_GROUP_SIGNING,
         None,
         lines.into_iter().map(|line| div().py_3().child(muted_text(line)).into_any_element()),
     )

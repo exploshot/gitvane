@@ -188,8 +188,8 @@ ADDITIONAL_TESTS = (
     ('store', 'owned_remote_data', 6),
     ('companion-client', 'host_session', 9),
 )
-TOOLS_CI_TEST_COUNT = 665
-TOOLS_CI_TEST_DIGEST = '26583cbe07f0246374862fb033de46786492024654900ba05b0a5a41b2859780'
+TOOLS_CI_TEST_COUNT = 667
+TOOLS_CI_TEST_DIGEST = '683f5f9971e5479ecc11500f704c2df5f2fd3280a2cf24b7f93569219292bcdf'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_commit_ignores_a_branch_named_like_the_oid',

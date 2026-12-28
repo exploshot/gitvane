@@ -5,12 +5,12 @@ use shared_types::account_registry::{AccountProfile, AccountToolKind, RunSpendin
 pub const MODEL_CLAUDE_NAME: &str = "Claude Code";
 pub const MODEL_CODEX_NAME: &str = "Codex";
 pub const MODEL_ANTIGRAVITY_NAME: &str = "Antigravity";
-pub const MODEL_ANTIGRAVITY_READY: &str = "Antigravity is downloaded";
-pub const MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED: &str = "Not downloaded yet";
-pub const MODEL_ANTIGRAVITY_STARTING: &str = "Starting the sign-in";
-pub const MODEL_ANTIGRAVITY_PREPARING: &str = "Preparing the guest image for Antigravity";
-pub const MODEL_ANTIGRAVITY_MACHINE: &str = "Starting the virtual machine";
-pub const MODEL_ANTIGRAVITY_ADDRESS: &str = "Waiting for Google's address";
+pub const MODEL_ANTIGRAVITY_READY: &str = "Downloaded";
+pub const MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED: &str = "Not downloaded";
+pub const MODEL_ANTIGRAVITY_STARTING: &str = "Starting";
+pub const MODEL_ANTIGRAVITY_PREPARING: &str = "Preparing image";
+pub const MODEL_ANTIGRAVITY_MACHINE: &str = "Starting VM";
+pub const MODEL_ANTIGRAVITY_ADDRESS: &str = "Waiting for address";
 
 pub fn antigravity_step(step: Option<SignInStep>) -> &'static str {
     match step {
@@ -20,10 +20,9 @@ pub fn antigravity_step(step: Option<SignInStep>) -> &'static str {
         Some(SignInStep::Address) => MODEL_ANTIGRAVITY_ADDRESS,
     }
 }
-pub const MODEL_ANTIGRAVITY_WAITING: &str = "Waiting for the code from Google";
-pub const MODEL_ANTIGRAVITY_DOWNLOAD: &str = "Download Antigravity from Google (about 130 MB)";
-pub const MODEL_ANTIGRAVITY_LAUNCHER_REQUIRED: &str =
-    "Antigravity is downloaded; GitVane's guest part for it is missing";
+pub const MODEL_ANTIGRAVITY_WAITING: &str = "Waiting for code";
+pub const MODEL_ANTIGRAVITY_DOWNLOAD: &str = "Download Antigravity";
+pub const MODEL_ANTIGRAVITY_LAUNCHER_REQUIRED: &str = "Guest part missing";
 pub const MODEL_ANTIGRAVITY_DOWNLOAD_LAUNCHER: &str = "Download GitVane's guest part";
 pub const MODEL_ANTIGRAVITY_TERMS: &str = "Read Google's terms";
 pub const SIGN_IN_TITLE: &str = "Sign in to Antigravity";
@@ -53,13 +52,12 @@ pub const JOB_DOWNLOADING_ANTIGRAVITY: &str = "Downloading Antigravity from Goog
 pub const JOB_SIGNING_OUT_ANTIGRAVITY: &str = "Signing out of Antigravity";
 pub const MODEL_CLAUDE_INSTALL: &str = "npm install -g @anthropic-ai/claude-code";
 pub const MODEL_CODEX_INSTALL: &str = "npm install -g @openai/codex";
-pub const MODEL_INSTALL_GUIDANCE: &str = "Install the CLI, then refresh this page.";
 pub const MODEL_ACTION_CONNECT: &str = "Connect";
 pub const MODEL_ACTION_ADD_ANOTHER: &str = "Add another";
 pub const MODEL_REASON_SIGN_IN_FIRST: &str = "Finish the running sign-in first";
 pub const MODEL_ACCOUNTS_TITLE: &str = "Your accounts";
 pub const MODEL_ADD_SECTION: &str = "Add an account";
-pub const MODEL_NO_ACCOUNT: &str = "No account yet. Add one below.";
+pub const MODEL_NO_ACCOUNT: &str = "No account yet";
 pub const MODEL_ACTION_CANCEL: &str = "Cancel sign-in";
 pub const MODEL_ACTION_OPEN_SIGN_IN: &str = "Open sign-in page";
 pub const MODEL_ACTION_COPY_INSTALL: &str = "Copy install command";
@@ -75,29 +73,28 @@ pub const MODEL_ACTION_MOVE_UP: &str = "Move up";
 pub const MODEL_ACTION_MOVE_DOWN: &str = "Move down";
 pub const MODEL_ACTION_FEWER_RUNS: &str = "Fewer parallel runs";
 pub const MODEL_ACTION_MORE_RUNS: &str = "More parallel runs";
-pub const MODEL_WAITING: &str = "Waiting for browser sign-in";
-pub const MODEL_TERMINAL_WAITING: &str = "Finish signing in from a terminal";
+pub const MODEL_WAITING: &str = "Waiting for browser";
+pub const MODEL_TERMINAL_WAITING: &str = "Waiting for terminal";
 pub const MODEL_SIGNING_IN: &str = "Signing in";
-pub const MODEL_CLI_CHECK_FAILED: &str = "GitVane could not check for this program";
-pub const MODEL_CLI_FOUND: &str = "Its command line program is installed";
-pub const MODEL_CLI_MISSING: &str = "CLI not found";
+pub const MODEL_CLI_CHECK_FAILED: &str = "Check failed";
+pub const MODEL_CLI_FOUND: &str = "Installed";
+pub const MODEL_CLI_MISSING: &str = "Not installed";
 pub const MODEL_RUNNING: &str = "running";
 pub const MODEL_COOLING: &str = "Cooling down until";
 pub const MODEL_COOLING_ESTIMATED: &str = "estimated";
 pub const MODEL_PARALLEL: &str = "parallel";
-pub const MODEL_TERMINAL_COMMAND: &str = "Copy and run this command in a terminal";
+pub const MODEL_TERMINAL_COMMAND: &str = "Terminal command";
 pub const MODEL_LANE_SUBSCRIPTION: &str = "Subscription";
 pub const MODEL_LANE_API_KEY: &str = "API key";
-pub const MODEL_LANE_LOCAL: &str = "Local, not available for agent runs";
+pub const MODEL_LANE_LOCAL: &str = "Local, no runs";
 pub const MODEL_LANE_CLAUDE: &str = "Claude API key";
 pub const MODEL_LANE_OPENROUTER: &str = "OpenRouter";
 pub const MODEL_LANE_COMPATIBLE: &str = "Other OpenAI-style service";
 pub const MODEL_LANE_OPENAI: &str = "OpenAI API key (experimental)";
 pub const MODEL_KEY_NOT_STORED: &str = "no API key stored";
-pub const MODEL_EXPERIMENTAL_OFF: &str = "off, OpenAI API keys are experimental";
-pub const MODEL_AUTOMATIC: &str =
-    "paid by key, runs move here when subscriptions are at their limit or busy";
-pub const MODEL_ONLY_CHOSEN: &str = "paid by key, only when chosen for a run";
+pub const MODEL_EXPERIMENTAL_OFF: &str = "off, experimental";
+pub const MODEL_AUTOMATIC: &str = "paid by key, automatic";
+pub const MODEL_ONLY_CHOSEN: &str = "paid by key, manual";
 pub const MODEL_ACTION_TEST_KEY: &str = "Test key";
 pub const MODEL_ACTION_REPLACE_KEY: &str = "Replace key";
 pub const MODEL_ACTION_AUTOMATIC: &str = "Use when subscriptions are at their limit or busy";
@@ -185,9 +182,9 @@ pub fn model_cooling(time: &str, estimated: bool) -> String {
 
 pub fn model_capacity(free: usize) -> String {
     match free {
-        0 => "No agent can run right now".to_owned(),
-        1 => "1 agent can run at the same time now".to_owned(),
-        free => format!("{free} agents can run at the same time now"),
+        0 => "No free slot".to_owned(),
+        1 => "1 free slot".to_owned(),
+        free => format!("{free} free slots"),
     }
 }
 

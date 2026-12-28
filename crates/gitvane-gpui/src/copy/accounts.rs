@@ -3,8 +3,7 @@ use shared_types::gitvane_account::GitVaneConnectionState;
 use shared_types::provider::{ProviderCompatibilityVerdict, ProviderSignInState};
 
 pub const ACCOUNT_DETAIL_SEPARATOR: &str = " - ";
-pub const ACCOUNTS_EMPTY: &str =
-    "Connect a GitHub, GitLab or Forgejo account to load repository issues and pull requests.";
+pub const ACCOUNTS_EMPTY: &str = "No accounts connected";
 pub const ACCOUNT_MENU: &str = "Account menu";
 pub const ACCOUNT_MANAGE: &str = "Manage accounts";
 pub const ACCOUNT_TAB_TOKEN: &str = "Access token";
@@ -26,15 +25,14 @@ pub const ACCOUNT_SIGN_IN_DENIED: &str = "Sign-in was denied";
 pub const ACCOUNT_SIGN_IN_FAILED: &str = "Sign-in did not complete";
 pub const ACCOUNT_CONNECT_FAILED: &str = "The account could not be connected";
 pub const ACCOUNT_SIGN_IN_UNAVAILABLE: &str = "Sign-in is not available in this session";
-pub const ACCOUNT_SIGN_IN_NOT_CONFIGURED: &str =
-    "Sign-in is not configured for this build. Connect with a token instead.";
+pub const ACCOUNT_SIGN_IN_NOT_CONFIGURED: &str = "Sign-in not configured";
 pub const ACCOUNT_SCOPE: &str = "Access";
 pub const ACCOUNT_SCOPE_FULL: &str = "Full access";
 pub const ACCOUNT_SCOPE_READ_ONLY: &str = "Read only";
 pub const ACCOUNT_API_ORIGIN_PLACEHOLDER: &str = "https://api.example.com";
 pub const ACCOUNT_WEB_ORIGIN_PLACEHOLDER: &str = "https://example.com";
 pub const ACCOUNT_TOKEN_PLACEHOLDER: &str = "Paste your access token";
-pub const ACCOUNT_KEEP_STORED_PLACEHOLDER: &str = "Leave empty to keep the stored value";
+pub const ACCOUNT_KEEP_STORED_PLACEHOLDER: &str = "Keep stored value";
 pub const ACCOUNT_PROXY_PLACEHOLDER: &str = "Optional proxy URL";
 pub const ACCOUNT_TRUSTED_ROOT_PLACEHOLDER: &str = "Optional PEM certificate";
 pub const ACCOUNT_SIGN_IN_GROUP: &str = "settings-account-sign-in";
@@ -74,7 +72,7 @@ pub const ACCOUNT_REPLACE_TOKEN: &str = "Replace token and save";
 pub const ACCOUNT_REMOVE_REMAINING: &str = "Remove remaining credentials";
 pub const ACCOUNT_EDIT_TRACKER: &str = "Edit issue tracker";
 pub const ACCOUNT_LABEL: &str = "Connection name";
-pub const ACCOUNT_LABEL_PLACEHOLDER: &str = "Defaults to the site address";
+pub const ACCOUNT_LABEL_PLACEHOLDER: &str = "Site address";
 pub const ACCOUNT_PREFIXES: &str = "Project key override";
 pub const ACCOUNT_PREFIXES_PLACEHOLDER: &str = "ABC, DEF";
 pub const ACCOUNT_BIND_PREFIXES: &str = "Save override";
@@ -137,10 +135,10 @@ pub const JOB_LOADING_GITVANE: &str = "Checking GitVane account";
 
 pub fn gitvane_state_line(state: GitVaneConnectionState) -> &'static str {
     match state {
-        GitVaneConnectionState::Pending => ACCOUNT_GITVANE_PENDING,
+        GitVaneConnectionState::Pending => "Waiting for approval",
         GitVaneConnectionState::Connected => ACCOUNT_GITVANE_CONNECTED,
-        GitVaneConnectionState::Revoked => ACCOUNT_GITVANE_REVOKED,
-        GitVaneConnectionState::Unconfigured => ACCOUNT_GITVANE_UNCONFIGURED,
+        GitVaneConnectionState::Revoked => "Device revoked",
+        GitVaneConnectionState::Unconfigured => "No server",
         GitVaneConnectionState::Disconnected
         | GitVaneConnectionState::Denied
         | GitVaneConnectionState::Expired
@@ -153,6 +151,21 @@ pub fn gitvane_failure(state: GitVaneConnectionState) -> &'static str {
         GitVaneConnectionState::Denied => ACCOUNT_SIGN_IN_DENIED,
         GitVaneConnectionState::Expired => ACCOUNT_SIGN_IN_EXPIRED,
         _ => ACCOUNT_GITVANE_FAILED,
+    }
+}
+
+pub const ACCOUNT_GITVANE_REGISTRATION: &str = "Registration pending";
+
+pub fn credential_state(reason: CredentialStoreUnavailableReason) -> &'static str {
+    match reason {
+        CredentialStoreUnavailableReason::Slow => "Keychain is asking",
+        CredentialStoreUnavailableReason::PromptPending => "Permission needed",
+        CredentialStoreUnavailableReason::Locked => "Keychain locked",
+        CredentialStoreUnavailableReason::Denied => "Access denied",
+        CredentialStoreUnavailableReason::ServiceMissing => "No credential service",
+        CredentialStoreUnavailableReason::Unopenable => "Sign-ins unreadable",
+        CredentialStoreUnavailableReason::Unrecognised => "Keychain failed",
+        CredentialStoreUnavailableReason::Unfinished => "Keychain timed out",
     }
 }
 
@@ -177,13 +190,11 @@ pub fn account_detail(origin: &str, token: &str, verdict: Option<String>) -> Str
 
 pub fn compatibility_verdict(verdict: ProviderCompatibilityVerdict, minimum: &str) -> String {
     match verdict {
-        ProviderCompatibilityVerdict::Compatible => format!("Supported (minimum {minimum})"),
+        ProviderCompatibilityVerdict::Compatible => "Supported".to_owned(),
         ProviderCompatibilityVerdict::BelowMinimum => {
-            format!("Below the supported minimum {minimum}")
+            format!("Below minimum {minimum}")
         }
-        ProviderCompatibilityVerdict::Unverified => {
-            format!("Version not disclosed; minimum {minimum} not verified")
-        }
+        ProviderCompatibilityVerdict::Unverified => "Version unknown".to_owned(),
     }
 }
 

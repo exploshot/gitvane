@@ -2027,11 +2027,9 @@ impl SettingsView {
             (SettingScope::Repository, RepositoryTarget::None, _) => {
                 empty_state(copy::SETTINGS_NO_REPOSITORY, None, SETTINGS_UNAVAILABLE_SELECTOR)
             }
-            (SettingScope::Repository, RepositoryTarget::Remote, _) => empty_state(
-                copy::REMOTE_REPOSITORY_UNSUPPORTED,
-                None,
-                SETTINGS_UNAVAILABLE_SELECTOR,
-            ),
+            (SettingScope::Repository, RepositoryTarget::Remote, _) => {
+                empty_state(copy::SETTINGS_REMOTE_STATE, None, SETTINGS_UNAVAILABLE_SELECTOR)
+            }
             _ => {
                 let handlers = Self::handlers(cx);
                 let state = |key: &str| SettingRowState {

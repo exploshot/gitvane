@@ -244,7 +244,7 @@ pub const AGENT_ACCESS_DOCS_OPEN_FAILED: &str = "Could not open the page about a
 pub const AGENT_ACCESS_NOT_ALLOWED_LABEL: &str = "Not allowed";
 pub const AGENT_ACCESS_ON_THIS_COMPUTER_LABEL: &str = "On this computer";
 pub const AGENT_ACCESS_IN_MICRO_VM_LABEL: &str = "In a microVM";
-pub const AGENT_ACCESS_ON_THIS_COMPUTER_WARNING: &str = "The agent can do everything you can do.";
+pub const AGENT_ACCESS_ON_THIS_COMPUTER_WARNING: &str = "Full access as you";
 pub const AGENT_ACCESS_ASK_TITLE: &str = "Let agents run on this computer?";
 pub const AGENT_ACCESS_ASK_CONFIRM: &str = "Allow";
 pub const AGENT_ACCESS_HOST_TERMINAL_NOTE: &str =
@@ -285,8 +285,8 @@ pub fn agent_access_repository(name: &str) -> String {
     format!("Repository: {name}")
 }
 
-pub const AGENT_ACCESS_SETTINGS_NOT_SET: &str = "No choice has been made yet for this repository";
-pub const AGENT_ACCESS_SETTINGS_LOADING: &str = "Loading the current choice\u{2026}";
+pub const AGENT_ACCESS_SETTINGS_NOT_SET: &str = "No choice yet";
+pub const AGENT_ACCESS_SETTINGS_LOADING: &str = "Loading\u{2026}";
 pub const AGENT_ACCESS_REMOTE_NOTICE: &str = "This choice belongs to the computer where this repository lives. Set it there with \
      gv repo settings set agents.runs.";
 pub const AGENT_ACCESS_LOAD_FAILED: &str = "Could not load where agents may run";

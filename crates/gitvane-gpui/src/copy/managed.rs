@@ -1,10 +1,9 @@
 use crate::model::ManagedPage;
-use shared_errors::MicroVmRefusal;
 use shared_types::agent_runtime::IsolationClass;
 use workspace_runtime::guest_layers;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
-pub const MANAGED_EMPTY: &str = "Nothing is configured here yet.";
+pub const MANAGED_EMPTY: &str = "Nothing configured";
 pub const MANAGED_RETRY: &str = "Retry";
 pub const MANAGED_LOAD_FAILED: &str = "The managed settings could not be loaded";
 pub const MANAGED_MUTATION_FAILED: &str = "The managed setting could not be changed";
@@ -195,14 +194,16 @@ pub fn guest_layer_detail(
     .join(GUEST_LAYER_DETAIL_SEPARATOR)
 }
 
-pub fn layer_detail(
-    state: &str,
-    unverified: bool,
+pub fn layer_detail(state: &str, unverified: bool) -> String {
+    let verdict = if unverified { LAYER_UNVERIFIED } else { LAYER_VERIFIED };
+    [state, verdict].join(GUEST_LAYER_DETAIL_SEPARATOR)
+}
+
+pub fn layer_hint(
     digest: Option<&str>,
     bytes: Option<u64>,
     revision: Option<&str>,
-) -> String {
-    let verdict = if unverified { LAYER_UNVERIFIED } else { LAYER_VERIFIED };
+) -> Option<String> {
     let bytes = bytes.map(|bytes| bytes.to_string());
     let fields = [
         (LAYER_DIGEST_LABEL, digest),
@@ -210,12 +211,9 @@ pub fn layer_detail(
         (LAYER_REVISION_LABEL, revision),
     ]
     .into_iter()
-    .filter_map(|(label, value)| value.map(|value| format!("{label}: {value}")));
-    [state.to_owned(), verdict.to_owned()]
-        .into_iter()
-        .chain(fields)
-        .collect::<Vec<_>>()
-        .join(GUEST_LAYER_DETAIL_SEPARATOR)
+    .filter_map(|(label, value)| value.map(|value| format!("{label}: {value}")))
+    .collect::<Vec<_>>();
+    (!fields.is_empty()).then(|| fields.join(GUEST_LAYER_DETAIL_SEPARATOR))
 }
 
 pub fn agent_cli_option(option: &str, status: Option<&str>) -> String {
@@ -225,18 +223,11 @@ pub fn agent_cli_option(option: &str, status: Option<&str>) -> String {
     }
 }
 
-pub fn agent_backend_detail(
-    backend: Option<IsolationClass>,
-    fallback: Option<&MicroVmRefusal>,
-) -> String {
-    let label = match backend {
+pub fn agent_backend_detail(backend: Option<IsolationClass>) -> &'static str {
+    match backend {
         Some(IsolationClass::MicroVm) => AGENT_BACKEND_MICRO_VM,
         Some(IsolationClass::Host) => AGENT_BACKEND_HOST,
         None => AGENT_BACKEND_NONE,
-    };
-    match fallback {
-        Some(reason) => format!("{label}{GUEST_LAYER_DETAIL_SEPARATOR}{reason}"),
-        None => label.to_owned(),
     }
 }
 

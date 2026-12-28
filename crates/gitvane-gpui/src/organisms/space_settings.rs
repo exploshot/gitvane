@@ -16,7 +16,7 @@ use crate::element_ids::space_control_id;
 use crate::messages::escape_control;
 use crate::model::{ManagedPage, SpaceAction, SpaceRow, SpaceState, SpaceStep, SpacesModel};
 use crate::molecules::{
-    RowHeading, muted_row, settings_group, settings_groups, settings_row_frame,
+    RowHeading, described_group, muted_row, settings_group, settings_groups, settings_row_frame,
 };
 use crate::theme;
 
@@ -253,7 +253,8 @@ pub fn space_page(model: &SpacesModel, on_action: &Handler) -> Div {
         .child(open(copy::SPACE_JOIN, page, SpaceStep::JoinName))
         .child(space_link_offer(model, on_action));
     let empty = overview.spaces.is_empty().then(|| muted_row(copy::SPACE_NONE).into_any_element());
-    let heading = settings_group(page, Some(controls.into_any_element()), empty);
+    let heading =
+        described_group(page, &copy::ABOUT_GROUP_SPACES, Some(controls.into_any_element()), empty);
     let elsewhere = overview.elsewhere.as_ref().filter(|spaces| !spaces.is_empty()).map(|spaces| {
         let rows = spaces.iter().map(|space| {
             let (id, step) = (space.to_hex(), SpaceStep::RecoverCode { space: *space });

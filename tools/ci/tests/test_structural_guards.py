@@ -131,6 +131,22 @@ class ScrollAtomTests(unittest.TestCase):
 
 
 
+class SettingSentenceTests(unittest.TestCase):
+    def check(self, shown):
+        copy = 'crates/gitvane-gpui/src/copy/x.rs'
+        view = 'crates/gitvane-gpui/src/views/settings.rs'
+        files = {copy: 'pub const STATE: &str = "Ready";\npub const LONG: &str = "It is ready.";',
+                 view: shown}
+        return guards.check_setting_sentences(*fixture(files))
+
+    def test_a_drawn_sentence_fails_and_a_state_passes(self):
+        self.assertEqual(len(self.check('fn v() { line(copy::LONG); }')), 1)
+        self.assertEqual(self.check('fn v() { line(copy::STATE); }'), [])
+
+    def test_empty_tree_fails(self):
+        self.assertTrue(guards.check_setting_sentences(*fixture({})))
+
+
 class PageSurfaceTests(unittest.TestCase):
     def test_a_new_surface_fails_and_a_listed_one_passes(self):
         files = {VIEW: 'fn v() { d.absolute().child(panel_frame(ID)); }'}

@@ -1,7 +1,7 @@
 use git_engine::AgentWorktreeHoldings;
 
 pub const KEPT_GROUP: &str = "Kept worktrees";
-pub const KEPT_EMPTY: &str = "No agent worktree is kept for this repository.";
+pub const KEPT_EMPTY: &str = "No kept worktrees";
 pub const KEPT_OPEN: &str = "Open";
 pub const KEPT_DISCARD: &str = "Discard";
 pub const KEPT_DISCARD_TITLE: &str = "Discard this worktree";

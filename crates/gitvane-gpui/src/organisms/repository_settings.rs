@@ -25,7 +25,7 @@ use crate::model::{
     run_started_label,
 };
 use crate::molecules::{
-    Segment, SettingRowMeta, action_row_with_label, empty_state, explained_group,
+    Segment, SettingRowMeta, action_row_with_label, described_group, empty_state, explained_group,
     explained_radio_row, explained_title, segmented_control, setting_row_frame, settings_group,
     settings_groups,
 };
@@ -273,8 +273,9 @@ fn section(
     on_action: &RepositorySettingsHandler,
 ) -> Div {
     match body {
-        RepositorySettingsBody::Notice(line) => settings_group(
+        RepositorySettingsBody::Notice(line, about) => described_group(
             tab.group_title(),
+            *about,
             None,
             [empty_state(*line, None, REPO_SETTINGS_NOTICE_SELECTOR).into_any_element()],
         ),
@@ -327,7 +328,7 @@ pub fn agent_kept_group(
     let (loaded_at, rows) = model.kept.as_ref()?;
     let empty = rows.is_empty().then(|| muted_text(copy::KEPT_EMPTY).into_any_element());
     let listed = rows.iter().map(|row| kept_row(*loaded_at, row, on_action));
-    Some(settings_group(copy::KEPT_GROUP, None, listed.chain(empty)))
+    Some(described_group(copy::KEPT_GROUP, &copy::ABOUT_GROUP_KEPT, None, listed.chain(empty)))
 }
 
 pub fn repository_settings_panel(

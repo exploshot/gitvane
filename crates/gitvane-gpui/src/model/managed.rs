@@ -357,7 +357,7 @@ pub(super) fn row(
 
 fn unavailable_detail(entry: &SavedAccountUnavailable) -> String {
     match entry.credential_store_reason {
-        Some(reason) => copy::credential_note(reason).to_owned(),
+        Some(reason) => copy::credential_state(reason).to_owned(),
         None => entry.detail.clone(),
     }
 }
@@ -555,7 +555,7 @@ fn missing_tool(
         }
     };
     (
-        copy::model_cli_missing(copy::tool_name(tool)),
+        copy::MODEL_CLI_MISSING.to_owned(),
         vec![action(copy::MODEL_ACTION_COPY_INSTALL, ManagedCommand::CopyText(install.to_owned()))],
     )
 }
@@ -1005,14 +1005,16 @@ pub fn layer_rows(layers: &[UserLayerStatus]) -> Vec<ManagedRow> {
             } else {
                 vec![activate, remove]
             };
-            let detail = copy::layer_detail(
-                state,
-                layer.unverified,
+            let detail = copy::layer_detail(state, layer.unverified);
+            let hint = copy::layer_hint(
                 layer.sha256.as_deref(),
                 layer.bytes,
                 layer.nixpkgs_revision.as_deref(),
             );
-            row(&layer.name, &layer.name, detail, actions, &copy::ABOUT_ROW_LAYER)
+            ManagedRow {
+                hint,
+                ..row(&layer.name, &layer.name, detail, actions, &copy::ABOUT_ROW_LAYER)
+            }
         })
         .collect()
 }
@@ -1187,13 +1189,16 @@ pub fn agent_status_rows(status: &AgentSettingsStatus) -> Vec<ManagedRow> {
         (false, _) => copy::AGENT_MCP_UNAVAILABLE.to_owned(),
     };
     vec![
-        row(
-            copy::AGENT_BACKEND_ID,
-            copy::AGENT_BACKEND_TITLE,
-            copy::agent_backend_detail(status.effective_backend, status.fallback_reason.as_ref()),
-            Vec::new(),
-            &copy::ABOUT_ROW_AGENT_BACKEND,
-        ),
+        ManagedRow {
+            hint: status.fallback_reason.as_ref().map(ToString::to_string),
+            ..row(
+                copy::AGENT_BACKEND_ID,
+                copy::AGENT_BACKEND_TITLE,
+                copy::agent_backend_detail(status.effective_backend),
+                Vec::new(),
+                &copy::ABOUT_ROW_AGENT_BACKEND,
+            )
+        },
         row(
             copy::AGENT_MCP_ID,
             copy::AGENT_MCP_TITLE,
@@ -1223,6 +1228,9 @@ pub fn delivery_rows(state: DeliveryState) -> Vec<ManagedRow> {
         copy::NOTIFICATION_DELIVERY_TITLE,
         detail.to_owned(),
         Vec::new(),
-        &copy::ABOUT_ROW_DELIVERY,
+        match state {
+            DeliveryState::Answered(Err(reason)) => copy::delivery_about(reason),
+            _ => &copy::ABOUT_ROW_DELIVERY,
+        },
     )]
 }

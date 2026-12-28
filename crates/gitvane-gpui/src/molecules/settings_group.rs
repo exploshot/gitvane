@@ -2,7 +2,9 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
-use crate::atoms::{caps_title, section_title};
+use crate::atoms::{caps_title, info_hint, section_title};
+use crate::copy::About;
+use crate::element_ids::info_hint_id;
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
@@ -56,6 +58,16 @@ pub fn explained_group(
         .child(layout::inline(layout::COMPACT).child(caps_title(&title)).children(about))
         .children(action);
     v_flex().child(header).child(settings_rows(rows))
+}
+
+pub fn described_group(
+    title: &'static str,
+    about: &'static About,
+    action: Option<AnyElement>,
+    rows: impl IntoIterator<Item = AnyElement>,
+) -> Div {
+    let hint = info_hint(info_hint_id(title), title, about).into_any_element();
+    explained_group(title, Some(hint), action, rows)
 }
 
 pub fn danger_group(

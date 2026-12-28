@@ -56,21 +56,17 @@ pub const AI_HELP_TEST_BUTTON: &str = "Test";
 pub const AI_HELP_TEST_GROUP: &str = "ai-help-test";
 pub const JOB_TESTING_AI_HELP: &str = "Testing the AI help connection";
 pub const AI_HELP_TEST_FAILED: &str = "The AI help test failed";
-pub const AI_HELP_TEST_IDLE: &str = "Not tested yet.";
-pub const AI_HELP_TEST_DIRTY: &str = "Save your changes, then test.";
-pub const AI_HELP_TEST_FAILED_PLACEHOLDER: &str =
-    "The test failed; see the message centre for what went wrong.";
-const AI_HELP_TEST_PAID_NOTE: &str = "May cost money.";
-const AI_HELP_TEST_LOCAL_NOTE: &str = "It went to a service on this computer.";
+pub const AI_HELP_TEST_IDLE: &str = "Not tested";
+pub const AI_HELP_TEST_DIRTY: &str = "Save, then test";
+pub const AI_HELP_TEST_FAILED_PLACEHOLDER: &str = "Test failed";
+const AI_HELP_TEST_PAID_NOTE: &str = "may cost money";
+const AI_HELP_TEST_LOCAL_NOTE: &str = "local";
 
 fn ai_help_test_answer(answer: &AiHelpTestAnswer) -> String {
     let elapsed = answer.elapsed_ms;
     match &answer.model {
-        Some(model) => format!("{model} answered in {elapsed} ms."),
-        None => format!(
-            "Asked for {}: an answer came in {elapsed} ms, but the service did not name its model.",
-            answer.asked
-        ),
+        Some(model) => format!("{model}, {elapsed} ms"),
+        None => format!("{}, {elapsed} ms, unnamed", answer.asked),
     }
 }
 
@@ -82,50 +78,41 @@ pub fn ai_help_test_result(report: &AiHelpTestReport) -> String {
     if report.paid {
         parts.push(AI_HELP_TEST_PAID_NOTE.to_owned());
     }
-    parts.join(" ")
+    parts.join(super::DOT_SEPARATOR)
 }
 
 pub const AI_HELP_LOAD_GROUP: &str = "ai-help-load";
 pub const AI_HELP_LOAD_FAILED: &str = "AI help settings could not be read";
-pub const AI_HELP_LOAD_FAILED_LINE: &str =
-    "The saved settings could not be read. You can still save Off.";
-pub const AI_HELP_CONSENT_UNREAD: &str = "The saved repository choices could not be read.";
+pub const AI_HELP_LOAD_FAILED_LINE: &str = "Settings unreadable";
+pub const AI_HELP_CONSENT_UNREAD: &str = "Choices unreadable";
 pub const JOB_LOADING_AI_HELP: &str = "Reading AI help settings";
 
 pub const AI_HELP_SAVE: &str = "Save";
 pub const AI_HELP_UNSAVED: &str = "Unsaved changes";
-pub const AI_HELP_SAVED_CHANGED: &str =
-    "Changed in another window. Save will overwrite those settings.";
+pub const AI_HELP_SAVED_CHANGED: &str = "Changed elsewhere";
 
-pub const AI_HELP_DESTINATION_OFF: &str = "AI help is off; nothing is sent anywhere.";
-pub const AI_HELP_DESTINATION_OFF_UNSAVED: &str =
-    "After Save, AI help is off and nothing is sent anywhere.";
+pub const AI_HELP_DESTINATION_OFF: &str = "Nothing is sent";
+pub const AI_HELP_DESTINATION_OFF_UNSAVED: &str = "Off after saving";
 pub const AI_HELP_ACCOUNT_UNCHOSEN: &str = "No account chosen";
 pub const AI_HELP_ACCOUNT_UNAVAILABLE: &str = "The saved account is no longer available";
-pub const AI_HELP_DESTINATION_INVALID: &str = "Enter a valid address on this computer.";
+pub const AI_HELP_DESTINATION_INVALID: &str = "Invalid local address";
 pub const AI_HELP_MODEL_PICK: &str = "Found models";
 
 pub fn ai_help_destination_local(address: &str) -> String {
-    format!("Requests go to {address}, a service on this computer.")
+    format!("To {address}")
 }
 
 pub fn ai_help_destination_account(address: &str) -> String {
-    format!("Requests go to {address}.")
+    format!("To {address}")
 }
 
 pub fn ai_help_problem(problem: AiHelpProblem) -> &'static str {
     match problem {
-        AiHelpProblem::AccountUnavailable => {
-            "The saved account is missing, disabled or does not fit AI help."
-        }
-        AiHelpProblem::AddressNotAllowed => "The saved address is not allowed.",
-        AiHelpProblem::KeychainUnavailable => {
-            "The system keychain did not open, so the key of the saved account cannot be read."
-        }
-        AiHelpProblem::KeyMissing => "No key is stored for the saved account.",
-        AiHelpProblem::OpenAiKeysDisabled => {
-            "OpenAI API keys are switched off, so the saved account cannot be used."
-        }
+        AiHelpProblem::AccountUnavailable => "Account unavailable",
+        AiHelpProblem::AddressNotAllowed => "Address not allowed",
+        AiHelpProblem::KeychainUnavailable => "Keychain not opened",
+        AiHelpProblem::KeyMissing => "No key stored",
+        AiHelpProblem::OpenAiKeysDisabled => "OpenAI keys off",
     }
 }
 
@@ -147,7 +134,7 @@ pub fn ai_help_consent_action(directory: &str, service: &str) -> String {
 }
 
 const AI_HELP_CONSENT_FOLDER_UNKNOWN: &str = "Folder not known";
-pub const AI_HELP_CONSENT_UNREADABLE: &str = "This choice cannot be read, so it is not used";
+pub const AI_HELP_CONSENT_UNREADABLE: &str = "Unreadable, not used";
 
 pub fn ai_help_consent_folder(directory: Option<&str>) -> String {
     match directory {
@@ -166,15 +153,13 @@ pub const AI_HELP_CONSENT_DECLINED: &str = "Not allowed";
 pub fn ai_help_consent_unused(made_for: AiHelpConsentClone) -> Option<&'static str> {
     match made_for {
         AiHelpConsentClone::Current => None,
-        AiHelpConsentClone::Earlier => {
-            Some("Made for an earlier copy of this folder, no longer used")
-        }
-        AiHelpConsentClone::Unreadable => Some("This folder cannot be read now, so it is not used"),
+        AiHelpConsentClone::Earlier => Some("Earlier copy, unused"),
+        AiHelpConsentClone::Unreadable => Some("Folder unreadable, unused"),
     }
 }
 
 pub const AI_HELP_CONSENT_GROUP_TITLE: &str = "Repository choices";
-pub const AI_HELP_CONSENT_EMPTY: &str = "No repository choices have been saved yet.";
+pub const AI_HELP_CONSENT_EMPTY: &str = "No saved choices";
 pub const AI_HELP_REVOKE_TITLE: &str = "Forget AI help consent for";
 pub const AI_HELP_REVOKE_WARNING: &str =
     "GitVane asks again before sending this repository's content to this service next time.";

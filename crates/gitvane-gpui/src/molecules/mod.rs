@@ -283,7 +283,7 @@ pub use section_header::{
 };
 pub use selectable_tab::selectable_tab;
 pub use settings_group::{
-    danger_group, explained_group, settings_group, settings_groups, settings_rows,
+    danger_group, described_group, explained_group, settings_group, settings_groups, settings_rows,
 };
 pub use settings_row_frame::{
     RowHeading, SelectState, SettingRowMeta, choice_list, compact_toggle_row, explained_select_row,

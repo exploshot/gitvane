@@ -5,8 +5,8 @@ pub const NOTIFICATION_DELIVERY_GROUP: &str = "Delivery";
 pub const NOTIFICATION_DELIVERY_ID: &str = "notification-delivery";
 pub const NOTIFICATION_DELIVERY_TITLE: &str = "System notifications";
 pub const NOTIFICATION_DELIVERY_OFF: &str = "Off";
-pub const NOTIFICATION_DELIVERY_CHECKING: &str = "Asking the system.";
-pub const NOTIFICATION_DELIVERY_READY: &str = "The system accepts notifications from GitVane.";
+pub const NOTIFICATION_DELIVERY_CHECKING: &str = "Checking";
+pub const NOTIFICATION_DELIVERY_READY: &str = "Ready";
 pub const NOTIFICATION_NO_SERVICE: &str =
     "This system has no notification service for GitVane. The message list stays complete.";
 pub const NOTIFICATION_REFUSED: &str =
@@ -26,10 +26,10 @@ const AGENT_SUBJECT: &str = "Agent run";
 
 pub const fn notification_rejection(reason: NotificationRejection) -> &'static str {
     match reason {
-        NotificationRejection::NoService => NOTIFICATION_NO_SERVICE,
-        NotificationRejection::PermissionRefused => NOTIFICATION_REFUSED,
-        NotificationRejection::TargetUnknown => NOTIFICATION_UNKNOWN_PLACE,
-        NotificationRejection::LockUnavailable => NOTIFICATION_LOCK_UNAVAILABLE,
+        NotificationRejection::NoService => "No service",
+        NotificationRejection::PermissionRefused => "Not allowed",
+        NotificationRejection::TargetUnknown => "Unknown target",
+        NotificationRejection::LockUnavailable => "Check failed",
     }
 }
 

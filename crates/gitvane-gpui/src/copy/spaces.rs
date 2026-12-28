@@ -12,9 +12,9 @@ use crate::model::{SpaceState, SpaceStep};
 
 pub const SPACE_GROUP_DEVICE: &str = "This device";
 pub const SPACE_GROUP_SPACES: &str = "Spaces";
-pub const SPACE_GROUP_ELSEWHERE: &str = "Spaces of your account that this device cannot open";
-pub const SPACE_NONE: &str = "This device has no space yet.";
-pub const SPACE_UNAVAILABLE: &str = "Team spaces are not available in this build.";
+pub const SPACE_GROUP_ELSEWHERE: &str = "Other spaces";
+pub const SPACE_NONE: &str = "No space yet";
+pub const SPACE_UNAVAILABLE: &str = "Not available here";
 pub const SPACE_ACCOUNT_TITLE: &str = "GitVane account";
 pub const SPACE_FINGERPRINT_TITLE: &str = "Fingerprint of this device";
 pub const SPACE_OPEN_ACCOUNTS: &str = "Open accounts";
@@ -28,12 +28,10 @@ pub const SPACE_REMOVE_MEMBER: &str = "Remove member";
 pub const SPACE_DELETE_OR_LEAVE: &str = "Delete or leave space";
 pub const SPACE_USE_RECOVERY: &str = "Use recovery code";
 pub const SPACE_TAKE_VERSION: &str = "Take the space's version";
-pub const SPACE_CONFLICT_LINE: &str =
-    "Your copy of this review and the version of the space cannot be brought together.";
+pub const SPACE_CONFLICT_LINE: &str = "Two versions";
 pub const SPACE_VERSION_TAKEN: &str = "took the version of the space";
 pub const SPACE_DROP_TRUST: &str = "Drop manual trust";
-pub const SPACE_TRUSTED_LINE: &str =
-    "Removed from the space, but still trusted by hand in a linked repository.";
+pub const SPACE_TRUSTED_LINE: &str = "Still trusted manually";
 pub const SPACE_REMOVED_MEMBER: &str = "removed member";
 pub const SPACE_RETRY: &str = "Try again";
 pub const SPACE_MARK_SEEN: &str = "Mark as seen";

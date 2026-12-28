@@ -1544,6 +1544,7 @@ pub const AI_HELP_TEST_ID: &str = "ai-help-test";
 pub const AI_HELP_SAVE_ID: &str = "ai-help-save";
 pub const AI_HELP_ACCOUNTS_LINK_ID: &str = "ai-help-accounts-link";
 formatted_id!(ai_help_consent_revoke_id(id: &str) -> SharedString, "ai-help-consent-{id}");
+formatted_id!(ai_help_consent_row_id(id: &str) -> SharedString, "ai-help-choice-{id}");
 
 prefixed_id!(model_field_id, MODEL_FIELD_PREFIX = "model-field-", &str);
 

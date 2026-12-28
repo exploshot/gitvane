@@ -432,16 +432,7 @@ impl SettingsView {
             }
         }
         let mut groups: Vec<AnyElement> = Vec::new();
-        if devices.is_empty() {
-            groups.push(
-                layout::column(layout::NORMAL)
-                    .child(muted_text(copy::COMPANION_NONE_SENTENCE))
-                    .children(
-                        pair.and_then(|row| Self::companion_pair_button(row, &on_command, busy)),
-                    )
-                    .into_any_element(),
-            );
-        } else {
+        if !devices.is_empty() {
             groups.push(
                 settings_group(
                     copy::COMPANION_GROUP_PHONES,
@@ -453,8 +444,8 @@ impl SettingsView {
                 )
                 .into_any_element(),
             );
-            groups.extend(pair.map(|row| Self::companion_pair_row(row, &on_command, busy)));
         }
+        groups.extend(pair.map(|row| Self::companion_pair_row(row, &on_command, busy)));
         groups.extend(endpoint.map(|row| {
             settings_group(
                 copy::COMPANION_ENDPOINT_TITLE,

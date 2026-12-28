@@ -458,6 +458,37 @@ def check_setting_info(read, listing):
     return problems + ([f'{SETTING_TEXTS}: an empty info text'] if '""' in texts else [])
 
 
+SETTING_SURFACES = tuple(f'{GPUI_SRC}/{path}' for path in (
+    'views/settings', 'organisms/account_connect.rs', 'organisms/ai_help.rs',
+    'organisms/app_update.rs', 'organisms/automatic_review_settings.rs',
+    'organisms/gitvane_account.rs', 'organisms/repository_access.rs',
+    'organisms/repository_rules.rs', 'organisms/repository_servers.rs',
+    'organisms/repository_settings.rs', 'organisms/setting_row.rs',
+    'organisms/settings_', 'organisms/space_settings.rs', 'model/companion.rs',
+    'model/engine.rs', 'model/managed.rs', 'model/repository_settings.rs'))
+SENTENCE = re.compile(r'[\w)}]\.$')
+DIALOG_OR_ERROR = re.compile(r'\w+_(?:ABOUT|WARNING|FAILED)|UPDATE_(?:BLOCKED|HOW)_\w+')
+SENTENCES_SHOWN = frozenset((
+    'COMPANION_CONFIRM_HINT', 'COMPANION_SCAN_HINT', 'REPO_SETTINGS_TARGET_VANISHED',
+    'RULE_PLACEHOLDER', 'UPDATE_UNSIGNED_NOTE', 'ai_help_search_lines', 'settings_kept_as',
+    'space_step'))
+
+
+def check_setting_sentences(read, listing):
+    copies = [path for path in rust_files(listing, (COPY_SRC,)) if path != SETTING_TEXTS]
+    sentences = {name for name, text in named_texts(read, copies) if SENTENCE.search(text)}
+    surfaces = rust_files(listing, SETTING_SURFACES)
+    if not sentences or not surfaces:
+        return ['setting sentences: no copy sentence or settings source found']
+    shown = {(path, name) for path in surfaces
+             for name in re.findall(r'\bcopy::(\w+)', read(path))}
+    return [f'{path}: copy::{name} draws a sentence on a settings page; show a short state '
+            'and put the sentence into the info text'
+            for path, name in sorted(shown)
+            if name in sentences and name not in SENTENCES_SHOWN
+            and not DIALOG_OR_ERROR.fullmatch(name)]
+
+
 def load_allowlist(path):
     return json.loads(path.read_text())
 
@@ -542,6 +573,7 @@ def run_all(read, listing):
             + check_git_starts(read, listing)
             + check_gv_texts(read, listing)
             + check_setting_info(read, listing)
+            + check_setting_sentences(read, listing)
             + check_explanation_texts(read, listing, load_allowlist(EXPLANATION_ALLOWLIST_PATH)))
 
 

@@ -19,7 +19,8 @@ pub const COMPANION_ACTION_FAILED: &str = "refused";
 pub const COMPANION_LAST_ACTIVE: &str = "Last active";
 pub const COMPANION_NEVER: &str = "never";
 pub const COMPANION_ENDPOINT_TITLE: &str = "This computer";
-pub const COMPANION_ENDPOINT_OFF: &str = "Phones cannot reach it yet.";
+pub const COMPANION_ENDPOINT_OFF: &str =
+    "Phones cannot reach it yet. Listening starts when you pair a phone.";
 pub const COMPANION_REACH_RELAY: &str =
     "Phones can reach it on the same network and through the relay.";
 pub const COMPANION_REACH_RELAY_DOWN: &str =
@@ -29,6 +30,12 @@ pub const COMPANION_REACH_NOT_OFFERED: &str =
 pub const COMPANION_REACH_UNREACHABLE: &str =
     "Phones can reach it on the same network only. The account server cannot be reached.";
 pub const COMPANION_REACH_NO_RELAY: &str = "Phones can reach it on the same network only.";
+pub const COMPANION_STATE_OFF: &str = "Not reachable yet";
+pub const COMPANION_STATE_RELAY: &str = "Network and relay";
+pub const COMPANION_STATE_RELAY_DOWN: &str = "Relay not connected";
+pub const COMPANION_STATE_NOT_OFFERED: &str = "No relay offered";
+pub const COMPANION_STATE_UNREACHABLE: &str = "Server unreachable";
+pub const COMPANION_STATE_NO_RELAY: &str = "Same network only";
 pub const COMPANION_DETAILS: &str = "Details";
 pub const COMPANION_DETAILS_TITLE: &str = "Connection of this computer";
 pub const COMPANION_COPY: &str = "Copy";
@@ -39,7 +46,6 @@ pub const COMPANION_NOT_REGISTERED: &str = "The relay does not have the current 
 pub const COMPANION_LIST_SEPARATOR: &str = "\n";
 pub const COMPANION_PAIRED: &str = "Paired";
 pub const COMPANION_NONE_TITLE: &str = "No phone paired";
-pub const COMPANION_NONE_SENTENCE: &str = "No phone is paired yet.";
 pub const COMPANION_GROUP_PHONES: &str = "Paired phones";
 pub const COMPANION_GROUP_ACTIVITY: &str = "Phone activity";
 pub const COMPANION_MANAGE: &str = "Manage";
@@ -50,7 +56,7 @@ pub const COMPANION_REMOVE_WARNING: &str =
     "The phone is disconnected at once and has to be paired again.";
 pub const COMPANION_REMOVED_ELSEWHERE: &str = "This phone was removed";
 pub const COMPANION_REVIEW: &str = "Review phone";
-pub const COMPANION_REVIEW_HINT: &str = "A phone is waiting to be confirmed.";
+pub const COMPANION_REVIEW_HINT: &str = "Phone waiting";
 pub const COMPANION_EXPIRED: &str = "This code has expired";
 pub const COMPANION_NEW_CODE: &str = "Show a new code";
 pub const COMPANION_PERMISSION_FAILED: &str = "The permission could not be changed";

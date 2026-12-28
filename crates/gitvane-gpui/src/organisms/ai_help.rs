@@ -15,14 +15,14 @@ use crate::element_ids::{
     AI_HELP_FIND_ID, AI_HELP_MESSAGE_MODEL_ID, AI_HELP_MESSAGE_MODEL_MENU_ID, AI_HELP_SAVE_ID,
     AI_HELP_SERVICE_MENU_ID, AI_HELP_SHARED_MODEL_ID, AI_HELP_SHARED_MODEL_MENU_ID,
     AI_HELP_SPLIT_MODEL_ID, AI_HELP_SPLIT_MODEL_MENU_ID, AI_HELP_TEST_ID,
-    ai_help_consent_revoke_id,
+    ai_help_consent_revoke_id, ai_help_consent_row_id,
 };
 use crate::model::{
     AiHelpAccountState, AiHelpAction, AiHelpForm, AiHelpFormField, AiHelpLoad, AiHelpServiceChoice,
 };
 use crate::molecules::{
-    DropdownAlign, RowHeading, SelectState, explained_input, explained_select_row, muted_row,
-    select_control, settings_group, settings_groups,
+    DropdownAlign, RowHeading, SelectState, described_group, explained_input, explained_select_row,
+    muted_row, select_control, settings_group, settings_groups, settings_row_frame,
 };
 use crate::organisms::skeleton_rows;
 use crate::theme;
@@ -336,27 +336,23 @@ pub fn ai_help_consent_revoke(
 }
 
 fn consent_row(
+    id: &str,
     directory: String,
     details: impl IntoIterator<Item = String>,
     answer: Option<&'static str>,
     revoke: Stateful<Div>,
 ) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .py_1()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(div().truncate().child(directory))
-                .children(details.into_iter().map(|detail| muted_text(detail).truncate())),
-        )
-        .children(answer.map(muted_text))
-        .child(revoke)
-        .into_any_element()
+    let name = div().min_w_0().truncate().child(directory.clone()).into_any_element();
+    let heading = RowHeading {
+        name: Some(name),
+        ..RowHeading::new(directory, &copy::ABOUT_GROUP_AI_CHOICES)
+    };
+    let details =
+        details.into_iter().map(|detail| muted_text(detail).truncate().into_any_element());
+    let controls = answer.map(|answer| muted_text(answer).into_any_element());
+    let controls = controls.into_iter().chain([revoke.into_any_element()]);
+    let selector = ai_help_consent_row_id(id).to_string();
+    settings_row_frame(selector, heading, details, controls).into_any_element()
 }
 
 fn readable_consent_row(
@@ -367,6 +363,7 @@ fn readable_consent_row(
     let answer =
         if record.granted { copy::AI_HELP_CONSENT_ALLOWED } else { copy::AI_HELP_CONSENT_DECLINED };
     consent_row(
+        &record.id,
         record.repository_directory.clone(),
         [consent_service(record), record.scope.to_string()]
             .into_iter()
@@ -387,7 +384,8 @@ fn unreadable_consent_row(
         copy::ai_help_unreadable_consent_action(&directory),
         on_action,
     );
-    consent_row(directory, [copy::AI_HELP_CONSENT_UNREADABLE.to_owned()], None, revoke)
+    let note = copy::AI_HELP_CONSENT_UNREADABLE.to_owned();
+    consent_row(&record.id, directory, [note], None, revoke)
 }
 
 fn consent_group(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
@@ -404,7 +402,7 @@ fn consent_group(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> 
             .chain(unreadable.iter().map(|record| unreadable_consent_row(record, on_action)))
             .collect(),
     };
-    settings_group(copy::AI_HELP_CONSENT_GROUP_TITLE, None, rows)
+    described_group(copy::AI_HELP_CONSENT_GROUP_TITLE, &copy::ABOUT_GROUP_AI_CHOICES, None, rows)
 }
 
 pub fn ai_help_section(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {

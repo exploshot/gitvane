@@ -8,8 +8,8 @@ use gpui::{AnyElement, Div, FontWeight, MouseButton, div, px};
 use super::common::{ci_word, pill, pull_request_trigger, status_word};
 use super::{StackCards, StackHandler, StackTree};
 use crate::atoms::{
-    BadgeTone, IconButtonKind, IconName, action_click, badge, focus_ring, icon_button, lane_canvas,
-    meta_text, muted_text, press, pressable, text_action,
+    BadgeTone, IconButtonKind, IconName, action_click, action_press, badge, focus_ring,
+    icon_button, lane_canvas, meta_text, muted_text, press, pressable, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -122,16 +122,24 @@ fn pull_request_cell(
     on_action: &StackHandler,
 ) -> Div {
     let cell = gpui_base::h_flex();
-    match (&row.linked, row.preview_submission) {
-        (Some(linked), _) => {
-            cell.child(pull_request_trigger(linked, &stack_table_row_id(index), cards))
-        }
-        (None, Some(action)) => cell.child(text_action(
+    if let Some(linked) = &row.linked {
+        let row_id = stack_table_row_id(index);
+        return cell.child(pull_request_trigger(linked, &row_id, cards, on_action));
+    }
+    if let Some(action) = row.show_pull_request {
+        return cell.child(text_action(
+            stack_open_pr_id(index),
+            row.pull_request.label.clone(),
+            action_press(on_action, action),
+        ));
+    }
+    match row.preview_submission {
+        Some(action) => cell.child(text_action(
             stack_open_pr_id(index),
             copy::STACK_ACTION_PREVIEW_SUBMISSION,
             press(action_click(on_action, action)),
         )),
-        (None, _) => cell.child(pill(&row.pull_request)),
+        None => cell.child(pill(&row.pull_request)),
     }
 }
 

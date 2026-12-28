@@ -15,8 +15,9 @@ use crate::element_ids::{
     CANDIDATE_TITLE_ISSUES_ID, STACK_CANDIDATE_OVERFLOW_ID, STACK_NEXT_STEPS_SELECTOR,
     STACK_PREVIEW_COLLAPSES_SELECTOR, STACK_PREVIEW_GRAPH_SELECTOR, STACK_PREVIEW_GRID_SELECTOR,
     STACK_PREVIEW_SUMMARY_SELECTOR, stack_branch_action_id, stack_branch_id, stack_branch_row_id,
-    stack_candidate_action_id, stack_candidate_chip_id, stack_candidate_id, stack_chip_id,
-    stack_commit_action_id, stack_commit_id,
+    stack_candidate_action_id, stack_candidate_chip_id, stack_candidate_id,
+    stack_candidate_number_id, stack_chip_id, stack_commit_action_id, stack_commit_id,
+    stack_overview_open_id,
 };
 use crate::model::{
     StackAction, StackBranchRow, StackCandidateRow, StackOverviewGroup, StackPreviewGraph,
@@ -79,11 +80,18 @@ fn candidate_card(
                 .children(row.author.clone().map(muted_text))
                 .children(row.numbers.iter().map(|entry| {
                     match &entry.linked {
-                        Some(linked) => {
-                            pull_request_trigger(linked, &row_id, cards).into_any_element()
-                        }
-                        None => soft_badge(copy::pr_number(entry.number), BadgeTone::Neutral)
+                        Some(linked) => pull_request_trigger(linked, &row_id, cards, on_action)
                             .into_any_element(),
+                        None => match entry.show {
+                            Some(action) => text_action(
+                                stack_candidate_number_id(index, entry.number),
+                                copy::pr_number(entry.number),
+                                action_press(on_action, action),
+                            )
+                            .into_any_element(),
+                            None => soft_badge(copy::pr_number(entry.number), BadgeTone::Neutral)
+                                .into_any_element(),
+                        },
                     }
                 }))
                 .children((!row.detail.is_empty()).then(|| muted_text(row.detail.clone()))),
@@ -248,14 +256,26 @@ pub fn branch_section(
     )
 }
 
-pub fn overview_section(groups: &[StackOverviewGroup]) -> Option<Div> {
+pub fn overview_section(groups: &[StackOverviewGroup], on_action: &StackHandler) -> Option<Div> {
     if groups.is_empty() {
         return None;
     }
-    Some(layout::column(layout::LOOSE).children(groups.iter().map(|group| {
+    Some(layout::column(layout::LOOSE).children(groups.iter().enumerate().map(|(index, group)| {
         layout::column(layout::COMPACT).child(section_title(group.title)).child(
-            layout::wrap(layout::COMPACT)
-                .children(group.chips.iter().map(|chip| badge(chip.label.clone(), chip.tone))),
+            layout::wrap(layout::COMPACT).children(group.chips.iter().enumerate().map(
+                |(position, (chip, action))| {
+                    let shown = badge(chip.label.clone(), chip.tone);
+                    match action {
+                        Some(action) => pressable(
+                            shown,
+                            stack_overview_open_id(index, position),
+                            action_press(on_action, *action),
+                        )
+                        .into_any_element(),
+                        None => shown.into_any_element(),
+                    }
+                },
+            )),
         )
     })))
 }

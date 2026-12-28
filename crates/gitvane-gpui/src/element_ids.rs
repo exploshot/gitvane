@@ -2376,6 +2376,14 @@ pub const REPO_PR_DETAIL_SCROLL_ID: &str = "repo-pr-detail-scroll";
 pub const REPO_PR_ISSUES_ID: &str = "repo-pr-issues";
 pub const TITLE_ISSUES_ID: &str = "title-issues";
 pub const CANDIDATE_TITLE_ISSUES_ID: &str = "candidate-title-issues";
+
+pub fn stack_candidate_number_id(index: usize, number: i32) -> SharedString {
+    SharedString::from(format!("stack-candidate-{index}-pull-request-{number}"))
+}
+
+pub fn stack_overview_open_id(group: usize, position: usize) -> SharedString {
+    SharedString::from(format!("stack-overview-{group}-open-{position}"))
+}
 pub const REPO_PR_PANEL_SELECTOR: &str = "repo-pr-panel";
 pub const REPO_PR_NOTICE_SELECTOR: &str = "repo-pr-notice";
 pub const REPO_PR_LOCAL_SELECTOR: &str = "repo-pr-local";

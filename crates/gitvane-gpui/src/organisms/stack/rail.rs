@@ -85,7 +85,7 @@ fn stack_row(
     let row_focus = cards.row_focus(&row_id);
     let footer = layout::inline(layout::NORMAL)
         .children(card.sync.as_ref().map(status_word))
-        .children(shown.map(|row| pull_request_trigger(row, &row_id, cards)))
+        .children(shown.map(|row| pull_request_trigger(row, &row_id, cards, on_action)))
         .children((rest > 0).then(|| meta_text(copy::stack_more_pull_requests(rest))))
         .children(card.ci.as_ref().map(ci_word));
     let body = flow_rail_row_with_footer(

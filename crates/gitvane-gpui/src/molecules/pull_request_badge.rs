@@ -1,6 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, FocusHandle, Stateful, px, rgb};
+use gpui::{ClickEvent, Div, FocusHandle, Stateful, px, rgb};
 
 use crate::atoms::{HoverHandler, focus_ring, meta_text, pull_request_state_icon};
 use crate::copy;
@@ -11,6 +11,7 @@ use crate::theme;
 pub struct PullRequestBadgeHandlers {
     pub on_hover: HoverHandler,
     pub on_dismiss: crate::molecules::DismissHandler,
+    pub on_open: crate::molecules::DismissHandler,
     pub focus: FocusHandle,
     pub row_focus: FocusHandle,
 }
@@ -28,11 +29,20 @@ pub fn pull_request_badge_trigger(
     row: &PullRequestRowView,
     handlers: PullRequestBadgeHandlers,
 ) -> Stateful<Div> {
-    let PullRequestBadgeHandlers { on_hover, on_dismiss, focus, row_focus } = handlers;
+    let PullRequestBadgeHandlers { on_hover, on_dismiss, on_open, focus, row_focus } = handlers;
     let on_hover = std::rc::Rc::new(on_hover);
     let opener = std::rc::Rc::clone(&on_hover);
-    let badge = pull_request_badge(row).id(pull_request_badge_id(&row.key)).on_key_down(
-        move |event, window, cx| {
+    let badge = pull_request_badge(row)
+        .id(pull_request_badge_id(&row.key))
+        .cursor_pointer()
+        .hover(|badge| badge.bg(rgb(theme::palette().wash_hover)))
+        .on_click(move |event, _, cx| {
+            cx.stop_propagation();
+            if matches!(event, ClickEvent::Mouse(_)) {
+                on_open(cx)
+            }
+        })
+        .on_key_down(move |event, window, cx| {
             match event.keystroke.key.as_str() {
                 KEY_ESCAPE => {
                     on_dismiss(cx);
@@ -42,8 +52,7 @@ pub fn pull_request_badge_trigger(
                 _ => return,
             }
             cx.stop_propagation();
-        },
-    );
+        });
     focus_ring(badge, &focus)
         .aria_label(copy::pr_badge_label(row.number, &row.title))
         .on_hover(move |hovered, window, cx| on_hover(hovered, window, cx))

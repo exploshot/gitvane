@@ -107,6 +107,7 @@ pub enum StackAction {
     ToggleRestore(usize),
     RefreshCheckout(usize),
     ToggleRestoreOverflow,
+    ShowPullRequest(u64),
     ToggleMenu,
     ToggleCandidateOverflow,
     ToggleRecoveries,
@@ -312,6 +313,7 @@ pub struct StackEntry {
 pub struct StackCandidateNumber {
     pub number: i32,
     pub linked: Option<PullRequestRowView>,
+    pub show: Option<StackAction>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -378,7 +380,7 @@ pub struct StackBranchRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackOverviewGroup {
     pub title: &'static str,
-    pub chips: Vec<StackChip>,
+    pub chips: Vec<(StackChip, Option<StackAction>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -399,6 +401,7 @@ pub struct StackTableRow {
     pub pull_request: StackChip,
     pub linked: Option<PullRequestRowView>,
     pub preview_submission: Option<StackAction>,
+    pub show_pull_request: Option<StackAction>,
     pub ci: StackChip,
     pub sync: StackChip,
     pub focused: bool,
@@ -735,6 +738,7 @@ fn remote_candidate_row(
             .iter()
             .map(|branch| StackCandidateNumber {
                 number: branch.number,
+                show: u64::try_from(branch.number).ok().map(StackAction::ShowPullRequest),
                 linked: pull_requests
                     .iter()
                     .find(|row| i64::try_from(row.number) == Ok(i64::from(branch.number)))
@@ -896,6 +900,15 @@ fn live_pull_request(summary: Option<&StackBranchSummary>) -> Option<&StackBranc
         .filter(|summary| summary.unavailable.is_none())
         .and_then(|summary| summary.pull_request.as_ref())
         .filter(|request| !request.stale)
+}
+
+fn shown_pull_request(
+    node: &StackNode,
+    summary: Option<&StackBranchSummary>,
+) -> Option<StackAction> {
+    live_pull_request(summary)?;
+    let binding = node.provider_binding.as_ref()?;
+    Some(StackAction::ShowPullRequest(binding.change_request_number))
 }
 
 fn pull_request_pill(node: &StackNode, summary: Option<&StackBranchSummary>) -> StackChip {
@@ -1442,20 +1455,22 @@ fn walk_order(stack: &Stack) -> Vec<usize> {
     stack_order(&stack.nodes, &stack.edges)
 }
 
-fn tally(chips: impl Iterator<Item = StackChip>) -> Vec<StackChip> {
-    let mut counts: Vec<(StackChip, usize)> = Vec::new();
-    for chip in chips {
-        match counts.iter_mut().find(|(seen, _)| *seen == chip) {
-            Some((_, count)) => *count += 1,
-            None => counts.push((chip, 1)),
+fn tally(
+    chips: impl Iterator<Item = (StackChip, Option<StackAction>)>,
+) -> Vec<(StackChip, Option<StackAction>)> {
+    let mut counts: Vec<(StackChip, usize, Option<StackAction>)> = Vec::new();
+    for (chip, action) in chips {
+        match counts.iter_mut().find(|(seen, _, _)| *seen == chip) {
+            Some((_, count, _)) => *count += 1,
+            None => counts.push((chip, 1, action)),
         }
     }
     counts
         .into_iter()
-        .map(|(chip, count)| StackChip {
-            label: copy::stack_overview_count(count, &chip.label),
-            tone: chip.tone,
-            empty: false,
+        .map(|(chip, count, action)| {
+            let action = action.filter(|_| count == 1);
+            let label = copy::stack_overview_count(count, &chip.label);
+            (StackChip { label, tone: chip.tone, empty: false }, action)
         })
         .collect()
 }
@@ -1464,14 +1479,17 @@ fn overview_groups(rows: &[StackTableRow]) -> Vec<StackOverviewGroup> {
     if rows.is_empty() {
         return Vec::new();
     }
-    let group = |title, pick: fn(&StackTableRow) -> &StackChip| StackOverviewGroup {
-        title,
-        chips: tally(rows.iter().map(|row| pick(row).clone())),
+    let group = |title, pick: fn(&StackTableRow) -> (&StackChip, Option<StackAction>)| {
+        let picked = rows.iter().map(|row| {
+            let (chip, action) = pick(row);
+            (chip.clone(), action)
+        });
+        StackOverviewGroup { title, chips: tally(picked) }
     };
     vec![
-        group(copy::STACK_COLUMN_PULL_REQUEST, |row| &row.pull_request),
-        group(copy::STACK_COLUMN_CI, |row| &row.ci),
-        group(copy::STACK_COLUMN_SYNC, |row| &row.sync),
+        group(copy::STACK_COLUMN_PULL_REQUEST, |row| (&row.pull_request, row.show_pull_request)),
+        group(copy::STACK_COLUMN_CI, |row| (&row.ci, None)),
+        group(copy::STACK_COLUMN_SYNC, |row| (&row.sync, None)),
     ]
 }
 

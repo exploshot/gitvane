@@ -20,9 +20,9 @@ use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    ConflictScope, PullRequestRowView, RepositoryPullRequestsBody, RepositorySurface, SidebarKey,
-    SplitSide, StackAction, StackOutcome, StackPlan, StackRefusal, import_issues, landing_summary,
-    remote_stack_notice, repository_name, submission_notice,
+    ConflictScope, PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsBody,
+    RepositorySurface, SidebarKey, SplitSide, StackAction, StackOutcome, StackPlan, StackRefusal,
+    import_issues, landing_summary, remote_stack_notice, repository_name, submission_notice,
 };
 use crate::molecules::{IssueHover, hovercard_host, keyed_hover, pull_request_hovercard};
 use crate::organisms::{
@@ -167,10 +167,7 @@ impl RepositoryView {
             },
             StackAction::AdoptTip(index) => self.run_stack(self.stack.adopt_tip_plan(index), cx),
             StackAction::OpenPullRequest(index) => match self.stack.pull_request_number(index) {
-                Ok(number) => {
-                    self.select_repository_pull_request(number, cx);
-                    self.show_subview(RepositorySubview::PullRequests, cx);
-                }
+                Ok(number) => self.show_repository_pull_request(number, cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             StackAction::OpenDiff(index) => match self.stack.diff_oids(index) {
@@ -235,6 +232,10 @@ impl RepositoryView {
                 if let Err(refusal) = self.stack.toggle_restore(index) {
                     self.refuse_management(refusal.line(), cx);
                 }
+            }
+            StackAction::ShowPullRequest(number) => {
+                self.stack_pr_card.dismiss();
+                self.show_repository_pull_request(number, cx);
             }
             StackAction::ToggleRestoreOverflow => self.stack.toggle_restore_overflow(),
             StackAction::ToggleCandidateOverflow => self.stack.toggle_candidate_overflow(),
@@ -896,8 +897,7 @@ impl RepositoryView {
         let on_open: crate::atoms::ClickHandler = Box::new(move |_, _, cx| {
             entity.update(cx, |view, cx| {
                 view.stack_pr_card.dismiss();
-                view.select_repository_pull_request(number, cx);
-                view.show_subview(RepositorySubview::PullRequests, cx);
+                view.show_repository_pull_request(number, cx);
             });
         });
         let messages = self.messages.clone();
@@ -922,6 +922,15 @@ impl RepositoryView {
         if let Some(number) = focused.filter(|number| selected != Some(*number)) {
             self.select_repository_pull_request(number, cx);
         }
+    }
+
+    pub(super) fn show_repository_pull_request(&mut self, number: u64, cx: &mut Context<Self>) {
+        let model = &mut self.repository_pull_requests;
+        if !model.lists(number) && model.set_state_filter(PullRequestStateFilter::All) {
+            self.reload_repository_pull_requests(cx);
+        }
+        self.select_repository_pull_request(number, cx);
+        self.show_subview(RepositorySubview::PullRequests, cx);
     }
 
     pub(super) fn select_repository_pull_request(&mut self, number: u64, cx: &mut Context<Self>) {

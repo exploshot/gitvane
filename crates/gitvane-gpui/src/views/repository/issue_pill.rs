@@ -86,8 +86,7 @@ impl RepositoryView {
             }
             IssueClick::OpenCard(CardTarget::PullRequest(number)) => {
                 self.dismiss_issue_cards();
-                self.select_repository_pull_request(number, cx);
-                self.show_subview(RepositorySubview::PullRequests, cx);
+                self.show_repository_pull_request(number, cx);
             }
             IssueClick::OpenCard(CardTarget::Link(url)) => self.open_browser_job(
                 copy::PROVIDER_REFERENCE_JOB,

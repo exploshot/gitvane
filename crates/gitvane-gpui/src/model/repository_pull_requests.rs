@@ -1653,10 +1653,13 @@ impl RepositoryPullRequestsModel {
         selection
     }
 
+    pub fn lists(&self, number: u64) -> bool {
+        self.visible_rows().iter().any(|row| row.number == number)
+    }
+
     pub fn take_requested_selection(&mut self) -> Option<(ProviderRepository, u64)> {
         let number = self.requested.take()?;
-        let listed = self.visible_rows().iter().any(|row| row.number == number);
-        if listed { self.select(number) } else { None }
+        if self.lists(number) { self.select(number) } else { None }
     }
 
     pub fn clear_selection(&mut self) {

@@ -814,6 +814,7 @@ impl StackModel {
                         && linked.is_none()
                         && node.provider_binding.is_none())
                     .then_some(StackAction::PreviewSubmission),
+                    show_pull_request: shown_pull_request(node, summary),
                     ci: match linked.and_then(linked_ci) {
                         Some(linked_chip) => linked_chip,
                         None => ci_cell(summary),

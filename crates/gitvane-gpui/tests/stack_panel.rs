@@ -312,8 +312,9 @@ fn scrolling_stack_details_leaves_the_rail_and_centre_in_place() {
     assert_eq!(mounted.bounds(STACK_TITLE_SELECTOR), Some(title), "the header moved");
 }
 
-fn empty_panel_model() -> gitvane_gpui::model::StackModel {
-    use gitvane_core::remote_stacks::RemoteStackReadout;
+fn panel_model(
+    remote: gitvane_core::remote_stacks::RemoteStackReadout,
+) -> gitvane_gpui::model::StackModel {
     use gitvane_core::stack_panel::StackPanelData;
     use shared_types::{StackDiscoveryState, StackListing};
 
@@ -333,7 +334,7 @@ fn empty_panel_model() -> gitvane_gpui::model::StackModel {
             summaries: Vec::new(),
             reconciliations: Vec::new(),
             restore_points: Vec::new(),
-            remote: RemoteStackReadout::default(),
+            remote,
         },
         0,
     );
@@ -354,7 +355,7 @@ fn an_upstream_merge_keeps_every_action_in_the_panel() {
     use gitvane_gpui::model::StackAction;
     use shared_types::{StackEdge, StackMergeDetection, StackMergeKind};
 
-    let mut model = empty_panel_model();
+    let mut model = panel_model(Default::default());
     model.set_upstream(StackUpstreamMergeCheck {
         banner: Some(StackUpstreamMergeBanner {
             plan: ReparentStackPlan {
@@ -386,4 +387,77 @@ fn an_upstream_merge_keeps_every_action_in_the_panel() {
     ] {
         assert!(actions.contains(&wanted));
     }
+}
+
+struct CandidateHost {
+    model: gitvane_gpui::model::StackModel,
+    actions: Rc<std::cell::RefCell<Vec<gitvane_gpui::model::StackAction>>>,
+}
+
+impl gpui::Render for CandidateHost {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gitvane_gpui::organisms::{StackCards, StackMarks, StackSide, StackTree, stack_panel};
+
+        let actions = Rc::clone(&self.actions);
+        let on_action: gitvane_gpui::organisms::StackHandler =
+            Rc::new(move |action, _| actions.borrow_mut().push(action));
+        let ring = Default::default();
+        let side = StackSide {
+            marks: StackMarks { marks: &Default::default(), open_run: Rc::new(|_, _| {}) },
+            tree: StackTree { handle: cx.focus_handle(), on_key: Rc::new(|_, _| {}) },
+            cards: StackCards {
+                on_hover: Rc::new(|_, _, _, _| {}),
+                links: gitvane_gpui::molecules::TitleLinks {
+                    prefixes: Rc::default(),
+                    provider_path: None,
+                    on_open: Rc::new(|_, _, _, _| {}),
+                    on_hover: Rc::new(|_, _, _, _| {}),
+                },
+                on_dismiss: Rc::new(|_| {}),
+                focus: (&ring, &**cx),
+            },
+            card_host: None,
+            layout: &gitvane_gpui::model::SplitLayout::new(
+                gitvane_gpui::model::SplitSide::Inspector,
+            ),
+            on_intent: Rc::new(|_, _| {}),
+            handle: None,
+            pull_request: None,
+        };
+        let body = self.model.body(0, &[], false, None);
+        stack_panel(&body, None, None, false, None, side, &on_action)
+    }
+}
+
+#[test]
+fn a_candidates_pull_request_number_asks_for_that_pull_request() {
+    use gitvane_core::remote_stacks::{RemoteStack, RemoteStackBranch, RemoteStackReadout};
+
+    const NUMBER: i32 = 578;
+    let branch = RemoteStackBranch {
+        branch_name: SIDE_BRANCH.to_owned(),
+        number: NUMBER,
+        title: SIDE_BRANCH.to_owned(),
+        author: None,
+    };
+    let stack = RemoteStack { trunk_branch: TRUNK.to_owned(), branches: vec![branch] };
+    let readout = RemoteStackReadout { remote_name: None, stacks: vec![stack], gap: None };
+    let model = panel_model(readout);
+    let actions = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = Rc::clone(&actions);
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_component::init);
+    let (_host, window) = cx.add_window_view(move |_, _| CandidateHost { model, actions: seen });
+    support::redraw(window);
+    let selector = gitvane_gpui::element_ids::stack_candidate_number_id(0, NUMBER).to_string();
+    let bounds = support::bounds(window, selector).expect("candidate number rendered");
+
+    window.simulate_click(bounds.center(), gpui::Modifiers::default());
+
+    let asked = vec![gitvane_gpui::model::StackAction::ShowPullRequest(578)];
+    assert_eq!(*actions.borrow(), asked);
 }

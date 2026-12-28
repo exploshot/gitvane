@@ -290,7 +290,7 @@ pub fn centre_column(
                 })
                 .flatten(),
         )
-        .children(overview.then(|| overview_section(&sections.overview)).flatten())
+        .children(overview.then(|| overview_section(&sections.overview, on_action)).flatten())
         .children(preview_section(sections))
         .children(titled(
             copy::STACK_SUBMISSION_TITLE,

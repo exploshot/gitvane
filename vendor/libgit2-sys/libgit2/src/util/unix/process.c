@@ -617,6 +617,7 @@ ssize_t git_process_write(git_process *process, const void *buf, size_t count)
 {
 	signal_state saved_signal;
 	ssize_t ret;
+	int write_errno = 0;
 
 	GIT_ASSERT_ARG(process);
 	GIT_ASSERT(process->capture_in);
@@ -627,13 +628,20 @@ ssize_t git_process_write(git_process *process, const void *buf, size_t count)
 	if (disable_signals(&saved_signal) < 0)
 		return -1;
 
-	if ((ret = write(process->child_in, buf, count)) < 0)
+	if ((ret = write(process->child_in, buf, count)) < 0) {
+		write_errno = errno;
 		git_error_set(GIT_ERROR_OS, "could not write to child process");
+	}
 
 	if (restore_signals(&saved_signal) < 0)
 		return -1;
 
-	return (ret < 0) ? -1 : ret;
+	if (ret < 0) {
+		errno = write_errno;
+		return -1;
+	}
+
+	return ret;
 }
 
 int git_process_close_in(git_process *process)

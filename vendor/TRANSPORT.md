@@ -48,7 +48,9 @@ percent-decoded while retaining `?` and `#`, the slash before `~` is dropped,
 and control characters are refused. The Unix process implementation opens pipes
 close-on-exec, closes the status pipe after startup and reaps a child that fails
 to exec. SSH write failures retain their diagnostic through child shutdown;
-writes after the session ends report end of file.
+writes after the session ends report end of file. `git_process_write`
+keeps the `errno` of a failed write, which `git_error_set` clears, so a full
+pipe makes the writer wait instead of ending the push.
 
 ## Objects a partial clone left out
 

@@ -38,6 +38,7 @@ use shared_types::remote_clone::{
 };
 
 const REMOTE_URL: &str = "git@example.test:repository.git";
+const LATE_READER_BYTES: usize = 4 * 1024 * 1024;
 const DENY_DELETE_CURRENT: &str = "receive.denyDeleteCurrent";
 const ALLOW_CURRENT_BRANCH_DELETION: &str = "ignore";
 const ENV_KEYS: [&str; 31] = [
@@ -343,6 +344,53 @@ fn ssh_fetch_downloads_then_checks_publication_and_reports_update() {
         .collect();
     assert!(references.len() >= 2);
     assert!(references.iter().all(|name| !name.starts_with("refs/gitvane/staging/")));
+}
+
+#[test]
+fn ssh_push_waits_for_a_server_that_reads_the_pack_late() {
+    if isolated_ssh_test() {
+        return;
+    }
+    let (temp, _environment) = isolated_environment();
+    let fixture = BareRemoteFixture::new("ssh-push-late-reader");
+    local_transport(&fixture);
+    let remote = fixture.remote.path().display();
+    let slow = script(
+        &temp.path().join("ssh-late-reader"),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in\n *git-receive-pack*) {{ sleep 1; cat; }} | git-receive-pack '{remote}' ;;\n *) exit 1 ;;\nesac\n"
+        ),
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", slow) };
+    let parent = fixture.local.head().unwrap().target().unwrap();
+    let workdir = fixture.local.workdir().unwrap();
+    std::fs::write(workdir.join(TRACKED_FILE), incompressible(LATE_READER_BYTES)).unwrap();
+    test_support::stage(&fixture.local, TRACKED_FILE);
+    let new = commit_all(&fixture.local, LOCAL_MESSAGE, Some(parent));
+    push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            lfs_allowed: Vec::new(),
+        },
+        &NoCredential,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
+}
+
+fn incompressible(length: usize) -> Vec<u8> {
+    std::iter::successors(Some(1_u32), |state| {
+        let state = state ^ (state << 13);
+        let state = state ^ (state >> 17);
+        Some(state ^ (state << 5))
+    })
+    .map(|state| state.to_le_bytes()[3])
+    .take(length)
+    .collect()
 }
 
 #[test]

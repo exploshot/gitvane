@@ -256,7 +256,7 @@ pub fn classify_remote_error(
             {
                 TransportCause::Protocol
             } else {
-                TransportCause::Other
+                return Error::Git { operation, detail };
             };
             Error::Transport { host, username, cause }
         }

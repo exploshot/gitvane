@@ -3102,6 +3102,7 @@ pub const AGENT_WINDOW_CLOSE_ID: &str = "agent-window-close";
 pub const AGENT_WINDOW_BODY_ID: &str = "agent-window-body";
 pub const AGENT_PAGE_FACTS_ID: &str = "agent-page-facts";
 pub const AGENT_PAGE_DETAILS_ID: &str = "agent-page-details";
+pub const AGENT_LOG_FILES_ID: &str = "agent-log-files";
 pub const AGENT_PAGE_MESSAGES_ID: &str = "agent-page-messages";
 pub const AGENT_PAGE_LOG_ID: &str = "agent-page-log";
 pub const AGENT_PAGE_REFUSED_ID: &str = "agent-page-refused";

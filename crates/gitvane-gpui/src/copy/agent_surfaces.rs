@@ -31,7 +31,6 @@ pub const AGENT_PAGE_USAGE_ABOUT: &[&str] = &[
 pub const AGENT_PAGE_COLUMN_HOST: &str = "Host";
 pub const AGENT_PAGE_COLUMN_REASON: &str = "Reason";
 pub const AGENT_PAGE_COLUMN_COUNT: &str = "Count";
-pub const AGENT_PAGE_COLUMN_DAY: &str = "Day";
 pub const AGENT_PAGE_COLUMN_FAILED: &str = "Failed";
 
 pub const AGENT_USAGE_RUNS: &str = "Runs";
@@ -105,4 +104,8 @@ pub const fn agent_run_runs_in(isolation: IsolationClass) -> &'static str {
 
 pub fn agent_run_queued_line(kind: &str) -> String {
     format!("{kind}{DOT_SEPARATOR}queued")
+}
+
+pub fn agent_usage_day_column(listed: usize) -> String {
+    format!("Day ({} listed)", super::plural(listed as u64, "run", "runs"))
 }

@@ -47,13 +47,15 @@ fn preparation(step: &AgentRunStep) -> bool {
 
 fn prepared_row(detail: &AgentRunDetail) -> Option<ActivityRow> {
     let steps = || detail.steps.iter().filter(|step| preparation(step));
+    let runner_started = steps()
+        .any(|step| step.kind == RunStepKind::RunnerStart && step.state == RunStepState::Succeeded);
+    if !runner_started || steps().any(|step| step.state == RunStepState::Failed) {
+        return None;
+    }
     let started = steps().map(|step| step.started_at_ms).min()?;
-    let finished = steps()
-        .filter(|step| step.state == RunStepState::Succeeded)
-        .filter_map(|step| step.finished_at_ms)
-        .max()?;
+    let finished = steps().filter_map(|step| step.finished_at_ms).max()?;
     let seconds = finished.saturating_sub(started).max(0) / MILLIS_PER_SECOND;
-    let machine = detail.run.required_isolation == IsolationClass::MicroVm;
+    let machine = detail.run.actual_isolation == Some(IsolationClass::MicroVm);
     Some(ActivityRow {
         kind: ActivityKind::Prepared,
         at_ms: Some(started),
@@ -84,6 +86,9 @@ fn tool_rows<'a>(
 ) -> Vec<ActivityRow> {
     let mut grouped: Vec<(String, bool, usize)> = Vec::new();
     for call in calls {
+        if call.decision() == ToolDecision::Attempted {
+            continue;
+        }
         let name = escape_control(call.tool());
         let refused = matches!(
             call.decision(),

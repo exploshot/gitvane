@@ -22,9 +22,8 @@ use crate::element_ids::{
 use crate::messages::escape_control;
 use crate::model::times::MILLIS_PER_SECOND;
 use crate::model::{
-    ActivityKind, ActivityRow, AgentRunAction, AgentRunsModel, AgentWindow, ConsoleTab, RunControl,
-    pool_facts, run_controls, run_kind_label, run_state_label, run_state_tone, run_title,
-    tool_call_deadline,
+    ActivityKind, ActivityRow, AgentRunAction, AgentRunsModel, AgentWindow, RunControl, pool_facts,
+    run_controls, run_kind_label, run_state_label, run_state_tone, run_title, tool_call_deadline,
 };
 use crate::molecules::{agent_no_repository, centred_empty_state, inspector_field_row};
 use crate::organisms::{discard_confirmation, scrim_modal};
@@ -215,15 +214,11 @@ fn result_card(run: &AgentRun, model: &AgentRunsModel) -> Option<Div> {
                 .child(div().type_primary().child(SharedString::from(reason)))
         }),
         RunState::Completed => {
-            let console = model.console();
-            let lines = console.output.visible();
-            let from = lines.len().saturating_sub(theme::AGENT_PAGE_EXCERPT_LINES);
-            (console.tab == ConsoleTab::Output && !lines.is_empty()).then(|| {
+            let lines = model.result_tail();
+            (!lines.is_empty()).then(|| {
                 card(BadgeTone::Success).child(section_title(copy::AGENT_PAGE_RESULT)).child(
                     v_flex().children(
-                        lines[from..]
-                            .iter()
-                            .map(|line| mono_text(line.clone(), theme::palette().text)),
+                        lines.iter().map(|line| mono_text(line.clone(), theme::palette().text)),
                     ),
                 )
             })

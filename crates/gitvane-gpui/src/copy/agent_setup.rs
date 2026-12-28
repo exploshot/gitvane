@@ -24,7 +24,7 @@ pub const AGENT_SETUP_INSTALL_CODEX: &str = "Install Codex";
 pub const AGENT_SETUP_INSTALL_CLAUDE: &str = "Install Claude Code";
 pub const AGENT_SETUP_INSTALL_PAGE_FAILED: &str = "Could not open the install page";
 pub const AGENT_SETUP_STEP_READY: &str = "Check readiness";
-pub const AGENT_SETUP_READY: &str = "Everything is ready. Start a run from the Runs tab.";
+pub const AGENT_SETUP_READY: &str = "Everything is ready. Start one with New run.";
 
 pub const AGENT_SETUP_PENDING_ABOUT: &[&str] =
     &["GitVane asks where agents for this repository may run the first time you start one."];

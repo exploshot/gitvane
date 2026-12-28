@@ -619,6 +619,9 @@ impl AgentsView {
     fn load_detail(&mut self, run_id: AgentRunId, tracked: bool, cx: &mut Context<Self>) {
         self.load_flow_link(run_id, cx);
         self.load_model_pool(run_id, cx);
+        if self.channels.model.run != Some(run_id) {
+            self.channel_tab_opened(cx);
+        }
         let work = self.runs_backend.detail(run_id, None, None);
         let label = tracked.then_some(copy::JOB_LOADING_AGENT_RUN_DETAIL);
         self.runs_job(
@@ -960,7 +963,6 @@ impl AgentsView {
                 self.update_task(|draft| draft.pick_account(account))
             }
             AgentRunAction::SubmitTask => self.submit_task(cx),
-            AgentRunAction::OpenSetup => self.open_setup(cx),
             AgentRunAction::CloseTask => {
                 if !self.task_pending() {
                     self.task_drafts.keep(self.repository.as_deref(), self.task.take());

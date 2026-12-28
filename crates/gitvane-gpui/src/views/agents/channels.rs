@@ -174,7 +174,7 @@ impl AgentsView {
                 }
             },
         };
-        let (Some(run), Some(path)) = (self.selected_run_id(), self.repository_key()) else {
+        let (Some(run), Some(path)) = (self.channels.model.run, self.repository_key()) else {
             return;
         };
         match action {

@@ -480,7 +480,6 @@ pub enum AgentRunAction {
     OpenWorktree,
     OpenTerminal,
     NewTask,
-    OpenSetup,
     EditTask(TaskField, String),
     SetTaskKind(TaskKind),
     SubmitTask,
@@ -595,6 +594,7 @@ pub struct AgentRunsModel {
     window: Option<AgentWindow>,
     flow: Option<(AgentRunId, FlowExecution)>,
     model_pool: Option<(AgentRunId, ModelPoolObservability)>,
+    result_tail: Option<(AgentRunId, Vec<String>)>,
     mode: AgentsMode,
     earlier_runs: HashMap<AgentRunId, AgentRunId>,
     runs: Vec<AgentRun>,
@@ -626,6 +626,7 @@ impl Default for AgentRunsModel {
             window: None,
             flow: None,
             model_pool: None,
+            result_tail: None,
             mode: AgentsMode::default(),
             earlier_runs: HashMap::new(),
             runs: Vec::new(),
@@ -863,8 +864,7 @@ impl AgentRunsModel {
 
     pub fn output_wanted(&self) -> Option<AgentRunId> {
         let run = self.selected_run()?;
-        (self.console.tab == ConsoleTab::Output
-            && RunGroup::of(run.state) == RunGroup::Finished
+        (RunGroup::of(run.state) == RunGroup::Finished
             && self.console.output_loaded_for != Some(run.run_id))
         .then_some(run.run_id)
     }
@@ -1301,6 +1301,18 @@ impl AgentRunsModel {
         self.stats = Some(stats);
     }
 
+    pub fn result_tail(&self) -> &[String] {
+        let held = self.result_tail.as_ref().filter(|held| Some(held.0) == self.selected);
+        held.map_or(&[][..], |held| held.1.as_slice())
+    }
+
+    fn keep_result_tail(&mut self, run_id: AgentRunId, text: &str) {
+        let mut lines: Vec<String> =
+            text.lines().rev().take(theme::AGENT_PAGE_EXCERPT_LINES).map(escape_control).collect();
+        lines.reverse();
+        self.result_tail = Some((run_id, lines));
+    }
+
     pub fn apply_output(&mut self, run_id: AgentRunId, output: &AgentRunOutput) {
         if self.selected != Some(run_id) {
             return;
@@ -1308,9 +1320,11 @@ impl AgentRunsModel {
         self.console.output.clear();
         self.console.output.push_text(output.text().as_str());
         self.console.output_loaded_for = Some(run_id);
+        self.keep_result_tail(run_id, output.text().as_str());
     }
 
     pub fn begin_artifact(&mut self, artifact_id: String) {
+        self.console.tab = ConsoleTab::Artifacts;
         self.console.artifact_text.clear();
         self.console.artifact = Some(ArtifactCursor { artifact_id, next_offset: 0, eof: false });
     }
@@ -1436,7 +1450,8 @@ impl AgentRunsModel {
         let Some(run) = self.selected_run() else {
             return Vec::new();
         };
-        let isolation = run.actual_isolation.or(Some(run.required_isolation));
+        let expected = RunGroup::of(run.state) != RunGroup::Finished;
+        let isolation = run.actual_isolation.or(expected.then_some(run.required_isolation));
         let (input, output) = match self.tokens_of(run.run_id) {
             RunTokenUsage::Reported { input_tokens, output_tokens, .. } => {
                 (input_tokens, output_tokens)

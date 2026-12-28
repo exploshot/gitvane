@@ -6,11 +6,15 @@ use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsag
 use shared_types::agent_runtime::{
     AgentRunStep, IsolationClass, RunAttempt, RunGroupId, WorktreeDisposition,
 };
+use shared_types::agent_tooling::{
+    ToolCallRecord, ToolCallRecordInput, ToolDecision, ToolDecisionSource,
+};
 use shared_types::microvm::EgressDenyReason;
 use shared_types::{AgentRun, AgentRunId, RunKind, RunState, RunStepKind, RunStepState};
 
 const RUN_BYTE: u8 = 9;
 const REFUSALS_PER_HOST: u64 = 3;
+const DIGEST_CHARS: usize = 64;
 
 fn run_id() -> AgentRunId {
     AgentRunId::from_bytes([RUN_BYTE; 16])
@@ -30,6 +34,21 @@ fn step(sequence: u64, kind: RunStepKind) -> AgentRunStep {
         finished_at_ms: Some(0),
         failure: None,
     }
+}
+
+fn call(sequence: u64, decision: ToolDecision) -> ToolCallRecord {
+    ToolCallRecord::new(ToolCallRecordInput {
+        run_id: run_id(),
+        fence: 1,
+        sequence,
+        server: "gitvane".to_owned(),
+        tool: "push".to_owned(),
+        decision,
+        argument_sha256: "a".repeat(DIGEST_CHARS),
+        result_sha256: None,
+        elapsed_ms: 0,
+    })
+    .expect("tool call record")
 }
 
 fn denial(host: &str) -> AgentEgressDenial {
@@ -102,13 +121,25 @@ fn preparation_steps_and_refused_addresses_fold_into_one_row_each() {
     assert_eq!(kinds(&detail), [ActivityKind::Prepared, ActivityKind::Refused]);
     let rows = activity_rows(&detail, [], []);
     assert!(rows[1].text.starts_with(&(2 * REFUSALS_PER_HOST).to_string()));
+
+    let mut failed = detail;
+    failed.steps.truncate(3);
+    failed.egress_denials.clear();
+    failed.steps[2].state = RunStepState::Failed;
+    assert_eq!(kinds(&failed), [ActivityKind::StepFailed]);
 }
 
 #[test]
 fn a_refused_address_is_never_reported_as_a_success() {
-    let detail = detail(RunState::Running, &[RunStepKind::EgressDenied], &["one.example"]);
+    let steps = [RunStepKind::EgressDenied, RunStepKind::Execution];
+    let detail = detail(RunState::Running, &steps, &["one.example"]);
 
     assert_eq!(kinds(&detail), [ActivityKind::Refused]);
+    let denied = ToolDecision::Denied { source: ToolDecisionSource::Role };
+    let calls = [call(1, ToolDecision::Attempted), call(2, denied)];
+    let kinds: Vec<ActivityKind> =
+        activity_rows(&detail, &calls, []).into_iter().map(|row| row.kind).collect();
+    assert_eq!(kinds, [ActivityKind::Refused, ActivityKind::ToolCall { refused: true }]);
 }
 
 #[test]

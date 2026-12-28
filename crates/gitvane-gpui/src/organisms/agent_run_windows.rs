@@ -12,11 +12,12 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    AGENT_RUN_ARTIFACT_LOAD_MORE_ID, AGENT_RUN_CONSOLE_ID, AGENT_RUN_CONSOLE_SELECTOR,
-    AGENT_RUN_EARLIER_ID, AGENT_RUN_FOLLOW_ID, AGENT_RUN_HISTORY_LOAD_MORE_ID,
-    AGENT_RUN_OPEN_FLOW_ID, AGENT_RUN_OPEN_TERMINAL_ID, AGENT_RUN_OPEN_WORKTREE_ID,
-    AGENT_SETUP_LAYER_HINT_ID, AGENT_WINDOW_BODY_ID, AGENT_WINDOW_CLOSE_ID, AGENT_WINDOW_SELECTOR,
-    AGENT_WORKTREE_ROW_PREFIX, agent_run_artifact_id, agent_run_console_tab_id, prefixed_id,
+    AGENT_LOG_FILES_ID, AGENT_RUN_ARTIFACT_LOAD_MORE_ID, AGENT_RUN_CONSOLE_ID,
+    AGENT_RUN_CONSOLE_SELECTOR, AGENT_RUN_EARLIER_ID, AGENT_RUN_FOLLOW_ID,
+    AGENT_RUN_HISTORY_LOAD_MORE_ID, AGENT_RUN_OPEN_FLOW_ID, AGENT_RUN_OPEN_TERMINAL_ID,
+    AGENT_RUN_OPEN_WORKTREE_ID, AGENT_SETUP_LAYER_HINT_ID, AGENT_WINDOW_BODY_ID,
+    AGENT_WINDOW_CLOSE_ID, AGENT_WINDOW_SELECTOR, AGENT_WORKTREE_ROW_PREFIX, agent_run_artifact_id,
+    agent_run_console_tab_id, prefixed_id,
 };
 use crate::messages::escape_control;
 use crate::model::{
@@ -332,10 +333,13 @@ pub fn agent_log_body(
         .h_full()
         .p(px(theme::SPACE_8_PX))
         .child(h_flex().gap_2().child(div().flex_1().child(input_field(filter))).child(follow))
-        .children(
-            (console.tab == ConsoleTab::Artifacts)
-                .then(|| artifacts(model, now_seconds, on_action)),
-        )
+        .children((console.tab == ConsoleTab::Artifacts).then(|| {
+            div()
+                .flex_none()
+                .max_h(px(theme::AGENT_LOG_FILES_MAX_HEIGHT_PX))
+                .scroll_y_fit(AGENT_LOG_FILES_ID)
+                .child(artifacts(model, now_seconds, on_action))
+        }))
         .children(history_more(model, on_action))
         .child(
             log_list(AGENT_RUN_CONSOLE_ID, AGENT_RUN_CONSOLE_SELECTOR, list, lines)
@@ -371,9 +375,9 @@ fn stats_table(headers: [&'static str; 6], rows: &[StatsRow]) -> Div {
     v_flex().child(heading).children(body)
 }
 
-fn day_table(days: &[UsageDay]) -> Div {
+fn day_table(days: &[UsageDay], listed: usize) -> Div {
     let heading = table_row(
-        caps_title(copy::AGENT_PAGE_COLUMN_DAY),
+        caps_title(copy::agent_usage_day_column(listed)),
         [copy::AGENT_USAGE_RUNS, copy::AGENT_PAGE_COLUMN_FAILED].map(caps_title),
     );
     let body = days.iter().filter(|day| day.runs > 0).map(|day| {
@@ -394,7 +398,7 @@ pub fn agent_usage_body(model: &AgentRunsModel) -> AnyElement {
             .child(meta_text(usage.summary))
             .child(stats_table(KIND_HEADERS, &usage.kinds))
             .child(stats_table(AGENT_HEADERS, &usage.agents))
-            .child(day_table(&usage.days)),
+            .child(day_table(&usage.days, model.runs().len())),
     )
 }
 

@@ -581,6 +581,11 @@ fn amend_copies_configured_notes() {
                 false,
             )
             .unwrap();
+            let notes = repo.refname_to_id("refs/notes/commits").unwrap();
+            let mut reflog = repo.reflog("refs/notes/commits").unwrap();
+            reflog.remove(0, false).unwrap();
+            reflog.append(notes, &signature, None).unwrap();
+            reflog.write().unwrap();
             repo.config().unwrap().set_str("notes.rewriteRef", "refs/notes/*").unwrap();
         },
         true,

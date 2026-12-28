@@ -1,11 +1,11 @@
 use agents::conflict_delivery::ConflictBundleFile;
 use agents::{
-    AgentCliDriver, AgentCliStream, AgentLaunchRequest, AgentResumeRequest, AgentRunFuture,
-    AntigravityDriver, CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION, ClaudeCodeDriver,
-    CliRecordRetention, CliRecordSequence, CodexDriver, GuestCommandSpec, MAX_CLI_STREAM_BYTES,
-    MAX_CLI_STREAM_EVENT_BYTES, account_refusal_from_cli_output, agent_messages,
-    completed_session_from_cli_output, final_agent_reply, reported_usage_from_cli_output,
-    terminal_limit_signal_from_cli_output,
+    ANTIGRAVITY_ACCOUNT_MODEL, AgentCliDriver, AgentCliStream, AgentLaunchRequest,
+    AgentResumeRequest, AgentRunFuture, AntigravityDriver, CLAUDE_CODE_CLI_VERSION,
+    CODEX_CLI_VERSION, ClaudeCodeDriver, CliRecordRetention, CliRecordSequence, CodexDriver,
+    GuestCommandSpec, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES,
+    account_refusal_from_cli_output, agent_messages, completed_session_from_cli_output,
+    final_agent_reply, reported_usage_from_cli_output, terminal_limit_signal_from_cli_output,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{
@@ -180,6 +180,15 @@ async fn antigravity_records_map_to_events_and_usage_and_resume_keeps_the_conver
     assert_eq!(command.program, "/bin/agy");
     assert_eq!(command.resume_session, Some(session));
     assert!(!command.arguments.iter().any(|argument| argument.contains("dangerously")));
+    Ok(())
+}
+
+#[test]
+fn antigravity_without_a_chosen_model_leaves_the_model_to_the_account() -> Result<()> {
+    let driver = AntigravityDriver::new(model(ANTIGRAVITY_ACCOUNT_MODEL)?);
+    let command = driver.guest_launch(&request(ANTIGRAVITY_ACCOUNT_MODEL)?)?;
+    assert!(command.arguments.iter().any(|argument| argument == "--input-format"));
+    assert!(!command.arguments.iter().any(|argument| argument == "--model"));
     Ok(())
 }
 

@@ -258,7 +258,7 @@ impl RunServices {
 
     pub(super) fn model_for(&self, cli: AgentCli) -> Result<ModelField> {
         let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
-        crate::operational_settings::model_for_cli(&settings, cli)
+        crate::operational_settings::model_for_cli(&settings, cli)?
             .ok_or_else(|| run_error(AgentRunError::ModelRequired))
     }
 
@@ -321,7 +321,7 @@ impl RunServices {
             return Ok(());
         }
         let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
-        if crate::operational_settings::model_for_cli(&settings, cli).is_none() {
+        if crate::operational_settings::model_for_cli(&settings, cli)?.is_none() {
             return Err(Error::MicroVmRefused {
                 stage: MicroVmStage::Preflight,
                 reason: MicroVmRefusal::MissingModel,

@@ -1106,7 +1106,7 @@ struct AgentRunListPayload<'a> {
 
 fn list_payload(
     page: &AgentRunPage,
-    repository_choice: Option<RepositoryAgentChoice>,
+    repository_choice: Option<Option<RepositoryAgentChoice>>,
 ) -> AgentRunListPayload<'_> {
     AgentRunListPayload {
         rows: page
@@ -1120,7 +1120,7 @@ fn list_payload(
 
 fn list_output(
     page: AgentRunPage,
-    repository_choice: Option<RepositoryAgentChoice>,
+    repository_choice: Option<Option<RepositoryAgentChoice>>,
 ) -> Result<Output, Failure> {
     let page = bounded_run_page(page, repository_choice)?;
     let text = page
@@ -1301,7 +1301,7 @@ pub async fn run_with_services(
         RunCommand::List { cursor, limit } => {
             let repository_choice = services.repository_choice(&repository)?;
             let page = services.list(repository, cursor, limit).await?;
-            list_output(page, repository_choice)
+            list_output(page, Some(repository_choice))
         }
         RunCommand::Stats => {
             let stats = workspace_runtime::agent_stats::repository_agent_run_stats(
@@ -1563,12 +1563,14 @@ fn field(value: &str) -> String {
 
 fn waiting_reason(
     run: &AgentRun,
-    repository_choice: Option<RepositoryAgentChoice>,
+    known_choice: Option<Option<RepositoryAgentChoice>>,
 ) -> Option<&'static str> {
-    is_queued_waiting_for_choice(run.state, repository_choice).then_some(WAITING_FOR_CHOICE_REASON)
+    known_choice
+        .filter(|choice| is_queued_waiting_for_choice(run.state, *choice))
+        .map(|_| WAITING_FOR_CHOICE_REASON)
 }
 
-fn run_line(run: &AgentRun, repository_choice: Option<RepositoryAgentChoice>) -> String {
+fn run_line(run: &AgentRun, repository_choice: Option<Option<RepositoryAgentChoice>>) -> String {
     let failure = run.failure.as_ref().map_or_else(String::new, |failure| {
         let reason = match failure {
             shared_types::agent_runtime::RunFailure::SubscriptionRefreshFailed => {
@@ -1694,7 +1696,7 @@ fn session_output(session: &SessionDescription) -> Result<Output, Failure> {
 
 fn bounded_run_page(
     page: AgentRunPage,
-    repository_choice: Option<RepositoryAgentChoice>,
+    repository_choice: Option<Option<RepositoryAgentChoice>>,
 ) -> Result<AgentRunPage, Failure> {
     let (mut rows, mut next_cursor) = page.into_parts();
     loop {

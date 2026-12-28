@@ -43,6 +43,7 @@ const BUNDLE_GUIDANCE: &str = "Read conflictBundleFile using mcp__gitvane_confli
 pub(crate) const CODEX_PROGRAM: &str = "/bin/codex";
 pub(crate) const ANTIGRAVITY_PROGRAM: &str = "/bin/agy";
 pub(crate) const ANTIGRAVITY_MCP_KEY: &str = "GITVANE_ANTIGRAVITY_MCP";
+pub const ANTIGRAVITY_ACCOUNT_MODEL: &str = "account-default";
 const ANTIGRAVITY_UNKNOWN_RECORD: &str = "antigravity.unknown";
 const ANTIGRAVITY_MCP_PREFIX: &str = "mcp";
 const ANTIGRAVITY_MCP_SEPARATORS: [char; 2] = ['_', '/'];
@@ -1494,6 +1495,8 @@ impl AntigravityDriver {
         if let Some(reference) = staged_bundle {
             environment.push((STAGED_CONFLICT_BUNDLE_PATH_ENV.to_owned(), reference.path));
         }
+        let chosen = (self.model_id.as_str() != ANTIGRAVITY_ACCOUNT_MODEL)
+            .then(|| ["--model", self.model_id.as_str()]);
         Ok(GuestCommandSpec {
             program: ANTIGRAVITY_PROGRAM,
             arguments: [
@@ -1504,11 +1507,11 @@ impl AntigravityDriver {
                 "--print-timeout",
                 NO_PRINT_TIMEOUT,
                 "--disable-slash-commands",
-                "--model",
-                self.model_id.as_str(),
             ]
+            .into_iter()
+            .chain(chosen.into_iter().flatten())
             .map(str::to_owned)
-            .to_vec(),
+            .collect(),
             environment,
             stdin,
             stdin_mode: GuestStdinMode::ClosedAfterPayload,

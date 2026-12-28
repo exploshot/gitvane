@@ -769,6 +769,36 @@ async fn closed_tool_list_uses_the_grant_and_duplex_only() {
 }
 
 #[tokio::test]
+async fn a_client_of_a_newer_protocol_revision_is_served() {
+    let meta = json!({"io.modelcontextprotocol/clientCapabilities":{},
+        "io.modelcontextprotocol/clientInfo":{"name":"antigravity-client","version":"v1.0.0"},
+        "io.modelcontextprotocol/protocolVersion":"2026-07-28"});
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[
+            hello(run(), FENCE, VM_ID, NONCE),
+            json!({"jsonrpc":"2.0","id":0,"method":"server/discover","params":{"_meta":meta}}),
+            init("2025-11-25"),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
+        ]),
+    );
+    let observed = channel.clone();
+    server(
+        FakeAuthority::new(ToolDecision::Allowed),
+        FakeExecutor::default(),
+        FakeAudit::default(),
+    )
+    .serve_bounded_channel(channel, grant(vec![GitVaneTool::CommitDiff]))
+    .await
+    .unwrap();
+    let replies = observed.replies().await;
+    assert_eq!(replies.len(), 3);
+    assert_eq!(replies[1]["result"]["protocolVersion"], MCP_PROTOCOL_VERSION);
+    assert_eq!(replies[2]["result"]["tools"][0]["name"], "commit_diff");
+}
+
+#[tokio::test]
 async fn tool_list_filters_revoked_grants() {
     let authority =
         FakeAuthority::new(ToolDecision::Denied { source: ToolDecisionSource::RunFence });

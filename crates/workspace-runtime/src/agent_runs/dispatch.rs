@@ -265,6 +265,7 @@ impl RunServices {
                 } else {
                     None
                 };
+                let (host_failed, mut host_failure) = tokio::sync::oneshot::channel();
                 if let (Some((mcp_grant, effective)), Some(host)) = (host_mcp, &self.mcp_host) {
                     let host = Arc::clone(host);
                     let waiting = Arc::clone(&self.waiting_tool_calls);
@@ -306,6 +307,12 @@ impl RunServices {
                                 retain_mcp_transport_cause(&mcp_host_exit, error).await;
                             }
                             if !relay_closed(&mcp_host_exit) {
+                                if let Err(error) = &result
+                                    && let Error::AgentTooling { reason } = error.root_cause()
+                                    && host_failed.send(tooling_run_failure(*reason)).is_err()
+                                {
+                                    eprintln!("agent MCP host stopped after the run ended");
+                                }
                                 mcp_host_exit.mark(false);
                             } else {
                                 let grace = INBOX_OUTPUT_SETTLEMENT_TIMEOUT;
@@ -565,22 +572,29 @@ impl RunServices {
                 let terminal = handle.terminal_waiter();
                 tokio::spawn(async move {
                     tokio::pin!(terminal);
-                    let (mut terminal_result, task_result) = if let Some(mut inbox_task) =
-                        inbox_task
-                    {
-                        tokio::select! {
-                            biased;
-                            result = &mut inbox_task => {
-                                if matches!(&result, Ok(InboxWorkerOutcome::Failed(_) | InboxWorkerOutcome::TerminalError(_)) | Err(_)) {
-                                    (Ok(()), result)
-                                } else {
-                                    (terminal.await, result)
+                    let ended = async {
+                        if let Some(mut inbox_task) = inbox_task {
+                            tokio::select! {
+                                biased;
+                                result = &mut inbox_task => {
+                                    if matches!(&result, Ok(InboxWorkerOutcome::Failed(_) | InboxWorkerOutcome::TerminalError(_)) | Err(_)) {
+                                        (Ok(()), result)
+                                    } else {
+                                        (terminal.await, result)
+                                    }
                                 }
+                                result = &mut terminal => (result, inbox_task.await),
                             }
-                            result = &mut terminal => (result, inbox_task.await),
+                        } else {
+                            (terminal.await, Ok(InboxWorkerOutcome::Finished))
                         }
-                    } else {
-                        (terminal.await, Ok(InboxWorkerOutcome::Finished))
+                    };
+                    let (mut terminal_result, task_result) = tokio::select! {
+                        biased;
+                        Ok(failure) = &mut host_failure => {
+                            (Ok(()), Ok(InboxWorkerOutcome::Failed(failure)))
+                        }
+                        ended = ended => ended,
                     };
                     let inbox_failure = match task_result {
                         Ok(InboxWorkerOutcome::Finished) => None,

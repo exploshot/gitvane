@@ -2045,6 +2045,7 @@ impl EgressProxy {
             });
         }
         if path_refused(host, &request.method, &url) {
+            eprintln!("agent egress refused path: {host}{:.200}", url.path());
             return Err(EgressRefusal::PathNotAllowed);
         }
         let answers = resolver.resolve(host).map_err(|_| EgressRefusal::AddressForbidden)?;

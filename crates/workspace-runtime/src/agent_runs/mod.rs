@@ -905,6 +905,11 @@ fn is_inbox_recoverable_failure(failure: &RunFailure) -> bool {
             | RunFailure::EgressSocketStalled
             | RunFailure::OutputInvalid { .. }
             | RunFailure::InboxProtocolRejected
+            | RunFailure::ToolProtocolRejected
+            | RunFailure::ToolResultRejected
+            | RunFailure::ToolStaleGrant
+            | RunFailure::ToolTimedOut
+            | RunFailure::ToolLimitExceeded
     )
 }
 

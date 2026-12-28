@@ -151,11 +151,11 @@ impl RepositoryView {
             LoadKind::CodeNotes => self.load_code_notes(cx),
             LoadKind::Subtrees => self.load_subtrees(cx),
             LoadKind::WorktreeStatus => self.pump_worktree_reads(cx),
-            LoadKind::Working => self.load_working(self.working_target(), cx),
+            LoadKind::Working => self.load_working(self.working_target(), None, cx),
             LoadKind::Stats => {
                 let target = self.working_target();
                 let generation = self.working_model_mut(target).generation();
-                self.load_working_stats(generation, target, cx);
+                self.load_working_stats(generation, target, None, cx);
             }
             LoadKind::Diff { .. } => {
                 if let Some(side) = self.working_side {

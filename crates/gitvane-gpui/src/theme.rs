@@ -920,6 +920,7 @@ pub const REPO_PR_SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::fr
 pub const PR_SELECTION_SETTLE: std::time::Duration = std::time::Duration::from_millis(250);
 pub const REPO_PR_AUTO_SYNC_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 pub const AUTOMATIC_FETCH_TICK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+pub const WORKING_QUIET_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 pub const REVIEWER_SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
 pub const MESSAGE_INSIGHTS_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
 pub const MESSAGE_INSIGHTS_IDLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);

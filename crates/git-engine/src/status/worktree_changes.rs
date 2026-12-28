@@ -68,6 +68,7 @@ struct Scan<'a> {
     empty: Oid,
     settled: u32,
     cancelled: &'a AtomicBool,
+    only: Option<&'a [usize]>,
     large_file: Mutex<()>,
 }
 
@@ -77,6 +78,7 @@ pub(super) fn worktree_changes(
     index: &IndexFile,
     conventions: Conventions,
     untracked: &UntrackedFilesMode,
+    only: Option<&[usize]>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<WorktreeChange>, Error> {
     let cancelled = AtomicBool::new(false);
@@ -93,6 +95,7 @@ pub(super) fn worktree_changes(
         empty,
         settled: settled_seconds()?,
         cancelled: &cancelled,
+        only,
         large_file: Mutex::new(()),
     };
     let mut verdicts = scan.stats(checkpoint)?;
@@ -122,7 +125,9 @@ pub(super) fn worktree_changes(
         };
         changes.push(WorktreeChange { entry, status, added });
     }
-    replace(repo.path(), refreshed)?;
+    if only.is_none() {
+        replace(repo.path(), refreshed)?;
+    }
     if !submodules.is_empty() {
         let ignored = IgnoredSubmodules::read(repo, workdir, index)?;
         for entry in submodules {
@@ -146,14 +151,21 @@ impl Scan<'_> {
         &self,
         checkpoint: &dyn Fn() -> Result<(), Error>,
     ) -> Result<Vec<(usize, Verdict)>, Error> {
-        let count = self.index.entries.len();
+        let count = match self.only {
+            Some(only) => only.len(),
+            None => self.index.entries.len(),
+        };
         let workers = worker_count(count)?;
         let length = count.div_ceil(workers).max(1);
         let ranges = (0..count).step_by(length).map(|start| start..count.min(start + length));
         let found = run_workers(ranges.collect(), self.cancelled, checkpoint, |range| {
             let mut parents = Parents { workdir: self.workdir, real: Vec::new(), blocked: None };
             let mut verdicts = Vec::new();
-            for position in range {
+            for chosen in range {
+                let position = match self.only {
+                    Some(only) => only[chosen],
+                    None => chosen,
+                };
                 if self.cancelled.load(Ordering::Relaxed) {
                     break;
                 }

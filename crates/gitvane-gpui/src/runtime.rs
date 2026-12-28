@@ -496,10 +496,11 @@ pub trait RepositoryActions: Send + Sync + 'static {
     fn set_pinned(&self, path: String, pinned: bool) -> RuntimeFuture<HashSet<String>>;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum StatusRequest {
     Passive,
     Explicit,
+    Named { previous: RepositoryStatus, paths: BTreeSet<PathBuf> },
 }
 
 pub struct SessionActions(pub Arc<DashboardSession>);

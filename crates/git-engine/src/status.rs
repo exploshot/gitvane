@@ -24,6 +24,7 @@ use crate::switch::symbolic_head_branch;
 mod head_changes;
 mod ignore_rules;
 mod index_file;
+mod named_paths;
 mod renames;
 mod stat_memory;
 mod untracked;
@@ -34,12 +35,14 @@ use head_changes::{HeadChange, head_changes};
 pub(crate) use ignore_rules::SparsePatterns;
 use index_file::{Entry, IndexFile};
 pub(crate) use index_file::{is_plain_index, shared_index_name};
+pub use named_paths::{MAX_NAMED_STATUS_PATHS, status_of_named_paths};
 use renames::{Side, pair_renames};
 use untracked::untracked_paths;
 pub(crate) use worktree_changes::repository_head;
 use worktree_changes::{WorktreeChange, worktree_changes};
 
 pub const STATUS_RUN_DEADLINE: Duration = Duration::from_secs(60);
+pub(crate) const RULE_FILES: [&str; 3] = [".gitignore", ".gitattributes", ".gitmodules"];
 const FILE_TYPE_MASK: u32 = 0o170_000;
 const FILE_MODE: u32 = 0o100_644;
 const EXECUTABLE_MODE: u32 = 0o100_755;
@@ -633,7 +636,8 @@ fn compared_entries(
     let mut records = Records::new();
     let staged = head_changes(repo, &index, checkpoint)?;
     record_staged(repo, staged, limit, checkpoint, &mut records)?;
-    let changed = worktree_changes(repo, workdir, &index, conventions, untracked_mode, checkpoint)?;
+    let changed =
+        worktree_changes(repo, workdir, &index, conventions, untracked_mode, None, checkpoint)?;
     record_worktree(repo, &index, changed, limit, checkpoint, &mut records)?;
     let untracked =
         untracked_paths(repo, workdir, &index, conventions, untracked_mode, false, checkpoint)?;
@@ -673,7 +677,8 @@ pub(crate) fn unstaged_paths(
     let conventions = Conventions::read(repo)?;
     let index = IndexFile::read(repo)?;
     let no_untracked = UntrackedFilesMode::No;
-    let changed = worktree_changes(repo, workdir, &index, conventions, &no_untracked, checkpoint)?;
+    let changed =
+        worktree_changes(repo, workdir, &index, conventions, &no_untracked, None, checkpoint)?;
     let mut tracked: Vec<_> = changed
         .iter()
         .map(|change| &index.entries[change.entry])

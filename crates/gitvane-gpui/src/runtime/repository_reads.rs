@@ -486,10 +486,14 @@ impl RepositoryRuntime {
             retry_superseded(|| {
                 let session = Arc::clone(&session);
                 let path = path.clone();
+                let request = request.clone();
                 Box::pin(async move {
                     match request {
                         StatusRequest::Passive => session.read_status(path, lane).await,
                         StatusRequest::Explicit => session.read_refreshing_status(path, lane).await,
+                        StatusRequest::Named { previous, paths } => {
+                            session.read_named_status(path, lane, previous, paths).await
+                        }
                     }
                 })
             })

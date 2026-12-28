@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use gitvane_gpui::copy;
@@ -8,8 +9,8 @@ use gitvane_gpui::model::{
 };
 use shared_errors::Error;
 use shared_types::{
-    CommitIdentity, DiffFile, DiffHunk, HunkLineSelection, HunkSelection, RepositoryStatus,
-    RepositoryUnavailableReason, StatusEntry, WorkingTreeStatus,
+    CommitIdentity, DiffFile, DiffFileStats, DiffHunk, DiffTarget, HunkLineSelection,
+    HunkSelection, RepositoryStatus, RepositoryUnavailableReason, StatusEntry, WorkingTreeStatus,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -610,11 +611,14 @@ fn a_stored_status_is_laid_out_like_the_equal_real_read() {
     ]);
     let only_staged =
         status(vec![entry("b.rs", WorkingTreeStatus::Added, WorkingTreeStatus::Unmodified)]);
+    let only_untracked =
+        status(vec![entry("c.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Untracked)]);
     for (read, filter, folded) in [
         (&kept, "", None),
         (&kept, "a", None),
         (&kept, "", Some(WorkingGroup::Unstaged)),
         (&only_staged, "", None),
+        (&only_untracked, "", None),
     ] {
         let mut model = WorkingTreeModel::default();
         let generation = model.begin();
@@ -655,4 +659,34 @@ fn nothing_acts_on_a_stored_status() {
     assert!(model.touched_paths().is_empty());
     assert!(model.staged_paths().is_empty());
     assert!(!model.show_stored(&kept, 2));
+}
+
+#[test]
+fn a_lost_read_leaves_nothing_to_merge_into_or_to_keep_counted() {
+    let modified = |path| entry(path, WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified);
+    let entries = vec![modified("a.rs"), modified("b.rs")];
+    let counted = |path: &str| DiffFileStats::Ready {
+        path: path.to_owned(),
+        additions: 1,
+        deletions: 0,
+        binary: false,
+        old_bytes: 1,
+        new_bytes: 2,
+    };
+    let named = |path: &str| BTreeSet::from([PathBuf::from(path)]);
+    let mut model = loaded(entries.clone());
+    model.begin();
+    assert!(model.take_listed().is_none());
+    let generation = model.begin();
+    model.forget_listed();
+    let outcome = Ok(status(entries));
+    assert!(matches!(model.apply(generation, outcome), WorkingEffect::Applied));
+    assert!(model.take_listed().is_none());
+    assert!(model.counts_for(None).is_none());
+    assert!(model.counts_for(Some(&named("a.rs"))).is_none());
+    let both = Ok(vec![counted("a.rs"), counted("b.rs")]);
+    model.apply_stats(generation, &DiffTarget::WorkdirToIndex, None, both);
+    assert_eq!(model.counts_for(Some(&named("a.rs"))), Some(vec!["a.rs".to_owned()]));
+    let later = model.counts_for(Some(&named("b.rs")));
+    assert_eq!(later, Some(vec!["a.rs".to_owned(), "b.rs".to_owned()]));
 }

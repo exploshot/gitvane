@@ -14,7 +14,8 @@ use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget, LfsBlobStatus};
 
 use crate::diff::{
-    live_diff, live_diff_with_untracked, tree_diff, tree_to_index_diff, workdir_diff,
+    live_diff, live_diff_restricted, live_diff_with_untracked, tree_diff, tree_to_index_diff,
+    workdir_diff,
 };
 use crate::repository::{core_symlinks_enabled, git_err, open_repository};
 use crate::review_diff::MAX_REVIEW_DIFF_PATCH_BYTES;
@@ -355,7 +356,10 @@ pub fn get_diff_file_stats_with_checkpoint(
         return Ok(stats);
     }
     let diff = match target {
-        DiffTarget::WorkdirToIndex => live_diff(&repo, false, false),
+        DiffTarget::WorkdirToIndex => match present_tracked_names(&repo, paths)? {
+            Some(names) => live_diff_restricted(&repo, false, false, true, &names),
+            None => live_diff(&repo, false, false),
+        },
         DiffTarget::IndexToHead => live_diff(&repo, true, false),
         DiffTarget::TreeToTree { old_sha, new_sha } => {
             tree_diff(&repo, Some(old_sha), new_sha, true)
@@ -422,6 +426,24 @@ pub fn get_diff_file_stats_with_checkpoint(
             Ok(stats)
         })
         .collect()
+}
+
+fn present_tracked_names(
+    repo: &Repository,
+    paths: &[String],
+) -> Result<Option<Vec<Vec<u8>>>, Error> {
+    let index = repo.index().map_err(|error| git_err(OP_DIFF_CONFIG, error))?;
+    let mut names = Vec::with_capacity(paths.len());
+    for path in paths {
+        let relative = validated_diff_path(path)?;
+        let tracked = index.get_path(&relative, 0).is_some()
+            && repo.workdir().is_some_and(|root| root.join(&relative).symlink_metadata().is_ok());
+        if !tracked {
+            return Ok(None);
+        }
+        names.push(crate::path_identity::decode(path)?);
+    }
+    Ok(Some(names))
 }
 
 fn file_bytes(

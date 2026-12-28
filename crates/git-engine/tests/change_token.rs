@@ -327,6 +327,8 @@ fn watch_impact_names_only_the_checkout_a_change_touches() {
             every_checkout,
             current,
             checkouts: checkout.into_iter().cloned().collect(),
+            walk: impact.walk,
+            paths: impact.paths.clone(),
         };
         assert_eq!(impact, expected, "{}", path.display());
         touched += impact.checkouts.len();

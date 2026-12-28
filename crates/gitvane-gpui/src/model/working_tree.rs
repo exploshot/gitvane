@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use git_engine::MAX_STATS_PATHS;
 use gpui::SharedString;
 use shared_types::{
     CommitIdentity, DiffFileStats, DiffTarget, HunkSelection, RepositoryStatus,
@@ -271,6 +273,10 @@ pub struct WorkingTreeModel {
     collapsed: Vec<WorkingGroup>,
     head_sha: Option<String>,
     head: Option<String>,
+    listed: Option<RepositoryStatus>,
+    listed_outdated: bool,
+    uncounted: BTreeSet<PathBuf>,
+    count_all: bool,
     selected: Option<WorkingSelection>,
     anchor: Option<WorkingSelection>,
     marked: HashSet<WorkingSelection>,
@@ -376,6 +382,8 @@ impl WorkingTreeModel {
     }
 
     pub fn begin(&mut self) -> u64 {
+        self.listed = None;
+        self.listed_outdated = false;
         self.gate.begin()
     }
 
@@ -443,8 +451,9 @@ impl WorkingTreeModel {
                     }
                 }
                 self.source = rows.into_iter().map(Rc::new).collect();
-                self.head_sha = status.head_sha;
-                self.head = status.head;
+                self.head_sha = status.head_sha.clone();
+                self.head = status.head.clone();
+                self.listed = (!self.listed_outdated).then_some(status);
                 self.rebuild();
                 self.status = WorkingStatus::Ready;
                 WorkingEffect::Applied
@@ -469,6 +478,7 @@ impl WorkingTreeModel {
         &mut self,
         generation: u64,
         target: &DiffTarget,
+        only: Option<&[String]>,
         outcome: shared_errors::Result<Vec<DiffFileStats>>,
     ) -> WorkingEffect {
         if !self.gate.admits(generation) {
@@ -482,7 +492,9 @@ impl WorkingTreeModel {
             Err(_) => HashMap::new(),
         };
         for row in &mut self.source {
-            if std::mem::discriminant(&row.group.diff_target()) != std::mem::discriminant(target) {
+            if std::mem::discriminant(&row.group.diff_target()) != std::mem::discriminant(target)
+                || only.is_some_and(|only| !only.contains(&row.path))
+            {
                 continue;
             }
             let (counts, reason) = by_path
@@ -493,6 +505,9 @@ impl WorkingTreeModel {
             row.entry.stats_reason = reason;
         }
         self.rebuild();
+        if outcome.is_ok() && *target == DiffTarget::WorkdirToIndex {
+            self.counted(only);
+        }
         match outcome {
             Ok(_) => WorkingEffect::Applied,
             Err(error) => WorkingEffect::Failed(error),
@@ -535,6 +550,9 @@ impl WorkingTreeModel {
         self.sections = sections_of(&[], false, &[]);
         self.head_sha = None;
         self.head = None;
+        self.listed = None;
+        self.uncounted.clear();
+        self.count_all = false;
         self.selected = None;
         self.anchor = None;
         self.marked.clear();
@@ -585,6 +603,55 @@ impl WorkingTreeModel {
 
     pub fn unborn_label(&self) -> Option<String> {
         self.unborn_branch().map(copy::unborn_branch_label)
+    }
+
+    pub fn take_listed(&mut self) -> Option<RepositoryStatus> {
+        self.listed.take()
+    }
+
+    pub fn forget_listed(&mut self) {
+        self.listed = None;
+        self.listed_outdated = true;
+    }
+
+    pub fn counts_for(&mut self, named: Option<&BTreeSet<PathBuf>>) -> Option<Vec<String>> {
+        let only =
+            named.filter(|_| !self.count_all).and_then(|named| self.unstaged_without_stats(named));
+        match &only {
+            Some(only) => self.uncounted = only.iter().map(PathBuf::from).collect(),
+            None => self.count_all = true,
+        }
+        only
+    }
+
+    fn counted(&mut self, only: Option<&[String]>) {
+        match only {
+            Some(only) => {
+                self.uncounted.retain(|path| !only.iter().any(|counted| Path::new(counted) == path))
+            }
+            None => {
+                self.count_all = false;
+                self.uncounted.clear();
+            }
+        }
+    }
+
+    fn unstaged_without_stats(&self, named: &BTreeSet<PathBuf>) -> Option<Vec<String>> {
+        let mut paths = Vec::new();
+        for row in &self.source {
+            let path = Path::new(&row.path);
+            let edited = row.group != WorkingGroup::Staged
+                && (named.contains(path) || self.uncounted.contains(path));
+            if row.path.ends_with('/') || (!edited && row.entry.stats != FileStats::Absent) {
+                continue;
+            }
+            let plain = matches!(row.group, WorkingGroup::Unstaged | WorkingGroup::Untracked);
+            if !plain {
+                return None;
+            }
+            paths.push(row.path.clone());
+        }
+        (paths.len() <= MAX_STATS_PATHS).then_some(paths)
     }
 
     pub fn head_sha(&self) -> Option<&str> {

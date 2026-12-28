@@ -466,10 +466,22 @@ impl RepositoryView {
         }
     }
 
-    pub(super) fn load_working(&mut self, target: WorkingTarget, cx: &mut Context<Self>) {
+    pub(super) fn load_working(
+        &mut self,
+        target: WorkingTarget,
+        named: Option<BTreeSet<PathBuf>>,
+        cx: &mut Context<Self>,
+    ) {
         if self.coalesced(LoadKind::Working) {
+            if target == WorkingTarget::Current {
+                self.working.forget_listed();
+            }
             return;
         }
+        let listed = match target {
+            WorkingTarget::Current => self.working.take_listed(),
+            WorkingTarget::Inspected => None,
+        };
         let (generation, path, lane) = match target {
             WorkingTarget::Current => {
                 (self.working.begin(), self.path.clone(), JobLane::Interactive)
@@ -478,14 +490,24 @@ impl RepositoryView {
                 (self.inspected_working.begin(), self.shown_path(), JobLane::Background)
             }
         };
-        let request = std::mem::replace(&mut self.status_request, StatusRequest::Passive);
+        let mut request = std::mem::replace(&mut self.status_request, StatusRequest::Passive);
+        if matches!(request, StatusRequest::Passive)
+            && let Some(paths) = named
+            && let Some(previous) = listed
+        {
+            request = StatusRequest::Named { previous, paths };
+        }
+        let named = match &request {
+            StatusRequest::Named { paths, .. } => Some(paths.clone()),
+            StatusRequest::Passive | StatusRequest::Explicit => None,
+        };
         let loading = self.runtime.status(path, lane, request);
         self.spawn_single_flight(
             LoadKind::Working,
             copy::JOB_LOADING_WORKING,
             loading,
             cx,
-            move |view, outcome, cx| view.apply_working(generation, target, outcome, cx),
+            move |view, outcome, cx| view.apply_working(generation, target, named, outcome, cx),
         );
     }
 
@@ -493,6 +515,7 @@ impl RepositoryView {
         &mut self,
         generation: u64,
         target: WorkingTarget,
+        named: Option<&BTreeSet<PathBuf>>,
         cx: &mut Context<Self>,
     ) {
         if self.coalesced(LoadKind::Stats) {
@@ -502,6 +525,26 @@ impl RepositoryView {
             WorkingTarget::Current => self.path.clone(),
             WorkingTarget::Inspected => self.shown_path(),
         };
+        let only = self.working_model_mut(target).counts_for(named);
+        if let Some(only) = only {
+            if only.is_empty() {
+                return;
+            }
+            let loading =
+                self.runtime.diff_stats(path.clone(), DiffTarget::WorkdirToIndex, only.clone());
+            self.spawn_single_flight(
+                LoadKind::Stats,
+                copy::JOB_LOADING_STATS,
+                loading,
+                cx,
+                move |view, outcome, cx| {
+                    let outcomes = [(DiffTarget::WorkdirToIndex, outcome)];
+                    view.apply_working_stats(generation, target, &path, Some(&only), outcomes, cx);
+                    cx.notify();
+                },
+            );
+            return;
+        }
         let staged = self.runtime.diff_stats(path.clone(), DiffTarget::IndexToHead, Vec::new());
         let unstaged =
             self.runtime.diff_stats(path.clone(), DiffTarget::WorkdirToIndex, Vec::new());
@@ -516,26 +559,28 @@ impl RepositoryView {
                     Ok((Err(error), Err(_))) | Err(error) => [Err(error.clone()), Err(error)],
                     Ok((staged, unstaged)) => [staged, unstaged],
                 };
-                view.apply_working_stats(generation, target, &path, outcomes, cx);
+                let [staged, unstaged] = outcomes;
+                let outcomes =
+                    [(DiffTarget::IndexToHead, staged), (DiffTarget::WorkdirToIndex, unstaged)];
+                view.apply_working_stats(generation, target, &path, None, outcomes, cx);
                 cx.notify();
             },
         );
     }
 
-    fn apply_working_stats(
+    fn apply_working_stats<const COUNT: usize>(
         &mut self,
         generation: u64,
         target: WorkingTarget,
         path: &Path,
-        outcomes: [Result<Vec<shared_types::DiffFileStats>>; 2],
+        only: Option<&[String]>,
+        outcomes: [(DiffTarget, Result<Vec<shared_types::DiffFileStats>>); COUNT],
         cx: &mut Context<Self>,
     ) {
         let group = format!("{}{WORKING_STATS_GROUP_SUFFIX}", path.display());
-        let total = outcomes.len();
         let mut applied = 0;
-        let diffs = [DiffTarget::IndexToHead, DiffTarget::WorkdirToIndex];
-        for (diff, outcome) in diffs.into_iter().zip(outcomes) {
-            match self.working_model_mut(target).apply_stats(generation, &diff, outcome) {
+        for (diff, outcome) in outcomes {
+            match self.working_model_mut(target).apply_stats(generation, &diff, only, outcome) {
                 WorkingEffect::Applied => applied += 1,
                 WorkingEffect::Failed(error) => {
                     let key = MessageKey {
@@ -558,7 +603,7 @@ impl RepositoryView {
                 _ => {}
             }
         }
-        if applied == total {
+        if applied == COUNT {
             self.messages.update(cx, |messages, cx| messages.dismiss_group(&group, cx));
         }
     }
@@ -601,6 +646,7 @@ impl RepositoryView {
         &mut self,
         generation: u64,
         target: WorkingTarget,
+        named: Option<BTreeSet<PathBuf>>,
         outcome: Result<RepositoryStatus>,
         cx: &mut Context<Self>,
     ) {
@@ -644,12 +690,16 @@ impl RepositoryView {
                     self.sync_operation_job(cx);
                 }
                 self.dismiss_worktree_messages(&[path_text], cx);
-                self.load_working_stats(generation, target, cx);
+                self.load_working_stats(generation, target, named.as_ref(), cx);
                 if target == WorkingTarget::Current {
                     self.expect_head_move(previous_head, cx);
                     self.forget_ended_conflicts(cx);
-                    self.refresh_coupling(cx);
-                    self.load_ownership_gaps(cx);
+                    if named.is_some() {
+                        self.read_when_quiet(cx);
+                    } else {
+                        self.refresh_coupling(cx);
+                        self.load_ownership_gaps(cx);
+                    }
                     if let Some(summary) = summary_for_preview {
                         self.save_open_summary(summary, cx);
                     }
@@ -668,7 +718,30 @@ impl RepositoryView {
 
     pub(super) fn refresh_working(&mut self, cx: &mut Context<Self>) {
         self.load_undo_steps(cx);
-        self.load_working(self.working_target(), cx);
+        self.load_working(self.working_target(), None, cx);
+        self.refresh_shown_working_diff(cx);
+    }
+
+    pub(super) fn refresh_named(&mut self, paths: BTreeSet<PathBuf>, cx: &mut Context<Self>) {
+        self.load_working(WorkingTarget::Current, Some(paths), cx);
+        self.refresh_shown_working_diff(cx);
+    }
+
+    fn read_when_quiet(&mut self, cx: &mut Context<Self>) {
+        self.quiet_reads =
+            Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                cx.background_executor().timer(theme::WORKING_QUIET_INTERVAL).await;
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| {
+                        view.load_undo_steps(cx);
+                        view.refresh_coupling(cx);
+                        view.load_ownership_gaps(cx);
+                    });
+                }
+            }));
+    }
+
+    fn refresh_shown_working_diff(&mut self, cx: &mut Context<Self>) {
         if let Some(side) = self.working_side
             && !self.coalesced(LoadKind::Diff { review: false })
         {

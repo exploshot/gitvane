@@ -392,7 +392,7 @@ pub(crate) fn live_diff_with_untracked<'repo>(
     live_diff_restricted(repo, staged, reverse, include_untracked, &dirty)
 }
 
-fn live_diff_restricted<'repo>(
+pub(crate) fn live_diff_restricted<'repo>(
     repo: &'repo Repository,
     staged: bool,
     reverse: bool,

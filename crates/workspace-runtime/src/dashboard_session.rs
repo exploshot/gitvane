@@ -1,5 +1,5 @@
 use shared_errors::JobCancellationCause;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -67,6 +67,7 @@ use crate::transport::{
 use crate::unix_millis;
 
 pub const GRANT_RESTORE_TIMEOUT: Duration = Duration::from_secs(30);
+const NAMED_STATUS_OPERATION: &str = "read_named_status";
 const MUTATION_LEASE_CAPACITY: usize = 16;
 const SESSION_OPERATION: &str = "dashboard_session";
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
@@ -458,6 +459,36 @@ impl DashboardSession {
         lane: JobLane,
     ) -> Result<RepositoryStatus> {
         self.read_status_in_lane(path, lane, ReadOperation::RefreshedStatus {}).await
+    }
+
+    pub async fn read_named_status(
+        self: &Arc<Self>,
+        path: PathBuf,
+        lane: JobLane,
+        previous: RepositoryStatus,
+        paths: BTreeSet<PathBuf>,
+    ) -> Result<RepositoryStatus> {
+        if remote_endpoint(&path).is_none() {
+            let scope = Arc::clone(&self.scope);
+            let repository = path.clone();
+            let named = run_blocking(NAMED_STATUS_OPERATION, move || {
+                let admission = scope.admit(&repository)?;
+                let Some(root) = admission.canonical().to_str() else {
+                    return Ok(None);
+                };
+                let merged = admission
+                    .with_binding(|| git_engine::status_of_named_paths(root, &previous, &paths))?;
+                scope.validate_repository_admission(&admission)?;
+                Ok(merged)
+            })
+            .await;
+            match named {
+                Ok(Some(status)) => return Ok(status),
+                Ok(None) | Err(Error::RepositoryMetadataChanged { .. }) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        self.read_status(path, lane).await
     }
 
     async fn read_status_in_lane(

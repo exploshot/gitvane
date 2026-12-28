@@ -873,6 +873,7 @@ impl RepositoryView {
             self.mark_unavailable(reason, cx);
             cx.notify();
         } else if let Some(detail) = event.error {
+            self.working.forget_listed();
             push_note(&self.messages, copy::REPOSITORY_WATCH_FAILED, Some(detail), cx);
         } else {
             self.refresh_impact(&event.impact, cx);
@@ -914,6 +915,9 @@ impl RepositoryView {
             ),
             _ => (true, false),
         };
+        if stale {
+            self.working.forget_listed();
+        }
         if stale && impact.every_checkout {
             self.reload(cx);
         } else if stale {
@@ -924,8 +928,10 @@ impl RepositoryView {
             }
             self.start_reload(cx);
         } else {
-            if impact.current {
-                self.refresh_current(cx);
+            match impact.named_paths() {
+                Some(paths) if self.inspected.is_none() => self.refresh_named(paths.clone(), cx),
+                _ if impact.current => self.refresh_current(cx),
+                _ => {}
             }
             if impact.current && submodules {
                 self.load_listings(cx);
@@ -947,7 +953,7 @@ impl RepositoryView {
 
     fn refresh_current(&mut self, cx: &mut Context<Self>) {
         if self.inspected.is_some() {
-            self.load_working(WorkingTarget::Current, cx);
+            self.load_working(WorkingTarget::Current, None, cx);
         } else {
             self.refresh_working(cx);
         }

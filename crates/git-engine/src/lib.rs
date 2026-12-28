@@ -474,10 +474,11 @@ pub use stash::{
     save_stash, stash_apply_would_conflict, stash_show_config, stash_show_patch,
 };
 pub use status::{
-    InProgressOperations, MAX_STATUS_SNAPSHOT_HASH_BYTES, MAX_STATUS_SNAPSHOT_PATHS, OpenSequence,
-    STATUS_RUN_DEADLINE, StatusIdentity, StatusSnapshot, get_refreshing_repository_status,
-    get_repository_status, get_repository_status_with_checkpoint, get_status_snapshot,
-    get_status_snapshot_with_checkpoint, ignored_worktree_top_level_paths, in_progress_operations,
+    InProgressOperations, MAX_NAMED_STATUS_PATHS, MAX_STATUS_SNAPSHOT_HASH_BYTES,
+    MAX_STATUS_SNAPSHOT_PATHS, OpenSequence, STATUS_RUN_DEADLINE, StatusIdentity, StatusSnapshot,
+    get_refreshing_repository_status, get_repository_status, get_repository_status_with_checkpoint,
+    get_status_snapshot, get_status_snapshot_with_checkpoint, ignored_worktree_top_level_paths,
+    in_progress_operations, status_of_named_paths,
 };
 pub use submodules::{
     add_submodule, checkout_submodule_commit, init_submodule, inspect_submodule, list_submodules,

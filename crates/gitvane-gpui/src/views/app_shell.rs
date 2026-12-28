@@ -100,7 +100,7 @@ use crate::views::{
     RepositoryActionRequested, RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent,
     ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsRepairAsked,
     SettingsView, SpaceSettingsRequested, SpacesView, StatusFooter, TerminalFooterSummary,
-    TerminalPasteRequest, TerminalView, TerminalViewEvent,
+    TerminalPasteRequest, TerminalView, TerminalViewEvent, any_window_visible,
 };
 use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
@@ -1744,8 +1744,10 @@ impl AppShell {
         };
         self.sync_footer_review(cx);
         let views = self.open_repository_views();
-        for view in &views {
-            view.update(cx, |view, cx| view.refresh_fetch_status(cx));
+        if any_window_visible(cx) {
+            for view in &views {
+                view.update(cx, |view, cx| view.refresh_fetch_status(cx));
+            }
         }
         let live: Vec<_> =
             views.iter().flat_map(|view| view.read(cx).automatic_fetch_remotes()).collect();

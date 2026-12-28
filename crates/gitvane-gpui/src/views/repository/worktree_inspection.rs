@@ -128,7 +128,11 @@ impl RepositoryView {
         self.card.set_cursor(Some(path.to_owned()));
         let target = PathBuf::from(path);
         if target == self.path {
+            let inspecting = self.inspected.is_some();
             self.close_inspection();
+            if inspecting {
+                self.load_working(WorkingTarget::Current, None, cx);
+            }
             self.refresh_amend_notices(cx);
             self.select_first_shown(cx);
             return true;
@@ -146,7 +150,7 @@ impl RepositoryView {
         self.graph_selected = None;
         self.graph_members.clear();
         self.detail_mut().reset();
-        self.load_working(WorkingTarget::Inspected, cx);
+        self.load_working(WorkingTarget::Inspected, None, cx);
         cx.notify();
         true
     }

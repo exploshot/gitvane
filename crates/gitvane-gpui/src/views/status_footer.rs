@@ -489,18 +489,30 @@ impl StatusFooter {
         let handle = self.dashboard.read(cx).runtime_handle();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
-                let refreshed =
-                    run_on(&handle, async { Ok(derive_profile_writer_state(None).await) }).await;
                 let Some(footer) = this.upgrade() else {
                     return;
                 };
-                footer.update(cx, |footer, cx| footer.apply_profile_writer(refreshed, cx));
-                footer.update(cx, |footer, cx| footer.refresh_engine_metrics(cx));
+                let wanted = footer.update(cx, |footer, cx| {
+                    footer.profile_writer.is_none() || any_window_visible(cx)
+                });
+                if wanted {
+                    let refreshed =
+                        run_on(&handle, async { Ok(derive_profile_writer_state(None).await) })
+                            .await;
+                    footer.update(cx, |footer, cx| footer.apply_profile_writer(refreshed, cx));
+                    footer.update(cx, |footer, cx| footer.refresh_engine_metrics(cx));
+                }
                 cx.background_executor().timer(theme::PROFILE_WRITER_POLL_INTERVAL).await;
             }
         })
         .detach();
     }
+}
+
+pub(crate) fn any_window_visible(cx: &mut App) -> bool {
+    cx.windows()
+        .into_iter()
+        .any(|handle| matches!(handle.update(cx, |_, window, _| window.is_visible()), Ok(true)))
 }
 
 impl Render for StatusFooter {

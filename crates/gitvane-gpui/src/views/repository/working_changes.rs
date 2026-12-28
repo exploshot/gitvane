@@ -472,7 +472,7 @@ impl RepositoryView {
                 }
                 self.reload(cx);
                 if self.inspects(&path) {
-                    self.load_working(WorkingTarget::Inspected, cx);
+                    self.load_working(WorkingTarget::Inspected, None, cx);
                 }
                 if action == ComposerAction::CommitAndPush {
                     self.push_committed(path, cx);
@@ -966,8 +966,10 @@ impl RepositoryView {
             || (unfinished.is_none() && refusal.is_some());
         let remote_warning =
             self.noticed.remote_rewrite.as_ref().and_then(crate::model::RemoteRewriteNote::of);
-        let splittable =
-            unfinished.is_none() && self.shown().has_changes() && !self.shown().mutating();
+        let splittable = unfinished.is_none()
+            && self.shown().has_changes()
+            && self.shown().stored_at().is_none()
+            && !self.shown().mutating();
         let split_available = splittable && !self.composer.amend();
         let split_blocked =
             (splittable && self.composer.amend()).then_some(copy::SPLIT_NOT_WHILE_AMENDING);

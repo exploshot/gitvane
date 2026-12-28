@@ -68,6 +68,7 @@ pub use settings::{
 };
 pub use sign_in_window::SignInWindow;
 pub use spaces::{SpaceSettingsRequested, SpacesView};
+pub(crate) use status_footer::any_window_visible;
 pub use status_footer::{StatusFooter, TerminalFooterSummary};
 pub use terminal::{TerminalPasteRequest, TerminalView, TerminalViewEvent};
 pub use update_recovery::{AlreadyRunning, RecoveryOffer, UpdateRecovery};

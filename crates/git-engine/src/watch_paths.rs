@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use git2::{ErrorCode, Index, Repository};
@@ -6,6 +7,7 @@ use shared_errors::Error;
 
 use crate::change_token::{CONFIG_ENTRIES, REF_ENTRIES, WORKTREE_ENTRIES};
 use crate::repository::{git_err, open_repository};
+use crate::status::RULE_FILES;
 use crate::worktrees::REMOVAL_STAGING_PREFIX;
 
 const LOCK_SUFFIX: &str = ".lock";
@@ -39,6 +41,8 @@ pub struct RepositoryWatchImpact {
     pub every_checkout: bool,
     pub current: bool,
     pub checkouts: BTreeSet<PathBuf>,
+    pub walk: bool,
+    pub paths: BTreeSet<PathBuf>,
 }
 
 impl RepositoryWatchImpact {
@@ -54,10 +58,17 @@ impl RepositoryWatchImpact {
         self.repository || self.current
     }
 
+    pub fn named_paths(&self) -> Option<&BTreeSet<PathBuf>> {
+        let named = !self.repository && !self.walk && self.current && !self.paths.is_empty();
+        named.then_some(&self.paths)
+    }
+
     pub fn merge(&mut self, other: Self) {
         self.repository |= other.repository;
         self.every_checkout |= other.every_checkout;
         self.current |= other.current;
+        self.walk |= other.walk;
+        self.paths.extend(other.paths);
         self.checkouts.extend(other.checkouts);
     }
 }
@@ -78,8 +89,17 @@ impl WatchedWorktree {
             return Ok(RepositoryWatchImpact::everything());
         }
         match self.is_unignored_or_indexed(relative) {
+            Ok(false) if self.is_live_rule_file(relative)? => {
+                Ok(RepositoryWatchImpact { walk: true, ..self.touched() })
+            }
             Ok(false) => Ok(RepositoryWatchImpact::default()),
-            Ok(true) => Ok(self.touched()),
+            Ok(true) => {
+                let mut impact = self.touched();
+                if self.current {
+                    impact.paths.insert(relative.to_path_buf());
+                }
+                Ok(impact)
+            }
             Err(Error::Git { .. }) => Ok(RepositoryWatchImpact::everything()),
             Err(error) => Err(error),
         }
@@ -90,6 +110,21 @@ impl WatchedWorktree {
             current: self.current,
             checkouts: BTreeSet::from([self.root.clone()]),
             ..RepositoryWatchImpact::default()
+        }
+    }
+
+    fn is_live_rule_file(&self, relative: &Path) -> Result<bool, Error> {
+        let file = relative.file_name().and_then(OsStr::to_str);
+        if !file.is_some_and(|file| RULE_FILES.contains(&file)) {
+            return Ok(false);
+        }
+        match relative.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+            Some(parent) => self
+                .repository
+                .status_should_ignore(parent)
+                .map(|ignored| !ignored)
+                .map_err(|error| git_err(OPERATION, error)),
+            None => Ok(true),
         }
     }
 
@@ -188,7 +223,7 @@ impl RepositoryWatchRelevance {
         if let (Some(worktree), Some(entry)) = (owner, entry_of(&WORKTREE_ENTRIES, relative)) {
             let repository = entry != INDEX_ENTRY
                 && (worktree.current || LISTED_WORKTREE_ENTRIES.contains(&entry));
-            return Ok(RepositoryWatchImpact { repository, ..worktree.touched() });
+            return Ok(RepositoryWatchImpact { repository, walk: true, ..worktree.touched() });
         }
         if let Some(root) = owner.and_then(|main| unregistered_checkout(&main.repository, relative))
         {

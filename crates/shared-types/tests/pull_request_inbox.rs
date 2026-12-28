@@ -49,6 +49,7 @@ fn status(bucket: PrInboxBucket, state: PrInboxAccountState) -> PrInboxAccountSt
         bucket: Some(bucket),
         state,
         last_complete_at: Some(1_700_000_200),
+        failed_at: None,
         team_membership: None,
     }
 }

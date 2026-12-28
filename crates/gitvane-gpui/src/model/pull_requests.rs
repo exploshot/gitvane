@@ -211,7 +211,7 @@ impl PullRequestNotice {
 
 fn collect_notices<'a>(
     groups: impl Iterator<Item = &'a DashboardPullRequestGroup>,
-    announced: impl Fn(DashboardPullRequestNotice) -> bool,
+    announced: impl Fn(DashboardPullRequestNotice, Option<i64>) -> bool,
     now: i64,
 ) -> Vec<PullRequestNotice> {
     let mut notices = Vec::new();
@@ -219,15 +219,18 @@ fn collect_notices<'a>(
         let account_notices: Vec<_> = group
             .account_notices
             .iter()
-            .map(|account| (account.notice, account.login.clone(), account.cause.clone()))
+            .map(|account| {
+                let (login, cause) = (account.login.clone(), account.cause.clone());
+                (account.notice, login, cause, account.failed_at)
+            })
             .collect();
         let group_notice = group
             .notice
             .filter(|notice| !account_notices.iter().any(|(existing, ..)| existing == notice))
-            .map(|notice| (notice, None, None));
-        for (notice, login, cause) in
-            group_notice.into_iter().chain(account_notices).filter(|(notice, ..)| {
-                announced(*notice)
+            .map(|notice| (notice, None, None, None));
+        for (notice, login, cause, _) in
+            group_notice.into_iter().chain(account_notices).filter(|(notice, .., failed_at)| {
+                announced(*notice, *failed_at)
                     && !(group.has_more && *notice == DashboardPullRequestNotice::Truncated)
             })
         {
@@ -245,14 +248,27 @@ fn collect_notices<'a>(
     notices
 }
 
+pub fn has_failure_before(pull_requests: &DashboardPullRequests, started_at: i64) -> bool {
+    pull_requests
+        .groups
+        .iter()
+        .flat_map(|group| &group.account_notices)
+        .any(|account| account.failed_at.is_some_and(|at| at < started_at))
+}
+
 pub fn pull_request_notices(
     pull_requests: &DashboardPullRequests,
     sweep_starts: bool,
+    started_at: i64,
 ) -> Vec<PullRequestNotice> {
     let stalled = DashboardPullRequestNotice::Incomplete(DashboardInboxFailure::RefreshStalled);
     collect_notices(
         pull_requests.groups.iter(),
-        |notice| !(notice.is_informational() || sweep_starts && notice == stalled),
+        |notice, failed_at| {
+            !(notice.is_informational()
+                || sweep_starts && notice == stalled
+                || failed_at.is_some_and(|at| at < started_at))
+        },
         epoch_seconds(SystemTime::now()),
     )
 }
@@ -1140,7 +1156,7 @@ impl PullRequestCardState {
             deferred_shown: false,
             team_lines: collect_notices(
                 pull_requests.groups_for(filter),
-                DashboardPullRequestNotice::is_informational,
+                |notice, _| notice.is_informational(),
                 now_seconds,
             )
             .iter()

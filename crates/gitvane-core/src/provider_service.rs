@@ -531,6 +531,11 @@ impl ProviderService {
         Ok(service)
     }
 
+    pub async fn restored_accounts(&self) -> Result<ProviderAccountListing, Error> {
+        drop(self.restore_lock.lock().await);
+        self.accounts().await
+    }
+
     pub async fn accounts(&self) -> Result<ProviderAccountListing, Error> {
         loop {
             let pending = {
@@ -796,7 +801,7 @@ impl ProviderService {
         }
     }
 
-    pub async fn connection(&self, id: &str) -> Result<Arc<Connection>, Error> {
+    pub async fn restored_connection(&self, id: &str) -> Result<Arc<Connection>, Error> {
         self.await_running_restore(id).await;
         self.reread_waiting(Some(id)).await?;
         let connection = {
@@ -807,6 +812,11 @@ impl ProviderService {
                 .cloned()
                 .ok_or_else(|| connection_unavailable_error(&state, id))?
         };
+        Ok(connection)
+    }
+
+    pub async fn connection(&self, id: &str) -> Result<Arc<Connection>, Error> {
+        let connection = self.restored_connection(id).await?;
         {
             let mut verified = connection.verified.lock().await;
             if !*verified {

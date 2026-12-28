@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use gitvane_core::pull_request_sync::SyncProgress;
-use gitvane_core::repository_pull_requests::FIRST_PAGE;
+use gitvane_core::repository_pull_requests::{FIRST_PAGE, candidate_not_visible};
 use gpui::{
     AnyElement, App, AsyncApp, ClipboardItem, Context, Div, Focusable, InteractiveElement,
     KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
@@ -52,6 +52,10 @@ use crate::views::{
 use providers::avatar::AvatarOrigin;
 use workspace_runtime::pull_request_checkout::PULL_REQUEST_HEAD_MOVED;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
+
+const STORED_LIST_UNREAD: &str = "the stored pull requests could not be read";
+const STORED_VIEWERS_UNREAD: &str = "the provider accounts could not be read";
+const STORED_TEAMS_UNREAD: &str = "the stored review teams could not be read";
 
 impl RepositoryView {
     pub(super) fn pull_requests_action(
@@ -425,6 +429,48 @@ impl RepositoryView {
         );
     }
 
+    fn show_stored_pull_requests(
+        &mut self,
+        generation: u64,
+        state: PullRequestStateFilter,
+        cx: &mut Context<Self>,
+    ) {
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let stored = retry_superseded(move || {
+            runtime.stored_repository_pull_requests(path.clone(), state.query_state())
+        });
+        let accounts = self.runtime.provider_accounts();
+        let teams = self.runtime.viewer_teams();
+        let work = async move { Ok((stored.await?, accounts.await, teams.await, now_seconds()?)) };
+        self.spawn_tracked(None, work, cx, move |view, outcome, cx| {
+            let applied = outcome.and_then(|(stored, accounts, teams, now)| {
+                let Some(loaded) =
+                    stored.filter(|_| view.repository_pull_requests.admits(generation))
+                else {
+                    return Ok(false);
+                };
+                match accounts {
+                    Ok(viewers) => view.repository_pull_requests.set_viewers(&viewers.accounts),
+                    Err(error) => tracing::warn!(%error, "{STORED_VIEWERS_UNREAD}"),
+                }
+                match teams {
+                    Ok(stored) => view.repository_pull_requests.set_viewer_teams(stored),
+                    Err(error) => tracing::warn!(%error, "{STORED_TEAMS_UNREAD}"),
+                }
+                view.repository_pull_requests.apply_stored(generation, &loaded, now)
+            });
+            match applied {
+                Ok(true) => {
+                    view.refresh_offline_marks(cx);
+                    cx.notify();
+                }
+                Ok(false) => {}
+                Err(error) => tracing::warn!(%error, "{STORED_LIST_UNREAD}"),
+            }
+        });
+    }
+
     fn spawn_repository_pull_requests_load(
         &mut self,
         generation: u64,
@@ -434,6 +480,9 @@ impl RepositoryView {
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         let state = self.repository_pull_requests.filter().state;
+        if self.repository_pull_requests.body().is_none() {
+            self.show_stored_pull_requests(generation, state, cx);
+        }
         let loading = retry_superseded(move || {
             runtime.repository_pull_requests(path.clone(), state.query_state())
         });
@@ -488,6 +537,12 @@ impl RepositoryView {
             match applied {
                 Err(error) => {
                     if view.repository_pull_requests.fail_load(generation) {
+                        if candidate_not_visible(&error)
+                            && let Err(refused) =
+                                view.repository_pull_requests.deny_access(generation)
+                        {
+                            view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &refused, cx);
+                        }
                         view.preview_host.update(cx, |host, _| host.cancel_request());
                         view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
                     }
@@ -647,7 +702,7 @@ impl RepositoryView {
 
     pub fn open_preview(&mut self, number: u64, cx: &mut Context<Self>) {
         self.preview_host.update(cx, |host, _| host.request(number));
-        if self.pull_requests_untouched() {
+        if self.pull_requests_untouched() || self.repository_pull_requests.first_load_failed() {
             self.load_repository_pull_requests(false, cx);
         }
         self.start_requested_preview(cx);
@@ -1269,7 +1324,7 @@ impl RepositoryView {
             &RepositoryPullRequestsView {
                 repository: self.repository_data(),
                 body: model.body(),
-                syncing: model.syncing(),
+                syncing: model.syncing() || model.confirming(),
                 selected: model.selected_row().map(|row| row.key.as_str()),
                 marked: model.marked(),
                 stacks: model.stacks(),

@@ -106,6 +106,7 @@ fn status(
         bucket,
         state,
         last_complete_at: Some(COMPLETED_AT),
+        failed_at: None,
         team_membership: None,
     }
 }

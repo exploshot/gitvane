@@ -183,7 +183,7 @@ async fn linked_scope(
     environment: &ProviderEnvironment,
     repository: &ProviderRepository,
 ) -> Result<store::PullRequestSyncScope> {
-    let connection = environment.provider().connection(&repository.connection_id).await?;
+    let connection = environment.provider().restored_connection(&repository.connection_id).await?;
     repository_identity(connection.adapter.scope(), repository)?;
     resolve_sync_scope(environment.store(), &connection.adapter, &connection.account, repository)
         .await
@@ -577,19 +577,68 @@ pub async fn load_repository_pull_requests(
         }
         Resolved::Local(None) => Ok(RepositoryPullRequests::Local(Vec::new())),
         Resolved::Connected(mapped, local_path) => {
-            let scope = linked_scope(environment, &mapped.repository).await?;
-            let (page, open_pull_requests) =
-                list_first_page_with_open(environment, scope, state).await?;
-            let local = list_local_beside_linked(local_path).await?;
-            Ok(RepositoryPullRequests::Linked(Box::new(LinkedPullRequests {
-                repository: mapped.repository,
-                stale_remote_url: mapped.stale_remote_url,
-                page,
-                open_pull_requests,
-                local,
-            })))
+            linked_listing(environment, mapped, local_path, state).await
         }
     }
+}
+
+async fn linked_listing(
+    environment: &ProviderEnvironment,
+    mapped: MappedProviderRepository,
+    local_path: Option<PathBuf>,
+    state: Option<PrQueryState>,
+) -> Result<RepositoryPullRequests> {
+    let scope = linked_scope(environment, &mapped.repository).await?;
+    let (page, open_pull_requests) = list_first_page_with_open(environment, scope, state).await?;
+    let local = list_local_beside_linked(local_path).await?;
+    Ok(RepositoryPullRequests::Linked(Box::new(LinkedPullRequests {
+        repository: mapped.repository,
+        stale_remote_url: mapped.stale_remote_url,
+        page,
+        open_pull_requests,
+        local,
+    })))
+}
+
+pub async fn stored_repository_pull_requests(
+    environment: &ProviderEnvironment,
+    source: impl Into<RepositorySource>,
+    state: Option<PrQueryState>,
+) -> Result<Option<RepositoryPullRequests>> {
+    let source = source.into();
+    let resolution = source.forward_link(environment.store()).await?.resolution;
+    let LinkPlan::Connect { repository: linked, linked_remote_id } = plan_link(resolution) else {
+        return Ok(None);
+    };
+    let accounts = environment.provider().restored_accounts().await?;
+    let Some(account) = accounts
+        .accounts
+        .iter()
+        .find(|view| view.provider_account_id == linked.provider_account_id)
+    else {
+        return Ok(None);
+    };
+    let account_id = store::RecordId::parse(&linked.provider_account_id)?;
+    let store = environment.store();
+    let stored = match linked_remote_id {
+        Some(remote_id) => {
+            store.find_provider_repository_by_remote_id(account_id, remote_id).await?
+        }
+        None => store.find_provider_repository_by_full_path(account_id, linked.full_path).await?,
+    };
+    let Some(record) = stored else {
+        return Ok(None);
+    };
+    let connection = environment.provider().restored_connection(&account.connection_id).await?;
+    let mapped = MappedProviderRepository {
+        repository: read_only_repository(
+            &connection.account,
+            record.remote_repository_id,
+            record.full_path,
+        ),
+        stale_remote_url: None,
+    };
+    linked_listing(environment, mapped, source.into_local_path(), state).await.map(Some)
 }
 
 pub async fn load_repository_pull_requests_page(

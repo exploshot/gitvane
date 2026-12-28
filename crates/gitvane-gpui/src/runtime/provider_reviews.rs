@@ -71,6 +71,19 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn stored_repository_pull_requests(
+        &self,
+        path: PathBuf,
+        state: Option<PrQueryState>,
+    ) -> RuntimeFuture<Option<RepositoryPullRequests>> {
+        let providers = self.providers();
+        self.on_session(move |session| async move {
+            let environment = providers?.environment;
+            let source = repository_source(&session, path).await?;
+            stored_repository_pull_requests(&environment, source, state).await
+        })
+    }
+
     pub fn repository_pull_requests_page(
         &self,
         repository: ProviderRepository,

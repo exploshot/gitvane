@@ -322,6 +322,7 @@ pub const STATE_FILTER_COUNT: usize = 4;
 
 pub type StateCounts = [Option<String>; STATE_FILTER_COUNT];
 
+const UNDATED: i64 = 0;
 const NO_COUNT: Option<String> = None;
 
 pub const NO_COUNTS: StateCounts = [NO_COUNT; STATE_FILTER_COUNT];
@@ -425,6 +426,7 @@ pub enum RepositoryPullRequestsBody {
     Notice { line: &'static str, detail: Option<String> },
     Local(Vec<LocalRowView>),
     Linked(LinkedView),
+    Unavailable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -562,6 +564,7 @@ pub struct RepositoryPullRequestsModel {
     offline_owner: Option<(String, String)>,
     gate: LoadGate,
     loading: bool,
+    confirming: bool,
     body: Option<RepositoryPullRequestsBody>,
     repository: Option<ProviderRepository>,
     syncing: bool,
@@ -903,7 +906,7 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn open_count(&self) -> OpenCount {
-        if self.loading {
+        if self.loading && !self.confirming {
             return OpenCount::Loading;
         }
         let Some(RepositoryPullRequestsBody::Linked(active)) = &self.body else {
@@ -1055,6 +1058,14 @@ impl RepositoryPullRequestsModel {
         self.loading
     }
 
+    pub fn confirming(&self) -> bool {
+        self.confirming
+    }
+
+    pub fn first_load_failed(&self) -> bool {
+        matches!(self.body, Some(RepositoryPullRequestsBody::Unavailable))
+    }
+
     pub fn review_for(&self, head_branch: &str, head_oid: &str) -> ReviewLookup {
         let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
             return ReviewLookup::Unavailable;
@@ -1102,8 +1113,15 @@ impl RepositoryPullRequestsModel {
         !self.loading && self.repository.is_none() && self.body.is_some()
     }
 
+    fn clear_unavailable(&mut self) {
+        if matches!(self.body, Some(RepositoryPullRequestsBody::Unavailable)) {
+            self.body = None;
+        }
+    }
+
     pub fn begin_load(&mut self) -> u64 {
-        self.repository = None;
+        self.clear_unavailable();
+        self.confirming = false;
         self.sync_wanted = false;
         self.state_views.clear();
         self.open_backfill = false;
@@ -1122,6 +1140,8 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn begin_reload(&mut self) -> u64 {
+        self.clear_unavailable();
+        self.confirming = false;
         self.open_backfill = false;
         self.sync_wanted = false;
         self.loading = true;
@@ -1250,8 +1270,11 @@ impl RepositoryPullRequestsModel {
         let admitted = self.gate.admits(generation);
         if admitted {
             self.loading = false;
-            if let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body {
-                view.loading = false;
+            self.confirming = false;
+            match &mut self.body {
+                Some(RepositoryPullRequestsBody::Linked(view)) => view.loading = false,
+                Some(_) => {}
+                None => self.body = Some(RepositoryPullRequestsBody::Unavailable),
             }
             self.refresh_counts();
             self.retain_selection();
@@ -1277,6 +1300,28 @@ impl RepositoryPullRequestsModel {
         }
     }
 
+    pub fn apply_stored(
+        &mut self,
+        generation: u64,
+        stored: &RepositoryPullRequests,
+        now_seconds: i64,
+    ) -> Result<bool> {
+        let empty = matches!(self.body, None | Some(RepositoryPullRequestsBody::Unavailable));
+        if !empty || !self.gate.admits(generation) {
+            return Ok(false);
+        }
+        let running = self.loading;
+        self.apply_loaded(generation, stored, now_seconds)?;
+        self.loading = running;
+        self.confirming = running;
+        Ok(true)
+    }
+
+    pub fn deny_access(&mut self, generation: u64) -> Result<()> {
+        let denied = RepositoryPullRequests::NotLinked(NotLinkedReason::UnverifiedCandidate);
+        self.apply_loaded(generation, &denied, UNDATED)
+    }
+
     pub fn apply_loaded(
         &mut self,
         generation: u64,
@@ -1288,6 +1333,7 @@ impl RepositoryPullRequestsModel {
         }
         let held = self.selected_row().cloned();
         self.loading = false;
+        self.confirming = false;
         self.page_failed = false;
         self.sync_wanted = false;
         if !matches!(loaded, RepositoryPullRequests::Linked(_)) {

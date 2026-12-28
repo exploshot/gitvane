@@ -85,6 +85,29 @@ fn a_superseded_load_cannot_overwrite_a_newer_one() {
 }
 
 #[test]
+fn a_row_still_opens_after_a_failed_reload() {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    let reload = model.begin_load();
+    model.fail_load(reload);
+    assert!(model.select(FIRST_KEY).is_some());
+}
+
+#[test]
+fn a_stored_list_after_a_failed_load_waits_for_nothing() {
+    for failed in [false, true] {
+        let mut model = RepositoryPullRequestsModel::default();
+        let generation = model.begin_load();
+        if failed {
+            assert!(model.fail_load(generation));
+        }
+        assert!(model.apply_stored(generation, &linked(false, false), NOW).expect("stored list"));
+        assert_eq!(model.confirming(), !failed);
+        assert_eq!(model.is_loading(), !failed);
+    }
+}
+
+#[test]
 fn a_paged_reload_without_the_selected_row_keeps_the_selection_and_its_detail() {
     let mut model = RepositoryPullRequestsModel::default();
     load(&mut model, &linked(false, false));
@@ -1371,6 +1394,32 @@ fn linked_repository_keeps_local_pull_requests() {
         let row = support::bounds(window, local_pull_request_row_id(0).to_string());
         assert_eq!(row.is_some(), shown);
     }
+}
+
+#[test]
+fn a_failed_first_load_says_so_and_offers_to_try_again() {
+    use gitvane_gpui::element_ids::{REPO_PR_NOTICE_SELECTOR, REPO_PR_RETRY_ID};
+    let mut model = RepositoryPullRequestsModel::default();
+    let generation = model.begin_load();
+    model.fail_load(generation);
+    assert!(matches!(model.body(), Some(RepositoryPullRequestsBody::Unavailable)));
+    let actions = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let recorded = Rc::clone(&actions);
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_component::init);
+    let (_host, window) = cx.add_window_view(move |_, cx| LinkedLocalHost {
+        model,
+        scroll: ScrollHandle::new(),
+        modal_focus: cx.focus_handle(),
+        modal_scroll: ScrollHandle::new(),
+        height: 400.0,
+        actions: recorded,
+    });
+    support::redraw(window);
+    assert!(support::bounds(window, REPO_PR_NOTICE_SELECTOR.into()).is_some());
+    let retry = support::bounds(window, REPO_PR_RETRY_ID.into()).expect("retry");
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    assert_eq!(*actions.borrow(), [gitvane_gpui::model::RepositoryPullRequestsAction::Sync]);
 }
 
 #[test]

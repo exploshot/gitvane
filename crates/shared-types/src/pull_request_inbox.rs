@@ -116,6 +116,8 @@ pub struct PrInboxAccountStatus {
     pub bucket: Option<PrInboxBucket>,
     pub state: PrInboxAccountState,
     pub last_complete_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_at: Option<i64>,
     #[serde(default)]
     pub team_membership: Option<PrTeamMembershipStatus>,
 }

@@ -387,12 +387,16 @@ pub(crate) async fn account_statuses(
                 Some(stored) => (account_state(stored, now)?, stored.last_complete_at),
                 None => (PrInboxAccountState::NeverSynced, None),
             };
+            let failed_at = shown
+                .filter(|_| matches!(state, PrInboxAccountState::Failed { .. }))
+                .map(|stored| stored.last_attempt_at);
             statuses.push(PrInboxAccountStatus {
                 connection_id: account.connection_id.clone(),
                 provider_account_id: Some(account.provider_account_id.as_str().to_string()),
                 bucket: Some(bucket),
                 state,
                 last_complete_at,
+                failed_at,
                 team_membership: team_memberships.get(&account.connection_id).cloned(),
             });
         }
@@ -418,6 +422,7 @@ pub(crate) async fn account_statuses(
                 PrInboxAccountState::ReconnectRequired
             },
             last_complete_at,
+            failed_at: None,
             team_membership: None,
         });
     }

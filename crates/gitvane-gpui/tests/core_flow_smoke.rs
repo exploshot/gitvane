@@ -636,6 +636,7 @@ fn inbox_page(bucket: PrInboxBucket, items: Vec<PrInboxRow>) -> PrInboxPage {
                 bucket: None,
                 state: PrInboxAccountState::Complete,
                 last_complete_at: Some(FIXTURE_TIMESTAMP),
+                failed_at: None,
                 team_membership: None,
             })
             .collect(),

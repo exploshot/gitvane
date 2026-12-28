@@ -120,6 +120,7 @@ async fn rate_limited_inbox_page_is_quiet_and_waits_for_the_reset() {
             reason: PrInboxStaleReason::RateLimited { reset_at: Some(reset_at) },
         },
         last_complete_at: None,
+        failed_at: None,
         team_membership: None,
     };
 

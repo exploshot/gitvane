@@ -2280,6 +2280,7 @@ formatted_id!(verdict_id(prefix: &str, slug: &str) -> SharedString, "{prefix}{sl
 
 pub const REPO_PR_OPEN_ID: &str = "repo-pr-open";
 pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
+pub const REPO_PR_RETRY_ID: &str = "repo-pr-retry";
 pub const REPO_PR_SEARCH_ID: &str = "repo-pr-search";
 pub const REPO_PR_QUERY_SUGGESTIONS_ID: &str = "repo-pr-query-suggestions";
 pub const REPO_PR_QUERY_SUGGESTION_ROWS_ID: &str = "repo-pr-query-suggestion-rows";

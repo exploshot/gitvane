@@ -38,6 +38,7 @@ pub const REPO_PR_NOT_LINKED_SIGN_IN: &str =
     "Sign in again to the provider account for this repository to see its pull requests.";
 pub const REPO_PR_NOT_LINKED_CREDENTIAL_STORE: &str = "The system credential store is unavailable. Unlock it or restart it to see this repository’s pull requests.";
 pub const REPO_PR_LOAD_FAILED: &str = "Could not load repository pull requests";
+pub const REPO_PR_RETRY: &str = "Try again";
 pub const REPO_PR_SYNC_FAILED: &str = "Could not sync repository pull requests";
 pub const REPO_PR_CI_FAILED: &str = "Could not load CI trends";
 pub const JOB_LOADING_REPO_PRS: &str = "Loading repository pull requests";

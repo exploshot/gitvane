@@ -42,6 +42,7 @@ fn group(
             login: Some(LOGIN.to_owned()),
             notice: DashboardPullRequestNotice::Reconnect,
             cause: None,
+            failed_at: None,
         }],
     }
 }
@@ -178,6 +179,7 @@ fn a_single_failure_cause_produces_one_notice_not_two() {
         login: Some(LOGIN.to_owned()),
         notice: failure,
         cause: None,
+        failed_at: None,
     }];
     let source = DashboardPullRequests {
         counts: DashboardPullRequestCounts::default(),
@@ -190,10 +192,10 @@ fn a_single_failure_cause_produces_one_notice_not_two() {
         complete_since: None,
         hidden_by_filter: HiddenByFilter::NotFiltered,
     };
-    let notices = pull_request_notices(&source, false);
+    let notices = pull_request_notices(&source, false, 0);
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].login.as_deref(), Some(LOGIN));
-    assert!(pull_request_notices(&source, true).is_empty());
+    assert!(pull_request_notices(&source, true, 0).is_empty());
 }
 
 fn authored_card(rows: Vec<DashboardPullRequestRow>) -> PullRequestCardState {
@@ -277,4 +279,34 @@ fn draft_dashboard_row_uses_the_muted_state_icon() {
     let state = view.detail.state.as_ref().expect("state");
     let (_, color) = pull_request_state_visual(state, view.detail.draft);
     assert_eq!(color, theme::palette().text_muted);
+}
+
+#[test]
+fn a_failure_stored_before_this_start_is_not_announced_until_it_happens_again() {
+    const STARTED_AT: i64 = 1_000;
+    let failure = DashboardPullRequestNotice::Incomplete(DashboardInboxFailure::InvalidPage);
+    let loaded = |failed_at| {
+        let mut review = group(PrInboxBucket::ReviewRequested, Some(failure));
+        review.account_notices = vec![DashboardAccountNotice {
+            connection_id: CONNECTION.to_owned(),
+            login: Some(LOGIN.to_owned()),
+            notice: failure,
+            cause: None,
+            failed_at: Some(failed_at),
+        }];
+        DashboardPullRequests {
+            counts: DashboardPullRequestCounts::default(),
+            state_counts: PrInboxStateCounts::default(),
+            groups: vec![review],
+            account_identities: HashMap::new(),
+            shows_account_login: true,
+            accounts_exist: true,
+            needs_initial_sweep: false,
+            complete_since: None,
+            hidden_by_filter: HiddenByFilter::NotFiltered,
+        }
+    };
+
+    assert!(pull_request_notices(&loaded(STARTED_AT - 1), false, STARTED_AT).is_empty());
+    assert_eq!(pull_request_notices(&loaded(STARTED_AT), false, STARTED_AT).len(), 1);
 }

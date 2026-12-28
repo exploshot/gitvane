@@ -18,7 +18,7 @@ use crate::element_ids::{
     PR_BROWSER_LIST_ID, REPO_PR_CLEAR_FILTERS_ID, REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID,
     REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID,
     REPO_PR_LOCAL_OPEN_ID, REPO_PR_LOCAL_SCROLL_ID, REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID,
-    REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_SHOW_ALL_STATES_ID,
+    REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_RETRY_ID, REPO_PR_SHOW_ALL_STATES_ID,
     REPO_PR_SHOW_OPEN_ONLY_ID, REPO_PR_SYNC_ID, local_pull_request_row_id,
 };
 use crate::model::{
@@ -386,6 +386,17 @@ fn unloaded() -> Div {
     layout::column(layout::COMPACT).child(skeleton_rows(theme::PR_SKELETON_ROWS))
 }
 
+fn unavailable(on_action: &RepositoryPullRequestsHandler) -> Div {
+    empty_state(copy::REPO_PR_LOAD_FAILED, None, REPO_PR_NOTICE_SELECTOR).child(div().child(
+        button(
+            ButtonKind::Secondary,
+            REPO_PR_RETRY_ID,
+            copy::REPO_PR_RETRY,
+            press(action_click(on_action, RepositoryPullRequestsAction::Sync)),
+        ),
+    ))
+}
+
 fn body_content(
     body: &RepositoryPullRequestsBody,
     view: &RepositoryPullRequestsView<'_>,
@@ -395,6 +406,7 @@ fn body_content(
         RepositoryPullRequestsBody::Notice { line, detail } => div()
             .child(empty_state(*line, None, REPO_PR_NOTICE_SELECTOR))
             .children(detail.clone().map(|detail| muted_text(SharedString::from(detail)))),
+        RepositoryPullRequestsBody::Unavailable => unavailable(on_action),
         RepositoryPullRequestsBody::Local(rows) => local_list(rows, on_action).flex_1(),
         RepositoryPullRequestsBody::Linked(linked_view) => linked(linked_view, view, on_action),
     }

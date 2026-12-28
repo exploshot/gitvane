@@ -638,10 +638,10 @@ pub use pull_requests::{
     PullRequestBarAction, PullRequestCardState, PullRequestCardView, PullRequestGroupView,
     PullRequestHead, PullRequestNotice, PullRequestRowDetail, PullRequestRowView,
     RepositoryOfflineMarks, ReviewSummary, ReviewerView, RowChange, RowCi, StackKey, StackLeads,
-    ViewerSignals, ci_status_kind, collapse_stacks, filter_label, is_browsable, notice_text,
-    open_offline_synced_at, provider_failure_detail, pull_request_notices, row_has_outbox,
-    row_offline_texts, row_review_pending, stack_lead_of, state_pill, sync_failure_detail,
-    sync_failure_reason, updated_ago,
+    ViewerSignals, ci_status_kind, collapse_stacks, filter_label, has_failure_before, is_browsable,
+    notice_text, open_offline_synced_at, provider_failure_detail, pull_request_notices,
+    row_has_outbox, row_offline_texts, row_review_pending, stack_lead_of, state_pill,
+    sync_failure_detail, sync_failure_reason, updated_ago,
 };
 pub use queue::{
     PullRequestSummaryState, QueueGroup, QueueItem, QueueKind, QueueTarget, SourceState,

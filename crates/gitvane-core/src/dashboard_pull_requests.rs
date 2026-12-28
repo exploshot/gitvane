@@ -135,6 +135,7 @@ pub struct DashboardAccountNotice {
     pub login: Option<String>,
     pub notice: DashboardPullRequestNotice,
     pub cause: Option<String>,
+    pub failed_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -648,6 +649,7 @@ fn build_group(
                 connection_id: status.connection_id.clone(),
                 login: directory.login(&status.connection_id),
                 notice,
+                failed_at: status.failed_at,
                 cause: match &status.state {
                     PrInboxAccountState::Failed { reason: PrInboxStaleReason::Provider(cause) } => {
                         Some(cause.message.clone())

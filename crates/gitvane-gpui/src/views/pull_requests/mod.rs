@@ -51,8 +51,9 @@ use crate::model::{
     QuestionAction, QueueItem, Rect, RepositoryAction, RepositoryOfflineMarks,
     RepositoryPullRequestsAction, ReviewTarget, ReviewVerdict, ReviewerPool, SavedPullRequests,
     SourceState, SplitDrag, SplitLayout, SplitSide, StackKey, check_items, cursor_target,
-    escape_step, filter_chips, has_review_targets, local_pull_request_count, pull_request_notices,
-    review_targets, row_has_outbox, stack_lead_of, sync_failure_detail, unix_millis,
+    escape_step, filter_chips, has_failure_before, has_review_targets, local_pull_request_count,
+    pull_request_notices, review_targets, row_has_outbox, stack_lead_of, sync_failure_detail,
+    unix_millis,
 };
 use crate::molecules::{IssueClick, IssueOpen};
 use crate::organisms::{
@@ -185,6 +186,7 @@ pub struct PullRequestPanel {
     loading_more: bool,
     sweep_pending: bool,
     announced_notices: Vec<MessageKey>,
+    started_at: i64,
     multiplan: MultiplanTab,
     local_selected: bool,
     local_groups: Vec<LocalPullRequestGroup>,
@@ -296,6 +298,7 @@ impl PullRequestPanel {
             loading_more: false,
             sweep_pending: false,
             announced_notices: Vec::new(),
+            started_at: crate::model::times::epoch_seconds(std::time::SystemTime::now()),
             multiplan: MultiplanTab::default(),
             local_selected: false,
             local_groups: Vec::new(),
@@ -672,7 +675,8 @@ impl PullRequestPanel {
         match outcome {
             Ok((loaded, now, checks)) => {
                 self.check_queue = checks;
-                let needs_sweep = sweep_requested && loaded.needs_initial_sweep;
+                let needs_sweep = sweep_requested
+                    && (loaded.needs_initial_sweep || has_failure_before(&loaded, self.started_at));
                 self.apply(loaded, now, needs_sweep, cx);
                 needs_sweep
             }
@@ -708,7 +712,7 @@ impl PullRequestPanel {
             HiddenByFilter::NotFiltered | HiddenByFilter::Count(_) => None,
         };
         let current: Vec<(MessageKey, PullRequestNotice)> =
-            pull_request_notices(&loaded, sweep_starts)
+            pull_request_notices(&loaded, sweep_starts, self.started_at)
                 .into_iter()
                 .map(|notice| (notice_key(&notice), notice))
                 .collect();

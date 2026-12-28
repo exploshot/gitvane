@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Div, ElementId, Hsla, Keystroke, ScrollHandle, SharedString, Window, div, px,
-    rgb,
+    rems, rgb,
 };
 
 use super::explained_title::{explained_heading, explained_title};
@@ -60,7 +60,7 @@ pub fn settings_row_frame(
         .gap_x_4()
         .gap_y_2()
         .py_3()
-        .min_h_14()
+        .min_h(rems(theme::SETTINGS_ROW_MIN_HEIGHT_REMS))
         .child(
             v_flex()
                 .flex_grow(theme::SETTINGS_ROW_DETAIL_GROW)

@@ -1259,6 +1259,7 @@ pub const FETCH_AGE_WIDTH_PX: f32 = 240.0;
 pub const SETTINGS_CONTROL_WIDTH_PX: f32 = 320.0;
 pub const SETTINGS_ROW_DETAIL_GROW: f32 = 1.0;
 pub const SETTINGS_ROW_DETAIL_BASIS_PX: f32 = 220.0;
+pub const SETTINGS_ROW_MIN_HEIGHT_REMS: f32 = 3.5;
 pub const SETTINGS_VALUE_LABEL_WIDTH_PX: f32 = 180.0;
 pub const QR_SIDE_PX: f32 = 360.0;
 pub const QR_LIGHT: u32 = 0xffffff;

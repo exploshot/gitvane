@@ -184,7 +184,7 @@ fn search_text() -> &'static [String] {
                 [
                     text.label,
                     descriptor.id.key(),
-                    copy::setting_about(descriptor.id)[0],
+                    &copy::setting_about(descriptor.id).join(SEARCH_FIELD_SEPARATOR),
                     text.keywords,
                     text.section,
                     copy::category_label(descriptor.category),
@@ -208,7 +208,8 @@ fn matching_descriptors(scope: SettingScope, query: &str) -> Vec<&'static Settin
 
 fn signing_matches(row: &SigningRow, needle: &str) -> bool {
     let key = row.key.config_key();
-    [copy::signing_label(row.key), copy::signing_description(row.key), key]
+    let about = copy::signing_about(row.key).join(SEARCH_FIELD_SEPARATOR);
+    [copy::signing_label(row.key), &about, key]
         .join(SEARCH_FIELD_SEPARATOR)
         .to_lowercase()
         .contains(needle)
@@ -367,10 +368,13 @@ impl SettingsModel {
             .into_iter()
             .filter(|page| {
                 page.in_scope(self.scope)
-                    && [copy::page_label(*page), copy::page_description(*page)]
-                        .join(SEARCH_FIELD_SEPARATOR)
-                        .to_lowercase()
-                        .contains(&needle)
+                    && [
+                        copy::page_label(*page),
+                        &copy::page_about(*page).join(SEARCH_FIELD_SEPARATOR),
+                    ]
+                    .join(SEARCH_FIELD_SEPARATOR)
+                    .to_lowercase()
+                    .contains(&needle)
             })
             .collect();
         SettingsPage { categories, pages, selected, hits, rows, signing }

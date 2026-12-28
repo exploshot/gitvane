@@ -100,10 +100,7 @@ pub struct CompareResult {
 }
 
 impl CompareResult {
-    pub fn new(
-        diff: DependencyInventoryDiff,
-        profile: &impl Fn(&DependencyIdentity) -> Option<DeltaProfile>,
-    ) -> Self {
+    pub fn new(diff: DependencyInventoryDiff) -> Self {
         let mut result = Self {
             partial: diff.comparison.incomplete.is_some(),
             incomparable: diff.comparison.incomparable.len(),
@@ -121,7 +118,7 @@ impl CompareResult {
                 })
                 .collect(),
         };
-        result.order(profile);
+        result.deltas.sort_by(|a, b| a.delta.identity.name.cmp(&b.delta.identity.name));
         result
     }
 
@@ -131,13 +128,6 @@ impl CompareResult {
         manifests.sort();
         manifests.dedup();
         manifests
-    }
-
-    pub fn order(&mut self, profile: &impl Fn(&DependencyIdentity) -> Option<DeltaProfile>) {
-        self.deltas.sort_by_cached_key(|entry| {
-            let identity = &entry.delta.identity;
-            (risk_of(profile(identity)), identity.name.clone())
-        });
     }
 }
 

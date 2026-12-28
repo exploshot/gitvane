@@ -753,6 +753,7 @@ fn inventory_of(
         && let Some(cached) =
             store::get_dependency_inventory(engine, repository_id, &identity, oid, ecosystems)?
     {
+        store::put_dependency_inventory(engine, repository_id, &identity, ecosystems, &cached)?;
         return Ok(cached);
     }
     let (documents, read_truncated) = read_documents(&reader, listing.paths)?;

@@ -223,6 +223,7 @@ pub(super) enum Line {
 fn risk_lines(
     rows: impl Iterator<Item = (usize, RiskGroup)>,
     toggles: &BTreeSet<RiskGroup>,
+    fold_quiet: bool,
 ) -> Vec<Line> {
     let mut groups: Vec<(RiskGroup, Vec<usize>)> = Vec::new();
     for (key, risk) in rows {
@@ -231,7 +232,7 @@ fn risk_lines(
             _ => groups.push((risk, vec![key])),
         }
     }
-    let several = groups.len() > 1;
+    let several = fold_quiet && groups.len() > 1;
     let mut lines = Vec::new();
     for (group, keys) in groups {
         let quiet = several && matches!(group, RiskGroup::UpToDate | RiskGroup::Unassessed);
@@ -1621,7 +1622,7 @@ pub struct DependencyInventoryRowView {
     pub advisories: usize,
     pub severity: Option<SeverityBand>,
     pub stay_allowed: bool,
-    pub policy_actions: Vec<(PolicyKind, String)>,
+    pub policy_actions: Option<[String; 3]>,
     pub status: DependencyStatus,
     pub advisories_unchecked: bool,
     pub status_unreported: bool,
@@ -1775,15 +1776,10 @@ fn advisory_link(finding: &AdvisoryFinding) -> Option<AdvisoryLink> {
     Some(AdvisoryLink { address: url.into(), host })
 }
 
-fn policy_actions(current: &str, facts: &NodeFacts) -> Vec<(PolicyKind, String)> {
-    if let (Some(_), Some(latest)) = (facts.update(), facts.latest()) {
-        let named = |kind| (kind, copy::dependency_policy_action(kind, current, latest));
-        return POLICY_KINDS.map(named).to_vec();
-    }
-    if facts.findings.is_empty() {
-        return Vec::new();
-    }
-    vec![(PolicyKind::Defer, copy::DEPENDENCY_POLICY_KIND_WAIVER.to_owned())]
+fn policy_actions(state: &InventoryState, current: &str, facts: &NodeFacts) -> Option<[String; 3]> {
+    facts.update().filter(|_| !state.stored)?;
+    let latest = facts.latest()?;
+    Some(POLICY_KINDS.map(|kind| copy::dependency_policy_action(kind, current, latest)))
 }
 
 fn inventory_row_view(
@@ -1817,7 +1813,7 @@ fn inventory_row_view(
         advisories: facts.findings.len(),
         severity: facts.severity,
         stay_allowed: matches!(facts.update(), Some(UpdateKind::Major)),
-        policy_actions: policy_actions(&node.resolved_version, facts),
+        policy_actions: policy_actions(state, &node.resolved_version, facts),
         status: if pending {
             status_badge(copy::DEPENDENCY_FACET_SYNCING, BadgeTone::Neutral, IconName::Clock)
         } else {
@@ -2011,10 +2007,12 @@ impl DependencyInsightsModel {
     }
 
     fn delta_lines(&self, result: &CompareResult, filter: &DeltaFilter) -> Vec<Line> {
+        let mut rows: Vec<_> = filter.risks(result).collect();
+        rows.sort_by_key(|&(_, risk)| risk);
         if self.inventory.flat {
-            return filter.keys(result).into_iter().map(Line::Row).collect();
+            return rows.into_iter().map(|(key, _)| Line::Row(key)).collect();
         }
-        risk_lines(filter.risks(result), &self.inventory.group_toggles)
+        risk_lines(rows.into_iter(), &self.inventory.group_toggles, false)
     }
 
     pub fn step_delta(&mut self, step: DependencyStep) -> Option<usize> {
@@ -2116,21 +2114,6 @@ impl DependencyInsightsModel {
 
     pub fn toggle_group_by_risk(&mut self) {
         self.inventory.flat = !self.inventory.flat;
-    }
-
-    fn reorder_compare(&mut self) {
-        let state = &mut self.inventory;
-        let CompareLoad::Ready(result) = &mut state.compare_load else {
-            return;
-        };
-        let selected = state
-            .compare_selected
-            .and_then(|key| result.deltas.get(key))
-            .map(|entry| entry.delta.clone());
-        let load = &state.load;
-        result.order(&|identity| head_profile(load, identity));
-        state.compare_selected =
-            selected.and_then(|delta| result.deltas.iter().position(|entry| entry.delta == delta));
     }
 
     pub fn sort_by(&mut self, column: DependencyColumn) {
@@ -2253,7 +2236,8 @@ impl DependencyInsightsModel {
         if !grouped {
             return rows.into_iter().map(|(key, ..)| Line::Row(key)).collect();
         }
-        risk_lines(rows.into_iter().map(|(key, _, facts)| (key, facts.risk)), &state.group_toggles)
+        let ranked = rows.into_iter().map(|(key, _, facts)| (key, facts.risk));
+        risk_lines(ranked, &state.group_toggles, true)
     }
 
     pub fn toggle_compare(&mut self) -> Option<DependencySelection> {
@@ -2266,6 +2250,7 @@ impl DependencyInsightsModel {
         state.compare_selected = None;
         state.ref_menu = None;
         state.facets.clear();
+        state.group_toggles.clear();
         state.sort = DependencySort::default();
         let key = if leaving { self.visible_package_key(restored) } else { None };
         key.and_then(|key| self.select_package(key))
@@ -2426,7 +2411,7 @@ impl DependencyInsightsModel {
     }
 
     pub fn list_inventory(&mut self, listed: MatchedInventory) {
-        if matches!(self.inventory.load, InventoryLoad::Ready(_)) {
+        if matches!(self.inventory.load, InventoryLoad::Ready(_)) && !self.inventory.stored {
             self.inventory.listed = Some(listed);
         } else {
             self.show_inventory(listed, false);
@@ -2456,7 +2441,6 @@ impl DependencyInsightsModel {
 
     fn finish_matching(&mut self) -> Option<Vec<String>> {
         self.inventory.matching = false;
-        self.reorder_compare();
         self.inventory
             .explore
             .take_pending_tree()
@@ -2574,7 +2558,6 @@ impl DependencyInsightsModel {
     }
 
     pub fn republish_statuses(&mut self) -> Option<Vec<String>> {
-        self.reorder_compare();
         let tree = self.inventory.explore.tree()?;
         let resolved = tree
             .nodes
@@ -2618,9 +2601,7 @@ impl DependencyInsightsModel {
     pub fn apply_compare(&mut self, generation: u64, outcome: DependencyCompareOutcome) {
         let load = match outcome {
             DependencyCompareOutcome::Ready(diff) => {
-                let load = &self.inventory.load;
-                let profile = |identity: &DependencyIdentity| head_profile(load, identity);
-                CompareLoad::Ready(Box::new(CompareResult::new(*diff, &profile)))
+                CompareLoad::Ready(Box::new(CompareResult::new(*diff)))
             }
             DependencyCompareOutcome::Unavailable(reason) => CompareLoad::Unavailable(reason),
         };
@@ -2768,15 +2749,11 @@ impl DependencyInsightsModel {
 
     fn policy_target(&self) -> Option<PolicyTarget<'_>> {
         let (node, facts) = self.selected_node()?;
-        let latest = match facts.update() {
-            Some(_) => facts.latest()?,
-            None => &node.resolved_version,
-        };
         Some(PolicyTarget {
             identity: &node.identity,
             manifest: &node.manifest,
             current: &node.resolved_version,
-            latest,
+            latest: facts.latest()?,
             advisories: &facts.findings,
         })
     }
@@ -2861,13 +2838,6 @@ impl DependencyInsightsModel {
         if !state.manifests_open {
             manifests.truncate(MANIFEST_PREVIEW_COUNT);
         }
-        let actions = policy_actions(&node.resolved_version, facts);
-        let form_kinds = match facts.update() {
-            Some(_) => POLICY_KINDS
-                .map(|kind| (kind, copy::dependency_policy_kind_label(kind).to_owned()))
-                .to_vec(),
-            None => actions.clone(),
-        };
         Some(PackageFactsView {
             hidden_manifests: total - manifests.len(),
             manifests,
@@ -2877,12 +2847,12 @@ impl DependencyInsightsModel {
             cards,
             timeline,
             changelog,
-            actions,
+            actions: policy_actions(state, &node.resolved_version, facts),
             stay_enabled,
             form: state
                 .form
                 .as_ref()
-                .map(|form| form.view(&facts.findings, form_kinds, stay_enabled, state.today)),
+                .map(|form| form.view(&facts.findings, stay_enabled, state.today)),
             explore: explore_view(state, node, facts),
         })
     }

@@ -62,12 +62,13 @@ pub fn latest_dependency_inventory(
         .scan_prefix(&DEPENDENCY_INVENTORY, &repository)?
         .into_iter()
         .filter(|(key, _)| key.as_bytes().ends_with(shape))
-        .map(|(_, record)| {
-            let read = decode(&record.value)?;
-            Ok(((read.inventory.revision_oid == commit_oid, record.version), read))
-        })
+        .map(|(_, record)| Ok((record.version, decode(&record.value)?)))
         .collect::<Result<Vec<_>>>()?;
-    Ok(reads.into_iter().max_by_key(|(rank, _)| *rank).map(|(_, read)| read))
+    Ok(reads
+        .into_iter()
+        .filter(|(_, read)| read.inventory.revision_oid == commit_oid)
+        .max_by_key(|(version, _)| *version)
+        .map(|(_, read)| read))
 }
 
 pub fn put_dependency_inventory(

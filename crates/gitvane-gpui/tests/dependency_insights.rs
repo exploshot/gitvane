@@ -31,7 +31,7 @@ use shared_types::{
     DependencyIdentity, DependencyInsight, DependencyInsightStatus, DependencyInventory,
     DependencyInventoryDiff, DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode,
     DependencyRelation, DependencyTreeNode, DependencyTreeView, Ecosystem, PackageSource,
-    PolicyKind, ReleaseAvailability, ResolutionState, ResolvedVersion, SourceSpan,
+    ReleaseAvailability, ResolutionState, ResolvedVersion, SourceSpan,
 };
 
 const HEAD: &str = "abc";
@@ -194,24 +194,6 @@ fn matched_insight(
         releases: ReleaseAvailability::default(),
         provenance: AdvisoryProvenance::default(),
         status,
-    }
-}
-
-fn advisory() -> AdvisoryFinding {
-    AdvisoryFinding {
-        identifier: AdvisoryIdentifier::canonical("RUSTSEC-1", Vec::new()),
-        affected_ranges: Vec::new(),
-        affected_versions: Vec::new(),
-        fixed_versions: vec!["2.1.0".to_owned(), "3.0.0".to_owned(), "2.1.0".to_owned()],
-        severity: AdvisorySeverity::Unavailable,
-        summary: "unsafe\u{202e} advisory\0".to_owned(),
-        links: vec![
-            "http://example.com/RUSTSEC-1".to_owned(),
-            "https://RUSTSEC-1@evil.example/x".to_owned(),
-            "https://example.com/RUSTSEC-1".to_owned(),
-        ],
-        source_licence: String::new(),
-        withdrawn: false,
     }
 }
 
@@ -672,7 +654,21 @@ fn a_shared_package_names_every_manifest_and_offers_only_a_secure_advisory_link(
     };
     let mut vulnerable =
         matched_insight(identity.clone(), "2.0.0", DependencyInsightStatus::Vulnerable);
-    vulnerable.findings = vec![advisory()];
+    vulnerable.findings = vec![AdvisoryFinding {
+        identifier: AdvisoryIdentifier::canonical("RUSTSEC-1", Vec::new()),
+        affected_ranges: Vec::new(),
+        affected_versions: Vec::new(),
+        fixed_versions: vec!["2.1.0".to_owned(), "3.0.0".to_owned(), "2.1.0".to_owned()],
+        severity: AdvisorySeverity::Unavailable,
+        summary: "unsafe\u{202e} advisory\0".to_owned(),
+        links: vec![
+            "http://example.com/RUSTSEC-1".to_owned(),
+            "https://RUSTSEC-1@evil.example/x".to_owned(),
+            "https://example.com/RUSTSEC-1".to_owned(),
+        ],
+        source_licence: String::new(),
+        withdrawn: false,
+    }];
     let mut model = DependencyInsightsModel::default();
     let load = model.begin_inventory();
     let _ = model.apply_inventory(
@@ -1115,7 +1111,7 @@ fn vulnerable_cooldown_bypassed_row() -> DependencyInventoryRowView {
         advisories: 0,
         severity: None,
         stay_allowed: true,
-        policy_actions: Vec::new(),
+        policy_actions: None,
         status: DependencyStatus {
             text: copy::DEPENDENCY_FILTER_VULNERABLE,
             label: copy::DEPENDENCY_FILTER_VULNERABLE,
@@ -1176,7 +1172,7 @@ fn minimal_package_facts(why: Vec<String>) -> PackageFactsView {
         cards: Vec::new(),
         timeline: Vec::new(),
         changelog: Vec::new(),
-        actions: Vec::new(),
+        actions: None,
         stay_enabled: false,
         form: None,
         explore: ExploreView::default(),
@@ -1334,7 +1330,7 @@ fn policy_actions_name_the_versions_and_skip_current_packages() {
     };
     let _ = model
         .apply_releases(load.generation, evaluated(UpdateStatus::UpToDate, RiskGroup::MinorBehind));
-    assert!(actions(&model)[0].is_empty());
+    assert_eq!(actions(&model), [None]);
     let ReleaseFetch::Fetched(mut newer) =
         evaluated(UpdateStatus::Outdated { lapsed: None }, RiskGroup::MinorBehind)
     else {
@@ -1342,28 +1338,62 @@ fn policy_actions_name_the_versions_and_skip_current_packages() {
     };
     newer.rows[0].update = Some(UpdateKind::Minor);
     let _ = model.apply_releases(load.generation, ReleaseFetch::Fetched(newer));
-    let named = |kind, label: &str| (kind, label.to_owned());
     assert_eq!(
         actions(&model),
-        [vec![
-            named(PolicyKind::Defer, "Defer 2.1.0 for…"),
-            named(PolicyKind::Skip, "Skip 2.1.0"),
-            named(PolicyKind::Stay, "Stay on 2.x"),
-        ]]
+        [Some(["Defer 2.1.0 for…", "Skip 2.1.0", "Stay on 2.x"].map(str::to_owned))]
     );
-    let mut exposed = clear_inventory();
-    let DependencyInventoryOutcome::Ready(read) = &mut exposed.outcome else {
+}
+
+#[test]
+fn compare_draws_each_risk_group_once_before_releases_arrive() {
+    let delta = |name: &str| DependencyDelta {
+        identity: DependencyIdentity { name: name.to_owned(), ..root_identity() },
+        section: None,
+        from: Some("1.0.0".to_owned()),
+        to: Some("2.0.0".to_owned()),
+        introduced: Vec::new(),
+        fixed: Vec::new(),
+    };
+    let mut model = DependencyInsightsModel::default();
+    let _ = model.toggle_compare();
+    model.set_ref_menu(Some((RefSide::Base, vec!["main".to_owned()])));
+    model.pick_ref(0).expect("base ref");
+    let compare = model.begin_compare().expect("compare load");
+    model.apply_compare(
+        compare.generation,
+        DependencyCompareOutcome::Ready(Box::new(DependencyInventoryDiff {
+            comparison: DependencyComparison {
+                base_provenance: Vec::new(),
+                head_provenance: Vec::new(),
+                introduced: Vec::new(),
+                fixed: Vec::new(),
+                unchanged: Vec::new(),
+                added: Vec::new(),
+                removed: Vec::new(),
+                incomparable: Vec::new(),
+                incomplete: None,
+            },
+            changed: vec![delta("a-gone"), delta(&root_identity().name), delta("z-gone")],
+        })),
+    );
+    let mut inventory = clear_inventory();
+    let DependencyInventoryOutcome::Ready(read) = &mut inventory.outcome else {
         panic!("a listed inventory is ready");
     };
-    read.direct[0].findings = vec![advisory()];
-    let reload = model.begin_inventory();
-    let _ = model.apply_inventory(reload.generation, exposed);
-    let _ = model.apply_releases(
-        reload.generation,
-        evaluated(UpdateStatus::UpToDate, RiskGroup::MinorBehind),
-    );
-    assert_eq!(
-        actions(&model),
-        [vec![named(PolicyKind::Defer, copy::DEPENDENCY_POLICY_KIND_WAIVER)]]
-    );
+    read.direct[0].status = DependencyInsightStatus::Vulnerable;
+    let load = model.begin_inventory();
+    let _ = model.apply_inventory(load.generation, inventory);
+    let DependencyInventoryBody::Delta { lines, .. } = model.inventory_view(|total| 0..total).body
+    else {
+        panic!("compare rows");
+    };
+    let groups: Vec<_> = lines
+        .iter()
+        .filter_map(|line| match line {
+            DependencyLineView::Group(group) => Some(group.group),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(groups, [RiskGroup::Vulnerable, RiskGroup::Unassessed]);
+    assert_eq!(lines.len(), groups.len() + 3);
 }

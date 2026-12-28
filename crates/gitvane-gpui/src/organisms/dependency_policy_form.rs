@@ -16,8 +16,8 @@ use crate::element_ids::{
     dependency_policy_days_id, dependency_policy_kind_id, dependency_policy_scope_id,
 };
 use crate::model::{
-    DependencyAction, POLICY_DAYS_STEP, POLICY_DURATIONS, POLICY_MIN_DAYS, POLICY_SCOPES,
-    PolicyField, PolicyFormView,
+    DependencyAction, POLICY_DAYS_STEP, POLICY_DURATIONS, POLICY_KINDS, POLICY_MIN_DAYS,
+    POLICY_SCOPES, PolicyField, PolicyFormView,
 };
 use crate::molecules::{Segment, focus_segment, segmented_control};
 use crate::theme::{self, ThemeStyle};
@@ -40,19 +40,20 @@ fn scope_label(scope: PolicyScope) -> &'static str {
 pub(super) fn kind_segments(
     selected: Option<PolicyKind>,
     stay_enabled: bool,
-    kinds: &[(PolicyKind, String)],
+    labels: [String; 3],
     focus: FocusWire<'_>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Vec<Segment> {
-    kinds
+    POLICY_KINDS
         .iter()
+        .zip(labels)
         .enumerate()
         .map(|(index, (kind, label))| {
             let enabled = *kind != PolicyKind::Stay || stay_enabled;
             focus_segment(
                 focus,
                 dependency_policy_kind_id(index),
-                label.clone(),
+                label,
                 selected == Some(*kind),
                 action_press_if(enabled, on_action, DependencyAction::OpenPolicyForm(*kind)),
             )
@@ -192,7 +193,7 @@ pub fn dependency_policy_form(
         .child(segmented_control(kind_segments(
             Some(draft.kind),
             form.stay_enabled,
-            &form.kinds,
+            POLICY_KINDS.map(|kind| copy::dependency_policy_kind_label(kind).to_owned()),
             focus,
             on_action,
         )))

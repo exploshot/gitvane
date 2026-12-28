@@ -20,7 +20,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     DependencyAction, DependencyColumn, DependencyDeltaRowView, DependencyGroupView,
-    DependencyInventoryRowView, DependencySort, StatusNote, TreeRowView,
+    DependencyInventoryRowView, DependencySort, POLICY_KINDS, StatusNote, TreeRowView,
 };
 use crate::molecules::{
     DropdownAlign, dependency_status_pills, dropdown_host, fixed_column, graph_row_states,
@@ -220,19 +220,20 @@ fn row_menu(
             false,
             action_press(on_action, DependencyAction::CopyPackageUrl(key)),
         ))
-        .children(row.policy_actions.iter().map(|(kind, label)| {
-            let kind = *kind;
-            menu_row(
-                dependencies_part_id(DEPENDENCIES_PART_MENU_POLICY, format!("{key}-{kind:?}")),
-                label.clone(),
-                false,
-                action_press_if(
-                    kind != PolicyKind::Stay || row.stay_allowed,
-                    on_action,
-                    DependencyAction::RowPolicy(key, kind),
-                ),
-            )
-        }))
+        .children(row.policy_actions.iter().flat_map(|labels| POLICY_KINDS.iter().zip(labels)).map(
+            |(&kind, label)| {
+                menu_row(
+                    dependencies_part_id(DEPENDENCIES_PART_MENU_POLICY, format!("{key}-{kind:?}")),
+                    label.clone(),
+                    false,
+                    action_press_if(
+                        kind != PolicyKind::Stay || row.stay_allowed,
+                        on_action,
+                        DependencyAction::RowPolicy(key, kind),
+                    ),
+                )
+            },
+        ))
         .into_any_element()
 }
 

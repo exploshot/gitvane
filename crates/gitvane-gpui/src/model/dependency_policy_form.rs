@@ -129,7 +129,6 @@ impl PolicyDraft {
     pub fn view(
         &self,
         advisories: &[AdvisoryCardView],
-        kinds: Vec<(PolicyKind, String)>,
         stay_enabled: bool,
         today: i64,
     ) -> PolicyFormView {
@@ -141,7 +140,6 @@ impl PolicyDraft {
             until: day_label(today + self.days)
                 .map(|date| copy::dependency_policy_until(&date, self.days)),
             advisories: advisories.iter().map(|card| card.id.clone()).collect(),
-            kinds,
             stay_enabled,
             max_days: if has_advisories { WAIVER_MAX_DAYS } else { MAX_POLICY_HORIZON_DAYS },
             ready: missing.is_empty(),
@@ -156,7 +154,6 @@ pub struct PolicyFormView {
     pub shows_days: bool,
     pub until: Option<String>,
     pub advisories: Vec<String>,
-    pub kinds: Vec<(PolicyKind, String)>,
     pub stay_enabled: bool,
     pub max_days: i64,
     pub ready: bool,
@@ -222,7 +219,7 @@ pub struct PackageFactsView {
     pub cards: Vec<PolicyCardView>,
     pub timeline: Vec<TimelineEntryView>,
     pub changelog: Vec<ChangelogLineView>,
-    pub actions: Vec<(PolicyKind, String)>,
+    pub actions: Option<[String; 3]>,
     pub stay_enabled: bool,
     pub form: Option<PolicyFormView>,
     pub explore: ExploreView,

@@ -249,15 +249,11 @@ impl RunServices {
         kind: RunKind,
         input: Option<&AgentRunInput>,
     ) -> Result<AgentCli> {
-        let cli = match input.and_then(AgentRunInput::selected_cli) {
-            Some(cli) => cli,
-            None => {
-                let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
-                crate::operational_settings::cli_for_role(&settings, kind)?
-            }
-        };
-        require_cli(cli)?;
-        Ok(cli)
+        if let Some(cli) = input.and_then(AgentRunInput::selected_cli) {
+            return Ok(cli);
+        }
+        let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
+        crate::operational_settings::cli_for_role(&settings, kind)
     }
 
     pub(super) fn model_for(&self, cli: AgentCli) -> Result<ModelField> {
@@ -289,12 +285,9 @@ impl RunServices {
         let pinned = self.pinned_account(&input)?;
         let cli = match &pinned {
             Some(account) => cli_for_tool(account.tool),
-            None if input.selected_cli() == Some(AgentCli::Antigravity) => {
-                return require_antigravity().map(|()| input);
-            }
+            None if input.selected_cli() == Some(AgentCli::Antigravity) => return Ok(input),
             None => self.cli_for_run(kind, None)?,
         };
-        require_cli(cli)?;
         let input = match input.selected_cli() {
             Some(original) if original != cli => {
                 without_model(&input, pinned.as_ref().map(|account| &account.id))?
@@ -342,7 +335,6 @@ impl RunServices {
         class: IsolationClass,
         cli: AgentCli,
     ) -> Result<agents::GuestRunLaunch> {
-        require_cli(cli)?;
         let launch = self.current_launch()?;
         match class {
             IsolationClass::Host => launch.with_installed_guest_image(),

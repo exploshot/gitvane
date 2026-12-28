@@ -24,7 +24,7 @@ use crate::theme::{self, ThemeStyle};
 use gpui_base::{h_flex, v_flex};
 use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType, FlowVersion};
 use shared_types::release_flow::{FlowReleaseSettings, PromotionMode};
-use workspace_runtime::flows::{FlowAgent, offered_flow_agents};
+use workspace_runtime::flows::{FLOW_AGENT_CHOICES, FlowAgent};
 
 const DISCONNECT_ACTION: &str = "disconnect";
 
@@ -195,8 +195,8 @@ pub fn flow_step_inspector(
         None => copy::FLOW_INSPECTOR_PROVIDER_NONE,
     };
     let provider_row = runs_agents.then(|| {
-        let agents = offered_flow_agents().map(|agent| {
-            (copy::flow_agent_label(agent).to_owned(), FlowAction::PickAgent(agent.to_owned()))
+        let agents = FLOW_AGENT_CHOICES.iter().map(|agent| {
+            (copy::flow_agent_label(agent).to_owned(), FlowAction::PickAgent((*agent).to_owned()))
         });
         let accounts = model.accounts().iter().map(|account| {
             let value = FlowAgent::account_value(&account.id);

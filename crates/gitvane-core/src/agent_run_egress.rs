@@ -164,7 +164,9 @@ impl ProviderSessionGateway {
             .find(|account| Some(&account.id) == self.direct_account.as_ref())
             .ok_or_else(denied)?
             .clone();
-        workspace_runtime::agent_run_accounts::require_usable(&account)?;
+        if !workspace_runtime::agent_run_accounts::account_usable(&account) {
+            return Err(Error::OpenAiKeysDisabled);
+        }
         let (policy, credentials) = ProfileCredentials::for_key_account(&account)?;
         Ok((account, policy, credentials))
     }

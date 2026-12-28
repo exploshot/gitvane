@@ -1,4 +1,3 @@
-use crate::agent_run_accounts::layer_offered;
 use crate::guest_pin_records;
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
 use agents::microvm::backend::HOST_PROGRAM_DISK_NAME;
@@ -142,9 +141,7 @@ pub async fn status(data_dir: &Path) -> Result<Vec<GuestLayerStatus>> {
 fn status_blocking(data_dir: &Path) -> Result<Vec<GuestLayerStatus>> {
     let architecture = host_architecture()?;
     let pin = pinned_artifact(architecture, "base")?;
-    let mut statuses = status_against_pin(data_dir, architecture, &pin)?;
-    statuses.retain(|status| layer_offered(&status.name));
-    Ok(statuses)
+    status_against_pin(data_dir, architecture, &pin)
 }
 
 pub fn status_against_pin(
@@ -326,9 +323,6 @@ pub async fn fetch_with_progress(
     let base_pin = &pinned_artifact(host_architecture()?, "base")?;
     if !ARTIFACTS.contains(&name) {
         return Err(refused(MicroVmRefusal::GuestLayerUnavailable));
-    }
-    if !layer_offered(name) {
-        return Err(Error::AntigravityDisabled);
     }
     let architecture = host_architecture()?;
     let cache = GuestLayerCache::new(data_dir)?;

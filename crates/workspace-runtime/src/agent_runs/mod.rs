@@ -8,7 +8,6 @@ use crate::agent_history::AgentHistoryService;
 use crate::agent_run_accounts::{
     cli_for_tool, model_family, run_paid_by_key, tool_for_cli, tool_for_cli_id,
 };
-use crate::agent_run_accounts::{require_antigravity, require_cli};
 use crate::agent_run_credential::InjectedCredentials;
 use crate::agent_run_launch::RunLaunchConfig;
 use crate::dispatch_backoff::DispatchBackoff;
@@ -839,9 +838,6 @@ fn launch_error_transition(error: &Error) -> RunTransition {
         }
         Error::Validation { reason } => {
             RunTransition::Failed(RunFailure::Validation { reason: reason.clone() })
-        }
-        refused @ Error::AntigravityDisabled => {
-            RunTransition::Failed(RunFailure::Validation { reason: refused.to_string() })
         }
         Error::RevisionInvalid { .. } => RunTransition::Failed(RunFailure::Validation {
             reason: shared_errors::REVISION_INVALID_REASON.to_owned(),

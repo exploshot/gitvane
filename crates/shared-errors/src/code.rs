@@ -273,7 +273,6 @@ define_error_codes! {
     Error::ModelProviderLoginBrowserUnavailable => "model_provider_login_browser_unavailable", Unavailable,
     Error::ModelProviderLoginSocketPathTooLong => "model_provider_login_socket_path_too_long", InvalidInput,
     Error::OpenAiKeysDisabled => "openai_keys_disabled", Refused,
-    Error::AntigravityDisabled => "antigravity_disabled", Refused,
     Error::ModelKeyInvalid => "model_key_invalid", InvalidInput,
     Error::ModelKeyMissing => "model_key_missing", Unavailable,
     Error::ModelKeyRefused { reason: crate::ModelKeyRefusal::LocalAddressUnavailable } => "model_key_local_address_unavailable", Unavailable,

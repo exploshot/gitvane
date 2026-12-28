@@ -35,8 +35,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, watch};
 pub use workspace_runtime::agent_run_accounts::openai_keys_enabled;
 use workspace_runtime::agent_run_accounts::{
-    account_usable, antigravity_enabled, model_accounts, model_accounts_for_tool,
-    require_antigravity, require_usable, tool_offered,
+    account_usable, model_accounts, model_accounts_for_tool,
 };
 pub use workspace_runtime::agent_run_launch::{
     cli_launch_paths, cli_search_paths, cli_search_paths_in, cli_search_paths_without_shell,
@@ -169,7 +168,7 @@ pub struct ModelProviderSnapshot {
     pub cooling_capacity: usize,
     pub claude_available: Option<bool>,
     pub codex_available: Option<bool>,
-    pub antigravity: Option<AntigravityAvailability>,
+    pub antigravity: AntigravityAvailability,
 }
 
 struct PreparedSnapshot {
@@ -223,7 +222,7 @@ fn snapshot_from_registry(
                 cooling_capacity: 0,
                 claude_available,
                 codex_available,
-                antigravity: offered_antigravity(profile_root)?,
+                antigravity: antigravity::availability(data_directory(profile_root)?)?,
             },
             probes: Vec::new(),
         });
@@ -240,7 +239,7 @@ fn snapshot_from_registry(
         if pool_configuration_matches(registry, &statuses) { statuses } else { Vec::new() };
     let mut accounts = Vec::with_capacity(registry.accounts().len());
     let mut probes = Vec::new();
-    for profile in registry.accounts().iter().filter(|profile| tool_offered(profile.tool)) {
+    for profile in registry.accounts() {
         let status = statuses.iter().find(|entry| entry.id == profile.id);
         let lane = match &profile.credential {
             AccountCredentialReference::SubscriptionProfile => ModelProviderLane::Subscription,
@@ -265,34 +264,10 @@ fn snapshot_from_registry(
             cooling_capacity,
             claude_available,
             codex_available,
-            antigravity: offered_antigravity(profile_root)?,
+            antigravity: antigravity::availability(data_directory(profile_root)?)?,
         },
         probes,
     })
-}
-
-fn offered_antigravity(profile_root: &Path) -> Result<Option<AntigravityAvailability>> {
-    antigravity_enabled()
-        .then(|| antigravity::availability(data_directory(profile_root)?))
-        .transpose()
-}
-
-fn keeping_unlisted(
-    store: &SqlStore,
-    mutation: AccountRegistryMutation,
-) -> Result<AccountRegistryMutation> {
-    let AccountRegistryMutation::Reorder(mut order) = mutation else {
-        return Ok(mutation);
-    };
-    let (registry, _) = store.load_configured_account_registry_revision()?;
-    let unlisted: Vec<AccountId> = registry
-        .accounts()
-        .iter()
-        .filter(|profile| !tool_offered(profile.tool) && !order.contains(&profile.id))
-        .map(|profile| profile.id.clone())
-        .collect();
-    order.extend(unlisted);
-    Ok(AccountRegistryMutation::Reorder(order))
 }
 
 fn pool_configuration_matches(registry: &AccountRegistry, statuses: &[PoolAccountStatus]) -> bool {
@@ -443,10 +418,8 @@ fn mutate_prepared(
         }
         _ => None,
     };
-    let (registry, revision) = store.mutate_configured_account_registry(
-        expected_revision,
-        keeping_unlisted(&store, mutation)?,
-    )?;
+    let (registry, revision) =
+        store.mutate_configured_account_registry(expected_revision, mutation)?;
     if let Some((disk, profile)) = signed_in_disk
         && let Err(error) = disk.delete()
     {
@@ -1327,7 +1300,9 @@ fn key_profile(store: &SqlStore, account_id: &str) -> Result<(AccountProfile, St
             },
         )?;
     let handle = profile.credential.key_handle().ok_or(Error::ModelKeyMissing)?.to_owned();
-    require_usable(profile)?;
+    if !account_usable(profile) {
+        return Err(Error::OpenAiKeysDisabled);
+    }
     Ok((profile.clone(), handle))
 }
 
@@ -1379,7 +1354,6 @@ pub async fn begin_login(
     helper: &Path,
 ) -> Result<ModelProviderLoginStatus> {
     if tool == AccountToolKind::Antigravity {
-        require_antigravity()?;
         antigravity::require_ready(data_directory(profile_root)?)?;
     } else if !blocking_account_task(move || tool_available(tool)).await? {
         return Ok(ModelProviderLoginStatus {

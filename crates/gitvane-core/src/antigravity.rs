@@ -23,8 +23,6 @@ use store::SqlStore;
 use store::antigravity::{AntigravityAccountDisk, antigravity_signed_in};
 use store::host_program::{host_program, verified_host_program};
 use tokio::sync::{mpsc, oneshot, watch};
-pub use workspace_runtime::agent_run_accounts::antigravity_enabled;
-use workspace_runtime::agent_run_accounts::require_antigravity;
 use workspace_runtime::agent_run_microvm::{AccountSession, MicroVmBundle, keep_first};
 use workspace_runtime::guest_layers::{
     ANTIGRAVITY_LAYER_NAME, fetch, host_architecture, layer_installed, verified_layer_disk,
@@ -106,7 +104,6 @@ pub(crate) fn require_ready(data_dir: &Path) -> Result<()> {
 }
 
 pub async fn download(store: Arc<SqlStore>, data_dir: &Path) -> Result<()> {
-    require_antigravity()?;
     let fetcher = crate::guest_layers::fetcher(store)?;
     if !program_installed(data_dir)? {
         fetcher
@@ -118,7 +115,6 @@ pub async fn download(store: Arc<SqlStore>, data_dir: &Path) -> Result<()> {
 }
 
 pub(crate) async fn run_disks(data_dir: &Path, profile: &Path) -> Result<AntigravityDisks> {
-    require_antigravity()?;
     let (data_dir, profile) = (data_dir.to_path_buf(), profile.to_path_buf());
     tokio::task::spawn_blocking(move || {
         if !antigravity_signed_in(&profile)? {

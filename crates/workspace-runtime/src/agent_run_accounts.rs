@@ -1,4 +1,3 @@
-use crate::guest_layers::ANTIGRAVITY_LAYER_NAME;
 use agents::{
     AccountPool, AccountPreference, ApiKeyLane, LaneDispatcher, ModelAccount, SubscriptionLane,
     SystemAccountPoolClock,
@@ -18,49 +17,14 @@ const CLAUDE_MODEL_FAMILY: &str = "claude";
 const CODEX_MODEL_FAMILY: &str = "codex";
 const ANTIGRAVITY_MODEL_FAMILY: &str = "antigravity";
 const OPENAI_KEY_FEATURE: &str = "EXPERIMENTAL_OPENAI_API_KEY_FEATURE";
-const ANTIGRAVITY_FEATURE: &str = "EXPERIMENTAL_ANTIGRAVITY_FEATURE";
 const FEATURE_ENABLED: &str = "true";
 
-fn feature_enabled(name: &str) -> bool {
-    std::env::var_os(name).is_some_and(|value| value == FEATURE_ENABLED)
-}
-
 pub fn openai_keys_enabled() -> bool {
-    feature_enabled(OPENAI_KEY_FEATURE)
-}
-
-pub fn antigravity_enabled() -> bool {
-    feature_enabled(ANTIGRAVITY_FEATURE)
-}
-
-pub fn require_antigravity() -> Result<()> {
-    if antigravity_enabled() { Ok(()) } else { Err(Error::AntigravityDisabled) }
-}
-
-pub fn tool_offered(tool: AccountToolKind) -> bool {
-    tool != AccountToolKind::Antigravity || antigravity_enabled()
-}
-
-pub fn require_cli(cli: AgentCli) -> Result<()> {
-    if cli == AgentCli::Antigravity { require_antigravity() } else { Ok(()) }
-}
-
-pub fn layer_offered(name: &str) -> bool {
-    name != ANTIGRAVITY_LAYER_NAME || antigravity_enabled()
-}
-
-pub fn require_usable(profile: &AccountProfile) -> Result<()> {
-    if !tool_offered(profile.tool) {
-        return Err(Error::AntigravityDisabled);
-    }
-    if profile.uses_openai_key() && !openai_keys_enabled() {
-        return Err(Error::OpenAiKeysDisabled);
-    }
-    Ok(())
+    std::env::var_os(OPENAI_KEY_FEATURE).is_some_and(|value| value == FEATURE_ENABLED)
 }
 
 pub fn account_usable(profile: &AccountProfile) -> bool {
-    require_usable(profile).is_ok()
+    !profile.uses_openai_key() || openai_keys_enabled()
 }
 
 fn account_preference(profile: &AccountProfile) -> AccountPreference {

@@ -7,7 +7,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, mpsc},
+    sync::{Arc, Mutex, OnceLock, Weak, mpsc},
     time::{Duration, Instant},
 };
 
@@ -80,7 +80,6 @@ const BOOT_TRACE_LINE_LIMIT: usize = 128;
 const VZ_DETAIL_LIMIT: usize = 256;
 const MIN_SAVE_RESTORE_DARWIN_MAJOR: u32 = 23;
 const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-layout-v5\0";
-const STAGED_ARTIFACT_CACHE_LIMIT: usize = 4;
 const VIRTUALIZATION_ENTITLEMENT_NAME: &str = "com.apple.security.virtualization";
 pub(crate) fn check_virtualization_entitlement() -> Result<()> {
     use objc2_core_foundation::{CFBoolean, CFError, CFRetained, CFString};
@@ -2289,11 +2288,12 @@ fn stage_artifacts_with_scratch(
         .collect::<Result<Vec<_>>>()?;
     let cache = STAGED_ARTIFACTS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut stages = cache.lock().map_err(|_| failure(stage, session_id))?;
-    let directory = if let Some((directory, staged)) = stages.get(&key) {
-        if staged_artifact_identities(directory, &files)? != *staged {
+    let held = stages.get(&key).and_then(|(held, staged)| Some((held.upgrade()?, staged)));
+    let directory = if let Some((directory, staged)) = held {
+        if staged_artifact_identities(&directory, &files)? != *staged {
             return Err(refusal(stage, MicroVmRefusal::InvalidGuestDigest));
         }
-        Arc::clone(directory)
+        directory
     } else {
         let directory = Arc::new(tempfile::tempdir().map_err(|_| failure(stage, session_id))?);
         for (index, (file, digest, bytes)) in files.iter().enumerate() {
@@ -2307,11 +2307,9 @@ fn stage_artifacts_with_scratch(
         if after != key {
             return Err(refusal(stage, MicroVmRefusal::InvalidGuestDigest));
         }
-        if stages.len() >= STAGED_ARTIFACT_CACHE_LIMIT {
-            stages.clear();
-        }
+        stages.retain(|_, (held, _)| held.strong_count() > 0);
         let staged = staged_artifact_identities(&directory, &files)?;
-        stages.insert(key, (Arc::clone(&directory), staged));
+        stages.insert(key, (Arc::downgrade(&directory), staged));
         directory
     };
     let kernel_path = directory.path().join(KERNEL_NAME);
@@ -2342,7 +2340,7 @@ fn stage_artifacts_with_scratch(
     Ok((directory, scratch_directory, devices))
 }
 
-type StagedArtifactCache = HashMap<Vec<ArtifactIdentity>, (Arc<TempDir>, Vec<ArtifactIdentity>)>;
+type StagedArtifactCache = HashMap<Vec<ArtifactIdentity>, (Weak<TempDir>, Vec<ArtifactIdentity>)>;
 
 static STAGED_ARTIFACTS: OnceLock<Mutex<StagedArtifactCache>> = OnceLock::new();
 

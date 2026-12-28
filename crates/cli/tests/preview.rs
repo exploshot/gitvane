@@ -341,7 +341,7 @@ fn preview_config_show_propose_and_authorize_use_ipc_outcomes() {
     );
     assert_eq!(code, 0, "{saved}");
     assert_eq!(saved["command"], "preview.config.propose");
-    assert!(saved["result"].is_null());
+    assert_eq!(saved["result"], json!(proposal.digest().expect("digest")));
 
     let (code, shown) = run(data.path(), &fixture.path, &["config", "show", &identity_json]);
     assert_eq!(code, 0, "{shown}");

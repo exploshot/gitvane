@@ -27,6 +27,11 @@ class GuestIsolationTests(unittest.TestCase):
         self.assertIn('chmod ${temporaryMode} /tmp', image)
         self.assertIn('root/bin/chown', image)
 
+    def test_guest_runs_package_scripts_and_resolves_localhost(self):
+        image = DEFINITION.read_text()
+        self.assertIn('ln -s ${busybox}/bin/env root/usr/bin/env', image)
+        self.assertIn("'127.0.0.1 localhost\\n' > root/etc/hosts", image)
+
     def test_preview_residue_is_scoped_to_task_cgroup(self):
         task = TASK_SERVICE.read_text()
         residue = task.split('static int residue(', 1)[1].split('static int output(', 1)[0]

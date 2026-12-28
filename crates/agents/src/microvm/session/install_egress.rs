@@ -4,7 +4,7 @@ use crate::cli_driver::GUEST_EGRESS_BASE_URL;
 const INSTALL_EGRESS_REVISION: u64 = 1;
 const MAX_INSTALL_EGRESS_REQUESTS: usize = MAX_PENDING_EGRESS_REQUESTS * 2;
 const LOOPBACK_HOSTS: &str = "localhost,127.0.0.1";
-const REGISTRY_ENVIRONMENT: [(&str, &str); 13] = [
+const REGISTRY_ENVIRONMENT: [(&str, &str); 14] = [
     ("HTTPS_PROXY", GUEST_EGRESS_BASE_URL),
     ("https_proxy", GUEST_EGRESS_BASE_URL),
     ("NO_PROXY", LOOPBACK_HOSTS),
@@ -15,6 +15,7 @@ const REGISTRY_ENVIRONMENT: [(&str, &str); 13] = [
     ("PIP_CERT", GUEST_CA_CERTIFICATE),
     ("CARGO_HTTP_CAINFO", GUEST_CA_CERTIFICATE),
     ("PIP_DISABLE_PIP_VERSION_CHECK", "1"),
+    ("PIP_BREAK_SYSTEM_PACKAGES", "1"),
     ("npm_config_audit", "false"),
     ("npm_config_fund", "false"),
     ("npm_config_update_notifier", "false"),

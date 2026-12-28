@@ -81,7 +81,6 @@ const CONFIG_REJECTED: &str = "preview.yaml not changed: ";
 const SAVED: &str = "preview proposal saved\n";
 const AUTHORIZED: &str = "preview configuration authorized\n";
 const PREVIEW_RESOURCE_DIR_ENV: &str = "GITVANE_PREVIEW_RESOURCE_DIR";
-const GUEST_MANIFEST_PATH: &str = "guest-image/manifest.json";
 const MACOS_BUNDLE_RESOURCES: &str = "../Resources";
 const LINUX_BUNDLE_RESOURCES: &str = "../lib/GitVane";
 const RUNNING_EVENT: &str = "running";
@@ -132,6 +131,7 @@ struct RunningEvent {
     event: &'static str,
     session_id: String,
     endpoint: Option<String>,
+    page_url: Option<String>,
     session: PreviewSession,
 }
 
@@ -164,13 +164,10 @@ fn resource_dir() -> Option<PathBuf> {
     }
     let executable = std::env::current_exe().and_then(|path| path.canonicalize()).ok()?;
     let directory = executable.parent()?;
-    [
-        directory.to_path_buf(),
-        directory.join(MACOS_BUNDLE_RESOURCES),
-        directory.join(LINUX_BUNDLE_RESOURCES),
-    ]
-    .into_iter()
-    .find(|path| path.join(GUEST_MANIFEST_PATH).is_file())
+    [directory.join(MACOS_BUNDLE_RESOURCES), directory.join(LINUX_BUNDLE_RESOURCES)]
+        .into_iter()
+        .find(|path| path.is_dir())
+        .or(Some(directory.to_path_buf()))
 }
 
 fn emitted(
@@ -266,10 +263,17 @@ pub async fn run_foreground_start(
     };
     let generation = session.generation;
     let endpoint = session.endpoint.clone();
-    let text = format!("{session_id}\n{}\n", endpoint_text(endpoint.as_deref()));
+    let page_url = service.bootstrap_url(&identity, generation)?;
+    let text = format!("{session_id}\n{}\n", endpoint_text(page_url.as_deref()));
     emit(Output::new(
         START,
-        &RunningEvent { event: RUNNING_EVENT, session_id: session_id.clone(), endpoint, session },
+        &RunningEvent {
+            event: RUNNING_EVENT,
+            session_id: session_id.clone(),
+            endpoint,
+            page_url,
+            session,
+        },
         text,
     )?)?;
     let mut seen = 0_u64;
@@ -972,12 +976,13 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
             let context: ResolutionContext = parse(&context, INVALID_CONTEXT)?;
             let expected =
                 service.settings(identity.clone())?.map(|settings| settings.proposal_sha256);
-            match service.save_proposals(identity, layers, context, expected) {
-                Ok(_) => {}
+            let digest = match service.save_proposals(identity, layers, context, expected) {
+                Ok(digest) => digest,
                 Err(error @ Error::Validation { .. }) => return Err(error.into()),
                 Err(error) => return recover_unavailable_output(name, error),
-            }
-            Output::new(name, &(), SAVED.to_owned())
+            };
+            let text = format!("{SAVED}{digest}\n");
+            Output::new(name, &digest, text)
         }
         PreviewCommand::Config {
             command: PreviewConfigCommand::Authorize { authorization, .. },

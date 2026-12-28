@@ -616,6 +616,9 @@ INITTAB
     grep -Fqx ${pkgs.glibc} ${baseClosure}/store-paths
     ln -s ${pkgs.glibc}/lib/${glibcLoader.name} root/${glibcLoader.directory}/${glibcLoader.name}
     ln -s ${busybox}/bin/chown root/bin/chown
+    mkdir -p root/usr/bin
+    ln -s ${busybox}/bin/env root/usr/bin/env
+    printf '127.0.0.1 localhost\n' > root/etc/hosts
     ${lib.concatMapStringsSep "\n    " (command:
       if command.layer == "base" then
         "ln -s ${commandPackages.${command.package}}/${command.target} root${command.path}"

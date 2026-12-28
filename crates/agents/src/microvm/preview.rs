@@ -538,13 +538,12 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             (!stopped() && state.terminal.is_none()).then_some(state.received)
         };
         if let Err(error) = forwarder.probe(&readiness.route, &output) {
-            let exited = locked(&guest.state).terminal.is_some();
             failed_output(locked(&guest.state).tail());
             let forwarding_stop = forwarder.stop();
             guest.stop();
             forwarding_stop?;
             return Err(match error {
-                Error::MicroVmRefused { .. } if !exited => {
+                Error::MicroVmRefused { .. } => {
                     refused(MicroVmStage::Stream, MicroVmRefusal::PreviewNotReady)
                 }
                 other => other,

@@ -60,6 +60,7 @@ pub fn settings_row_frame(
         .gap_x_4()
         .gap_y_2()
         .py_3()
+        .min_h_14()
         .child(
             v_flex()
                 .flex_grow(theme::SETTINGS_ROW_DETAIL_GROW)

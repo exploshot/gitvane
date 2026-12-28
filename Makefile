@@ -632,10 +632,11 @@ gpui-linux-binary:
 GPUI_BUNDLE_TARGET ?= linux
 GPUI_BUNDLE_APP ?=
 GPUI_BUNDLE_DAEMONS ?=
+GPUI_BUNDLE_CLI ?=
 
 gpui-bundle:
 	@set -eu; \
-	case "$(GPUI_BUNDLE_TARGET)" in linux|macos|macos-app|macos-daemons) ;; *) echo 'gpui-bundle: GPUI_BUNDLE_TARGET must be linux, macos, macos-app or macos-daemons' >&2; exit 1;; esac; \
+	case "$(GPUI_BUNDLE_TARGET)" in linux|linux-app|linux-cli|macos|macos-app|macos-daemons) ;; *) echo 'gpui-bundle: GPUI_BUNDLE_TARGET must be linux, linux-app, linux-cli, macos, macos-app or macos-daemons' >&2; exit 1;; esac; \
 	status=$$($(GATE_PRECOMMAND) git status --porcelain); test -z "$$status" || { echo 'gpui-bundle: source tree must be clean for commit provenance' >&2; exit 1; }; \
 	revision=$$($(GATE_PRECOMMAND) git rev-parse HEAD); \
 	case "$$revision" in *[!0-9a-f]*|'') echo 'gpui-bundle: HEAD must be a full lowercase commit ID' >&2; exit 1;; esac; \
@@ -646,7 +647,12 @@ gpui-bundle:
 	trap '$(GATE_PRECOMMAND) rm -rf "$$temporary"' EXIT; \
 	case "$(GPUI_BUNDLE_TARGET)" in \
 	linux) \
-		$(DAGGER_RUN) gpui-linux-deb --source=. --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/bundle";; \
+		if [ -n "$(GPUI_BUNDLE_APP)$(GPUI_BUNDLE_CLI)" ]; then set -- --app="$(GPUI_BUNDLE_APP)" --cli="$(GPUI_BUNDLE_CLI)"; else set --; fi; \
+		$(DAGGER_RUN) gpui-linux-deb --source=. "$$@" --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/bundle";; \
+	linux-app) \
+		$(DAGGER_RUN) gpui-linux-release-binary --source=. --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/bundle";; \
+	linux-cli) \
+		$(DAGGER_RUN) gpui-linux-cli --source=. --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/bundle";; \
 	macos-app) \
 		$(GPUI_MACOS_PREPARE) $(DAGGER_RUN) gpui-macos-app --source=. --macos-sdk="$$sdk" --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/bundle";; \
 	macos-daemons) \

@@ -349,6 +349,8 @@ const MACOS_DAEMON_VERIFIER = `${MACOS_DAEMON_PROBE_DIRECTORY}/verify_daemon_bun
 const MACOS_DAEMON_NATIVE_PROBE = `${MACOS_DAEMON_PROBE_DIRECTORY}/native-probe`
 const MACOS_PARTS_INCOMPLETE = 'gpui-macos-bundle needs both --app and --daemons, or neither'
 const MACOS_SDK_REQUIRED = 'gpui-macos-bundle needs --macos-sdk unless --app and --daemons are given'
+const LINUX_PARTS_INCOMPLETE = 'gpui-linux-deb needs both --app and --cli, or neither'
+const LINUX_PART_REVISION_MISMATCH = 'gpui-linux-deb: a part was built from another source revision'
 const MACOS_PART_REVISION_MISMATCH = 'gpui-macos-bundle: a part was built from another source revision'
 
 function withBuildCommit(commit: string): (container: Container) => Container {
@@ -1965,9 +1967,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private async gpuiMacosJoined(source: Directory, app: Directory, daemons: Directory, sourceRevision: string): Promise<Directory> {
-    for (const part of [app, daemons]) {
-      if ((await part.file(MACOS_SOURCE_REVISION_FILE).contents()).trim() !== sourceRevision) throw new Error(MACOS_PART_REVISION_MISMATCH)
-    }
+    await this.requirePartRevisions([app, daemons], sourceRevision, MACOS_PART_REVISION_MISMATCH)
     let packaged = app.withoutDirectory(MACOS_APP_DAEMON_DIRECTORY)
     for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS) {
       const bundle = daemonTarget === DAEMON_MACOS_TARGET
@@ -2024,20 +2024,55 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async gpuiLinuxDeb(
+  async gpuiLinuxCli(
     @argument({ ignore: SOURCE_IGNORE }) source: Directory,
     sourceRevision: string,
     accountRelayUrl: string = '',
     releaseTag: string = '',
   ): Promise<Directory> {
     await this.fetchCargoRegistry(source)
-    const cargoJobs = Math.max(1, Math.floor(await this.probedCargoJobs(source) / 2))
-    const staticCli = async () => {
-      const built = await this.cliBuildLinuxBody(source, MUSL_TARGET_X86_64, sourceRevision, undefined, accountRelayUrl, { releaseTag, cargoJobs })
-      await timedStep(STATIC_CLI_STEP, () => built.sync())
-      return built
+    this.requireSourceRevision(sourceRevision)
+    const { cargoJobs } = await this.probedReleaseSizing(source)
+    return this.gpuiLinuxCliBody(source, sourceRevision, accountRelayUrl, releaseTag, cargoJobs)
+  }
+
+  private async gpuiLinuxCliBody(source: Directory, sourceRevision: string, accountRelayUrl: string, releaseTag: string, cargoJobs: number): Promise<Directory> {
+    const built = await this.cliBuildLinuxBody(source, MUSL_TARGET_X86_64, sourceRevision, undefined, accountRelayUrl, { releaseTag, cargoJobs })
+    await timedStep(STATIC_CLI_STEP, () => built.sync())
+    return built.withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
+  }
+
+  private async requirePartRevisions(parts: Directory[], sourceRevision: string, mismatch: string): Promise<void> {
+    for (const part of parts) {
+      if ((await part.file(MACOS_SOURCE_REVISION_FILE).contents()).trim() !== sourceRevision) throw new Error(mismatch)
     }
-    const [release, cli] = await Promise.all([this.gpuiLinuxReleaseBinary(source, sourceRevision, accountRelayUrl, releaseTag), staticCli()])
+  }
+
+  @func()
+  async gpuiLinuxDeb(
+    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
+    sourceRevision: string,
+    accountRelayUrl: string = '',
+    releaseTag: string = '',
+    app?: Directory,
+    cli?: Directory,
+  ): Promise<Directory> {
+    if ((app === undefined) !== (cli === undefined)) throw new Error(LINUX_PARTS_INCOMPLETE)
+    this.requireSourceRevision(sourceRevision)
+    let release: Directory
+    let staticCli: Directory
+    if (app !== undefined && cli !== undefined) {
+      await this.requirePartRevisions([app, cli], sourceRevision, LINUX_PART_REVISION_MISMATCH)
+      release = app
+      staticCli = cli
+    } else {
+      await this.fetchCargoRegistry(source)
+      const cargoJobs = Math.max(1, Math.floor(await this.probedCargoJobs(source) / 2))
+      ;[release, staticCli] = await Promise.all([
+        this.gpuiLinuxReleaseBinary(source, sourceRevision, accountRelayUrl, releaseTag),
+        this.gpuiLinuxCliBody(source, sourceRevision, accountRelayUrl, releaseTag, cargoJobs),
+      ])
+    }
     const version = new RegExp('^version = "([^"]+)"', 'm').exec(await source.file('Cargo.toml').contents())?.[1]
     if (version === undefined) throw new Error('Cargo.toml has no package version')
     const control = ['Package: gitvane', `Version: ${version}`, `Architecture: ${GPUI_DEB_ARCHITECTURE}`, 'Maintainer: GitVane', `Depends: ${GPUI_DEB_DEPENDS}`, `Conflicts: ${GPUI_DEB_CONFLICTS}`, 'Description: GitVane desktop Git client and gv command line', ''].join('\n')
@@ -2064,7 +2099,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     ].join('\n')
     const packaged = dag.container().from(DEB_IMAGE)
       .withDirectory('/release', release)
-      .withDirectory('/cli-build', cli)
+      .withDirectory('/cli-build', staticCli)
       .withFile('/system-requirements.txt', requirements)
       .withDirectory('/packaging', source.directory('packaging'))
       .withNewFile('/deb/DEBIAN/control', control)

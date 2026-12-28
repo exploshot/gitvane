@@ -32,7 +32,8 @@ jobs:
     name: GPUI ${{ matrix.target }}
     runs-on: [arc-gitvane]
     outputs:
-      linux: ${{ steps.store.outputs.linux }}
+      linux-app: ${{ steps.store.outputs.linux-app }}
+      linux-cli: ${{ steps.store.outputs.linux-cli }}
       macos-app: ${{ steps.store.outputs.macos-app }}
       macos-daemons: ${{ steps.store.outputs.macos-daemons }}
     strategy:
@@ -42,7 +43,8 @@ jobs:
         include:
           - target: macos-app
           - target: macos-daemons
-          - target: linux
+          - target: linux-app
+          - target: linux-cli
     timeout-minutes: 30
     environment: ci
     env:
@@ -106,7 +108,6 @@ jobs:
           printf '%s\n' 'override DAGGER_RUN := python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/desktop-bundles.override.mk"' > "$RUNNER_TEMP/desktop-bundles.override.mk"
           dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.target }}" --require -- make -f Makefile -f "$RUNNER_TEMP/desktop-bundles.override.mk" gpui-bundle GPUI_BUNDLE_TARGET="${{ matrix.target }}"
           test "$(cat "dist/gpui-bundle-${{ matrix.target }}/source-revision.txt")" = "$GITHUB_SHA"
-          if [ "${{ matrix.target }}" = linux ]; then (cd dist/gpui-bundle-linux && sha256sum -c SHA256SUMS); fi
 
       - name: Store bundle in tailnet registry
         id: store
@@ -184,9 +185,67 @@ jobs:
 
       - *leave-tailnet
 
+  linux:
+    name: GPUI linux
+    needs: [bundle]
+    if: ${{ !cancelled() }}
+    runs-on: [arc-gitvane]
+    outputs:
+      digest: ${{ steps.store.outputs.digest }}
+    timeout-minutes: 30
+    environment: ci
+    env:
+      DAGGER_BROKER_URL: ${{ secrets.DAGGER_BROKER_URL }}
+      DAGGER_PLATFORM: linux/amd64
+      GUEST_IMAGE_DEV_REGISTRY: ${{ secrets.GUEST_IMAGE_DEV_REGISTRY }}
+    steps:
+      - *checkout
+      - name: Join tailnet
+        env:
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-linux-${{ github.run_id }}-${{ github.run_attempt }}"
+
+      - *install-dagger
+
+      - name: Fetch the app and gv parts
+        env:
+          https_proxy: http://127.0.0.1:1055
+          no_proxy: ''
+          APP_DIGEST: ${{ needs.bundle.outputs.linux-app }}
+          CLI_DIGEST: ${{ needs.bundle.outputs.linux-cli }}
+        run: |
+          set -euo pipefail
+          test -n "$APP_DIGEST" && test -n "$CLI_DIGEST" || { echo '::error::a Linux part was not built' >&2; exit 1; }
+          python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$APP_DIGEST" --directory dist/gpui-bundle-linux-app
+          python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$CLI_DIGEST" --directory dist/gpui-bundle-linux-cli
+
+      - *prepare-lease
+
+      - name: Package
+        env:
+          DAGGER_LEASE_WAIT: "600"
+        run: |
+          set -euo pipefail
+          printf '%s\n' 'override DAGGER_RUN := python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/desktop-bundles.override.mk"' > "$RUNNER_TEMP/desktop-bundles.override.mk"
+          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}" --require -- make -f Makefile -f "$RUNNER_TEMP/desktop-bundles.override.mk" gpui-bundle GPUI_BUNDLE_TARGET=linux GPUI_BUNDLE_APP=dist/gpui-bundle-linux-app GPUI_BUNDLE_CLI=dist/gpui-bundle-linux-cli
+          test "$(cat dist/gpui-bundle-linux/source-revision.txt)" = "$GITHUB_SHA"
+          (cd dist/gpui-bundle-linux && sha256sum -c SHA256SUMS)
+
+      - name: Store bundle in tailnet registry
+        id: store
+        env:
+          https_proxy: http://127.0.0.1:1055
+          no_proxy: ''
+        run: |
+          set -euo pipefail
+          digest=$(python3 tools/ci/macos_sdk_artifact.py publish --repository gitvane-bundles --tag "$GITHUB_SHA-gpui-bundle-linux" --directory dist/gpui-bundle-linux)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - *leave-tailnet
+
   publish:
     name: Draft GitHub Release
-    needs: [bundle, macos]
+    needs: [macos, linux]
     if: github.ref_type == 'tag' && github.event_name == 'workflow_dispatch' && inputs.publish
     runs-on: [arc-gitvane]
     timeout-minutes: 30
@@ -219,7 +278,7 @@ jobs:
         env:
           https_proxy: http://127.0.0.1:1055
           no_proxy: ''
-          LINUX_DIGEST: ${{ needs.bundle.outputs.linux }}
+          LINUX_DIGEST: ${{ needs.linux.outputs.digest }}
           MACOS_DIGEST: ${{ needs.macos.outputs.digest }}
         run: |
           set -euo pipefail

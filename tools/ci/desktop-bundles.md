@@ -14,11 +14,16 @@ and `publish` fetches both bundles by digest. Signing secrets reach only that jo
 `GPUI_BUNDLE_APP` and `GPUI_BUNDLE_DAEMONS` the `macos` target builds everything in
 one call.
 
+Linux is built the same way: `linux-app` and `linux-cli` (static `gv` and
+`gitvane-structural-helper`) on their own leases, then the `linux` job packages
+them (`GPUI_BUNDLE_APP`, `GPUI_BUNDLE_CLI`) without compiling. Without both, the
+`linux` target builds everything in one call.
+
 A tag build passes `GITVANE_RELEASE_TAG` (`--release-tag`) into the binaries;
 only such a build asks for newer releases.
 
-- linux: `Ci.gpuiLinuxDeb` builds the app and, beside it, a static musl `gv`
-  with `gitvane-structural-helper`, then writes three files: the `.deb` (app,
+- linux: `Ci.gpuiLinuxDeb` takes the app and a static musl `gv` with
+  `gitvane-structural-helper`, then writes three files: the `.deb` (app,
   `gv`, helper, desktop entry, icons, AppArmor profile),
   `gitvane-linux-x86_64.tar.gz` (`bin/` and `share/`) and
   `gitvane-cli-linux-x86_64.tar.gz` (`gv`, helper, licences). The `.deb` is

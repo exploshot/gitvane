@@ -52,8 +52,9 @@ pub(crate) fn set(value: &RawValue) -> bool {
     !matches!(value.get(), "null" | "false")
 }
 
-pub(crate) fn text(value: &RawValue) -> Option<String> {
-    serde_json::from_str(value.get()).ok()
+pub(crate) fn text(value: &RawValue) -> Result<Option<String>> {
+    let quoted = value.get().starts_with('"');
+    quoted.then(|| serde_json::from_str(value.get()).map_err(|_| refused())).transpose()
 }
 
 fn object(value: &RawValue) -> bool {
@@ -73,6 +74,10 @@ impl<'a> Fields<'a> {
 
     pub(crate) fn get(&self, name: &str) -> Option<&RawValue> {
         self.0.iter().find(|(field, _)| field == name).map(|(_, value)| &**value)
+    }
+
+    pub(crate) fn text(&self, name: &str) -> Result<Option<String>> {
+        Ok(self.get(name).map(text).transpose()?.flatten())
     }
 
     pub(crate) fn remove(&mut self, name: &str) {
@@ -187,7 +192,10 @@ impl<'de> Visitor<'de> for ToolsVisitor<'de> {
 }
 
 fn runs_locally(tool: &RawValue) -> Result<bool> {
-    let kind = Fields::of(tool)?.and_then(|fields| fields.get(TYPE_FIELD).and_then(text));
+    let kind = match Fields::of(tool)? {
+        Some(fields) => fields.text(TYPE_FIELD)?,
+        None => None,
+    };
     Ok(kind.is_none_or(|kind| LOCAL_TOOLS.iter().any(|local| kind.starts_with(local))))
 }
 
@@ -215,16 +223,19 @@ struct Part<'a> {
 
 impl Part<'_> {
     fn count(self, content: &mut Content) -> Result<()> {
-        let kind = self.kind.and_then(text);
+        let kind = self.kind.map(text).transpose()?.flatten();
         let source = match self.source {
             Some(source) => Fields::of(source)?,
             None => None,
         };
-        let source_kind = source.as_ref().and_then(|source| source.get(TYPE_FIELD).and_then(text));
+        let source_kind = match &source {
+            Some(source) => source.text(TYPE_FIELD)?,
+            None => None,
+        };
         let address = match self.image_url {
             Some(image) => match Fields::of(image)? {
-                Some(image) => image.get(URL_FIELD).and_then(text),
-                None => text(image),
+                Some(image) => image.text(URL_FIELD)?,
+                None => text(image)?,
             },
             None => None,
         };
@@ -236,10 +247,13 @@ impl Part<'_> {
             || self.linked
             || address.as_ref().is_some_and(|address| !address.starts_with(INLINE_URL_PREFIX))
             || !allowed_source;
-        let picture = address.or_else(|| {
-            let source = source.filter(|_| source_kind.as_deref() == Some(INLINE_SOURCE))?;
-            source.get(DATA_FIELD).and_then(text)
-        });
+        let picture = match (address, source) {
+            (Some(address), _) => Some(address),
+            (None, Some(source)) if source_kind.as_deref() == Some(INLINE_SOURCE) => {
+                source.text(DATA_FIELD)?
+            }
+            (None, _) => None,
+        };
         if let Some(picture) = picture {
             content.images = content.images.saturating_add(1);
             content.picture_bytes = content.picture_bytes.saturating_add(picture.len());

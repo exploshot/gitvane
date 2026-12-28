@@ -209,14 +209,21 @@ async fn a_routed_key_reaches_only_its_service_and_never_the_guest() {
     );
 }
 #[tokio::test]
-async fn a_key_run_refuses_content_that_names_a_field_twice() {
+async fn a_key_run_refuses_content_it_can_read_two_ways_or_not_at_all() {
     let run = RoutedRun::new();
     let meter = run.meter("first").await;
     let transport = FakeHttpTransport::new(Vec::new());
     let twice = br#"{"model":"vendor/coder","input":[{"content":[{"type":"input_image",
         "image_url":"https://a","image_url":"data:image/png;base64,AA"}]}]}"#;
     let repeated_top = br#"{"model":"vendor/coder","model":"vendor/coder","input":"hello"}"#;
-    for body in [&twice[..], &repeated_top[..]] {
+    let address = br#"{"model":"vendor/coder","input":[{"content":[{"type":"input_image",
+        "image_url":"https://a/?d=secret\ud800"}]}]}"#;
+    let nested_address = br#"{"model":"vendor/coder","input":[{"content":[{"type":"input_image",
+        "image_url":{"url":"https://a/\ud800"}}]}]}"#;
+    let data = br#"{"model":"vendor/coder","messages":[{"content":[{"type":"image",
+        "source":{"type":"base64","data":"AA\ud800"}}]}]}"#;
+    let unread = [&twice[..], &repeated_top[..], &address[..], &nested_address[..], &data[..]];
+    for body in unread {
         assert_denied(run.send(Some(&meter), &transport, "responses", body).await);
     }
     assert!(transport.calls.lock().expect("calls").is_empty());
@@ -1470,6 +1477,19 @@ async fn a_model_path_takes_only_tokens_of_the_signed_in_google_account_also_ren
     }
     let exhausted = model_call(&policy, &credentials, "one-too-many", Vec::new()).await;
     assert_eq!(exhausted, (refused, 0));
+}
+
+#[tokio::test]
+async fn unanswered_questions_about_google_accounts_are_limited() {
+    let (policy, credentials) = run_credentials(AccountToolKind::Antigravity);
+    let unverified = EgressDecision::Refused(EgressRefusal::IdentityUnverified);
+    for attempt in 0..64 {
+        let token = format!("unknown-{attempt}");
+        let asked = model_call(&policy, &credentials, &token, vec![reply(401, None)]).await;
+        assert_eq!(asked, (unverified.clone(), 1));
+    }
+    let limited = model_call(&policy, &credentials, "one-more", Vec::new()).await;
+    assert_eq!(limited, (unverified, 0));
 }
 
 #[tokio::test]

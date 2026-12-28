@@ -9,7 +9,7 @@ use store::{RunSpending, SpendingAdmission, SqlStore};
 
 use crate::egress::{MESSAGES_RESOURCE, refused};
 use crate::model_keys::ModelPrice;
-use crate::model_request::{Content, Fields, set, text};
+use crate::model_request::{Content, Fields, set};
 
 const MICRO_USD_PER_USD: f64 = 1_000_000.0;
 const TOKENS_PER_PRICE_UNIT: f64 = 1_000_000.0;
@@ -167,7 +167,7 @@ impl RunSpendMeter {
 
     fn counted<'a>(&self, url: &Url, body: &'a [u8]) -> Result<CountedRequest<'a>> {
         let mut request = Fields::parse(body)?;
-        let model = request.get(MODEL_FIELD).and_then(text).ok_or_else(refused)?;
+        let model = request.text(MODEL_FIELD)?.ok_or_else(refused)?;
         let mut content = Content::default();
         for value in CONTENT_FIELDS.iter().filter_map(|field| request.get(field)) {
             content.read(value)?;

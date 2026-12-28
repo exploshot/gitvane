@@ -74,6 +74,7 @@ const AUTHORIZATION_HEADER: &str = "authorization";
 const GOOGLE_IDENTITY_URL: &str = "https://www.googleapis.com/oauth2/v2/userinfo";
 const MAX_GOOGLE_IDENTITY_BYTES: usize = 64 * 1024;
 const MAX_REFUSED_TOKENS: usize = 16;
+const MAX_UNANSWERED_LOOKUPS: usize = 64;
 const BEARER_SCHEME: &str = "Bearer ";
 pub(crate) const MESSAGES_RESOURCE: &str = "messages";
 const PAID_RESOURCES: [&str; 2] = ["responses", MESSAGES_RESOURCE];
@@ -806,6 +807,7 @@ pub type GoogleAccountSlot = Arc<Mutex<Option<String>>>;
 struct KnownTokens {
     accepted: Vec<String>,
     foreign: Vec<String>,
+    unanswered: usize,
 }
 
 impl KnownTokens {
@@ -861,7 +863,10 @@ impl GoogleIdentity {
             self.learning || self.subject.lock().is_ok_and(|subject| subject.is_some());
         known_account
             && self.tokens.lock().is_ok_and(|tokens| {
-                !tokens.accepts(token) && !tokens.refuses(token) && !tokens.exhausted()
+                !tokens.accepts(token)
+                    && !tokens.refuses(token)
+                    && !tokens.exhausted()
+                    && tokens.unanswered < MAX_UNANSWERED_LOOKUPS
             })
     }
 
@@ -871,6 +876,9 @@ impl GoogleIdentity {
         subject: Option<String>,
     ) -> std::result::Result<(), EgressRefusal> {
         let Some(subject) = subject else {
+            let mut tokens =
+                self.tokens.lock().map_err(|_| EgressRefusal::CredentialUnavailable)?;
+            tokens.unanswered = tokens.unanswered.saturating_add(1);
             return Ok(());
         };
         let mut own = self.subject.lock().map_err(|_| EgressRefusal::CredentialUnavailable)?;
@@ -879,6 +887,7 @@ impl GoogleIdentity {
             *own = Some(subject.clone());
         }
         let matches = own.as_ref() == Some(&subject);
+        tokens.unanswered = 0;
         tokens.settle(token, matches);
         Ok(())
     }

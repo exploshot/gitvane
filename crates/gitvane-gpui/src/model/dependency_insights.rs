@@ -19,8 +19,8 @@ use gitvane_core::dependency_local::{
 };
 pub use gitvane_core::dependency_policy::{RiskGroup, SeverityBand};
 use gitvane_core::dependency_policy::{
-    UpdateKind, UpdateStatus, admits_bump_target, change_update_kind, compare_versions,
-    is_wanted_update, severity_band,
+    UpdateKind, UpdateStatus, admits_bump_target, change_update_kind, clears_advisory,
+    compare_versions, is_wanted_update, severity_band,
 };
 use shared_errors::{Error, Result};
 use shared_types::endpoint::secure_web_url;
@@ -1137,7 +1137,18 @@ fn update_name(kind: UpdateKind) -> &'static str {
     }
 }
 
-fn release_changelog(from: &str, to: Option<&str>, facts: &NodeFacts) -> Vec<ChangelogLineView> {
+fn releases_missing(from: &str, to: Option<&str>, facts: &NodeFacts) -> bool {
+    !facts.release.as_ref().is_some_and(|release| {
+        std::iter::once(from).chain(to).all(|version| release.release_days.contains_key(version))
+    })
+}
+
+fn release_changelog(
+    from: &str,
+    to: Option<&str>,
+    ecosystem: Ecosystem,
+    facts: &NodeFacts,
+) -> Vec<ChangelogLineView> {
     let reverted = to.is_some_and(|to| compare_versions(to, from).is_lt());
     let (low, high) = match to {
         Some(to) if reverted => (to, Some(from)),
@@ -1150,6 +1161,11 @@ fn release_changelog(from: &str, to: Option<&str>, facts: &NodeFacts) -> Vec<Cha
     let fixes: Vec<(&str, String)> = facts
         .findings
         .iter()
+        .filter(|card| {
+            to.is_some_and(|to| {
+                clears_advisory(ecosystem, &card.record, to).is_ok_and(|clears| clears)
+            })
+        })
         .filter_map(|card| {
             let fixed = card
                 .fixed_in
@@ -1820,6 +1836,7 @@ fn advisory_cards(insight: &DependencyInsight) -> Vec<AdvisoryCardView> {
             summary: bounded_passage(&finding.summary, shared_types::MAX_ADVISORY_SUMMARY_BYTES),
             fixed_in: finding.fixed_versions.clone(),
             link: advisory_link(finding),
+            record: finding.clone(),
         })
         .collect()
 }
@@ -2935,19 +2952,20 @@ impl DependencyInsightsModel {
             .collect();
         let timeline = release_timeline(&node.resolved_version, facts);
         let current = node.resolved_version.as_str();
-        let changelog = match self.compared_delta() {
-            Some(delta) => delta
-                .from
-                .iter()
-                .flat_map(|from| release_changelog(from, Some(current), facts))
-                .collect(),
+        let (from, to) = match self.compared_delta() {
+            Some(delta) => (delta.from.as_deref(), Some(current)),
             None => {
                 let latest = facts.latest().map(|latest| {
                     if compare_versions(latest, current).is_lt() { current } else { latest }
                 });
-                release_changelog(current, latest, facts)
+                (Some(current), latest)
             }
         };
+        let changelog = from
+            .iter()
+            .flat_map(|from| release_changelog(from, to, node.identity.ecosystem, facts))
+            .collect();
+        let changelog_incomplete = from.is_some_and(|from| releases_missing(from, to, facts));
         let stay_enabled = matches!(facts.update(), Some(UpdateKind::Major));
         let mut manifests: Vec<String> = self
             .inventory
@@ -2976,6 +2994,7 @@ impl DependencyInsightsModel {
             cards,
             timeline,
             changelog,
+            changelog_incomplete,
             actions: policy_actions(state, &node.resolved_version, facts),
             stay_enabled,
             form: state

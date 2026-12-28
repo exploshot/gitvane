@@ -1174,6 +1174,7 @@ fn minimal_package_facts(why: Vec<String>) -> PackageFactsView {
         cards: Vec::new(),
         timeline: Vec::new(),
         changelog: Vec::new(),
+        changelog_incomplete: false,
         actions: None,
         stay_enabled: false,
         form: None,
@@ -1309,9 +1310,10 @@ fn the_compare_changelog_lists_each_release_between_the_two_versions() {
         ("2.1.0", &["2.1.0", "2.1.0"][..]),
     ] {
         let detail = compared_over_releases(from).delta_detail_view().expect("detail");
-        let changelog = detail.facts.expect("head facts").changelog;
+        let facts = detail.facts.expect("head facts");
+        assert_eq!(facts.changelog_incomplete, from == "1.0.0-rc.1");
         let starts: Vec<_> =
-            changelog.iter().filter_map(|line| line.text.split_whitespace().next()).collect();
+            facts.changelog.iter().filter_map(|line| line.text.split_whitespace().next()).collect();
         assert_eq!(starts, expected);
     }
 }

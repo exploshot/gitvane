@@ -126,7 +126,7 @@ pub fn dependency_delta_pane(
     };
     frame
         .children(timeline_section(&facts.timeline))
-        .children(changelog_section(copy::DEPENDENCY_DELTA_CHANGELOG_TITLE, &facts.changelog))
+        .children(changelog_section(copy::DEPENDENCY_DELTA_CHANGELOG_TITLE, facts))
         .child(policy_section(facts, host, on_action))
 }
 

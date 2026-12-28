@@ -181,6 +181,15 @@ pub fn match_insight(
     Ok(output)
 }
 
+pub fn clears_advisory(
+    ecosystem: Ecosystem,
+    record: &AdvisoryFinding,
+    version: &str,
+) -> Result<bool> {
+    let version = parse_version(version, AdvisoryRangeKind::Semver)?;
+    Ok(!record_affects(ecosystem, record, &version)?)
+}
+
 fn record_affects(
     ecosystem: Ecosystem,
     record: &AdvisoryFinding,

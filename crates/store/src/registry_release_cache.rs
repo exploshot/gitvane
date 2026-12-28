@@ -9,7 +9,7 @@ use crate::error::store_err;
 use crate::schema::REGISTRY_RELEASE_CACHE_TABLE;
 
 const CACHE_SCOPE: &[u8] = b"registry_release_cache";
-const CACHE_FORMAT_VERSION: u32 = 3;
+const CACHE_FORMAT_VERSION: u32 = 4;
 
 #[derive(Serialize, Deserialize)]
 struct CachedReleases {

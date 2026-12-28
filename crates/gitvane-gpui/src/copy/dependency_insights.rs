@@ -276,6 +276,13 @@ pub fn dependency_timeline_fixes(id: &str) -> String {
     format!("fixes {id}")
 }
 
+pub const DEPENDENCY_CHANGELOG_INCOMPLETE: &str = "Incomplete";
+pub const DEPENDENCY_CHANGELOG_INCOMPLETE_ABOUT: &[&str] = &[
+    "Some releases or their dates are missing here.",
+    "npm gives dates only with a hold time set and not for very large packages; offline, nothing \
+     is looked up.",
+    "Pre-releases, withdrawn releases and releases without a date are not listed.",
+];
 pub const DEPENDENCY_CHANGELOG_SEPARATOR: &str = " \u{b7} ";
 
 pub fn dependency_changelog_security(id: &str, severity: Option<&str>) -> String {

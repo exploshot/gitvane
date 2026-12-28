@@ -1,6 +1,7 @@
 use shared_types::{
-    DependencyIdentity, DependencyPolicy, DependencyPolicyDraft, DependencyWaiverDraft,
-    EXTEND_DAYS, MAX_POLICY_HORIZON_DAYS, PolicyKind, PolicyScope, WAIVER_MAX_DAYS,
+    AdvisoryFinding, DependencyIdentity, DependencyPolicy, DependencyPolicyDraft,
+    DependencyWaiverDraft, EXTEND_DAYS, MAX_POLICY_HORIZON_DAYS, PolicyKind, PolicyScope,
+    WAIVER_MAX_DAYS,
 };
 
 use super::dependency_explore::ExploreView;
@@ -230,6 +231,7 @@ pub struct AdvisoryCardView {
     pub summary: String,
     pub fixed_in: Vec<String>,
     pub link: Option<AdvisoryLink>,
+    pub record: AdvisoryFinding,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,6 +257,7 @@ pub struct PackageFactsView {
     pub cards: Vec<PolicyCardView>,
     pub timeline: Vec<TimelineEntryView>,
     pub changelog: Vec<ChangelogLineView>,
+    pub changelog_incomplete: bool,
     pub actions: Option<[String; 3]>,
     pub stay_enabled: bool,
     pub form: Option<PolicyFormView>,

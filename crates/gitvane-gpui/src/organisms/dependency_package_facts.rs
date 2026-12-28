@@ -5,8 +5,8 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 use super::dependency_explore::{dependency_explore_sections, dependency_fix_section};
 use super::dependency_policy_form::{PolicyHost, dependency_policy_form, kind_segments};
 use crate::atoms::{
-    ActionHandler, BadgeTone, ChipSize, action_press, caps_title, meta_text, mono_text, muted_text,
-    outline_chip, pressable, ring_dot,
+    ActionHandler, BadgeTone, ChipSize, action_press, caps_title, info_hint, meta_text, mono_text,
+    muted_text, outline_chip, pressable, ring_dot,
 };
 use crate::copy;
 use crate::element_ids::dependencies_part_id;
@@ -19,6 +19,7 @@ use crate::theme;
 use gpui_base::v_flex;
 
 const DEPENDENCY_ADVISORY_PART: &str = "advisory";
+const DEPENDENCY_CHANGELOG_ABOUT_ID: &str = "dependencies-changelog-about";
 const DEPENDENCY_MANIFESTS_MORE_ID: &str = "dependencies-manifests-more";
 
 pub(super) fn section(title: &str, body: Vec<AnyElement>, empty: Option<&'static str>) -> Div {
@@ -210,8 +211,18 @@ pub(super) fn timeline_section(entries: &[TimelineEntryView]) -> Option<Div> {
     listed_section(copy::DEPENDENCY_TIMELINE_TITLE, entries.iter().map(timeline_entry).collect())
 }
 
-pub(super) fn changelog_section(title: &str, lines: &[ChangelogLineView]) -> Option<Div> {
-    listed_section(title, lines.iter().map(changelog_line).collect())
+pub(super) fn changelog_section(title: &str, facts: &PackageFactsView) -> Option<Div> {
+    let note = facts.changelog_incomplete.then(|| {
+        let title = copy::DEPENDENCY_CHANGELOG_INCOMPLETE;
+        let about = copy::DEPENDENCY_CHANGELOG_INCOMPLETE_ABOUT;
+        layout::inline(layout::COMPACT)
+            .child(meta_text(title))
+            .child(info_hint(DEPENDENCY_CHANGELOG_ABOUT_ID, title, about))
+            .into_any_element()
+    });
+    let lines = facts.changelog.iter().map(changelog_line);
+    let listed = (!facts.changelog.is_empty()).then_some(note);
+    listed.map(|note| section(title, note.into_iter().chain(lines).collect(), None))
 }
 
 pub(super) fn policy_section(
@@ -254,7 +265,7 @@ pub fn dependency_package_facts(
                 .collect(),
         ))
         .children(dependency_fix_section(&facts.explore.fix, on_action))
-        .children(changelog_section(copy::DEPENDENCY_CHANGELOG_TITLE, &facts.changelog))
+        .children(changelog_section(copy::DEPENDENCY_CHANGELOG_TITLE, facts))
         .children(listed_section(
             copy::DEPENDENCY_WHY_TITLE,
             chain_row(&facts.chain)

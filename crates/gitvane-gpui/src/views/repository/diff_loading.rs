@@ -495,10 +495,10 @@ impl RepositoryView {
             && let Some(paths) = named
             && let Some(previous) = listed
         {
-            request = StatusRequest::Named { previous, paths };
+            request = StatusRequest::Named { previous, paths, merged: Default::default() };
         }
         let named = match &request {
-            StatusRequest::Named { paths, .. } => Some(paths.clone()),
+            StatusRequest::Named { paths, merged, .. } => Some((paths.clone(), merged.clone())),
             StatusRequest::Passive | StatusRequest::Explicit => None,
         };
         let loading = self.runtime.status(path, lane, request);
@@ -646,10 +646,13 @@ impl RepositoryView {
         &mut self,
         generation: u64,
         target: WorkingTarget,
-        named: Option<BTreeSet<PathBuf>>,
+        named: Option<(BTreeSet<PathBuf>, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
         outcome: Result<RepositoryStatus>,
         cx: &mut Context<Self>,
     ) {
+        let named = named.and_then(|(paths, merged)| {
+            merged.load(std::sync::atomic::Ordering::Acquire).then_some(paths)
+        });
         let path = match target {
             WorkingTarget::Current => self.path.clone(),
             WorkingTarget::Inspected => self.shown_path(),

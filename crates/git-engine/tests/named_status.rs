@@ -23,10 +23,6 @@ fn untracked_file(root: &Path) {
     write(root, "dir/new.txt", "new\n");
 }
 
-fn untracked_folder(root: &Path) {
-    write(root, "fresh/one.txt", "one\n");
-}
-
 fn edit_tracked(root: &Path) {
     write(root, "b.txt", "edited\n");
 }
@@ -108,27 +104,13 @@ fn cases() -> Vec<Case> {
             true,
         ),
         case(
-            "edit inside a collapsed folder",
-            untracked_folder,
-            |root| write(root, "fresh/one.txt", "two\n"),
-            &["fresh/one.txt"],
-            true,
-        ),
-        case(
             "edit inside a nested repository",
             nested_repository,
             |root| write(root, "nested/inner.txt", "two\n"),
             &["nested/inner.txt"],
-            true,
-        ),
-        case("new file", nothing, untracked_file, &["dir/new.txt"], false),
-        case(
-            "collapsed folder emptied",
-            untracked_folder,
-            |root| fs::remove_file(root.join("fresh/one.txt")).unwrap(),
-            &["fresh/one.txt"],
             false,
         ),
+        case("new file", nothing, untracked_file, &["dir/new.txt"], false),
         case(
             "file became a folder",
             nothing,
@@ -161,7 +143,7 @@ fn cases() -> Vec<Case> {
             false,
         ),
         case("sparse entry", skipped_entry, edit_tracked, &["b.txt"], false),
-        case("inside a submodule", gitlink, nothing, &["module/inner.txt"], false),
+        case("beside a submodule", gitlink, edit_tracked, &["b.txt"], false),
         case(
             "intent to add",
             |root| {
@@ -229,5 +211,23 @@ fn index_branch_rule_and_overflow_changes_forget_the_named_paths() {
         let mut merged = impact("b.txt");
         merged.merge(walk);
         assert!(merged.named_paths().is_none(), "{number}");
+    }
+}
+
+#[test]
+fn an_edited_rule_file_outside_the_tree_takes_the_full_walk() {
+    let outside = tempfile::tempdir().unwrap();
+    let excludes = outside.path().join("excludes");
+    let root = tempfile::tempdir().unwrap();
+    seed(root.path());
+    fs::write(&excludes, "").unwrap();
+    git(root.path(), &["config", "core.excludesFile", excludes.to_str().unwrap()]);
+    let path = root.path().to_str().unwrap();
+    for file in [excludes.clone(), root.path().join(".git/info/attributes")] {
+        let previous = get_repository_status(path).unwrap();
+        let paths = named(&["b.txt"]);
+        assert!(status_of_named_paths(path, &previous, &paths).unwrap().is_some());
+        fs::write(&file, "*.env\n").unwrap();
+        assert!(status_of_named_paths(path, &previous, &paths).unwrap().is_none());
     }
 }

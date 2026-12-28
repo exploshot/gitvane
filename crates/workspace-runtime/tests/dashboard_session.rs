@@ -4,12 +4,15 @@ use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
+use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, PROVIDER_PROFILES, RecordKey, WriteSet};
 use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase, UnavailableReason};
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::explain_answers::ExplainAnswers;
+use workspace_runtime::jobs::JobLane;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::recent_repositories::{LiveLocations, RemoteSessions};
 
@@ -369,4 +372,24 @@ async fn a_repository_is_removed_even_when_its_saved_answers_cannot_be_deleted()
     assert_eq!(removed.entry.path, path);
     assert!(matches!(removed.answers_kept, Some(Error::ExplainAnswersKept { .. })));
     assert!(settled_rows(&session, 0).await.rows.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_named_read_says_whether_it_kept_the_list() {
+    let root = tempfile::tempdir().expect("root");
+    let repository = root.path().join("repository");
+    git2::Repository::init(&repository).expect("repository");
+    std::fs::write(repository.join(TRACKED_FILE), "content").expect("file");
+    let session = Arc::new(session_over(root.path()));
+    let canonical = session.open_repository(repository.clone()).await.expect("open");
+    let lane = JobLane::Interactive;
+    let mut previous = session.read_status(canonical.clone(), lane).await.expect("walk");
+    std::fs::write(repository.join("added.txt"), "content").expect("file");
+    for (name, kept) in [(TRACKED_FILE, true), ("added.txt", false)] {
+        let paths = BTreeSet::from([PathBuf::from(name)]);
+        let read = session.read_named_status(canonical.clone(), lane, previous, paths);
+        let (status, merged) = read.await.expect("named read");
+        assert_eq!(merged, kept, "{name}");
+        previous = status;
+    }
 }

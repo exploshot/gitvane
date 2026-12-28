@@ -4,7 +4,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use git2::{Index, IndexEntry, IndexEntryExtendedFlag, Repository};
+use git2::{Config, Index, IndexEntry, IndexEntryExtendedFlag, Repository};
 use shared_errors::Error;
 
 use super::{IGNORE_CASE_KEY, SPARSE_CHECKOUT_KEY, STATUS_CONFIG_OPERATION, file_error};
@@ -12,13 +12,13 @@ use crate::git_environment::optional_config;
 use crate::wildmatch::{WildOptions, has_wildcard, same_bytes, wildmatch};
 
 pub(super) const IGNORE_FILE: &[u8] = b".gitignore";
-const EXCLUDES_KEY: &str = "core.excludesFile";
 const REPOSITORY_EXCLUDES: &str = "info/exclude";
 const SPARSE_PATTERNS: &str = "info/sparse-checkout";
 const CONFIG_HOME: &str = "XDG_CONFIG_HOME";
 const HOME: &str = "HOME";
 const HOME_CONFIG: &str = ".config";
-const USER_EXCLUDES: &str = "git/ignore";
+pub(super) const EXCLUDES: (&str, &str) = ("core.excludesFile", "git/ignore");
+pub(super) const ATTRIBUTES: (&str, &str) = ("core.attributesFile", "git/attributes");
 const BYTE_ORDER_MARK: &[u8] = b"\xef\xbb\xbf";
 const MAX_RULES_BYTES: u64 = 100 * 1024 * 1024;
 const COMMENT: u8 = b'#';
@@ -61,12 +61,7 @@ impl SharedRules {
         let config = repo
             .config()
             .map_err(|error| crate::repository::git_err(STATUS_CONFIG_OPERATION, error))?;
-        let configured = optional_config(config.get_path(EXCLUDES_KEY), STATUS_CONFIG_OPERATION)?;
-        let user = match configured {
-            Some(path) if path.as_os_str().is_empty() => None,
-            Some(path) => Some(path),
-            None => user_excludes(),
-        };
+        let user = configured_file(&config, EXCLUDES)?;
         let mut lists = vec![read_rules(&repo.commondir().join(REPOSITORY_EXCLUDES), 0, true)?];
         if let Some(user) = user {
             lists.push(read_rules(&user, 0, true)?);
@@ -155,12 +150,20 @@ impl SparsePatterns {
     }
 }
 
-fn user_excludes() -> Option<PathBuf> {
-    match std::env::var_os(CONFIG_HOME).filter(|home| !home.is_empty()) {
-        Some(home) => Some(PathBuf::from(home).join(USER_EXCLUDES)),
-        None => std::env::var_os(HOME)
-            .map(|home| PathBuf::from(home).join(HOME_CONFIG).join(USER_EXCLUDES)),
-    }
+pub(super) fn configured_file(
+    config: &Config,
+    (key, fallback): (&str, &str),
+) -> Result<Option<PathBuf>, Error> {
+    let configured = optional_config(config.get_path(key), STATUS_CONFIG_OPERATION)?;
+    Ok(match configured {
+        Some(path) if path.as_os_str().is_empty() => None,
+        Some(path) => Some(path),
+        None => match std::env::var_os(CONFIG_HOME).filter(|home| !home.is_empty()) {
+            Some(home) => Some(PathBuf::from(home).join(fallback)),
+            None => std::env::var_os(HOME)
+                .map(|home| PathBuf::from(home).join(HOME_CONFIG).join(fallback)),
+        },
+    })
 }
 
 pub(super) fn read_rules(path: &Path, base: usize, follow: bool) -> Result<Rules, Error> {

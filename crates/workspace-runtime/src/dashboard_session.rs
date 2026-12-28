@@ -467,7 +467,7 @@ impl DashboardSession {
         lane: JobLane,
         previous: RepositoryStatus,
         paths: BTreeSet<PathBuf>,
-    ) -> Result<RepositoryStatus> {
+    ) -> Result<(RepositoryStatus, bool)> {
         if remote_endpoint(&path).is_none() {
             let scope = Arc::clone(&self.scope);
             let repository = path.clone();
@@ -483,12 +483,12 @@ impl DashboardSession {
             })
             .await;
             match named {
-                Ok(Some(status)) => return Ok(status),
+                Ok(Some(status)) => return Ok((status, true)),
                 Ok(None) | Err(Error::RepositoryMetadataChanged { .. }) => {}
                 Err(error) => return Err(error),
             }
         }
-        self.read_status(path, lane).await
+        Ok((self.read_status(path, lane).await?, false))
     }
 
     async fn read_status_in_lane(

@@ -605,7 +605,7 @@ pub struct BranchRemoteContainment {
     pub contained_in_remotes: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkingTreeStatus {
     Unmodified,
@@ -620,7 +620,7 @@ pub enum WorkingTreeStatus {
     TypeChanged,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StatusEntry {
     pub path: String,

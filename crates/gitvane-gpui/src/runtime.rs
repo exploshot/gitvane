@@ -500,7 +500,7 @@ pub trait RepositoryActions: Send + Sync + 'static {
 pub enum StatusRequest {
     Passive,
     Explicit,
-    Named { previous: RepositoryStatus, paths: BTreeSet<PathBuf> },
+    Named { previous: RepositoryStatus, paths: BTreeSet<PathBuf>, merged: Arc<AtomicBool> },
 }
 
 pub struct SessionActions(pub Arc<DashboardSession>);

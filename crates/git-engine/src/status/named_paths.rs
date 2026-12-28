@@ -8,6 +8,7 @@ use shared_errors::Error;
 use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
 
 use super::index_file::{Entry, IndexFile};
+use super::walk_record::{outside_files, remember, still_holds};
 use super::worktree_changes::worktree_changes;
 use super::{
     Conventions, GITLINK_MODE, RULE_FILES, STATUS_RUN_DEADLINE, STATUSES_OPERATION,
@@ -47,7 +48,12 @@ fn merge(
     };
     let conventions = Conventions::read(repo)?;
     let index = IndexFile::read(repo)?;
-    if index.entries.iter().any(|entry| entry.stage != 0 || entry.intent_to_add) {
+    let needs_walk =
+        |entry: &Entry| entry.stage != 0 || entry.intent_to_add || entry.mode == GITLINK_MODE;
+    let Some(outside) = outside_files(repo)? else {
+        return Ok(None);
+    };
+    if index.entries.iter().any(needs_walk) || !still_holds(repo, &outside, &previous.entries)? {
         return Ok(None);
     }
     let mut tracked = Vec::new();
@@ -83,6 +89,7 @@ fn merge(
         };
         record(&mut entries, name, status);
     }
+    remember(repo, Some(outside), &entries)?;
     Ok(Some(RepositoryStatus { entries, ..previous.clone() }))
 }
 
@@ -97,6 +104,7 @@ fn classify(
     let rules = path.file_name().and_then(OsStr::to_str);
     if rules.is_some_and(|file| RULE_FILES.contains(&file))
         || crate::path_identity::encode(name.as_bytes()) != name
+        || name.as_bytes() != path.as_os_str().as_bytes()
     {
         return Ok(None);
     }
@@ -109,35 +117,29 @@ fn classify(
     let below = format!("{name}{SEPARATOR}");
     let is_parent = previous.entries.iter().any(|entry| entry.path.starts_with(&below))
         || !index.under(0..index.entries.len(), below.as_bytes()).is_empty();
-    let found = |name: &[u8]| {
-        let position = index.entries.partition_point(|entry| entry.path.as_slice() < name);
-        index
-            .entries
-            .get(position)
-            .filter(|entry| entry.path == name)
-            .map(|entry| (position, entry))
-    };
-    let in_submodule = name.match_indices(SEPARATOR).any(|(end, _)| {
-        found(&name.as_bytes()[..end]).is_some_and(|(_, entry)| entry.mode == GITLINK_MODE)
-    });
-    if is_parent || in_submodule {
+    let in_folder_row = previous
+        .entries
+        .iter()
+        .any(|entry| entry.path.ends_with(SEPARATOR) && name.starts_with(&entry.path));
+    if is_parent || in_folder_row {
         return Ok(None);
     }
-    if let Some((position, entry)) = found(name.as_bytes()) {
-        let Entry { mode, skip_worktree, assume_unchanged, .. } = *entry;
-        let plain = mode != GITLINK_MODE && !skip_worktree && !assume_unchanged;
+    let position = index.entries.partition_point(|entry| entry.path.as_slice() < name.as_bytes());
+    if let Some(entry) = index.entries.get(position)
+        && entry.path == name.as_bytes()
+    {
+        let plain = !entry.skip_worktree && !entry.assume_unchanged;
         return Ok(plain.then_some(Named::Tracked(position)));
     }
-    let listed = previous.entries.iter().find(|entry| {
-        entry.worktree_status == WorkingTreeStatus::Untracked
-            && (entry.path == name
-                || (entry.path.ends_with(SEPARATOR) && name.starts_with(&entry.path)))
-    });
+    let listed = previous
+        .entries
+        .iter()
+        .any(|entry| entry.worktree_status == WorkingTreeStatus::Untracked && entry.path == name);
     Ok(match (listed, present) {
-        (Some(_), true) => Some(Named::Unchanged),
-        (Some(entry), false) if entry.path == name => Some(Named::Removed),
-        (Some(_), false) | (None, true) => None,
-        (None, false) => {
+        (true, true) => Some(Named::Unchanged),
+        (true, false) => Some(Named::Removed),
+        (false, true) => None,
+        (false, false) => {
             let other_case = conventions.ignore_case && {
                 let matches = |other: &[u8]| other.eq_ignore_ascii_case(name.as_bytes());
                 !name.is_ascii()

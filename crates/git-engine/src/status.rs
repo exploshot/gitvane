@@ -28,6 +28,7 @@ mod named_paths;
 mod renames;
 mod stat_memory;
 mod untracked;
+mod walk_record;
 mod workers;
 mod worktree_changes;
 
@@ -350,7 +351,9 @@ fn repository_status_in(
         Some(mode) => mode,
         None => untracked_files_mode(repo)?,
     };
+    let outside = walk_record::outside_files(repo)?;
     let entries = status_entries(repo, &untracked_mode, checkpoint)?;
+    walk_record::remember(repo, outside, &entries)?;
     Ok(RepositoryStatus { head, head_sha, detached, merge_state, entries })
 }
 

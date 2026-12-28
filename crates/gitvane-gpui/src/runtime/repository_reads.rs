@@ -491,8 +491,11 @@ impl RepositoryRuntime {
                     match request {
                         StatusRequest::Passive => session.read_status(path, lane).await,
                         StatusRequest::Explicit => session.read_refreshing_status(path, lane).await,
-                        StatusRequest::Named { previous, paths } => {
-                            session.read_named_status(path, lane, previous, paths).await
+                        StatusRequest::Named { previous, paths, merged } => {
+                            let (status, kept) =
+                                session.read_named_status(path, lane, previous, paths).await?;
+                            merged.store(kept, Ordering::Release);
+                            Ok(status)
                         }
                     }
                 })

@@ -17,7 +17,7 @@ use crate::copy;
 use crate::element_ids;
 use crate::jobs::JobOutcome;
 use crate::managed::ManagedBackend;
-use crate::messages::{MessageKind, deliver_from_task, guest_image_refused};
+use crate::messages::{MessageKind, MessageSeverity, deliver_from_task, guest_image_refused};
 use crate::model::{
     ManagedCommand, ManagedPage, ManagedRow, ManagedState, ModelBusy, ModelForm, ModelFormAction,
 };
@@ -187,7 +187,6 @@ impl SettingsView {
                 None,
                 cx,
             ),
-            ManagedCommand::BeginModelCode(account) => self.models.form.open_code(account.clone()),
             ManagedCommand::BeginAddModelKey => {
                 self.model_form_action(ModelFormAction::OpenAdd, cx)
             }
@@ -250,9 +249,15 @@ impl SettingsView {
         let beginning = backend.model_login_begin(tool, existing);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let mut watched = None;
-            let ended =
-                Self::drive_model_login(&this, &backend, (tool, job), beginning, &mut watched, cx)
-                    .await;
+            let ended = Self::drive_model_login(
+                &this,
+                &backend,
+                (tool, job, &claim),
+                beginning,
+                &mut watched,
+                cx,
+            )
+            .await;
             let forgotten = match watched {
                 Some(account) => backend.model_login_forget(&account),
                 None => Ok(()),
@@ -285,7 +290,7 @@ impl SettingsView {
     async fn drive_model_login(
         this: &WeakEntity<Self>,
         backend: &ManagedBackend,
-        (tool, job): (AccountToolKind, u64),
+        (tool, job, claim): (AccountToolKind, u64, &ManagedCommand),
         beginning: RuntimeFuture<ModelProviderLoginStatus>,
         watched: &mut Option<String>,
         cx: &mut AsyncApp,
@@ -315,6 +320,9 @@ impl SettingsView {
                 });
             }
             shown = seen;
+            view.update(cx, |view, cx| {
+                view.sign_in.update(cx, |sign_in, cx| sign_in.follow(claim, &status, cx))
+            });
             if ended.is_none() && status.page_failed && !page_reported {
                 page_reported = true;
                 view.update(cx, |view, cx| {
@@ -371,8 +379,19 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.models.busy.end(claim);
-        if self.models.form.entering_code() {
-            self.models.form.close();
+        let failed = end.outcome == JobOutcome::Failed;
+        self.sign_in.update(cx, |sign_in, cx| sign_in.finish(failed, cx));
+        if end.outcome == JobOutcome::Finished
+            && matches!(
+                claim,
+                ManagedCommand::ConnectModel(AccountToolKind::Antigravity)
+                    | ManagedCommand::SignInModel { tool: AccountToolKind::Antigravity, .. }
+            )
+        {
+            self.messages.update(cx, |messages, cx| {
+                let severity = MessageSeverity::Info;
+                messages.push_severity(severity, copy::SIGN_IN_DONE, None, None, cx)
+            });
         }
         self.finish_model_job(job, end.outcome, cx);
         match end.report {

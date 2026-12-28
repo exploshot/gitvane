@@ -74,7 +74,7 @@ use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry, TAB_OWNER_CONTEXT};
 use crate::system_notifications;
 use crate::theme;
-use crate::views::{AppUpdates, SpacesView};
+use crate::views::{AppUpdates, SignInWindow, SpacesView};
 use shared_types::durable::{KeyboardSettings, parse_syntax_color};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
@@ -220,6 +220,7 @@ pub struct SettingsView {
     companion_focus: DialogFocus,
     companion: companion::CompanionState,
     model_focus: DialogFocus,
+    sign_in: Entity<SignInWindow>,
     engine: engine::EngineState,
     layers: LayerForm,
     models: model_providers::ModelProvidersState,
@@ -229,6 +230,10 @@ pub struct SettingsView {
 }
 
 impl SettingsView {
+    pub fn sign_in_window(&self) -> Entity<SignInWindow> {
+        self.sign_in.clone()
+    }
+
     pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
         if let Some(search) = &self.search {
             search.focus(window, cx);
@@ -243,6 +248,11 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let state = load_state(&store, &messages, target.common(), cx);
+        let sign_in = cx.new(SignInWindow::new);
+        cx.subscribe(&sign_in, |view: &mut Self, _, command: &ManagedCommand, cx| {
+            view.run_managed(command.clone(), cx)
+        })
+        .detach();
         let mut view = Self {
             store,
             messages,
@@ -285,6 +295,7 @@ impl SettingsView {
             companion_focus: DialogFocus::new(cx),
             companion: companion::CompanionState::default(),
             model_focus: DialogFocus::new(cx),
+            sign_in,
             engine: engine::EngineState::default(),
             layers: LayerForm::default(),
             models: model_providers::ModelProvidersState::default(),

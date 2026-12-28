@@ -104,7 +104,6 @@ pub enum ManagedCommand {
     SignInModel { account: String, tool: AccountToolKind },
     CancelModelLogin(String),
     OpenLink(String),
-    BeginModelCode(String),
     BeginAddModelKey,
     SubmitModelCode { account: String, code: String },
     SignOutModel(String),
@@ -604,13 +603,7 @@ fn login_actions(snapshot: &ModelProviderSnapshot, login: &ModelLogin) -> Vec<Ma
     {
         actions.extend(copy_login_action(account));
     }
-    if let Some(url) = &login.sign_in_url {
-        actions.push(action(copy::MODEL_ANTIGRAVITY_OPEN, ManagedCommand::OpenLink(url.clone())));
-        actions.push(action(
-            copy::MODEL_ANTIGRAVITY_ENTER_CODE,
-            ManagedCommand::BeginModelCode(login.account_id.clone()),
-        ));
-    } else if let Some(url) = &login.page_url {
+    if let Some(url) = &login.page_url {
         actions
             .push(action(copy::MODEL_ACTION_OPEN_SIGN_IN, ManagedCommand::OpenLink(url.clone())));
     }

@@ -198,6 +198,7 @@ mod shell_chrome;
 mod shell_entries;
 mod sidebar_focus;
 mod sidebar_layout;
+mod sign_in_prompt;
 mod source_dialog;
 mod source_edit;
 mod spaces;
@@ -733,6 +734,7 @@ pub use sidebar_focus::{
     sidebar_stops,
 };
 pub use sidebar_layout::{ARRANGEABLE_SECTIONS, SectionDrag, SidebarEdit, SidebarLayout};
+pub use sign_in_prompt::{SignInAction, SignInPhase, SignInPrompt, SignInView};
 pub use source_dialog::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,
     clone_directory_name, clone_offers_accounts, cloned_remote_uri, default_clone_folder,

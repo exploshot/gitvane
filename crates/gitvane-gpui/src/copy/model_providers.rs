@@ -24,15 +24,28 @@ pub fn antigravity_step(step: Option<SignInStep>) -> &'static str {
         Some(SignInStep::Address) => MODEL_ANTIGRAVITY_ADDRESS,
     }
 }
-pub const MODEL_ANTIGRAVITY_WAITING: &str = "Open the Google page, then paste the code it shows";
+pub const MODEL_ANTIGRAVITY_WAITING: &str = "Waiting for the code from Google";
 pub const MODEL_ANTIGRAVITY_DOWNLOAD: &str = "Download Antigravity from Google (about 130 MB)";
 pub const MODEL_ANTIGRAVITY_LAUNCHER_REQUIRED: &str =
     "Antigravity is downloaded; GitVane's guest part for it is missing";
 pub const MODEL_ANTIGRAVITY_DOWNLOAD_LAUNCHER: &str = "Download GitVane's guest part";
 pub const MODEL_ANTIGRAVITY_TERMS: &str = "Read Google's terms";
-pub const MODEL_ANTIGRAVITY_OPEN: &str = "Open the Google page";
-pub const MODEL_ANTIGRAVITY_ENTER_CODE: &str = "Paste code";
-pub const MODEL_ANTIGRAVITY_SEND_CODE: &str = "Send code";
+pub const SIGN_IN_TITLE: &str = "Sign in to Antigravity";
+pub const SIGN_IN_SENTENCE: &str = "Sign in on Google's page, then paste the code it shows here.";
+pub const SIGN_IN_REOPEN: &str = "Open the page again";
+pub const SIGN_IN_SEND: &str = "Sign in";
+pub const SIGN_IN_RESTART: &str = "Start again";
+pub const SIGN_IN_CHECKING: &str = "Checking the code";
+pub const SIGN_IN_ENDED: &str = "This sign-in has ended.";
+pub const SIGN_IN_DONE: &str = "Antigravity is connected";
+
+pub fn sign_in_minutes_left(minutes: u64) -> String {
+    match minutes {
+        0 => "The time for the code is up".to_owned(),
+        1 => "About 1 minute left".to_owned(),
+        _ => format!("About {minutes} minutes left"),
+    }
+}
 pub const MODEL_ANTIGRAVITY_CODE: &str = "Code from Google";
 pub const MODEL_ANTIGRAVITY_SIGN_OUT: &str = "Sign out on this computer";
 pub const MODEL_ANTIGRAVITY_REMOVE_ACCESS: &str = "Remove access at Google";

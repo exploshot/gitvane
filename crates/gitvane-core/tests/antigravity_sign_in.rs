@@ -1,7 +1,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gitvane_core::antigravity::{SIGN_IN_STEP_LIMIT, SignInNotice, SignInStep, started_in_time};
+use gitvane_core::antigravity::{
+    SIGN_IN_STEP_LIMIT, SignInNotice, SignInStep, program_refusal, started_in_time,
+};
 use gitvane_core::model_providers::{
     ModelProviderLoginPhase, ModelProviderLoginStatus, noticed_sign_in,
 };
@@ -79,4 +81,16 @@ async fn cancel_ends_the_start_and_a_late_machine_is_discarded() -> Result<()> {
     discarded.await.map_err(|_| Error::ModelProviderLoginFailed)?;
     assert!(late.load(Ordering::SeqCst));
     Ok(())
+}
+
+#[test]
+fn a_code_that_never_came_is_said_in_plain_words() {
+    let said = "Error: login timed out after 5m0s waiting for authorization code";
+    let refused = program_refusal("agy login ended with exit code 1", said, &[]);
+
+    assert!(matches!(
+        refused,
+        Error::ModelProviderLoginRejected { detail }
+            if detail == "Google's code did not arrive within 5 minutes"
+    ));
 }

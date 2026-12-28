@@ -220,6 +220,7 @@ impl Render for AppShell {
                 0,
             )
         });
+        let sign_in = self.settings.as_ref().map(|view| view.read(cx).sign_in_window());
         div()
             .relative()
             .key_context(APP_SHELL_CONTEXT)
@@ -512,5 +513,6 @@ impl Render for AppShell {
             .child(self.feedback.clone())
             .children(self.terminal_question(cx))
             .children(window_resize_edges(window))
+            .children(sign_in)
     }
 }

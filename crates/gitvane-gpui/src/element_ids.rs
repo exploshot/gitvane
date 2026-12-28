@@ -1509,6 +1509,12 @@ pub const MODEL_OFFER_IDS: [&str; 4] =
     [MODEL_TILE_CLAUDE_ID, MODEL_TILE_CODEX_ID, MODEL_TILE_ANTIGRAVITY_ID, MODEL_ADD_KEY_ID];
 pub const MODEL_CAPACITY_ID: &str = "model-capacity";
 pub const MODEL_FORM_ID: &str = "model-provider-form";
+pub const SIGN_IN_DIALOG_ID: &str = "antigravity-sign-in";
+pub const SIGN_IN_CODE_ID: &str = "antigravity-sign-in-code";
+pub const SIGN_IN_REOPEN_ID: &str = "antigravity-sign-in-reopen";
+pub const SIGN_IN_SEND_ID: &str = "antigravity-sign-in-send";
+pub const SIGN_IN_RESTART_ID: &str = "antigravity-sign-in-restart";
+pub const SIGN_IN_CANCEL_ID: &str = "antigravity-sign-in-cancel";
 pub const MODEL_ADD_KEY_ID: &str = "model-add-key";
 pub const MODEL_ADD_SUBMIT_ID: &str = "model-add-submit";
 pub const MODEL_CANCEL_ID: &str = "model-form-cancel";

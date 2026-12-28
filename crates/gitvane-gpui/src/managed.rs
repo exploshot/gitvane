@@ -1188,7 +1188,6 @@ impl ManagedBackend {
                 | ManagedCommand::SignInModel { .. }
                 | ManagedCommand::CancelModelLogin(_)
                 | ManagedCommand::OpenLink(_)
-                | ManagedCommand::BeginModelCode(_)
                 | ManagedCommand::BeginAddModelKey
                 | ManagedCommand::SetModelMenu(_)
                 | ManagedCommand::CopyText(_) => {

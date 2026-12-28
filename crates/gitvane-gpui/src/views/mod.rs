@@ -22,6 +22,7 @@ mod review;
 mod scoped_view;
 mod secret_save;
 mod settings;
+mod sign_in_window;
 mod spaces;
 mod status_footer;
 mod terminal;
@@ -63,6 +64,7 @@ pub use settings::{
     AgentSetupRequested, AiHelpSettingsChanged, ForgeWizardRequested, ProviderAccountsChanged,
     SettingsApplied, SettingsClosed, SettingsRepairAsked, SettingsView,
 };
+pub use sign_in_window::SignInWindow;
 pub use spaces::{SpaceSettingsRequested, SpacesView};
 pub use status_footer::{StatusFooter, TerminalFooterSummary};
 pub use terminal::{TerminalPasteRequest, TerminalView, TerminalViewEvent};

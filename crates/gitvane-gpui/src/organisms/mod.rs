@@ -118,6 +118,7 @@ mod setting_row;
 mod settings_shell;
 mod settings_tree;
 mod shortcuts_modal;
+mod sign_in_dialog;
 mod source_dialog;
 mod source_editor;
 mod space_dialog;
@@ -335,6 +336,7 @@ pub use settings_tree::{
     SettingsTreeHead, settings_nav_list, settings_tree, settings_tree_frame, settings_tree_row,
 };
 pub use shortcuts_modal::shortcuts_modal;
+pub use sign_in_dialog::sign_in_dialog;
 pub use source_dialog::{clone_folder_note, source_dialog};
 pub use source_editor::{SourceAction, SourceActions, SourceEditor, source_editor};
 pub use space_dialog::space_dialog;

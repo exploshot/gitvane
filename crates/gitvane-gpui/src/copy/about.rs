@@ -976,11 +976,6 @@ pub const fn model_field_about(field: ModelField) -> &'static About {
             "It is kept in the system keychain.",
             NO_DEFAULT,
         ],
-        ModelField::Code => &[
-            "The code the sign-in page shows you.",
-            "Submitting it finishes the sign-in.",
-            NO_DEFAULT,
-        ],
         ModelField::LimitUsd => &[
             "The most one run may spend with this account, in US dollars.",
             "A run that reaches it is stopped.",
@@ -1037,7 +1032,6 @@ pub const fn menu_about(command: &ManagedCommand) -> &'static About {
         | ManagedCommand::SetModelLimit { .. }
         | ManagedCommand::ConnectModel(_)
         | ManagedCommand::CancelModelLogin(_)
-        | ManagedCommand::BeginModelCode(_)
         | ManagedCommand::BeginAddModelKey
         | ManagedCommand::SubmitModelCode { .. }
         | ManagedCommand::DownloadAntigravity

@@ -517,7 +517,7 @@ pub const ABOUT_MODEL_LANE_OPENROUTER: About = [
 ];
 pub const ABOUT_MODEL_LANE_COMPATIBLE: About = [
     "Runs Codex against your own service address.",
-    copy::MODEL_ENDPOINT_HELP,
+    super::MODEL_ENDPOINT_HELP,
     "The key stays in the system keychain.",
 ];
 pub const ABOUT_MODEL_LANE_OPENAI: About = [

@@ -62,6 +62,7 @@ fn lines_sharing_a_second_follow_the_step_openers_in_order() {
         (101, "##[endgroup]"),
         (103, "failed"),
         (103, "##[group]Run actions/upload"),
+        (103, "##[endgroup]"),
         (104, "uploaded"),
         (109, "after the job"),
     ]));

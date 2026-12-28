@@ -1,0 +1,145 @@
+use gitvane_gpui::model::{ActivityKind, RunControl, activity_rows, run_controls};
+use shared_types::agent_history::{
+    AgentEgressDenial, AgentHistoryWorktreeAvailability, AgentRunDetail,
+};
+use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsage};
+use shared_types::agent_runtime::{
+    AgentRunStep, IsolationClass, RunAttempt, RunGroupId, WorktreeDisposition,
+};
+use shared_types::microvm::EgressDenyReason;
+use shared_types::{AgentRun, AgentRunId, RunKind, RunState, RunStepKind, RunStepState};
+
+const RUN_BYTE: u8 = 9;
+const REFUSALS_PER_HOST: u64 = 3;
+
+fn run_id() -> AgentRunId {
+    AgentRunId::from_bytes([RUN_BYTE; 16])
+}
+
+fn step(sequence: u64, kind: RunStepKind) -> AgentRunStep {
+    AgentRunStep {
+        run_id: run_id(),
+        sequence,
+        event_sequence: sequence,
+        attempt: RunAttempt::new(1),
+        revision: sequence,
+        run_state: RunState::Running,
+        kind,
+        state: RunStepState::Succeeded,
+        started_at_ms: 0,
+        finished_at_ms: Some(0),
+        failure: None,
+    }
+}
+
+fn denial(host: &str) -> AgentEgressDenial {
+    AgentEgressDenial {
+        host: host.to_owned(),
+        port: None,
+        reason: EgressDenyReason::HostNotAllowed,
+        count: REFUSALS_PER_HOST,
+        first_seen_at_ms: 0,
+        last_seen_at_ms: 0,
+    }
+}
+
+fn detail(state: RunState, kinds: &[RunStepKind], hosts: &[&str]) -> AgentRunDetail {
+    AgentRunDetail {
+        run: AgentRun {
+            run_id: run_id(),
+            run_group_id: RunGroupId::new("group".to_owned()).expect("run group id"),
+            repository_id: "/workspace/repository".to_owned(),
+            display_name: None,
+            provider: None,
+            ticket_ref: None,
+            worktree_id: None,
+            worktree_path: None,
+            kind: RunKind::Author,
+            state,
+            required_isolation: IsolationClass::MicroVm,
+            actual_isolation: None,
+            attempt: RunAttempt::new(1),
+            revision: 1,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            waiting_reset_at_ms: None,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        },
+        repository_conflict_run_id: None,
+        user_layer: None,
+        worktree_availability: AgentHistoryWorktreeAvailability::None,
+        steps: (1..).zip(kinds).map(|(sequence, kind)| step(sequence, *kind)).collect(),
+        metrics: AgentRunMetrics {
+            progress: RunProgress::Unknown,
+            tokens: RunTokenUsage::NotReported,
+        },
+        artifacts: Vec::new(),
+        next_step_sequence: None,
+        next_artifact_id: None,
+        egress_denials: hosts.iter().copied().map(denial).collect(),
+        egress_denial_overflow: 0,
+        egress_allowed: Vec::new(),
+        egress_allowed_overflow: 0,
+    }
+}
+
+fn kinds(detail: &AgentRunDetail) -> Vec<ActivityKind> {
+    activity_rows(detail, [], []).into_iter().map(|row| row.kind).collect()
+}
+
+#[test]
+fn preparation_steps_and_refused_addresses_fold_into_one_row_each() {
+    let steps = [
+        RunStepKind::Admission,
+        RunStepKind::WorktreeCreate,
+        RunStepKind::RunnerStart,
+        RunStepKind::EgressDenied,
+        RunStepKind::EgressDenied,
+    ];
+    let detail = detail(RunState::Running, &steps, &["one.example", "two.example"]);
+
+    assert_eq!(kinds(&detail), [ActivityKind::Prepared, ActivityKind::Refused]);
+    let rows = activity_rows(&detail, [], []);
+    assert!(rows[1].text.starts_with(&(2 * REFUSALS_PER_HOST).to_string()));
+}
+
+#[test]
+fn a_refused_address_is_never_reported_as_a_success() {
+    let detail = detail(RunState::Running, &[RunStepKind::EgressDenied], &["one.example"]);
+
+    assert_eq!(kinds(&detail), [ActivityKind::Refused]);
+}
+
+#[test]
+fn a_cancelled_run_ends_with_the_stop() {
+    let detail = detail(RunState::Cancelled, &[RunStepKind::Execution], &[]);
+
+    assert_eq!(kinds(&detail), [ActivityKind::Stopped]);
+}
+
+#[test]
+fn every_run_control_is_offered_in_some_state() {
+    let states = [
+        RunState::Queued,
+        RunState::Running,
+        RunState::Idle,
+        RunState::Paused,
+        RunState::Completed,
+        RunState::Failed,
+        RunState::Cancelled,
+    ];
+    let offered: Vec<RunControl> =
+        states.into_iter().flat_map(|state| run_controls(state, RunKind::Author)).collect();
+
+    for control in [
+        RunControl::Pause,
+        RunControl::Resume,
+        RunControl::CheckInbox,
+        RunControl::Cancel,
+        RunControl::RunAgain,
+        RunControl::Publish,
+    ] {
+        assert!(offered.contains(&control), "{control:?} is not offered");
+    }
+}

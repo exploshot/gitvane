@@ -1,5 +1,7 @@
 #[path = "../account_watch.rs"]
 mod account_watch;
+#[path = "../agent_activity.rs"]
+mod agent_activity;
 #[path = "../agent_marks.rs"]
 mod agent_marks;
 #[path = "../agent_run_history.rs"]

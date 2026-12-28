@@ -1,0 +1,166 @@
+use shared_types::agent_bus::{BusConversationEntry, BusProvenance, PHONE_PRINCIPAL_PREFIX};
+use shared_types::agent_history::AgentRunDetail;
+use shared_types::agent_runtime::{AgentRunStep, IsolationClass};
+use shared_types::agent_tooling::{ToolCallRecord, ToolDecision};
+use shared_types::{RunState, RunStepKind, RunStepState};
+
+use super::agent_runs::{failure_line, step_kind_label};
+use super::flow_runs::{MILLIS_PER_SECOND, elapsed_label};
+use crate::copy;
+use crate::messages::escape_control;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActivityKind {
+    Prepared,
+    Refused,
+    ToolCall { refused: bool },
+    Message,
+    StepFailed,
+    Finished,
+    Failed,
+    Stopped,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityRow {
+    pub kind: ActivityKind,
+    pub at_ms: Option<i64>,
+    pub text: String,
+}
+
+pub fn bus_sender(entry: &BusConversationEntry) -> String {
+    let message = &entry.message;
+    let from_human = message.provenance == BusProvenance::Human;
+    match message.sender.0.strip_prefix(PHONE_PRINCIPAL_PREFIX) {
+        Some(fingerprint) if from_human => copy::agent_bus_from_phone(fingerprint),
+        _ if from_human => copy::AGENT_BUS_FROM_YOU.to_owned(),
+        _ => escape_control(&message.sender.0),
+    }
+}
+
+fn preparation(step: &AgentRunStep) -> bool {
+    matches!(
+        step.kind,
+        RunStepKind::Admission | RunStepKind::WorktreeCreate | RunStepKind::RunnerStart
+    )
+}
+
+fn prepared_row(detail: &AgentRunDetail) -> Option<ActivityRow> {
+    let steps = || detail.steps.iter().filter(|step| preparation(step));
+    let started = steps().map(|step| step.started_at_ms).min()?;
+    let finished = steps()
+        .filter(|step| step.state == RunStepState::Succeeded)
+        .filter_map(|step| step.finished_at_ms)
+        .max()?;
+    let seconds = finished.saturating_sub(started).max(0) / MILLIS_PER_SECOND;
+    let machine = detail.run.required_isolation == IsolationClass::MicroVm;
+    Some(ActivityRow {
+        kind: ActivityKind::Prepared,
+        at_ms: Some(started),
+        text: copy::agent_activity_prepared(machine, &elapsed_label(seconds)),
+    })
+}
+
+fn refused_row(detail: &AgentRunDetail) -> Option<ActivityRow> {
+    let count = refused_count(detail);
+    (count > 0).then(|| ActivityRow {
+        kind: ActivityKind::Refused,
+        at_ms: detail.egress_denials.iter().map(|denial| denial.first_seen_at_ms).min(),
+        text: copy::agent_activity_refused(count),
+    })
+}
+
+fn refused_count(detail: &AgentRunDetail) -> u64 {
+    detail
+        .egress_denials
+        .iter()
+        .map(|denial| denial.count)
+        .fold(detail.egress_denial_overflow, u64::saturating_add)
+}
+
+fn tool_rows<'a>(
+    calls: impl IntoIterator<Item = &'a ToolCallRecord>,
+    at_ms: Option<i64>,
+) -> Vec<ActivityRow> {
+    let mut grouped: Vec<(String, bool, usize)> = Vec::new();
+    for call in calls {
+        let name = escape_control(call.tool());
+        let refused = matches!(
+            call.decision(),
+            ToolDecision::Denied { .. }
+                | ToolDecision::AuthorizationFailed
+                | ToolDecision::Answered { approved: false, .. }
+        );
+        match grouped.iter_mut().find(|row| row.0 == name && row.1 == refused) {
+            Some(row) => row.2 += 1,
+            None => grouped.push((name, refused, 1)),
+        }
+    }
+    grouped
+        .into_iter()
+        .map(|(name, refused, count)| ActivityRow {
+            kind: ActivityKind::ToolCall { refused },
+            at_ms,
+            text: copy::agent_activity_tool(&name, refused, count),
+        })
+        .collect()
+}
+
+fn end_row(detail: &AgentRunDetail) -> Option<ActivityRow> {
+    let run = &detail.run;
+    let (kind, text) = match run.state {
+        RunState::Completed => (ActivityKind::Finished, copy::AGENT_RUN_GROUP_FINISHED.to_owned()),
+        RunState::Failed | RunState::RecoveryBlocked => (
+            ActivityKind::Failed,
+            run.failure.as_ref().map_or_else(|| copy::AGENT_PAGE_FAILED.to_owned(), failure_line),
+        ),
+        RunState::Cancelled => (ActivityKind::Stopped, copy::AGENT_RUN_TAIL_STOPPED.to_owned()),
+        _ => return None,
+    };
+    Some(ActivityRow { kind, at_ms: Some(run.updated_at_ms), text })
+}
+
+pub fn activity_rows<'a>(
+    detail: &AgentRunDetail,
+    calls: impl IntoIterator<Item = &'a ToolCallRecord>,
+    messages: impl IntoIterator<Item = &'a BusConversationEntry>,
+) -> Vec<ActivityRow> {
+    let working = detail
+        .steps
+        .iter()
+        .find(|step| step.kind == RunStepKind::Execution)
+        .map(|step| step.started_at_ms);
+    let failed = detail
+        .steps
+        .iter()
+        .filter(|step| step.state == RunStepState::Failed)
+        .filter(|step| step.kind != RunStepKind::EgressDenied)
+        .map(|step| ActivityRow {
+            kind: ActivityKind::StepFailed,
+            at_ms: Some(step.started_at_ms),
+            text: copy::agent_activity_step_failed(step_kind_label(step.kind)),
+        });
+    let said = messages.into_iter().map(|entry| ActivityRow {
+        kind: ActivityKind::Message,
+        at_ms: Some(entry.message.sent_at_ms),
+        text: copy::agent_activity_message(
+            &bus_sender(entry),
+            &escape_control(&entry.message.body),
+        ),
+    });
+    let mut rows: Vec<ActivityRow> = Vec::new();
+    for row in prepared_row(detail)
+        .into_iter()
+        .chain(refused_row(detail))
+        .chain(tool_rows(calls, working))
+        .chain(said)
+        .chain(failed)
+    {
+        if !rows.iter().any(|known| known.kind == row.kind && known.text == row.text) {
+            rows.push(row);
+        }
+    }
+    rows.sort_by_key(|row| row.at_ms.or(working));
+    rows.extend(end_row(detail));
+    rows
+}

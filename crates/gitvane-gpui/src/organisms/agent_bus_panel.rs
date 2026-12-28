@@ -4,7 +4,7 @@ use gpui_base::{h_flex, v_flex};
 use gpui_component::input::InputState;
 use shared_types::agent_bus::{
     BusConversationEntry, BusConversationReceipt, BusDeliverySummary, BusMailbox, BusPrincipalId,
-    BusProvenance, PHONE_PRINCIPAL_PREFIX,
+    BusProvenance,
 };
 
 use crate::atoms::{
@@ -17,7 +17,9 @@ use crate::element_ids::{
     AGENT_BUS_UNAVAILABLE_SELECTOR, agent_bus_mode_id, agent_bus_release_id,
 };
 use crate::messages::escape_control;
-use crate::model::{AgentChannelsModel, BusList, ChannelAction, ConversationThread, MAILBOX_MODES};
+use crate::model::{
+    AgentChannelsModel, BusList, ChannelAction, ConversationThread, MAILBOX_MODES, bus_sender,
+};
 use crate::molecules::{
     Segment, centred_empty_state, option_row, segmented_control, titled_section,
 };
@@ -51,11 +53,7 @@ fn message_row(entry: &BusConversationEntry) -> Div {
     let message = &entry.message;
     let from_human = message.provenance == BusProvenance::Human;
     let tone = if from_human { BadgeTone::Accent } else { BadgeTone::Neutral };
-    let sender = match message.sender.0.strip_prefix(PHONE_PRINCIPAL_PREFIX) {
-        Some(fingerprint) if from_human => copy::agent_bus_from_phone(fingerprint),
-        _ if from_human => copy::AGENT_BUS_FROM_YOU.to_owned(),
-        _ => escape_control(&message.sender.0),
-    };
+    let sender = bus_sender(entry);
     let state = entry.delivery.as_ref().map(|receipt| copy::bus_delivery_state(receipt.state));
     v_flex()
         .gap_1()

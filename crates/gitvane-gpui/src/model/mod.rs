@@ -28,6 +28,7 @@ pub(crate) use enum_metadata;
 
 mod account_form;
 pub mod account_watch;
+mod agent_activity;
 mod agent_channels;
 mod agent_environment;
 mod agent_map;
@@ -242,6 +243,7 @@ pub use account_form::{
     TOKEN_KINDS, TrackerRequest, account_tab_text, deployment_text, scope_text, sign_in_descriptor,
     sign_in_failure_detail, sign_in_finished, sign_in_line, token_kind_text,
 };
+pub use agent_activity::{ActivityKind, ActivityRow, activity_rows, bus_sender};
 pub use agent_channels::{
     APPROVAL_SCOPES, AgentChannelsModel, BusList, ChannelAction, ConversationThread,
     DETAIL_TAB_BUS, DETAIL_TAB_TOOLING, ExtraBusPages, MAILBOX_MODES, RunBusSnapshot,

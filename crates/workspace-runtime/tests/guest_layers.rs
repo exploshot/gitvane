@@ -515,7 +515,8 @@ async fn status_reports_corrupt_indexed_layer() {
     fs::set_permissions(&object, fs::Permissions::from_mode(0o600)).expect("writable object");
     fs::write(&object, vec![b'x'; bytes.len()]).expect("corrupt object");
     let statuses = status(root.path()).await.expect("status");
-    assert_eq!(statuses.len(), STATUS_ARTIFACTS.len());
+    assert_eq!(statuses.len(), STATUS_ARTIFACTS.len() - 1);
+    assert!(statuses.iter().all(|entry| entry.name != "antigravity"));
     let codex = statuses.iter().find(|entry| entry.name == "codex").expect("codex");
     assert!(!codex.installed);
     assert!(codex.corrupt);

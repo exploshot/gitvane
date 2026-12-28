@@ -203,8 +203,9 @@ impl AgentRunBackend {
             if key_accounts.is_empty() {
                 return Ok(None);
             }
-            let has_subscription =
-                registry.accounts().iter().any(|account| account.enabled && !account.paid_by_key());
+            let has_subscription = registry.accounts().iter().any(|account| {
+                account.enabled && !account.paid_by_key() && account_usable(account)
+            });
             Ok(Some(AccountPreferenceQuestion { key_accounts, has_subscription }))
         })
     }

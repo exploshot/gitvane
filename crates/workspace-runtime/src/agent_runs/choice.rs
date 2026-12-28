@@ -1,3 +1,4 @@
+use crate::agent_run_accounts::account_usable;
 use shared_types::automatic_review::{AutomaticReviewSettings, ReviewSkip};
 use shared_types::{RepositoryAgentChoice, RepositoryIdentity};
 
@@ -112,7 +113,9 @@ impl RunServices {
         }
         let registry = self.store.load_configured_account_registry()?;
         let mut usable = registry.accounts().iter().filter(|account| {
-            account.enabled && settings.account.as_ref().is_none_or(|pin| pin == &account.id)
+            account.enabled
+                && account_usable(account)
+                && settings.account.as_ref().is_none_or(|pin| pin == &account.id)
         });
         let tool = match &settings.account {
             Some(_) => usable.next().map(|account| account.tool),

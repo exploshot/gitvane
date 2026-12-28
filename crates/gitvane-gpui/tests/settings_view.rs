@@ -73,7 +73,8 @@ fn every_descriptor_renders_exactly_one_row() {
     keys.sort_unstable();
     keys.dedup();
     assert_eq!(keys.len(), rendered);
-    assert_eq!(rendered, SETTING_DESCRIPTORS.len());
+    assert!(!keys.contains(&SettingId::AntigravityModel.key()));
+    assert_eq!(rendered, SETTING_DESCRIPTORS.len() - 1);
 }
 
 #[test]

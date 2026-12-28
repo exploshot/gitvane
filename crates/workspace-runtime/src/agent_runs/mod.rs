@@ -840,6 +840,9 @@ fn launch_error_transition(error: &Error) -> RunTransition {
         Error::Validation { reason } => {
             RunTransition::Failed(RunFailure::Validation { reason: reason.clone() })
         }
+        refused @ Error::AntigravityDisabled => {
+            RunTransition::Failed(RunFailure::Validation { reason: refused.to_string() })
+        }
         Error::RevisionInvalid { .. } => RunTransition::Failed(RunFailure::Validation {
             reason: shared_errors::REVISION_INVALID_REASON.to_owned(),
         }),

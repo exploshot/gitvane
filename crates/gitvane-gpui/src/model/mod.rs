@@ -272,8 +272,8 @@ pub use agent_task_draft::{
     TASK_KINDS, TaskBase, TaskDrafts, TaskField, TaskKind, TaskKindOption, TaskSubmission,
 };
 pub use agent_usage::{
-    AGENT_HEADERS, KIND_HEADERS, StatsRow, UsageDay, UsageView, pool_facts,
-    throughput_window_start_ms, usage_view,
+    KIND_HEADERS, StatsRow, UsageDay, UsageView, pool_account, throughput_window_start_ms,
+    usage_view,
 };
 pub use agent_worktrees::{OwnedWorktree, Worktrees};
 pub use ai_help_flow::{AskFlow, AskPhase, AskRun, AskStep, decide_step};

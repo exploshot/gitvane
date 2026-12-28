@@ -1,3 +1,4 @@
+use gitvane_gpui::copy;
 use gitvane_gpui::model::AgentRunsModel;
 use shared_types::agent_history::{AgentHistoryWorktreeAvailability, AgentRunDetail};
 use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsage};
@@ -7,7 +8,6 @@ use shared_types::agent_runtime::{
 use shared_types::{AgentRun, AgentRunId, RunKind, RunState, RunStepKind, RunStepState};
 
 const RUN_BYTE: u8 = 7;
-const NOW_SECONDS: i64 = 100;
 
 fn run_id() -> AgentRunId {
     AgentRunId::from_bytes([RUN_BYTE; 16])
@@ -85,7 +85,7 @@ fn a_run_refresh_keeps_the_history_pages_already_loaded() {
 
     model.apply_detail(page(&[1, 2], Some(2)));
 
-    assert_eq!(model.timeline(NOW_SECONDS).len(), 4);
+    assert_eq!(model.history_notices(), [copy::agent_runs_partial_steps(4)]);
     assert_eq!(model.history_request().and_then(|request| request.1), Some(4));
 }
 
@@ -97,5 +97,5 @@ fn a_history_page_for_outdated_cursors_is_not_appended() {
 
     model.apply_history(&request, page(&[3], Some(3)));
 
-    assert_eq!(model.timeline(NOW_SECONDS).len(), 3);
+    assert_eq!(model.history_notices(), [copy::agent_runs_partial_steps(3)]);
 }

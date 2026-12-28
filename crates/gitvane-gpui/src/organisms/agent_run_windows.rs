@@ -21,12 +21,11 @@ use crate::element_ids::{
 };
 use crate::messages::escape_control;
 use crate::model::{
-    AGENT_HEADERS, AgentRunAction, AgentRunsModel, AgentWindow, ConsoleTab, KIND_HEADERS,
-    OwnedWorktree, StatsRow, UsageDay, Worktrees, line_matches, run_started_label, run_title,
-    usage_view,
+    AgentRunAction, AgentRunsModel, AgentWindow, ConsoleTab, KIND_HEADERS, OwnedWorktree, StatsRow,
+    Worktrees, line_matches, run_started_label, run_title, usage_view,
 };
 use crate::molecules::{
-    LogLine, inspector_field_row, inspector_mono_field_row, log_list, selectable_tab, timeline_rows,
+    LogLine, inspector_field_row, inspector_mono_field_row, log_list, selectable_tab,
 };
 use crate::organisms::{ModalSections, ModalShell, modal_shell, modal_title_bar};
 use crate::theme::{self, ThemeStyle};
@@ -220,16 +219,6 @@ pub fn agent_details_body(
             copy::AGENT_RUN_USER_LAYER_ABOUT,
         ))
     });
-    let rows = model.timeline(now_seconds);
-    let steps = model.history_loaded().then(|| {
-        let heading =
-            layout::column(layout::NORMAL).child(section_title(copy::AGENT_RUNS_STEPS_TITLE));
-        if rows.is_empty() {
-            heading.child(muted_text(copy::AGENT_RUNS_STEPS_EMPTY))
-        } else {
-            heading.child(timeline_rows(&rows))
-        }
-    });
     let left = layout::column(px(theme::SPACE_16_PX))
         .children(model.detail_facts().into_iter().map(|fact| detail_fact(model, fact, on_action)))
         .children(layer)
@@ -238,7 +227,6 @@ pub fn agent_details_body(
                 .child(section_title(copy::AGENT_PAGE_FILES))
                 .child(artifacts(model, now_seconds, on_action)),
         )
-        .children(steps)
         .children(history_more(model, on_action));
     h_flex()
         .size_full()
@@ -375,20 +363,6 @@ fn stats_table(headers: [&'static str; 6], rows: &[StatsRow]) -> Div {
     v_flex().child(heading).children(body)
 }
 
-fn day_table(days: &[UsageDay], listed: usize) -> Div {
-    let heading = table_row(
-        caps_title(copy::agent_usage_day_column(listed)),
-        [copy::AGENT_USAGE_RUNS, copy::AGENT_PAGE_COLUMN_FAILED].map(caps_title),
-    );
-    let body = days.iter().filter(|day| day.runs > 0).map(|day| {
-        table_row(
-            text_cell(day.label.clone()),
-            [day.runs, day.failed].map(|count| text_cell(count.to_string())),
-        )
-    });
-    v_flex().child(heading).children(body)
-}
-
 pub fn agent_usage_body(model: &AgentRunsModel) -> AnyElement {
     let Some(usage) = usage_view(model) else {
         return scrolled(div());
@@ -396,9 +370,7 @@ pub fn agent_usage_body(model: &AgentRunsModel) -> AnyElement {
     scrolled(
         layout::column(px(theme::SPACE_16_PX))
             .child(meta_text(usage.summary))
-            .child(stats_table(KIND_HEADERS, &usage.kinds))
-            .child(stats_table(AGENT_HEADERS, &usage.agents))
-            .child(day_table(&usage.days, model.runs().len())),
+            .child(stats_table(KIND_HEADERS, &usage.kinds)),
     )
 }
 

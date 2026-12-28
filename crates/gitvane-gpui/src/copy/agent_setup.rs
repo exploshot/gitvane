@@ -5,7 +5,6 @@ pub const AGENT_SETUP_INTRO_UNSET: &str = "Connect a model provider before the f
 pub const AGENT_SETUP_NOT_ALLOWED_LINE: &str =
     "Agents are not allowed in this repository. Change this in Repository settings > Agents.";
 pub const AGENT_SETUP_REOPEN: &str = "Setup guide";
-pub const AGENT_SETUP_CLOSE: &str = "Close guide";
 pub const AGENT_SETUP_CHECK_AGAIN: &str = "Check again";
 pub const AGENT_SETUP_CHECKING: &str = "Checking what is ready";
 pub const AGENT_SETUP_OPEN_PROVIDERS: &str = "Open model providers";

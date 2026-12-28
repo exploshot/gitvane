@@ -9,9 +9,7 @@ use crate::atoms::{
     section_title,
 };
 use crate::copy;
-use crate::element_ids::{
-    AGENT_SETUP_CHECK_ID, AGENT_SETUP_CLOSE_ID, AGENT_SETUP_HINT_ID, AGENT_SETUP_SELECTOR,
-};
+use crate::element_ids::{AGENT_SETUP_CHECK_ID, AGENT_SETUP_HINT_ID, AGENT_SETUP_SELECTOR};
 use crate::model::{
     AgentSetupAction, AgentSetupModel, ChoiceLoad, SetupStep, SetupStepState, agent_setup_intro,
 };
@@ -57,15 +55,6 @@ fn readiness_row(model: &AgentSetupModel) -> Div {
     layout::column(layout::NORMAL).child(section_title(copy::AGENT_SETUP_STEP_READY)).child(body)
 }
 
-fn close_button(on_action: &ActionHandler<AgentSetupAction>) -> impl IntoElement {
-    button(
-        ButtonKind::Ghost,
-        AGENT_SETUP_CLOSE_ID,
-        copy::AGENT_SETUP_CLOSE,
-        action_press_if(true, on_action, AgentSetupAction::Close),
-    )
-}
-
 fn explanation(
     repository_choice: Option<RepositoryAgentChoice>,
 ) -> Option<&'static [&'static str]> {
@@ -93,7 +82,6 @@ fn title_row(
             copy::AGENT_SETUP_CHECK_AGAIN,
             action_press_if(can_check, on_action, AgentSetupAction::Recheck),
         ))
-        .child(close_button(on_action))
 }
 
 pub fn agent_setup_guide(

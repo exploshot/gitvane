@@ -1818,44 +1818,35 @@ impl Render for AgentsView {
         let body = match self.runs.mode() {
             AgentsMode::Runs => {
                 let width = self.model.panes().rail().rendered_width();
-                let guide = match self.runs.window() {
-                    Some(AgentWindow::Setup) => None,
-                    _ => self.setup_surface(cx),
-                };
-                let workspace = match guide {
-                    Some(guide) => row().child(guide),
-                    None => {
-                        let model = &self.channels.model;
-                        let calls =
-                            model.tooling.ready().into_iter().flat_map(|tools| &tools.calls);
-                        let messages = model
-                            .bus_snapshot()
-                            .into_iter()
-                            .flat_map(|snapshot| &snapshot.conversation);
-                        let activity = self.runs.activity(calls, messages);
-                        let openable = self.runs.changes_target().is_some();
-                        let changed_files = self.runs.selected_changes().map(|changes| {
-                            agent_changed_files(changes, openable, &on_run_action)
-                                .into_any_element()
-                        });
-                        let page = RunPage {
-                            model: &self.runs,
-                            now_seconds: now,
-                            activity: &activity,
-                            changed_files,
-                        };
-                        row()
-                            .child(agent_run_list(
-                                &self.runs,
-                                &self.runs_scroll,
-                                &run_search,
-                                width,
-                                now,
-                                &on_run_action,
-                            ))
-                            .child(split_gutter(Some(rail_handle)))
-                            .child(agent_run_page(page, &on_run_action))
-                    }
+                let workspace = {
+                    let model = &self.channels.model;
+                    let calls = model.tooling.ready().into_iter().flat_map(|tools| &tools.calls);
+                    let messages = model
+                        .bus_snapshot()
+                        .into_iter()
+                        .flat_map(|snapshot| &snapshot.conversation);
+                    let activity = self.runs.activity(calls, messages);
+                    let openable = self.runs.changes_target().is_some();
+                    let changed_files = self.runs.selected_changes().map(|changes| {
+                        agent_changed_files(changes, openable, &on_run_action).into_any_element()
+                    });
+                    let page = RunPage {
+                        model: &self.runs,
+                        now_seconds: now,
+                        activity: &activity,
+                        changed_files,
+                    };
+                    row()
+                        .child(agent_run_list(
+                            &self.runs,
+                            &self.runs_scroll,
+                            &run_search,
+                            width,
+                            now,
+                            &on_run_action,
+                        ))
+                        .child(split_gutter(Some(rail_handle)))
+                        .child(agent_run_page(page, &on_run_action))
                 };
                 let shown = self.window_layer(now, &log_filter, &on_run_action, window, cx);
                 pane(workspace)

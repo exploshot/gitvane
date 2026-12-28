@@ -2740,7 +2740,6 @@ pub const AGENT_MODE_RUNS_ID: &str = "agent-mode-runs";
 pub const AGENT_MODE_FLOWS_ID: &str = "agent-mode-flows";
 pub const AGENT_RUNS_NEW_ID: &str = "agent-runs-new";
 pub const AGENT_SETUP_REOPEN_ID: &str = "agent-setup-reopen";
-pub const AGENT_SETUP_CLOSE_ID: &str = "agent-setup-close";
 pub const AGENT_SETUP_CHECK_ID: &str = "agent-setup-check";
 pub const AGENT_SETUP_PROVIDERS_ID: &str = "agent-setup-providers";
 pub const AGENT_SETUP_IMAGE_ID: &str = "agent-setup-image";

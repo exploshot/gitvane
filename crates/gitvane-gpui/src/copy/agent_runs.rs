@@ -116,10 +116,6 @@ pub const AGENT_RUN_STEP_STOP: &str = "Stop";
 pub const AGENT_RUN_STEP_RECONCILE: &str = "Reconcile";
 pub const AGENT_RUN_STEP_WORKTREE_CLEANUP: &str = "Clean up worktree";
 
-pub const AGENT_RUN_STEP_STATE_STARTED: &str = "Started";
-pub const AGENT_RUN_STEP_STATE_SUCCEEDED: &str = "Succeeded";
-pub const AGENT_RUN_STEP_STATE_FAILED: &str = "Failed";
-
 pub const AGENT_RUN_FACT_PROVIDER: &str = "Provider";
 pub const AGENT_RUN_FACT_TICKET: &str = "Ticket";
 pub const AGENT_RUN_FACT_REPOSITORY: &str = "Repository";
@@ -370,8 +366,6 @@ pub const AGENT_RUNS_TITLE: &str = "Agents";
 pub const AGENT_RUNS_LOAD_MORE: &str = "Load more";
 pub const AGENT_RUNS_ARTIFACT_PICK: &str = "Select an artifact to read it.";
 pub const AGENT_RUNS_FLOW_DECISION_WARNING: &str = "This decision cannot be undone.";
-pub const AGENT_RUNS_STEPS_TITLE: &str = "Steps";
-pub const AGENT_RUNS_STEPS_EMPTY: &str = "No recorded steps.";
 pub const AGENT_RUNS_LOG_FILTER_PLACEHOLDER: &str = "Filter log";
 pub const AGENT_RUNS_LOG_NO_MATCHES: &str = "No lines match the filter.";
 pub const AGENT_RUNS_OPEN_WORKTREE: &str = "Open worktree";

@@ -22,8 +22,9 @@ use crate::element_ids::{
 use crate::messages::escape_control;
 use crate::model::times::MILLIS_PER_SECOND;
 use crate::model::{
-    ActivityKind, ActivityRow, AgentRunAction, AgentRunsModel, AgentWindow, RunControl, pool_facts,
-    run_controls, run_kind_label, run_state_label, run_state_tone, run_title, tool_call_deadline,
+    ActivityKind, ActivityRow, AgentRunAction, AgentRunsModel, AgentWindow, RunControl,
+    pool_account, run_controls, run_kind_label, run_state_label, run_state_tone, run_title,
+    tool_call_deadline,
 };
 use crate::molecules::{agent_no_repository, centred_empty_state, inspector_field_row};
 use crate::organisms::{discard_confirmation, scrim_modal};
@@ -101,12 +102,7 @@ fn reason(run: &AgentRun, model: &AgentRunsModel) -> Option<String> {
 }
 
 fn summary(run: &AgentRun, model: &AgentRunsModel, now_seconds: i64) -> String {
-    let account = model.selected_model_pool().and_then(|pool| {
-        pool_facts(pool)
-            .into_iter()
-            .find(|(label, _)| *label == copy::AGENT_MODEL_POOL_USED)
-            .map(|(_, value)| value)
-    });
+    let account = model.selected_model_pool().and_then(pool_account);
     [
         Some(run_kind_label(run.kind).to_owned()),
         run.provider.as_deref().map(escape_control),
@@ -346,8 +342,8 @@ pub fn agent_run_page(page: RunPage, on_action: &Handler) -> Div {
         .child(happened(run, &page, on_action));
     let header = head(run, &page, on_action);
     let side = layout::column(px(theme::SPACE_16_PX))
-        .children(page.changed_files)
-        .child(facts(model, page.now_seconds));
+        .child(facts(model, page.now_seconds))
+        .children(page.changed_files);
     pane.child(header).child(
         h_flex()
             .flex_1()

@@ -35,7 +35,7 @@ use super::agent_activity::{ActivityRow, activity_rows};
 use super::agent_changes::{ChangesTarget, changes_target};
 use super::agent_start_question::StartAnswer;
 use super::agent_task_draft::{TaskField, TaskKind};
-use super::flow_runs::{MILLIS_PER_SECOND, TimelineRow, elapsed_label, run_started_label};
+use super::flow_runs::{MILLIS_PER_SECOND, elapsed_label, run_started_label};
 use super::insights::group_thousands;
 use super::rebase::short_oid;
 use crate::atoms::BadgeTone;
@@ -225,22 +225,6 @@ pub fn step_kind_label(kind: RunStepKind) -> &'static str {
         RunStepKind::Stop => copy::AGENT_RUN_STEP_STOP,
         RunStepKind::Reconcile => copy::AGENT_RUN_STEP_RECONCILE,
         RunStepKind::WorktreeCleanup => copy::AGENT_RUN_STEP_WORKTREE_CLEANUP,
-    }
-}
-
-fn step_state_label(state: RunStepState) -> &'static str {
-    match state {
-        RunStepState::Started => copy::AGENT_RUN_STEP_STATE_STARTED,
-        RunStepState::Succeeded => copy::AGENT_RUN_STEP_STATE_SUCCEEDED,
-        RunStepState::Failed => copy::AGENT_RUN_STEP_STATE_FAILED,
-    }
-}
-
-fn step_state_tone(state: RunStepState) -> BadgeTone {
-    match state {
-        RunStepState::Started => BadgeTone::Info,
-        RunStepState::Succeeded => BadgeTone::Success,
-        RunStepState::Failed => BadgeTone::Danger,
     }
 }
 
@@ -1126,10 +1110,6 @@ impl AgentRunsModel {
         console.artifact_text.set_needle(&console.needle);
     }
 
-    pub fn history_loaded(&self) -> bool {
-        self.selected_detail().is_some()
-    }
-
     pub fn history_notices(&self) -> Vec<String> {
         let Some(detail) = self.selected_detail() else {
             return Vec::new();
@@ -1311,7 +1291,14 @@ impl AgentRunsModel {
         self.stats = Some(stats);
     }
 
+    fn is_selected(&self, run_id: AgentRunId) -> bool {
+        self.selected == Some(run_id)
+    }
+
     pub fn apply_changes(&mut self, run_id: AgentRunId, changes: AgentRunChanges) {
+        if !self.is_selected(run_id) {
+            return;
+        }
         self.changes = Some((run_id, changes));
     }
 
@@ -1358,15 +1345,18 @@ impl AgentRunsModel {
     pub fn apply_current_output(&mut self, run_id: AgentRunId, read: &RunOutputRead) {
         match read {
             RunOutputRead::Finished(output) => self.apply_output(run_id, output),
-            RunOutputRead::Working(Some(log)) => {
+            RunOutputRead::Working(Some(log))
+                if self.is_selected(run_id) && self.live_output_run() == Some(run_id) =>
+            {
+                self.console.output_loaded_for = None;
                 self.keep_output_tail(run_id, false, &log.text);
             }
-            RunOutputRead::Working(None) => {}
+            RunOutputRead::Working(_) => {}
         }
     }
 
     pub fn apply_output(&mut self, run_id: AgentRunId, output: &AgentRunOutput) {
-        if self.selected != Some(run_id) {
+        if !self.is_selected(run_id) {
             return;
         }
         self.console.output.clear();
@@ -1502,7 +1492,10 @@ impl AgentRunsModel {
         let Some(run) = self.selected_run() else {
             return Vec::new();
         };
-        let expected = RunGroup::of(run.state) != RunGroup::Finished;
+        let expected = matches!(
+            run.state,
+            RunState::Queued | RunState::WaitingForAccount | RunState::Preparing
+        );
         let isolation = run.actual_isolation.or(expected.then_some(run.required_isolation));
         let (input, output) = match self.tokens_of(run.run_id) {
             RunTokenUsage::Reported { input_tokens, output_tokens, .. } => {
@@ -1586,34 +1579,6 @@ impl AgentRunsModel {
                     None => host,
                 };
                 (host, egress_reason_label(denial.reason), denial.count)
-            })
-            .collect()
-    }
-
-    pub fn timeline(&self, now_seconds: i64) -> Vec<TimelineRow> {
-        let Some(detail) = self.selected_detail() else {
-            return Vec::new();
-        };
-        detail
-            .steps
-            .iter()
-            .filter(|step| step.kind != RunStepKind::EgressDenied)
-            .map(|step| {
-                let started = step.started_at_ms / MILLIS_PER_SECOND;
-                let end = step.finished_at_ms.map_or(now_seconds, |at| at / MILLIS_PER_SECOND);
-                TimelineRow {
-                    label: step_kind_label(step.kind).to_owned(),
-                    state: Some(step_state_label(step.state)),
-                    tone: step_state_tone(step.state),
-                    timing: Some(
-                        [
-                            run_started_label(step.started_at_ms, now_seconds),
-                            elapsed_label(end.saturating_sub(started).max(0)),
-                        ]
-                        .join(copy::DOT_SEPARATOR),
-                    ),
-                    absolute: None,
-                }
             })
             .collect()
     }

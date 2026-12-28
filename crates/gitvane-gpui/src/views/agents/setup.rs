@@ -26,9 +26,6 @@ impl AgentsView {
     }
 
     pub(super) fn repository_choice_changed(&mut self, cx: &mut Context<Self>) {
-        if self.setup.visible(self.has_no_runs()) {
-            self.setup.request();
-        }
         self.setup.gaps.reset();
         self.refresh_setup(cx);
     }
@@ -37,10 +34,6 @@ impl AgentsView {
         if self.setup.needs_check() {
             self.load_setup(cx);
         }
-    }
-
-    fn has_no_runs(&self) -> bool {
-        self.runs.loaded() && self.runs.runs().is_empty()
     }
 
     fn setup_key(&self) -> SetupKey {
@@ -76,10 +69,6 @@ impl AgentsView {
 
     fn setup_action(&mut self, action: AgentSetupAction, cx: &mut Context<Self>) {
         match action {
-            AgentSetupAction::Close => {
-                self.setup.dismiss();
-                self.runs.close_window();
-            }
             AgentSetupAction::Recheck if self.runs.repository_choice_loaded() => {
                 self.load_setup(cx);
             }
@@ -106,9 +95,5 @@ impl AgentsView {
             self.runs.repository_choice(),
             &on_action,
         )
-    }
-
-    pub(super) fn setup_surface(&self, cx: &mut Context<Self>) -> Option<Div> {
-        self.setup.visible(self.has_no_runs()).then(|| self.setup_guide(cx))
     }
 }

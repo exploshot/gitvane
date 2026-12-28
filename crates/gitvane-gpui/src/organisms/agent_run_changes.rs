@@ -20,7 +20,10 @@ fn file_list(set: &AgentRunChangeSet, on_action: &ActionHandler<AgentRunAction>)
     let totals = (set.total_files > 0)
         .then(|| copy::agent_changes_totals(set.total_files, set.added, set.removed));
     let empty = (set.total_files == 0).then(|| meta_text(copy::AGENT_CHANGES_NONE));
-    let rows = set.files.iter().enumerate().map(|(index, file)| {
+    let listed = set.files.len().min(theme::AGENT_CHANGES_LISTED_FILES);
+    let hidden = set.total_files.saturating_sub(listed as u64);
+    let more = (hidden > 0).then(|| meta_text(copy::agent_changes_more(hidden)));
+    let rows = set.files.iter().take(listed).enumerate().map(|(index, file)| {
         let entry = changed_file_entry(file);
         let row = changed_file_row(
             agent_changed_file_id(index),
@@ -38,6 +41,7 @@ fn file_list(set: &AgentRunChangeSet, on_action: &ActionHandler<AgentRunAction>)
         .children(notes.into_iter().flatten().map(meta_text))
         .children(empty)
         .child(div().children(rows))
+        .children(more)
 }
 
 pub fn agent_changed_files(

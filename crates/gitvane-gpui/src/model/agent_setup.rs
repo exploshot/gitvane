@@ -11,7 +11,6 @@ pub type SetupKey = (Option<PathBuf>, Option<RepositoryAgentChoice>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentSetupAction {
-    Close,
     Recheck,
     OpenSettings(ManagedPage),
     OpenInstallPage(&'static str),
@@ -70,31 +69,11 @@ const INSTALL_PAGES: &[(AgentSetupAction, &str, &str)] = &[
 #[derive(Debug, Default)]
 pub struct AgentSetupModel {
     pub gaps: PanelGate<Vec<AgentSetupGap>, SetupKey>,
-    requested: bool,
-    dismissed: bool,
 }
 
 impl AgentSetupModel {
-    pub fn request(&mut self) {
-        self.requested = true;
-        self.dismissed = false;
-    }
-
-    pub fn dismiss(&mut self) {
-        self.requested = false;
-        self.dismissed = true;
-    }
-
     pub fn needs_check(&self) -> bool {
         !self.gaps.ready().is_some_and(Vec::is_empty)
-    }
-
-    pub fn incomplete(&self) -> bool {
-        self.gaps.ready().is_some_and(|gaps| !gaps.is_empty())
-    }
-
-    pub fn visible(&self, no_runs: bool) -> bool {
-        self.requested || (no_runs && !self.dismissed && self.incomplete())
     }
 
     fn step_state(&self, needed: &[AgentSetupGap]) -> SetupStepState {

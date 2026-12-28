@@ -32,3 +32,8 @@ pub fn agent_changes_totals(files: u64, added: u64, removed: u64) -> String {
 pub fn agent_activity_commit(short_id: &str, subject: &str) -> String {
     format!("Committed {short_id} {subject}")
 }
+
+pub fn agent_changes_more(files: u64) -> String {
+    let files = super::plural(files, "more file", "more files");
+    format!("{files} not listed here")
+}

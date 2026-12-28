@@ -4,7 +4,7 @@ use crate::agent_run_ownership::{
     MAX_AGENT_RUN_RESULT_BYTES, OwnershipField, OwnershipFieldResult, OwnershipPage,
     ownership_field, ownership_page,
 };
-use crate::agent_runs::RunServices;
+use crate::agent_runs::{RunOutputRead, RunServices};
 use crate::repository_scope::RepositoryAdmission;
 use serde::{Deserialize, Serialize};
 use shared_errors::{
@@ -15,6 +15,7 @@ use shared_types::account_registry::AccountId;
 use shared_types::agent_history::{
     AgentArtifactChunk, AgentRunDetail, AgentRunLog, AgentRunLogCursor,
 };
+use shared_types::agent_run_changes::AgentRunChanges;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunReplay, AgentRunRequest, RunState,
 };
@@ -61,6 +62,9 @@ pub enum AgentRunOperation {
         limit: u32,
     },
     ReadOutput {
+        run_id: AgentRunId,
+    },
+    Changes {
         run_id: AgentRunId,
     },
     List {
@@ -136,6 +140,7 @@ pub enum AgentRunResult {
     Run(AgentRun),
     Detail(Box<AgentRunDetail>),
     Output(AgentRunOutput),
+    Changes(AgentRunChanges),
     List(AgentRunPage),
     Stats(RepositoryAgentRunStatsOutcome),
     Replay(AgentRunReplay),
@@ -163,7 +168,8 @@ impl AgentRunResult {
                 | (Self::Run(_), AgentRunOperation::Cancel { .. })
                 | (Self::Run(_), AgentRunOperation::Steer { .. })
                 | (Self::Detail(_), AgentRunOperation::Detail { .. })
-                | (Self::Output(_), AgentRunOperation::ReadOutput { .. })
+                | (Self::Output(_) | Self::Log(_), AgentRunOperation::ReadOutput { .. })
+                | (Self::Changes(_), AgentRunOperation::Changes { .. })
                 | (Self::List(_), AgentRunOperation::List { .. })
                 | (Self::Stats(_), AgentRunOperation::Stats)
                 | (Self::Replay(_), AgentRunOperation::Replay { .. })
@@ -337,7 +343,14 @@ pub async fn execute(
         }
         AgentRunOperation::ReadOutput { run_id } => {
             admitted_run(services, admission, run_id).await?;
-            Box::pin(services.read_validated_output(run_id)).await.map(AgentRunResult::Output)
+            match services.current_output(run_id).await? {
+                RunOutputRead::Finished(output) => Ok(AgentRunResult::Output(output)),
+                RunOutputRead::Working(log) => bounded_read(AgentRunResult::Log(log)),
+            }
+        }
+        AgentRunOperation::Changes { run_id } => {
+            admitted_run(services, admission, run_id).await?;
+            bounded_read(AgentRunResult::Changes(services.run_changes(run_id).await?))
         }
         AgentRunOperation::List { cursor, limit } => {
             settled_page(services, repository_path(admission)?, cursor, limit)

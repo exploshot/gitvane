@@ -11,11 +11,15 @@ use rustix::fs::{
 };
 use rustix::io::Errno;
 use shared_errors::Error;
+use shared_types::agent_run_changes::{
+    AgentRunChangedFile, MAX_CHANGED_FILES, MAX_CHANGED_PATHS_BYTES,
+};
+use shared_types::text_safety::escape_control;
 use shared_types::{DiffFileStats, DiffTarget, LfsBlobStatus};
 
 use crate::diff::{
-    live_diff, live_diff_restricted, live_diff_with_untracked, tree_diff, tree_to_index_diff,
-    workdir_diff,
+    file_status, live_diff, live_diff_restricted, live_diff_with_untracked, tree_diff,
+    tree_to_index_diff, workdir_diff,
 };
 use crate::repository::{core_symlinks_enabled, git_err, open_repository};
 use crate::review_diff::MAX_REVIEW_DIFF_PATCH_BYTES;
@@ -426,6 +430,72 @@ pub fn get_diff_file_stats_with_checkpoint(
             Ok(stats)
         })
         .collect()
+}
+
+pub(crate) fn changed_files(
+    repo: &Repository,
+    diff: &Diff<'_>,
+    workdir_new: bool,
+    skipped: &dyn Fn(&[u8]) -> bool,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<(Vec<AgentRunChangedFile>, u64), Error> {
+    let core_symlinks = core_symlinks_enabled(repo, OP_DIFF_CONFIG, OP_DIFF_CONFIG)?;
+    let odb = repo.odb().map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?;
+    let options = DeltaStatsOptions { workdir_new, core_symlinks, checkpoint };
+    let mut files = Vec::new();
+    let (mut total, mut path_bytes, mut content_bytes) = (0u64, 0usize, 0u64);
+    for (index, delta) in diff.deltas().enumerate() {
+        checkpoint()?;
+        let raw = delta
+            .new_file()
+            .path_bytes()
+            .or_else(|| delta.old_file().path_bytes())
+            .ok_or_else(|| Error::Diff { detail: MISSING_STATS_PATH.to_string() })?;
+        if skipped(raw) {
+            continue;
+        }
+        total += 1;
+        let encoded = crate::path_identity::encode(raw);
+        let path = escape_control(&encoded);
+        path_bytes = path_bytes.saturating_add(path.len());
+        if files.len() >= MAX_CHANGED_FILES || path_bytes > MAX_CHANGED_PATHS_BYTES {
+            continue;
+        }
+        let new_side = workdir_new && delta.status() != Delta::Deleted;
+        let sized =
+            file_bytes(repo, &odb, delta.old_file(), false, core_symlinks).and_then(|old| {
+                let new = file_bytes(repo, &odb, delta.new_file(), new_side, core_symlinks)?;
+                Ok(old.saturating_add(new))
+            });
+        let counted = match sized {
+            Ok(size)
+                if content_bytes.saturating_add(size) <= MAX_REVIEW_DIFF_PATCH_BYTES as u64 =>
+            {
+                content_bytes += size;
+                stat_for_delta(repo, &odb, diff, index, encoded, &options).map(Some)
+            }
+            Ok(_) => Ok(None),
+            Err(error) => Err(error),
+        };
+        let (added, removed, binary) = match counted {
+            Ok(Some(DiffFileStats::Ready { additions, deletions, binary, .. })) => {
+                ((!binary).then_some(additions), (!binary).then_some(deletions), binary)
+            }
+            Ok(Some(DiffFileStats::Lfs { .. })) => (None, None, true),
+            Ok(_) | Err(Error::WorkdirFileReplaced { .. } | Error::Diff { .. }) => {
+                (None, None, false)
+            }
+            Err(error) => return Err(error),
+        };
+        files.push(AgentRunChangedFile {
+            path,
+            status: file_status(delta.status()),
+            added,
+            removed,
+            binary,
+        });
+    }
+    Ok((files, total))
 }
 
 fn present_tracked_names(

@@ -5,7 +5,23 @@ const LINE_BYTES: usize = 16 * 1024;
 const CHUNK_BYTES: usize = 32 * 1024;
 const RETAINED_BYTES: usize = 256 * 1024;
 const MAX_RETAINED_LOGS: usize = 32;
+const TAIL_LINES: usize = 200;
 const CURSOR_INVALID: &str = "agent run log cursor is past the end of the log";
+
+pub fn output_tail_start(text: &str) -> usize {
+    let earliest = text.len().saturating_sub(CHUNK_BYTES);
+    let by_bytes = match earliest.checked_sub(1) {
+        Some(before) => match text.as_bytes()[before..].iter().position(|byte| *byte == b'\n') {
+            Some(newline) => before + newline + 1,
+            None => text.len(),
+        },
+        None => 0,
+    };
+    match text[by_bytes..].rmatch_indices('\n').nth(TAIL_LINES) {
+        Some((newline, _)) => by_bytes + newline + 1,
+        None => by_bytes,
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum LogStream {
@@ -100,6 +116,17 @@ impl LiveLog {
         state.settle_line(self.run_id, LogStream::Stderr)
     }
 
+    fn tail(&self) -> Result<AgentRunLog> {
+        let state = self.state.lock().map_err(|_| persistence())?;
+        let from = output_tail_start(&state.text);
+        let offset = state.start + state.text.len() as u64;
+        Ok(AgentRunLog {
+            text: state.text[from..].to_owned(),
+            next: AgentRunLogCursor { attempt: self.attempt, offset },
+            skipped_bytes: state.start + from as u64,
+        })
+    }
+
     fn read(&self, after: Option<AgentRunLogCursor>) -> Result<AgentRunLog> {
         let state = self.state.lock().map_err(|_| persistence())?;
         let requested = match after {
@@ -146,6 +173,10 @@ impl LiveLogs {
 }
 
 impl RunServices {
+    pub fn live_log_tail(&self, run_id: AgentRunId) -> Result<Option<AgentRunLog>> {
+        self.live_logs.find(run_id)?.map(|log| log.tail()).transpose()
+    }
+
     pub fn live_log(
         &self,
         run_id: AgentRunId,

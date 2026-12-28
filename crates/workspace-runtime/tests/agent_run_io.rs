@@ -28,6 +28,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::sync::watch;
 
+use workspace_runtime::agent_runs::output_tail_start;
 use workspace_runtime::agent_runs::validate_egress_denial_host;
 use workspace_runtime::agent_runs::validate_runner_output_with_limit;
 
@@ -836,4 +837,16 @@ async fn failed_stderr_retains_diagnostic_without_credentials() {
             (prefix.len() + SECRET.len()) as u64
         );
     }
+}
+
+#[test]
+fn a_running_run_shows_only_its_latest_lines() {
+    let many: String = (0..300).map(|line| format!("line {line}\n")).collect();
+    let shown = &many[output_tail_start(&many)..];
+    assert_eq!(shown.lines().count(), 200);
+    assert!(shown.starts_with("line 100\n"));
+    let wide = format!("{}\n", "x".repeat(1024)).repeat(100);
+    let shown = &wide[output_tail_start(&wide)..];
+    assert!(shown.len() <= 32 * 1024);
+    assert_eq!(shown.lines().count(), 31);
 }

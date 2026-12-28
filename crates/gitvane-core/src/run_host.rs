@@ -360,12 +360,13 @@ pub async fn owner_elsewhere(
             | AgentRunOperation::Cancel { .. },
             Err(code),
         ) if code == occupied => connect(common).await,
-        (AgentRunOperation::Log { .. }, Ok(AgentRunResult::Log(None))) => {
-            match connect_retiring(common).await {
-                Err(Error::AgentRunHostOutdated { .. }) => Ok(None),
-                contacted => contacted,
-            }
-        }
+        (
+            AgentRunOperation::Log { .. } | AgentRunOperation::ReadOutput { .. },
+            Ok(AgentRunResult::Log(None)),
+        ) => match connect_retiring(common).await {
+            Err(Error::AgentRunHostOutdated { .. }) => Ok(None),
+            contacted => contacted,
+        },
         _ => Ok(None),
     }
 }

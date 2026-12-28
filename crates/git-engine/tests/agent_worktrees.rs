@@ -1,7 +1,11 @@
 use std::path::PathBuf;
 
+use git_engine::AgentWorktreeIdentity;
 use git2::{Repository, Signature};
 use shared_errors::{AgentRunError, Error, InvalidRequestSite};
+use shared_types::agent_run_changes::{
+    AgentRunChangeSet, AgentRunChanges, AgentRunChangesUnavailable, MAX_CHANGED_FILES,
+};
 use shared_types::{AgentRunId, WorktreeId, WorktreeLockRequest};
 use tempfile::TempDir;
 
@@ -13,6 +17,10 @@ const OTHER_RUN_ID_BYTES: [u8; 16] = [44; 16];
 const FIRST_WORKTREE_ID_BYTES: [u8; 16] = [22; 16];
 const SECOND_WORKTREE_ID_BYTES: [u8; 16] = [33; 16];
 const INITIAL_FILE: &str = "README.md";
+const COMMITTED_FILE: &str = "committed.txt";
+const NESTED_DIRECTORY: &str = "nested";
+const NESTED_DIRTY_FILE: &str = "nested/open.txt";
+const COMMIT_SUBJECT: &str = "agent commit";
 const DIRTY_FILE: &str = "agent-output.txt";
 const IGNORED_FILE: &str = "ignored-output.txt";
 const INITIAL_CONTENT: &str = "initial\n";
@@ -602,4 +610,82 @@ fn arbitrary_identity_path_is_refused_by_inspect_and_remove() {
     );
     assert!(identity.canonical_path.join(INITIAL_FILE).exists());
     assert!(fixture.repo_path.join(INITIAL_FILE).exists());
+}
+
+fn changes_of(identity: &AgentWorktreeIdentity, repo_path: &str) -> AgentRunChanges {
+    git_engine::agent_worktree_changes(repo_path, identity, None, &|| Ok(()))
+        .expect("changes must read")
+}
+
+fn change_set(changes: AgentRunChanges) -> AgentRunChangeSet {
+    match changes {
+        AgentRunChanges::Available { changes } => *changes,
+        other => panic!("changes must be available: {other:?}"),
+    }
+}
+
+#[test]
+fn run_changes_hold_committed_and_uncommitted_files_together() {
+    let fixture = Fixture::new();
+    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
+        .expect("run worktree must be created");
+    let repo = Repository::open(&identity.canonical_path).expect("worktree opens");
+    let author = Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("signature constructs");
+    test_support::commit_path(&repo, COMMITTED_FILE, DIRTY_CONTENT, COMMIT_SUBJECT, &author);
+    std::fs::create_dir(identity.canonical_path.join(NESTED_DIRECTORY)).expect("directory");
+    std::fs::write(identity.canonical_path.join(NESTED_DIRTY_FILE), DIRTY_CONTENT)
+        .expect("worktree changes");
+
+    let changes = change_set(changes_of(&identity, fixture.repo()));
+
+    let paths: Vec<_> = changes.files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(paths, [COMMITTED_FILE, NESTED_DIRTY_FILE]);
+    let subjects: Vec<_> = changes.commits.iter().map(|commit| commit.subject.as_str()).collect();
+    assert_eq!(subjects, [COMMIT_SUBJECT]);
+    assert_eq!(changes.uncommitted, Some(true));
+    assert_eq!((changes.total_files, changes.added, changes.removed), (2, 2, 0));
+    assert!(!changes.files_cut);
+}
+
+#[test]
+fn run_changes_of_a_removed_worktree_say_so_and_read_from_commits() {
+    let fixture = Fixture::new();
+    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
+        .expect("run worktree must be created");
+    let repo = Repository::open(&identity.canonical_path).expect("worktree opens");
+    let base = repo.head().expect("head").target().expect("head target").to_string();
+    let author = Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("signature constructs");
+    test_support::commit_path(&repo, COMMITTED_FILE, DIRTY_CONTENT, COMMIT_SUBJECT, &author);
+    let head = repo.head().expect("head").target().expect("head target").to_string();
+    drop(repo);
+    std::fs::remove_dir_all(&identity.canonical_path).expect("worktree removed");
+
+    assert_eq!(
+        changes_of(&identity, fixture.repo()),
+        AgentRunChanges::NoLongerAvailable { reason: AgentRunChangesUnavailable::WorktreeGone }
+    );
+    let recorded = change_set(
+        git_engine::agent_commit_range_changes(fixture.repo(), &base, &head, None, &|| Ok(()))
+            .expect("recorded commits read"),
+    );
+    assert_eq!(recorded.total_files, 1);
+    assert_eq!(recorded.commits.len(), 1);
+}
+
+#[test]
+fn run_changes_cut_a_long_file_list_and_keep_the_total() {
+    let fixture = Fixture::new();
+    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
+        .expect("run worktree must be created");
+    let total = MAX_CHANGED_FILES + 1;
+    for index in 0..total {
+        std::fs::write(identity.canonical_path.join(format!("{index:04}")), DIRTY_CONTENT)
+            .expect("worktree changes");
+    }
+
+    let changes = change_set(changes_of(&identity, fixture.repo()));
+
+    assert_eq!(changes.files.len(), MAX_CHANGED_FILES);
+    assert_eq!(changes.total_files, total as u64);
+    assert!(changes.files_cut);
 }

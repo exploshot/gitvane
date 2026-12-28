@@ -2386,6 +2386,7 @@ fn run_starts_agent(operation: &AgentRunOperation) -> bool {
         AgentRunOperation::Show { .. }
         | AgentRunOperation::Detail { .. }
         | AgentRunOperation::ReadOutput { .. }
+        | AgentRunOperation::Changes { .. }
         | AgentRunOperation::List { .. }
         | AgentRunOperation::Stats
         | AgentRunOperation::Replay { .. }

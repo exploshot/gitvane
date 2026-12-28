@@ -20,6 +20,7 @@ use shared_types::agent_history::{
     AgentRunDetail, AgentRunLog, AgentRunLogCursor, PoolHistoryRetentionOutcome,
     PoolHistoryRetentionSettings, PoolHistoryRetentionSweepStatus,
 };
+use shared_types::agent_run_changes::AgentRunChanges;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunRequest, AgentRunStep,
     AgentWorktreeOwnershipSnapshot, RunState,
@@ -49,7 +50,7 @@ use workspace_runtime::agent_run_remote::{
     AgentRunOperation, AgentRunResult, PERSISTENT_AGENT_RUN_HOST,
 };
 use workspace_runtime::agent_runs::{
-    DEFAULT_RUN_CAPACITY, RunServices, is_queued_waiting_for_choice,
+    DEFAULT_RUN_CAPACITY, RunOutputRead, RunServices, is_queued_waiting_for_choice,
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::ReadOperation;
@@ -98,6 +99,7 @@ const OWNER_LOST_UNSETTLED: &str =
 const LOG_ELSEWHERE: &str =
     "The live output of this run is only available from the process that runs it.";
 const LOG_SKIPPED: &str = "bytes of older output are no longer available";
+const NO_OUTPUT_YET: &str = "the run has no output to show yet";
 const RUN_ABOUT: &str = "Inspect and control agent runs";
 const STATS_ABOUT: &str = "Summarize agent runs by type for this repository";
 const MODEL_ABOUT: &str = "Inspect and configure model accounts";
@@ -127,7 +129,9 @@ const ENV_HOSTS_COMMAND: &str = "agent.env.hosts";
 const ENV_APPROVE_HOSTS_COMMAND: &str = "agent.env.approve-hosts";
 const START_ABOUT: &str = "Start an agent run from a JSON request";
 const SHOW_ABOUT: &str = "Show one agent run";
-const OUTPUT_ABOUT: &str = "Read and acknowledge validated run output";
+const OUTPUT_ABOUT: &str =
+    "Read and acknowledge validated run output, or the latest lines of a run that is still working";
+const CHANGES_ABOUT: &str = "List the commits and changed files of a run";
 const DETAIL_ABOUT: &str = "Show bounded run steps and artifacts";
 const ATTACH_ABOUT: &str = "Follow the steps and live output of a run until it ends or waits; interrupting detaches and leaves the run going";
 const LIST_ABOUT: &str = "List agent runs for this repository";
@@ -172,6 +176,7 @@ const EGRESS_ALLOWED_OVERFLOW_LABEL: &str = "egress-allowed-overflow";
 const EGRESS_ALLOWED_LABEL: &str = "egress-allowed";
 const EGRESS_DENIED_LABEL: &str = "egress-denied";
 const OUTPUT_COMMAND: &str = "agent.run.output";
+const CHANGES_COMMAND: &str = "agent.run.changes";
 const DETAIL_COMMAND: &str = "agent.run.detail";
 const ATTACH_COMMAND: &str = "agent.run.attach";
 const LIST_COMMAND: &str = "agent.run.list";
@@ -390,6 +395,11 @@ pub enum RunCommand {
     },
     #[command(about = OUTPUT_ABOUT)]
     Output {
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
+        run_id: String,
+    },
+    #[command(about = CHANGES_ABOUT)]
+    Changes {
         #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
         run_id: String,
     },
@@ -643,6 +653,7 @@ async fn run_local(
             | RunCommand::Detail { .. }
             | RunCommand::Attach { .. }
             | RunCommand::Output { .. }
+            | RunCommand::Changes { .. }
             | RunCommand::Replay { .. }
             | RunCommand::Artifact { .. }
             | RunCommand::Stats
@@ -830,6 +841,9 @@ async fn run_remote(
         RunCommand::Output { run_id } => {
             (OUTPUT_COMMAND, AgentRunOperation::ReadOutput { run_id: run_id_value(run_id)? })
         }
+        RunCommand::Changes { run_id } => {
+            (CHANGES_COMMAND, AgentRunOperation::Changes { run_id: run_id_value(run_id)? })
+        }
         RunCommand::List { cursor, limit } => {
             (LIST_COMMAND, AgentRunOperation::List { cursor, limit })
         }
@@ -916,6 +930,8 @@ async fn run_remote(
             bounded_output(DETAIL_COMMAND, &detail, detail_text(&detail))
         }
         AgentRunResult::Output(output) => validated_output(&output),
+        AgentRunResult::Changes(changes) => changes_output(&changes),
+        AgentRunResult::Log(log) if name == OUTPUT_COMMAND => working_output(log.as_ref()),
         AgentRunResult::List(page) => list_output(page, None),
         AgentRunResult::Stats(stats) => stats_output(&stats),
         AgentRunResult::Replay(replay) => replay_output(&replay),
@@ -1220,6 +1236,54 @@ fn validated_output(output: &AgentRunOutput) -> Result<Output, Failure> {
     Output::new(OUTPUT_COMMAND, output, output.text().as_str().to_owned())
 }
 
+fn working_output(log: Option<&AgentRunLog>) -> Result<Output, Failure> {
+    let text = match log {
+        Some(log) if !log.text.is_empty() => crate::output::terminal_safe(&log.text),
+        _ => NO_OUTPUT_YET.to_owned(),
+    };
+    Output::new(OUTPUT_COMMAND, &log, text)
+}
+
+fn changes_output(changes: &AgentRunChanges) -> Result<Output, Failure> {
+    let text = match changes {
+        AgentRunChanges::Available { changes } => {
+            let count = |lines: Option<u32>| match lines {
+                Some(lines) => lines.to_string(),
+                None => "?".to_owned(),
+            };
+            let mut text = format!(
+                "start {}: {} files, +{} -{}",
+                changes.start_commit, changes.total_files, changes.added, changes.removed
+            );
+            if changes.files_cut || changes.commits_cut {
+                text.push_str(" (list cut)");
+            }
+            match changes.uncommitted {
+                Some(true) => text.push_str(", not all committed"),
+                Some(false) => {}
+                None => text.push_str(", commits not readable until the turn ends"),
+            }
+            for commit in &changes.commits {
+                text.push_str(&format!("\ncommit {} {}", commit.short_id, commit.subject));
+            }
+            for file in &changes.files {
+                let lines = if file.binary {
+                    "binary".to_owned()
+                } else {
+                    format!("+{} -{}", count(file.added), count(file.removed))
+                };
+                text.push_str(&format!("\n{:?}\t{lines}\t{}", file.status, file.path));
+            }
+            text
+        }
+        AgentRunChanges::NoLongerAvailable { reason } => {
+            format!("changes are not available: {reason:?}")
+        }
+        AgentRunChanges::NotReadInTime => "changes could not be read in time".to_owned(),
+    };
+    bounded_output(CHANGES_COMMAND, changes, text)
+}
+
 fn replay_output(replay: &shared_types::agent_runtime::AgentRunReplay) -> Result<Output, Failure> {
     let text = replay
         .events
@@ -1285,8 +1349,14 @@ pub async fn run_with_services(
         }
         RunCommand::Output { run_id } => {
             let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
-            let output = services.read_validated_output(run_id).await?;
-            validated_output(&output)
+            match services.current_output(run_id).await? {
+                RunOutputRead::Finished(output) => validated_output(&output),
+                RunOutputRead::Working(log) => working_output(log.as_ref()),
+            }
+        }
+        RunCommand::Changes { run_id } => {
+            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
+            changes_output(&services.run_changes(run_id).await?)
         }
         RunCommand::Detail { run_id, after_step_sequence, after_artifact_id, limit } => {
             let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;

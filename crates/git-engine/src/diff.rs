@@ -519,8 +519,17 @@ pub(crate) fn workdir_diff_with_untracked<'repo>(
     sha: &str,
     include_untracked: bool,
 ) -> Result<Diff<'repo>, Error> {
+    let dirty = crate::status::dirty_workdir_paths(repo, include_untracked, true)?;
+    workdir_diff_over(repo, sha, dirty, include_untracked)
+}
+
+pub(crate) fn workdir_diff_over<'repo>(
+    repo: &'repo Repository,
+    sha: &str,
+    mut dirty: Vec<Vec<u8>>,
+    include_untracked: bool,
+) -> Result<Diff<'repo>, Error> {
     let tree = resolve_tree(repo, sha)?;
-    let mut dirty = crate::status::dirty_workdir_paths(repo, include_untracked, true)?;
     let head = head_tree(repo)?;
     let moved = repo
         .diff_tree_to_tree(Some(&tree), head.as_ref(), None)

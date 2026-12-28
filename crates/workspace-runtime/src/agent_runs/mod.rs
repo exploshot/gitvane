@@ -97,6 +97,7 @@ use crate::repository_scope::RepositoryAdmission;
 
 mod accounts;
 mod artifacts;
+mod changes;
 mod choice;
 mod construction;
 mod control;
@@ -118,6 +119,7 @@ pub use agents::microvm::session::{
     VmShell, VmShellEvent, VmShellInput, VmShellOutput, VmShellSize,
 };
 pub use artifacts::*;
+pub use changes::RunOutputRead;
 pub(crate) use choice::admit_agent_commit;
 pub use choice::{
     confirm_fork_commit, is_commit_confirmed_or_own, is_queued_waiting_for_choice,
@@ -128,6 +130,7 @@ pub use egress::*;
 use inbox::*;
 pub use isolation::IsolationPreflight;
 pub use kept::KeptRow;
+pub use live_log::output_tail_start;
 use live_log::{LiveLog, LiveLogs, LogStream};
 pub use output::*;
 pub use vm_terminal::vm_terminal_availability;

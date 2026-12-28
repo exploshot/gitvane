@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::ErrorKind;
 
-use git2::{Oid, Repository};
+use git2::{Diff, Oid, Repository};
 use shared_errors::Error;
 use shared_types::agent_run_changes::{
     AgentRunChangeSet, AgentRunChangedCommit, AgentRunChanges, AgentRunChangesUnavailable,
@@ -71,6 +71,7 @@ pub fn agent_worktree_changes(
         .id();
     let mut dirty = Vec::new();
     for entry in crate::status::worktree_status_entries(&repo)? {
+        checkpoint()?;
         for path in [Some(entry.path), entry.orig_path].into_iter().flatten() {
             let mut path = crate::path_identity::decode(&path)?;
             path.pop_if(|byte| *byte == b'/');
@@ -82,27 +83,13 @@ pub fn agent_worktree_changes(
     let uncommitted = if is_staged_for_agent(&repo)? { None } else { Some(!dirty.is_empty()) };
     checkpoint()?;
     let diff = workdir_diff_over(&repo, &start.to_string(), dirty, true)?;
-    let (files, total_files) = changed_files(&repo, &diff, true, &is_internal, checkpoint)?;
-    let (commits, commits_cut) = commits_since(&repo, start, head)?;
-    Ok(available(AgentRunChangeSet {
-        branch: None,
-        start_commit: start.to_string(),
-        commits,
-        commits_cut,
-        files_cut: (files.len() as u64) < total_files,
-        total_files,
-        added: files.iter().filter_map(|file| file.added).map(u64::from).sum(),
-        removed: files.iter().filter_map(|file| file.removed).map(u64::from).sum(),
-        files,
-        uncommitted,
-    }))
+    change_set(&repo, &diff, (start, head), true, uncommitted, checkpoint)
 }
 
 pub fn agent_commit_range_changes(
     repo_path: &str,
     base_oid: &str,
     head_oid: &str,
-    branch: Option<&str>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<AgentRunChanges, Error> {
     let repo = open_repository(repo_path)?;
@@ -118,24 +105,33 @@ pub fn agent_commit_range_changes(
         }
     }
     let diff = tree_diff(&repo, Some(base_oid), head_oid, true)?;
-    let (files, total_files) = changed_files(&repo, &diff, false, &is_internal, checkpoint)?;
-    let (commits, commits_cut) = commits_since(&repo, base, head)?;
-    Ok(available(AgentRunChangeSet {
-        branch: branch.map(escape_control),
-        start_commit: base.to_string(),
-        commits,
-        commits_cut,
-        files_cut: (files.len() as u64) < total_files,
-        total_files,
-        added: files.iter().filter_map(|file| file.added).map(u64::from).sum(),
-        removed: files.iter().filter_map(|file| file.removed).map(u64::from).sum(),
-        files,
-        uncommitted: Some(false),
-    }))
+    change_set(&repo, &diff, (base, head), false, Some(false), checkpoint)
 }
 
-fn available(changes: AgentRunChangeSet) -> AgentRunChanges {
-    AgentRunChanges::Available { changes: Box::new(changes) }
+fn change_set(
+    repo: &Repository,
+    diff: &Diff<'_>,
+    (start, head): (Oid, Oid),
+    workdir_new: bool,
+    uncommitted: Option<bool>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<AgentRunChanges, Error> {
+    let (files, total_files) = changed_files(repo, diff, workdir_new, &is_internal, checkpoint)?;
+    let (commits, commits_cut) = commits_since(repo, start, head, checkpoint)?;
+    let uncounted = files.iter().any(|file| !file.binary && file.added.is_none());
+    Ok(AgentRunChanges::Available {
+        changes: Box::new(AgentRunChangeSet {
+            start_commit: start.to_string(),
+            commits,
+            commits_cut,
+            files_cut: uncounted || (files.len() as u64) < total_files,
+            total_files,
+            added: files.iter().filter_map(|file| file.added).map(u64::from).sum(),
+            removed: files.iter().filter_map(|file| file.removed).map(u64::from).sum(),
+            files,
+            uncommitted,
+        }),
+    })
 }
 
 fn commit_id(repo: &Repository, value: &str) -> Result<Oid, Error> {
@@ -154,13 +150,16 @@ fn commits_since(
     repo: &Repository,
     start: Oid,
     head: Oid,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(Vec<AgentRunChangedCommit>, bool), Error> {
     let failed = |error| git_err(OPERATION, error);
     let mut walk = repo.revwalk().map_err(failed)?;
     walk.push(head).map_err(failed)?;
     walk.hide(start).map_err(failed)?;
+    walk.simplify_first_parent().map_err(failed)?;
     let mut commits = Vec::new();
     for oid in walk {
+        checkpoint()?;
         if commits.len() == MAX_CHANGED_COMMITS {
             return Ok((commits, true));
         }

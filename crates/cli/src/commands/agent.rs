@@ -99,7 +99,6 @@ const OWNER_LOST_UNSETTLED: &str =
 const LOG_ELSEWHERE: &str =
     "The live output of this run is only available from the process that runs it.";
 const LOG_SKIPPED: &str = "bytes of older output are no longer available";
-const NO_OUTPUT_YET: &str = "the run has no output to show yet";
 const RUN_ABOUT: &str = "Inspect and control agent runs";
 const STATS_ABOUT: &str = "Summarize agent runs by type for this repository";
 const MODEL_ABOUT: &str = "Inspect and configure model accounts";
@@ -623,7 +622,9 @@ async fn reads_lost_run(
     match command {
         RunCommand::Show { run_id }
         | RunCommand::Detail { run_id, .. }
-        | RunCommand::Attach { run_id, .. } => {
+        | RunCommand::Attach { run_id, .. }
+        | RunCommand::Output { run_id }
+        | RunCommand::Changes { run_id } => {
             let (run_id, _) = admit_run(local, store, run_id.clone()).await?;
             Ok(services.owner_lost(run_id).await?)
         }
@@ -1238,8 +1239,8 @@ fn validated_output(output: &AgentRunOutput) -> Result<Output, Failure> {
 
 fn working_output(log: Option<&AgentRunLog>) -> Result<Output, Failure> {
     let text = match log {
-        Some(log) if !log.text.is_empty() => crate::output::terminal_safe(&log.text),
-        _ => NO_OUTPUT_YET.to_owned(),
+        Some(log) => crate::output::terminal_safe(&log.text),
+        None => LOG_ELSEWHERE.to_owned(),
     };
     Output::new(OUTPUT_COMMAND, &log, text)
 }
@@ -1256,7 +1257,7 @@ fn changes_output(changes: &AgentRunChanges) -> Result<Output, Failure> {
                 changes.start_commit, changes.total_files, changes.added, changes.removed
             );
             if changes.files_cut || changes.commits_cut {
-                text.push_str(" (list cut)");
+                text.push_str(" (cut, totals are partial)");
             }
             match changes.uncommitted {
                 Some(true) => text.push_str(", not all committed"),

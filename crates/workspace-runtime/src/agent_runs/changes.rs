@@ -1,6 +1,5 @@
 use super::*;
-use crate::agent_author::{AuthorTask, authored_pull_request, parse_author_task, run_review_range};
-use git_engine::{LocalPullRequest, LocalPullRequestId, OpenLocalPullRequestOutcome};
+use crate::agent_author::task_run_commit;
 use shared_types::agent_history::AgentRunLog;
 use shared_types::agent_run_changes::{AgentRunChanges, AgentRunChangesUnavailable};
 use std::time::{Duration, Instant};
@@ -18,7 +17,7 @@ pub enum RunOutputRead {
 impl RunServices {
     pub async fn current_output(&self, run_id: AgentRunId) -> Result<RunOutputRead> {
         let state = self.get(run_id).await?.state;
-        if !matches!(
+        if matches!(
             state,
             RunState::Queued
                 | RunState::WaitingForAccount
@@ -27,12 +26,15 @@ impl RunServices {
                 | RunState::Pausing
                 | RunState::Cancelling
         ) {
-            let read = Box::pin(self.read_validated_output(run_id));
-            if let Ok(output) = tokio::time::timeout(READ_BOUND, read).await {
-                return output.map(RunOutputRead::Finished);
-            }
+            return Ok(RunOutputRead::Working(self.live_log_tail(run_id)?));
         }
-        Ok(RunOutputRead::Working(self.live_log_tail(run_id)?))
+        tokio::time::timeout(READ_BOUND, Box::pin(self.read_validated_output(run_id)))
+            .await
+            .map_err(|_| Error::OperationTimedOut {
+                operation: "agent_run_output",
+                budget: READ_BOUND,
+            })?
+            .map(RunOutputRead::Finished)
     }
 
     pub async fn run_changes(&self, run_id: AgentRunId) -> Result<AgentRunChanges> {
@@ -81,16 +83,7 @@ fn read_changes(
     delivered: Option<StoredDeliveredCommits>,
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<AgentRunChanges> {
-    let author_base = match record.run.kind {
-        RunKind::Author => parse_author_task(&record.task_ref)?.map(
-            |(AuthorTask::New { base_oid, .. } | AuthorTask::Revision { base_oid, .. })| base_oid,
-        ),
-        _ => None,
-    };
-    let planned = match run_review_range(record.run.kind, &record.task_ref)? {
-        Some(range) => Some(range.head_oid),
-        None => author_base.clone(),
-    };
+    let planned = task_run_commit(record.run.kind, &record.task_ref)?;
     let worktree = if record.run.worktree_id.is_some()
         && record.run.worktree_path.is_some()
         && record.worktree_admin_identity.is_some()
@@ -108,33 +101,15 @@ fn read_changes(
         };
         AgentRunChanges::NoLongerAvailable { reason }
     };
-    if !matches!(worktree, AgentRunChanges::NoLongerAvailable { .. }) {
-        return Ok(worktree);
-    }
-    let published = match authored_pull_request(record)? {
-        Some(id) => {
-            match git_engine::open_local_pull_request(repository, &LocalPullRequestId::parse(&id)?)?
-            {
-                OpenLocalPullRequestOutcome::Found(pull_request) => Some(pull_request),
-                OpenLocalPullRequestOutcome::Missing | OpenLocalPullRequestOutcome::Refused(_) => {
-                    None
-                }
-            }
+    match delivered {
+        Some(commits) if matches!(worktree, AgentRunChanges::NoLongerAvailable { .. }) => {
+            git_engine::agent_commit_range_changes(
+                repository,
+                &commits.base_oid,
+                &commits.head_oid,
+                checkpoint,
+            )
         }
-        None => None,
-    };
-    let branch = published.as_ref().and_then(|pull_request| pull_request.head_branch.as_deref());
-    let range = match (&delivered, &published, &author_base) {
-        (Some(commits), _, _) => Some((commits.base_oid.as_str(), commits.head_oid.as_str())),
-        (None, Some(LocalPullRequest { head_oid, .. }), Some(base)) => {
-            Some((base.as_str(), head_oid.as_str()))
-        }
-        _ => None,
-    };
-    match range {
-        Some((base, head)) => {
-            git_engine::agent_commit_range_changes(repository, base, head, branch, checkpoint)
-        }
-        None => Ok(worktree),
+        _ => Ok(worktree),
     }
 }

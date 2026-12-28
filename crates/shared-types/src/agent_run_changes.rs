@@ -27,7 +27,6 @@ pub enum AgentRunChangesUnavailable {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRunChangeSet {
-    pub branch: Option<String>,
     pub start_commit: String,
     pub commits: Vec<AgentRunChangedCommit>,
     pub commits_cut: bool,

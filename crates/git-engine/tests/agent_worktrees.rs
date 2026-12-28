@@ -665,7 +665,7 @@ fn run_changes_of_a_removed_worktree_say_so_and_read_from_commits() {
         AgentRunChanges::NoLongerAvailable { reason: AgentRunChangesUnavailable::WorktreeGone }
     );
     let recorded = change_set(
-        git_engine::agent_commit_range_changes(fixture.repo(), &base, &head, None, &|| Ok(()))
+        git_engine::agent_commit_range_changes(fixture.repo(), &base, &head, &|| Ok(()))
             .expect("recorded commits read"),
     );
     assert_eq!(recorded.total_files, 1);
@@ -687,5 +687,6 @@ fn run_changes_cut_a_long_file_list_and_keep_the_total() {
 
     assert_eq!(changes.files.len(), MAX_CHANGED_FILES);
     assert_eq!(changes.total_files, total as u64);
+    assert_eq!(changes.added, MAX_CHANGED_FILES as u64);
     assert!(changes.files_cut);
 }

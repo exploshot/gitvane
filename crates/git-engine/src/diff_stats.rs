@@ -477,6 +477,7 @@ pub(crate) fn changed_files(
             Ok(_) => Ok(None),
             Err(error) => Err(error),
         };
+        checkpoint()?;
         let (added, removed, binary) = match counted {
             Ok(Some(DiffFileStats::Ready { additions, deletions, binary, .. })) => {
                 ((!binary).then_some(additions), (!binary).then_some(deletions), binary)

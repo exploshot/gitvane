@@ -337,22 +337,25 @@ pub(crate) fn run_review_range(kind: RunKind, task_ref: &str) -> Result<Option<R
     if kind == RunKind::Reviewer { parse_review_task(task_ref) } else { Ok(None) }
 }
 
-pub(crate) fn planned_run_commit(
-    repo_path: &str,
-    kind: RunKind,
-    task_ref: &str,
-) -> Result<Option<String>> {
-    let planned = match kind {
+pub(crate) fn task_run_commit(kind: RunKind, task_ref: &str) -> Result<Option<String>> {
+    Ok(match kind {
         RunKind::Reviewer => parse_review_task(task_ref)?.map(|range| range.head_oid),
         RunKind::Author => parse_author_task(task_ref)?.map(
             |(AuthorTask::New { base_oid, .. } | AuthorTask::Revision { base_oid, .. })| base_oid,
         ),
         _ => None,
-    };
-    if planned.is_some() {
-        return Ok(planned);
+    })
+}
+
+pub(crate) fn planned_run_commit(
+    repo_path: &str,
+    kind: RunKind,
+    task_ref: &str,
+) -> Result<Option<String>> {
+    match task_run_commit(kind, task_ref)? {
+        Some(commit) => Ok(Some(commit)),
+        None => Ok(git_engine::get_repository_status(repo_path)?.head_sha),
     }
-    Ok(git_engine::get_repository_status(repo_path)?.head_sha)
 }
 
 pub fn prepare_reviewer_worktree(

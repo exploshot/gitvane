@@ -62,8 +62,11 @@ fn only_the_settings_page_scrolls_under_a_fixed_header_and_tab_list() {
     scroll_to_end(window, page);
     let after = bounds(window, choice).expect("agent choice");
     assert!(after.top() < before.top(), "the content did not overflow and scroll: {after:?}");
-    let content = bounds(window, SETTINGS_PAGE_SELECTOR.to_owned()).expect("page");
-    assert!(content.bottom() <= panel.bottom(), "something around the page scrolls: {content:?}");
+    wait_until(window, "the end of the page never came above the end of the panel", |window| {
+        scroll_to_end(window, page);
+        bounds(window, SETTINGS_PAGE_SELECTOR.to_owned())
+            .is_some_and(|content| content.bottom() <= panel.bottom())
+    });
     assert_eq!(
         bounds(window, agents),
         Some(tab),

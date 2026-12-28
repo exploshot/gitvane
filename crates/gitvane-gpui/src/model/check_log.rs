@@ -198,7 +198,7 @@ impl CheckLog {
 
     pub fn set_steps(&mut self, mut steps: Vec<CiStep>) {
         for step in &mut steps {
-            step.name = visible_text(&step.name).into();
+            step.name = visible_text(&step.name);
         }
         if self.steps == steps {
             return;

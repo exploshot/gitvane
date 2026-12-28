@@ -280,7 +280,6 @@ impl Render for ListHost {
             now_seconds: NOW,
             offline: &self.offline,
             links: None,
-            links: None,
             stacks: self.model.stacks(),
         };
         let handler: RepositoryPullRequestsHandler = Rc::new(|_, _| {});

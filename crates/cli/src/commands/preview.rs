@@ -263,7 +263,13 @@ pub async fn run_foreground_start(
     };
     let generation = session.generation;
     let endpoint = session.endpoint.clone();
-    let page_url = service.bootstrap_url(&identity, generation)?;
+    let page_url = match service.bootstrap_url(&identity, generation) {
+        Ok(page_url) => page_url,
+        Err(error) => {
+            service.stop(identity, generation)?;
+            return Err(error.into());
+        }
+    };
     let text = format!("{session_id}\n{}\n", endpoint_text(page_url.as_deref()));
     emit(Output::new(
         START,
@@ -1007,7 +1013,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
             )?;
             match outcome {
                 PreviewStartOutcome::Session(session) => {
-                    let record = match store.get_durable_preview_session(identity) {
+                    let record = match store.get_durable_preview_session(identity.clone()) {
                         Ok(Some(record)) if record.session.generation == session.generation => {
                             record
                         }
@@ -1018,13 +1024,21 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
                         return unavailable_for(name, PreviewUnavailable::Session);
                     };
                     let endpoint = session.endpoint.clone();
-                    let text = format!("{session_id}\n{}\n", endpoint_text(endpoint.as_deref()));
+                    let page_url = match owner.bootstrap_url(&identity, session.generation) {
+                        Ok(page_url) => page_url,
+                        Err(error) => {
+                            owner.stop(identity, session.generation)?;
+                            return recover_unavailable_output(name, error);
+                        }
+                    };
+                    let text = format!("{session_id}\n{}\n", endpoint_text(page_url.as_deref()));
                     Output::new(
                         name,
                         &RunningEvent {
                             event: RUNNING_EVENT,
                             session_id: session_id.clone(),
                             endpoint,
+                            page_url,
                             session,
                         },
                         text,

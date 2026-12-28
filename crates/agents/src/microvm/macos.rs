@@ -2288,7 +2288,8 @@ fn stage_artifacts_with_scratch(
         .collect::<Result<Vec<_>>>()?;
     let cache = STAGED_ARTIFACTS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut stages = cache.lock().map_err(|_| failure(stage, session_id))?;
-    let held = stages.get(&key).and_then(|(held, staged)| Some((held.upgrade()?, staged)));
+    let held =
+        stages.get(&key).and_then(|(held, staged)| held.upgrade().map(|held| (held, staged)));
     let directory = if let Some((directory, staged)) = held {
         if staged_artifact_identities(&directory, &files)? != *staged {
             return Err(refusal(stage, MicroVmRefusal::InvalidGuestDigest));

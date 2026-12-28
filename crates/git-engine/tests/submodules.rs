@@ -1,5 +1,7 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::io::Write;
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -12,7 +14,13 @@ use shared_types::{
 };
 use test_support::{commit_index, isolate_ambient_git_config, signature, write_file};
 
+use crate::tls_server::{identity, read_headers, tls_acceptor};
+use crate::transport_tls::Credentials;
+
 const AUTHOR_NAME: &str = "Test Author";
+const OTHER_DIRECTORY_CHILD: &str = "GITVANE_SUBMODULE_OTHER_DIRECTORY_CHILD";
+const KEPT_FILE: &str = "keep.txt";
+const REFUSAL: &[u8] = b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"fixture\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 const AUTHOR_EMAIL: &str = "author@example.test";
 const PARENT_DIRECTORY: &str = "parent";
 const OUTSIDE_DIRECTORY: &str = "outside";
@@ -578,6 +586,60 @@ fn update_submodule_attempts_anonymous_https_before_requesting_credentials() {
         "got {result:?}"
     );
     assert_eq!(credentials.0.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_refused_submodule_clone_leaves_the_folder_the_process_stands_in_alone() {
+    if std::env::var_os(OTHER_DIRECTORY_CHILD).is_none() {
+        let other = tempfile::tempdir().unwrap();
+        Repository::init(other.path()).unwrap();
+        let kept = other.path().join(ALPHA_PATH).join(KEPT_FILE);
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        std::fs::write(&kept, CHILD_BODY).unwrap();
+        let output = test_support::test_process(&test_support::this_test())
+            .env(OTHER_DIRECTORY_CHILD, "1")
+            .current_dir(other.path())
+            .output()
+            .unwrap();
+        test_support::assert_one_test_ran(&output);
+        assert_eq!(std::fs::read_to_string(kept).unwrap(), CHILD_BODY);
+        return;
+    }
+    let fixture = Fixture::new();
+    let url = refusing_server(fixture.root());
+    fixture.init_alpha(&url);
+    let folder = fixture.parent_path().join(ALPHA_PATH);
+    std::fs::remove_dir_all(&folder).unwrap();
+    git_engine::init_submodule(&fixture.parent_argument(), ALPHA_PATH).unwrap();
+
+    let result = git_engine::update_submodule_with_credentials(
+        &fixture.parent_argument(),
+        ALPHA_PATH,
+        None,
+        &Credentials::default(),
+        |_| Ok(()),
+    );
+
+    assert!(matches!(result, Err(Error::Authentication { .. })), "got {result:?}");
+    assert_eq!(std::fs::read_dir(folder).unwrap().count(), 0);
+}
+
+fn refusing_server(root: &Path) -> String {
+    let (certificate, key) = identity();
+    let trusted = root.join("trusted.pem");
+    std::fs::write(&trusted, certificate.to_pem().unwrap()).unwrap();
+    unsafe { std::env::set_var("GIT_SSL_CAINFO", &trusted) };
+    let acceptor = tls_acceptor(&certificate, &key);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = acceptor.accept(stream.unwrap()).unwrap();
+            read_headers(&mut stream);
+            stream.write_all(REFUSAL).unwrap();
+        }
+    });
+    format!("https://localhost:{port}/repository.git")
 }
 
 #[test]

@@ -1389,11 +1389,12 @@ static int git_submodule_update_repo_init_cb(
 {
 	git_submodule *sm;
 
+	GIT_UNUSED(path);
 	GIT_UNUSED(bare);
 
 	sm = payload;
 
-	return submodule_repo_create(out, sm->repo, path);
+	return submodule_repo_create(out, sm->repo, sm->path);
 }
 
 int git_submodule_update_options_init(git_submodule_update_options *opts, unsigned int version)
@@ -1491,7 +1492,10 @@ int git_submodule_update(git_submodule *sm, int init, git_submodule_update_optio
 		 */
 		clone_options.checkout_opts.checkout_strategy = GIT_CHECKOUT_NONE;
 
-		if ((error = git_clone__submodule(&sub_repo, submodule_url, sm->path, &clone_options)) < 0 ||
+		git_str_clear(&buf);
+
+		if ((error = git_repository_workdir_path(&buf, sm->repo, sm->path)) < 0 ||
+			(error = git_clone__submodule(&sub_repo, submodule_url, git_str_cstr(&buf), &clone_options)) < 0 ||
 			(error = git_repository_set_head_detached(sub_repo, git_submodule_index_id(sm))) < 0 ||
 			(error = git_checkout_head(sub_repo, &update_options.checkout_opts)) != 0)
 			goto done;

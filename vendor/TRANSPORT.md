@@ -183,6 +183,12 @@ A deletion therefore needs the whole working file to match. Applying to the
 working directory refuses to overwrite an ignored file or a file where a parent
 directory is needed.
 
+## submodule.c
+
+`git_submodule_update` clones into the folder inside the superproject's working
+tree. Upstream passes the path relative to that tree to the clone, which then
+checks and, on failure, empties that path below the process working directory.
+
 ## push.c
 
 A pushed tag of a tree packs the tree with its content, as git does, not the

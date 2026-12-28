@@ -564,6 +564,7 @@ where
                         if !matches!(classified, Error::Authentication { .. }) {
                             return Err(classified);
                         }
+                        relink_module_store(&repository, &workdir, &name, &exact, &url, source)?;
                     }
                 }
             }

@@ -275,7 +275,7 @@ fn section(
     match body {
         RepositorySettingsBody::Notice(line, about) => described_group(
             tab.group_title(),
-            *about,
+            about,
             None,
             [empty_state(*line, None, REPO_SETTINGS_NOTICE_SELECTOR).into_any_element()],
         ),

@@ -103,3 +103,14 @@ fn only_the_sign_in_address_of_google_is_opened() {
     assert_eq!(printed("/Logout?continue=1"), None);
     assert_eq!(printed("/o/oauth2/../../Logout"), None);
 }
+
+#[test]
+fn a_refused_code_is_said_in_plain_words() {
+    let said = "Error: token exchange failed: oauth2: \"invalid_grant\" \"Malformed auth code.\"";
+    let refused = program_refusal("agy login ended with exit code 1", said, &[]);
+
+    assert!(matches!(
+        refused,
+        Error::ModelProviderLoginRejected { detail } if detail == "Google did not accept the code"
+    ));
+}

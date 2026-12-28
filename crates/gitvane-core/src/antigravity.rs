@@ -40,6 +40,8 @@ pub const SIGN_IN_MACHINE_LIMIT: Duration = Duration::from_secs(120);
 pub const SIGN_IN_CODE_WAIT: Duration = Duration::from_secs(300);
 const PROGRAM_GAVE_UP: &str = "login timed out";
 const CODE_OVERDUE: &str = "Google's code did not arrive within 5 minutes";
+const CODE_NOT_ACCEPTED_BY_GOOGLE: &str = "invalid_grant";
+const CODE_REFUSED: &str = "Google did not accept the code";
 const MACHINE_OVERDUE: &str = "the virtual machine did not start within 120 seconds";
 const ADDRESS_OVERDUE: &str = "agy login gave no address of Google within 60 seconds";
 const STATUS_TIMEOUT: Duration = Duration::from_secs(60);
@@ -216,8 +218,9 @@ fn without_private_words(line: &str, pasted: &[String]) -> String {
 }
 
 pub fn program_refusal(ended: &str, output: &str, pasted: &[String]) -> Error {
-    if output.contains(PROGRAM_GAVE_UP) {
-        return Error::ModelProviderLoginRejected { detail: CODE_OVERDUE.to_owned() };
+    let plain = [(PROGRAM_GAVE_UP, CODE_OVERDUE), (CODE_NOT_ACCEPTED_BY_GOOGLE, CODE_REFUSED)];
+    if let Some((_, detail)) = plain.into_iter().find(|(marker, _)| output.contains(marker)) {
+        return Error::ModelProviderLoginRejected { detail: detail.to_owned() };
     }
     let mut lines: Vec<String> = without_escapes(output)
         .lines()

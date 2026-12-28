@@ -13,8 +13,8 @@ use super::dependency_facets::{
     RelationFacet, StatusFacet,
 };
 use super::dependency_insights::{
-    DependencyGroupView, DependencyInventoryBody, DependencyLineView, DependencyStatus, Line,
-    ecosystem_tag, ecosystem_tone,
+    DependencyColumn, DependencyGroupView, DependencyInventoryBody, DependencyLineView,
+    DependencyStatus, Line, compare_optional_versions, ecosystem_tag, ecosystem_tone,
 };
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -92,6 +92,32 @@ pub struct ClassifiedDelta {
     pub delta: DependencyDelta,
 }
 
+impl ClassifiedDelta {
+    pub(super) fn compare_by(&self, column: DependencyColumn, other: &Self) -> Ordering {
+        let (left, right) = (&self.delta, &other.delta);
+        match column {
+            DependencyColumn::Package => left.identity.name.cmp(&right.identity.name),
+            DependencyColumn::Ecosystem => {
+                ecosystem_tag(left.identity.ecosystem).cmp(ecosystem_tag(right.identity.ecosystem))
+            }
+            DependencyColumn::Manifest => {
+                left.identity.manifest_path.cmp(&right.identity.manifest_path)
+            }
+            DependencyColumn::Current => compare_optional_versions(
+                left.to.as_deref().or(left.from.as_deref()),
+                right.to.as_deref().or(right.from.as_deref()),
+            ),
+            DependencyColumn::Update => self.kind.cmp(&other.kind),
+            DependencyColumn::Advisories => (left.introduced.len(), left.fixed.len())
+                .cmp(&(right.introduced.len(), right.fixed.len())),
+            DependencyColumn::Status
+            | DependencyColumn::Wanted
+            | DependencyColumn::Latest
+            | DependencyColumn::Age => Ordering::Equal,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct CompareResult {
     pub partial: bool,
@@ -149,6 +175,7 @@ pub struct DependencyDeltaRowView {
     pub introduced: Vec<String>,
     pub fixed: Vec<String>,
     pub selected: bool,
+    pub menu_open: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,9 +252,9 @@ impl DeltaFilter<'_> {
     pub fn risks<'a>(
         &'a self,
         result: &'a CompareResult,
-    ) -> impl Iterator<Item = (usize, RiskGroup)> + 'a {
+    ) -> impl Iterator<Item = (usize, RiskGroup, &'a ClassifiedDelta)> + 'a {
         self.visible(result)
-            .map(|(key, entry)| (key, risk_of((self.profile)(&entry.delta.identity))))
+            .map(|(key, entry)| (key, risk_of((self.profile)(&entry.delta.identity)), entry))
     }
 
     pub fn groups(&self, deltas: &[ClassifiedDelta]) -> Vec<FacetGroupView> {
@@ -284,6 +311,7 @@ pub fn delta_body(
     filter: &DeltaFilter,
     lines: &[Line],
     selected: Option<usize>,
+    menu: Option<usize>,
     header: impl Fn(RiskGroup, usize, bool) -> DependencyGroupView,
     window: impl FnOnce(usize) -> Range<usize>,
 ) -> (DependencyInventoryBody, Option<DependencyCompareSummary>) {
@@ -319,6 +347,7 @@ pub fn delta_body(
         introduced: advisory_lines(&entry.delta.introduced),
         fixed: advisory_lines(&entry.delta.fixed),
         selected: selected == Some(key),
+        menu_open: menu == Some(key),
     };
     let shown = filter.keys(result).len();
     let lines = lines

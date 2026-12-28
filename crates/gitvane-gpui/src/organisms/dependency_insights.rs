@@ -17,8 +17,8 @@ use crate::model::{
     DependencyRowView,
 };
 use crate::molecules::{
-    dependency_delta_header, dependency_delta_row, dependency_group_row, dependency_status_icon,
-    dependency_table_header, empty_state, inventory_row,
+    dependency_delta_row, dependency_group_row, dependency_status_icon, dependency_table_header,
+    empty_state, inventory_row,
 };
 use crate::organisms::dependency_chips;
 use crate::theme;
@@ -99,14 +99,14 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
             empty(copy::DEPENDENCY_COMPARE_SAME_REF, copy::DEPENDENCY_COMPARE_SAME_REF_DETAIL)
         }
         DependencyInventoryBody::Delta { lines, total, first, .. } => table_body(
-            dependency_delta_header(),
+            dependency_table_header(true, props.view.sort, false, on_action),
             props,
             *total,
             *first..*first + lines.len(),
             lines.iter().map(|line| line_element(line, on_action)),
         ),
         DependencyInventoryBody::Rows { lines, total, first, .. } => table_body(
-            dependency_table_header(props.view.sort, props.view.tree_mode, on_action),
+            dependency_table_header(false, props.view.sort, props.view.tree_mode, on_action),
             props,
             *total,
             *first..*first + lines.len(),

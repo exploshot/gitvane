@@ -13,9 +13,10 @@ use gitvane_gpui::element_ids::{
     DEPENDENCY_STATUS_COLUMN_SELECTOR, DEPENDENCY_STATUS_NOTE_CHIP_SELECTOR,
 };
 use gitvane_gpui::model::{
-    DependencyAction, DependencyDetailView, DependencyInsightsModel, DependencyInventoryBody,
-    DependencyInventoryRowView, DependencyLineView, DependencyStatus, ExploreData, ExploreView,
-    FacetGroup, PackageFactsView, PackageId, RefSide, StatusNote,
+    DependencyAction, DependencyColumn, DependencyDetailView, DependencyInsightsModel,
+    DependencyInventoryBody, DependencyInventoryRowView, DependencyLineView, DependencyStatus,
+    ExploreData, ExploreView, FacetGroup, PackageFactsView, PackageId, PolicyField, RefSide,
+    StatusNote,
 };
 use gitvane_gpui::molecules::inventory_row;
 use gitvane_gpui::organisms::{PolicyHost, PolicyTyped, dependency_detail_pane};
@@ -31,7 +32,7 @@ use shared_types::{
     DependencyIdentity, DependencyInsight, DependencyInsightStatus, DependencyInventory,
     DependencyInventoryDiff, DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode,
     DependencyRelation, DependencyTreeNode, DependencyTreeView, Ecosystem, PackageSource,
-    ReleaseAvailability, ResolutionState, ResolvedVersion, SourceSpan,
+    PolicyKind, ReleaseAvailability, ResolutionState, ResolvedVersion, SourceSpan,
 };
 
 const HEAD: &str = "abc";
@@ -1169,6 +1170,7 @@ fn minimal_package_facts(why: Vec<String>) -> PackageFactsView {
         versions: Vec::new(),
         advisories: Vec::new(),
         why,
+        chain: Vec::new(),
         cards: Vec::new(),
         timeline: Vec::new(),
         changelog: Vec::new(),
@@ -1242,16 +1244,7 @@ fn the_package_detail_draws_the_why_and_update_policy_sections() {
     );
 }
 
-#[test]
-fn each_locked_version_of_a_package_has_its_own_compare_row() {
-    let delta = |from: &str, to: &str| DependencyDelta {
-        identity: root_identity(),
-        section: None,
-        from: Some(from.to_owned()),
-        to: Some(to.to_owned()),
-        introduced: Vec::new(),
-        fixed: Vec::new(),
-    };
+fn compared(changed: Vec<DependencyDelta>) -> DependencyInsightsModel {
     let mut model = DependencyInsightsModel::default();
     let _ = model.toggle_compare();
     model.set_ref_menu(Some((RefSide::Base, vec!["main".to_owned()])));
@@ -1271,9 +1264,23 @@ fn each_locked_version_of_a_package_has_its_own_compare_row() {
                 incomparable: Vec::new(),
                 incomplete: None,
             },
-            changed: vec![delta("0.8.5", "0.8.6"), delta("0.9.9", "0.10.0")],
+            changed,
         })),
     );
+    model
+}
+
+#[test]
+fn each_locked_version_of_a_package_has_its_own_compare_row() {
+    let delta = |from: &str, to: &str| DependencyDelta {
+        identity: root_identity(),
+        section: None,
+        from: Some(from.to_owned()),
+        to: Some(to.to_owned()),
+        introduced: Vec::new(),
+        fixed: Vec::new(),
+    };
+    let mut model = compared(vec![delta("0.8.5", "0.8.6"), delta("0.9.9", "0.10.0")]);
     let view = model.inventory_view(|total| 0..total);
     let DependencyInventoryBody::Delta { lines, .. } = view.body else {
         panic!("compare rows");
@@ -1354,28 +1361,8 @@ fn compare_draws_each_risk_group_once_before_releases_arrive() {
         introduced: Vec::new(),
         fixed: Vec::new(),
     };
-    let mut model = DependencyInsightsModel::default();
-    let _ = model.toggle_compare();
-    model.set_ref_menu(Some((RefSide::Base, vec!["main".to_owned()])));
-    model.pick_ref(0).expect("base ref");
-    let compare = model.begin_compare().expect("compare load");
-    model.apply_compare(
-        compare.generation,
-        DependencyCompareOutcome::Ready(Box::new(DependencyInventoryDiff {
-            comparison: DependencyComparison {
-                base_provenance: Vec::new(),
-                head_provenance: Vec::new(),
-                introduced: Vec::new(),
-                fixed: Vec::new(),
-                unchanged: Vec::new(),
-                added: Vec::new(),
-                removed: Vec::new(),
-                incomparable: Vec::new(),
-                incomplete: None,
-            },
-            changed: vec![delta("a-gone"), delta(&root_identity().name), delta("z-gone")],
-        })),
-    );
+    let changed = vec![delta("a-gone"), delta(&root_identity().name), delta("z-gone")];
+    let mut model = compared(changed);
     let mut inventory = clear_inventory();
     let DependencyInventoryOutcome::Ready(read) = &mut inventory.outcome else {
         panic!("a listed inventory is ready");
@@ -1396,4 +1383,61 @@ fn compare_draws_each_risk_group_once_before_releases_arrive() {
         .collect();
     assert_eq!(groups, [RiskGroup::Vulnerable, RiskGroup::Unassessed]);
     assert_eq!(lines.len(), groups.len() + 3);
+}
+
+#[test]
+fn compare_rows_follow_the_chosen_column() {
+    let delta = |name: &str, to: &str| DependencyDelta {
+        identity: DependencyIdentity { name: name.to_owned(), ..root_identity() },
+        section: None,
+        from: Some("1.0.0".to_owned()),
+        to: Some(to.to_owned()),
+        introduced: Vec::new(),
+        fixed: Vec::new(),
+    };
+    let mut model = compared(vec![delta("a", "3.0.0"), delta("b", "2.0.0")]);
+    let names = |model: &DependencyInsightsModel| {
+        let DependencyInventoryBody::Delta { lines, .. } =
+            model.inventory_view(|total| 0..total).body
+        else {
+            panic!("compare rows");
+        };
+        let names: Vec<_> = lines
+            .into_iter()
+            .filter_map(|line| match line {
+                DependencyLineView::Delta(row) => Some(row.name),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names.len(), 2);
+        names
+    };
+    assert_eq!(names(&model), ["a", "b"]);
+    model.sort_by(DependencyColumn::Current);
+    assert_eq!(names(&model), ["b", "a"]);
+    model.sort_by(DependencyColumn::Current);
+    assert_eq!(names(&model), ["a", "b"]);
+}
+
+#[test]
+fn a_custom_expiry_date_keeps_the_limits_of_the_policy_form() {
+    let mut model = DependencyInsightsModel::default();
+    let load = model.begin_inventory();
+    let _ = model.apply_inventory(load.generation, clear_inventory());
+    let release = evaluated(UpdateStatus::Outdated { lapsed: None }, RiskGroup::MinorBehind);
+    let _ = model.apply_releases(load.generation, release);
+    assert!(model.settle_selection().is_some());
+    model.open_policy_form(PolicyKind::Defer).expect("policy form");
+    model.write_policy_field(PolicyField::Reason, "waiting".to_owned());
+    let until = |model: &mut DependencyInsightsModel, date: &str| {
+        model.write_policy_field(PolicyField::Date, date.to_owned());
+        model.policy_draft("reviewer", 0).ok().and_then(|draft| draft.until_day)
+    };
+    assert_eq!(until(&mut model, "1970-01-02"), Some(1));
+    for refused in ["soon", "1970-01-01", "1980-01-01"] {
+        assert_eq!(until(&mut model, refused), None, "{refused} was accepted");
+    }
+    model.set_policy_days(7);
+    let draft = model.policy_draft("reviewer", 0).expect("a preset replaces the date");
+    assert_eq!(draft.until_day, Some(7));
 }

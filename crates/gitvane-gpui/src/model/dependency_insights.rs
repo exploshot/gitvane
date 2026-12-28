@@ -4,7 +4,7 @@ use forest::ForestState;
 
 use std::cell::RefCell;
 use std::cmp::Ordering as Compare;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -214,6 +214,19 @@ impl Default for DependencySort {
     }
 }
 
+impl DependencySort {
+    fn order(
+        self,
+        grouped: bool,
+        rank: Compare,
+        by_column: impl FnOnce(DependencyColumn) -> Compare,
+    ) -> Compare {
+        let rank = if grouped || self.column.is_none() { rank } else { Compare::Equal };
+        let column = self.column.map_or(Compare::Equal, by_column);
+        rank.then(if self.ascending { column } else { column.reverse() })
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Line {
     Group { group: RiskGroup, count: usize, collapsed: bool },
@@ -272,7 +285,7 @@ struct InventoryShape {
     lines: Vec<Line>,
 }
 
-fn compare_optional_versions(left: Option<&str>, right: Option<&str>) -> Compare {
+pub(super) fn compare_optional_versions(left: Option<&str>, right: Option<&str>) -> Compare {
     match (left, right) {
         (Some(left), Some(right)) => compare_versions(left, right),
         (left, right) => left.is_some().cmp(&right.is_some()),
@@ -2008,11 +2021,18 @@ impl DependencyInsightsModel {
 
     fn delta_lines(&self, result: &CompareResult, filter: &DeltaFilter) -> Vec<Line> {
         let mut rows: Vec<_> = filter.risks(result).collect();
-        rows.sort_by_key(|&(_, risk)| risk);
-        if self.inventory.flat {
-            return rows.into_iter().map(|(key, _)| Line::Row(key)).collect();
+        let (sort, grouped) = (self.inventory.sort, !self.inventory.flat);
+        rows.sort_by(|a, b| {
+            sort.order(grouped, a.1.cmp(&b.1), |column| match column {
+                DependencyColumn::Status => a.1.cmp(&b.1),
+                _ => a.2.compare_by(column, b.2),
+            })
+        });
+        if !grouped {
+            return rows.into_iter().map(|(key, ..)| Line::Row(key)).collect();
         }
-        risk_lines(rows.into_iter(), &self.inventory.group_toggles, false)
+        let ranked = rows.into_iter().map(|(key, risk, _)| (key, risk));
+        risk_lines(ranked, &self.inventory.group_toggles, false)
     }
 
     pub fn step_delta(&mut self, step: DependencyStep) -> Option<usize> {
@@ -2140,7 +2160,8 @@ impl DependencyInsightsModel {
 
     pub fn open_menu(&mut self, id: PackageId) {
         self.inventory.forest.close_menu();
-        self.inventory.menu = self.node_index(id);
+        self.inventory.menu =
+            if self.comparing_deltas() { self.delta_index(id) } else { self.node_index(id) };
     }
 
     pub fn clear_transient(&mut self) -> bool {
@@ -2153,12 +2174,17 @@ impl DependencyInsightsModel {
     }
 
     pub fn package_url(&self, id: PackageId) -> Option<String> {
-        let data = self.inventory.data()?;
-        let node = data.nodes.get(self.node_index(id)?)?;
+        let (identity, version) = if self.comparing_deltas() {
+            let delta = &self.inventory.result()?.deltas.get(self.delta_index(id)?)?.delta;
+            (&delta.identity, delta.to.as_deref().or(delta.from.as_deref())?)
+        } else {
+            let node = self.inventory.data()?.nodes.get(self.node_index(id)?)?;
+            (&node.identity, node.resolved_version.as_str())
+        };
         Some(copy::dependency_package_url(
-            ecosystem_tag(node.identity.ecosystem),
-            &node.identity.name,
-            &node.resolved_version,
+            ecosystem_tag(identity.ecosystem),
+            &identity.name,
+            version,
         ))
     }
 
@@ -2219,19 +2245,14 @@ impl DependencyInsightsModel {
             .collect();
         let grouped = !state.flat;
         rows.sort_by(|a, b| {
-            let group = if grouped {
-                a.2.risk.cmp(&b.2.risk).then_with(|| b.2.severity.cmp(&a.2.severity))
-            } else if state.sort.column.is_none() {
-                a.2.risk.cmp(&b.2.risk)
-            } else {
-                Compare::Equal
-            };
-            let column = state
+            let mut rank = a.2.risk.cmp(&b.2.risk);
+            if grouped {
+                rank = rank.then_with(|| b.2.severity.cmp(&a.2.severity));
+            }
+            state
                 .sort
-                .column
-                .map_or(Compare::Equal, |column| column.compare((a.1, a.2), (b.1, b.2)));
-            let ordered = if state.sort.ascending { column } else { column.reverse() };
-            group.then(ordered).then_with(|| a.1.identity.name.cmp(&b.1.identity.name))
+                .order(grouped, rank, |column| column.compare((a.1, a.2), (b.1, b.2)))
+                .then_with(|| a.1.identity.name.cmp(&b.1.identity.name))
         });
         if !grouped {
             return rows.into_iter().map(|(key, ..)| Line::Row(key)).collect();
@@ -2249,6 +2270,7 @@ impl DependencyInsightsModel {
         state.compare_load = CompareLoad::Idle;
         state.compare_selected = None;
         state.ref_menu = None;
+        state.menu = None;
         state.facets.clear();
         state.group_toggles.clear();
         state.sort = DependencySort::default();
@@ -2784,12 +2806,15 @@ impl DependencyInsightsModel {
             })
         })
         .collect();
-        let mut why: Vec<String> = match &node.relation {
-            DependencyRelation::Direct => vec![copy::dependency_why_direct(&node.manifest)],
-            DependencyRelation::Transitive { parents, .. } => parents
-                .iter()
-                .map(|parent| copy::dependency_why_transitive(&parent.name, &node.manifest))
-                .collect(),
+        let (mut why, chain) = match &node.relation {
+            DependencyRelation::Direct => {
+                (vec![copy::dependency_why_direct(&node.manifest)], Vec::new())
+            }
+            DependencyRelation::Transitive { .. } => {
+                let hops = state.explore.shortest_path();
+                let project = hops.first().map(|_| node.manifest.clone());
+                (Vec::new(), project.into_iter().chain(hops).collect())
+            }
         };
         let dependents = self
             .inventory
@@ -2804,9 +2829,6 @@ impl DependencyInsightsModel {
         if dependents > 0 {
             why.push(copy::dependency_used_by(dependents));
         }
-        why.extend(state.explore.path_lines());
-        let mut shown = HashSet::new();
-        why.retain(|line| shown.insert(line.clone()));
         let cards = state
             .policies
             .iter()
@@ -2844,6 +2866,7 @@ impl DependencyInsightsModel {
             versions,
             advisories: facts.findings.clone(),
             why,
+            chain,
             cards,
             timeline,
             changelog,
@@ -2901,7 +2924,7 @@ impl DependencyInsightsModel {
         else {
             return Err(invalid(copy::DEPENDENCY_POLICY_NO_TARGET));
         };
-        if !form.missing(!target.advisories.is_empty()).is_empty() {
+        if !form.missing(!target.advisories.is_empty(), today).is_empty() {
             return Err(invalid(copy::DEPENDENCY_POLICY_INCOMPLETE));
         }
         Ok(form.build(&target, today, set_by))
@@ -3106,8 +3129,9 @@ impl DependencyInsightsModel {
                 view.packages = result.deltas.len();
                 let lines = self.delta_lines(result, &filter);
                 let header = |group, count, collapsed| state.group_view(group, count, collapsed);
+                let (selected, menu) = (state.compare_selected, state.menu);
                 let (body, summary) =
-                    delta_body(result, &filter, &lines, state.compare_selected, header, window);
+                    delta_body(result, &filter, &lines, selected, menu, header, window);
                 view.summary = summary;
                 body
             }

@@ -221,6 +221,10 @@ pub const DEPENDENCY_POLICY_MISSING_REASON: &str = "a reason";
 pub const DEPENDENCY_POLICY_MISSING_WAIVER_REASON: &str = "a waiver reason";
 pub const DEPENDENCY_POLICY_MISSING_ACK: &str = "the exposure acknowledgement";
 pub const DEPENDENCY_POLICY_MISSING_EXPIRY_CAP: &str = "an expiry within 30 days";
+pub const DEPENDENCY_POLICY_DATE_PLACEHOLDER: &str = "Custom date YYYY-MM-DD";
+pub const DEPENDENCY_POLICY_MISSING_DATE: &str = "a date as YYYY-MM-DD";
+pub const DEPENDENCY_POLICY_MISSING_FUTURE_EXPIRY: &str = "a future expiry";
+pub const DEPENDENCY_POLICY_MISSING_EXPIRY_HORIZON: &str = "an expiry within 3650 days";
 pub const DEPENDENCY_POLICY_KIND_WAIVER: &str = "Waiver";
 pub const DEPENDENCY_POLICY_WAIVER_CAP_NOTE: &str =
     "Hard maximum 30 days. Recorded as an osv-scanner ignoreUntil entry.";
@@ -308,10 +312,6 @@ pub fn dependency_policy_meta(set_by: &str, scope: &str) -> String {
 
 pub fn dependency_why_direct(manifest: &str) -> String {
     format!("Declared directly in {manifest}")
-}
-
-pub fn dependency_why_transitive(parent: &str, manifest: &str) -> String {
-    format!("Required by {parent} in {manifest}")
 }
 
 pub fn dependency_policy_duration(days: i64) -> String {

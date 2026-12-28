@@ -144,13 +144,6 @@ pub struct ExploreState {
     totals: BTreeMap<usize, BranchTotals>,
 }
 
-fn hop_label(identity: &DependencyIdentity) -> String {
-    match &identity.version {
-        Some(version) => format!("{} {version}", identity.name),
-        None => identity.name.clone(),
-    }
-}
-
 fn bump_diff(preimage: &str, content: &str) -> Vec<BumpDiffLine> {
     let before: Vec<&str> = preimage.lines().collect();
     let after: Vec<&str> = content.lines().collect();
@@ -298,20 +291,14 @@ impl ExploreState {
         self.first_failure().then(|| vec![copy::DEPENDENCY_TREE_INVALID.to_owned()])
     }
 
-    pub fn path_lines(&self) -> impl Iterator<Item = String> + '_ {
+    pub fn shortest_path(&self) -> Vec<String> {
         self.paths
-            .as_ref()
-            .into_iter()
+            .iter()
             .flatten()
-            .filter(|path| path.hops.len() >= theme::DEPENDENCY_PATH_MIN_HOPS)
-            .take(theme::DEPENDENCY_EXPLORE_PATHS_SHOWN)
-            .map(|path| {
-                path.hops
-                    .iter()
-                    .map(hop_label)
-                    .collect::<Vec<_>>()
-                    .join(copy::DEPENDENCY_PATH_SEPARATOR)
-            })
+            .min_by_key(|path| path.hops.len())
+            .into_iter()
+            .flat_map(|path| path.hops.iter().map(|hop| hop.name.clone()))
+            .collect()
     }
 
     pub fn location(&self, kind: LocationKind) -> Option<(String, usize)> {

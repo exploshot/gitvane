@@ -2,7 +2,9 @@ use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FontWeight, MouseButton, Role, SharedString, Stateful, div, px, rgb};
+use gpui::{
+    AnyElement, Div, ElementId, FontWeight, MouseButton, Role, SharedString, Stateful, div, px, rgb,
+};
 
 use shared_types::PolicyKind;
 
@@ -20,7 +22,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     DependencyAction, DependencyColumn, DependencyDeltaRowView, DependencyGroupView,
-    DependencyInventoryRowView, DependencySort, POLICY_KINDS, StatusNote, TreeRowView,
+    DependencyInventoryRowView, DependencySort, POLICY_KINDS, PackageId, StatusNote, TreeRowView,
 };
 use crate::molecules::{
     DropdownAlign, dependency_status_pills, dropdown_host, fixed_column, graph_row_states,
@@ -203,10 +205,11 @@ fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
 }
 
 fn row_menu(
-    row: &DependencyInventoryRowView,
+    key: PackageId,
+    policy_actions: Option<&[String; 3]>,
+    stay_allowed: bool,
     on_action: &ActionHandler<DependencyAction>,
 ) -> AnyElement {
-    let key = row.key;
     v_flex()
         .child(menu_row(
             dependencies_part_id(DEPENDENCIES_PART_MENU_OPEN, key),
@@ -220,30 +223,35 @@ fn row_menu(
             false,
             action_press(on_action, DependencyAction::CopyPackageUrl(key)),
         ))
-        .children(row.policy_actions.iter().flat_map(|labels| POLICY_KINDS.iter().zip(labels)).map(
-            |(&kind, label)| {
-                menu_row(
-                    dependencies_part_id(DEPENDENCIES_PART_MENU_POLICY, format!("{key}-{kind:?}")),
-                    label.clone(),
-                    false,
-                    action_press_if(
-                        kind != PolicyKind::Stay || row.stay_allowed,
-                        on_action,
-                        DependencyAction::RowPolicy(key, kind),
-                    ),
-                )
-            },
-        ))
+        .children(
+            policy_actions.into_iter().flat_map(|labels| POLICY_KINDS.iter().zip(labels)).map(
+                |(&kind, label)| {
+                    menu_row(
+                        dependencies_part_id(
+                            DEPENDENCIES_PART_MENU_POLICY,
+                            format!("{key}-{kind:?}"),
+                        ),
+                        label.clone(),
+                        false,
+                        action_press_if(
+                            kind != PolicyKind::Stay || stay_allowed,
+                            on_action,
+                            DependencyAction::RowPolicy(key, kind),
+                        ),
+                    )
+                },
+            ),
+        )
         .into_any_element()
 }
 
 fn menu_trigger(
-    row: &DependencyInventoryRowView,
+    key: PackageId,
+    selected: bool,
+    open: bool,
     menu_action: DependencyAction,
     on_action: &ActionHandler<DependencyAction>,
 ) -> impl IntoElement {
-    let key = row.key;
-    let open = row.menu_open;
     let toggle = Rc::clone(on_action);
     let trigger = div().flex_none().flex().items_center();
     let trigger = trigger.child(icon_button(
@@ -261,7 +269,28 @@ fn menu_trigger(
         dependencies_part_id(DEPENDENCIES_PART_REVEAL, key),
         trigger,
         ROW_GROUP,
-        row.selected || open,
+        selected || open,
+    )
+}
+
+fn hosted_row(
+    line: Stateful<Div>,
+    id: impl Into<ElementId>,
+    name: String,
+    selected: bool,
+    menu: Option<AnyElement>,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Div {
+    let line =
+        named(line, Role::ListItem, name).when(selected, |line| line.aria_active_descendant());
+    let dismiss = Rc::clone(on_action);
+    dropdown_host(
+        id,
+        graph_row_states(line, selected, false, false, false),
+        menu,
+        theme::MENU_WIDTH_PX,
+        DropdownAlign::End,
+        move |_, _, cx| dismiss(DependencyAction::CloseRowMenu, cx),
     )
 }
 
@@ -315,7 +344,7 @@ pub fn inventory_row(
             }
             cell(&spec, row)
         }))
-        .child(menu_trigger(row, menu_action, on_action));
+        .child(menu_trigger(key, row.selected, row.menu_open, menu_action, on_action));
     let pressed = pressable(
         body,
         tree.map_or_else(
@@ -329,32 +358,38 @@ pub fn inventory_row(
             }),
         ),
     );
-    let pressed = named(pressed, Role::ListItem, row.name.clone())
-        .when(row.selected, |line| line.aria_active_descendant());
-    let dismiss = Rc::clone(on_action);
-    dropdown_host(
+    let menu = row
+        .menu_open
+        .then(|| row_menu(key, row.policy_actions.as_ref(), row.stay_allowed, on_action));
+    hosted_row(
+        pressed,
         tree.map_or_else(
             || dependencies_row_id(key),
             |(position, _)| dependencies_part_id(INVENTORY_MENU, position),
         ),
-        graph_row_states(pressed, row.selected, false, false, false),
-        row.menu_open.then(|| row_menu(row, on_action)),
-        theme::MENU_WIDTH_PX,
-        DropdownAlign::End,
-        move |_, _, cx| dismiss(DependencyAction::CloseRowMenu, cx),
+        row.name.clone(),
+        row.selected,
+        menu,
+        on_action,
     )
 }
 
 pub fn dependency_table_header(
+    compare: bool,
     sort: DependencySort,
     tree_mode: bool,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let palette = theme::palette();
+    let specs: Vec<ColumnSpec> = if compare {
+        DELTA_COLUMNS.map(delta_spec).into()
+    } else {
+        INVENTORY_COLUMNS.map(inventory_spec).into()
+    };
     row_frame()
         .border_b_1()
         .border_color(rgb(palette.border))
-        .children(INVENTORY_COLUMNS.map(inventory_spec).map(|spec| {
+        .children(specs.into_iter().map(|spec| {
             let marker = (!tree_mode && sort.column == Some(spec.column)).then(|| {
                 let name = if sort.ascending { IconName::ChevronUp } else { IconName::ChevronDown };
                 icon_sized(name, IconSize::Chip, palette.text_faint)
@@ -461,21 +496,20 @@ fn delta_cell(spec: &ColumnSpec, row: &DependencyDeltaRowView) -> Div {
 pub fn dependency_delta_row(
     row: &DependencyDeltaRowView,
     on_action: &ActionHandler<DependencyAction>,
-) -> Stateful<Div> {
-    let body =
-        row_frame().children(DELTA_COLUMNS.map(|column| delta_cell(&delta_spec(column), row)));
+) -> Div {
+    let key = row.key;
+    let context = Rc::clone(on_action);
+    let menu_action = DependencyAction::OpenRowMenu(key);
+    let body = row_frame()
+        .group(ROW_GROUP)
+        .on_mouse_down(MouseButton::Right, move |_, _, cx| context(menu_action, cx))
+        .children(DELTA_COLUMNS.map(|column| delta_cell(&delta_spec(column), row)))
+        .child(menu_trigger(key, row.selected, row.menu_open, menu_action, on_action));
     let pressed = pressable(
         body,
-        dependencies_row_id(row.key),
-        action_press(on_action, DependencyAction::SelectRow(row.key)),
+        dependencies_row_id(key),
+        action_press(on_action, DependencyAction::SelectRow(key)),
     );
-    let pressed = named(pressed, Role::ListItem, row.name.clone())
-        .when(row.selected, |line| line.aria_active_descendant());
-    graph_row_states(pressed, row.selected, false, false, false)
-}
-
-pub fn dependency_delta_header() -> Div {
-    row_frame().border_b_1().border_color(rgb(theme::palette().border)).children(
-        DELTA_COLUMNS.map(delta_spec).map(|spec| column_frame(&spec).child(meta_text(spec.label))),
-    )
+    let menu = row.menu_open.then(|| row_menu(key, None, false, on_action));
+    hosted_row(pressed, dependencies_row_id(key), row.name.clone(), row.selected, menu, on_action)
 }

@@ -388,9 +388,9 @@ pub use dependency_insights::{
     severity_style,
 };
 pub use dependency_policy_form::{
-    AdvisoryCardView, ChangelogLineView, POLICY_DAYS_STEP, POLICY_DURATIONS, POLICY_KINDS,
-    POLICY_MIN_DAYS, POLICY_SCOPES, PackageFactsView, PolicyCardView, PolicyField, PolicyFormView,
-    TimelineEntryView, VersionRowView,
+    AdvisoryCardView, ChangelogLineView, POLICY_DURATIONS, POLICY_KINDS, POLICY_SCOPES,
+    PackageFactsView, PolicyCardView, PolicyField, PolicyFormView, TimelineEntryView,
+    VersionRowView,
 };
 pub use dependency_tokens::{DependencyCardView, LineToken, TokenPointer};
 pub use detail::{

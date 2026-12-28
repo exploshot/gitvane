@@ -359,7 +359,7 @@ pub const DEPENDENCY_FIX_TITLE: &str = "Fix";
 pub const DEPENDENCY_FIX_PLAN: &str = "Plan update to latest";
 pub const DEPENDENCY_FIX_PLAN_WANTED: &str = "Plan update to wanted";
 pub const DEPENDENCY_FIX_APPLY: &str = "Apply update";
-pub const DEPENDENCY_PATH_SEPARATOR: &str = " \u{2192} ";
+pub const DEPENDENCY_CHAIN_ARROW: &str = "\u{2192}";
 pub const DEPENDENCY_LOCKFILE_ABSENT: &str =
     "No lockfile was found; run the package manager to refresh resolution after applying";
 pub const DEPENDENCY_LOCKFILE_UNSUPPORTED: &str =

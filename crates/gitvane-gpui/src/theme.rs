@@ -1556,8 +1556,6 @@ pub const PULL_REQUEST_SYNC_CONCURRENCY: std::num::NonZeroUsize =
 
 pub const DEPENDENCY_TREE_ROWS_MAX: usize = 400;
 pub const DEPENDENCY_TREE_INDENT_PX: f32 = 14.0;
-pub const DEPENDENCY_EXPLORE_PATHS_SHOWN: usize = 8;
-pub const DEPENDENCY_PATH_MIN_HOPS: usize = 2;
 pub const DEPENDENCY_EXPLORE_USAGES_SHOWN: usize = 25;
 pub const DEPENDENCY_BUMP_DIFF_LINES_MAX: usize = 12;
 

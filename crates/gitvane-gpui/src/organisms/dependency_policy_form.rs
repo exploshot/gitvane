@@ -2,22 +2,21 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use std::rc::Rc;
 
-use gpui::{App, Div, SharedString, Stateful, Window, div, rgb};
+use gpui::{App, Div, SharedString, Stateful, Window, rgb};
 use shared_types::{PolicyKind, PolicyScope, WAIVER_MAX_DAYS};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, FocusWire, TextInput, action_press, action_press_if, button,
-    caps_title, dialog_actions, meta_text, muted_text, steady_hint, stepper, text_input, toggle,
+    caps_title, dialog_actions, meta_text, muted_text, steady_hint, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    DEPENDENCY_POLICY_ACK_ID, DEPENDENCY_POLICY_CANCEL_ID, DEPENDENCY_POLICY_DAYS_STEPPER_ID,
+    DEPENDENCY_POLICY_ACK_ID, DEPENDENCY_POLICY_CANCEL_ID, DEPENDENCY_POLICY_DATE_ID,
     DEPENDENCY_POLICY_REASON_ID, DEPENDENCY_POLICY_SAVE_ID, DEPENDENCY_POLICY_WAIVER_REASON_ID,
     dependency_policy_days_id, dependency_policy_kind_id, dependency_policy_scope_id,
 };
 use crate::model::{
-    DependencyAction, POLICY_DAYS_STEP, POLICY_DURATIONS, POLICY_KINDS, POLICY_MIN_DAYS,
-    POLICY_SCOPES, PolicyField, PolicyFormView,
+    DependencyAction, POLICY_DURATIONS, POLICY_KINDS, POLICY_SCOPES, PolicyField, PolicyFormView,
 };
 use crate::molecules::{Segment, focus_segment, segmented_control};
 use crate::theme::{self, ThemeStyle};
@@ -65,7 +64,7 @@ fn field(label: &'static str, control: impl IntoElement) -> Div {
     layout::column(layout::COMPACT).child(caps_title(label)).child(control)
 }
 
-fn reason_input(
+fn policy_input(
     id: &'static str,
     text: &str,
     placeholder: &'static str,
@@ -74,7 +73,6 @@ fn reason_input(
 ) -> TextInput {
     let typed = typed.clone();
     text_input(id, text, placeholder, move |text, window, cx| typed(target, text, window, cx))
-        .multiline(theme::POLICY_REASON_MIN_HEIGHT_PX)
 }
 
 fn waiver_fieldset(
@@ -94,13 +92,16 @@ fn waiver_fieldset(
                 form.advisories.len() - 1,
             )))
         }))
-        .child(reason_input(
-            DEPENDENCY_POLICY_WAIVER_REASON_ID,
-            &form.draft.waiver_reason,
-            copy::DEPENDENCY_POLICY_WAIVER_REASON_PLACEHOLDER,
-            PolicyField::WaiverReason,
-            typed,
-        ))
+        .child(
+            policy_input(
+                DEPENDENCY_POLICY_WAIVER_REASON_ID,
+                &form.draft.waiver_reason,
+                copy::DEPENDENCY_POLICY_WAIVER_REASON_PLACEHOLDER,
+                PolicyField::WaiverReason,
+                typed,
+            )
+            .multiline(theme::POLICY_REASON_MIN_HEIGHT_PX),
+        )
         .child(
             layout::inline(layout::NORMAL)
                 .child(ring.wrap_static(
@@ -119,7 +120,7 @@ fn waiver_fieldset(
 
 fn duration_field(
     form: &PolicyFormView,
-    focus: FocusWire<'_>,
+    (focus, typed): (FocusWire<'_>, &PolicyTyped),
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let capped = !form.advisories.is_empty();
@@ -130,7 +131,7 @@ fn duration_field(
                 focus,
                 dependency_policy_days_id(*days),
                 copy::dependency_policy_duration(*days),
-                form.draft.days == *days,
+                form.draft.date.is_empty() && form.draft.days == *days,
                 action_press_if(
                     !capped || *days <= WAIVER_MAX_DAYS,
                     on_action,
@@ -139,28 +140,22 @@ fn duration_field(
             )
         })
         .collect();
-    let days = form.draft.days;
-    let until = div()
-        .children(form.until.as_ref().map(|until| meta_text(SharedString::from(until.clone()))));
+    let date = policy_input(
+        DEPENDENCY_POLICY_DATE_ID,
+        &form.draft.date,
+        copy::DEPENDENCY_POLICY_DATE_PLACEHOLDER,
+        PolicyField::Date,
+        typed,
+    )
+    .invalid(form.date_invalid);
+    let until = steady_hint(SharedString::from(form.until.iter().cloned().collect::<String>()))
+        .when(form.date_invalid, |line| line.text_color(rgb(theme::palette().danger)));
     field(
         copy::DEPENDENCY_POLICY_DURATION_LABEL,
-        layout::column(layout::COMPACT).child(segmented_control(durations)).child(stepper(
-            DEPENDENCY_POLICY_DAYS_STEPPER_ID,
-            until,
-            Some(focus),
-            (
-                action_press_if(
-                    days > POLICY_MIN_DAYS,
-                    on_action,
-                    DependencyAction::SetPolicyDays(days - POLICY_DAYS_STEP),
-                ),
-                action_press_if(
-                    days < form.max_days,
-                    on_action,
-                    DependencyAction::SetPolicyDays(days + POLICY_DAYS_STEP),
-                ),
-            ),
-        )),
+        layout::column(layout::COMPACT)
+            .child(segmented_control(durations))
+            .child(date)
+            .child(until),
     )
 }
 
@@ -199,17 +194,18 @@ pub fn dependency_policy_form(
         )))
         .child(field(
             copy::DEPENDENCY_POLICY_REASON_LABEL,
-            reason_input(
+            policy_input(
                 DEPENDENCY_POLICY_REASON_ID,
                 &draft.reason,
                 copy::DEPENDENCY_POLICY_REASON_PLACEHOLDER,
                 PolicyField::Reason,
                 &typed,
             )
+            .multiline(theme::POLICY_REASON_MIN_HEIGHT_PX)
             .autofocus(true),
         ))
         .child(field(copy::DEPENDENCY_POLICY_SCOPE_LABEL, segmented_control(scopes)))
-        .children(form.shows_days.then(|| duration_field(form, focus, on_action)))
+        .children(form.shows_days.then(|| duration_field(form, (focus, &typed), on_action)))
         .children(
             (!form.advisories.is_empty())
                 .then(|| waiver_fieldset(form, (focus, &typed), on_action)),

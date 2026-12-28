@@ -5,7 +5,7 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 use super::dependency_explore::{dependency_explore_sections, dependency_fix_section};
 use super::dependency_policy_form::{PolicyHost, dependency_policy_form, kind_segments};
 use crate::atoms::{
-    ActionHandler, ChipSize, action_press, caps_title, meta_text, mono_text, muted_text,
+    ActionHandler, BadgeTone, ChipSize, action_press, caps_title, meta_text, mono_text, muted_text,
     outline_chip, pressable, ring_dot,
 };
 use crate::copy;
@@ -61,6 +61,17 @@ pub(super) fn comparison_section(blocks: &[(&'static str, Vec<String>)]) -> Opti
             })
             .collect(),
     )
+}
+
+fn chain_row(hops: &[String]) -> Option<AnyElement> {
+    let end = hops.len().checked_sub(1)?;
+    let links = hops.iter().enumerate().flat_map(|(index, hop)| {
+        let arrow = (index > 0).then(|| meta_text(copy::DEPENDENCY_CHAIN_ARROW).into_any_element());
+        let tone = if index == end { BadgeTone::Accent } else { BadgeTone::Neutral };
+        let chip = outline_chip(SharedString::from(hop.clone()), tone, ChipSize::Compact);
+        arrow.into_iter().chain([chip.into_any_element()])
+    });
+    Some(layout::inline(layout::COMPACT).flex_wrap().children(links).into_any_element())
 }
 
 fn version_row(row: &VersionRowView) -> AnyElement {
@@ -227,7 +238,11 @@ pub fn dependency_package_facts(
         ))
         .children(listed_section(
             copy::DEPENDENCY_WHY_TITLE,
-            facts.why.iter().map(|entry| line(entry)).chain(origin).collect(),
+            chain_row(&facts.chain)
+                .into_iter()
+                .chain(facts.why.iter().map(|entry| line(entry)))
+                .chain(origin)
+                .collect(),
         ))
         .children(dependency_explore_sections(&facts.explore, on_action))
         .child(

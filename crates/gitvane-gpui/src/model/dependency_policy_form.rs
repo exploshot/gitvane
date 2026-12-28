@@ -3,9 +3,9 @@ use shared_types::{
     EXTEND_DAYS, MAX_POLICY_HORIZON_DAYS, PolicyKind, PolicyScope, WAIVER_MAX_DAYS,
 };
 
-use super::day_label;
 use super::dependency_explore::ExploreView;
 use super::dependency_facets::PolicyExpiry;
+use super::{day_label, parse_day};
 use gitvane_core::dependency_policy::SeverityBand;
 
 use crate::atoms::BadgeTone;
@@ -13,8 +13,7 @@ use crate::copy;
 
 pub const POLICY_DURATIONS: [i64; 4] = [7, 14, 30, 90];
 const POLICY_DEFAULT_DAYS: i64 = 14;
-pub const POLICY_MIN_DAYS: i64 = 1;
-pub const POLICY_DAYS_STEP: i64 = 1;
+const POLICY_MIN_DAYS: i64 = 1;
 pub const POLICY_KINDS: [PolicyKind; 3] = [PolicyKind::Defer, PolicyKind::Skip, PolicyKind::Stay];
 pub const POLICY_SCOPES: [PolicyScope; 2] = [PolicyScope::Repository, PolicyScope::Manifest];
 
@@ -22,6 +21,7 @@ pub const POLICY_SCOPES: [PolicyScope; 2] = [PolicyScope::Repository, PolicyScop
 pub enum PolicyField {
     Reason,
     WaiverReason,
+    Date,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +29,7 @@ pub struct PolicyDraft {
     pub kind: PolicyKind,
     pub scope: PolicyScope,
     pub days: i64,
+    pub date: String,
     pub reason: String,
     pub waiver_reason: String,
     pub accepted: bool,
@@ -48,6 +49,7 @@ impl PolicyDraft {
             kind,
             scope: PolicyScope::Repository,
             days: POLICY_DEFAULT_DAYS,
+            date: String::new(),
             reason: String::new(),
             waiver_reason: String::new(),
             accepted: false,
@@ -56,12 +58,40 @@ impl PolicyDraft {
 
     pub fn set_days(&mut self, days: i64) {
         self.days = days.clamp(POLICY_MIN_DAYS, MAX_POLICY_HORIZON_DAYS);
+        self.date.clear();
+    }
+
+    fn days_from(&self, today: i64) -> Option<i64> {
+        if self.date.is_empty() {
+            return Some(self.days);
+        }
+        parse_day(&self.date).map(|day| day - today)
+    }
+
+    fn expiry_problem(&self, advisories: bool, today: i64) -> Option<&'static str> {
+        if !self.expires(advisories) {
+            return None;
+        }
+        match self.days_from(today) {
+            None => Some(copy::DEPENDENCY_POLICY_MISSING_DATE),
+            Some(days) if days < POLICY_MIN_DAYS => {
+                Some(copy::DEPENDENCY_POLICY_MISSING_FUTURE_EXPIRY)
+            }
+            Some(days) if advisories && days > WAIVER_MAX_DAYS => {
+                Some(copy::DEPENDENCY_POLICY_MISSING_EXPIRY_CAP)
+            }
+            Some(days) if days > MAX_POLICY_HORIZON_DAYS => {
+                Some(copy::DEPENDENCY_POLICY_MISSING_EXPIRY_HORIZON)
+            }
+            Some(_) => None,
+        }
     }
 
     pub fn text(&self, field: PolicyField) -> &str {
         match field {
             PolicyField::Reason => &self.reason,
             PolicyField::WaiverReason => &self.waiver_reason,
+            PolicyField::Date => &self.date,
         }
     }
 
@@ -69,6 +99,7 @@ impl PolicyDraft {
         match field {
             PolicyField::Reason => self.reason = text,
             PolicyField::WaiverReason => self.waiver_reason = text,
+            PolicyField::Date => self.date = text,
         }
     }
 
@@ -76,15 +107,13 @@ impl PolicyDraft {
         self.kind == PolicyKind::Defer || advisories
     }
 
-    pub fn missing(&self, advisories: bool) -> Vec<&'static str> {
+    pub fn missing(&self, advisories: bool, today: i64) -> Vec<&'static str> {
         let mut missing = Vec::new();
         if self.reason.trim().is_empty() {
             missing.push(copy::DEPENDENCY_POLICY_MISSING_REASON);
         }
+        missing.extend(self.expiry_problem(advisories, today));
         if advisories {
-            if self.days > WAIVER_MAX_DAYS {
-                missing.push(copy::DEPENDENCY_POLICY_MISSING_EXPIRY_CAP);
-            }
             if self.waiver_reason.trim().is_empty() {
                 missing.push(copy::DEPENDENCY_POLICY_MISSING_WAIVER_REASON);
             }
@@ -113,7 +142,10 @@ impl PolicyDraft {
             package: target.identity.name.clone(),
             manifest,
             version: version.to_owned(),
-            until_day: self.expires(advisories).then(|| today + self.days),
+            until_day: self
+                .days_from(today)
+                .filter(|_| self.expires(advisories))
+                .map(|days| today + days),
             reason: self.reason.trim().to_owned(),
             scope: self.scope,
             set_by: set_by.to_owned(),
@@ -133,15 +165,18 @@ impl PolicyDraft {
         today: i64,
     ) -> PolicyFormView {
         let has_advisories = !advisories.is_empty();
-        let missing = self.missing(has_advisories);
+        let missing = self.missing(has_advisories, today);
+        let problem = self.expiry_problem(has_advisories, today);
+        let until = self.days_from(today).and_then(|days| {
+            day_label(today + days).map(|date| copy::dependency_policy_until(&date, days))
+        });
         PolicyFormView {
             draft: self.clone(),
             shows_days: self.expires(has_advisories),
-            until: day_label(today + self.days)
-                .map(|date| copy::dependency_policy_until(&date, self.days)),
+            date_invalid: problem.is_some() && !self.date.is_empty(),
+            until: problem.map(|problem| copy::dependency_policy_hint(&[problem])).or(until),
             advisories: advisories.iter().map(|card| card.id.clone()).collect(),
             stay_enabled,
-            max_days: if has_advisories { WAIVER_MAX_DAYS } else { MAX_POLICY_HORIZON_DAYS },
             ready: missing.is_empty(),
             hint: copy::dependency_policy_hint(&missing),
         }
@@ -153,9 +188,9 @@ pub struct PolicyFormView {
     pub draft: PolicyDraft,
     pub shows_days: bool,
     pub until: Option<String>,
+    pub date_invalid: bool,
     pub advisories: Vec<String>,
     pub stay_enabled: bool,
-    pub max_days: i64,
     pub ready: bool,
     pub hint: String,
 }
@@ -216,6 +251,7 @@ pub struct PackageFactsView {
     pub versions: Vec<VersionRowView>,
     pub advisories: Vec<AdvisoryCardView>,
     pub why: Vec<String>,
+    pub chain: Vec<String>,
     pub cards: Vec<PolicyCardView>,
     pub timeline: Vec<TimelineEntryView>,
     pub changelog: Vec<ChangelogLineView>,

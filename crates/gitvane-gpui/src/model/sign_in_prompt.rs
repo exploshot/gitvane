@@ -12,6 +12,7 @@ const SECONDS_PER_MINUTE: u64 = 60;
 pub enum SignInAction {
     Edit(KeyText),
     Send,
+    Pick(usize),
     Reopen,
     Restart,
     Close,
@@ -20,6 +21,7 @@ pub enum SignInAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignInPhase {
     Waiting,
+    Choosing,
     Checking,
     Ended,
 }
@@ -32,6 +34,8 @@ struct Asked {
     code: KeyText,
     phase: SignInPhase,
     deadline: Instant,
+    plans: Vec<String>,
+    picked: Option<usize>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -39,6 +43,8 @@ pub struct SignInView<'a> {
     pub code: &'a str,
     pub phase: SignInPhase,
     pub minutes_left: u64,
+    pub plans: &'a [String],
+    pub picked: Option<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -57,6 +63,14 @@ impl SignInPrompt {
         let (Some(account), Some(url)) = (&status.account_id, &status.sign_in_url) else {
             return;
         };
+        if let Some(asked) = &mut self.asked
+            && asked.account == *account
+            && asked.plans.is_empty()
+            && !status.plans.is_empty()
+        {
+            asked.plans.clone_from(&status.plans);
+            asked.phase = SignInPhase::Choosing;
+        }
         let waits =
             self.asked.as_ref().is_some_and(|asked| asked.account != *account || asked.url == *url);
         if waits || self.dismissed.get(account) == Some(url) {
@@ -69,6 +83,8 @@ impl SignInPrompt {
             code: KeyText::default(),
             phase: SignInPhase::Waiting,
             deadline: now + SIGN_IN_CODE_WAIT,
+            plans: Vec::new(),
+            picked: None,
         });
     }
 
@@ -95,6 +111,8 @@ impl SignInPrompt {
                 .saturating_duration_since(now)
                 .as_secs()
                 .div_ceil(SECONDS_PER_MINUTE),
+            plans: &asked.plans,
+            picked: asked.picked,
         })
     }
 
@@ -106,6 +124,20 @@ impl SignInPrompt {
                     asked.code = code;
                 }
                 None
+            }
+            SignInAction::Pick(plan) => {
+                if asked.phase == SignInPhase::Choosing && plan < asked.plans.len() {
+                    asked.picked = Some(plan);
+                }
+                None
+            }
+            SignInAction::Send if asked.phase == SignInPhase::Choosing => {
+                let number = asked.picked? + 1;
+                asked.phase = SignInPhase::Checking;
+                Some(ManagedCommand::SubmitModelCode {
+                    account: asked.account.clone(),
+                    code: KeyText::from(number.to_string()),
+                })
             }
             SignInAction::Send => {
                 if asked.phase != SignInPhase::Waiting || asked.code.as_str().trim().is_empty() {

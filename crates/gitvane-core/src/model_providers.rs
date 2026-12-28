@@ -710,6 +710,8 @@ pub struct ModelProviderLoginStatus {
     pub terminal_fallback: bool,
     pub sign_in_url: Option<String>,
     pub sign_in_step: Option<SignInStep>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub plans: Vec<String>,
     #[serde(skip)]
     pub page_url: Option<String>,
     #[serde(skip)]
@@ -1362,6 +1364,7 @@ pub async fn begin_login(
             terminal_fallback: false,
             sign_in_url: None,
             sign_in_step: None,
+            plans: Vec::new(),
             page_url: None,
             page_failed: false,
             failure: None,
@@ -1441,6 +1444,7 @@ pub async fn begin_login(
         terminal_fallback: false,
         sign_in_url: None,
         sign_in_step: None,
+        plans: Vec::new(),
         page_url: None,
         page_failed: false,
         failure: None,
@@ -1651,6 +1655,10 @@ pub fn noticed_sign_in(
             status.sign_in_step = None;
             status.sign_in_url = Some(url.clone());
             Some(url)
+        }
+        SignInNotice::Plans(plans) => {
+            status.plans = plans;
+            None
         }
     }
 }

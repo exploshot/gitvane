@@ -95,6 +95,7 @@ fn login_status(address: Option<&str>) -> ModelProviderLoginStatus {
         terminal_fallback: false,
         sign_in_url: address.map(str::to_owned),
         sign_in_step: None,
+        plans: Vec::new(),
         page_url: None,
         page_failed: false,
         failure: None,
@@ -197,4 +198,32 @@ fn a_refused_code_stays_in_the_field_and_is_not_printed() {
         prompt.view(now).map(|view| (view.code, view.phase)),
         Some(("two words", SignInPhase::Waiting))
     );
+}
+
+#[test]
+fn several_plans_are_offered_and_the_picked_number_is_sent() {
+    let now = Instant::now();
+    let mut prompt = asked(now);
+    prompt.act(SignInAction::Edit("code".to_owned().into()));
+    assert!(prompt.act(SignInAction::Send).is_some());
+    let offered = ModelProviderLoginStatus {
+        plans: vec!["free-tier".to_owned(), "g1-pro-tier".to_owned()],
+        ..login_status(Some(ADDRESS))
+    };
+    prompt.follow(&connect(), &offered, now);
+    assert_eq!(prompt.view(now).map(|view| view.phase), Some(SignInPhase::Choosing));
+    assert_eq!(prompt.act(SignInAction::Send), None);
+
+    prompt.act(SignInAction::Pick(2));
+    prompt.act(SignInAction::Pick(1));
+
+    assert_eq!(
+        prompt.act(SignInAction::Send),
+        Some(ManagedCommand::SubmitModelCode {
+            account: ACCOUNT.to_owned(),
+            code: "2".to_owned().into()
+        })
+    );
+    prompt.follow(&connect(), &offered, now);
+    assert_eq!(prompt.view(now).map(|view| view.phase), Some(SignInPhase::Checking));
 }

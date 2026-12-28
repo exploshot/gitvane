@@ -20,6 +20,7 @@ fn running() -> ModelProviderLoginStatus {
         terminal_fallback: false,
         sign_in_url: None,
         sign_in_step: None,
+        plans: Vec::new(),
         page_url: None,
         page_failed: false,
         failure: None,
@@ -133,10 +134,26 @@ fn a_sign_in_missing_on_the_second_machine_is_said_in_plain_words() {
 }
 
 #[test]
-fn the_question_for_a_plan_tells_how_many_there_are() {
-    let asked = "Select a plan:\n  1. free-tier\nEnter plan number (1-1, or q to cancel): ";
+fn the_offered_plans_are_read_once_the_question_is_complete() {
+    let listed = "Select a plan for a@example.com:\r\n  1. free-tier\r\n";
+    let question = "  2. \u{1b}[1mg1-pro-tier\u{1b}[0m\r\n  3. x\u{7}y\r\nEnter plan number (1-";
 
-    assert_eq!(offered_plans(asked), Some(1));
-    assert_eq!(offered_plans("Enter plan number (1-3, or q to cancel): "), Some(3));
-    assert_eq!(offered_plans("Enter plan number (1-"), None);
+    assert_eq!(offered_plans(listed), None);
+    assert_eq!(offered_plans(&format!("{listed}{question}")), None);
+    assert_eq!(offered_plans(&format!("{listed}{question}3")), None);
+    assert_eq!(
+        offered_plans(&format!("{listed}{question}3, or q to cancel): ")),
+        Some(vec!["free-tier".to_owned(), "g1-pro-tier".to_owned(), "xy".to_owned()])
+    );
+}
+
+#[test]
+fn a_plan_name_is_cut_and_a_missing_one_stays_empty() {
+    let long = "n".repeat(500);
+    let asked = format!("  1. {long}\nEnter plan number (1-2, or q to cancel): ");
+
+    let plans = offered_plans(&asked);
+
+    assert_eq!(plans, Some(vec!["n".repeat(80), String::new()]));
+    assert_eq!(offered_plans("Enter plan number (1-9999, or q to cancel): "), None);
 }

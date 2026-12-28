@@ -1,3 +1,4 @@
+use gitvane_core::antigravity::antigravity_enabled;
 use std::io::{self, Write};
 use std::sync::Arc;
 
@@ -136,6 +137,7 @@ pub enum GitvaneAccountCommand {
 pub enum ModelToolArg {
     Claude,
     Codex,
+    #[value(hide = !antigravity_enabled())]
     Antigravity,
 }
 
@@ -214,7 +216,7 @@ fn model_account_id(id: String) -> Result<AccountId, Error> {
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ModelAccountCommand {
-    #[command(about = "Connect a Claude, Codex or Antigravity subscription")]
+    #[command(about = "Connect a model subscription")]
     Connect {
         #[arg(value_enum, help = "Model tool to connect")]
         tool: ModelToolArg,
@@ -275,13 +277,14 @@ pub enum ModelAccountCommand {
         account_id: String,
     },
     #[command(
-        about = "Delete the stored sign-in of an Antigravity account; remove the access at https://myaccount.google.com/connections"
+        about = "Delete the stored sign-in of an Antigravity account; remove the access at https://myaccount.google.com/connections",
+        hide = !antigravity_enabled()
     )]
     SignOut {
         #[arg(help = "Antigravity account ID")]
         account_id: String,
     },
-    #[command(about = DOWNLOAD_ANTIGRAVITY_ABOUT)]
+    #[command(about = DOWNLOAD_ANTIGRAVITY_ABOUT, hide = !antigravity_enabled())]
     DownloadAntigravity,
     #[command(about = "List model provider accounts")]
     List,
@@ -651,7 +654,11 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                         account.id, account.label, account.availability
                     )
                 })
-                .chain(std::iter::once(format!("Antigravity  {:?}\n", snapshot.antigravity)))
+                .chain(
+                    snapshot
+                        .antigravity
+                        .map(|availability| format!("Antigravity  {availability:?}\n")),
+                )
                 .collect::<String>();
             Output::new("account.model.list", &snapshot, text)
         }

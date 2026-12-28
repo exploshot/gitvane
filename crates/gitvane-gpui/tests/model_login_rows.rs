@@ -23,7 +23,7 @@ fn snapshot(accounts: Vec<ModelProviderAccount>) -> ModelProviderSnapshot {
         cooling_capacity: 0,
         claude_available: Some(true),
         codex_available: Some(true),
-        antigravity: AntigravityAvailability::Ready,
+        antigravity: Some(AntigravityAvailability::Ready),
     }
 }
 
@@ -226,4 +226,17 @@ fn several_plans_are_offered_and_the_picked_number_is_sent() {
     );
     prompt.follow(&connect(), &offered, now);
     assert_eq!(prompt.view(now).map(|view| view.phase), Some(SignInPhase::Checking));
+}
+
+#[test]
+fn a_hidden_antigravity_offers_no_connect_row() {
+    let mut hidden = snapshot(Vec::new());
+    hidden.antigravity = None;
+
+    let rows = model_provider_rows(&hidden, &[]).expect("rows");
+
+    assert!(rows.len() > 2);
+    assert!(rows.iter().all(|row| row.actions.iter().all(|action| {
+        action.command != ManagedCommand::ConnectModel(AccountToolKind::Antigravity)
+    })));
 }

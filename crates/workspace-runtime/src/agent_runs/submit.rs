@@ -214,6 +214,9 @@ impl RunServices {
             request.input = request.input.with_selected_cli(cli);
             request.input = self.chosen_antigravity_account(request.input)?;
         }
+        if let Some(cli) = request.input.selected_cli() {
+            require_cli(cli)?;
+        }
         if (request.required_isolation == IsolationClass::Host || self.micro_vm_runner_attached())
             && request.input.provider_model().is_none()
         {

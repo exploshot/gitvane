@@ -1,3 +1,4 @@
+use crate::agent_run_accounts::antigravity_enabled;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use shared_errors::{Error, FlowRejection, Result};
@@ -50,6 +51,12 @@ pub const FLOW_AGENT_CLAUDE: &str = "claude";
 pub const FLOW_AGENT_ANTIGRAVITY: &str = "antigravity";
 pub const FLOW_AGENT_CHOICES: [&str; 4] =
     [FLOW_AGENT_AUTOMATIC, FLOW_AGENT_CODEX, FLOW_AGENT_CLAUDE, FLOW_AGENT_ANTIGRAVITY];
+
+pub fn offered_flow_agents() -> impl Iterator<Item = &'static str> {
+    FLOW_AGENT_CHOICES
+        .into_iter()
+        .filter(|agent| *agent != FLOW_AGENT_ANTIGRAVITY || antigravity_enabled())
+}
 const ACCOUNT_PREFIX: &str = "account:";
 const CODEX_MODEL_PREFIX: &str = "gpt-";
 const CLAUDE_MODEL_PREFIX: &str = "claude-";

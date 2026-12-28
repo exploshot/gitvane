@@ -786,7 +786,7 @@ pub const fn setting_about(id: SettingId) -> &'static About {
         ],
         SettingId::NetworkPolicy => &[
             "Which network access agent runs in a microVM have.",
-            "Off gives none. The allow list gives the listed ones, and Antigravity runs all of Google's services.",
+            "Off gives none, the allow list only the listed destinations.",
             "The default is the allow list.",
         ],
         SettingId::MicrovmScratchRoot => &[
@@ -1221,7 +1221,7 @@ pub const SKILL_SWITCH_ABOUT: About = [
     "Off by default.",
 ];
 pub const MCP_ABOUT: About = [
-    "Writing runs on this computer with Claude Code or Codex get the servers that are on, also those of a flow. Antigravity runs only in a microVM.",
+    "Writing runs on this computer with Claude Code or Codex get the servers that are on, also those of a flow.",
     "Not passed to runs in a microVM or to review or conflict runs. Servers from .mcp.json in the repository are listed here.",
     "Off until you switch it on.",
 ];

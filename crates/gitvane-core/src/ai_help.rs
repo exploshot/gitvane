@@ -28,7 +28,7 @@ use shared_types::{
 };
 use store::{SavedAiHelpConsent, SqlStore};
 use tokio::sync::watch;
-use workspace_runtime::agent_run_accounts::account_usable;
+use workspace_runtime::agent_run_accounts::{account_usable, require_usable};
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::clone_identity::clone_identity;
 use workspace_runtime::code_index::{holds_config_secret, is_secret_path, secret_lines};
@@ -260,9 +260,7 @@ fn connection(store: &SqlStore, settings: &AiHelpSettings) -> Result<Connection>
                 .iter()
                 .find(|profile| &profile.id == account && profile.enabled)
                 .ok_or_else(unusable)?;
-            if !account_usable(profile) {
-                return Err(Error::OpenAiKeysDisabled);
-            }
+            require_usable(profile)?;
             if !ai_help_account_eligible(profile) {
                 return Err(unusable());
             }

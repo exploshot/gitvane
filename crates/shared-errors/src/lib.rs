@@ -654,6 +654,10 @@ pub enum Error {
         "OpenAI API keys are experimental and switched off; start GitVane with EXPERIMENTAL_OPENAI_API_KEY_FEATURE=true to use them"
     )]
     OpenAiKeysDisabled,
+    #[error(
+        "Antigravity is switched off in this version; start GitVane with EXPERIMENTAL_ANTIGRAVITY_FEATURE=true to use it, or to sign out or remove an Antigravity account"
+    )]
+    AntigravityDisabled,
     #[error("an API key is one line of printable characters without spaces")]
     ModelKeyInvalid,
     #[error("no API key is stored for this account; replace the key")]

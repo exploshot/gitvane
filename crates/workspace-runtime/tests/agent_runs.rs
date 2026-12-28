@@ -497,3 +497,20 @@ async fn an_automatic_review_waits_for_the_setting_and_keeps_forks_off_this_comp
     }
     assert_eq!(reviews_started_today(&fixture.store, &common, REVIEW_DAY).expect("count"), 0);
 }
+
+#[tokio::test]
+async fn antigravity_is_hidden_and_refused_without_its_switch() {
+    let fixture = fixture().await;
+    let mut run = request(&fixture.path);
+    run.input = run.input.with_selected_cli(shared_types::durable::AgentCli::Antigravity);
+
+    let submitted = fixture.services.submit(run.clone()).await;
+    let pinned = fixture.services.pin_run_cli(run.kind, run.input);
+
+    assert!(matches!(submitted, Err(Error::AntigravityDisabled)));
+    assert!(matches!(pinned, Err(Error::AntigravityDisabled)));
+    let offered: Vec<&str> = workspace_runtime::flows::offered_flow_agents().collect();
+    assert_eq!(offered.len(), workspace_runtime::flows::FLOW_AGENT_CHOICES.len() - 1);
+    assert!(!offered.contains(&workspace_runtime::flows::FLOW_AGENT_ANTIGRAVITY));
+    assert!(!workspace_runtime::agent_run_accounts::layer_offered("antigravity"));
+}

@@ -2,37 +2,26 @@ use shared_types::automatic_review::{ReviewPass, ReviewSkip, ReviewStrictness};
 use shared_types::text_safety::sanitize;
 
 pub const REVIEW_SETTINGS_GROUP: &str = "Automatic reviews";
-pub const REVIEW_SETTINGS_SHARED: &str = "The agent can read every file of the repository. What the agent reads goes to the service of the chosen account.";
 pub const REVIEW_SETTINGS_ABOUT: &[&str] = &[
     "Notes are prepared with your own model account, with up to two agent runs per review.",
     "Without asking, the agent may read the changes and list, read and search every file of the repository.",
-    "It can change nothing and post nothing.",
+    "It can change nothing and post nothing. What it reads goes to the service of the chosen account.",
     "Each switch covers only its own kind of review. These settings apply to this computer only.",
 ];
 pub const REVIEW_USE_DEFAULT: &str = "Use the default";
-pub const REVIEW_USE_DEFAULT_HELP: &str = "Follow the settings of the application.";
 pub const REVIEW_PREPARE_REQUESTED: &str = "Prepare my reviews";
-pub const REVIEW_PREPARE_REQUESTED_HELP: &str =
-    "When your review is requested, private notes are prepared in advance. Drafts are left out.";
 pub const REVIEW_CHECK_OWN: &str = "Check my own pull requests";
-pub const REVIEW_CHECK_OWN_HELP: &str =
-    "After opening and after each push, drafts included, private notes are prepared.";
 pub fn review_cost_line(runs: u32, limits: &str) -> String {
     let most = format!("At most {runs} agent runs a day for each repository.");
     format!("{most} {limits}").trim_end().to_owned()
 }
 
 pub const REVIEW_STRICTNESS: &str = "How strict";
-pub const REVIEW_STRICTNESS_HELP: &str = "What is worth a note.";
 pub const REVIEW_ACCOUNT: &str = "Account";
-pub const REVIEW_ACCOUNT_HELP: &str = "Only the chosen account is used and pays, also at its limit. Automatic picks one and switches after a limit.";
 pub const REVIEW_MODEL: &str = "Model";
-pub const REVIEW_MODEL_HELP: &str = "Empty uses the model of the account. Press Return to save.";
 pub const REVIEW_MODEL_PLACEHOLDER: &str = "Model of the account";
 pub const REVIEW_DAILY_LIMIT: &str = "Reviews per day";
-pub const REVIEW_DAILY_LIMIT_HELP: &str = "For each repository.";
 pub const REVIEW_FORGET: &str = "Hidden kinds";
-pub const REVIEW_FORGET_HELP: &str = "Kinds of notes you marked as not useful are not shown again.";
 pub const REVIEW_FORGET_ACTION: &str = "Forget hidden kinds";
 pub const REVIEW_CHOICE_MISSING: &str =
     "Nothing is prepared until you choose above where agents may run for this repository.";

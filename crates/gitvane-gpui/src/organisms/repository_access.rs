@@ -96,9 +96,7 @@ pub fn repository_access_group(
     };
     let here = listing == AccessListing::ThisRepository;
     let note = |shown: bool, text: &'static str| shown.then(|| muted_text(text).into_any_element());
-    let held = body.grants.as_ref().is_some_and(|grants| !grants.is_empty());
     let elsewhere = note(here && body.elsewhere, copy::REPO_SETTINGS_GRANT_ELSEWHERE);
-    let way = note(here && held, copy::REPO_SETTINGS_REVOKE_WHERE);
     let grants: Vec<AnyElement> = match &body.grants {
         Some(grants) if grants.is_empty() => {
             vec![empty_state(empty, None, REPO_SETTINGS_NOTICE_SELECTOR).into_any_element()]
@@ -114,8 +112,8 @@ pub fn repository_access_group(
         None => Vec::new(),
     };
     let about = info_hint(info_hint_id(title), title, &copy::ABOUT_REPOSITORY_ACCESS);
-    let rows = elsewhere.into_iter().chain(grants).chain(way);
-    explained_group(title, Some(about.into_any_element()), None, authorize, rows)
+    let rows = elsewhere.into_iter().chain(grants);
+    explained_group(title, Some(about.into_any_element()), authorize, rows)
 }
 
 pub fn access_confirmation(

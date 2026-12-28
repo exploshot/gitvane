@@ -27,8 +27,6 @@ pub const SETTINGS_DEFAULT: &str = "Default";
 pub const SETTINGS_SHORTCUT_CLEAR: &str = "Clear";
 pub const SETTINGS_SHORTCUT_CHANGED: &str = "Changed";
 pub const SETTINGS_SHORTCUT_RESET_ALL: &str = "Reset all shortcuts";
-pub const SETTINGS_SHORTCUT_HINT: &str =
-    "Select a shortcut and press a key combination to change it.";
 pub const SETTINGS_SHORTCUT_UNBOUND: &str = "Unbound";
 pub const SETTINGS_SHORTCUT_REJECTED: &str = "The shortcut was not changed";
 pub const SETTINGS_SHORTCUT_RECORDING_CANCELLED: &str =
@@ -85,8 +83,6 @@ pub const SETTINGS_DANGER_ROW_LABEL: &str = "Repository overrides";
 pub const SETTINGS_GLOBAL_INVALID_GROUP: &str = "settings-invalid-global";
 pub const SETTINGS_REPOSITORY_INVALID_GROUP: &str = "settings-invalid-repository";
 pub const SETTINGS_DANGER_TITLE: &str = "Danger zone";
-pub const SETTINGS_DANGER_DESCRIPTION: &str =
-    "Remove every repository override and fall back to the global values.";
 pub const SETTINGS_DANGER_ACTION: &str = "Reset all repository overrides";
 pub const SETTINGS_DANGER_CONFIRM_TITLE: &str = "Reset repository overrides?";
 pub const SETTINGS_DANGER_WARNING: &str =
@@ -97,85 +93,83 @@ pub const JOB_SAVING_SETTING: &str = "Saving setting";
 
 pub struct SettingCopy {
     pub label: &'static str,
-    pub description: &'static str,
     pub section: &'static str,
     pub keywords: &'static str,
 }
 
 const fn setting(
     label: &'static str,
-    description: &'static str,
     section: &'static str,
     keywords: &'static str,
 ) -> SettingCopy {
-    SettingCopy { label, description, section, keywords }
+    SettingCopy { label, section, keywords }
 }
 
 #[rustfmt::skip]
 pub const fn setting_copy(id: SettingId) -> SettingCopy {
     match id {
-        SettingId::AutomaticFetchScope => setting("Automatic fetch", "Fetch remote-tracking branches in the background.", "Automatic fetch", ""),
-        SettingId::AutomaticFetchInterval => setting("Fetch interval", "Time between successful automatic fetches.", "Automatic fetch", ""),
-        SettingId::AutomaticFetchPrune => setting("Remove deleted remote branches", "Remove tracking branches that are gone on the remote.", "Automatic fetch", ""),
-        SettingId::RestoreSessionOnLaunch => setting("Restore session", "Reopen the previous tabs on launch.", "Startup", "tabs startup reopen"),
-        SettingId::AskBeforeMultilinePaste => setting("Ask before pasting several lines", "Ask before sending a paste of several lines to the shell. Text with hidden or control characters still asks.", "Terminal", "paste confirm lines shell"),
-        SettingId::FeedbackEmail => setting("Feedback email", "Address remembered for feedback reports.", "Feedback", "contact report mail"),
-        SettingId::FeedbackIdentified => setting("Identify feedback", "Attach your email to feedback reports instead of sending them anonymously.", "Feedback", "anonymous identity report"),
-        SettingId::ShowPointer => setting("Show my pointer to other members", "Members of the space see your pointer, selection and typing, and devices may see each other's IP address.", "Shared programmes", "presence cursor live team multiplayer"),
-        SettingId::TeamRelay => setting("Relay", "The relay sees your IP address and when you talk.", "Shared programmes", "relay network phone companion roaming self-hosted"),
-        SettingId::TeamRelayUrl => setting("Own relay address", "Https, without user name or password.", "Shared programmes", "relay server url self-hosted"),
-        SettingId::ShareWeeklyTotals => setting("Share weekly agent totals", "Members get your totals every week, starting with the last four weeks. They can still read them after you turn it off.", "Shared spaces", "agents statistics insights team privacy"),
-        SettingId::NotifyChecks => setting("Checks", "Checks of your pull requests, of those that wait for your review and of branches you push.", "Kinds", "ci build failed passed desktop"),
-        SettingId::NotifyAgentWaiting => setting("Agent waits for an answer", "A run started in this window or in an open repository asks for your decision.", "Kinds", "question tool approval desktop"),
-        SettingId::NotifyAgentFinished => setting("Agent run finished", "An agent run of any repository on this computer completed.", "Kinds", "done desktop"),
-        SettingId::NotifyAgentFailed => setting("Agent run failed", "An agent run of any repository on this computer failed.", "Kinds", "error desktop"),
-        SettingId::NotifyNightBuild => setting("Night build summary", "One summary of the scheduled programme builds.", "Kinds", "programme morning desktop"),
-        SettingId::NotifyReviewRequested => setting("Review requested", "Someone asks you to review a pull request.", "Kinds", "reviewer desktop"),
-        SettingId::NotifyReviewReceived => setting("Review of your pull request", "Your pull request is approved or changes are requested.", "Kinds", "approved desktop"),
-        SettingId::NotifyTitles => setting("Show titles", "Add pull request titles and run names. They can appear on a locked screen.", "Content", "privacy lock screen"),
-        SettingId::NotifyQuietHours => setting("Quiet hours", "Hold notifications during these hours and show them afterwards.", "Quiet hours", "do not disturb night"),
-        SettingId::NotifyQuietFrom => setting("Quiet from", "Start of the quiet hours as HH:MM.", "Quiet hours", "time"),
-        SettingId::NotifyQuietUntil => setting("Quiet until", "End of the quiet hours as HH:MM.", "Quiet hours", "time"),
-        SettingId::NotifyNightSummaryAt => setting("Night build summary at", "Time of the morning summary as HH:MM.", "Quiet hours", "time programme"),
-        SettingId::Density => setting("Row density", "Compact shows more rows, spacious is easier to hit.", "Layout", ""),
-        SettingId::Theme => setting("Theme", "Light, dark or follow the system.", "Colour", "dark light mode colour scheme"),
-        SettingId::Accent => setting("Accent", "Accent colour of the interface.", "Colour", "color highlight"),
-        SettingId::SyntaxScheme => setting("Syntax colour scheme", "Colours used for code in diffs, files and the built-in editor.", "Syntax highlighting", "code highlight tokens theme"),
-        SettingId::SyntaxColors => setting("Syntax colour overrides", "Override the colour of one syntax element kind for one language.", "Syntax highlighting", "code highlight override language token"),
-        SettingId::FontSizePx => setting("Font size", "Base interface font size.", "Text", "text size type"),
-        SettingId::ScalePercent => setting("Interface scale", "Zoom of the whole interface.", "Text", "zoom dpi"),
-        SettingId::GraphHoverLineage => setting("Graph hover highlight", "Which commits stay bright while hovering a commit in the graph.", "Layout", "history lineage dim"),
-        SettingId::MarkAgentCommits => setting("Mark commits written by agents", "No icon does not mean that a person wrote it.", "Layout", "agent run icon author"),
-        SettingId::DiffLayout => setting("Diff layout", "Unified or split diff.", "Diff", "split unified side by side"),
-        SettingId::DiffScope => setting("Diff view", "Show one file at a time or scroll through every changed file, in changes and in commits.", "Diff", "scrolling per file all files"),
-        SettingId::AfterReviewSubmit => setting("After submitting a review", "Open the next pull request in the list, close the review, or keep it open.", "Review", "close next pull request submit keep open"),
-        SettingId::ReviewOrder => setting("Review order", "Rules that order files in a review.", "Ordering", ""),
-        SettingId::DependencyNetworkMode => setting("Advisory lookups", "Offline never contacts advisory sources; online queries them.", "Scanning", ""),
-        SettingId::EnabledEcosystems => setting("Ecosystems", "Package ecosystems to scan.", "Scanning", ""),
-        SettingId::SyncCadenceHours => setting("Sync cadence", "Hours between advisory syncs.", "Advisory data", ""),
-        SettingId::CorpusBudgetBytes => setting("Corpus budget", "Disk budget of the advisory corpus.", "Advisory data", ""),
-        SettingId::DefaultIntegration => setting("Default integration", "Operation used to integrate a branch.", "Branch integration", ""),
-        SettingId::ShowIntegrationChoiceMenu => setting("Show choice menu", "Offer the other integration operations.", "Branch integration", ""),
-        SettingId::OfflineQuotaBytes => setting("Offline storage quota", "Disk budget of offline pull request snapshots.", "Offline", "disk space snapshots"),
-        SettingId::ShowEngineMetrics => setting("Storage engine metrics", "Show storage engine timings in the status bar.", "Status bar", "footer telemetry queue latency"),
-        SettingId::KeyboardBindings => setting("Shortcuts", "Chord bound to each shortcut id.", "Shortcuts", "hotkeys keybindings chords"),
-        SettingId::ReviewerCli => setting("Reviewer CLI", "Agent CLI for review runs.", "Agent CLIs", ""),
-        SettingId::FeatureCli => setting("Feature CLI", "Agent CLI for feature runs.", "Agent CLIs", ""),
-        SettingId::ConflictCli => setting("Conflict CLI", "Agent CLI for conflict runs.", "Agent CLIs", ""),
-        SettingId::CodexModel => setting("Codex model", "Model used by the Codex CLI.", "Models", ""),
-        SettingId::ClaudeCodeModel => setting("Claude Code model", "Model used by the Claude Code CLI.", "Models", ""),
-        SettingId::AntigravityModel => setting("Antigravity model", "Model used by the Antigravity CLI.", "Models", "google gemini"),
-        SettingId::MaxConcurrentAgents => setting("Concurrent agents", "Agent runs executing at once.", "Limits", "parallel workers"),
-        SettingId::NetworkPolicy => setting("Network policy", "Network access of agent runs in a microVM.", "Isolation", ""),
-        SettingId::MicrovmScratchRoot => setting("Working folder for virtual machines", "Temporary disks of virtual machines. Empty uses the folder GitVane manages.", "Isolation", "disk path folder directory scratch root"),
-        SettingId::CpuCount => setting("vCPUs", "Virtual CPUs per agent run.", "Resource limits", "cores processors"),
-        SettingId::MemoryBytes => setting("Memory", "Memory per agent run.", "Resource limits", "ram"),
-        SettingId::RuntimeSeconds => setting("Runtime limit", "Working time per agent run. Up to 30 minutes of waiting for your approval do not count.", "Resource limits", ""),
-        SettingId::OutputBytes => setting("Output limit", "Output kept per agent run.", "Resource limits", ""),
-        SettingId::WorktreeParentTemplate => setting("Parent directory", "Where new worktrees are created. Empty: beside the repository folder.", "Creation", "folder path directory"),
-        SettingId::WorktreeBranchPrefix => setting("Branch prefix", "Prefix of new worktree branches. Empty: branches keep the name you give them.", "Creation", ""),
-        SettingId::StructuralMerge => setting("Structural merge", "Resolve merges structurally.", "Merging", ""),
-        SettingId::PullRequestsAutomaticSync => setting("Automatic sync", "Sync pull requests in the background.", "Synchronisation", ""),
+        SettingId::AutomaticFetchScope => setting("Automatic fetch", "Automatic fetch", ""),
+        SettingId::AutomaticFetchInterval => setting("Fetch interval", "Automatic fetch", ""),
+        SettingId::AutomaticFetchPrune => setting("Remove deleted remote branches", "Automatic fetch", ""),
+        SettingId::RestoreSessionOnLaunch => setting("Restore session", "Startup", "tabs startup reopen"),
+        SettingId::AskBeforeMultilinePaste => setting("Ask before pasting several lines", "Terminal", "paste confirm lines shell"),
+        SettingId::FeedbackEmail => setting("Feedback email", "Feedback", "contact report mail"),
+        SettingId::FeedbackIdentified => setting("Identify feedback", "Feedback", "anonymous identity report"),
+        SettingId::ShowPointer => setting("Show my pointer to other members", "Shared programmes", "presence cursor live team multiplayer"),
+        SettingId::TeamRelay => setting("Relay", "Shared programmes", "relay network phone companion roaming self-hosted"),
+        SettingId::TeamRelayUrl => setting("Own relay address", "Shared programmes", "relay server url self-hosted"),
+        SettingId::ShareWeeklyTotals => setting("Share weekly agent totals", "Shared spaces", "agents statistics insights team privacy"),
+        SettingId::NotifyChecks => setting("Checks", "Kinds", "ci build failed passed desktop"),
+        SettingId::NotifyAgentWaiting => setting("Agent waits for an answer", "Kinds", "question tool approval desktop"),
+        SettingId::NotifyAgentFinished => setting("Agent run finished", "Kinds", "done desktop"),
+        SettingId::NotifyAgentFailed => setting("Agent run failed", "Kinds", "error desktop"),
+        SettingId::NotifyNightBuild => setting("Night build summary", "Kinds", "programme morning desktop"),
+        SettingId::NotifyReviewRequested => setting("Review requested", "Kinds", "reviewer desktop"),
+        SettingId::NotifyReviewReceived => setting("Review of your pull request", "Kinds", "approved desktop"),
+        SettingId::NotifyTitles => setting("Show titles", "Content", "privacy lock screen"),
+        SettingId::NotifyQuietHours => setting("Quiet hours", "Quiet hours", "do not disturb night"),
+        SettingId::NotifyQuietFrom => setting("Quiet from", "Quiet hours", "time"),
+        SettingId::NotifyQuietUntil => setting("Quiet until", "Quiet hours", "time"),
+        SettingId::NotifyNightSummaryAt => setting("Night build summary at", "Quiet hours", "time programme"),
+        SettingId::Density => setting("Row density", "Layout", ""),
+        SettingId::Theme => setting("Theme", "Colour", "dark light mode colour scheme"),
+        SettingId::Accent => setting("Accent", "Colour", "color highlight"),
+        SettingId::SyntaxScheme => setting("Syntax colour scheme", "Syntax highlighting", "code highlight tokens theme"),
+        SettingId::SyntaxColors => setting("Syntax colour overrides", "Syntax highlighting", "code highlight override language token"),
+        SettingId::FontSizePx => setting("Font size", "Text", "text size type"),
+        SettingId::ScalePercent => setting("Interface scale", "Text", "zoom dpi"),
+        SettingId::GraphHoverLineage => setting("Graph hover highlight", "Layout", "history lineage dim"),
+        SettingId::MarkAgentCommits => setting("Mark commits written by agents", "Layout", "agent run icon author"),
+        SettingId::DiffLayout => setting("Diff layout", "Diff", "split unified side by side"),
+        SettingId::DiffScope => setting("Diff view", "Diff", "scrolling per file all files"),
+        SettingId::AfterReviewSubmit => setting("After submitting a review", "Review", "close next pull request submit keep open"),
+        SettingId::ReviewOrder => setting("Review order", "Ordering", ""),
+        SettingId::DependencyNetworkMode => setting("Advisory lookups", "Scanning", ""),
+        SettingId::EnabledEcosystems => setting("Ecosystems", "Scanning", ""),
+        SettingId::SyncCadenceHours => setting("Sync cadence", "Advisory data", ""),
+        SettingId::CorpusBudgetBytes => setting("Corpus budget", "Advisory data", ""),
+        SettingId::DefaultIntegration => setting("Default integration", "Branch integration", ""),
+        SettingId::ShowIntegrationChoiceMenu => setting("Show choice menu", "Branch integration", ""),
+        SettingId::OfflineQuotaBytes => setting("Offline storage quota", "Offline", "disk space snapshots"),
+        SettingId::ShowEngineMetrics => setting("Storage engine metrics", "Status bar", "footer telemetry queue latency"),
+        SettingId::KeyboardBindings => setting("Shortcuts", "Shortcuts", "hotkeys keybindings chords"),
+        SettingId::ReviewerCli => setting("Reviewer CLI", "Agent CLIs", ""),
+        SettingId::FeatureCli => setting("Feature CLI", "Agent CLIs", ""),
+        SettingId::ConflictCli => setting("Conflict CLI", "Agent CLIs", ""),
+        SettingId::CodexModel => setting("Codex model", "Models", ""),
+        SettingId::ClaudeCodeModel => setting("Claude Code model", "Models", ""),
+        SettingId::AntigravityModel => setting("Antigravity model", "Models", "google gemini"),
+        SettingId::MaxConcurrentAgents => setting("Concurrent agents", "Limits", "parallel workers"),
+        SettingId::NetworkPolicy => setting("Network policy", "Isolation", ""),
+        SettingId::MicrovmScratchRoot => setting("Working folder for virtual machines", "Isolation", "disk path folder directory scratch root"),
+        SettingId::CpuCount => setting("vCPUs", "Resource limits", "cores processors"),
+        SettingId::MemoryBytes => setting("Memory", "Resource limits", "ram"),
+        SettingId::RuntimeSeconds => setting("Runtime limit", "Resource limits", ""),
+        SettingId::OutputBytes => setting("Output limit", "Resource limits", ""),
+        SettingId::WorktreeParentTemplate => setting("Parent directory", "Creation", "folder path directory"),
+        SettingId::WorktreeBranchPrefix => setting("Branch prefix", "Creation", ""),
+        SettingId::StructuralMerge => setting("Structural merge", "Merging", ""),
+        SettingId::PullRequestsAutomaticSync => setting("Automatic sync", "Synchronisation", ""),
     }
 }
 
@@ -272,36 +266,6 @@ pub fn ecosystem_label(ecosystem: Ecosystem) -> &'static str {
     }
 }
 
-pub fn category_description(category: SettingCategory, scope: SettingScope) -> &'static str {
-    match (category, scope) {
-        (SettingCategory::Git, SettingScope::Repository) => {
-            "Choose how merges and fetches behave in this repository."
-        }
-        _ => global_category_description(category),
-    }
-}
-
-fn global_category_description(category: SettingCategory) -> &'static str {
-    match category {
-        SettingCategory::General => "Choose how GitVane opens and restores your workspace.",
-        SettingCategory::Appearance => "Adjust the colours, type and spacing of the interface.",
-        SettingCategory::Git => {
-            "Configure branch integration and the identity used to sign commits."
-        }
-        SettingCategory::PullRequests => "Choose how pull requests are synchronised and listed.",
-        SettingCategory::Review => "Choose how diffs and review threads are presented.",
-        SettingCategory::Dependencies => "Control dependency scans and the ecosystems they cover.",
-        SettingCategory::Performance => "Adjust history loading and repository refresh intervals.",
-        SettingCategory::Keyboard => "Keyboard shortcuts available throughout GitVane.",
-        SettingCategory::Agents => "Choose agent CLIs, concurrency and inspect MCP availability.",
-        SettingCategory::Sandboxing => "Configure the boundaries for agent execution.",
-        SettingCategory::Worktrees => "Manage defaults for isolated repository worktrees.",
-        SettingCategory::Notifications => {
-            "Choose what GitVane tells you while its window is not in front."
-        }
-    }
-}
-
 pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> Option<&'static str> {
     match (page, scope) {
         (ManagedPage::EngineRemotes, SettingScope::Global) => Some("Approved remote hosts"),
@@ -321,29 +285,6 @@ pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> Optio
     }
 }
 
-pub fn page_description(page: ManagedPage) -> &'static str {
-    match page {
-        ManagedPage::GitAccounts => {
-            "Connect GitHub, GitLab and Forgejo accounts and the YouTrack and Jira trackers used for repository issues and pull requests."
-        }
-        ManagedPage::TeamSpace => super::SPACE_PAGE_DESCRIPTION,
-        ManagedPage::ModelProviders => "Manage model providers and their connections.",
-        ManagedPage::AiHelp => super::AI_HELP_PAGE_DESCRIPTION,
-        ManagedPage::GuestImage => super::GUEST_IMAGE_EXPLANATION,
-        ManagedPage::UserLayers => super::GUEST_LAYER_EXPLANATION,
-        ManagedPage::RepositoryAccess => "Folders GitVane may open on this computer.",
-        ManagedPage::EngineRemotes => {
-            "Inspect remotes, fetch and push the current branch, and review deployment approvals."
-        }
-        ManagedPage::Companion => {
-            "Pair a phone to follow repositories, agent runs and approvals. A freshly paired phone can only read until you allow more."
-        }
-        ManagedPage::About => {
-            "Inspect the local cache database and the application identity reported by this installation."
-        }
-    }
-}
-
 pub const SIGNING_LOAD_FAILED: &str = "Commit signing settings could not be loaded";
 pub const SIGNING_LOAD_GROUP: &str = "settings-signing-load";
 pub const JOB_LOADING_SIGNING: &str = "Reading commit signing settings";
@@ -359,17 +300,6 @@ pub fn signing_label(key: SigningKey) -> &'static str {
         SigningKey::TagSign => "Sign tags",
         SigningKey::GpgProgram => "GPG program",
         SigningKey::SshProgram => "SSH signing program",
-    }
-}
-
-pub fn signing_description(key: SigningKey) -> &'static str {
-    match key {
-        SigningKey::Format => "Signature format used for commits and tags.",
-        SigningKey::Key => "Key identifier or public key path used to sign.",
-        SigningKey::CommitSign => "Sign every commit.",
-        SigningKey::TagSign => "Sign every tag.",
-        SigningKey::GpgProgram => "Program that creates OpenPGP signatures.",
-        SigningKey::SshProgram => "Program that creates SSH signatures.",
     }
 }
 

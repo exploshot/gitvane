@@ -184,7 +184,7 @@ fn search_text() -> &'static [String] {
                 [
                     text.label,
                     descriptor.id.key(),
-                    text.description,
+                    copy::setting_about(descriptor.id)[0],
                     text.keywords,
                     text.section,
                     copy::category_label(descriptor.category),

@@ -1,5 +1,4 @@
 pub const MCP_GROUP: &str = "MCP servers";
-pub const MCP_LINE: &str = "Only for writing runs on this computer.";
 pub const MCP_EMPTY: &str = "No servers yet. Add one to give agent runs more tools.";
 pub const SERVER_ADD: &str = "Add server";
 pub const SERVER_EDIT: &str = "Edit";

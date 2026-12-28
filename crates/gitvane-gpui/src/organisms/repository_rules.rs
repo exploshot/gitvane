@@ -135,14 +135,12 @@ fn groups(instructions: &RepositoryInstructions, on_action: &RulesHandler) -> [D
         explained_group(
             copy::RULES_GROUP,
             about(RULES_ABOUT_ID, copy::RULES_GROUP, &copy::RULES_ABOUT),
-            Some(copy::RULES_LINE.into()),
             Some(add.into_any_element()),
             listed(rules, copy::RULES_EMPTY, RULES_EMPTY_SELECTOR),
         ),
         explained_group(
             copy::SKILLS_GROUP,
             about(SKILLS_ABOUT_ID, copy::SKILLS_GROUP, &copy::SKILLS_ABOUT),
-            Some(copy::SKILLS_LINE.into()),
             None,
             listed(skills, copy::SKILLS_EMPTY, SKILLS_EMPTY_SELECTOR),
         ),

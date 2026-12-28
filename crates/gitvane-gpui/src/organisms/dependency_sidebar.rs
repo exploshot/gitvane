@@ -46,7 +46,7 @@ fn section<E: IntoElement>(
     title: impl Into<SharedString>,
     rows: impl IntoIterator<Item = E>,
 ) -> Div {
-    settings_group(title, None, None, rows.into_iter().map(IntoElement::into_any_element))
+    settings_group(title, None, rows.into_iter().map(IntoElement::into_any_element))
 }
 
 fn switch(

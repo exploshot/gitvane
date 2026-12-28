@@ -54,27 +54,21 @@ fn tree(active: RepositorySettingsTab, on_action: &RepositorySettingsHandler) ->
 }
 
 fn row(index: usize, entry: &RepositorySettingsRow, on_action: &RepositorySettingsHandler) -> Div {
-    let valued = entry.actions.is_empty() && entry.toggled.is_none();
-    let control = if valued {
-        muted_text(entry.detail.clone()).into_any_element()
-    } else {
-        layout::inline(layout::LOOSE)
-            .children(entry.actions.iter().map(|(action, label)| {
-                let id = repo_settings_action_id(index, label);
-                let click = action_click(on_action, action.clone());
-                match entry.toggled {
-                    Some(on) => toggle(id, on, press(click)).into_any_element(),
-                    None => text_action(id, *label, press(click)).into_any_element(),
-                }
-            }))
-            .into_any_element()
-    };
-    let help = if valued { String::new() } else { entry.detail.clone() };
+    let state = entry.toggled.is_none().then(|| muted_text(entry.detail.clone()));
+    let actions = entry.actions.iter().map(|(action, label)| {
+        let id = repo_settings_action_id(index, label);
+        let click = action_click(on_action, action.clone());
+        match entry.toggled {
+            Some(on) => toggle(id, on, press(click)).into_any_element(),
+            None => text_action(id, *label, press(click)).into_any_element(),
+        }
+    });
+    let control =
+        layout::inline(layout::LOOSE).children(state).children(actions).into_any_element();
     setting_row_frame(
         repo_settings_row_id(index),
         SettingRowMeta {
             label: entry.label.clone().into(),
-            help: help.into(),
             about: entry.about,
             tag: None,
             modified: false,
@@ -105,14 +99,13 @@ pub fn lfs_address_group(
     on_action: &RepositorySettingsHandler,
 ) -> Div {
     let rows = [row(index, entry, on_action).into_any_element()];
-    settings_group(copy::REPO_SETTINGS_GROUP_LFS, None, None, rows)
+    settings_group(copy::REPO_SETTINGS_GROUP_LFS, None, rows)
 }
 
 const AGENT_ACCESS_OPTIONS: [AgentChoiceRow; 3] = [
     AgentChoiceRow {
         id: AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER,
         label: copy::AGENT_ACCESS_ON_THIS_COMPUTER_LABEL,
-        line: None,
         warning: Some(copy::AGENT_ACCESS_ON_THIS_COMPUTER_WARNING),
         about: &copy::ABOUT_AGENT_ON_THIS_COMPUTER,
         choice: RepositoryAgentChoice::OnThisComputer,
@@ -120,7 +113,6 @@ const AGENT_ACCESS_OPTIONS: [AgentChoiceRow; 3] = [
     AgentChoiceRow {
         id: AGENT_ACCESS_SETTINGS_ID_IN_MICRO_VM,
         label: copy::AGENT_ACCESS_IN_MICRO_VM_LABEL,
-        line: Some(copy::AGENT_ACCESS_IN_MICRO_VM_LINE),
         warning: None,
         about: &copy::ABOUT_AGENT_IN_MICRO_VM,
         choice: RepositoryAgentChoice::InMicroVm,
@@ -128,7 +120,6 @@ const AGENT_ACCESS_OPTIONS: [AgentChoiceRow; 3] = [
     AgentChoiceRow {
         id: AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED,
         label: copy::AGENT_ACCESS_NOT_ALLOWED_LABEL,
-        line: None,
         warning: None,
         about: &copy::ABOUT_AGENT_NOT_ALLOWED,
         choice: RepositoryAgentChoice::NotAllowed,
@@ -138,7 +129,6 @@ const AGENT_ACCESS_OPTIONS: [AgentChoiceRow; 3] = [
 struct AgentChoiceRow {
     id: &'static str,
     label: &'static str,
-    line: Option<&'static str>,
     warning: Option<&'static str>,
     about: &'static copy::About,
     choice: RepositoryAgentChoice,
@@ -159,7 +149,6 @@ fn agent_access(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHa
         let row = explained_radio_row(
             option.id.into(),
             option.label,
-            option.line.map(SharedString::from),
             option.about,
             body.current == Some(option.choice),
             Box::new(action_click(
@@ -167,7 +156,8 @@ fn agent_access(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHa
                 RepositorySettingsAction::SetAgentChoice(option.choice),
             )),
         );
-        let warning = option.warning.map(|line| {
+        let active = body.current == Some(option.choice);
+        let warning = option.warning.filter(|_| active).map(|line| {
             div().px_3().child(meta_text(line).text_color(rgb(theme::palette().warning)))
         });
         v_flex().child(row).children(warning).into_any_element()
@@ -179,7 +169,6 @@ fn agent_access(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHa
     );
     settings_group(
         RepositorySettingsTab::Agents.group_title(),
-        None,
         Some(docs.into_any_element()),
         help.into_iter().chain([active_runs]).chain(options),
     )
@@ -192,7 +181,7 @@ fn tool_row(
     body: &AgentAccessSettingsBody,
     on_action: &RepositorySettingsHandler,
 ) -> Div {
-    let (label, help) = copy::agent_tool_group(group);
+    let label = copy::agent_tool_group(group);
     let current = body
         .tools
         .as_ref()
@@ -216,7 +205,6 @@ fn tool_row(
         agent_tool_group_id(group.key()),
         SettingRowMeta {
             label: label.into(),
-            help: help.into(),
             about: copy::tool_about(group),
             tag: (body.tools.is_some() && current.is_none()).then_some(copy::AGENT_TOOLS_MIXED),
             modified: false,
@@ -247,7 +235,6 @@ fn notes_row(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHandl
         agent_tool_group_id(AGENT_NOTES_KEY),
         SettingRowMeta {
             label: copy::AGENT_NOTES_LABEL.into(),
-            help: copy::AGENT_NOTES_HELP.into(),
             about: &copy::ABOUT_AGENT_NOTES,
             tag: None,
             modified: false,
@@ -273,7 +260,6 @@ fn agent_tools(
         copy::AGENT_TOOLS_GROUP,
         Some(about.into_any_element()),
         None,
-        None,
         ToolGroup::ALL
             .map(|group| tool_row(group, body, on_action).into_any_element())
             .into_iter()
@@ -290,12 +276,10 @@ fn section(
         RepositorySettingsBody::Notice(line) => settings_group(
             tab.group_title(),
             None,
-            None,
             [empty_state(*line, None, REPO_SETTINGS_NOTICE_SELECTOR).into_any_element()],
         ),
         RepositorySettingsBody::Rows(rows) => settings_group(
             tab.group_title(),
-            None,
             None,
             (0..).zip(rows).map(|(index, entry)| row(index, entry, on_action).into_any_element()),
         ),
@@ -343,7 +327,7 @@ pub fn agent_kept_group(
     let (loaded_at, rows) = model.kept.as_ref()?;
     let empty = rows.is_empty().then(|| muted_text(copy::KEPT_EMPTY).into_any_element());
     let listed = rows.iter().map(|row| kept_row(*loaded_at, row, on_action));
-    Some(settings_group(copy::KEPT_GROUP, None, None, listed.chain(empty)))
+    Some(settings_group(copy::KEPT_GROUP, None, listed.chain(empty)))
 }
 
 pub fn repository_settings_panel(
@@ -374,7 +358,6 @@ pub fn repository_settings_panel(
         )
         .into(),
         title: tab.label(),
-        description: tab.description(),
     };
     settings_shell(
         copy::REPO_SETTINGS_TITLE,

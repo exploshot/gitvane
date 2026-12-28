@@ -5,7 +5,7 @@ use workspace_runtime::settings_document::{SettingChange, SettingEdit};
 use workspace_runtime::signing_rows::SigningKey;
 
 use super::SettingsView;
-use crate::atoms::{ButtonKind, button, muted_text, press};
+use crate::atoms::{ButtonKind, button, press};
 use crate::copy;
 use crate::element_ids::{DANGER_RESET_CONFIRMATION, DANGER_RESET_ID, DANGER_ZONE_SELECTOR};
 use crate::molecules::{RowHeading, danger_group, settings_row_frame};
@@ -50,7 +50,7 @@ impl SettingsView {
         let row = settings_row_frame(
             DANGER_ZONE_SELECTOR.to_owned(),
             RowHeading::new(copy::SETTINGS_DANGER_ROW_LABEL, &copy::ABOUT_DANGER_RESET),
-            [muted_text(copy::SETTINGS_DANGER_DESCRIPTION).into_any_element()],
+            [],
             [button(
                 ButtonKind::Danger,
                 DANGER_RESET_ID,
@@ -62,7 +62,7 @@ impl SettingsView {
             )
             .into_any_element()],
         );
-        let group = danger_group(copy::SETTINGS_DANGER_TITLE, None, [row.into_any_element()]);
+        let group = danger_group(copy::SETTINGS_DANGER_TITLE, [row.into_any_element()]);
         Some(div().child(group).children(confirmation).into_any_element())
     }
 

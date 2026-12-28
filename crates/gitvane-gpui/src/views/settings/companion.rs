@@ -26,8 +26,8 @@ use crate::model::{
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
-    RowHeading, compact_toggle_row, detail_text, managed_row, settings_group, settings_groups,
-    settings_row_frame,
+    RowHeading, compact_toggle_row, detail_text, explained_title, managed_row, settings_group,
+    settings_groups, settings_row_frame,
 };
 use crate::organisms::{CompanionModalContent, companion_modal};
 use crate::theme;
@@ -271,7 +271,6 @@ impl SettingsView {
                 compact_toggle_row(
                     id.clone(),
                     permission.title.into(),
-                    permission.line.into(),
                     copy::capability_about(capability),
                     toggle(
                         SharedString::from(id),
@@ -288,9 +287,16 @@ impl SettingsView {
     }
 
     fn phone_content(device: &CompanionDevice, cx: &mut Context<Self>) -> CompanionModalContent {
-        let identity = muted_text(companion_identity(device)).pt_3().into_any_element();
+        let identity = explained_title(
+            muted_text(companion_identity(device)),
+            &device.name,
+            device.name.clone(),
+            &copy::ABOUT_PHONE_READS,
+        )
+        .pt_3()
+        .into_any_element();
         let groups = copy::PermissionGroup::ALL.map(|group| {
-            settings_group(group.title(), None, None, Self::permission_rows(device, group, cx))
+            settings_group(group.title(), None, Self::permission_rows(device, group, cx))
                 .into_any_element()
         });
         let remove = ManagedCommand::BeginRevokeCompanion {
@@ -301,7 +307,6 @@ impl SettingsView {
             title: SharedString::from(device.name.clone()),
             body: vec![
                 identity,
-                muted_text(copy::COMPANION_ALWAYS_READS).into_any_element(),
                 layout::column(layout::LOOSE).pt_4().children(groups).into_any_element(),
             ],
             footer: Some(button(
@@ -441,7 +446,6 @@ impl SettingsView {
                 settings_group(
                     copy::COMPANION_GROUP_PHONES,
                     None,
-                    None,
                     devices
                         .into_iter()
                         .map(|row| managed_row(row, &on_command, busy, None).into_any_element())
@@ -455,7 +459,6 @@ impl SettingsView {
             settings_group(
                 copy::COMPANION_ENDPOINT_TITLE,
                 None,
-                None,
                 vec![managed_row(row, &on_command, busy, None).into_any_element()],
             )
             .into_any_element()
@@ -464,7 +467,6 @@ impl SettingsView {
             groups.push(
                 settings_group(
                     copy::COMPANION_GROUP_ACTIVITY,
-                    None,
                     None,
                     activity
                         .into_iter()

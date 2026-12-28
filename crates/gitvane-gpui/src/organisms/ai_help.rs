@@ -404,7 +404,7 @@ fn consent_group(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> 
             .chain(unreadable.iter().map(|record| unreadable_consent_row(record, on_action)))
             .collect(),
     };
-    settings_group(copy::AI_HELP_CONSENT_GROUP_TITLE, None, None, rows)
+    settings_group(copy::AI_HELP_CONSENT_GROUP_TITLE, None, rows)
 }
 
 pub fn ai_help_section(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
@@ -419,7 +419,6 @@ pub fn ai_help_section(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction
             .child(skeleton_rows(theme::AI_HELP_LOADING_ROWS));
         return settings_groups([settings_group(
             copy::AI_HELP_SERVICE_LABEL,
-            None,
             None,
             [loading.into_any_element()],
         )
@@ -448,7 +447,7 @@ pub fn ai_help_section(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction
         )
         .child(test_row(view, on_action));
     settings_groups([
-        settings_group(copy::AI_HELP_SERVICE_LABEL, None, None, [service.into_any_element()])
+        settings_group(copy::AI_HELP_SERVICE_LABEL, None, [service.into_any_element()])
             .into_any_element(),
         consent_group(view, on_action).into_any_element(),
     ])

@@ -535,7 +535,6 @@ impl SettingsView {
             settings_group(
                 copy::NOTIFICATION_DELIVERY_GROUP,
                 None,
-                None,
                 Self::managed_rows(&delivery_rows(state), &[], &ModelBusy::default(), None, cx),
             )
         })
@@ -1841,9 +1840,9 @@ impl SettingsView {
             (ManagedPage::UserLayers, _) => self.layers_section(entries, cx),
             (ManagedPage::ModelProviders, Some(title)) => match state {
                 ManagedState::Loaded(rows) => self.model_provider_groups(rows, cx),
-                _ => settings_group(title, None, None, entries),
+                _ => settings_group(title, None, entries),
             },
-            (_, Some(title)) => settings_group(title, None, None, entries),
+            (_, Some(title)) => settings_group(title, None, entries),
             (_, None) => div().children(entries),
         };
         let updates = self
@@ -1901,7 +1900,6 @@ impl SettingsView {
             });
             settings_group(
                 copy::SETTINGS_GROUP_AGENT_STATUS,
-                None,
                 reopen,
                 Self::managed_rows(&rows, &[], &ModelBusy::default(), None, cx),
             )
@@ -1915,7 +1913,6 @@ impl SettingsView {
         self.snapshot_usage.as_ref().map(|usage| {
             settings_group(
                 copy::SETTINGS_GROUP_OFFLINE_STORAGE,
-                None,
                 None,
                 Self::managed_rows(
                     &snapshot_usage_rows(usage),
@@ -1935,24 +1932,17 @@ impl SettingsView {
         actions: Option<AnyElement>,
     ) -> AnyElement {
         let header = match (self.managed_page(), page.selected) {
-            (Some(managed), _) => Some((
-                page_group(managed),
-                copy::page_label(managed),
-                copy::page_description(managed),
-            )),
-            (None, Some(category)) => Some((
-                category_group(category),
-                copy::category_label(category),
-                copy::category_description(category, self.model.scope()),
-            )),
+            (Some(managed), _) => Some((page_group(managed), copy::page_label(managed))),
+            (None, Some(category)) => {
+                Some((category_group(category), copy::category_label(category)))
+            }
             (None, None) => None,
         };
         settings_page(
-            header.map(|(group, title, description)| SettingsPageHeader {
+            header.map(|(group, title)| SettingsPageHeader {
                 breadcrumb: copy::breadcrumb(copy::SETTINGS_TITLE, copy::group_label(group), title)
                     .into(),
                 title,
-                description,
                 about: self.managed_page().map(copy::page_about),
             }),
             body,
@@ -2023,7 +2013,6 @@ impl SettingsView {
                 let signing = (!page.signing.is_empty()).then(|| {
                     settings_group(
                         copy::SETTINGS_GROUP_SIGNING,
-                        None,
                         None,
                         page.signing
                             .iter()

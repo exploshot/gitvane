@@ -424,10 +424,6 @@ pub fn setting_row(
         setting_row_selector(key),
         SettingRowMeta {
             label: text.label.into(),
-            help: match row.display {
-                SettingDisplay::Bindings(_) => copy::SETTINGS_SHORTCUT_HINT.into(),
-                _ => text.description.into(),
-            },
             about: copy::setting_about(id),
             tag: origin_tag(row, scope),
             modified: row.modified,
@@ -465,7 +461,6 @@ pub fn setting_sections(
             settings_group(
                 title.clone(),
                 None,
-                None,
                 rows.iter().filter(|row| caption(row) == title).map(|row| render(row)),
             )
             .into_any_element()
@@ -484,7 +479,6 @@ pub fn signing_row(
         setting_row_selector(key),
         SettingRowMeta {
             label: copy::signing_label(row.key).into(),
-            help: copy::signing_description(row.key).into(),
             about: copy::signing_about(row.key),
             tag: None,
             modified: false,
@@ -508,7 +502,6 @@ pub fn signing_effective_group(rows: &[&SigningRow], has_repository: bool) -> Di
     };
     settings_group(
         copy::SIGNING_EFFECTIVE_GROUP,
-        None,
         None,
         lines.into_iter().map(|line| div().py_3().child(muted_text(line)).into_any_element()),
     )

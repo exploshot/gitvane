@@ -10,13 +10,9 @@ use workspace_runtime::space_replica::{PullOutcome, TakenVersion};
 use super::{CANCEL, DETAIL_SEPARATOR};
 use crate::model::{SpaceState, SpaceStep};
 
-pub const SPACE_PAGE_DESCRIPTION: &str = "Share reviews and programmes with your team, \
-    end-to-end encrypted. The relay stores only encrypted data and cannot read it.";
 pub const SPACE_GROUP_DEVICE: &str = "This device";
 pub const SPACE_GROUP_SPACES: &str = "Spaces";
 pub const SPACE_GROUP_ELSEWHERE: &str = "Spaces of your account that this device cannot open";
-pub const SPACE_ELSEWHERE_LINE: &str =
-    "Join it with an admission code from another device, or open it with the recovery code.";
 pub const SPACE_NONE: &str = "This device has no space yet.";
 pub const SPACE_UNAVAILABLE: &str = "Team spaces are not available in this build.";
 pub const SPACE_ACCOUNT_TITLE: &str = "GitVane account";

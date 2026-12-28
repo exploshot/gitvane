@@ -89,12 +89,11 @@ pub fn radio_row(
 pub fn explained_radio_row(
     id: SharedString,
     label: &'static str,
-    detail: Option<SharedString>,
     about: &'static About,
     selected: bool,
     on_click: ClickHandler,
 ) -> Stateful<Div> {
-    row(id, label, detail, selected, Some(on_click), Some((label, about)))
+    row(id, label, None, selected, Some(on_click), Some((label, about)))
 }
 
 pub fn disabled_radio_row(

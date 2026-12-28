@@ -1,5 +1,4 @@
 pub const RULES_GROUP: &str = "Rules";
-pub const RULES_LINE: &str = "Sentences every agent run of this repository gets.";
 pub const RULES_EMPTY: &str = "No rules yet. Add a sentence that every agent run should follow.";
 pub const RULE_ADD: &str = "Add rule";
 pub const RULE_EDIT: &str = "Edit";
@@ -11,7 +10,6 @@ pub const RULE_FIELD: &str = "Rule";
 pub const RULE_PLACEHOLDER: &str = "Run the tests before you finish.";
 pub const RULE_SAVE: &str = "Save rule";
 pub const SKILLS_GROUP: &str = "Skills";
-pub const SKILLS_LINE: &str = "Instruction files of this repository, off until you switch them on.";
 pub const SKILLS_EMPTY: &str = "This repository has no skill files.";
 pub const SKILL_VIEW: &str = "View";
 pub const SKILL_CLOSE: &str = "Close";

@@ -92,7 +92,6 @@ pub(super) fn server_group(servers: &[RepositoryServer], on_action: &RulesHandle
     explained_group(
         copy::MCP_GROUP,
         about(MCP_ABOUT_ID, copy::MCP_GROUP, &copy::MCP_ABOUT),
-        Some(copy::MCP_LINE.into()),
         Some(add.into_any_element()),
         listed(rows, copy::MCP_EMPTY, MCP_EMPTY_SELECTOR),
     )

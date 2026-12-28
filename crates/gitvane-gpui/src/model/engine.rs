@@ -88,7 +88,7 @@ fn repository_rows(path: &Path, data: &RepositoryData) -> Vec<ManagedRow> {
         rows.push(row(
             format!("{REMOTE_ROW_PREFIX}empty"),
             copy::REPO_SETTINGS_NO_REMOTES,
-            copy::ENGINE_NO_REMOTES_HINT,
+            String::new(),
             Vec::new(),
             &copy::ABOUT_ROW_NO_REMOTES,
         ));
@@ -131,7 +131,7 @@ pub fn consent_rows(
         Some(grants) if grants.grants.is_empty() => vec![row(
             format!("{CONSENT_ROW_PREFIX}empty"),
             copy::ENGINE_CONSENT_EMPTY,
-            copy::ENGINE_CONSENT_EMPTY_HINT,
+            String::new(),
             Vec::new(),
             &copy::ABOUT_ROW_NO_CONSENT,
         )],
@@ -153,7 +153,7 @@ pub fn repository_engine_rows(repository: Option<(&Path, &RepositoryData)>) -> V
         None => vec![row(
             format!("{REMOTE_ROW_PREFIX}none"),
             copy::ENGINE_NO_REPOSITORY,
-            copy::ENGINE_NO_REPOSITORY_HINT,
+            String::new(),
             Vec::new(),
             &copy::ABOUT_ROW_NO_REPOSITORY,
         )],

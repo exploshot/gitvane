@@ -44,39 +44,33 @@ super::enum_metadata! {
     pub enum RepositorySettingsTab {
         General => (
             copy::REPO_SETTINGS_TAB_GENERAL,
-            copy::REPO_SETTINGS_DESCRIPTION_GENERAL,
             copy::REPO_SETTINGS_GROUP_OVERVIEW,
             element_ids::REPO_SETTINGS_SLUG_GENERAL,
         ),
         Integrations => (
             copy::REPO_SETTINGS_TAB_INTEGRATIONS,
-            copy::REPO_SETTINGS_DESCRIPTION_INTEGRATIONS,
             copy::REPO_SETTINGS_GROUP_REMOTES,
             element_ids::REPO_SETTINGS_SLUG_INTEGRATIONS,
         ),
         Rules => (
             copy::REPO_SETTINGS_TAB_RULES,
-            copy::REPO_SETTINGS_DESCRIPTION_RULES,
             copy::REPO_SETTINGS_TAB_RULES,
             element_ids::REPO_SETTINGS_SLUG_RULES,
         ),
         Access => (
             copy::REPO_SETTINGS_TAB_ACCESS,
-            copy::REPO_SETTINGS_DESCRIPTION_ACCESS,
             copy::REPO_SETTINGS_GROUP_GRANTS,
             element_ids::REPO_SETTINGS_SLUG_ACCESS,
         ),
         Agents => (
             copy::REPO_SETTINGS_TAB_AGENTS,
-            copy::REPO_SETTINGS_DESCRIPTION_AGENTS,
             copy::REPO_SETTINGS_GROUP_AGENTS,
             element_ids::REPO_SETTINGS_SLUG_AGENTS,
         ),
     }
     label: &'static str = 0;
-    description: &'static str = 1;
-    group_title: &'static str = 2;
-    slug: &'static str = 3;
+    group_title: &'static str = 1;
+    slug: &'static str = 2;
 }
 
 impl RepositorySettingsTab {

@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gitvane_core::antigravity::{
-    SIGN_IN_STEP_LIMIT, SignInNotice, SignInStep, program_refusal, started_in_time,
+    SIGN_IN_MACHINE_LIMIT, SignInNotice, SignInStep, program_refusal, sign_in_url, started_in_time,
 };
 use gitvane_core::model_providers::{
     ModelProviderLoginPhase, ModelProviderLoginStatus, noticed_sign_in,
@@ -49,7 +49,7 @@ async fn a_machine_that_never_starts_is_refused_with_the_step() {
     let outcome =
         started_in_time(&mut asked, std::future::pending::<Result<()>>(), |()| async {}).await;
 
-    assert_eq!(started.elapsed(), SIGN_IN_STEP_LIMIT);
+    assert_eq!(started.elapsed(), SIGN_IN_MACHINE_LIMIT);
     assert!(matches!(
         outcome,
         Err(Error::ModelProviderLoginRejected { detail })
@@ -93,4 +93,13 @@ fn a_code_that_never_came_is_said_in_plain_words() {
         Error::ModelProviderLoginRejected { detail }
             if detail == "Google's code did not arrive within 5 minutes"
     ));
+}
+
+#[test]
+fn only_the_sign_in_address_of_google_is_opened() {
+    let printed = |path: &str| sign_in_url(&format!("https://accounts.google.com{path}\n"));
+
+    assert!(printed("/o/oauth2/auth?state=1").is_some());
+    assert_eq!(printed("/Logout?continue=1"), None);
+    assert_eq!(printed("/o/oauth2/../../Logout"), None);
 }

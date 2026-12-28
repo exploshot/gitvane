@@ -36,10 +36,11 @@ const STATUS_ARGUMENTS: [&str; 2] = ["login", "--status"];
 const SUCCESS_CODE: i32 = 0;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
 pub const SIGN_IN_STEP_LIMIT: Duration = Duration::from_secs(60);
+pub const SIGN_IN_MACHINE_LIMIT: Duration = Duration::from_secs(120);
 pub const SIGN_IN_CODE_WAIT: Duration = Duration::from_secs(300);
 const PROGRAM_GAVE_UP: &str = "login timed out";
 const CODE_OVERDUE: &str = "Google's code did not arrive within 5 minutes";
-const MACHINE_OVERDUE: &str = "the virtual machine did not start within 60 seconds";
+const MACHINE_OVERDUE: &str = "the virtual machine did not start within 120 seconds";
 const ADDRESS_OVERDUE: &str = "agy login gave no address of Google within 60 seconds";
 const STATUS_TIMEOUT: Duration = Duration::from_secs(60);
 const TASK_GRACE: Duration = Duration::from_secs(5);
@@ -48,6 +49,7 @@ const OUTPUT_LIMIT: usize = 65_536;
 const CODE_LIMIT: usize = 4_096;
 const SIGN_IN_ORIGIN: &str = "https://accounts.google.com/";
 const SIGN_IN_HOST: &str = "accounts.google.com";
+const SIGN_IN_PATH: &str = "/o/oauth2/";
 const SHOWN_LINES: usize = 3;
 const ESCAPE: char = '\u{1b}';
 const ESCAPE_SEQUENCE_OPENING: char = '[';
@@ -180,8 +182,11 @@ pub fn sign_in_url(output: &str) -> Option<String> {
         !character.is_ascii_graphic() || matches!(character, '"' | '\'' | '<' | '>')
     })?;
     let url = url::Url::parse(&link[..end]).ok()?;
-    (url.host_str() == Some(SIGN_IN_HOST) && url.username().is_empty() && url.port().is_none())
-        .then(|| url.into())
+    (url.host_str() == Some(SIGN_IN_HOST)
+        && url.path().starts_with(SIGN_IN_PATH)
+        && url.username().is_empty()
+        && url.port().is_none())
+    .then(|| url.into())
 }
 
 fn without_escapes(text: &str) -> String {
@@ -289,7 +294,7 @@ where
         biased;
         result = answered => result.map_err(|_| Error::ModelProviderLoginFailed)?.map(Some),
         asked = cancelled(cancel) => asked.map(|()| None),
-        () = tokio::time::sleep(SIGN_IN_STEP_LIMIT) => {
+        () = tokio::time::sleep(SIGN_IN_MACHINE_LIMIT) => {
             Err(program_refusal(MACHINE_OVERDUE, "", &[]))
         }
     }
@@ -342,23 +347,37 @@ impl SignIn {
         let login = log_in(&mut session, &mut controls, announce, &mut pasted).await;
         let stopped = session.finish(matches!(login, Ok(true))).await;
         if !keep_first(login, stopped)? {
-            return Ok(false);
+            return self.abandon(&pasted);
         }
         let Some(session) = self.open(&mut controls.cancel).await? else {
-            return Ok(false);
+            return self.abandon(&pasted);
         };
-        let status = check_status(&session).await;
+        let status = tokio::select! {
+            biased;
+            asked = cancelled(&mut controls.cancel) => asked.map(|()| None),
+            status = check_status(&session) => status.map(Some),
+        };
         let stopped = session.finish(status.is_ok()).await;
         let checked = match status {
-            Ok(status) if status.exit_code == SUCCESS_CODE => Ok(()),
-            Ok(status) => {
+            Ok(None) => Ok(false),
+            Ok(Some(status)) if status.exit_code == SUCCESS_CODE => Ok(true),
+            Ok(Some(status)) => {
                 keep_first(Err(status_refusal(status, &pasted)), self.disk.clear_sign_in())
             }
             Err(error) => Err(error),
         };
-        keep_first(checked, stopped)?;
+        if !keep_first(checked, stopped)? || *controls.cancel.borrow() {
+            return self.abandon(&pasted);
+        }
         self.disk.record_sign_in()?;
         Ok(true)
+    }
+
+    fn abandon(&self, pasted: &[String]) -> Result<bool> {
+        if !pasted.is_empty() {
+            self.disk.discard_sign_in()?;
+        }
+        Ok(false)
     }
 
     async fn open(&self, cancel: &mut watch::Receiver<bool>) -> Result<Option<AccountSession>> {

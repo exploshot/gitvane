@@ -33,6 +33,8 @@ fn an_account_disk_belongs_to_one_account_and_one_session() {
     assert!(antigravity_signed_in(&first).expect("first state"));
     assert!(!antigravity_signed_in(&second).expect("second state"));
     let removed = disk.path().to_path_buf();
+    disk.discard_sign_in().expect("abandoned sign-in");
+    assert!(!removed.exists() && !antigravity_signed_in(&first).expect("abandoned"));
     disk.delete().expect("sign out");
     assert!(!removed.exists() && other.path().exists());
     assert!(!antigravity_signed_in(&first).expect("signed out"));

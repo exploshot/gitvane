@@ -64,9 +64,13 @@ impl AntigravityAccountDisk {
         remove_file(&self.profile.join(ACCOUNT_SIGNED_IN_FILE))
     }
 
-    pub fn delete(self) -> Result<()> {
+    pub fn discard_sign_in(&self) -> Result<()> {
         self.clear_sign_in()?;
         remove_file(&self.path)
+    }
+
+    pub fn delete(self) -> Result<()> {
+        self.discard_sign_in()
     }
 }
 

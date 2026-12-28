@@ -647,7 +647,6 @@ INITTAB
 import hashlib
 import json
 import pathlib
-import subprocess
 import sys
 
 name, version, device, directory, revision = sys.argv[1:6]
@@ -655,7 +654,8 @@ path = pathlib.Path(directory)
 image = path / 'layer.squashfs'
 with image.open('rb') as artifact:
     digest = hashlib.file_digest(artifact, 'sha256').hexdigest()
-uncompressed = int(subprocess.check_output(['du', '-sb', str(path / 'root')]).split()[0])
+entries = {entry.lstat().st_ino: entry for entry in [path / 'root', *(path / 'root').rglob('*')]}.values()
+uncompressed = sum(4096 if entry.is_dir() and not entry.is_symlink() else entry.lstat().st_size for entry in entries)
 manifest = {'name': name, 'version': version, 'sha256': digest,
             'uncompressedBytes': uncompressed, 'shippedBytes': image.stat().st_size,
             'mountPoint': f'/run/gitvane/layers/{name}', 'device': device,

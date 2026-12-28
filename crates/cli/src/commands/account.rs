@@ -1,3 +1,4 @@
+use gitvane_core::antigravity::antigravity_enabled;
 use std::io::{self, Write};
 use std::sync::Arc;
 
@@ -136,6 +137,7 @@ pub enum GitvaneAccountCommand {
 pub enum ModelToolArg {
     Claude,
     Codex,
+    #[value(hide = !antigravity_enabled())]
     Antigravity,
 }
 
@@ -214,7 +216,7 @@ fn model_account_id(id: String) -> Result<AccountId, Error> {
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ModelAccountCommand {
-    #[command(about = "Connect a Claude, Codex or Antigravity subscription")]
+    #[command(about = "Connect a model subscription")]
     Connect {
         #[arg(value_enum, help = "Model tool to connect")]
         tool: ModelToolArg,
@@ -275,13 +277,14 @@ pub enum ModelAccountCommand {
         account_id: String,
     },
     #[command(
-        about = "Delete the stored sign-in of an Antigravity account; remove the access at https://myaccount.google.com/connections"
+        about = "Delete the stored sign-in of an Antigravity account; remove the access at https://myaccount.google.com/connections",
+        hide = !antigravity_enabled()
     )]
     SignOut {
         #[arg(help = "Antigravity account ID")]
         account_id: String,
     },
-    #[command(about = DOWNLOAD_ANTIGRAVITY_ABOUT)]
+    #[command(about = DOWNLOAD_ANTIGRAVITY_ABOUT, hide = !antigravity_enabled())]
     DownloadAntigravity,
     #[command(about = "List model provider accounts")]
     List,
@@ -352,23 +355,49 @@ fn login_text(status: &ModelProviderLoginStatus) -> String {
     }
 }
 
-fn ask_for_code(url: String) -> tokio::sync::oneshot::Receiver<Result<String, Error>> {
+type Answer = tokio::sync::oneshot::Receiver<Result<String, Error>>;
+
+fn asked_line(prompt: &str) -> Result<String, Error> {
+    let mut line = String::new();
+    std::io::stderr()
+        .write_all(prompt.as_bytes())
+        .map_err(|error| (SIGN_IN_PROMPT_OPERATION, error))
+        .and_then(|()| {
+            std::io::stdin().read_line(&mut line).map_err(|error| (SIGN_IN_CODE_OPERATION, error))
+        })
+        .and_then(|read| match read {
+            0 => Err((SIGN_IN_CODE_OPERATION, std::io::ErrorKind::UnexpectedEof.into())),
+            _ => Ok(line),
+        })
+        .map_err(|(operation, error)| Error::Ipc { detail: format!("{operation}: {error}") })
+}
+
+fn answer(ask: impl FnOnce() -> Result<String, Error> + Send + 'static) -> Answer {
     let (sender, receiver) = tokio::sync::oneshot::channel();
-    std::thread::spawn(move || {
-        let mut code = String::new();
-        let read = std::io::stderr()
-            .write_all(format!("Open {url} and paste the code here: ").as_bytes())
-            .map_err(|error| (SIGN_IN_PROMPT_OPERATION, error))
-            .and_then(|()| {
-                std::io::stdin()
-                    .read_line(&mut code)
-                    .map_err(|error| (SIGN_IN_CODE_OPERATION, error))
-            })
-            .map(|_| code)
-            .map_err(|(operation, error)| Error::Ipc { detail: format!("{operation}: {error}") });
-        drop(sender.send(read));
-    });
+    std::thread::spawn(move || drop(sender.send(ask())));
     receiver
+}
+
+fn ask_for_code(url: String) -> Answer {
+    answer(move || asked_line(&format!("Open {url} and paste the code here: ")))
+}
+
+fn ask_for_plan(plans: Vec<String>) -> Answer {
+    let listed: String = plans
+        .iter()
+        .enumerate()
+        .map(|(index, name)| format!("  {}. {name}\n", index + 1))
+        .collect();
+    let prompt = format!("Your plans:\n{listed}Plan number (1-{}): ", plans.len());
+    answer(move || {
+        loop {
+            let line = asked_line(&prompt)?;
+            if line.trim().parse::<usize>().is_ok_and(|number| (1..=plans.len()).contains(&number))
+            {
+                return Ok(line);
+            }
+        }
+    })
 }
 
 async fn wait_for_login(account_id: String) -> Result<Output, Failure> {
@@ -379,12 +408,17 @@ async fn wait_for_login(account_id: String) -> Result<Output, Failure> {
     let mut cancelled = false;
     let mut code = None;
     let mut asked = false;
+    let mut plan_asked = false;
     let mut refused = None;
     loop {
         let status = gitvane_core::model_providers::poll_login(&account_id)?;
         if let Some(url) = status.sign_in_url.clone().filter(|_| !asked) {
             asked = true;
             code = Some(ask_for_code(url));
+        }
+        if !status.plans.is_empty() && !plan_asked && code.is_none() {
+            plan_asked = true;
+            code = Some(ask_for_plan(status.plans.clone()));
         }
         if status.page_failed && status.sign_in_url.is_none() && !cancelled {
             gitvane_core::model_providers::cancel_login(&account_id)?;
@@ -620,7 +654,11 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                         account.id, account.label, account.availability
                     )
                 })
-                .chain(std::iter::once(format!("Antigravity  {:?}\n", snapshot.antigravity)))
+                .chain(
+                    snapshot
+                        .antigravity
+                        .map(|availability| format!("Antigravity  {availability:?}\n")),
+                )
                 .collect::<String>();
             Output::new("account.model.list", &snapshot, text)
         }

@@ -8,6 +8,7 @@ use crate::agent_history::AgentHistoryService;
 use crate::agent_run_accounts::{
     cli_for_tool, model_family, run_paid_by_key, tool_for_cli, tool_for_cli_id,
 };
+use crate::agent_run_accounts::{require_antigravity, require_cli};
 use crate::agent_run_credential::InjectedCredentials;
 use crate::agent_run_launch::RunLaunchConfig;
 use crate::dispatch_backoff::DispatchBackoff;

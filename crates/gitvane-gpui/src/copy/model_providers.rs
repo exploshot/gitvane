@@ -32,7 +32,13 @@ pub const SIGN_IN_SEND: &str = "Sign in";
 pub const SIGN_IN_RESTART: &str = "Start again";
 pub const SIGN_IN_CHECKING: &str = "Checking the code…";
 pub const SIGN_IN_ENDED: &str = "This sign-in has ended.";
+pub const SIGN_IN_CHOOSE_PLAN: &str = "Choose the plan to sign in with.";
+pub const SIGN_IN_HIDDEN_CODE: &str = "••••••••••••";
 pub const SIGN_IN_DONE: &str = "Antigravity is connected";
+
+pub fn sign_in_plan(number: usize, name: &str) -> String {
+    if name.is_empty() { format!("Plan {number}") } else { name.to_owned() }
+}
 
 pub fn sign_in_minutes_left(minutes: u64) -> String {
     match minutes {

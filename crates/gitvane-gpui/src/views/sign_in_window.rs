@@ -6,21 +6,21 @@ use gpui::prelude::*;
 use gpui::{Context, Empty, EventEmitter, Window};
 
 use crate::atoms::ActionHandler;
-use crate::model::{ManagedCommand, SignInAction, SignInPrompt};
+use crate::model::{ManagedCommand, SignInAction, SignInPhase, SignInPrompt};
 use crate::molecules::DialogFocus;
 use crate::organisms::sign_in_dialog;
 
 pub struct SignInWindow {
     prompt: SignInPrompt,
     focus: DialogFocus,
-    shown_minutes: Option<u64>,
+    shown: Option<(SignInPhase, u64)>,
 }
 
 impl EventEmitter<ManagedCommand> for SignInWindow {}
 
 impl SignInWindow {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Self { prompt: SignInPrompt::default(), focus: DialogFocus::new(cx), shown_minutes: None }
+        Self { prompt: SignInPrompt::default(), focus: DialogFocus::new(cx), shown: None }
     }
 
     pub fn follow(
@@ -31,9 +31,9 @@ impl SignInWindow {
     ) {
         let now = Instant::now();
         self.prompt.follow(restart, status, now);
-        let minutes = self.prompt.view(now).map(|view| view.minutes_left);
-        if minutes != self.shown_minutes {
-            self.shown_minutes = minutes;
+        let shown = self.prompt.view(now).map(|view| (view.phase, view.minutes_left));
+        if shown != self.shown {
+            self.shown = shown;
             cx.notify();
         }
     }

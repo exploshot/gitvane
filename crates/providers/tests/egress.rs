@@ -42,8 +42,8 @@ const PACKAGE_HOST: &str = "registry.npmjs.org";
 const NIX_CACHE_HOST: &str = "cache.nixos.org";
 const ANTIGRAVITY_TUNNEL_HOST: &str = "oauth2.googleapis.com";
 const ANTIGRAVITY_TUNNEL_URL: &str = "https://oauth2.googleapis.com/";
-const ANTIGRAVITY_SIGN_IN_URLS: [&str; 2] =
-    ["https://accounts.google.com/", "https://www.googleapis.com/"];
+const ANTIGRAVITY_ELIGIBILITY_URL: &str = "https://www.googleapis.com/";
+const ANTIGRAVITY_SIGN_IN_URL: &str = "https://accounts.google.com/";
 const TUNNEL_BUFFER_BYTES: usize = 65_536;
 const PICTURE_BYTES: usize = 300_000;
 const LONG_TEXT_BYTES: usize = 120_000;
@@ -623,6 +623,8 @@ fn antigravity_tunnel_opens_only_for_its_account_and_the_pinned_hosts() {
     let (mut tunnel, nonce) = proxy(MODEL_ACCOUNT_ID, false);
     let open = request(ANTIGRAVITY_TUNNEL_URL, EgressMethod::Connect);
     tunnel.authorize(&id, &nonce, &open, &resolver).expect("pinned host");
+    let eligibility = request(ANTIGRAVITY_ELIGIBILITY_URL, EgressMethod::Connect);
+    tunnel.authorize(&id, &nonce, &eligibility, &resolver).expect("a run checks the account");
     for (url, method) in [
         (ANTIGRAVITY_TUNNEL_URL, EgressMethod::Get),
         ("https://oauth2.googleapis.com:8443/", EgressMethod::Connect),
@@ -634,11 +636,9 @@ fn antigravity_tunnel_opens_only_for_its_account_and_the_pinned_hosts() {
         assert_denied(tunnel.authorize(&id, &nonce, &request(url, method), &resolver));
     }
     let (mut sign_in, sign_in_nonce) = proxy(MODEL_ACCOUNT_ID, true);
-    for url in ANTIGRAVITY_SIGN_IN_URLS {
-        let open = request(url, EgressMethod::Connect);
-        assert_denied(tunnel.authorize(&id, &nonce, &open, &resolver));
-        sign_in.authorize(&id, &sign_in_nonce, &open, &resolver).expect("sign-in host");
-    }
+    let page = request(ANTIGRAVITY_SIGN_IN_URL, EgressMethod::Connect);
+    assert_denied(tunnel.authorize(&id, &nonce, &page, &resolver));
+    sign_in.authorize(&id, &sign_in_nonce, &page, &resolver).expect("sign-in host");
     let private = FakeResolver::new(&[PRIVATE_REBIND_ADDRESS]);
     assert_denied(tunnel.authorize(&id, &nonce, &open, &private));
     let (mut other, other_nonce) = proxy(DISABLED_ACCOUNT_ID, false);

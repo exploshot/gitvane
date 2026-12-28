@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use workspace_runtime::agent_run_accounts::antigravity_enabled;
 
 use crate::copy;
 use crate::model::ManagedPage;
@@ -196,12 +197,18 @@ fn search_text() -> &'static [String] {
     })
 }
 
+fn offered(id: SettingId) -> bool {
+    id != SettingId::AntigravityModel || antigravity_enabled()
+}
+
 fn matching_descriptors(scope: SettingScope, query: &str) -> Vec<&'static SettingDescriptor> {
     let needle = query.to_lowercase();
     SETTING_DESCRIPTORS
         .iter()
         .zip(search_text())
-        .filter(|(descriptor, text)| descriptor.scope == scope && text.contains(&needle))
+        .filter(|(descriptor, text)| {
+            descriptor.scope == scope && offered(descriptor.id) && text.contains(&needle)
+        })
         .map(|(descriptor, _)| descriptor)
         .collect()
 }

@@ -273,7 +273,7 @@ pub enum FlowEditCommand {
         role: Option<String>,
         #[arg(
             long,
-            help = "Agent: auto, codex, claude, antigravity, a gpt- or claude- model, or account:ID for one model account"
+            help = "Agent: auto, codex, claude, a gpt- or claude- model, or account:ID for one model account"
         )]
         provider: Option<String>,
         #[arg(long, help = "Parallel agents")]

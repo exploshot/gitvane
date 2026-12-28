@@ -58,7 +58,7 @@ pub const ABOUT_ROW_MODEL_CODEX: About = [
 ];
 pub const ABOUT_ROW_MODEL_ANTIGRAVITY: About = [
     "Agents run Antigravity with your Google account and its plan, only in a microVM.",
-    "Connecting signs an account in, so agents can use it. The download from Google is about 130 MB.",
+    "Connecting downloads about 130 MB from Google and signs an account in. Its runs can reach all of Google's services, not only the model.",
     "No account is connected until you connect one.",
 ];
 pub const ABOUT_ROW_MODEL_ADD_KEY: About = [
@@ -1217,7 +1217,7 @@ pub const SKILL_SWITCH_ABOUT: About = [
     "Off by default.",
 ];
 pub const MCP_ABOUT: About = [
-    "Writing runs on this computer with Claude Code or Codex get the servers that are on, also those of a flow. Antigravity runs only in a microVM.",
+    "Writing runs on this computer with Claude Code or Codex get the servers that are on, also those of a flow.",
     "Not passed to runs in a microVM or to review or conflict runs. Servers from .mcp.json in the repository are listed here.",
     "Off until you switch it on.",
 ];

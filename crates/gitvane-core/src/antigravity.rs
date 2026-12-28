@@ -17,10 +17,13 @@ use shared_errors::{
 use shared_types::account_registry::{AccountId, AccountToolKind};
 use shared_types::host_program::antigravity_pin;
 use shared_types::microvm::{GuestExit, SessionEvent};
+use shared_types::text_safety::needs_escape;
 use store::SqlStore;
 use store::antigravity::{AntigravityAccountDisk, antigravity_signed_in};
 use store::host_program::{host_program, verified_host_program};
 use tokio::sync::{mpsc, oneshot, watch};
+pub use workspace_runtime::agent_run_accounts::antigravity_enabled;
+use workspace_runtime::agent_run_accounts::require_antigravity;
 use workspace_runtime::agent_run_microvm::{AccountSession, MicroVmBundle, keep_first};
 use workspace_runtime::guest_layers::{
     ANTIGRAVITY_LAYER_NAME, fetch, host_architecture, layer_installed, verified_layer_disk,
@@ -40,8 +43,8 @@ pub const SIGN_IN_MACHINE_LIMIT: Duration = Duration::from_secs(120);
 pub const SIGN_IN_CODE_WAIT: Duration = Duration::from_secs(300);
 const PLAN_PROMPT: &str = "Enter plan number (1-";
 const ONLY_PLAN: &[u8] = b"1\n";
-const SEVERAL_PLANS: &str =
-    "this Google account has several plans, and GitVane cannot choose one yet";
+const PLAN_LIMIT: usize = 32;
+const PLAN_NAME_LIMIT: usize = 160;
 const NOTHING_STORED: &str = "not signed in";
 const SIGN_IN_NOT_STORED: &str = "Google accepted the code, but the sign-in could not be stored";
 const SIGN_IN_NOT_CHECKED: &str = "Google accepted the code, but the sign-in could not be checked";
@@ -102,6 +105,7 @@ pub(crate) fn require_ready(data_dir: &Path) -> Result<()> {
 }
 
 pub async fn download(store: Arc<SqlStore>, data_dir: &Path) -> Result<()> {
+    require_antigravity()?;
     let fetcher = crate::guest_layers::fetcher(store)?;
     if !program_installed(data_dir)? {
         fetcher
@@ -113,6 +117,7 @@ pub async fn download(store: Arc<SqlStore>, data_dir: &Path) -> Result<()> {
 }
 
 pub(crate) async fn run_disks(data_dir: &Path, profile: &Path) -> Result<AntigravityDisks> {
+    require_antigravity()?;
     let (data_dir, profile) = (data_dir.to_path_buf(), profile.to_path_buf());
     tokio::task::spawn_blocking(move || {
         if !antigravity_signed_in(&profile)? {
@@ -257,9 +262,26 @@ fn exit_refusal(step: &str, outcome: &GuestExit, output: &str, pasted: &[String]
     program_refusal(&format!("{step} {ended}"), output, pasted)
 }
 
-pub fn offered_plans(output: &str) -> Option<u32> {
-    let (_, listed) = output.split_once(PLAN_PROMPT)?;
-    listed.split_once(',')?.0.parse().ok()
+pub fn offered_plans(output: &str) -> Option<Vec<String>> {
+    let plain = without_escapes(output);
+    let (listed, question) = plain.rsplit_once(PLAN_PROMPT)?;
+    let count: usize = question.split_once(',')?.0.parse().ok()?;
+    (1..=PLAN_LIMIT)
+        .contains(&count)
+        .then(|| (1..=count).map(|number| plan_name(listed, number)).collect())
+}
+
+fn plan_name(listed: &str, number: usize) -> String {
+    let marker = format!("{number}. ");
+    listed
+        .lines()
+        .rev()
+        .find_map(|line| line.trim().strip_prefix(&marker))
+        .into_iter()
+        .flat_map(|name| name.trim().chars())
+        .filter(|character| !needs_escape(*character))
+        .take(PLAN_NAME_LIMIT)
+        .collect()
 }
 
 pub fn status_refusal(exit_code: i32, said: &str, pasted: &[String]) -> Error {
@@ -282,6 +304,7 @@ pub enum SignInStep {
 pub enum SignInNotice {
     Step(SignInStep),
     Address(String),
+    Plans(Vec<String>),
 }
 
 pub async fn cancelled(cancel: &mut watch::Receiver<bool>) -> Result<()> {
@@ -453,7 +476,8 @@ async fn log_in(
     }
     let mut output = String::new();
     let mut announced = false;
-    let mut plan_chosen = false;
+    let mut plans_asked = false;
+    let mut choosing = false;
     loop {
         tokio::select! {
             event = session.events.recv() => match event {
@@ -465,12 +489,14 @@ async fn log_in(
                         announce(SignInNotice::Address(url))?;
                         announced = true;
                     }
-                    if !plan_chosen && let Some(plans) = offered_plans(&output) {
-                        if plans != 1 {
-                            return Err(program_refusal(SEVERAL_PLANS, "", pasted));
+                    if !plans_asked && let Some(plans) = offered_plans(&output) {
+                        plans_asked = true;
+                        if plans.len() == 1 {
+                            session.session.write_stdin(ONLY_PLAN).await?;
+                        } else {
+                            choosing = true;
+                            announce(SignInNotice::Plans(plans))?;
                         }
-                        session.session.write_stdin(ONLY_PLAN).await?;
-                        plan_chosen = true;
                     }
                 }
                 Some(SessionEvent::Exited { outcome, .. }) => {
@@ -485,7 +511,9 @@ async fn log_in(
                 }
             },
             Some(code) = controls.codes.recv() => {
-                pasted.push(code.trim().to_owned());
+                if !choosing {
+                    pasted.push(code.trim().to_owned());
+                }
                 session.session.write_stdin(code.as_bytes()).await?;
             }
             asked = cancelled(&mut controls.cancel) => return asked.map(|()| false),

@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
+use workspace_runtime::agent_run_accounts::layer_offered;
 
 use chrono::NaiveDate;
 use gitvane_core::antigravity::{
@@ -537,7 +538,7 @@ fn cli_available(snapshot: &ModelProviderSnapshot, tool: AccountToolKind) -> Opt
         AccountToolKind::ClaudeCode => snapshot.claude_available,
         AccountToolKind::Codex => snapshot.codex_available,
         AccountToolKind::Antigravity => {
-            Some(snapshot.antigravity == AntigravityAvailability::Ready)
+            Some(snapshot.antigravity == Some(AntigravityAvailability::Ready))
         }
     }
 }
@@ -558,7 +559,7 @@ fn missing_tool(
         AccountToolKind::Codex => copy::MODEL_CODEX_INSTALL,
         AccountToolKind::Antigravity => {
             let (state, download) =
-                if snapshot.antigravity == AntigravityAvailability::LauncherRequired {
+                if snapshot.antigravity == Some(AntigravityAvailability::LauncherRequired) {
                     (
                         copy::MODEL_ANTIGRAVITY_LAUNCHER_REQUIRED,
                         copy::MODEL_ANTIGRAVITY_DOWNLOAD_LAUNCHER,
@@ -982,7 +983,10 @@ pub fn model_provider_rows(
         .filter(|(_, account)| !joining(logins, account))
         .map(|(index, account)| account_row(snapshot, account, index, logins))
         .collect::<Result<Vec<_>>>()?;
-    let tiles = TILES.iter().map(|tile| tile_row(snapshot, logins, tile));
+    let tiles = TILES
+        .iter()
+        .filter(|tile| tile.tool != AccountToolKind::Antigravity || snapshot.antigravity.is_some())
+        .map(|tile| tile_row(snapshot, logins, tile));
     Ok(std::iter::once(capacity_row(snapshot, accounts.len()))
         .chain(accounts)
         .chain(tiles)
@@ -1129,6 +1133,7 @@ fn guest_layer_row(label: &str, layer: &GuestLayerStatus) -> ManagedRow {
 pub fn guest_layer_rows(layers: &[GuestLayerStatus]) -> Result<Vec<ManagedRow>> {
     let mut rows = copy::GUEST_LAYER_LABELS
         .iter()
+        .filter(|(name, _)| layer_offered(name))
         .map(|(name, label)| match layers.iter().find(|layer| layer.name == *name) {
             Some(layer) => Ok(guest_layer_row(label, layer)),
             None => {

@@ -65,11 +65,23 @@ class AntigravityLauncherTests(unittest.TestCase):
             home = root / 'antigravity-home'
             outside = root / 'outside'
             outside.mkdir()
-            (outside / 'antigravity-oauth-token').write_text('untouched')
+            (outside / Path(TOKEN).name).write_text('untouched')
             (home / '.gemini').mkdir(parents=True)
             (home / '.gemini/antigravity-cli').symlink_to(outside)
             self.assertEqual(self.launch(root), WRITTEN)
-            self.assertEqual([path.name for path in outside.iterdir()], ['antigravity-oauth-token'])
+            self.assertEqual([path.name for path in outside.iterdir()], [Path(TOKEN).name])
+
+    def test_a_link_in_place_of_a_sign_in_file_is_removed(self):
+        for name in (TOKEN, SESSION):
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                home = root / 'antigravity-home'
+                outside = root / 'outside'
+                outside.write_text('untouched')
+                (home / name).parent.mkdir(parents=True)
+                (home / name).symlink_to(outside)
+                self.assertEqual(self.launch(root), WRITTEN)
+                self.assertEqual(outside.read_text(), 'untouched')
 
 
 if __name__ == '__main__':

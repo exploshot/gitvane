@@ -23,7 +23,7 @@ fn snapshot(accounts: Vec<ModelProviderAccount>) -> ModelProviderSnapshot {
         cooling_capacity: 0,
         claude_available: Some(true),
         codex_available: Some(true),
-        antigravity: AntigravityAvailability::Ready,
+        antigravity: Some(AntigravityAvailability::Ready),
     }
 }
 
@@ -95,6 +95,7 @@ fn login_status(address: Option<&str>) -> ModelProviderLoginStatus {
         terminal_fallback: false,
         sign_in_url: address.map(str::to_owned),
         sign_in_step: None,
+        plans: Vec::new(),
         page_url: None,
         page_failed: false,
         failure: None,
@@ -197,4 +198,45 @@ fn a_refused_code_stays_in_the_field_and_is_not_printed() {
         prompt.view(now).map(|view| (view.code, view.phase)),
         Some(("two words", SignInPhase::Waiting))
     );
+}
+
+#[test]
+fn several_plans_are_offered_and_the_picked_number_is_sent() {
+    let now = Instant::now();
+    let mut prompt = asked(now);
+    prompt.act(SignInAction::Edit("code".to_owned().into()));
+    assert!(prompt.act(SignInAction::Send).is_some());
+    let offered = ModelProviderLoginStatus {
+        plans: vec!["free-tier".to_owned(), "g1-pro-tier".to_owned()],
+        ..login_status(Some(ADDRESS))
+    };
+    prompt.follow(&connect(), &offered, now);
+    assert_eq!(prompt.view(now).map(|view| view.phase), Some(SignInPhase::Choosing));
+    assert_eq!(prompt.act(SignInAction::Send), None);
+
+    prompt.act(SignInAction::Pick(2));
+    prompt.act(SignInAction::Pick(1));
+
+    assert_eq!(
+        prompt.act(SignInAction::Send),
+        Some(ManagedCommand::SubmitModelCode {
+            account: ACCOUNT.to_owned(),
+            code: "2".to_owned().into()
+        })
+    );
+    prompt.follow(&connect(), &offered, now);
+    assert_eq!(prompt.view(now).map(|view| view.phase), Some(SignInPhase::Checking));
+}
+
+#[test]
+fn a_hidden_antigravity_offers_no_connect_row() {
+    let mut hidden = snapshot(Vec::new());
+    hidden.antigravity = None;
+
+    let rows = model_provider_rows(&hidden, &[]).expect("rows");
+
+    assert!(rows.len() > 2);
+    assert!(rows.iter().all(|row| row.actions.iter().all(|action| {
+        action.command != ManagedCommand::ConnectModel(AccountToolKind::Antigravity)
+    })));
 }

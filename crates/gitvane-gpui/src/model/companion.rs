@@ -68,16 +68,19 @@ fn device_row(device: &CompanionDevice) -> ManagedRow {
     };
     let count =
         copy::companion_permission_count(device.capabilities.len(), CompanionCapability::ALL.len());
-    row(
-        format!("{DEVICE_ROW_PREFIX}{}", device.id),
-        &device.name,
-        [active, count].join(copy::DOT_SEPARATOR),
-        vec![action(
-            copy::COMPANION_MANAGE,
-            ManagedCommand::ManageCompanion(Box::new(device.clone())),
-        )],
-        &copy::ABOUT_ROW_PHONE,
-    )
+    ManagedRow {
+        hint: Some(active),
+        ..row(
+            format!("{DEVICE_ROW_PREFIX}{}", device.id),
+            &device.name,
+            count,
+            vec![action(
+                copy::COMPANION_MANAGE,
+                ManagedCommand::ManageCompanion(Box::new(device.clone())),
+            )],
+            &copy::ABOUT_ROW_PHONE,
+        )
+    }
 }
 
 fn pairing_row(

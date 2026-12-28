@@ -17,11 +17,11 @@ pub const ACTION_DISABLE: &str = "Disable";
 pub const ACTION_REMOVE: &str = "Remove";
 pub const ACTION_REVOKE: &str = "Revoke";
 pub const ACTION_ACTIVATE: &str = "Activate";
-pub const MODEL_READY: &str = "ready";
-pub const MODEL_SIGNED_IN: &str = "signed in";
-pub const MODEL_SIGNED_OUT: &str = "signed out";
-pub const MODEL_UNREACHABLE: &str = "unreachable";
-pub const MODEL_UNAVAILABLE: &str = "unavailable";
+pub const MODEL_READY: &str = "Ready";
+pub const MODEL_SIGNED_IN: &str = "Signed in";
+pub const MODEL_SIGNED_OUT: &str = "Signed out";
+pub const MODEL_UNREACHABLE: &str = "Unreachable";
+pub const MODEL_UNAVAILABLE: &str = "Unavailable";
 pub const VALUE_UNSET: &str = "Not set";
 pub const MANAGED_COMMAND_VIEW_ONLY: &str = "This command runs in the settings view";
 pub const LAYER_ACTIVE: &str = "active";
@@ -31,7 +31,6 @@ pub const LAYER_INCOMPATIBLE: &str = "incompatible";
 pub const ABOUT_NAME: &str = "Application";
 pub const APPLICATION_NAME: &str = "GitVane";
 pub const LAYER_UNVERIFIED: &str = "Unverified";
-pub const LAYER_VERIFIED: &str = "Verified";
 pub const LAYER_NAME: &str = "Layer name";
 pub const LAYER_NAME_PLACEHOLDER: &str = "my-tools";
 pub const LAYER_SOURCE: &str = "Package source";
@@ -49,6 +48,7 @@ pub const LAYER_BUILD_FAILED: &str = "The guest layer could not be built";
 pub const LAYER_RESOURCES_UNAVAILABLE: &str = "The packaged build resources are unavailable";
 pub const JOB_BUILDING_LAYER: &str = "Building guest layer";
 pub const JOB_REFRESHING_LAYERS: &str = "Reading user layers";
+pub const AGENT_BACKEND_DIRECT: &str = "Runs directly";
 pub const LAYER_DIGEST_LABEL: &str = "Local digest";
 pub const LAYER_BYTES_LABEL: &str = "Bytes";
 pub const LAYER_REVISION_LABEL: &str = "Built against nixpkgs";
@@ -169,7 +169,6 @@ pub const GUEST_LAYER_LABELS: [(&str, &str); 6] = [
 ];
 
 const DIGEST_ALGORITHM_PREFIX: &str = "sha256:";
-const SHORT_DIGEST_LEN: usize = 12;
 
 fn bare_digest(value: &str) -> &str {
     value.trim_start_matches(DIGEST_ALGORITHM_PREFIX)
@@ -186,7 +185,6 @@ pub fn guest_layer_detail(
     [
         version.map(|version| format!("version {version}")),
         installed.or(shipped).map(|bytes| scaled_bytes(u128::from(bytes))),
-        (!digest.is_empty()).then(|| digest.chars().take(SHORT_DIGEST_LEN).collect()),
     ]
     .into_iter()
     .flatten()
@@ -194,9 +192,8 @@ pub fn guest_layer_detail(
     .join(GUEST_LAYER_DETAIL_SEPARATOR)
 }
 
-pub fn layer_detail(state: &str, unverified: bool) -> String {
-    let verdict = if unverified { LAYER_UNVERIFIED } else { LAYER_VERIFIED };
-    [state, verdict].join(GUEST_LAYER_DETAIL_SEPARATOR)
+pub fn layer_size(bytes: u64) -> String {
+    scaled_bytes(u128::from(bytes))
 }
 
 pub fn layer_hint(
@@ -253,15 +250,17 @@ pub(super) fn scaled_bytes(bytes: u128) -> String {
     format!("{:.1} {LARGEST_BYTE_UNIT}", value / step)
 }
 
-pub fn snapshot_usage_detail(usage: &PullRequestSnapshotUsage) -> String {
-    let snapshots = u128::from(usage.store_bytes);
+pub fn snapshot_usage_total(usage: &PullRequestSnapshotUsage) -> String {
+    let sandbox = usage.sandbox_bytes.map(u128::from);
+    scaled_bytes(u128::from(usage.store_bytes) + sandbox.into_iter().sum::<u128>())
+}
+
+pub fn snapshot_usage_split(usage: &PullRequestSnapshotUsage) -> String {
+    let snapshots = scaled_bytes(u128::from(usage.store_bytes));
     match usage.sandbox_bytes.map(u128::from) {
-        Some(sandbox) => format!(
-            "{}: snapshots {}, review repositories {}",
-            scaled_bytes(snapshots + sandbox),
-            scaled_bytes(snapshots),
-            scaled_bytes(sandbox),
-        ),
-        None => format!("{}: snapshots only", scaled_bytes(snapshots)),
+        Some(sandbox) => {
+            format!("Snapshots {snapshots}, review repositories {}", scaled_bytes(sandbox))
+        }
+        None => format!("Snapshots {snapshots}"),
     }
 }

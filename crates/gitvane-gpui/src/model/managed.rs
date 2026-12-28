@@ -19,7 +19,7 @@ use shared_types::account_registry::{
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::ai_help::AiHelpSettings;
 use shared_types::companion::{CompanionCapability, CompanionDevice};
-use shared_types::provider::{ProviderKind, ProviderTokenKind};
+use shared_types::provider::{ProviderCompatibilityVerdict, ProviderKind, ProviderTokenKind};
 use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{AGENT_CLI_KEYS, SettingScope};
 use shared_types::user_guest_layer::UserLayerStatus;
@@ -369,13 +369,17 @@ pub fn note_token_expiry(
     today: NaiveDate,
 ) {
     for row in rows.iter_mut().filter(|row| row.id == connection_id) {
-        if let ManagedDetail::Text(detail) = &mut row.detail {
-            detail.push_str(copy::ACCOUNT_DETAIL_SEPARATOR);
-            match day {
-                Some(day) if day <= today => detail.push_str(copy::TOKEN_EXPIRED),
-                Some(day) => detail.push_str(&copy::token_expires(day)),
-                None => detail.push_str(copy::TOKEN_EXPIRY_UNKNOWN),
-            }
+        let line = match day {
+            Some(day) if day <= today => copy::TOKEN_EXPIRED.to_owned(),
+            Some(day) => copy::token_expires(day),
+            None => copy::TOKEN_EXPIRY_UNKNOWN.to_owned(),
+        };
+        row.hint = Some(match row.hint.take() {
+            Some(hint) => [hint, line].join(copy::DOT_SEPARATOR),
+            None => line,
+        });
+        if let Some(warning) = day.and_then(|day| token_expiry_warning(day, today)) {
+            row.badge = Some((warning, BadgeTone::Warning));
         }
     }
 }
@@ -395,16 +399,24 @@ pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
             ProviderTokenKind::PersonalAccess => copy::TOKEN_PERSONAL,
             ProviderTokenKind::OAuth => copy::TOKEN_OAUTH,
         };
-        let verdict = saved
-            .compatibility
-            .as_ref()
-            .map(|found| copy::compatibility_verdict(found.verdict, &found.minimum_version));
+        let verdict = saved.compatibility.as_ref();
+        let below = verdict
+            .is_some_and(|found| found.verdict == ProviderCompatibilityVerdict::BelowMinimum);
+        let hint =
+            std::iter::once(token.to_owned())
+                .chain(verdict.map(|found| {
+                    copy::compatibility_verdict(found.verdict, &found.minimum_version)
+                }))
+                .collect::<Vec<_>>()
+                .join(copy::DOT_SEPARATOR);
         ManagedRow {
             provider: Some(account.kind),
+            hint: Some(hint),
+            badge: below.then_some((copy::COMPATIBILITY_BELOW, BadgeTone::Warning)),
             ..row(
                 &account.connection_id,
                 &account.login,
-                copy::account_detail(&account.web_origin, token, verdict),
+                copy::origin_host(&account.web_origin),
                 vec![action(
                     copy::ACTION_DISCONNECT,
                     ManagedCommand::Disconnect(account.connection_id.clone()),
@@ -422,7 +434,10 @@ pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
                 copy::ACTION_DISCONNECT,
                 ManagedCommand::Disconnect(entry.connection_id.clone()),
             )],
-            &copy::ABOUT_ROW_ACCOUNT_UNAVAILABLE,
+            match entry.credential_store_reason {
+                Some(reason) => copy::credential_about(reason),
+                None => &copy::ABOUT_ROW_ACCOUNT_UNAVAILABLE,
+            },
         )
     });
     saved.chain(unavailable).collect()
@@ -436,18 +451,20 @@ pub fn tracker_detail(
     tracker: &TrackerConnection,
     binding: Option<&RepositoryTrackerBinding>,
 ) -> String {
-    let kind = match tracker.source {
+    match binding {
+        Some(binding) => copy::labelled(
+            copy::REPO_SETTINGS_PREFIXES,
+            binding.prefixes.join(copy::LIST_SEPARATOR),
+        ),
+        None => tracker.base_url.clone(),
+    }
+}
+
+const fn tracker_kind(source: TrackerSource) -> &'static str {
+    match source {
         TrackerSource::YouTrack => copy::ACCOUNT_YOUTRACK,
         TrackerSource::Jira => copy::ACCOUNT_JIRA,
-    };
-    let keys = binding.map(|binding| {
-        copy::labelled(copy::REPO_SETTINGS_PREFIXES, binding.prefixes.join(copy::LIST_SEPARATOR))
-    });
-    [kind, tracker.base_url.as_str()]
-        .into_iter()
-        .chain(keys.as_deref())
-        .collect::<Vec<_>>()
-        .join(copy::DETAIL_SEPARATOR)
+    }
 }
 
 pub fn tracker_rows(trackers: &[TrackerConnection]) -> Vec<ManagedRow> {
@@ -455,6 +472,7 @@ pub fn tracker_rows(trackers: &[TrackerConnection]) -> Vec<ManagedRow> {
         .iter()
         .map(|tracker| ManagedRow {
             tracker: true,
+            hint: Some(tracker_kind(tracker.source).to_owned()),
             ..row(
                 format!("{TRACKER_ROW_PREFIX}{}", tracker.connection_id),
                 &tracker.label,
@@ -569,20 +587,14 @@ fn login_state(login: &ModelLogin) -> &'static str {
     }
 }
 
-fn login_line(snapshot: &ModelProviderSnapshot, login: &ModelLogin) -> String {
-    let command = snapshot
+fn login_command(snapshot: &ModelProviderSnapshot, login: &ModelLogin) -> Option<String> {
+    snapshot
         .accounts
         .iter()
         .find(|account| account.id == login.account_id)
         .and_then(|account| account.login_command.as_ref())
-        .filter(|_| login.terminal_fallback);
-    match command {
-        Some(command) => {
-            [login_state(login).to_owned(), copy::labelled(copy::MODEL_TERMINAL_COMMAND, command)]
-                .join(copy::DOT_SEPARATOR)
-        }
-        None => login_state(login).to_owned(),
-    }
+        .filter(|_| login.terminal_fallback)
+        .map(|command| copy::labelled(copy::MODEL_TERMINAL_COMMAND, command))
 }
 
 fn copy_login_action(account: &ModelProviderAccount) -> Option<ManagedAction> {
@@ -633,9 +645,11 @@ fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile
         None => copy::MODEL_CLI_CHECK_FAILED,
     }
     .to_owned();
+    let mut hint = None;
     let (state, actions) = match logins.first() {
         Some(login) if login.tool == tile.tool => {
-            (login_line(snapshot, login), login_actions(snapshot, login))
+            hint = login_command(snapshot, login);
+            (login_state(login).to_owned(), login_actions(snapshot, login))
         }
         busy => {
             let label = add_label(snapshot, logins, tile.tool);
@@ -649,7 +663,7 @@ fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile
             (found, std::iter::once(connect).chain(antigravity.then(terms_action)).collect())
         }
     };
-    row(tile.id, name, state, main_first(actions), tile.about)
+    ManagedRow { hint, ..row(tile.id, name, state, main_first(actions), tile.about) }
 }
 
 fn main_first(mut actions: Vec<ManagedAction>) -> Vec<ManagedAction> {
@@ -718,6 +732,9 @@ fn model_status(
             0 => copy::EFFECT_DISABLED.to_owned(),
             running => copy::model_disabled_running(running),
         });
+    }
+    if account.key_refusal.is_some() {
+        return Ok(copy::MODEL_KEY_REFUSED.to_owned());
     }
     if matches!(account.lane, ModelProviderLane::Subscription)
         && matches!(account.availability, ModelProviderAvailability::Unavailable)
@@ -912,15 +929,13 @@ fn account_row(
 ) -> Result<ManagedRow> {
     let login = logins.iter().find(|login| login.account_id == account.id);
     let tool = copy::tool_name(account.tool);
+    let mut state = vec![model_status(snapshot, account, login.is_some())?];
     let mut fields: Vec<String> =
         (tool != account.label).then(|| tool.to_owned()).into_iter().collect();
-    fields.extend([
-        lane_label(account).to_owned(),
-        model_status(snapshot, account, login.is_some())?,
-    ]);
+    fields.push(lane_label(account).to_owned());
     let mut failure = None;
     match &account.login_email {
-        LoginEmail::Known(email) => fields.push(email.clone()),
+        LoginEmail::Known(email) => state.push(email.clone()),
         LoginEmail::Unreadable => {
             failure = Some((copy::MODEL_LOGIN_EMAIL_UNREADABLE, account.label.clone()));
         }
@@ -945,10 +960,11 @@ fn account_row(
     Ok(ManagedRow {
         menu: login.is_none(),
         failure,
+        hint: Some(fields.join(copy::DOT_SEPARATOR)),
         ..row(
             &account.id,
             &account.label,
-            fields.join(copy::DOT_SEPARATOR),
+            state.join(copy::DOT_SEPARATOR),
             account_actions(snapshot, account, index, login),
             &copy::ABOUT_ROW_MODEL_ACCOUNT,
         )
@@ -991,10 +1007,10 @@ pub fn layer_rows(layers: &[UserLayerStatus]) -> Vec<ManagedRow> {
         .iter()
         .map(|layer| {
             let state = match (layer.corrupt, layer.incompatible, layer.active) {
-                (true, _, _) => copy::LAYER_CORRUPT,
-                (_, true, _) => copy::LAYER_INCOMPATIBLE,
-                (_, _, true) => copy::LAYER_ACTIVE,
-                _ => copy::LAYER_INACTIVE,
+                (true, _, _) => (copy::LAYER_CORRUPT, BadgeTone::Danger),
+                (_, true, _) => (copy::LAYER_INCOMPATIBLE, BadgeTone::Warning),
+                (_, _, true) => (copy::LAYER_ACTIVE, BadgeTone::Success),
+                _ => (copy::LAYER_INACTIVE, BadgeTone::Neutral),
             };
             let activate =
                 action(copy::ACTION_ACTIVATE, ManagedCommand::ActivateLayer(layer.name.clone()));
@@ -1005,14 +1021,18 @@ pub fn layer_rows(layers: &[UserLayerStatus]) -> Vec<ManagedRow> {
             } else {
                 vec![activate, remove]
             };
-            let detail = copy::layer_detail(state, layer.unverified);
             let hint = copy::layer_hint(
                 layer.sha256.as_deref(),
                 layer.bytes,
                 layer.nixpkgs_revision.as_deref(),
             );
+            let detail = match layer.unverified {
+                true => copy::LAYER_UNVERIFIED.to_owned(),
+                false => layer.bytes.map(copy::layer_size).into_iter().collect(),
+            };
             ManagedRow {
                 hint,
+                badge: Some(state),
                 ..row(&layer.name, &layer.name, detail, actions, &copy::ABOUT_ROW_LAYER)
             }
         })
@@ -1162,13 +1182,16 @@ pub fn cli_gate(
 }
 
 pub fn snapshot_usage_rows(usage: &PullRequestSnapshotUsage) -> Vec<ManagedRow> {
-    vec![row(
-        copy::SNAPSHOT_USAGE_ID,
-        copy::SNAPSHOT_USAGE_TITLE,
-        copy::snapshot_usage_detail(usage),
-        Vec::new(),
-        &copy::ABOUT_ROW_SNAPSHOT_USAGE,
-    )]
+    vec![ManagedRow {
+        hint: Some(copy::snapshot_usage_split(usage)),
+        ..row(
+            copy::SNAPSHOT_USAGE_ID,
+            copy::SNAPSHOT_USAGE_TITLE,
+            copy::snapshot_usage_total(usage),
+            Vec::new(),
+            &copy::ABOUT_ROW_SNAPSHOT_USAGE,
+        )
+    }]
 }
 
 pub fn agent_status_loading_rows() -> Vec<ManagedRow> {
@@ -1194,7 +1217,10 @@ pub fn agent_status_rows(status: &AgentSettingsStatus) -> Vec<ManagedRow> {
             ..row(
                 copy::AGENT_BACKEND_ID,
                 copy::AGENT_BACKEND_TITLE,
-                copy::agent_backend_detail(status.effective_backend),
+                match status.fallback_reason {
+                    Some(_) => copy::AGENT_BACKEND_DIRECT,
+                    None => copy::agent_backend_detail(status.effective_backend),
+                },
                 Vec::new(),
                 &copy::ABOUT_ROW_AGENT_BACKEND,
             )

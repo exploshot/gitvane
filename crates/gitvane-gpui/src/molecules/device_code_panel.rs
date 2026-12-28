@@ -31,7 +31,6 @@ pub fn device_code_panel(
             .debug_selector(|| selector.to_owned())
             .child(muted_text(copy::ACCOUNT_SIGN_IN_CODE))
             .child(section_title(code))
-            .child(muted_text(copy::ACCOUNT_SIGN_IN_CODE_HELP))
     });
     let expires = expires_in_seconds.map(|seconds| muted_text(copy::account_expires(seconds)));
     let copy_code = actions

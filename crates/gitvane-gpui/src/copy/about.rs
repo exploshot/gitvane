@@ -703,7 +703,7 @@ pub const fn setting_about(id: SettingId) -> &'static About {
         ],
         SettingId::ReviewOrder => &[
             "Rules that decide in which order a review lists its files.",
-            "A rule moves matching files up or down.",
+            "A rule pairs related files, such as source and test, so a review reads them in sequence. * matches any name.",
             NO_DEFAULT,
         ],
         SettingId::DependencyNetworkMode => &[
@@ -1393,4 +1393,34 @@ pub const ABOUT_GROUP_REMOTES: About = [
     "The addresses this repository fetches from and pushes to.",
     "Add a remote in the repository view.",
     "A new repository has none.",
+];
+
+pub const ABOUT_SHORTCUT: About = [
+    "The keys that run this command.",
+    "Record new keys, return to the default or clear them.",
+    "Each command starts with its default keys.",
+];
+
+pub const ABOUT_SYNTAX_COLOR: About = [
+    "The colour of this kind of code in diffs and file views.",
+    "Pick a swatch or type a hex value; reset returns to the theme.",
+    "The theme decides until you choose.",
+];
+
+pub const ABOUT_ECOSYSTEM: About = [
+    "Whether GitVane reads the manifests of this package system.",
+    "Off leaves its dependencies out of checks and advisories.",
+    "On by default.",
+];
+
+pub const ABOUT_GROUP_SPACE: About = [
+    "A team space and the devices that share it.",
+    "A recovery code opens it again when every device is lost.",
+    "A new space asks you to keep one.",
+];
+
+pub const ABOUT_ROW_AI_TEST: About = [
+    "Sends a short request to the saved service and model.",
+    "It may cost money with a paid account; save changes first.",
+    "Nothing is tested until you press Test.",
 ];

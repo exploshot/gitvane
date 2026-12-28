@@ -26,8 +26,8 @@ use crate::model::{
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
-    RowHeading, compact_toggle_row, detail_text, explained_title, managed_row, settings_group,
-    settings_groups, settings_row_frame,
+    RowHeading, detail_text, explained_title, managed_row, settings_group, settings_groups,
+    settings_row_frame,
 };
 use crate::organisms::{CompanionModalContent, companion_modal};
 use crate::theme;
@@ -268,18 +268,18 @@ impl SettingsView {
                     allowed: !allowed,
                 };
                 let id = companion_permission_id(capability);
-                compact_toggle_row(
+                settings_row_frame(
                     id.clone(),
-                    permission.title.into(),
-                    copy::capability_about(capability),
-                    toggle(
+                    RowHeading::new(permission.title, copy::capability_about(capability)),
+                    None,
+                    [toggle(
                         SharedString::from(id),
                         allowed,
                         press(cx.listener(move |view, _: &ClickEvent, _, cx| {
                             view.run_managed(command.clone(), cx)
                         })),
                     )
-                    .into_any_element(),
+                    .into_any_element()],
                 )
                 .into_any_element()
             })

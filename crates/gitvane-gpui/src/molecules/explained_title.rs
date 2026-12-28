@@ -12,9 +12,19 @@ pub fn explained_title(
     title: impl Into<SharedString>,
     about: &'static About,
 ) -> Div {
+    noted_title(name, key, title, about, None)
+}
+
+pub fn noted_title(
+    name: impl IntoElement,
+    key: &str,
+    title: impl Into<SharedString>,
+    about: &'static About,
+    note: Option<SharedString>,
+) -> Div {
     let hint = div()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(info_hint(info_hint_id(key), title, about));
+        .child(info_hint(info_hint_id(key), title, about).noted(note));
     layout::inline(layout::NORMAL).child(name).child(hint)
 }
 

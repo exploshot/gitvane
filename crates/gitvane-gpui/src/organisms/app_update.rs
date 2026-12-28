@@ -21,9 +21,7 @@ use crate::element_ids::{
     UPDATE_CHECK_ID, UPDATE_CHECK_ROW_SELECTOR, UPDATE_CLOSE_ID, UPDATE_COPY_PROFILE_ID,
     UPDATE_DIALOG_SELECTOR, UPDATE_NOTES_ID, UPDATE_PRIMARY_ID, UPDATE_SKIP_ID, update_channel_id,
 };
-use crate::molecules::{
-    RowHeading, choice_segments, compact_toggle_row, settings_group, settings_row_frame,
-};
+use crate::molecules::{RowHeading, choice_segments, settings_group, settings_row_frame};
 use crate::theme;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,11 +61,11 @@ pub fn update_settings(state: UpdateSettings, on_action: &ActionHandler<UpdateAc
         state.automatic,
         action_press(on_action, UpdateAction::SetAutomatic(!state.automatic)),
     );
-    let automatic = compact_toggle_row(
+    let automatic = settings_row_frame(
         UPDATE_AUTOMATIC_ID.to_owned(),
-        copy::UPDATE_AUTOMATIC_LABEL.into(),
-        &copy::ABOUT_UPDATE_AUTOMATIC,
-        switch.into_any_element(),
+        RowHeading::new(copy::UPDATE_AUTOMATIC_LABEL, &copy::ABOUT_UPDATE_AUTOMATIC),
+        None,
+        [switch.into_any_element()],
     );
     let channels = choice_segments(
         [UpdateChannel::Stable, UpdateChannel::Beta],

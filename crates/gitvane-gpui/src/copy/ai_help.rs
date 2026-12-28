@@ -52,6 +52,7 @@ pub const AI_HELP_ASSIGNMENT_LABEL: &str = "Models";
 pub const AI_HELP_ASSIGNMENT_SHARED: &str = "One model for everything";
 pub const AI_HELP_ASSIGNMENT_PER_FUNCTION: &str = "One model per function";
 
+pub const AI_HELP_TEST_LABEL: &str = "Connection test";
 pub const AI_HELP_TEST_BUTTON: &str = "Test";
 pub const AI_HELP_TEST_GROUP: &str = "ai-help-test";
 pub const JOB_TESTING_AI_HELP: &str = "Testing the AI help connection";
@@ -88,13 +89,12 @@ pub const AI_HELP_CONSENT_UNREAD: &str = "Choices unreadable";
 pub const JOB_LOADING_AI_HELP: &str = "Reading AI help settings";
 
 pub const AI_HELP_SAVE: &str = "Save";
-pub const AI_HELP_UNSAVED: &str = "Unsaved changes";
 pub const AI_HELP_SAVED_CHANGED: &str = "Changed elsewhere";
 
 pub const AI_HELP_DESTINATION_OFF: &str = "Nothing is sent";
 pub const AI_HELP_DESTINATION_OFF_UNSAVED: &str = "Off after saving";
 pub const AI_HELP_ACCOUNT_UNCHOSEN: &str = "No account chosen";
-pub const AI_HELP_ACCOUNT_UNAVAILABLE: &str = "The saved account is no longer available";
+pub const AI_HELP_ACCOUNT_UNAVAILABLE: &str = "Account removed";
 pub const AI_HELP_DESTINATION_INVALID: &str = "Invalid local address";
 pub const AI_HELP_MODEL_PICK: &str = "Found models";
 

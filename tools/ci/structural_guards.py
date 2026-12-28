@@ -465,7 +465,11 @@ SETTING_SURFACES = tuple(f'{GPUI_SRC}/{path}' for path in (
     'organisms/repository_rules.rs', 'organisms/repository_servers.rs',
     'organisms/repository_settings.rs', 'organisms/setting_row.rs',
     'organisms/settings_', 'organisms/space_settings.rs', 'model/companion.rs',
-    'model/engine.rs', 'model/managed.rs', 'model/repository_settings.rs'))
+    'model/engine.rs', 'model/managed.rs', 'model/repository_settings.rs',
+    'molecules/derivation_editor.rs', 'molecules/device_code_panel.rs',
+    'molecules/ecosystem_editor.rs', 'molecules/managed_row.rs', 'molecules/radio_row.rs',
+    'molecules/settings_', 'molecules/shortcut_editor.rs',
+    'molecules/syntax_colors_editor.rs'))
 SENTENCE = re.compile(r'[\w)}]\.$')
 DIALOG_OR_ERROR = re.compile(r'\w+_(?:ABOUT|WARNING|FAILED)|UPDATE_(?:BLOCKED|HOW)_\w+')
 SENTENCES_SHOWN = frozenset((

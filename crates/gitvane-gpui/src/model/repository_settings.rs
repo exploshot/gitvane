@@ -189,7 +189,6 @@ pub struct RepositoryAccessBody {
     pub authorizing: bool,
     pub grants: Option<Rc<[RepositoryGrantRow]>>,
     pub open: Rc<[OpenFolder]>,
-    pub elsewhere: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -864,7 +863,6 @@ impl RepositorySettingsModel {
             authorizing: self.authorizing,
             grants: self.grants.clone(),
             open: self.open.clone(),
-            elsewhere: false,
         }
     }
 
@@ -873,8 +871,7 @@ impl RepositorySettingsModel {
         let common = found.and_then(|folder| folder.common.clone());
         let folder = OpenFolder { path: path.to_owned(), common };
         let grants = self.grants.as_ref().map(|grants| covering(grants, &folder));
-        let elsewhere = grants.iter().flat_map(|rows| rows.iter()).any(|row| row.path != path);
-        RepositoryAccessBody { grants, elsewhere, ..self.access() }
+        RepositoryAccessBody { grants, ..self.access() }
     }
 }
 

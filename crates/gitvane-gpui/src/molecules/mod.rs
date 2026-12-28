@@ -127,7 +127,7 @@ mod window_frame;
 mod workspace_tab;
 mod worktree_overlap_mark;
 
-pub use action_row::{action_cells, action_row, action_row_with_label};
+pub use action_row::{action_cells, action_row};
 pub use activity_row::activity_row;
 pub use agent_run_row::agent_run_row;
 pub use ahead_behind::ahead_behind;
@@ -286,8 +286,8 @@ pub use settings_group::{
     danger_group, described_group, explained_group, settings_group, settings_groups, settings_rows,
 };
 pub use settings_row_frame::{
-    RowHeading, SelectState, SettingRowMeta, choice_list, compact_toggle_row, explained_select_row,
-    field_row, label_actions_row, labeled_input, select_control, select_row, setting_row_frame,
+    RowHeading, SelectState, SettingRowMeta, choice_list, explained_select_row, field_row,
+    label_actions_row, labeled_input, select_control, select_row, setting_row_frame,
     settings_row_frame,
 };
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};

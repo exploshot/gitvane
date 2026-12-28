@@ -80,8 +80,8 @@ pub const MODEL_CLI_CHECK_FAILED: &str = "Check failed";
 pub const MODEL_CLI_FOUND: &str = "Installed";
 pub const MODEL_CLI_MISSING: &str = "Not installed";
 pub const MODEL_RUNNING: &str = "running";
-pub const MODEL_COOLING: &str = "Cooling down until";
-pub const MODEL_COOLING_ESTIMATED: &str = "estimated";
+pub const MODEL_COOLING: &str = "Cooling until";
+pub const MODEL_KEY_REFUSED: &str = "Key refused";
 pub const MODEL_PARALLEL: &str = "parallel";
 pub const MODEL_TERMINAL_COMMAND: &str = "Terminal command";
 pub const MODEL_LANE_SUBSCRIPTION: &str = "Subscription";
@@ -91,10 +91,10 @@ pub const MODEL_LANE_CLAUDE: &str = "Claude API key";
 pub const MODEL_LANE_OPENROUTER: &str = "OpenRouter";
 pub const MODEL_LANE_COMPATIBLE: &str = "Other OpenAI-style service";
 pub const MODEL_LANE_OPENAI: &str = "OpenAI API key (experimental)";
-pub const MODEL_KEY_NOT_STORED: &str = "no API key stored";
-pub const MODEL_EXPERIMENTAL_OFF: &str = "off, experimental";
-pub const MODEL_AUTOMATIC: &str = "paid by key, automatic";
-pub const MODEL_ONLY_CHOSEN: &str = "paid by key, manual";
+pub const MODEL_KEY_NOT_STORED: &str = "No key stored";
+pub const MODEL_EXPERIMENTAL_OFF: &str = "Off";
+pub const MODEL_AUTOMATIC: &str = "Automatic";
+pub const MODEL_ONLY_CHOSEN: &str = "Manual";
 pub const MODEL_ACTION_TEST_KEY: &str = "Test key";
 pub const MODEL_ACTION_REPLACE_KEY: &str = "Replace key";
 pub const MODEL_ACTION_AUTOMATIC: &str = "Use when subscriptions are at their limit or busy";
@@ -173,11 +173,7 @@ pub fn model_run_limit(limit: RunSpendingLimit) -> String {
 }
 
 pub fn model_cooling(time: &str, estimated: bool) -> String {
-    if estimated {
-        format!("{MODEL_COOLING} {time} ({MODEL_COOLING_ESTIMATED})")
-    } else {
-        format!("{MODEL_COOLING} {time}")
-    }
+    if estimated { format!("{MODEL_COOLING} ~{time}") } else { format!("{MODEL_COOLING} {time}") }
 }
 
 pub fn model_capacity(free: usize) -> String {

@@ -168,5 +168,5 @@ pub fn companion_relay(url: &str, connected: bool) -> String {
 }
 
 pub fn companion_permission_count(held: usize, all: usize) -> String {
-    format!("{held} of {all} permissions on")
+    format!("{held} of {all} allowed")
 }

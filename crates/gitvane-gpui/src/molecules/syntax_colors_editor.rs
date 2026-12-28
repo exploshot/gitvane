@@ -12,6 +12,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::setting_control_id;
+use crate::element_ids::setting_entry_row_id;
 use crate::model::{SyntaxKind, SyntaxLanguage, text_emphases, text_runs};
 use crate::molecules::label_actions_row;
 use crate::theme;
@@ -121,8 +122,13 @@ fn kind_row(
             .on_enter_action(&handlers.hex_commit, kind),
         )
         .into_any_element();
-    label_actions_row(copy::syntax_kind_label(kind), swatches.into_iter().chain([hex, reset]))
-        .text_color(rgb(effective))
+    label_actions_row(
+        setting_entry_row_id(&slug),
+        copy::syntax_kind_label(kind),
+        &copy::ABOUT_SYNTAX_COLOR,
+        swatches.into_iter().chain([hex, reset]),
+    )
+    .text_color(rgb(effective))
 }
 
 pub fn syntax_colors_editor(

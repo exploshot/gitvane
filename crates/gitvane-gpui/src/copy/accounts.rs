@@ -2,7 +2,7 @@ use shared_errors::CredentialStoreUnavailableReason;
 use shared_types::gitvane_account::GitVaneConnectionState;
 use shared_types::provider::{ProviderCompatibilityVerdict, ProviderSignInState};
 
-pub const ACCOUNT_DETAIL_SEPARATOR: &str = " - ";
+pub const COMPATIBILITY_BELOW: &str = "Version too old";
 pub const ACCOUNTS_EMPTY: &str = "No accounts connected";
 pub const ACCOUNT_MENU: &str = "Account menu";
 pub const ACCOUNT_MANAGE: &str = "Manage accounts";
@@ -14,7 +14,6 @@ pub const ACCOUNT_SIGN_IN_WAITING: &str = "Waiting for your approval…";
 pub const ACCOUNT_SIGN_IN_EXCHANGING: &str = "Finishing sign-in…";
 pub const ACCOUNT_SIGN_IN_CODE: &str = "Enter this code in your browser";
 pub const ACCOUNT_SIGN_IN_COPY_CODE: &str = "Copy code";
-pub const ACCOUNT_SIGN_IN_CODE_HELP: &str = "Your provider asks for this code.";
 pub const ACCOUNT_SIGN_IN_OPEN_VERIFICATION: &str = "Open verification page";
 pub const ACCOUNT_SIGN_IN_EXPIRES: &str = "Expires in";
 pub const ACCOUNT_SIGN_IN_POLL_FAILED: &str = "Sign-in status could not be read";
@@ -176,16 +175,8 @@ pub fn account_expires(seconds: u32) -> String {
 const ORIGIN_SCHEME: &str = "https://";
 const ORIGIN_DEFAULT_PORT: &str = ":443";
 
-fn origin_host(origin: &str) -> &str {
+pub fn origin_host(origin: &str) -> &str {
     origin.trim_start_matches(ORIGIN_SCHEME).trim_end_matches(ORIGIN_DEFAULT_PORT)
-}
-
-pub fn account_detail(origin: &str, token: &str, verdict: Option<String>) -> String {
-    std::iter::once(origin_host(origin).to_owned())
-        .chain(std::iter::once(token.to_owned()))
-        .chain(verdict)
-        .collect::<Vec<_>>()
-        .join(ACCOUNT_DETAIL_SEPARATOR)
 }
 
 pub fn compatibility_verdict(verdict: ProviderCompatibilityVerdict, minimum: &str) -> String {

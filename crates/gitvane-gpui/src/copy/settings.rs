@@ -37,9 +37,8 @@ pub const SETTINGS_RULE_ADD: &str = "Add rule";
 pub const SETTINGS_RULE_KIND: &str = "Kind";
 pub const SETTINGS_RULE_SOURCE: &str = "Source pattern";
 pub const SETTINGS_RULE_DERIVED: &str = "Derived pattern";
-pub const SETTINGS_RULE_EXAMPLE: &str = "A rule pairs related files, such as source and test, so the review shows them one after the other. * matches any name.";
 pub const SETTINGS_RULE_REJECTED: &str = "The rule was not added";
-pub const SETTINGS_RULE_NONE: &str = "No rules yet. A rule tells the review which files belong together so they are read in sequence.";
+pub const SETTINGS_RULE_NONE: &str = "No rules yet";
 pub const SETTINGS_NUMBER_REJECTED: &str = "The value was not applied";
 pub const SETTINGS_NUMBER_OUT_OF_RANGE: &str = "The number is outside the allowed range";
 pub const SETTINGS_NUMBER_NOT_PARSABLE: &str = "The value is not a number";
@@ -304,7 +303,7 @@ pub fn signing_label(key: SigningKey) -> &'static str {
     }
 }
 
-pub fn signing_effective(key: SigningKey, effective: &SourcedSigningValue) -> String {
+pub fn signing_effective(effective: &SourcedSigningValue) -> String {
     let value = match &effective.value {
         Some(value) => value.as_str(),
         None => VALUE_UNSET,
@@ -313,7 +312,7 @@ pub fn signing_effective(key: SigningKey, effective: &SourcedSigningValue) -> St
         Some(level) => level.as_str(),
         None => SIGNING_DEFAULT_SOURCE,
     };
-    format!("{}: {value} ({source})", signing_label(key))
+    format!("{value} ({source})")
 }
 
 pub const EFFECT_ENABLED: &str = "Enabled";
@@ -408,12 +407,7 @@ fn number_digits(unit: NumberUnit, text: &str) -> &str {
 }
 
 pub fn number_range(bounds: &NumberBounds) -> String {
-    format!(
-        "{} - {} · default {}",
-        number_value(bounds.unit, bounds.min),
-        number_value(bounds.unit, bounds.max),
-        number_value(bounds.unit, bounds.default)
-    )
+    format!("{} - {}", bounds.min, number_value(bounds.unit, bounds.max))
 }
 
 pub const APPEARANCE_PREVIEW_TITLE: &str = "Preview";

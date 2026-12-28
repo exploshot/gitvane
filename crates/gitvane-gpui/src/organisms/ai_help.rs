@@ -15,7 +15,7 @@ use crate::element_ids::{
     AI_HELP_FIND_ID, AI_HELP_MESSAGE_MODEL_ID, AI_HELP_MESSAGE_MODEL_MENU_ID, AI_HELP_SAVE_ID,
     AI_HELP_SERVICE_MENU_ID, AI_HELP_SHARED_MODEL_ID, AI_HELP_SHARED_MODEL_MENU_ID,
     AI_HELP_SPLIT_MODEL_ID, AI_HELP_SPLIT_MODEL_MENU_ID, AI_HELP_TEST_ID,
-    ai_help_consent_revoke_id, ai_help_consent_row_id,
+    AI_HELP_TEST_ROW_SELECTOR, ai_help_consent_revoke_id, ai_help_consent_row_id,
 };
 use crate::model::{
     AiHelpAccountState, AiHelpAction, AiHelpForm, AiHelpFormField, AiHelpLoad, AiHelpServiceChoice,
@@ -44,9 +44,13 @@ pub struct AiHelpView<'a> {
 fn service_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
     let form = view.form;
     let loading = view.load == AiHelpLoad::Loading;
-    explained_select_row(
+    let status = match () {
+        _ if loading => String::new(),
+        _ if form.saved_changed => copy::AI_HELP_SAVED_CHANGED.to_owned(),
+        _ => destination_line(view),
+    };
+    let control = select_control(
         AI_HELP_SERVICE_MENU_ID,
-        RowHeading::new(copy::AI_HELP_SERVICE_LABEL, &copy::ABOUT_AI_SERVICE),
         if loading { copy::JOB_LOADING_AI_HELP } else { form.choice.label() },
         SelectState { open: form.service_menu(), enabled: !loading },
         AiHelpAction::SetServiceMenu,
@@ -54,7 +58,15 @@ fn service_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Di
             .into_iter()
             .map(|choice| (choice.label(), AiHelpAction::SetChoice(choice)))
             .collect(),
+        DropdownAlign::End,
         on_action,
+    )
+    .w(px(theme::SETTINGS_CONTROL_WIDTH_PX));
+    settings_row_frame(
+        AI_HELP_SERVICE_MENU_ID.to_owned(),
+        RowHeading::new(copy::AI_HELP_SERVICE_LABEL, &copy::ABOUT_AI_SERVICE),
+        [muted_text(status).h_5().truncate().into_any_element()],
+        [control.into_any_element()],
     )
 }
 
@@ -265,21 +277,16 @@ fn destination_line(view: &AiHelpView) -> String {
 }
 
 pub fn ai_help_save_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Option<Div> {
-    let row = div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .child(button(
-            ButtonKind::Primary,
-            AI_HELP_SAVE_ID,
-            copy::AI_HELP_SAVE,
-            action_press_if(
-                view.dirty && view.form.submit_with_accounts(view.accounts).is_ok(),
-                on_action,
-                AiHelpAction::Save,
-            ),
-        ))
-        .when(view.dirty, |row| row.child(muted_text(copy::AI_HELP_UNSAVED)));
+    let row = div().flex().items_center().gap_3().child(button(
+        ButtonKind::Primary,
+        AI_HELP_SAVE_ID,
+        copy::AI_HELP_SAVE,
+        action_press_if(
+            view.dirty && view.form.submit_with_accounts(view.accounts).is_ok(),
+            on_action,
+            AiHelpAction::Save,
+        ),
+    ));
     (view.load != AiHelpLoad::Loading).then_some(row)
 }
 
@@ -291,17 +298,18 @@ fn test_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
         (false, false, None, true) => copy::AI_HELP_TEST_DIRTY,
         (false, false, None, false) => copy::AI_HELP_TEST_IDLE,
     };
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .child(button(
-            ButtonKind::Secondary,
-            AI_HELP_TEST_ID,
-            copy::AI_HELP_TEST_BUTTON,
-            action_press_if(!view.testing && !view.dirty, on_action, AiHelpAction::Test),
-        ))
-        .child(muted_text(placeholder.to_owned()))
+    let test = button(
+        ButtonKind::Secondary,
+        AI_HELP_TEST_ID,
+        copy::AI_HELP_TEST_BUTTON,
+        action_press_if(!view.testing && !view.dirty, on_action, AiHelpAction::Test),
+    );
+    settings_row_frame(
+        AI_HELP_TEST_ROW_SELECTOR.to_owned(),
+        RowHeading::new(copy::AI_HELP_TEST_LABEL, &copy::ABOUT_ROW_AI_TEST),
+        [muted_text(placeholder.to_owned()).into_any_element()],
+        [test.into_any_element()],
+    )
 }
 
 fn consent_service(record: &AiHelpConsentRecord) -> String {
@@ -436,13 +444,6 @@ pub fn ai_help_section(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction
         .when(form.choice != AiHelpServiceChoice::Off, |column| {
             column.child(model_rows(view, on_action))
         })
-        .child(muted_text(destination_line(view)))
-        .child(
-            muted_text(if form.saved_changed { copy::AI_HELP_SAVED_CHANGED } else { "" })
-                .h_5()
-                .flex_shrink_0()
-                .truncate(),
-        )
         .child(test_row(view, on_action));
     settings_groups([
         settings_group(copy::AI_HELP_SERVICE_LABEL, None, [service.into_any_element()])

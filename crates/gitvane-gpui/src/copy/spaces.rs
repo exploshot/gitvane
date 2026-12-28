@@ -330,6 +330,12 @@ pub const fn space_role_label(role: SpaceRole) -> &'static str {
     }
 }
 
+pub const SPACE_NO_RECOVERY: &str = "No recovery code";
+
+pub fn space_devices(devices: usize) -> String {
+    super::plural(devices, "device", "devices")
+}
+
 pub fn space_summary(devices: usize, repositories: usize, recovery_code: bool) -> String {
     let recovery = if recovery_code { "recovery code set" } else { "no recovery code" };
     format!(

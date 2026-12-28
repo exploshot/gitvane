@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -567,6 +568,7 @@ pub struct ProviderReviewModel {
     row: Option<PullRequestRowView>,
     request: Option<ProviderChangeRequest>,
     parsed_issue_keys: Vec<SharedString>,
+    issue_prefixes: Rc<[String]>,
     stored_issue_keys: Vec<SharedString>,
     issue_options: Vec<IssueOption>,
     issue_options_loaded: bool,
@@ -619,6 +621,7 @@ impl ProviderReviewModel {
             row: None,
             request: None,
             parsed_issue_keys: Vec::new(),
+            issue_prefixes: Rc::default(),
             stored_issue_keys: Vec::new(),
             issue_options: Vec::new(),
             issue_options_loaded: false,
@@ -1070,6 +1073,20 @@ impl ProviderReviewModel {
         self.diff.expand_thread(index);
         self.diff.set_revealed(anchor);
         Ok(self.diff.thread_row(index))
+    }
+
+    pub fn set_issue_prefixes(&mut self, prefixes: Rc<[String]>) {
+        if self.issue_prefixes == prefixes {
+            return;
+        }
+        self.issue_prefixes = prefixes;
+        if let Some(request) = &self.request {
+            self.parsed_issue_keys = referenced_issue_keys(
+                &self.target.full_path,
+                &self.issue_prefixes,
+                [self.target.title.as_str(), request.body.as_str()],
+            );
+        }
     }
 
     pub fn apply_stored_issues(&mut self, keys: Vec<String>) {
@@ -1595,6 +1612,7 @@ impl ProviderReviewModel {
         self.offered = None;
         self.parsed_issue_keys = referenced_issue_keys(
             &self.target.full_path,
+            &self.issue_prefixes,
             [self.target.title.as_str(), detail.request.body.as_str()],
         );
         self.diff.set_review(ReviewRevisions {

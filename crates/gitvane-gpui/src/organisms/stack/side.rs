@@ -6,7 +6,7 @@ use gpui_component::scroll::Scrollable;
 use super::StackHandler;
 use super::common::{entry_section, pill, stack_button};
 use crate::atoms::{
-    BadgeTone, action_press, badge, caps_title, clamped_text, meta_text, muted_text, scroll_column,
+    BadgeTone, TooltipExt, action_press, badge, caps_title, meta_text, muted_text, scroll_column,
     text_action,
 };
 use crate::copy;
@@ -14,27 +14,38 @@ use crate::element_ids::{
     STACK_INSPECTOR_CHECKOUT_ID, STACK_INSPECTOR_NAME_ID, STACK_INSPECTOR_OPEN_PR_ID,
     STACK_INSPECTOR_SELECTOR, STACK_JOIN_GATE_SELECTOR, STACK_RESTACK_SUBTREE_ID,
     STACK_RESTORE_EMPTY_SELECTOR, STACK_RESTORE_OVERFLOW_ID, STACK_SUBMIT_SUBTREE_ID,
-    STACK_TIMELINE_SELECTOR, stack_clean_up_action_id, stack_clean_up_id, stack_inspector_field_id,
-    stack_operation_action_id, stack_operation_id, stack_pause_action_id,
+    STACK_TIMELINE_SELECTOR, TITLE_ISSUES_ID, stack_clean_up_action_id, stack_clean_up_id,
+    stack_inspector_field_id, stack_operation_action_id, stack_operation_id, stack_pause_action_id,
     stack_pause_detail_action_id, stack_pause_detail_id, stack_pause_id, stack_restore_action_id,
     stack_restore_branches_action_id, stack_restore_branches_id, stack_restore_id,
     stack_side_column_id, stack_step_action_id, stack_step_id,
 };
 use crate::model::{StackAction, StackInspector, StackRestoreRow, StackSections};
-use crate::molecules::{empty_state, inspector_field_row};
+use crate::molecules::{TitleLinks, empty_state, inspector_field_row, linked_title};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
-fn inspector_header(inspector: &StackInspector, pull_request: Option<AnyElement>) -> Div {
+fn inspector_header(
+    inspector: &StackInspector,
+    pull_request: Option<AnyElement>,
+    links: &TitleLinks,
+) -> Div {
     layout::column(layout::COMPACT)
         .child(
-            clamped_text(
-                STACK_INSPECTOR_NAME_ID,
-                inspector.title.clone(),
-                theme::STACK_TITLE_MAX_LINES,
-            )
-            .type_primary()
-            .font_weight(FontWeight::SEMIBOLD),
+            div()
+                .id(STACK_INSPECTOR_NAME_ID)
+                .min_w_0()
+                .line_clamp(theme::STACK_TITLE_MAX_LINES)
+                .text_ellipsis()
+                .hint(SharedString::from(inspector.title.clone()))
+                .type_primary()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(linked_title(
+                    (TITLE_ISSUES_ID, 0_usize),
+                    inspector.title.clone(),
+                    &[],
+                    Some(links),
+                )),
         )
         .child(
             layout::inline(layout::NORMAL)
@@ -89,11 +100,12 @@ fn inspector_actions(inspector: &StackInspector, on_action: &StackHandler) -> Di
 fn branch_details(
     inspector: &StackInspector,
     pull_request: Option<AnyElement>,
+    links: &TitleLinks,
     on_action: &StackHandler,
 ) -> Div {
     layout::column(layout::NORMAL)
         .debug_selector(|| STACK_INSPECTOR_SELECTOR.to_owned())
-        .child(inspector_header(inspector, pull_request))
+        .child(inspector_header(inspector, pull_request, links))
         .children(inspector.fields.iter().map(|field| {
             let id = stack_inspector_field_id(&field.label.to_lowercase().replace(' ', "-"));
             inspector_field_row(field.label, field.value.clone(), None).debug_selector(move || id)
@@ -174,6 +186,7 @@ fn restore_section(sections: &StackSections, on_action: &StackHandler) -> Div {
 pub fn side_body(
     sections: &StackSections,
     pull_request: Option<AnyElement>,
+    links: &TitleLinks,
     on_action: &StackHandler,
 ) -> Scrollable<Div> {
     let branch = sections.inspector.as_ref().map(|inspector| inspector.branch.as_str());
@@ -185,7 +198,7 @@ pub fn side_body(
             sections
                 .inspector
                 .as_ref()
-                .map(|inspector| branch_details(inspector, pull_request, on_action)),
+                .map(|inspector| branch_details(inspector, pull_request, links, on_action)),
         )
         .children(entry_section(
             copy::STACK_OPERATIONS,

@@ -194,6 +194,10 @@ impl Render for ReviewView {
             let binding = ReferenceBinding { prefixes, provider_path: provider_path.as_deref() };
             TicketLinks { binding, on_open, on_hover }
         });
+        let title_links = ticketed.as_ref().map(|(repository, _, _, on_open, _)| TitleLinks {
+            on_open: Rc::clone(on_open),
+            ..repository.read(cx).title_links(repository)
+        });
         let ticket_card = ticketed.as_ref().and_then(|(repository, _, _, on_open, _)| {
             repository.read(cx).issue_card_host(repository, on_open)
         });
@@ -483,6 +487,7 @@ impl Render for ReviewView {
                     conversation: None,
                     issues: &[],
                     on_issue: None,
+                    links: title_links.as_ref(),
                     on_edit_text: on_edit_text.as_ref(),
                     bar: PullRequestBarView {
                         review_open: true,
@@ -619,6 +624,7 @@ impl Render for ReviewView {
             &ReviewWorkspace {
                 header: header.as_ref(),
                 title: SharedString::from(target.tab_title()),
+                links: title_links.as_ref(),
                 repository: &target.full_path,
                 state: target.state.as_ref(),
                 availability: self.model.availability(),

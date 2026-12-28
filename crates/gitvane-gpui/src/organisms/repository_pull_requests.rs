@@ -28,7 +28,7 @@ use crate::model::{
     RepositoryPullRequestsBody, StackLeads, SyncIndicator, open_only_query, updated_ago,
 };
 use crate::molecules::{
-    PullRequestRowOptions, SelectState, StackDisclosure, empty_state, labeled_input,
+    PullRequestRowOptions, SelectState, StackDisclosure, TitleLinks, empty_state, labeled_input,
     local_pull_request_row, panel_frame, pull_request_row, select_row,
 };
 use crate::organisms::pull_request_states::skeleton_rows;
@@ -50,6 +50,7 @@ pub struct RepositoryPullRequestsView<'a> {
     pub scroll: &'a ScrollHandle,
     pub now_seconds: i64,
     pub offline: &'a OfflineMarks,
+    pub links: Option<&'a TitleLinks>,
 }
 
 fn repository_list(
@@ -66,6 +67,7 @@ fn repository_list(
         scroll,
         now_seconds,
         offline,
+        links,
         ..
     } = *panel;
     let trunk = panel.repository.and_then(|data| data.trunk());
@@ -83,6 +85,7 @@ fn repository_list(
                     density,
                     shows_updated: filter.parsed.sort == PrListSort::Updated,
                     title_marks: filter.parsed.title_marks(&row.title),
+                    title_links: links.cloned(),
                     offline: offline
                         .get(&row.number)
                         .into_iter()
@@ -133,21 +136,25 @@ fn row_click(
 fn local_row(
     index: usize,
     row: &LocalRowView,
+    links: Option<&TitleLinks>,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Stateful<Div> {
     local_pull_request_row(
         local_pull_request_row_id(index),
         row,
+        links,
         press(action_click(on_action, RepositoryPullRequestsAction::OpenLocal(row.id.clone()))),
     )
 }
 
 fn local_rows<'a>(
     rows: impl IntoIterator<Item = &'a LocalRowView>,
+    links: Option<&TitleLinks>,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    layout::column(layout::COMPACT)
-        .children(rows.into_iter().enumerate().map(|(index, row)| local_row(index, row, on_action)))
+    layout::column(layout::COMPACT).children(
+        rows.into_iter().enumerate().map(|(index, row)| local_row(index, row, links, on_action)),
+    )
 }
 
 fn branch_select(
@@ -279,6 +286,7 @@ pub fn local_pull_request_modal(
 
 fn local_list<'a>(
     rows: impl IntoIterator<Item = &'a LocalRowView>,
+    links: Option<&TitleLinks>,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     let mut rows = rows.into_iter().peekable();
@@ -298,7 +306,7 @@ fn local_list<'a>(
             .child(if rows.peek().is_none() {
                 empty_state(copy::REPO_PR_LOCAL_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
             } else {
-                local_rows(rows, on_action)
+                local_rows(rows, links, on_action)
             })
             .min_h_0()
             .scroll_y_fit(REPO_PR_LOCAL_SELECTOR),
@@ -356,7 +364,8 @@ fn linked(
     let visible = &panel.shown;
     let mut local = view.local.iter().filter(|row| filter.state.admits_local(row)).peekable();
     let local = local.peek().is_some().then(|| {
-        local_list(local, on_action).max_h(gpui::relative(theme::REPO_PR_LOCAL_MAX_HEIGHT_FRACTION))
+        local_list(local, panel.links, on_action)
+            .max_h(gpui::relative(theme::REPO_PR_LOCAL_MAX_HEIGHT_FRACTION))
     });
     let handler = Rc::clone(on_action);
     v_flex()
@@ -407,7 +416,7 @@ fn body_content(
             .child(empty_state(*line, None, REPO_PR_NOTICE_SELECTOR))
             .children(detail.clone().map(|detail| muted_text(SharedString::from(detail)))),
         RepositoryPullRequestsBody::Unavailable => unavailable(on_action),
-        RepositoryPullRequestsBody::Local(rows) => local_list(rows, on_action).flex_1(),
+        RepositoryPullRequestsBody::Local(rows) => local_list(rows, view.links, on_action).flex_1(),
         RepositoryPullRequestsBody::Linked(linked_view) => linked(linked_view, view, on_action),
     }
 }

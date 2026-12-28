@@ -18,12 +18,12 @@ use crate::model::{
     CanvasBounds, CiRunsModel, CiSelection, CiViewAction, PanZoom, ReviewCheckState, short_oid,
 };
 use crate::molecules::content_layout as layout;
-use crate::molecules::{FlowNodeCard, empty_state, flow_node_card};
+use crate::molecules::{FlowNodeCard, TitleLinks, empty_state, flow_node_card, linked_title};
 use crate::organisms::review_side_pane::{check_badge, check_group};
 use crate::organisms::{
     CanvasHandler, CanvasLight, LayerFocus, canvas_layers, framed_canvas, visible_cards,
 };
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 const FILTER_STATES: [CiRunState; 7] = [
     CiRunState::Queued,
@@ -41,6 +41,7 @@ pub struct CiPanel<'a> {
     pub bounds: &'a CanvasBounds,
     pub focus: &'a FocusHandle,
     pub list_scroll: &'a ScrollHandle,
+    pub links: Option<&'a TitleLinks>,
 }
 
 pub fn ci_state_tone(state: CiRunState) -> BadgeTone {
@@ -449,11 +450,17 @@ fn run_detail(
         return column.child(empty_state(copy::CI_LOADING, None, CI_EMPTY_SELECTOR));
     };
     let run = &detail.run;
-    let header = layout::wrap(layout::NORMAL)
-        .child(badge(copy::ci_state_label(run.state), ci_state_tone(run.state)))
-        .child(section_title(run.name.clone()))
-        .children(run.title.clone().map(muted_text))
-        .child(muted_text(short_oid(&run.head_oid)));
+    let header =
+        layout::wrap(layout::NORMAL)
+            .child(badge(copy::ci_state_label(run.state), ci_state_tone(run.state)))
+            .child(section_title(run.name.clone()))
+            .children(run.title.clone().map(|title| {
+                div()
+                    .type_primary()
+                    .text_color(rgb(theme::palette().text_muted))
+                    .child(linked_title((TITLE_ISSUES_ID, 0_usize), title, &[], props.links))
+            }))
+            .child(muted_text(short_oid(&run.head_oid)));
     let column = column.child(header).child(run_actions(props.model, run, on_action));
     if detail.jobs.is_empty() {
         let empty = if detail.jobs_offered {

@@ -24,7 +24,7 @@ pub fn local_pull_requests_list(
                     |row| {
                         let id =
                             prefixed_id(PR_LOCAL_ROW_PREFIX, &format!("{position}-{}", row.id));
-                        local_pull_request_row(id, row, Some(on_open(&group.path, &row.id)))
+                        local_pull_request_row(id, row, None, Some(on_open(&group.path, &row.id)))
                     },
                 ))
             },

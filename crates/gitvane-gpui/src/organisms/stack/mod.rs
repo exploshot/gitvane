@@ -32,7 +32,7 @@ use crate::model::{
     AgentMarks, ConsequenceView, ManagementConfirmation, SplitLayout, StackAction, StackBody,
     StackPlanView,
 };
-use crate::molecules::{DismissHandler, IssueHover, empty_state};
+use crate::molecules::{DismissHandler, IssueHover, TitleLinks, empty_state};
 use crate::organisms::SidebarKeyHandler;
 use crate::organisms::{IntentAction, inspector_panel, labelled_confirmation, scrim_modal};
 use crate::theme;
@@ -56,6 +56,7 @@ pub struct StackTree {
 
 pub struct StackCards<'a> {
     pub on_hover: IssueHover,
+    pub links: TitleLinks,
     pub on_dismiss: DismissHandler,
     pub focus: FocusWire<'a>,
 }
@@ -117,7 +118,8 @@ fn body_content(
                         None => copy::STACK_OPERATIONS_AND_RESTORE,
                     },
                     &side.on_intent,
-                    side_body(sections, side.pull_request, on_action).into_any_element(),
+                    side_body(sections, side.pull_request, &side.cards.links, on_action)
+                        .into_any_element(),
                 ),
             )
         }

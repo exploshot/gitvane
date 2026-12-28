@@ -168,9 +168,10 @@ pub fn comment_issue_ranges(
 
 pub(super) fn referenced_issue_keys<'a>(
     repository_path: &'a str,
+    prefixes: &'a [String],
     texts: impl IntoIterator<Item = &'a str>,
 ) -> Vec<SharedString> {
-    let binding = ReferenceBinding { prefixes: &[], provider_path: Some(repository_path) };
+    let binding = ReferenceBinding { prefixes, provider_path: Some(repository_path) };
     let mut keys: Vec<SharedString> = Vec::new();
     for key in texts.into_iter().flat_map(|text| issue_key_texts(text, binding)) {
         if !keys.iter().any(|known| known.as_str() == key) {
@@ -196,20 +197,35 @@ pub(super) fn merged_issue_keys(
 #[derive(Default)]
 pub struct LinkedIssueKeys {
     row: String,
+    repository: String,
+    texts: Vec<String>,
+    stored: Vec<SharedString>,
     keys: Vec<SharedString>,
 }
 
 impl LinkedIssueKeys {
-    pub fn of(row: &PullRequestRowView) -> Self {
-        let texts = std::iter::once(row.title.as_str()).chain(row.detail.description.as_deref());
-        let referenced = referenced_issue_keys(&row.repository, texts);
-        Self { row: row.key.clone(), keys: merged_issue_keys(Vec::new(), &referenced) }
+    pub fn of(row: &PullRequestRowView, prefixes: &[String]) -> Self {
+        let texts = std::iter::once(row.title.clone()).chain(row.detail.description.clone());
+        let mut linked = Self {
+            row: row.key.clone(),
+            repository: row.repository.clone(),
+            texts: texts.collect(),
+            ..Self::default()
+        };
+        linked.bind(prefixes);
+        linked
+    }
+
+    pub fn bind(&mut self, prefixes: &[String]) {
+        let texts = self.texts.iter().map(String::as_str);
+        let referenced = referenced_issue_keys(&self.repository, prefixes, texts);
+        self.keys = merged_issue_keys(self.stored.clone(), &referenced);
     }
 
     pub fn add_stored(&mut self, row: &str, stored: Vec<String>) {
         if self.row == row {
-            let stored = stored.into_iter().map(SharedString::from).collect();
-            self.keys = merged_issue_keys(stored, &self.keys);
+            self.stored = stored.into_iter().map(SharedString::from).collect();
+            self.keys = merged_issue_keys(self.stored.clone(), &self.keys);
         }
     }
 

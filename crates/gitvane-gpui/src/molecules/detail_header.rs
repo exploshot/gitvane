@@ -1,13 +1,13 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FontWeight, SharedString, div, px};
+use gpui::{AnyElement, Div, FontWeight, div, px};
 use gpui_base::h_flex;
 
 use crate::theme;
 
 pub struct DetailHeader {
     pub key: Option<AnyElement>,
-    pub title: SharedString,
+    pub title: AnyElement,
     pub state: Option<AnyElement>,
     pub actions: AnyElement,
     pub close: Option<AnyElement>,

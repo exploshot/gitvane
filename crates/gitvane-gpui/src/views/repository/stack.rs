@@ -952,7 +952,12 @@ impl RepositoryView {
         let pull_request = self.focused_pull_request_detail(cx);
         StackSide {
             marks: StackMarks { marks: &self.agent_marks, open_run: Self::view_run(&cx.entity()) },
-            cards: StackCards { on_hover, on_dismiss, focus: (&self.stack_badge_focus, &**cx) },
+            cards: StackCards {
+                on_hover,
+                on_dismiss,
+                links: self.title_links(&cx.entity()),
+                focus: (&self.stack_badge_focus, &**cx),
+            },
             card_host,
             tree: StackTree { handle: self.stack_focus_handle.clone(), on_key },
             layout: &self.inspector,

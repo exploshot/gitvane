@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 
-use gpui::{AnyElement, Div, FontWeight, MouseButton, SharedString, div, px};
+use gpui::{AnyElement, Div, FontWeight, MouseButton, div, px};
 
 use super::common::{ci_word, pill, pull_request_trigger, status_word};
 use super::{StackCards, StackHandler, StackTree};
@@ -13,11 +13,11 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    STACK_TABLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, stack_lane_toggle_id, stack_open_pr_id,
-    stack_table_cell_id, stack_table_row_id,
+    STACK_TABLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, TITLE_ISSUES_ID, stack_lane_toggle_id,
+    stack_open_pr_id, stack_table_cell_id, stack_table_row_id,
 };
 use crate::model::{DisplayRail, StackFold, StackTableRow, StackTrunkRow};
-use crate::molecules::grow_cell;
+use crate::molecules::{TitleLinks, grow_cell, linked_title};
 use crate::theme::{self, ThemeStyle};
 
 fn cell(width_px: f32) -> Div {
@@ -88,19 +88,23 @@ fn fold_toggle(index: usize, fold: &StackFold, on_action: &StackHandler) -> impl
     )
 }
 
-fn layer_cell(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Div {
+fn layer_cell(
+    index: usize,
+    row: &StackTableRow,
+    links: &TitleLinks,
+    on_action: &StackHandler,
+) -> Div {
     grow_cell()
         .flex()
         .items_center()
         .gap_2()
         .children(row.fold.as_ref().map(|fold| fold_toggle(index, fold, on_action)))
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .font_weight(FontWeight::MEDIUM)
-                .child(SharedString::from(row.title.clone())),
-        )
+        .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(linked_title(
+            (TITLE_ISSUES_ID, index),
+            row.title.clone(),
+            &[],
+            Some(links),
+        )))
         .child(meta_text(row.branch.clone()).min_w_0().truncate())
         .children(row.here.then(|| badge(copy::STACK_YOU_ARE_HERE, BadgeTone::Accent)))
         .children(
@@ -149,7 +153,7 @@ fn table_row(
         .child(marked("number", cell(theme::STACK_NUMBER_COLUMN_PX)).child(row.number.clone()))
         .child(marked("lane", lane_cell(lane_px, row.rail.clone(), index)))
         .child(wrapping_columns(
-            marked("layer", layer_cell(index, row, on_action)),
+            marked("layer", layer_cell(index, row, &cards.links, on_action)),
             [
                 marked("pull-request", cell(theme::STACK_PULL_REQUEST_COLUMN_PX))
                     .child(pull_request_cell(index, row, cards, on_action)),

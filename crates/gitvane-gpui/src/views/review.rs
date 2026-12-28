@@ -77,7 +77,7 @@ use crate::model::{
 use crate::model::{NoteAction, announce_review_change, note_markers};
 use crate::molecules::{
     DialogFocus, DraftEditor, DraftEditorExtra, GapAction, HashAction, IssueClick, IssueOpen,
-    TicketLinks, draft_editor, hovercard_host, keyed_hover, preview_runtime_hovercard,
+    TicketLinks, TitleLinks, draft_editor, hovercard_host, keyed_hover, preview_runtime_hovercard,
 };
 use crate::organisms::{AgentMarkers, CardReview, ReviewNotes, ThreadAction, ThreadIntent};
 use crate::organisms::{
@@ -1477,6 +1477,7 @@ impl ReviewView {
         cx: &mut Context<Self>,
     ) {
         self.repository_watch = Some(cx.observe(&repository, |view, repository, cx| {
+            view.model.set_issue_prefixes(repository.read(cx).shared_issue_binding().0);
             if repository
                 .read(cx)
                 .preview_host
@@ -1487,6 +1488,7 @@ impl ReviewView {
             }
             cx.notify();
         }));
+        self.model.set_issue_prefixes(repository.read(cx).shared_issue_binding().0);
         let host = repository.read(cx).preview_host.clone();
         self.preflight_watch =
             Some(cx.subscribe(&host, |view, _, _: &PreviewPreflightRefreshed, cx| {

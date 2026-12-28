@@ -1174,7 +1174,7 @@ impl PullRequestPanel {
     }
 
     fn load_linked_issues(&mut self, row: &PullRequestRowView, cx: &mut Context<Self>) {
-        self.linked_issues = LinkedIssueKeys::of(row);
+        self.linked_issues = LinkedIssueKeys::of(row, &[]);
         let loading = match self.runtime.repositories() {
             Ok(runtime) => runtime.pull_request_issues(ReviewTarget::from_row(row)),
             Err(error) => return self.report_linked_issues_failure(&error, cx),
@@ -1708,6 +1708,7 @@ impl PullRequestPanel {
                     conversation: self.conversation.as_deref(),
                     issues: self.linked_issues.keys_of(row),
                     on_issue: on_issue.as_ref(),
+                    links: None,
                     on_edit_text: on_edit_text.as_ref(),
                     bar: self.bar.view_for(row, false),
                     confirmation: self.bar.confirmation(row),

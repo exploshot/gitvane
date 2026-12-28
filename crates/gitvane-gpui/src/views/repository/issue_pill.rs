@@ -12,8 +12,8 @@ use crate::copy;
 use crate::jobs::{is_live_duplicate, retry_superseded};
 use crate::model::{CardTarget, CardView, PillCardBody, RepositorySubview};
 use crate::molecules::{
-    IssueClick, IssueOpen, SourcePick, SourcePicker, TicketHover, hovercard_host, issue_hovercard,
-    issue_hovercard_loading, keyed_hover,
+    IssueClick, IssueOpen, SourcePick, SourcePicker, TicketHover, TitleLinks, hovercard_host,
+    issue_hovercard, issue_hovercard_loading, keyed_hover,
 };
 use crate::theme;
 use crate::views::CardOpened;
@@ -198,6 +198,12 @@ impl RepositoryView {
         Rc::new(move |keys: &[SharedString], over, pointer, cx: &mut App| {
             entity.update(cx, |view, cx| view.point_ticket(keys, over, pointer, cx));
         })
+    }
+
+    pub(crate) fn title_links(&self, entity: &Entity<Self>) -> TitleLinks {
+        let (prefixes, provider_path) = self.settings.shared_issue_binding();
+        let (_, on_open, on_hover) = self.card_actions(entity);
+        TitleLinks { prefixes, provider_path, on_open, on_hover }
     }
 
     pub(crate) fn issue_card_host(

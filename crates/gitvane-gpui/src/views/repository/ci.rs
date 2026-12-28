@@ -468,7 +468,9 @@ impl RepositoryView {
         let entity = cx.entity();
         let on_action = Self::bind(&entity, Self::ci_action);
         let on_canvas: CanvasHandler = Self::bind(&entity, Self::ci_canvas_action);
+        let links = self.title_links(&cx.entity());
         let props = CiPanel {
+            links: Some(&links),
             model: &self.ci.model,
             canvas: &self.ci.canvas,
             bounds: &self.ci.bounds,

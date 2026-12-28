@@ -576,19 +576,42 @@ mod stack_layers_detail {
         row: PullRequestRowView,
         stack: ReviewStackNav,
         bar: PullRequestBarState,
+        list: bool,
+        opened: Rc<std::cell::RefCell<Vec<String>>>,
+        selected: Rc<std::cell::Cell<usize>>,
     }
 
     impl DetailHost {
         fn new(_: &mut Window, _: &mut Context<Self>) -> Self {
             let row = selected_row();
             let stack = stacked_nav(&row);
-            Self { row, stack, bar: PullRequestBarState::default() }
+            let (bar, opened, selected) = Default::default();
+            Self { row, stack, bar, list: false, opened, selected }
         }
     }
 
     impl Render for DetailHost {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let on_action: RepositoryPullRequestsHandler = Rc::new(|_, _| {});
+            let opened = Rc::clone(&self.opened);
+            let links = gitvane_gpui::molecules::TitleLinks {
+                prefixes: vec!["ABC".to_owned()].into(),
+                provider_path: None,
+                on_open: Rc::new(move |key, _, _, _| opened.borrow_mut().push(key.to_owned())),
+                on_hover: Rc::new(|_, _, _, _| {}),
+            };
+            if self.list {
+                use gitvane_gpui::molecules::{PullRequestRowOptions, pull_request_row};
+                let selected = Rc::clone(&self.selected);
+                let options = PullRequestRowOptions {
+                    title_links: Some(links),
+                    ..PullRequestRowOptions::dashboard(gitvane_gpui::model::PrDensity::Compact)
+                };
+                let row = pull_request_row(&self.row, options, false, move |_, _, _| {
+                    selected.set(selected.get() + 1)
+                });
+                return div().size_full().child(row);
+            }
             div().size_full().child(pull_request_detail(
                 &PullRequestDetail {
                     placement: DetailPlacement::Pane,
@@ -601,6 +624,7 @@ mod stack_layers_detail {
                     conversation: None,
                     issues: &[],
                     on_issue: None,
+                    links: Some(&links),
                     on_edit_text: None,
                     bar: self.bar.view_for(&self.row, true),
                     confirmation: self.bar.confirmation(&self.row),
@@ -608,6 +632,40 @@ mod stack_layers_detail {
                 },
                 &on_action,
             ))
+        }
+    }
+
+    #[test]
+    fn a_bound_key_in_a_title_opens_the_issue_and_not_the_pull_request() {
+        const KEY: &str = "ABC-123";
+        const STEP_PX: f32 = 4.0;
+        for list in [false, true] {
+            let mut cx = TestAppContext::single();
+            cx.update(gpui_component::init);
+            let (host, window) = cx.add_window_view(DetailHost::new);
+            let (opened, selected, row) = host.update(window, |host, cx| {
+                host.list = list;
+                host.row.title = format!("{KEY} {KEY} {KEY}");
+                cx.notify();
+                let row = gitvane_gpui::element_ids::pull_request_row_selector(&host.row.key);
+                (Rc::clone(&host.opened), Rc::clone(&host.selected), row)
+            });
+            support::redraw(window);
+            let lines = match support::bounds(window, row) {
+                Some(row) => vec![f32::from(row.center().y)],
+                None => (0_u8..50).map(|line| f32::from(line) * STEP_PX).collect(),
+            };
+            for y in lines {
+                let mut x = 0.0;
+                while x < 600.0 && opened.borrow().is_empty() {
+                    selected.set(0);
+                    let at = gpui::point(gpui::px(x), gpui::px(y));
+                    window.simulate_click(at, gpui::Modifiers::default());
+                    x += STEP_PX;
+                }
+            }
+            assert_eq!(*opened.borrow(), vec![KEY.to_owned()], "list: {list}");
+            assert_eq!(selected.get(), 0, "list: {list}");
         }
     }
 
@@ -1329,6 +1387,7 @@ impl Render for LinkedLocalHost {
                     scroll: &self.scroll,
                     now_seconds: NOW,
                     offline: self.model.offline(),
+                    links: None,
                 },
                 div(),
                 &handler,

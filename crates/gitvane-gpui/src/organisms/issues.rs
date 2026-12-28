@@ -300,7 +300,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
                     .child(SharedString::from(view.id.clone()))
                     .into_any_element(),
             ),
-            title: SharedString::from(view.summary.clone()),
+            title: SharedString::from(view.summary.clone()).into_any_element(),
             state: Some(state_pill(issue).into_any_element()),
             actions: layout::inline(layout::NORMAL)
                 .child(button(

@@ -10,9 +10,9 @@ use gpui::{
 use super::commit_graph::CardHover;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconName, IconSize, SurfaceVariant, TooltipExt,
-    action_click, action_press, action_press_if, back_action, badge, button, control_button,
-    heading, icon, meta_text, muted_text, press, press_if, scroll_column, scrolled_rows,
-    skeleton_line, surface, text_action, vertical_divider, virtual_list,
+    action_click, action_press, action_press_if, back_action, badge, button, control_button, icon,
+    meta_text, muted_text, press, press_if, scroll_column, scrolled_rows, skeleton_line, surface,
+    text_action, vertical_divider, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -26,7 +26,7 @@ use crate::element_ids::{
     REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_SIGN_IN_RETRY_ID,
     REVIEW_STACK_LINK_ID, REVIEW_TREE_LIST_ID, REVIEW_TREE_SCOPE_CLEAR_ID, REVIEW_TREE_SELECTOR,
     REVIEW_TREE_TOGGLE_ID, REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_MENU_ID,
-    REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
+    REVIEW_VERDICT_PREFIX, TITLE_ISSUES_ID, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
     DraftPhase, DraftRecoveryAction, IssueMenuEntry, PillView, ReviewAvailability, ReviewCheck,
@@ -34,9 +34,9 @@ use crate::model::{
     ReviewVerdict, ThreadListIntent,
 };
 use crate::molecules::{
-    DropdownAlign, IssueOpen, ReviewHeaderControls, changed_file_row, directory_row,
-    disabled_reason, dropdown_host, empty_state, keyed_hover, menu_highlight, menu_row, mode_pill,
-    open_on_arrows, review_header_controls, untitled_panel_header,
+    DropdownAlign, IssueOpen, ReviewHeaderControls, TitleLinks, changed_file_row, directory_row,
+    disabled_reason, dropdown_host, empty_state, keyed_hover, linked_title, menu_highlight,
+    menu_row, mode_pill, open_on_arrows, review_header_controls, untitled_panel_header,
 };
 use crate::organisms::ThreadIntent;
 use crate::organisms::review_side_pane::{ReviewSide, pending_preview, review_side_pane};
@@ -158,6 +158,7 @@ pub struct VerdictControl {
 pub struct ReviewWorkspace<'a> {
     pub header: Option<&'a ReviewHeader>,
     pub title: SharedString,
+    pub links: Option<&'a TitleLinks>,
     pub repository: &'a str,
     pub state: Option<&'a PillView>,
     pub availability: ReviewAvailability,
@@ -541,7 +542,7 @@ fn meta_row(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
 
 fn header(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     review_header(
-        props.title.clone(),
+        linked_title((TITLE_ISSUES_ID, 0_usize), props.title.clone(), &[], props.links),
         action_click(on_action, ReviewAction::Back),
         pills(props, on_action),
         actions(props, on_action),
@@ -550,7 +551,7 @@ fn header(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
 }
 
 pub(super) fn review_header(
-    title: SharedString,
+    title: impl IntoElement,
     on_back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     pills: Div,
     actions: Div,
@@ -570,7 +571,15 @@ pub(super) fn review_header(
             layout::inline(layout::LOOSE)
                 .h(px(theme::REVIEW_HEADER_TITLE_HEIGHT_PX))
                 .child(back_action(REVIEW_BACK_ID, copy::REPO_PR_OPEN, press(on_back)))
-                .child(heading(title).text_base().flex_1().min_w_0().truncate())
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title)
+                        .text_base()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate(),
+                )
                 .child(pills)
                 .child(actions),
         )

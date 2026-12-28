@@ -1,7 +1,7 @@
 use crate::molecules::content_layout as layout;
 
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, SharedString, div, px, rgb};
+use gpui::{Div, FontWeight, div, px, rgb};
 
 use super::common::pull_request_trigger;
 use super::{StackCards, StackHandler, StackMarks};
@@ -12,17 +12,19 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    STACK_CANDIDATE_OVERFLOW_ID, STACK_NEXT_STEPS_SELECTOR, STACK_PREVIEW_COLLAPSES_SELECTOR,
-    STACK_PREVIEW_GRAPH_SELECTOR, STACK_PREVIEW_GRID_SELECTOR, STACK_PREVIEW_SUMMARY_SELECTOR,
-    stack_branch_action_id, stack_branch_id, stack_branch_row_id, stack_candidate_action_id,
-    stack_candidate_chip_id, stack_candidate_id, stack_chip_id, stack_commit_action_id,
-    stack_commit_id,
+    CANDIDATE_TITLE_ISSUES_ID, STACK_CANDIDATE_OVERFLOW_ID, STACK_NEXT_STEPS_SELECTOR,
+    STACK_PREVIEW_COLLAPSES_SELECTOR, STACK_PREVIEW_GRAPH_SELECTOR, STACK_PREVIEW_GRID_SELECTOR,
+    STACK_PREVIEW_SUMMARY_SELECTOR, stack_branch_action_id, stack_branch_id, stack_branch_row_id,
+    stack_candidate_action_id, stack_candidate_chip_id, stack_candidate_id, stack_chip_id,
+    stack_commit_action_id, stack_commit_id,
 };
 use crate::model::{
     StackAction, StackBranchRow, StackCandidateRow, StackOverviewGroup, StackPreviewGraph,
     StackSections, StackTrunkRow,
 };
-use crate::molecules::{agent_slot, identified_branch_chip, section_caption, stack_grid};
+use crate::molecules::{
+    agent_slot, identified_branch_chip, linked_title, section_caption, stack_grid,
+};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 use std::rc::Rc;
@@ -63,7 +65,12 @@ fn candidate_card(
         .bg(rgb(palette.surface_raised))
         .type_primary()
         .children(row.title.clone().map(|title| {
-            div().min_w_0().font_weight(FontWeight::SEMIBOLD).child(SharedString::from(title))
+            div().min_w_0().font_weight(FontWeight::SEMIBOLD).child(linked_title(
+                (CANDIDATE_TITLE_ISSUES_ID, index),
+                title,
+                &[],
+                Some(&cards.links),
+            ))
         }))
         .child(candidate_chain(index, &row.branches))
         .child(

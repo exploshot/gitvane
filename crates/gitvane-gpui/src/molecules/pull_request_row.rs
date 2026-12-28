@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, HighlightStyle, Hsla, Role, SharedString, Stateful,
-    StyledText, Window, div, px, relative, rgb, transparent_black,
+    AnyElement, App, ClickEvent, Div, Hsla, Role, Stateful, Window, div, px, relative, rgb,
+    transparent_black,
 };
 
 use crate::atoms::{
@@ -15,13 +15,13 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    pull_request_author_id, pull_request_ci_id, pull_request_row_id, pull_request_row_selector,
-    pull_request_stack_toggle_id,
+    TITLE_ISSUES_ID, pull_request_author_id, pull_request_ci_id, pull_request_row_id,
+    pull_request_row_selector, pull_request_stack_toggle_id,
 };
 use crate::model::{
     PrDensity, PullRequestRowView, RefRowKind, RowCi, StackKey, StackLeads, TooltipCard, initials,
 };
-use crate::molecules::{label_badges, reviewer_stack};
+use crate::molecules::{TitleLinks, label_badges, linked_title, reviewer_stack};
 use crate::theme::{self, ThemeStyle};
 
 pub fn ci_status(key: &str, ci: &RowCi) -> Stateful<Div> {
@@ -106,6 +106,7 @@ pub struct PullRequestRowOptions {
     pub density: PrDensity,
     pub shows_updated: bool,
     pub title_marks: Vec<Range<usize>>,
+    pub title_links: Option<TitleLinks>,
     pub offline: Vec<String>,
     pub review_pending: bool,
     pub stack: Option<StackDisclosure>,
@@ -120,21 +121,13 @@ impl PullRequestRowOptions {
             density,
             shows_updated: true,
             title_marks: Vec::new(),
+            title_links: None,
             offline: Vec::new(),
             review_pending: false,
             stack: None,
             on_checks: None,
         }
     }
-}
-
-fn title_text(title: &str, marks: &[Range<usize>]) -> StyledText {
-    let highlight = HighlightStyle {
-        background_color: Some(theme::palette().found_bg.rgba().into()),
-        ..HighlightStyle::default()
-    };
-    StyledText::new(SharedString::from(title.to_owned()))
-        .with_highlights(marks.iter().map(|mark| (mark.clone(), highlight)))
 }
 
 fn meta_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<AnyElement> {
@@ -228,7 +221,12 @@ pub fn pull_request_row(
                 .text_color(rgb(palette.text_muted))
                 .child(copy::pr_number(row.number)),
         )
-        .child(layout::flexible().truncate().child(title_text(&row.title, &options.title_marks)))
+        .child(layout::flexible().truncate().child(linked_title(
+            (TITLE_ISSUES_ID, row.number),
+            row.title.clone(),
+            &options.title_marks,
+            options.title_links.as_ref(),
+        )))
         .child(
             div()
                 .flex_none()

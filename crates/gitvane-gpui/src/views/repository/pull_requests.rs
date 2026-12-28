@@ -1251,7 +1251,8 @@ impl RepositoryView {
 
     fn load_linked_issues(&mut self, cx: &mut Context<Self>) {
         let Some(row) = self.repository_pull_requests.selected_row().cloned() else { return };
-        *self.repository_pull_requests.linked_issues_mut() = LinkedIssueKeys::of(&row);
+        *self.repository_pull_requests.linked_issues_mut() =
+            LinkedIssueKeys::of(&row, &self.settings.shared_issue_binding().0);
         let loading = self.runtime.pull_request_issues(ReviewTarget::from_row(&row));
         self.spawn_tracked(
             copy::JOB_LOADING_REVIEW_ISSUES,
@@ -1320,6 +1321,7 @@ impl RepositoryView {
         let model = &self.repository_pull_requests;
         let now_seconds = epoch_seconds(SystemTime::now());
         let handler = self.pull_requests_handler(cx);
+        let links = self.title_links(&cx.entity());
         repository_pull_requests_panel(
             &RepositoryPullRequestsView {
                 repository: self.repository_data(),
@@ -1334,6 +1336,7 @@ impl RepositoryView {
                 scroll: &self.pull_requests_scroll,
                 now_seconds,
                 offline: model.offline(),
+                links: Some(&links),
             },
             repository_pull_request_header(
                 RepositoryHeaderInputs {
@@ -1506,7 +1509,7 @@ impl RepositoryView {
         let model = &self.repository_pull_requests;
         let (preview, comparison) =
             self.preview_host.read(cx).panels(model.selected_row().map(|row| row.number));
-        let (_, on_issue, _) = self.card_actions(&cx.entity());
+        let links = self.title_links(&cx.entity());
         let on_edit_text = model.selected_row().and_then(|row| {
             let target = TextTarget {
                 repository: ReviewTarget::from_row(row).repository().ok()?,
@@ -1527,7 +1530,8 @@ impl RepositoryView {
                     comparison: comparison.as_ref(),
                     conversation: model.conversation(),
                     issues: model.linked_issues().keys_of(row),
-                    on_issue: Some(&on_issue),
+                    on_issue: Some(&links.on_open),
+                    links: Some(&links),
                     on_edit_text: on_edit_text.as_ref(),
                     bar: model.bar().view_for(row, true),
                     confirmation: model.bar().confirmation(row),

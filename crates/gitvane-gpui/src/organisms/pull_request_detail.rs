@@ -15,7 +15,7 @@ use crate::element_ids::{
     REPO_PR_COMMENT_INPUT_ID, REPO_PR_COMMENT_POST_ID, REPO_PR_DESCRIPTION_ID,
     REPO_PR_DETAIL_EMPTY_SELECTOR, REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID, REPO_PR_ISSUES_ID,
     REPO_PR_LABEL_INPUT_ID, REPO_PR_LABEL_REMOVE_PREFIX, REPO_PR_REVIEWER_INPUT_ID,
-    REPO_PR_REVIEWER_REMOVE_PREFIX, REPO_PR_REVIEWER_SUGGESTIONS_ID,
+    REPO_PR_REVIEWER_REMOVE_PREFIX, REPO_PR_REVIEWER_SUGGESTIONS_ID, TITLE_ISSUES_ID,
     repo_pr_reviewer_suggestion_id, verdict_id,
 };
 use crate::model::{
@@ -25,10 +25,10 @@ use crate::model::{
     ReviewTarget, ReviewVerdict, ReviewerView, comment_block, control_block, link_references,
 };
 use crate::molecules::{
-    DetailColumns, DetailHeader, DraftEditor, IssueOpen, PickerChoice, PickerField, assignee_stack,
-    control_button, detail_columns, detail_header, draft_editor, empty_state, issue_key_links,
-    outbox_conflict_row, picker_input, pr_person_row, pr_state_badges, pull_request_action_bar,
-    section_frame,
+    DetailColumns, DetailHeader, DraftEditor, IssueOpen, PickerChoice, PickerField, TitleLinks,
+    assignee_stack, control_button, detail_columns, detail_header, draft_editor, empty_state,
+    issue_key_links, linked_title, outbox_conflict_row, picker_input, pr_person_row,
+    pr_state_badges, pull_request_action_bar, section_frame,
 };
 use crate::organisms::conversation_comment_row;
 use crate::organisms::{
@@ -60,6 +60,7 @@ pub struct PullRequestDetail<'a> {
     pub conversation: Option<&'a [ConversationComment]>,
     pub issues: &'a [SharedString],
     pub on_issue: Option<&'a IssueOpen>,
+    pub links: Option<&'a TitleLinks>,
     pub on_edit_text: Option<&'a SharedClickHandler>,
     pub bar: PullRequestBarView,
     pub confirmation: Option<ManagementConfirmation>,
@@ -471,7 +472,12 @@ pub fn pull_request_detail(
         div()
             .child(detail_header(DetailHeader {
                 key: Some(meta_text(copy::pr_number(row.number)).into_any_element()),
-                title: SharedString::from(row.title.clone()),
+                title: linked_title(
+                    (TITLE_ISSUES_ID, row.number),
+                    row.title.clone(),
+                    &[],
+                    detail.links,
+                ),
                 state: Some(
                     layout::inline(layout::COMPACT)
                         .flex_wrap()

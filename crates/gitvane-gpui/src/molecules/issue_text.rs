@@ -6,7 +6,7 @@ use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ElementId, HighlightStyle, InteractiveText, MouseButton, Pixels, Point,
-    SharedString, StyledText, Window, div, px, rgb,
+    SharedString, StyledText, Window, combine_highlights, div, px, rgb,
 };
 
 use crate::atoms::{TextWrap, TooltipExt, meta_text, press, pressable};
@@ -30,16 +30,23 @@ pub fn issue_click(window: &Window, cx: &App) -> IssueClick {
 pub type IssueOpen = Rc<dyn Fn(&str, IssueClick, Point<Pixels>, &mut App)>;
 pub type IssueHover = Rc<dyn Fn(&str, bool, Point<Pixels>, &mut App)>;
 
-pub fn issue_text(text: impl Into<SharedString>, binding: ReferenceBinding) -> StyledText {
-    let text: SharedString = text.into();
+fn highlighted(text: SharedString, keys: &[Range<usize>], found: &[Range<usize>]) -> StyledText {
     let palette = theme::palette();
     let highlight = HighlightStyle {
         color: Some(rgb(palette.accent).into()),
         background_color: Some(palette.accent_bg.rgba().into()),
         ..HighlightStyle::default()
     };
-    let marks = issue_ranges(&text, binding).map(|range| (range, highlight));
-    StyledText::new(text.clone()).with_highlights(marks)
+    let found_highlight = HighlightStyle {
+        background_color: Some(palette.found_bg.rgba().into()),
+        ..HighlightStyle::default()
+    };
+    let marks = combine_highlights(
+        keys.iter().map(|range| (range.clone(), highlight)),
+        found.iter().map(|range| (range.clone(), found_highlight)),
+    );
+    let marks: Vec<_> = marks.collect();
+    StyledText::new(text).with_highlights(marks)
 }
 
 pub fn issue_key_links(
@@ -108,12 +115,55 @@ pub fn issue_links(
 ) -> InteractiveText {
     let text: SharedString = text.into();
     let (ranges, keys) = keyed(&text, issue_ranges(&text, binding));
+    let styled = highlighted(text, &ranges, &[]);
+    interactive(id.into(), styled, ranges, keys, on_open, on_hover)
+}
+
+#[derive(Clone)]
+pub struct TitleLinks {
+    pub prefixes: Rc<[String]>,
+    pub provider_path: Option<Rc<str>>,
+    pub on_open: IssueOpen,
+    pub on_hover: IssueHover,
+}
+
+pub fn linked_title(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    found: &[Range<usize>],
+    links: Option<&TitleLinks>,
+) -> AnyElement {
+    let text: SharedString = text.into();
+    let Some(links) = links else {
+        return highlighted(text, &[], found).into_any_element();
+    };
+    let binding = ReferenceBinding {
+        prefixes: &links.prefixes,
+        provider_path: links.provider_path.as_deref(),
+    };
+    let (ranges, keys) = keyed(&text, issue_ranges(&text, binding));
+    let styled = highlighted(text, &ranges, found);
+    if ranges.is_empty() {
+        return styled.into_any_element();
+    }
+    let on_open = Rc::clone(&links.on_open);
+    let on_hover = Rc::clone(&links.on_hover);
+    interactive(id.into(), styled, ranges, keys, on_open, on_hover).into_any_element()
+}
+
+fn interactive(
+    id: ElementId,
+    styled: StyledText,
+    ranges: Vec<Range<usize>>,
+    keys: Rc<[SharedString]>,
+    on_open: IssueOpen,
+    on_hover: IssueHover,
+) -> InteractiveText {
     let hover_ranges = ranges.clone();
     let hover_keys = Rc::clone(&keys);
     let hovered = Cell::new(None::<usize>);
-    InteractiveText::new(id, issue_text(text, binding))
-        .on_click(ranges, open_clicked(keys, on_open))
-        .on_hover(move |character, _, window, cx| {
+    InteractiveText::new(id, styled).on_click(ranges, open_clicked(keys, on_open)).on_hover(
+        move |character, _, window, cx| {
             let next =
                 character.and_then(|at| hover_ranges.iter().position(|range| range.contains(&at)));
             let previous = hovered.replace(next);
@@ -129,7 +179,8 @@ pub fn issue_links(
                     on_hover(key, entered, pointer, cx);
                 }
             }
-        })
+        },
+    )
 }
 
 pub type TicketHover = Rc<dyn Fn(&[SharedString], Option<usize>, Point<Pixels>, &mut App)>;

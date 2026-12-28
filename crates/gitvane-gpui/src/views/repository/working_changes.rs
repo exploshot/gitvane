@@ -345,13 +345,14 @@ impl RepositoryView {
             None => self.runtime.mutate_all(path.clone(), operations),
         };
         let (drafts, committed) = (Rc::clone(&self.drafts), action.map(|_| path.clone()));
-        let sent = self.composer.stored_draft();
+        let (message, sent) = (self.composer.message(), self.composer.stored_draft());
+        let committed_message = message.clone();
         let running = async move {
             let outcome = running.await;
             if outcome.is_ok()
                 && let Some(committed) = committed
             {
-                drafts.borrow_mut().note_committed(&committed, sent);
+                drafts.borrow_mut().note_committed(&committed, &committed_message, sent);
             }
             outcome
         };
@@ -394,7 +395,7 @@ impl RepositoryView {
                             push_note(&view.messages, line, None, cx);
                             action = Some(ComposerAction::Commit);
                         }
-                        view.finish_mutation(action, path, cx);
+                        view.finish_mutation(action, &message, path, cx);
                         view.announce_branches_above(before, cx);
                     }
                     Err(error) if is_outcome_unknown(&error) => {
@@ -458,15 +459,16 @@ impl RepositoryView {
     fn finish_mutation(
         &mut self,
         action: Option<ComposerAction>,
+        message: &str,
         path: PathBuf,
         cx: &mut Context<Self>,
     ) {
         match action {
             Some(action) => {
                 if self.shown_path() == path {
-                    self.composer.reset_commit();
+                    self.settle_sent_message(message);
                     self.cancel_commit_suggestion(cx);
-                    self.commit_suggestion.committed();
+                    self.commit_suggestion.committed(message);
                 }
                 self.reload(cx);
                 if self.inspects(&path) {

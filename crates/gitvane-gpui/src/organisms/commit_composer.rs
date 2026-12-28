@@ -89,13 +89,16 @@ fn suggestion_row(state: &CommitSuggestionState, handlers: CommitSuggestionHandl
         .type_primary()
         .line_height(px(theme::COMMIT_SUGGESTION_LINE_HEIGHT_PX))
         .text_color(rgb(theme::palette().text_muted));
-        return row.child(shown).when(state.show_settings_link, |row| {
-            row.child(text_action(
-                COMMIT_SUGGEST_OFF_SETTINGS_ID,
-                copy::COMMIT_SUGGESTION_OFF_SETTINGS,
-                press(move |event, window, cx| on_off_settings(event, window, cx)),
-            ))
-        });
+        return row
+            .child(shown)
+            .when(state.show_settings_link, |row| {
+                row.child(text_action(
+                    COMMIT_SUGGEST_OFF_SETTINGS_ID,
+                    copy::COMMIT_SUGGESTION_OFF_SETTINGS,
+                    press(move |event, window, cx| on_off_settings(event, window, cx)),
+                ))
+            })
+            .when(state.can_bring_back, |row| row.child(bring_back_action(on_bring_back)));
     }
     row.when(!state.has_applied, |row| {
         row.child(button(
@@ -122,13 +125,15 @@ fn suggestion_row(state: &CommitSuggestionState, handlers: CommitSuggestionHandl
             press(move |event, window, cx| on_more_detail(event, window, cx)),
         ))
     })
-    .when(state.can_bring_back, |row| {
-        row.child(text_action(
-            COMMIT_SUGGEST_BRING_BACK_ID,
-            copy::COMMIT_SUGGESTION_BRING_BACK,
-            press(move |event, window, cx| on_bring_back(event, window, cx)),
-        ))
-    })
+    .when(state.can_bring_back, |row| row.child(bring_back_action(on_bring_back)))
+}
+
+fn bring_back_action(on_bring_back: ClickHandler) -> impl IntoElement {
+    text_action(
+        COMMIT_SUGGEST_BRING_BACK_ID,
+        copy::COMMIT_SUGGESTION_BRING_BACK,
+        press(move |event, window, cx| on_bring_back(event, window, cx)),
+    )
 }
 
 fn suggestion_note(note: Option<(SharedString, SharedString)>) -> Div {

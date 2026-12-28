@@ -41,7 +41,9 @@ use gitvane_gpui::runtime::dashboard_startup::open_dashboard_session;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime, RuntimeFuture};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry, capture_component_bindings};
 use gitvane_gpui::theme::{self, TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
-use gitvane_gpui::views::{AlreadyRunning, RecoveryOffer, UpdateRecovery, report_install_outcome};
+use gitvane_gpui::views::{
+    AlreadyRunning, DataFolderNotice, RecoveryOffer, UpdateRecovery, report_install_outcome,
+};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
 use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement, restore_rect};
 use gpui::{
@@ -56,6 +58,7 @@ use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::{APP_IDENTIFIER, open_app_sql_store};
 use workspace_runtime::agent_bus::{BUS_RETENTION_SWEEP_INTERVAL, BusReconcileReport, BusService};
 use workspace_runtime::app_data::app_data_dir;
+use workspace_runtime::data_folder::data_folder_fault;
 use workspace_runtime::descriptor_limit::raise_descriptor_limit;
 use workspace_runtime::interrupt::Signals;
 use workspace_runtime::lfs_files::listen_for_remote_left_files;
@@ -88,6 +91,14 @@ fn startup_profile() -> RecentRepositoryProfile {
 fn fail(stage: &str, error: impl Display) -> ! {
     eprintln!("{WINDOW_TITLE}: {stage}: {error}");
     std::process::exit(EXIT_STARTUP_FAILURE)
+}
+
+fn fail_on_data(data_dir: &Path, stage: &str, error: Error) {
+    let Some(fault) = data_folder_fault(data_dir, &error) else { fail(stage, error) };
+    eprintln!("{WINDOW_TITLE}: {stage}: {error}");
+    let folder = data_dir.to_path_buf();
+    let view = move || DataFolderNotice::new(folder, fault);
+    notice_window(Some(theme::DATA_FOLDER_NOTICE_SIZE_PX), |_| false, view);
 }
 
 fn started_bundle() -> Result<Option<(PathBuf, &'static str)>> {
@@ -131,6 +142,7 @@ fn store_failed(data_dir: PathBuf, error: Error) {
             if let Err(lost) = MacTools.launch(&app) {
                 tracing::error!(%lost, "the previous version could not be started");
             }
+            fail(STAGE_STORE, error)
         }
         Ok(Startup::Continue | Startup::AlreadyStarting) => {
             if matches!(error, Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) {
@@ -139,7 +151,7 @@ fn store_failed(data_dir: PathBuf, error: Error) {
         }
         Err(lost) => tracing::error!(%lost, "the previous version could not be restored"),
     }
-    fail(STAGE_STORE, error)
+    fail_on_data(&data_dir, STAGE_STORE, error)
 }
 
 fn blocked_offer(data_dir: &Path, copied: Option<SystemTime>) -> RecoveryOffer {
@@ -204,7 +216,10 @@ fn main() {
     }
     let clock = StartupClock::start();
     if let Err(error) = gitvane_core::feedback_log::initialize() {
-        fail(STAGE_LOGGING, error);
+        match app_data_dir() {
+            Ok(folder) => return fail_on_data(&folder, STAGE_LOGGING, error),
+            Err(lost) => fail(STAGE_DATA_DIR, lost),
+        }
     }
     let (descriptor_limit_previous, descriptor_failure) = match raise_descriptor_limit() {
         Ok(limit) => {
@@ -296,15 +311,15 @@ fn main() {
     }
     let cache = match store::open_gui_cache_store(&data_dir) {
         Ok(cache) => Arc::new(cache),
-        Err(error) => fail(STAGE_CACHE, error),
+        Err(error) => return fail_on_data(&data_dir, STAGE_CACHE, error),
     };
     if let Err(error) = store.attach_issue_cache(Arc::clone(&cache)) {
-        fail(STAGE_CACHE, error);
+        return fail_on_data(&data_dir, STAGE_CACHE, error);
     }
     let reconcile_failure = store.reconcile_issue_cache().err();
     let settings = match app_settings(&store) {
         Ok(settings) => settings,
-        Err(error) => fail(STAGE_SETTINGS, error),
+        Err(error) => return fail_on_data(&data_dir, STAGE_SETTINGS, error),
     };
     let restored_window = store::get_window_bounds(&store);
     let window_store = Arc::clone(&store);
@@ -330,7 +345,7 @@ fn main() {
         &data_dir,
     ) {
         Ok((session, failure)) => (Arc::new(session), failure),
-        Err(error) => fail(STAGE_SESSION, error),
+        Err(error) => return fail_on_data(&data_dir, STAGE_SESSION, error),
     };
     let environment =
         match ProviderEnvironment::from_store(Arc::clone(&store), SpendCaller::ManualRefresh) {
@@ -342,7 +357,7 @@ fn main() {
         Err(error) => fail(STAGE_BUS, error),
     };
     if let Err(error) = tokio_runtime.block_on(bus.register_gui_human()) {
-        fail(STAGE_BUS, error);
+        return fail_on_data(&data_dir, STAGE_BUS, error);
     }
     let (retention_stop, retention_stopped) = tokio::sync::watch::channel(false);
     let sweeping = bus.clone();

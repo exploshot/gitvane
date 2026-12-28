@@ -682,7 +682,7 @@ impl AppShell {
     fn carry_draft(&self, index: usize, successor: &Path, cx: &mut Context<Self>) {
         let Some(open) = self.tabs.get(index) else { return };
         if let Some(view) = open.view() {
-            view.read(cx).keep_draft();
+            view.update(cx, |view, _| view.keep_draft());
         }
         if let Some(previous) = open.path() {
             self.drafts.borrow_mut().relocate(previous, successor);

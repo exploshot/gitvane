@@ -698,8 +698,11 @@ impl Drop for RepositoryView {
 }
 
 impl RepositoryView {
-    pub(crate) fn keep_draft(&self) {
-        self.drafts.borrow_mut().keep(self.shown_path(), &self.composer);
+    pub(crate) fn keep_draft(&mut self) {
+        let path = self.shown_path();
+        let mut drafts = self.drafts.borrow_mut();
+        drafts.hand_over(&path, &mut self.commit_suggestion);
+        drafts.keep(path, &self.composer);
     }
 
     pub(super) fn pane_style(width: f32) -> StyleRefinement {
@@ -721,6 +724,8 @@ impl RepositoryView {
         if let Some(draft) = drafts.borrow_mut().take(&path) {
             composer = draft;
         }
+        let mut commit_suggestion = CommitSuggestionModel::default();
+        drafts.borrow_mut().take_back(&path, &mut commit_suggestion);
         let preview_host = cx.new(|cx| {
             super::pull_request_preview::PullRequestPreviewHost::new(
                 runtime.clone(),
@@ -887,7 +892,7 @@ impl RepositoryView {
             discard_prompt: None,
             discard_prompt_modal: modal_focus::ModalFocus::new(cx),
             composer,
-            commit_suggestion: CommitSuggestionModel::default(),
+            commit_suggestion,
             commit_suggestion_prepared: None,
             commit_suggestion_cancel: None,
             commit_suggestion_focus: cx.focus_handle(),
@@ -1137,7 +1142,7 @@ impl RepositoryView {
         if !self.draft_kept {
             self.composer = ComposerModel::default();
         }
-        self.commit_suggestion.committed();
+        self.commit_suggestion.reset();
         self.issues.discard_comment_drafts();
     }
 

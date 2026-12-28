@@ -6,6 +6,7 @@ mod check_log_pane;
 mod ci_insights;
 mod conversation;
 mod dashboard;
+mod data_folder_notice;
 mod diff_images;
 mod external_browser;
 mod feedback;
@@ -42,6 +43,7 @@ pub use ci_insights::{
 };
 pub use conversation::spawn_conversation;
 pub use dashboard::{ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView};
+pub use data_folder_notice::DataFolderNotice;
 pub use external_browser::open_external;
 pub use feedback::FeedbackView;
 pub use forge_clone::{ForgeCloneEvent, ForgeCloneView};

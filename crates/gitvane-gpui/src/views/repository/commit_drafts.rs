@@ -78,17 +78,29 @@ impl RepositoryView {
         }
     }
 
-    pub(super) fn forget_committed_message(&mut self, path: &Path, cx: &mut Context<Self>) {
+    pub(super) fn forget_committed_message(
+        &mut self,
+        path: &Path,
+        message: &str,
+        cx: &mut Context<Self>,
+    ) {
         if self.shown_path() == path {
-            return self.composer.reset_commit();
+            self.commit_suggestion.committed(message);
+            return self.settle_sent_message(message);
         }
-        self.drafts.borrow_mut().note_committed(path, None);
+        self.drafts.borrow_mut().note_committed(path, message, None);
         let writing = self.runtime.save_commit_draft(path.to_path_buf(), None);
         self.spawn_restore(writing, cx, |view, outcome, cx| {
             if let Err(error) = outcome {
                 push_failure(&view.messages, copy::COMMIT_DRAFT_FAILED, &error, cx);
             }
         });
+    }
+
+    pub(super) fn settle_sent_message(&mut self, message: &str) {
+        if !self.composer.commit_made(message) {
+            self.draft_saved = None;
+        }
     }
 
     fn draft_is_current(&self) -> bool {

@@ -802,6 +802,7 @@ pub const PR_QUERY_SUGGESTION_AVATAR_PX: f32 = 16.0;
 pub const TOAST_WIDTH_PX: f32 = 384.0;
 pub const SPACE_32_PX: f32 = 32.0;
 pub const NOTICE_SIZE_PX: (f32, f32) = (480.0, 200.0);
+pub const DATA_FOLDER_NOTICE_SIZE_PX: (f32, f32) = (560.0, 300.0);
 pub const TOAST_RIGHT_OFFSET_PX: f32 = 16.0;
 pub const TOAST_STATUS_BAR_GAP_PX: f32 = 16.0;
 pub const MESSAGE_HEADLINE_MAX_LINES: usize = 3;

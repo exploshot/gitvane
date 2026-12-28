@@ -876,8 +876,9 @@ impl RepositoryView {
                     | MutationOperation::AbortNativeRebase { .. }
             )
         });
-        let merges_message = retry_operations.iter().any(|operation| {
-            matches!(operation, MutationOperation::ContinueMerge { message: Some(_), .. })
+        let merge_message = retry_operations.iter().find_map(|operation| match operation {
+            MutationOperation::ContinueMerge { message, .. } => message.clone(),
+            _ => None,
         });
         let (drafts, runtime) = (Rc::clone(&self.drafts), self.runtime.clone());
         let sent = self.composer.stored_draft().filter(|_| retry_path == self.shown_path());
@@ -885,14 +886,15 @@ impl RepositoryView {
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, job, working, cx).await;
-            let merged = merges_message
-                && outcome.as_ref().is_ok_and(|results| {
+            let merged = merge_message.filter(|_| {
+                outcome.as_ref().is_ok_and(|results| {
                     let classified = classify_results(results, request.as_ref());
                     matches!(classified, OperationOutcome::Completed)
-                });
+                })
+            });
             let Some(view) = this.upgrade() else {
-                if merged {
-                    drafts.borrow_mut().note_committed(&retry_path, sent);
+                if let Some(message) = &merged {
+                    drafts.borrow_mut().note_committed(&retry_path, message, sent);
                     if let Err(error) = runtime.save_commit_draft(retry_path, None).await {
                         push_failure(&messages, copy::COMMIT_DRAFT_FAILED, &error, cx);
                     }
@@ -935,8 +937,8 @@ impl RepositoryView {
                     if completed && ends_step {
                         view.step_edit = None;
                     }
-                    if merged {
-                        view.forget_committed_message(&retry_path, cx);
+                    if let Some(message) = &merged {
+                        view.forget_committed_message(&retry_path, message, cx);
                     }
                     view.finish_plan_outcome(outcome, job, discard, ends, integrated, cx);
                     if completed {

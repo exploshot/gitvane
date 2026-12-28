@@ -182,14 +182,21 @@ impl CommitSuggestionModel {
         incoming: Option<Vec<ComposerSnapshot>>,
     ) -> Vec<ComposerSnapshot> {
         let outgoing = std::mem::take(&mut self.typed);
-        self.committed();
+        self.reset();
         if let Some(typed) = incoming {
             self.typed = typed;
         }
         outgoing
     }
 
-    pub fn committed(&mut self) {
+    pub fn committed(&mut self, message: &str) {
+        let mut typed = std::mem::take(&mut self.typed);
+        typed.retain(|typed| typed.message() != message);
+        self.reset();
+        self.typed = typed;
+    }
+
+    pub fn reset(&mut self) {
         self.flow.cancel();
         let flow = self.flow;
         *self = Self { flow, ..Self::default() };

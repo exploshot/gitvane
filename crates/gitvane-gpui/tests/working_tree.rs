@@ -464,7 +464,7 @@ fn a_committed_message_leaves_a_composer_that_still_shows_it() {
     composer.set_active_text("sent".into());
     drafts.note_written(path, false);
     assert!(drafts.unsaved(path));
-    drafts.note_committed(path, composer.stored_draft());
+    drafts.note_committed(path, "sent", composer.stored_draft());
     assert!(!drafts.unsaved(path));
     assert!(drafts.settle_committed(path, &mut composer));
     assert!(!composer.holds_text());

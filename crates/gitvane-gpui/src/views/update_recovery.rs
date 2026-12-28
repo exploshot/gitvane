@@ -38,7 +38,7 @@ impl Render for AlreadyRunning {
     }
 }
 
-fn notice(title: &'static str) -> Div {
+pub(super) fn notice(title: &'static str) -> Div {
     div()
         .size_full()
         .flex()

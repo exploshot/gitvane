@@ -350,6 +350,17 @@ impl ComposerModel {
         self.field = ComposerField::Summary;
     }
 
+    pub fn commit_made(&mut self, message: &str) -> bool {
+        let unchanged = self.message() == message;
+        if unchanged {
+            self.reset_commit();
+        } else {
+            self.amend = false;
+            self.amend_head = None;
+        }
+        unchanged
+    }
+
     fn is_blank(&self) -> bool {
         self.summary.is_empty()
             && self.description.is_empty()
@@ -481,6 +492,17 @@ impl CommitDrafts {
         }
     }
 
+    pub fn hand_over(&mut self, path: &Path, suggestion: &mut CommitSuggestionModel) {
+        let replaced = suggestion.swap_replaced(None);
+        if !replaced.is_empty() {
+            self.replaced.entry(path.to_path_buf()).or_default().extend(replaced);
+        }
+    }
+
+    pub fn take_back(&mut self, path: &Path, suggestion: &mut CommitSuggestionModel) {
+        suggestion.swap_replaced(self.replaced.remove(path));
+    }
+
     pub fn note_written(&mut self, path: &Path, saved: bool) {
         if saved {
             self.unsaved.remove(path);
@@ -493,14 +515,21 @@ impl CommitDrafts {
         self.unsaved.contains(path)
     }
 
-    pub fn note_committed(&mut self, path: &Path, sent: Option<CommitDraft>) {
-        let typed_since =
-            sent.is_some() && self.drafts.get(path).is_some_and(|kept| kept.stored_draft() != sent);
-        if !typed_since {
+    pub fn note_committed(&mut self, path: &Path, message: &str, sent: Option<CommitDraft>) {
+        let typed_since = self.drafts.get(path).is_some_and(|kept| match &sent {
+            Some(_) => kept.stored_draft() != sent,
+            None => kept.holds_text() && kept.message() != message,
+        });
+        if typed_since {
+            self.unsaved.insert(path.to_path_buf());
+        } else {
             self.drafts.remove(path);
             self.unsaved.remove(path);
         }
-        self.replaced.remove(path);
+        if let Some(replaced) = self.replaced.get_mut(path) {
+            replaced.retain(|typed| typed.message() != message);
+        }
+        self.replaced.retain(|_, replaced| !replaced.is_empty());
         if let Some(sent) = sent {
             self.committed.insert(path.to_path_buf(), sent);
         }

@@ -54,6 +54,8 @@ mod context_menu;
 mod core_flow_smoke;
 #[path = "../dashboard_flow.rs"]
 mod dashboard_flow;
+#[path = "../data_folder_notice.rs"]
+mod data_folder_notice;
 #[path = "../dependency_insights.rs"]
 mod dependency_insights;
 #[path = "../diff_context.rs"]

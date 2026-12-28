@@ -4,7 +4,8 @@ use gitvane_core::ai_help::AiHelpRequestDetails;
 use gitvane_core::commit_suggestion::CommitSuggestionBasis;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    AskPhase, AskRun, AskStep, CommitSuggestionModel, CommitSuggestionOutcome, ComposerSnapshot,
+    AskPhase, AskRun, AskStep, CommitDrafts, CommitSuggestionModel, CommitSuggestionOutcome,
+    ComposerModel, ComposerSnapshot,
 };
 use shared_errors::{AiHelpRefusal, CommitSuggestionRefusal, Error, Result};
 use shared_types::account_registry::AccountId;
@@ -92,6 +93,68 @@ fn every_text_the_person_wrote_comes_back_step_by_step() {
 
     assert_eq!(model.bring_back(third), Some(typed("one, edited")));
     assert_eq!(model.bring_back(typed("one, edited")), Some(typed("my draft")));
+}
+
+#[test]
+fn a_commit_keeps_the_replaced_text_it_did_not_contain() {
+    let mut model = CommitSuggestionModel::default();
+    let shown = suggest(&mut model, CommitSuggestionHintKind::New, typed("my draft"), "one");
+    model.committed(&shown.message());
+    assert_eq!(model.bring_back(typed("")), Some(typed("my draft")));
+}
+
+#[test]
+fn a_commit_in_a_worktree_that_is_not_shown_keeps_the_replaced_text() {
+    let (main, linked) = (std::path::Path::new("/repo"), std::path::Path::new("/linked"));
+    let mut drafts = CommitDrafts::default();
+    let mut model = CommitSuggestionModel::default();
+    let mut composer = ComposerModel::default();
+    composer.suggest(suggest(&mut model, CommitSuggestionHintKind::New, typed("my draft"), "one"));
+    drafts.switch(&mut composer, &mut model, main.into(), linked);
+    drafts.note_committed(main, "one", None);
+    assert!(drafts.holds_text_where(|_, _| false));
+    drafts.switch(&mut composer, &mut model, linked.into(), main);
+    assert_eq!(model.bring_back(composer.snapshot()), Some(typed("my draft")));
+}
+
+#[test]
+fn a_commit_keeps_the_text_typed_into_the_composer_while_it_ran() {
+    let mut composer = ComposerModel::default();
+    composer.set_active_text("sent".into());
+    composer.set_active_text("typed while committing".into());
+    assert!(!composer.commit_made("sent"));
+    assert_eq!(composer.summary(), "typed while committing");
+    assert!(composer.commit_made("typed while committing"));
+    assert_eq!(composer.summary(), "");
+}
+
+#[test]
+fn a_text_typed_during_a_commit_in_a_left_worktree_is_unsaved_again() {
+    let path = std::path::Path::new("/repo");
+    let mut drafts = CommitDrafts::default();
+    let mut composer = ComposerModel::default();
+    composer.set_active_text("sent".into());
+    let sent = composer.stored_draft();
+    composer.set_active_text("typed while committing".into());
+    drafts.keep(path.into(), &composer);
+    drafts.note_written(path, true);
+    drafts.note_committed(path, "sent", sent);
+    assert!(drafts.unsaved(path));
+    assert!(drafts.holds_text_where(|_, _| false));
+}
+
+#[test]
+fn a_replaced_text_comes_back_after_its_view_was_closed() {
+    let path = std::path::Path::new("/repo");
+    let mut drafts = CommitDrafts::default();
+    let mut closed = CommitSuggestionModel::default();
+    let shown = suggest(&mut closed, CommitSuggestionHintKind::New, typed("my draft"), "one");
+    drafts.hand_over(path, &mut closed);
+    drafts.hand_over(path, &mut closed);
+    assert!(drafts.holds_text_where(|_, _| false));
+    let mut reopened = CommitSuggestionModel::default();
+    drafts.take_back(path, &mut reopened);
+    assert_eq!(reopened.bring_back(shown), Some(typed("my draft")));
 }
 
 #[test]
@@ -198,7 +261,7 @@ fn a_commit_forgets_the_texts_and_the_run_that_was_under_way() {
     let mut model = CommitSuggestionModel::default();
     suggest(&mut model, CommitSuggestionHintKind::New, typed("my draft"), "one");
     let run = running(&mut model, CommitSuggestionHintKind::Again, &typed("one"));
-    model.committed();
+    model.committed("my draft");
     assert!(!model.can_bring_back());
 
     let (next, _) = model.start(CommitSuggestionHintKind::New, typed(""));

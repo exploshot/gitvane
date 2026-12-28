@@ -44,6 +44,7 @@ pub mod dashboard_session;
 pub mod dashboard_source;
 pub mod dashboard_watch;
 pub mod data_dir;
+pub mod data_folder;
 pub mod database_compatibility;
 pub mod dependency_reads;
 pub mod descriptor_limit;

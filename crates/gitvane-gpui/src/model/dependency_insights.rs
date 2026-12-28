@@ -1083,7 +1083,20 @@ fn explore_view(state: &InventoryState, node: &DependencyNode, facts: &NodeFacts
     view
 }
 
-fn release_timeline(current: &str, facts: &NodeFacts) -> Vec<TimelineEntryView> {
+fn fix_versions<'a>(
+    ecosystem: Ecosystem,
+    card: &'a AdvisoryCardView,
+) -> impl Iterator<Item = &'a String> {
+    card.fixed_in.iter().filter(move |version| {
+        clears_advisory(ecosystem, &card.record, version).is_ok_and(|clears| clears)
+    })
+}
+
+fn release_timeline(
+    ecosystem: Ecosystem,
+    current: &str,
+    facts: &NodeFacts,
+) -> Vec<TimelineEntryView> {
     let neutral = |version: &'static str| (version.to_owned(), BadgeTone::Neutral);
     let tagged = facts
         .latest()
@@ -1091,8 +1104,7 @@ fn release_timeline(current: &str, facts: &NodeFacts) -> Vec<TimelineEntryView> 
         .into_iter()
         .chain(facts.wanted().map(|version| (version, neutral(copy::DEPENDENCY_VERSION_WANTED))))
         .chain(facts.findings.iter().flat_map(|card| {
-            card.fixed_in
-                .iter()
+            fix_versions(ecosystem, card)
                 .filter(|version| compare_versions(version, current) == Compare::Greater)
                 .map(move |version| {
                     (
@@ -1137,18 +1149,12 @@ fn update_name(kind: UpdateKind) -> &'static str {
     }
 }
 
-fn releases_missing(from: &str, to: Option<&str>, facts: &NodeFacts) -> bool {
-    !facts.release.as_ref().is_some_and(|release| {
-        std::iter::once(from).chain(to).all(|version| release.release_days.contains_key(version))
-    })
-}
-
 fn release_changelog(
     from: &str,
     to: Option<&str>,
     ecosystem: Ecosystem,
     facts: &NodeFacts,
-) -> Vec<ChangelogLineView> {
+) -> (Vec<ChangelogLineView>, bool) {
     let reverted = to.is_some_and(|to| compare_versions(to, from).is_lt());
     let (low, high) = match to {
         Some(to) if reverted => (to, Some(from)),
@@ -1167,9 +1173,7 @@ fn release_changelog(
             })
         })
         .filter_map(|card| {
-            let fixed = card
-                .fixed_in
-                .iter()
+            let fixed = fix_versions(ecosystem, card)
                 .filter(|version| within(version))
                 .min_by(|left, right| compare_versions(left, right))?;
             let severity = severity_style(card.band).map(|(label, _)| label);
@@ -1186,6 +1190,9 @@ fn release_changelog(
         .collect();
     versions.sort_by(|left, right| compare_versions(left, right));
     versions.dedup();
+    let undated = std::iter::once(low)
+        .chain(versions.iter().copied())
+        .any(|version| facts.release_day(version).is_none());
     let line = |text, security| ChangelogLineView { text, security };
     let header = to.and_then(|to| {
         let kind = update_name(change_update_kind(from, to)?);
@@ -1216,7 +1223,7 @@ fn release_changelog(
             .join(copy::DEPENDENCY_CHANGELOG_SEPARATOR);
         line(text, !marks.is_empty())
     });
-    header.into_iter().chain(more).chain(releases).collect()
+    (header.into_iter().chain(more).chain(releases).collect(), undated)
 }
 
 const NOT_CHECKED_STATUS: DependencyStatus = short_status(
@@ -1342,6 +1349,16 @@ fn update_status_parts(status: &UpdateStatus, today: i64) -> (DependencyStatus, 
         UpdateStatus::Waived { expires_day } => (
             status_badge(copy::DEPENDENCY_STATUS_WAIVED, BadgeTone::Accent, IconName::EyeOff),
             waived(*expires_day),
+        ),
+        UpdateStatus::Accepted { until_day } => (
+            status_badge(
+                copy::DEPENDENCY_STATUS_RISK_ACCEPTED,
+                BadgeTone::Accent,
+                IconName::EyeOff,
+            ),
+            day_label(*until_day).map_or(StatusNote::None, |date| {
+                StatusNote::Inline(copy::dependency_status_until(&date))
+            }),
         ),
         UpdateStatus::Cooling { days_left } => (
             status_badge(copy::DEPENDENCY_STATUS_COOLING, BadgeTone::Teal, IconName::Clock),
@@ -1695,7 +1712,7 @@ pub struct DependencyInventoryRowView {
     pub advisories: usize,
     pub severity: Option<SeverityBand>,
     pub stay_allowed: bool,
-    pub policy_actions: Option<[String; 3]>,
+    pub policy_actions: Vec<(PolicyKind, String)>,
     pub status: DependencyStatus,
     pub advisories_unchecked: bool,
     pub status_unreported: bool,
@@ -1850,10 +1867,23 @@ fn advisory_link(finding: &AdvisoryFinding) -> Option<AdvisoryLink> {
     Some(AdvisoryLink { address: url.into(), host })
 }
 
-fn policy_actions(state: &InventoryState, current: &str, facts: &NodeFacts) -> Option<[String; 3]> {
-    facts.update().filter(|_| !state.stored)?;
-    let latest = facts.latest()?;
-    Some(POLICY_KINDS.map(|kind| copy::dependency_policy_action(kind, current, latest)))
+fn policy_actions(
+    state: &InventoryState,
+    current: &str,
+    facts: &NodeFacts,
+) -> Vec<(PolicyKind, String)> {
+    let Some(latest) = facts.latest().filter(|_| !state.stored) else {
+        return Vec::new();
+    };
+    let kinds: &[PolicyKind] = match facts.update() {
+        Some(_) => &POLICY_KINDS,
+        None if facts.findings.is_empty() => &[],
+        None => &[PolicyKind::Waiver],
+    };
+    kinds
+        .iter()
+        .map(|&kind| (kind, copy::dependency_policy_action(kind, current, latest)))
+        .collect()
 }
 
 fn inventory_row_view(
@@ -2950,7 +2980,7 @@ impl DependencyInsightsModel {
                 policy_card(index, policy, cap, state.today)
             })
             .collect();
-        let timeline = release_timeline(&node.resolved_version, facts);
+        let timeline = release_timeline(node.identity.ecosystem, &node.resolved_version, facts);
         let current = node.resolved_version.as_str();
         let (from, to) = match self.compared_delta() {
             Some(delta) => (delta.from.as_deref(), Some(current)),
@@ -2961,11 +2991,10 @@ impl DependencyInsightsModel {
                 (Some(current), latest)
             }
         };
-        let changelog = from
-            .iter()
-            .flat_map(|from| release_changelog(from, to, node.identity.ecosystem, facts))
-            .collect();
-        let changelog_incomplete = from.is_some_and(|from| releases_missing(from, to, facts));
+        let (changelog, changelog_incomplete) = match from {
+            Some(from) => release_changelog(from, to, node.identity.ecosystem, facts),
+            None => (Vec::new(), false),
+        };
         let stay_enabled = matches!(facts.update(), Some(UpdateKind::Major));
         let mut manifests: Vec<String> = self
             .inventory

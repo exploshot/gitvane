@@ -15,7 +15,7 @@ use store::{SqlStore, get_dependency_policy_state, update_dependency_policy_stat
 use workspace_runtime::repository_settings::identity;
 
 const UNKNOWN_POLICY: &str = "no dependency policy in that group";
-const WAIVER_DRAFT_REQUIRED: &str = "advisory waivers are saved through their policy";
+const ACCEPTED_ADVISORY_REQUIRED: &str = "an accepted risk names its advisories";
 pub(crate) const MILLIS_PER_DAY: i64 = 86_400_000;
 
 fn head_of(draft: &DependencyPolicyDraft, today: i64) -> DependencyPolicy {
@@ -59,10 +59,14 @@ fn waivers_of(
 }
 
 fn build(draft: &DependencyPolicyDraft, today: i64) -> Result<Vec<DependencyPolicy>> {
-    if draft.kind == PolicyKind::Waiver {
-        return Err(Error::Validation { reason: WAIVER_DRAFT_REQUIRED.to_owned() });
-    }
     let head = head_of(draft, today);
+    if draft.kind == PolicyKind::Waiver {
+        let accepted = waivers_of(draft, &head)?;
+        if accepted.is_empty() {
+            return Err(Error::Validation { reason: ACCEPTED_ADVISORY_REQUIRED.to_owned() });
+        }
+        return Ok(accepted);
+    }
     validate_policy(&head, true, today)?;
     let waivers = waivers_of(draft, &head)?;
     Ok([vec![head], waivers].concat())

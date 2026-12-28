@@ -115,7 +115,7 @@ impl PolicyDraft {
         }
         missing.extend(self.expiry_problem(advisories, today));
         if advisories {
-            if self.waiver_reason.trim().is_empty() {
+            if self.kind != PolicyKind::Waiver && self.waiver_reason.trim().is_empty() {
                 missing.push(copy::DEPENDENCY_POLICY_MISSING_WAIVER_REASON);
             }
             if !self.accepted {
@@ -134,8 +134,12 @@ impl PolicyDraft {
         let advisories = !target.advisories.is_empty();
         let manifest = (self.scope == PolicyScope::Manifest).then(|| target.manifest.to_owned());
         let version = match self.kind {
-            PolicyKind::Stay => target.current,
-            _ => target.latest,
+            PolicyKind::Stay | PolicyKind::Waiver => target.current,
+            PolicyKind::Defer | PolicyKind::Skip => target.latest,
+        };
+        let waiver_reason = match self.kind {
+            PolicyKind::Waiver => &self.reason,
+            _ => &self.waiver_reason,
         };
         DependencyPolicyDraft {
             kind: self.kind,
@@ -152,7 +156,7 @@ impl PolicyDraft {
             set_by: set_by.to_owned(),
             next_version: None,
             waiver: advisories.then(|| DependencyWaiverDraft {
-                reason: self.waiver_reason.trim().to_owned(),
+                reason: waiver_reason.trim().to_owned(),
                 advisories: target.advisories.iter().map(|card| card.id.clone()).collect(),
                 acknowledged: self.accepted,
             }),
@@ -258,7 +262,7 @@ pub struct PackageFactsView {
     pub timeline: Vec<TimelineEntryView>,
     pub changelog: Vec<ChangelogLineView>,
     pub changelog_incomplete: bool,
-    pub actions: Option<[String; 3]>,
+    pub actions: Vec<(PolicyKind, String)>,
     pub stay_enabled: bool,
     pub form: Option<PolicyFormView>,
     pub explore: ExploreView,

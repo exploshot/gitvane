@@ -10,7 +10,7 @@ use shared_types::PolicyKind;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ChipSize, IconButtonKind, IconName, IconSize, action_press,
-    action_press_if, badge, count_badge, hover_reveal, icon_button, icon_sized, meta_text,
+    action_press_if, badge, control, count_badge, hover_reveal, icon_button, icon_sized, meta_text,
     mono_text, named, outline_chip, press, pressable, ring_dot,
 };
 use crate::copy;
@@ -22,7 +22,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     DependencyAction, DependencyColumn, DependencyDeltaRowView, DependencyGroupView,
-    DependencyInventoryRowView, DependencySort, POLICY_KINDS, PackageId, StatusNote, TreeRowView,
+    DependencyInventoryRowView, DependencySort, PackageId, StatusNote, TreeRowView,
 };
 use crate::molecules::{
     DropdownAlign, dependency_status_pills, dropdown_host, fixed_column, graph_row_states,
@@ -206,7 +206,7 @@ fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
 
 fn row_menu(
     key: PackageId,
-    policy_actions: Option<&[String; 3]>,
+    policy_actions: &[(PolicyKind, String)],
     stay_allowed: bool,
     on_action: &ActionHandler<DependencyAction>,
 ) -> AnyElement {
@@ -223,25 +223,18 @@ fn row_menu(
             false,
             action_press(on_action, DependencyAction::CopyPackageUrl(key)),
         ))
-        .children(
-            policy_actions.into_iter().flat_map(|labels| POLICY_KINDS.iter().zip(labels)).map(
-                |(&kind, label)| {
-                    menu_row(
-                        dependencies_part_id(
-                            DEPENDENCIES_PART_MENU_POLICY,
-                            format!("{key}-{kind:?}"),
-                        ),
-                        label.clone(),
-                        false,
-                        action_press_if(
-                            kind != PolicyKind::Stay || stay_allowed,
-                            on_action,
-                            DependencyAction::RowPolicy(key, kind),
-                        ),
-                    )
-                },
-            ),
-        )
+        .children(policy_actions.iter().map(|(kind, label)| {
+            menu_row(
+                dependencies_part_id(DEPENDENCIES_PART_MENU_POLICY, format!("{key}-{kind:?}")),
+                label.clone(),
+                false,
+                action_press_if(
+                    *kind != PolicyKind::Stay || stay_allowed,
+                    on_action,
+                    DependencyAction::RowPolicy(key, *kind),
+                ),
+            )
+        }))
         .into_any_element()
 }
 
@@ -358,9 +351,8 @@ pub fn inventory_row(
             }),
         ),
     );
-    let menu = row
-        .menu_open
-        .then(|| row_menu(key, row.policy_actions.as_ref(), row.stay_allowed, on_action));
+    let menu =
+        row.menu_open.then(|| row_menu(key, &row.policy_actions, row.stay_allowed, on_action));
     hosted_row(
         pressed,
         tree.map_or_else(
@@ -390,8 +382,14 @@ pub fn dependency_table_header(
         .border_b_1()
         .border_color(rgb(palette.border))
         .children(specs.into_iter().map(|spec| {
-            let marker = (!tree_mode && sort.column == Some(spec.column)).then(|| {
-                let name = if sort.ascending { IconName::ChevronUp } else { IconName::ChevronDown };
+            let sorted = (!tree_mode && sort.column == Some(spec.column)).then_some(sort.ascending);
+            let label = if tree_mode && spec.column == DependencyColumn::Manifest {
+                copy::DEPENDENCY_COLUMN_LICENSE
+            } else {
+                spec.label
+            };
+            let marker = sorted.map(|ascending| {
+                let name = if ascending { IconName::ChevronUp } else { IconName::ChevronDown };
                 icon_sized(name, IconSize::Chip, palette.text_faint)
             });
             let cell = column_frame(&spec)
@@ -401,15 +399,13 @@ pub fn dependency_table_header(
                 .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(palette.text_faint))
-                .child(if tree_mode && spec.column == DependencyColumn::Manifest {
-                    copy::DEPENDENCY_COLUMN_LICENSE
-                } else {
-                    spec.label
-                })
+                .child(label)
                 .children(marker);
-            pressable(
+            control(
                 cell,
                 dependencies_part_id(DEPENDENCIES_PART_HEADER, spec.column as usize),
+                Role::Button,
+                copy::dependency_column_name(label, sorted),
                 action_press_if(!tree_mode, on_action, DependencyAction::SortBy(spec.column)),
             )
         }))
@@ -510,8 +506,7 @@ pub fn dependency_delta_row(
         dependencies_row_id(key),
         action_press(on_action, DependencyAction::SelectRow(key)),
     );
-    let menu = row
-        .menu_open
-        .then(|| row_menu(key, row.policy_actions.as_ref(), row.stay_allowed, on_action));
+    let menu =
+        row.menu_open.then(|| row_menu(key, &row.policy_actions, row.stay_allowed, on_action));
     hosted_row(pressed, dependencies_row_id(key), row.name.clone(), row.selected, menu, on_action)
 }

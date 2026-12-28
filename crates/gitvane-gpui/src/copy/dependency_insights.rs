@@ -191,7 +191,7 @@ pub fn dependency_policy_action(
             };
             format!("Stay on {series}")
         }
-        shared_types::PolicyKind::Waiver => DEPENDENCY_POLICY_KIND_WAIVER.to_owned(),
+        shared_types::PolicyKind::Waiver => DEPENDENCY_POLICY_ACCEPT_RISK.to_owned(),
     }
 }
 pub fn dependency_policy_kind_label(kind: shared_types::PolicyKind) -> &'static str {
@@ -226,6 +226,7 @@ pub const DEPENDENCY_POLICY_MISSING_DATE: &str = "a date as YYYY-MM-DD";
 pub const DEPENDENCY_POLICY_MISSING_FUTURE_EXPIRY: &str = "a future expiry";
 pub const DEPENDENCY_POLICY_MISSING_EXPIRY_HORIZON: &str = "an expiry within 3650 days";
 pub const DEPENDENCY_POLICY_KIND_WAIVER: &str = "Waiver";
+pub const DEPENDENCY_POLICY_ACCEPT_RISK: &str = "Accept risk\u{2026}";
 pub const DEPENDENCY_POLICY_WAIVER_CAP_NOTE: &str =
     "Hard maximum 30 days. Recorded as an osv-scanner ignoreUntil entry.";
 pub const DEPENDENCY_POLICY_WAIVER_BOUND: &str =

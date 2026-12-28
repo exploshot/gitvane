@@ -1112,7 +1112,7 @@ fn vulnerable_cooldown_bypassed_row() -> DependencyInventoryRowView {
         advisories: 0,
         severity: None,
         stay_allowed: true,
-        policy_actions: None,
+        policy_actions: Vec::new(),
         status: DependencyStatus {
             text: copy::DEPENDENCY_FILTER_VULNERABLE,
             label: copy::DEPENDENCY_FILTER_VULNERABLE,
@@ -1175,7 +1175,7 @@ fn minimal_package_facts(why: Vec<String>) -> PackageFactsView {
         timeline: Vec::new(),
         changelog: Vec::new(),
         changelog_incomplete: false,
-        actions: None,
+        actions: Vec::new(),
         stay_enabled: false,
         form: None,
         explore: ExploreView::default(),
@@ -1394,7 +1394,7 @@ fn policy_actions_name_the_versions_and_skip_current_packages() {
     };
     let _ = model
         .apply_releases(load.generation, evaluated(UpdateStatus::UpToDate, RiskGroup::MinorBehind));
-    assert_eq!(actions(&model), [None]);
+    assert!(actions(&model)[0].is_empty());
     let ReleaseFetch::Fetched(mut newer) =
         evaluated(UpdateStatus::Outdated { lapsed: None }, RiskGroup::MinorBehind)
     else {
@@ -1402,10 +1402,8 @@ fn policy_actions_name_the_versions_and_skip_current_packages() {
     };
     newer.rows[0].update = Some(UpdateKind::Minor);
     let _ = model.apply_releases(load.generation, ReleaseFetch::Fetched(newer));
-    assert_eq!(
-        actions(&model),
-        [Some(["Defer 2.1.0 for…", "Skip 2.1.0", "Stay on 2.x"].map(str::to_owned))]
-    );
+    let labels: Vec<_> = actions(&model).concat().into_iter().map(|(_, label)| label).collect();
+    assert_eq!(labels, ["Defer 2.1.0 for…", "Skip 2.1.0", "Stay on 2.x"]);
 }
 
 #[test]

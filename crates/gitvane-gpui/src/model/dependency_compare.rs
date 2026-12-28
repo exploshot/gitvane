@@ -5,7 +5,7 @@ use gitvane_core::dependency_policy::{
     RiskGroup, UpdateKind, change_update_kind, compare_versions,
 };
 use shared_types::{
-    AdvisoryIdentifier, DependencyDelta, DependencyIdentity, DependencyInventoryDiff,
+    AdvisoryIdentifier, DependencyDelta, DependencyIdentity, DependencyInventoryDiff, PolicyKind,
 };
 
 use super::dependency_facets::{
@@ -177,7 +177,7 @@ pub struct DependencyDeltaRowView {
     pub fixed: Vec<String>,
     pub selected: bool,
     pub menu_open: bool,
-    pub policy_actions: Option<[String; 3]>,
+    pub policy_actions: Vec<(PolicyKind, String)>,
     pub stay_allowed: bool,
 }
 
@@ -353,7 +353,7 @@ pub fn delta_body(
         fixed: advisory_lines(&entry.delta.fixed),
         selected: selected == Some(key),
         menu_open: menu == Some(key),
-        policy_actions: None,
+        policy_actions: Vec::new(),
         stay_allowed: false,
     };
     let shown = filter.keys(result).len();

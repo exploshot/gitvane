@@ -200,9 +200,9 @@ fn policy_editor(
     if let Some(form) = &facts.form {
         return Some(dependency_policy_form(form, host, on_action).into_any_element());
     }
-    facts.actions.clone().map(|labels| {
+    (!facts.actions.is_empty()).then(|| {
         let stay = facts.stay_enabled;
-        segmented_control(kind_segments(None, stay, labels, host.focus, on_action))
+        segmented_control(kind_segments(None, stay, &facts.actions, host.focus, on_action))
             .into_any_element()
     })
 }

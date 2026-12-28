@@ -38,6 +38,7 @@ pub enum UpdateStatus {
     UpToDate,
     Vulnerable { cooldown_bypassed: bool },
     Waived { expires_day: Option<i64> },
+    Accepted { until_day: i64 },
     Cooling { days_left: Option<i64> },
     Deferred { days_left: Option<i64> },
     Skipped { version: String, expires_day: Option<i64> },
@@ -148,6 +149,7 @@ fn waiver_for<'a>(
 ) -> Option<&'a DependencyPolicy> {
     mine.iter().copied().find(|policy| {
         policy.kind == PolicyKind::Waiver
+            && policy.head_kind != PolicyKind::Waiver
             && policy.advisory.as_deref() == Some(advisory)
             && is_active(policy, today)
     })
@@ -162,13 +164,41 @@ fn applies_to(policy: &DependencyPolicy, input: &StatusInput<'_>) -> bool {
         }
 }
 
+fn accepted_risk(
+    input: &StatusInput<'_>,
+    state: &DependencyPolicyState,
+    today: i64,
+) -> UpdateStatus {
+    let until: Option<Vec<Option<i64>>> = input
+        .advisories
+        .iter()
+        .map(|advisory| {
+            state
+                .policies
+                .iter()
+                .find(|policy| {
+                    policy.head_kind == PolicyKind::Waiver
+                        && policy.version == input.current
+                        && policy.advisory.as_ref() == Some(advisory)
+                        && applies_to(policy, input)
+                        && is_active(policy, today)
+                })
+                .map(|policy| policy.until_day)
+        })
+        .collect();
+    match until.and_then(|days| days.into_iter().flatten().min()) {
+        Some(until_day) => UpdateStatus::Accepted { until_day },
+        None => UpdateStatus::UpToDate,
+    }
+}
+
 pub fn evaluate(
     input: &StatusInput<'_>,
     state: &DependencyPolicyState,
     today: i64,
 ) -> Result<UpdateStatus> {
     if input.current == input.latest {
-        return Ok(UpdateStatus::UpToDate);
+        return Ok(accepted_risk(input, state, today));
     }
     let mine: Vec<&DependencyPolicy> =
         state.policies.iter().filter(|policy| applies_to(policy, input)).collect();
@@ -222,7 +252,8 @@ pub fn risk_group(status: &UpdateStatus, update: Option<UpdateKind>) -> RiskGrou
         UpdateStatus::Deferred { .. }
         | UpdateStatus::Skipped { .. }
         | UpdateStatus::Stayed { .. }
-        | UpdateStatus::Waived { .. } => RiskGroup::DeferredOrSkipped,
+        | UpdateStatus::Waived { .. }
+        | UpdateStatus::Accepted { .. } => RiskGroup::DeferredOrSkipped,
         UpdateStatus::Outdated { .. } if update == Some(UpdateKind::Major) => {
             RiskGroup::MajorBehind
         }

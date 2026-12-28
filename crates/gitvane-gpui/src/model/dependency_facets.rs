@@ -120,6 +120,7 @@ impl StatusFacet {
             UpdateStatus::Cooling { .. } => Self::Cooling,
             UpdateStatus::Deferred { .. } => Self::Deferred,
             UpdateStatus::Waived { .. }
+            | UpdateStatus::Accepted { .. }
             | UpdateStatus::Skipped { .. }
             | UpdateStatus::Stayed { .. } => Self::Skipped,
             UpdateStatus::Outdated { .. } => Self::Outdated,

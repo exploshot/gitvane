@@ -39,20 +39,19 @@ fn scope_label(scope: PolicyScope) -> &'static str {
 pub(super) fn kind_segments(
     selected: Option<PolicyKind>,
     stay_enabled: bool,
-    labels: [String; 3],
+    kinds: &[(PolicyKind, String)],
     focus: FocusWire<'_>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Vec<Segment> {
-    POLICY_KINDS
+    kinds
         .iter()
-        .zip(labels)
         .enumerate()
         .map(|(index, (kind, label))| {
             let enabled = *kind != PolicyKind::Stay || stay_enabled;
             focus_segment(
                 focus,
                 dependency_policy_kind_id(index),
-                label,
+                label.clone(),
                 selected == Some(*kind),
                 action_press_if(enabled, on_action, DependencyAction::OpenPolicyForm(*kind)),
             )
@@ -92,7 +91,7 @@ fn waiver_fieldset(
                 form.advisories.len() - 1,
             )))
         }))
-        .child(
+        .children((form.draft.kind != PolicyKind::Waiver).then(|| {
             policy_input(
                 DEPENDENCY_POLICY_WAIVER_REASON_ID,
                 &form.draft.waiver_reason,
@@ -100,8 +99,8 @@ fn waiver_fieldset(
                 PolicyField::WaiverReason,
                 typed,
             )
-            .multiline(theme::POLICY_REASON_MIN_HEIGHT_PX),
-        )
+            .multiline(theme::POLICY_REASON_MIN_HEIGHT_PX)
+        }))
         .child(
             layout::inline(layout::NORMAL)
                 .child(ring.wrap_static(
@@ -185,13 +184,17 @@ pub fn dependency_policy_form(
         .flex()
         .flex_col()
         .gap_2()
-        .child(segmented_control(kind_segments(
-            Some(draft.kind),
-            form.stay_enabled,
-            POLICY_KINDS.map(|kind| copy::dependency_policy_kind_label(kind).to_owned()),
-            focus,
-            on_action,
-        )))
+        .children((draft.kind != PolicyKind::Waiver).then(|| {
+            let kinds = POLICY_KINDS
+                .map(|kind| (kind, copy::dependency_policy_kind_label(kind).to_owned()));
+            segmented_control(kind_segments(
+                Some(draft.kind),
+                form.stay_enabled,
+                &kinds,
+                focus,
+                on_action,
+            ))
+        }))
         .child(field(
             copy::DEPENDENCY_POLICY_REASON_LABEL,
             policy_input(

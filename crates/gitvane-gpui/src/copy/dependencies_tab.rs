@@ -228,6 +228,20 @@ pub const DEPENDENCY_COLUMN_UPDATE: &str = "Update";
 pub const DEPENDENCY_COLUMN_ADVISORIES: &str = "Advisories";
 pub const DEPENDENCY_COLUMN_STATUS: &str = "Status";
 pub const DEPENDENCY_STATUS_WAIVED: &str = "Waived";
+pub const DEPENDENCY_STATUS_RISK_ACCEPTED: &str = "Risk accepted";
+
+pub fn dependency_status_until(date: &str) -> String {
+    format!("until {date}")
+}
+
+pub fn dependency_column_name(label: &str, ascending: Option<bool>) -> String {
+    match ascending {
+        Some(true) => format!("{label}, sorted ascending"),
+        Some(false) => format!("{label}, sorted descending"),
+        None => format!("Sort by {label}"),
+    }
+}
+
 pub const DEPENDENCY_STATUS_POLICY_FAILED: &str = "Policy check failed";
 pub const DEPENDENCY_STATUS_COOLING: &str = "Cooling";
 pub const DEPENDENCY_STATUS_RELEASE_DATE_UNKNOWN: &str = "release date unknown";

@@ -53,6 +53,7 @@ impl AntigravityAccountDisk {
     pub fn record_sign_in(&self) -> Result<()> {
         let account = self.profile.join(ACCOUNT_DISK_FILE);
         if self.path != account {
+            File::open(&self.path).and_then(|disk| disk.sync_all()).map_err(account_unavailable)?;
             fs::rename(&self.path, &account).map_err(account_unavailable)?;
         }
         create_private_file(&self.profile.join(ACCOUNT_SIGNED_IN_FILE))

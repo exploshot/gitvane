@@ -30,10 +30,10 @@ mod ci_status_icon;
 mod click_support;
 #[path = "../code_notes_model.rs"]
 mod code_notes_model;
-#[path = "../command_palette.rs"]
-mod command_palette;
 #[path = "../command_line_row.rs"]
 mod command_line_row;
+#[path = "../command_palette.rs"]
+mod command_palette;
 #[path = "../commit_composer_layout.rs"]
 mod commit_composer_layout;
 #[path = "../commit_detail.rs"]

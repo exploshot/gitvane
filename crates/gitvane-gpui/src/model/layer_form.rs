@@ -13,21 +13,18 @@ pub enum LayerAction {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum LayerField {
-        Name => (copy::LAYER_NAME, copy::LAYER_NAME_PLACEHOLDER, None),
+        Name => (copy::LAYER_NAME, copy::LAYER_NAME_PLACEHOLDER),
         Packages => (
             copy::LAYER_PACKAGES,
             copy::LAYER_PACKAGES_PLACEHOLDER,
-            Some(copy::LAYER_PACKAGES_HINT),
         ),
         Flake => (
             copy::LAYER_FLAKE,
             copy::LAYER_FLAKE_PLACEHOLDER,
-            Some(copy::LAYER_FLAKE_HINT),
         ),
     }
     label: &'static str = 0;
     placeholder: &'static str = 1;
-    hint: Option<&'static str> = 2;
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

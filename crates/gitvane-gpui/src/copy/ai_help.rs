@@ -7,8 +7,6 @@ use shared_types::ai_help::{
 };
 use shared_types::text_safety::sanitize;
 
-pub const AI_HELP_PAGE_DESCRIPTION: &str = "Where AI help for commit messages, explain and split runs. It is off, and nothing is sent, until you choose a service.";
-
 pub const AI_HELP_FIELD_ADDRESS: &str = "Address";
 pub const AI_HELP_ADDRESS_PLACEHOLDER: &str = "http://localhost:11434/v1";
 pub const AI_HELP_FIELD_SHARED_MODEL: &str = "Model";

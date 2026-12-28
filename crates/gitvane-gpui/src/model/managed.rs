@@ -493,24 +493,24 @@ pub struct ModelLogin {
 struct Tile {
     id: &'static str,
     tool: AccountToolKind,
-    description: &'static str,
+    about: &'static About,
 }
 
 const TILES: [Tile; 3] = [
     Tile {
         id: element_ids::MODEL_TILE_CLAUDE_ID,
         tool: AccountToolKind::ClaudeCode,
-        description: copy::MODEL_CLAUDE_DESCRIPTION,
+        about: &copy::ABOUT_ROW_MODEL_CLAUDE,
     },
     Tile {
         id: element_ids::MODEL_TILE_CODEX_ID,
         tool: AccountToolKind::Codex,
-        description: copy::MODEL_CODEX_DESCRIPTION,
+        about: &copy::ABOUT_ROW_MODEL_CODEX,
     },
     Tile {
         id: element_ids::MODEL_TILE_ANTIGRAVITY_ID,
         tool: AccountToolKind::Antigravity,
-        description: copy::MODEL_ANTIGRAVITY_DESCRIPTION,
+        about: &copy::ABOUT_ROW_MODEL_ANTIGRAVITY,
     },
 ];
 
@@ -628,8 +628,7 @@ fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile
         }
         Some(false) => {
             let (state, actions) = missing_tool(snapshot, tile.tool);
-            let detail = [tile.description, state.as_str()].join(copy::DOT_SEPARATOR);
-            return row(tile.id, name, detail, main_first(actions), &copy::ABOUT_ROW_MODEL_TOOL);
+            return row(tile.id, name, state, main_first(actions), tile.about);
         }
         None => copy::MODEL_CLI_CHECK_FAILED,
     }
@@ -650,8 +649,7 @@ fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile
             (found, std::iter::once(connect).chain(antigravity.then(terms_action)).collect())
         }
     };
-    let detail = [tile.description, state.as_str()].join(copy::DOT_SEPARATOR);
-    row(tile.id, name, detail, main_first(actions), &copy::ABOUT_ROW_MODEL_TOOL)
+    row(tile.id, name, state, main_first(actions), tile.about)
 }
 
 fn main_first(mut actions: Vec<ManagedAction>) -> Vec<ManagedAction> {
@@ -687,7 +685,7 @@ fn key_row(snapshot: &ModelProviderSnapshot) -> ManagedRow {
     row(
         element_ids::MODEL_ADD_KEY_ID,
         copy::MODEL_ADD_TITLE,
-        copy::MODEL_ADD_DESCRIPTION.to_owned(),
+        String::new(),
         main_first(vec![action(label, ManagedCommand::BeginAddModelKey)]),
         &copy::ABOUT_ROW_MODEL_ADD_KEY,
     )
@@ -1068,7 +1066,7 @@ pub fn about_rows(
     rows.push(row(
         copy::STORAGE_REFRESH_ID,
         copy::STORAGE_REFRESH_TITLE,
-        copy::STORAGE_REFRESH_DETAIL,
+        String::new(),
         vec![action(copy::STORAGE_REFRESH, ManagedCommand::RefreshStorage)],
         &copy::ABOUT_ROW_STORAGE_REFRESH,
     ));
@@ -1119,7 +1117,7 @@ pub fn guest_layer_rows(layers: &[GuestLayerStatus]) -> Result<Vec<ManagedRow>> 
     rows.push(row(
         copy::GUEST_LAYER_ALL_ID,
         copy::GUEST_LAYER_ALL_TITLE,
-        copy::GUEST_LAYER_ALL_DETAIL,
+        String::new(),
         vec![
             action(copy::LAYER_REFRESH, ManagedCommand::RefreshGuestLayers),
             action(copy::GUEST_LAYER_PRUNE, ManagedCommand::PruneGuestLayers),

@@ -87,7 +87,7 @@ pub fn model_provider_dialog(
     let lane = form.adding().then(|| {
         explained_select_row(
             MODEL_LANE_ID,
-            RowHeading::new(copy::MODEL_FIELD_LANE, &copy::ABOUT_MODEL_LANE),
+            RowHeading::new(copy::MODEL_FIELD_LANE, form.lane().about()),
             form.lane().label(),
             SelectState { open: form.lane_menu(), enabled: true },
             ModelFormAction::SetLaneMenu,
@@ -108,7 +108,6 @@ pub fn model_provider_dialog(
                     .when(form.adding(), |body| body.min_h(px(theme::MODEL_KEY_FORM_HEIGHT_PX)))
                     .children(lane)
                     .children(form.fields().iter().map(|field| field_row(form, *field, on_action)))
-                    .children(form.help().map(muted_text))
                     .children(form.adding().then(|| concurrency_row(form, on_action))),
             ),
             cancel: button(

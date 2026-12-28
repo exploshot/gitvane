@@ -148,17 +148,17 @@ pub fn managed_row(
         leading: row.provider.map(|provider| provider_icon(provider).into_any_element()),
         ..RowHeading::new(row.title.clone(), row.about)
     };
-    let detail = match &row.hint {
+    let detail = (!detail.is_empty()).then(|| match &row.hint {
         Some(hint) => div()
             .id(SharedString::from(selector.clone()))
             .child(muted_text(detail))
             .hint(hint.clone())
             .into_any_element(),
         None => muted_text(detail).into_any_element(),
-    };
+    });
     let links = (!links.is_empty())
         .then(|| layout::inline(layout::LOOSE).children(links).into_any_element());
-    let details = [Some(detail), links].into_iter().flatten();
+    let details = [detail, links].into_iter().flatten();
     let menu =
         row.menu.then(|| menu_control(row, on_command, busy, open_menu == Some(row.id.as_str())));
     settings_row_frame(selector, heading, details, flat.chain(menu))

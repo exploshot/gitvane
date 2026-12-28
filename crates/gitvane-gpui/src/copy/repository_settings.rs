@@ -1,13 +1,6 @@
 pub const REPO_SETTINGS_TITLE: &str = "Repository settings";
 pub const REPO_SETTINGS_CLOSE: &str = "Back to repository";
 pub const REPO_SETTINGS_NAV_CAPTION: &str = "This repository";
-pub const REPO_SETTINGS_DESCRIPTION_GENERAL: &str =
-    "Where this repository lives and how GitVane treats it.";
-pub const REPO_SETTINGS_DESCRIPTION_INTEGRATIONS: &str =
-    "Issue trackers and provider accounts used by this repository.";
-pub const REPO_SETTINGS_DESCRIPTION_RULES: &str =
-    "What every agent run of this repository is told, and which tools it gets.";
-pub const REPO_SETTINGS_DESCRIPTION_ACCESS: &str = "Whether GitVane may open this repository.";
 pub const REPO_SETTINGS_GROUP_OVERVIEW: &str = "Overview";
 pub const REPO_SETTINGS_GROUP_REMOTES: &str = "Remotes";
 pub const REPO_SETTINGS_GROUP_GRANTS: &str = "Access to this repository";
@@ -16,8 +9,6 @@ pub const REPO_SETTINGS_TAB_INTEGRATIONS: &str = "Integrations";
 pub const REPO_SETTINGS_TAB_RULES: &str = "Rules, skills & MCP";
 pub const REPO_SETTINGS_TAB_ACCESS: &str = "Repository access";
 pub const REPO_SETTINGS_TAB_AGENTS: &str = "Agents";
-pub const REPO_SETTINGS_DESCRIPTION_AGENTS: &str =
-    "Where agents of this repository may run, and what they may do through GitVane.";
 pub const REPO_SETTINGS_GROUP_AGENTS: &str = "Agent runs";
 pub const REPO_SETTINGS_PATH: &str = "Repository path";
 pub const REPO_SETTINGS_BRANCH: &str = "Current branch";
@@ -59,8 +50,6 @@ pub const REPO_SETTINGS_GROUP_ACCESS_ALL: &str = "Repositories with access";
 pub const REPO_SETTINGS_ACCESS_REMOTE: &str =
     "Access to a remote repository is decided on the remote computer.";
 pub const REPO_SETTINGS_GRANT_ELSEWHERE: &str = "This folder is covered by the access below.";
-pub const REPO_SETTINGS_REVOKE_WHERE: &str =
-    "Close this repository, then revoke it under Settings, Repository access.";
 pub const REPO_SETTINGS_GRANT_MISSING: &str = "GitVane has no access to this repository";
 pub const REPO_SETTINGS_AUTHORIZE_PROMPT: &str = "Authorize";
 pub const JOB_AUTHORIZING_GRANT: &str = "Authorizing repository access";

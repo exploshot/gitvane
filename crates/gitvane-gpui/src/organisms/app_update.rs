@@ -66,7 +66,6 @@ pub fn update_settings(state: UpdateSettings, on_action: &ActionHandler<UpdateAc
     let automatic = compact_toggle_row(
         UPDATE_AUTOMATIC_ID.to_owned(),
         copy::UPDATE_AUTOMATIC_LABEL.into(),
-        SharedString::default(),
         &copy::ABOUT_UPDATE_AUTOMATIC,
         switch.into_any_element(),
     );
@@ -78,16 +77,13 @@ pub fn update_settings(state: UpdateSettings, on_action: &ActionHandler<UpdateAc
         UpdateAction::SetChannel,
         on_action,
     );
-    let channel_help = match state.waits_for_stable {
-        true => copy::UPDATE_CHANNEL_WAITS,
-        false => copy::UPDATE_CHANNEL_HELP,
-    };
-    let channel = compact_toggle_row(
+    let waits =
+        state.waits_for_stable.then(|| muted_text(copy::UPDATE_CHANNEL_WAITS).into_any_element());
+    let channel = settings_row_frame(
         UPDATE_CHANNEL_ROW_SELECTOR.to_owned(),
-        copy::UPDATE_CHANNEL_LABEL.into(),
-        channel_help.into(),
-        &copy::ABOUT_UPDATE_CHANNEL,
-        div().flex_none().child(channels).into_any_element(),
+        RowHeading::new(copy::UPDATE_CHANNEL_LABEL, &copy::ABOUT_UPDATE_CHANNEL),
+        waits,
+        [div().flex_none().child(channels).into_any_element()],
     );
     let check = button(
         ButtonKind::Secondary,
@@ -104,7 +100,6 @@ pub fn update_settings(state: UpdateSettings, on_action: &ActionHandler<UpdateAc
     let cli = state.cli_link.map(|link| cli_link_row(link, state.linking, on_action));
     settings_group(
         copy::UPDATE_SECTION,
-        None,
         None,
         [automatic, channel, check_row].into_iter().chain(cli).map(|row| row.into_any_element()),
     )

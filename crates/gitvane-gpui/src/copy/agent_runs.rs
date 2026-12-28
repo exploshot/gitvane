@@ -245,8 +245,8 @@ pub const AGENT_ACCESS_NOT_ALLOWED_LABEL: &str = "Not allowed";
 pub const AGENT_ACCESS_ON_THIS_COMPUTER_LABEL: &str = "On this computer";
 pub const AGENT_ACCESS_IN_MICRO_VM_LABEL: &str = "In a microVM";
 pub const AGENT_ACCESS_ON_THIS_COMPUTER_WARNING: &str = "The agent can do everything you can do.";
-pub const AGENT_ACCESS_IN_MICRO_VM_LINE: &str =
-    "In a small virtual machine, on a copy of the files.";
+pub const AGENT_ACCESS_ASK_TITLE: &str = "Let agents run on this computer?";
+pub const AGENT_ACCESS_ASK_CONFIRM: &str = "Allow";
 pub const AGENT_ACCESS_HOST_TERMINAL_NOTE: &str =
     "An agent running on this computer can reach the built-in terminal.";
 
@@ -306,8 +306,6 @@ pub const AGENT_TOOLS_ABOUT: &[&str] = &[
     "Notes: an agent may add them once you have added one. It changes and removes only those of its own run.",
     "Notes carry the agent's name, members of a linked space see them, and only this computer can remove them.",
 ];
-pub const AGENT_NOTES_HELP: &str =
-    "Lets an agent add notes here; members of a linked space see them.";
 
 pub fn agent_notes_choice(allowed: bool) -> &'static str {
     match allowed {
@@ -316,18 +314,13 @@ pub fn agent_notes_choice(allowed: bool) -> &'static str {
     }
 }
 
-pub fn agent_tool_group(group: ToolGroup) -> (&'static str, &'static str) {
+pub const fn agent_tool_group(group: ToolGroup) -> &'static str {
     match group {
-        ToolGroup::Read => (
-            "Read the repository",
-            "See status, changes and files of the run's own copy, and search it.",
-        ),
-        ToolGroup::Worktree => {
-            ("Change the run's own copy", "Suggest how to resolve a conflict in it.")
-        }
-        ToolGroup::Reviews => ("Reviews", "Draft a suggestion for a review."),
-        ToolGroup::Tickets => ("Tickets", "Suggest links between tickets in a team document."),
-        ToolGroup::Delivery => ("Delivery", "Suggest the commit that is handed over to you."),
+        ToolGroup::Read => "Read the repository",
+        ToolGroup::Worktree => "Change the run's own copy",
+        ToolGroup::Reviews => "Reviews",
+        ToolGroup::Tickets => "Tickets",
+        ToolGroup::Delivery => "Delivery",
     }
 }
 

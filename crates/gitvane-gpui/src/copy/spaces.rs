@@ -10,13 +10,9 @@ use workspace_runtime::space_replica::{PullOutcome, TakenVersion};
 use super::{CANCEL, DETAIL_SEPARATOR};
 use crate::model::{SpaceState, SpaceStep};
 
-pub const SPACE_PAGE_DESCRIPTION: &str = "Share reviews and programmes with your team, \
-    end-to-end encrypted. The relay stores only encrypted data and cannot read it.";
 pub const SPACE_GROUP_DEVICE: &str = "This device";
 pub const SPACE_GROUP_SPACES: &str = "Spaces";
 pub const SPACE_GROUP_ELSEWHERE: &str = "Spaces of your account that this device cannot open";
-pub const SPACE_ELSEWHERE_LINE: &str =
-    "Join it with an admission code from another device, or open it with the recovery code.";
 pub const SPACE_NONE: &str = "This device has no space yet.";
 pub const SPACE_UNAVAILABLE: &str = "Team spaces are not available in this build.";
 pub const SPACE_ACCOUNT_TITLE: &str = "GitVane account";
@@ -47,21 +43,10 @@ pub const SPACE_LINK: &str = "Link to a space";
 pub const SPACE_LINK_OPEN: &str = "Link the open repository to a space";
 pub const SPACE_UNLINK: &str = "Unlink";
 pub const SPACE_ALLOW_GIT: &str = "Publish through Git again";
-pub const SPACE_NOT_LINKED: &str = "Reviews and programmes of this repository stay on this device.";
-pub const SPACE_LINK_NEEDS_SPACE: &str =
-    "Create or join a space in Settings, Team space, to share the reviews of this repository.";
-pub const SPACE_UNLINKED: &str =
-    "This repository was unlinked. Reviews that were shared stay out of Git until you allow it.";
 pub const SPACE_SHARE_PROGRAMMES: &str = "Share programmes";
 pub const SPACE_WITHDRAW_PROGRAMMES: &str = "Stop sharing programmes";
 pub const SPACE_NOTES_ELSEWHERE: &str = "Notes on code are not shared from this repository: \
     another clone with the same history owns them.";
-pub const SPACE_LINKED_ABOUT: &[&str] = &[
-    "A programme is shared with its title, goal, groups, steps and pull request state.",
-    "Reviews means all branch reviews and local pull request reviews.",
-];
-pub const SPACE_LINKED_LINE: &str = "Reviews, programmes and notes on code are shared with every member. If linked before notes existed, link again to share notes.";
-pub const SPACE_LINKED_REVIEWS_LINE: &str = "Reviews and notes on code are shared, programmes are not. If linked before notes existed, link again to share notes.";
 pub const SPACE_PROGRAMMES_HELD: &str = "programmes are not shared yet";
 pub const SPACE_PROGRAMMES_QUESTION: &str = "Members can also see the programmes of the \
     repositories you linked: title, goal, groups, pull request titles and links, steps, \

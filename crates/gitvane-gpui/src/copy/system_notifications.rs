@@ -4,7 +4,7 @@ use shared_errors::NotificationRejection;
 pub const NOTIFICATION_DELIVERY_GROUP: &str = "Delivery";
 pub const NOTIFICATION_DELIVERY_ID: &str = "notification-delivery";
 pub const NOTIFICATION_DELIVERY_TITLE: &str = "System notifications";
-pub const NOTIFICATION_DELIVERY_OFF: &str = "Off. Turn on a kind above to be notified.";
+pub const NOTIFICATION_DELIVERY_OFF: &str = "Off";
 pub const NOTIFICATION_DELIVERY_CHECKING: &str = "Asking the system.";
 pub const NOTIFICATION_DELIVERY_READY: &str = "The system accepts notifications from GitVane.";
 pub const NOTIFICATION_NO_SERVICE: &str =

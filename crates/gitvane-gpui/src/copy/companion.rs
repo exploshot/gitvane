@@ -4,9 +4,8 @@ use shared_types::companion::CompanionCapability;
 
 pub const COMPANION_UNAVAILABLE: &str = "The phone companion is unavailable";
 pub const COMPANION_PAIR_TITLE: &str = "Pair a phone";
-pub const COMPANION_PAIR_LEAD: &str = "Shows a code for the GitVane phone app.";
 pub const COMPANION_PAIR: &str = "Show pairing code";
-pub const COMPANION_SCAN_HINT: &str = "Scan it with the GitVane phone app. It works once.";
+pub const COMPANION_SCAN_HINT: &str = "Scan with the GitVane phone app.";
 pub const COMPANION_CONFIRM_TITLE: &str = "Confirm the new phone";
 pub const COMPANION_CONFIRM_HINT: &str =
     "Confirm only if the phone shows the same fingerprint. Until then it cannot read anything.";
@@ -20,8 +19,7 @@ pub const COMPANION_ACTION_FAILED: &str = "refused";
 pub const COMPANION_LAST_ACTIVE: &str = "Last active";
 pub const COMPANION_NEVER: &str = "never";
 pub const COMPANION_ENDPOINT_TITLE: &str = "This computer";
-pub const COMPANION_ENDPOINT_OFF: &str =
-    "Phones cannot reach it yet. This starts when you pair a phone.";
+pub const COMPANION_ENDPOINT_OFF: &str = "Phones cannot reach it yet.";
 pub const COMPANION_REACH_RELAY: &str =
     "Phones can reach it on the same network and through the relay.";
 pub const COMPANION_REACH_RELAY_DOWN: &str =
@@ -41,8 +39,7 @@ pub const COMPANION_NOT_REGISTERED: &str = "The relay does not have the current 
 pub const COMPANION_LIST_SEPARATOR: &str = "\n";
 pub const COMPANION_PAIRED: &str = "Paired";
 pub const COMPANION_NONE_TITLE: &str = "No phone paired";
-pub const COMPANION_NONE_SENTENCE: &str =
-    "No phone is paired yet. Pair one to follow repositories, agent runs and approvals.";
+pub const COMPANION_NONE_SENTENCE: &str = "No phone is paired yet.";
 pub const COMPANION_GROUP_PHONES: &str = "Paired phones";
 pub const COMPANION_GROUP_ACTIVITY: &str = "Phone activity";
 pub const COMPANION_MANAGE: &str = "Manage";
@@ -52,7 +49,6 @@ pub const COMPANION_REMOVE_TITLE: &str = "Remove this phone?";
 pub const COMPANION_REMOVE_WARNING: &str =
     "The phone is disconnected at once and has to be paired again.";
 pub const COMPANION_REMOVED_ELSEWHERE: &str = "This phone was removed";
-pub const COMPANION_ALWAYS_READS: &str = "A paired phone can always read repositories, pull requests, issues, reviews, agent runs with answers, and approvals.";
 pub const COMPANION_REVIEW: &str = "Review phone";
 pub const COMPANION_REVIEW_HINT: &str = "A phone is waiting to be confirmed.";
 pub const COMPANION_EXPIRED: &str = "This code has expired";
@@ -86,96 +82,32 @@ pub struct Permission {
     pub group: PermissionGroup,
     pub order: u8,
     pub title: &'static str,
-    pub line: &'static str,
 }
 
-const fn permission(
-    group: PermissionGroup,
-    order: u8,
-    title: &'static str,
-    line: &'static str,
-) -> Permission {
-    Permission { group, order, title, line }
+const fn permission(group: PermissionGroup, order: u8, title: &'static str) -> Permission {
+    Permission { group, order, title }
 }
 
 pub const fn companion_permission(capability: CompanionCapability) -> Permission {
     use PermissionGroup::{Agents, Issues, PullRequests, Repository};
     match capability {
-        CompanionCapability::SubmitReviews => permission(
-            PullRequests,
-            0,
-            "Review decisions",
-            "Approve pull requests and request changes.",
-        ),
-        CompanionCapability::WriteReviews => permission(
-            PullRequests,
-            1,
-            "Review comments",
-            "Write, answer and submit review comments.",
-        ),
-        CompanionCapability::ManagePullRequests => permission(
-            PullRequests,
-            2,
-            "Pull request changes",
-            "Rerun checks and change reviewers, labels and draft state.",
-        ),
-        CompanionCapability::MergePullRequests => permission(
-            PullRequests,
-            3,
-            "Merging",
-            "Merge pull requests. Face ID is asked each time.",
-        ),
-        CompanionCapability::ChangeRepository => {
-            permission(Repository, 0, "Local changes", "Stage, commit, stash and switch branches.")
+        CompanionCapability::SubmitReviews => permission(PullRequests, 0, "Review decisions"),
+        CompanionCapability::WriteReviews => permission(PullRequests, 1, "Review comments"),
+        CompanionCapability::ManagePullRequests => {
+            permission(PullRequests, 2, "Pull request changes")
         }
-        CompanionCapability::SyncRepository => permission(
-            Repository,
-            1,
-            "Fetch, pull and push",
-            "Fetch, pull and push the current branch. Never a forced push.",
-        ),
-        CompanionCapability::RewriteRepository => permission(
-            Repository,
-            2,
-            "Delete and rewrite",
-            "Delete, discard, rebase and restack. Face ID each time.",
-        ),
-        CompanionCapability::OverwriteRemote => permission(
-            Repository,
-            3,
-            "Overwrite the remote",
-            "After a rejected push; needs fetch, pull and push too. Face ID each time.",
-        ),
-        CompanionCapability::StartAgents => permission(
-            Agents,
-            5,
-            "Start agents",
-            "Start, pause, resume and stop agent runs and flows. Face ID for each start.",
-        ),
-        CompanionCapability::WriteIssues => {
-            permission(Issues, 0, "Issue changes", "Comment on issues and change their state.")
-        }
-        CompanionCapability::DecideApprovals => {
-            permission(Agents, 0, "Flow approvals", "Approve or reject waiting flows.")
-        }
-        CompanionCapability::DecideToolCalls => permission(
-            Agents,
-            1,
-            "Tool calls",
-            "Allow or deny single tool calls and read their arguments.",
-        ),
-        CompanionCapability::ReadToolOutput => permission(
-            Agents,
-            2,
-            "Tool results",
-            "Read what agent tools returned, file contents included.",
-        ),
-        CompanionCapability::SteerRuns => {
-            permission(Agents, 3, "Instructions", "Send instructions to running agents.")
-        }
-        CompanionCapability::CancelRuns => {
-            permission(Agents, 4, "Cancel runs", "Cancel agent runs.")
-        }
+        CompanionCapability::MergePullRequests => permission(PullRequests, 3, "Merging"),
+        CompanionCapability::ChangeRepository => permission(Repository, 0, "Local changes"),
+        CompanionCapability::SyncRepository => permission(Repository, 1, "Fetch, pull and push"),
+        CompanionCapability::RewriteRepository => permission(Repository, 2, "Delete and rewrite"),
+        CompanionCapability::OverwriteRemote => permission(Repository, 3, "Overwrite the remote"),
+        CompanionCapability::StartAgents => permission(Agents, 5, "Start agents"),
+        CompanionCapability::WriteIssues => permission(Issues, 0, "Issue changes"),
+        CompanionCapability::DecideApprovals => permission(Agents, 0, "Flow approvals"),
+        CompanionCapability::DecideToolCalls => permission(Agents, 1, "Tool calls"),
+        CompanionCapability::ReadToolOutput => permission(Agents, 2, "Tool results"),
+        CompanionCapability::SteerRuns => permission(Agents, 3, "Instructions"),
+        CompanionCapability::CancelRuns => permission(Agents, 4, "Cancel runs"),
     }
 }
 
@@ -217,10 +149,6 @@ pub fn companion_fingerprint_label(fingerprint: &str) -> String {
         .map(|chunk| chunk.iter().collect::<String>())
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-pub fn companion_pair_hint(reach: &str) -> String {
-    format!("{COMPANION_PAIR_LEAD} {reach}")
 }
 
 pub fn companion_expires_in(remaining: Duration) -> String {

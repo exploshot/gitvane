@@ -78,7 +78,6 @@ pub const INSTRUCTION_REMOVE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: "repository-entry-remove-cancel",
     selector: "repository-entry-remove-confirmation",
 };
-pub const SPACE_LINKED_ABOUT_ID: &str = "space-linked-about";
 pub const TRIAGE_KEYS_ID: &str = "triage-keys";
 pub const QUEUE_FOOTER_ID: &str = "queue-footer";
 pub const QUEUE_CONNECT_ID: &str = "queue-connect";

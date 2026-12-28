@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, div, px};
+use gpui::{AnyElement, Div, div, px};
 use shared_types::RepositoryAgentChoice;
 use shared_types::automatic_review::ReviewStrictness;
 
@@ -17,8 +17,7 @@ use crate::element_ids::{
     choice_id,
 };
 use crate::model::{
-    ReviewSettingsAction, ReviewSettingsForm, ReviewSettingsLoad, ReviewSettingsScope,
-    account_name, review_cost_line,
+    ReviewSettingsAction, ReviewSettingsForm, ReviewSettingsLoad, ReviewSettingsScope, account_name,
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
@@ -32,21 +31,13 @@ const STRICTNESS: [ReviewStrictness; 3] =
 fn row(
     id: &'static str,
     label: &'static str,
-    help: impl Into<SharedString>,
     about: &'static copy::About,
     stacked: bool,
     control: impl IntoElement,
 ) -> AnyElement {
     setting_row_frame(
         id.to_owned(),
-        SettingRowMeta {
-            label: label.into(),
-            help: help.into(),
-            about,
-            tag: None,
-            modified: false,
-            stacked,
-        },
+        SettingRowMeta { label: label.into(), about, tag: None, modified: false, stacked },
         control.into_any_element(),
         None,
     )
@@ -174,7 +165,6 @@ pub fn automatic_review_settings_group(
         row(
             AUTOMATIC_REVIEW_DEFAULT_ID,
             copy::REVIEW_USE_DEFAULT,
-            copy::REVIEW_USE_DEFAULT_HELP,
             &copy::ABOUT_REVIEW_USE_DEFAULT,
             false,
             switch(
@@ -190,7 +180,6 @@ pub fn automatic_review_settings_group(
         row(
             AUTOMATIC_REVIEW_FORGET_ID,
             copy::REVIEW_FORGET,
-            copy::REVIEW_FORGET_HELP,
             &copy::ABOUT_REVIEW_HIDDEN_KINDS,
             false,
             text_action(
@@ -204,7 +193,6 @@ pub fn automatic_review_settings_group(
         row(
             AUTOMATIC_REVIEW_REQUESTED_ID,
             copy::REVIEW_PREPARE_REQUESTED,
-            copy::REVIEW_PREPARE_REQUESTED_HELP,
             &copy::ABOUT_REVIEW_REQUESTED,
             false,
             switch(
@@ -218,11 +206,6 @@ pub fn automatic_review_settings_group(
         row(
             AUTOMATIC_REVIEW_OWN_ID,
             copy::REVIEW_CHECK_OWN,
-            format!(
-                "{} {}",
-                copy::REVIEW_CHECK_OWN_HELP,
-                review_cost_line(settings, &load.accounts)
-            ),
             &copy::ABOUT_REVIEW_OWN,
             false,
             switch(
@@ -236,7 +219,6 @@ pub fn automatic_review_settings_group(
         row(
             AUTOMATIC_REVIEW_STRICTNESS_ID,
             copy::REVIEW_STRICTNESS,
-            copy::REVIEW_STRICTNESS_HELP,
             &copy::ABOUT_REVIEW_STRICTNESS,
             false,
             strictness_control(load, on_action),
@@ -244,7 +226,6 @@ pub fn automatic_review_settings_group(
         row(
             AUTOMATIC_REVIEW_ACCOUNT_ID,
             copy::REVIEW_ACCOUNT,
-            copy::REVIEW_ACCOUNT_HELP,
             &copy::ABOUT_REVIEW_ACCOUNT,
             false,
             account_control(form, load, on_action),
@@ -252,7 +233,6 @@ pub fn automatic_review_settings_group(
         row(
             AUTOMATIC_REVIEW_MODEL_ID,
             copy::REVIEW_MODEL,
-            copy::REVIEW_MODEL_HELP,
             &copy::ABOUT_REVIEW_MODEL,
             true,
             model_control(form, load, on_action),
@@ -260,7 +240,6 @@ pub fn automatic_review_settings_group(
         row(
             AUTOMATIC_REVIEW_LIMIT_ID,
             copy::REVIEW_DAILY_LIMIT,
-            copy::REVIEW_DAILY_LIMIT_HELP,
             &copy::ABOUT_REVIEW_DAILY_LIMIT,
             false,
             limit_control(load, on_action),
@@ -274,7 +253,6 @@ pub fn automatic_review_settings_group(
     Some(explained_group(
         copy::REVIEW_SETTINGS_GROUP,
         Some(about.into_any_element()),
-        Some(SharedString::from(copy::REVIEW_SETTINGS_SHARED)),
         None,
         note.into_iter().chain(use_default).chain(rows).chain(forget),
     ))

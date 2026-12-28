@@ -5,10 +5,6 @@ use shared_types::account_registry::{AccountProfile, AccountToolKind, RunSpendin
 pub const MODEL_CLAUDE_NAME: &str = "Claude Code";
 pub const MODEL_CODEX_NAME: &str = "Codex";
 pub const MODEL_ANTIGRAVITY_NAME: &str = "Antigravity";
-pub const MODEL_CLAUDE_DESCRIPTION: &str = "Use your Claude Pro or Max subscription";
-pub const MODEL_CODEX_DESCRIPTION: &str = "Use your ChatGPT subscription";
-pub const MODEL_ANTIGRAVITY_DESCRIPTION: &str =
-    "Use your Google account and its plan; runs only in GitVane's virtual machine";
 pub const MODEL_ANTIGRAVITY_READY: &str = "Antigravity is downloaded";
 pub const MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED: &str = "Not downloaded yet";
 pub const MODEL_ANTIGRAVITY_STARTING: &str = "Starting the sign-in";
@@ -64,7 +60,6 @@ pub const MODEL_REASON_SIGN_IN_FIRST: &str = "Finish the running sign-in first";
 pub const MODEL_ACCOUNTS_TITLE: &str = "Your accounts";
 pub const MODEL_ADD_SECTION: &str = "Add an account";
 pub const MODEL_NO_ACCOUNT: &str = "No account yet. Add one below.";
-pub const MODEL_ADD_DESCRIPTION: &str = "Claude, OpenRouter or another service, paid by its key";
 pub const MODEL_ACTION_CANCEL: &str = "Cancel sign-in";
 pub const MODEL_ACTION_OPEN_SIGN_IN: &str = "Open sign-in page";
 pub const MODEL_ACTION_COPY_INSTALL: &str = "Copy install command";
@@ -154,13 +149,7 @@ pub const MODEL_FIELD_MODEL: &str = "Model";
 pub const MODEL_FIELD_MODEL_PLACEHOLDER: &str = "Model name at the service";
 pub const MODEL_FIELD_LANE: &str = "Connection type";
 pub const MODEL_FIELD_CONCURRENCY: &str = "Max parallel runs";
-pub const MODEL_CLAUDE_KEY_HELP: &str = "Runs Claude Code. Anthropic bills each run to this key. \
-    The key is kept in the system keychain, not in GitVane's settings.";
-pub const MODEL_OPENAI_KEY_HELP: &str = "Runs Codex. OpenAI bills each run to this key. The key \
-    is kept in the system keychain, not in GitVane's settings.";
-pub const MODEL_OPENROUTER_HELP: &str = "Runs Codex with this model. OpenRouter bills each run to this key. Pick a model with tools. The key stays in the system keychain.";
 pub const MODEL_ENDPOINT_HELP: &str = "A public https:// address with the OpenAI Responses API. A model on this computer cannot be reached from a microVM agent.";
-pub const MODEL_REPLACE_HELP: &str = "The new key replaces the stored one in the system keychain.";
 
 pub fn tool_name(tool: AccountToolKind) -> &'static str {
     match tool {

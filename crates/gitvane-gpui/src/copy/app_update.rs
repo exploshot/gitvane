@@ -3,8 +3,6 @@ pub const UPDATE_AUTOMATIC_LABEL: &str = "Check for new versions";
 pub const UPDATE_CHANNEL_LABEL: &str = "Update channel";
 pub const UPDATE_CHANNEL_STABLE: &str = "Stable";
 pub const UPDATE_CHANNEL_BETA: &str = "Beta";
-pub const UPDATE_CHANNEL_HELP: &str =
-    "Stable offers finished versions. Beta also offers pre-releases, always the higher version.";
 pub const UPDATE_CHANNEL_WAITS: &str = "You run a beta. The next stable version is offered when it is \
      newer than this one.";
 pub const UPDATE_CHECK_LABEL: &str = "Release list";

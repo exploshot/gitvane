@@ -418,6 +418,9 @@ SETTING_TEXTS = COPY_SRC + 'about.rs'
 UNEXPLAINED_ROW = re.compile(r'\b(labeled_input|select_row|radio_row|action_row)\(')
 SETTING_BUILDER = re.compile(r'\b(setting_row_frame|settings_row_frame|settings_group|settings_page)\(')
 SETTING_LAYERS = tuple(f'{GPUI_SRC}/{layer}/' for layer in ('organisms', 'views'))
+SETTING_SHAPES = tuple(f'{GPUI_SRC}/{path}.rs' for path in (
+    'molecules/settings_row_frame', 'molecules/settings_group', 'organisms/settings_shell'))
+ROW_SENTENCE = re.compile(r'\b(help|description)\b')
 
 
 def check_explanation_texts(read, listing, allowlist):
@@ -446,6 +449,11 @@ def check_setting_info(read, listing):
         return ['setting info: no settings source found']
     problems = [f'{path}: {match} builds a setting without an info text; use the explained row'
                 for path, text in present.items() for match in UNEXPLAINED_ROW.findall(text)]
+    shapes = [path for path in SETTING_SHAPES if path in listing]
+    if len(shapes) != len(SETTING_SHAPES):
+        problems.append('setting info: a shared settings row source is missing')
+    problems += [f'{path}: a settings row renders no sentence; put it into its info text'
+                 for path in shapes if ROW_SENTENCE.search(read(path))]
     texts = read(SETTING_TEXTS)
     return problems + ([f'{SETTING_TEXTS}: an empty info text'] if '""' in texts else [])
 

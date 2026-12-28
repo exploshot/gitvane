@@ -12,7 +12,6 @@ use gpui_base::v_flex;
 pub struct SettingsPageHeader {
     pub breadcrumb: SharedString,
     pub title: &'static str,
-    pub description: &'static str,
     pub about: Option<&'static About>,
 }
 
@@ -35,7 +34,6 @@ pub fn settings_page(
                 }
                 None => div().child(heading(header.title)),
             })
-            .child(muted_text(header.description))
     });
     v_flex()
         .flex_1()
@@ -46,7 +44,9 @@ pub fn settings_page(
                 .debug_selector(|| SETTINGS_PAGE_HEADER_SELECTOR.to_owned())
                 .flex_shrink_0()
                 .px_4()
-                .pt_4()
+                .py_4()
+                .border_b_1()
+                .border_color(rgb(theme::palette().border))
                 .child(page_width().child(block))
         }))
         .child(

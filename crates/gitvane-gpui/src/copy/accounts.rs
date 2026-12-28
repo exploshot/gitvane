@@ -7,12 +7,6 @@ pub const ACCOUNTS_EMPTY: &str =
     "Connect a GitHub, GitLab or Forgejo account to load repository issues and pull requests.";
 pub const ACCOUNT_MENU: &str = "Account menu";
 pub const ACCOUNT_MANAGE: &str = "Manage accounts";
-pub const ACCOUNT_CARD_DESCRIPTION: &str = "Git hosts you are signed in to. \
-    Sign in or connect a token to browse repositories and pull requests.";
-pub const ACCOUNT_TRACKERS_DESCRIPTION: &str =
-    "Issue trackers such as YouTrack and Jira used to link issues to commits and branches.";
-pub const ACCOUNT_SIGN_IN_HELP: &str = "GitVane opens your browser to authorise this device. \
-    Tokens are saved in the OS keychain.";
 pub const ACCOUNT_TAB_TOKEN: &str = "Access token";
 pub const ACCOUNT_SIGN_IN_GITHUB: &str = "Sign in with GitHub";
 pub const ACCOUNT_SIGN_IN_GITLAB: &str = "Sign in with GitLab";
@@ -21,8 +15,7 @@ pub const ACCOUNT_SIGN_IN_WAITING: &str = "Waiting for your approval…";
 pub const ACCOUNT_SIGN_IN_EXCHANGING: &str = "Finishing sign-in…";
 pub const ACCOUNT_SIGN_IN_CODE: &str = "Enter this code in your browser";
 pub const ACCOUNT_SIGN_IN_COPY_CODE: &str = "Copy code";
-pub const ACCOUNT_SIGN_IN_CODE_HELP: &str =
-    "Your provider asks for this one-time code. GitVane never shows your access token.";
+pub const ACCOUNT_SIGN_IN_CODE_HELP: &str = "Your provider asks for this code.";
 pub const ACCOUNT_SIGN_IN_OPEN_VERIFICATION: &str = "Open verification page";
 pub const ACCOUNT_SIGN_IN_EXPIRES: &str = "Expires in";
 pub const ACCOUNT_SIGN_IN_POLL_FAILED: &str = "Sign-in status could not be read";
@@ -67,10 +60,6 @@ pub const ACCOUNT_API_ORIGIN: &str = "API URL";
 pub const ACCOUNT_WEB_ORIGIN: &str = "Web URL";
 pub const ACCOUNT_TOKEN: &str = "API token";
 pub const ACCOUNT_TOKEN_KIND: &str = "Token type";
-pub const ACCOUNT_TOKEN_HELP: &str = "Use a token with repository read access and permission \
-    to submit reviews. Tokens are saved in the OS keychain.";
-pub const ACCOUNT_FORGEJO_TOKEN_HELP: &str = "Use a token with read:user, write:repository and write:issue. API URL: the web URL plus /api/v1. Tokens stay in the OS keychain.";
-pub const ACCOUNT_TRACKER_TOKEN_HELP: &str = "Tokens are saved in the OS keychain.";
 pub const ACCOUNT_TRACKERS_TITLE: &str = "Issue trackers";
 pub const ACCOUNT_CONNECT_TRACKER: &str = "Connect issue tracker";
 pub const ACCOUNT_TRACKERS_EMPTY: &str = "No issue trackers connected";
@@ -88,8 +77,6 @@ pub const ACCOUNT_LABEL: &str = "Connection name";
 pub const ACCOUNT_LABEL_PLACEHOLDER: &str = "Defaults to the site address";
 pub const ACCOUNT_PREFIXES: &str = "Project key override";
 pub const ACCOUNT_PREFIXES_PLACEHOLDER: &str = "ABC, DEF";
-pub const ACCOUNT_PREFIXES_HINT: &str = "Keys are detected from branch names and commit \
-    subjects. Enter uppercase keys separated by commas to override detection.";
 pub const ACCOUNT_BIND_PREFIXES: &str = "Save override";
 pub const ACCOUNT_CLEAR_PREFIXES: &str = "Clear override";
 pub const ACCOUNT_FORM_INCOMPLETE: &str = "The connection form is incomplete";

@@ -54,8 +54,8 @@ use crate::messages::{
 use crate::model::{
     ConsequenceView, DeliveryState, EngineOutcome, GUEST_IMAGE_LICENCES_URL, LayerForm,
     ManagedCommand, ManagedPage, ManagedRow, ManagedState, ManagementConfirmation, ModelBusy,
-    RepositorySettingsModel, RepositoryTarget, ReviewSettingsForm, SettingsDestination,
-    SettingsModel, SettingsPage, SettingsState, SyntaxKind, SyntaxLanguage,
+    RepositorySettingsModel, RepositoryTarget, ReviewSettingsAction, ReviewSettingsForm,
+    SettingsDestination, SettingsModel, SettingsPage, SettingsState, SyntaxKind, SyntaxLanguage,
     agent_status_loading_rows, agent_status_rows, appearance_draft, category_group, delivery_rows,
     page_group, snapshot_usage_rows,
 };
@@ -164,6 +164,11 @@ pub struct ForgeWizardRequested;
 
 impl EventEmitter<ForgeWizardRequested> for SettingsView {}
 
+enum SwitchOn {
+    OwnReviews,
+    ShareTotals(SettingEdit),
+}
+
 pub struct SettingsRepairAsked;
 
 impl EventEmitter<SettingsRepairAsked> for SettingsView {}
@@ -188,6 +193,7 @@ pub struct SettingsView {
     previewing: Option<theme::AppearanceDraft>,
     hover_owner: Option<&'static str>,
     danger_confirming: bool,
+    asked: Option<SwitchOn>,
     recording: Option<&'static str>,
     syntax_language: SyntaxLanguage,
     syntax_hex: Option<(SyntaxKind, String)>,
@@ -263,6 +269,7 @@ impl SettingsView {
             previewing: None,
             hover_owner: None,
             danger_confirming: false,
+            asked: None,
             recording: None,
             syntax_language: theme::DEFAULT_SYNTAX_LANGUAGE,
             syntax_hex: None,
@@ -420,6 +427,7 @@ impl SettingsView {
 
     fn clear_question(&mut self) {
         self.repair = None;
+        self.asked = None;
         self.accounts.clear_tracker_removal();
         self.engine.clear_revoke();
         self.access.cancel_revoke();
@@ -443,6 +451,7 @@ impl SettingsView {
                 None,
                 Some(ManagedPage::EngineRemotes | ManagedPage::Companion | ManagedPage::AiHelp),
             ) => self.revoke_question(cx),
+            (None, None) => self.switch_question(cx),
             _ => None,
         };
         self.question_focus.follow_inside(question.is_some(), window, cx);
@@ -545,7 +554,6 @@ impl SettingsView {
         self.delivery.map(|state| {
             settings_group(
                 copy::NOTIFICATION_DELIVERY_GROUP,
-                None,
                 None,
                 Self::managed_rows(&delivery_rows(state), &[], &ModelBusy::default(), None, cx),
             )
@@ -1200,6 +1208,43 @@ impl SettingsView {
         )
     }
 
+    fn switch_question(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let text = match self.asked.as_ref()? {
+            SwitchOn::OwnReviews => self.review_defaults.own_check_question()?,
+            SwitchOn::ShareTotals(_) => ManagementConfirmation::share_weekly_totals(
+                copy::setting_copy(SettingId::ShareWeeklyTotals).label,
+            ),
+        };
+        let (confirm_entity, cancel_entity) = (cx.entity(), cx.entity());
+        Some(confirmation_card(
+            &text,
+            &ConsequenceView::none(),
+            Box::new(move |_, _, cx| confirm_entity.update(cx, |view, cx| view.switch_on(cx))),
+            Box::new(move |_, _, cx| cancel_entity.update(cx, |view, cx| view.cancel_question(cx))),
+        ))
+    }
+
+    fn switch_on(&mut self, cx: &mut Context<Self>) {
+        match self.asked.take() {
+            Some(SwitchOn::OwnReviews) => {
+                self.review_default_action(ReviewSettingsAction::CheckOwn(true), cx)
+            }
+            Some(SwitchOn::ShareTotals(edit)) => self.apply_edit(edit, cx),
+            None => {}
+        }
+        cx.notify();
+    }
+
+    fn request_edit(&mut self, edit: SettingEdit, cx: &mut Context<Self>) {
+        let turns_on = matches!(edit.change, SettingChange::Set(SettingValue::Toggle(true)));
+        if turns_on && edit.key == SettingId::ShareWeeklyTotals.key() {
+            self.asked = Some(SwitchOn::ShareTotals(edit));
+            cx.notify();
+        } else {
+            self.apply_edit(edit, cx);
+        }
+    }
+
     fn scope_of(&self, path: &Path) -> Result<Option<SettingScope>> {
         if self.settings_file(SettingScope::Global)? == path {
             return Ok(Some(SettingScope::Global));
@@ -1725,7 +1770,7 @@ impl SettingsView {
         let view = cx.entity();
         let editor = view.clone();
         let edit: ActionHandler<SettingEdit> =
-            Rc::new(move |edit, cx| editor.update(cx, |view, cx| view.apply_edit(edit, cx)));
+            Rc::new(move |edit, cx| editor.update(cx, |view, cx| view.request_edit(edit, cx)));
         let beginner = view.clone();
         let begin: BeginEditHandler =
             Rc::new(move |key, cx| beginner.update(cx, |view, cx| view.begin(key, cx)));
@@ -1852,9 +1897,9 @@ impl SettingsView {
             (ManagedPage::UserLayers, _) => self.layers_section(entries, cx),
             (ManagedPage::ModelProviders, Some(title)) => match state {
                 ManagedState::Loaded(rows) => self.model_provider_groups(rows, cx),
-                _ => settings_group(title, None, None, entries),
+                _ => settings_group(title, None, entries),
             },
-            (_, Some(title)) => settings_group(title, None, None, entries),
+            (_, Some(title)) => settings_group(title, None, entries),
             (_, None) => div().children(entries),
         };
         let updates = self
@@ -1912,7 +1957,6 @@ impl SettingsView {
             });
             settings_group(
                 copy::SETTINGS_GROUP_AGENT_STATUS,
-                None,
                 reopen,
                 Self::managed_rows(&rows, &[], &ModelBusy::default(), None, cx),
             )
@@ -1926,7 +1970,6 @@ impl SettingsView {
         self.snapshot_usage.as_ref().map(|usage| {
             settings_group(
                 copy::SETTINGS_GROUP_OFFLINE_STORAGE,
-                None,
                 None,
                 Self::managed_rows(
                     &snapshot_usage_rows(usage),
@@ -1946,24 +1989,17 @@ impl SettingsView {
         actions: Option<AnyElement>,
     ) -> AnyElement {
         let header = match (self.managed_page(), page.selected) {
-            (Some(managed), _) => Some((
-                page_group(managed),
-                copy::page_label(managed),
-                copy::page_description(managed),
-            )),
-            (None, Some(category)) => Some((
-                category_group(category),
-                copy::category_label(category),
-                copy::category_description(category, self.model.scope()),
-            )),
+            (Some(managed), _) => Some((page_group(managed), copy::page_label(managed))),
+            (None, Some(category)) => {
+                Some((category_group(category), copy::category_label(category)))
+            }
             (None, None) => None,
         };
         settings_page(
-            header.map(|(group, title, description)| SettingsPageHeader {
+            header.map(|(group, title)| SettingsPageHeader {
                 breadcrumb: copy::breadcrumb(copy::SETTINGS_TITLE, copy::group_label(group), title)
                     .into(),
                 title,
-                description,
                 about: self.managed_page().map(copy::page_about),
             }),
             body,
@@ -2034,7 +2070,6 @@ impl SettingsView {
                 let signing = (!page.signing.is_empty()).then(|| {
                     settings_group(
                         copy::SETTINGS_GROUP_SIGNING,
-                        None,
                         None,
                         page.signing
                             .iter()

@@ -13,6 +13,7 @@ use shared_types::settings_schema::SettingScope;
 
 use super::{SettingsView, report_row_failures, report_to};
 use crate::atoms::ActionHandler;
+use crate::atoms::muted_text;
 use crate::copy;
 use crate::element_ids;
 use crate::jobs::JobOutcome;
@@ -98,7 +99,9 @@ impl SettingsView {
             rows.iter().partition(|row| row.id == element_ids::MODEL_CAPACITY_ID);
         let (offers, accounts): (Vec<_>, Vec<_>) =
             rows.into_iter().partition(|row| element_ids::MODEL_OFFER_IDS.contains(&&*row.id));
-        let line = summary.first().map(|row| SharedString::from(row.title.clone()));
+        let line = summary
+            .first()
+            .map(|row| muted_text(SharedString::from(row.title.clone())).into_any_element());
         let on_command = Self::command_handler(cx);
         let render = |row: &ManagedRow| {
             managed_row(row, &on_command, &self.models.busy, self.models.menu()).into_any_element()
@@ -106,8 +109,8 @@ impl SettingsView {
         let accounts: Vec<AnyElement> = accounts.into_iter().map(render).collect();
         let offers: Vec<AnyElement> = offers.into_iter().map(render).collect();
         settings_groups([
-            settings_group(copy::MODEL_ACCOUNTS_TITLE, line, None, accounts).into_any_element(),
-            settings_group(copy::MODEL_ADD_SECTION, None, None, offers).into_any_element(),
+            settings_group(copy::MODEL_ACCOUNTS_TITLE, line, accounts).into_any_element(),
+            settings_group(copy::MODEL_ADD_SECTION, None, offers).into_any_element(),
         ])
     }
 

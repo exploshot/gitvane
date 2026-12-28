@@ -105,7 +105,7 @@ fn pairing_row(
         Some(PairingStage::Confirm(_)) => {
             (copy::COMPANION_REVIEW_HINT.to_owned(), copy::COMPANION_REVIEW)
         }
-        _ => (copy::companion_pair_hint(companion_reach_hint(endpoint)), copy::COMPANION_PAIR),
+        _ => (companion_reach_hint(endpoint).to_owned(), copy::COMPANION_PAIR),
     };
     row(PAIR_ROW_ID, title, hint, vec![action(label, command)], &copy::ABOUT_ROW_PAIR_PHONE)
 }

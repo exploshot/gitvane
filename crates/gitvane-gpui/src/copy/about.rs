@@ -4,7 +4,8 @@ use workspace_runtime::signing_rows::SigningKey;
 use workspace_runtime::tool_permissions::ToolGroup;
 
 use crate::model::{
-    AccountField, AiHelpFormField, LayerField, ManagedCommand, ManagedPage, ModelField,
+    AccountField, AiHelpFormField, IntegrationKind, LayerField, ManagedCommand, ManagedPage,
+    ModelField,
 };
 
 pub type About = [&'static str; 3];
@@ -22,7 +23,8 @@ const ASK_TOOL: &str =
 const TOOL_CHANGE: &str =
     "A change counts for new runs; running agents lose the tools until they start again.";
 const AFTER_SAVE: &str = "It applies to the next request after saving.";
-const QUIET: &str = "Off stays quiet.";
+const QUIET: &str =
+    "Off stays quiet. Notices arrive only while the GitVane window is not in front.";
 const PHONE_CHANGE: &str = "On lets this phone do it; off takes it away.";
 const PHONE_DEFAULT: &str = "Off for a newly paired phone.";
 const PRESELECTED: &str = "The preselected choice is the default.";
@@ -43,13 +45,23 @@ pub const ABOUT_ROW_TRACKER: About = [
     "Disconnect removes it and stops ticket links and cards from it.",
     "No tracker is connected until you connect one.",
 ];
-pub const ABOUT_ROW_MODEL_TOOL: About = [
-    "A provider's command line tool that agents can run with your subscription.",
+pub const ABOUT_ROW_MODEL_CLAUDE: About = [
+    "Agents run Claude Code with your Claude Pro or Max subscription.",
+    "Connecting signs an account in, so agents can use it.",
+    "No account is connected until you connect one.",
+];
+pub const ABOUT_ROW_MODEL_CODEX: About = [
+    "Agents run Codex with your ChatGPT subscription.",
+    "Connecting signs an account in, so agents can use it.",
+    "No account is connected until you connect one.",
+];
+pub const ABOUT_ROW_MODEL_ANTIGRAVITY: About = [
+    "Agents run Antigravity with your Google account and its plan, only in a microVM.",
     "Connecting signs an account in, so agents can use it.",
     "No account is connected until you connect one.",
 ];
 pub const ABOUT_ROW_MODEL_ADD_KEY: About = [
-    "Adds a model service that you pay by its API key.",
+    "Adds Claude, OpenRouter or another model service that you pay by its API key.",
     "The key is stored on this computer and agents can then run with it.",
     "No key is stored until you add one.",
 ];
@@ -108,7 +120,7 @@ pub const ABOUT_ROW_GUEST_LAYER: About = [
     "It is not downloaded until you fetch it.",
 ];
 pub const ABOUT_ROW_GUEST_ALL: About = [
-    "Actions for all parts of the guest image.",
+    "Actions for all layers of the guest image.",
     "Refresh reads their state, Free unused cache deletes cached data and Remove all deletes every part.",
     NO_DEFAULT,
 ];
@@ -126,8 +138,13 @@ pub const ABOUT_ROW_AGENT_MCP: About =
     ["The address agents use to reach GitVane tools.", "It is offered while the app runs.", SHOWN];
 pub const ABOUT_ROW_DELIVERY: About = [
     "Whether your system lets GitVane show notifications.",
-    "Change it in the settings of your system.",
+    "Change it in your system settings. Notices arrive only while the GitVane window is not in front.",
     SHOWN,
+];
+pub const ABOUT_PHONE_READS: About = [
+    "A paired phone can always read repositories, pull requests, issues, reviews, agent runs with answers, and approvals.",
+    "The switches below allow more than reading.",
+    "A newly paired phone can only read.",
 ];
 pub const ABOUT_ROW_PHONE: About = [
     "A phone paired with this computer.",
@@ -135,8 +152,8 @@ pub const ABOUT_ROW_PHONE: About = [
     "A newly paired phone can only read.",
 ];
 pub const ABOUT_ROW_PAIR_PHONE: About = [
-    "Pairs a phone with this computer.",
-    "You compare a code on both sides before the phone gets access.",
+    "Shows a code for the GitVane phone app to pair a phone with this computer.",
+    "You compare a code on both sides before the phone gets access. A pairing code works once.",
     "No phone is paired until you pair one.",
 ];
 pub const ABOUT_ROW_PHONE_ADDRESSES: About = [
@@ -153,7 +170,7 @@ pub const ABOUT_ROW_PHONE_RELAY: About = [
 ];
 pub const ABOUT_ROW_PHONE_ENDPOINT: About = [
     "How phones can reach this computer.",
-    "Details shows the fingerprint, addresses and relay.",
+    "Details shows the fingerprint, addresses and relay. Listening starts when you pair a phone.",
     SHOWN,
 ];
 pub const ABOUT_ROW_PHONE_ACTION: About = [
@@ -249,9 +266,29 @@ pub const ABOUT_ROW_SPACE_ELSEWHERE: About = [
     "Join it with a code or open it with the recovery code.",
     NO_DEFAULT,
 ];
-pub const ABOUT_ROW_SPACE_LINK: About = [
-    "Connects this repository with a team space.",
-    "A linked repository shares reviews and notes with every member of the space.",
+pub const ABOUT_SPACE_LINKED: About = [
+    "Reviews, programmes and notes on code are shared with every member of the space.",
+    "A programme is shared with its title, goal, groups, steps and pull request state; reviews are all branch and local pull request reviews.",
+    "If linked before notes existed, link again to share notes.",
+];
+pub const ABOUT_SPACE_LINKED_REVIEWS: About = [
+    "Reviews and notes on code are shared with every member of the space, programmes are not.",
+    "Reviews are all branch reviews and local pull request reviews.",
+    "If linked before notes existed, link again to share notes.",
+];
+pub const ABOUT_SPACE_UNLINKED: About = [
+    "This repository was unlinked.",
+    "Reviews that were shared stay out of Git until you allow it.",
+    "Link it again to share with a team space.",
+];
+pub const ABOUT_SPACE_NOT_LINKED: About = [
+    "Connects this repository with a team space, which shares reviews and notes with every member.",
+    "Until then, reviews and programmes of this repository stay on this device.",
+    "A repository is not linked until you link it.",
+];
+pub const ABOUT_SPACE_NEEDS_SPACE: About = [
+    "Connects this repository with a team space, which shares its reviews.",
+    "Create or join a space in Settings, Team space, first.",
     "A repository is not linked until you link it.",
 ];
 pub const ABOUT_MENU_ENABLE: About = [
@@ -341,7 +378,7 @@ pub const ABOUT_REPOSITORY_TRACKER: About = [
 ];
 pub const ABOUT_REPOSITORY_ACCESS: About = [
     "GitVane may only open folders you chose in the system folder picker.",
-    "Revoke takes access back. Choose the folder again, then retry from its tab.",
+    "Revoke under Settings, Repository access, with the repository closed. Choose the folder again to restore it.",
     "Access never expires by itself.",
 ];
 pub const ABOUT_REPOSITORY_ACCESS_FOLDER: About = [
@@ -375,14 +412,14 @@ pub const ABOUT_REVIEW_USE_DEFAULT: About = [
     ON,
 ];
 pub const ABOUT_REVIEW_REQUESTED: About = [
-    "Prepares private notes when someone asks you to review a pull request.",
-    "On starts agent runs with your model account; drafts are left out.",
-    OFF,
+    "Prepares private notes when someone asks you to review a pull request; drafts are left out.",
+    "The agent reads every file of the repository and sends what it reads to the account's service.",
+    "Reviews per day and the account's limits cap the runs. Off by default.",
 ];
 pub const ABOUT_REVIEW_OWN: About = [
-    "Prepares private notes on your own pull requests after opening and after each push.",
-    "On starts agent runs with your model account, drafts included.",
-    OFF,
+    "Prepares private notes on your own pull requests, drafts included, after opening and each push.",
+    "The agent reads every file of the repository and sends what it reads to the account's service.",
+    "Reviews per day and the account's limits cap the runs. Off by default.",
 ];
 pub const ABOUT_REVIEW_STRICTNESS: About = [
     "What is worth a note.",
@@ -396,7 +433,7 @@ pub const ABOUT_REVIEW_ACCOUNT: About = [
 ];
 pub const ABOUT_REVIEW_MODEL: About = [
     "The model used for prepared reviews.",
-    "Press Return to save a change.",
+    "A change counts for reviews prepared afterwards.",
     "Empty by default, which uses the model of the account.",
 ];
 pub const ABOUT_REVIEW_DAILY_LIMIT: About = [
@@ -440,7 +477,7 @@ pub const ABOUT_DANGER_RESET: About = [
     "It asks before it does so.",
 ];
 pub const ABOUT_ACCOUNT_SCOPE: About = [
-    "How much access a sign-in asks the provider for.",
+    "How much access a sign-in asks the provider for. GitVane opens your browser and keeps the token in the system keychain.",
     "Less access limits what GitVane can do for you.",
     PRESELECTED,
 ];
@@ -468,13 +505,36 @@ pub const ABOUT_AI_ASSIGNMENT: About = [
     "Per function shows one model field for each.",
     "The default is one shared model.",
 ];
-pub const ABOUT_MODEL_LANE: About = ["The kind of model account you add.", FOLLOWS, PRESELECTED];
+pub const ABOUT_MODEL_LANE_CLAUDE: About = [
+    "Runs Claude Code.",
+    "Anthropic bills each run to this key.",
+    "The key is kept in the system keychain, not in GitVane's settings.",
+];
+pub const ABOUT_MODEL_LANE_OPENROUTER: About = [
+    "Runs Codex with a model you name; pick a model with tools.",
+    "OpenRouter bills each run to this key.",
+    "The key stays in the system keychain.",
+];
+pub const ABOUT_MODEL_LANE_COMPATIBLE: About = [
+    "Runs Codex against your own service address.",
+    super::MODEL_ENDPOINT_HELP,
+    "The key stays in the system keychain.",
+];
+pub const ABOUT_MODEL_LANE_OPENAI: About = [
+    "Runs Codex.",
+    "OpenAI bills each run to this key.",
+    "The key is kept in the system keychain, not in GitVane's settings.",
+];
 pub const ABOUT_MODEL_CONCURRENCY: About = [
     "How many runs may use this account at the same time.",
     "Further runs wait or take another account.",
     "The preset number is the default.",
 ];
-pub const ABOUT_LAYER_SOURCE: About = ["What a new layer is built from.", FOLLOWS, PRESELECTED];
+pub const ABOUT_LAYER_SOURCE: About = [
+    "What a new layer is built from. Layers you build or change are unsupported and unverified.",
+    FOLLOWS,
+    PRESELECTED,
+];
 
 pub const fn setting_about(id: SettingId) -> &'static About {
     match id {
@@ -534,21 +594,25 @@ pub const fn setting_about(id: SettingId) -> &'static About {
             OFF,
         ],
         SettingId::NotifyChecks => &[
-            "Desktop notices about checks of your pull requests, of those waiting for your review and of branches you push.",
+            "Desktop notices, only while the window is not in front, about checks of your pull requests, of those waiting for your review and of branches you push.",
             "You can choose none, failed checks only or every check.",
             OFF,
         ],
         SettingId::NotifyAgentWaiting => &[
-            "A desktop notice when an agent run asks for your decision.",
-            "Off shows the question only inside GitVane.",
+            "A desktop notice when a run of this window or an open repository asks for your decision.",
+            "Only while the window is not in front; off shows the question only inside GitVane.",
             OFF,
         ],
-        SettingId::NotifyAgentFinished => {
-            &["A desktop notice when an agent run on this computer completes.", QUIET, OFF]
-        }
-        SettingId::NotifyAgentFailed => {
-            &["A desktop notice when an agent run on this computer fails.", QUIET, OFF]
-        }
+        SettingId::NotifyAgentFinished => &[
+            "A desktop notice when an agent run of any repository on this computer completes.",
+            QUIET,
+            OFF,
+        ],
+        SettingId::NotifyAgentFailed => &[
+            "A desktop notice when an agent run of any repository on this computer fails.",
+            QUIET,
+            OFF,
+        ],
         SettingId::NotifyNightBuild => {
             &["One desktop summary of the scheduled programme builds.", QUIET, OFF]
         }
@@ -688,7 +752,7 @@ pub const fn setting_about(id: SettingId) -> &'static About {
         ],
         SettingId::KeyboardBindings => &[
             "The key combination of every shortcut.",
-            "Recording a new one replaces it; reset brings the original back.",
+            "Select a shortcut and press keys to record a new one; reset brings the original back.",
             "Every shortcut starts with its built-in keys.",
         ],
         SettingId::ReviewerCli => {
@@ -738,7 +802,7 @@ pub const fn setting_about(id: SettingId) -> &'static About {
         }
         SettingId::RuntimeSeconds => &[
             "The longest time one run may take.",
-            "A run that reaches it is stopped.",
+            "A run that reaches it is stopped; up to 30 minutes of waiting for your approval do not count.",
             "The default is one hour.",
         ],
         SettingId::OutputBytes => {
@@ -747,12 +811,12 @@ pub const fn setting_about(id: SettingId) -> &'static About {
         SettingId::WorktreeParentTemplate => &[
             "The folder new worktrees are created in; {repo} and {branch} are replaced by their names.",
             "With {branch} the path is the worktree folder itself. Worktrees of remote repositories ignore it.",
-            EMPTY,
+            "Empty by default, which creates them beside the repository folder.",
         ],
         SettingId::WorktreeBranchPrefix => &[
             "Text put in front of the name of a branch that a new worktree creates.",
             "It applies to worktrees you create afterwards.",
-            EMPTY,
+            "Empty by default, which keeps the name you give a branch.",
         ],
         SettingId::StructuralMerge => &[
             "Merges code by its structure, which resolves more conflicts than comparing lines.",
@@ -857,7 +921,7 @@ pub const fn capability_about(capability: CompanionCapability) -> &'static About
             PHONE_DEFAULT,
         ],
         CompanionCapability::OverwriteRemote => &[
-            "This phone may overwrite the remote after a rejected push; it needs fetch, pull and push too.",
+            "This phone may overwrite the remote after a rejected push; it needs fetch, pull and push too, and Face ID each time.",
             PHONE_CHANGE,
             PHONE_DEFAULT,
         ],
@@ -892,8 +956,22 @@ pub const fn capability_about(capability: CompanionCapability) -> &'static About
         }
     }
 }
-pub const fn account_field_about(field: AccountField) -> &'static About {
+pub const fn account_field_about(field: AccountField, kind: IntegrationKind) -> &'static About {
     match field {
+        AccountField::Token
+            if matches!(kind, IntegrationKind::GitHub | IntegrationKind::GitLab) =>
+        {
+            &[
+                "A token with repository read access and permission to submit reviews.",
+                "It is kept in the system keychain.",
+                "When editing, empty keeps the stored token.",
+            ]
+        }
+        AccountField::Token if matches!(kind, IntegrationKind::Forgejo) => &[
+            "A token with read:user, write:repository and write:issue.",
+            "It is kept in the system keychain. The API address is the web address plus /api/v1.",
+            "When editing, empty keeps the stored token.",
+        ],
         AccountField::ApiOrigin => &[
             "The address of the server's programming interface.",
             "Change it for a self-hosted server.",
@@ -934,7 +1012,7 @@ pub const fn account_field_about(field: AccountField) -> &'static About {
         ],
         AccountField::Prefixes => &[
             "Ticket prefixes that belong to this connection in the open repository.",
-            "Ticket keys with these prefixes link to it.",
+            "Keys are found in branch names and commit subjects; uppercase keys separated by commas replace that.",
             EMPTY,
         ],
     }
@@ -973,17 +1051,17 @@ pub const fn model_field_about(field: ModelField) -> &'static About {
         ModelField::Model => &["The model this account asks for.", NEXT_RUN, NO_DEFAULT],
         ModelField::Key => &[
             "The API key of the service, billed by that service.",
-            "It is kept in the system keychain.",
+            "It is kept in the system keychain; a new key replaces the stored one.",
             NO_DEFAULT,
         ],
         ModelField::LimitUsd => &[
             "The most one run may spend with this account, in US dollars.",
-            "A run that reaches it is stopped.",
+            "A run ends when the cost the service reports reaches it.",
             "The stored limit is shown here.",
         ],
         ModelField::LimitTokens => &[
-            "The most tokens one run may use with this account.",
-            "A run that reaches it is stopped.",
+            "The most tokens one run may use; cache reads count a tenth, and no cost is reported.",
+            "A run ends at this many; the request that crosses it still finishes.",
             "The stored limit is shown here.",
         ],
     }
@@ -995,12 +1073,12 @@ pub const fn layer_field_about(field: LayerField) -> &'static About {
         }
         LayerField::Packages => &[
             "The packages built into the layer.",
-            "They are available to runs that use the layer.",
+            "Nixpkgs attribute names, separated by spaces; runs that use the layer get them.",
             EMPTY,
         ],
         LayerField::Flake => &[
             "A Nix flake that describes the layer.",
-            "It is only read when the source is a flake.",
+            "A nixpkgs flake attribute; the base revision is pinned by itself.",
             EMPTY,
         ],
     }
@@ -1066,12 +1144,12 @@ pub const fn menu_about(command: &ManagedCommand) -> &'static About {
 pub const fn page_about(page: ManagedPage) -> &'static About {
     match page {
         ManagedPage::GitAccounts => &[
-            "Your connections to Git hosts and issue trackers.",
+            "Your GitHub, GitLab and Forgejo accounts and YouTrack and Jira trackers.",
             "Connecting enables pull requests, checks and tickets; removing one stops them.",
             "Nothing is connected until you connect it.",
         ],
         ManagedPage::TeamSpace => &[
-            "Spaces share reviews, programmes and notes on code with your team.",
+            "Spaces share reviews, programmes and notes on code with your team, end-to-end encrypted; the relay cannot read them.",
             "Linking a repository shares them with every member; removing a device ends its access.",
             "Nothing is shared until you link it.",
         ],
@@ -1087,11 +1165,11 @@ pub const fn page_about(page: ManagedPage) -> &'static About {
         ],
         ManagedPage::GuestImage => &[
             "The system image agent runs in a microVM start from.",
-            "Fetching downloads it; removing frees the disk space.",
+            "Fetching downloads it once and it stays unchanged; removing frees the disk space.",
             "It is not downloaded until you fetch it.",
         ],
         ManagedPage::UserLayers => &[
-            "Your own additions to the guest image.",
+            "Your own tools added to the guest image; the image itself never changes.",
             "Activating a layer makes its packages available to new runs.",
             "No layer is active until you choose one.",
         ],

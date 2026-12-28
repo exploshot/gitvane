@@ -58,7 +58,7 @@ fn field_row(
     .autofocus(initial == Some(field))
     .readonly(field == AccountField::BaseUrl && form.editing().is_some())
     .on_enter_action(on_action, enter_action(field));
-    let about = copy::account_field_about(field);
+    let about = copy::account_field_about(field, form.integration());
     let key = account_field_id(field.label());
     if field.masked() {
         let secret = crate::molecules::secret_input(id, form.text(field), input);
@@ -89,22 +89,19 @@ fn menu_action(open: bool, menu: AccountMenu) -> AccountAction {
 }
 
 fn prefix_panel(form: &AccountForm, on_action: &ActionHandler<AccountAction>) -> Div {
-    layout::column(layout::NORMAL)
-        .child(field_row(form, AccountField::Prefixes, on_action))
-        .child(muted_text(copy::ACCOUNT_PREFIXES_HINT))
-        .child(
-            layout::row(layout::LOOSE)
-                .child(text_action(
-                    ACCOUNT_BIND_PREFIXES_ID,
-                    copy::ACCOUNT_BIND_PREFIXES,
-                    action_press(on_action, AccountAction::BindPrefixes),
-                ))
-                .child(text_action(
-                    ACCOUNT_CLEAR_PREFIXES_ID,
-                    copy::ACCOUNT_CLEAR_PREFIXES,
-                    action_press(on_action, AccountAction::ClearPrefixes),
-                )),
-        )
+    layout::column(layout::NORMAL).child(field_row(form, AccountField::Prefixes, on_action)).child(
+        layout::row(layout::LOOSE)
+            .child(text_action(
+                ACCOUNT_BIND_PREFIXES_ID,
+                copy::ACCOUNT_BIND_PREFIXES,
+                action_press(on_action, AccountAction::BindPrefixes),
+            ))
+            .child(text_action(
+                ACCOUNT_CLEAR_PREFIXES_ID,
+                copy::ACCOUNT_CLEAR_PREFIXES,
+                action_press(on_action, AccountAction::ClearPrefixes),
+            )),
+    )
 }
 
 pub type SignInChoices = [(ProviderKind, SignInAvailability); SIGN_IN_KINDS.len()];
@@ -115,12 +112,8 @@ fn sign_in_panel(
     choices: SignInChoices,
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
-    let panel = div()
-        .debug_selector(|| ACCOUNT_SIGN_IN_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(muted_text(copy::ACCOUNT_SIGN_IN_HELP));
+    let panel =
+        div().debug_selector(|| ACCOUNT_SIGN_IN_SELECTOR.to_owned()).flex().flex_col().gap_3();
     let Some(status) = status else {
         let note = choices
             .iter()
@@ -228,17 +221,11 @@ fn connection_form(
         )
     });
     let prefixes = (prefix_actions && form.prefix_binding()).then(|| prefix_panel(form, on_action));
-    let help = match form.integration() {
-        IntegrationKind::YouTrack | IntegrationKind::Jira => copy::ACCOUNT_TRACKER_TOKEN_HELP,
-        IntegrationKind::GitHub | IntegrationKind::GitLab => copy::ACCOUNT_TOKEN_HELP,
-        IntegrationKind::Forgejo => copy::ACCOUNT_FORGEJO_TOKEN_HELP,
-    };
     layout::column(layout::NORMAL)
         .children(kind)
         .children(hosting)
         .children(token_kind)
         .children(form.asked_fields().map(|field| field_row(form, field, on_action)))
-        .child(muted_text(help))
         .children(prefixes)
 }
 
@@ -346,12 +333,7 @@ pub fn account_connect(
         focus,
         on_action,
     );
-    settings_group(
-        copy::ACCOUNT_CONNECTED_TITLE,
-        Some(copy::ACCOUNT_CARD_DESCRIPTION.into()),
-        Some(add),
-        connected,
-    )
+    settings_group(copy::ACCOUNT_CONNECTED_TITLE, Some(add), connected)
 }
 
 pub fn tracker_empty_line() -> Div {
@@ -379,10 +361,5 @@ pub fn tracker_connect(
         )
         .into_any_element()
     });
-    settings_group(
-        copy::ACCOUNT_TRACKERS_TITLE,
-        Some(copy::ACCOUNT_TRACKERS_DESCRIPTION.into()),
-        Some(add),
-        rows.into_iter().chain(remaining),
-    )
+    settings_group(copy::ACCOUNT_TRACKERS_TITLE, Some(add), rows.into_iter().chain(remaining))
 }

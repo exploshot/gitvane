@@ -1,4 +1,5 @@
 import importlib.util
+import gzip
 import http.client
 import io
 import json
@@ -378,6 +379,7 @@ class GuestEgressTests(unittest.TestCase):
 
     def test_opened_google_hosts_forward_only_their_own_host_header(self):
         body = b'{}'
+        sent = gzip.compress(b'a=b')
         forwarded = []
 
         def certificate(_host):
@@ -410,7 +412,9 @@ class GuestEgressTests(unittest.TestCase):
                         client.sendall(f'POST /token HTTP/1.1\r\nHost: {host_header}\r\n'
                                        'Content-Type: application/x-www-form-urlencoded\r\n'
                                        'X-Goog-Api-Key: foreign\r\n'
-                                       'Content-Length: 3\r\n\r\na=b'.encode())
+                                       'Content-Encoding: gzip\r\n'
+                                       'Accept-Encoding: gzip\r\n'
+                                       f'Content-Length: {len(sent)}\r\n\r\n'.encode() + sent)
                         response = http.client.HTTPResponse(client, method='POST')
                         response.begin()
                         return response.status
@@ -434,8 +438,9 @@ class GuestEgressTests(unittest.TestCase):
                     host.join(HTTP_FIXTURE_DEADLINE_SECONDS)
         self.assertEqual(forwarded, [{
             'account_id': '', 'url': 'https://oauth2.googleapis.com/token', 'method': 'POST',
-            'body': list(b'a=b'),
-            'headers': [['content-type', 'application/x-www-form-urlencoded']],
+            'body': list(sent),
+            'headers': [['content-type', 'application/x-www-form-urlencoded'],
+                        ['content-encoding', 'gzip']],
         }])
 
     def test_antigravity_hosts_match_the_hosts_the_app_allows(self):

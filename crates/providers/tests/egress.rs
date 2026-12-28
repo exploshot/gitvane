@@ -727,6 +727,27 @@ async fn the_requests_of_a_normal_run_of_each_program_pass() {
 }
 
 #[tokio::test]
+async fn a_gzip_request_body_is_accepted_only_for_a_post_to_google() {
+    let own = format!("Bearer {OWN_TOKEN}");
+    let daily =
+        "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse";
+    let userinfo = "https://www.googleapis.com/oauth2/v2/userinfo";
+    let messages = "https://api.anthropic.com/v1/messages";
+    let cases = [
+        (AccountToolKind::Antigravity, EgressMethod::Post, daily, "", true),
+        (AccountToolKind::Antigravity, EgressMethod::Get, userinfo, "", false),
+        (AccountToolKind::ClaudeCode, EgressMethod::Post, messages, MODEL_ACCOUNT_ID, false),
+    ];
+    assert_eq!(cases.len(), 3);
+    for (tool, method, url, account, allowed) in cases {
+        let mut request = call(method, url, account, ("authorization", own.as_str()));
+        request.headers.push(("content-encoding".to_owned(), "gzip".to_owned()));
+        let decision = decision_of(tool, request).await;
+        assert_eq!(decision == EgressDecision::Allowed, allowed, "{url} {decision:?}");
+    }
+}
+
+#[tokio::test]
 async fn an_upload_path_or_a_key_in_the_address_is_refused_with_a_foreign_token() {
     let foreign = ("authorization", FOREIGN_BEARER);
     let refused = [

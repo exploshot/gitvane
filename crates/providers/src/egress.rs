@@ -90,6 +90,7 @@ const ACCOUNT_ROUTING_US: &str = "us";
 const ACCOUNT_ROUTING_US_CR: &str = "us_cr";
 const CONTENT_ENCODING_HEADER: &str = "content-encoding";
 const ZSTD_CONTENT_ENCODING: &str = "zstd";
+const GZIP_CONTENT_ENCODING: &str = "gzip";
 const UPGRADE_HEADER: &str = "upgrade";
 const CONNECTION_HEADER: &str = "connection";
 const WEBSOCKET_KEY_HEADER: &str = "sec-websocket-key";
@@ -1693,9 +1694,9 @@ impl EgressService {
                                 ACCOUNT_ROUTING_US | ACCOUNT_ROUTING_US_CR
                             )))
                     || (name == CONTENT_ENCODING_HEADER
-                        && (!chatgpt_host
-                            || request.method != EgressMethod::Post
-                            || value != ZSTD_CONTENT_ENCODING))
+                        && (request.method != EgressMethod::Post
+                            || !((chatgpt_host && value == ZSTD_CONTENT_ENCODING)
+                                || (google && value == GZIP_CONTENT_ENCODING))))
                     || value.len() > MAX_GUEST_HEADER_VALUE_BYTES
                     || HeaderValue::try_from(value.as_str()).is_err()
             })

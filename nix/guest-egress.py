@@ -148,6 +148,7 @@ ANTIGRAVITY_HOSTS = frozenset((
 ))
 GOOGLE_HEADERS = frozenset((
     "authorization", "accept", "content-type", "user-agent", "x-aicode-account-track",
+    "content-encoding",
 ))
 DUPLEX_CLOSED_ERRNOS = frozenset((errno.ENOTCONN, errno.EBADF))
 HTTP_PROTOCOL = "HTTP/1.1"

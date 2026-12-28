@@ -779,9 +779,10 @@ async fn a_refused_path_is_logged_and_the_program_alone_decides_the_result() {
         for reason in [EgressDenyReason::PathNotAllowed, EgressDenyReason::IdentityUnverified] {
             let host = EgressHost::try_from("api.example.test".to_owned()).expect("host");
             let output = validate_frames(vec![
-                SessionEvent::EgressDenied { sequence: FIRST_SEQUENCE, host, reason },
+                stdout_frame(FIRST_SEQUENCE, b"answer"),
+                SessionEvent::EgressDenied { sequence: SECOND_SEQUENCE, host, reason },
                 SessionEvent::Exited {
-                    sequence: SECOND_SEQUENCE,
+                    sequence: THIRD_SEQUENCE,
                     outcome: GuestExit::Code { code },
                 },
             ])

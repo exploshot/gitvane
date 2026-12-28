@@ -172,7 +172,7 @@ impl RunSpendMeter {
         for value in CONTENT_FIELDS.iter().filter_map(|field| request.get(field)) {
             content.read(value)?;
         }
-        if !self.models.iter().any(|allowed| *allowed == model)
+        if !self.models.contains(&model)
             || UNCOUNTED_FIELDS.iter().any(|field| request.get(field).is_some_and(set))
             || content.outside_the_request
         {

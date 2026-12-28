@@ -1411,7 +1411,7 @@ async fn a_long_session_passes_and_a_request_above_the_bound_is_refused_by_name(
     let largest = vec![b'a'; MAX_EGRESS_BODY_BYTES + 1];
     let long = &largest[..3 * 1024 * 1024];
     let passed = decision_with_body(AccountToolKind::ClaudeCode, messages(), long).await;
-    assert!(matches!(passed, EgressDecision::Allowed { .. }), "{passed:?}");
+    assert!(matches!(passed, EgressDecision::Allowed), "{passed:?}");
     let refused = decision_with_body(AccountToolKind::ClaudeCode, messages(), &largest).await;
     assert_eq!(refused, EgressDecision::Refused(EgressRefusal::RequestTooLarge));
 }

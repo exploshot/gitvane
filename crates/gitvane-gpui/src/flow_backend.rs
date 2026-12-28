@@ -127,11 +127,6 @@ impl FlowBackend {
         })
     }
 
-    pub fn live_executions(&self) -> RuntimeFuture<Vec<FlowExecution>> {
-        let store = Arc::clone(&self.store);
-        run_on(&self.handle, async move { flow_service::list_live_executions(&store).await })
-    }
-
     pub fn load(&self) -> RuntimeFuture<FlowListing> {
         let store = Arc::clone(&self.store);
         run_on(&self.handle, async move { listing(&store, None).await })

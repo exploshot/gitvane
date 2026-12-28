@@ -4,9 +4,6 @@ use shared_types::agent_tooling::{
     AgentRole, GitVaneTool, ToolApprovalScope, ToolCallAnswerer, ToolDecision, ToolDecisionSource,
 };
 
-pub const AGENT_CHANNEL_TAB_BUS: &str = "Bus";
-pub const AGENT_CHANNEL_TAB_TOOLING: &str = "Tooling";
-
 pub const AGENT_BUS_UNAVAILABLE_TITLE: &str = "Message bus not running";
 pub const AGENT_BUS_UNAVAILABLE: &str =
     "The message bus is not started in this session, so run messages cannot be shown or sent.";

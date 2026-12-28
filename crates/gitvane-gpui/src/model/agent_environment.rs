@@ -7,8 +7,6 @@ use super::{ConsequenceView, ManagedRow, ManagementConfirmation};
 use crate::copy;
 use crate::messages::escape_control;
 
-pub const DETAIL_TAB_ENVIRONMENT: &str = "environment";
-pub const DETAIL_TAB_POOL: &str = "pool";
 const AGENT_POOL_ROW_PREFIX: &str = "agent-pool-row-";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

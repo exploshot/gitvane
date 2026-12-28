@@ -6,14 +6,17 @@ use super::reload_state::RunsJob;
 use super::{AgentSetupSettingsRequested, AgentsView};
 use crate::atoms::ActionHandler;
 use crate::copy;
-use crate::model::{AgentSetupAction, Begin, SetupKey};
+use crate::model::{AgentSetupAction, AgentWindow, AgentsMode, Begin, SetupKey};
 use crate::organisms::agent_setup_guide;
 use crate::views::open_external;
 
 impl AgentsView {
     pub fn open_setup(&mut self, cx: &mut Context<Self>) {
-        self.setup.request();
+        self.runs.set_mode(AgentsMode::Runs);
+        self.runs.open_window(AgentWindow::Setup);
         self.load_setup(cx);
+        self.sync_environment(cx);
+        self.load_worktrees(Some(copy::JOB_LOADING_AGENT_WORKTREES), cx);
         cx.notify();
     }
 
@@ -73,7 +76,10 @@ impl AgentsView {
 
     fn setup_action(&mut self, action: AgentSetupAction, cx: &mut Context<Self>) {
         match action {
-            AgentSetupAction::Close => self.setup.dismiss(),
+            AgentSetupAction::Close => {
+                self.setup.dismiss();
+                self.runs.close_window();
+            }
             AgentSetupAction::Recheck if self.runs.repository_choice_loaded() => {
                 self.load_setup(cx);
             }
@@ -90,17 +96,19 @@ impl AgentsView {
         cx.notify();
     }
 
-    pub(super) fn setup_surface(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn setup_guide(&self, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
         let on_action: ActionHandler<AgentSetupAction> =
             Rc::new(move |action, cx| entity.update(cx, |view, cx| view.setup_action(action, cx)));
-        self.setup.visible(self.has_no_runs()).then(|| {
-            agent_setup_guide(
-                &self.setup,
-                self.runs.repository_choice_load(),
-                self.runs.repository_choice(),
-                &on_action,
-            )
-        })
+        agent_setup_guide(
+            &self.setup,
+            self.runs.repository_choice_load(),
+            self.runs.repository_choice(),
+            &on_action,
+        )
+    }
+
+    pub(super) fn setup_surface(&self, cx: &mut Context<Self>) -> Option<Div> {
+        self.setup.visible(self.has_no_runs()).then(|| self.setup_guide(cx))
     }
 }

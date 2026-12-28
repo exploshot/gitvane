@@ -29,36 +29,34 @@ use workspace_runtime::agent_runs::{
     AgentRunsUnavailableReason, repository_unavailable_reason, vm_terminal_availability,
 };
 
+use super::agent_activity::{ActivityRow, activity_rows};
 use super::agent_start_question::StartAnswer;
 use super::agent_task_draft::{TaskField, TaskKind};
 use super::flow_runs::{MILLIS_PER_SECOND, TimelineRow, elapsed_label, run_started_label};
+use super::insights::group_thousands;
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::messages::{MessageSeverity, escape_control};
 use crate::model::AgentFolder;
+use shared_types::agent_bus::BusConversationEntry;
+use shared_types::agent_tooling::ToolCallRecord;
 
 pub const CONSOLE_MAX_LINES: usize = 2000;
-pub const DETAIL_TAB_OVERVIEW: &str = "overview";
-pub const DETAIL_TAB_CONSOLE: &str = "console";
 const SHORT_RUN_ID_CHARS: usize = 8;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum AgentsMode {
     #[default]
     Runs,
-    Map,
-    Metrics,
     Flows,
 }
 
 impl AgentsMode {
-    pub const EVERY: [Self; 4] = [Self::Runs, Self::Map, Self::Metrics, Self::Flows];
+    pub const EVERY: [Self; 2] = [Self::Runs, Self::Flows];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Runs => copy::FLOWS_RAIL_RUNS_TITLE,
-            Self::Map => copy::AGENT_SURFACE_MAP,
-            Self::Metrics => copy::AGENT_SURFACE_METRICS,
             Self::Flows => copy::AGENT_RUNS_MODE_FLOWS,
         }
     }
@@ -66,6 +64,16 @@ impl AgentsMode {
     pub fn needs_runs(self) -> bool {
         self != Self::Flows
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentWindow {
+    Details,
+    Log,
+    Refused,
+    Messages,
+    Setup,
+    Usage,
 }
 
 super::enum_metadata! {
@@ -80,7 +88,14 @@ super::enum_metadata! {
 }
 
 impl RunGroup {
-    pub const EVERY: [Self; 4] = [Self::NeedsYou, Self::Active, Self::Queued, Self::Finished];
+    pub const LISTED: [Self; 3] = [Self::NeedsYou, Self::Active, Self::Finished];
+
+    pub fn listed(self) -> Self {
+        match self {
+            Self::Queued => Self::Active,
+            group => group,
+        }
+    }
 
     pub fn of(state: RunState) -> Self {
         match state {
@@ -451,12 +466,12 @@ pub enum AgentRunAction {
     SetMode(AgentsMode),
     Select(AgentRunId),
     ToggleGroup(RunGroup),
-    ToggleOwnership,
     Control(AgentRunId, RunControl),
     ConfirmControl,
     DismissConfirm,
     SetTab(ConsoleTab),
-    SetDetailTab(&'static str),
+    OpenWindow(AgentWindow),
+    CloseWindow,
     OpenFlowRun,
     ToggleFollow,
     OpenArtifact(String),
@@ -577,7 +592,7 @@ pub struct AgentRunsModel {
     query: String,
     visible: RefCell<Vec<(RunGroup, Vec<usize>)>>,
     visible_fresh: Cell<bool>,
-    detail_tab: &'static str,
+    window: Option<AgentWindow>,
     flow: Option<(AgentRunId, FlowExecution)>,
     model_pool: Option<(AgentRunId, ModelPoolObservability)>,
     mode: AgentsMode,
@@ -589,7 +604,6 @@ pub struct AgentRunsModel {
     last_sequence: u64,
     reload_cursor: Option<u64>,
     folded: HashSet<RunGroup>,
-    ownership_open: bool,
     console: ConsoleState,
     confirm: Option<(AgentRunId, RunControl)>,
     waiting_calls: Vec<WaitingToolCall>,
@@ -609,7 +623,7 @@ impl Default for AgentRunsModel {
             query: String::new(),
             visible: RefCell::default(),
             visible_fresh: Cell::new(false),
-            detail_tab: DETAIL_TAB_OVERVIEW,
+            window: None,
             flow: None,
             model_pool: None,
             mode: AgentsMode::default(),
@@ -620,8 +634,7 @@ impl Default for AgentRunsModel {
             detail: None,
             last_sequence: 0,
             reload_cursor: None,
-            folded: HashSet::from([RunGroup::Finished]),
-            ownership_open: false,
+            folded: HashSet::new(),
             console: ConsoleState::default(),
             confirm: None,
             waiting_calls: Vec::new(),
@@ -657,10 +670,6 @@ pub(super) fn named_run_title(name: Option<&str>, kind: RunKind, run_id: AgentRu
     }
 }
 
-fn optional_text(value: Option<&String>) -> String {
-    copy::or_not_reported(value, |text| escape_control(text))
-}
-
 fn state_reason(run: &AgentRun) -> String {
     run.failure.as_ref().map_or_else(|| run_state_label(run.state).to_owned(), failure_line)
 }
@@ -680,25 +689,6 @@ fn matches_query(run: &AgentRun, needle: &str) -> bool {
 
 pub(super) fn sum_reported(values: impl Iterator<Item = Option<u64>>) -> Option<u64> {
     values.flatten().reduce(u64::saturating_add)
-}
-
-fn progress_label(progress: RunProgress) -> String {
-    match progress {
-        RunProgress::Steps { completed, total } => {
-            copy::agent_runs_progress_steps(completed, total)
-        }
-        RunProgress::Unknown => copy::AGENT_RUNS_NOT_REPORTED.to_owned(),
-    }
-}
-
-fn tokens_label(tokens: RunTokenUsage) -> String {
-    let total = match tokens {
-        RunTokenUsage::Reported { input_tokens, output_tokens, .. } => {
-            sum_reported([input_tokens, output_tokens].into_iter())
-        }
-        RunTokenUsage::NotReported => None,
-    };
-    copy::or_not_reported(total, copy::agent_runs_tokens)
 }
 
 pub(super) fn cost_label<'a>(
@@ -808,12 +798,25 @@ impl AgentRunsModel {
         self.visible_fresh.set(false);
     }
 
-    pub fn detail_tab(&self) -> &'static str {
-        self.detail_tab
+    pub fn activity<'a>(
+        &self,
+        calls: impl IntoIterator<Item = &'a ToolCallRecord>,
+        messages: impl IntoIterator<Item = &'a BusConversationEntry>,
+    ) -> Vec<ActivityRow> {
+        let rows = self.selected_detail().map(|detail| activity_rows(detail, calls, messages));
+        rows.into_iter().flatten().collect()
     }
 
-    pub fn set_detail_tab(&mut self, tab: &'static str) {
-        self.detail_tab = tab;
+    pub fn window(&self) -> Option<AgentWindow> {
+        self.window
+    }
+
+    pub fn open_window(&mut self, window: AgentWindow) {
+        self.window = Some(window);
+    }
+
+    pub fn close_window(&mut self) {
+        self.window = None;
     }
 
     pub fn apply_flow(&mut self, run_id: AgentRunId, execution: Option<FlowExecution>) {
@@ -908,7 +911,7 @@ impl AgentRunsModel {
         self.model_pool = Some((run_id, pool));
     }
 
-    pub(super) fn selected_model_pool(&self) -> Option<&ModelPoolObservability> {
+    pub fn selected_model_pool(&self) -> Option<&ModelPoolObservability> {
         self.model_pool
             .as_ref()
             .filter(|(run_id, _)| self.selected == Some(*run_id))
@@ -939,14 +942,6 @@ impl AgentRunsModel {
 
     pub fn is_folded(&self, group: RunGroup) -> bool {
         self.folded.contains(&group)
-    }
-
-    pub fn ownership_open(&self) -> bool {
-        self.ownership_open
-    }
-
-    pub fn toggle_ownership(&mut self) {
-        self.ownership_open = !self.ownership_open;
     }
 
     pub fn selection(&self) -> Selection {
@@ -1050,10 +1045,6 @@ impl AgentRunsModel {
 
     fn tokens_of(&self, run_id: AgentRunId) -> RunTokenUsage {
         self.metrics.get(&run_id).map_or(RunTokenUsage::NotReported, |(_, metrics)| metrics.tokens)
-    }
-
-    pub fn selected_progress(&self) -> Option<RunProgress> {
-        self.selected.map(|run_id| self.progress_of(run_id))
     }
 
     pub fn apply_detail(&mut self, mut detail: AgentRunDetail) {
@@ -1221,10 +1212,6 @@ impl AgentRunsModel {
         })
     }
 
-    pub fn group_count(&self, group: RunGroup) -> usize {
-        self.runs.iter().filter(|run| self.group_of(run) == group).count()
-    }
-
     pub fn group_of(&self, run: &AgentRun) -> RunGroup {
         if self.calls_of(run.run_id).next().is_some() {
             RunGroup::NeedsYou
@@ -1372,13 +1359,13 @@ impl AgentRunsModel {
     pub fn visible_groups(&self) -> Vec<(RunGroup, Vec<&AgentRun>)> {
         if !self.visible_fresh.get() {
             let needle = self.needle();
-            *self.visible.borrow_mut() = RunGroup::EVERY
+            *self.visible.borrow_mut() = RunGroup::LISTED
                 .into_iter()
                 .map(|group| {
                     let indices = (0..self.runs.len())
                         .filter(|index| {
                             let run = &self.runs[*index];
-                            self.group_of(run) == group && matches_query(run, &needle)
+                            self.group_of(run).listed() == group && matches_query(run, &needle)
                         })
                         .collect::<Vec<_>>();
                     (group, indices)
@@ -1401,101 +1388,136 @@ impl AgentRunsModel {
     }
 
     fn grouped(&self, needle: &str) -> Vec<(RunGroup, Vec<&AgentRun>)> {
-        RunGroup::EVERY
+        RunGroup::LISTED
             .into_iter()
             .map(|group| {
-                let runs = self
-                    .runs
-                    .iter()
-                    .filter(|run| self.group_of(run) == group && matches_query(run, needle));
+                let runs = self.runs.iter().filter(|run| {
+                    self.group_of(run).listed() == group && matches_query(run, needle)
+                });
                 (group, runs.collect::<Vec<_>>())
             })
             .filter(|(_, runs)| !runs.is_empty())
             .collect()
     }
 
+    pub fn failure_reason(&self) -> Option<String> {
+        let run = self.selected_run()?;
+        let failure = run.failure.as_ref()?;
+        let reason = failure_line(failure);
+        let spent = matches!(
+            failure,
+            RunFailure::ModelAccountRefused { refusal: ModelKeyRefusal::SpendingLimit }
+        );
+        Some(match self.tokens_total(run.run_id).filter(|_| spent) {
+            Some(tokens) => copy::agent_runs_spent(&reason, &copy::agent_runs_tokens(tokens)),
+            None => reason,
+        })
+    }
+
+    pub fn tokens_total(&self, run_id: AgentRunId) -> Option<u64> {
+        match self.tokens_of(run_id) {
+            RunTokenUsage::Reported { input_tokens, output_tokens, .. } => {
+                sum_reported([input_tokens, output_tokens].into_iter())
+            }
+            RunTokenUsage::NotReported => None,
+        }
+    }
+
+    pub fn duration_label(&self, now_seconds: i64) -> Option<String> {
+        let run = self.selected_run()?;
+        let end = match RunGroup::of(run.state) {
+            RunGroup::Finished | RunGroup::NeedsYou => run.updated_at_ms / MILLIS_PER_SECOND,
+            RunGroup::Active | RunGroup::Queued => now_seconds,
+        };
+        Some(elapsed_label(end.saturating_sub(run.created_at_ms / MILLIS_PER_SECOND).max(0)))
+    }
+
     pub fn facts(&self, now_seconds: i64) -> Vec<(&'static str, String)> {
+        let Some(run) = self.selected_run() else {
+            return Vec::new();
+        };
+        let isolation = run.actual_isolation.or(Some(run.required_isolation));
+        let (input, output) = match self.tokens_of(run.run_id) {
+            RunTokenUsage::Reported { input_tokens, output_tokens, .. } => {
+                (input_tokens, output_tokens)
+            }
+            RunTokenUsage::NotReported => (None, None),
+        };
+        [
+            isolation.map(|class| {
+                (copy::AGENT_RUN_FACT_ISOLATION, copy::agent_run_runs_in(class).to_owned())
+            }),
+            self.duration_label(now_seconds).map(|time| (copy::AGENT_RUN_FACT_TIME, time)),
+            Some((copy::AGENT_RUN_FACT_STARTED, run_started_label(run.created_at_ms, now_seconds))),
+            input.map(|count| (copy::AGENT_RUN_FACT_TOKENS_IN, group_thousands(count))),
+            output.map(|count| (copy::AGENT_RUN_FACT_TOKENS_OUT, group_thousands(count))),
+            run.ticket_ref
+                .as_deref()
+                .map(|ticket| (copy::AGENT_RUN_FACT_TICKET, escape_control(ticket))),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    pub fn detail_facts(&self) -> Vec<(&'static str, String)> {
         let Some(run) = self.selected_run() else {
             return Vec::new();
         };
         let availability = self
             .selected_detail()
             .map(|detail| worktree_availability_label(detail.worktree_availability));
-        let worktree = match (&run.worktree_path, availability) {
-            (Some(path), Some(label)) => {
-                copy::agent_runs_worktree_fact(&escape_control(path), label)
-            }
-            (Some(path), None) => escape_control(path),
-            (None, _) => copy::AGENT_RUN_WORKTREE_NONE.to_owned(),
-        };
+        let worktree = run.worktree_path.as_deref().map(|path| match availability {
+            Some(label) => copy::agent_runs_worktree_fact(&escape_control(path), label),
+            None => escape_control(path),
+        });
         let lease = self
             .leases
             .iter()
             .find(|lease| Some(&lease.worktree_path) == run.worktree_path.as_ref())
-            .map_or_else(
-                || copy::AGENT_RUN_NO_LEASE.to_owned(),
-                |lease| {
-                    copy::agent_runs_lease_holder(
-                        &escape_control(&lease.owner),
-                        &escape_control(&lease.task_id),
-                    )
-                },
-            );
-        let actual = match run.actual_isolation {
-            Some(isolation) => isolation.to_string(),
-            None => copy::AGENT_RUNS_NOT_REPORTED.to_owned(),
-        };
-        let flow = self.flow_link().map(|execution| {
-            (copy::AGENT_RUN_FACT_FLOW, escape_control(&execution.definition.name))
-        });
-        let (kind, repository) = (
-            (copy::AGENT_RUN_FACT_KIND, run_kind_label(run.kind).to_owned()),
-            (copy::AGENT_RUN_FACT_REPOSITORY, escape_control(&run.repository_id)),
-        );
-        let trailing = [
-            (copy::AGENT_RUN_FACT_WORKTREE, worktree),
-            (copy::AGENT_RUN_FACT_STARTED, run_started_label(run.created_at_ms, now_seconds)),
-            (copy::AGENT_RUN_FACT_PROVIDER, optional_text(run.provider.as_ref())),
-            (copy::AGENT_RUN_FACT_TICKET, optional_text(run.ticket_ref.as_ref())),
-            (copy::AGENT_RUN_FACT_LEASE, lease),
-            (
-                copy::AGENT_RUN_FACT_ISOLATION,
-                copy::agent_runs_isolation_pair(&run.required_isolation.to_string(), &actual),
-            ),
-            (copy::AGENT_RUN_FACT_ATTEMPT, run.attempt.value().to_string()),
-            (copy::AGENT_RUN_FACT_PROGRESS, progress_label(self.progress_of(run.run_id))),
-            (copy::AGENT_RUN_FACT_TOKENS, tokens_label(self.tokens_of(run.run_id))),
-            (copy::AGENT_RUN_FACT_UPDATED, run_started_label(run.updated_at_ms, now_seconds)),
-        ];
-        let id = (copy::AGENT_RUN_FACT_ID, run.run_id.to_hex());
+            .map(|lease| {
+                copy::agent_runs_lease_holder(
+                    &escape_control(&lease.owner),
+                    &escape_control(&lease.task_id),
+                )
+            });
+        let flow = self.flow_link().map(|execution| escape_control(&execution.definition.name));
         let conflict = self
             .selected_detail()
             .and_then(|detail| detail.repository_conflict_run_id)
-            .map(|other| (copy::AGENT_RUN_FACT_CONFLICT, short_id(other)));
-        let reason = run.failure.as_ref().map(|failure| {
-            let reason = state_reason(run);
-            let spent = matches!(
-                failure,
-                RunFailure::ModelAccountRefused { refusal: ModelKeyRefusal::SpendingLimit }
-            )
-            .then(|| tokens_label(self.tokens_of(run.run_id)));
-            let reason = match spent {
-                Some(tokens) => copy::agent_runs_spent(&reason, &tokens),
-                None => reason,
-            };
-            (copy::AGENT_RUN_FACT_REASON, reason)
-        });
-        let earlier = self.earlier_run().map(|earlier| {
-            let text = copy::agent_runs_earlier_changes(&short_id(earlier));
-            (copy::AGENT_RUN_FACT_EARLIER, text)
-        });
-        [id, kind, repository]
+            .map(short_id);
+        let earlier =
+            self.earlier_run().map(|earlier| copy::agent_runs_earlier_changes(&short_id(earlier)));
+        [
+            Some((copy::AGENT_RUN_FACT_ID, run.run_id.to_hex())),
+            Some((copy::AGENT_RUN_FACT_REPOSITORY, escape_control(&run.repository_id))),
+            worktree.map(|value| (copy::AGENT_RUN_FACT_WORKTREE, value)),
+            flow.map(|value| (copy::AGENT_RUN_FACT_FLOW, value)),
+            run.provider
+                .as_deref()
+                .map(|provider| (copy::AGENT_RUN_FACT_PROVIDER, escape_control(provider))),
+            lease.map(|value| (copy::AGENT_RUN_FACT_LEASE, value)),
+            Some((copy::AGENT_RUN_FACT_ATTEMPT, run.attempt.value().to_string())),
+            conflict.map(|value| (copy::AGENT_RUN_FACT_CONFLICT, value)),
+            earlier.map(|value| (copy::AGENT_RUN_FACT_EARLIER, value)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    pub fn refused_addresses(&self) -> Vec<(String, &'static str, u64)> {
+        self.selected_detail()
             .into_iter()
-            .chain(flow)
-            .chain(conflict)
-            .chain(reason)
-            .chain(earlier)
-            .chain(trailing)
+            .flat_map(|detail| &detail.egress_denials)
+            .map(|denial| {
+                let host = escape_control(&denial.host);
+                let host = match denial.port {
+                    Some(port) => copy::agent_run_address(&host, port),
+                    None => host,
+                };
+                (host, egress_reason_label(denial.reason), denial.count)
+            })
             .collect()
     }
 
@@ -1506,6 +1528,7 @@ impl AgentRunsModel {
         detail
             .steps
             .iter()
+            .filter(|step| step.kind != RunStepKind::EgressDenied)
             .map(|step| {
                 let started = step.started_at_ms / MILLIS_PER_SECOND;
                 let end = step.finished_at_ms.map_or(now_seconds, |at| at / MILLIS_PER_SECOND);
@@ -1536,18 +1559,5 @@ impl AgentRunsModel {
             .filter(|run| RunGroup::of(run.state) != RunGroup::Finished)
             .map(|run| run.run_id)
             .collect()
-    }
-
-    pub fn usage_text(&self) -> Option<String> {
-        let Some(RepositoryAgentRunStatsOutcome::Ready(stats)) = &self.stats else {
-            return None;
-        };
-        let (tokens, cost) = usage_totals(&stats.by_agent_type);
-        let parts: Vec<String> = tokens
-            .map(copy::agent_runs_tokens)
-            .into_iter()
-            .chain(cost_label(cost, &stats.by_agent_type))
-            .collect();
-        (!parts.is_empty()).then(|| parts.join(copy::DOT_SEPARATOR))
     }
 }

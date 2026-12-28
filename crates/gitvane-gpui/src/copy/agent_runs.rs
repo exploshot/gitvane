@@ -2,27 +2,8 @@ use super::DOT_SEPARATOR;
 use crate::model::RunAccount;
 use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission};
 
-pub const AGENT_RUNS_NOT_REPORTED: &str = "Not reported";
 pub const AGENT_RUNS_COST_INCLUDED: &str = "Included in the subscription";
 pub const AGENT_RUNS_MODE_FLOWS: &str = "Flows";
-
-pub fn agent_runs_ledger(total: usize, running: usize, attention: usize, queued: usize) -> String {
-    let total = super::plural(total, "run", "runs");
-    let attention = super::plural(attention, "needs you", "need you");
-    let separator = DOT_SEPARATOR;
-    format!(
-        "{total}{separator}{running} running{separator}{attention}{separator}\
-         {queued} queued"
-    )
-}
-
-pub fn or_not_reported<T>(value: Option<T>, text: impl FnOnce(T) -> String) -> String {
-    value.map_or_else(|| AGENT_RUNS_NOT_REPORTED.to_owned(), text)
-}
-
-pub fn agent_runs_progress_steps(completed: u32, total: u32) -> String {
-    format!("{completed} of {total} steps")
-}
 
 pub fn agent_runs_tokens(tokens: u64) -> String {
     super::plural(tokens, "token", "tokens")
@@ -74,10 +55,6 @@ pub fn agent_mark_written(program: &str, run: &str, day: Option<&str>) -> String
 
 pub fn agent_mark_changed(run: &str, day: Option<&str>) -> String {
     agent_mark_hint(format!("Started by an agent, changed afterwards\nRun '{run}'"), day)
-}
-
-pub fn agent_runs_isolation_pair(required: &str, actual: &str) -> String {
-    format!("{required} → {actual}")
 }
 
 pub fn agent_runs_failure_with_detail(label: &str, detail: &str) -> String {
@@ -143,21 +120,18 @@ pub const AGENT_RUN_STEP_STATE_STARTED: &str = "Started";
 pub const AGENT_RUN_STEP_STATE_SUCCEEDED: &str = "Succeeded";
 pub const AGENT_RUN_STEP_STATE_FAILED: &str = "Failed";
 
-pub const AGENT_RUN_FACT_KIND: &str = "Kind";
 pub const AGENT_RUN_FACT_PROVIDER: &str = "Provider";
 pub const AGENT_RUN_FACT_TICKET: &str = "Ticket";
 pub const AGENT_RUN_FACT_REPOSITORY: &str = "Repository";
 pub const AGENT_RUN_FACT_WORKTREE: &str = "Worktree";
 pub const AGENT_RUN_FACT_LEASE: &str = "Lease holder";
-pub const AGENT_RUN_FACT_ISOLATION: &str = "Runs";
+pub const AGENT_RUN_FACT_ISOLATION: &str = "Runs in";
+pub const AGENT_RUN_FACT_TIME: &str = "Time";
+pub const AGENT_RUN_FACT_TOKENS_IN: &str = "Tokens in";
+pub const AGENT_RUN_FACT_TOKENS_OUT: &str = "Tokens out";
 pub const AGENT_RUN_FACT_ATTEMPT: &str = "Attempt";
 pub const AGENT_RUN_FACT_STARTED: &str = "Started";
 pub const AGENT_RUN_FACT_FLOW: &str = "Flow";
-pub const AGENT_RUN_FACT_UPDATED: &str = "Updated";
-pub const AGENT_RUN_FACT_PROGRESS: &str = "Progress";
-pub const AGENT_RUN_FACT_TOKENS: &str = "Tokens";
-pub const AGENT_RUN_FACT_REASON: &str = "Reason";
-pub const AGENT_RUN_NO_LEASE: &str = "No lease";
 
 pub fn agent_runs_lease_holder(owner: &str, task: &str) -> String {
     format!("{owner}{DOT_SEPARATOR}{task}")
@@ -182,14 +156,12 @@ pub const AGENT_RUN_CONSOLE_DROPPED_PREFIX: &str = "Earlier lines dropped: ";
 pub const AGENT_RUNS_EMPTY_TITLE: &str = "No agent runs yet";
 pub const AGENT_RUNS_EMPTY: &str =
     "Runs start from a flow. Open Flows, pick one and run it against this repository.";
-pub const AGENT_RUNS_NEW: &str = "New";
+pub const AGENT_RUNS_NEW: &str = "New run";
 pub const AGENT_RUNS_OPEN_FLOW: &str = "Open flow";
 pub const AGENT_RUNS_SEARCH_PLACEHOLDER: &str = "Search runs";
 pub const AGENT_RUNS_NO_MATCHES: &str = "No runs match your search.";
 pub const AGENT_RUN_TAIL_STOPPED: &str = "Stopped by you";
 pub const AGENT_RUN_TAIL_WAITING: &str = "Waiting for a free slot";
-pub const AGENT_RUN_DETAIL_OVERVIEW: &str = "Overview";
-pub const AGENT_RUN_DETAIL_CONSOLE: &str = "Console";
 pub const AGENT_RUNS_NO_REPOSITORY_TITLE: &str = "No repository open";
 pub const AGENT_RUNS_NO_REPOSITORY: &str = "Open a repository to see its agent runs.";
 pub const AGENT_RUNS_REMOTE_UNAVAILABLE_TITLE: &str = "Agent runs unavailable";
@@ -407,8 +379,8 @@ pub const AGENT_RUNS_OPEN_TERMINAL: &str = "Open terminal";
 pub const AGENT_RUNS_OPEN_RUN: &str = "Open run";
 pub const AGENT_RUN_FACT_ID: &str = "Run id";
 pub const AGENT_RUN_FACT_CONFLICT: &str = "Repository busy with";
-pub const AGENT_RUN_USER_LAYER_DISCLAIMER: &str =
-    "User built or modified guest images are unsupported and unverified.";
+pub const AGENT_RUN_USER_LAYER_ABOUT: &[&str] =
+    &["User built or modified guest images are unsupported and unverified."];
 pub const AGENT_RUN_CONTROL_PUBLISH: &str = "Open local pull request";
 pub const JOB_PUBLISHING_AGENT_RUN: &str = "Opening local pull request";
 pub const AGENT_RUNS_PUBLISH_GROUP: &str = "agent-runs-publish";
@@ -469,7 +441,7 @@ pub fn agent_runs_user_layer(name: &str, digest: &str) -> String {
 pub fn agent_runs_artifact_digest(digest: &str) -> String {
     format!("SHA-256 {digest}")
 }
-pub const AGENT_RUNS_FACTS_TITLE: &str = "Details";
+pub const AGENT_RUNS_FACTS_TITLE: &str = "Facts";
 
 pub fn agent_runs_dropped_lines(count: usize) -> String {
     format!("{AGENT_RUN_CONSOLE_DROPPED_PREFIX}{count}")

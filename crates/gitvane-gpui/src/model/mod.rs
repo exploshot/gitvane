@@ -31,13 +31,13 @@ pub mod account_watch;
 mod agent_activity;
 mod agent_channels;
 mod agent_environment;
-mod agent_map;
 mod agent_marks;
-mod agent_metrics;
 mod agent_runs;
 mod agent_setup;
 mod agent_start_question;
 mod agent_task_draft;
+mod agent_usage;
+mod agent_worktrees;
 mod ai_help_flow;
 mod ai_help_form;
 mod automatic_review;
@@ -245,24 +245,16 @@ pub use account_form::{
 };
 pub use agent_activity::{ActivityKind, ActivityRow, activity_rows, bus_sender};
 pub use agent_channels::{
-    APPROVAL_SCOPES, AgentChannelsModel, BusList, ChannelAction, ConversationThread,
-    DETAIL_TAB_BUS, DETAIL_TAB_TOOLING, ExtraBusPages, MAILBOX_MODES, RunBusSnapshot,
-    RunToolingSnapshot,
+    APPROVAL_SCOPES, AgentChannelsModel, BusList, ChannelAction, ConversationThread, ExtraBusPages,
+    MAILBOX_MODES, RunBusSnapshot, RunToolingSnapshot,
 };
-pub use agent_environment::{
-    AgentEnvironmentModel, DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL, EnvironmentAction, host_rows,
-};
-pub use agent_map::{AgentMap, AgentMapSession, MapNode, MapTarget, MapWorktree, Worktrees};
+pub use agent_environment::{AgentEnvironmentModel, EnvironmentAction, host_rows};
 pub use agent_marks::{AgentMarkView, AgentMarks, MarkLoad, MarkPlan};
-pub use agent_metrics::{
-    MetricsReady, MetricsView, RunInspection, Share, ShareRow, StatsRow, TILE_LABELS, metrics_view,
-    throughput_window_start_ms,
-};
 pub use agent_runs::{
-    AgentRunAction, AgentRunsModel, AgentsMode, ChoiceLoad, ConsoleTab, ControlRequest,
-    DETAIL_TAB_CONSOLE, DETAIL_TAB_OVERVIEW, LineBuffer, ReplayOutcome, RunControl, RunGroup,
-    RunRow, Selection, line_matches, publish_notice, run_controls, run_kind_label, run_state_label,
-    run_state_tone, run_title, tool_call_deadline,
+    AgentRunAction, AgentRunsModel, AgentWindow, AgentsMode, ChoiceLoad, ConsoleTab,
+    ControlRequest, LineBuffer, ReplayOutcome, RunControl, RunGroup, RunRow, Selection,
+    line_matches, publish_notice, run_controls, run_kind_label, run_state_label, run_state_tone,
+    run_title, tool_call_deadline,
 };
 pub use agent_setup::{
     AgentSetupAction, AgentSetupModel, SetupKey, SetupStep, SetupStepState, agent_setup_intro,
@@ -275,6 +267,11 @@ pub use agent_task_draft::{
     AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,
     TASK_KINDS, TaskBase, TaskDrafts, TaskField, TaskKind, TaskKindOption, TaskSubmission,
 };
+pub use agent_usage::{
+    AGENT_HEADERS, KIND_HEADERS, StatsRow, UsageDay, UsageView, pool_facts,
+    throughput_window_start_ms, usage_view,
+};
+pub use agent_worktrees::{OwnedWorktree, Worktrees};
 pub use ai_help_flow::{AskFlow, AskPhase, AskRun, AskStep, decide_step};
 pub use ai_help_form::{
     AiHelpAccountState, AiHelpAction, AiHelpDiscovery, AiHelpForm, AiHelpFormField,

@@ -576,12 +576,6 @@ impl PanZoom {
         self.viewport.keep_under(screen, world);
     }
 
-    pub fn refit_unless_adjusted(&mut self) {
-        if !self.adjusted {
-            self.fitted = None;
-        }
-    }
-
     pub fn fit(&mut self) {
         self.adjusted = false;
         if let Some(content) = self.content {

@@ -6,10 +6,8 @@ use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::atoms::ActionHandler;
 use crate::copy;
-use crate::model::{Begin, DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL, EnvironmentAction};
-use crate::organisms::{
-    DetailPanel, agent_environment_confirmation, agent_environment_panel, agent_pool_panel,
-};
+use crate::model::{Begin, EnvironmentAction};
+use crate::organisms::{agent_environment_confirmation, agent_environment_panel, agent_pool_panel};
 use crate::runtime::RuntimeFuture;
 
 impl AgentsView {
@@ -18,13 +16,9 @@ impl AgentsView {
         Rc::new(move |action, cx| entity.update(cx, |view, cx| view.environment_action(action, cx)))
     }
 
-    pub(super) fn environment_panels(&self, cx: &mut Context<Self>) -> Vec<DetailPanel> {
+    pub(super) fn environment_panels(&self, cx: &mut Context<Self>) -> [AnyElement; 2] {
         let handler = self.environment_handler(cx);
-        let environment = agent_environment_panel(&self.environment, &handler);
-        vec![
-            (DETAIL_TAB_ENVIRONMENT, copy::AGENT_DETAIL_ENVIRONMENT, environment),
-            (DETAIL_TAB_POOL, copy::AGENT_DETAIL_POOL, agent_pool_panel(&self.environment)),
-        ]
+        [agent_environment_panel(&self.environment, &handler), agent_pool_panel(&self.environment)]
     }
 
     pub(super) fn environment_confirmation(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -32,13 +26,10 @@ impl AgentsView {
     }
 
     pub(super) fn sync_environment(&mut self, cx: &mut Context<Self>) {
-        let tab = self.runs.detail_tab();
-        if tab == DETAIL_TAB_ENVIRONMENT && self.environment.environment_idle() {
+        if self.environment.environment_idle() {
             self.load_environment(cx);
         }
-        if tab == DETAIL_TAB_POOL {
-            self.load_pool(cx);
-        }
+        self.load_pool(cx);
     }
 
     fn load_environment(&mut self, cx: &mut Context<Self>) {

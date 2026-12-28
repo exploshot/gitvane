@@ -1,6 +1,3 @@
-pub const AGENT_DETAIL_ENVIRONMENT: &str = "Environment";
-pub const AGENT_DETAIL_POOL: &str = "Pool";
-
 pub const AGENT_ENV_LOAD_GROUP: &str = "agent-environment-load";
 pub const AGENT_ENV_ACTION_GROUP: &str = "agent-environment-action";
 pub const AGENT_POOL_LOAD_GROUP: &str = "agent-pool-load";

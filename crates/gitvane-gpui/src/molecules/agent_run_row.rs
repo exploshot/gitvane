@@ -1,19 +1,14 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb, rgba};
-use shared_types::agent_run_metrics::RunProgress;
+use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 use shared_types::{AgentRun, RunState};
 
-use crate::atoms::{
-    StatusKind, badge, hover_reveal, muted_text, press, pressable, progress_bar, status_icon,
-};
+use crate::atoms::{StatusKind, TooltipExt, meta_text, press, pressable, status_icon};
+use crate::copy;
 use crate::element_ids::agent_run_row_id;
-use crate::model::{RunGroup, run_kind_label, run_state_label, run_state_tone, run_title};
+use crate::model::{RunGroup, run_kind_label, run_state_tone, run_title};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
-
-const REVEAL_SUFFIX: &str = "-controls";
-const ROW_GROUP: &str = "agent-run-row";
 
 fn state_kind(state: RunState) -> StatusKind {
     match RunGroup::of(state) {
@@ -24,38 +19,35 @@ fn state_kind(state: RunState) -> StatusKind {
     }
 }
 
-fn leading_icon(state: RunState) -> Div {
-    let color = run_state_tone(state).color();
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(theme::AGENT_RUN_ICON_BOX_PX))
-        .radius_md()
-        .bg(rgba((color << 8) | theme::AGENT_TONE_WASH_ALPHA))
-        .child(status_icon(state_kind(state), color))
-}
-
 pub fn agent_run_row(
     run: &AgentRun,
-    progress: RunProgress,
+    age: String,
     selected: bool,
-    controls: Vec<Stateful<Div>>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let palette = theme::palette();
     let id = agent_run_row_id(&run.run_id);
     let selector = id.clone();
-    let trailing = layout::inline(layout::COMPACT).flex_none().children(controls);
-    let body = layout::inline(px(theme::SPACE_8_PX))
-        .group(ROW_GROUP)
+    let title = SharedString::from(run_title(run));
+    let kind = run_kind_label(run.kind);
+    let meta = match run.state {
+        RunState::Queued => copy::agent_run_queued_line(kind),
+        _ => kind.to_owned(),
+    };
+    let body = layout::row(px(theme::SPACE_8_PX))
         .debug_selector(move || selector.to_string())
+        .items_start()
         .h(px(theme::AGENT_RUN_ROW_HEIGHT_PX))
-        .px(px(theme::SPACE_8_PX))
+        .px(px(theme::SPACE_14_PX))
+        .py(px(theme::SPACE_6_PX))
+        .overflow_hidden()
         .when(selected, |body| body.bg(palette.accent_bg.rgba()))
         .hover(|hover| hover.bg(rgb(palette.wash_hover)))
-        .child(leading_icon(run.state))
+        .child(
+            div()
+                .flex_none()
+                .child(status_icon(state_kind(run.state), run_state_tone(run.state).color())),
+        )
         .child(
             v_flex()
                 .flex_1()
@@ -63,29 +55,15 @@ pub fn agent_run_row(
                 .child(
                     div()
                         .type_primary()
-                        .min_w_0()
-                        .truncate()
-                        .child(SharedString::from(run_title(run))),
+                        .line_clamp(theme::AGENT_RUN_TITLE_LINES)
+                        .child(title.clone()),
                 )
                 .child(
-                    muted_text(run_kind_label(run.kind))
-                        .truncate()
-                        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX))),
+                    layout::inline(layout::NORMAL)
+                        .justify_between()
+                        .child(meta_text(meta).truncate())
+                        .child(meta_text(age).flex_none()),
                 ),
-        )
-        .child(hover_reveal(
-            SharedString::from(format!("{id}{REVEAL_SUFFIX}")),
-            div().flex_none().child(trailing),
-            ROW_GROUP,
-            selected,
-        ))
-        .child(
-            v_flex()
-                .flex_none()
-                .items_end()
-                .gap_1()
-                .child(badge(run_state_label(run.state), run_state_tone(run.state)))
-                .children(progress.percent().map(progress_bar)),
         );
-    pressable(body, id, press(on_click))
+    pressable(body, id, press(on_click)).hint(title)
 }

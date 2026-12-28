@@ -1,0 +1,367 @@
+use crate::molecules::content_layout as layout;
+use gpui::prelude::*;
+use gpui::{AnyElement, Div, SharedString, div, px, rgb};
+use gpui_base::{h_flex, v_flex};
+use shared_types::agent_runtime::RunFailure;
+use shared_types::agent_tooling::WaitingToolCall;
+use shared_types::{AgentRun, RunState};
+
+use crate::atoms::{
+    ActionHandler, BadgeTone, ButtonKind, IconName, ScrollRegion, StatusKind, SurfaceVariant,
+    action_click, badge, button, caps_title, meta_text, mono_text, muted_text, press,
+    section_title, status_icon, surface,
+};
+use crate::copy;
+use crate::element_ids::{
+    AGENT_PAGE_DETAILS_ID, AGENT_PAGE_FACTS_ID, AGENT_PAGE_LOG_ID, AGENT_PAGE_MESSAGES_ID,
+    AGENT_PAGE_REFUSED_ID, AGENT_RUN_CHANGE_AGENT_ACCESS_ID, AGENT_RUN_CONFIRMATION,
+    AGENT_RUN_INSPECTOR_ID, AGENT_RUN_INSPECTOR_SELECTOR, AGENT_RUN_MISSING_SELECTOR,
+    AGENT_RUNS_EMPTY_SELECTOR, agent_run_toolbar_id, agent_tool_call_allow_id,
+    agent_tool_call_deny_id,
+};
+use crate::messages::escape_control;
+use crate::model::times::MILLIS_PER_SECOND;
+use crate::model::{
+    ActivityKind, ActivityRow, AgentRunAction, AgentRunsModel, AgentWindow, ConsoleTab, RunControl,
+    pool_facts, run_controls, run_kind_label, run_state_label, run_state_tone, run_title,
+    tool_call_deadline,
+};
+use crate::molecules::{agent_no_repository, centred_empty_state, inspector_field_row};
+use crate::organisms::{discard_confirmation, scrim_modal};
+use crate::theme::{self, ThemeStyle};
+
+type Handler = ActionHandler<AgentRunAction>;
+
+pub struct RunPage<'a> {
+    pub model: &'a AgentRunsModel,
+    pub now_seconds: i64,
+    pub activity: &'a [ActivityRow],
+    pub changed_files: Option<AnyElement>,
+}
+
+fn idle_state(model: &AgentRunsModel) -> Div {
+    if let Some(reason) = model.unavailable_reason() {
+        return agent_no_repository(reason);
+    }
+    if !model.loaded() {
+        return div();
+    }
+    if !model.runs().is_empty() {
+        return centred_empty_state(
+            IconName::Info,
+            copy::AGENT_RUNS_SELECTION_MISSING,
+            copy::AGENT_RUNS_SELECT_RUN,
+            AGENT_RUN_MISSING_SELECTOR,
+        );
+    }
+    centred_empty_state(
+        IconName::Bot,
+        copy::AGENT_RUNS_EMPTY_TITLE,
+        copy::AGENT_RUNS_EMPTY,
+        AGENT_RUNS_EMPTY_SELECTOR,
+    )
+}
+
+fn window_button(
+    id: &'static str,
+    label: &'static str,
+    window: AgentWindow,
+    on_action: &Handler,
+) -> impl IntoElement + use<> {
+    button(
+        ButtonKind::Ghost,
+        id,
+        label,
+        press(action_click(on_action, AgentRunAction::OpenWindow(window))),
+    )
+}
+
+fn agent_access_action(
+    run: &AgentRun,
+    model: &AgentRunsModel,
+    on_action: &Handler,
+) -> Option<AnyElement> {
+    let show = run.failure == Some(RunFailure::IsolationUnavailable)
+        || (run.state == RunState::Queued && model.repository_choice_unset(run.state));
+    show.then(|| {
+        button(
+            ButtonKind::Secondary,
+            AGENT_RUN_CHANGE_AGENT_ACCESS_ID,
+            copy::AGENT_ACCESS_CHANGE_SETTING,
+            press(action_click(on_action, AgentRunAction::OpenAgentAccessQuestion)),
+        )
+        .into_any_element()
+    })
+}
+
+fn reason(run: &AgentRun, model: &AgentRunsModel) -> Option<String> {
+    let waiting = model.calls_of(run.run_id).next();
+    waiting
+        .map(|call| copy::agent_run_waits_for(call.tool.wire_name()))
+        .or_else(|| model.failure_reason())
+}
+
+fn summary(run: &AgentRun, model: &AgentRunsModel, now_seconds: i64) -> String {
+    let account = model.selected_model_pool().and_then(|pool| {
+        pool_facts(pool)
+            .into_iter()
+            .find(|(label, _)| *label == copy::AGENT_MODEL_POOL_USED)
+            .map(|(_, value)| value)
+    });
+    [
+        Some(run_kind_label(run.kind).to_owned()),
+        run.provider.as_deref().map(escape_control),
+        account,
+        model.duration_label(now_seconds),
+        model.tokens_total(run.run_id).map(copy::agent_runs_tokens),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(copy::DOT_SEPARATOR)
+}
+
+fn head(run: &AgentRun, page: &RunPage, on_action: &Handler) -> Div {
+    let id = run.run_id;
+    let model = page.model;
+    let controls = run_controls(run.state, run.kind).into_iter().map(|control| {
+        button(
+            if control.destructive() { ButtonKind::Danger } else { ButtonKind::Secondary },
+            agent_run_toolbar_id(&id, control),
+            control.label(),
+            press(action_click(on_action, AgentRunAction::Control(id, control))),
+        )
+    });
+    layout::column(layout::COMPACT)
+        .flex_none()
+        .px(px(theme::SPACE_16_PX))
+        .py(px(theme::SPACE_8_PX))
+        .border_b_1()
+        .border_color(rgb(theme::palette().border))
+        .child(div().min_w_0().truncate().child(section_title(run_title(run))))
+        .child(
+            layout::inline(layout::NORMAL)
+                .child(badge(run_state_label(run.state), run_state_tone(run.state)))
+                .children(reason(run, model).map(meta_text)),
+        )
+        .child(meta_text(summary(run, model, page.now_seconds)))
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_2()
+                .children(controls)
+                .children(agent_access_action(run, model, on_action))
+                .child(window_button(
+                    AGENT_PAGE_MESSAGES_ID,
+                    copy::AGENT_PAGE_MESSAGES,
+                    AgentWindow::Messages,
+                    on_action,
+                ))
+                .child(window_button(
+                    AGENT_PAGE_DETAILS_ID,
+                    copy::AGENT_PAGE_DETAILS,
+                    AgentWindow::Details,
+                    on_action,
+                )),
+        )
+}
+
+fn card(tone: BadgeTone) -> Div {
+    layout::column(layout::NORMAL)
+        .flex_none()
+        .radius_md()
+        .border_1()
+        .border_color(rgb(tone.color()))
+        .p(px(theme::SPACE_12_PX))
+}
+
+fn answer_card(call: &WaitingToolCall, now_seconds: i64, on_action: &Handler) -> Div {
+    let palette = theme::palette();
+    let answer = |approve| {
+        let call_id = call.call_id.clone();
+        press(action_click(on_action, AgentRunAction::AnswerToolCall { call_id, approve }))
+    };
+    let lines = call.arguments.lines().map(|line| mono_text(escape_control(line), palette.text));
+    card(BadgeTone::Warning)
+        .child(section_title(copy::agent_tool_call_title(call.tool.wire_name())))
+        .child(div().radius_md().p_2().bg(rgb(palette.surface)).children(lines))
+        .children(
+            (call.hidden_characters > 0)
+                .then(|| muted_text(copy::agent_tool_call_hidden(call.hidden_characters))),
+        )
+        .child(muted_text(tool_call_deadline(call, now_seconds)))
+        .child(
+            layout::row(layout::COMPACT)
+                .child(button(
+                    ButtonKind::Primary,
+                    agent_tool_call_allow_id(&call.call_id),
+                    copy::AGENT_TOOL_CALL_ALLOW,
+                    answer(true),
+                ))
+                .child(button(
+                    ButtonKind::Secondary,
+                    agent_tool_call_deny_id(&call.call_id),
+                    copy::AGENT_TOOL_CALL_DENY,
+                    answer(false),
+                )),
+        )
+}
+
+fn result_card(run: &AgentRun, model: &AgentRunsModel) -> Option<Div> {
+    match run.state {
+        RunState::Failed | RunState::RecoveryBlocked => model.failure_reason().map(|reason| {
+            card(BadgeTone::Danger)
+                .child(section_title(copy::AGENT_PAGE_FAILED))
+                .child(div().type_primary().child(SharedString::from(reason)))
+        }),
+        RunState::Completed => {
+            let console = model.console();
+            let lines = console.output.visible();
+            let from = lines.len().saturating_sub(theme::AGENT_PAGE_EXCERPT_LINES);
+            (console.tab == ConsoleTab::Output && !lines.is_empty()).then(|| {
+                card(BadgeTone::Success).child(section_title(copy::AGENT_PAGE_RESULT)).child(
+                    v_flex().children(
+                        lines[from..]
+                            .iter()
+                            .map(|line| mono_text(line.clone(), theme::palette().text)),
+                    ),
+                )
+            })
+        }
+        _ => None,
+    }
+}
+
+fn activity_icon(kind: ActivityKind) -> (StatusKind, BadgeTone) {
+    match kind {
+        ActivityKind::Prepared | ActivityKind::Message => (StatusKind::Success, BadgeTone::Neutral),
+        ActivityKind::ToolCall { refused: false } => (StatusKind::Success, BadgeTone::Neutral),
+        ActivityKind::ToolCall { refused: true } | ActivityKind::Refused => {
+            (StatusKind::Attention, BadgeTone::Warning)
+        }
+        ActivityKind::Finished => (StatusKind::Success, BadgeTone::Success),
+        ActivityKind::Stopped => (StatusKind::Pending, BadgeTone::Neutral),
+        ActivityKind::StepFailed | ActivityKind::Failed => {
+            (StatusKind::Attention, BadgeTone::Danger)
+        }
+    }
+}
+
+fn activity_row(row: &ActivityRow, run: &AgentRun, on_action: &Handler) -> Div {
+    let (icon, tone) = activity_icon(row.kind);
+    let offset = row.at_ms.map(|at_ms| {
+        let millis = at_ms.saturating_sub(run.created_at_ms).max(0);
+        copy::agent_activity_offset(millis / MILLIS_PER_SECOND)
+    });
+    let link = (row.kind == ActivityKind::Refused).then(|| {
+        window_button(
+            AGENT_PAGE_REFUSED_ID,
+            copy::AGENT_PAGE_SHOW_LIST,
+            AgentWindow::Refused,
+            on_action,
+        )
+    });
+    let body = h_flex()
+        .items_start()
+        .gap_2()
+        .py_1()
+        .px(px(theme::SPACE_8_PX))
+        .radius_md()
+        .when(row.kind == ActivityKind::Refused, |body| {
+            body.border_1().border_color(rgb(tone.color()))
+        });
+    body.child(
+        div()
+            .flex_none()
+            .w(px(theme::AGENT_PAGE_TIME_COLUMN_PX))
+            .children(offset.map(|text| mono_text(text, theme::palette().text_muted))),
+    )
+    .child(div().flex_none().child(status_icon(icon, tone.color())))
+    .child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .type_primary()
+            .line_clamp(theme::AGENT_PAGE_EXCERPT_LINES)
+            .child(SharedString::from(row.text.clone())),
+    )
+    .children(link)
+}
+
+fn happened(run: &AgentRun, page: &RunPage, on_action: &Handler) -> Div {
+    let heading = h_flex().justify_between().child(caps_title(copy::AGENT_PAGE_HAPPENED)).child(
+        window_button(AGENT_PAGE_LOG_ID, copy::AGENT_PAGE_FULL_LOG, AgentWindow::Log, on_action),
+    );
+    layout::column(layout::COMPACT)
+        .child(heading)
+        .children(page.activity.iter().map(|row| activity_row(row, run, on_action)))
+}
+
+fn facts(model: &AgentRunsModel, now_seconds: i64) -> Div {
+    layout::column(layout::NORMAL).child(caps_title(copy::AGENT_RUNS_FACTS_TITLE)).children(
+        model
+            .facts(now_seconds)
+            .into_iter()
+            .map(|(label, value)| inspector_field_row(label, value, None)),
+    )
+}
+
+pub fn agent_run_page(page: RunPage, on_action: &Handler) -> Div {
+    let pane = surface(SurfaceVariant::Island)
+        .debug_selector(|| AGENT_RUN_INSPECTOR_SELECTOR.to_owned())
+        .flex_1()
+        .min_w_0()
+        .h_full();
+    let model = page.model;
+    let Some(run) = model.selected_run() else {
+        return pane.child(idle_state(model).flex_1());
+    };
+    let calls =
+        model.calls_of(run.run_id).map(|call| answer_card(call, page.now_seconds, on_action));
+    let stream = layout::column(px(theme::SPACE_16_PX))
+        .max_w(px(theme::AGENT_PAGE_STREAM_MAX_WIDTH_PX))
+        .children(calls)
+        .children(result_card(run, model))
+        .child(happened(run, &page, on_action));
+    let header = head(run, &page, on_action);
+    let side = layout::column(px(theme::SPACE_16_PX))
+        .children(page.changed_files)
+        .child(facts(model, page.now_seconds));
+    pane.child(header).child(
+        h_flex()
+            .flex_1()
+            .min_h_0()
+            .items_start()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .scroll_y(AGENT_RUN_INSPECTOR_ID)
+                    .p(px(theme::SPACE_16_PX))
+                    .child(stream),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(theme::AGENT_PAGE_FACTS_WIDTH_PX))
+                    .h_full()
+                    .scroll_y(AGENT_PAGE_FACTS_ID)
+                    .p(px(theme::SPACE_16_PX))
+                    .child(side),
+            ),
+    )
+}
+
+pub fn agent_run_confirmation(model: &AgentRunsModel, on_action: &Handler) -> Option<AnyElement> {
+    let subject = model.pending_confirmation()?;
+    Some(scrim_modal(discard_confirmation(
+        AGENT_RUN_CONFIRMATION,
+        copy::AGENT_RUNS_CONFIRM_TITLE,
+        &subject,
+        copy::AGENT_RUNS_CANCEL_WARNING,
+        RunControl::Cancel.label(),
+        Box::new(action_click(on_action, AgentRunAction::ConfirmControl)),
+        Box::new(action_click(on_action, AgentRunAction::DismissConfirm)),
+    )))
+}

@@ -8,11 +8,12 @@ use std::time::{Instant, SystemTime};
 use gitvane_terminal::{GridSize, Session};
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
-    ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render,
-    ScrollHandle, SharedString, Stateful, WeakEntity, Window, div, px,
+    AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
+    KeyDownEvent, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Render, ScrollHandle, SharedString, Stateful, WeakEntity, Window, div, px,
 };
 use gpui_base::v_flex;
+use gpui_component::input::InputState;
 
 use super::external_browser::open_external;
 use super::settings::report_to;
@@ -35,18 +36,19 @@ use crate::messages::{
 };
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    AgentChannelsModel, AgentEnvironmentModel, AgentFolder, AgentMapSession, AgentRunAction,
-    AgentRunsModel, AgentSetupModel, AgentStartQuestionModel, AgentTaskDraft, AgentsMode,
+    AgentChannelsModel, AgentEnvironmentModel, AgentFolder, AgentRunAction, AgentRunsModel,
+    AgentSetupModel, AgentStartQuestionModel, AgentTaskDraft, AgentWindow, AgentsMode,
     CanvasBounds, ControlRequest, DecisionGate, DecisionRequest, DragOutcome, FlowAction,
     FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, ManagedPage, Rect,
     ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState,
-    SplitSide, TaskBase, TaskDrafts, canvas_centre, metrics_view, publish_notice, run_title,
+    SplitSide, TaskBase, TaskDrafts, Worktrees, canvas_centre, publish_notice, run_title,
     step_target,
 };
 use crate::molecules::DialogFocus;
 use crate::organisms::{
-    CanvasAction, CanvasHandler, FlowDesigner, agent_metrics, agent_mode_header,
-    agent_run_confirmation, agent_run_inspector, agent_run_list, agent_task_dialog,
+    CanvasAction, CanvasHandler, FlowDesigner, RunPage, agent_details_body, agent_log_body,
+    agent_mode_header, agent_refused_body, agent_run_confirmation, agent_run_list, agent_run_page,
+    agent_setup_body, agent_task_dialog, agent_usage_body, agent_window,
     flow_decision_confirmation, flow_rail, flow_run_dialog, flow_side_panel, flow_step_dialog,
     flow_workspace, release_start_modal, sync_console,
 };
@@ -131,7 +133,8 @@ pub struct AgentsView {
     channels: ChannelsState,
     environment: AgentEnvironmentModel,
     setup: AgentSetupModel,
-    map: AgentMapSession,
+    worktrees: Worktrees,
+    window_focus: DialogFocus,
 }
 
 impl AgentsView {
@@ -188,7 +191,8 @@ impl AgentsView {
             channels: ChannelsState::default(),
             environment: AgentEnvironmentModel::default(),
             setup: AgentSetupModel::default(),
-            map: AgentMapSession::default(),
+            worktrees: Worktrees::default(),
+            window_focus: DialogFocus::new(cx),
         }
     }
 
@@ -252,12 +256,9 @@ impl AgentsView {
             self.environment = AgentEnvironmentModel::default();
             self.channels.model = AgentChannelsModel::default();
             self.setup = AgentSetupModel::default();
-            self.map = AgentMapSession::default();
+            self.worktrees = Worktrees::default();
             self.reload_runs(cx);
             self.reload_repository_choice(cx);
-            if self.runs.mode() == AgentsMode::Map {
-                self.reload_map(cx);
-            }
         }
         cx.notify();
     }
@@ -487,8 +488,8 @@ impl AgentsView {
                 view.runs.apply_leases(leases);
                 view.runs.apply_stats(stats);
                 view.publish_attention(cx);
-                if view.runs.ownership_open() {
-                    view.reload_map(cx);
+                if view.runs.window() == Some(AgentWindow::Setup) {
+                    view.load_worktrees(None, cx);
                 }
                 if let Some(run_id) = view.selected_run_id() {
                     view.load_detail(run_id, false, cx);
@@ -772,8 +773,8 @@ impl AgentsView {
                     ReplayOutcome::Reload => view.reload_runs(cx),
                     ReplayOutcome::Refresh(ids) => {
                         let selected = view.selected_run_id().filter(|run_id| ids.contains(run_id));
-                        if !ids.is_empty() && view.runs.ownership_open() {
-                            view.load_map(None, cx);
+                        if !ids.is_empty() && view.runs.window() == Some(AgentWindow::Setup) {
+                            view.load_worktrees(None, cx);
                         }
                         view.refresh_metrics(ids, cx);
                         if let Some(run_id) = selected {
@@ -870,26 +871,16 @@ impl AgentsView {
                 if mode.needs_runs() && !self.runs.loaded() {
                     self.reload_runs(cx);
                 }
-                if mode == AgentsMode::Map {
-                    self.reload_map(cx);
-                }
             }
             AgentRunAction::Select(run_id) => {
+                self.runs.close_window();
                 self.select_run_with_thread(run_id, None, cx);
             }
             AgentRunAction::ToggleGroup(group) => self.runs.toggle_group(group),
-            AgentRunAction::ToggleOwnership => {
-                self.runs.toggle_ownership();
-                if self.runs.ownership_open() {
-                    self.reload_map(cx);
-                }
-            }
-            AgentRunAction::SetDetailTab(tab) => {
-                self.runs.set_detail_tab(tab);
-                self.channel_tab_opened(cx);
-                self.sync_environment(cx);
-            }
+            AgentRunAction::OpenWindow(window) => self.open_window(window, cx),
+            AgentRunAction::CloseWindow => self.runs.close_window(),
             AgentRunAction::OpenFlowRun => {
+                self.runs.close_window();
                 if let Some(execution) = self.runs.flow_link().cloned() {
                     self.open_flow_execution(execution, cx);
                 }
@@ -919,15 +910,18 @@ impl AgentsView {
             AgentRunAction::OpenArtifact(artifact_id) => {
                 self.runs.begin_artifact(artifact_id);
                 self.load_artifact_chunk(cx);
+                self.runs.open_window(AgentWindow::Log);
             }
             AgentRunAction::LoadMoreArtifact => self.load_artifact_chunk(cx),
             AgentRunAction::LoadMoreHistory => self.load_history(cx),
             AgentRunAction::OpenWorktree => {
                 if let Some(path) = self.runs.openable_worktree() {
+                    self.runs.close_window();
                     cx.emit(AgentWorktreeRequested(path));
                 }
             }
             AgentRunAction::OpenTerminal => {
+                self.runs.close_window();
                 if let Some((run_id, name)) = self.runs.machine_terminal() {
                     self.open_machine_terminal(run_id, name, cx);
                 } else if let Some(repository) = self.repository.clone()
@@ -939,6 +933,7 @@ impl AgentsView {
             AgentRunAction::NewTask => {
                 if !self.runs.unavailable() && !self.task_pending() {
                     self.runs.set_mode(AgentsMode::Runs);
+                    self.runs.close_window();
                     self.task = self.task_drafts.resume(self.repository.as_deref());
                     self.load_task_branches(cx);
                     self.load_accounts(cx);
@@ -988,6 +983,49 @@ impl AgentsView {
             }
         }
         cx.notify();
+    }
+
+    fn open_window(&mut self, window: AgentWindow, cx: &mut Context<Self>) {
+        self.runs.open_window(window);
+        match window {
+            AgentWindow::Setup => self.open_setup(cx),
+            AgentWindow::Log => {
+                self.load_output_if_wanted(cx);
+                self.follow_console();
+            }
+            AgentWindow::Details | AgentWindow::Messages => self.channel_tab_opened(cx),
+            AgentWindow::Refused | AgentWindow::Usage => {}
+        }
+    }
+
+    fn window_layer(
+        &mut self,
+        now_seconds: i64,
+        log_filter: &Entity<InputState>,
+        on_action: &ActionHandler<AgentRunAction>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let shown = self.runs.window()?;
+        let body = match shown {
+            AgentWindow::Details => {
+                let tooling = self.tooling_panel(cx);
+                agent_details_body(&self.runs, now_seconds, tooling, on_action)
+            }
+            AgentWindow::Log => {
+                agent_log_body(&self.runs, now_seconds, &self.console_list, log_filter, on_action)
+            }
+            AgentWindow::Refused => agent_refused_body(&self.runs),
+            AgentWindow::Messages => self.bus_panel(window, cx),
+            AgentWindow::Setup => {
+                let guide = self.setup_guide(cx).into_any_element();
+                let [environment, pool] = self.environment_panels(cx);
+                let panels = [guide, environment, pool];
+                agent_setup_body(&self.runs, &self.worktrees, panels, on_action)
+            }
+            AgentWindow::Usage => agent_usage_body(&self.runs),
+        };
+        Some(agent_window(shown, body, &self.window_focus.trap, on_action))
     }
 
     pub fn holds_flow_text(&self) -> bool {
@@ -1048,9 +1086,6 @@ impl AgentsView {
             self.reload_runs(cx);
         } else if self.store_changed {
             self.refresh_changed_runs(cx);
-        }
-        if self.runs.mode() == AgentsMode::Map {
-            self.reload_map(cx);
         }
     }
 
@@ -1707,6 +1742,8 @@ impl Render for AgentsView {
         let asking =
             self.runs.mode() == AgentsMode::Runs && self.start_question.question().is_some();
         self.question_focus.follow_inside(asking, window, cx);
+        let window_open = self.runs.mode() == AgentsMode::Runs && self.runs.window().is_some();
+        self.window_focus.follow_inside(window_open, window, cx);
         let modal_open = self.model.release().is_open() || self.model.editing_step();
         self.release_focus.follow_inside(modal_open, window, cx);
         let row = || div().flex().size_full();
@@ -1714,30 +1751,43 @@ impl Render for AgentsView {
         let body = match self.runs.mode() {
             AgentsMode::Runs => {
                 let width = self.model.panes().rail().rendered_width();
-                let mut panels = self.channel_panels(window, cx);
-                panels.extend(self.environment_panels(cx));
-                let workspace = match self.setup_surface(cx) {
-                    Some(guide) => row().child(guide),
-                    None => row()
-                        .child(agent_run_list(
-                            &self.runs,
-                            &self.runs_scroll,
-                            &on_run_action,
-                            &run_search,
-                            width,
-                            self.map.worktrees(),
-                        ))
-                        .child(split_gutter(Some(rail_handle)))
-                        .child(agent_run_inspector(
-                            &self.runs,
-                            now,
-                            &self.console_list,
-                            &log_filter,
-                            &on_run_action,
-                            panels,
-                        )),
+                let guide = match self.runs.window() {
+                    Some(AgentWindow::Setup) => None,
+                    _ => self.setup_surface(cx),
                 };
+                let workspace = match guide {
+                    Some(guide) => row().child(guide),
+                    None => {
+                        let model = &self.channels.model;
+                        let calls =
+                            model.tooling.ready().into_iter().flat_map(|tools| &tools.calls);
+                        let messages = model
+                            .bus_snapshot()
+                            .into_iter()
+                            .flat_map(|snapshot| &snapshot.conversation);
+                        let activity = self.runs.activity(calls, messages);
+                        let page = RunPage {
+                            model: &self.runs,
+                            now_seconds: now,
+                            activity: &activity,
+                            changed_files: None,
+                        };
+                        row()
+                            .child(agent_run_list(
+                                &self.runs,
+                                &self.runs_scroll,
+                                &run_search,
+                                width,
+                                now,
+                                &on_run_action,
+                            ))
+                            .child(split_gutter(Some(rail_handle)))
+                            .child(agent_run_page(page, &on_run_action))
+                    }
+                };
+                let shown = self.window_layer(now, &log_filter, &on_run_action, window, cx);
                 pane(workspace)
+                    .children(shown)
                     .children(agent_run_confirmation(&self.runs, &on_run_action))
                     .children(agent_task_dialog(
                         self.task.as_ref().zip(self.repository.as_deref()),
@@ -1748,8 +1798,6 @@ impl Render for AgentsView {
                     .children(self.start_question_modal(&on_run_action))
                     .children(self.environment_confirmation(cx))
             }
-            AgentsMode::Map => pane(row().child(self.map_surface(now, &log_filter, cx))),
-            AgentsMode::Metrics => pane(row().child(agent_metrics(&metrics_view(&self.runs)))),
             AgentsMode::Flows => {
                 let panel = flow_side_panel(&self.model, now, &on_action);
                 let panel_handle = (panel.is_some()

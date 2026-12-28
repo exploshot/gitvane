@@ -3,12 +3,11 @@ pub use lfs_consent::{CheckoutQuestion, LfsConsent};
 mod account_connect;
 mod agent_bus_panel;
 mod agent_environment_panel;
-mod agent_map;
-mod agent_metrics;
 mod agent_pool_panel;
 mod agent_run_choice_modal;
-mod agent_run_inspector;
 mod agent_run_list;
+mod agent_run_page;
+mod agent_run_windows;
 mod agent_setup_guide;
 mod agent_task_dialog;
 mod agent_tooling_panel;
@@ -138,17 +137,17 @@ mod worktrees_modal;
 pub use account_connect::{account_connect, account_dialog, tracker_connect, tracker_empty_line};
 pub use agent_bus_panel::agent_bus_panel;
 pub use agent_environment_panel::{agent_environment_confirmation, agent_environment_panel};
-pub use agent_map::agent_map;
-pub use agent_metrics::agent_metrics;
 pub use agent_pool_panel::agent_pool_panel;
 pub use agent_run_choice_modal::{
     AgentAccessModal, AgentAccessOption, agent_access_body, agent_access_modal,
     repository_access_options,
 };
-pub use agent_run_inspector::{
-    DetailPanel, agent_map_console, agent_run_confirmation, agent_run_inspector, sync_console,
-};
 pub use agent_run_list::agent_run_list;
+pub use agent_run_page::{RunPage, agent_run_confirmation, agent_run_page};
+pub use agent_run_windows::{
+    agent_details_body, agent_log_body, agent_refused_body, agent_setup_body, agent_usage_body,
+    agent_window, sync_console,
+};
 pub use agent_setup_guide::agent_setup_guide;
 pub use agent_task_dialog::agent_task_dialog;
 pub use agent_tooling_panel::agent_tooling_panel;

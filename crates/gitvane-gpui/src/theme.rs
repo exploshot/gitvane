@@ -1485,7 +1485,8 @@ pub const FLOW_GRID_PX: f32 = 16.0;
 pub const FLOW_COPY_OFFSET_PX: f32 = 2.0 * FLOW_GRID_PX;
 pub const FLOW_YAML_HEIGHT_PX: f32 = 420.0;
 
-pub const AGENT_RUN_ROW_HEIGHT_PX: f32 = 44.0;
+pub const AGENT_RUN_ROW_HEIGHT_PX: f32 = 64.0;
+pub const AGENT_RUN_TITLE_LINES: usize = 2;
 pub const AGENT_RUN_LINE_PX: f32 = 4.0;
 pub const AGENT_RUN_HEADER_LINES: usize = (TABLE_HEADER_H_PX / AGENT_RUN_LINE_PX) as usize;
 pub const AGENT_RUN_ROW_LINES: usize = (AGENT_RUN_ROW_HEIGHT_PX / AGENT_RUN_LINE_PX) as usize;
@@ -1493,9 +1494,6 @@ const _: () = assert!(
     AGENT_RUN_HEADER_LINES as f32 * AGENT_RUN_LINE_PX == TABLE_HEADER_H_PX
         && AGENT_RUN_ROW_LINES as f32 * AGENT_RUN_LINE_PX == AGENT_RUN_ROW_HEIGHT_PX
 );
-pub const AGENT_RUN_ICON_BOX_PX: f32 = 28.0;
-pub const AGENT_TONE_WASH_ALPHA: u32 = 0x26;
-pub const AGENT_CONSOLE_HEIGHT_PX: f32 = 300.0;
 pub const AGENT_RUN_CLOCK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 pub const AGENT_RUN_CHANGE_SETTLE: std::time::Duration = std::time::Duration::from_millis(250);
 pub const AGENT_TIMELINE_RAIL_PX: f32 = 1.0;
@@ -1522,14 +1520,21 @@ pub const DEPENDENCY_DETAIL_PADDING_BOTTOM_PX: f32 = 20.0;
 pub const DEPENDENCY_FACET_CHIP_HEIGHT_PX: f32 = 24.0;
 pub const DEPENDENCY_FACET_SELECTED_BACKGROUND_PERCENT: u32 = 16;
 pub const DEPENDENCY_FACET_SELECTED_BORDER_PERCENT: u32 = 40;
-pub const AGENT_MAP_FRAME_GAP_PX: f32 = 24.0;
-pub const AGENT_MAP_CONSOLE_MAX_HEIGHT_PX: f32 = 420.0;
-pub const AGENT_OWNERSHIP_MAX_HEIGHT_PX: f32 = 200.0;
 pub const AGENT_TOOLING_SAVED_HEIGHT_PX: f32 = 200.0;
-pub const AGENT_METRICS_KIND_COLUMN_PX: f32 = 168.0;
-pub const AGENT_METRICS_NUMBER_COLUMN_PX: f32 = 84.0;
-pub const AGENT_METRICS_DAY_COLUMN_PX: f32 = 96.0;
-pub const AGENT_METRICS_THROUGHPUT_DAYS: usize = 14;
+pub const AGENT_USAGE_DAYS: usize = 14;
+pub const AGENT_USAGE_BARS_MIN_RUNS: u64 = 6;
+pub const AGENT_USAGE_BARS_HEIGHT_PX: f32 = 56.0;
+pub const AGENT_PAGE_FACTS_WIDTH_PX: f32 = 340.0;
+pub const AGENT_PAGE_STREAM_MAX_WIDTH_PX: f32 = 1000.0;
+pub const AGENT_PAGE_TIME_COLUMN_PX: f32 = 48.0;
+pub const AGENT_PAGE_EXCERPT_LINES: usize = 6;
+pub const AGENT_LOG_TABS_WIDTH_PX: f32 = 160.0;
+pub const AGENT_WINDOW_WIDTH_PX: f32 = 720.0;
+pub const AGENT_WINDOW_HEIGHT_PX: f32 = 520.0;
+pub const AGENT_WIDE_WINDOW_WIDTH_PX: f32 = 1100.0;
+pub const AGENT_WIDE_WINDOW_HEIGHT_PX: f32 = 700.0;
+pub const AGENT_TABLE_COLUMN_PX: f32 = 108.0;
+pub const AGENT_TABLE_NAME_COLUMN_PX: f32 = 200.0;
 
 pub trait ThemeStyle: Styled + Sized {
     fn type_primary(self) -> Self {

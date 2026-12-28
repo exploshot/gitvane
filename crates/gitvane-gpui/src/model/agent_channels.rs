@@ -19,9 +19,6 @@ use crate::messages::escape_control;
 use super::load_gate::PanelGate;
 use super::{ConsequenceView, ManagementConfirmation};
 
-pub const DETAIL_TAB_BUS: &str = "bus";
-pub const DETAIL_TAB_TOOLING: &str = "tooling";
-
 pub struct RunBusSnapshot {
     pub mailboxes: Vec<BusMailbox>,
     pub conversation: Vec<BusConversationEntry>,

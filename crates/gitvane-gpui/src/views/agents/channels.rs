@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{Context, Window};
+use gpui::{AnyElement, Context, Window};
 use shared_types::{AgentRunId, RunState};
 use workspace_runtime::agent_tooling::TakeBack;
 
@@ -8,8 +8,8 @@ use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::atoms::{ActionHandler, SearchInput};
 use crate::copy;
-use crate::model::{AgentChannelsModel, Begin, ChannelAction, DETAIL_TAB_BUS, DETAIL_TAB_TOOLING};
-use crate::organisms::{DetailPanel, agent_bus_panel, agent_tooling_panel};
+use crate::model::{AgentChannelsModel, AgentWindow, Begin, ChannelAction};
+use crate::organisms::{agent_bus_panel, agent_tooling_panel};
 use crate::runtime::RuntimeFuture;
 
 #[derive(Default)]
@@ -33,15 +33,11 @@ impl AgentsView {
         thread: shared_types::agent_bus::BusThreadId,
         cx: &mut Context<Self>,
     ) {
-        self.runs.set_detail_tab(DETAIL_TAB_BUS);
         self.show_run_with_thread(run, Some(thread), cx);
+        self.runs.open_window(AgentWindow::Messages);
     }
 
-    pub(super) fn channel_panels(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<DetailPanel> {
+    pub(super) fn bus_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let steer = self.channels.steer.get_or_insert_with(|| {
             SearchInput::new(copy::AGENT_BUS_STEER_PLACEHOLDER, window, cx, |view, text, _, cx| {
                 view.channels.model.set_draft(text);
@@ -50,36 +46,26 @@ impl AgentsView {
         });
         steer.sync(self.channels.model.draft(), window, cx);
         let steer = steer.state().clone();
+        let on_action = self.channel_handler(cx);
+        agent_bus_panel(&self.channels.model, &steer, &on_action)
+    }
+
+    pub(super) fn tooling_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        agent_tooling_panel(&self.channels.model, &self.channel_handler(cx))
+    }
+
+    fn channel_handler(&self, cx: &mut Context<Self>) -> ActionHandler<ChannelAction> {
         let entity = cx.entity();
-        let on_action: ActionHandler<ChannelAction> = Rc::new(move |action, cx| {
-            entity.update(cx, |view, cx| view.channel_action(action, cx))
-        });
-        let model = &self.channels.model;
-        vec![
-            (
-                DETAIL_TAB_BUS,
-                copy::AGENT_CHANNEL_TAB_BUS,
-                agent_bus_panel(model, &steer, &on_action),
-            ),
-            (
-                DETAIL_TAB_TOOLING,
-                copy::AGENT_CHANNEL_TAB_TOOLING,
-                agent_tooling_panel(model, &on_action),
-            ),
-        ]
+        Rc::new(move |action, cx| entity.update(cx, |view, cx| view.channel_action(action, cx)))
     }
 
     pub(super) fn channel_tab_opened(&mut self, cx: &mut Context<Self>) {
         let Some(run) = self.selected_run_id() else {
             return;
         };
-        let load = match self.runs.detail_tab() {
-            DETAIL_TAB_BUS => Self::load_bus,
-            DETAIL_TAB_TOOLING => Self::load_tooling,
-            _ => return,
-        };
         self.channels.model.ensure_run(run);
-        load(self, run, cx);
+        self.load_bus(run, cx);
+        self.load_tooling(run, cx);
     }
 
     fn load_bus(&mut self, run: AgentRunId, cx: &mut Context<Self>) {
@@ -94,8 +80,9 @@ impl AgentsView {
             work,
             move |view, snapshot, cx| {
                 let again = view.channels.model.bus.apply(view.channels.model.run, run, snapshot);
-                if view.channels.model.seek_thread() || again {
-                    view.channel_tab_opened(cx);
+                let more = view.channels.model.seek_thread() || again;
+                if more && view.selected_run_id() == Some(run) {
+                    view.load_bus(run, cx);
                 }
             },
             cx,
@@ -143,8 +130,10 @@ impl AgentsView {
                 .failing(|view| view.channels.model.tooling.fail(view.selected_run_id())),
             work,
             move |view, snapshot, cx| {
-                if view.channels.model.tooling.apply(view.channels.model.run, run, snapshot) {
-                    view.channel_tab_opened(cx);
+                let again =
+                    view.channels.model.tooling.apply(view.channels.model.run, run, snapshot);
+                if again && view.selected_run_id() == Some(run) {
+                    view.load_tooling(run, cx);
                 }
             },
             cx,

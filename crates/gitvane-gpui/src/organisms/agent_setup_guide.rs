@@ -5,10 +5,13 @@ use gpui_base::v_flex;
 use shared_types::RepositoryAgentChoice;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, action_press_if, badge, button, meta_text, section_title,
+    ActionHandler, BadgeTone, ButtonKind, action_press_if, badge, button, info_hint, meta_text,
+    section_title,
 };
 use crate::copy;
-use crate::element_ids::{AGENT_SETUP_CHECK_ID, AGENT_SETUP_CLOSE_ID, AGENT_SETUP_SELECTOR};
+use crate::element_ids::{
+    AGENT_SETUP_CHECK_ID, AGENT_SETUP_CLOSE_ID, AGENT_SETUP_HINT_ID, AGENT_SETUP_SELECTOR,
+};
 use crate::model::{
     AgentSetupAction, AgentSetupModel, ChoiceLoad, SetupStep, SetupStepState, agent_setup_intro,
 };
@@ -63,23 +66,27 @@ fn close_button(on_action: &ActionHandler<AgentSetupAction>) -> impl IntoElement
     )
 }
 
-fn explanation_lines(repository_choice: Option<RepositoryAgentChoice>) -> Option<Div> {
+fn explanation(
+    repository_choice: Option<RepositoryAgentChoice>,
+) -> Option<&'static [&'static str]> {
     match repository_choice {
-        Some(RepositoryAgentChoice::InMicroVm) => Some(
-            layout::column(layout::COMPACT)
-                .child(meta_text(copy::GUEST_IMAGE_EXPLANATION))
-                .child(meta_text(copy::GUEST_LAYER_EXPLANATION)),
-        ),
-        None => Some(
-            layout::column(layout::COMPACT).child(meta_text(copy::AGENT_SETUP_CHOICE_PENDING_NOTE)),
-        ),
+        Some(RepositoryAgentChoice::InMicroVm) => Some(copy::AGENT_SETUP_GUEST_ABOUT),
+        None => Some(copy::AGENT_SETUP_PENDING_ABOUT),
         Some(RepositoryAgentChoice::OnThisComputer | RepositoryAgentChoice::NotAllowed) => None,
     }
 }
 
-fn title_row(can_check: bool, on_action: &ActionHandler<AgentSetupAction>) -> Div {
+fn title_row(
+    can_check: bool,
+    about: Option<&'static [&'static str]>,
+    on_action: &ActionHandler<AgentSetupAction>,
+) -> Div {
+    let hint =
+        about.map(|paragraphs| info_hint(AGENT_SETUP_HINT_ID, copy::AGENT_SETUP_TITLE, paragraphs));
     layout::inline(layout::NORMAL)
-        .child(div().flex_1().child(section_title(copy::AGENT_SETUP_TITLE)))
+        .child(section_title(copy::AGENT_SETUP_TITLE))
+        .children(hint)
+        .child(div().flex_1())
         .child(button(
             ButtonKind::Primary,
             AGENT_SETUP_CHECK_ID,
@@ -102,7 +109,7 @@ pub fn agent_setup_guide(
     };
     let content = layout::column(layout::WIDE)
         .max_w(px(theme::AGENT_SETUP_MAX_WIDTH_PX))
-        .child(title_row(can_check, on_action));
+        .child(title_row(can_check, explanation(repository_choice), on_action));
     let content = match (choice_load, repository_choice) {
         (ChoiceLoad::Loading, _) => content.child(meta_text(copy::AGENT_SETUP_CHECKING)),
         (ChoiceLoad::Failed, _) => content.child(meta_text(copy::AGENT_SETUP_NOT_CHECKED)),
@@ -116,7 +123,6 @@ pub fn agent_setup_guide(
             .fold(content.child(meta_text(agent_setup_intro(choice))), |column, (index, step)| {
                 column.child(step_row(index + 1, step, on_action))
             })
-            .children(explanation_lines(choice))
             .child(readiness_row(model)),
     };
     v_flex()

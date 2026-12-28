@@ -2839,15 +2839,12 @@ pub const AGENT_RUNS_RAIL_EMPTY_SELECTOR: &str = "agent-runs-rail-empty";
 pub const AGENT_RUN_OPEN_FLOW_ID: &str = "agent-run-open-flow";
 pub const AGENT_RUN_EARLIER_ID: &str = "agent-run-open-earlier";
 
-prefixed_id!(agent_run_detail_tab_id, AGENT_RUN_DETAIL_TAB_PREFIX = "agent-run-detail-tab-", &str);
 pub const AGENT_RUN_GROUP_PREFIX: &str = "agent-run-group-";
-const AGENT_RUN_CONTROL_PREFIX: &str = "agent-run-control-";
 const AGENT_RUN_TOOLBAR_PREFIX: &str = "agent-run-toolbar-";
 const AGENT_RUN_CONSOLE_TAB_PREFIX: &str = "agent-run-console-tab-";
 const FLOW_DECISION_PREFIX: &str = "flow-decision-";
 
 prefixed_id!(agent_run_row_id, AGENT_RUN_ROW_PREFIX = "agent-run-row-", &AgentRunId);
-formatted_id!(agent_run_control_id(run_id: &AgentRunId, control: RunControl) -> SharedString, "{AGENT_RUN_CONTROL_PREFIX}{}-{run_id}", control.slug());
 formatted_id!(agent_run_toolbar_id(run_id: &AgentRunId, control: RunControl) -> SharedString, "{AGENT_RUN_TOOLBAR_PREFIX}{}-{run_id}", control.slug());
 prefixed_id!(agent_task_kind_id, AGENT_TASK_KIND_PREFIX = "agent-task-kind-", &str);
 formatted_id!(agent_run_console_tab_id(tab: ConsoleTab) -> SharedString, "{AGENT_RUN_CONSOLE_TAB_PREFIX}{}", tab.slug());
@@ -2862,31 +2859,8 @@ pub fn flow_decision_id(execution_id: &str, decision: FlowDecision) -> SharedStr
     };
     SharedString::from(format!("{FLOW_DECISION_PREFIX}{slug}-{execution_id}"))
 }
-pub const AGENT_MODE_MAP_ID: &str = "agent-mode-map";
 pub const FLOW_RUN_STEP_PREFIX: &str = "flow-run-step-";
 pub const FLOW_RUN_ISOLATION_ID: &str = "flow-run-isolation";
-pub const AGENT_MODE_METRICS_ID: &str = "agent-mode-metrics";
-pub const AGENT_MAP_SELECTOR: &str = "agent-map";
-pub const AGENT_MAP_EMPTY_SELECTOR: &str = "agent-map-empty";
-pub const AGENT_MAP_NEW_TASK_ID: &str = "agent-map-new-task";
-pub const AGENT_MAP_OPEN_FLOWS_ID: &str = "agent-map-open-flows";
-pub const AGENT_MAP_NODE_PREFIX: &str = "agent-map-node-";
-pub const AGENT_MAP_CONSOLE_ID: &str = "agent-map-console";
-pub const AGENT_MAP_OPEN_RUN_ID: &str = "agent-map-open-run";
-pub const AGENT_OWNERSHIP_PREFIX: &str = "agent-ownership-";
-pub const AGENT_OWNERSHIP_ROW_PREFIX: &str = "agent-ownership-row-";
-pub const AGENT_OWNERSHIP_LIST_ID: &str = "agent-ownership-list";
-pub const AGENT_METRICS_RUN_SELECTOR: &str = "agent-metrics-run";
-pub const AGENT_METRICS_SELECTOR: &str = "agent-metrics";
-pub const AGENT_METRICS_RUNS_SELECTOR: &str = "agent-metrics-runs";
-pub const AGENT_METRICS_SUCCESS_SELECTOR: &str = "agent-metrics-success";
-pub const AGENT_METRICS_TOKENS_SELECTOR: &str = "agent-metrics-tokens";
-pub const AGENT_METRICS_COST_SELECTOR: &str = "agent-metrics-cost";
-pub const AGENT_METRICS_KIND_SELECTOR: &str = "agent-metrics-kinds";
-pub const AGENT_METRICS_AGENT_SELECTOR: &str = "agent-metrics-agents";
-pub const AGENT_METRICS_THROUGHPUT_SELECTOR: &str = "agent-metrics-throughput";
-pub const AGENT_METRICS_ISOLATION_SELECTOR: &str = "agent-metrics-isolation";
-pub const AGENT_METRICS_UNAVAILABLE_SELECTOR: &str = "agent-metrics-unavailable";
 pub const REVISION_BROWSER_MODAL_SELECTOR: &str = "revision-browser-modal";
 pub const REVISION_BROWSER_EMPTY_SELECTOR: &str = "revision-browser-empty";
 pub const REVISION_BROWSER_MENU_ID: &str = "history-revision-browser-menu";
@@ -3122,3 +3096,17 @@ pub fn info_card_id(hint: &str) -> SharedString {
 pub fn info_hint_id(key: &str) -> SharedString {
     SharedString::from(format!("{key}-about"))
 }
+
+pub const AGENT_WINDOW_SELECTOR: &str = "agent-window";
+pub const AGENT_WINDOW_CLOSE_ID: &str = "agent-window-close";
+pub const AGENT_WINDOW_BODY_ID: &str = "agent-window-body";
+pub const AGENT_PAGE_FACTS_ID: &str = "agent-page-facts";
+pub const AGENT_PAGE_DETAILS_ID: &str = "agent-page-details";
+pub const AGENT_PAGE_MESSAGES_ID: &str = "agent-page-messages";
+pub const AGENT_PAGE_LOG_ID: &str = "agent-page-log";
+pub const AGENT_PAGE_REFUSED_ID: &str = "agent-page-refused";
+pub const AGENT_USAGE_MORE_ID: &str = "agent-usage-more";
+pub const AGENT_USAGE_HINT_ID: &str = "agent-usage-hint";
+pub const AGENT_WORKTREE_ROW_PREFIX: &str = "agent-worktree-row-";
+pub const AGENT_SETUP_LAYER_HINT_ID: &str = "agent-setup-layer-hint";
+pub const AGENT_SETUP_HINT_ID: &str = "agent-setup-hint";

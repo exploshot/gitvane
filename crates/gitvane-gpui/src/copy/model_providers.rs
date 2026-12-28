@@ -31,7 +31,7 @@ pub const SIGN_IN_SENTENCE: &str = "Sign in on Google's page, then paste the cod
 pub const SIGN_IN_REOPEN: &str = "Open the page again";
 pub const SIGN_IN_SEND: &str = "Sign in";
 pub const SIGN_IN_RESTART: &str = "Start again";
-pub const SIGN_IN_CHECKING: &str = "Checking the code";
+pub const SIGN_IN_CHECKING: &str = "Checking the code…";
 pub const SIGN_IN_ENDED: &str = "This sign-in has ended.";
 pub const SIGN_IN_DONE: &str = "Antigravity is connected";
 

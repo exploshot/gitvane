@@ -83,10 +83,13 @@ let
     state="$HOME/.gemini/antigravity-cli"
     clear_except "$HOME" .gemini
     clear_except "$HOME/.gemini" antigravity-cli
-    clear_except "$state" antigravity-oauth-token conversations
-    if [ -L "$state/antigravity-oauth-token" ] || [ ! -f "$state/antigravity-oauth-token" ]; then
-      rm -rf "$state/antigravity-oauth-token"
-    fi
+    token="$state/antigravity-oauth-token-unified"
+    clear_except "$state" "''${token##*/}" "''${token##*/}-session" conversations
+    for kept in "$token" "$token-session"; do
+      if [ -L "$kept" ] || [ ! -f "$kept" ]; then
+        rm -rf "$kept"
+      fi
+    done
     if [ -L "$state/conversations" ] || [ ! -d "$state/conversations" ]; then
       rm -rf "$state/conversations"
     else

@@ -38,6 +38,13 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
 pub const SIGN_IN_STEP_LIMIT: Duration = Duration::from_secs(60);
 pub const SIGN_IN_MACHINE_LIMIT: Duration = Duration::from_secs(120);
 pub const SIGN_IN_CODE_WAIT: Duration = Duration::from_secs(300);
+const PLAN_PROMPT: &str = "Enter plan number (1-";
+const ONLY_PLAN: &[u8] = b"1\n";
+const SEVERAL_PLANS: &str =
+    "this Google account has several plans, and GitVane cannot choose one yet";
+const NOTHING_STORED: &str = "not signed in";
+const SIGN_IN_NOT_STORED: &str = "Google accepted the code, but the sign-in could not be stored";
+const SIGN_IN_NOT_CHECKED: &str = "Google accepted the code, but the sign-in could not be checked";
 const PROGRAM_GAVE_UP: &str = "login timed out";
 const CODE_OVERDUE: &str = "Google's code did not arrive within 5 minutes";
 const CODE_NOT_ACCEPTED_BY_GOOGLE: &str = "invalid_grant";
@@ -250,14 +257,17 @@ fn exit_refusal(step: &str, outcome: &GuestExit, output: &str, pasted: &[String]
     program_refusal(&format!("{step} {ended}"), output, pasted)
 }
 
-fn status_refusal(status: GuestTaskResult, pasted: &[String]) -> Error {
-    let said = [status.stdout, status.stderr].concat();
-    exit_refusal(
-        STATUS_STEP,
-        &GuestExit::Code { code: status.exit_code },
-        &String::from_utf8_lossy(&said),
-        pasted,
-    )
+pub fn offered_plans(output: &str) -> Option<u32> {
+    let (_, listed) = output.split_once(PLAN_PROMPT)?;
+    listed.split_once(',')?.0.parse().ok()
+}
+
+pub fn status_refusal(exit_code: i32, said: &str, pasted: &[String]) -> Error {
+    tracing::warn!(step = STATUS_STEP, exit_code, "the Antigravity sign-in ended");
+    if said.contains(NOTHING_STORED) {
+        return Error::ModelProviderLoginRejected { detail: SIGN_IN_NOT_STORED.to_owned() };
+    }
+    program_refusal(SIGN_IN_NOT_CHECKED, said, pasted)
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -376,7 +386,11 @@ impl SignIn {
         let checked = match status {
             Ok(None) => Ok(false),
             Ok(Some(status)) if status.exit_code == SUCCESS_CODE => Ok(true),
-            Ok(Some(status)) => Err(status_refusal(status, &pasted)),
+            Ok(Some(status)) => {
+                let said = [status.stdout, status.stderr].concat();
+                let said = String::from_utf8_lossy(&said);
+                Err(status_refusal(status.exit_code, &said, &pasted))
+            }
             Err(error) => Err(error),
         };
         if !keep_first(checked, stopped)? || *controls.cancel.borrow() {
@@ -439,6 +453,7 @@ async fn log_in(
     }
     let mut output = String::new();
     let mut announced = false;
+    let mut plan_chosen = false;
     loop {
         tokio::select! {
             event = session.events.recv() => match event {
@@ -449,6 +464,13 @@ async fn log_in(
                     if !announced && let Some(url) = sign_in_url(&output) {
                         announce(SignInNotice::Address(url))?;
                         announced = true;
+                    }
+                    if !plan_chosen && let Some(plans) = offered_plans(&output) {
+                        if plans != 1 {
+                            return Err(program_refusal(SEVERAL_PLANS, "", pasted));
+                        }
+                        session.session.write_stdin(ONLY_PLAN).await?;
+                        plan_chosen = true;
                     }
                 }
                 Some(SessionEvent::Exited { outcome, .. }) => {

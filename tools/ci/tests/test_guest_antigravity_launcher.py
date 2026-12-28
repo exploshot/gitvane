@@ -8,7 +8,8 @@ from pathlib import Path
 
 IMAGE = Path(__file__).resolve().parents[3] / 'nix' / 'agent-guest-image.nix'
 SETTINGS = '{"toolPermission":"strict"}'
-TOKEN = '.gemini/antigravity-cli/antigravity-oauth-token'
+TOKEN = '.gemini/antigravity-cli/antigravity-oauth-token-unified'
+SESSION = TOKEN + '-session'
 CONVERSATION = '.gemini/antigravity-cli/conversations/one.db'
 HOOKS = '.gemini/config/hooks.json'
 WRITTEN = {'.gemini/antigravity-cli/settings.json', '.gemini/config/mcp_config.json', HOOKS}
@@ -33,7 +34,7 @@ class AntigravityLauncherTests(unittest.TestCase):
         home = root / 'antigravity-home'
         return {str(path.relative_to(home)) for path in home.rglob('*') if not path.is_dir()}
 
-    def test_a_launch_keeps_only_the_token_and_the_conversations(self):
+    def test_a_launch_keeps_only_the_sign_in_and_the_conversations(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             home = root / 'antigravity-home'
@@ -41,7 +42,7 @@ class AntigravityLauncherTests(unittest.TestCase):
             self.assertEqual(self.launch(root), WRITTEN)
             outside = root / 'outside'
             outside.write_text('untouched')
-            for name in (TOKEN, CONVERSATION, '.gemini/config/plugins/run.sh', '.profile',
+            for name in (TOKEN, SESSION, CONVERSATION, '.gemini/config/plugins/run.sh', '.profile',
                          '.gemini/antigravity-cli/brain/one/plan.md'):
                 (home / name).parent.mkdir(parents=True, exist_ok=True)
                 (home / name).write_text(name)
@@ -51,8 +52,9 @@ class AntigravityLauncherTests(unittest.TestCase):
             settings.unlink()
             settings.symlink_to(outside)
             (home / CONVERSATION).with_name('link.db').symlink_to(outside)
-            self.assertEqual(self.launch(root), WRITTEN | {TOKEN, CONVERSATION})
+            self.assertEqual(self.launch(root), WRITTEN | {TOKEN, SESSION, CONVERSATION})
             self.assertEqual((home / TOKEN).read_text(), TOKEN)
+            self.assertEqual((home / SESSION).read_text(), SESSION)
             self.assertEqual(json.loads((home / HOOKS).read_text()), {})
             self.assertEqual(settings.read_text(), SETTINGS)
             self.assertEqual(outside.read_text(), 'untouched')

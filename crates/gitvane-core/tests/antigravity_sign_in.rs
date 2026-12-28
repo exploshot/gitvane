@@ -2,7 +2,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gitvane_core::antigravity::{
-    SIGN_IN_MACHINE_LIMIT, SignInNotice, SignInStep, program_refusal, sign_in_url, started_in_time,
+    SIGN_IN_MACHINE_LIMIT, SignInNotice, SignInStep, offered_plans, program_refusal, sign_in_url,
+    started_in_time, status_refusal,
 };
 use gitvane_core::model_providers::{
     ModelProviderLoginPhase, ModelProviderLoginStatus, noticed_sign_in,
@@ -113,4 +114,29 @@ fn a_refused_code_is_said_in_plain_words() {
         refused,
         Error::ModelProviderLoginRejected { detail } if detail == "Google did not accept the code"
     ));
+}
+
+#[test]
+fn a_sign_in_missing_on_the_second_machine_is_said_in_plain_words() {
+    let said = "Error: not signed in; run 'antigravity login' to sign in\n";
+
+    assert!(matches!(
+        status_refusal(1, said, &[]),
+        Error::ModelProviderLoginRejected { detail }
+            if detail == "Google accepted the code, but the sign-in could not be stored"
+    ));
+    assert!(matches!(
+        status_refusal(1, "Error: could not verify saved credentials\n", &[]),
+        Error::ModelProviderLoginRejected { detail }
+            if detail.starts_with("Google accepted the code, but the sign-in could not be checked")
+    ));
+}
+
+#[test]
+fn the_question_for_a_plan_tells_how_many_there_are() {
+    let asked = "Select a plan:\n  1. free-tier\nEnter plan number (1-1, or q to cancel): ";
+
+    assert_eq!(offered_plans(asked), Some(1));
+    assert_eq!(offered_plans("Enter plan number (1-3, or q to cancel): "), Some(3));
+    assert_eq!(offered_plans("Enter plan number (1-"), None);
 }

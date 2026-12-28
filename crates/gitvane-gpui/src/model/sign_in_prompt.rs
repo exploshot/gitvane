@@ -102,11 +102,13 @@ impl SignInPrompt {
         let asked = self.asked.as_mut()?;
         match action {
             SignInAction::Edit(code) => {
-                asked.code = code;
+                if asked.phase == SignInPhase::Waiting {
+                    asked.code = code;
+                }
                 None
             }
             SignInAction::Send => {
-                if asked.phase == SignInPhase::Ended || asked.code.as_str().trim().is_empty() {
+                if asked.phase != SignInPhase::Waiting || asked.code.as_str().trim().is_empty() {
                     return None;
                 }
                 let code = KeyText::from(asked.code.as_str().trim().to_owned());

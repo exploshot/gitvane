@@ -4,7 +4,7 @@ use gpui::{AnyElement, FocusHandle, px};
 use super::modal_overlay::modal_frame_sized;
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, button, dialog_actions, dialog_panel, edit_action,
-    muted_text, press, press_if, section_title, text_input,
+    muted_text, press, press_if, progress_bar_indeterminate, section_title, text_input,
 };
 use crate::copy;
 use crate::element_ids;
@@ -24,7 +24,7 @@ pub fn sign_in_dialog(
         SignInPhase::Checking => copy::SIGN_IN_CHECKING.to_owned(),
         SignInPhase::Ended => copy::SIGN_IN_ENDED.to_owned(),
     };
-    let code = (!ended).then(|| {
+    let code = (view.phase == SignInPhase::Waiting).then(|| {
         layout::column(layout::NORMAL)
             .child(
                 text_input(
@@ -64,6 +64,7 @@ pub fn sign_in_dialog(
         .child(section_title(copy::SIGN_IN_TITLE))
         .child(muted_text(copy::SIGN_IN_SENTENCE))
         .children(code)
+        .children((view.phase == SignInPhase::Checking).then(progress_bar_indeterminate))
         .child(muted_text(line))
         .child(dialog_actions(
             button(

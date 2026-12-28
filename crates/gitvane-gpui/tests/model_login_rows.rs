@@ -112,7 +112,7 @@ fn asked(now: Instant) -> SignInPrompt {
 }
 
 #[test]
-fn the_window_opens_with_the_address_and_sends_each_code() {
+fn the_window_sends_one_code_and_locks_while_it_is_checked() {
     let now = Instant::now();
     let mut prompt = SignInPrompt::default();
     prompt.follow(&connect(), &login_status(None), now);
@@ -120,18 +120,21 @@ fn the_window_opens_with_the_address_and_sends_each_code() {
 
     prompt.follow(&connect(), &login_status(Some(ADDRESS)), now);
     assert_eq!(prompt.view(now).map(|view| view.minutes_left), Some(5));
-    for code in ["first", "second"] {
-        prompt.act(SignInAction::Edit(format!(" {code} ").into()));
-        assert_eq!(
-            prompt.act(SignInAction::Send),
-            Some(ManagedCommand::SubmitModelCode {
-                account: ACCOUNT.to_owned(),
-                code: code.to_owned().into()
-            })
-        );
-        prompt.follow(&connect(), &login_status(Some(ADDRESS)), now);
-        assert_eq!(prompt.view(now).map(|view| view.phase), Some(SignInPhase::Checking));
-    }
+    prompt.act(SignInAction::Edit(" first ".to_owned().into()));
+    assert_eq!(
+        prompt.act(SignInAction::Send),
+        Some(ManagedCommand::SubmitModelCode {
+            account: ACCOUNT.to_owned(),
+            code: "first".to_owned().into()
+        })
+    );
+    prompt.follow(&connect(), &login_status(Some(ADDRESS)), now);
+    prompt.act(SignInAction::Edit("second".to_owned().into()));
+    assert_eq!(prompt.act(SignInAction::Send), None);
+    assert_eq!(
+        prompt.view(now).map(|view| (view.code, view.phase)),
+        Some(("", SignInPhase::Checking))
+    );
     prompt.finish(ACCOUNT, false);
     assert!(prompt.view(now).is_none());
 }

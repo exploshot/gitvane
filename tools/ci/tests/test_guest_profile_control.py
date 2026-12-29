@@ -29,9 +29,6 @@ HELLO_SEQUENCE = 1
 CAPABILITY_SEQUENCE = 2
 SESSION = b'0123456789abcdef0123456789abcdef'
 NONCE = bytes(range(32))
-INSTALL_SEQUENCE = 2
-REVOKE_SEQUENCE = 3
-CREDENTIAL = b' {"token":"selected"}\n'
 GITLINK = b'gitdir: /host/agent-worktree\n'
 MOUNT_CHALLENGE = bytes(reversed(range(32)))
 MOUNT_HASH = hashlib.sha256(MOUNT_CHALLENGE).hexdigest()
@@ -46,7 +43,7 @@ def section(source, start, end):
     return source[source.index(start):source.index(end, source.index(start))]
 
 
-def frame(payload, sequence=INSTALL_SEQUENCE, channel=CONTROL_CHANNEL):
+def frame(payload, sequence, channel=CONTROL_CHANNEL):
     return (bytes((PROTOCOL_VERSION, channel)) + SESSION + NONCE
             + struct.pack('>Q', sequence) + payload)
 
@@ -83,35 +80,27 @@ def harness_source(directory):
         section(source, 'static uint32_t number32(', 'static uint64_t number64('),
         section(source, 'static uint64_t number64(', 'static int monotonic_ms('),
         section(source, 'static int monotonic_ms(uint64_t *millis)\n{', 'static int send_timeout_frame('),
-        section(source, 'static void clear_profile(', 'static int valid_environment('),
+        section(source, 'static void clear_session(', 'static int valid_environment('),
         'int main(int argc, char **argv) {',
-        '    if (argc != 2 && argc != 3) { return 2; }',
-        '    struct profile_state state = { .directory = -1 };',
+        '    if (argc != 2) { return 2; }',
+        '    struct profile_state state = { 0 };',
         '    uint8_t request[PROFILE_FRAME_METADATA_BYTES + PROFILE_FRAME_MAX_PAYLOAD_BYTES];',
         '    for (int index = 0; index < atoi(argv[1]); index++) {',
         '        uint8_t prefix[4];',
         '        if (fread(prefix, 1, sizeof(prefix), stdin) != sizeof(prefix)) { return 2; }',
         '        uint32_t length = number32(prefix);',
-        '        if (length != 0 && length <= sizeof(request)',
-        '            && fread(request, 1, length, stdin) != length) { return 2; }',
+        '        if (length > sizeof(request) || fread(request, 1, length, stdin) != length) {',
+        '            return 2;',
+        '        }',
         '        int channels[2];',
         '        if (socketpair(AF_UNIX, SOCK_STREAM, 0, channels) != 0) { return 2; }',
         '        uint64_t now;',
         '        if (monotonic_ms(&now) != 0) { return 2; }',
-        '        int result = length == 0 ? (expire_profile(&state), 0)',
-        '            : argc == 2 ? profile_control(channels[0], request, length, &state, now + 2000)',
-        '            : request[1] == 1 ? output_registration(request, length, &state)',
+        '        int result = request[1] == 1 ? output_registration(request, length, &state)',
         '            : session_control(channels[0], request, length, &state, now + 2000);',
-        '        struct stat metadata;',
-        '        const char *path = state.cli != NULL && strcmp(state.cli, PROFILE_CLAUDE) == 0',
-        '            ? PROFILE_ROOT "/claude/.credentials.json"',
-        '            : PROFILE_ROOT "/codex/auth.json";',
-        '        int found = stat(path, &metadata) == 0;',
-        '        printf("%d %o %lld ", result, found ? metadata.st_mode & 0777 : 0,',
-        '            found ? (long long)metadata.st_size : -1LL);',
-        '        if (result == 0 && length != 0 && request[1] == PROFILE_FRAME_CHANNEL',
-        '            && (argc == 2 || request[PROFILE_PAYLOAD_OFFSET] == \'h\'',
-        '                || request[PROFILE_PAYLOAD_OFFSET] == \'o\')) {',
+        '        printf("%d ", result);',
+        '        if (result == 0 && request[1] == PROFILE_FRAME_CHANNEL',
+        '            && request[PROFILE_PAYLOAD_OFFSET] == \'h\') {',
         '            uint8_t reply[PROFILE_HANDSHAKE_REPLY_BYTES + PROFILE_FRAME_METADATA_BYTES',
         '                + FRAME_PREFIX_BYTES];',
         '            ssize_t size = read(channels[1], reply, sizeof(reply));',
@@ -121,7 +110,7 @@ def harness_source(directory):
         '        putchar(10);',
         '        close(channels[0]); close(channels[1]);',
         '    }',
-        '    clear_profile(&state);',
+        '    clear_session(&state);',
         '    return 0;',
         '}',
     ])
@@ -312,7 +301,7 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None, conc
         section(source, 'static int monotonic_ms(uint64_t *millis);',
                 'static int monotonic_ms(uint64_t *millis)\n{'),
         section(source, 'static int monotonic_ms(uint64_t *millis)\n{', 'static int send_timeout_frame('),
-        section(source, 'static void clear_profile(', 'static int valid_environment('),
+        section(source, 'static void clear_session(', 'static int valid_environment('),
         *parser,
         'static void free_task(struct task *task) { (void)task; }',
         '#define SHELL_FRAME_CHANNEL 7',
@@ -390,13 +379,12 @@ class GuestProfileControlTests(unittest.TestCase):
             self.assertEqual(guest.group(1), host_value.group(1))
         self.assertIn('PROFILE_FRAME_METADATA_BYTES 74', header)
         self.assertIn('PROFILE_FRAME_MAX_PAYLOAD_BYTES 65536', header)
-        self.assertIn('PROFILE_ROOT "/run/gitvane"', header)
         image = (ROOT / 'nix/agent-guest-image.nix').read_text()
         self.assertIn('mount -t tmpfs tmpfs /run', image)
         self.assertIn('-include ${./guest-profile-control.h}', image)
         self.assertIn('-include ${./guest-sha256.h}', image)
 
-    def test_native_session_hello_output_capability_and_profile_install(self):
+    def test_native_session_hello_output_and_capability(self):
         compiler = shutil.which('cc')
         self.assertIsNotNone(compiler)
         host = ''.join(path.read_text() for path in sorted(SESSION_DIR.glob('*.rs')))
@@ -416,19 +404,16 @@ class GuestProfileControlTests(unittest.TestCase):
             (root / MOUNT_FILE).chmod(PROFILE_FILE_MODE)
             (root / SHARE_CHALLENGE_FILE).write_bytes(MOUNT_CHALLENGE)
             program = self.build_parser(compiler, root)
-            install = frame(b'oauth-install:' + bytes((len(b'codex'),)) + b'codex' + CREDENTIAL)
             cases = [
                 frame(b'hello:' + HELLO_DIGEST.encode() + MOUNT_HASH.encode(), HELLO_SEQUENCE),
                 frame(b'', HELLO_SEQUENCE, OUTPUT_CHANNEL),
                 frame(b'capability:issued', CAPABILITY_SEQUENCE),
-                install,
-                frame(b'oauth-revoke:codex', REVOKE_SEQUENCE),
-                frame(b'stdin-closed', REVOKE_SEQUENCE + 1),
-                frame(b'exit', REVOKE_SEQUENCE + 2),
+                frame(b'stdin-closed', CAPABILITY_SEQUENCE + 1),
+                frame(b'exit', CAPABILITY_SEQUENCE + 2),
                 frame(b'hello:bad', HELLO_SEQUENCE),
             ]
             result = subprocess.run(
-                [str(program), str(len(cases)), 'session'],
+                [str(program), str(len(cases))],
                 input=b''.join(record(request) for request in cases),
                 capture_output=True, check=False,
             )
@@ -439,9 +424,8 @@ class GuestProfileControlTests(unittest.TestCase):
             fields = [line.split(' ') for line in lines]
             self.assertGreater(len(fields), 0)
             self.assertEqual([int(row[0]) for row in fields], [0] * (len(cases) - 1) + [-1])
-            self.assertEqual([row[3] for row in fields[1:3]], ['', ''])
-            self.assertEqual(fields[-1][3], '')
-            reply = bytes.fromhex(fields[0][3])
+            self.assertEqual([row[1] for row in fields[1:]], [''] * (len(cases) - 1))
+            reply = bytes.fromhex(fields[0][1])
             self.assertEqual(struct.unpack('>I', reply[:4])[0], len(reply) - 4)
             self.assertEqual(reply[4:70], bytes((PROTOCOL_VERSION, CONTROL_CHANNEL)) + SESSION + NONCE)
             self.assertEqual(struct.unpack('>Q', reply[70:78])[0], 2)
@@ -453,12 +437,6 @@ class GuestProfileControlTests(unittest.TestCase):
             self.assertEqual(handshake_payload['manifest_digest'], HELLO_DIGEST)
             self.assertEqual(handshake_payload['mount_root']['sha256'], MOUNT_HASH)
             self.assertEqual(handshake_payload['mount_root']['challenge'], MOUNT_CHALLENGE.hex())
-            self.assertEqual(int(fields[3][1], 8), PROFILE_FILE_MODE)
-            self.assertEqual(int(fields[3][2]), len(CREDENTIAL))
-            self.assertEqual(bytes.fromhex(fields[3][3])[78:], b'oauth-installed:codex')
-            self.assertEqual(bytes.fromhex(fields[4][3])[78:], b'oauth-revoked:codex')
-            self.assertEqual([row[3] for row in fields[5:7]], ['', ''])
-            self.assertFalse((root / 'codex/auth.json').exists())
 
     def test_listener_rejects_non_host_vsock_peer(self):
         compiler = shutil.which('cc')
@@ -497,23 +475,23 @@ class GuestProfileControlTests(unittest.TestCase):
             program = self.build_parser(compiler, root)
             hello = record(frame(b'hello:' + HELLO_DIGEST.encode()
                                  + MOUNT_HASH.encode(), HELLO_SEQUENCE))
-            missing = subprocess.run([str(program), '1', 'session'], input=hello,
+            missing = subprocess.run([str(program), '1'], input=hello,
                                      capture_output=True, check=False)
             self.assertEqual(missing.returncode, 0, missing.stderr)
-            self.assertEqual(missing.stdout.decode().split(), ['-1', '0', '-1'])
+            self.assertEqual(missing.stdout.decode().split(), ['-1'])
             outside = root / 'outside'
             outside.write_bytes(MOUNT_CHALLENGE)
             (root / MOUNT_FILE).symlink_to(outside)
-            symlink = subprocess.run([str(program), '1', 'session'], input=hello,
+            symlink = subprocess.run([str(program), '1'], input=hello,
                                      capture_output=True, check=False)
             self.assertEqual(symlink.returncode, 0, symlink.stderr)
-            self.assertEqual(symlink.stdout.decode().split(), ['-1', '0', '-1'])
+            self.assertEqual(symlink.stdout.decode().split(), ['-1'])
             (root / MOUNT_FILE).unlink()
             os.mkfifo(root / MOUNT_FILE)
-            fifo = subprocess.run([str(program), '1', 'session'], input=hello,
+            fifo = subprocess.run([str(program), '1'], input=hello,
                                   capture_output=True, check=False, timeout=PROCESS_START_SECONDS)
             self.assertEqual(fifo.returncode, 0, fifo.stderr)
-            self.assertEqual(fifo.stdout.decode().split(), ['-1', '0', '-1'])
+            self.assertEqual(fifo.stdout.decode().split(), ['-1'])
 
     def test_stale_mount_nonce_is_refused_with_matching_gitlink(self):
         compiler = shutil.which('cc')
@@ -527,80 +505,10 @@ class GuestProfileControlTests(unittest.TestCase):
             fresh = hashlib.sha256(bytes([9] * len(MOUNT_CHALLENGE))).hexdigest()
             hello = record(frame(b'hello:' + HELLO_DIGEST.encode()
                                  + fresh.encode(), HELLO_SEQUENCE))
-            result = subprocess.run([str(program), '1', 'session'], input=hello,
+            result = subprocess.run([str(program), '1'], input=hello,
                                     capture_output=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout.decode().split(), ['-1', '0', '-1'])
-
-    def test_real_guest_parser_installs_acknowledges_expires_and_revokes(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            program = self.build_parser(compiler, root)
-            install = frame(b'oauth-install:' + bytes((len(b'codex'),)) + b'codex' + CREDENTIAL)
-            revoke = frame(b'oauth-revoke:codex', REVOKE_SEQUENCE)
-            claude = frame(b'oauth-install:' + bytes((len(b'claude'),))
-                           + b'claude' + CREDENTIAL)
-            claude_revoke = frame(b'oauth-revoke:claude', REVOKE_SEQUENCE)
-            cases = [
-                (install, 0, PROFILE_FILE_MODE, len(CREDENTIAL), b'oauth-installed:codex'),
-                (b'', 0, 0, -1, None),
-                (revoke, 0, 0, -1, b'oauth-revoked:codex'),
-                (claude, 0, PROFILE_FILE_MODE, len(CREDENTIAL), b'oauth-installed:claude'),
-                (claude_revoke, 0, 0, -1, b'oauth-revoked:claude'),
-                (frame(b'oauth-install:' + bytes((6,)) + b'codex'), -1, 0, -1, None),
-                (frame(b'oauth-revoke:claude', REVOKE_SEQUENCE), -1, 0, -1, None),
-                (b'x' * (FRAME_METADATA_BYTES + FRAME_MAX_PAYLOAD_BYTES + 1), -1, 0, -1, None),
-            ]
-            result = subprocess.run(
-                [str(program), str(len(cases))],
-                input=b''.join(record(request) for request, *_ in cases),
-                capture_output=True, check=False,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            lines = result.stdout.decode().splitlines()
-            self.assertEqual(len(lines), len(cases))
-            for line, (request, status, mode, size, acknowledgement) in zip(lines, cases):
-                with self.subTest(request=request[:32]):
-                    fields = line.split(' ')
-                    self.assertEqual(len(fields), 4)
-                    self.assertEqual(int(fields[0]), status)
-                    self.assertEqual(int(fields[1], 8), mode)
-                    self.assertEqual(int(fields[2]), size)
-                    if acknowledgement is None:
-                        self.assertEqual(fields[3], '')
-                    else:
-                        reply = bytes.fromhex(fields[3])
-                        self.assertEqual(struct.unpack('>I', reply[:4])[0], len(reply) - 4)
-                        self.assertEqual(reply[4:6], bytes((PROTOCOL_VERSION, CONTROL_CHANNEL)))
-                        self.assertEqual(reply[6:70], SESSION + NONCE)
-                        self.assertEqual(struct.unpack('>Q', reply[70:78])[0],
-                                         (INSTALL_SEQUENCE if request in (install, claude)
-                                          else REVOKE_SEQUENCE) + 1)
-                        self.assertEqual(reply[78:], acknowledgement)
-                        self.assertNotIn(CREDENTIAL, reply)
-            self.assertFalse((root / 'codex/auth.json').exists())
-            self.assertFalse((root / 'claude/.credentials.json').exists())
-
-    def test_profile_directory_symlink_cannot_redirect_credential(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            outside = root / 'outside'
-            outside.mkdir()
-            (root / 'codex').symlink_to(outside, target_is_directory=True)
-            program = self.build_parser(compiler, root)
-            install = frame(b'oauth-install:' + bytes((len(b'codex'),)) + b'codex' + CREDENTIAL)
-            result = subprocess.run(
-                [str(program), '1'], input=record(install), capture_output=True, check=False,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            fields = result.stdout.decode().split()
-            self.assertEqual(len(fields), 3)
-            self.assertEqual(fields, ['-1', '0', '-1'])
-            self.assertFalse((outside / 'auth.json').exists())
+            self.assertEqual(result.stdout.decode().split(), ['-1'])
 
 
 if __name__ == '__main__':

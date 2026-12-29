@@ -433,7 +433,7 @@ async fn respond(
             (stream_body(receiver, progress, state.revoked.subscribe()), false)
         }
         GatewayEgressBody::Complete(_) => return Err(denied()),
-        GatewayEgressBody::WebSocket { .. } | GatewayEgressBody::Tunnel { .. } => {
+        GatewayEgressBody::Tunnel { .. } => {
             return Err(denied());
         }
     };

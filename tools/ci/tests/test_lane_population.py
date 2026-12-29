@@ -19,7 +19,7 @@ module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 ROOT = MODULE_PATH.parents[2]
 AARCH64_LINUX_AGENT_TEST_COUNT = 220
-AARCH64_LINUX_AGENT_NAME_DIGEST = '6d7e326e7ef5215229d6bf9b84c985d2aa0c1c57f0a16b07c849addb06fe7049'
+AARCH64_LINUX_AGENT_NAME_DIGEST = '9d2a8a704f4642227e6ff32d84189fc3c19b983de5cf75dfba9d08116b4a7dca'
 
 
 def repin_module():

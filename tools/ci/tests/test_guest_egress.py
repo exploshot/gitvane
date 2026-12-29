@@ -1,6 +1,5 @@
 import importlib.util
 import http.client
-import io
 import json
 import re
 import socket
@@ -31,9 +30,6 @@ LARGE_REPLY_BYTES = 128 * 1024
 LARGE_REQUEST_BYTES = 3 * 1024 * 1024 + 7
 EGRESS_CONTENT_OFFSET = module.HEADER_BYTES
 HOST_SEND_BUFFER_BYTES = 4096
-SELECTED_CHATGPT_ACCOUNT = 'acct-subscription'
-UNRELATED_CHATGPT_ACCOUNT = 'acct-unrelated'
-GOV_ORIGIN = 'https://gov.chatgpt.com'
 
 
 class GuestEgressTests(unittest.TestCase):
@@ -491,7 +487,7 @@ class GuestEgressTests(unittest.TestCase):
                 server.shutdown()
                 worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
 
-    def test_the_bridge_relays_a_tunnel_without_the_websocket_size_limit(self):
+    def test_the_bridge_relays_a_tunnel_without_a_size_limit(self):
         mailbox = module.ReplyMailbox()
         bridge = mock.Mock()
         client, remote = socket.socketpair()
@@ -506,14 +502,6 @@ class GuestEgressTests(unittest.TestCase):
             self.assertEqual(module.read_message(remote), handshake)
             self.assertEqual(module.read_message(remote), bytes((module.STREAM_DATA,)) + b'down')
             self.assertEqual(module.read_message(remote), bytes((module.STREAM_END,)))
-
-    def test_the_antigravity_guest_part_carries_the_mark_the_app_asks_for(self):
-        app = (MODULE_PATH.parents[1] / 'crates/workspace-runtime/src/guest_layers.rs').read_text(encoding='utf-8')
-        marks = re.findall(r'const ANTIGRAVITY_TUNNEL_MARK: &str = "([^"]+)";', app)
-        image = (MODULE_PATH.parents[1] / 'nix/agent-guest-image.nix').read_text(encoding='utf-8')
-        versions = re.findall(r'name = "antigravity";[^}]*version = "([^"]+)";', image)
-        self.assertEqual((len(marks), len(versions)), (1, 1))
-        self.assertTrue(versions[0].endswith(marks[0]))
 
     def test_the_guest_limit_of_tunnels_matches_the_host_limit(self):
         source = EGRESS_SOURCE.read_text(encoding='utf-8')
@@ -543,230 +531,3 @@ class GuestEgressTests(unittest.TestCase):
                 server.shutdown()
                 worker.join(1)
 
-    def test_codex_workspace_routing_without_selected_account_header_fails_closed(self):
-        account = '22222222-2222-2222-2222-222222222222'
-        reply = json.dumps({'accounts': [{
-            'id': SELECTED_CHATGPT_ACCOUNT, 'workspace_backend_origin': GOV_ORIGIN,
-            'account_routing_override': module.ROUTING_US,
-        }]}).encode()
-        with tempfile.TemporaryDirectory() as directory:
-            path = str(Path(directory) / 'egress.sock')
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
-                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
-                listener.bind(path)
-                listener.listen(1)
-                listener.settimeout(1)
-
-                def answer():
-                    with listener.accept()[0] as connection:
-                        module.read_message(connection)
-                        module.write_message(connection,
-                                             struct.pack('>HI', HTTP_OK, len(reply)) + reply)
-
-                host = threading.Thread(target=answer)
-                worker = threading.Thread(target=server.serve_forever)
-                host.start()
-                worker.start()
-                try:
-                    with mock.patch.object(module, 'SOCKET_PATH', path):
-                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
-                                                            timeout=1)
-                        client.request('GET', f'/chatgpt/{account}/backend-api/wham/accounts/check')
-                        response = client.getresponse()
-                        self.assertEqual(response.status, module.HTTP_SERVICE_UNAVAILABLE)
-                        self.assertNotIn(GOV_ORIGIN.encode(), response.read())
-                        client.close()
-                finally:
-                    server.shutdown()
-                    worker.join(1)
-                    host.join(1)
-                self.assertFalse(worker.is_alive())
-                self.assertFalse(host.is_alive())
-
-    def test_codex_workspace_routing_rewrites_only_allowlisted_selected_origin(self):
-        origins = {
-            'https://chatgpt.com': 'chatgpt.com',
-            'https://chatgpt.com/': 'chatgpt.com',
-            GOV_ORIGIN: 'gov.chatgpt.com',
-            'https://GOV.chatgpt.com:443': 'gov.chatgpt.com',
-        }
-        self.assertEqual(len(origins), 4)
-        for origin, expected in origins.items():
-            with self.subTest(origin=origin):
-                body = json.dumps({'accounts': [
-                    {'id': UNRELATED_CHATGPT_ACCOUNT, 'workspace_backend_origin': origin,
-                     'account_routing_override': module.ROUTING_US},
-                    {'id': SELECTED_CHATGPT_ACCOUNT, 'workspace_backend_origin': origin,
-                     'account_routing_override': module.ROUTING_US_CR},
-                ]}).encode()
-                rewritten, host = module.proxied_workspace_routing_response(
-                    body, SELECTED_CHATGPT_ACCOUNT)
-                delivered = json.loads(rewritten)
-                self.assertEqual(host, expected)
-                self.assertEqual(delivered['accounts'][0]['workspace_backend_origin'], origin)
-                self.assertEqual(delivered['accounts'][1]['workspace_backend_origin'],
-                                 module.CHATGPT_PROXY_TLS_ORIGIN)
-                self.assertEqual(delivered['accounts'][1]['account_routing_override'],
-                                 module.ROUTING_US_CR)
-
-    def test_codex_workspace_routing_refuses_unlisted_or_invalid_selected_origin(self):
-        origins = ('http://gov.chatgpt.com', 'https://example.com', 'https://example.com:8443',
-                   'https://gov.chatgpt.com:8443', 'https://chatgpt.com.evil.com',
-                   'https://evilchatgpt.com', 'https://gov.chatgpt.com.',
-                   'https://gov.chatgpt.com/backend-api/', 'https://gov.chatgpt.com?query',
-                   'https://gov.chatgpt.com#fragment', 'https://user:pass@gov.chatgpt.com',
-                   'https://gov.chatgpt.com:bad', 'https://', ' https://gov.chatgpt.com', 7)
-        self.assertEqual(len(origins), 15)
-        for origin in origins:
-            with self.subTest(origin=origin):
-                body = json.dumps({'accounts': [{
-                    'id': SELECTED_CHATGPT_ACCOUNT, 'workspace_backend_origin': origin,
-                    'account_routing_override': module.ROUTING_US,
-                }]}).encode()
-                with self.assertRaises(ValueError):
-                    module.proxied_workspace_routing_response(body, SELECTED_CHATGPT_ACCOUNT)
-
-    def test_codex_workspace_routing_refuses_unknown_routing_override(self):
-        overrides = ('eu', '', None, module.ROUTING_US.upper())
-        self.assertEqual(len(overrides), 4)
-        for override in overrides:
-            with self.subTest(override=override):
-                body = json.dumps({'accounts': [{
-                    'id': SELECTED_CHATGPT_ACCOUNT, 'workspace_backend_origin': GOV_ORIGIN,
-                    'account_routing_override': override,
-                }]}).encode()
-                with self.assertRaises(ValueError):
-                    module.proxied_workspace_routing_response(body, SELECTED_CHATGPT_ACCOUNT)
-
-    def test_codex_workspace_routing_refuses_expanded_response_above_limit(self):
-        response = {'accounts': [{
-            'id': SELECTED_CHATGPT_ACCOUNT,
-            'workspace_backend_origin': 'https://chatgpt.com',
-            'account_routing_override': module.ROUTING_US,
-            'name': 'é' * 100,
-        }]}
-        body = json.dumps(response, separators=(',', ':'), ensure_ascii=False).encode()
-        response['accounts'][0]['workspace_backend_origin'] = module.CHATGPT_PROXY_TLS_ORIGIN
-        expanded = json.dumps(response, separators=(',', ':'), ensure_ascii=False).encode()
-        self.assertGreater(len(expanded), len(body))
-        with mock.patch.object(module, 'MAX_RESPONSE_BODY', len(body)):
-            with self.assertRaises(ValueError):
-                module.proxied_workspace_routing_response(body, SELECTED_CHATGPT_ACCOUNT)
-
-    def test_codex_refresh_route_forwards_only_token_post(self):
-        account = '22222222-2222-2222-2222-222222222222'
-        forwarded = []
-        with tempfile.TemporaryDirectory() as directory:
-            path = str(Path(directory) / 'egress.sock')
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
-                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
-                listener.bind(path)
-                listener.listen(1)
-                listener.settimeout(1)
-
-                def answer():
-                    with listener.accept()[0] as connection:
-                        forwarded.append(json.loads(module.read_message(connection)))
-                        module.write_message(connection, struct.pack('>HI', HTTP_OK, 2) + b'ok')
-
-                host = threading.Thread(target=answer)
-                worker = threading.Thread(target=server.serve_forever)
-                host.start()
-                worker.start()
-                try:
-                    with mock.patch.object(module, 'SOCKET_PATH', path):
-                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
-                                                            timeout=1)
-                        for method, suffix in (('GET', 'oauth/token'),
-                                               ('POST', 'oauth/token?other=1'),
-                                               ('POST', 'api/auth/session')):
-                            client.request(method, f'/codex-auth/{account}/{suffix}')
-                            denied = client.getresponse()
-                            self.assertEqual(denied.status, 400)
-                            denied.read()
-                        client.request('POST', f'/codex-auth/{account}/oauth/token',
-                                       b'{"grant_type":"refresh_token"}')
-                        accepted = client.getresponse()
-                        self.assertEqual(accepted.status, HTTP_OK)
-                        self.assertEqual(accepted.read(), b'ok')
-                        client.close()
-                finally:
-                    server.shutdown()
-                    worker.join(1)
-                    host.join(1)
-                self.assertFalse(worker.is_alive())
-                self.assertFalse(host.is_alive())
-                self.assertEqual(len(forwarded), 1)
-                self.assertEqual(forwarded[0]['account_id'], account)
-                self.assertEqual(forwarded[0]['url'], 'https://auth.openai.com/oauth/token')
-
-    def test_websocket_upgrade_rejects_unapproved_route_without_contacting_host(self):
-        account = '22222222-2222-2222-2222-222222222222'
-        with module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
-            worker = threading.Thread(target=server.serve_forever)
-            worker.start()
-            try:
-                client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port, timeout=1)
-                client.request('GET', f'/chatgpt/{account}/backend-api/other',
-                               headers={'Connection': 'Upgrade', 'Upgrade': 'websocket',
-                                        'Sec-WebSocket-Version': '13',
-                                        'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ=='})
-                response = client.getresponse()
-                self.assertEqual(response.status, module.HTTP_BAD_REQUEST)
-                response.read()
-                client.close()
-            finally:
-                server.shutdown()
-                worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
-
-    def test_workspace_routing_refusal_logs_reason_without_account_or_origin(self):
-        account = '22222222-2222-2222-2222-222222222222'
-        origin = 'https://workspace.example'
-        reply = json.dumps({'accounts': [{
-            'id': SELECTED_CHATGPT_ACCOUNT, 'workspace_backend_origin': origin,
-            'account_routing_override': module.ROUTING_US,
-        }]}).encode()
-        log = io.StringIO()
-        with tempfile.TemporaryDirectory() as directory:
-            path = str(Path(directory) / 'egress.sock')
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
-                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
-                listener.bind(path)
-                listener.listen(1)
-                listener.settimeout(1)
-
-                def answer():
-                    with listener.accept()[0] as connection:
-                        module.read_message(connection)
-                        module.write_message(connection,
-                                             struct.pack('>HI', HTTP_OK, len(reply)) + reply)
-
-                host = threading.Thread(target=answer)
-                worker = threading.Thread(target=server.serve_forever)
-                host.start()
-                worker.start()
-                try:
-                    with mock.patch.object(module, 'SOCKET_PATH', path), \
-                            mock.patch.object(module.sys, 'stderr', log):
-                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
-                                                            timeout=1)
-                        client.request('GET', f'/chatgpt/{account}/backend-api/wham/accounts/check',
-                                       headers={module.CHATGPT_ACCOUNT_HEADER:
-                                                SELECTED_CHATGPT_ACCOUNT})
-                        response = client.getresponse()
-                        self.assertEqual(response.status, module.HTTP_SERVICE_UNAVAILABLE)
-                        response.read()
-                        client.close()
-                finally:
-                    server.shutdown()
-                    worker.join(1)
-                    host.join(1)
-                self.assertFalse(worker.is_alive())
-                self.assertFalse(host.is_alive())
-        lines = [line for line in log.getvalue().splitlines()
-                 if line.startswith(module.REFUSAL_LOG_PREFIX)]
-        self.assertEqual(len(lines), 1)
-        self.assertIn(f'route={module.REFUSAL_ROUTE_CHATGPT_ROUTING}', lines[0])
-        self.assertIn('error=ValueError: workspace backend origin not allowed', lines[0])
-        for secret in (account, SELECTED_CHATGPT_ACCOUNT, origin):
-            self.assertNotIn(secret, lines[0])

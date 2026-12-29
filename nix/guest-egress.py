@@ -1,8 +1,5 @@
-import base64
 import errno
-import hashlib
 import json
-import math
 import os
 import re
 import select
@@ -16,7 +13,7 @@ import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 
 PORT = 1026
 SOCKET_PATH = "/run/gitvane/egress.sock"
@@ -42,37 +39,15 @@ REGISTRY_HOST_PATTERN = re.compile(
     r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?")
 REGISTRY_INDEX_SEGMENT = "/simple/"
 ACCOUNT_PATTERN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-CHATGPT_ROUTE = "chatgpt"
 MODEL_ORIGINS = {
     "anthropic": "api.anthropic.com",
     "openai": "api.openai.com",
-    CHATGPT_ROUTE: "chatgpt.com",
-    "codex-auth": "auth.openai.com",
 }
-CHATGPT_MODEL_PATH = "backend-api/codex/"
-CHATGPT_ROUTING_PATH = "backend-api/wham/accounts/check"
-CHATGPT_BUNDLE_PATH = "backend-api/wham/config/bundle"
-CHATGPT_PROXY_TLS_ORIGIN = f"https://{HTTP_HOST}:{HTTPS_PORT}"
-CHATGPT_WORKSPACE_HOSTS = frozenset((MODEL_ORIGINS[CHATGPT_ROUTE], "gov.chatgpt.com"))
-HTTPS_SCHEME = "https"
 HTTPS_DEFAULT_PORT = 443
-ORIGIN_ROOT_PATHS = ("", "/")
-PARENT_SEGMENT = ".."
-ROUTING_NO_CONSTRAINT = "NO_CONSTRAINT"
-ROUTING_US = "us"
-ROUTING_US_CR = "us_cr"
-ROUTING_OVERRIDES = frozenset((ROUTING_NO_CONSTRAINT, ROUTING_US, ROUTING_US_CR))
-ROUTING_HEADER_OVERRIDES = frozenset((ROUTING_US, ROUTING_US_CR))
-CHATGPT_ACCOUNT_HEADER = "chatgpt-account-id"
-ACCOUNT_ROUTING_HEADER = "x-openai-account-routing-override"
-FEDRAMP_HEADER = "x-openai-fedramp"
-FEDRAMP_TRUE = "true"
 PACKAGE_HOST = "cache.nixos.org"
 PACKAGE_PATH_PATTERN = re.compile(r"/[A-Za-z0-9._/-]+")
 FORWARDED_HEADERS = frozenset((
     "authorization", "x-api-key", "anthropic-version", "anthropic-beta", "accept",
-    CHATGPT_ACCOUNT_HEADER, "content-encoding", ACCOUNT_ROUTING_HEADER, FEDRAMP_HEADER,
-    "openai-beta",
 ))
 MAX_PAYLOAD = 4 * 1024 * 1024
 HEADER_BYTES = 74
@@ -91,8 +66,6 @@ MAX_BODY = 32 * 1024 * 1024
 BODY_CHUNK_BYTES = 1024 * 1024
 OVERSIZED_BODY = (b"",)
 MAX_RESPONSE_BODY = 64 * 1024 * 1024
-MIN_JSON_INTEGER = -(1 << 63)
-MAX_JSON_INTEGER = (1 << 64) - 1
 CLIENT_TIMEOUT_SECONDS = 2
 HOST_WRITE_TIMEOUT_SECONDS = 2
 EGRESS_TIMEOUTS = json.loads(Path(__file__).with_name("egress-timeouts.json").read_text())
@@ -131,14 +104,12 @@ REQUEST_TOO_LARGE_BODY = json.dumps({"type": "error", "error": {
     "message": "GitVane lets requests of up to %d MiB through to a model. This one is larger."
     % (MAX_BODY // (1024 * 1024)),
 }}).encode()
-HTTP_SWITCHING_PROTOCOLS = 101
 HTTP_SERVICE_UNAVAILABLE = 503
 HTTP_NO_CONTENT = 204
 HTTP_NOT_MODIFIED = 304
 BODYLESS_RESPONSE_STATUSES = frozenset((HTTP_NO_CONTENT, HTTP_NOT_MODIFIED))
 STREAM_LENGTH = (1 << (LENGTH_BYTES * BITS_PER_BYTE)) - 1
 CHUNKED_LENGTH = STREAM_LENGTH - 1
-WEBSOCKET_LENGTH = STREAM_LENGTH - 2
 TUNNEL_LENGTH = STREAM_LENGTH - 3
 STREAM_DATA = 1
 STREAM_END = 0
@@ -147,14 +118,6 @@ STREAM_UPLOAD_CREDIT = 3
 MAX_PENDING_DUPLEX_UPLOADS = 1
 DUPLEX_CLOSED_ERRNOS = frozenset((errno.ENOTCONN, errno.EBADF))
 HTTP_PROTOCOL = "HTTP/1.1"
-WEBSOCKET_PROTOCOL = "websocket"
-WEBSOCKET_VERSION = "13"
-WEBSOCKET_KEY_BYTES = 16
-WEBSOCKET_ACCEPT_BYTES = 28
-WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-WEBSOCKET_HEADERS = frozenset((
-    "upgrade", "connection", "sec-websocket-key", "sec-websocket-version",
-))
 HTTP_CHUNKED = "chunked"
 HTTP_CHUNK_END = b"0\r\n\r\n"
 HTTP_CRLF = b"\r\n"
@@ -166,9 +129,6 @@ REFUSAL_ROUTE_BRIDGE = "bridge"
 REFUSAL_ROUTE_PACKAGE = "package"
 REFUSAL_ROUTE_REGISTRY = "registry"
 REFUSAL_ROUTE_TUNNEL = "tunnel"
-REFUSAL_ROUTE_CHATGPT_ROUTING = "chatgpt-routing"
-REFUSAL_ROUTE_CHATGPT_BUNDLE = "chatgpt-bundle"
-REFUSAL_ROUTE_CHATGPT_MODEL = "chatgpt-model"
 SSE_LINE_END = b"\n"
 SSE_CARRIAGE_RETURN = b"\r"
 SSE_EVENT_FIELD = b"event:"
@@ -280,15 +240,7 @@ def refusal_route(path):
         return REFUSAL_ROUTE_INVALID
     if parts[1] == REFUSAL_ROUTE_PACKAGE:
         return REFUSAL_ROUTE_PACKAGE
-    if parts[1] != CHATGPT_ROUTE:
-        return parts[1] if parts[1] in MODEL_ORIGINS else REFUSAL_ROUTE_INVALID
-    if parts[3] == CHATGPT_ROUTING_PATH:
-        return REFUSAL_ROUTE_CHATGPT_ROUTING
-    if parts[3] == CHATGPT_BUNDLE_PATH:
-        return REFUSAL_ROUTE_CHATGPT_BUNDLE
-    if parts[3].startswith(CHATGPT_MODEL_PATH):
-        return REFUSAL_ROUTE_CHATGPT_MODEL
-    return REFUSAL_ROUTE_INVALID
+    return parts[1] if parts[1] in MODEL_ORIGINS else REFUSAL_ROUTE_INVALID
 
 
 def refusal_detail(error):
@@ -309,118 +261,6 @@ def is_stream_request(body):
     except (UnicodeDecodeError, json.JSONDecodeError):
         return False
     return isinstance(request, dict) and request.get("stream") is True
-
-
-def workspace_backend_host(origin):
-    if not isinstance(origin, str) or origin.strip() != origin \
-            or any(character.isspace() or character == "\\" for character in origin):
-        raise ValueError("invalid workspace backend origin")
-    try:
-        parsed = urlsplit(origin)
-        port = parsed.port
-    except ValueError as error:
-        raise ValueError("invalid workspace backend origin") from error
-    host = parsed.hostname
-    if parsed.scheme != HTTPS_SCHEME or parsed.username is not None or parsed.password is not None \
-            or parsed.path not in ORIGIN_ROOT_PATHS or parsed.query or parsed.fragment \
-            or "?" in origin or "#" in origin or port not in (None, HTTPS_DEFAULT_PORT) \
-            or host not in CHATGPT_WORKSPACE_HOSTS:
-        raise ValueError("workspace backend origin not allowed")
-    return host
-
-
-def invalid_routing_json_constant(_value):
-    raise ValueError("invalid workspace routing response")
-
-
-def bounded_routing_json_integer(value):
-    number = int(value)
-    if number < MIN_JSON_INTEGER or number > MAX_JSON_INTEGER:
-        raise ValueError("invalid workspace routing response")
-    return number
-
-
-def finite_routing_json_float(value):
-    number = float(value)
-    if not math.isfinite(number):
-        raise ValueError("invalid workspace routing response")
-    return number
-
-
-def unique_routing_json_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("invalid workspace routing response")
-        result[key] = value
-    return result
-
-
-def validate_workspace_routing_response(response, accounts):
-    ordering = response.get("account_ordering", [])
-    if not isinstance(ordering, list) or any(not isinstance(value, str) for value in ordering) \
-            or not isinstance(response.get("default_account_id"), (str, type(None))):
-        raise ValueError("invalid workspace routing response")
-    for account in accounts:
-        if not isinstance(account, dict) or not isinstance(account.get("id"), str) \
-                or not isinstance(account.get("structure", ""), str) \
-                or any(not isinstance(account.get(key), (str, type(None))) for key in (
-                    "plan_type", "workspace_backend_origin", "account_routing_override",
-                    "name", "profile_picture_url",
-                )):
-            raise ValueError("invalid workspace routing response")
-
-
-def proxied_workspace_routing_response(body, selected_account_id):
-    response = json.loads(body, parse_constant=invalid_routing_json_constant,
-                          parse_int=bounded_routing_json_integer,
-                          parse_float=finite_routing_json_float,
-                          object_pairs_hook=unique_routing_json_object)
-    if not isinstance(response, dict):
-        raise ValueError("invalid workspace routing response")
-    accounts = response.get("accounts")
-    if not isinstance(accounts, list):
-        return body, None
-    selected = [account for account in accounts
-                if isinstance(account, dict) and account.get("id") == selected_account_id]
-    if len(selected) != 1:
-        return body, None
-    account = selected[0]
-    origin = account.get("workspace_backend_origin")
-    if origin is None:
-        return body, None
-    validate_workspace_routing_response(response, accounts)
-    if account.get("account_routing_override") not in ROUTING_OVERRIDES:
-        raise ValueError("invalid workspace routing override")
-    if origin == ROUTING_NO_CONSTRAINT:
-        return body, MODEL_ORIGINS[CHATGPT_ROUTE]
-    host = workspace_backend_host(origin)
-    account["workspace_backend_origin"] = CHATGPT_PROXY_TLS_ORIGIN
-    rewritten = json.dumps(response, separators=(",", ":"), ensure_ascii=False).encode()
-    if len(rewritten) > MAX_RESPONSE_BODY:
-        raise ValueError("workspace routing response too large")
-    return rewritten, host
-
-
-class WorkspaceRoutes:
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.hosts = {}
-
-    def get(self, account_id, chatgpt_account_id):
-        with self.lock:
-            return self.hosts.get((account_id, chatgpt_account_id), MODEL_ORIGINS[CHATGPT_ROUTE])
-
-    def set(self, account_id, chatgpt_account_id, host):
-        with self.lock:
-            key = (account_id, chatgpt_account_id)
-            if host is None:
-                self.hosts.pop(key, None)
-            else:
-                self.hosts[key] = host
-
-
-WORKSPACE_ROUTES = WorkspaceRoutes()
 
 
 class RegistryCertificates:
@@ -675,7 +515,7 @@ def serve_client(client, bridge):
                     raise ValueError("invalid egress response")
                 remaining = struct.unpack(">I", chunk[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0]
                 client.settimeout(GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
-                if remaining in (WEBSOCKET_LENGTH, TUNNEL_LENGTH):
+                if remaining == TUNNEL_LENGTH:
                     serve_duplex_client(client, bridge, sequence, mailbox, chunk)
                     completed = True
                     return
@@ -722,15 +562,8 @@ def shutdown_duplex(stream):
 
 
 def serve_duplex_client(client, bridge, sequence, mailbox, handshake):
-    status = struct.unpack(">H", handshake[:STATUS_BYTES])[0]
-    tunnel = struct.unpack(
-        ">I", handshake[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0] == TUNNEL_LENGTH
-    expected_status, expected_bytes, total_limit, reply_timeout = (
-        (HTTP_OK, STATUS_BYTES + LENGTH_BYTES, math.inf, TUNNEL_REPLY_TIMEOUT_SECONDS)
-        if tunnel else
-        (HTTP_SWITCHING_PROTOCOLS, STATUS_BYTES + LENGTH_BYTES + WEBSOCKET_ACCEPT_BYTES,
-         MAX_RESPONSE_BODY, GUEST_INTER_CHUNK_TIMEOUT_SECONDS))
-    if status != expected_status or len(handshake) != expected_bytes:
+    status, length = struct.unpack(">HI", handshake[:STATUS_BYTES + LENGTH_BYTES])
+    if status != HTTP_OK or length != TUNNEL_LENGTH or len(handshake) != STATUS_BYTES + LENGTH_BYTES:
         raise ValueError("invalid duplex handshake")
     write_message(client, handshake)
     bridge.credit(sequence)
@@ -738,7 +571,6 @@ def serve_duplex_client(client, bridge, sequence, mailbox, handshake):
     stopped = threading.Event()
 
     def upload():
-        total = 0
         try:
             while not stopped.is_set():
                 if not upload_credit.acquire(timeout=CLIENT_POLL_SECONDS):
@@ -749,19 +581,15 @@ def serve_duplex_client(client, bridge, sequence, mailbox, handshake):
                 if stopped.is_set():
                     return
                 data = read_message(client, time.monotonic() + GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
-                total += len(data)
-                if total > total_limit:
-                    raise ValueError("egress websocket upload too large")
                 bridge.upload(sequence, data)
         except (OSError, ValueError):
             mailbox.fail()
 
     worker = threading.Thread(target=upload, daemon=True)
     worker.start()
-    total = 0
     try:
         while True:
-            chunk = mailbox.receive(timeout=reply_timeout)
+            chunk = mailbox.receive(timeout=TUNNEL_REPLY_TIMEOUT_SECONDS)
             if chunk == bytes((STREAM_UPLOAD_CREDIT,)):
                 upload_credit.release()
                 bridge.credit(sequence)
@@ -770,35 +598,13 @@ def serve_duplex_client(client, bridge, sequence, mailbox, handshake):
                 write_message(client, chunk)
                 return
             if len(chunk) < 2 or chunk[0] != STREAM_DATA:
-                raise ValueError("invalid websocket response chunk")
-            total += len(chunk) - 1
-            if total > total_limit:
-                raise ValueError("egress websocket response too large")
+                raise ValueError("invalid duplex response chunk")
             write_message(client, chunk)
             bridge.credit(sequence)
     finally:
         stopped.set()
         shutdown_duplex(client)
         worker.join(CLIENT_TIMEOUT_SECONDS)
-
-
-def websocket_connection(value):
-    tokens = [token.strip().lower() for token in value.split(",")]
-    return tokens.count("upgrade") == 1 and all(
-        token in ("upgrade", "keep-alive") for token in tokens)
-
-
-def websocket_accept(headers):
-    for name in WEBSOCKET_HEADERS:
-        if len(headers.get_all(name, ())) != 1:
-            raise ValueError("invalid websocket handshake headers")
-    key = headers["sec-websocket-key"]
-    if headers["upgrade"].lower() != WEBSOCKET_PROTOCOL \
-            or not websocket_connection(headers["connection"]) \
-            or headers["sec-websocket-version"] != WEBSOCKET_VERSION \
-            or len(base64.b64decode(key, validate=True)) != WEBSOCKET_KEY_BYTES:
-        raise ValueError("invalid websocket handshake")
-    return base64.b64encode(hashlib.sha1((key + WEBSOCKET_GUID).encode()).digest())
 
 
 class ModelHttpHandler(BaseHTTPRequestHandler):
@@ -857,24 +663,10 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
     def forward(self, method):
         target = urlsplit(self.path)
         parts = target.path.split("/", 3)
-        websocket = any(self.headers.get_all(name) for name in WEBSOCKET_HEADERS
-                        if name != "connection")
-        expected_accept = None
-        if websocket:
-            if method != "GET" or len(parts) != 4 or parts[1] != CHATGPT_ROUTE \
-                    or not parts[3].startswith(CHATGPT_MODEL_PATH):
-                self.send_error(HTTP_BAD_REQUEST)
-                return
-            expected_accept = websocket_accept(self.headers)
-        fedramp_values = self.headers.get_all(FEDRAMP_HEADER, ())
-        if fedramp_values and (len(parts) < 2 or parts[1] != CHATGPT_ROUTE
-                               or any(value != FEDRAMP_TRUE for value in fedramp_values)):
-            self.send_error(HTTP_BAD_REQUEST)
-            return
         package_request = self.registry is not None \
             or (len(parts) == 4 and parts[1:3] == ["package", PACKAGE_HOST])
         if self.registry is not None:
-            if method != "GET" or websocket or not self.path.startswith("/"):
+            if method != "GET" or not self.path.startswith("/"):
                 self.send_error(HTTP_BAD_REQUEST)
                 return
             upstream = f"https://{self.registry}{self.path}"
@@ -891,26 +683,8 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 or ACCOUNT_PATTERN.fullmatch(parts[2]) is None or not parts[3]:
             self.send_error(HTTP_BAD_REQUEST)
             return
-        elif parts[1] == CHATGPT_ROUTE and (
-                PARENT_SEGMENT in PurePosixPath("/" + unquote(parts[3])).parts
-                or any(value not in ROUTING_HEADER_OVERRIDES
-                       for value in self.headers.get_all(ACCOUNT_ROUTING_HEADER, ()))
-                or not (parts[3].startswith(CHATGPT_MODEL_PATH) or
-                        (parts[3] in (CHATGPT_ROUTING_PATH, CHATGPT_BUNDLE_PATH)
-                         and method == "GET" and self.path == target.path))):
-            self.send_error(HTTP_BAD_REQUEST)
-            return
-        elif parts[1] == "codex-auth" and (parts[3] != "oauth/token"
-                                                or target.query or method != "POST"):
-            self.send_error(HTTP_BAD_REQUEST)
-            return
         else:
-            host = MODEL_ORIGINS[parts[1]]
-            if parts[1] == CHATGPT_ROUTE:
-                chatgpt_account_id = self.headers.get(CHATGPT_ACCOUNT_HEADER)
-                if parts[3] not in (CHATGPT_ROUTING_PATH, CHATGPT_BUNDLE_PATH):
-                    host = WORKSPACE_ROUTES.get(parts[2], chatgpt_account_id)
-            upstream = f"https://{host}/{parts[3]}"
+            upstream = f"https://{MODEL_ORIGINS[parts[1]]}/{parts[3]}"
             if target.query:
                 upstream += f"?{target.query}"
             account_id = parts[2]
@@ -919,7 +693,7 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             self.send_error(HTTP_BAD_REQUEST)
             return
         size = int(length) if length is not None else 0
-        if self.headers.get("transfer-encoding") is not None or (websocket and size != 0):
+        if self.headers.get("transfer-encoding") is not None:
             self.send_error(HTTP_REQUEST_TOO_LARGE)
             return
         oversized = size > MAX_BODY
@@ -935,9 +709,7 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 return
         staged = size if size > MAX_INLINE_BODY else 0
         headers = [(name.lower(), value) for name, value in self.headers.items()
-                   if self.registry is None and (
-                       name.lower() in FORWARDED_HEADERS
-                       or (websocket and name.lower() in WEBSOCKET_HEADERS))]
+                   if self.registry is None and name.lower() in FORWARDED_HEADERS]
         request = {
             "account_id": account_id,
             "url": upstream,
@@ -972,50 +744,11 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             status = struct.unpack(">H", reply[:STATUS_BYTES])[0]
             remaining = struct.unpack(">I", reply[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0]
             content = reply[STATUS_BYTES + LENGTH_BYTES:]
-            if remaining == WEBSOCKET_LENGTH:
-                if not websocket or status != HTTP_SWITCHING_PROTOCOLS or content != expected_accept:
-                    raise ValueError("invalid websocket upstream handshake")
-                self.forward_websocket(channel, content)
-                return
-            if status == HTTP_SWITCHING_PROTOCOLS:
-                raise ValueError("missing websocket upstream transport")
             event_stream = remaining == STREAM_LENGTH
             streaming = remaining in (STREAM_LENGTH, CHUNKED_LENGTH)
             if (not streaming and (remaining > MAX_RESPONSE_BODY or len(content) > remaining)) \
                     or (streaming and content):
                 raise ValueError("invalid egress response length")
-            routing_response = (self.registry is None and not package_request
-                                and parts[1] == CHATGPT_ROUTE
-                                and parts[3] == CHATGPT_ROUTING_PATH and status == 200)
-            if routing_response:
-                payload = bytearray(content)
-                if streaming:
-                    while True:
-                        chunk = read_message_while_connected(
-                            channel, self.connection, GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
-                        if chunk == bytes((STREAM_END,)):
-                            break
-                        if chunk == bytes((STREAM_FAILED,)) or len(chunk) < 2 or chunk[0] != STREAM_DATA:
-                            raise ValueError("invalid workspace routing response")
-                        if len(payload) + len(chunk) - 1 > MAX_RESPONSE_BODY:
-                            raise ValueError("invalid egress response length")
-                        payload.extend(chunk[1:])
-                else:
-                    while len(payload) < remaining:
-                        chunk = read_message_while_connected(
-                            channel, self.connection, GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
-                        if not chunk or len(payload) + len(chunk) > remaining:
-                            raise ValueError("invalid egress response length")
-                        payload.extend(chunk)
-                selected_account_id = self.headers.get(CHATGPT_ACCOUNT_HEADER)
-                if not selected_account_id:
-                    raise ValueError("missing workspace routing account")
-                content, host = proxied_workspace_routing_response(bytes(payload), selected_account_id)
-                if host is not None:
-                    WORKSPACE_ROUTES.set(account_id, selected_account_id, host)
-                remaining = len(content)
-                streaming = False
-                event_stream = False
             self.send_response(status)
             if status not in BODYLESS_RESPONSE_STATUSES:
                 if streaming:
@@ -1063,22 +796,13 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 self.wfile.write(content)
                 remaining -= len(content)
 
-    def forward_websocket(self, channel, accept):
-        self.send_response(HTTP_SWITCHING_PROTOCOLS)
-        self.send_header("Upgrade", WEBSOCKET_PROTOCOL)
-        self.send_header("Connection", "Upgrade")
-        self.send_header("Sec-WebSocket-Accept", accept.decode("ascii"))
-        self.end_headers()
-        self.forward_duplex(channel)
-
-    def forward_duplex(self, channel, total_limit=MAX_RESPONSE_BODY):
+    def forward_duplex(self, channel):
         self.wfile.flush()
         self.response_started = True
         self.close_connection = True
         self.connection.settimeout(GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
 
         def upload():
-            total = 0
             try:
                 while True:
                     try:
@@ -1086,27 +810,20 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                     except socket.timeout:
                         continue
                     if not data:
-                        raise ClientDisconnected("websocket client disconnected")
-                    total += len(data)
-                    if total > total_limit:
-                        raise ValueError("egress websocket upload too large")
+                        raise ClientDisconnected("duplex client disconnected")
                     write_message(channel, data)
             except (OSError, ValueError):
                 shutdown_duplex(channel)
 
         worker = threading.Thread(target=upload, daemon=True)
         worker.start()
-        total = 0
         try:
             while True:
                 chunk = read_message(channel)
                 if chunk == bytes((STREAM_END,)):
                     return
                 if len(chunk) < 2 or chunk[0] != STREAM_DATA:
-                    raise ValueError("egress websocket stream failed")
-                total += len(chunk) - 1
-                if total > total_limit:
-                    raise ValueError("egress websocket response too large")
+                    raise ValueError("egress duplex stream failed")
                 self.wfile.write(chunk[1:])
                 self.wfile.flush()
         finally:
@@ -1174,7 +891,7 @@ class TunnelHttpHandler(ModelHttpHandler):
             channel.settimeout(None)
             self.send_response_only(HTTP_OK)
             self.end_headers()
-            self.forward_duplex(channel, math.inf)
+            self.forward_duplex(channel)
 
 
 def serve():

@@ -363,34 +363,20 @@ pub(super) async fn send_egress_response<P: EgressPeer>(
         }
         Err(_) => (EGRESS_UNAVAILABLE_STATUS, GatewayEgressBody::Complete(Vec::new())),
     };
-    let (body, stream_length, upgrade_accept) = match body {
-        GatewayEgressBody::WebSocket { accept, sender, receiver } => {
-            if status != EGRESS_WEBSOCKET_STATUS
-                || accept.len() != EGRESS_WEBSOCKET_ACCEPT_BYTES
-                || !accept
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte))
-            {
-                return Err(invalid_egress_protocol());
-            }
-            *lock(&flow.duplex, inner.session_id())? = Some(sender);
-            (GatewayEgressBody::Streaming(receiver), EGRESS_WEBSOCKET_LENGTH, accept.into_bytes())
-        }
+    let (body, stream_length) = match body {
         GatewayEgressBody::Tunnel { sender, receiver } => {
             if status != EGRESS_TUNNEL_STATUS {
                 return Err(invalid_egress_protocol());
             }
             *lock(&flow.duplex, inner.session_id())? = Some(sender);
             flow.byte_limit.store(usize::MAX, Ordering::Release);
-            (GatewayEgressBody::Streaming(receiver), EGRESS_TUNNEL_LENGTH, Vec::new())
+            (GatewayEgressBody::Streaming(receiver), EGRESS_TUNNEL_LENGTH)
         }
-        body @ GatewayEgressBody::Chunked(_) => (body, EGRESS_CHUNKED_LENGTH, Vec::new()),
-        body => (body, EGRESS_STREAM_LENGTH, Vec::new()),
+        body @ GatewayEgressBody::Chunked(_) => (body, EGRESS_CHUNKED_LENGTH),
+        body => (body, EGRESS_STREAM_LENGTH),
     };
     match body {
-        GatewayEgressBody::WebSocket { .. } | GatewayEgressBody::Tunnel { .. } => {
-            Err(invalid_egress_protocol())
-        }
+        GatewayEgressBody::Tunnel { .. } => Err(invalid_egress_protocol()),
         GatewayEgressBody::Complete(body) => {
             let length = u32::try_from(body.len()).map_err(|_| invalid_egress_protocol())?;
             let mut chunks = body.chunks(EGRESS_RESPONSE_CHUNK_BYTES);
@@ -415,7 +401,6 @@ pub(super) async fn send_egress_response<P: EgressPeer>(
             let mut first = Vec::with_capacity(EGRESS_RESPONSE_HEADER_BYTES);
             first.extend_from_slice(&status.to_be_bytes());
             first.extend_from_slice(&stream_length.to_be_bytes());
-            first.extend_from_slice(&upgrade_accept);
             if !send_egress_stream_frame(inner, request_id, first, flow).await? {
                 return Ok(());
             }

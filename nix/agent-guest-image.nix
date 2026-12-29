@@ -297,7 +297,7 @@ let
     { name = "claude-code"; device = "/dev/vdd"; }
     { name = "rust-toolchain"; package = rustToolchain; extraPackages = [ cc ]; device = "/dev/vde"; }
     { name = "nix-builder"; package = nix; extraPackages = [ squashfsTools guestLayerBuild pkgs.path ]; device = "/dev/vdf"; }
-    { name = "antigravity"; package = antigravity; version = "1.6.2+tunnel"; device = "/dev/vdh"; }
+    { name = "antigravity"; package = antigravity; version = "1.6.2"; device = "/dev/vdh"; }
   ];
   # Anthropic's program may not be passed on, the host supplies it
   packagedLayers = builtins.filter (runtime: runtime ? package) layerRuntimes;

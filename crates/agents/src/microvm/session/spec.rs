@@ -302,15 +302,7 @@ pub enum GatewayEgressBody {
     Complete(Vec<u8>),
     Streaming(mpsc::Receiver<Result<Option<Vec<u8>>>>),
     Chunked(mpsc::Receiver<Result<Option<Vec<u8>>>>),
-    WebSocket {
-        accept: String,
-        sender: mpsc::Sender<Vec<u8>>,
-        receiver: mpsc::Receiver<Result<Option<Vec<u8>>>>,
-    },
-    Tunnel {
-        sender: mpsc::Sender<Vec<u8>>,
-        receiver: mpsc::Receiver<Result<Option<Vec<u8>>>>,
-    },
+    Tunnel { sender: mpsc::Sender<Vec<u8>>, receiver: mpsc::Receiver<Result<Option<Vec<u8>>>> },
 }
 
 pub enum GatewayEgressVerdict {

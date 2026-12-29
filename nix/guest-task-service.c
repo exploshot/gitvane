@@ -200,15 +200,9 @@
 #define TASK_CGROUP_SETTLE_MS 1000
 #define PROCESS_CAP_EXIT_CODE 125
 #define PROFILE_IDENTITY_BYTES (PROFILE_SESSION_BYTES + PROFILE_NONCE_BYTES)
-#define PROFILE_REPLY_BYTES (PROFILE_FRAME_METADATA_BYTES + sizeof(PROFILE_INSTALLED) \
-    + sizeof(PROFILE_CLAUDE) - 2)
 
 struct profile_state {
     uint8_t identity[PROFILE_IDENTITY_BYTES];
-    const char *cli;
-    const char *file;
-    int directory;
-    int installed;
     int handshaken;
     int capability_received;
 };
@@ -373,80 +367,11 @@ static int send_timeout_frame(int channel, uint64_t deadline_ms)
     return send_frame(channel, timeout, sizeof(timeout), deadline_ms);
 }
 
-static void clear_profile(struct profile_state *state)
+static void clear_session(struct profile_state *state)
 {
-    if (state->directory >= 0) {
-        if (state->installed) { unlinkat(state->directory, state->file, 0); }
-        close(state->directory);
-    }
     wipe_bytes(state->identity, sizeof(state->identity));
-    state->directory = -1;
-    state->installed = 0;
     state->handshaken = 0;
     state->capability_received = 0;
-    state->cli = NULL;
-    state->file = NULL;
-}
-
-static void expire_profile(struct profile_state *state)
-{
-    if (state->installed) {
-        unlinkat(state->directory, state->file, 0);
-        close(state->directory);
-        state->directory = -1;
-        state->installed = 0;
-    }
-}
-
-static int install_profile(struct profile_state *state, const char *cli,
-    const char *file, const uint8_t *credential, size_t length)
-{
-    int root = open(PROFILE_ROOT, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (root < 0) { return -1; }
-    if (mkdirat(root, cli, PROFILE_DIRECTORY_MODE) != 0 && errno != EEXIST) {
-        close(root); return -1;
-    }
-    int directory = openat(root, cli, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    close(root);
-    if (directory < 0) { return -1; }
-    struct stat metadata;
-    if (fstat(directory, &metadata) != 0 || metadata.st_uid != geteuid()
-        || (metadata.st_mode & 0777) != PROFILE_DIRECTORY_MODE) {
-        close(directory); return -1;
-    }
-    int output = openat(directory, file,
-        O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, PROFILE_FILE_MODE);
-    if (output < 0) { close(directory); return -1; }
-    size_t offset = 0;
-    while (offset < length) {
-        ssize_t written = write(output, credential + offset, length - offset);
-        if (written < 0 && errno == EINTR) { continue; }
-        if (written <= 0) { break; }
-        offset += (size_t)written;
-    }
-    int closed = close(output);
-    if (offset != length || closed != 0) {
-        unlinkat(directory, file, 0);
-        close(directory);
-        return -1;
-    }
-    state->directory = directory;
-    state->cli = cli;
-    state->file = file;
-    state->installed = 1;
-    return 0;
-}
-
-static int valid_profile_bytes(const uint8_t *credential, size_t length)
-{
-    if (memchr(credential, '\0', length) != NULL) { return 0; }
-    size_t start = 0;
-    size_t end = length;
-    while (start < end && (credential[start] == ' ' || credential[start] == '\t'
-        || credential[start] == '\r' || credential[start] == '\n')) { start++; }
-    while (end > start && (credential[end - 1] == ' ' || credential[end - 1] == '\t'
-        || credential[end - 1] == '\r' || credential[end - 1] == '\n')) { end--; }
-    return end - start >= 2 && credential[start] == '{' && credential[end - 1] == '}';
 }
 
 static int valid_control_frame(const uint8_t *frame, uint32_t length)
@@ -654,76 +579,6 @@ static int output_registration(const uint8_t *frame, uint32_t length,
         && memcmp(frame + 2, state->identity, PROFILE_IDENTITY_BYTES) == 0 ? 0 : -1;
 }
 
-static int profile_control(int channel, const uint8_t *frame, uint32_t length,
-    struct profile_state *state, uint64_t deadline_ms)
-{
-    if (!valid_control_frame(frame, length)) { return -1; }
-    const uint8_t *identity = frame + 2;
-    if ((state->handshaken || state->cli != NULL)
-        && memcmp(state->identity, identity, PROFILE_IDENTITY_BYTES) != 0) {
-        return -1;
-    }
-    const uint8_t *payload = frame + PROFILE_PAYLOAD_OFFSET;
-    size_t payload_length = length - PROFILE_PAYLOAD_OFFSET;
-    const char *cli = NULL;
-    const char *file = NULL;
-    const char *ack = NULL;
-    if (payload_length > sizeof(PROFILE_INSTALL)
-        && memcmp(payload, PROFILE_INSTALL, sizeof(PROFILE_INSTALL) - 1) == 0) {
-        size_t name_offset = sizeof(PROFILE_INSTALL);
-        size_t name_length = payload[sizeof(PROFILE_INSTALL) - 1];
-        if (name_length == 0 || name_length > PROFILE_MAX_CLI_BYTES
-            || payload_length <= name_offset + name_length || state->cli != NULL) { return -1; }
-        const uint8_t *name = payload + name_offset;
-        if (name_length == sizeof(PROFILE_CODEX) - 1
-            && memcmp(name, PROFILE_CODEX, name_length) == 0) {
-            cli = PROFILE_CODEX; file = PROFILE_CODEX_FILE;
-        } else if (name_length == sizeof(PROFILE_CLAUDE) - 1
-            && memcmp(name, PROFILE_CLAUDE, name_length) == 0) {
-            cli = PROFILE_CLAUDE; file = PROFILE_CLAUDE_FILE;
-        } else { return -1; }
-        const uint8_t *credential = name + name_length;
-        size_t credential_length = payload_length - name_offset - name_length;
-        if (!valid_profile_bytes(credential, credential_length)
-            || install_profile(state, cli, file, credential, credential_length) != 0) {
-            return -1;
-        }
-        memcpy(state->identity, identity, PROFILE_IDENTITY_BYTES);
-        ack = PROFILE_INSTALLED;
-    } else if (payload_length > sizeof(PROFILE_REVOKE) - 1
-        && memcmp(payload, PROFILE_REVOKE, sizeof(PROFILE_REVOKE) - 1) == 0) {
-        cli = state->cli;
-        size_t name_length = payload_length - (sizeof(PROFILE_REVOKE) - 1);
-        if (cli == NULL || name_length != strlen(cli)
-            || memcmp(payload + sizeof(PROFILE_REVOKE) - 1, cli, name_length) != 0) { return -1; }
-        if (state->installed && unlinkat(state->directory, state->file, 0) != 0) {
-            return -1;
-        }
-        if (state->installed) {
-            close(state->directory);
-            state->directory = -1;
-            state->installed = 0;
-        }
-        ack = PROFILE_REVOKED;
-    } else { return -1; }
-    uint8_t reply[PROFILE_REPLY_BYTES];
-    size_t ack_length = strlen(ack);
-    size_t cli_length = strlen(cli);
-    size_t reply_length = PROFILE_FRAME_METADATA_BYTES + ack_length + cli_length;
-    if (reply_length > sizeof(reply)) { return -1; }
-    memcpy(reply, frame, PROFILE_FRAME_METADATA_BYTES);
-    put64(reply + PROFILE_SEQUENCE_OFFSET,
-        number64(frame + PROFILE_SEQUENCE_OFFSET) + 1);
-    memcpy(reply + PROFILE_PAYLOAD_OFFSET, ack, ack_length);
-    memcpy(reply + PROFILE_PAYLOAD_OFFSET + ack_length, cli, cli_length);
-    int result = send_frame(channel, reply, (uint32_t)reply_length, deadline_ms);
-    if (!state->installed) {
-        state->cli = NULL;
-        state->file = NULL;
-    }
-    return result;
-}
-
 static int session_control(int channel, const uint8_t *frame, uint32_t length,
     struct profile_state *state, uint64_t deadline_ms)
 {
@@ -743,15 +598,11 @@ static int session_control(int channel, const uint8_t *frame, uint32_t length,
         state->capability_received = 1;
         return 0;
     }
-    if (state->capability_received
+    return state->capability_received
         && ((payload_length == sizeof(PROFILE_STDIN_CLOSED) - 1
             && memcmp(payload, PROFILE_STDIN_CLOSED, payload_length) == 0)
             || (payload_length == sizeof(PROFILE_EXIT) - 1
-                && memcmp(payload, PROFILE_EXIT, payload_length) == 0))) {
-        return 0;
-    }
-    return state->capability_received
-        ? profile_control(channel, frame, length, state, deadline_ms) : -1;
+                && memcmp(payload, PROFILE_EXIT, payload_length) == 0)) ? 0 : -1;
 }
 
 static int valid_environment(const char *value)
@@ -3581,7 +3432,7 @@ static int serve_listener(int listener, int mcp_listener)
     uint8_t pending_input[MAX_INPUT_BYTES];
     size_t pending_length = 0;
     int pending_closed = 0;
-    struct profile_state profile = { .directory = -1 };
+    struct profile_state profile = { 0 };
     pid_t shell_bridge_process = 0;
     for (;;) {
         if (shell_bridge_process != 0) {
@@ -3598,7 +3449,7 @@ static int serve_listener(int listener, int mcp_listener)
             int status;
             pid_t reaped = waitpid(active, &status, WNOHANG);
             if (reaped == active) {
-                active = 0; active_mcp = 0; expire_profile(&profile);
+                active = 0; active_mcp = 0;
                 if (close_run_shell() != 0) {
                     report_step("run shell did not stop"); close(listener); return 1;
                 }
@@ -3638,7 +3489,7 @@ static int serve_listener(int listener, int mcp_listener)
                 if (output_channel >= 0) { close(output_channel); output_channel = -1; }
                 if (input_channel >= 0) { close(input_channel); input_channel = -1; }
                 pending_length = 0; pending_closed = 0;
-                clear_profile(&profile);
+                clear_session(&profile);
             } else if (incoming[1].revents & POLLIN) {
                 uint64_t received_ms;
                 uint8_t prefix[FRAME_PREFIX_BYTES];
@@ -3649,7 +3500,7 @@ static int serve_listener(int listener, int mcp_listener)
                     if (output_channel >= 0) { close(output_channel); output_channel = -1; }
                     if (input_channel >= 0) { close(input_channel); input_channel = -1; }
                     pending_length = 0; pending_closed = 0;
-                    clear_profile(&profile);
+                    clear_session(&profile);
                 } else {
                     uint32_t length = number32(prefix);
                     uint8_t *bytes = length >= PROFILE_FRAME_METADATA_BYTES
@@ -3681,7 +3532,7 @@ static int serve_listener(int listener, int mcp_listener)
                         if (output_channel >= 0) { close(output_channel); output_channel = -1; }
                         if (input_channel >= 0) { close(input_channel); input_channel = -1; }
                         pending_length = 0; pending_closed = 0;
-                        clear_profile(&profile);
+                        clear_session(&profile);
                     }
                 }
             }
@@ -3726,7 +3577,7 @@ static int serve_listener(int listener, int mcp_listener)
             result = control_channel < 0
                 ? session_control(channel, bytes, length, &profile, read_deadline_ms) : -1;
             if (result == 0) { control_channel = channel; channel = -1; }
-            else if (control_channel < 0) { clear_profile(&profile); }
+            else if (control_channel < 0) { clear_session(&profile); }
         } else if (is_output) {
             result = send_output_ready(channel, bytes, read_deadline_ms);
             if (result == 0) {

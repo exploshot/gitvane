@@ -151,7 +151,7 @@ CONSOLIDATED_TESTS = {
     'agents': ('agents_integration', 220),
     'gitvane-core': ('issue_tracker_origin', 11),
     'store': ('store_integration', 478),
-    'providers': ('providers_integration', 549),
+    'providers': ('providers_integration', 547),
     'shared-errors': ('shared_errors_integration', 16),
     'shared-types': ('shared_types_integration', 241),
     'workspace-runtime': ('workspace_runtime_integration', 884),
@@ -162,7 +162,7 @@ AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
     ('agents', 'agents_integration', None): 220,
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 217, 'git-engine': 1745, 'shared-types': 242, 'workspace-runtime': 887, 'gitvane-cli': 676, 'providers': 548, 'gitvane-gpui': 894}
+MACOS_CONSOLIDATED_TESTS = {'agents': 217, 'git-engine': 1745, 'shared-types': 242, 'workspace-runtime': 887, 'gitvane-cli': 676, 'providers': 546, 'gitvane-gpui': 894}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'team_document_replica_iroh', 9),
     ('gitvane-core', 'remote_consent', 8),
@@ -188,8 +188,8 @@ ADDITIONAL_TESTS = (
     ('store', 'owned_remote_data', 6),
     ('companion-client', 'host_session', 9),
 )
-TOOLS_CI_TEST_COUNT = 683
-TOOLS_CI_TEST_DIGEST = '4eceff7a5cf5bbdbf5bbf62092a48a149568d7f270e78b64188dc084323fcf1b'
+TOOLS_CI_TEST_COUNT = 672
+TOOLS_CI_TEST_DIGEST = 'f025fbdaa2819ab3562e6ab9af0e88e8ae36f7cbf564089d308eb29fcd5eee84'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_commit_ignores_a_branch_named_like_the_oid',
@@ -207,7 +207,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-core/remote_session_workers': 'ce30b9f43550d51e3f3e97445664e313299d1ea3b413deca91b2ef28aa334002',
     'agent-mcp': '4c3ca165405899b739f9a0b81e540061ef9c665397ec32a552af88e5393ee088',
     'git-engine': '57d73900b41432afcf2c76fa17ff90dc4ba92b5ba5cbc3d7faa956743bb67333',
-    'agents': '6d7e326e7ef5215229d6bf9b84c985d2aa0c1c57f0a16b07c849addb06fe7049',
+    'agents': '9d2a8a704f4642227e6ff32d84189fc3c19b983de5cf75dfba9d08116b4a7dca',
     'gitvane-core': 'ce79b5abf00e1fb7eff0a58efc7e8316c6fc9519e485aca9a17cac7fe215adab',
     'gitvane-core/remote_integrations': '11ba2ec06ce6b18ef5c35bfa6051d660d773f802a4bd10a9c8e5a21938dfaf54',
     'gitvane-core/repository_pull_requests': 'ea02193aa0a54c2831a7640dbfdc908bdcd8ad31f196f566965772706b8f2b27',
@@ -225,7 +225,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-daemon/daemon_unit': '3356e4e609db3aec52e933c3ba9eb2093ee8f5c95b73dc88bbaed48951880606',
     'gitvane-daemon/owned_process': 'c339df8a305dcb9dd0342a987d1e803a3a77549d162252d11bba63dac2ff052a',
     'store': '9bfdc2f59f0bd5b4a34d9641631e8c2b02730a69dec821462c93066724cec0c8',
-    'providers': '11b5c9e63ae895c9ff7b7dc92821ee3e08c4b6d28a131c55e5c1e8cd78737f44',
+    'providers': 'b15abcd7acfde1d1c14a53d3053c86b83524de6e02fafccba05d1aee9ab633f1',
     'shared-errors': '28cc5f67b0908cb84589823508771a7881f158b2de828340b8d927a9f17750bc',
     'shared-types': '1ac71aceac6de6e3dff828be4b217209b627cc4d6c33bdab9d0f5c454ffd4c1c',
     'gitvane-cli': '73fd67390d349c715357dc7ebdbdce3c1a53cc13d750d91703c4d93b9283905b',
@@ -238,12 +238,12 @@ EXPECTED_NAME_DIGESTS = {
     'companion-client/host_session': '391dbd72b713443bb2881bc88f96e5afce08b4419c7b81e7e2cab7fbd09821e2',
 }
 AARCH64_LINUX_NAME_DIGESTS = {
-    'agents': '6d7e326e7ef5215229d6bf9b84c985d2aa0c1c57f0a16b07c849addb06fe7049',
+    'agents': '9d2a8a704f4642227e6ff32d84189fc3c19b983de5cf75dfba9d08116b4a7dca',
 }
 MACOS_NAME_DIGESTS = {
-    'providers': '0afd9719c7eee46072054d8866f48715ebd1874e10f2673d7b46f8adc3e67360',
+    'providers': '8c16cae63e66e574322766b73250bd2f5607b551c94f0a6b1f635d331a2d29b4',
     'git-engine': '5637125d2b05e515e361ad88bb2a25f77a20b5b188520c349731ee406d93f12f',
-    'agents': '00f71f3454015f385f999cae7094eef1a038a7ddd5c7d37ef808473352c232c0',
+    'agents': 'ffff6e4dabdfec3de922c441fa9f64ccc8bffd270d5540c5a59c8f439f79dc37',
     'shared-types': 'f14d892a99d1fbf2f59338a7b15733988ca0dcb507915b4aa4b2af8b3aecbc4d',
     'gitvane-cli': '5ac372fe11a64ed606ec80e9afaf83714fcff00b7ff0b691f3529c66ac7c2a69',
     'workspace-runtime': '93270b479a65d2087b0321917e47e7edf36bd24cd1ea68719a38e70b17763d97',

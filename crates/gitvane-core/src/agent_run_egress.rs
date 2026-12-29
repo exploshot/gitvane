@@ -614,9 +614,6 @@ impl ProviderSessionGateway {
                     EgressBody::Complete(bytes) => GatewayEgressBody::Complete(bytes),
                     EgressBody::Streaming(receiver) => GatewayEgressBody::Streaming(receiver),
                     EgressBody::Chunked(receiver) => GatewayEgressBody::Chunked(receiver),
-                    EgressBody::WebSocket { accept, sender, receiver } => {
-                        GatewayEgressBody::WebSocket { accept, sender, receiver }
-                    }
                     EgressBody::Tunnel { sender, receiver } => {
                         GatewayEgressBody::Tunnel { sender, receiver }
                     }

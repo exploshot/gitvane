@@ -5491,16 +5491,15 @@ impl GuestTransport for LiveEgressProbeTransport {
 #[path = "session_host_rejection.rs"]
 mod host_rejection;
 
-const WEBSOCKET_ACCEPT: &str = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
-const WEBSOCKET_STATUS: u16 = 101;
-const WEBSOCKET_LENGTH: u32 = u32::MAX - 2;
-const WEBSOCKET_DATA_OPCODE: u8 = 3;
+const TUNNEL_STATUS: u16 = 200;
+const TUNNEL_LENGTH: u32 = u32::MAX - 3;
+const DUPLEX_DATA_OPCODE: u8 = 3;
 
-struct WebSocketGateway {
+struct TunnelGateway {
     body: Mutex<Option<GatewayEgressBody>>,
 }
 
-impl SessionGateway for WebSocketGateway {
+impl SessionGateway for TunnelGateway {
     fn issue(
         &self,
         _session: &MicroVmSessionId,
@@ -5508,7 +5507,7 @@ impl SessionGateway for WebSocketGateway {
         _revision: u64,
         _account_id: Option<&AccountId>,
     ) -> Result<Vec<u8>> {
-        Ok(b"websocket capability".to_vec())
+        Ok(b"tunnel capability".to_vec())
     }
 
     fn revoke(&self, _session: &MicroVmSessionId) -> Result<()> {
@@ -5536,12 +5535,12 @@ impl SessionGateway for WebSocketGateway {
                 decisions: vec![GatewayEgressDecision {
                     host: EgressHost::try_from("chatgpt.com".to_owned())?,
                     verdict: GatewayEgressVerdict::Allowed {
-                        status: Some(WEBSOCKET_STATUS),
+                        status: Some(TUNNEL_STATUS),
                         elapsed_ms: TEST_EGRESS_ELAPSED_MS,
                     },
                 }],
                 response: Ok(GatewayEgressResponse {
-                    status: WEBSOCKET_STATUS,
+                    status: TUNNEL_STATUS,
                     body: self.body.lock().expect("body").take().expect("one upgrade"),
                 }),
             })
@@ -5550,7 +5549,7 @@ impl SessionGateway for WebSocketGateway {
 }
 
 #[tokio::test]
-async fn websocket_egress_relays_duplex_bytes_and_cancels_upstream() {
+async fn tunnel_egress_relays_duplex_bytes_and_cancels_upstream() {
     const REQUEST_ID: u64 = 1;
     const DATA_SEQUENCE: u64 = 2;
     const CANCEL_SEQUENCE: u64 = 3;
@@ -5562,12 +5561,8 @@ async fn websocket_egress_relays_duplex_bytes_and_cancels_upstream() {
     let mut fixture = Fixture::new(None);
     let (upstream, receiver) = mpsc::channel(CHANNEL_CAPACITY);
     let (sender, mut outbound) = mpsc::channel(CHANNEL_CAPACITY);
-    fixture.gateway_service = Arc::new(WebSocketGateway {
-        body: Mutex::new(Some(GatewayEgressBody::WebSocket {
-            accept: WEBSOCKET_ACCEPT.to_owned(),
-            sender,
-            receiver,
-        })),
+    fixture.gateway_service = Arc::new(TunnelGateway {
+        body: Mutex::new(Some(GatewayEgressBody::Tunnel { sender, receiver })),
     });
     fixture.services = fixture.services_with_gateway(Arc::clone(&fixture.gateway_service));
     let replies = Arc::clone(&fixture.signals.egress_replies);
@@ -5583,8 +5578,8 @@ async fn websocket_egress_relays_duplex_bytes_and_cancels_upstream() {
         &available,
         REQUEST_ID,
         egress_request_with_credit(
-            "https://chatgpt.com/backend-api/codex/responses",
-            b"websocket capability",
+            "https://chatgpt.com",
+            b"tunnel capability",
             TEST_EGRESS_MAILBOX_CREDITS,
         ),
     );
@@ -5592,15 +5587,10 @@ async fn websocket_egress_relays_duplex_bytes_and_cancels_upstream() {
     assert_eq!(header.len(), 1);
     assert_eq!(
         header[0],
-        [
-            WEBSOCKET_STATUS.to_be_bytes().as_slice(),
-            WEBSOCKET_LENGTH.to_be_bytes().as_slice(),
-            WEBSOCKET_ACCEPT.as_bytes()
-        ]
-        .concat()
+        [TUNNEL_STATUS.to_be_bytes().as_slice(), TUNNEL_LENGTH.to_be_bytes().as_slice()].concat()
     );
-    let data = [&[WEBSOCKET_DATA_OPCODE], REQUEST_ID.to_be_bytes().as_slice(), MASKED_CLIENT_FRAME]
-        .concat();
+    let data =
+        [&[DUPLEX_DATA_OPCODE], REQUEST_ID.to_be_bytes().as_slice(), MASKED_CLIENT_FRAME].concat();
     queue_egress_frame(&session, &nonce, &frames, &available, DATA_SEQUENCE, data);
     assert_eq!(
         tokio::time::timeout(EVENT_WAIT, outbound.recv())
@@ -5611,7 +5601,7 @@ async fn websocket_egress_relays_duplex_bytes_and_cancels_upstream() {
     );
     let acknowledgement = wait_for_egress_frames(&replies, REQUEST_ID, 2).await;
     assert_eq!(acknowledgement.len(), 2);
-    assert_eq!(acknowledgement[1], vec![WEBSOCKET_DATA_OPCODE]);
+    assert_eq!(acknowledgement[1], vec![DUPLEX_DATA_OPCODE]);
     upstream.send(Ok(Some(SERVER_FRAME.to_vec()))).await.expect("server data");
     let received = wait_for_egress_frames(&replies, REQUEST_ID, 3).await;
     assert_eq!(received.len(), 3);
@@ -5633,7 +5623,7 @@ async fn websocket_egress_relays_duplex_bytes_and_cancels_upstream() {
 }
 
 #[tokio::test]
-async fn websocket_data_without_an_upgraded_request_is_refused() {
+async fn duplex_data_without_an_open_tunnel_is_refused() {
     const REQUEST_ID: u64 = 1;
     let fixture = Fixture::new(None);
     let frames = Arc::clone(&fixture.signals.frames);
@@ -5647,7 +5637,7 @@ async fn websocket_data_without_an_upgraded_request_is_refused() {
         &frames,
         &available,
         REQUEST_ID,
-        [&[WEBSOCKET_DATA_OPCODE], REQUEST_ID.to_be_bytes().as_slice(), b"data"].concat(),
+        [&[DUPLEX_DATA_OPCODE], REQUEST_ID.to_be_bytes().as_slice(), b"data"].concat(),
     );
     let mut population = 0;
     let exit = tokio::time::timeout(EVENT_WAIT, async {

@@ -3,8 +3,7 @@ use providers::egress::{
     EgressDecision, EgressExchangeContext, EgressMethod, EgressPolicy, EgressProxy, EgressRefusal,
     EgressRequest, EgressResponse, EgressService, Gateway, HttpFuture, HttpResponse, HttpTransport,
     MAX_EGRESS_BODY_BYTES, MAX_OPEN_TUNNELS, NoCredentials, PinnedDestination,
-    PinnedHttpsTransport, ProfileCredentials, Resolver, receive_upstream_websocket,
-    tunnel_response,
+    PinnedHttpsTransport, ProfileCredentials, Resolver, tunnel_response,
 };
 use providers::model_keys::{ModelKeychain, ModelSecret, model_price};
 use providers::model_spend::RunSpendMeter;
@@ -22,8 +21,7 @@ use shared_types::account_registry::{
 use shared_types::agent_runtime::AgentRunId;
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::io::{Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpListener};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -1290,122 +1288,6 @@ fn internationalized_host_alias_is_refused() {
     let resolver = FakeResolver::new(&[PUBLIC_V4]);
     assert_denied(proxy.authorize(&id, &nonce, &request("bücher.example.test"), &resolver));
     assert_eq!(proxy.events()[0].decision, EgressDecision::Refused(EgressRefusal::InvalidRequest));
-}
-
-const WEBSOCKET_TEST_KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
-const WEBSOCKET_TEST_ACCEPT: &str = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
-const WEBSOCKET_TEST_TIMEOUT: Duration = Duration::from_secs(2);
-
-fn websocket_headers() -> Vec<(String, String)> {
-    vec![
-        ("upgrade".to_owned(), "websocket".to_owned()),
-        ("connection".to_owned(), "keep-alive, Upgrade".to_owned()),
-        ("sec-websocket-version".to_owned(), "13".to_owned()),
-        ("sec-websocket-key".to_owned(), WEBSOCKET_TEST_KEY.to_owned()),
-        ("openai-beta".to_owned(), "responses_websockets=2026-02-06".to_owned()),
-    ]
-}
-
-#[tokio::test]
-async fn codex_websocket_upgrade_rejects_other_routes_plaintext_and_duplicate_keys() {
-    let service = EgressService::new(EgressPolicy::new(vec![
-        AllowedHost::new(CHATGPT_MODEL_HOST, vec![EgressMethod::Get]).expect("model host"),
-        AllowedHost::new(DISABLED_MODEL_HOST, vec![EgressMethod::Get]).expect("other host"),
-    ]));
-    let transport = FakeHttpTransport::new(Vec::new());
-    let mut attempts = 0;
-    for url in [
-        format!("https://{DISABLED_MODEL_HOST}/backend-api/codex/responses"),
-        format!("https://{CHATGPT_MODEL_HOST}/backend-api/wham/accounts/check"),
-        format!("http://{CHATGPT_MODEL_HOST}/backend-api/codex/responses"),
-        format!("https://{CHATGPT_MODEL_HOST}/backend-api/codex/responses"),
-    ] {
-        let mut headers = websocket_headers();
-        if url == format!("https://{CHATGPT_MODEL_HOST}/backend-api/codex/responses") {
-            headers.push(("sec-websocket-key".to_owned(), WEBSOCKET_TEST_KEY.to_owned()));
-        }
-        let exchange = service
-            .execute(
-                session('a'),
-                EgressRequest {
-                    url,
-                    method: EgressMethod::Get,
-                    account_id: MODEL_ACCOUNT_ID.to_owned(),
-                    headers,
-                },
-                &[],
-                &FakeResolver::new(&[PUBLIC_V4]),
-                &transport,
-                &NoCredentials,
-            )
-            .await
-            .expect("decision");
-        assert_denied(exchange.response);
-        attempts += 1;
-    }
-    assert!(attempts > 0);
-    assert!(transport.calls.lock().expect("calls").is_empty());
-}
-
-async fn websocket_fixture(accept: &str) -> (reqwest::Response, std::thread::JoinHandle<Vec<u8>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
-    let address = listener.local_addr().expect("address");
-    let accept = accept.to_owned();
-    let server = std::thread::spawn(move || {
-        let (mut socket, _) = listener.accept().expect("connection");
-        socket.set_read_timeout(Some(WEBSOCKET_TEST_TIMEOUT)).expect("read timeout");
-        let mut request = Vec::new();
-        while !request.ends_with(b"\r\n\r\n") {
-            let mut byte = [0_u8];
-            socket.read_exact(&mut byte).expect("request byte");
-            request.extend_from_slice(&byte);
-        }
-        socket.write_all(format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n").as_bytes()).expect("handshake");
-        if accept != WEBSOCKET_TEST_ACCEPT {
-            return Vec::new();
-        }
-        let mut frame = [0_u8; 8];
-        socket.read_exact(&mut frame).expect("masked frame");
-        socket.write_all(b"\x81\x02ok").expect("reply frame");
-        frame.to_vec()
-    });
-    let client = reqwest::Client::builder().http1_only().no_proxy().build().expect("client");
-    let response = client
-        .get(format!("http://{address}/responses"))
-        .header("Connection", "Upgrade")
-        .header("Upgrade", "websocket")
-        .header("Sec-WebSocket-Version", "13")
-        .header("Sec-WebSocket-Key", WEBSOCKET_TEST_KEY)
-        .send()
-        .await
-        .expect("handshake response");
-    (response, server)
-}
-
-#[tokio::test]
-async fn upstream_websocket_upgrade_preserves_bidirectional_frames() {
-    let (response, server) = websocket_fixture(WEBSOCKET_TEST_ACCEPT).await;
-    let response = receive_upstream_websocket(response, WEBSOCKET_TEST_KEY).await.expect("upgrade");
-    assert_eq!(response.status, 101);
-    let EgressBody::WebSocket { accept, sender, mut receiver } = response.body else {
-        panic!("websocket body required");
-    };
-    assert_eq!(accept, WEBSOCKET_TEST_ACCEPT);
-    let frame = b"\x81\x82abcd\x09\x0b";
-    sender.send(frame.to_vec()).await.expect("upload");
-    let mut received = Vec::new();
-    while received.len() < 4 {
-        received.extend(
-            tokio::time::timeout(WEBSOCKET_TEST_TIMEOUT, receiver.recv())
-                .await
-                .expect("reply deadline")
-                .expect("reply")
-                .expect("chunk")
-                .expect("body"),
-        );
-    }
-    assert_eq!(received, b"\x81\x02ok");
-    assert_eq!(server.join().expect("server"), frame);
 }
 
 async fn key_account_decision(body: &[u8]) -> EgressDecision {

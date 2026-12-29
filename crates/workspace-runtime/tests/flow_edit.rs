@@ -2,13 +2,15 @@ use std::collections::HashSet;
 
 use shared_errors::{Error, FlowRejection};
 use shared_types::flow::{FlowEdge, FlowNodeType, FlowPosition};
-use workspace_runtime::flow_edit::{add_node, auto_layout, connect, disconnect, move_node};
+use workspace_runtime::flow_edit::{
+    FlowChange, add_node, arrange, auto_layout, compare, connect, disconnect, move_node,
+};
 use workspace_runtime::flow_library;
 use workspace_runtime::flows::{
     FLOW_NODE_WIDTH, FlowNodeProblem, MAX_FLOW_NODES, built_in_definition, node_problems, validate,
 };
 
-const CARD_ROOM: i32 = 200;
+const CARD_ROOM: i32 = 100;
 const ORIGIN: FlowPosition = FlowPosition { x: 0, y: 0 };
 
 fn rejects<T: std::fmt::Debug>(result: Result<T, Error>, reason: FlowRejection) {
@@ -92,6 +94,48 @@ fn arranged_drafts_keep_every_step_visible_and_problems_name_the_step() {
     let arranged = definition.clone();
     auto_layout(&mut definition).expect("arranged again");
     assert_eq!(definition, arranged);
+}
+
+#[test]
+fn a_draft_is_compared_step_by_step_and_connection_by_connection() {
+    let base = built_in_definition();
+    assert!(compare(&base, &base).is_empty());
+    let mut draft = base.clone();
+    add_node(&mut draft, FlowNodeType::AgentsReview, "Second review", ORIGIN).expect("node");
+    disconnect(&mut draft, "integrate", "failed").expect("disconnect");
+    draft.nodes.retain(|node| node.id != "attention");
+    draft.edges.retain(|edge| edge.to != "attention");
+    let changes = compare(&base, &draft);
+    let cut = |from: &str, outcome: &str, to: &str| FlowChange::Disconnected {
+        from: from.to_owned(),
+        outcome: outcome.to_owned(),
+        to: to.to_owned(),
+    };
+    assert_eq!(
+        changes,
+        [
+            FlowChange::Added("Second review".to_owned()),
+            FlowChange::Removed("Ask a person".to_owned()),
+            cut("Try again", "exhausted", "Ask a person"),
+            cut("Test and merge", "failed", "Try again"),
+        ]
+    );
+}
+
+#[test]
+fn arranging_runs_the_usual_way_downwards_and_puts_detours_beside_it() {
+    let definition = built_in_definition();
+    let positions = arrange(&definition);
+    assert_eq!(positions.len(), definition.nodes.len());
+    let of = |id: &str| {
+        let slot = definition.nodes.iter().position(|node| node.id == id).expect("step");
+        positions[slot].clone()
+    };
+    let usual =
+        ["package", "plan", "implement", "review", "harvest", "integrate", "cleanup"].map(of);
+    assert!(usual.windows(2).all(|pair| pair[0].x == pair[1].x && pair[0].y < pair[1].y));
+    assert!(of("repair").x > of("implement").x && of("repair").y > of("implement").y);
+    assert!(of("attention").y > of("repair").y);
 }
 
 #[tokio::test]

@@ -104,6 +104,22 @@ pub async fn save_version(store: &SqlStore, id: String) -> Result<FlowVersion> {
     store.save_flow_version(id, flows::validate).await
 }
 
+pub async fn save_version_from(
+    store: &SqlStore,
+    definition: FlowDefinition,
+    seen_draft: FlowDefinition,
+    seen_version: u32,
+) -> Result<FlowVersion> {
+    flows::ensure_builtin(store).await?;
+    let unchanged = move |record: &FlowRecord| {
+        record.summary.latest_version == seen_version && record.draft == seen_draft
+    };
+    store
+        .publish_flow_version(definition, unchanged, flows::validate)
+        .await?
+        .ok_or_else(|| flow_error(FlowRejection::DraftChanged))
+}
+
 pub async fn set_archived(store: &SqlStore, id: String, archived: bool) -> Result<FlowSummary> {
     flows::ensure_builtin(store).await?;
     store.set_flow_archived(id, archived).await

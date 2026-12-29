@@ -307,6 +307,25 @@ impl SqlStore {
         .await
     }
 
+    pub async fn admit_carried_flow_execution(
+        &self,
+        execution: FlowExecution,
+        validate: fn(&FlowDefinition) -> Result<()>,
+    ) -> Result<FlowExecution> {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&execution)?, move || {
+            durable.update(|snapshot, writes| {
+                validate(&execution.definition)?;
+                if load_flow(snapshot, &execution.flow_id)?.record.summary.archived {
+                    return Err(rejected(FlowRejection::Checkpoint));
+                }
+                stage_new_execution(snapshot, writes, &execution)?;
+                Ok(execution.clone())
+            })
+        })
+        .await
+    }
+
     pub async fn get_flow_execution(&self, id: String) -> Result<FlowExecution> {
         self.read_snapshot(move |snapshot| get_flow_execution(snapshot, &id)).await
     }

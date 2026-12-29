@@ -295,7 +295,7 @@ async fn interrupted_execution_cannot_resume_beside_a_replacement() {
     let fixture = Fixture::new().await;
     let initial = flow_execution::start(
         "22222222222222222222222222222222".to_owned(),
-        1,
+        flows::BUILTIN_FLOW_VERSION,
         flows::built_in_definition(),
         fixture.package().await,
         1,
@@ -342,7 +342,7 @@ async fn insertion_failure_rolls_back_the_multiplan_claim() {
     let revision = fixture.snapshot().multiplan.revision;
     let execution = flow_execution::start(
         "33333333333333333333333333333333".to_owned(),
-        1,
+        flows::BUILTIN_FLOW_VERSION,
         flows::built_in_definition(),
         fixture.package().await,
         1,

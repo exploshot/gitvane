@@ -439,6 +439,7 @@ define_error_codes! {
     Error::Flow { reason: FlowRejection::NotFound } => "flow_not_found", NotFound,
     Error::Flow { reason: FlowRejection::VersionNotFound } => "flow_version_not_found", NotFound,
     Error::Flow { reason: FlowRejection::DuplicateId } => "flow_duplicate_id", Conflict,
+    Error::Flow { reason: FlowRejection::DraftChanged } => "flow_draft_changed", Conflict,
     Error::Flow { reason: FlowRejection::Package } => "flow_package", InvalidInput,
     Error::Flow { reason: FlowRejection::ExecutionNotFound } => "flow_execution_not_found", NotFound,
     Error::Flow { reason: FlowRejection::Checkpoint } => "flow_checkpoint", Refused,

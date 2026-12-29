@@ -7,7 +7,7 @@ use shared_types::agent_runtime::AgentRunInput;
 use shared_types::agent_tooling::ModelField;
 use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowLimits, FlowNode, FlowNodeSettings, FlowNodeType, FlowPosition,
-    FlowSimulation, FlowSimulationEvent,
+    FlowRecord, FlowSimulation, FlowSimulationEvent,
 };
 use shared_types::release_flow::{FlowReleaseSettings, PromotionMode};
 
@@ -34,7 +34,8 @@ pub const MAX_FLOW_TEXT_CHARS: usize = 150;
 pub const MAX_FLOW_POSITION: i32 = 6_000;
 pub const BUILTIN_FLOW_ID: &str = "implement-review-deliver";
 pub const BUILTIN_FLOW_NAME: &str = "Implement, review & deliver";
-pub const BUILTIN_FLOW_VERSION: u32 = 1;
+pub const BUILTIN_FIRST_VERSION: u32 = 1;
+pub const BUILTIN_FLOW_VERSION: u32 = 2;
 const DEFAULT_ROLE: &str = "From task plan";
 const ISOLATED_WORKSPACE: &str = "isolated";
 const BUILTIN_MAX_PARALLEL_AGENTS: u32 = 3;
@@ -506,7 +507,49 @@ fn promotion(from: &str, to: &str) -> FlowReleaseSettings {
     }
 }
 
+const BUILTIN_STEP_NAMES: [(&str, &str); 9] = [
+    ("package", "Task received"),
+    ("plan", "Plan the tasks"),
+    ("implement", "Do the work"),
+    ("review", "Review"),
+    ("repair", "Try again"),
+    ("attention", "Ask a person"),
+    ("harvest", "Collect the work"),
+    ("integrate", "Test and merge"),
+    ("cleanup", "Tidy up"),
+];
+const RELEASE_STEP_NAMES: [(&str, &str); 7] = [
+    ("package", "Task received"),
+    ("fetch", "Update from the server"),
+    ("staging", "Move branch forward"),
+    ("main", "Move branch forward"),
+    ("tag", "Create tag"),
+    ("push", "Upload"),
+    ("cleanup", "Tidy up"),
+];
+
+fn renewed(mut definition: FlowDefinition, names: &[(&str, &str)]) -> FlowDefinition {
+    for node in &mut definition.nodes {
+        if let Some((_, name)) = names.iter().find(|(id, _)| *id == node.id) {
+            node.label = (*name).to_owned();
+        }
+    }
+    let positions = crate::flow_edit::arrange(&definition);
+    for (node, position) in definition.nodes.iter_mut().zip(positions) {
+        node.position = position;
+    }
+    definition
+}
+
 pub fn built_in_definition() -> FlowDefinition {
+    renewed(first_built_in_definition(), &BUILTIN_STEP_NAMES)
+}
+
+pub fn release_definition() -> FlowDefinition {
+    renewed(first_release_definition(), &RELEASE_STEP_NAMES)
+}
+
+fn first_built_in_definition() -> FlowDefinition {
     let nodes = [
         ("package", FlowNodeType::PackageReceived, "Package received", 0, 80),
         ("plan", FlowNodeType::AgentsPlan, "Plan tasks", 1, 80),
@@ -560,7 +603,7 @@ pub fn built_in_definition() -> FlowDefinition {
     }
 }
 
-pub fn release_definition() -> FlowDefinition {
+fn first_release_definition() -> FlowDefinition {
     let steps = [
         ("fetch", FlowNodeType::ReleaseFetch, "Fetch", None),
         (
@@ -616,24 +659,49 @@ pub fn release_definition() -> FlowDefinition {
     }
 }
 
-pub async fn ensure_builtin(sql: &store::SqlStore) -> Result<()> {
-    ensure_stored(sql, built_in_definition()).await?;
-    ensure_stored(sql, release_definition()).await
+pub fn is_included(id: &str) -> bool {
+    id == BUILTIN_FLOW_ID || id == RELEASE_FLOW_ID
 }
 
-async fn ensure_stored(sql: &store::SqlStore, built_in: FlowDefinition) -> Result<()> {
-    match sql.get_flow(built_in.id.clone()).await {
-        Ok(_) => Ok(()),
+pub(crate) fn first_included_definition(id: &str) -> Option<FlowDefinition> {
+    is_included(id).then(|| {
+        if id == RELEASE_FLOW_ID { first_release_definition() } else { first_built_in_definition() }
+    })
+}
+
+pub async fn ensure_builtin(sql: &store::SqlStore) -> Result<()> {
+    ensure_stored(sql, first_built_in_definition(), built_in_definition()).await?;
+    ensure_stored(sql, first_release_definition(), release_definition()).await
+}
+
+async fn ensure_stored(
+    sql: &store::SqlStore,
+    first: FlowDefinition,
+    current: FlowDefinition,
+) -> Result<()> {
+    let record = match sql.get_flow(first.id.clone()).await {
+        Ok(record) => record,
         Err(Error::Flow { reason: FlowRejection::NotFound }) => {
-            match sql.create_flow(built_in).await {
+            match sql.create_flow(first.clone()).await {
                 Ok(record) => {
                     sql.save_flow_version(record.summary.id, validate).await?;
-                    Ok(())
+                    sql.get_flow(first.id.clone()).await?
                 }
-                Err(Error::Flow { reason: FlowRejection::DuplicateId }) => Ok(()),
-                Err(error) => Err(error),
+                Err(Error::Flow { reason: FlowRejection::DuplicateId }) => return Ok(()),
+                Err(error) => return Err(error),
             }
         }
-        Err(error) => Err(error),
+        Err(error) => return Err(error),
+    };
+    if record.summary.latest_version != BUILTIN_FIRST_VERSION {
+        return Ok(());
     }
+    let replacement = current.clone();
+    let untouched = move |record: &FlowRecord| {
+        record.summary.latest_version == BUILTIN_FIRST_VERSION
+            && record.versions.iter().all(|version| version.definition == first)
+            && (record.draft == first || record.draft == current)
+    };
+    sql.publish_flow_version(replacement, untouched, validate).await?;
+    Ok(())
 }

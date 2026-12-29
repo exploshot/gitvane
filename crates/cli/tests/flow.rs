@@ -399,7 +399,7 @@ async fn gv_flow_run_approve_reject_and_resume_use_saved_revisions() {
     for &(id, state) in &states {
         let mut execution = workspace_runtime::flow_execution::start(
             id.to_owned(),
-            1,
+            workspace_runtime::flows::BUILTIN_FLOW_VERSION,
             workspace_runtime::flows::built_in_definition(),
             package.clone(),
             1,

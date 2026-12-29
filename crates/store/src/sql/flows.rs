@@ -169,6 +169,28 @@ pub(crate) fn stage_remote_flow_version(
     Ok(())
 }
 
+fn stage_next_version(writes: &mut WriteSet, loaded: LoadedFlow) -> Result<FlowVersion> {
+    let FlowRecord { summary, draft, .. } = loaded.record;
+    let number =
+        summary.latest_version.checked_add(1).ok_or_else(|| rejected(FlowRejection::Version))?;
+    let json = serialize(&draft)?;
+    let stored = StoredFlow {
+        id: summary.id.clone(),
+        name: summary.name,
+        archived: summary.archived,
+        draft_json: json.clone(),
+        latest_version: number,
+    };
+    writes.put_if(
+        &FLOW_VERSIONS,
+        &version_key(&summary.id, number),
+        RecordVersion::ABSENT,
+        &(number, json),
+    )?;
+    writes.put_if(&FLOW_DEFINITIONS, &flow_key(&summary.id), loaded.version, &stored)?;
+    Ok(FlowVersion { number, definition: draft })
+}
+
 impl SqlStore {
     pub async fn list_flows(&self) -> Result<Vec<FlowSummary>> {
         self.read_snapshot(list_flows).await
@@ -246,28 +268,29 @@ impl SqlStore {
             durable.update(|snapshot, writes| {
                 let loaded = load_flow(snapshot, &id)?;
                 validate(&loaded.record.draft)?;
-                let number = loaded
-                    .record
-                    .summary
-                    .latest_version
-                    .checked_add(1)
-                    .ok_or_else(|| rejected(FlowRejection::Version))?;
-                let json = serialize(&loaded.record.draft)?;
-                let stored = StoredFlow {
-                    id: id.clone(),
-                    name: loaded.record.summary.name.clone(),
-                    archived: loaded.record.summary.archived,
-                    draft_json: json.clone(),
-                    latest_version: number,
-                };
-                writes.put_if(
-                    &FLOW_VERSIONS,
-                    &version_key(&id, number),
-                    RecordVersion::ABSENT,
-                    &(number, json),
-                )?;
-                writes.put_if(&FLOW_DEFINITIONS, &flow_key(&id), loaded.version, &stored)?;
-                Ok(FlowVersion { number, definition: loaded.record.draft })
+                stage_next_version(writes, loaded)
+            })
+        })
+        .await
+    }
+
+    pub async fn publish_flow_version(
+        &self,
+        definition: FlowDefinition,
+        replaces: impl Fn(&FlowRecord) -> bool + Send + 'static,
+        validate: fn(&FlowDefinition) -> Result<()>,
+    ) -> Result<Option<FlowVersion>> {
+        validate(&definition)?;
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&definition)?, move || {
+            durable.update(|snapshot, writes| {
+                let mut loaded = load_flow(snapshot, &definition.id)?;
+                if !replaces(&loaded.record) {
+                    return Ok(None);
+                }
+                loaded.record.summary.name.clone_from(&definition.name);
+                loaded.record.draft = definition.clone();
+                stage_next_version(writes, loaded).map(Some)
             })
         })
         .await

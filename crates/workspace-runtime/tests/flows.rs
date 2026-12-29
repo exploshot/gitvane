@@ -17,8 +17,9 @@ use shared_types::flow::{FlowExecution, FlowExecutionState, FlowNodeState, FlowP
 use workspace_runtime::flow_execution::{self, FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::flows::{
-    FLOW_AGENT_CHOICES, FlowAgent, MAX_FLOW_AGENTS, MAX_FLOW_NODES, MAX_FLOW_YAML_BYTES,
-    built_in_definition, ensure_builtin, export_yaml, import_yaml, simulate, validate,
+    BUILTIN_FLOW_VERSION, FLOW_AGENT_CHOICES, FlowAgent, MAX_FLOW_AGENTS, MAX_FLOW_NODES,
+    MAX_FLOW_YAML_BYTES, built_in_definition, ensure_builtin, export_yaml, import_yaml, simulate,
+    validate,
 };
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -227,7 +228,7 @@ async fn vanished_repository_before_resume_persists_unavailable() {
     ensure_builtin(&store).await.expect("built-in flow");
     let execution = flow_execution::start(
         shared_types::agent_runtime::AgentRunId::generate().expect("execution id").to_hex(),
-        1,
+        BUILTIN_FLOW_VERSION,
         built_in_definition(),
         package,
         10,
@@ -299,7 +300,7 @@ async fn execution_rejects_untrusted_plan_that_exceeds_task_and_text_caps() {
         let runner = UntrustedPlanRunner { plan };
         let mut execution = flow_execution::start(
             format!("invalid-plan-{index}"),
-            1,
+            BUILTIN_FLOW_VERSION,
             built_in_definition(),
             package(),
             10,
@@ -327,9 +328,14 @@ async fn execution_retries_review_then_waits_for_explicit_delivery_approval() {
     ]);
     let queued_outcomes = runner.outcomes.lock().expect("stub outcome lock").len();
     assert!(queued_outcomes > 0);
-    let mut execution =
-        flow_execution::start("execution-1".to_owned(), 1, built_in_definition(), package(), 10)
-            .expect("start execution");
+    let mut execution = flow_execution::start(
+        "execution-1".to_owned(),
+        BUILTIN_FLOW_VERSION,
+        built_in_definition(),
+        package(),
+        10,
+    )
+    .expect("start execution");
     flow_execution::drive(&runner, &mut execution, 11).await.expect("first drive");
     assert_eq!(execution.state, FlowExecutionState::WaitingReview);
     assert_eq!(runner.integrations.lock().expect("integration lock").to_owned(), 0);
@@ -360,9 +366,14 @@ async fn execution_review_rejection_reaches_attention_after_retry_limit() {
         "completed",
         "accepted",
     ]);
-    let mut execution =
-        flow_execution::start("execution-2".to_owned(), 1, built_in_definition(), package(), 10)
-            .expect("start execution");
+    let mut execution = flow_execution::start(
+        "execution-2".to_owned(),
+        BUILTIN_FLOW_VERSION,
+        built_in_definition(),
+        package(),
+        10,
+    )
+    .expect("start execution");
     flow_execution::drive(&runner, &mut execution, 11).await.expect("initial drive");
     assert_eq!(execution.state, FlowExecutionState::WaitingReview);
     for attempt in 0..3 {
@@ -378,9 +389,14 @@ async fn execution_history_survives_flow_archive_and_rejects_rewritten_events() 
     let directory = tempfile::tempdir().expect("flow data directory");
     let sql = store::open_peer_sql_store(directory.path()).expect("open flow store");
     ensure_builtin(&sql).await.expect("seed flow");
-    let execution =
-        flow_execution::start("execution-3".to_owned(), 1, built_in_definition(), package(), 10)
-            .expect("start execution");
+    let execution = flow_execution::start(
+        "execution-3".to_owned(),
+        BUILTIN_FLOW_VERSION,
+        built_in_definition(),
+        package(),
+        10,
+    )
+    .expect("start execution");
     sql.admit_flow_execution(execution.clone(), false, |_| Ok(())).await.expect("save execution");
     sql.set_flow_archived(execution.flow_id.clone(), true).await.expect("archive flow");
     let listed =
@@ -746,8 +762,14 @@ async fn orphaned_running_execution_interrupts_resumes_and_stops() {
     let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("open flow store"));
     ensure_builtin(store.as_ref()).await.expect("seed flow");
     let id = shared_types::agent_runtime::AgentRunId::generate().expect("execution id").to_hex();
-    let running = flow_execution::start(id.clone(), 1, built_in_definition(), package(), 10)
-        .expect("start execution");
+    let running = flow_execution::start(
+        id.clone(),
+        BUILTIN_FLOW_VERSION,
+        built_in_definition(),
+        package(),
+        10,
+    )
+    .expect("start execution");
     store.admit_flow_execution(running, false, |_| Ok(())).await.expect("save running execution");
     workspace_runtime::flow_service::reconcile_running(store.as_ref())
         .await
@@ -771,8 +793,14 @@ async fn running_execution_with_unowned_driver_cannot_be_stopped() {
     let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("open flow store"));
     ensure_builtin(store.as_ref()).await.expect("seed flow");
     let id = shared_types::agent_runtime::AgentRunId::generate().expect("execution id").to_hex();
-    let running = flow_execution::start(id.clone(), 1, built_in_definition(), package(), 10)
-        .expect("start execution");
+    let running = flow_execution::start(
+        id.clone(),
+        BUILTIN_FLOW_VERSION,
+        built_in_definition(),
+        package(),
+        10,
+    )
+    .expect("start execution");
     store.admit_flow_execution(running, false, |_| Ok(())).await.expect("save running execution");
     let _driver =
         store.try_lock_flow_execution_driver(&id).expect("lock driver").expect("free driver");
@@ -1199,7 +1227,32 @@ async fn remote_start_rejects_builtin_definition_before_catalog_write() {
         .start_remote(spoofed.id.clone(), 1, package(), Some(Box::new(spoofed.clone())))
         .await;
     assert_flow_rejection(result, FlowRejection::ExecutionChanged);
-    assert_flow_rejection(store.get_flow(spoofed.id).await, FlowRejection::NotFound);
+    assert_flow_rejection(store.get_flow(spoofed.id.clone()).await, FlowRejection::NotFound);
+    let carried = service
+        .start_remote(spoofed.id.clone(), BUILTIN_FLOW_VERSION, package(), Some(Box::new(spoofed)))
+        .await
+        .expect("own second version runs");
+    let catalog = store.get_flow(carried.flow_id).await.expect("included flow");
+    let second = catalog.versions.last().expect("second version");
+    assert_eq!(second.definition, built_in_definition());
+}
+
+#[tokio::test]
+async fn two_upgrades_at_once_publish_one_second_version() {
+    let source_directory = tempfile::tempdir().expect("source directory");
+    let source = store::open_peer_sql_store(source_directory.path()).expect("source store");
+    ensure_builtin(&source).await.expect("included flows");
+    let first = source.get_flow(built_in_definition().id).await.expect("included flow");
+    let first = first.versions.first().expect("first version").definition.clone();
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = store::open_peer_sql_store(directory.path()).expect("flow store");
+    store.create_flow(first.clone()).await.expect("older flow");
+    store.save_flow_version(first.id.clone(), |_| Ok(())).await.expect("older version");
+    let (left, right) = tokio::join!(ensure_builtin(&store), ensure_builtin(&store));
+    left.expect("first upgrade");
+    right.expect("second upgrade");
+    let upgraded = store.get_flow(first.id).await.expect("upgraded flow");
+    assert_eq!(upgraded.versions.len(), 2);
 }
 
 #[tokio::test]

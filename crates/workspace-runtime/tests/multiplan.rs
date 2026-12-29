@@ -298,7 +298,7 @@ fn flow_gate_refuses_blocked_dependency() {
 fn bound_execution(gate: MultiplanFlowApproval) -> FlowExecution {
     workspace_runtime::flow_execution::start(
         "11111111111111111111111111111111".to_owned(),
-        1,
+        workspace_runtime::flows::BUILTIN_FLOW_VERSION,
         workspace_runtime::flows::built_in_definition(),
         FlowPackage {
             repository_path: "/workspace/repository".to_owned(),
@@ -403,7 +403,7 @@ async fn recorded_build(fixture: &BuildFixture) -> FlowExecution {
         .expect("package");
     let mut execution = workspace_runtime::flow_execution::start(
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
-        1,
+        workspace_runtime::flows::BUILTIN_FLOW_VERSION,
         workspace_runtime::flows::built_in_definition(),
         package,
         3,

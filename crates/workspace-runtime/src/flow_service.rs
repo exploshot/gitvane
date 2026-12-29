@@ -468,11 +468,11 @@ impl FlowService {
         if definition.as_ref().is_some_and(|definition| definition.id != flow_id) {
             return Err(rejected(FlowRejection::Identity));
         }
-        if version == flows::BUILTIN_FLOW_VERSION
-            && definition.as_ref().is_some_and(|definition| {
-                definition.id == flows::BUILTIN_FLOW_ID
-                    && definition.as_ref() != &flows::built_in_definition()
-            })
+        let included = definition
+            .as_ref()
+            .and_then(|definition| flows::first_included_definition(&definition.id));
+        if version == flows::BUILTIN_FIRST_VERSION
+            && included.as_ref().is_some_and(|first| definition.as_deref() != Some(first))
         {
             return Err(rejected(FlowRejection::ExecutionChanged));
         }
@@ -487,11 +487,11 @@ impl FlowService {
             Err(error) if error.is_repository_unavailable() => true,
             Err(error) => return Err(error),
         };
-        let synchronize = definition.is_some();
+        let synchronize = definition.is_some() && included.is_none();
+        flows::ensure_builtin(self.store.as_ref()).await?;
         let definition = match definition {
             Some(definition) => *definition,
             None => {
-                flows::ensure_builtin(self.store.as_ref()).await?;
                 let record = self.store.get_flow(flow_id).await?;
                 if record.summary.archived {
                     return Err(rejected(FlowRejection::Checkpoint));
@@ -539,6 +539,9 @@ impl FlowService {
                         flows::validate,
                     )
                     .await?
+            }
+            None if included.is_some() => {
+                self.store.admit_carried_flow_execution(execution, flows::validate).await?
             }
             None => {
                 self.store.admit_flow_execution(execution, synchronize, flows::validate).await?

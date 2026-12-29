@@ -15,7 +15,7 @@ const TWO_MINUTES_MS: i64 = 120_000;
 fn execution(id: &str, flow_id: &str, state: FlowExecutionState) -> FlowExecution {
     let mut execution = flow_execution::start(
         flow_id.to_owned(),
-        1,
+        flows::BUILTIN_FLOW_VERSION,
         flows::built_in_definition(),
         FlowPackage {
             repository_path: "/workspace/repository".to_owned(),

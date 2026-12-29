@@ -52,6 +52,8 @@ pub enum FlowRejection {
     SimulationLimit,
     #[error("flow was not found")]
     NotFound,
+    #[error("the flow draft changed since it was read")]
+    DraftChanged,
     #[error("flow version was not found")]
     VersionNotFound,
     #[error("flow id already exists")]

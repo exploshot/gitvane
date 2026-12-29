@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use shared_errors::{FlowRejection, Result};
 use shared_types::flow::{
@@ -6,14 +6,14 @@ use shared_types::flow::{
 };
 
 use crate::flows::{
-    self, BUILTIN_COLUMN_PITCH, BUILTIN_ORIGIN_X, MAX_FLOW_EDGES, MAX_FLOW_NODES, rejected,
+    self, BUILTIN_COLUMN_PITCH, BUILTIN_ORIGIN_X, MAX_FLOW_EDGES, MAX_FLOW_NODES,
+    MAX_FLOW_POSITION, rejected,
 };
 
 pub const NEW_NODE_CONCURRENCY: u32 = 1;
-const LAYOUT_ORIGIN_Y: i32 = 80;
-const LAYOUT_ROW_PITCH: i32 = 220;
-const LAYOUT_BAND_COLUMNS: usize = 20;
-const LAYOUT_COLUMN_ROWS: usize = 8;
+const LAYOUT_ORIGIN_Y: i32 = 40;
+const LAYOUT_ROW_PITCH: i32 = 128;
+const LAYOUT_ROWS: i32 = (MAX_FLOW_POSITION - LAYOUT_ORIGIN_Y) / LAYOUT_ROW_PITCH + 1;
 
 fn id_stem(kind: FlowNodeType) -> &'static str {
     match kind {
@@ -108,59 +108,162 @@ pub fn move_node(definition: &mut FlowDefinition, id: &str, position: FlowPositi
     Ok(())
 }
 
-fn layout_columns(definition: &FlowDefinition) -> Vec<Vec<usize>> {
+#[derive(Default)]
+struct Cells {
+    taken: HashSet<(i32, i32)>,
+    placed: HashMap<usize, (i32, i32)>,
+}
+
+impl Cells {
+    fn place(&mut self, slot: usize, mut column: i32, mut row: i32) {
+        while row >= LAYOUT_ROWS || self.taken.contains(&(column, row)) {
+            if row >= LAYOUT_ROWS {
+                column += 1;
+                row = 0;
+            } else {
+                row += 1;
+            }
+        }
+        self.taken.insert((column, row));
+        self.placed.insert(slot, (column, row));
+    }
+}
+
+fn wired_targets(definition: &FlowDefinition) -> Vec<Vec<usize>> {
     let slots: HashMap<&str, usize> =
         definition.nodes.iter().enumerate().map(|(slot, node)| (node.id.as_str(), slot)).collect();
-    let mut targets = vec![Vec::new(); definition.nodes.len()];
-    for edge in &definition.edges {
-        if let (Some(from), Some(to)) = (slots.get(edge.from.as_str()), slots.get(edge.to.as_str()))
-        {
-            targets[*from].push(*to);
-        }
-    }
+    definition
+        .nodes
+        .iter()
+        .map(|node| {
+            flows::outcomes(node.kind)
+                .iter()
+                .filter_map(|outcome| {
+                    let edge = definition
+                        .edges
+                        .iter()
+                        .find(|edge| edge.from == node.id && edge.outcome == *outcome)?;
+                    slots.get(edge.to.as_str()).copied()
+                })
+                .collect()
+        })
+        .collect()
+}
+
+pub fn arrange(definition: &FlowDefinition) -> Vec<FlowPosition> {
+    let targets = wired_targets(definition);
     let mut roots: Vec<usize> = (0..definition.nodes.len()).collect();
     roots.sort_by_key(|slot| definition.nodes[*slot].kind != FlowNodeType::PackageReceived);
-    let mut columns: Vec<Vec<usize>> = Vec::new();
-    let mut placed = vec![false; definition.nodes.len()];
+    let mut cells = Cells::default();
     for root in roots {
-        if std::mem::replace(&mut placed[root], true) {
+        if cells.placed.contains_key(&root) {
             continue;
         }
-        let mut pending = VecDeque::from([(root, 0)]);
-        while let Some((slot, column)) = pending.pop_front() {
-            if columns.len() == column {
-                columns.push(Vec::new());
-            }
-            columns[column].push(slot);
+        let mut spine = VecDeque::new();
+        let mut next = Some(root);
+        while let Some(slot) = next.filter(|slot| !cells.placed.contains_key(slot)) {
+            cells.place(slot, 0, 0);
+            spine.push_back(slot);
+            next = targets[slot].first().copied();
+        }
+        while let Some(slot) = spine.pop_front() {
             for target in &targets[slot] {
-                if !std::mem::replace(&mut placed[*target], true) {
-                    pending.push_back((*target, column + 1));
+                if let Some((_, row)) = cells.placed.get(&slot).copied()
+                    && !cells.placed.contains_key(target)
+                {
+                    cells.place(*target, 1, row + 1);
+                    spine.push_back(*target);
                 }
             }
         }
     }
-    columns
+    (0..definition.nodes.len())
+        .filter_map(|slot| cells.placed.get(&slot))
+        .map(|(column, row)| FlowPosition {
+            x: BUILTIN_ORIGIN_X + column * BUILTIN_COLUMN_PITCH,
+            y: LAYOUT_ORIGIN_Y + row * LAYOUT_ROW_PITCH,
+        })
+        .collect()
 }
 
 pub fn auto_layout(definition: &mut FlowDefinition) -> Result<()> {
-    let layers = layout_columns(definition);
-    let columns: Vec<&[usize]> =
-        layers.iter().flat_map(|layer| layer.chunks(LAYOUT_COLUMN_ROWS)).collect();
-    let mut top = LAYOUT_ORIGIN_Y;
-    for band in columns.chunks(LAYOUT_BAND_COLUMNS) {
-        let mut bottom = top;
-        for (column, slots) in (0_i32..).zip(band) {
-            let mut y = top;
-            for slot in *slots {
-                let x = BUILTIN_ORIGIN_X + column * BUILTIN_COLUMN_PITCH;
-                definition.nodes[*slot].position = checked_position(FlowPosition { x, y })?;
-                y += LAYOUT_ROW_PITCH;
-            }
-            bottom = bottom.max(y);
-        }
-        top = bottom;
+    let positions = arrange(definition);
+    for (node, position) in definition.nodes.iter_mut().zip(positions) {
+        node.position = checked_position(position)?;
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FlowChange {
+    Renamed,
+    Limits,
+    Moved,
+    Added(String),
+    Removed(String),
+    Changed(String),
+    Connected { from: String, outcome: String, to: String },
+    Disconnected { from: String, outcome: String, to: String },
+}
+
+fn find_node<'a>(definition: &'a FlowDefinition, id: &str) -> Option<&'a FlowNode> {
+    definition.nodes.iter().find(|node| node.id == id)
+}
+
+fn unmatched_edges<'a>(
+    of: &'a FlowDefinition,
+    in_other: &'a FlowDefinition,
+) -> impl Iterator<Item = (String, String, String)> + 'a {
+    of.edges.iter().filter(|edge| !in_other.edges.contains(edge)).filter_map(|edge| {
+        let from = find_node(of, &edge.from)?.label.clone();
+        let to = find_node(of, &edge.to)?.label.clone();
+        Some((from, edge.outcome.clone(), to))
+    })
+}
+
+pub fn compare(base: &FlowDefinition, draft: &FlowDefinition) -> Vec<FlowChange> {
+    let mut changes = Vec::new();
+    if base.name != draft.name {
+        changes.push(FlowChange::Renamed);
+    }
+    if base.limits != draft.limits {
+        changes.push(FlowChange::Limits);
+    }
+    let mut moved = false;
+    for node in &draft.nodes {
+        match find_node(base, &node.id) {
+            None => changes.push(FlowChange::Added(node.label.clone())),
+            Some(old) => {
+                moved |= old.position != node.position;
+                if (old.kind, &old.label, &old.settings) != (node.kind, &node.label, &node.settings)
+                {
+                    changes.push(FlowChange::Changed(node.label.clone()));
+                }
+            }
+        }
+    }
+    changes.extend(
+        base.nodes
+            .iter()
+            .filter(|node| find_node(draft, &node.id).is_none())
+            .map(|node| FlowChange::Removed(node.label.clone())),
+    );
+    changes.extend(
+        unmatched_edges(base, draft).map(|(from, outcome, to)| FlowChange::Disconnected {
+            from,
+            outcome,
+            to,
+        }),
+    );
+    changes.extend(unmatched_edges(draft, base).map(|(from, outcome, to)| FlowChange::Connected {
+        from,
+        outcome,
+        to,
+    }));
+    if moved {
+        changes.push(FlowChange::Moved);
+    }
+    changes
 }
 
 pub fn connect(definition: &mut FlowDefinition, edge: FlowEdge) -> Result<()> {

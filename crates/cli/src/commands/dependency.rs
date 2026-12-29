@@ -12,10 +12,10 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
 use shared_types::{
-    BumpTarget, DependencyIdentity, DependencyInsight, DependencyInsightSettings,
-    DependencyLocations, DependencyNode, DependencyOriginOutcome, DependencyPath,
-    DependencyRevision, DependencyUsageQuery, Ecosystem, LockRewriteBlocker, ProjectFileWrite,
-    SyncAdvisoryCorpusRequest,
+    BumpTarget, DependencyComparison, DependencyIdentity, DependencyInsight,
+    DependencyInsightSettings, DependencyLocations, DependencyNode, DependencyNotice,
+    DependencyOriginOutcome, DependencyPath, DependencyRevision, DependencyUsageQuery, Ecosystem,
+    LockRewriteBlocker, ProjectFileWrite, SyncAdvisoryCorpusRequest,
 };
 use workspace_runtime::dependency_reads::{
     fetch_dependency_bump_plan, fetch_dependency_locations, fetch_dependency_origin,
@@ -244,6 +244,16 @@ struct Listing {
     dependencies: Vec<DependencyInsight>,
     transitive: Vec<DependencyNode>,
     truncated: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    skipped: Vec<DependencyNotice>,
+}
+
+#[derive(Serialize)]
+struct Compared {
+    #[serde(flatten)]
+    comparison: DependencyComparison,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    skipped: Vec<DependencyNotice>,
 }
 
 #[derive(Serialize)]
@@ -317,8 +327,10 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
     match command {
         DependencyCommand::List { rev, ecosystem, transitive, outdated, vulnerable } => {
             let mut scope = gitvane_core::dependency_local::diff_scope(&rev, None, &configured);
-            if let Some(ecosystem) = ecosystem {
-                scope.ecosystems = vec![ecosystem.into()];
+            let wanted = ecosystem.map(Ecosystem::from);
+            if let Some(wanted) = wanted {
+                scope.ecosystems.retain(|&kept| kept == Ecosystem::Other && wanted != kept);
+                scope.ecosystems.push(wanted);
             }
             let generation = if outdated {
                 gitvane_core::dependency_local::require_online(&configured)?;
@@ -333,6 +345,9 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
             require_readable(&notices)?;
             distinct_rows(&mut dependencies);
             let mut nodes = list_nodes(inventory.nodes, transitive);
+            let listed = |found: Ecosystem| wanted.is_none_or(|wanted| wanted == found);
+            dependencies.retain(|row| listed(row.identity.ecosystem));
+            nodes.retain(|node| listed(node.identity.ecosystem));
             let mut scan_capped = false;
             if let Some(generation) = generation {
                 let (selectors, capped) = registry_selectors(&dependencies);
@@ -369,12 +384,13 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
                 dependencies,
                 transitive: nodes,
                 truncated,
+                skipped: notices.into_iter().filter(|it| it.skipped_file().is_some()).collect(),
             };
             output(LIST_COMMAND, "list", &listing)
         }
         DependencyCommand::Diff { base, head } => {
             let scope = gitvane_core::dependency_local::diff_scope(&head, Some(&base), &configured);
-            let result = gitvane_core::dependency_local::compare(
+            let (result, skipped) = gitvane_core::dependency_local::compare(
                 &read,
                 root,
                 &scope,
@@ -393,7 +409,7 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
             if count > FINDINGS_LIMIT {
                 return Err(Error::Validation { reason: TOO_MANY_FINDINGS.to_owned() }.into());
             }
-            output(DIFF_COMMAND, "diff", &result)
+            output(DIFF_COMMAND, "diff", &Compared { comparison: result, skipped })
         }
         DependencyCommand::Origin(package) => {
             let (identity, revision, rev) = resolve(package).await?;

@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -10,7 +11,6 @@ use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
     document_limit, included_documents, is_document_of,
 };
-use dependency_insights::sbom::{MAX_SBOM_DOCUMENTS, MAX_SBOM_TOTAL_BYTES};
 use dependency_insights::usage::{UsageIndex, UsageMatcher};
 use git_engine::{
     FirstParentWindow, RevisionBlobReader, RevisionBlobSource, RevisionTreeListing,
@@ -18,7 +18,9 @@ use git_engine::{
 };
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_actions::MAX_USAGES;
-use shared_types::dependency_insights::{RELEASE_CACHE_MAX_AGE_SECONDS, is_sbom_file};
+use shared_types::dependency_insights::{
+    RELEASE_CACHE_MAX_AGE_SECONDS, is_project_sbom, is_sbom_file,
+};
 use shared_types::{
     BumpTarget, DEPENDENCY_ECOSYSTEMS, DependencyBumpPlan, DependencyIdentity, DependencyInsight,
     DependencyInventory, DependencyInventoryOutcome, DependencyInventoryRead, DependencyLocations,
@@ -233,9 +235,7 @@ fn memo<K: PartialEq, T>(
 fn scoped(read: &DependencyInventoryRead, ecosystems: &[Ecosystem]) -> DependencyInventoryRead {
     let manifest_in_scope = |manifest: &str| {
         let name = manifest.rsplit(PATH_SEPARATOR).next();
-        name.is_some_and(|name| {
-            is_sbom_file(name) || ecosystems.iter().any(|ecosystem| ecosystem.owns_file(name))
-        })
+        name.is_some_and(|name| ecosystems.iter().any(|ecosystem| ecosystem.owns_file(name)))
     };
     let mut scoped = read.clone();
     scoped.inventory.ecosystems =
@@ -766,29 +766,36 @@ pub fn list_documents(
     reader: &RevisionBlobReader<'_>,
     ecosystems: &[Ecosystem],
 ) -> Result<(RevisionTreeListing, Option<DependencyReadLimit>)> {
-    let mut merged = RevisionTreeListing {
-        paths: Vec::new(),
-        truncation: RevisionTreeListingTruncation::Complete,
-        entries_walked: 0,
-    };
-    let mut cut = None;
-    for &ecosystem in ecosystems {
-        let wanted = |name: &str| is_document_of(ecosystem, name);
-        let listing = reader.list_blob_paths_matching(&wanted, document_limit(ecosystem))?;
-        merged.paths.extend(listing.paths);
-        merged.entries_walked = merged.entries_walked.max(listing.entries_walked);
-        if cut.is_none() && listing.truncation != RevisionTreeListingTruncation::Complete {
-            merged.truncation = listing.truncation;
-            cut = Some(match ecosystem {
-                Ecosystem::NuGet
-                | Ecosystem::PyPi
-                | Ecosystem::Go
-                | Ecosystem::Conan
-                | Ecosystem::Vcpkg
-                | Ecosystem::Other => DependencyReadLimit::PackageListing,
-                Ecosystem::Npm | Ecosystem::CratesIo => DependencyReadLimit::TreeListing,
-            });
+    let found: Vec<Cell<usize>> = ecosystems.iter().map(|_| Cell::new(0)).collect();
+    let wanted = |name: &str| {
+        let mut kept = false;
+        for (&ecosystem, count) in ecosystems.iter().zip(&found) {
+            if is_document_of(ecosystem, name) {
+                count.set(count.get() + 1);
+                kept |= count.get() <= document_limit(ecosystem);
+            }
         }
+        kept
+    };
+    let limit = ecosystems.iter().map(|&ecosystem| document_limit(ecosystem)).sum();
+    let mut merged = reader.list_blob_paths_matching(&wanted, limit)?;
+    merged.paths.retain(|path| !is_sbom_file(path) || is_project_sbom(path));
+    let complete = merged.truncation == RevisionTreeListingTruncation::Complete;
+    let over = ecosystems
+        .iter()
+        .zip(&found)
+        .find(|&(&ecosystem, count)| !complete || count.get() > document_limit(ecosystem));
+    let mut cut = over.map(|(&ecosystem, _)| match ecosystem {
+        Ecosystem::NuGet
+        | Ecosystem::PyPi
+        | Ecosystem::Go
+        | Ecosystem::Conan
+        | Ecosystem::Vcpkg => DependencyReadLimit::PackageListing,
+        Ecosystem::Other => DependencyReadLimit::SbomListing,
+        Ecosystem::Npm | Ecosystem::CratesIo => DependencyReadLimit::TreeListing,
+    });
+    if complete && cut.is_some() {
+        merged.truncation = RevisionTreeListingTruncation::MatchesBudgetExceeded;
     }
     if ecosystems.contains(&Ecosystem::PyPi) {
         let (included, complete) =
@@ -796,15 +803,6 @@ pub fn list_documents(
         merged.paths.extend(included);
         if !complete {
             cut = cut.or(Some(DependencyReadLimit::IncludedFiles));
-        }
-    }
-    if !ecosystems.is_empty() {
-        let listing = reader.list_blob_paths_matching(&is_sbom_file, MAX_SBOM_DOCUMENTS)?;
-        merged.paths.extend(listing.paths);
-        merged.entries_walked = merged.entries_walked.max(listing.entries_walked);
-        if cut.is_none() && listing.truncation != RevisionTreeListingTruncation::Complete {
-            merged.truncation = listing.truncation;
-            cut = Some(DependencyReadLimit::SbomListing);
         }
     }
     Ok((merged, cut))
@@ -859,7 +857,6 @@ fn read_documents(
     let mut documents = Documents::new();
     let mut total = 0usize;
     let mut truncated = false;
-    let mut sbom_total = 0usize;
     for path in paths {
         let sbom = is_sbom_file(&path);
         let bytes = match reader.read_blob_bytes(&path) {
@@ -873,9 +870,7 @@ fn read_documents(
             Err(error) => return Err(error),
         };
         if sbom {
-            sbom_total = sbom_total.saturating_add(bytes.len());
-            let kept = if sbom_total > MAX_SBOM_TOTAL_BYTES { Vec::new() } else { bytes };
-            documents.insert(path, kept);
+            documents.insert(path, bytes);
             continue;
         }
         total = total.saturating_add(bytes.len());

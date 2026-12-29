@@ -64,6 +64,14 @@ fn conan_and_vcpkg_files_give_versions_only_where_they_name_one() {
             ("acme-core", UNKNOWN_DEPENDENCY_VERSION, PackageSource::PrivateRegistry),
         ]
     );
+    for node in &read.inventory.nodes {
+        assert!(read.direct.iter().any(|row| {
+            let resolved = row.resolved.as_ref().map(|resolved| resolved.version.as_str());
+            row.identity == node.identity
+                && resolved.or(row.identity.version.as_deref())
+                    == known_version(&node.resolved_version)
+        }));
+    }
     let provenance = AdvisoryProvenance::default();
     let statuses: Vec<_> = read
         .direct
@@ -72,10 +80,8 @@ fn conan_and_vcpkg_files_give_versions_only_where_they_name_one() {
         .map(|row| match_insight(row, &[], &provenance).expect("match").status)
         .collect();
     assert_eq!(statuses, [DependencyInsightStatus::Unknown; 5]);
-    assert!(matches!(
-        read.notices.as_slice(),
-        [DependencyNotice::UnreadableManifest { manifest, .. }] if manifest == "tool/conanfile.py"
-    ));
+    let skipped: Vec<_> = read.notices.iter().filter_map(DependencyNotice::skipped_file).collect();
+    assert_eq!(skipped, ["tool/conanfile.py"]);
     let analysed = analyze(&documents(), &ecosystems).expect("analyze");
     assert_eq!(reject_notices(analysed).expect("a recipe does not block").len(), 6);
 }

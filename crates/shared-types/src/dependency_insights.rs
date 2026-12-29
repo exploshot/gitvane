@@ -83,6 +83,18 @@ pub const DEPENDENCY_ECOSYSTEMS: [Ecosystem; DEPENDENCY_ECOSYSTEM_COUNT] = [
     Ecosystem::Other,
 ];
 
+pub const UNCOUNTED_SBOM_DIRECTORIES: [&str; 6] =
+    ["node_modules", "vendor", "target", "testdata", "fixtures", "third_party"];
+
+pub fn is_project_sbom(path: &str) -> bool {
+    is_sbom_file(path)
+        && !path.rsplit('/').skip(1).any(|part| UNCOUNTED_SBOM_DIRECTORIES.contains(&part))
+}
+
+pub fn known_version(version: &str) -> Option<&str> {
+    Some(version).filter(|version| *version != UNKNOWN_DEPENDENCY_VERSION)
+}
+
 pub fn is_sbom_file(path: &str) -> bool {
     path.rsplit('/').next().is_some_and(|name| {
         name == SBOM_FILE || SBOM_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
@@ -133,7 +145,7 @@ impl Ecosystem {
             Self::Go => file_name == GO_MANIFEST,
             Self::Conan => file_name == CONAN_MANIFEST || file_name == CONAN_RECIPE,
             Self::Vcpkg => file_name == VCPKG_MANIFEST,
-            Self::Other => false,
+            Self::Other => is_sbom_file(file_name),
         }
     }
 
@@ -713,6 +725,15 @@ pub enum DependencyNotice {
     UnreadableLockfile { manifest: String, lockfile: String, detail: String },
     UnreadableManifest { manifest: String, detail: String },
     UnreadableLicenses { packages: usize, detail: String },
+}
+
+impl DependencyNotice {
+    pub fn skipped_file(&self) -> Option<&str> {
+        match self {
+            Self::UnreadableManifest { manifest, .. } if !notice_blocks(manifest) => Some(manifest),
+            _ => None,
+        }
+    }
 }
 
 #[derive(

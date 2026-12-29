@@ -324,6 +324,12 @@ pub fn dependency_status_days_left(days: i64) -> String {
 pub const DEPENDENCY_PURL_AT: &str = "%40";
 
 pub fn dependency_package_url(ecosystem: &str, name: &str, version: &str) -> String {
+    if ecosystem == DEPENDENCY_TAG_OTHER {
+        return match shared_types::dependency_insights::known_version(version) {
+            Some(version) => format!("pkg:{name}@{version}"),
+            None => format!("pkg:{name}"),
+        };
+    }
     format!("pkg:{ecosystem}/{}@{version}", name.replacen('@', DEPENDENCY_PURL_AT, 1))
 }
 

@@ -9,13 +9,13 @@ use crate::revision::{
     ancestors, check_declaration, declared_row, directory, invalid_at, join, resolved_row, text,
     unlocked_on_lock_failure,
 };
+use crate::sbom::public;
 
 const MAX_CPP_BYTES: usize = 4 * 1024 * 1024;
 const REQUIRE_SECTIONS: [&str; 4] =
     ["requires", "tool_requires", "build_requires", "test_requires"];
 const LOCK_SECTIONS: [&str; 4] =
     ["requires", "build_requires", "python_requires", "config_requires"];
-const PUBLIC_REGISTRY: &str = "https://github.com/microsoft/vcpkg";
 const VERSION_KEYS: [&str; 4] = ["version", "version-semver", "version-date", "version-string"];
 const EMBEDDED_CONFIGURATION: [&str; 2] = ["vcpkg-configuration", "configuration"];
 const MINIMUM_KEY: &str = "version>=";
@@ -30,6 +30,23 @@ const UNREAD_RECIPE: &str = "conanfile.py is code and is not read; there is no c
 
 type Documents = BTreeMap<String, Vec<u8>>;
 type Lock<'a> = Option<(&'a str, &'a [u8])>;
+
+#[derive(Clone, Copy)]
+pub(crate) enum Requirement<'a> {
+    Pinned(&'a str),
+    AtLeast(&'a str),
+    Any,
+}
+
+impl Requirement<'_> {
+    pub(crate) fn written(self) -> String {
+        match self {
+            Self::Pinned(version) => version.to_owned(),
+            Self::AtLeast(minimum) => format!(">={minimum}"),
+            Self::Any => String::new(),
+        }
+    }
+}
 
 struct Found<'a> {
     path: &'a str,
@@ -136,11 +153,8 @@ fn lock_references(path: &str, bytes: &[u8]) -> Result<Vec<String>> {
 fn required(source: &str) -> Vec<(&str, &str)> {
     let mut section = None;
     let mut found = Vec::new();
-    for written in source.trim_start_matches('\u{feff}').lines().map(str::trim) {
-        let written = match written.split_once(" #") {
-            Some((before, _)) => before.trim_end(),
-            None => written,
-        };
+    let lines = source.trim_start_matches('\u{feff}').lines();
+    for written in lines.filter_map(|line| line.split(" #").next()).map(str::trim) {
         if written.is_empty() || written.starts_with('#') {
             continue;
         }
@@ -199,9 +213,7 @@ fn public_registry(registry: &Value) -> bool {
     let repository = registry.get("repository").and_then(Value::as_str);
     match registry.get("kind").and_then(Value::as_str) {
         Some("builtin") => true,
-        Some("git") => repository.is_some_and(|url| {
-            url.trim_end_matches('/').trim_end_matches(".git") == PUBLIC_REGISTRY
-        }),
+        Some("git") => repository.is_some_and(|url| public(Ecosystem::Vcpkg, url)),
         _ => false,
     }
 }
@@ -283,17 +295,17 @@ fn vcpkg(documents: &Documents, path: &str, bytes: &[u8]) -> Result<Vec<Dependen
                 .as_str()
                 .or_else(|| entry.get("name").and_then(Value::as_str))
                 .ok_or_else(|| invalid_at(path, INVALID_DOCUMENT))?;
-            let raw = match overrides.get(name) {
-                Some(version) => version.clone(),
-                None => match entry.get(MINIMUM_KEY).and_then(Value::as_str) {
-                    Some(minimum) => format!(">={minimum}"),
-                    None => String::new(),
-                },
+            let pinned = overrides.get(name).map(String::as_str);
+            let minimum = entry.get(MINIMUM_KEY).and_then(Value::as_str);
+            let requirement = match (pinned, minimum) {
+                (Some(version), _) => Requirement::Pinned(version),
+                (None, Some(minimum)) => Requirement::AtLeast(minimum),
+                (None, None) => Requirement::Any,
             };
             declared.insert(name);
             let identity = (Ecosystem::Vcpkg, name, source_of(configured.as_ref(), name));
-            let version = overrides.get(name).map(|version| (version.as_str(), path));
-            found.push(identity, (&raw, section), version)?;
+            let version = pinned.map(|version| (version, path));
+            found.push(identity, (&requirement.written(), section), version)?;
         }
     }
     for (name, version) in overrides.iter().filter(|(name, _)| !declared.contains(*name)) {

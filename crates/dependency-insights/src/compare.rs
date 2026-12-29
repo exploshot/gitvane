@@ -32,6 +32,21 @@ impl<T: Ord> OrderedFindingKeys<T> {
     }
 }
 
+pub fn withhold_unread<T>(
+    items: &mut Vec<T>,
+    identity: impl Fn(&T) -> &DependencyIdentity,
+    other: &[DependencyInsight],
+    notices: &[DependencyNotice],
+) {
+    let unread: BTreeSet<&str> =
+        notices.iter().filter_map(DependencyNotice::skipped_file).collect();
+    let kept: BTreeSet<IdentityKey> = other.iter().map(|row| identity_key(&row.identity)).collect();
+    items.retain(|item| {
+        let identity = identity(item);
+        !unread.contains(identity.manifest_path.as_str()) || kept.contains(&identity_key(identity))
+    });
+}
+
 pub fn compare_dependencies_with(
     base: &[DependencyInsight],
     head: &[DependencyInsight],

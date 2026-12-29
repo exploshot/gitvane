@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use dependency_insights::compare::{compare_dependencies_with, withhold_unread};
 use dependency_insights::inventory::inventory_with_direct;
 use shared_types::dependency_insights::*;
 
@@ -12,7 +13,8 @@ const LOCK: &str = r#"{"name":"app","lockfileVersion":3,"packages":{
 const CYCLONE: &str = r#"{"bomFormat":"CycloneDX","components":[
     {"purl":"pkg:npm/left-pad@1.3.0","components":[{"purl":"pkg:npm/%40acme/kit@2.0.0"}]},
     {"purl":"pkg:npm/hidden@1.0.0?repository_url=https%3A%2F%2Fnpm.example.invalid"},
-    {"name":"no package url"}
+    {"name":"no package url"},
+    {"purl":"pkg:maven/org.example/broken","version":"1\n"}
 ]}"#;
 const SPDX: &str = r#"{"spdxVersion":"SPDX-2.3","packages":[{"versionInfo":"2.17.0",
     "externalRefs":[{"referenceType":"purl",
@@ -31,7 +33,7 @@ fn both_sbom_forms_add_only_packages_the_own_files_do_not_name() {
     .map(|(path, text)| (path.to_owned(), text.as_bytes().to_vec()))
     .collect();
     let ecosystems = [Ecosystem::Npm, Ecosystem::Other];
-    let read = inventory_with_direct(documents, &ecosystems, "rev").expect("inventory");
+    let read = inventory_with_direct(documents.clone(), &ecosystems, "rev").expect("inventory");
     let nodes: Vec<_> = read
         .inventory
         .nodes
@@ -55,8 +57,13 @@ fn both_sbom_forms_add_only_packages_the_own_files_do_not_name() {
         read.direct.iter().filter(|row| row.identity.has_release_source()).collect();
     assert_eq!(released.len(), 1);
     assert_eq!(released[0].identity.manifest_path, "package.json");
-    assert!(matches!(
-        read.notices.as_slice(),
-        [DependencyNotice::UnreadableManifest { manifest, .. }] if manifest == "release/bom.json"
-    ));
+    let skipped: Vec<_> = read.notices.iter().filter_map(DependencyNotice::skipped_file).collect();
+    assert_eq!(skipped, ["release/app.cdx.json", "release/bom.json"]);
+    let mut broken = documents;
+    broken.insert("release/app.spdx.json".to_owned(), b"{".to_vec());
+    let head = inventory_with_direct(broken, &ecosystems, "rev").expect("inventory");
+    let mut base = read.direct;
+    withhold_unread(&mut base, |row| &row.identity, &head.direct, &head.notices);
+    let comparison = compare_dependencies_with(&base, &head.direct, None).expect("compare");
+    assert!(comparison.removed.is_empty() && comparison.fixed.is_empty());
 }

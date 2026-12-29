@@ -80,11 +80,10 @@ const MANAGER_VERSION_SEPARATOR: char = '@';
 
 pub fn document_limit(ecosystem: Ecosystem) -> usize {
     match ecosystem {
-        Ecosystem::Npm
-        | Ecosystem::CratesIo
-        | Ecosystem::Conan
-        | Ecosystem::Vcpkg
-        | Ecosystem::Other => MAX_DOCUMENTS_PER_ECOSYSTEM,
+        Ecosystem::Npm | Ecosystem::CratesIo | Ecosystem::Conan | Ecosystem::Vcpkg => {
+            MAX_DOCUMENTS_PER_ECOSYSTEM
+        }
+        Ecosystem::Other => MAX_SBOM_DOCUMENTS,
         Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Go => MAX_PACKAGE_DOCUMENTS,
     }
 }
@@ -106,9 +105,7 @@ pub fn is_document_of(ecosystem: Ecosystem, file_name: &str) -> bool {
             Ecosystem::PyPi => {
                 python::CONFIGS.contains(&file_name) || python::LOCKS.contains(&file_name)
             }
-            Ecosystem::Conan => file_name == CONAN_LOCK,
-            Ecosystem::Vcpkg => file_name == VCPKG_CONFIGURATION,
-            Ecosystem::Go | Ecosystem::Other => false,
+            Ecosystem::Go | Ecosystem::Conan | Ecosystem::Vcpkg | Ecosystem::Other => false,
         }
 }
 

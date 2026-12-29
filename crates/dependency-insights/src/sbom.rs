@@ -3,11 +3,11 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use serde_json::Value;
 use shared_types::dependency_insights::*;
 
-use crate::revision::{declared_row, directory, resolved_row};
+use crate::cpp::Requirement;
+use crate::revision::{check_declaration, declared_row, directory, resolved_row};
 
 pub const MAX_SBOM_DOCUMENTS: usize = 32;
-pub const MAX_SBOM_BYTES: usize = 8 * 1024 * 1024;
-pub const MAX_SBOM_TOTAL_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_SBOM_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SBOM_ENTRIES: usize = 10_000;
 const PURL_SCHEME: &str = "pkg:";
 const SECTION: &str = "sbom";
@@ -59,13 +59,11 @@ fn decoded(raw: &str) -> Option<String> {
     String::from_utf8(bytes).ok().filter(|text| !text.chars().any(char::is_control))
 }
 
-fn public(ecosystem: Ecosystem, url: &str) -> bool {
-    let bare = match url.split_once("://") {
-        Some((_, rest)) => rest,
-        None => url,
-    };
-    let bare = bare.trim_end_matches('/').trim_end_matches(".git");
-    PUBLIC_REPOSITORIES.contains(&(ecosystem, bare))
+pub(crate) fn public(ecosystem: Ecosystem, url: &str) -> bool {
+    url.split("://").last().is_some_and(|bare| {
+        let bare = bare.trim_end_matches('/').trim_end_matches(".git");
+        PUBLIC_REPOSITORIES.contains(&(ecosystem, bare))
+    })
 }
 
 fn purl(raw: &str) -> Option<Purl> {
@@ -85,10 +83,7 @@ fn purl(raw: &str) -> Option<Purl> {
         None => (last, None),
     };
     let name = decoded(name).filter(|name| !name.is_empty())?;
-    let joined = match &namespace {
-        Some(namespace) => format!("{namespace}/{name}"),
-        None => name.clone(),
-    };
+    let joined = namespace.into_iter().chain([name.clone()]).collect::<Vec<_>>().join("/");
     let (ecosystem, name) = match kind.to_ascii_lowercase().as_str() {
         "npm" => (Ecosystem::Npm, joined),
         "golang" => (Ecosystem::Go, joined),
@@ -148,12 +143,11 @@ fn entries(bytes: &[u8]) -> Option<Vec<(String, Option<String>)>> {
 fn row(path: &str, found: Purl) -> Option<DependencyInsight> {
     let Purl { ecosystem, name, version, source } = found;
     let raw = match &version {
-        Some(version) => version.clone(),
-        None => String::new(),
-    };
-    if name.len() > MAX_DEPENDENCY_NAME_BYTES || raw.len() > MAX_DEPENDENCY_VERSION_BYTES {
-        return None;
+        Some(version) => Requirement::Pinned(version),
+        None => Requirement::Any,
     }
+    .written();
+    check_declaration(path, (&name, Some(&raw)), 0, BAD_ENTRIES).ok()?;
     let version = version.filter(|version| {
         !version.is_empty()
             && (!ecosystem.has_public_data() || ecosystem.version(version).is_some())
@@ -187,13 +181,15 @@ pub(crate) fn append(
     rows: &mut Vec<DependencyInsight>,
     notices: &mut Vec<DependencyNotice>,
 ) {
+    if !ecosystems.contains(&Ecosystem::Other) {
+        return;
+    }
     let mut known: BTreeSet<Package> = rows
         .iter()
         .filter_map(|row| {
             row.resolved.as_ref().map(|resolved| package_of(&row.identity, &resolved.version))
         })
         .collect();
-    let mut bytes_left = MAX_SBOM_TOTAL_BYTES;
     let mut rows_left = MAX_SBOM_ENTRIES.min(MAX_DEPENDENCY_INSIGHTS.saturating_sub(rows.len()));
     let mut notice = |manifest: &str, detail: &str| {
         notices.push(DependencyNotice::UnreadableManifest {
@@ -201,13 +197,11 @@ pub(crate) fn append(
             detail: detail.to_owned(),
         });
     };
-    for (path, bytes) in documents.iter().filter(|(path, _)| is_sbom_file(path)) {
-        let within = bytes.len() <= MAX_SBOM_BYTES && bytes.len() <= bytes_left;
-        let Some(listed) = within.then(|| entries(bytes)).flatten() else {
+    for (path, bytes) in documents.iter().filter(|(path, _)| is_project_sbom(path)) {
+        let Some(listed) = (bytes.len() <= MAX_SBOM_BYTES).then(|| entries(bytes)).flatten() else {
             notice(path, UNREADABLE);
             continue;
         };
-        bytes_left -= bytes.len();
         let mut skipped = false;
         for (locator, written) in listed {
             let parsed = purl(&locator).map(|mut parsed| {

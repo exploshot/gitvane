@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use dependency_insights::compare::withhold_unread;
 use dependency_insights::inventory::diff_inventories;
 use dependency_insights::policy::{
     RiskGroup, StatusInput, UpdateKind, UpdateStatus, evaluate, parse_version, risk_group,
@@ -16,7 +17,7 @@ use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::RELEASE_CACHE_MAX_AGE_SECONDS;
 use shared_types::dependency_insights::{
     CONAN_LOCK, GO_WORK_FILE, NUGET_CENTRAL_FILE, PYTHON_PROJECT_FILE, VCPKG_CONFIGURATION,
-    is_sbom_file, notice_blocks,
+    is_sbom_file, known_version, notice_blocks,
 };
 use shared_types::{
     AdvisoryFreshness, AdvisoryProvenance, ConstraintKind, DEPENDENCY_ECOSYSTEMS,
@@ -117,7 +118,6 @@ pub fn is_dependency_source(path: &str) -> bool {
     file_name.is_some_and(|file| {
         DEPENDENCY_SOURCE_FILES.contains(&file)
             || DEPENDENCY_ECOSYSTEMS.iter().any(|ecosystem| ecosystem.is_manifest(file))
-            || is_sbom_file(file)
     })
 }
 
@@ -397,8 +397,7 @@ fn working_documents(
         .ok_or_else(|| Error::RepositoryPathUnavailable { path: worktree.to_path_buf() })?;
     let searched = |path: &String| {
         path.rsplit('/').next().is_some_and(|name| {
-            is_sbom_file(name)
-                || ecosystems.iter().any(|ecosystem| revision::is_document_of(*ecosystem, name))
+            ecosystems.iter().any(|ecosystem| revision::is_document_of(*ecosystem, name))
         })
     };
     let mut wanted: BTreeSet<String> =
@@ -868,7 +867,7 @@ where
         if !settings.enabled_ecosystems.contains(&node.identity.ecosystem) {
             continue;
         }
-        let found = checked.get(&(&node.identity, Some(node.version.as_str()))).copied();
+        let found = checked.get(&(&node.identity, known_version(&node.version))).copied();
         (node.status, node.advisory_count) = found.ok_or_else(|| Error::DependencyInsights {
             reason: DependencyInsightsRejection::InventoryIdentityMissing {
                 package: node.identity.name.clone(),
@@ -896,9 +895,12 @@ where
     )
     .await;
     match (base?, head?) {
-        (DependencyInventoryOutcome::Ready(base), DependencyInventoryOutcome::Ready(head)) => {
+        (DependencyInventoryOutcome::Ready(mut base), DependencyInventoryOutcome::Ready(head)) => {
             require_readable(&base.notices)?;
             require_readable(&head.notices)?;
+            withhold_unread(&mut base.direct, |row| &row.identity, &head.direct, &head.notices);
+            let nodes = &mut base.inventory.nodes;
+            withhold_unread(nodes, |node| &node.identity, &head.direct, &head.notices);
             let incomplete = base.incomplete.or(head.incomplete);
             let diff = diff_inventories(
                 (&base.inventory, &base.direct),
@@ -956,6 +958,7 @@ where
         }
         None => (Arc::from([]), head_rows.incomplete),
     };
+    let notices = Arc::clone(&head_rows.notices);
     let head_rows = if scan {
         require_online(&settings)?;
         let path = workspace_runtime::repository_settings::identity(repository)?;
@@ -983,12 +986,13 @@ where
     let manifest = manifest.to_owned();
     let directory = directory.to_path_buf();
     run_blocking(INVENTORY_OPERATION, move || {
+        let insights = file_insights(&manifest, &head_rows);
+        let mut base = base_rows.to_vec();
+        withhold_unread(&mut base, |row| &row.identity, &head_rows, &notices);
         Ok(DependencyDetail {
             online: online_scan_available(&settings),
-            insights: file_insights(&manifest, &head_rows),
-            comparison: dependency_insights::compare::compare_dependencies_with(
-                &base_rows, &head_rows, incomplete,
-            )?,
+            insights,
+            comparison: compare_pair(&base, &head_rows, incomplete)?,
             corpus: corpus_status(&directory, &settings)?,
             path: manifest,
         })
@@ -1040,7 +1044,7 @@ pub async fn compare<R, F>(
     scope: &DependencyAnalysisScope,
     directory: &Path,
     settings: &DependencyInsightSettings,
-) -> Result<DependencyComparison>
+) -> Result<(DependencyComparison, Vec<DependencyNotice>)>
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
@@ -1048,9 +1052,12 @@ where
     if scope.base_revision.is_none() {
         return Err(invalid(BASE_REQUIRED));
     }
-    let routed = routed_read(read, repository, scope, directory, settings).await?;
+    let mut routed = routed_read(read, repository, scope, directory, settings).await?;
     require_readable(&routed.notices)?;
-    compare_pair(&routed.base, &routed.head, routed.incomplete)
+    withhold_unread(&mut routed.base, |row| &row.identity, &routed.head, &routed.notices);
+    let comparison = compare_pair(&routed.base, &routed.head, routed.incomplete)?;
+    routed.notices.retain(|notice| notice.skipped_file().is_some());
+    Ok((comparison, routed.notices))
 }
 
 pub fn compare_pair(

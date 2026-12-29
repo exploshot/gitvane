@@ -536,13 +536,23 @@ fn since_epoch(moment: SystemTime) -> Option<(i64, i64)> {
     Some((i64::try_from(elapsed.as_secs()).ok()?, i64::from(elapsed.subsec_nanos())))
 }
 
-pub fn read_uasset_summary(repo_path: &str, source: &DiffBlob) -> Result<UassetSummaryRead, Error> {
+const TABLE_LFS_ABSENT_REASON: &str = "the Git LFS content of this file is not on this computer";
+const TABLE_LFS_DAMAGED_REASON: &str = "the Git LFS object of this file is damaged";
+
+enum BlobContent {
+    Bytes(Vec<u8>),
+    Refused(UassetSummaryRead),
+}
+
+fn blob_content(repo_path: &str, source: &DiffBlob, limit: usize) -> Result<BlobContent, Error> {
     let repo = open_repository(repo_path)?;
-    if let Some(WorkingBlob { path, modified }) = &source.working {
-        return match crate::working_file::inspect_working_blob_at(
+    let refused = |read| Ok(BlobContent::Refused(read));
+    let absent = |reason| refused(UassetSummaryRead::Unavailable { reason });
+    let raw = if let Some(WorkingBlob { path, modified }) = &source.working {
+        match crate::working_file::inspect_working_blob_at(
             &crate::working_file::working_root(&repo)?,
             path,
-            MAX_UASSET_BLOB_BYTES,
+            limit,
         )? {
             crate::working_file::WorkingImageInspection::Ready(inspection) => {
                 if inspection.bytes.len() as u64 != source.bytes
@@ -550,53 +560,70 @@ pub fn read_uasset_summary(repo_path: &str, source: &DiffBlob) -> Result<UassetS
                 {
                     return Err(Error::WorkingFileStale { path: path.clone() });
                 }
-                Ok(uasset_summary_from_bytes(&inspection.bytes))
+                inspection.bytes
             }
             crate::working_file::WorkingImageInspection::TooLarge { size } => {
-                Ok(UassetSummaryRead::TooLarge { size })
+                return refused(UassetSummaryRead::TooLarge { size });
             }
             crate::working_file::WorkingImageInspection::Unavailable(reason) => {
-                Ok(UassetSummaryRead::Unavailable { reason: absence(reason) })
+                return absent(absence(reason));
             }
+        }
+    } else {
+        let Some(oid) = &source.oid else {
+            return absent(UassetAbsence::ObjectMissing);
         };
-    }
-    let missing = UassetSummaryRead::Unavailable { reason: UassetAbsence::ObjectMissing };
-    let Some(oid) = &source.oid else {
-        return Ok(missing);
+        let oid = validated_oid(oid)?;
+        let odb = repo.odb().map_err(|error| git_err(UASSET_READ_OPERATION, error))?;
+        let (size, kind) = match odb.read_header(oid) {
+            Ok(header) => header,
+            Err(error) if error.code() == ErrorCode::NotFound => {
+                return absent(UassetAbsence::ObjectMissing);
+            }
+            Err(error) => return Err(git_err(UASSET_HEADER_OPERATION, error)),
+        };
+        if kind != ObjectType::Blob {
+            return Err(Error::Validation { reason: UASSET_OBJECT_TYPE_REASON.to_string() });
+        }
+        if size > limit {
+            return refused(UassetSummaryRead::TooLarge { size: size as u64 });
+        }
+        let blob = repo.find_blob(oid).map_err(|error| git_err(UASSET_READ_OPERATION, error))?;
+        blob.content().to_vec()
     };
-    let oid = validated_oid(oid)?;
-    let odb = repo.odb().map_err(|error| git_err(UASSET_READ_OPERATION, error))?;
-    let (size, kind) = match odb.read_header(oid) {
-        Ok(header) => header,
-        Err(error) if error.code() == ErrorCode::NotFound => {
-            return Ok(missing);
-        }
-        Err(error) => return Err(git_err(UASSET_HEADER_OPERATION, error)),
-    };
-    if kind != ObjectType::Blob {
-        return Err(Error::Validation { reason: UASSET_OBJECT_TYPE_REASON.to_string() });
-    }
-    if size > MAX_UASSET_BLOB_BYTES {
-        return Ok(UassetSummaryRead::TooLarge { size: size as u64 });
-    }
-    let blob = repo.find_blob(oid).map_err(|error| git_err(UASSET_READ_OPERATION, error))?;
-    match crate::lfs_pointer::resolve_pointer_content(&repo, blob.content(), MAX_UASSET_BLOB_BYTES)?
-    {
-        crate::lfs_pointer::PointerContent::NotAPointer => {
-            Ok(uasset_summary_from_bytes(blob.content()))
-        }
-        crate::lfs_pointer::PointerContent::Found { bytes, .. } => {
-            Ok(uasset_summary_from_bytes(&bytes))
-        }
+    match crate::lfs_pointer::resolve_pointer_content(&repo, &raw, limit)? {
+        crate::lfs_pointer::PointerContent::NotAPointer => Ok(BlobContent::Bytes(raw)),
+        crate::lfs_pointer::PointerContent::Found { bytes, .. } => Ok(BlobContent::Bytes(bytes)),
         crate::lfs_pointer::PointerContent::NotOnComputer { size } => {
-            Ok(UassetSummaryRead::LfsNotDownloaded { size })
+            refused(UassetSummaryRead::LfsNotDownloaded { size })
         }
         crate::lfs_pointer::PointerContent::Damaged { size } => {
-            Ok(UassetSummaryRead::LfsDamaged { size })
+            refused(UassetSummaryRead::LfsDamaged { size })
         }
         crate::lfs_pointer::PointerContent::TooLarge { size } => {
-            Ok(UassetSummaryRead::TooLarge { size })
+            refused(UassetSummaryRead::TooLarge { size })
         }
+    }
+}
+
+pub fn read_uasset_summary(repo_path: &str, source: &DiffBlob) -> Result<UassetSummaryRead, Error> {
+    Ok(match blob_content(repo_path, source, MAX_UASSET_BLOB_BYTES)? {
+        BlobContent::Bytes(bytes) => uasset_summary_from_bytes(&bytes),
+        BlobContent::Refused(read) => read,
+    })
+}
+
+pub fn read_table_blob(repo_path: &str, source: &DiffBlob) -> Result<Option<String>, Error> {
+    let refused = |reason: &str| Err(Error::Validation { reason: reason.to_string() });
+    match blob_content(repo_path, source, crate::text_table::MAX_TEXT_TABLE_BYTES)? {
+        BlobContent::Bytes(bytes) => Ok(String::from_utf8(bytes).ok()),
+        BlobContent::Refused(UassetSummaryRead::LfsNotDownloaded { .. }) => {
+            refused(TABLE_LFS_ABSENT_REASON)
+        }
+        BlobContent::Refused(UassetSummaryRead::LfsDamaged { .. }) => {
+            refused(TABLE_LFS_DAMAGED_REASON)
+        }
+        BlobContent::Refused(_) => Ok(None),
     }
 }
 

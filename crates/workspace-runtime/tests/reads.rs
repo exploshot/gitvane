@@ -334,6 +334,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::LfsDownloadInfo(_)
             | ReadResult::ImageBlob(_)
             | ReadResult::UassetSummary(_)
+            | ReadResult::TableText(_)
             | ReadResult::ReviewFileDiff(_)
             | ReadResult::ReviewFiles(_)
             | ReadResult::UnmergedBranches(_)

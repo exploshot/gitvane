@@ -419,6 +419,9 @@ pub enum ReadOperation {
     UassetSummary {
         source: shared_types::DiffBlob,
     },
+    TableText {
+        source: shared_types::DiffBlob,
+    },
     ReviewFileDiff {
         base_oid: String,
         head_oid: String,
@@ -625,6 +628,7 @@ pub enum ReadResult {
     DiffFile(DiffFile),
     ImageBlob(ImageBlobRead),
     UassetSummary(UassetSummaryRead),
+    TableText(Option<String>),
     ReviewFileDiff(Option<DiffFile>),
     ReviewFiles(Vec<crate::review_inventory::LocalReviewFile>),
     DiffPath(Vec<DiffFile>),
@@ -759,6 +763,7 @@ impl ReadOperation {
             Self::LfsDownloadInfo { .. } => "read_lfs_download_info",
             Self::ImageBlob { .. } => "read_image_blob",
             Self::UassetSummary { .. } => "read_uasset_summary",
+            Self::TableText { .. } => "read_table_text",
             Self::ReviewFileDiff { .. } => "get_review_file_diff",
             Self::ReviewFiles { .. } => "get_review_files",
             Self::DiffPath { .. } => "get_diff_path",
@@ -896,7 +901,7 @@ impl ReadOperation {
             Self::HistoryCut { .. } => GitOperationKind::Read,
             Self::LfsDownloadInfo { .. } => GitOperationKind::Read,
             Self::ImageBlob { .. } => GitOperationKind::Read,
-            Self::UassetSummary { .. } => GitOperationKind::Read,
+            Self::UassetSummary { .. } | Self::TableText { .. } => GitOperationKind::Read,
             Self::ReviewFileDiff { .. } => GitOperationKind::Read,
             Self::ReviewFiles { .. } => GitOperationKind::HeavyRead,
             Self::DiffPath { .. } => GitOperationKind::Read,
@@ -1022,6 +1027,7 @@ impl ReadResult {
         into_lfs_download_info => LfsDownloadInfo: shared_types::RemoteLfsDownloadInfo,
         into_image_blob => ImageBlob: ImageBlobRead,
         into_uasset_summary => UassetSummary: UassetSummaryRead,
+        into_table_text => TableText: Option<String>,
         into_review_file_diff => ReviewFileDiff: Option<DiffFile>,
         into_review_files => ReviewFiles: Vec<crate::review_inventory::LocalReviewFile>,
         into_diff_path => DiffPath: Vec<DiffFile>,
@@ -1186,6 +1192,7 @@ impl ReadResult {
                 | (Self::LfsDownloadInfo(_), ReadOperation::LfsDownloadInfo { .. })
                 | (Self::ImageBlob(_), ReadOperation::ImageBlob { .. })
                 | (Self::UassetSummary(_), ReadOperation::UassetSummary { .. })
+                | (Self::TableText(_), ReadOperation::TableText { .. })
                 | (Self::ReviewFileDiff(_), ReadOperation::ReviewFileDiff { .. })
                 | (Self::ReviewFiles(_), ReadOperation::ReviewFiles { .. })
                 | (Self::DiffPath(_), ReadOperation::DiffPath { .. })
@@ -2356,6 +2363,9 @@ fn dispatch_read(
         }
         ReadOperation::UassetSummary { source } => {
             Ok(ReadResult::UassetSummary(git_engine::read_uasset_summary(path, &source)?))
+        }
+        ReadOperation::TableText { source } => {
+            Ok(ReadResult::TableText(git_engine::read_table_blob(path, &source)?))
         }
         ReadOperation::ReviewFileDiff { base_oid, head_oid, path: file, previous_path } => {
             let fork_point = git_engine::resolve_merge_base(path, &base_oid, &head_oid)?;

@@ -361,6 +361,8 @@ mod syntax_facts;
 mod tags;
 #[path = "../team_document_transport.rs"]
 mod team_document_transport;
+#[path = "../text_table.rs"]
+mod text_table;
 #[path = "../tls/server.rs"]
 mod tls_server;
 #[path = "../transport_tls.rs"]

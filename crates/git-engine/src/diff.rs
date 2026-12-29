@@ -1544,15 +1544,21 @@ fn attach_working_blobs(
             None => file.new_blob.as_ref().and_then(|blob| blob.oid.clone()),
         };
         file.new_blob = Some(DiffBlob {
-            working: file.new_path.clone().filter(|_| crate::uasset::is_uasset_path(path)).map(
-                |path| WorkingBlob { path, modified: (metadata.mtime(), metadata.mtime_nsec()) },
-            ),
+            working: file.new_path.clone().filter(|_| read_from_working_tree(path)).map(|path| {
+                WorkingBlob { path, modified: (metadata.mtime(), metadata.mtime_nsec()) }
+            }),
             oid,
             bytes: size,
             lfs: None,
         });
     }
     Ok(())
+}
+
+fn read_from_working_tree(path: &[u8]) -> bool {
+    crate::uasset::is_uasset_path(path)
+        || std::str::from_utf8(path)
+            .is_ok_and(|path| crate::text_table::table_format(path).is_some())
 }
 
 pub(crate) fn augment_lfs_status(
@@ -1778,7 +1784,9 @@ fn committed_lfs_pointer(
     repo: &Repository,
     blob: &DiffBlob,
 ) -> Result<Option<crate::lfs_pointer::LfsPointer>, Error> {
-    if blob.working.is_some() {
+    let worktree_only =
+        |working: &WorkingBlob| crate::uasset::is_uasset_path(working.path.as_bytes());
+    if blob.working.as_ref().is_some_and(worktree_only) {
         return Ok(None);
     }
     let Some(oid) = &blob.oid else { return Ok(None) };

@@ -179,6 +179,7 @@ pub use suggestion_apply::apply_suggestion;
 mod subtrees;
 mod tag_sort;
 mod tags;
+mod text_table;
 mod uasset;
 mod undo;
 mod validation;
@@ -505,11 +506,15 @@ pub use team_document_refs::{
     TeamDocumentUpdate, fetch_team_documents, publish_team_document, push_team_document,
     read_team_document_updates, seed_team_document_ref, validated_team_document_identifier,
 };
+pub use text_table::{
+    TableCell, TableColumn, TableDiff, TableFormat, TableRow, TableSummary, TextTable,
+    compare_tables, diff_table_texts, read_table, table_format,
+};
 pub use tree_search::{
     GrepMatch, GrepReport, MAX_GREP_MATCHES, MAX_TREE_ENTRIES, TreeEntry, TreeScan, grep_tree,
     list_tree, scan_tree, working_blob_oid, working_line_count,
 };
-pub use uasset::{MAX_UASSET_BLOB_BYTES, read_uasset_summary};
+pub use uasset::{MAX_UASSET_BLOB_BYTES, read_table_blob, read_uasset_summary};
 pub use undo::{
     PendingUndo, UndoScope, apply_redo, apply_undo, begin_undo, finish_undo, list_undo_steps,
     undo_rebase_branches,

@@ -58,22 +58,11 @@ def satisfies(version, requirement):
     return True
 
 
-def backported(crate):
-    entries = crate.get('backported_advisories', {})
-    if entries and not crate.get('patched_files'):
-        raise ValueError(f"{crate['name']}: backported_advisories needs patched_files")
-    moved = sorted(identifier for identifier, version in entries.items() if version != crate['version'])
-    if moved:
-        raise ValueError(f"{crate['name']} {crate['version']}: {moved} backported for another version")
-    return entries
-
-
 def vendored_findings(crates, databases, ignored):
     if not any(databases.glob('*/crates/*/RUSTSEC-*.md')):
         raise ValueError(f'{databases} holds no advisories')
     findings = []
     for crate in crates:
-        fixed = backported(crate)
         for path in sorted(databases.glob(f"*/crates/{crate['name']}/RUSTSEC-*.md")):
             front = FRONT_MATTER.match(path.read_text())
             if front is None:
@@ -82,7 +71,7 @@ def vendored_findings(crates, databases, ignored):
             identifier = data['advisory']['id']
             versions = data.get('versions', {})
             safe = versions.get('patched', []) + versions.get('unaffected', [])
-            if 'withdrawn' in data['advisory'] or identifier in ignored or identifier in fixed:
+            if 'withdrawn' in data['advisory'] or identifier in ignored:
                 continue
             if not any(satisfies(crate['version'], requirement) for requirement in safe):
                 findings.append(f"{crate['name']} {crate['version']}: {identifier}")

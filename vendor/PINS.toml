@@ -353,20 +353,3 @@ local_patch = "libgit2 redirect rejection in HTTP and WinHTTP, advertised-tip re
 "libgit2/src/libgit2/odb.h" = "9a1de742ccbf674adf5b31249174fd1567c67eb898a4dfa635c80fe5acb02dd5"
 "libgit2/src/libgit2/object.c" = "1dc77dad173f558aa6f11830de8c3d4a01f0cb8ffef1b22bc7e6e519b2c46e0f"
 "libgit2/src/libgit2/transports/smart_pkt.c" = "8484dd3422e49a17cd188788dc702a2697209b408f8614190e5646b1d2ac1970"
-
-[[crate]]
-name = "zbus"
-version = "5.19.0"
-repository = "https://github.com/z-galaxy/zbus"
-rev = "7518d73db4dbf830ec1c9c43865bf8aeae9a8ffd"
-licence = "MIT"
-registry_sha256 = "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907"
-local_patch = "Received header fields are read by a parser that skips the bytes of fields with unknown codes, and unknown header flags are dropped, instead of ending the connection, backport of z-galaxy/zbus#2251 (RUSTSEC-2026-0724, NGG-4457)"
-backported_advisories = { RUSTSEC-2026-0724 = "5.19.0" }
-
-[crate.patched_files]
-"src/connection/socket/mod.rs" = "b4c8d4d9a0e971e47d652f698834e7b6b9f794fa9fef5a5abbb275bb2e56d8a2"
-"src/message/field_code.rs" = "1c1c2b22bc0a7dccdc9e8394cb73849e806b01d7cb1559d18d27ff0a5c819aaa"
-"src/message/fields.rs" = "2a711778675633ee540a98b78086080d8ca0ba455cff50cccfd53a27b9446519"
-"src/message/header.rs" = "89f93019f1f724e4e50577d3df9b74779d954ebf234088ed3776b13fcea9d5d7"
-"src/message/mod.rs" = "249a67b1ad92981c2d9492dec37a043c826e0a5fb4f2267a8469cf57a0593c49"

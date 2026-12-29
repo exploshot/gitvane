@@ -434,6 +434,7 @@ pub enum RepositoryPullRequestsAction {
     Sync,
     ContinueSearch,
     Select(u64),
+    Show(u64),
     PlanStack,
     ToggleMark(u64),
     ToggleStack(StackKey),
@@ -1659,7 +1660,39 @@ impl RepositoryPullRequestsModel {
 
     pub fn take_requested_selection(&mut self) -> Option<(ProviderRepository, u64)> {
         let number = self.requested.take()?;
+        if !self.lists(number) && self.holds(number) {
+            self.set_query(String::new());
+        }
         if self.lists(number) { self.select(number) } else { None }
+    }
+
+    fn holds(&self, number: u64) -> bool {
+        matches!(&self.body, Some(RepositoryPullRequestsBody::Linked(view)) if view.row(number).is_some())
+    }
+
+    pub fn unloaded_request(&self) -> Option<(ProviderRepository, u64)> {
+        let number = self.requested.filter(|number| !self.holds(*number))?;
+        self.repository.clone().map(|repository| (repository, number))
+    }
+
+    pub fn apply_requested(
+        &mut self,
+        generation: u64,
+        pull_request: &NormalizedPullRequest,
+        now_seconds: i64,
+    ) -> Result<Option<(ProviderRepository, u64)>> {
+        let requested = self.requested.and_then(|number| i32::try_from(number).ok());
+        let (true, Some(repository), Some(RepositoryPullRequestsBody::Linked(view))) = (
+            self.gate.admits(generation) && requested == Some(pull_request.number),
+            &self.repository,
+            &mut self.body,
+        ) else {
+            return Ok(None);
+        };
+        let context = self.accounts.context(repository, &self.open_pull_requests, now_seconds);
+        view.rows.extend(context.rows([pull_request])?);
+        self.refresh_counts();
+        Ok(self.take_requested_selection())
     }
 
     pub fn clear_selection(&mut self) {

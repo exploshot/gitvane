@@ -1,9 +1,9 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, px, rgb};
 use gpui_base::v_flex;
 
-use crate::atoms::{TooltipExt, avatar, badge, meta_text};
+use crate::atoms::{TooltipExt, avatar, badge};
 use crate::copy;
 use crate::element_ids::pull_request_ci_badge_id;
 use crate::model::{PullRequestRowView, initials, state_pill};
@@ -44,13 +44,10 @@ fn pr_title(row: &PullRequestRowView) -> Div {
         .child(SharedString::from(row.title.clone()))
 }
 
-fn header(row: &PullRequestRowView) -> Div {
+fn header(row: &PullRequestRowView, number: Stateful<Div>) -> Div {
     layout::column(layout::NORMAL)
         .child(
-            layout::inline(layout::NORMAL)
-                .flex_wrap()
-                .child(meta_text(copy::pr_number(row.number)))
-                .children(pr_state_badges(row)),
+            layout::inline(layout::NORMAL).flex_wrap().child(number).children(pr_state_badges(row)),
         )
         .child(pr_title(row))
 }
@@ -93,6 +90,6 @@ pub fn pr_person_row(row: &PullRequestRowView) -> Option<Div> {
     )
 }
 
-pub fn pull_request_summary(row: &PullRequestRowView) -> Div {
-    layout::column(layout::LOOSE).child(header(row)).children(pr_person_row(row))
+pub fn pull_request_summary(row: &PullRequestRowView, number: Stateful<Div>) -> Div {
+    layout::column(layout::LOOSE).child(header(row, number)).children(pr_person_row(row))
 }

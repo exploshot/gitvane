@@ -1177,6 +1177,22 @@ fn a_requested_selection_survives_the_load_that_deselects() {
 }
 
 #[test]
+fn a_requested_number_outside_the_loaded_page_selects_that_pull_request() {
+    const OUTSIDE: i32 = 41;
+    let number = u64::try_from(OUTSIDE).expect("positive number");
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(true, false));
+    assert!(model.request_selection(number).is_some());
+    let generation = model.begin_reload();
+    model.apply_loaded(generation, &linked(true, false), NOW).expect("reload applies");
+    assert_eq!(model.unloaded_request().map(|(_, wanted)| wanted), Some(number));
+    let found = pull_request(OUTSIDE, false);
+    let selection = model.apply_requested(generation, &found, NOW).expect("row applies");
+    assert_eq!(selection.map(|(_, selected)| selected), Some(number));
+    assert_eq!(model.selected_row().map(|row| row.number), Some(number));
+}
+
+#[test]
 fn a_later_user_selection_supersedes_a_requested_selection() {
     let mut model = RepositoryPullRequestsModel::default();
     load(&mut model, &linked(false, false));

@@ -6,8 +6,8 @@ use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SharedClickHandler,
-    SurfaceVariant, TooltipExt, action_press_if, badge, caps_title, edit_action, icon_button,
-    label_badge, meta_text, muted_text, surface, text_input,
+    SurfaceVariant, TooltipExt, action_press, action_press_if, badge, caps_title, edit_action,
+    icon_button, label_badge, meta_text, muted_text, surface, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -339,7 +339,15 @@ fn side_sections(
                     detail.stack_designation.clone().filter(|_| stack_expanded).map(meta_text),
                 )
                 .children(props.stack.layers().iter().enumerate().map(|(index, layer)| {
-                    crate::molecules::stack_layer_row(("pr-detail-stack-layer", index), layer, None)
+                    let show = layer
+                        .number
+                        .filter(|_| !layer.is_current())
+                        .map(RepositoryPullRequestsAction::Show);
+                    crate::molecules::stack_layer_row(
+                        ("pr-detail-stack-layer", index),
+                        layer,
+                        show.and_then(|show| action_press(on_action, show)),
+                    )
                 }))
                 .children(props.stack.layers().is_empty().then(|| {
                     muted_text(match props.stack {

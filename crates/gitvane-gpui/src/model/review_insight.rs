@@ -375,6 +375,10 @@ impl ReviewStackNav {
         .find_map(|index| self.sibling(index, target))
     }
 
+    pub fn position_of(&self, number: u64) -> Option<usize> {
+        self.layers().iter().position(|layer| layer.number == Some(number))
+    }
+
     pub fn sibling(&self, index: usize, target: &ReviewTarget) -> Option<ReviewTarget> {
         let layer = self.chosen()?.entry(index).filter(|layer| !layer.is_current())?;
         Some(ReviewTarget {

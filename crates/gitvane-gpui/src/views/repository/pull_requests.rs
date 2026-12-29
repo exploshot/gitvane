@@ -96,6 +96,9 @@ impl RepositoryView {
                 }
                 self.load_outbox(cx);
             }
+            RepositoryPullRequestsAction::Show(number) => {
+                self.show_repository_pull_request(number, cx)
+            }
             RepositoryPullRequestsAction::Preview(side, action) => {
                 self.preview_action(side, action, cx)
             }
@@ -558,11 +561,15 @@ impl RepositoryView {
                     view.sync_context_review(cx);
                     view.settle_previews(cx);
                     view.start_requested_preview(cx);
-                    if let Some((repository, number)) =
-                        view.repository_pull_requests.take_requested_selection()
-                    {
-                        view.load_ci_insights(repository, number, cx);
-                        view.load_outbox(cx);
+                    match view.repository_pull_requests.unloaded_request() {
+                        Some((repository, number)) => {
+                            view.load_requested_pull_request(generation, repository, number, cx)
+                        }
+                        None => {
+                            let selection =
+                                view.repository_pull_requests.take_requested_selection();
+                            view.open_requested_selection(selection, cx);
+                        }
                     }
                     if auto_sync
                         && view.subview == RepositorySubview::PullRequests
@@ -580,6 +587,48 @@ impl RepositoryView {
                 }
             }
         });
+    }
+
+    fn load_requested_pull_request(
+        &mut self,
+        generation: u64,
+        repository: ProviderRepository,
+        number: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let loading = self.runtime.stored_pull_request(repository, number);
+        let work = async move { Ok((loading.await?, now_seconds()?)) };
+        self.spawn_tracked(None, work, cx, move |view, outcome, cx| {
+            let applied = outcome.and_then(|(pull_request, now)| {
+                view.repository_pull_requests.apply_requested(generation, &pull_request, now)
+            });
+            match applied {
+                Ok(selection) => view.open_requested_selection(selection, cx),
+                Err(error)
+                    if view.repository_pull_requests.admits(generation)
+                        && view
+                            .repository_pull_requests
+                            .unloaded_request()
+                            .is_some_and(|(_, wanted)| wanted == number) =>
+                {
+                    view.repository_pull_requests.clear_selection();
+                    view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx)
+                }
+                Err(_) => {}
+            }
+        });
+    }
+
+    fn open_requested_selection(
+        &mut self,
+        selection: Option<(ProviderRepository, u64)>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((repository, number)) = selection {
+            self.load_ci_insights(repository, number, cx);
+            self.load_outbox(cx);
+            cx.notify();
+        }
     }
 
     fn announce_local_listing(&self, failure: Option<&Error>, cx: &mut Context<Self>) {

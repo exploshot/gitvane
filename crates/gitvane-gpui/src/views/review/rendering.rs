@@ -422,6 +422,11 @@ impl Render for ReviewView {
                 RepositoryPullRequestsAction::Bar(bar) => {
                     entity.update(cx, |view, cx| view.pull_request_bar_action(*bar, cx))
                 }
+                RepositoryPullRequestsAction::Show(number) => entity.update(cx, |view, cx| {
+                    if let Some(index) = view.stack.position_of(number) {
+                        view.handle(ReviewAction::OpenStackLayer(index), cx)
+                    }
+                }),
                 RepositoryPullRequestsAction::Comparison(_)
                 | RepositoryPullRequestsAction::Sync
                 | RepositoryPullRequestsAction::ContinueSearch

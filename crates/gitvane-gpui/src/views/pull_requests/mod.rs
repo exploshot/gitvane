@@ -1668,6 +1668,15 @@ impl PullRequestPanel {
         let on_bar: RepositoryPullRequestsHandler =
             forward(cx.entity(), |this, action, cx| match action {
                 RepositoryPullRequestsAction::Bar(bar) => this.bar_action(*bar, cx),
+                RepositoryPullRequestsAction::Show(number) => {
+                    let sibling = this.selected_row().and_then(|row| {
+                        let index = this.stack.position_of(number)?;
+                        this.stack.sibling(index, &ReviewTarget::from_row(&row))
+                    });
+                    if let Some(target) = sibling {
+                        this.request_review(target, cx);
+                    }
+                }
                 RepositoryPullRequestsAction::Preview(..)
                 | RepositoryPullRequestsAction::Comparison(_) => {
                     if let Some(host) = &this.preview_host {

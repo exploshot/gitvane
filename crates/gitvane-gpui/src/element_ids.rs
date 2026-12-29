@@ -516,6 +516,7 @@ formatted_id!(pull_request_assignee_id(key: &str, login: &str) -> SharedString, 
 
 pub const PR_HOVERCARD_ID: &str = "pr-hovercard";
 pub const PR_HOVERCARD_OPEN_ID: &str = "pr-hovercard-open";
+pub const PR_HOVERCARD_NUMBER_ID: &str = "pr-hovercard-number";
 pub const PR_HOVERCARD_BROWSER_ID: &str = "pr-hovercard-browser";
 const PR_BADGE_PREFIX: &str = "pr-badge-";
 
@@ -1855,6 +1856,7 @@ pub const STACK_REFRESH_ID: &str = "stack-refresh";
 pub const STACK_PREVIEW_ID: &str = "stack-preview";
 pub const STACK_INSPECTOR_CHECKOUT_ID: &str = "stack-inspector-checkout";
 pub const STACK_INSPECTOR_OPEN_PR_ID: &str = "stack-inspector-open-pr";
+pub const STACK_INSPECTOR_PR_LINE_ID: &str = "stack-inspector-pr-line";
 pub const STACK_APPLY_ID: &str = "stack-apply";
 pub const STACK_PREVIEW_SUBMISSION_ID: &str = "stack-preview-submission";
 pub const STACK_CHECK_UPSTREAM_ID: &str = "stack-check-upstream";

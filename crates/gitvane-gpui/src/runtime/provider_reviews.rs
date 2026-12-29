@@ -104,6 +104,16 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn stored_pull_request(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> RuntimeFuture<NormalizedPullRequest> {
+        self.on_providers(move |providers| async move {
+            stored_pull_request(&providers?.environment, &repository, number).await
+        })
+    }
+
     pub fn outbox_entries(
         &self,
         connection_id: String,

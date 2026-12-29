@@ -894,7 +894,7 @@ impl RepositoryView {
     ) -> Stateful<Div> {
         let entity = cx.entity();
         let number = row.number;
-        let on_open: crate::atoms::ClickHandler = Box::new(move |_, _, cx| {
+        let on_open: crate::atoms::SharedClickHandler = Rc::new(move |_, _, cx| {
             entity.update(cx, |view, cx| {
                 view.stack_pr_card.dismiss();
                 view.show_repository_pull_request(number, cx);
@@ -926,10 +926,14 @@ impl RepositoryView {
 
     pub(super) fn show_repository_pull_request(&mut self, number: u64, cx: &mut Context<Self>) {
         let model = &mut self.repository_pull_requests;
-        if !model.lists(number) && model.set_state_filter(PullRequestStateFilter::All) {
-            self.reload_repository_pull_requests(cx);
+        let unlisted = !model.lists(number);
+        if unlisted {
+            model.set_state_filter(PullRequestStateFilter::All);
         }
         self.select_repository_pull_request(number, cx);
+        if unlisted && self.subview == RepositorySubview::PullRequests {
+            self.reload_repository_pull_requests(cx);
+        }
         self.show_subview(RepositorySubview::PullRequests, cx);
     }
 

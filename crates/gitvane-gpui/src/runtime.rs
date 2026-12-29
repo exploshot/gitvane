@@ -97,8 +97,8 @@ use gitvane_core::repository_provider_links::{
 use gitvane_core::repository_pull_requests::{
     BranchProtection, RepositoryPullRequests, RepositorySource, cached_pull_request_reference,
     load_repository_pull_requests, load_repository_pull_requests_page, remote_branch_protection,
-    repository_ci_insights, resolve_linked_repository, stored_repository_pull_requests,
-    sync_repository_pull_requests,
+    repository_ci_insights, resolve_linked_repository, stored_pull_request,
+    stored_repository_pull_requests, sync_repository_pull_requests,
 };
 use gitvane_core::review_analysis::{current_review_analysis_scope, review_mark_scope};
 use gitvane_core::review_analysis_start::{
@@ -156,7 +156,7 @@ use shared_types::provider::{
     ProviderReviewComment, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewStatus,
     ProviderReviewSubmit,
 };
-use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
+use shared_types::pull_request_ipc::{NormalizedPullRequest, PrPageResponse, PrSyncSummary};
 use shared_types::pull_request_issue_links::PullRequestIssueScope;
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
 use shared_types::recent_repositories::RecentRepositoryEntry;

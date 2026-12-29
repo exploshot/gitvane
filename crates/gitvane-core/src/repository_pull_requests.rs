@@ -641,6 +641,29 @@ pub async fn stored_repository_pull_requests(
     linked_listing(environment, mapped, source.into_local_path(), state).await.map(Some)
 }
 
+pub async fn stored_pull_request(
+    environment: &ProviderEnvironment,
+    repository: &ProviderRepository,
+    number: u64,
+) -> Result<NormalizedPullRequest> {
+    let missing = || Error::RecordNotFound {
+        table: store::PULL_REQUEST_TABLE,
+        detail: format!("pull request #{number} is not stored on this device"),
+    };
+    let scope = linked_scope(environment, repository).await?;
+    let record = environment
+        .store()
+        .find_pull_request_by_provider_repository_and_number(
+            scope.provider_repository_id.clone(),
+            i32::try_from(number).map_err(|_| missing())?,
+        )
+        .await?
+        .ok_or_else(missing)?;
+    let mut found = normalize_pull_request(record);
+    mark_stacks([&mut found], &cached_open_pull_requests(environment.store(), scope).await?);
+    Ok(found)
+}
+
 pub async fn load_repository_pull_requests_page(
     environment: &ProviderEnvironment,
     repository: &ProviderRepository,

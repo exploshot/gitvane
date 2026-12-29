@@ -1371,6 +1371,13 @@ impl RunServices {
                 other => other,
             }
         };
+        let lane_launch = if writes_in_guest(prepared.run.kind, prepared.run.required_isolation) {
+            let launch = lane_launch
+                .ok_or_else(|| run_error(AgentRunError::AccountCredentialUnavailable))?;
+            Some(launch.allowing_file_edits(prepared.run.required_isolation)?)
+        } else {
+            lane_launch
+        };
         let plan = match head.as_deref().filter(|_| !automatic) {
             Some(head) => runtime_environment_plan(
                 worktree_path,

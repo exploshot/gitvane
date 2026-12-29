@@ -35,6 +35,11 @@ pub const MAX_GUEST_ENVIRONMENT_VALUE_BYTES: usize = 4096;
 pub const MAX_AVAILABLE_MODELS: usize = 8;
 pub(crate) const CLAUDE_PROGRAM: &str = "/bin/claude";
 const CLAUDE_TOOLS_FLAG: &str = "--tools";
+const CLAUDE_ALLOWED_TOOLS_FLAG: &str = "--allowedTools";
+const CLAUDE_DISALLOWED_TOOLS_FLAG: &str = "--disallowedTools";
+const CLAUDE_FILE_TOOLS: &str = "Read,Edit,Write,Glob,Grep";
+const CLAUDE_FILE_RULES: [&str; 2] = ["Read", "Edit"];
+const GUEST_PRIVATE_TREES: [&str; 2] = ["/run/gitvane", "/proc"];
 const CLAUDE_BUNDLE_TOOL: &str = "mcp__gitvane_conflict_bundle__read_chunk";
 pub(crate) const CONFLICT_BUNDLE_SERVER: &str = "gitvane_conflict_bundle";
 const GUEST_BUNDLE_READER: &str = "/etc/gitvane/conflict-bundle-reader.py";
@@ -1106,6 +1111,18 @@ impl GuestCommandSpec {
             .collect()
     }
 
+    pub fn allowing_file_edits(mut self, isolation: IsolationClass) -> Result<Self> {
+        if isolation != IsolationClass::MicroVm {
+            return Err(rejected(AgentToolingRejection::Denied));
+        }
+        match self.program {
+            CLAUDE_PROGRAM => allow_claude_file_edits(&mut self.arguments)?,
+            CODEX_PROGRAM | ANTIGRAVITY_PROGRAM => {}
+            _ => return Err(rejected(AgentToolingRejection::Denied)),
+        }
+        Ok(self)
+    }
+
     pub fn restricted_to_reading(mut self, isolation: IsolationClass) -> Result<Self> {
         let without_tools = self
             .arguments
@@ -1127,6 +1144,32 @@ impl GuestCommandSpec {
         self.arguments.splice(0..0, ["-c".to_owned(), CODEX_WEB_SEARCH_DISABLED.to_owned()]);
         Ok(self)
     }
+}
+
+fn allow_claude_file_edits(arguments: &mut Vec<String>) -> Result<()> {
+    let refused = || rejected(AgentToolingRejection::ProtocolRejected);
+    let position = |arguments: &[String], flag: &str| {
+        arguments.iter().position(|argument| argument == flag).ok_or_else(refused)
+    };
+    let tools = position(arguments, CLAUDE_TOOLS_FLAG)? + 1;
+    let value = arguments.get_mut(tools).filter(|value| value.is_empty()).ok_or_else(refused)?;
+    CLAUDE_FILE_TOOLS.clone_into(value);
+    let mut denied = vec![CLAUDE_DISALLOWED_TOOLS_FLAG.to_owned()];
+    for rule in CLAUDE_FILE_RULES {
+        denied.extend(GUEST_PRIVATE_TREES.map(|tree| format!("{rule}(/{tree}/**)")));
+        denied.extend([
+            format!("{rule}(/{SHARE_MOUNT_POINT}/.git)"),
+            format!("{rule}(/{SHARE_MOUNT_POINT}/.git/**)"),
+            format!("{rule}(/{SHARE_MOUNT_POINT}/{MICROVM_WORKTREE_GIT_DIRECTORY}/**)"),
+        ]);
+    }
+    arguments.splice(tools - 1..tools - 1, denied);
+    let allowed = position(arguments, CLAUDE_ALLOWED_TOOLS_FLAG)? + 1;
+    arguments.splice(
+        allowed..allowed,
+        CLAUDE_FILE_RULES.map(|rule| format!("{rule}(/{SHARE_MOUNT_POINT}/**)")),
+    );
+    Ok(())
 }
 
 pub trait AgentCliDriver: Send + Sync {
@@ -1327,7 +1370,7 @@ impl AgentCliDriver for ClaudeCodeDriver {
             "--strict-mcp-config".to_owned(),
             "--setting-sources".to_owned(),
             "user".to_owned(),
-            "--allowedTools".to_owned(),
+            CLAUDE_ALLOWED_TOOLS_FLAG.to_owned(),
             "mcp__gitvane__*".to_owned(),
         ];
         if staged_bundle.is_some() {

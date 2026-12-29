@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{
     AgentRunError, AgentRunRequestField, Error, InvalidRequestSite, LocalReviewRefusal, Result,
 };
+use shared_types::AgentCli;
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
@@ -36,6 +37,7 @@ pub const REVIEW_TARGET_INSTRUCTION: &str = "Review the commits in this range:";
 const AUTHOR_COMMIT_PREFIX: &str = "chore: ";
 const AUTHOR_COMMIT_FALLBACK: &str = "agent changes";
 const MAX_AUTHOR_COMMIT_SUBJECT_CHARS: usize = 72;
+pub const AUTHOR_FILE_INSTRUCTION: &str = "The files of this repository are under /worktree. Edit them there directly. No commands are available; GitVane commits your changes.";
 pub const AUTHOR_COMMIT_INSTRUCTION: &str =
     "Commit the completed change in this isolated worktree.";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
@@ -283,7 +285,18 @@ pub fn author_run_request(
     let instructions = instructions_or_refuse(brief.instructions)?;
     let task_ref = author_task_ref(head, brief.title.trim())?;
     let task = format!("{instructions}\n\n{AUTHOR_COMMIT_INSTRUCTION}");
-    run_request(services, repository, RunKind::Author, task_ref, task, brief)
+    let mut request = run_request(services, repository, RunKind::Author, task_ref, task, brief)?;
+    if writes_in_guest(request.kind, request.required_isolation)
+        && request.input.selected_cli() == Some(AgentCli::ClaudeCode)
+    {
+        let task = BoundedText::new(format!("{instructions}\n\n{AUTHOR_FILE_INSTRUCTION}"))?;
+        request.input = request.input.with_instructions(task);
+    }
+    Ok(request)
+}
+
+pub(crate) fn writes_in_guest(kind: RunKind, isolation: IsolationClass) -> bool {
+    kind == RunKind::Author && isolation == IsolationClass::MicroVm
 }
 
 async fn resolve_review_range(
@@ -470,9 +483,7 @@ pub fn prepare_author_worktree(
 }
 
 pub fn commit_author_changes(repo_path: &str, record: &AgentRunRecord) -> Result<Option<String>> {
-    if record.run.kind != RunKind::Author
-        || record.run.required_isolation != IsolationClass::MicroVm
-    {
+    if !writes_in_guest(record.run.kind, record.run.required_isolation) {
         return Ok(None);
     }
     let identity = recorded_worktree_identity(record)?;

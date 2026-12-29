@@ -456,6 +456,44 @@ fn launch_flags_and_guest_input_are_fixed() -> Result<()> {
 }
 
 #[test]
+fn a_writing_claude_launch_gets_file_tools_for_the_checkout_only() -> Result<()> {
+    let claude =
+        ClaudeCodeDriver::new(model(CLAUDE_MODEL)?).guest_launch(&request(CLAUDE_MODEL)?)?;
+    assert!(claude.clone().allowing_file_edits(IsolationClass::Host).is_err());
+    let writing = claude.clone().allowing_file_edits(IsolationClass::MicroVm)?;
+    let value_after = |flag: &str| {
+        let start = writing.arguments.iter().position(|argument| argument == flag).expect("flag");
+        writing.arguments[start + 1..]
+            .iter()
+            .take_while(|argument| !argument.starts_with("--"))
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(value_after("--tools"), ["Read,Edit,Write,Glob,Grep"]);
+    assert_eq!(
+        value_after("--allowedTools"),
+        ["Read(//worktree/**)", "Edit(//worktree/**)", "mcp__gitvane__*"]
+    );
+    assert_eq!(value_after("--permission-mode"), ["dontAsk"]);
+    let denied = value_after("--disallowedTools");
+    for rule in ["Read", "Edit"] {
+        for path in [
+            "//run/gitvane/**",
+            "//proc/**",
+            "//worktree/.git",
+            "//worktree/.git/**",
+            "//worktree/.gitvane-guest-git/**",
+        ] {
+            assert!(denied.contains(&format!("{rule}({path})").as_str()), "{rule} {path}");
+        }
+    }
+    assert!(writing.restricted_to_reading(IsolationClass::MicroVm).is_err());
+    let codex = CodexDriver::new(model(CODEX_MODEL)?).guest_launch(&request(CODEX_MODEL)?)?;
+    assert!(codex.clone().allowing_file_edits(IsolationClass::MicroVm)? == codex);
+    Ok(())
+}
+
+#[test]
 fn a_command_restricted_to_reading_gives_codex_no_writes_and_no_web_search() -> Result<()> {
     let command = CodexDriver::new(model(CODEX_MODEL)?).guest_launch(&request(CODEX_MODEL)?)?;
     let writes = "workspace-write".to_owned();

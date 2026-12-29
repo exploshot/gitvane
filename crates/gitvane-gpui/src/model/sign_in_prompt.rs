@@ -33,11 +33,17 @@ impl ModelSignIn {
         Some(Self { account: account.id.clone(), tool: account.tool, another: false })
     }
 
-    pub fn beside_full(accounts: &[ModelProviderAccount]) -> Option<(Self, String)> {
+    pub fn beside_full(
+        accounts: &[ModelProviderAccount],
+        queued: &[AccountToolKind],
+    ) -> Option<(Self, String)> {
         let full = accounts.iter().find(|account| {
             account.enabled
                 && account.tool != AccountToolKind::Antigravity
-                && account.vm_sign_ins.is_some_and(|count| count > 0 && account.running >= count)
+                && queued.contains(&account.tool)
+                && account
+                    .vm_sign_ins
+                    .is_some_and(|count| count > 0 && account.vm_sign_ins_in_use >= count)
         })?;
         let request = Self { account: full.id.clone(), tool: full.tool, another: true };
         Some((request, full.label.clone()))

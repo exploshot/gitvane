@@ -24,30 +24,11 @@ const ANTHROPIC: &[Route] = &[
     get("/v1/models", &["beta", "limit", "after_id", "before_id"]),
 ];
 const OPENAI: &[Route] = &[post("/v1/responses", &[]), get("/v1/models", CODEX_MODELS_QUERY)];
-const CHATGPT: &[Route] = &[
-    post("/backend-api/codex/responses", &[]),
-    get("/backend-api/codex/responses", &[]),
-    post("/backend-api/codex/responses/compact", &[]),
-    post("/backend-api/codex/alpha/search", &[]),
-    get("/backend-api/codex/models", CODEX_MODELS_QUERY),
-    get("/backend-api/wham/accounts/check", &[]),
-    get("/backend-api/wham/config/bundle", &[]),
-];
-const CHATGPT_GOV: &[Route] = &[
-    post("/backend-api/codex/responses", &[]),
-    get("/backend-api/codex/responses", &[]),
-    post("/backend-api/codex/responses/compact", &[]),
-    post("/backend-api/codex/alpha/search", &[]),
-    get("/backend-api/codex/models", CODEX_MODELS_QUERY),
-];
-const CODEX_AUTH: &[Route] = &[post("/oauth/token", &[])];
+
 fn routes(host: &str) -> Option<&'static [Route]> {
     match host {
         "api.anthropic.com" => Some(ANTHROPIC),
         "api.openai.com" => Some(OPENAI),
-        "chatgpt.com" => Some(CHATGPT),
-        "gov.chatgpt.com" => Some(CHATGPT_GOV),
-        "auth.openai.com" => Some(CODEX_AUTH),
         _ => None,
     }
 }

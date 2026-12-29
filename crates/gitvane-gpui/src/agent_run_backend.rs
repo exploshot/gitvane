@@ -22,7 +22,7 @@ use shared_types::agent_bus::{BusDeliveryId, BusPageRequest, BusPrincipalId, Mai
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_run_changes::AgentRunChanges;
 use shared_types::agent_run_metrics::AgentRunMetrics;
-use shared_types::agent_runtime::{AgentRunReplay, AgentWorktreeOwnershipSnapshot};
+use shared_types::agent_runtime::{AgentRunInput, AgentRunReplay, AgentWorktreeOwnershipSnapshot};
 use shared_types::agent_tooling::{
     GitVaneTool, RunToolGrant, RunToolGrantPreview, SavedToolApproval, ToolApprovalScope,
     ToolCallAnswerer, WaitingToolCall,
@@ -40,7 +40,7 @@ use workspace_runtime::agent_environment::{
     environment_host_approval, environment_status, environment_target, prune_environment,
     rebuild_environment,
 };
-use workspace_runtime::agent_run_accounts::account_usable;
+use workspace_runtime::agent_run_accounts::{account_usable, tool_for_cli};
 use workspace_runtime::agent_runs::{AGENT_ARTIFACT_CHUNK_BYTES, RunOutputRead, RunServices};
 use workspace_runtime::agent_stats::repository_agent_run_stats;
 use workspace_runtime::agent_tooling::TakeBack;
@@ -48,6 +48,7 @@ use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::automatic_review::is_automatic_review;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_service;
+use workspace_runtime::operational_settings::{app_settings, cli_for_role};
 use workspace_runtime::reads::ReadOperation;
 
 use crate::model::{
@@ -149,9 +150,25 @@ impl AgentRunBackend {
         })
     }
 
-    pub fn full_sign_in(&self) -> RuntimeFuture<Option<(ModelSignIn, String)>> {
+    pub fn full_sign_in(
+        &self,
+        queued: Vec<AgentRunId>,
+    ) -> RuntimeFuture<Option<(ModelSignIn, String)>> {
         let accounts = self.model_accounts();
-        run_on(&self.handle, async move { Ok(ModelSignIn::beside_full(&accounts.await?)) })
+        let store = Arc::clone(&self.store);
+        run_on(&self.handle, async move {
+            let mut tools = Vec::with_capacity(queued.len());
+            for run_id in queued {
+                let record = store.get_agent_run(run_id).await?;
+                let selected = record.input.as_ref().and_then(AgentRunInput::selected_cli);
+                let cli = match selected {
+                    Some(cli) => cli,
+                    None => cli_for_role(&app_settings(store.as_ref())?, record.run.kind)?,
+                };
+                tools.push(tool_for_cli(cli));
+            }
+            Ok(ModelSignIn::beside_full(&accounts.await?, &tools))
+        })
     }
 
     fn model_accounts(&self) -> RuntimeFuture<Vec<ModelProviderAccount>> {

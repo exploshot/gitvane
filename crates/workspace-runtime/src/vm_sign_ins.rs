@@ -12,7 +12,7 @@ use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::Arc;
 use store::account_disk::{AccountDisk, signed_in_numbers};
-use store::host_program::verified_host_program;
+use store::host_program::{host_program, verified_host_program};
 
 pub fn counted(
     registry: &AccountRegistry,
@@ -31,13 +31,19 @@ pub fn counted(
         .collect()
 }
 
+pub fn claude_program_stored(data_dir: &Path) -> Result<bool> {
+    Ok(host_program(data_dir, &claude_code_pin(host_architecture()?))?.is_some())
+}
+
 pub fn account_disks(
     data_dir: &Path,
     tool: AccountToolKind,
     account: &Arc<AccountDisk>,
 ) -> Result<AccountDisks> {
     let pinned = match tool {
-        AccountToolKind::ClaudeCode => Some((HostProgramKind::ClaudeCode, claude_code_pin)),
+        AccountToolKind::ClaudeCode => {
+            Some((HostProgramKind::ClaudeCode, claude_code_pin as fn(_) -> _))
+        }
         AccountToolKind::Antigravity => {
             Some((HostProgramKind::Antigravity, antigravity_pin as fn(_) -> _))
         }

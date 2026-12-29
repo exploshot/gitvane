@@ -58,7 +58,6 @@ const CLAUDE_PROGRAM: &str = "claude";
 const CODEX_PROGRAM: &str = "codex";
 const LOGIN_OUTPUT_LIMIT: usize = 65_536;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
-const SIGN_IN_ANSWER_AGE: Duration = Duration::from_secs(300);
 const LOGIN_OUTPUT_DRAIN: Duration = Duration::from_secs(2);
 const LOGIN_REFUSAL_PREFIXES: [&str; 2] = ["Login failed: ", "Error logging in: "];
 const LOGIN_REFUSAL_LIMIT: usize = 200;
@@ -107,6 +106,7 @@ pub enum ModelProviderAvailability {
     SignedOut,
     Unreachable,
     Unavailable,
+    Checking,
     ExperimentalOff,
 }
 
@@ -141,6 +141,7 @@ pub struct ModelProviderAccount {
     pub availability: ModelProviderAvailability,
     pub on_this_computer: Option<ModelProviderAvailability>,
     pub vm_sign_ins: Option<usize>,
+    pub vm_sign_ins_in_use: usize,
     pub login_command: Option<String>,
     pub login_email: LoginEmail,
     pub automatic_use: bool,
@@ -422,9 +423,10 @@ fn mutate_prepared(
     }
     let sign_ins = match &mutation {
         AccountRegistryMutation::Remove(account) => {
+            let sign_ins = stored_sign_ins(&store, profile_root, account)?;
             remove_stored_key(&store, expected_revision.clone(), account)?;
             sign_out_claude_account(&store, profile_root, account)?;
-            stored_sign_ins(&store, profile_root, account)?
+            sign_ins
         }
         _ => None,
     };
@@ -570,7 +572,8 @@ fn account_view(
                         ModelProviderAvailability::SignedIn
                     }
                     Some(Ok(_)) => ModelProviderAvailability::SignedOut,
-                    Some(Err(_)) | None => ModelProviderAvailability::Unavailable,
+                    Some(Err(_)) => ModelProviderAvailability::Unavailable,
+                    None => ModelProviderAvailability::Checking,
                 });
             }
             let numbers = signed_in_numbers(&directory, profile.tool)?;
@@ -628,6 +631,7 @@ fn account_view(
         availability,
         on_this_computer,
         vm_sign_ins,
+        vm_sign_ins_in_use: status.map_or(0, |status| status.sign_ins_in_use),
         login_command,
         login_email,
         automatic_use: matches!(
@@ -646,8 +650,8 @@ fn account_view(
 }
 
 struct SignInAnswer {
-    asked: std::time::Instant,
     round: u64,
+    file: agents::SignInFileState,
     answer: Result<agents::VendorSignIn>,
 }
 
@@ -694,11 +698,13 @@ fn ask_sign_ins_in_background(store: Arc<SqlStore>, profile_root: PathBuf) -> Re
 
 fn refresh_sign_ins(store: &SqlStore, profile_root: &Path) -> Result<()> {
     let round = SIGN_IN_ROUND.load(Ordering::Relaxed);
-    if login_lock()?.values().any(|job| job.status.phase == ModelProviderLoginPhase::Running) {
-        return Ok(());
-    }
+    let signing_in: Vec<String> = login_lock()?
+        .iter()
+        .filter(|(_, job)| job.status.phase == ModelProviderLoginPhase::Running)
+        .map(|(account, _)| account.clone())
+        .collect();
     let registry = store.load_configured_account_registry()?;
-    let due: Vec<(AccountToolKind, PathBuf)> = {
+    let due: Vec<(AccountToolKind, PathBuf, agents::SignInFileState)> = {
         let answers = sign_in_answers()?;
         registry
             .accounts()
@@ -706,12 +712,17 @@ fn refresh_sign_ins(store: &SqlStore, profile_root: &Path) -> Result<()> {
             .filter(|profile| {
                 profile.tool != AccountToolKind::Antigravity
                     && profile.credential == AccountCredentialReference::SubscriptionProfile
+                    && !signing_in.iter().any(|account| account == profile.id.as_str())
             })
-            .map(|profile| (profile.tool, profile_root.join(profile.directory_name())))
-            .filter(|(_, directory)| {
-                answers.get(directory).is_none_or(|known| {
-                    known.round != round || known.asked.elapsed() >= SIGN_IN_ANSWER_AGE
-                })
+            .map(|profile| {
+                let directory = profile_root.join(profile.directory_name());
+                let file = agents::sign_in_file_state(profile_root, &directory, profile.tool);
+                (profile.tool, directory, file)
+            })
+            .filter(|(_, directory, file)| {
+                answers
+                    .get(directory)
+                    .is_none_or(|known| known.round != round || known.file != *file)
             })
             .collect()
     };
@@ -719,13 +730,12 @@ fn refresh_sign_ins(store: &SqlStore, profile_root: &Path) -> Result<()> {
         std::thread::scope(|scope| {
             let asking: Vec<_> = batch
                 .iter()
-                .map(|(tool, directory)| {
+                .map(|(tool, directory, file)| {
                     scope.spawn(move || {
                         let answer = ask_sign_in(*tool, profile_root, directory);
-                        let asked = std::time::Instant::now();
+                        let file = *file;
                         sign_in_answers().map(|mut answers| {
-                            answers
-                                .insert(directory.clone(), SignInAnswer { asked, round, answer });
+                            answers.insert(directory.clone(), SignInAnswer { round, file, answer });
                         })
                     })
                 })
@@ -1808,8 +1818,8 @@ enum LoginExit {
 }
 
 struct TerminalLogin {
-    initial: Option<agents::CodexLoginStamp>,
-    pending: Option<agents::CodexLoginStamp>,
+    initial: Option<agents::LoginStamp>,
+    pending: Option<agents::LoginStamp>,
 }
 
 impl TerminalLogin {

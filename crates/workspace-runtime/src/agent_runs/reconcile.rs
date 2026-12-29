@@ -817,9 +817,12 @@ fn queued_failure(error: &Error) -> Option<RunFailure> {
         Error::AgentRun { reason: AgentRunError::VmSignInRequired { .. } } => {
             RunFailure::SubscriptionRefreshFailed
         }
-        Error::AgentRun { reason: AgentRunError::AntigravityTermsUnconfirmed } => {
-            RunFailure::Validation { reason: error.to_string() }
-        }
+        Error::AgentRun { reason: AgentRunError::AntigravityTermsUnconfirmed }
+        | Error::MicroVmRefused {
+            reason:
+                MicroVmRefusal::ProgramMissing { .. } | MicroVmRefusal::ProgramDownloadFailed { .. },
+            ..
+        } => RunFailure::Validation { reason: error.to_string() },
         _ => RunFailure::Validation { reason: error.validation_reason()?.to_owned() },
     })
 }

@@ -198,6 +198,15 @@ pub fn stored_numbers(profile: &Path, tool: AccountToolKind) -> Result<Vec<NonZe
     Ok(numbers)
 }
 
+pub fn renewal_number(profile: &Path, tool: AccountToolKind) -> Result<NonZeroU32> {
+    for number in stored_numbers(profile, tool)? {
+        if !signed_in(profile, tool, number)? {
+            return Ok(number);
+        }
+    }
+    Ok(FIRST_SIGN_IN)
+}
+
 pub fn unused_number(profile: &Path, tool: AccountToolKind) -> Result<Option<NonZeroU32>> {
     for number in sign_in_numbers() {
         if !signed_in(profile, tool, number)? {

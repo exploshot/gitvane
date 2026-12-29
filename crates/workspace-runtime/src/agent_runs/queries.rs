@@ -1152,7 +1152,7 @@ impl RunServices {
         if unread && !retain_unread {
             return Err(run_error(AgentRunError::OutputUnread { run_id: run_id.to_hex() }));
         }
-        self.dispatch_capacity(&record)?;
+        self.account_package(&record)?;
         if self.worktree_changed(&record) {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }

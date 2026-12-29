@@ -2,12 +2,14 @@ use agents::{AccountPool, SystemAccountPoolClock};
 use gitvane_core::model_providers::{
     ModelProviderAvailability, mutate, snapshot, snapshot_with_probe,
 };
+use shared_errors::{Error, MicroVmRefusal};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountProfile, AccountRegistry, AccountToolKind, KeyAccountUse,
 };
 use std::sync::Arc;
 use std::time::Duration;
 use store::AccountRegistryMutation;
+use store::account_disk::{AccountDisk, FIRST_SIGN_IN};
 use workspace_runtime::agent_run_accounts::model_accounts;
 
 fn reconcile_pool(
@@ -31,6 +33,7 @@ const ACCOUNT_TIMESTAMP: i64 = 1;
 const ACCOUNT_CAP: usize = 1;
 const INCREASED_CAP: usize = 2;
 const LOOPBACK_ENDPOINT: &str = "http://127.0.0.1:1";
+const DISK_BYTES: u64 = 4096;
 const PROBE_START_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn endpoint_profile(endpoint: &str) -> AccountProfile {
@@ -174,4 +177,44 @@ fn stale_reconciliation_preserves_newer_account_capacity() {
         .expect("pool snapshot");
     assert_eq!(statuses.len(), 1);
     assert_eq!(statuses[0].concurrency_cap, INCREASED_CAP);
+}
+
+#[test]
+fn removing_an_account_in_use_changes_nothing() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("sql store"));
+    let profiles = directory.path().join("profiles");
+    let initial = snapshot(Arc::clone(&store), &profiles).expect("initial snapshot");
+    let profile = AccountProfile {
+        credential: AccountCredentialReference::SubscriptionProfile,
+        ..endpoint_profile(LOOPBACK_ENDPOINT)
+    };
+    let account = profile.id.clone();
+    let sign_in_directory = profiles.join(profile.directory_name());
+    let added = mutate(
+        Arc::clone(&store),
+        &profiles,
+        initial.revision,
+        AccountRegistryMutation::Add(profile),
+    )
+    .expect("add account");
+    std::fs::create_dir_all(&sign_in_directory).expect("profile directory");
+    let held =
+        AccountDisk::lease(&sign_in_directory, AccountToolKind::Codex, FIRST_SIGN_IN, DISK_BYTES)
+            .expect("sign-in in use");
+    held.record_sign_in().expect("signed in");
+    let removed = mutate(
+        Arc::clone(&store),
+        &profiles,
+        added.revision.clone(),
+        AccountRegistryMutation::Remove(account),
+    );
+    assert!(matches!(
+        removed,
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::AccountDiskInUse, .. })
+    ));
+    let (registry, revision) = store.load_configured_account_registry_revision().expect("registry");
+    assert_eq!(revision, added.revision);
+    assert_eq!(registry.accounts().len(), 1);
+    assert!(held.path().is_file());
 }

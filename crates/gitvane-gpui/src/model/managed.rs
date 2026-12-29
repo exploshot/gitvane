@@ -795,6 +795,7 @@ fn model_status(
         ModelProviderAvailability::SignedOut
         | ModelProviderAvailability::Unavailable
         | ModelProviderAvailability::Unreachable
+        | ModelProviderAvailability::Checking
         | ModelProviderAvailability::ExperimentalOff => {
             return Ok(availability_label(account).to_owned());
         }
@@ -1019,6 +1020,7 @@ fn computer_row(
     let label = match state {
         ModelProviderAvailability::SignedIn => copy::MODEL_SIGNED_IN,
         ModelProviderAvailability::SignedOut => copy::MODEL_NOT_SIGNED_IN,
+        ModelProviderAvailability::Checking => copy::MODEL_CHECKING,
         _ => copy::MODEL_UNAVAILABLE,
     };
     let mut detail = vec![label.to_owned()];
@@ -1105,6 +1107,7 @@ fn availability_label(account: &ModelProviderAccount) -> &'static str {
         ModelProviderAvailability::SignedOut => copy::MODEL_SIGNED_OUT,
         ModelProviderAvailability::Unreachable => copy::MODEL_UNREACHABLE,
         ModelProviderAvailability::Unavailable => copy::MODEL_UNAVAILABLE,
+        ModelProviderAvailability::Checking => copy::MODEL_CHECKING,
     }
 }
 

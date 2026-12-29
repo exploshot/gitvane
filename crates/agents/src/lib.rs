@@ -70,7 +70,9 @@ pub use claude_account::{
 };
 pub use codex_account::{codex_account_environment, codex_sign_in};
 pub use model_lanes::{checked_profile_directory, ensure_key_profile_directory};
-pub use vendor_auth_probe::{CodexLoginStamp, VendorSignIn, codex_login_stamp};
+pub use vendor_auth_probe::{
+    LoginStamp, SignInFileState, VendorSignIn, codex_login_stamp, sign_in_file_state,
+};
 
 mod advisory;
 mod cli_driver;

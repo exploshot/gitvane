@@ -54,11 +54,7 @@ chmod 0555 "$STAGE"
 directory modes, and all six SHA-256 values
 before launching the test binary. The lifecycle sample runs `/bin/sh` from the base
 image to produce its first byte; it does not require a CLI profile or optional
-agent layer. Session tests mount the Codex layer. One needs no
-account. The last entry of `LIVE_TESTS` runs `codex exec` against the real model and
-fails without `NGG_MICROVM_CODEX_AUTH_FILE` and `NGG_MICROVM_CODEX_MODEL`. It works on
-a temporary copy of the login. A token refresh rotates only that copy, so use a
-dedicated login and delete it from the host after the run.
+agent layer. Session tests mount the Codex layer.
 
 ```sh
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
@@ -98,8 +94,6 @@ python3 tools/benchmarks/microvm/run_live_tests.py
 | `NGG_MICROVM_BENCH_CODEX_LAYER_SHA256` | Lowercase SHA-256 of the staged Codex layer. |
 | `NGG_MICROVM_BENCH_CLAUDE_LAYER`, `..._SHA256` | Staged `0444` launcher layer and its digest. |
 | `NGG_MICROVM_BENCH_CLAUDE_PROGRAM`, `..._SHA256` | Staged `0444` program padded to 512 bytes, and its digest. |
-| `NGG_MICROVM_CODEX_AUTH_FILE` | Absolute path to the `auth.json` of a dedicated Codex login. |
-| `NGG_MICROVM_CODEX_MODEL` | Model identifier for the `codex exec` run. |
 | `NGG_MICROVM_BENCH_SIDECAR_DIR` | Linux only: absolute, root-owned sidecar bundle directory. |
 | `NGG_MICROVM_BENCH_SIDECAR_SHA256` | Linux only: lowercase sidecar manifest digest. |
 | `NGG_MICROVM_BENCH_KEEP_DIR` | Optional absolute directory for cycle fixtures and guest console tails, including on failure. |

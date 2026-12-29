@@ -137,6 +137,7 @@ pub struct PoolAccountStatus {
     pub concurrency_cap: usize,
     pub model_families: Vec<String>,
     pub running: usize,
+    pub sign_ins_in_use: usize,
     pub cooling: Option<CoolingUntil>,
 }
 
@@ -297,6 +298,7 @@ impl AccountPool {
                     concurrency_cap: entry.account.concurrency_cap,
                     model_families: entry.account.model_families.clone(),
                     running: entry.held,
+                    sign_ins_in_use: state.sign_ins_in_use(&entry.account.id),
                     cooling: entry.cooling,
                 })
                 .collect())
@@ -464,28 +466,6 @@ impl AccountPool {
         let result = update(&mut next)?;
         *guard = next;
         Ok(result)
-    }
-
-    pub fn capacity(&self, package: &PoolPackage) -> Result<usize> {
-        let now = self.clock.now_ms()?;
-        self.change(|state| {
-            state.refresh(now);
-            state
-                .accounts
-                .iter()
-                .filter(|entry| {
-                    entry.enabled
-                        && entry.cooling.is_none()
-                        && entry
-                            .account
-                            .model_families
-                            .iter()
-                            .any(|family| family == &package.model_family)
-                })
-                .try_fold(0usize, |total, entry| {
-                    total.checked_add(entry.limit(package)).ok_or_else(unavailable)
-                })
-        })
     }
 
     pub fn earliest_reset(&self, package: &PoolPackage) -> Result<Option<CoolingUntil>> {
@@ -860,14 +840,17 @@ impl PoolState {
         Ok(PoolAdmission::Leased(lease))
     }
 
-    fn free(&self, entry: &AccountState, package: &PoolPackage) -> usize {
-        let signed_in = self
-            .leases
+    fn sign_ins_in_use(&self, account: &AccountId) -> usize {
+        self.leases
             .values()
             .filter(|lease| {
-                lease.account_id == entry.account.id && self.sign_in_leases.contains(&lease.run_id)
+                &lease.account_id == account && self.sign_in_leases.contains(&lease.run_id)
             })
-            .count();
+            .count()
+    }
+
+    fn free(&self, entry: &AccountState, package: &PoolPackage) -> usize {
+        let signed_in = self.sign_ins_in_use(&entry.account.id);
         let used = if package.sign_ins.contains_key(&entry.account.credential_id) {
             signed_in
         } else {

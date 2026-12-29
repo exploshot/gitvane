@@ -149,7 +149,11 @@ impl RunServices {
     }
 
     pub(super) fn micro_vm_runner_attached(&self) -> bool {
-        self.backend.borrow().micro_vm_runner_attached
+        self.backend.borrow().micro_vm.is_some()
+    }
+
+    pub(super) fn micro_vm(&self) -> Option<Arc<agents::microvm::session::MicroVmRunner>> {
+        self.backend.borrow().micro_vm.clone()
     }
 
     pub(super) fn micro_vm_refusal(&self) -> Option<MicroVmRefusal> {

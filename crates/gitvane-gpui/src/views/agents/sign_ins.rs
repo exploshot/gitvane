@@ -93,11 +93,12 @@ impl AgentsView {
             cx.emit(RunStoppedAtLimit);
         }
         self.limit_offered = stopped;
-        if !self.runs.queued_in_machine() {
+        let queued = self.runs.queued_in_machine();
+        if queued.is_empty() {
             self.show_full_sign_in(None, cx);
             return;
         }
-        let work = self.runs_backend.full_sign_in();
+        let work = self.runs_backend.full_sign_in(queued);
         self.runs_job(
             RunsJob::new(None, copy::AGENT_MODEL_POOL_FAILED, copy::AGENT_MODEL_POOL_GROUP),
             work,

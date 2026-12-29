@@ -22,6 +22,7 @@ pub const MODEL_SIGNED_IN: &str = "Signed in";
 pub const MODEL_SIGNED_OUT: &str = "Signed out";
 pub const MODEL_UNREACHABLE: &str = "Unreachable";
 pub const MODEL_UNAVAILABLE: &str = "Unavailable";
+pub const MODEL_CHECKING: &str = "Checking";
 pub const VALUE_UNSET: &str = "Not set";
 pub const MANAGED_COMMAND_VIEW_ONLY: &str = "This command runs in the settings view";
 pub const LAYER_ACTIVE: &str = "active";

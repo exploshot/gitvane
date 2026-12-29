@@ -1269,6 +1269,7 @@ fn allow_claude_file_edits(arguments: &mut Vec<String>) -> Result<()> {
         denied.extend([
             format!("{rule}(/{SHARE_MOUNT_POINT}/.git)"),
             format!("{rule}(/{SHARE_MOUNT_POINT}/.git/**)"),
+            format!("{rule}(/{SHARE_MOUNT_POINT}/**/.git/**)"),
             format!("{rule}(/{SHARE_MOUNT_POINT}/{MICROVM_WORKTREE_GIT_DIRECTORY}/**)"),
         ]);
     }

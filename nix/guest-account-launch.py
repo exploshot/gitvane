@@ -21,6 +21,7 @@ from typing import NamedTuple
 RUNTIME = Path('/run/gitvane')
 WORKTREE = Path('/worktree')
 GUEST_GIT = '.gitvane-guest-git'
+NO_GIT_DIRECTORY = '/dev/null'
 PROXY = 'http://127.0.0.1:43177'
 CERTIFICATES = '/etc/gitvane/ca-bundle.crt'
 CERTIFICATE_NAMES = ('SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS')
@@ -117,6 +118,7 @@ def is_route(name):
 def program_environment(tool):
     environment = {name: value for name, value in os.environ.items()
                    if not name.startswith(tool.prefixes) and not is_route(name)}
+    environment['GIT_DIR'] = NO_GIT_DIRECTORY
     environment['HTTPS_PROXY'] = PROXY
     environment['SSL_CERT_FILE'] = CERTIFICATES
     return environment
@@ -149,7 +151,7 @@ def codex_settings(home, writes):
         }),
         'projects': inline_table({str(WORKTREE): {'trust_level': 'untrusted'}}),
         'shell_environment_policy': inline_table({
-            'exclude': ['HTTPS_PROXY', 'SSL_CERT_FILE', 'CODEX_HOME'], 'set': routes}),
+            'exclude': ['GIT_DIR', 'HTTPS_PROXY', 'SSL_CERT_FILE', 'CODEX_HOME'], 'set': routes}),
         'cli_auth_credentials_store': '"file"',
         'check_for_update_on_startup': 'false',
         'analytics.enabled': 'false',

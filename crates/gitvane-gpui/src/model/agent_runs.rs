@@ -955,8 +955,15 @@ impl AgentRunsModel {
             .map(|run| run.run_id)
     }
 
-    pub fn queued_in_machine(&self) -> bool {
-        self.runs.iter().any(|run| self.queued_for_machine(run))
+    pub fn queued_in_machine(&self) -> Vec<AgentRunId> {
+        self.runs
+            .iter()
+            .filter(|run| {
+                self.queued_for_machine(run)
+                    && !matches!(run.kind, RunKind::UserLayerBuild | RunKind::AccountSignIn)
+            })
+            .map(|run| run.run_id)
+            .collect()
     }
 
     fn queued_for_machine(&self, run: &AgentRun) -> bool {

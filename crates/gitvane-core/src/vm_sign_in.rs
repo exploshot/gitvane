@@ -15,7 +15,7 @@ use shared_types::account_registry::{
 use shared_types::microvm::{GuestExit, SessionEvent};
 use shared_types::text_safety::needs_escape;
 use store::SqlStore;
-use store::account_disk::{AccountDisk, FIRST_SIGN_IN, stored_numbers, unused_number};
+use store::account_disk::{AccountDisk, renewal_number, stored_numbers, unused_number};
 use tokio::sync::{mpsc, oneshot, watch};
 use workspace_runtime::agent_run_microvm::{AccountSession, MicroVmBundle, keep_first};
 use workspace_runtime::guest_layers::{
@@ -369,7 +369,7 @@ impl SignIn {
             unused_number(directory, tool)?
                 .ok_or_else(|| Error::Validation { reason: SIGN_INS_FULL.to_owned() })?
         } else {
-            FIRST_SIGN_IN
+            renewal_number(directory, tool)?
         };
         let disk = AccountDisk::lease_sign_in(directory, tool, number, ACCOUNT_DISK_BYTES)?;
         Ok(Self {

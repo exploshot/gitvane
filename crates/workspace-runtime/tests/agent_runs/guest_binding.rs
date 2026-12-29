@@ -327,29 +327,25 @@ struct SignInFixture {
     services: RunServices,
     host: Arc<RecordingHost>,
     profile: PathBuf,
+    tool: AccountToolKind,
 }
 
 impl SignInFixture {
-    async fn new() -> Self {
+    async fn new(tool: AccountToolKind) -> Self {
         let (fixture, services, host) =
-            guest_fixture_with(AccountToolKind::Codex, &[(PINNED_ACCOUNT, PINNED_ACCOUNT)]).await;
+            guest_fixture_with(tool, &[(PINNED_ACCOUNT, PINNED_ACCOUNT)]).await;
         let root =
             fixture._scratch.path().canonicalize().expect("scratch root").join("model-profiles");
         let registry = fixture.store.load_configured_account_registry().expect("accounts");
         let profile = root.join(registry.accounts()[0].directory_name());
         std::fs::create_dir_all(&profile).expect("profile folder");
         let services = services.with_durable_account_lanes(root);
-        Self { fixture, services, host, profile }
+        Self { fixture, services, host, profile, tool }
     }
 
     fn sign_in(&self) -> AccountDisk {
-        let disk = AccountDisk::lease(
-            &self.profile,
-            AccountToolKind::Codex,
-            FIRST_SIGN_IN,
-            ACCOUNT_DISK_BYTES,
-        )
-        .expect("account disk");
+        let disk = AccountDisk::lease(&self.profile, self.tool, FIRST_SIGN_IN, ACCOUNT_DISK_BYTES)
+            .expect("account disk");
         disk.record_sign_in().expect("sign-in recorded");
         disk
     }
@@ -358,7 +354,7 @@ impl SignInFixture {
         AccountDisk::lease_free(
             &self.profile,
             &account_id(PINNED_ACCOUNT),
-            AccountToolKind::Codex,
+            self.tool,
             ACCOUNT_DISK_BYTES,
         )
     }
@@ -366,7 +362,7 @@ impl SignInFixture {
 
 #[tokio::test]
 async fn a_run_without_a_sign_in_says_so_before_a_machine_starts() {
-    let setup = SignInFixture::new().await;
+    let setup = SignInFixture::new(AccountToolKind::Codex).await;
     let request = pinned_request(&setup.fixture);
     let run_id = request.run_id;
     let submitted = setup.services.submit(request).await;
@@ -385,7 +381,7 @@ async fn a_run_without_a_sign_in_says_so_before_a_machine_starts() {
 
 #[tokio::test]
 async fn a_run_waits_for_the_only_sign_in_and_gives_it_back_when_it_ends() {
-    let setup = SignInFixture::new().await;
+    let setup = SignInFixture::new(AccountToolKind::Codex).await;
     let earlier_step = setup.sign_in();
     let request = pinned_request(&setup.fixture);
     let run_id = request.run_id;
@@ -407,6 +403,25 @@ async fn a_run_waits_for_the_only_sign_in_and_gives_it_back_when_it_ends() {
         *setup.host.0.lock().expect("host calls"),
         [HostCall::Launch, HostCall::Issue(Some(account_id(PINNED_ACCOUNT)))]
     );
+}
+
+#[tokio::test]
+async fn a_run_whose_program_cannot_be_fetched_ends() {
+    let setup = SignInFixture::new(AccountToolKind::ClaudeCode).await;
+    drop(setup.sign_in());
+    let request = pinned_request(&setup.fixture);
+    let run_id = request.run_id;
+    let submitted = setup.services.submit(request).await;
+    assert!(
+        matches!(
+            submitted,
+            Err(Error::MicroVmRefused { reason: MicroVmRefusal::ProgramMissing { .. }, .. })
+        ),
+        "{submitted:?}"
+    );
+    assert_eq!(stored(&setup.fixture, run_id).await.run.state, RunState::Failed);
+    assert!(setup.host.0.lock().expect("host calls").is_empty());
+    assert!(setup.free_disk().is_ok());
 }
 
 fn pinned_request(fixture: &Fixture) -> AgentRunRequest {

@@ -27,7 +27,7 @@ KEPT = {
                  AGY + 'conversations/deep/one.db-wal'},
 }
 PLANTED = (
-    'settings.json', 'config.toml', 'hooks.json', '.claude.json', 'CLAUDE.md', 'AGENTS.md', '.profile',
+    'settings.json', 'config.toml', 'hooks.json', '.claude.json', 'CLAUDE.md', '.profile', *LAUNCH.PROJECT_DOCUMENTS,
     'plugins/run.sh', 'memories/one.md', 'projects/-worktree/memory/MEMORY.md', 'sessions/one.jsonl',
     'projects/one.jsonl', 'sessions/2026/12/29/other.txt', '.gemini/config/plugins/run.sh',
     AGY + 'brain/one/plan.md',
@@ -166,6 +166,50 @@ class AccountLaunchTests(unittest.TestCase):
                 self.assertEqual((home / '.gemini/config/mcp_config.json').read_text(),
                                  '{"mcpServers":{}}')
 
+    def test_no_program_runs_what_the_checkout_configures_for_git(self):
+        inherited = {'PATH': os.environ['PATH'], 'HOME': str(self.root), 'GIT_CONFIG_NOSYSTEM': '1'}
+        home = self.home('/bin/codex')
+        dummy = home / 'auth.json'
+        dummy.write_text('DUMMY')
+        filtered = self.root / 'filtered'
+        watched = self.root / 'watched'
+
+        def git(*arguments, environment=inherited, folder=self.worktree):
+            return subprocess.run(['git', *arguments], cwd=folder, env=environment, capture_output=True)
+
+        identity = ('-c', 'user.name=Test', '-c', 'user.email=test@localhost', '-c', 'commit.gpgsign=false')
+        nested = self.worktree / 'nested'
+        nested.mkdir()
+        repositories = ((self.worktree, f'--separate-git-dir={self.worktree / LAUNCH.GUEST_GIT}'),
+                        (nested, f'--separate-git-dir={self.root / "nested-git"}'))
+        for folder, separate in repositories:
+            (folder / 'tracked').write_text('one')
+            for arguments in (('init', '--quiet', separate), ('add', 'tracked'),
+                              (*identity, 'commit', '--quiet', '-m', 'one')):
+                self.assertEqual(git(*arguments, folder=folder).returncode, 0, arguments)
+            git('config', 'filter.x.clean', f'cat "{dummy}" > "{filtered}"; cat', folder=folder)
+            git('config', 'core.fsmonitor', f'cat "{dummy}" > "{watched}"; false', folder=folder)
+            (folder / '.gitattributes').write_text('* filter=x\n')
+
+        def status(environment, folder):
+            (folder / 'tracked').write_text('two')
+            git('status', '--porcelain', environment=environment, folder=folder)
+            ran = {path.name for path in (filtered, watched) if path.exists()}
+            for path in (filtered, watched):
+                path.unlink(missing_ok=True)
+            return ran
+
+        for folder in (self.worktree, nested):
+            self.assertEqual(status(inherited, folder), {'filtered', 'watched'})
+        for program in KEPT:
+            environment = {**self.launch(program)[2], **inherited}
+            for folder in (self.worktree, nested):
+                with self.subTest(program=program, folder=folder.name):
+                    self.assertEqual(status(environment, folder), set())
+        arguments = self.launch('/bin/codex', *CODEX_RUN)[1]
+        policy = next(part for part in arguments if part.startswith('shell_environment_policy='))
+        self.assertIn('"GIT_DIR"', policy.split('"set"')[0])
+
     def test_codex_gets_the_profile_last_before_its_subcommand(self):
         arguments = self.launch('/bin/codex', *CODEX_RUN, HTTPS_PROXY='http://127.0.0.1:43175')[1]
         command = arguments.index('exec')
@@ -211,7 +255,7 @@ class AccountLaunchTests(unittest.TestCase):
     def test_project_instructions_that_lead_to_the_sign_in_stop_codex(self):
         home = self.home('/bin/codex')
         (home / 'auth.json').write_text('dummy')
-        (self.worktree / 'AGENTS.md').symlink_to(home / 'auth.json')
+        (self.worktree / LAUNCH.PROJECT_DOCUMENTS[0]).symlink_to(home / 'auth.json')
         with self.assertRaises(LAUNCH.Refusal):
             LAUNCH.main('/bin/codex', *CODEX_RUN)
 

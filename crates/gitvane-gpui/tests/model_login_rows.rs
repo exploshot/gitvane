@@ -42,6 +42,7 @@ fn account() -> ModelProviderAccount {
         availability: ModelProviderAvailability::SignedOut,
         on_this_computer: Some(ModelProviderAvailability::SignedOut),
         vm_sign_ins: Some(0),
+        vm_sign_ins_in_use: 0,
         login_command: None,
         login_email: LoginEmail::Absent,
         automatic_use: false,

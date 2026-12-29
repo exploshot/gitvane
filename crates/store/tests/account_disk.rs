@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 use shared_errors::{AgentRunError, Error, MicroVmRefusal};
 use shared_types::account_registry::{AccountId, AccountToolKind};
 use store::account_disk::{
-    AccountDisk, FIRST_SIGN_IN, signed_in, signed_in_numbers, unused_number,
+    AccountDisk, FIRST_SIGN_IN, renewal_number, signed_in, signed_in_numbers, unused_number,
 };
 
 const DISK_BYTES: u64 = 4096;
@@ -64,6 +64,18 @@ fn a_run_takes_a_free_sign_in_and_is_told_why_none_is() {
     first.delete().expect("sign out");
     assert_eq!(signed_in_numbers(root.path(), tool).expect("numbers"), [SECOND_SIGN_IN]);
     assert_eq!(unused_number(root.path(), tool).expect("unused"), Some(FIRST_SIGN_IN));
+}
+
+#[test]
+fn signing_in_again_fills_an_ended_second_sign_in() {
+    let root = tempfile::tempdir().expect("root");
+    let tool = AccountToolKind::Codex;
+    let first = AccountDisk::lease(root.path(), tool, FIRST_SIGN_IN, DISK_BYTES).expect("disk");
+    first.record_sign_in().expect("signed in");
+    drop(first);
+    assert_eq!(renewal_number(root.path(), tool).expect("number"), FIRST_SIGN_IN);
+    drop(AccountDisk::lease(root.path(), tool, SECOND_SIGN_IN, DISK_BYTES).expect("disk"));
+    assert_eq!(renewal_number(root.path(), tool).expect("number"), SECOND_SIGN_IN);
 }
 
 #[test]

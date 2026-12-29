@@ -387,21 +387,13 @@ impl RunServices {
         if awaiting_approval {
             return Ok(run);
         }
-        let capacity = match self.dispatch_capacity(&record) {
+        let capacity = match self.account_package(&record).and_then(|_| self.dispatch_capacity()) {
             Ok(capacity) => capacity,
             Err(error) => return Err(self.settle_admission_error(run.run_id, error).await?),
         };
         let (occupied, repository_conflict) =
             active_run_counts(self.store.as_ref(), &run, in_flight_admissions).await?;
-        if occupied
-            >= self.capacity.min(self.leases.capacity()).min(
-                crate::operational_settings::app_settings(self.store.as_ref())?
-                    .agents
-                    .max_concurrent_agents as usize,
-            )
-            || (capacity > 0 && occupied >= capacity)
-            || repository_conflict.is_some()
-        {
+        if occupied >= capacity || repository_conflict.is_some() {
             return Ok(run);
         }
         if self.live.lock().await.values().any(|entry| {
@@ -524,9 +516,12 @@ impl RunServices {
             Error::AgentRun { reason: AgentRunError::VmSignInRequired { .. } } => {
                 RunFailure::SubscriptionRefreshFailed
             }
-            Error::AgentRun { reason: AgentRunError::AntigravityTermsUnconfirmed } => {
-                RunFailure::Validation { reason: error.to_string() }
-            }
+            Error::AgentRun { reason: AgentRunError::AntigravityTermsUnconfirmed }
+            | Error::MicroVmRefused {
+                reason:
+                    MicroVmRefusal::ProgramMissing { .. } | MicroVmRefusal::ProgramDownloadFailed { .. },
+                ..
+            } => RunFailure::Validation { reason: error.to_string() },
             _ => return self.settle_guest_input_error(run_id, error).await,
         };
         self.fail_queued(run_id, failure).await?;

@@ -228,7 +228,11 @@ impl RunServices {
             .clone()
             .ok_or(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })?;
         let pool = self.current_account_pool()?.ok_or_else(persistence)?;
-        let account_id = lease.leased_account()?.credential_id;
+        let account = lease.leased_account()?;
+        if account.tool == AccountToolKind::ClaudeCode {
+            self.fetch_missing_claude_program(&data_dir).await?;
+        }
+        let account_id = account.credential_id;
         let remembered = pool.remembered_sign_in(lease.lease()?)?;
         let store = Arc::clone(&self.store);
         let (number, disks) = tokio::task::spawn_blocking(move || {
@@ -250,6 +254,33 @@ impl RunServices {
         .map_err(|_| persistence())??;
         pool.remember_sign_in(lease.lease()?, number)?;
         Ok(Some(disks))
+    }
+
+    async fn fetch_missing_claude_program(&self, data_dir: &Path) -> Result<()> {
+        let root = data_dir.to_path_buf();
+        let stored = tokio::task::spawn_blocking(move || vm_sign_ins::claude_program_stored(&root))
+            .await
+            .map_err(|_| persistence())??;
+        let Some(runner) = self.micro_vm().filter(|_| !stored) else {
+            return Ok(());
+        };
+        runner.load_layer(crate::guest_layers::CLAUDE_CODE_LAYER_NAME).await.map(drop).map_err(
+            |cause| match cause {
+                error @ Error::MicroVmRefused {
+                    reason: MicroVmRefusal::ProgramDownloadFailed { .. },
+                    ..
+                } => error,
+                cause => {
+                    eprintln!("Claude Code program download failed: {cause}");
+                    Error::MicroVmRefused {
+                        stage: MicroVmStage::Artifact,
+                        reason: MicroVmRefusal::ProgramMissing {
+                            program: shared_errors::HostProgramKind::ClaudeCode,
+                        },
+                    }
+                }
+            },
+        )
     }
 
     async fn open_host_key_credential(
@@ -299,15 +330,10 @@ impl RunServices {
         Ok(())
     }
 
-    pub(super) fn dispatch_capacity(&self, record: &AgentRunRecord) -> Result<usize> {
-        let worker_limit = self.leases.capacity();
+    pub(super) fn dispatch_capacity(&self) -> Result<usize> {
         let configured = crate::operational_settings::app_settings(self.store.as_ref())?
             .agents
             .max_concurrent_agents as usize;
-        let Some(package) = self.account_package(record)? else {
-            return Ok(self.capacity.min(configured).min(worker_limit));
-        };
-        let pool = self.current_account_pool()?.ok_or_else(persistence)?;
-        Ok(self.capacity.min(configured).min(pool.capacity(&package)?).min(worker_limit))
+        Ok(self.capacity.min(configured).min(self.leases.capacity()))
     }
 }

@@ -56,6 +56,13 @@ impl MicroVmRunner {
         })
     }
 
+    pub async fn load_layer(&self, name: &str) -> Result<GuestLayerDisk> {
+        let loader = self.layer_loader.as_ref().ok_or_else(|| {
+            refused(MicroVmStage::Artifact, MicroVmRefusal::GuestLayerUnavailable)
+        })?;
+        loader(name).await
+    }
+
     pub fn with_layer_loader(mut self, loader: Arc<GuestLayerLoader>) -> Self {
         self.layer_loader = Some(loader);
         self

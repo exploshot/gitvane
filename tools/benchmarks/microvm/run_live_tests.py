@@ -14,8 +14,6 @@ LIVE_TESTS = (
     'session::live_guest_delivers_inbox_doorbell_during_running_task',
     'session::live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives',
     'session::live_guest_large_stdout_survives_delayed_reader_in_order',
-    'session::live_guest_selected_cli_profile_stays_in_tmpfs_and_is_revoked',
-    'session::live_guest_codex_layer_runs_with_tmpfs_profile_and_refused_egress',
     'session::live_guest_claude_layer_runs_the_downloaded_program',
     'session::live_guest_egress_selected_model_package_and_denials_reach_run_stream',
     'session::live_guest_egress_dns_rebinding_refusal_reaches_run_stream',
@@ -27,7 +25,6 @@ LIVE_TESTS = (
     'overlay::live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded',
     'overlay::live_guest_refuses_writes_beyond_scratch_quota_without_growing_host_file',
     'overlay::killed_native_guest_reconciles_layer_and_inventories_files',
-    'session::live_guest_codex_exec_replies_through_the_subscription_account',
 )
 
 ARTIFACTS = (

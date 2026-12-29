@@ -62,7 +62,7 @@ impl RunServices {
 
         let record = self.store.get_agent_run(run_id).await?;
         let account_package = self.account_package(&record)?;
-        let capacity = self.dispatch_capacity(&record)?;
+        let capacity = self.dispatch_capacity()?;
 
         let bus = if is_automatic_review(&record.task_ref)? { None } else { self.bus.as_ref() };
         let may_idle = bus.is_some();
@@ -77,15 +77,7 @@ impl RunServices {
                 run.revision,
                 permit.as_ref(),
                 now_ms()?.max(run.updated_at_ms),
-                if capacity > 0 {
-                    capacity
-                } else {
-                    self.capacity.min(self.leases.capacity()).min(
-                        crate::operational_settings::app_settings(self.store.as_ref())?
-                            .agents
-                            .max_concurrent_agents as usize,
-                    )
-                },
+                capacity,
                 MAX_RETAINED_RUN_OUTPUTS
                     .checked_sub(
                         self.retained_outputs.lock().await.values().map(VecDeque::len).sum(),

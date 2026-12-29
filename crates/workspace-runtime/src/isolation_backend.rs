@@ -11,7 +11,7 @@ pub(crate) struct IsolationBackend {
     pub(crate) runner: Arc<dyn AgentRunner>,
     pub(crate) lifecycle: Arc<RunLifecycle>,
     pub(crate) runner_configured: bool,
-    pub(crate) micro_vm_runner_attached: bool,
+    pub(crate) micro_vm: Option<Arc<MicroVmRunner>>,
     pub(crate) micro_vm_refusal: Option<MicroVmRefusal>,
     pub(crate) manifest_digest: Option<String>,
     pub(crate) host_runner: Arc<HostRunner>,
@@ -66,7 +66,7 @@ impl IsolationBackend {
             lifecycle: Arc::new(RunLifecycle::new(Arc::clone(store), Arc::clone(&runner))),
             runner,
             runner_configured,
-            micro_vm_runner_attached: false,
+            micro_vm: None,
             micro_vm_refusal: None,
             manifest_digest: None,
             host_runner,
@@ -83,18 +83,18 @@ impl IsolationBackend {
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = runner_configured;
-        self.micro_vm_runner_attached = false;
+        self.micro_vm = None;
         self.manifest_digest = None;
     }
 
     pub(crate) fn attach_micro_vm(&mut self, store: &Arc<SqlStore>, runner: Arc<MicroVmRunner>) {
         let digest = runner.manifest_digest().to_owned();
+        self.micro_vm = Some(Arc::clone(&runner));
         let runner: Arc<dyn AgentRunner> = runner;
         self.manifest_digest = Some(digest);
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = true;
-        self.micro_vm_runner_attached = true;
         self.micro_vm_refusal = None;
     }
 

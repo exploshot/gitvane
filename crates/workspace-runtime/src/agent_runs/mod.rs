@@ -878,9 +878,12 @@ fn launch_error_transition(error: &Error) -> RunTransition {
             RunTransition::Failed(RunFailure::SubscriptionRefreshFailed)
         }
         Error::StoreHeldByOtherVersion { .. }
-        | Error::AgentRun { reason: AgentRunError::AntigravityTermsUnconfirmed } => {
-            RunTransition::Failed(RunFailure::Validation { reason: error.to_string() })
-        }
+        | Error::AgentRun { reason: AgentRunError::AntigravityTermsUnconfirmed }
+        | Error::MicroVmRefused {
+            reason:
+                MicroVmRefusal::ProgramMissing { .. } | MicroVmRefusal::ProgramDownloadFailed { .. },
+            ..
+        } => RunTransition::Failed(RunFailure::Validation { reason: error.to_string() }),
         _ => RunTransition::Failed(RunFailure::RunnerLost),
     }
 }

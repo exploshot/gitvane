@@ -1269,6 +1269,17 @@ impl VzActor {
         )
     }
 
+    fn with_console_events(&self, mut error: Error) -> Result<Error> {
+        if let Error::MicroVmFailed {
+            cause: Some(MicroVmFailureCause::VzError { console_tail, .. }),
+            ..
+        } = &mut error
+        {
+            *console_tail = self.console_events()?;
+        }
+        Ok(error)
+    }
+
     fn console_events(&self) -> Result<Vec<GuestBootEvent>> {
         self.console_tail.snapshot().map(|tail| guest_boot_events(&tail))
     }
@@ -2169,7 +2180,8 @@ impl BackendDriver for VzActor {
                 }
             });
             let file = match rx.recv_timeout(VSOCK_CONNECT_TIMEOUT) {
-                Ok(result) => result?,
+                Ok(Ok(file)) => file,
+                Ok(Err(error)) => return Err(self.with_console_events(error)?),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     let console_tail = self.console_events().map_err(|_| {
                         stream_failure(&self.session_id, MicroVmFailureCause::HostSocket)

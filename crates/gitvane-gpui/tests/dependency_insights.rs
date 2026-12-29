@@ -47,7 +47,6 @@ fn scoped() -> DependencyInsightsModel {
 
 fn summary(status: Option<DependencyInsightStatus>) -> DependencyDiffSummary {
     DependencyDiffSummary {
-        online: false,
         files: vec![DependencyFileSummary {
             path: MANIFEST.to_owned(),
             status,
@@ -229,7 +228,6 @@ fn clear_inventory() -> MatchedInventory {
             "1.4.2",
             DependencyInsightStatus::Clear,
         )],
-        online: true,
     }
 }
 
@@ -292,26 +290,21 @@ fn check_single(model: &DependencyInsightsModel, risk: RiskGroup, facet: StatusF
 }
 
 #[test]
-fn missing_advisory_data_reads_as_checking_until_loaded_and_offline_only_without_lookups() {
-    let cases =
-        [(true, copy::DEPENDENCY_STATUS_NOT_CHECKED), (false, copy::DEPENDENCY_STATUS_OFFLINE)];
-    for (online, settled) in cases {
-        let mut inventory = clear_inventory();
-        inventory.online = online;
-        let DependencyInventoryOutcome::Ready(read) = &mut inventory.outcome else {
-            panic!("a matched inventory is ready");
-        };
-        read.direct[0].status = DependencyInsightStatus::Offline;
-        let mut model = DependencyInsightsModel::default();
-        let load = model.begin_inventory();
-        let _ = model.apply_inventory(load.generation, inventory);
-        let check = |model: &DependencyInsightsModel, label| {
-            check_single(model, RiskGroup::Unassessed, StatusFacet::Unassessed, label);
-        };
-        check(&model, copy::DEPENDENCY_FACET_SYNCING);
-        model.finish_releases(load.generation);
-        check(&model, settled);
-    }
+fn missing_advisory_data_reads_as_checking_until_loaded_and_then_as_not_downloaded() {
+    let mut inventory = clear_inventory();
+    let DependencyInventoryOutcome::Ready(read) = &mut inventory.outcome else {
+        panic!("a matched inventory is ready");
+    };
+    read.direct[0].status = DependencyInsightStatus::Offline;
+    let mut model = DependencyInsightsModel::default();
+    let load = model.begin_inventory();
+    let _ = model.apply_inventory(load.generation, inventory);
+    let check = |model: &DependencyInsightsModel, label| {
+        check_single(model, RiskGroup::Unassessed, StatusFacet::Unassessed, label);
+    };
+    check(&model, copy::DEPENDENCY_FACET_SYNCING);
+    model.finish_releases(load.generation);
+    check(&model, copy::DEPENDENCY_STATUS_NOT_CHECKED);
 }
 
 fn reevaluating_model() -> (DependencyInsightsModel, u64) {
@@ -456,7 +449,6 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
             notices: Vec::new(),
         }),
         transitive: vec![matched_insight(child.clone(), "1.4.2", child_status)],
-        online: false,
     };
     let _ = model.apply_inventory(first.generation, matched(DependencyInsightStatus::Clear));
 
@@ -687,7 +679,6 @@ fn a_shared_package_names_every_manifest_and_offers_only_a_secure_advisory_link(
                 notices: Vec::new(),
             }),
             transitive: Vec::new(),
-            online: false,
         },
     );
     let selection = model.select_row(PackageId::of(&identity)).expect("row");
@@ -696,7 +687,6 @@ fn a_shared_package_names_every_manifest_and_offers_only_a_secure_advisory_link(
         false,
         DependencyDetail {
             path: identity.manifest_path.clone(),
-            online: false,
             insights: Vec::new(),
             comparison: DependencyComparison {
                 base_provenance: Vec::new(),
@@ -873,7 +863,6 @@ fn forest_inventory(tree: &DependencyTreeView) -> MatchedInventory {
             notices: Vec::new(),
         }),
         transitive: Vec::new(),
-        online: false,
     }
 }
 

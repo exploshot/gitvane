@@ -9,7 +9,6 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, NEWER_SETTINGS_REASON, Result, UNKNOWN_SETTING_REASON};
 use shared_types::automatic_fetch::FetchScope;
-use shared_types::dependency_insights::DependencyNetworkMode;
 use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingKind, SettingScope};
 use shared_types::{AgentNetworkPolicy, AppSettings, RepositorySettings, TeamRelay};
 use toml_edit::{DocumentMut, ImDocument, Item, Table, Value};
@@ -231,10 +230,8 @@ fn legacy_network_mode(
     if offline_only.is_none() && online_scan.is_none() {
         return None;
     }
-    let explicit_online = offline_only == Some(false) && online_scan == Some(true);
-    let old_default =
-        matches!(offline_only, Some(true) | None) && matches!(online_scan, Some(false) | None);
-    Some(if explicit_online || old_default { NETWORK_MODE_ONLINE } else { NETWORK_MODE_OFFLINE })
+    let online = offline_only == Some(false) && online_scan == Some(true);
+    Some(if online { NETWORK_MODE_ONLINE } else { NETWORK_MODE_OFFLINE })
 }
 
 fn legacy_json_flag(
@@ -267,13 +264,6 @@ pub(crate) fn upgrade_legacy_record(mut record: serde_json::Value) -> Result<ser
     };
     let offline_only = legacy_json_flag(table, LEGACY_OFFLINE_ONLY)?;
     let online_scan = legacy_json_flag(table, LEGACY_ONLINE_SCAN)?;
-    let stored_default = offline_only.is_none()
-        && online_scan.is_none()
-        && table.get(NETWORK_MODE).and_then(serde_json::Value::as_str)
-            == Some(NETWORK_MODE_OFFLINE);
-    if stored_default {
-        table.remove(NETWORK_MODE);
-    }
     if let Some(mode) = legacy_network_mode(offline_only, online_scan) {
         table.remove(LEGACY_OFFLINE_ONLY);
         table.remove(LEGACY_ONLINE_SCAN);
@@ -299,26 +289,14 @@ fn upgrade_document(path: &Path, text: String, scope: SettingScope) -> Result<St
     let version = document.as_table().get(VERSION_KEY).and_then(Item::as_integer);
     let legacy_file = version
         .is_some_and(|found| (OLDEST_READABLE_VERSION..NETWORK_MODE_FILE_VERSION).contains(&found));
-    let stored_default_file = version == Some(NETWORK_MODE_FILE_VERSION);
     let Some(table) = document
         .as_table_mut()
         .get_mut(DEPENDENCY_TABLE)
         .and_then(Item::as_table_like_mut)
-        .filter(|_| legacy_file || stored_default_file)
+        .filter(|_| legacy_file)
     else {
         return Ok(text);
     };
-    if stored_default_file {
-        let stored_default = table
-            .get(NETWORK_MODE)
-            .and_then(Item::as_str)
-            .is_some_and(|mode| mode == NETWORK_MODE_OFFLINE);
-        if !stored_default {
-            return Ok(text);
-        }
-        table.remove(NETWORK_MODE);
-        return Ok(document.to_string());
-    }
     let offline_only = legacy_flag(path, &text, table, LEGACY_OFFLINE_ONLY)?;
     let online_scan = legacy_flag(path, &text, table, LEGACY_ONLINE_SCAN)?;
     let Some(mode) = legacy_network_mode(offline_only, online_scan) else {
@@ -531,7 +509,7 @@ pub fn start_default_settings(path: &Path, scope: SettingScope, aside: &Path) ->
 fn guarded_app_defaults() -> AppSettings {
     let mut settings = AppSettings::default();
     settings.sandboxing.network_policy = AgentNetworkPolicy::Off;
-    settings.dependency_insights.network_mode = DependencyNetworkMode::Offline;
+    settings.dependency_insights.enabled_ecosystems.clear();
     settings.presence.relay = TeamRelay::Off;
     settings.automatic_fetch.scope = FetchScope::Off;
     settings.version_check.automatic = false;

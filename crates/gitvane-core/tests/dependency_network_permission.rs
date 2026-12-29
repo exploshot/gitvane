@@ -65,10 +65,10 @@ fn scan_fixture()
 #[test]
 fn online_scan_requires_the_persisted_online_network_mode() {
     let mut settings = DependencyInsightSettings::default();
-    assert!(require_online(&settings).is_ok());
-
-    settings.network_mode = shared_types::DependencyNetworkMode::Offline;
     assert!(require_online(&settings).is_err());
+
+    settings.network_mode = shared_types::DependencyNetworkMode::Online;
+    assert!(require_online(&settings).is_ok());
 }
 
 #[tokio::test]

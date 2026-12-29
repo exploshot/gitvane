@@ -475,7 +475,7 @@ fn mcp_dependency_network_requires_the_online_mode() {
     }
     let denied = server.send(&json!({
         "jsonrpc":"2.0", "id":3, "method":"tools/call",
-        "params":{"name":"dependency.corpus.sync","arguments":{"request":"{}"}}
+        "params":{"name":"dependency.list","arguments":{"outdated":true}}
     }));
     assert!(
         denied["result"]["structuredContent"]["message"]

@@ -1143,14 +1143,6 @@ fn dependency_list_diff_corpus_and_online_refusal_have_typed_json_and_human_repo
         json_command(&fixture.path, &data, &["dependency", "corpus", "scheduled"]);
     assert_eq!(code, 0, "{scheduled}");
     assert_eq!(scheduled["result"]["data"]["kind"], "unavailable");
-    let sync = request(
-        json!({"ecosystems":["cratesIo"],"budget_bytes":shared_types::DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,"force":false}),
-    );
-    let (code, denied) =
-        json_command(&fixture.path, &data, &["dependency", "corpus", "sync", "--request", &sync]);
-    assert_ne!(code, 0, "{denied}");
-    assert_eq!(denied["code"], "dependency_insights", "{denied}");
-    assert_eq!(denied["message"], refused["message"], "{denied}");
     let human = command(&fixture.path, &data, &["dependency", "list", "--rev", &head], false);
     assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
     assert!(String::from_utf8_lossy(&human.stdout).contains("unicode-width"));

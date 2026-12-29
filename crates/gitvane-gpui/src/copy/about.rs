@@ -736,9 +736,9 @@ pub const fn setting_about(id: SettingId) -> &'static About {
             NO_DEFAULT,
         ],
         SettingId::DependencyNetworkMode => &[
-            "Whether GitVane asks advisory sources about your dependencies.",
-            "Offline never contacts them and uses the data already stored.",
-            "The default is online.",
+            "Offline checks your dependencies on this computer with a downloaded public list. No package name leaves it.",
+            "Online also asks the package registries for versions.",
+            "The default is offline.",
         ],
         SettingId::EnabledEcosystems => &[
             "Which package ecosystems are scanned for dependencies.",

@@ -220,7 +220,7 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.reviewOrder" => {
             (review_order, serde_json::from_str(review_order).expect("review order value"))
         }
-        "app.dependencyInsights.networkMode" => ("offline", json!("offline")),
+        "app.dependencyInsights.networkMode" => ("online", json!("online")),
         "app.dependencyInsights.enabledEcosystems" => ("[\"npm\"]", json!(["npm"])),
         "app.dependencyInsights.syncCadenceHours" => ("12", json!(12)),
         "app.dependencyInsights.corpusBudgetBytes" => ("1073741824", json!(1073741824u64)),

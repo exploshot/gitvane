@@ -823,7 +823,6 @@ impl RepositoryView {
             DependencyAction::DismissBump => self.history_deps_mut().explore_mut().dismiss_plan(),
             DependencyAction::Scan
             | DependencyAction::SyncCorpus
-            | DependencyAction::EnableLookups
             | DependencyAction::OpenSettings
             | DependencyAction::OpenConfig
             | DependencyAction::CloseConfig

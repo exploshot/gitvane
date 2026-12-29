@@ -105,7 +105,6 @@ pub struct DependencyFileSummary {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyDiffSummary {
-    pub online: bool,
     pub files: Vec<DependencyFileSummary>,
     pub insights: Vec<DependencyInsight>,
     pub notices: Vec<DependencyNotice>,
@@ -306,7 +305,6 @@ fn not_found(incomplete: Option<DependencyReadLimit>) -> Error {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyDetail {
     pub path: String,
-    pub online: bool,
     pub insights: Vec<DependencyInsight>,
     pub comparison: DependencyComparison,
     pub corpus: shared_types::AdvisoryCorpusStatus,
@@ -370,7 +368,7 @@ where
             }
             Err(error) => return Err(error),
         };
-    Ok(summarize(paths, SummaryRead { head, notices, incomplete, unavailable }, settings))
+    Ok(summarize(paths, SummaryRead { head, notices, incomplete, unavailable }))
 }
 
 pub async fn working_tree_summary(
@@ -391,7 +389,7 @@ pub async fn working_tree_summary(
         Ok((head, notices))
     })
     .await?;
-    Ok(summarize(paths, SummaryRead { head, notices, incomplete, unavailable: None }, settings))
+    Ok(summarize(paths, SummaryRead { head, notices, incomplete, unavailable: None }))
 }
 
 type WorkingDocuments = (BTreeMap<String, Vec<u8>>, Option<DependencyReadLimit>);
@@ -461,17 +459,12 @@ struct SummaryRead {
     unavailable: Option<DependencyUnavailable>,
 }
 
-fn summarize(
-    paths: &[String],
-    read: SummaryRead,
-    settings: &DependencyInsightSettings,
-) -> DependencyDiffSummary {
+fn summarize(paths: &[String], read: SummaryRead) -> DependencyDiffSummary {
     let SummaryRead { head, notices, incomplete, unavailable } = read;
     DependencyDiffSummary {
         notices,
         incomplete,
         unavailable,
-        online: online_scan_available(settings),
         files: paths.iter().map(|path| summarize_file(path, &head)).collect(),
         insights: head
             .into_iter()
@@ -692,7 +685,6 @@ pub async fn stored_inventory(
     let listed = MatchedInventory {
         transitive: transitive_rows(&read.inventory.nodes)?,
         outcome: DependencyInventoryOutcome::Ready(read),
-        online: online_scan_available(&settings),
     };
     match_listed(directory, &settings, listed).await.map(Some)
 }
@@ -750,7 +742,6 @@ where
     F: Future<Output = Result<ReadResult>>,
 {
     let typed = DependencyRevision::try_new(revision)?;
-    let online = online_scan_available(settings);
     let outcome =
         fetch_dependency_inventory(read, typed, settings.enabled_ecosystems.clone()).await?;
     let transitive = match &outcome {
@@ -759,7 +750,7 @@ where
         }
         _ => Vec::new(),
     };
-    Ok(MatchedInventory { outcome, transitive, online })
+    Ok(MatchedInventory { outcome, transitive })
 }
 
 async fn match_listed(
@@ -767,9 +758,9 @@ async fn match_listed(
     settings: &DependencyInsightSettings,
     listed: MatchedInventory,
 ) -> Result<MatchedInventory> {
-    let MatchedInventory { outcome, transitive, online } = listed;
+    let MatchedInventory { outcome, transitive } = listed;
     let DependencyInventoryOutcome::Ready(mut inventory) = outcome else {
-        return Ok(MatchedInventory { outcome, transitive, online });
+        return Ok(MatchedInventory { outcome, transitive });
     };
     let (matchable, rejected): (Vec<_>, Vec<_>) =
         transitive.into_iter().partition(dependency_insights::matcher::is_matchable);
@@ -781,11 +772,7 @@ async fn match_listed(
     .await?;
     transitive.extend(rejected);
     inventory.direct = matched;
-    Ok(MatchedInventory {
-        outcome: DependencyInventoryOutcome::Ready(inventory),
-        transitive,
-        online,
-    })
+    Ok(MatchedInventory { outcome: DependencyInventoryOutcome::Ready(inventory), transitive })
 }
 
 fn transitive_rows(nodes: &[DependencyNode]) -> Result<Vec<DependencyInsight>> {
@@ -839,7 +826,6 @@ fn transitive_insight(node: &DependencyNode) -> Result<DependencyInsight> {
 pub struct MatchedInventory {
     pub outcome: DependencyInventoryOutcome,
     pub transitive: Vec<DependencyInsight>,
-    pub online: bool,
 }
 
 pub async fn matched_dependency_tree<R, F>(
@@ -999,7 +985,6 @@ where
         let mut base = base_rows.to_vec();
         withhold_unread(&mut base, |row| &row.identity, &head_rows, &notices);
         Ok(DependencyDetail {
-            online: online_scan_available(&settings),
             insights,
             comparison: compare_pair(&base, &head_rows, incomplete)?,
             corpus: corpus_status(&directory, &settings)?,

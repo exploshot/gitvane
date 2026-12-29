@@ -106,7 +106,6 @@ pub enum DependencyAction {
     TreeHorizontal(bool),
     ToggleGroupByRisk,
     ScanManifests,
-    EnableLookups,
     StepCooldown(CooldownField, i32),
     ToggleSecurityBypass,
     ToggleCooldownOverrides,
@@ -454,12 +453,7 @@ pub(super) fn status_copy(state: Option<DependencyInsightStatus>) -> DependencyS
             BadgeTone::Warning,
             IconName::Clock,
         ),
-        Some(S::Offline) => short_status(
-            copy::DEPENDENCY_STATUS_OFFLINE,
-            copy::DEPENDENCY_LABEL_OFFLINE,
-            BadgeTone::Neutral,
-            IconName::Globe,
-        ),
+        Some(S::Offline) => NOT_CHECKED_STATUS,
         Some(S::Failed) => short_status(
             copy::DEPENDENCY_FAILED,
             copy::DEPENDENCY_LABEL_FAILED,
@@ -1412,10 +1406,9 @@ struct InventoryData {
     by_identity: Arc<HashMap<DependencyIdentity, usize>>,
     facts: Arc<Vec<NodeFacts>>,
     manifests: Vec<String>,
-    online_scan_available: bool,
     advisories_matched: bool,
     releases_offline: bool,
-    advisories_offline: bool,
+    advisories_missing: bool,
     releases_checked_millis: Option<i64>,
     releases_unchecked: usize,
     advisory_npm_packages: BTreeSet<String>,
@@ -1474,22 +1467,17 @@ impl InventoryData {
             .iter()
             .map(|(&risk, &count)| {
                 (
-                    risk_label(
-                        risk,
-                        self.advisories_offline && self.releases_offline,
-                        state.syncing || state.reevaluating || state.releases_pending,
-                    ),
+                    risk_label(risk, state.syncing || state.reevaluating || state.releases_pending),
                     count,
                 )
             })
             .collect();
-        view.online = self.online_scan_available;
         view.advisories_status = if state.syncing || state.matching {
             Some(copy::DEPENDENCY_DATA_SYNCING.to_owned())
-        } else if self.advisories_offline || !self.advisories_matched {
+        } else if self.advisories_missing || !self.advisories_matched {
             Some(copy::DEPENDENCY_DATA_NOT_CHECKED.to_owned())
         } else if self.releases_offline {
-            Some(copy::DEPENDENCY_DATA_OFFLINE.to_owned())
+            Some(copy::DEPENDENCY_DATA_LOCAL.to_owned())
         } else {
             self.releases_checked_millis.map(|millis| {
                 let checked =
@@ -1661,13 +1649,11 @@ impl InventoryState {
     }
 
     fn group_view(&self, group: RiskGroup, count: usize, collapsed: bool) -> DependencyGroupView {
-        let offline =
-            self.data().is_some_and(|data| data.advisories_offline && data.releases_offline);
         let syncing = self.syncing || self.reevaluating || self.releases_pending;
         let label = if self.checking() {
             copy::DEPENDENCY_FACET_SYNCING
         } else {
-            risk_label(group, offline, syncing)
+            risk_label(group, syncing)
         };
         DependencyGroupView { group, label, count, collapsed }
     }
@@ -1791,7 +1777,6 @@ pub struct DependencyInventoryView {
     pub filtered: bool,
     pub summary: Option<DependencyCompareSummary>,
     pub sort: DependencySort,
-    pub online: bool,
     pub advisories_status: Option<String>,
     pub manifests: usize,
     pub packages: usize,
@@ -1801,7 +1786,6 @@ pub struct DependencyInventoryView {
 fn node_facts(
     node: &DependencyNode,
     insights: &HashMap<&str, Vec<&DependencyInsight>>,
-    online: bool,
 ) -> NodeFacts {
     let insight = insights
         .get(node.identity.name.as_str())
@@ -1814,9 +1798,6 @@ fn node_facts(
         }
         DependencyInsightStatus::Clear => {
             (StatusFacet::Unassessed, RiskGroup::Unassessed, NO_ADVISORIES_STATUS)
-        }
-        DependencyInsightStatus::Offline if online => {
-            (StatusFacet::Unassessed, RiskGroup::Unassessed, NOT_CHECKED_STATUS)
         }
         other => (StatusFacet::Unassessed, RiskGroup::Unassessed, status_copy(Some(other))),
     };
@@ -1989,7 +1970,7 @@ fn limit_omission(limit: DependencyReadLimit) -> &'static str {
     }
 }
 
-fn risk_label(group: RiskGroup, offline: bool, syncing: bool) -> &'static str {
+fn risk_label(group: RiskGroup, syncing: bool) -> &'static str {
     match group {
         RiskGroup::Vulnerable => copy::DEPENDENCY_FILTER_VULNERABLE,
         RiskGroup::MajorBehind => copy::DEPENDENCY_GROUP_MAJOR,
@@ -1999,7 +1980,6 @@ fn risk_label(group: RiskGroup, offline: bool, syncing: bool) -> &'static str {
         RiskGroup::EvaluationFailed => copy::DEPENDENCY_STATUS_POLICY_FAILED,
         RiskGroup::UpToDate => copy::DEPENDENCY_GROUP_UP_TO_DATE,
         RiskGroup::Unassessed if syncing => copy::DEPENDENCY_FACET_SYNCING,
-        RiskGroup::Unassessed if offline => copy::DEPENDENCY_FACET_UNASSESSED_OFFLINE,
         RiskGroup::Unassessed => copy::DEPENDENCY_FACET_UNASSESSED,
     }
 }
@@ -2628,7 +2608,7 @@ impl DependencyInsightsModel {
         inventory: MatchedInventory,
         advisories_matched: bool,
     ) -> Option<Vec<DependencyInsight>> {
-        let MatchedInventory { outcome, transitive, online } = inventory;
+        let MatchedInventory { outcome, transitive } = inventory;
         self.inventory.stored = false;
         let (load, direct) = match outcome {
             DependencyInventoryOutcome::Ready(mut read) => {
@@ -2636,17 +2616,13 @@ impl DependencyInsightsModel {
                 for insight in read.direct.iter().chain(&transitive) {
                     insights.entry(insight.identity.name.as_str()).or_default().push(insight);
                 }
-                let advisories_offline = read
+                let advisories_missing = read
                     .direct
                     .iter()
                     .chain(&transitive)
                     .any(|insight| insight.status == DependencyInsightStatus::Offline);
-                let facts = read
-                    .inventory
-                    .nodes
-                    .iter()
-                    .map(|node| node_facts(node, &insights, online))
-                    .collect();
+                let facts =
+                    read.inventory.nodes.iter().map(|node| node_facts(node, &insights)).collect();
                 self.inventory.facets.retain(|value| match value {
                     FacetValue::Ecosystem(ecosystem) => read
                         .inventory
@@ -2672,10 +2648,9 @@ impl DependencyInsightsModel {
                     nodes: Arc::new(nodes),
                     facts: Arc::new(facts),
                     manifests,
-                    online_scan_available: online,
                     advisories_matched,
                     releases_offline: false,
-                    advisories_offline,
+                    advisories_missing,
                     releases_checked_millis: None,
                     releases_unchecked: 0,
                     shape: RefCell::default(),

@@ -187,7 +187,6 @@ pub async fn run_global(command: CorpusCommand) -> Result<Output, Failure> {
         CorpusCommand::Scheduled => output(SCHEDULED_COMMAND, "scheduled", &scheduled_status()?),
         CorpusCommand::Sync { request } => {
             let (directory, configured) = configured()?;
-            gitvane_core::dependency_local::require_online(&configured)?;
             let mut request: SyncAdvisoryCorpusRequest = parse(&request, INVALID_SYNC)?;
             for ecosystem in &request.ecosystems {
                 configured.ecosystem_enabled(*ecosystem)?;

@@ -104,8 +104,7 @@ where
     P: FnMut(Option<Ecosystem>, shared_errors::Result<Option<AdvisoryCorpusSyncOutcome>>),
 {
     let settings = match settings {
-        Ok(settings) if settings.network_mode.is_online() => settings,
-        Ok(_) => return ADVISORY_IDLE_RECHECK_INTERVAL,
+        Ok(settings) => settings,
         Err(error) => {
             publish(None, Err(error));
             return ADVISORY_SYNC_CHECK_INTERVAL;

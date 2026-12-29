@@ -20,7 +20,7 @@ use crate::element_ids::{
     DEPENDENCIES_COOLDOWN_OVERRIDES_ID, DEPENDENCIES_GROUP_SWITCH_ID,
     DEPENDENCIES_REF_BASE_SELECTOR, DEPENDENCIES_REF_HEAD_SELECTOR, DEPENDENCIES_REF_SWAP_ID,
     DEPENDENCIES_REFRESH_ADVISORIES_ID, DEPENDENCIES_SCAN_MANIFESTS_ID,
-    DEPENDENCIES_SIDEBAR_SELECTOR, DEPENDENCIES_TURN_ON_LOOKUPS_ID, choice_id,
+    DEPENDENCIES_SIDEBAR_SELECTOR, choice_id,
 };
 use crate::model::{
     CooldownField, DependencyAction, DependencyInventoryBody, DependencyInventoryView,
@@ -89,28 +89,6 @@ fn manifests_status(view: &DependencyInventoryView) -> AnyElement {
         DependencyInventoryBody::Blank => div().into_any_element(),
         _ => muted_text(copy::dependency_data_manifests(view.manifests)).into_any_element(),
     }
-}
-
-fn advisories_status(
-    view: &DependencyInventoryView,
-    on_action: &ActionHandler<DependencyAction>,
-) -> Option<AnyElement> {
-    if view.syncing || view.online {
-        return view.advisories_status.clone().map(|status| muted_text(status).into_any_element());
-    }
-    Some(
-        gpui_base::v_flex()
-            .items_end()
-            .gap_1()
-            .child(muted_text(copy::DEPENDENCY_DATA_LOOKUPS_OFF))
-            .child(button(
-                ButtonKind::Ghost,
-                DEPENDENCIES_TURN_ON_LOOKUPS_ID,
-                copy::DEPENDENCY_DATA_TURN_ON,
-                action_press(on_action, DependencyAction::EnableLookups),
-            ))
-            .into_any_element(),
-    )
 }
 
 fn view_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyAction>) -> Div {
@@ -276,8 +254,12 @@ fn data_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyA
                 copy::DEPENDENCY_DATA_ADVISORIES,
                 DEPENDENCIES_REFRESH_ADVISORIES_ID,
                 copy::DEPENDENCY_DATA_REFRESH_ADVISORIES,
-                advisories_status(props.view, on_action),
-                props.view.online && !props.view.syncing,
+                props
+                    .view
+                    .advisories_status
+                    .clone()
+                    .map(|text| muted_text(text).into_any_element()),
+                !props.view.syncing,
                 DependencyAction::SyncCorpus,
                 on_action,
             ),

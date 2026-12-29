@@ -342,30 +342,14 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn dependency_sync_corpus(
-        &self,
-        enable_lookups: bool,
-    ) -> RuntimeFuture<AdvisoryCorpusSyncOutcome> {
+    pub fn dependency_sync_corpus(&self) -> RuntimeFuture<AdvisoryCorpusSyncOutcome> {
         let source = self.dependency_source();
         run_on(&self.handle, async move {
             let source = source?;
             let store = Arc::clone(&source.store);
-            let settings = run_blocking(DEPENDENCY_SYNC_OPERATION, move || {
-                if enable_lookups {
-                    workspace_runtime::operational_settings::update_app_settings(
-                        &store,
-                        |settings| {
-                            settings.dependency_insights.network_mode =
-                                shared_types::DependencyNetworkMode::Online;
-                            Ok(())
-                        },
-                    )?;
-                }
-                let settings = configured_settings(&store)?;
-                require_online(&settings)?;
-                Ok(settings)
-            })
-            .await?;
+            let settings =
+                run_blocking(DEPENDENCY_SYNC_OPERATION, move || configured_settings(&store))
+                    .await?;
             let request = SyncAdvisoryCorpusRequest {
                 ecosystems: settings.enabled_ecosystems.clone(),
                 budget_bytes: settings.corpus_budget_bytes,

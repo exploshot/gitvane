@@ -8,7 +8,7 @@ async fn settings_round_trip_and_invalid_review_order_does_not_overwrite_saved_d
     let mut settings = app_settings(&store).expect("defaults");
     assert_eq!(settings, AppSettings::default());
     settings.review_order.global.maximum_symbol_fanout += 1;
-    settings.dependency_insights.network_mode = shared_types::DependencyNetworkMode::Offline;
+    settings.dependency_insights.network_mode = shared_types::DependencyNetworkMode::Online;
     settings.branch_integration.default_operation = BranchIntegrationDefault::Rebase;
     settings.appearance.accent = AppearanceAccent::Blue;
     settings.appearance.font_size_px = 18;

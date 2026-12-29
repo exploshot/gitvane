@@ -130,7 +130,7 @@ A newer version may upgrade GitVane's data folder. An older one cannot open it a
 - No telemetry, usage data or crash reports are collected.
 - Repositories, caches and settings stay on your computer.
 - Provider tokens are stored in the keychain of your operating system.
-- GitVane contacts the remotes of your repositories and their LFS storage, the hosts you connect (GitHub, GitLab, Forgejo, YouTrack, Jira Cloud), their picture hosts (Gravatar for GitLab and Forgejo), the model service or agent account you set up, GitHub for the version check, update downloads and the agent machine images, and the relay of a shared space. Advisory lookups for dependencies go online only when you set them to online.
+- GitVane contacts the remotes of your repositories and their LFS storage, the hosts you connect (GitHub, GitLab, Forgejo, YouTrack, Jira Cloud), their picture hosts (Gravatar for GitLab and Forgejo), the model service or agent account you set up, GitHub for the version check, update downloads and the agent machine images, and the relay of a shared space. Dependencies are checked on your computer against a public advisory list, which GitVane downloads and keeps up to date; package names are sent to package registries only when you set advisory lookups to online.
 - Feedback is sent only when you send it, to our help desk. You choose the fields and attachments. Logs are redacted and previewed before they leave your computer.
 
 ## Shared spaces (optional)

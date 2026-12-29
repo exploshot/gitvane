@@ -1745,7 +1745,6 @@ pub const DEPENDENCIES_COMPARE_SWITCH_ID: &str = "dependencies-compare-switch";
 pub const DEPENDENCIES_SCAN_MANIFESTS_ID: &str = "dependencies-scan-manifests";
 pub const DEPENDENCIES_REFRESH_ADVISORIES_ID: &str = "dependencies-refresh-advisories";
 pub const DEPENDENCIES_CONFIG_OPEN_ID: &str = "dependencies-config-open";
-pub const DEPENDENCIES_TURN_ON_LOOKUPS_ID: &str = "dependencies-turn-on-lookups";
 pub const DEPENDENCIES_COOLDOWN_HOLD_ID: &str = "dependencies-cooldown-hold";
 pub const DEPENDENCIES_COOLDOWN_CARGO_ID: &str = "dependencies-cooldown-cargo";
 pub const DEPENDENCIES_COOLDOWN_NPM_ID: &str = "dependencies-cooldown-npm";

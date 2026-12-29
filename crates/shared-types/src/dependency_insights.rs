@@ -552,7 +552,7 @@ impl DependencyInsightStatus {
             Self::Unknown => "Vulnerability status unknown",
             Self::Unsupported => "This dependency source cannot be analysed",
             Self::Stale => "Advisory data is out of date",
-            Self::Offline => "Advisory data is unavailable offline",
+            Self::Offline => "Advisory data is not downloaded yet",
             Self::Failed => "Dependency analysis failed",
         }
     }
@@ -961,8 +961,8 @@ pub struct SyncAdvisoryCorpusRequest {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DependencyNetworkMode {
-    Offline,
     #[default]
+    Offline,
     Online,
 }
 

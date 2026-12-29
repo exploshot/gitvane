@@ -3,7 +3,6 @@ use crate::raw_records::{read_blob, write_blob};
 use crate::sql_support::put_repository_settings;
 use shared_errors::Error;
 use shared_types::automatic_fetch::FetchScope;
-use shared_types::dependency_insights::DependencyNetworkMode;
 use shared_types::settings_schema::SettingScope;
 use shared_types::{
     AgentNetworkPolicy, AppSettings, GeneralSettings, RepositorySettings, TeamRelay,
@@ -232,7 +231,7 @@ fn starting_with_defaults_keeps_the_damaged_file_byte_for_byte() {
     assert_eq!(std::fs::read(&aside).expect("kept file"), damaged);
     let mut guarded = AppSettings::default();
     guarded.sandboxing.network_policy = AgentNetworkPolicy::Off;
-    guarded.dependency_insights.network_mode = DependencyNetworkMode::Offline;
+    guarded.dependency_insights.enabled_ecosystems.clear();
     guarded.presence.relay = TeamRelay::Off;
     guarded.automatic_fetch.scope = FetchScope::Off;
     guarded.version_check.automatic = false;
@@ -378,30 +377,16 @@ fn a_version_one_file_reads_unchanged_and_is_upgraded_on_write() {
 }
 
 #[test]
-fn a_stored_offline_default_in_a_version_three_file_reads_as_online() {
-    let root = tempfile::tempdir().expect("root");
-    let store = open_app_sql_store(root.path()).expect("open");
-    let path = root.path().join(SETTINGS_FILE_NAME);
-    std::fs::write(&path, "version = 3\n[dependencyInsights]\nnetworkMode = \"offline\"\n")
-        .expect("version three file");
-    let read = get_app_settings(&store).expect("read").expect("settings");
-    assert!(read.dependency_insights.network_mode.is_online());
-    put_app_settings(&store, &read).expect("write");
-    let rewritten = std::fs::read_to_string(&path).expect("reread");
-    assert!(rewritten.starts_with("version = 4\n"), "{rewritten}");
-}
-
-#[test]
-fn an_offline_choice_in_a_version_four_file_is_kept() {
+fn an_online_choice_in_a_version_four_file_is_kept() {
     let root = tempfile::tempdir().expect("root");
     let store = open_app_sql_store(root.path()).expect("open");
     std::fs::write(
         root.path().join(SETTINGS_FILE_NAME),
-        "version = 4\n[dependencyInsights]\nnetworkMode = \"offline\"\n",
+        "version = 4\n[dependencyInsights]\nnetworkMode = \"online\"\n",
     )
     .expect("version four file");
     let read = get_app_settings(&store).expect("read").expect("settings");
-    assert!(!read.dependency_insights.network_mode.is_online());
+    assert!(read.dependency_insights.network_mode.is_online());
 }
 
 #[test]

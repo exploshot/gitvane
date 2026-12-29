@@ -83,7 +83,12 @@ async fn a_failing_npm_bundle_leaves_the_crates_io_corpus_checked() {
         stopped,
         &sync,
         directory.path().to_owned(),
-        || async { Ok(DependencyInsightSettings::default()) },
+        || async {
+            Ok(DependencyInsightSettings {
+                network_mode: shared_types::DependencyNetworkMode::Offline,
+                ..DependencyInsightSettings::default()
+            })
+        },
         || Ok(RefusingTransport),
         |ecosystem, result| {
             settled.push((ecosystem, result));

@@ -7,7 +7,7 @@ use dependency_insights::bump::{plan_bump, transitive_refusal};
 use dependency_insights::inventory::{LockInventory, inventory_with_direct};
 use dependency_insights::locate::{local_cargo_licenses, lockfile_location, span_location};
 use dependency_insights::revision::{
-    MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
+    MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze, is_document,
 };
 use dependency_insights::usage::{UsageIndex, UsageMatcher};
 use git_engine::{
@@ -36,7 +36,7 @@ const DOCUMENT_UNREADABLE: &str = "dependency document is truncated or not utf-8
 const USAGE_LINE_INVALID: &str = "usage line number does not fit";
 const LIMIT_INVALID: &str = "dependency read limit does not fit in u64";
 const BUMP_PLAN_DIVERGES: &str = "the plan differs from the one derived from the current manifest";
-const LOCKFILE_NAME_COUNT: usize = 4;
+const LOCKFILE_NAME_COUNT: usize = 5;
 const CLOCK_BEFORE_EPOCH: &str = "system clock is before the unix epoch";
 const ORIGIN_TIMESTAMP_INVALID: &str = "dependency origin commit time is negative";
 const DEPENDENCY_INDEX_CAPACITY: usize = 4;
@@ -210,7 +210,7 @@ fn memo<K: PartialEq, T>(
 fn scoped(read: &DependencyInventoryRead, ecosystems: &[Ecosystem]) -> DependencyInventoryRead {
     let manifest_in_scope = |manifest: &str| {
         let name = manifest.rsplit(PATH_SEPARATOR).next();
-        ecosystems.iter().any(|ecosystem| name == Some(ecosystem.manifest_file_name()))
+        name.is_some_and(|name| ecosystems.iter().any(|ecosystem| ecosystem.owns_file(name)))
     };
     let mut scoped = read.clone();
     scoped.inventory.ecosystems =
@@ -746,8 +746,7 @@ fn inventory_of(
     let ecosystems = &DEPENDENCY_ECOSYSTEMS;
     let source = RevisionBlobSource::open(path)?;
     let reader = source.revision(oid)?;
-    let names = MANIFEST_NAMES.iter().chain(RELATED_NAMES.iter()).map(|name| (*name).to_owned());
-    let listing = reader.list_blob_paths_by_name(&names.collect())?;
+    let listing = reader.list_blob_paths_matching(&is_document)?;
     let identity = documents_identity(&reader, &listing)?;
     if let Some(engine) = cache
         && let Some(cached) =
@@ -813,7 +812,12 @@ fn read_documents(
 }
 
 pub fn origin_documents(manifest: &str) -> Vec<String> {
-    ancestor_paths(manifest, MANIFEST_NAMES.iter().chain(RELATED_NAMES.iter()))
+    let mut paths = ancestor_paths(manifest, MANIFEST_NAMES.iter().chain(RELATED_NAMES.iter()));
+    let file_name = manifest.rsplit(PATH_SEPARATOR).next();
+    if file_name.is_some_and(|name| Ecosystem::NuGet.is_manifest(name)) {
+        paths.push(manifest.to_owned());
+    }
+    paths
 }
 
 fn ancestor_paths<'a>(
@@ -936,7 +940,7 @@ impl OriginSteps {
         blobs: &Blobs,
         source: &RevisionBlobSource,
     ) -> Result<Sighting> {
-        let locks = kind == Kind::Transitive || self.ecosystem == Ecosystem::Npm;
+        let locks = kind == Kind::Transitive || self.ecosystem != Ecosystem::CratesIo;
         let used = if locks { self.paths.len() } else { self.manifests };
         let key = (kind, blobs[..used].to_vec());
         if let Some(found) = locked(&self.sightings)?.get(&key) {

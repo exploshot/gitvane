@@ -8,6 +8,7 @@ use shared_types::dependency_insights::{DependencyIdentity, Ecosystem};
 const RUST_EXTENSIONS: [&str; 1] = ["rs"];
 const SCRIPT_EXTENSIONS: [&str; 10] =
     ["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts", "vue", "svelte"];
+const DOTNET_EXTENSIONS: [&str; 3] = ["cs", "fs", "vb"];
 const EXCLUDED_DIRECTORIES: [&str; 2] = ["target", "node_modules"];
 const RUST_IMPORT_PREFIXES: [&str; 2] = ["use ", "extern crate"];
 const REEXPORT_PREFIX: &str = "pub use";
@@ -132,7 +133,7 @@ impl UsageIndex {
 fn usage_token(identity: &DependencyIdentity) -> String {
     match identity.ecosystem {
         Ecosystem::CratesIo => identity.name.replace('-', "_"),
-        Ecosystem::Npm => identity.name.clone(),
+        Ecosystem::Npm | Ecosystem::NuGet => identity.name.clone(),
     }
 }
 
@@ -149,6 +150,14 @@ fn line_tokens(ecosystem: Ecosystem, line: &str) -> Box<dyn Iterator<Item = &str
                     .map(move |pair| package_root(&line[quotes[pair - 1] + 1..quotes[pair]])),
             )
         }
+        Ecosystem::NuGet => Box::new(
+            line.split(|character: char| {
+                !(character.is_ascii_alphanumeric() || matches!(character, '_' | '.'))
+            })
+            .flat_map(|token| {
+                token.match_indices('.').map(move |(at, _)| &token[..at]).chain([token])
+            }),
+        ),
     }
 }
 
@@ -164,6 +173,7 @@ fn wanted_path(ecosystem: Ecosystem, path: &str) -> bool {
     let extensions: &[&str] = match ecosystem {
         Ecosystem::CratesIo => &RUST_EXTENSIONS,
         Ecosystem::Npm => &SCRIPT_EXTENSIONS,
+        Ecosystem::NuGet => &DOTNET_EXTENSIONS,
     };
     let extension = path.rsplit_once('.').map(|(_, extension)| extension);
     extension.is_some_and(|extension| extensions.contains(&extension))
@@ -183,6 +193,12 @@ impl UsageMatcher {
                 let package = regex::escape(&identity.name);
                 format!(
                     r#"(?:(?-u:\b)from[ \t]*|(?-u:\b)require\([ \t]*|(?-u:\b)import\([ \t]*|(?-u:\b)import[ \t]+)['"]{package}(?:/[^'"]*)?['"]"#
+                )
+            }
+            Ecosystem::NuGet => {
+                let namespace = regex::escape(&identity.name);
+                format!(
+                    r"^[ \t]*(?:global[ \t]+)?(?:using|open|Imports)[ \t]+(?:static[ \t]+)?(?:[A-Za-z0-9_]+[ \t]*=[ \t]*)?{namespace}(?:\.|[ \t]*;|[ \t\r]*$)"
                 )
             }
         };
@@ -214,7 +230,7 @@ impl UsageMatcher {
             Ecosystem::CratesIo => UsageKind::Path,
             Ecosystem::Npm if trimmed.starts_with(EXPORT_PREFIX) => UsageKind::Reexport,
             Ecosystem::Npm if found.as_str().contains(REQUIRE_CALL) => UsageKind::Require,
-            Ecosystem::Npm => UsageKind::Import,
+            Ecosystem::Npm | Ecosystem::NuGet => UsageKind::Import,
         };
         Some((column, kind, bounded_text(line_text)))
     }

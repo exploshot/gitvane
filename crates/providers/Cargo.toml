@@ -44,6 +44,7 @@ openssl = { workspace = true }
 reqwest = { workspace = true, features = ["json", "stream"] }
 graphql_client = { workspace = true }
 futures-util = { workspace = true }
+flate2 = { workspace = true }
 tracing = { workspace = true }
 tokio-tungstenite = { workspace = true }
 tokio = { workspace = true, features = ["net", "sync", "macros", "rt", "time", "process", "io-util"] }

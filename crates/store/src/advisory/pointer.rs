@@ -8,7 +8,6 @@ use super::records::AdvisoryPointerRecord;
 use super::{AdvisoryStore, INVALID_STATE, invalid, queries};
 use crate::engine::{ADVISORY_POINTER, RecordKey, Snapshot};
 
-const ABSENT: &str = "absent";
 const POINTER_MISMATCH: &str = "published pointer does not match committed corpus provenance";
 const POINTER_IDENTITY_DOMAIN: &[u8] = b"gitvane-advisory-pointer-v1";
 
@@ -37,14 +36,11 @@ pub(super) fn corpus_identity_for_ecosystems(
     hasher.update(POINTER_IDENTITY_DOMAIN);
     let mut revisions = Vec::new();
     for ecosystem in ecosystems {
-        hasher.update(ecosystem.name().as_bytes());
-        match queries::provenance(snapshot, *ecosystem)? {
-            Some(row) => {
-                super::records::revision(&row.revision)?;
-                hasher.update(row.revision.as_bytes());
-                revisions.push(row);
-            }
-            None => hasher.update(ABSENT.as_bytes()),
+        if let Some(row) = queries::provenance(snapshot, *ecosystem)? {
+            super::records::revision(&row.revision)?;
+            hasher.update(ecosystem.name().as_bytes());
+            hasher.update(row.revision.as_bytes());
+            revisions.push(row);
         }
     }
     let fetched = revisions.iter().map(|row| row.fetched_at).min();

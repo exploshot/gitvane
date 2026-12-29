@@ -7,6 +7,7 @@ pub mod inventory;
 pub mod locate;
 pub mod matcher;
 pub mod npm;
+mod nuget;
 pub mod policy;
 pub mod revision;
 pub mod selection;

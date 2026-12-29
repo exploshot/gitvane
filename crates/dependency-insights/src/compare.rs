@@ -160,7 +160,7 @@ fn comparable(row: &DependencyInsight) -> Result<bool> {
     validate_provenance(&row.provenance)?;
     let Some(resolved) = &row.resolved else { return Ok(false) };
     if resolved.version.len() > MAX_DEPENDENCY_VERSION_BYTES
-        || semver::Version::parse(&resolved.version).is_err()
+        || row.identity.ecosystem.version(&resolved.version).is_none()
     {
         return Ok(false);
     }

@@ -285,6 +285,17 @@ pub trait Redirects {
     fn redirects(&self, name: &str) -> bool;
 }
 
+#[derive(Default)]
+pub struct NugetConfig {
+    pub private: bool,
+}
+
+impl Redirects for NugetConfig {
+    fn redirects(&self, _name: &str) -> bool {
+        self.private
+    }
+}
+
 impl Redirects for NpmConfig {
     fn redirects(&self, name: &str) -> bool {
         let scoped = name.split_once('/').and_then(|(scope, _)| self.scopes.get(scope));

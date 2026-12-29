@@ -93,7 +93,8 @@ async fn a_failing_npm_bundle_leaves_the_crates_io_corpus_checked() {
         },
     )
     .await;
-    assert_eq!(settled.len(), 2);
+    assert_eq!(settled.len(), 3);
     assert!(matches!(settled[0], (Some(Ecosystem::CratesIo), Ok(None))));
-    assert!(matches!(settled[1], (Some(Ecosystem::Npm), Err(Error::DependencyInsights { .. }))));
+    assert!(matches!(settled[1], (Some(Ecosystem::NuGet), Err(Error::DependencyInsights { .. }))));
+    assert!(matches!(settled[2], (Some(Ecosystem::Npm), Err(Error::DependencyInsights { .. }))));
 }

@@ -17,6 +17,7 @@ const CARGO_LOCKFILE: &str = "Cargo.lock";
 const NPM_LOCKFILE: &str = "package-lock.json";
 const PNPM_LOCKFILE: &str = "pnpm-lock.yaml";
 const NODE_MODULES: &str = "node_modules/";
+const NUGET_LOCKFILE: &str = "packages.lock.json";
 const NPM_PACKAGES: &str = "packages";
 const NPM_VERSION_LOOKAHEAD: usize = 6;
 const FIRST_POSITION: u32 = 1;
@@ -218,6 +219,18 @@ fn npm_position(text: &str, name: &str, version: &str) -> Option<(u32, u32)> {
     })
 }
 
+fn nuget_position(text: &str, name: &str, version: &str) -> Option<(u32, u32)> {
+    let key = format!("\"{name}\": {{");
+    let resolved = format!("\"resolved\": \"{version}\"");
+    let lines: Vec<&str> = text.lines().collect();
+    lines.iter().enumerate().find_map(|(index, line)| {
+        let column = line.find(&key)?;
+        let window = lines.get(index + 1..)?.iter().take(NPM_VERSION_LOOKAHEAD);
+        let versioned = window.into_iter().any(|next| next.contains(&resolved));
+        versioned.then(|| position(index, column)).flatten()
+    })
+}
+
 fn pnpm_position(text: &str, name: &str, version: &str) -> Option<(u32, u32)> {
     let needle = format!("{name}@{version}");
     text.lines().enumerate().find_map(|(index, line)| {
@@ -239,6 +252,7 @@ pub fn lockfile_location(
         CARGO_LOCKFILE => cargo_position(text, name, version),
         NPM_LOCKFILE => npm_position(text, name, version),
         PNPM_LOCKFILE => pnpm_position(text, name, version),
+        NUGET_LOCKFILE => nuget_position(text, name, version),
         _ => None,
     }?;
     Some(DependencyLocation { path: path.to_owned(), line: found.0, column: found.1 })

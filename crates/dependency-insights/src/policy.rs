@@ -2,11 +2,13 @@ use std::cmp::Ordering;
 
 use semver::Version;
 use shared_errors::{Error, Result};
+use shared_types::package_versions::release_version;
 use shared_types::{
     DependencyPolicy, DependencyPolicyState, EXTEND_DAYS, Ecosystem, MAX_POLICY_HORIZON_DAYS,
     MAX_POLICY_REASON_BYTES, PolicyKind, PolicyScope, WAIVER_MAX_DAYS, waiver_cap,
 };
 
+const VERSION_UNREADABLE: &str = "dependency version cannot be read";
 const REASON_REQUIRED: &str = "a dependency policy needs a reason";
 const REASON_TOO_LONG: &str = "dependency policy reason exceeds its byte limit";
 const TARGET_REQUIRED: &str = "a dependency policy needs a package and a version";
@@ -70,7 +72,7 @@ pub enum UpdateKind {
 }
 
 pub fn parse_version(text: &str) -> Result<Version> {
-    Version::parse(text.trim_start_matches('v')).map_err(|error| invalid(&error.to_string()))
+    release_version(text.trim_start_matches('v')).ok_or_else(|| invalid(VERSION_UNREADABLE))
 }
 
 fn breaking_key(version: &Version) -> (u64, u64, u64) {

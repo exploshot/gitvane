@@ -52,11 +52,7 @@ pub(super) fn text(value: &str, maximum: usize) -> Result<()> {
 }
 
 pub(super) fn normalized_package_name(ecosystem: Ecosystem, name: &str) -> String {
-    let lowercase = name.to_ascii_lowercase();
-    match ecosystem {
-        Ecosystem::Npm => lowercase,
-        Ecosystem::CratesIo => lowercase.replace('_', "-"),
-    }
+    ecosystem.package_key(name)
 }
 
 pub(super) fn grouped_package_bytes(package: &AdvisoryPackage) -> Result<u64> {

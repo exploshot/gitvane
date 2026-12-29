@@ -192,11 +192,7 @@ async fn download(
         return Err(invalid(BUNDLE_ID, "negative fetch timestamp"));
     }
     let origin = InstanceOrigin::parse(request.origin)?;
-    let ecosystem = match request.ecosystem {
-        Ecosystem::Npm => "npm",
-        Ecosystem::CratesIo => "crates.io",
-    };
-    let url = origin.resolve(&[ecosystem, BUNDLE_FILE], &[])?;
+    let url = origin.resolve(&[request.ecosystem.osv_name(), BUNDLE_FILE], &[])?;
     let key = RequestKey::for_url(&url)?;
     let previous = request.previous.filter(|value| {
         value.freshness != AdvisoryFreshness::Absent

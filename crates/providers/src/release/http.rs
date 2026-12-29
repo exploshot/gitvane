@@ -1,8 +1,10 @@
 use std::future::Future;
+use std::io::Read;
 use std::pin::Pin;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use reqwest::header::{ACCEPT, HeaderMap, HeaderValue, RETRY_AFTER, USER_AGENT};
+use flate2::read::GzDecoder;
+use reqwest::header::{ACCEPT, CONTENT_ENCODING, HeaderMap, HeaderValue, RETRY_AFTER, USER_AGENT};
 use reqwest::{StatusCode, Url};
 use shared_errors::{DependencyInsightsRejection, Result};
 use shared_types::dependency_insights::Ecosystem;
@@ -14,6 +16,11 @@ use crate::retry_after::{ParsedRetryAfter, parse_retry_after};
 
 const NPM_REGISTRY_ORIGIN: &str = "https://registry.npmjs.org";
 const CRATES_INDEX_ORIGIN: &str = "https://index.crates.io";
+const NUGET_ORIGIN: &str = "https://api.nuget.org";
+const NUGET_REGISTRATION: &str = "/v3/registration5-gz-semver2";
+const NUGET_ACCEPT: &str = "application/json";
+const GZIP_ENCODING: &str = "gzip";
+const MAX_REGISTRATION_PAGES: usize = 64;
 pub const RELEASE_USER_AGENT: &str =
     "GitVane/0.1 (desktop dependency release metadata; opt-in scan)";
 pub const MAX_RELEASE_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
@@ -28,6 +35,7 @@ const NPM_ACCEPT: &str = "application/vnd.npm.install-v1+json";
 const NPM_FULL_ACCEPT: &str = "application/json";
 static NEXT_CRATES_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 static NEXT_NPM_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
+static NEXT_NUGET_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 
 pub type ReleaseHttpFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
 
@@ -102,8 +110,53 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
                 Ecosystem::CratesIo => CRATES_INDEX_ACCEPT,
                 Ecosystem::Npm if request.include_release_times => NPM_FULL_ACCEPT,
                 Ecosystem::Npm => NPM_ACCEPT,
+                Ecosystem::NuGet => NUGET_ACCEPT,
             }),
         );
+        let bytes = self.document(ecosystem, url, headers.clone()).await?;
+        let pages = match ecosystem {
+            Ecosystem::Npm | Ecosystem::CratesIo => Vec::new(),
+            Ecosystem::NuGet => self.registration_pages(request, &bytes, &headers).await?,
+        };
+        super::payload::parse(request, &bytes, &pages)
+    }
+
+    async fn registration_pages(
+        &self,
+        request: &ReleaseRequest,
+        index: &[u8],
+        headers: &HeaderMap,
+    ) -> Result<Vec<Vec<u8>>> {
+        let ecosystem = request.ecosystem();
+        let missing = super::payload::missing_pages(index)?;
+        if missing.len() > MAX_REGISTRATION_PAGES {
+            return Err(super::payload::invalid(ecosystem, "too many release pages"));
+        }
+        let package = request.package().as_str().to_ascii_lowercase();
+        let prefix = format!("{NUGET_ORIGIN}{NUGET_REGISTRATION}/{package}/");
+        let mut total = index.len() as u64;
+        let mut pages = Vec::with_capacity(missing.len());
+        for page in missing {
+            let url = Url::parse(&page)
+                .map_err(|_| failed(ecosystem, "cannot read registry page URL"))?;
+            validate_origin(ecosystem, &url)?;
+            if !url.as_str().starts_with(&prefix) {
+                return Err(super::payload::invalid(ecosystem, "release page outside the package"));
+            }
+            let bytes = self.document(ecosystem, url, headers.clone()).await?;
+            total = total.saturating_add(bytes.len() as u64);
+            check_size(total)?;
+            pages.push(bytes);
+        }
+        Ok(pages)
+    }
+
+    async fn document(
+        &self,
+        ecosystem: Ecosystem,
+        url: Url,
+        headers: HeaderMap,
+    ) -> Result<Vec<u8>> {
         tokio::time::sleep_until(self.reserve_start(ecosystem).await?).await;
         let mut response = self.http.get(ReleaseHttpRequest { ecosystem, url, headers }).await?;
         if response.status == StatusCode::TOO_MANY_REQUESTS {
@@ -133,8 +186,22 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
         if response.content_length.is_some_and(|length| length != bytes.len() as u64) {
             return Err(super::payload::invalid(ecosystem, "response length mismatch"));
         }
-        super::payload::parse(request, &bytes)
+        let compressed = response
+            .headers
+            .get(CONTENT_ENCODING)
+            .is_some_and(|encoding| encoding.as_bytes() == GZIP_ENCODING.as_bytes());
+        if compressed { inflate(ecosystem, &bytes) } else { Ok(bytes) }
     }
+}
+
+fn inflate(ecosystem: Ecosystem, bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut inflated = Vec::new();
+    GzDecoder::new(bytes)
+        .take(MAX_RELEASE_RESPONSE_BYTES + 1)
+        .read_to_end(&mut inflated)
+        .map_err(|_| super::payload::invalid(ecosystem, "invalid compressed response"))?;
+    check_size(inflated.len() as u64)?;
+    Ok(inflated)
 }
 
 impl<H: ReleaseHttp> ReleaseTransport for RegistryReleaseTransport<H> {
@@ -207,6 +274,7 @@ impl ReleaseHttp for ReqwestReleaseHttp {
         match ecosystem {
             Ecosystem::CratesIo => &NEXT_CRATES_REQUEST,
             Ecosystem::Npm => &NEXT_NPM_REQUEST,
+            Ecosystem::NuGet => &NEXT_NUGET_REQUEST,
         }
     }
 
@@ -237,6 +305,9 @@ fn request_url(request: &ReleaseRequest) -> Result<Url> {
     let path = match request.ecosystem() {
         Ecosystem::CratesIo => crates_index_path(&package.to_ascii_lowercase()),
         Ecosystem::Npm => format!("/{}", package.replace('@', "%40").replace('/', "%2F")),
+        Ecosystem::NuGet => {
+            format!("{NUGET_REGISTRATION}/{}/index.json", package.to_ascii_lowercase())
+        }
     };
     let url = Url::parse(&format!("{origin}{path}"))
         .map_err(|_| failed(request.ecosystem(), "cannot build registry URL"))?;
@@ -256,6 +327,7 @@ fn origin(ecosystem: Ecosystem) -> &'static str {
     match ecosystem {
         Ecosystem::CratesIo => CRATES_INDEX_ORIGIN,
         Ecosystem::Npm => NPM_REGISTRY_ORIGIN,
+        Ecosystem::NuGet => NUGET_ORIGIN,
     }
 }
 

@@ -12,6 +12,7 @@ const SPAN_MISSING: &str = "the declaration has no manifest span";
 const SPAN_MISMATCH: &str = "the manifest span no longer holds the declared requirement";
 const REQUIREMENT_UNSUPPORTED: &str = "only single-comparator requirements can be bumped";
 const TARGET_INVALID: &str = "the target version is not a plain version";
+const ECOSYSTEM_READ_ONLY: &str = "versions in this ecosystem cannot be changed";
 const TRANSITIVE_REASON: &str = "transitive packages are bumped by the resolver";
 
 fn invalid(detail: &str) -> Error {
@@ -117,6 +118,9 @@ pub fn plan_bump(
     manifest_text: &str,
     to: &str,
 ) -> Result<DependencyBumpPlan> {
+    if !row.identity.ecosystem.rewrites_manifests() {
+        return Err(invalid(ECOSYSTEM_READ_ONLY));
+    }
     let from = installed(row);
     refuse_not_newer(row, &from, to)?;
     let span = row.declared.span.ok_or_else(|| invalid(SPAN_MISSING))?;

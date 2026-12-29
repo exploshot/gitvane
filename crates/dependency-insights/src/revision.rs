@@ -3,22 +3,28 @@ mod registry;
 use std::collections::BTreeMap;
 
 use shared_errors::{DependencyInsightsRejection, Error, Result};
+use shared_types::dependency_insights::NUGET_CENTRAL_FILE;
 use shared_types::{DependencyInsight, DependencyNotice, Ecosystem, MAX_DEPENDENCY_INSIGHTS};
 
 use crate::inventory::LockGraphs;
-use crate::{cargo, npm};
-use registry::{CargoConfig, Configuration, NpmConfig};
+use crate::{cargo, npm, nuget};
+use registry::{CargoConfig, Configuration, NpmConfig, NugetConfig};
 
 pub use registry::{
     MAX_CONFIG_BYTES, MAX_CONFIG_DEPTH, MAX_CONFIG_ENTRIES, MAX_CONFIG_LINE_BYTES, MAX_CONFIG_NODES,
 };
 
 pub const MANIFEST_NAMES: [&str; 2] = ["Cargo.toml", "package.json"];
-pub const RELATED_NAMES: [&str; 8] = [
+pub const RELATED_NAMES: [&str; 13] = [
     "Cargo.lock",
     "package-lock.json",
     "npm-shrinkwrap.json",
     "pnpm-lock.yaml",
+    nuget::NUGET_LOCK,
+    NUGET_CENTRAL_FILE,
+    nuget::NUGET_CONFIGS[0],
+    nuget::NUGET_CONFIGS[1],
+    nuget::NUGET_CONFIGS[2],
     ".npmrc",
     ".yarnrc.yml",
     "config",
@@ -39,6 +45,12 @@ const NPM_LOCK_PRECEDENCE: [&str; 2] = [npm::SHRINKWRAP_LOCK, npm::PACKAGE_LOCK]
 const PNPM_MANAGER: &str = "pnpm";
 const NPM_MANAGER: &str = "npm";
 const MANAGER_VERSION_SEPARATOR: char = '@';
+
+pub fn is_document(file_name: &str) -> bool {
+    MANIFEST_NAMES.contains(&file_name)
+        || RELATED_NAMES.contains(&file_name)
+        || Ecosystem::NuGet.is_manifest(file_name)
+}
 
 pub fn invalid(detail: &str) -> Error {
     invalid_at(INPUT_ID, detail)
@@ -253,6 +265,26 @@ fn manifest_rows(
             Ok(rows)
         };
         unlocked_on_lock_failure(attempt(lock), path, notices, || attempt(None))?
+    } else if ecosystems.contains(&Ecosystem::NuGet)
+        && name.is_some_and(|name| Ecosystem::NuGet.is_manifest(name))
+    {
+        let central = ancestors(path)
+            .into_iter()
+            .find_map(|root| documents.get_key_value(&join(root, NUGET_CENTRAL_FILE)))
+            .map(|(path, bytes)| (path.as_str(), bytes.as_slice()));
+        let lock = documents
+            .get_key_value(&join(directory(path), nuget::NUGET_LOCK))
+            .map(|(path, bytes)| (path.as_str(), bytes.as_slice()));
+        let configured = Configuration::from_result(nuget_configuration(documents, path));
+        let mut attempt = |lock: Option<(&str, &[u8])>| -> Result<Vec<DependencyInsight>> {
+            let (mut rows, parsed) = nuget::analyze((path.as_str(), bytes.as_slice()), central, lock)?;
+            registry::refuse_redirected(&mut rows, &configured, &configured);
+            if let (Some(graphs), Some(parsed)) = (graphs.as_deref_mut(), &parsed) {
+                graphs.record(&rows, |_| Ok(parsed.graph()))?;
+            }
+            Ok(rows)
+        };
+        unlocked_on_lock_failure(attempt(lock), path, notices, || attempt(None))?
     } else {
         return Ok(None);
     };
@@ -335,7 +367,7 @@ fn unlocked_on_lock_failure(
     }
 }
 
-fn lock_text<'a>(path: &str, bytes: &'a [u8]) -> Result<&'a str> {
+pub(crate) fn lock_text<'a>(path: &str, bytes: &'a [u8]) -> Result<&'a str> {
     std::str::from_utf8(bytes).map_err(|_| Error::DependencyInsights {
         reason: DependencyInsightsRejection::LockfileParseFailed {
             lockfile: path.to_owned(),
@@ -392,6 +424,19 @@ fn cargo_configuration(documents: &BTreeMap<String, Vec<u8>>, path: &str) -> Res
             if let Some(bytes) = documents.get(&join(root, name)) {
                 config.merge(bytes)?;
                 break;
+            }
+        }
+    }
+    Ok(config)
+}
+
+fn nuget_configuration(documents: &BTreeMap<String, Vec<u8>>, path: &str) -> Result<NugetConfig> {
+    let mut config = NugetConfig::default();
+    for root in ancestors(path) {
+        for name in nuget::NUGET_CONFIGS {
+            let path = join(root, name);
+            if let Some(bytes) = documents.get(&path) {
+                config.private |= nuget::names_private_source(&path, bytes)?;
             }
         }
     }

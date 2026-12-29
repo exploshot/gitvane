@@ -217,6 +217,7 @@ fn ecosystem_key(ecosystem: Ecosystem) -> &'static str {
     match ecosystem {
         Ecosystem::Npm => "npm",
         Ecosystem::CratesIo => "cargo",
+        Ecosystem::NuGet => "nuget",
     }
 }
 
@@ -542,6 +543,7 @@ fn active_waivers(state: &DependencyPolicyState, today: i64) -> Section<Vec<Waiv
         .filter(|policy| {
             policy.kind == PolicyKind::Waiver
                 && policy.head_kind != PolicyKind::Waiver
+                && policy.ecosystem.rewrites_manifests()
                 && is_active(policy, today)
         })
         .map(|policy| {
@@ -558,6 +560,7 @@ fn refuse_scoped(state: &DependencyPolicyState, today: i64) -> Section<()> {
         .iter()
         .find(|policy| {
             policy.manifest.is_some()
+                && policy.ecosystem.rewrites_manifests()
                 && policy.kind != PolicyKind::Defer
                 && policy.head_kind != PolicyKind::Waiver
                 && is_active(policy, today)

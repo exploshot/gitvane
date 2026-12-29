@@ -13,6 +13,7 @@ use dependency_insights::revision;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use git_engine::{RevisionBlobSource, RevisionTreeListingTruncation};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
+use shared_types::dependency_insights::NUGET_CENTRAL_FILE;
 use shared_types::dependency_insights::RELEASE_CACHE_MAX_AGE_SECONDS;
 use shared_types::{
     AdvisoryFreshness, AdvisoryProvenance, ConstraintKind, DEPENDENCY_INSIGHTS_SCHEMA_VERSION,
@@ -48,7 +49,9 @@ pub const LIST_ROW_LIMIT: usize = 256;
 const LIST_FINDINGS_PER_ROW: usize = 16;
 const RELEASE_INCIDENT_SCOPE: &str = "registry";
 const NO_STABLE_RELEASE: &str = "some dependencies have no stable release";
-pub const DEPENDENCY_SOURCE_FILES: [&str; 6] = [
+pub const DEPENDENCY_SOURCE_FILES: [&str; 8] = [
+    "packages.lock.json",
+    NUGET_CENTRAL_FILE,
     "package.json",
     "Cargo.toml",
     "pnpm-lock.yaml",
@@ -96,8 +99,9 @@ pub struct DependencyDiffSummary {
 }
 
 pub fn is_dependency_source(path: &str) -> bool {
-    DEPENDENCY_SOURCE_FILES.iter().any(|name| {
-        path == *name || path.strip_suffix(name).is_some_and(|rest| rest.ends_with('/'))
+    let file_name = path.rsplit('/').next();
+    file_name.is_some_and(|file| {
+        DEPENDENCY_SOURCE_FILES.contains(&file) || Ecosystem::NuGet.is_manifest(file)
     })
 }
 
@@ -375,10 +379,9 @@ fn working_documents(worktree: &Path, paths: &[String]) -> Result<BTreeMap<Strin
         paths.iter().flat_map(|path| origin_documents(path)).collect();
     match git_engine::resolve_revision(root, WORKING_BASE_REVISION) {
         Ok(oid) => {
-            let names = revision::MANIFEST_NAMES.iter().chain(revision::RELATED_NAMES.iter());
             let listing = RevisionBlobSource::open(root)?
                 .revision(&oid)?
-                .list_blob_paths_by_name(&names.map(|name| (*name).to_owned()).collect())?;
+                .list_blob_paths_matching(&revision::is_document)?;
             if listing.truncation != RevisionTreeListingTruncation::Complete {
                 return Err(revision::invalid(INCOMPLETE_TREE));
             }
@@ -752,7 +755,7 @@ fn transitive_insight(node: &DependencyNode) -> Result<DependencyInsight> {
         provenance: AdvisoryProvenance::default(),
         status: DependencyInsightStatus::Unsupported,
     };
-    if semver::Version::parse(&node.resolved_version).is_ok() {
+    if node.identity.ecosystem.version(&node.resolved_version).is_some() {
         row.resolved = Some(ResolvedVersion {
             version: node.resolved_version.clone(),
             span: None,

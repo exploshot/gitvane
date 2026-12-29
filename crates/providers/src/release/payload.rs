@@ -15,6 +15,7 @@ pub const MAX_RELEASE_JSON_DEPTH: usize = 32;
 pub const MAX_RELEASE_JSON_NODES: usize = 500_000;
 const FUTURE_RELEASE_TOLERANCE_SECONDS: i64 = 3_600;
 const MAX_RELEASE_RECORDS: usize = 20_000;
+const INVALID_NUGET_METADATA: &str = "invalid NuGet metadata";
 const POPULATION_MISMATCH: &str = "package identity or release population mismatch";
 const INITIAL_SEMVER_COMPONENT: u64 = 0;
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -51,6 +52,65 @@ struct NpmVersion {
 }
 
 struct UniqueVersions(BTreeMap<String, NpmVersion>);
+
+#[derive(Deserialize)]
+struct Registration {
+    items: Vec<RegistrationPage>,
+}
+
+#[derive(Deserialize)]
+struct RegistrationPage {
+    #[serde(rename = "@id")]
+    id: String,
+    items: Option<Vec<RegistrationLeaf>>,
+}
+
+#[derive(Deserialize)]
+struct RegistrationLeaf {
+    #[serde(rename = "catalogEntry")]
+    entry: CatalogEntry,
+}
+
+#[derive(Deserialize)]
+struct CatalogEntry {
+    id: String,
+    version: String,
+    listed: Option<bool>,
+    published: Option<String>,
+    #[serde(rename = "licenseExpression")]
+    license: Option<String>,
+}
+
+struct Published {
+    version: semver::Version,
+    label: String,
+    stamp: Option<String>,
+}
+
+pub(super) fn missing_pages(index: &[u8]) -> Result<Vec<String>> {
+    let registration: Registration = bounded(Ecosystem::NuGet, index, INVALID_NUGET_METADATA)?;
+    Ok(registration
+        .items
+        .into_iter()
+        .filter(|page| page.items.is_none())
+        .map(|page| page.id)
+        .collect())
+}
+
+fn registration_leaves(index: &[u8], pages: &[Vec<u8>]) -> Result<Vec<CatalogEntry>> {
+    let ecosystem = Ecosystem::NuGet;
+    let registration: Registration = bounded(ecosystem, index, INVALID_NUGET_METADATA)?;
+    let mut leaves: Vec<RegistrationLeaf> =
+        registration.items.into_iter().filter_map(|page| page.items).flatten().collect();
+    for bytes in pages {
+        let page: RegistrationPage = bounded(ecosystem, bytes, INVALID_NUGET_METADATA)?;
+        leaves.extend(page.items.ok_or_else(|| invalid(ecosystem, POPULATION_MISMATCH))?);
+    }
+    if leaves.is_empty() || leaves.len() > MAX_RELEASE_RECORDS {
+        return Err(invalid(ecosystem, POPULATION_MISMATCH));
+    }
+    Ok(leaves.into_iter().map(|leaf| leaf.entry).collect())
+}
 
 impl<'de> Deserialize<'de> for UniqueVersions {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
@@ -95,7 +155,11 @@ fn bounded<T: DeserializeOwned>(
     serde_json::from_slice(bytes).map_err(|_| invalid(ecosystem, mismatch))
 }
 
-pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAvailability> {
+pub(super) fn parse(
+    request: &ReleaseRequest,
+    bytes: &[u8],
+    pages: &[Vec<u8>],
+) -> Result<ReleaseAvailability> {
     let ecosystem = request.ecosystem();
     let mut versions = Vec::new();
     let mut licenses = BTreeMap::new();
@@ -113,7 +177,8 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
                     return Err(invalid(ecosystem, "duplicate release"));
                 }
                 if !record.yanked && version.pre.is_empty() {
-                    versions.push((version, record.pubtime));
+                    let label = version.to_string();
+                    versions.push(Published { version, label, stamp: record.pubtime });
                 }
             }
             if seen.is_empty() {
@@ -134,7 +199,33 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
                     licenses.insert(version.clone(), license);
                 }
                 if version.pre.is_empty() {
-                    versions.push((version, payload.time.remove(&key)));
+                    let label = version.to_string();
+                    let stamp = payload.time.remove(&key);
+                    versions.push(Published { version, label, stamp });
+                }
+            }
+        }
+        Ecosystem::NuGet => {
+            let mut seen = std::collections::BTreeSet::new();
+            for entry in registration_leaves(bytes, pages)? {
+                if !entry.id.eq_ignore_ascii_case(request.package().as_str()) {
+                    return Err(invalid(ecosystem, "release identity mismatch"));
+                }
+                let label =
+                    entry.version.split_once('+').map_or(entry.version.as_str(), |(core, _)| core);
+                let version = parse_version(ecosystem, label)?;
+                if !seen.insert(version.clone()) {
+                    return Err(invalid(ecosystem, "duplicate release"));
+                }
+                if let Some(license) = entry.license.filter(|license| !license.is_empty()) {
+                    licenses.insert(version.clone(), license);
+                }
+                if entry.listed != Some(false) && version.pre.is_empty() {
+                    versions.push(Published {
+                        label: label.to_owned(),
+                        version,
+                        stamp: entry.published,
+                    });
                 }
             }
         }
@@ -155,25 +246,27 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
         })
         .transpose()?;
     let mut within = None;
-    for (version, _) in &versions {
-        if request.constraint.matches(version)? && within.is_none_or(|current| version > current) {
-            within = Some(version);
+    for release in &versions {
+        if request.constraint.matches(&release.version)?
+            && within.is_none_or(|current: &Published| release.version > current.version)
+        {
+            within = Some(release);
         }
     }
-    let latest = versions.iter().max_by(|left, right| left.0.cmp(&right.0));
+    let latest = versions.iter().max_by(|left, right| left.version.cmp(&right.version));
     let mut release_days = BTreeMap::new();
-    for (version, stamp) in &versions {
-        if let Some(stamp) = stamp {
-            release_days.insert(version.to_string(), release_day(ecosystem, stamp)?);
+    for release in &versions {
+        if let Some(stamp) = &release.stamp {
+            release_days.insert(release.label.clone(), release_day(ecosystem, stamp)?);
         }
     }
     match latest {
-        Some((version, stamp)) => {
+        Some(Published { version, label, stamp }) => {
             let latest_release_day =
                 stamp.as_deref().map(|stamp| release_day(ecosystem, stamp)).transpose()?;
             Ok(ReleaseAvailability {
-                latest_stable_overall: Some(version.to_string()),
-                latest_within_constraint: within.map(ToString::to_string),
+                latest_stable_overall: Some(label.clone()),
+                latest_within_constraint: within.map(|release| release.label.clone()),
                 major_upgrade: version.major > installed.major
                     || (installed.major == INITIAL_SEMVER_COMPONENT
                         && version.major == installed.major
@@ -205,7 +298,7 @@ pub(super) fn parse_version(ecosystem: Ecosystem, value: &str) -> Result<semver:
     if value.len() > MAX_DEPENDENCY_VERSION_BYTES {
         return Err(invalid(ecosystem, "version exceeds bound"));
     }
-    semver::Version::parse(value).map_err(|_| invalid(ecosystem, "invalid release version"))
+    ecosystem.version(value).ok_or_else(|| invalid(ecosystem, "invalid release version"))
 }
 
 pub(super) fn over_limit(error: &Error) -> bool {

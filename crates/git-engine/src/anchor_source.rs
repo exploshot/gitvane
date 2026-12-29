@@ -452,6 +452,13 @@ impl RevisionBlobReader<'_> {
         &self,
         file_names: &BTreeSet<String>,
     ) -> Result<RevisionTreeListing, Error> {
+        self.list_blob_paths_matching(&|name| file_names.contains(name))
+    }
+
+    pub fn list_blob_paths_matching(
+        &self,
+        wanted: &dyn Fn(&str) -> bool,
+    ) -> Result<RevisionTreeListing, Error> {
         let mut matched_paths = Vec::new();
         let mut visited: usize = 0;
         let mut entries_budget_exceeded = false;
@@ -497,7 +504,7 @@ impl RevisionBlobReader<'_> {
                     return TreeWalkResult::Abort;
                 }
             };
-            if !file_names.contains(name) {
+            if !wanted(name) {
                 return TreeWalkResult::Ok;
             }
             let path = format!("{root}{name}");

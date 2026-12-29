@@ -3,7 +3,7 @@ use shared_errors::Result;
 use shared_types::dependency_insights::{
     AdvisoryRangeKind, AdvisoryVersionRange, Ecosystem, MAX_ADVISORY_AFFECTED_VERSIONS,
     MAX_ADVISORY_ALIASES, MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES,
-    MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_VERSION_BYTES, parse_advisory_version,
+    MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
 };
 
 use super::invalid;
@@ -128,10 +128,7 @@ pub(super) fn validate_record(name: &str, bytes: &[u8], ecosystem: Ecosystem) ->
         }
     }
     severity(name, record.severity)?;
-    let expected = match ecosystem {
-        Ecosystem::Npm => "npm",
-        Ecosystem::CratesIo => "crates.io",
-    };
+    let expected = ecosystem.osv_name();
     let mut matching = 0;
     for affected in record.affected {
         if affected.package.ecosystem != expected {
@@ -289,10 +286,7 @@ pub(super) fn rejected_packages(
     let Some(affected) = value.get("affected").and_then(serde_json::Value::as_array) else {
         return Vec::new();
     };
-    let expected = match ecosystem {
-        Ecosystem::Npm => "npm",
-        Ecosystem::CratesIo => "crates.io",
-    };
+    let expected = ecosystem.osv_name();
     let mut names = std::collections::BTreeSet::new();
     for item in affected {
         let Some(package) = item.get("package") else { continue };
@@ -328,10 +322,7 @@ pub(super) fn normalize_record(
     use shared_types::dependency_insights::{AdvisoryFinding, AdvisoryIdentifier, AdvisoryPackage};
     validate_record(name, bytes, ecosystem)?;
     let record: Record = serde_json::from_slice(bytes).map_err(|error| invalid(name, error))?;
-    let expected = match ecosystem {
-        Ecosystem::Npm => "npm",
-        Ecosystem::CratesIo => "crates.io",
-    };
+    let expected = ecosystem.osv_name();
     let package_count = record
         .affected
         .iter()
@@ -362,7 +353,7 @@ pub(super) fn normalize_record(
         let mut ranges = Vec::new();
         let mut fixed_versions = Vec::new();
         for range in affected.ranges.into_iter().flatten() {
-            for interval in normalized_ranges(name, range)? {
+            for interval in normalized_ranges(name, range, ecosystem)? {
                 if let Some(fixed) = &interval.fixed {
                     fixed_versions.push(fixed.clone());
                 }
@@ -442,7 +433,11 @@ fn select_severity(
     }
 }
 
-fn normalized_ranges(name: &str, range: Range) -> Result<Vec<AdvisoryVersionRange>> {
+fn normalized_ranges(
+    name: &str,
+    range: Range,
+    ecosystem: Ecosystem,
+) -> Result<Vec<AdvisoryVersionRange>> {
     let kind = match range.kind.as_str() {
         "SEMVER" => AdvisoryRangeKind::Semver,
         "ECOSYSTEM" => AdvisoryRangeKind::Ecosystem,
@@ -453,7 +448,7 @@ fn normalized_ranges(name: &str, range: Range) -> Result<Vec<AdvisoryVersionRang
     for mut event in range.events {
         if let Some(limit) = &mut event.limit {
             if limit.as_str() != OSV_UNBOUNDED_LIMIT {
-                *limit = parse_range_version(name, limit, kind)?.to_string();
+                *limit = parse_range_version(name, limit, kind, ecosystem)?.1;
                 text(name, limit, MAX_DEPENDENCY_VERSION_BYTES)?;
             }
             limits.push(event.limit);
@@ -469,8 +464,8 @@ fn normalized_ranges(name: &str, range: Range) -> Result<Vec<AdvisoryVersionRang
         let version = if all_versions {
             None
         } else {
-            let version = parse_range_version(name, raw, kind)?;
-            *raw = version.to_string();
+            let (version, stored) = parse_range_version(name, raw, kind, ecosystem)?;
+            *raw = stored;
             text(name, raw, MAX_DEPENDENCY_VERSION_BYTES)?;
             Some(version)
         };
@@ -535,6 +530,17 @@ fn normalized_ranges(name: &str, range: Range) -> Result<Vec<AdvisoryVersionRang
     Ok(bounded)
 }
 
-fn parse_range_version(name: &str, raw: &str, kind: AdvisoryRangeKind) -> Result<semver::Version> {
-    parse_advisory_version(raw, kind).map_err(|_| invalid(name, INVALID_RANGE_EVENTS))
+fn parse_range_version(
+    name: &str,
+    raw: &str,
+    kind: AdvisoryRangeKind,
+    ecosystem: Ecosystem,
+) -> Result<(semver::Version, String)> {
+    let version =
+        ecosystem.advisory_version(raw, kind).ok_or_else(|| invalid(name, INVALID_RANGE_EVENTS))?;
+    let stored = match ecosystem {
+        Ecosystem::Npm | Ecosystem::CratesIo => version.to_string(),
+        Ecosystem::NuGet => raw.to_owned(),
+    };
+    Ok((version, stored))
 }

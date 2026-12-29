@@ -81,7 +81,8 @@ fn smallest_bundle_first(ecosystems: &[Ecosystem]) -> Vec<Ecosystem> {
     let mut ordered = ecosystems.to_vec();
     ordered.sort_by_key(|ecosystem| match ecosystem {
         Ecosystem::CratesIo => 0,
-        Ecosystem::Npm => 1,
+        Ecosystem::NuGet => 1,
+        Ecosystem::Npm => 2,
     });
     ordered
 }

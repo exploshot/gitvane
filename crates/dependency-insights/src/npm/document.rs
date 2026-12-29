@@ -18,7 +18,7 @@ const NON_FINITE_NUMBER: &str = "non-finite number";
 const TOO_MANY_DOCUMENTS: &str = "YAML stream exceeds the document bound";
 
 #[derive(Clone, Copy)]
-pub(super) struct Document<'a> {
+pub(crate) struct Document<'a> {
     pub path: &'a str,
     pub lockfile: bool,
 }

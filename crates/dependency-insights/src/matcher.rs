@@ -142,7 +142,8 @@ pub fn match_insight(
     }
     validate_provenance(provenance)?;
     let resolved = input.resolved.as_ref().ok_or_else(|| invalid(INVALID_INPUT))?;
-    let version = parse_version(&resolved.version, AdvisoryRangeKind::Semver)?;
+    let version =
+        parse_version(input.identity.ecosystem, &resolved.version, AdvisoryRangeKind::Semver)?;
     let mut rejected = BTreeSet::new();
     for record in records {
         validate_finding(record)?;
@@ -186,7 +187,7 @@ pub fn clears_advisory(
     record: &AdvisoryFinding,
     version: &str,
 ) -> Result<bool> {
-    let version = parse_version(version, AdvisoryRangeKind::Semver)?;
+    let version = parse_version(ecosystem, version, AdvisoryRangeKind::Semver)?;
     Ok(!record_affects(ecosystem, record, &version)?)
 }
 
@@ -199,7 +200,7 @@ fn record_affects(
         return Err(invalid(INVALID_RANGE));
     }
     for fixed in &record.fixed_versions {
-        parse_version(fixed, AdvisoryRangeKind::Semver)?;
+        parse_version(ecosystem, fixed, AdvisoryRangeKind::Semver)?;
     }
     let mut affected = false;
     for exact in &record.affected_versions {
@@ -208,32 +209,34 @@ fn record_affects(
                 Some(canonical) => canonical,
                 None => exact.as_str(),
             },
-            Ecosystem::CratesIo => exact.as_str(),
+            Ecosystem::CratesIo | Ecosystem::NuGet => exact.as_str(),
         };
-        affected |=
-            parse_version(canonical, AdvisoryRangeKind::Ecosystem)?.cmp_precedence(version).is_eq();
+        affected |= parse_version(ecosystem, canonical, AdvisoryRangeKind::Ecosystem)?
+            .cmp_precedence(version)
+            .is_eq();
     }
     for range in &record.affected_ranges {
-        affected |= range_contains(range, version)?;
+        affected |= range_contains(ecosystem, range, version)?;
     }
     Ok(affected)
 }
 
-fn range_contains(range: &AdvisoryVersionRange, version: &Version) -> Result<bool> {
+fn range_contains(
+    ecosystem: Ecosystem,
+    range: &AdvisoryVersionRange,
+    version: &Version,
+) -> Result<bool> {
+    let parse = |raw: &str| parse_version(ecosystem, raw, range.kind);
     if range.fixed.is_some() && range.last_affected.is_some() {
         return Err(invalid(INVALID_RANGE));
     }
-    let introduced = if range.introduced == OSV_ALL_VERSIONS {
-        None
-    } else {
-        Some(parse_version(&range.introduced, range.kind)?)
-    };
-    let fixed = range.fixed.as_deref().map(|raw| parse_version(raw, range.kind)).transpose()?;
-    let last =
-        range.last_affected.as_deref().map(|raw| parse_version(raw, range.kind)).transpose()?;
+    let introduced =
+        if range.introduced == OSV_ALL_VERSIONS { None } else { Some(parse(&range.introduced)?) };
+    let fixed = range.fixed.as_deref().map(parse).transpose()?;
+    let last = range.last_affected.as_deref().map(parse).transpose()?;
     let limit = match range.limit.as_deref() {
         None | Some(OSV_UNBOUNDED_LIMIT) => None,
-        Some(value) => Some(parse_version(value, range.kind)?),
+        Some(value) => Some(parse(value)?),
     };
     if let Some(start) = &introduced {
         if fixed.as_ref().is_some_and(|end| start.cmp_precedence(end).is_gt())
@@ -354,9 +357,9 @@ fn text(value: &str, maximum: usize) -> Result<()> {
     Ok(())
 }
 
-fn parse_version(raw: &str, kind: AdvisoryRangeKind) -> Result<Version> {
+fn parse_version(ecosystem: Ecosystem, raw: &str, kind: AdvisoryRangeKind) -> Result<Version> {
     text(raw, MAX_DEPENDENCY_VERSION_BYTES)?;
-    parse_advisory_version(raw, kind).map_err(|_| invalid(INVALID_RANGE))
+    ecosystem.advisory_version(raw, kind).ok_or_else(|| invalid(INVALID_RANGE))
 }
 
 pub(crate) fn validate_finding(finding: &AdvisoryFinding) -> Result<()> {

@@ -1,8 +1,10 @@
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 
+use crate::package_versions::nuget_version;
+
 pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 5;
 pub const DEPENDENCY_RESOLVER_VERSION: u32 = 6;
-pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 2;
+pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 3;
 pub const DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES: u64 = 1_073_741_824;
 pub const MIN_ADVISORY_CORPUS_BYTES: u64 = 67_108_864;
 pub const MAX_ADVISORY_CORPUS_BYTES: u64 = 8_589_934_592;
@@ -41,29 +43,77 @@ pub const OSV_BULK_EXPORT_SOURCE_NAME: &str = "osvBulkExport";
 pub enum Ecosystem {
     Npm,
     CratesIo,
+    #[serde(rename = "nuget")]
+    NuGet,
 }
 
+pub const NUGET_PROJECT_SUFFIXES: [&str; 3] = [".csproj", ".fsproj", ".vbproj"];
+pub const NUGET_CENTRAL_FILE: &str = "Directory.Packages.props";
+
 pub const DEPENDENCY_ECOSYSTEMS: [Ecosystem; DEPENDENCY_ECOSYSTEM_COUNT] =
-    [Ecosystem::Npm, Ecosystem::CratesIo];
+    [Ecosystem::Npm, Ecosystem::CratesIo, Ecosystem::NuGet];
 
 impl Ecosystem {
     pub fn name(self) -> &'static str {
         match self {
             Self::Npm => "npm",
             Self::CratesIo => "cratesIo",
+            Self::NuGet => "nuget",
         }
     }
 
     pub fn enabled_by_default(self) -> bool {
         match self {
-            Self::Npm | Self::CratesIo => true,
+            Self::Npm | Self::CratesIo | Self::NuGet => true,
         }
     }
 
-    pub fn manifest_file_name(self) -> &'static str {
+    pub fn osv_name(self) -> &'static str {
         match self {
-            Self::Npm => "package.json",
-            Self::CratesIo => "Cargo.toml",
+            Self::Npm => "npm",
+            Self::CratesIo => "crates.io",
+            Self::NuGet => "NuGet",
+        }
+    }
+
+    pub fn is_manifest(self, file_name: &str) -> bool {
+        match self {
+            Self::Npm => file_name == "package.json",
+            Self::CratesIo => file_name == "Cargo.toml",
+            Self::NuGet => NUGET_PROJECT_SUFFIXES.iter().any(|suffix| file_name.ends_with(suffix)),
+        }
+    }
+
+    pub fn owns_file(self, file_name: &str) -> bool {
+        self.is_manifest(file_name) || (self == Self::NuGet && file_name == NUGET_CENTRAL_FILE)
+    }
+
+    pub fn rewrites_manifests(self) -> bool {
+        match self {
+            Self::Npm | Self::CratesIo => true,
+            Self::NuGet => false,
+        }
+    }
+
+    pub fn package_key(self, name: &str) -> String {
+        let lowercase = name.to_ascii_lowercase();
+        match self {
+            Self::Npm | Self::NuGet => lowercase,
+            Self::CratesIo => lowercase.replace('_', "-"),
+        }
+    }
+
+    pub fn version(self, raw: &str) -> Option<semver::Version> {
+        match self {
+            Self::Npm | Self::CratesIo => semver::Version::parse(raw).ok(),
+            Self::NuGet => nuget_version(raw),
+        }
+    }
+
+    pub fn advisory_version(self, raw: &str, kind: AdvisoryRangeKind) -> Option<semver::Version> {
+        match self {
+            Self::Npm | Self::CratesIo => parse_advisory_version(raw, kind).ok(),
+            Self::NuGet => nuget_version(raw),
         }
     }
 }

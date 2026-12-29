@@ -292,7 +292,10 @@ fn truncate(documents: &mut Documents) -> bool {
 
 fn pairable(removed: &[Versioned], added: &[Versioned]) -> bool {
     let semver = |sides: &[Versioned]| {
-        sides.iter().filter(|(_, version)| semver::Version::parse(version).is_ok()).count()
+        sides
+            .iter()
+            .filter(|(identity, version)| identity.ecosystem.version(version).is_some())
+            .count()
     };
     let uniform = |count: usize, sides: &[Versioned]| count == 0 || count == sides.len();
     let (before, after) = (semver(removed), semver(added));
@@ -304,7 +307,8 @@ fn unmatched<'a>(side: &[Versioned<'a>], other: &[Versioned<'a>]) -> Vec<Version
     let known: BTreeSet<&str> = other.iter().map(|(_, version)| *version).collect();
     let mut unmatched: Vec<_> =
         side.iter().copied().filter(|(_, version)| !known.contains(version)).collect();
-    unmatched.sort_by_cached_key(|(_, version)| (semver::Version::parse(version).ok(), *version));
+    unmatched
+        .sort_by_cached_key(|(identity, version)| (identity.ecosystem.version(version), *version));
     unmatched
 }
 

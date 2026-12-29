@@ -17,6 +17,7 @@ use shared_types::dependency_insights::{
     DependencyIdentity, DependencyInsightSettings, Ecosystem, MAX_DEPENDENCY_NAME_BYTES,
     MAX_DEPENDENCY_VERSION_BYTES, ReleaseAvailability, ReleaseState, TransmittablePackageName,
 };
+use shared_types::package_versions::NugetRange;
 
 pub struct ReleaseRequest {
     ecosystem: Ecosystem,
@@ -109,6 +110,7 @@ fn rejected(reason: DependencyInsightsRejection) -> Error {
 
 const MAX_CRATE_NAME_BYTES: usize = 64;
 const MAX_NPM_NAME_BYTES: usize = 214;
+const MAX_NUGET_NAME_BYTES: usize = 100;
 
 fn validate_package_name(ecosystem: Ecosystem, name: &str) -> Result<()> {
     let npm_component = |value: &str| {
@@ -121,6 +123,14 @@ fn validate_package_name(ecosystem: Ecosystem, name: &str) -> Result<()> {
             })
     };
     let valid = match ecosystem {
+        Ecosystem::NuGet => {
+            name.len() <= MAX_NUGET_NAME_BYTES
+                && !name.starts_with(['.', '-'])
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+                && !name.is_empty()
+        }
         Ecosystem::CratesIo => {
             name.len() <= MAX_CRATE_NAME_BYTES
                 && name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
@@ -153,6 +163,7 @@ enum ReleaseConstraint {
     Unsupported(Ecosystem),
     Cargo(semver::VersionReq),
     Npm(node_semver::Range),
+    NuGet(Option<NugetRange>),
 }
 
 impl ReleaseConstraint {
@@ -170,6 +181,7 @@ impl ReleaseConstraint {
             Ecosystem::Npm => node_semver::Range::parse(value)
                 .map(Self::Npm)
                 .map_err(|_| Error::Validation { reason: INVALID_RELEASE_CONSTRAINT.to_owned() }),
+            Ecosystem::NuGet => Ok(Self::NuGet(NugetRange::parse(value))),
         }
     }
 
@@ -179,6 +191,7 @@ impl ReleaseConstraint {
                 Err(payload::invalid(*ecosystem, INVALID_RELEASE_CONSTRAINT))
             }
             Self::Cargo(range) => Ok(range.matches(version)),
+            Self::NuGet(range) => Ok(range.as_ref().is_some_and(|range| range.matches(version))),
             Self::Npm(range) => {
                 let version = node_semver::Version::parse(version.to_string())
                     .map_err(|_| payload::invalid(Ecosystem::Npm, INVALID_NPM_VERSION))?;

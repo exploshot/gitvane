@@ -263,6 +263,7 @@ pub fn ecosystem_label(ecosystem: Ecosystem) -> &'static str {
     match ecosystem {
         Ecosystem::Npm => "npm",
         Ecosystem::CratesIo => "crates.io",
+        Ecosystem::NuGet => "NuGet",
     }
 }
 

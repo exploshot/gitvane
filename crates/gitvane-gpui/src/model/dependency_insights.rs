@@ -299,6 +299,7 @@ pub fn ecosystem_tag(ecosystem: Ecosystem) -> &'static str {
     match ecosystem {
         Ecosystem::Npm => copy::DEPENDENCY_ECOSYSTEM_NPM,
         Ecosystem::CratesIo => copy::DEPENDENCY_TAG_CARGO,
+        Ecosystem::NuGet => copy::DEPENDENCY_TAG_NUGET,
     }
 }
 
@@ -306,6 +307,7 @@ pub fn ecosystem_tone(ecosystem: Ecosystem) -> BadgeTone {
     match ecosystem {
         Ecosystem::Npm => BadgeTone::Teal,
         Ecosystem::CratesIo => BadgeTone::Warning,
+        Ecosystem::NuGet => BadgeTone::Info,
     }
 }
 
@@ -1063,7 +1065,10 @@ pub(super) struct NodeFacts {
 }
 
 fn explore_view(state: &InventoryState, node: &DependencyNode, facts: &NodeFacts) -> ExploreView {
-    let mut view = state.explore.view(matches!(node.relation, DependencyRelation::Direct));
+    let mut view = state.explore.view(
+        matches!(node.relation, DependencyRelation::Direct)
+            && node.identity.ecosystem.rewrites_manifests(),
+    );
     view.fix.wanted_offered =
         facts.declared.as_deref().zip(facts.wanted()).is_some_and(|(declared, wanted)| {
             Some(wanted) != facts.latest()

@@ -171,7 +171,7 @@ let
     subjectKeyIdentifier = hash
     [egress_leaf]
     basicConstraints = critical,CA:FALSE
-    keyUsage = critical,digitalSignature,keyEncipherment
+    keyUsage = critical,digitalSignature
     extendedKeyUsage = serverAuth
     subjectAltName = IP:127.0.0.1
     subjectKeyIdentifier = hash
@@ -512,11 +512,11 @@ let
     step runtime-directory
     ${busybox}/bin/mkdir -p /run/gitvane
     step egress-certificate
-    ${pkgs.openssl}/bin/openssl req -x509 -newkey rsa:2048 -sha256 -nodes -batch \
+    ${pkgs.openssl}/bin/openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -sha256 -nodes -batch \
       -config ${egressCertificateConfig} -extensions egress_ca \
       -keyout /run/gitvane/egress-ca-key.pem -out /run/gitvane/egress-ca.pem \
       -days 36500 -subj /CN=gitvane-egress-ca >/dev/null
-    ${pkgs.openssl}/bin/openssl req -x509 -newkey rsa:2048 -sha256 -nodes -batch \
+    ${pkgs.openssl}/bin/openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -sha256 -nodes -batch \
       -config ${egressCertificateConfig} -extensions egress_leaf \
       -CA /run/gitvane/egress-ca.pem -CAkey /run/gitvane/egress-ca-key.pem \
       -keyout /run/gitvane/egress-key.pem -out /run/gitvane/egress-cert.pem \

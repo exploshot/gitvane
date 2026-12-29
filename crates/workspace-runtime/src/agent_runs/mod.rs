@@ -879,9 +879,10 @@ fn launch_error_transition(error: &Error) -> RunTransition {
             RunTransition::Failed(RunFailure::ForkConfirmationRequired)
         }
         Error::StoreHeldByOtherVersion { .. }
-        | Error::AgentRun { reason: AgentRunError::AntigravityGuestOutdated } => {
-            RunTransition::Failed(RunFailure::Validation { reason: error.to_string() })
-        }
+        | Error::AgentRun {
+            reason:
+                AgentRunError::AntigravityGuestOutdated | AgentRunError::AntigravityTermsUnconfirmed,
+        } => RunTransition::Failed(RunFailure::Validation { reason: error.to_string() }),
         _ => RunTransition::Failed(RunFailure::RunnerLost),
     }
 }

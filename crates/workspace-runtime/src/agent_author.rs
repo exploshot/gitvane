@@ -38,6 +38,7 @@ const AUTHOR_COMMIT_PREFIX: &str = "chore: ";
 const AUTHOR_COMMIT_FALLBACK: &str = "agent changes";
 const MAX_AUTHOR_COMMIT_SUBJECT_CHARS: usize = 72;
 pub const AUTHOR_FILE_INSTRUCTION: &str = "The files of this repository are under /worktree. Edit them there directly. No commands are available; GitVane commits your changes.";
+pub const REVIEW_FILE_INSTRUCTION: &str = "The files of this repository are under /worktree. You can read, list and search them there. No commands are available.";
 pub const AUTHOR_COMMIT_INSTRUCTION: &str =
     "Commit the completed change in this isolated worktree.";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
@@ -286,21 +287,28 @@ pub fn author_run_request(
     let task_ref = author_task_ref(head, brief.title.trim())?;
     let task = instructions.to_owned();
     let mut request = run_request(services, repository, RunKind::Author, task_ref, task, brief)?;
-    close_author_instructions(&mut request, instructions)?;
+    close_run_instructions(&mut request, instructions)?;
     Ok(request)
 }
 
-pub(crate) fn close_author_instructions(
+pub(crate) fn close_run_instructions(
     request: &mut AgentRunRequest,
     instructions: &str,
 ) -> Result<()> {
-    let edits_without_commands = writes_in_guest(request.kind, request.required_isolation)
-        && matches!(
-            request.input.selected_cli(),
-            Some(AgentCli::ClaudeCode | AgentCli::Antigravity)
-        );
-    let closing =
-        if edits_without_commands { AUTHOR_FILE_INSTRUCTION } else { AUTHOR_COMMIT_INSTRUCTION };
+    let closing = match (
+        guest_file_tools(request.kind, request.required_isolation),
+        request.input.selected_cli(),
+    ) {
+        (
+            agents::CliFileTools::CheckoutEdits,
+            Some(AgentCli::ClaudeCode | AgentCli::Antigravity),
+        ) => AUTHOR_FILE_INSTRUCTION,
+        (agents::CliFileTools::CheckoutReads, Some(AgentCli::Antigravity)) => {
+            REVIEW_FILE_INSTRUCTION
+        }
+        _ if request.kind == RunKind::Author => AUTHOR_COMMIT_INSTRUCTION,
+        _ => return Ok(()),
+    };
     let task = BoundedText::new(format!("{instructions}\n\n{closing}"))?;
     request.input = request.input.clone().with_instructions(task);
     Ok(())
@@ -442,7 +450,10 @@ pub async fn review_run_request(
     let (base, head) = resolve_review_range(session, repository, current_head, target).await?;
     let task_ref = format!("{REVIEW_TARGET_PREFIX}{base}:{head}");
     let task = format!("{instructions}\n\n{REVIEW_TARGET_INSTRUCTION} {base}..{head}");
-    run_request(services, repository, RunKind::Reviewer, task_ref, task, brief)
+    let mut request =
+        run_request(services, repository, RunKind::Reviewer, task_ref, task.clone(), brief)?;
+    close_run_instructions(&mut request, &task)?;
+    Ok(request)
 }
 
 fn parse_new_author(id: Option<LocalPullRequestId>, body: &str) -> Result<AuthorTask> {

@@ -28,7 +28,7 @@ use tokio::sync::watch;
 
 use crate::agent_author::{
     AuthorArtifact as RuntimeAuthorArtifact, AuthorArtifactUnavailableReason, author_delivery,
-    close_author_instructions,
+    close_run_instructions,
 };
 use crate::agent_deliveries::record_delivery;
 use crate::agent_runs::{
@@ -788,9 +788,7 @@ impl LiveFlowRunner {
             )?,
             input,
         )?;
-        if kind == RunKind::Author {
-            close_author_instructions(&mut request, &prompt)?;
-        }
+        close_run_instructions(&mut request, &prompt)?;
         Ok(request)
     }
 

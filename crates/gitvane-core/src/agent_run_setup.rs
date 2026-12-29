@@ -240,6 +240,13 @@ pub async fn selected_cli_profile_from_store(
     let (registry, _) = store
         .load_configured_account_registry_revision()
         .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })?;
+    let antigravity = registry
+        .accounts()
+        .iter()
+        .any(|profile| &profile.id == account_id && profile.tool == AccountToolKind::Antigravity);
+    if antigravity && !crate::antigravity::terms_confirmed(store)? {
+        return Err(Error::AgentRun { reason: AgentRunError::AntigravityTermsUnconfirmed });
+    }
     selected_cli_profile_for_account(&registry, app_data_dir, account_id, transport).await
 }
 

@@ -354,6 +354,7 @@ fn needs_setup(error: &Error) -> bool {
                     | AgentRunError::PoolCooling
                     | AgentRunError::PoolNoAccounts
                     | AgentRunError::AntigravityGuestOutdated
+                    | AgentRunError::AntigravityTermsUnconfirmed
                     | AgentRunError::AccountCredentialUnavailable
                     | AgentRunError::SubscriptionRefreshFailed
                     | AgentRunError::IsolationUnavailable { .. }

@@ -16,7 +16,6 @@ require (
     golang.org/x/net v0.17.0 // indirect
     github.com/forked/old v1.0.0
     github.com/vendored/code v1.0.0
-    github.com/secret/tool v1.0.0
     git.example.internal/team/core v1.0.0
 )
 replace github.com/forked/old v1.0.0 => github.com/forked/new v1.0.1
@@ -27,7 +26,7 @@ exclude golang.org/x/net v0.1.0
 fn documents() -> BTreeMap<String, Vec<u8>> {
     [
         ("go.work", "go 1.22\nuse (\n    ./app\n    ./lib\n)\n"),
-        ("go.env", "GOPRIVATE=github.com/secret/*\n"),
+        ("testdata/go.mod", "module github.com/google/uuid\n"),
         ("app/go.mod", MODULE),
         ("lib/go.mod", "module github.com/acme/lib\n"),
     ]
@@ -37,7 +36,7 @@ fn documents() -> BTreeMap<String, Vec<u8>> {
 }
 
 #[test]
-fn module_workspace_and_settings_files_are_read_together() {
+fn module_and_workspace_files_are_read_together() {
     let read = inventory_with_direct(documents(), &[Ecosystem::Go], "rev").expect("inventory");
     assert!(read.notices.is_empty(), "{:?}", read.notices);
     let rows: Vec<_> = read
@@ -58,7 +57,6 @@ fn module_workspace_and_settings_files_are_read_together() {
             ("golang.org/x/net", public, Some("v0.17.0")),
             ("github.com/forked/new", public, Some("v1.0.1")),
             ("github.com/vendored/code", PackageSource::Path, None),
-            ("github.com/secret/tool", private, None),
             ("git.example.internal/team/core", private, None),
         ]
     );

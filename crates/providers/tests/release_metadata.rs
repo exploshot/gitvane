@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use providers::release::{ReleaseFuture, ReleaseRequest, ReleaseTransport, lookup_release};
+use providers::release::{GoEnv, ReleaseFuture, ReleaseRequest, ReleaseTransport, lookup_release};
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::dependency_insights::{
     DependencyIdentity, DependencyInsightSettings, Ecosystem, ReleaseAvailability,
@@ -106,6 +106,41 @@ async fn private_and_git_source_packages_are_never_transmitted() {
         assert_eq!(*ecosystem, identity.ecosystem);
         assert_eq!(*name, identity.name);
     }
+    let directory = tempfile::tempdir().expect("go settings");
+    let file = directory.path().join("env");
+    std::fs::write(&file, "GOPRIVATE=github.com/acme/*\n").expect("env file");
+    let module = DependencyIdentity {
+        ecosystem: Ecosystem::Go,
+        name: "github.com/acme/core".to_owned(),
+        ..public[0].clone()
+    };
+    let read = |values: &[(&str, &str)]| {
+        GoEnv::read(|key| {
+            values.iter().find(|(name, _)| *name == key).map(|(_, value)| (*value).to_owned())
+        })
+    };
+    let named = file.to_string_lossy().into_owned();
+    let folder = directory.path().to_string_lossy().into_owned();
+    let cases = [
+        (vec![], false),
+        (vec![("GOENV", named.as_str())], true),
+        (vec![("GOENV", named.as_str()), ("GOPRIVATE", "example.org")], false),
+        (vec![("GOENV", folder.as_str())], true),
+        (vec![("GOPROXY", "off")], true),
+        (vec![("GOPROXY", "direct")], true),
+        (vec![("GOPROXY", "https://proxy.golang.org,direct")], false),
+    ];
+    assert_eq!(cases.len(), 7);
+    for (values, withheld) in cases {
+        assert_eq!(read(&values).withholds(&module.name), withheld, "{values:?}");
+    }
+    let mut http = FakeHttp::response(StatusCode::OK, b"", HeaderMap::new(), None);
+    http.go = read(&[("GOENV", named.as_str())]);
+    let transport = RegistryReleaseTransport::new(http.clone());
+    let refused =
+        lookup_release(&settings, &module, "v1.0.0", Some("v1.0.0"), false, &transport).await;
+    assert!(refused.is_err());
+    assert_eq!(http.requests.lock().expect("requests").len(), NO_REQUESTS);
 }
 
 use providers::release::{
@@ -124,6 +159,7 @@ struct FakeHttp {
     requests: Arc<Mutex<Vec<(Url, HeaderMap)>>>,
     crates_schedule: Arc<tokio::sync::Mutex<Option<tokio::time::Instant>>>,
     npm_schedule: Arc<tokio::sync::Mutex<Option<tokio::time::Instant>>>,
+    go: GoEnv,
 }
 
 struct FakeBody(VecDeque<Vec<u8>>);
@@ -146,18 +182,25 @@ impl FakeHttp {
             requests: Arc::new(Mutex::new(Vec::new())),
             crates_schedule: Arc::new(tokio::sync::Mutex::new(None)),
             npm_schedule: Arc::new(tokio::sync::Mutex::new(None)),
+            go: GoEnv::default(),
         }
     }
 }
 
 impl ReleaseHttp for FakeHttp {
+    fn go_env(&self) -> Option<&GoEnv> {
+        Some(&self.go)
+    }
+
     fn request_schedule(
         &self,
         ecosystem: Ecosystem,
     ) -> &tokio::sync::Mutex<Option<tokio::time::Instant>> {
         match ecosystem {
             Ecosystem::CratesIo => &self.crates_schedule,
-            Ecosystem::Npm | Ecosystem::NuGet | Ecosystem::PyPi => &self.npm_schedule,
+            Ecosystem::Npm | Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Go => {
+                &self.npm_schedule
+            }
         }
     }
 
@@ -510,7 +553,7 @@ fn release_fixture(ecosystem: Ecosystem) -> (DependencyIdentity, Vec<u8>) {
             assert!(releases.len() >= MIN_RELEASE_CANDIDATES);
             crate_index(&identity.name, &releases)
         }
-        Ecosystem::NuGet | Ecosystem::PyPi => panic!("no release fixture"),
+        Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Go => panic!("no release fixture"),
     };
     (identity, payload)
 }
@@ -584,7 +627,7 @@ async fn pre_one_breaking_upgrades_are_flagged_for_both_ecosystems() {
                     .expect("payload")
                 }
                 Ecosystem::CratesIo => crate_index(&identity.name, &[(latest, false)]),
-                Ecosystem::NuGet | Ecosystem::PyPi => panic!("no release fixture"),
+                Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Go => panic!("no release fixture"),
             };
             let http = FakeHttp::response(StatusCode::OK, &bytes, HeaderMap::new(), None);
             let result = lookup_release(

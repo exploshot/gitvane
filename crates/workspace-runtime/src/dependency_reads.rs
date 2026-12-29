@@ -24,6 +24,7 @@ use shared_types::{
     DependencyNotice, DependencyOrigin, DependencyOriginOutcome, DependencyPath,
     DependencyReadLimit, DependencyRelation, DependencyRevision, DependencyTreeView,
     DependencyUnavailable, DependencyUsage, DependencyUsageQuery, DependencyUsageReport, Ecosystem,
+    PackageSource,
 };
 use store::engine::Engine;
 
@@ -38,6 +39,8 @@ const USAGE_LINE_INVALID: &str = "usage line number does not fit";
 const LIMIT_INVALID: &str = "dependency read limit does not fit in u64";
 const BUMP_PLAN_DIVERGES: &str = "the plan differs from the one derived from the current manifest";
 const LOCKFILE_NAME_COUNT: usize = 7;
+const GO_SOURCES: [PackageSource; 3] =
+    [PackageSource::Registry, PackageSource::PrivateRegistry, PackageSource::Path];
 const CLOCK_BEFORE_EPOCH: &str = "system clock is before the unix epoch";
 const ORIGIN_TIMESTAMP_INVALID: &str = "dependency origin commit time is negative";
 const DEPENDENCY_INDEX_CAPACITY: usize = 4;
@@ -955,7 +958,13 @@ fn parsed(kind: Kind, documents: Documents, sha: &str, ecosystem: Ecosystem) -> 
 
 fn seen(sighting: &Sighting, identity: &DependencyIdentity) -> Option<bool> {
     let (identities, conclusive) = sighting.as_deref()?;
-    let found = identities.contains(identity);
+    let found = if identity.ecosystem == Ecosystem::Go {
+        GO_SOURCES
+            .into_iter()
+            .any(|source| identities.contains(&DependencyIdentity { source, ..identity.clone() }))
+    } else {
+        identities.contains(identity)
+    };
     (found || *conclusive).then_some(found)
 }
 

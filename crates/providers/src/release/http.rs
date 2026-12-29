@@ -7,11 +7,11 @@ use flate2::read::GzDecoder;
 use reqwest::header::{ACCEPT, CONTENT_ENCODING, HeaderMap, HeaderValue, RETRY_AFTER, USER_AGENT};
 use reqwest::{StatusCode, Url};
 use shared_errors::{DependencyInsightsRejection, Result};
-use shared_types::dependency_insights::Ecosystem;
+use shared_types::dependency_insights::{DependencyIdentity, Ecosystem};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
-use super::{ReleaseFuture, ReleaseRequest, ReleaseTransport, rejected};
+use super::{GoEnv, ReleaseFuture, ReleaseRequest, ReleaseTransport, rejected};
 use crate::retry_after::{ParsedRetryAfter, parse_retry_after};
 
 const NPM_REGISTRY_ORIGIN: &str = "https://registry.npmjs.org";
@@ -77,6 +77,9 @@ impl ReleaseHttpRequest {
 pub trait ReleaseHttp: Send + Sync {
     fn get(&self, request: ReleaseHttpRequest) -> ReleaseHttpFuture<'_, ReleaseResponse>;
     fn request_schedule(&self, ecosystem: Ecosystem) -> &Mutex<Option<Instant>>;
+    fn go_env(&self) -> Option<&GoEnv> {
+        None
+    }
 }
 
 pub struct RegistryReleaseTransport<H> {
@@ -199,6 +202,11 @@ fn inflate(ecosystem: Ecosystem, bytes: &[u8]) -> Result<Vec<u8>> {
 }
 
 impl<H: ReleaseHttp> ReleaseTransport for RegistryReleaseTransport<H> {
+    fn withholds(&self, identity: &DependencyIdentity) -> bool {
+        identity.ecosystem == Ecosystem::Go
+            && self.http.go_env().is_some_and(|go| go.withholds(&identity.name))
+    }
+
     fn lookup(&self, mut request: ReleaseRequest) -> ReleaseFuture<'_> {
         Box::pin(async move {
             let ecosystem = request.ecosystem();
@@ -224,6 +232,7 @@ impl<H: ReleaseHttp> ReleaseTransport for RegistryReleaseTransport<H> {
 
 pub struct ReqwestReleaseHttp {
     client: reqwest::Client,
+    go: GoEnv,
 }
 
 impl ReqwestReleaseHttp {
@@ -242,7 +251,7 @@ impl ReqwestReleaseHttp {
             .user_agent(RELEASE_USER_AGENT)
             .build()
             .map_err(|_| failed(Ecosystem::CratesIo, "cannot construct registry HTTPS client"))?;
-        Ok(Self { client })
+        Ok(Self { client, go: GoEnv::from_process() })
     }
 }
 
@@ -264,6 +273,10 @@ impl ReleaseBody for ResponseBody {
 }
 
 impl ReleaseHttp for ReqwestReleaseHttp {
+    fn go_env(&self) -> Option<&GoEnv> {
+        Some(&self.go)
+    }
+
     fn request_schedule(&self, ecosystem: Ecosystem) -> &Mutex<Option<Instant>> {
         match ecosystem {
             Ecosystem::CratesIo => &NEXT_CRATES_REQUEST,

@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use regex::Regex;
 use shared_errors::{Error, Result};
 use shared_types::dependency_insights::*;
 
@@ -8,12 +7,6 @@ use crate::inventory::{LockGraph, add_pinned};
 use crate::python::include_target;
 use crate::revision::{check_declaration, declared_row, directory, invalid_at, resolved_row, text};
 
-pub(crate) const SETTINGS: [&str; 5] = ["go.env", ".env", ".envrc", "Makefile", "Dockerfile"];
-const PATTERN_KEYS: [&str; 3] = ["GOPRIVATE", "GONOPROXY", "GONOSUMDB"];
-const PROXY_KEY: &str = "GOPROXY";
-const PUBLIC_PROXY: &str = "https://proxy.golang.org";
-const PROXY_FALLBACKS: [&str; 2] = ["direct", "off"];
-const UNREADABLE_VALUES: [char; 4] = ['$', '(', '[', '\\'];
 const PRIVATE_SUFFIXES: [&str; 11] = [
     "arpa",
     "corp",
@@ -144,33 +137,6 @@ fn parse(path: &str, source: &str) -> Result<GoFile> {
     Ok(file)
 }
 
-fn assigned<'a>(line: &'a str, key: &'a str) -> impl Iterator<Item = &'a str> {
-    let word = |next: char| next.is_ascii_alphanumeric() || next == '_';
-    line.match_indices(key).filter_map(move |(at, _)| {
-        let (before, rest) = (&line[..at], &line[at + key.len()..]);
-        if before.ends_with(|last: char| word(last) || matches!(last, '$' | '{' | '('))
-            || rest.starts_with(word)
-        {
-            return None;
-        }
-        rest.trim_start_matches([' ', '\t', ':', '?', '+', '=', '"', '\''])
-            .split(|next: char| next.is_whitespace() || matches!(next, '"' | '\'' | ';'))
-            .next()
-            .filter(|value| !value.is_empty())
-    })
-}
-
-fn public_proxy(value: &str) -> bool {
-    let entries = || {
-        value
-            .split([',', '|'])
-            .map(|entry| entry.trim_end_matches('/'))
-            .filter(|entry| !entry.is_empty())
-    };
-    entries().any(|entry| entry == PUBLIC_PROXY)
-        && entries().all(|entry| entry == PUBLIC_PROXY || PROXY_FALLBACKS.contains(&entry))
-}
-
 fn public_host(name: &str) -> bool {
     let host = name.split('/').take(1).collect::<String>().to_ascii_lowercase();
     match host.split('.').collect::<Vec<_>>().as_slice() {
@@ -184,12 +150,25 @@ fn public_host(name: &str) -> bool {
     }
 }
 
+fn replacements(file: &GoFile) -> BTreeMap<(&str, Option<&str>), &Target> {
+    file.replacements
+        .iter()
+        .map(|replaced| ((replaced.name.as_str(), replaced.version.as_deref()), &replaced.target))
+        .collect()
+}
+
+fn ignored_by_go(path: &str) -> bool {
+    path.rsplit('/')
+        .skip(1)
+        .any(|part| part == "testdata" || part == "vendor" || part.starts_with(['.', '_']))
+}
+
 #[derive(Default)]
 pub(crate) struct GoFiles<'a> {
     parsed: BTreeMap<&'a str, GoFile>,
     failed: BTreeMap<&'a str, Error>,
     local: BTreeSet<String>,
-    private: Vec<Regex>,
+    workspaces: Vec<(&'a str, BTreeSet<String>)>,
     closed: bool,
 }
 
@@ -198,72 +177,43 @@ impl<'a> GoFiles<'a> {
         let mut files = Self::default();
         for (path, bytes) in documents {
             let name = path.rsplit('/').next();
-            if name.is_some_and(|name| SETTINGS.contains(&name)) {
-                files.settings(&String::from_utf8_lossy(bytes));
-            } else if name == Some(GO_MANIFEST) || name == Some(GO_WORK_FILE) {
-                match text(path, bytes).and_then(|source| parse(path, source)) {
-                    Ok(file) => {
-                        files.local.extend(file.module.clone());
-                        files.parsed.insert(path, file);
-                    }
-                    Err(error) => {
-                        files.closed |= name == Some(GO_WORK_FILE);
-                        files.failed.insert(path, error);
-                    }
+            if name != Some(GO_MANIFEST) && name != Some(GO_WORK_FILE) {
+                continue;
+            }
+            match text(path, bytes).and_then(|source| parse(path, source)) {
+                Ok(file) => {
+                    files.local.extend(file.module.clone().filter(|_| !ignored_by_go(path)));
+                    files.parsed.insert(path, file);
+                }
+                Err(error) => {
+                    files.closed |= name == Some(GO_WORK_FILE);
+                    files.failed.insert(path, error);
                 }
             }
         }
-        let unread = files.parsed.iter().any(|(path, file)| {
-            file.uses.iter().any(|used| {
-                include_target(path, &format!("{used}/{GO_MANIFEST}"))
-                    .is_none_or(|module| !documents.contains_key(&module))
-            })
-        });
-        files.closed |= unread;
+        for (path, file) in files.parsed.iter().filter(|(_, file)| !file.uses.is_empty()) {
+            let mut members = BTreeSet::new();
+            for used in &file.uses {
+                match include_target(path, &format!("{used}/{GO_MANIFEST}")) {
+                    Some(member) if documents.contains_key(&member) => {
+                        members.insert(member);
+                    }
+                    _ => files.closed = true,
+                }
+            }
+            files.workspaces.push((*path, members));
+        }
         files
-    }
-
-    fn settings(&mut self, source: &str) {
-        for line in source.lines().filter(|line| !line.trim_start().starts_with('#')) {
-            self.closed |= assigned(line, PROXY_KEY).any(|value| !public_proxy(value));
-            for value in PATTERN_KEYS.into_iter().flat_map(|key| assigned(line, key)) {
-                self.closed |= value.ends_with(',') || value.contains(UNREADABLE_VALUES);
-                for pattern in value.split(',').filter(|pattern| !pattern.is_empty()) {
-                    let glob = regex::escape(pattern.trim_end_matches('/'))
-                        .replace(r"\*", "[^/]*")
-                        .replace(r"\?", "[^/]");
-                    match Regex::new(&format!("^{glob}(?:/|$)")) {
-                        Ok(pattern) => self.private.push(pattern),
-                        Err(_) => self.closed = true,
-                    }
-                }
-            }
-        }
     }
 
     fn source(&self, name: &str) -> PackageSource {
         if self.local.contains(name) {
             PackageSource::Path
-        } else if self.closed
-            || !public_host(name)
-            || self.private.iter().any(|pattern| pattern.is_match(name))
-        {
+        } else if self.closed || !public_host(name) {
             PackageSource::PrivateRegistry
         } else {
             PackageSource::Registry
         }
-    }
-
-    fn workspaces(&self, manifest: &str) -> impl Iterator<Item = &GoFile> {
-        self.parsed
-            .iter()
-            .filter(move |(path, file)| {
-                file.uses.iter().any(|used| {
-                    include_target(path, &format!("{used}/{GO_MANIFEST}"))
-                        .is_some_and(|module| module == manifest)
-                })
-            })
-            .map(|(_, file)| file)
     }
 
     pub(crate) fn rows(
@@ -277,21 +227,24 @@ impl<'a> GoFiles<'a> {
         if path.rsplit('/').next() != Some(GO_MANIFEST) {
             return None;
         }
+        let layers: Vec<_> = self
+            .workspaces
+            .iter()
+            .filter(|(_, members)| members.contains(path))
+            .filter_map(|(work, _)| self.parsed.get(work))
+            .chain([file])
+            .map(replacements)
+            .collect();
         let mut graph = LockGraph::new();
         let rows = file
             .requirements
             .iter()
             .map(|requirement| {
-                let replaced = self.workspaces(path).chain([file]).find_map(|file| {
-                    let found = |version: Option<&str>| {
-                        file.replacements.iter().find(|replacement| {
-                            replacement.name == requirement.name
-                                && replacement.version.as_deref() == version
-                        })
-                    };
-                    found(Some(&requirement.version)).or_else(|| found(None))
+                let (module, required) = (requirement.name.as_str(), requirement.version.as_str());
+                let replaced = layers.iter().find_map(|layer| {
+                    layer.get(&(module, Some(required))).or_else(|| layer.get(&(module, None)))
                 });
-                let (name, version, source) = match replaced.map(|replaced| &replaced.target) {
+                let (name, version, source) = match replaced {
                     Some(Target::Directory) => {
                         (&requirement.name, &requirement.version, PackageSource::Path)
                     }

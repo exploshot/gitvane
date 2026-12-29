@@ -1,10 +1,10 @@
 use dependency_insights::revision::document_limit;
 use shared_types::{
-    DEPENDENCY_ECOSYSTEMS, DependencyIdentity, DependencyInventoryOutcome, DependencyReadLimit,
-    DependencyRevision, DependencyUsageQuery, Ecosystem,
+    DEPENDENCY_ECOSYSTEMS, DependencyIdentity, DependencyInventoryOutcome, DependencyOriginOutcome,
+    DependencyReadLimit, DependencyRevision, DependencyUsageQuery, Ecosystem,
 };
 use workspace_runtime::dependency_reads::{
-    DependencyIndex, read_inventory, read_locations, read_usages,
+    DependencyIndex, read_inventory, read_locations, read_origin, read_usages,
 };
 
 const MANIFEST: &str = "[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\nserde = \"1\"\nlog = \"0.4\"\n";
@@ -205,4 +205,25 @@ fn dotnet_files_leave_the_other_ecosystems_their_own_file_limit() {
     };
     assert_eq!(read(&DEPENDENCY_ECOSYSTEMS), (2, Some(DependencyReadLimit::PackageListing)));
     assert_eq!(read(&[Ecosystem::CratesIo]), (2, None));
+    let required = "module github.com/acme/app\nrequire github.com/google/uuid v1.6.0\n";
+    for (file, text) in [
+        ("go.work", "use (\n./app\n./lib\n)\n"),
+        ("app/go.mod", required),
+        ("lib/go.mod", "module github.com/acme/lib\n"),
+    ] {
+        let target = root.path().join(file);
+        std::fs::create_dir_all(target.parent().expect("parent")).expect("directory");
+        std::fs::write(target, text).expect("go file");
+    }
+    git_fixtures::stage_all(&repo);
+    let parent = repo.head().expect("head").peel_to_commit().expect("commit").id();
+    git_fixtures::commit_staged_to(&repo, Some("HEAD"), &[parent], "go", &signature);
+    let index = DependencyIndex::default();
+    let identity = ready(&path, &revision, &index)
+        .into_iter()
+        .find(|identity| identity.ecosystem == Ecosystem::Go)
+        .expect("go row");
+    let origin =
+        read_origin(&path, &revision, "app/go.mod", &identity, &index, &|| Ok(())).expect("origin");
+    assert!(matches!(origin, DependencyOriginOutcome::Found(_)), "{origin:?}");
 }

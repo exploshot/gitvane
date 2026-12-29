@@ -50,9 +50,8 @@ pub const LIST_ROW_LIMIT: usize = 256;
 const LIST_FINDINGS_PER_ROW: usize = 16;
 const RELEASE_INCIDENT_SCOPE: &str = "registry";
 const NO_STABLE_RELEASE: &str = "some dependencies have no stable release";
-pub const DEPENDENCY_SOURCE_FILES: [&str; 17] = [
+pub const DEPENDENCY_SOURCE_FILES: [&str; 16] = [
     GO_WORK_FILE,
-    "go.env",
     PYTHON_PROJECT_FILE,
     "uv.lock",
     "poetry.lock",
@@ -1397,6 +1396,9 @@ where
     let candidates: Vec<_> = candidates
         .into_iter()
         .filter(|(row, _)| {
+            if network.is_some_and(|transport| transport.withholds(&row.identity)) {
+                return false;
+            }
             let key = release_cache_key(row);
             admitted_keys.contains(&key)
                 || (admitted_keys.len() < MAX_ONLINE_SCAN_ROWS && admitted_keys.insert(key))

@@ -24,7 +24,7 @@ pub use registry::{
 
 pub const MANIFEST_NAMES: [&str; 5] =
     ["Cargo.toml", "package.json", PYTHON_PROJECT_FILE, "requirements.txt", GO_MANIFEST];
-pub const RELATED_NAMES: [&str; 25] = [
+pub const RELATED_NAMES: [&str; 20] = [
     "Cargo.lock",
     "package-lock.json",
     "npm-shrinkwrap.json",
@@ -45,11 +45,6 @@ pub const RELATED_NAMES: [&str; 25] = [
     "config",
     "config.toml",
     GO_WORK_FILE,
-    go::SETTINGS[0],
-    go::SETTINGS[1],
-    go::SETTINGS[2],
-    go::SETTINGS[3],
-    go::SETTINGS[4],
 ];
 const MAX_DOCUMENTS_PER_ECOSYSTEM: usize = 64;
 const MAX_PACKAGE_DOCUMENTS: usize = 512;
@@ -95,7 +90,7 @@ pub fn is_document_of(ecosystem: Ecosystem, file_name: &str) -> bool {
             Ecosystem::PyPi => {
                 python::CONFIGS.contains(&file_name) || python::LOCKS.contains(&file_name)
             }
-            Ecosystem::Go => go::SETTINGS.contains(&file_name),
+            Ecosystem::Go => false,
         }
 }
 

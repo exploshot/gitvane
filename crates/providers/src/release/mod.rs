@@ -1,6 +1,8 @@
+mod go_env;
 mod http;
 mod payload;
 
+pub use go_env::GoEnv;
 pub use http::{
     MAX_RELEASE_RESPONSE_BYTES, RELEASE_USER_AGENT, RegistryReleaseTransport, ReleaseBody,
     ReleaseHttp, ReleaseHttpFuture, ReleaseHttpRequest, ReleaseResponse, ReqwestReleaseHttp,
@@ -80,6 +82,10 @@ pub type ReleaseFuture<'a> = Pin<Box<dyn Future<Output = Result<ReleaseAvailabil
 
 pub trait ReleaseTransport: Send + Sync {
     fn lookup(&self, request: ReleaseRequest) -> ReleaseFuture<'_>;
+
+    fn withholds(&self, _identity: &DependencyIdentity) -> bool {
+        false
+    }
 }
 
 pub async fn lookup_release(
@@ -92,6 +98,11 @@ pub async fn lookup_release(
 ) -> Result<ReleaseAvailability> {
     let mut request = ReleaseRequest::authorized(settings, identity, constraint, installed)?;
     request.include_release_times = include_release_times;
+    if transport.withholds(identity) {
+        return Err(rejected(DependencyInsightsRejection::PrivateSourceNotTransmittable {
+            package_source: WITHHELD_BY_GO_SETTINGS.to_owned(),
+        }));
+    }
     if matches!(request.constraint, ReleaseConstraint::Unsupported(_)) {
         return Ok(ReleaseAvailability {
             state: ReleaseState::Unsupported,
@@ -108,6 +119,7 @@ fn rejected(reason: DependencyInsightsRejection) -> Error {
     Error::DependencyInsights { reason }
 }
 
+const WITHHELD_BY_GO_SETTINGS: &str = "goSettings";
 const MAX_CRATE_NAME_BYTES: usize = 64;
 const MAX_NPM_NAME_BYTES: usize = 214;
 const MAX_NUGET_NAME_BYTES: usize = 100;

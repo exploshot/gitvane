@@ -39,7 +39,9 @@ impl ReleaseHttp for RateLimitedHttp {
     ) -> &tokio::sync::Mutex<Option<tokio::time::Instant>> {
         match ecosystem {
             Ecosystem::CratesIo => &self.crates_schedule,
-            Ecosystem::Npm | Ecosystem::NuGet | Ecosystem::PyPi => &self.npm_schedule,
+            Ecosystem::Npm | Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Go => {
+                &self.npm_schedule
+            }
         }
     }
 

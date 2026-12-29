@@ -162,6 +162,34 @@ fn crash_between_corpus_commit_and_pointer_publication_refuses_lookup() {
 }
 
 #[test]
+fn a_corpus_in_a_moved_data_folder_still_answers() {
+    let dir = TempDir::new().expect("tempdir");
+    let before = dir.path().join("before");
+    let after = dir.path().join("after");
+    std::fs::create_dir(&before).expect("data folder");
+    let mut store = AdvisoryStore::open(&before).expect("corpus");
+    store
+        .replace_ecosystem(
+            Ecosystem::Npm,
+            &revision(FIRST_DIGEST_BYTE),
+            FETCHED_AT,
+            corpus(1, false),
+            &[],
+        )
+        .expect("corpus content");
+    store.update_pointer(FETCHED_AT).expect("publish");
+    drop(store);
+    std::fs::rename(&before, &after).expect("move the data folder");
+    let store = AdvisoryStore::open(&after).expect("moved corpus");
+    let found = store
+        .reader(FETCHED_AT)
+        .expect("reader")
+        .lookup(Ecosystem::Npm, &package(0, false).name)
+        .expect("lookup after the move");
+    assert_eq!(found, vec![package(0, false).finding]);
+}
+
+#[test]
 fn corpus_status_is_coherent_and_missing_ecosystems_never_report_fresh() {
     let dir = TempDir::new().expect("directory");
     let mut store = AdvisoryStore::open(dir.path()).expect("open");

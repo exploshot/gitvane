@@ -41,7 +41,6 @@ pub struct AdvisoryStore {
 
 pub struct AdvisoryReader {
     snapshot: Snapshot,
-    path: PathBuf,
     now_millis: i64,
     published: bool,
 }
@@ -191,12 +190,7 @@ impl AdvisoryStore {
     }
 
     pub fn reader(&self, now_millis: i64) -> Result<AdvisoryReader> {
-        Ok(AdvisoryReader {
-            snapshot: self.engine.snapshot()?,
-            path: self.path.clone(),
-            now_millis,
-            published: false,
-        })
+        Ok(AdvisoryReader { snapshot: self.engine.snapshot()?, now_millis, published: false })
     }
 
     pub fn revalidate_ecosystem(
@@ -232,7 +226,7 @@ impl AdvisoryReader {
     fn admitted(&mut self, ecosystem: Ecosystem, name: &str) -> Result<AdvisoryProvenance> {
         records::text(name, shared_types::MAX_DEPENDENCY_NAME_BYTES)?;
         if !self.published {
-            pointer::validate_pointer(&self.snapshot, &self.path)?;
+            pointer::validate_pointer(&self.snapshot)?;
             self.published = true;
         }
         self.provenance(ecosystem)

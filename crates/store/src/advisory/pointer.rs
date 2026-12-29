@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use sha2::{Digest, Sha256};
 use shared_errors::Result;
 use shared_types::{DEPENDENCY_ECOSYSTEMS, Ecosystem};
@@ -52,16 +50,13 @@ pub(super) fn corpus_identity_for_ecosystems(
     Ok((revision, fetched))
 }
 
-pub(super) fn validate_pointer(snapshot: &Snapshot, path: &Path) -> Result<()> {
+pub(super) fn validate_pointer(snapshot: &Snapshot) -> Result<()> {
     let row = snapshot
         .get(&ADVISORY_POINTER, &RecordKey::new())?
         .ok_or_else(|| invalid(POINTER_MISMATCH))?
         .value;
     let (revision, fetched_at) = corpus_identity(snapshot)?;
-    if row.revision != revision
-        || row.fetched_at != fetched_at
-        || Path::new(&row.corpus_path) != path
-    {
+    if row.revision != revision || row.fetched_at != fetched_at {
         return Err(invalid(POINTER_MISMATCH));
     }
     Ok(())

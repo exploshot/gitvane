@@ -22,7 +22,6 @@ use shared_errors::AgentToolingRejection;
 use shared_errors::Error;
 use shared_errors::InvalidRequestSite;
 
-use shared_types::AgentCli;
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_runtime::AgentRunInput;
 use shared_types::agent_runtime::AgentRunRequest;

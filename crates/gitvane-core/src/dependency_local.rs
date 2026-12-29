@@ -249,6 +249,7 @@ pub fn locked_identities(
     name: &str,
     manifest: Option<&str>,
     version: Option<&str>,
+    incomplete: Option<DependencyReadLimit>,
 ) -> Result<Vec<DependencyIdentity>> {
     let selector = IdentitySelector { name, manifest, version };
     let mut matches: Vec<DependencyIdentity> = nodes
@@ -266,7 +267,7 @@ pub fn locked_identities(
         }
     }
     if identities.is_empty() {
-        return Err(invalid(DEPENDENCY_NOT_FOUND));
+        return Err(not_found(incomplete));
     }
     let versions: BTreeSet<_> = identities.iter().map(|identity| &identity.version).collect();
     if versions.len() > MAX_EXPLAINED_VERSIONS {
@@ -281,17 +282,25 @@ pub fn resolve_identity(
     name: &str,
     manifest: Option<&str>,
     version: Option<&str>,
+    incomplete: Option<DependencyReadLimit>,
 ) -> Result<DependencyIdentity> {
     let selector = IdentitySelector { name, manifest, version };
     let mut matches = selector.direct(direct);
     if matches.is_empty() {
         matches = selector.locked(nodes);
     }
-    let identity = matches.pop().ok_or_else(|| invalid(DEPENDENCY_NOT_FOUND))?;
+    let identity = matches.pop().ok_or_else(|| not_found(incomplete))?;
     if matches.iter().any(|other| *other != identity) {
         return Err(invalid(DEPENDENCY_AMBIGUOUS));
     }
     Ok(identity)
+}
+
+fn not_found(incomplete: Option<DependencyReadLimit>) -> Error {
+    match incomplete {
+        Some(_) => revision::invalid(INCOMPLETE_TREE),
+        None => invalid(DEPENDENCY_NOT_FOUND),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

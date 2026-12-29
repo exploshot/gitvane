@@ -319,6 +319,7 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
                 &name,
                 manifest.as_deref(),
                 resolved.as_deref(),
+                routed.incomplete,
             )?;
             require_listed(routed.incomplete, identity.ecosystem)?;
             Ok::<_, Failure>((identity, DependencyRevision::try_new(rev.clone())?, rev))
@@ -448,6 +449,7 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
                 &name,
                 manifest.as_deref(),
                 resolved.as_deref(),
+                routed.incomplete,
             )?;
             let revision = DependencyRevision::try_new(rev.clone())?;
             let mut versions = Vec::with_capacity(identities.len());

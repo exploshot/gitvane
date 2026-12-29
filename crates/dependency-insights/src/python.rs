@@ -784,7 +784,7 @@ pub(crate) fn analyze(
             }
             None => match specifiers.as_ref().and_then(PythonSpecifiers::pinned) {
                 Some(version) => {
-                    add_pinned(&mut graph, &declared.name, version);
+                    add_pinned(&mut graph, &declared.name, version, PackageSource::Registry);
                     rows.push(resolved_row(base, version, path));
                 }
                 None => rows.push(DependencyInsight {

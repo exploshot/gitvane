@@ -100,11 +100,13 @@ async fn private_and_git_source_packages_are_never_transmitted() {
             .await
             .expect("public request");
     }
-    let requests = transport.requests.lock().expect("request log");
-    assert_eq!(requests.len(), public.len());
-    for ((ecosystem, name), identity) in requests.iter().zip(&public) {
-        assert_eq!(*ecosystem, identity.ecosystem);
-        assert_eq!(*name, identity.name);
+    {
+        let requests = transport.requests.lock().expect("request log");
+        assert_eq!(requests.len(), public.len());
+        for ((ecosystem, name), identity) in requests.iter().zip(&public) {
+            assert_eq!(*ecosystem, identity.ecosystem);
+            assert_eq!(*name, identity.name);
+        }
     }
     let directory = tempfile::tempdir().expect("go settings");
     let file = directory.path().join("env");

@@ -11,6 +11,10 @@ use std::sync::Mutex;
 struct RecordingTransport(Mutex<Vec<String>>);
 
 impl ReleaseTransport for RecordingTransport {
+    fn withholds(&self, identity: &shared_types::DependencyIdentity) -> bool {
+        identity.name == "hidden"
+    }
+
     fn lookup(&self, request: ReleaseRequest) -> ReleaseFuture<'_> {
         self.0.lock().expect("lookup log").push(request.package().as_str().to_owned());
         Box::pin(async {
@@ -70,19 +74,30 @@ fn online_scan_requires_the_persisted_online_network_mode() {
 #[tokio::test]
 async fn shared_scan_rechecks_network_permission_before_lookup() {
     let (scope, rows, settings) = scan_fixture();
-    let row = rows.first().expect("dependency row");
-    let selector = DependencyInsightSelector {
+    let both = rows.iter().map(|row| DependencyInsightSelector {
         identity: row.identity.clone(),
         version: Some("1.0.0".to_owned()),
-    };
+    });
+    let both: Vec<_> = both.collect();
     let transport = RecordingTransport(Mutex::new(Vec::new()));
     let revoked = DependencyInsightSettings {
         network_mode: shared_types::DependencyNetworkMode::Offline,
         ..settings.clone()
     };
+    let allowed = scan_rows(
+        ScanRows { scope: scope.clone(), head: rows.clone() },
+        &both,
+        &settings,
+        &RecordingTransport(Mutex::new(Vec::new())),
+        false,
+        || async { Ok::<_, Error>(settings.clone()) },
+        || Ok::<(), Error>(()),
+    )
+    .await;
+    assert!(allowed.is_ok(), "a withheld package must not end the scan");
     let result = scan_rows(
         ScanRows { scope, head: rows },
-        &[selector],
+        &both,
         &settings,
         &transport,
         false,

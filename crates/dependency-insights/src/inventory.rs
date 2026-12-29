@@ -21,11 +21,11 @@ pub(crate) struct LockNode {
 
 pub(crate) type LockGraph = BTreeMap<Arc<str>, LockNode>;
 
-pub(crate) fn add_pinned(graph: &mut LockGraph, name: &str, version: &str) {
+pub(crate) fn add_pinned(graph: &mut LockGraph, name: &str, version: &str, source: PackageSource) {
     let node = LockNode {
         name: name.to_owned(),
         version: version.to_owned(),
-        source: PackageSource::Registry,
+        source,
         dependencies: Vec::new(),
     };
     graph.insert(format!("{name}@{version}").into(), node);

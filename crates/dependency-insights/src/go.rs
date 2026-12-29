@@ -273,10 +273,10 @@ impl<'a> GoFiles<'a> {
                         section: Some(section.to_owned()),
                     },
                 );
-                if !source.is_public_registry() {
+                if source == PackageSource::Path {
                     return row;
                 }
-                add_pinned(&mut graph, name, version);
+                add_pinned(&mut graph, name, version, source);
                 resolved_row(row, version, path)
             })
             .collect();

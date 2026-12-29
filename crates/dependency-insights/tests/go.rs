@@ -57,7 +57,7 @@ fn module_and_workspace_files_are_read_together() {
             ("golang.org/x/net", public, Some("v0.17.0")),
             ("github.com/forked/new", public, Some("v1.0.1")),
             ("github.com/vendored/code", PackageSource::Path, None),
-            ("git.example.internal/team/core", private, None),
+            ("git.example.internal/team/core", private, Some("v1.0.0")),
         ]
     );
     assert_eq!(read.direct[2].declared.section.as_deref(), Some("indirect"));

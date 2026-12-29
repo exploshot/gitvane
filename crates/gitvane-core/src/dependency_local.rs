@@ -1152,7 +1152,10 @@ where
     let selected = visible_online_rows(&head, visible)?;
     let mut releases = BTreeMap::new();
     for (index, row) in head.iter_mut().enumerate() {
-        if !selected.contains(&index) || row.identity.source != PackageSource::Registry {
+        if !selected.contains(&index)
+            || row.identity.source != PackageSource::Registry
+            || transport.withholds(&row.identity)
+        {
             continue;
         }
         checkpoint()?;

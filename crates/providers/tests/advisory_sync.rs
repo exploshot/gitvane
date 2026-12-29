@@ -393,13 +393,13 @@ async fn invalid_ranges_and_conflicting_licences_refuse_ingestion() {
 
 #[test]
 fn rejected_named_record_keeps_a_package_marker() {
-    let invalid = br#"{"id":"OSV-rejected","modified":"2026-09-21T00:00:00Z","affected":[{"package":{"ecosystem":"npm","name":"only-rejected"},"versions":["1.0.0"]}]}"#;
+    let invalid = br#"{"id":"TEST-rejected","modified":"2026-09-21T00:00:00Z","affected":[{"package":{"ecosystem":"npm","name":"only-rejected"},"versions":["1.0.0"]}]}"#;
     let bytes = mixed_bundle_with_rejected(ACCEPTED_RATIO_RECORDS, invalid);
     let inspection = inspect_archive(Cursor::new(bytes), Ecosystem::Npm).expect("inspect");
     assert_eq!(inspection.rejected_records, 1);
     assert_eq!(inspection.rejected_packages.len(), 1);
     assert_eq!(inspection.rejected_packages[0].name, "only-rejected");
-    assert_eq!(inspection.rejected_packages[0].identifier, "OSV-rejected");
+    assert_eq!(inspection.rejected_packages[0].identifier, "TEST-rejected");
     assert_eq!(
         inspection.rejected_packages[0].reason_code,
         shared_types::AdvisoryRejectionCode::AdvisoryRecordInvalid,
@@ -477,6 +477,11 @@ async fn normalized_osv_records_preserve_exact_versions_last_affected_and_limits
     record["references"] = (0..40)
         .map(|index| serde_json::json!({"url": format!("https://example.invalid/{index:02}")}))
         .collect();
+    record["affected"][0]["package"]["ecosystem"] = serde_json::json!("PyPI");
+    record["affected"].as_array_mut().expect("affected").push(serde_json::json!({
+        "package": {"ecosystem": "PyPI", "name": "zz-commits-only"},
+        "ranges": [{"type": "GIT", "events": [{"introduced": "0"}]}]
+    }));
     record["affected"][0]["versions"] = serde_json::json!(["9.0.0"]);
     record["affected"][0]["ranges"] = serde_json::json!([
         {"type": "ECOSYSTEM", "events": [{"last_affected": "2.0.0"}, {"introduced": "1.0.0"}]},
@@ -488,10 +493,10 @@ async fn normalized_osv_records_preserve_exact_versions_last_affected_and_limits
         zip::CompressionMethod::Stored,
     );
     let transport = FakeTransport::new(&bytes, StatusCode::OK, None, false);
-    let downloaded =
-        download_bundle(&transport, &ValidatorCache::new().expect("cache"), request(None))
-            .await
-            .expect("download");
+    let options = BundleRequest { ecosystem: Ecosystem::PyPi, ..request(None) };
+    let downloaded = download_bundle(&transport, &ValidatorCache::new().expect("cache"), options)
+        .await
+        .expect("download");
     let AdvisoryDownload::Staged(mut staged) = downloaded else {
         panic!("expected staged archive");
     };
@@ -507,4 +512,6 @@ async fn normalized_osv_records_preserve_exact_versions_last_affected_and_limits
     assert_eq!(finding.affected_ranges[1].limit.as_deref(), Some("4.0.0"));
     assert_eq!(finding.affected_ranges[2].limit.as_deref(), Some("3.0.0"));
     assert!(finding.fixed_versions.is_empty());
+    let unversioned = &packages[1].finding;
+    assert!(unversioned.affected_ranges.is_empty() && unversioned.affected_versions.is_empty());
 }

@@ -35,6 +35,8 @@ const ROOT_REQUIREMENTS: &str = "-r pins.txt\n./local/package\n";
 const PINS: &str = "acme-pin==3.1 \\\n    --hash=sha256:aa # why\nacme-open>=1\n";
 const SERVICE: &str = "--index-url https://packages.invalid/simple\n-r ../shared.txt\n";
 const BY_NAME: &str = "-r private.in\n-c ../.git/config\nacme-named\n";
+const PDM: &str =
+    "[project]\ndependencies = ['acme-pdm']\n[[tool.pdm.source]]\nurl = 'https://p.invalid'\n";
 
 fn documents() -> BTreeMap<String, Vec<u8>> {
     [
@@ -46,6 +48,7 @@ fn documents() -> BTreeMap<String, Vec<u8>> {
         ("shared.txt", "acme-shared==1\n"),
         ("web/requirements.txt", BY_NAME),
         ("web/private.in", "--no-index\nacme-hidden==2\n"),
+        ("pdm/pyproject.toml", PDM),
     ]
     .into_iter()
     .map(|(path, text)| (path.to_owned(), text.as_bytes().to_vec()))
@@ -68,7 +71,7 @@ fn project_lock_and_requirement_files_are_read_together() {
         .filter(|row| row.identity.source == PackageSource::Unsupported)
         .map(|row| row.identity.name.as_str())
         .collect();
-    assert_eq!(private, BTreeSet::from(["acme-hidden", "acme-named", "acme-shared"]));
+    assert_eq!(private, BTreeSet::from(["acme-hidden", "acme-named", "acme-pdm", "acme-shared"]));
     let direct: Vec<_> = read
         .direct
         .iter()
@@ -147,8 +150,18 @@ fn a_python_advisory_matches_by_the_python_version_order() {
             source_licence: "CC-BY-4.0".to_owned(),
             withdrawn: false,
         };
-        match_insight(row, &[finding], &provenance).expect("match").status
+        let commits_only = AdvisoryFinding {
+            identifier: AdvisoryIdentifier::canonical("OSV-fixture", []),
+            affected_ranges: Vec::new(),
+            affected_versions: Vec::new(),
+            fixed_versions: Vec::new(),
+            ..finding.clone()
+        };
+        let both = [finding, commits_only];
+        let row = match_insight(row, &both, &provenance).expect("match");
+        assert_eq!(row.findings.len(), usize::from(row.status != DependencyInsightStatus::Unknown));
+        row.status
     };
     assert_eq!(status("1.4.0.post1"), DependencyInsightStatus::Vulnerable);
-    assert_eq!(status("1.4"), DependencyInsightStatus::Clear);
+    assert_eq!(status("1.4"), DependencyInsightStatus::Unknown);
 }

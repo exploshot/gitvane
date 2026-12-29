@@ -50,11 +50,14 @@ pub const LIST_ROW_LIMIT: usize = 256;
 const LIST_FINDINGS_PER_ROW: usize = 16;
 const RELEASE_INCIDENT_SCOPE: &str = "registry";
 const NO_STABLE_RELEASE: &str = "some dependencies have no stable release";
-pub const DEPENDENCY_SOURCE_FILES: [&str; 12] = [
+pub const DEPENDENCY_SOURCE_FILES: [&str; 15] = [
     PYTHON_PROJECT_FILE,
     "uv.lock",
     "poetry.lock",
     "uv.toml",
+    "pdm.toml",
+    "pip.conf",
+    "pip.ini",
     "packages.lock.json",
     NUGET_CENTRAL_FILE,
     "package.json",

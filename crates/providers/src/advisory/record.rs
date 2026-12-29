@@ -378,10 +378,7 @@ pub(super) fn normalize_record(
                 count(name, ranges.len(), MAX_NORMALIZED_RANGES)?;
             }
         }
-        if ranges.is_empty() && affected_versions.is_empty() {
-            if !commits.is_empty() {
-                continue;
-            }
+        if ranges.is_empty() && affected_versions.is_empty() && commits.is_empty() {
             return Err(invalid(name, INVALID_RANGE_EVENTS));
         }
         fixed_versions.sort();

@@ -17,7 +17,15 @@ use crate::revision::{
 
 pub(crate) const UV_LOCK: &str = "uv.lock";
 pub(crate) const POETRY_LOCK: &str = "poetry.lock";
-pub(crate) const UV_CONFIG: &str = "uv.toml";
+pub(crate) const CONFIGS: [&str; 4] = ["uv.toml", "pdm.toml", "pip.conf", "pip.ini"];
+const PIP_CONFIGS: [&str; 2] = ["pip.conf", "pip.ini"];
+const UV_CONFIG: &str = "uv.toml";
+const PDM_CONFIG: &str = "pdm.toml";
+const SOURCE_TABLES: [(&str, &str); 3] =
+    [("poetry", "source"), ("pdm", "source"), ("rye", "sources")];
+const VARIABLE_TOOLS: [&str; 2] = ["hatch", "pdm"];
+const INDEX_VARIABLES: [&str; 3] = ["_index", "find_links", "pypi_url"];
+const PIP_KEYS: [&str; 2] = ["index", "find-links"];
 pub(crate) const LOCKS: [&str; 2] = [UV_LOCK, POETRY_LOCK];
 const MAX_INCLUDED_FILES: usize = 64;
 const PUBLIC_INDEXES: [&str; 4] = [
@@ -30,7 +38,7 @@ const INDEX_OPTIONS: [(&str, &str); 4] =
     [("--index-url", "-i"), ("--extra-index-url", ""), ("--find-links", "-f"), ("--no-index", "")];
 const INCLUDE_OPTIONS: [(&str, &str, bool); 2] =
     [("--requirement", "-r", true), ("--constraint", "-c", false)];
-const URL_KEYS: [&str; 3] = ["index-url", "extra-index-url", "find-links"];
+const URL_KEYS: [&str; 4] = ["index-url", "extra-index-url", "extra-index-urls", "find-links"];
 const ANY_VERSION: &str = "";
 const ARCHIVE_SUFFIXES: [&str; 3] = [".whl", ".tar.gz", ".zip"];
 const OPERATOR_STARTS: [char; 5] = ['<', '>', '=', '!', '~'];
@@ -300,19 +308,67 @@ fn alternatives(value: &Value) -> &[Value] {
     if let Value::Array(values) = value { values } else { std::slice::from_ref(value) }
 }
 
-fn private_index(uv: Option<&Value>, poetry: Option<&Value>) -> bool {
-    let private = |url: &Value| url.as_str().is_none_or(|url| !public_index(url));
-    let listed = |indexes: Option<&Value>| {
-        let entries = indexes.into_iter().flat_map(alternatives);
-        entries.filter_map(|index| index.get("url")).any(private)
-    };
-    let tables = [uv, uv.and_then(|uv| uv.get("pip"))];
-    let uv_private = tables.into_iter().flatten().any(|table| {
-        table.get("no-index").and_then(Value::as_bool) == Some(true)
-            || URL_KEYS.iter().filter_map(|key| table.get(*key)).flat_map(alternatives).any(private)
-            || listed(table.get("index"))
-    });
-    uv_private || listed(poetry.and_then(|own| own.get("source")))
+fn private_url(url: &Value) -> bool {
+    url.as_str().is_none_or(|url| !public_index(url))
+}
+
+fn private_entry(entry: &Value) -> bool {
+    let name = entry.get("name").and_then(Value::as_str);
+    match entry.get("url") {
+        Some(url) => private_url(url),
+        None => !name.is_some_and(|name| name.eq_ignore_ascii_case(PUBLIC_SOURCE_NAME)),
+    }
+}
+
+fn private_settings(table: &Value) -> bool {
+    let indexes = table.get("index").into_iter().flat_map(alternatives);
+    table.get("no-index").and_then(Value::as_bool) == Some(true)
+        || URL_KEYS.iter().filter_map(|key| table.get(*key)).flat_map(alternatives).any(private_url)
+        || indexes.filter_map(|index| index.get("url")).any(private_url)
+}
+
+fn private_uv(uv: &Value) -> bool {
+    private_settings(uv) || uv.get("pip").is_some_and(private_settings)
+}
+
+fn names_index_variable(value: &Value) -> bool {
+    match value {
+        Value::Table(table) => table.iter().any(|(key, value)| {
+            let key = key.to_ascii_lowercase();
+            INDEX_VARIABLES.iter().any(|marker| key.contains(marker)) || names_index_variable(value)
+        }),
+        Value::Array(values) => values.iter().any(names_index_variable),
+        _ => false,
+    }
+}
+
+fn private_index(tool: &Value) -> bool {
+    let uv = tool.get("uv");
+    let pixi = tool.get("pixi");
+    let features = pixi.and_then(|pixi| pixi.get("feature")?.as_table());
+    let options = features.into_iter().flat_map(|features| features.values()).chain(pixi);
+    let sources = SOURCE_TABLES.iter().filter_map(|(name, key)| tool.get(*name)?.get(*key));
+    uv.is_some_and(private_uv)
+        || options.filter_map(|table| table.get("pypi-options")).any(private_settings)
+        || sources.flat_map(alternatives).any(private_entry)
+        || VARIABLE_TOOLS.iter().filter_map(|name| tool.get(*name)).any(names_index_variable)
+}
+
+fn private_pdm_config(root: &Value) -> bool {
+    let pypi = root.get("pypi").and_then(Value::as_table);
+    pypi.into_iter().flatten().any(|(key, value)| match key.as_str() {
+        "url" => private_url(value),
+        "verify_ssl" | "ignore_stored_index" => false,
+        _ => true,
+    })
+}
+
+fn private_pip_config(source: &str) -> bool {
+    let settings = source.lines().map(str::trim).filter(|line| !line.starts_with(['#', ';']));
+    settings.filter_map(|line| line.split_once(['=', ':'])).any(|(key, value)| {
+        let key = key.to_ascii_lowercase();
+        PIP_KEYS.iter().any(|marker| key.contains(marker)) && !public_index(value.trim())
+    })
 }
 
 fn poetry_constraint<'a>(path: &str, entry: &'a Value) -> Result<&'a str> {
@@ -380,7 +436,7 @@ fn pyproject(path: &str, source: &str) -> Result<PythonDocument> {
         })
         .collect();
     let poetry = tool.and_then(|tool| tool.get("poetry"));
-    reader.document.private = private_index(tool.and_then(|tool| tool.get("uv")), poetry);
+    reader.document.private = tool.is_some_and(private_index);
     let project = root.get("project");
     reader.strings(PROJECT_SECTION, project.and_then(|project| project.get("dependencies")))?;
     let optional = project.and_then(|project| project.get("optional-dependencies"));
@@ -396,24 +452,21 @@ fn pyproject(path: &str, source: &str) -> Result<PythonDocument> {
     Ok(reader.document)
 }
 
-fn file_name(path: &str) -> &str {
-    match path.rsplit_once('/') {
-        Some((_, name)) => name,
-        None => path,
-    }
+fn named_in(path: &str, names: &[&str]) -> bool {
+    path.rsplit('/').next().is_some_and(|name| names.contains(&name))
 }
 
 fn document(path: &str, bytes: &[u8]) -> Result<PythonDocument> {
     let source = text(path, bytes)?;
-    match file_name(path) {
-        PYTHON_PROJECT_FILE => pyproject(path, source),
-        UV_CONFIG => {
-            let root = validate_document(source).map_err(|detail| invalid_at(path, detail))?;
-            let private = private_index(Some(&root), None);
-            Ok(PythonDocument { private, ..PythonDocument::default() })
-        }
-        _ => requirements(path, source),
-    }
+    let table = || validate_document(source).map_err(|detail| invalid_at(path, detail));
+    let private = match path.rsplit('/').next() {
+        Some(PYTHON_PROJECT_FILE) => return pyproject(path, source),
+        Some(UV_CONFIG) => private_uv(&table()?),
+        Some(PDM_CONFIG) => private_pdm_config(&table()?),
+        Some(name) if PIP_CONFIGS.contains(&name) => private_pip_config(source),
+        _ => return requirements(path, source),
+    };
+    Ok(PythonDocument { private, ..PythonDocument::default() })
 }
 
 #[derive(Default)]
@@ -431,10 +484,10 @@ impl<'a> PythonFiles<'a> {
         let mut unread = BTreeSet::new();
         let mut queue = Vec::new();
         for path in documents.keys().map(String::as_str) {
-            if Ecosystem::PyPi.is_manifest(file_name(path)) {
+            if path.rsplit('/').next().is_some_and(|name| Ecosystem::PyPi.is_manifest(name)) {
                 files.declaring.insert(path);
                 queue.push(path);
-            } else if file_name(path) == UV_CONFIG {
+            } else if named_in(path, &CONFIGS) {
                 queue.push(path);
             }
         }
@@ -451,7 +504,7 @@ impl<'a> PythonFiles<'a> {
                     files.failed.insert(path, error);
                 }
             }
-            if [PYTHON_PROJECT_FILE, UV_CONFIG].contains(&file_name(path)) {
+            if named_in(path, &[PYTHON_PROJECT_FILE]) || named_in(path, &CONFIGS) {
                 continue;
             }
             for include in includes(path, &String::from_utf8_lossy(bytes)) {
@@ -474,8 +527,13 @@ impl<'a> PythonFiles<'a> {
 
     fn spread_privacy(&mut self, edges: &[(&'a str, &'a str)], unread: &BTreeSet<&str>) {
         let own = self.parsed.iter().filter(|(_, read)| read.private).map(|(path, _)| *path);
-        let direct: BTreeSet<&str> =
-            self.failed.keys().copied().chain(own).map(directory).collect();
+        let direct: BTreeSet<&str> = self
+            .failed
+            .keys()
+            .copied()
+            .chain(own)
+            .map(|path| if named_in(path, &PIP_CONFIGS) { "" } else { directory(path) })
+            .collect();
         let mut reached: Vec<&'a str> = self
             .parsed
             .keys()

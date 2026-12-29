@@ -351,7 +351,7 @@ impl FacetFilter<'_> {
 
 pub fn policy_applies(policy: &DependencyPolicy, node: &DependencyNode) -> bool {
     node.identity.ecosystem == policy.ecosystem
-        && node.identity.name == policy.package
+        && node.identity.ecosystem.same_package(&node.identity.name, &policy.package)
         && (policy.scope == PolicyScope::Repository
             || policy.manifest.as_deref() == Some(node.manifest.as_str()))
 }

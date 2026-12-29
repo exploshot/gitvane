@@ -23,7 +23,7 @@ pub use registry::{
 
 pub const MANIFEST_NAMES: [&str; 4] =
     ["Cargo.toml", "package.json", PYTHON_PROJECT_FILE, "requirements.txt"];
-pub const RELATED_NAMES: [&str; 16] = [
+pub const RELATED_NAMES: [&str; 19] = [
     "Cargo.lock",
     "package-lock.json",
     "npm-shrinkwrap.json",
@@ -35,7 +35,10 @@ pub const RELATED_NAMES: [&str; 16] = [
     nuget::NUGET_CONFIGS[0],
     nuget::NUGET_CONFIGS[1],
     nuget::NUGET_CONFIGS[2],
-    python::UV_CONFIG,
+    python::CONFIGS[0],
+    python::CONFIGS[1],
+    python::CONFIGS[2],
+    python::CONFIGS[3],
     ".npmrc",
     ".yarnrc.yml",
     "config",
@@ -81,7 +84,9 @@ pub fn is_document_of(ecosystem: Ecosystem, file_name: &str) -> bool {
             Ecosystem::NuGet => {
                 file_name == nuget::NUGET_LOCK || nuget::NUGET_CONFIGS.contains(&file_name)
             }
-            Ecosystem::PyPi => file_name == python::UV_CONFIG || python::LOCKS.contains(&file_name),
+            Ecosystem::PyPi => {
+                python::CONFIGS.contains(&file_name) || python::LOCKS.contains(&file_name)
+            }
         }
 }
 

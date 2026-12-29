@@ -145,9 +145,17 @@ pub fn match_insight(
     let version =
         parse_version(input.identity.ecosystem, &resolved.version, AdvisoryRangeKind::Semver)?;
     let mut rejected = BTreeSet::new();
+    let mut unclear = false;
     for record in records {
         validate_finding(record)?;
         if record.withdrawn {
+            continue;
+        }
+        if input.identity.ecosystem == Ecosystem::PyPi
+            && record.affected_ranges.is_empty()
+            && record.affected_versions.is_empty()
+        {
+            unclear = true;
             continue;
         }
         match record_affects(input.identity.ecosystem, record, &version) {
@@ -168,10 +176,10 @@ pub fn match_insight(
         }
         Err(error) => return Err(error),
     };
-    output.status = if output.findings.is_empty() {
-        DependencyInsightStatus::Clear
-    } else {
-        DependencyInsightStatus::Vulnerable
+    output.status = match (output.findings.is_empty(), unclear) {
+        (false, _) => DependencyInsightStatus::Vulnerable,
+        (true, true) => DependencyInsightStatus::Unknown,
+        (true, false) => DependencyInsightStatus::Clear,
     };
     if !rejected.is_empty() {
         output.status = DependencyInsightStatus::Failed;

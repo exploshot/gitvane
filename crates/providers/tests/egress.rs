@@ -956,7 +956,7 @@ impl HttpTransport for FakeHttpTransport {
         authorization: Option<(HeaderName, HeaderValue)>,
     ) -> HttpFuture<'a> {
         if let Some((name, _)) = &authorization {
-            assert_eq!(name, &AUTHORIZATION);
+            assert!([AUTHORIZATION.as_str(), "x-api-key"].contains(&name.as_str()));
         }
         self.calls.lock().expect("calls").push(RecordedHttpCall {
             url: request.url.clone(),

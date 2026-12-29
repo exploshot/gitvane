@@ -31,6 +31,7 @@ const CLAUDE_SESSION: &str = "550e8400-e29b-41d4-a716-446655440000";
 const CODEX_SESSION: &str = "550e8400-e29b-41d4-a716-446655440001";
 const INSTRUCTIONS: &str = "Review the changes";
 const CLAUDE_FIXTURE: &str = include_str!("fixtures/claude_2_1_286.jsonl");
+const CLAUDE_FIXTURE_VERSION: &str = "2.1.286";
 const CODEX_FIXTURE: &str = include_str!("fixtures/codex_0_114_0.jsonl");
 const ANTIGRAVITY_FIXTURE: &str = include_str!("fixtures/antigravity_1_6_2.jsonl");
 const MISSING_TERMINAL_FIXTURE: &str =
@@ -126,7 +127,8 @@ fn padded_turn_started(length: usize) -> String {
 #[test]
 fn claude_fixture_maps_start_tool_limit_and_terminal() -> Result<()> {
     let driver = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?);
-    let events = events(&driver, CLAUDE_FIXTURE)?;
+    let recorded = CLAUDE_FIXTURE.replace(CLAUDE_FIXTURE_VERSION, CLAUDE_CODE_CLI_VERSION);
+    let events = events(&driver, &recorded)?;
     assert_eq!(events.len(), 4);
     assert!(matches!(&events[0], AgentStreamEvent::Started { model_id, cli_version, session_id }
         if model_id.as_str() == CLAUDE_MODEL

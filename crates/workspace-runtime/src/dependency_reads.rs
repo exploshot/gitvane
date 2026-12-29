@@ -8,7 +8,7 @@ use dependency_insights::inventory::{LockInventory, inventory_with_direct};
 use dependency_insights::locate::{local_cargo_licenses, lockfile_location, span_location};
 use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
-    is_document_of,
+    document_limit, is_document_of,
 };
 use dependency_insights::usage::{UsageIndex, UsageMatcher};
 use git_engine::{
@@ -759,7 +759,7 @@ fn classify(error: &Error) -> Option<DependencyUnavailable> {
 pub fn list_documents(
     reader: &RevisionBlobReader<'_>,
     ecosystems: &[Ecosystem],
-) -> Result<(RevisionTreeListing, Option<Ecosystem>)> {
+) -> Result<(RevisionTreeListing, Option<DependencyReadLimit>)> {
     let mut merged = RevisionTreeListing {
         paths: Vec::new(),
         truncation: RevisionTreeListingTruncation::Complete,
@@ -767,12 +767,16 @@ pub fn list_documents(
     };
     let mut cut = None;
     for &ecosystem in ecosystems {
-        let listing = reader.list_blob_paths_matching(&|name| is_document_of(ecosystem, name))?;
+        let wanted = |name: &str| is_document_of(ecosystem, name);
+        let listing = reader.list_blob_paths_matching(&wanted, document_limit(ecosystem))?;
         merged.paths.extend(listing.paths);
         merged.entries_walked = merged.entries_walked.max(listing.entries_walked);
         if cut.is_none() && listing.truncation != RevisionTreeListingTruncation::Complete {
             merged.truncation = listing.truncation;
-            cut = Some(ecosystem);
+            cut = Some(match ecosystem {
+                Ecosystem::NuGet => DependencyReadLimit::NugetListing,
+                Ecosystem::Npm | Ecosystem::CratesIo => DependencyReadLimit::TreeListing,
+            });
         }
     }
     Ok((merged, cut))
@@ -787,7 +791,7 @@ fn inventory_of(
         (entry.repository.as_str(), entry.oid.as_str(), entry.ecosystems.as_slice());
     let source = RevisionBlobSource::open(path)?;
     let reader = source.revision(oid)?;
-    let (listing, _) = list_documents(&reader, ecosystems)?;
+    let (listing, cut) = list_documents(&reader, ecosystems)?;
     let identity = documents_identity(&reader, &listing)?;
     if let Some(engine) = cache
         && let Some(cached) =
@@ -797,13 +801,7 @@ fn inventory_of(
         return Ok(cached);
     }
     let (documents, read_truncated) = read_documents(&reader, listing.paths)?;
-    let incomplete = if listing.truncation != RevisionTreeListingTruncation::Complete {
-        Some(DependencyReadLimit::TreeListing)
-    } else if read_truncated {
-        Some(DependencyReadLimit::Documents)
-    } else {
-        None
-    };
+    let incomplete = cut.max(read_truncated.then_some(DependencyReadLimit::Documents));
     let LockInventory { inventory: mut computed, direct, notices, .. } =
         inventory_with_direct(documents, ecosystems, oid)?;
     computed.truncated |= incomplete.is_some();

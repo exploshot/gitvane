@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use semver::Version;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::advisory_severity::outranks;
 use shared_types::dependency_insights::*;
+use shared_types::package_versions::PackageVersion;
 use store::advisory::AdvisoryStore;
 
 pub const MAX_MATCH_RANGES: usize = 256;
@@ -194,7 +194,7 @@ pub fn clears_advisory(
 fn record_affects(
     ecosystem: Ecosystem,
     record: &AdvisoryFinding,
-    version: &Version,
+    version: &PackageVersion,
 ) -> Result<bool> {
     if record.affected_ranges.is_empty() && record.affected_versions.is_empty() {
         return Err(invalid(INVALID_RANGE));
@@ -224,7 +224,7 @@ fn record_affects(
 fn range_contains(
     ecosystem: Ecosystem,
     range: &AdvisoryVersionRange,
-    version: &Version,
+    version: &PackageVersion,
 ) -> Result<bool> {
     let parse = |raw: &str| parse_version(ecosystem, raw, range.kind);
     if range.fixed.is_some() && range.last_affected.is_some() {
@@ -357,7 +357,11 @@ fn text(value: &str, maximum: usize) -> Result<()> {
     Ok(())
 }
 
-fn parse_version(ecosystem: Ecosystem, raw: &str, kind: AdvisoryRangeKind) -> Result<Version> {
+fn parse_version(
+    ecosystem: Ecosystem,
+    raw: &str,
+    kind: AdvisoryRangeKind,
+) -> Result<PackageVersion> {
     text(raw, MAX_DEPENDENCY_VERSION_BYTES)?;
     ecosystem.advisory_version(raw, kind).ok_or_else(|| invalid(INVALID_RANGE))
 }

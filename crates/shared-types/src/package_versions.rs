@@ -1,10 +1,55 @@
+use std::cmp::Ordering;
+use std::ops::Deref;
+
 use semver::{BuildMetadata, Prerelease, Version};
 
 const MAX_VERSION_PARTS: usize = 4;
 const FLOATING_MARKER: char = '*';
 const PROPERTY_MARKER: char = '$';
 
-fn encoded(raw: &str, minimum_parts: usize) -> Option<Version> {
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PackageVersion {
+    release: Version,
+    revision: u64,
+}
+
+impl PackageVersion {
+    pub fn cmp_precedence(&self, other: &Self) -> Ordering {
+        let numbers = |version: &Self| {
+            let release = &version.release;
+            (release.major, release.minor, release.patch, version.revision)
+        };
+        numbers(self).cmp(&numbers(other)).then_with(|| self.release.pre.cmp(&other.release.pre))
+    }
+}
+
+impl Ord for PackageVersion {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.cmp_precedence(other).then_with(|| self.release.build.cmp(&other.release.build))
+    }
+}
+
+impl PartialOrd for PackageVersion {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Deref for PackageVersion {
+    type Target = Version;
+
+    fn deref(&self) -> &Version {
+        &self.release
+    }
+}
+
+impl From<Version> for PackageVersion {
+    fn from(release: Version) -> Self {
+        Self { release, revision: 0 }
+    }
+}
+
+fn encoded(raw: &str, minimum_parts: usize) -> Option<PackageVersion> {
     let core = raw.split_once('+').map_or(raw, |(core, _)| core);
     let (numbers, label) = match core.split_once('-') {
         Some((numbers, label)) if !label.is_empty() => (numbers, label),
@@ -25,24 +70,23 @@ fn encoded(raw: &str, minimum_parts: usize) -> Option<Version> {
         return None;
     }
     let [major, minor, patch, revision] = parts;
-    let build = match revision {
-        0 => BuildMetadata::EMPTY,
-        revision => BuildMetadata::new(&revision.to_string()).ok()?,
-    };
-    Some(Version { major, minor, patch, pre: Prerelease::new(label).ok()?, build })
+    let pre = Prerelease::new(label).ok()?;
+    let release = Version { major, minor, patch, pre, build: BuildMetadata::EMPTY };
+    Some(PackageVersion { release, revision })
 }
 
-pub fn release_version(raw: &str) -> Option<Version> {
-    Version::parse(raw).ok().or_else(|| encoded(raw, MAX_VERSION_PARTS))
+pub fn release_version(raw: &str) -> Option<PackageVersion> {
+    let semantic = Version::parse(raw).ok().map(PackageVersion::from);
+    semantic.or_else(|| encoded(raw, MAX_VERSION_PARTS))
 }
 
-pub fn nuget_version(raw: &str) -> Option<Version> {
+pub fn nuget_version(raw: &str) -> Option<PackageVersion> {
     encoded(&raw.to_ascii_lowercase(), 1)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Bound {
-    version: Version,
+    version: PackageVersion,
     inclusive: bool,
 }
 
@@ -110,7 +154,7 @@ impl NugetRange {
         self.floor.is_some() && self.floor == self.ceiling
     }
 
-    pub fn matches(&self, version: &Version) -> bool {
+    pub fn matches(&self, version: &PackageVersion) -> bool {
         self.floor.as_ref().is_none_or(|floor| {
             version > &floor.version || (floor.inclusive && version == &floor.version)
         }) && self.ceiling.as_ref().is_none_or(|ceiling| {

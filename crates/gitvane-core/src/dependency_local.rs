@@ -391,13 +391,10 @@ fn working_documents(
         Ok(oid) => {
             let source = RevisionBlobSource::open(root)?;
             let (listing, cut) = list_documents(&source.revision(&oid)?, ecosystems)?;
-            incomplete = match cut {
-                None => None,
-                Some(Ecosystem::NuGet) => Some(DependencyReadLimit::TreeListing),
-                Some(Ecosystem::Npm | Ecosystem::CratesIo) => {
-                    return Err(revision::invalid(INCOMPLETE_TREE));
-                }
-            };
+            if cut == Some(DependencyReadLimit::TreeListing) {
+                return Err(revision::invalid(INCOMPLETE_TREE));
+            }
+            incomplete = cut;
             wanted.extend(listing.paths);
         }
         Err(Error::RevisionNotFound { .. }) => {}
@@ -425,7 +422,7 @@ fn working_documents(
             }
         }
     }
-    Ok(documents)
+    Ok((documents, incomplete))
 }
 
 struct SummaryRead {
@@ -512,8 +509,15 @@ pub fn require_complete(incomplete: Option<DependencyReadLimit>) -> Result<()> {
     match incomplete {
         Some(DependencyReadLimit::TreeListing) => Err(revision::invalid(INCOMPLETE_TREE)),
         Some(DependencyReadLimit::Documents) => Err(revision::invalid(DOCUMENT_LIMIT)),
-        None => Ok(()),
+        Some(DependencyReadLimit::NugetListing) | None => Ok(()),
     }
+}
+
+pub fn require_listed(incomplete: Option<DependencyReadLimit>, wanted: Ecosystem) -> Result<()> {
+    if incomplete == Some(DependencyReadLimit::NugetListing) && wanted == Ecosystem::NuGet {
+        return Err(revision::invalid(INCOMPLETE_TREE));
+    }
+    Ok(())
 }
 
 pub fn require_readable(notices: &[DependencyNotice]) -> Result<()> {
@@ -560,7 +564,7 @@ where
         Some(read) => (read.direct, read.incomplete, read.notices),
         None => (Vec::new(), None, Vec::new()),
     };
-    let incomplete = head.incomplete.or(base_incomplete);
+    let incomplete = head.incomplete.max(base_incomplete);
     let (directory, settings) = (directory.to_path_buf(), settings.clone());
     let DependencyInventoryRead { inventory, direct, mut notices, .. } = head;
     notices.extend(base_notices);
@@ -907,7 +911,7 @@ where
         Some(base) => {
             let base_rows = rows(base).await?;
             require_readable(&base_rows.notices)?;
-            let incomplete = base_rows.incomplete.or(head_rows.incomplete);
+            let incomplete = base_rows.incomplete.max(head_rows.incomplete);
             (base_rows.direct, incomplete)
         }
         None => (Arc::from([]), head_rows.incomplete),

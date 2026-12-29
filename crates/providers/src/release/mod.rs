@@ -17,13 +17,13 @@ use shared_types::dependency_insights::{
     DependencyIdentity, DependencyInsightSettings, Ecosystem, MAX_DEPENDENCY_NAME_BYTES,
     MAX_DEPENDENCY_VERSION_BYTES, ReleaseAvailability, ReleaseState, TransmittablePackageName,
 };
-use shared_types::package_versions::NugetRange;
+use shared_types::package_versions::{NugetRange, PackageVersion};
 
 pub struct ReleaseRequest {
     ecosystem: Ecosystem,
     package: TransmittablePackageName,
     constraint: ReleaseConstraint,
-    installed: Option<semver::Version>,
+    installed: Option<PackageVersion>,
     include_release_times: bool,
 }
 
@@ -185,7 +185,7 @@ impl ReleaseConstraint {
         }
     }
 
-    fn matches(&self, version: &semver::Version) -> Result<bool> {
+    fn matches(&self, version: &PackageVersion) -> Result<bool> {
         match self {
             Self::Unsupported(ecosystem) => {
                 Err(payload::invalid(*ecosystem, INVALID_RELEASE_CONSTRAINT))

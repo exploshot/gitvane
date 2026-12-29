@@ -1,6 +1,6 @@
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 
-use crate::package_versions::nuget_version;
+use crate::package_versions::{PackageVersion, nuget_version};
 
 pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 5;
 pub const DEPENDENCY_RESOLVER_VERSION: u32 = 6;
@@ -97,16 +97,16 @@ impl Ecosystem {
         }
     }
 
-    pub fn version(self, raw: &str) -> Option<semver::Version> {
+    pub fn version(self, raw: &str) -> Option<PackageVersion> {
         match self {
-            Self::Npm | Self::CratesIo => semver::Version::parse(raw).ok(),
+            Self::Npm | Self::CratesIo => semver::Version::parse(raw).ok().map(Into::into),
             Self::NuGet => nuget_version(raw),
         }
     }
 
-    pub fn advisory_version(self, raw: &str, kind: AdvisoryRangeKind) -> Option<semver::Version> {
+    pub fn advisory_version(self, raw: &str, kind: AdvisoryRangeKind) -> Option<PackageVersion> {
         match self {
-            Self::Npm | Self::CratesIo => parse_advisory_version(raw, kind).ok(),
+            Self::Npm | Self::CratesIo => parse_advisory_version(raw, kind).ok().map(Into::into),
             Self::NuGet => nuget_version(raw),
         }
     }
@@ -609,11 +609,14 @@ pub enum DependencyNotice {
     UnreadableLicenses { packages: usize, detail: String },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum DependencyReadLimit {
-    TreeListing,
+    NugetListing,
     Documents,
+    TreeListing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

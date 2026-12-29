@@ -11,6 +11,7 @@ use toml::{Spanned, Value};
 
 use super::{CargoAnalysisInput, CargoDocumentParser, ParsedCargoManifest, input};
 
+const MAX_WORKSPACE_PATTERNS: usize = 128;
 const DEPENDENCY_TABLE_COUNT: usize = 3;
 const SECTION_NAMES: [&str; DEPENDENCY_TABLE_COUNT] =
     ["dependencies", "dev-dependencies", "build-dependencies"];
@@ -176,9 +177,7 @@ pub(super) fn workspace_members(
     let Some(documents) = revision_documents else {
         return Ok(None);
     };
-    if members.len() > crate::revision::MAX_REVISION_DOCUMENTS
-        || exclude.len() > crate::revision::MAX_REVISION_DOCUMENTS
-    {
+    if members.len() > MAX_WORKSPACE_PATTERNS || exclude.len() > MAX_WORKSPACE_PATTERNS {
         return Ok(None);
     }
     let Some(patterns) =

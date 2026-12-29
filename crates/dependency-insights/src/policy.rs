@@ -1,8 +1,7 @@
 use std::cmp::Ordering;
 
-use semver::Version;
 use shared_errors::{Error, Result};
-use shared_types::package_versions::release_version;
+use shared_types::package_versions::{PackageVersion, release_version};
 use shared_types::{
     DependencyPolicy, DependencyPolicyState, EXTEND_DAYS, Ecosystem, MAX_POLICY_HORIZON_DAYS,
     MAX_POLICY_REASON_BYTES, PolicyKind, PolicyScope, WAIVER_MAX_DAYS, waiver_cap,
@@ -71,11 +70,11 @@ pub enum UpdateKind {
     Major,
 }
 
-pub fn parse_version(text: &str) -> Result<Version> {
+pub fn parse_version(text: &str) -> Result<PackageVersion> {
     release_version(text.trim_start_matches('v')).ok_or_else(|| invalid(VERSION_UNREADABLE))
 }
 
-fn breaking_key(version: &Version) -> (u64, u64, u64) {
+fn breaking_key(version: &PackageVersion) -> (u64, u64, u64) {
     match (version.major, version.minor) {
         (0, 0) => (0, 0, version.patch),
         (0, minor) => (0, minor, 0),
@@ -87,7 +86,7 @@ pub fn compare_versions(left: &str, right: &str) -> Ordering {
     parse_version(left).ok().cmp(&parse_version(right).ok()).then_with(|| left.cmp(right))
 }
 
-pub fn update_kind(current: &Version, latest: &Version) -> UpdateKind {
+pub fn update_kind(current: &PackageVersion, latest: &PackageVersion) -> UpdateKind {
     if breaking_key(latest) > breaking_key(current) {
         UpdateKind::Major
     } else if current.minor != latest.minor {

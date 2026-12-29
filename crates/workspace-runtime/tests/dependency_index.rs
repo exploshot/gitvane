@@ -1,3 +1,4 @@
+use dependency_insights::revision::document_limit;
 use shared_types::{
     DEPENDENCY_ECOSYSTEMS, DependencyIdentity, DependencyInventoryOutcome, DependencyReadLimit,
     DependencyRevision, DependencyUsageQuery, Ecosystem,
@@ -182,7 +183,7 @@ fn a_later_registry_download_updates_the_same_revision() {
 #[test]
 fn dotnet_files_leave_the_other_ecosystems_their_own_file_limit() {
     let (root, path) = repository_at("", "nested");
-    for index in 0..=git_engine::MAX_MANIFEST_MATCHES {
+    for index in 0..=document_limit(Ecosystem::NuGet) {
         std::fs::write(root.path().join(format!("a{index}.csproj")), "<Project/>")
             .expect("project");
     }
@@ -202,6 +203,6 @@ fn dotnet_files_leave_the_other_ecosystems_their_own_file_limit() {
         };
         (read.direct.len(), read.incomplete)
     };
-    assert_eq!(read(&DEPENDENCY_ECOSYSTEMS), (2, Some(DependencyReadLimit::TreeListing)));
+    assert_eq!(read(&DEPENDENCY_ECOSYSTEMS), (2, Some(DependencyReadLimit::NugetListing)));
     assert_eq!(read(&[Ecosystem::CratesIo]), (2, None));
 }

@@ -7,6 +7,7 @@ use shared_types::dependency_insights::{
     Ecosystem, MAX_DEPENDENCY_VERSION_BYTES, ReleaseAvailability, ReleaseState,
 };
 use shared_types::license_within_cap;
+use shared_types::package_versions::PackageVersion;
 
 use super::{ReleaseRequest, rejected};
 use crate::json_bounds::{Budgets, Violation, check_depth, check_value};
@@ -82,7 +83,7 @@ struct CatalogEntry {
 }
 
 struct Published {
-    version: semver::Version,
+    version: PackageVersion,
     label: String,
     stamp: Option<String>,
 }
@@ -294,7 +295,7 @@ fn release_day(ecosystem: Ecosystem, timestamp: &str) -> Result<i64> {
     Ok(instant.timestamp().div_euclid(SECONDS_PER_DAY).min(now.div_euclid(SECONDS_PER_DAY)))
 }
 
-pub(super) fn parse_version(ecosystem: Ecosystem, value: &str) -> Result<semver::Version> {
+pub(super) fn parse_version(ecosystem: Ecosystem, value: &str) -> Result<PackageVersion> {
     if value.len() > MAX_DEPENDENCY_VERSION_BYTES {
         return Err(invalid(ecosystem, "version exceeds bound"));
     }

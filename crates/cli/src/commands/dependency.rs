@@ -4,8 +4,8 @@ use std::path::Path;
 use clap::{Args, Subcommand};
 use gitvane_core::dependency_local::{
     LIST_ROW_LIMIT, RoutedRead, distinct_rows, filter_rows, list_nodes, locked_identities,
-    matched_dependency_tree, registry_selectors, require_complete, require_readable,
-    resolve_identity, routed_read, truncate_listing, unavailable,
+    matched_dependency_tree, registry_selectors, require_complete, require_listed,
+    require_readable, resolve_identity, routed_read, truncate_listing, unavailable,
 };
 use gitvane_core::dependency_policy;
 use serde::Serialize;
@@ -310,6 +310,7 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
                 manifest.as_deref(),
                 resolved.as_deref(),
             )?;
+            require_listed(routed.incomplete, identity.ecosystem)?;
             Ok::<_, Failure>((identity, DependencyRevision::try_new(rev.clone())?, rev))
         }
     };
@@ -435,6 +436,7 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
             let revision = DependencyRevision::try_new(rev.clone())?;
             let mut versions = Vec::with_capacity(identities.len());
             for identity in identities {
+                require_listed(routed.incomplete, identity.ecosystem)?;
                 let paths = fetch_dependency_paths(&read, revision.clone(), identity.clone())
                     .await
                     .map_err(|error| settled(&failed, &rev, error))?;

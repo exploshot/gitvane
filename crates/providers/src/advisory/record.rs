@@ -535,7 +535,7 @@ fn parse_range_version(
     raw: &str,
     kind: AdvisoryRangeKind,
     ecosystem: Ecosystem,
-) -> Result<(semver::Version, String)> {
+) -> Result<(shared_types::package_versions::PackageVersion, String)> {
     let version =
         ecosystem.advisory_version(raw, kind).ok_or_else(|| invalid(name, INVALID_RANGE_EVENTS))?;
     let stored = match ecosystem {

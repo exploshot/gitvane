@@ -31,8 +31,8 @@ pub const RELATED_NAMES: [&str; 13] = [
     "config.toml",
 ];
 const MAX_DOCUMENTS_PER_ECOSYSTEM: usize = 64;
-pub const MAX_REVISION_DOCUMENTS: usize =
-    MAX_DOCUMENTS_PER_ECOSYSTEM * shared_types::DEPENDENCY_ECOSYSTEM_COUNT;
+const MAX_NUGET_DOCUMENTS: usize = 512;
+pub const MAX_REVISION_DOCUMENTS: usize = 2 * MAX_DOCUMENTS_PER_ECOSYSTEM + MAX_NUGET_DOCUMENTS;
 pub const MAX_REVISION_BYTES: usize = 32 * 1024 * 1024;
 const MAX_REVISION_DEPTH: usize = 32;
 const NPM_CONFIG: &str = ".npmrc";
@@ -47,6 +47,13 @@ const NPM_LOCK_PRECEDENCE: [&str; 2] = [npm::SHRINKWRAP_LOCK, npm::PACKAGE_LOCK]
 const PNPM_MANAGER: &str = "pnpm";
 const NPM_MANAGER: &str = "npm";
 const MANAGER_VERSION_SEPARATOR: char = '@';
+
+pub fn document_limit(ecosystem: Ecosystem) -> usize {
+    match ecosystem {
+        Ecosystem::Npm | Ecosystem::CratesIo => MAX_DOCUMENTS_PER_ECOSYSTEM,
+        Ecosystem::NuGet => MAX_NUGET_DOCUMENTS,
+    }
+}
 
 pub fn is_document_of(ecosystem: Ecosystem, file_name: &str) -> bool {
     ecosystem.owns_file(file_name)

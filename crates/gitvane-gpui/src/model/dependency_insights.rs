@@ -1971,7 +1971,9 @@ fn read_omission(read: &DependencyInventoryRead) -> Option<&'static str> {
 
 fn limit_omission(limit: DependencyReadLimit) -> &'static str {
     match limit {
-        DependencyReadLimit::TreeListing => copy::DEPENDENCY_OMITTED_TREE_LISTING,
+        DependencyReadLimit::NugetListing | DependencyReadLimit::TreeListing => {
+            copy::DEPENDENCY_OMITTED_TREE_LISTING
+        }
         DependencyReadLimit::Documents => copy::DEPENDENCY_OMITTED_DOCUMENTS,
     }
 }

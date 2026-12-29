@@ -12,20 +12,15 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    CANDIDATE_TITLE_ISSUES_ID, STACK_CANDIDATE_OVERFLOW_ID, STACK_NEXT_STEPS_SELECTOR,
-    STACK_PREVIEW_COLLAPSES_SELECTOR, STACK_PREVIEW_GRAPH_SELECTOR, STACK_PREVIEW_GRID_SELECTOR,
-    STACK_PREVIEW_SUMMARY_SELECTOR, stack_branch_action_id, stack_branch_id, stack_branch_row_id,
-    stack_candidate_action_id, stack_candidate_chip_id, stack_candidate_id,
-    stack_candidate_number_id, stack_chip_id, stack_commit_action_id, stack_commit_id,
-    stack_overview_open_id,
+    CANDIDATE_TITLE_ISSUES_ID, STACK_CANDIDATE_OVERFLOW_ID, stack_branch_action_id,
+    stack_branch_id, stack_branch_row_id, stack_candidate_action_id, stack_candidate_chip_id,
+    stack_candidate_id, stack_candidate_number_id, stack_chip_id, stack_commit_action_id,
+    stack_commit_id, stack_overview_open_id,
 };
 use crate::model::{
-    StackAction, StackBranchRow, StackCandidateRow, StackOverviewGroup, StackPreviewGraph,
-    StackSections, StackTrunkRow,
+    StackAction, StackBranchRow, StackCandidateRow, StackOverviewGroup, StackTrunkRow,
 };
-use crate::molecules::{
-    agent_slot, identified_branch_chip, linked_title, section_caption, stack_grid,
-};
+use crate::molecules::{agent_slot, identified_branch_chip, linked_title, section_caption};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 use std::rc::Rc;
@@ -287,56 +282,6 @@ pub fn lines_block(selector: &'static str, lines: &[String]) -> Option<Div> {
             .children(lines.iter().map(|line| muted_text(line.clone())))
     })
 }
-fn graph_block(graphs: &[StackPreviewGraph]) -> Option<Div> {
-    (!graphs.is_empty()).then(|| {
-        layout::column(layout::COMPACT)
-            .debug_selector(|| STACK_PREVIEW_GRAPH_SELECTOR.to_owned())
-            .child(section_title(copy::STACK_GRAPH_TITLE))
-            .children(graphs.iter().map(|graph| {
-                layout::column(layout::COMPACT).child(muted_text(graph.heading)).children(
-                    graph.rows.iter().map(|row| {
-                        div()
-                            .flex()
-                            .pl(px(row.depth as f32 * theme::STACK_GRAPH_INDENT_PX))
-                            .child(badge(row.label.clone(), row.tone))
-                    }),
-                )
-            }))
-            .child(muted_text(copy::STACK_GRAPH_UNRESOLVED_LEGEND))
-            .child(muted_text(copy::STACK_GRAPH_JOIN_LEGEND))
-    })
-}
-
 pub fn titled(title: &'static str, body: Option<Div>) -> Option<Div> {
     body.map(|grid| layout::column(layout::COMPACT).child(section_title(title)).child(grid))
-}
-
-pub fn preview_section(sections: &StackSections) -> Option<Div> {
-    let grid = stack_grid(STACK_PREVIEW_GRID_SELECTOR, &sections.preview)?;
-    let steps = v_flex()
-        .debug_selector(|| STACK_NEXT_STEPS_SELECTOR.to_owned())
-        .child(section_title(copy::STACK_NEXT_STEPS_TITLE))
-        .children(match sections.next_steps.is_empty() {
-            true => vec![muted_text(copy::STACK_NEXT_STEPS_NONE)],
-            false => sections.next_steps.iter().map(|step| muted_text(step.clone())).collect(),
-        });
-    Some(
-        layout::column(layout::COMPACT)
-            .child(section_title(copy::STACK_PREVIEW_TITLE))
-            .child(
-                layout::row(layout::COMPACT)
-                    .debug_selector(|| STACK_PREVIEW_SUMMARY_SELECTOR.to_owned())
-                    .flex_wrap()
-                    .children(
-                        sections
-                            .preview_summary
-                            .iter()
-                            .map(|chip| badge(chip.label.clone(), chip.tone)),
-                    ),
-            )
-            .children(graph_block(&sections.preview_graphs))
-            .child(grid)
-            .children(lines_block(STACK_PREVIEW_COLLAPSES_SELECTOR, &sections.preview_collapses))
-            .child(steps),
-    )
 }

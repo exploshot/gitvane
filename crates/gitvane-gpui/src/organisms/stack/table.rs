@@ -3,12 +3,12 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 
-use gpui::{AnyElement, Div, FontWeight, MouseButton, div, px};
+use gpui::{AnyElement, Div, FontWeight, MouseButton, SharedString, div, px};
 
 use super::common::{ci_word, pill, pull_request_trigger, status_word};
 use super::{StackCards, StackHandler, StackTree};
 use crate::atoms::{
-    BadgeTone, IconButtonKind, IconName, action_click, action_press, badge, focus_ring,
+    BadgeTone, IconButtonKind, IconName, TooltipExt, action_click, action_press, badge, focus_ring,
     icon_button, lane_canvas, meta_text, muted_text, press, pressable, text_action,
 };
 use crate::copy;
@@ -16,9 +16,11 @@ use crate::element_ids::{
     STACK_TABLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, TITLE_ISSUES_ID, stack_lane_toggle_id,
     stack_open_pr_id, stack_table_cell_id, stack_table_row_id,
 };
-use crate::model::{DisplayRail, StackFold, StackTableRow, StackTrunkRow};
+use crate::model::{
+    DisplayRail, StackFold, StackRowChange, StackRowPreview, StackTableRow, StackTrunkRow,
+};
 use crate::molecules::{TitleLinks, grow_cell, linked_title};
-use crate::theme::{self, ThemeStyle};
+use crate::theme::{self, ThemeStyle, Tint};
 
 fn cell(width_px: f32) -> Div {
     div().flex_none().w(px(width_px)).truncate()
@@ -143,6 +145,29 @@ fn pull_request_cell(
     }
 }
 
+fn sync_cell(index: usize, row: &StackTableRow) -> Div {
+    let cell = cell(theme::STACK_SYNC_COLUMN_PX);
+    match &row.preview {
+        Some(preview) => cell.child(
+            div()
+                .id(SharedString::from(stack_table_cell_id(index, "preview")))
+                .truncate()
+                .hint(preview.cell.clone())
+                .child(preview.cell.clone()),
+        ),
+        None => cell.child(status_word(&row.sync)),
+    }
+}
+
+fn preview_tint(preview: &StackRowPreview) -> Option<Tint> {
+    let palette = theme::palette();
+    match preview.change {
+        StackRowChange::Moves => Some(palette.passed_bg),
+        StackRowChange::Conflicts => Some(palette.failed_bg),
+        StackRowChange::Stays | StackRowChange::Leaves => None,
+    }
+}
+
 fn table_row(
     index: usize,
     lane_px: f32,
@@ -158,6 +183,9 @@ fn table_row(
     let body = row_frame()
         .when(row.paused, |element| element.bg(palette.running_bg.rgba()))
         .when(row.focused, |element| element.bg(palette.accent_bg.rgba()))
+        .when_some(row.preview.as_ref().and_then(preview_tint), |element, tint| {
+            element.bg(tint.rgba())
+        })
         .child(marked("number", cell(theme::STACK_NUMBER_COLUMN_PX)).child(row.number.clone()))
         .child(marked("lane", lane_cell(lane_px, row.rail.clone(), index)))
         .child(wrapping_columns(
@@ -166,14 +194,18 @@ fn table_row(
                 marked("pull-request", cell(theme::STACK_PULL_REQUEST_COLUMN_PX))
                     .child(pull_request_cell(index, row, cards, on_action)),
                 marked("ci", cell(theme::STACK_CI_COLUMN_PX)).child(ci_word(&row.ci)),
-                marked("sync", cell(theme::STACK_SYNC_COLUMN_PX)).child(status_word(&row.sync)),
+                marked("sync", sync_cell(index, row)),
             ],
         ));
     let row_id = stack_table_row_id(index);
     let row_focus = cards.row_focus(&row_id);
     let selector = row_id.clone();
     let pressed = pressable(body, row_id, press(action_click(on_action, row.select)));
-    div().debug_selector(move || selector).child(focus_ring(pressed, &row_focus))
+    let note = row.preview.as_ref().and_then(|preview| preview.note.clone());
+    div()
+        .debug_selector(move || selector)
+        .child(focus_ring(pressed, &row_focus))
+        .children(note.map(|note| meta_text(note).px_2()))
 }
 
 fn trunk_row(trunk: &StackTrunkRow, index: usize, lane_px: f32) -> Div {

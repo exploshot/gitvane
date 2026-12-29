@@ -36,7 +36,6 @@ pub const STACK_LANE_EXPAND: &str = "Expand";
 pub const STACK_LANE_COLLAPSE: &str = "Collapse";
 pub const STACK_OPERATIONS_AND_RESTORE: &str = "Operations and restore points";
 pub const STACK_RESTORE_POINTS_TITLE: &str = "Restore points";
-pub const STACK_PREVIEW_TITLE: &str = "Restack preview";
 
 pub const STACK_ACTION_PREVIEW: &str = "Preview restack";
 pub const STACK_ACTION_APPLY: &str = "Apply restack";
@@ -351,11 +350,10 @@ pub fn stack_restack_layers(count: usize) -> String {
 }
 
 pub fn stack_restack_alert(count: usize) -> String {
-    format!(
-        "Needs restack. {} A restore point is saved first.",
-        super::plural(count, "layer is behind its parent.", "layers are behind their parent.")
-    )
+    super::plural(count, "layer is behind its parent", "layers are behind their parent")
 }
+
+pub const STACK_RESTACK_ALERT_DETAIL: &str = "Needs restack. A restore point is saved first.";
 
 pub fn stack_ci_count(passed: i64, failed: i64, cancelled: Option<i64>, pending: i64) -> String {
     let settled = cancelled.into_iter().fold(passed + failed, i64::saturating_add);
@@ -500,7 +498,6 @@ pub const STACK_NEVER_REFRESHED: &str = "Waiting for first refresh";
 pub const STACK_COLUMN_LANE: &str = "Graph";
 pub const STACK_COLUMN_NUMBER: &str = "#";
 pub const STACK_COLUMN_BRANCH: &str = "Branch";
-pub const STACK_COLUMN_STATE: &str = "State";
 pub const STACK_COLUMN_LAYER: &str = "Layer";
 pub const STACK_COLUMN_PULL_REQUEST: &str = "Pull request";
 pub const STACK_COLUMN_CI: &str = "CI";
@@ -672,27 +669,10 @@ pub fn stack_anchor_decline(
 
 pub const STACK_COLLAPSE_BADGE: &str = "Parent rewritten";
 pub const STACK_ANCHOR_DECLINED_BADGE: &str = "Anchor declined";
-pub const STACK_GRAPH_TITLE: &str = "Restack shape";
-pub const STACK_GRAPH_BEFORE: &str = "Before this restack";
-pub const STACK_GRAPH_AFTER: &str = "After this restack";
-pub const STACK_GRAPH_UNRESOLVED_LEGEND: &str =
-    "Hollow nodes have no resolved position in this restack.";
-pub const STACK_GRAPH_JOIN_LEGEND: &str = "Join lists a second parent merged into the branch.";
 pub const STACK_PROJECTION_TITLE: &str = "Provider projection";
 pub const STACK_PROJECTION_NATIVE: &str = "Native chains";
 pub const STACK_PROJECTION_BASE: &str = "Base chains";
 pub const STACK_PROVIDER_ACTIONS_TITLE: &str = "Provider actions";
-const STACK_GRAPH_RESOLVED_NODE: &str = "\u{25cf}";
-const STACK_GRAPH_UNRESOLVED_NODE: &str = "\u{25cb}";
-
-pub fn stack_collapse_state(verdict: &str, badge: &str) -> String {
-    format!("{verdict} \u{b7} {badge}")
-}
-
-pub fn stack_collapse_line(branch: &str, badge: &str, explainer: &str) -> String {
-    format!("{branch}: {badge} \u{2014} {explainer}")
-}
-
 pub fn stack_collapse_explainer(
     verdict: shared_types::StackSyntheticAnchorVerdict,
     merge_base: &str,
@@ -708,17 +688,6 @@ pub fn stack_collapse_explainer(
         _ => format!(
             "The parent was rewritten and nothing reliable replaces merge base {merge_base}. Review this restack carefully."
         ),
-    }
-}
-
-pub fn stack_graph_label(branch: &str, unresolved: bool, joins: &[&str]) -> String {
-    let node = match unresolved {
-        true => STACK_GRAPH_UNRESOLVED_NODE,
-        false => STACK_GRAPH_RESOLVED_NODE,
-    };
-    match joins.is_empty() {
-        true => format!("{node} {branch}"),
-        false => format!("{node} {branch} (also merges {})", joins.join(", ")),
     }
 }
 
@@ -746,20 +715,16 @@ pub fn stack_submission_action(action: &shared_types::StackSubmissionAction) -> 
 
 pub const GIT_LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 pub const STACK_VALUE_MISSING: &str = "\u{2014}";
-pub const STACK_PREVIEW_UNCHANGED: &str = "unchanged";
-pub const STACK_PREVIEW_CONFLICTS: &str = "Some nodes need you before this restack can finish";
+pub const STACK_PREVIEW_STAYS: &str = "Stays";
+pub const STACK_PREVIEW_LEAVES: &str = "Leaves the stack";
+pub const STACK_PREVIEW_UNRESOLVED: &str = "No resolved position";
 pub const STACK_PREVIEW_NOTHING: &str = "Nothing to restack: the stack already matches its bases";
-pub const STACK_NEXT_STEPS_TITLE: &str = "Next step: push and retarget";
-pub const STACK_NEXT_STEPS_NONE: &str =
-    "No pushes or provider retargets are needed after this restack";
 pub const STACK_REMOTE_ABSENT: &str = "Absent on remote";
 pub const STACK_REMOTE_UNAVAILABLE: &str = "Remote tip unavailable";
 pub const STACK_MERGE_KIND_COMMIT: &str = "Merge commit";
 pub const STACK_MERGE_KIND_REBASE: &str = "Rebase";
 pub const STACK_MERGE_KIND_SQUASH: &str = "Squash";
 pub const STACK_ACTION_CONTINUE_SCAN: &str = "Check the rest";
-pub const STACK_PREVIEW_COLUMNS: &[&str] =
-    &[STACK_COLUMN_NUMBER, STACK_COLUMN_BRANCH, "Parent", "Before", "After", STACK_COLUMN_STATE];
 pub const STACK_SUBMISSION_COLUMNS: &[&str] = &[
     STACK_COLUMN_NUMBER,
     STACK_COLUMN_BRANCH,
@@ -769,20 +734,46 @@ pub const STACK_SUBMISSION_COLUMNS: &[&str] = &[
     "PR base",
 ];
 
-pub fn stack_preview_moving(count: usize) -> String {
-    super::plural(count, "ref move", "ref moves")
-}
-
-pub fn stack_preview_verdict(label: &str, count: usize) -> String {
-    format!("{label}: {count}")
-}
-
 pub fn stack_provisional_oid(oid: &str) -> String {
     format!("{oid} (provisional, holds conflict markers)")
 }
 
 pub fn stack_preview_leaving(branch: &str) -> String {
-    format!("{branch} is merged and leaves the stack")
+    format!("{branch} is merged and leaves the stack.")
+}
+
+pub fn stack_replaced(old: &str, new: &str) -> String {
+    format!("{old}{}{new}", super::SPACED_ARROW)
+}
+
+pub fn stack_also_merges(parents: &[&str]) -> String {
+    format!("also merges {}", parents.join(", "))
+}
+
+pub fn stack_preview_result(moving: usize, conflicts: usize) -> String {
+    let moves = match moving {
+        1 => "1 branch moves".to_owned(),
+        _ => format!("{moving} branches move"),
+    };
+    match conflicts {
+        0 => format!("{moves}, no conflicts"),
+        _ => format!("{moves}, {conflicts} with conflicts"),
+    }
+}
+
+pub fn stack_preview_stays(count: usize) -> String {
+    match count {
+        1 => "1 stays as it is.".to_owned(),
+        _ => format!("{count} stay as they are."),
+    }
+}
+
+pub fn stack_preview_pushes(count: usize) -> String {
+    match count {
+        0 => "Nothing to push.".to_owned(),
+        1 => "1 branch needs a push.".to_owned(),
+        _ => format!("{count} branches need a push."),
+    }
 }
 
 pub const STACK_ACTION_LAND: &str = "Land stack";
@@ -866,13 +857,9 @@ pub fn stack_land_target(trunk: &str) -> String {
     format!("Onto {trunk}. Landing cannot be undone here.")
 }
 
-pub fn stack_push_step(branch: &str) -> String {
-    format!("Push {branch} to its remote")
-}
-
 pub fn stack_retarget_step(branch: &str, target: &str) -> String {
     format!(
-        "Update the pull request base of {branch} to {target} in its provider (not automated yet)"
+        "Update the pull request base of {branch} to {target} in its provider (not automated yet)."
     )
 }
 

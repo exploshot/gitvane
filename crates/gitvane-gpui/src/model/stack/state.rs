@@ -1,4 +1,5 @@
 use super::*;
+use std::borrow::Cow;
 
 impl StackModel {
     pub fn close(&mut self) {
@@ -464,6 +465,8 @@ impl StackModel {
 
     pub fn set_preview(&mut self, preview: StackPreview) {
         self.preview = Some(preview);
+        self.mode = StackMode::Native;
+        self.collapsed.clear();
     }
 
     pub fn clear_preview(&mut self) {
@@ -698,9 +701,14 @@ impl StackModel {
             sections.menu_open = self.menu_open;
             sections.out_of_sync = out_of_sync(data);
             sections.title = Some(self.title(selected, now));
-            let (table, trunk_rail) = self.table_rows(
+            let scoped = self.preview.as_ref().map(|preview| scoped_preview(preview, selected));
+            let shaped = match &scoped {
+                Some(preview) => Cow::Owned(after_shape(selected, preview)),
+                None => Cow::Borrowed(selected),
+            };
+            let (mut table, trunk_rail) = self.table_rows(
                 data,
-                selected,
+                &shaped,
                 &self.collapsed,
                 pull_requests,
                 pull_requests_linked,
@@ -715,7 +723,6 @@ impl StackModel {
                 Some(trunk_row(selected, trunk, branch_trunk_rail, branches.len()));
             sections.branches = branches;
             sections.can_preview = !selected.nodes.is_empty();
-            sections.can_apply = self.preview.is_some();
             sections.can_submit = self.submission.is_some();
             sections.draft = self.draft;
             sections.can_land = pull_requests_linked
@@ -727,15 +734,13 @@ impl StackModel {
                 (sections.upstream_matched, sections.upstream_unmatched) = merge_grids(check);
             }
             sections.trunk = Some(trunk_row(selected, trunk, trunk_rail, table.len()));
+            if let Some(preview) = &scoped {
+                for row in &mut table {
+                    row.preview = Some(row_preview(preview, &row.branch));
+                }
+                sections.preview_bar = Some(preview_bar(preview, selected));
+            }
             sections.table = table;
-        }
-        if let (Some(preview), Some(stack)) = (&self.preview, &data.selected) {
-            let scoped = scoped_preview(preview, stack);
-            sections.preview = preview_grid(&scoped, stack);
-            sections.preview_summary = preview_summary(&scoped);
-            sections.preview_graphs = preview_graphs(&scoped);
-            sections.preview_collapses = preview_collapses(&scoped);
-            sections.next_steps = next_steps(&scoped, stack);
         }
         if let Some(submission) = &self.submission {
             sections.submission = submission_grid(submission);
@@ -833,6 +838,7 @@ impl StackModel {
                             hidden: copy::stack_folded(below),
                         }
                     }),
+                    preview: None,
                 }
             })
             .collect();

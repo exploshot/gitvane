@@ -756,11 +756,11 @@ pub use spaces::{
 pub use split_changes::{SplitAction, SplitBucket, SplitCard, SplitModel, SplitPlans, SplitRow};
 pub use stack::{
     StackAction, StackBody, StackBranchRow, StackCandidateNumber, StackCandidateRow, StackCard,
-    StackChip, StackCommitLine, StackEmpty, StackEntry, StackFold, StackGraphRow, StackGrid,
-    StackInspector, StackLandDialog, StackLandLine, StackMode, StackModel, StackOutcome,
-    StackOverviewGroup, StackPlan, StackPreviewGraph, StackRefusal, StackRestoreRow, StackSections,
-    StackTableRow, StackTitle, StackTrunkRow, import_issues, landing_summary, remote_stack_notice,
-    stack_label, submission_notice,
+    StackChip, StackCommitLine, StackEmpty, StackEntry, StackFold, StackGrid, StackInspector,
+    StackLandDialog, StackLandLine, StackMode, StackModel, StackOutcome, StackOverviewGroup,
+    StackPlan, StackPreviewBar, StackRefusal, StackRestoreRow, StackRowChange, StackRowPreview,
+    StackSections, StackTableRow, StackTitle, StackTrunkRow, import_issues, landing_summary,
+    remote_stack_notice, stack_label, submission_notice,
 };
 pub use stack_lanes::stack_rails;
 pub use stack_operation::{AgentLane, AgentTrack, agent_entries};

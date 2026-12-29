@@ -1,16 +1,14 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px};
+use gpui::{Div, SharedString, Stateful, div, px};
 
 use super::common::{entry_section, kind_button, pill, stack_button};
-use super::sections::{
-    branch_section, candidate_section, lines_block, overview_section, preview_section, titled,
-};
+use super::sections::{branch_section, candidate_section, lines_block, overview_section, titled};
 use super::table::branch_table;
 use super::{StackCards, StackHandler, StackMarks, StackTree};
 use crate::atoms::{
     ButtonKind, IconName, action_click, action_press, clamped_text, meta_text, muted_text,
-    scroll_column, secondary_button, toggle,
+    scroll_column, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -18,7 +16,7 @@ use crate::element_ids::{
     STACK_CENTRE_SELECTOR, STACK_CHECK_UPSTREAM_ID, STACK_CONTINUE_LAND_ID, STACK_DISCARD_ID,
     STACK_DRAFT_ID, STACK_EMPTY_SELECTOR, STACK_FORGET_LANDING_ID, STACK_IMPORT_ID, STACK_LAND_ID,
     STACK_MENU_ID, STACK_MERGE_MATCHED_SELECTOR, STACK_MERGE_UNMATCHED_SELECTOR, STACK_NAME_ID,
-    STACK_NO_SELECTION_SELECTOR, STACK_PLAN_ENTRY_ID, STACK_PREVIEW_ID,
+    STACK_NO_SELECTION_SELECTOR, STACK_PLAN_ENTRY_ID, STACK_PREVIEW_BAR_SELECTOR, STACK_PREVIEW_ID,
     STACK_PREVIEW_SUBMISSION_ID, STACK_PROVENANCE_SELECTOR, STACK_RENAME_ID, STACK_RESTACK_ID,
     STACK_STOP_LANDING_ID, STACK_SUBMISSION_ACTIONS_SELECTOR, STACK_SUBMISSION_GRID_SELECTOR,
     STACK_SUBMISSION_PROJECTION_SELECTOR, STACK_SUBMIT_ID, STACK_SUBTITLE_SELECTOR,
@@ -30,7 +28,7 @@ use crate::model::{StackAction, StackEmpty, StackMode, StackSections, StackTitle
 use crate::molecules::{
     OverflowItem, OverflowMenu, centred_empty_state, choice_segments, overflow_menu, stack_grid,
 };
-use crate::theme;
+use crate::theme::{self, Tint};
 use gpui_base::v_flex;
 
 fn toolbar(title: &StackTitle, sections: &StackSections, on_action: &StackHandler) -> Div {
@@ -156,11 +154,12 @@ fn empty_hero(empty: &StackEmpty, on_action: &StackHandler) -> Div {
 }
 
 fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
-    let restack = !sections.can_apply && !sections.can_submit && sections.out_of_sync > 0;
+    let previewing = sections.preview_bar.is_some();
+    let restack = !previewing && !sections.can_submit && sections.out_of_sync > 0;
     let continues_landing =
-        !sections.can_apply && !sections.can_submit && !restack && sections.can_continue_land;
-    let primary: Option<(&'static str, SharedString, StackAction)> = if sections.can_apply {
-        Some((STACK_APPLY_ID, copy::STACK_ACTION_APPLY.into(), StackAction::Apply))
+        !previewing && !sections.can_submit && !restack && sections.can_continue_land;
+    let primary: Option<(&'static str, SharedString, StackAction)> = if previewing {
+        None
     } else if sections.can_submit {
         Some((STACK_SUBMIT_ID, copy::STACK_ACTION_SUBMIT.into(), StackAction::Submit))
     } else if restack {
@@ -219,30 +218,56 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
                 ))
                 .child(muted_text(copy::NEW_PR_DRAFT))
         }))
-        .children((sections.can_apply || sections.can_submit).then(|| {
-            secondary_button(
-                STACK_DISCARD_ID,
-                copy::STACK_ACTION_DISCARD,
-                action_click(on_action, StackAction::DiscardPreview),
-            )
-        }))
+        .children((!previewing && sections.can_submit).then(|| discard_button(on_action)))
 }
 
-fn restack_alert(sections: &StackSections, on_action: &StackHandler) -> Option<Div> {
-    let shown = sections.out_of_sync > 0 && !sections.can_apply && !sections.can_submit;
+fn discard_button(on_action: &StackHandler) -> Stateful<Div> {
+    stack_button(
+        STACK_DISCARD_ID,
+        copy::STACK_ACTION_DISCARD,
+        action_press(on_action, StackAction::DiscardPreview),
+    )
+}
+
+fn notice_bar(selector: &'static str, tint: Tint, result: String, detail: String) -> Div {
+    layout::inline(layout::NORMAL)
+        .debug_selector(move || selector.to_owned())
+        .px_2()
+        .py_1()
+        .rounded(px(theme::RADIUS_MD_PX))
+        .bg(tint.rgba())
+        .child(layout::flexible().child(result).child(muted_text(detail)))
+}
+
+fn restack_bar(sections: &StackSections, on_action: &StackHandler) -> Option<Div> {
+    let palette = theme::palette();
+    if let Some(bar) = &sections.preview_bar {
+        let tint = match bar.conflicted {
+            true => palette.failed_bg,
+            false => palette.passed_bg,
+        };
+        let notice =
+            notice_bar(STACK_PREVIEW_BAR_SELECTOR, tint, bar.result.clone(), bar.detail.clone());
+        return Some(notice.child(discard_button(on_action)).child(kind_button(
+            ButtonKind::Primary,
+            STACK_APPLY_ID,
+            copy::STACK_ACTION_APPLY,
+            action_press(on_action, StackAction::Apply),
+        )));
+    }
+    let shown = sections.out_of_sync > 0 && !sections.can_submit;
     shown.then(|| {
-        layout::inline(layout::NORMAL)
-            .debug_selector(|| STACK_ALERT_SELECTOR.to_owned())
-            .px_2()
-            .py_1()
-            .rounded(px(theme::RADIUS_MD_PX))
-            .bg(theme::palette().running_bg.rgba())
-            .child(layout::flexible().child(copy::stack_restack_alert(sections.out_of_sync)))
-            .child(stack_button(
-                STACK_ALERT_PREVIEW_ID,
-                copy::STACK_ACTION_PREVIEW,
-                action_press(on_action, StackAction::Preview),
-            ))
+        notice_bar(
+            STACK_ALERT_SELECTOR,
+            palette.running_bg,
+            copy::stack_restack_alert(sections.out_of_sync),
+            copy::STACK_RESTACK_ALERT_DETAIL.to_owned(),
+        )
+        .child(stack_button(
+            STACK_ALERT_PREVIEW_ID,
+            copy::STACK_ACTION_PREVIEW,
+            action_press(on_action, StackAction::Preview),
+        ))
     })
 }
 
@@ -270,7 +295,7 @@ pub fn centre_column(
             )
             .flex_1()
         }))
-        .children(restack_alert(sections, on_action))
+        .children(restack_bar(sections, on_action))
         .children(
             table
                 .then(|| {
@@ -291,7 +316,6 @@ pub fn centre_column(
                 .flatten(),
         )
         .children(overview.then(|| overview_section(&sections.overview, on_action)).flatten())
-        .children(preview_section(sections))
         .children(titled(
             copy::STACK_SUBMISSION_TITLE,
             stack_grid(STACK_SUBMISSION_GRID_SELECTOR, &sections.submission),

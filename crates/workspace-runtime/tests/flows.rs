@@ -18,8 +18,8 @@ use workspace_runtime::flow_execution::{self, FlowNodeResult, FlowNodeRunner, Fl
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::flows::{
     BUILTIN_FLOW_VERSION, FLOW_AGENT_CHOICES, FlowAgent, MAX_FLOW_AGENTS, MAX_FLOW_NODES,
-    MAX_FLOW_YAML_BYTES, built_in_definition, ensure_builtin, export_yaml, import_yaml, simulate,
-    validate,
+    MAX_FLOW_YAML_BYTES, built_in_definition, ensure_builtin, export_yaml, import_yaml,
+    offered_flow_agents, simulate, validate,
 };
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -1318,6 +1318,12 @@ async fn remote_execution_admission_rolls_back_import_when_execution_insert_fail
     assert!(store.admit_flow_execution(conflicting, true, validate).await.is_err());
     assert_flow_rejection(store.get_flow(definition.id).await, FlowRejection::NotFound);
     assert_eq!(store.get_flow_execution(id).await.expect("original retained"), existing);
+}
+
+#[test]
+fn a_paused_agent_is_not_offered_for_a_flow_step() {
+    let [automatic, codex, claude, _] = FLOW_AGENT_CHOICES;
+    assert_eq!(offered_flow_agents().collect::<Vec<_>>(), [automatic, codex, claude]);
 }
 
 #[test]

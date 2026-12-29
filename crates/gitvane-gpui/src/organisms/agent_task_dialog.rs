@@ -131,7 +131,7 @@ fn account_select(
         None => copy::RUN_ACCOUNT_AUTOMATIC,
     };
     let automatic = (copy::RUN_ACCOUNT_AUTOMATIC.to_owned(), AgentRunAction::PickTaskAccount(None));
-    let choices = accounts.iter().map(|account| {
+    let choices = accounts.iter().filter(|account| account.offered).map(|account| {
         (account.name.clone(), AgentRunAction::PickTaskAccount(Some(account.id.clone())))
     });
     select_row(

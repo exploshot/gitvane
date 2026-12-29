@@ -58,8 +58,8 @@ pub const ABOUT_ROW_MODEL_CODEX: About = [
 ];
 pub const ABOUT_ROW_MODEL_ANTIGRAVITY: About = [
     "Agents run Antigravity with your Google account and its plan, only in a microVM.",
-    "Connecting downloads about 130 MB from Google and signs an account in. Of Google's services, its runs reach only what the program needs.",
-    "No account is connected until you connect one.",
+    "Paused until GitVane passes its connection to Google through unopened: no new sign-in and no run.",
+    "Accounts you connected before stay listed, and you can remove them.",
 ];
 pub const ABOUT_ROW_MODEL_ADD_KEY: About = [
     "Adds Claude, OpenRouter or another model service that you pay by its API key.",

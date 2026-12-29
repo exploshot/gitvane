@@ -3,8 +3,9 @@ use std::sync::Arc;
 
 use clap::Subcommand;
 use gitvane_core::model_providers::{
-    ModelKeyService, ModelProviderLoginPhase, ModelProviderLoginStatus, NewKeyAccount,
-    add_key_account, begin_login, check_account_key, openai_keys_enabled, replace_account_key,
+    ModelKeyService, ModelProviderLoginPhase, ModelProviderLoginStatus, ModelProviderSnapshot,
+    NewKeyAccount, add_key_account, begin_login, check_account_key, openai_keys_enabled,
+    replace_account_key,
 };
 use providers::model_keys::{MAX_MODEL_SECRET_BYTES, ModelSecret};
 use shared_errors::Error;
@@ -20,6 +21,7 @@ use shared_types::provider::{
     ProviderSignInRequest, ProviderSignInStatus, ProviderTokenKind,
 };
 use std::time::Duration;
+use workspace_runtime::agent_run_accounts::require_unpaused;
 
 use crate::data_dir;
 use crate::reply::{Failure, Output};
@@ -71,6 +73,7 @@ const COMPATIBILITY_PREFIX: &str = "  compatibility: ";
 const CALLBACK_DELIVERED: &str = "Provider callback delivered\n";
 const DOWNLOAD_ANTIGRAVITY_ABOUT: &str =
     "Download Antigravity from Google (about 130 MB); see https://antigravity.google/terms";
+const ANTIGRAVITY_PAUSED_LINE: &str = "Antigravity  Paused\n";
 const SIGN_IN_PROMPT_OPERATION: &str = "write_sign_in_prompt";
 const SIGN_IN_CODE_OPERATION: &str = "read_sign_in_code";
 const MODEL_LOGIN_POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -586,6 +589,13 @@ async fn run_gitvane(command: GitvaneAccountCommand) -> Result<Output, Failure> 
     }
 }
 
+fn antigravity_line(snapshot: &ModelProviderSnapshot) -> String {
+    match require_unpaused(AccountToolKind::Antigravity) {
+        Ok(()) => format!("Antigravity  {:?}\n", snapshot.antigravity),
+        Err(_) => ANTIGRAVITY_PAUSED_LINE.to_owned(),
+    }
+}
+
 async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
     let store = model_store()?;
     let root = model_root()?;
@@ -651,7 +661,7 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                         account.id, account.label, account.availability
                     )
                 })
-                .chain(std::iter::once(format!("Antigravity  {:?}\n", snapshot.antigravity)))
+                .chain(std::iter::once(antigravity_line(&snapshot)))
                 .collect::<String>();
             Output::new("account.model.list", &snapshot, text)
         }

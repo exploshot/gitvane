@@ -4,6 +4,7 @@ use shared_errors::{Error, Result};
 use shared_types::account_registry::{
     AccountId, AccountProfile, AccountRegistry, AccountToolKind, KeyAccountUse, RunSpendingLimit,
 };
+use workspace_runtime::agent_run_accounts::require_unpaused;
 use workspace_runtime::flows::FlowAgent;
 
 use crate::copy;
@@ -15,6 +16,7 @@ pub struct RunAccount {
     pub plain_name: String,
     pub limit: Option<RunSpendingLimit>,
     pub automatic: bool,
+    pub offered: bool,
 }
 
 impl RunAccount {
@@ -30,6 +32,7 @@ impl RunAccount {
                 account.key_account_use,
                 KeyAccountUse::WhenNeeded | KeyAccountUse::First
             ),
+            offered: require_unpaused(account.tool).is_ok(),
         })
     }
 }

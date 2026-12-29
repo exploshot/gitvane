@@ -19,6 +19,7 @@ use shared_types::{RefKind, RepositoryAgentChoice};
 use store::SqlStore;
 use team_docs::encode_hex;
 use workspace_runtime::agent_author::{MAX_AUTHOR_TITLE_BYTES, RunBrief};
+use workspace_runtime::agent_run_accounts::require_unpaused;
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
@@ -353,6 +354,7 @@ fn needs_setup(error: &Error) -> bool {
                 reason: AgentRunError::ModelRequired
                     | AgentRunError::PoolCooling
                     | AgentRunError::PoolNoAccounts
+                    | AgentRunError::AntigravityPaused
                     | AgentRunError::AccountCredentialUnavailable
                     | AgentRunError::SubscriptionRefreshFailed
                     | AgentRunError::IsolationUnavailable { .. }
@@ -402,6 +404,7 @@ fn account_key(id: &AccountId) -> String {
 fn listed_accounts(registry: &AccountRegistry) -> Result<Vec<CompanionAgentAccount>> {
     let antigravity = antigravity::availability(&app_data_dir()?)?;
     Ok(run_account_profiles(registry)
+        .filter(|account| require_unpaused(account.tool).is_ok())
         .filter(|account| match account.tool {
             AccountToolKind::ClaudeCode | AccountToolKind::Codex => true,
             AccountToolKind::Antigravity => antigravity == AntigravityAvailability::Ready,

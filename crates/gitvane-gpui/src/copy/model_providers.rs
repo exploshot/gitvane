@@ -21,6 +21,7 @@ pub fn antigravity_step(step: Option<SignInStep>) -> &'static str {
     }
 }
 pub const MODEL_ANTIGRAVITY_WAITING: &str = "Waiting for code";
+pub const MODEL_PAUSED: &str = "Paused";
 pub const MODEL_ANTIGRAVITY_DOWNLOAD: &str = "Download Antigravity";
 pub const MODEL_ANTIGRAVITY_LAUNCHER_REQUIRED: &str = "Guest part missing";
 pub const MODEL_ANTIGRAVITY_DOWNLOAD_LAUNCHER: &str = "Download GitVane's guest part";

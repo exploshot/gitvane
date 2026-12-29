@@ -4,7 +4,7 @@ use gpui::{
 };
 use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType};
 use shared_types::release_flow::{FlowReleaseSettings, PromotionMode};
-use workspace_runtime::flows::{FLOW_AGENT_CHOICES, FlowAgent};
+use workspace_runtime::flows::{FlowAgent, offered_flow_agents};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, InfoHint, ScrollRegion, action_press, action_press_if, button,
@@ -260,10 +260,10 @@ fn settings(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
         None => copy::FLOW_INSPECTOR_PROVIDER_NONE,
     };
     let agent = runs_agents.then(|| {
-        let agents = FLOW_AGENT_CHOICES.iter().map(|agent| {
-            (copy::flow_agent_label(agent).to_owned(), FlowAction::PickAgent((*agent).to_owned()))
+        let agents = offered_flow_agents().map(|agent| {
+            (copy::flow_agent_label(agent).to_owned(), FlowAction::PickAgent(agent.to_owned()))
         });
-        let accounts = model.accounts().iter().map(|account| {
+        let accounts = model.accounts().iter().filter(|account| account.offered).map(|account| {
             let value = FlowAgent::account_value(&account.id);
             (account.name.clone(), FlowAction::PickAgent(value))
         });

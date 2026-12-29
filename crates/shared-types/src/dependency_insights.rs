@@ -1128,3 +1128,24 @@ pub struct AdvisoryPackage {
     pub name: String,
     pub finding: AdvisoryFinding,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdvisoryChanges {
+    pub revision: String,
+    pub base_revision: String,
+    pub fetched_at_millis: i64,
+    pub identifiers: std::collections::BTreeSet<String>,
+    pub packages: Vec<AdvisoryPackage>,
+    pub rejected: Vec<RejectedAdvisoryPackage>,
+    pub rejected_records: u64,
+}
+
+const MAX_REJECTED_RECORDS_PERMILLE: u64 = 20;
+const PERMILLE_DENOMINATOR: u64 = 1_000;
+
+pub fn advisory_rejections_exceed(accepted: u64, rejected: u64) -> bool {
+    let total = accepted.saturating_add(rejected);
+    total == 0
+        || rejected.saturating_mul(PERMILLE_DENOMINATOR)
+            > total.saturating_mul(MAX_REJECTED_RECORDS_PERMILLE)
+}

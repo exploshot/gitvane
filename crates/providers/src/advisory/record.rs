@@ -1,5 +1,5 @@
 use serde::Deserialize;
-use shared_errors::Result;
+use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
     AdvisoryRangeKind, AdvisoryVersionRange, Ecosystem, MAX_ADVISORY_AFFECTED_VERSIONS,
     MAX_ADVISORY_ALIASES, MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES,
@@ -208,7 +208,7 @@ fn severity(name: &str, values: Option<Vec<Severity>>) -> Result<()> {
     Ok(())
 }
 
-fn identifier(name: &str, value: &str) -> Result<()> {
+pub(super) fn identifier(name: &str, value: &str) -> Result<()> {
     text(name, value, MAX_IDENTIFIER_BYTES)?;
     if !value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
     {
@@ -285,7 +285,7 @@ fn validate_licence(name: &str, record: &Record) -> Result<String> {
     Ok(licence)
 }
 
-pub(super) fn rejected_packages(
+fn rejected_packages(
     bytes: &[u8],
     ecosystem: Ecosystem,
 ) -> Vec<shared_types::dependency_insights::RejectedAdvisoryPackage> {
@@ -336,7 +336,7 @@ pub(super) fn rejected_packages(
         .collect()
 }
 
-pub(super) fn normalize_record(
+fn normalize_record(
     name: &str,
     bytes: &[u8],
     ecosystem: Ecosystem,
@@ -430,6 +430,28 @@ pub(super) fn normalize_record(
             AdvisoryPackage { name, finding }
         })
         .collect())
+}
+
+pub(super) enum ImportedRecord {
+    Accepted(Vec<shared_types::dependency_insights::AdvisoryPackage>),
+    Rejected {
+        reason: DependencyInsightsRejection,
+        markers: Vec<shared_types::dependency_insights::RejectedAdvisoryPackage>,
+    },
+}
+
+pub(super) fn import_record(
+    name: &str,
+    bytes: &[u8],
+    ecosystem: Ecosystem,
+) -> Result<ImportedRecord> {
+    match normalize_record(name, bytes, ecosystem) {
+        Ok(packages) => Ok(ImportedRecord::Accepted(packages)),
+        Err(Error::DependencyInsights {
+            reason: reason @ DependencyInsightsRejection::AdvisoryRecordInvalid { .. },
+        }) => Ok(ImportedRecord::Rejected { reason, markers: rejected_packages(bytes, ecosystem) }),
+        Err(error) => Err(error),
+    }
 }
 
 fn normalized_severity(values: Option<&[Severity]>) -> shared_types::AdvisorySeverity {

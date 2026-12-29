@@ -1,21 +1,20 @@
 use std::collections::BTreeSet;
 use std::io::{Read, Seek, SeekFrom};
 
-use shared_errors::{DependencyInsightsRejection, Error, Result};
+use shared_errors::{DependencyInsightsRejection, Result};
 use shared_types::dependency_insights::{
     Ecosystem, MAX_ADVISORY_ARCHIVE_ENTRY_BYTES, MAX_ADVISORY_BUNDLE_BYTES,
     MAX_DEPENDENCY_PATH_BYTES,
 };
 
-use super::{invalid, record::normalize_record, rejected};
+use super::record::{ImportedRecord, import_record};
+use super::{invalid, rejected};
 
 pub const MAX_ADVISORY_ARCHIVE_ENTRIES: usize = 500_000;
 pub const MAX_ADVISORY_COMPRESSION_RATIO: u64 = 200;
 pub const MAX_ADVISORY_TOTAL_UNCOMPRESSED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 pub const MAX_ADVISORY_CENTRAL_DIRECTORY_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_REJECTION_SAMPLES: usize = 32;
-const MAX_REJECTED_RECORDS_PERMILLE: u64 = 20;
-const PERMILLE_DENOMINATOR: u64 = 1_000;
 const ZIP_END_BYTES: usize = 22;
 const ZIP64_LOCATOR_BYTES: usize = 20;
 const ZIP64_LOCATOR_SIGNATURE: [u8; 4] = [0x50, 0x4b, 0x06, 0x07];
@@ -65,9 +64,10 @@ pub struct ArchiveInspection {
 
 impl ArchiveInspection {
     pub fn invalid_ratio(&self) -> bool {
-        let total = self.accepted_records + self.rejected_records;
-        total == 0
-            || self.rejected_records * PERMILLE_DENOMINATOR > total * MAX_REJECTED_RECORDS_PERMILLE
+        shared_types::dependency_insights::advisory_rejections_exceed(
+            self.accepted_records,
+            self.rejected_records,
+        )
     }
 }
 
@@ -129,13 +129,10 @@ pub fn inspect_archive<R: Read + Seek>(
         }
         inspection.uncompressed_bytes += actual;
         check_total(inspection.uncompressed_bytes)?;
-        match normalize_record(&name, &bytes, ecosystem) {
-            Ok(_) => inspection.accepted_records += 1,
-            Err(Error::DependencyInsights {
-                reason: reason @ DependencyInsightsRejection::AdvisoryRecordInvalid { .. },
-            }) => {
+        match import_record(&name, &bytes, ecosystem)? {
+            ImportedRecord::Accepted(_) => inspection.accepted_records += 1,
+            ImportedRecord::Rejected { reason, markers } => {
                 inspection.rejected_records += 1;
-                let markers = super::record::rejected_packages(&bytes, ecosystem);
                 if inspection.rejected_packages.len() + markers.len()
                     > shared_types::dependency_insights::MAX_ADVISORY_REJECTED_PACKAGES
                 {
@@ -146,7 +143,6 @@ pub fn inspect_archive<R: Read + Seek>(
                     inspection.rejection_samples.push(reason);
                 }
             }
-            Err(error) => return Err(error),
         }
     }
     if inspection.accepted_records + inspection.rejected_records == 0 {
@@ -412,12 +408,9 @@ impl<R: Read + Seek> AdvisoryPackages<R> {
             .read_to_end(&mut bytes)
             .map_err(|error| invalid(&name, error))?;
         check_entry_size(&name, bytes.len() as u64)?;
-        self.pending = match super::record::normalize_record(&name, &bytes, self.ecosystem) {
-            Ok(packages) => packages.into_iter(),
-            Err(Error::DependencyInsights {
-                reason: DependencyInsightsRejection::AdvisoryRecordInvalid { .. },
-            }) => Vec::new().into_iter(),
-            Err(error) => return Err(error),
+        self.pending = match import_record(&name, &bytes, self.ecosystem)? {
+            ImportedRecord::Accepted(packages) => packages.into_iter(),
+            ImportedRecord::Rejected { .. } => Vec::new().into_iter(),
         };
         Ok(())
     }

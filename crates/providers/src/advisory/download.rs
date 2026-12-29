@@ -229,12 +229,7 @@ async fn download(
         };
         return Ok(AdvisoryDownload::NotModified { provenance, transferred_bytes: 0 });
     }
-    if response.status != StatusCode::OK {
-        return Err(invalid(BUNDLE_ID, format!("unexpected HTTP status {}", response.status)));
-    }
-    if response.headers.get(CONTENT_ENCODING).is_some_and(|value| value != IDENTITY_ENCODING) {
-        return Err(invalid(BUNDLE_ID, "encoded bundle responses are forbidden"));
-    }
+    accepted(&response)?;
     let limit = request.byte_budget.min(MAX_ADVISORY_BUNDLE_BYTES);
     if let Some(length) = response.content_length {
         check_budget(length, limit)?;
@@ -305,6 +300,16 @@ async fn download(
 fn valid_digest(digest: &str) -> bool {
     digest.len() == ADVISORY_BUNDLE_DIGEST_HEX_LENGTH
         && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+pub(super) fn accepted(response: &AdvisoryResponse) -> Result<()> {
+    if response.status != StatusCode::OK {
+        return Err(invalid(BUNDLE_ID, format!("unexpected HTTP status {}", response.status)));
+    }
+    if response.headers.get(CONTENT_ENCODING).is_some_and(|value| value != IDENTITY_ENCODING) {
+        return Err(invalid(BUNDLE_ID, "encoded bundle responses are forbidden"));
+    }
+    Ok(())
 }
 
 fn check_budget(bytes: u64, limit: u64) -> Result<()> {

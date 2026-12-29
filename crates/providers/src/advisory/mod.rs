@@ -1,4 +1,5 @@
 mod archive;
+mod changes;
 mod download;
 mod record;
 
@@ -7,6 +8,7 @@ pub use archive::{
     MAX_ADVISORY_CENTRAL_DIRECTORY_BYTES, MAX_ADVISORY_COMPRESSION_RATIO,
     MAX_ADVISORY_TOTAL_UNCOMPRESSED_BYTES, inspect_archive,
 };
+pub use changes::{ChangeRequest, download_changes};
 pub use download::{
     ADVISORY_BUNDLE_DEADLINE_SECONDS, AdvisoryDownload, AdvisoryResponse, AdvisoryTransport,
     BundleBody, BundleFuture, BundleRequest, FirstRequestAnnouncer, OSV_BULK_ORIGIN_ALLOWLIST,

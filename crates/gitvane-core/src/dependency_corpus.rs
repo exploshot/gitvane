@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use providers::advisory::{
-    AdvisoryDownload, AdvisoryTransport, BundleRequest, OSV_BULK_ORIGIN_ALLOWLIST, download_bundle,
+    AdvisoryDownload, AdvisoryTransport, BundleRequest, ChangeRequest, OSV_BULK_ORIGIN_ALLOWLIST,
+    download_bundle, download_changes,
 };
 use providers::transport::conditional::ValidatorCache;
 use serde::de::DeserializeOwned;
@@ -235,6 +236,36 @@ struct SyncState {
     revisions: BTreeMap<Ecosystem, String>,
 }
 
+async fn apply_changed_records(
+    directory: &Path,
+    budget: u64,
+    transport: &dyn AdvisoryTransport,
+    request: ChangeRequest,
+    lock: &Arc<AdvisorySyncLock>,
+) -> shared_errors::Result<bool> {
+    let ecosystem = request.ecosystem();
+    let Some(changes) = download_changes(transport, request).await? else {
+        return Ok(false);
+    };
+    let root = directory.to_path_buf();
+    let install_lock = Arc::clone(lock);
+    let applied = read(move || {
+        let mut corpus = store::advisory::AdvisoryStore::open_with_budget(&root, budget)?;
+        corpus.apply_changes(ecosystem, changes)?;
+        corpus.update_pointer(now()?)?;
+        drop(install_lock);
+        Ok(())
+    })
+    .await;
+    match applied {
+        Ok(()) => Ok(true),
+        Err(error) => {
+            tracing::warn!(%error, "advisory changes refused, loading the archive");
+            Ok(false)
+        }
+    }
+}
+
 pub struct AdvisoryCorpusSync {
     state: Arc<Mutex<SyncState>>,
 }
@@ -317,6 +348,18 @@ impl AdvisoryCorpusSync {
                         .provenance(ecosystem, now()?)
                 })
                 .await?;
+                let byte_budget = budget.min(MAX_ADVISORY_BUNDLE_BYTES);
+                let changes = if request.force {
+                    None
+                } else {
+                    ChangeRequest::since(&previous, ecosystem, byte_budget, now()?)
+                };
+                if let Some(changes) = changes {
+                    session.revisions.remove(&ecosystem);
+                    if apply_changed_records(&directory, budget, transport, changes, &lock).await? {
+                        return Ok(None);
+                    }
+                }
                 let previous = if !request.force
                     && session.revisions.get(&ecosystem) == previous.bundle_revision_sha256.as_ref()
                 {
@@ -330,17 +373,22 @@ impl AdvisoryCorpusSync {
                     BundleRequest {
                         origin: OSV_BULK_ORIGIN_ALLOWLIST[0],
                         ecosystem,
-                        byte_budget: budget.min(MAX_ADVISORY_BUNDLE_BYTES),
+                        byte_budget,
                         fetched_at_millis: now()?,
                         previous,
                         expected_sha256: None,
                     },
                 )
                 .await
+                .map(Some)
             }
             .await;
             let download = match download {
-                Ok(download) => download,
+                Ok(Some(download)) => download,
+                Ok(None) => {
+                    imported.push(ecosystem);
+                    continue;
+                }
                 Err(error) => {
                     failures.push(CorpusSyncFailure {
                         ecosystem,

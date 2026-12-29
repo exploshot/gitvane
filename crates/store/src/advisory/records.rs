@@ -16,6 +16,8 @@ const MAX_LICENCE_BYTES: usize = 4_096;
 const MAX_IDENTIFIER_BYTES: usize = 256;
 const MAX_SEVERITY_BYTES: usize = 1_024;
 pub(super) const COUNT_EXCEEDED: &str = "advisory collection exceeds its count bound";
+pub(super) const REJECTIONS_EXCEEDED: &str =
+    "changed records leave the corpus empty or mostly rejected";
 pub(super) const EMPTY_CORPUS: &str = "an empty replacement cannot establish corpus coverage";
 const TEXT_INVALID: &str = "advisory field is empty, oversized, or contains control characters";
 const DIGEST_INVALID: &str = "bundle revision must be a lowercase SHA-256 digest";
